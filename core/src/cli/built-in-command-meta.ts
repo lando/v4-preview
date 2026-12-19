@@ -264,6 +264,9 @@ const RAW_BUILT_IN_COMMAND_META = [
       path: Flags.string({
         description: 'Key selector with dots, [0] for indices, and ["key.with.dots"] for literal keys.',
       }),
+      summary: Flags.boolean({
+        description: "Show only the full view's summary in table output. Use --path to inspect a section.",
+      }),
       source: Flags.string({
         description: "Inspect raw layers, authored composition, or resolved config.",
         options: ["raw", "merged", "resolved"],

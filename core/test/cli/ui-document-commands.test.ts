@@ -16,7 +16,7 @@ import { templateTrustSpec } from "../../src/cli/command-specs/template-trust.ts
 import { listSpec as templatesListSpec } from "../../src/cli/command-specs/templates.ts";
 import { renderAgentSkillsResult } from "../../src/cli/commands/agent-skills.ts";
 import { renderAppCacheRefreshResult } from "../../src/cli/commands/app-cache-refresh.ts";
-import { renderAppConfigResult } from "../../src/cli/commands/app-config.ts";
+import { presentAppConfigResult, renderAppConfigResult } from "../../src/cli/commands/app-config.ts";
 import { renderAppConfigExplainResult } from "../../src/cli/commands/app-config-explain-output.ts";
 import { renderConfigLintResult } from "../../src/cli/commands/app-config-lint.ts";
 import { renderAppConfigMigrateResult } from "../../src/cli/commands/app-config-migrate-output.ts";
@@ -78,6 +78,7 @@ import { renderBuiltInHumanResult } from "../../src/cli/human-result-render.ts";
 import { withRedactedRenderer } from "../../src/cli/redacted-renderer.ts";
 import {
   type RenderContext,
+  renderDocumentOrText,
   runWithRendererHandling,
   uiDocumentResult,
 } from "../../src/cli/renderer-boundary.ts";
@@ -1535,6 +1536,58 @@ describe("custom Renderer plugin UiDocument delivery", () => {
 });
 
 describe("app:config, global:config, and config edge cases and redaction", () => {
+  test("keeps ordered layers visible in both the full panel and a bounded app:config summary", () => {
+    const result = {
+      source: "resolved" as const,
+      layerFiles: [".lando.dist.ts", ".lando.yml", ".lando.local.yml"],
+      landofile: {
+        name: "large",
+        services: Object.fromEntries(
+          Array.from({ length: 100 }, (_, i) => [ServiceName.make(`web${i}`), { image: "nginx" }]),
+        ),
+      },
+    };
+    const panel = (summary: boolean) =>
+      stripAnsi(renderDocumentOrText(presentAppConfigResult(result, "table", summary), ttyCtx()));
+    const full = panel(false);
+    expect(full).toContain(result.layerFiles.join(", "));
+    expect(full).toContain("web99:");
+    expect(full).toContain("--summary or --path services.web");
+    const summary = panel(true);
+    expect(summary).toContain(result.layerFiles.join(", "));
+    expect(summary).toContain("100 services");
+    expect(summary).toContain("web0, web1, web2 (+97 more)");
+    expect(summary).not.toContain("web99");
+    expect(summary).not.toContain("nginx");
+    expect(summary.split("\n").length).toBeLessThan(12);
+  });
+
+  test("escapes and redacts whole preview names and preserves summary counts", () => {
+    const preview = presentAppConfigResult(
+      {
+        source: "merged",
+        landofile: {
+          name: "sample",
+          services: { "two\nlines": {}, "private-service": {}, ["x".repeat(60)]: {} },
+        },
+        sources: [{ id: "sample.yml", sha256: "a".repeat(64) }],
+        hostEvents: [{ event: "post-start", index: 0, step: "echo test", status: "active" }],
+      },
+      "table",
+      true,
+    );
+    const text = stripAnsi(
+      renderDocumentOrText(preview, {
+        ...ttyCtx(),
+        redact: (value) => value.replaceAll("private-service", "[redacted]"),
+      }),
+    );
+    expect(text).toContain("two\\u000alines, [redacted] (+1 more)");
+    expect(text).not.toContain("private-service");
+    expect(text).toMatch(/Includes\s*:\s*1/u);
+    expect(text).toMatch(/Host events\s*:\s*1/u);
+  });
+
   test("keeps get, non-raw --path projections, and bare --format=yaml undecorated on a TTY", () => {
     const decorated = ttyCtx(80);
     expect(

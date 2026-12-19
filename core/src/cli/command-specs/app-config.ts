@@ -44,7 +44,7 @@ import { runAppConfig } from "../config-command-runtime";
 import { extractSpecFlags } from "../spec/command-boundary";
 import type { LandoCommandSpec } from "../spec/command-spec";
 import { isMachineResultFormat } from "../spec/format-capabilities";
-import { commandResultFormat, specFlagsOf, stringFlag } from "../spec/input-coercion";
+import { booleanFlag, commandResultFormat, specFlagsOf, stringFlag } from "../spec/input-coercion";
 import { configWriteOptionsFromInput } from "./shared";
 
 export const appConfigOptionsFromInput = (input: unknown): AppConfigOptions => {
@@ -76,7 +76,7 @@ export const appConfigSpec: LandoCommandSpec<AppConfigResult> = {
   redactionTokens: appConfigRedactionTokens,
   render: (result, input) => {
     const format = appConfigOptionsFromInput(input).format ?? "table";
-    return presentAppConfigResult(result, format);
+    return presentAppConfigResult(result, format, booleanFlag(specFlagsOf(input), "summary"));
   },
 };
 
