@@ -64,11 +64,21 @@ SH
 cat > "$root/bin/awk" <<'SH'
 #!/bin/bash
 set -eu
-[[ $# == 2 && "$2" == /etc/hosts ]]
-exec "$FIXTURE_AWK" "$1" "$FIXTURE_HOSTS_ROOT/hosts-$FIXTURE_SCOPE"
+[[ $# == 2 ]]
+case "$2" in
+  /etc/hosts) file=hosts ;;
+  /etc/resolv.conf)
+    file=resolver
+    printf 'resolver %s\n' "$FIXTURE_SCOPE" >> "$FIXTURE_HOSTS_ROOT/resolver-calls"
+    ;;
+  *) exit 1 ;;
+esac
+exec "$FIXTURE_AWK" "$1" "$FIXTURE_HOSTS_ROOT/$file-$FIXTURE_SCOPE"
 SH
 : > "$root/hosts-host"
 : > "$root/hosts-appserver"
+printf 'nameserver 127.0.0.53 # local\nnameserver 0:0:0:0:0:0:0:0001\n' > "$root/resolver-host"
+printf '# nameserver 127.0.0.1\nnameserver 2001:db8::53\nnameserver 192.0.2.53 ; inert\nsearch fake-sensitive-token\n' > "$root/resolver-appserver"
 cat > "$root/lando" <<'SH'
 #!/bin/bash
 set -eu
@@ -135,7 +145,7 @@ scope() {
     unavailable) printf 'probe=unavailable\n';;
     no-tools) printf 'proxy-present=no\ncurl=unavailable\nopenssl=unavailable\n';;
   esac
-  if [[ $# == 4 ]]; then printf 'hosts-mapping=%s\n' "$4"; fi
+  if [[ $# -ge 4 ]]; then printf 'hosts-mapping=%s\n' "$4"; fi
 }
 relation() { printf 'network-namespace=%s\n' "$1"; }
 check_report() { cmp "$LANDO_CI_COMPOSER_REPORT" "$root/expected"; }
@@ -146,7 +156,7 @@ for name in before-provider-setup after-provider-setup-before-guides; do
 done
 run 0 "$signature"
 run 0 ''
-[[ ! -e "$root/provenance-calls" ]]
+[[ ! -e "$root/provenance-calls" && ! -e "$root/resolver-calls" ]]
 printf '192.0.2.9 api.github.com.invalid # api.github.com\n127.0.0.2 alias API.GITHUB.COM\n' > "$root/hosts-host"
 printf '192.0.2.10 api.github.com\n' > "$root/hosts-appserver"
 export FIXTURE_TLS_MODE=mismatch
@@ -157,8 +167,12 @@ FIXTURE_PASSTHROUGH=yes run 34 "$signature"
   phase after-provider-setup-before-guides; scope runner-host 1234567891 success
   phase after-first-successful-start; scope runner-host 1234567892 success; scope appserver 1234567893 success
   phase first-composer-tls-failure; scope runner-host 1234567894 mismatch loopback; scope appserver 1234567895 mismatch other; relation different
+  printf 'runner-host-resolver-config=loopback\nappserver-resolver-config=non-loopback\n'
 } > "$root/expected"
 check_report
+[[ "$(cat "$root/resolver-calls")" == $'resolver host\nresolver appserver' ]]
+printf 'nameserver ::1\nnameserver 192.0.2.53\n' > "$root/resolver-host"
+printf 'nameserver 127.0.0.999\nnameserver ::1\n' > "$root/resolver-appserver"
 [[ "$(cat "$root/provenance-calls")" == $'provenance host\nprovenance appserver' ]]
 printf '2001:db8::1 api.github.com.invalid # api.github.com\n' > "$root/hosts-host"
 printf '192.0.2.10 api.github.com\n0:0:0:0:0:0:0:0001 alias api.github.com # inert\n' > "$root/hosts-appserver"
@@ -177,6 +191,28 @@ for scenario in drupal-cms-reader-path drupal-reader-path; do
 done
 [[ "$(cat "$FIXTURE_LOG")" == "$calls" ]]
 [[ ! -e "$SSLKEYLOGFILE" ]]
+for categories in mixed missing; do
+  if [[ "$categories" == missing ]]; then
+    rm "$root/resolver-host"
+    printf 'search fake-sensitive-token\n' > "$root/resolver-appserver"
+  fi
+  export LANDO_CI_COMPOSER_REPORT="$root/resolver-$categories"
+  printf '1234567890\n' > "$FIXTURE_CLOCK"
+  run 17 "$signature"
+  {
+    phase first-composer-tls-failure
+    scope runner-host 1234567890 mismatch absent
+    scope appserver 1234567891 mismatch loopback
+    relation different
+    if [[ "$categories" == mixed ]]; then
+      printf 'runner-host-resolver-config=mixed\n'
+    else
+      printf 'runner-host-resolver-config=unavailable\n'
+    fi
+    printf 'appserver-resolver-config=unavailable\n'
+  } > "$root/expected"
+  check_report
+done
 
 # Missing timeout, missing TLS tools, or missing appserver do not affect start.
 export PATH="$root/minimal" LANDO_CI_COMPOSER_REPORT="$root/no-timeout"
@@ -202,8 +238,13 @@ check_report
   scope appserver 1234567891 mismatch unavailable
   relation unavailable
 } > "$root/expected"
+# A valid category emitted by an incomplete probe is still discarded.
+printf 'nameserver ::1\n' > "$root/resolver-appserver"
 for end in failed timed-out truncated missing-hosts; do
-  if [[ "$end" == missing-hosts ]]; then rm "$root/hosts-appserver"; fi
+  if [[ "$end" == missing-hosts ]]; then
+    rm "$root/hosts-appserver" "$root/resolver-appserver"
+    printf 'runner-host-resolver-config=unavailable\nappserver-resolver-config=unavailable\n' >> "$root/expected"
+  fi
   export LANDO_CI_COMPOSER_REPORT="$root/$end"
   printf '1234567890\n' > "$FIXTURE_CLOCK"
   FIXTURE_APP_END=$end run 17 "$signature"

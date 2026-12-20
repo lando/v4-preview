@@ -33,7 +33,48 @@ classify_hosts() {
   ' /etc/hosts 2>/dev/null
 }
 
+# Classify configured nameservers only; this cannot identify the resolver used.
+classify_resolver() {
+  LC_ALL=C awk '
+    function address(ip, groups, n, i, compressed) {
+      if (ip !~ /:/) {
+        n = split(ip, groups, ".")
+        if (n != 4) return ""
+        for (i = 1; i <= n; i++)
+          if (groups[i] !~ /^(0|[1-9][0-9]?[0-9]?)$/ || groups[i] > 255) return ""
+        return groups[1] == "127" ? "loopback" : "non-loopback"
+      }
+      if (ip !~ /^[0-9a-fA-F:]+$/ || ip ~ /:::/ || ip ~ /::.*::/ ||
+          ip ~ /^:[^:]/ || ip ~ /[^:]:$/) return ""
+      compressed = ip ~ /::/
+      n = split(ip, groups, ":")
+      for (i = 1; i <= n; i++)
+        if (length(groups[i]) > 4) return ""
+      # Empty fields at the ends are artifacts of splitting a compressed address.
+      if (compressed) n -= (groups[1] == "") + (groups[n] == "")
+      if ((!compressed && n != 8) || (compressed && n > 8)) return ""
+      return ip ~ /^[0:]+1$/ ? "loopback" : "non-loopback"
+    }
+    NR > 256 || length($0) > 4096 { invalid = 1; exit }
+    {
+      sub(/[#;].*/, "")
+      if ($1 != "nameserver") next
+      kind = address($2)
+      if (NF != 2 || kind == "") { invalid = 1; exit }
+      seen[kind] = 1
+    }
+    END {
+      if (invalid || (!seen["loopback"] && !seen["non-loopback"])) print "unavailable"
+      else if (seen["loopback"] && seen["non-loopback"]) print "mixed"
+      else print seen["loopback"] ? "loopback" : "non-loopback"
+    }
+  ' /etc/resolv.conf 2>/dev/null
+}
+
 if [[ ${1:-} == first-composer-tls-failure ]]; then
+  if resolver=$(classify_resolver); then
+    printf 'local-resolver=%s\n' "$resolver"
+  fi
   # Emit one complete observation. The collector keeps the tag out of the report.
   if tag=$(stat -Lc '%d:%i' /proc/self/ns/net 2>/dev/null | sha256sum 2>/dev/null) &&
     mapping=$(classify_hosts); then

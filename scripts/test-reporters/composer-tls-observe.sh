@@ -20,6 +20,8 @@ observe() {
   local complete=no LC_ALL=C
   shift 2
   namespace_tag=
+  resolver=unavailable
+  hostname_mismatch=no
   printf 'scope=%s\n' "$scope"
   # Use the same runner clock immediately before each scope, including exec.
   timestamp=$(date -u +%s 2>/dev/null) || timestamp=
@@ -50,6 +52,13 @@ observe() {
         namespace_tag=${BASH_REMATCH[1]}
         mapping=${BASH_REMATCH[2]}
       fi
+      if grep -qx 'openssl-verify-error=62' <<< "$output"; then
+        hostname_mismatch=yes
+      fi
+      provenance=$(printf '%s\n' "$evidence" | grep -a '^local-resolver=') || :
+      if [[ "$provenance" =~ ^local-resolver=(loopback|non-loopback|mixed|unavailable)$ ]]; then
+        resolver=${BASH_REMATCH[1]}
+      fi
     fi
     printf 'hosts-mapping=%s\n' "$mapping"
   fi
@@ -61,6 +70,7 @@ observe() {
   printf 'phase=%s endpoint=api.github.com:443\n' "$phase"
   observe runner-host 11 bash "$probe" "$phase"
   host_namespace=$namespace_tag
+  host_resolver=$resolver
   case "$phase" in
     after-first-successful-start|first-composer-tls-failure)
       if [[ -r "$probe" && -x "$real" ]]; then
@@ -77,6 +87,9 @@ observe() {
       [[ "$host_namespace" == "$namespace_tag" ]] && relation=same
     fi
     printf 'network-namespace=%s\n' "$relation"
+    if [[ "$hostname_mismatch" == yes ]]; then
+      printf 'runner-host-resolver-config=%s\nappserver-resolver-config=%s\n' "$host_resolver" "$resolver"
+    fi
   fi
 } 2>/dev/null >>"$report" || :
 exit 0
