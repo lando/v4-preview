@@ -32,7 +32,7 @@ const isNumericRow = (node: ts.Expression): boolean => {
     return false;
   }
   // Scoped to numeric rows: boolean/null/undefined rows share the defect
-  // but number in the hundreds; widening is tracked separately.
+  // but number in the hundreds; widening is tracked in #3835.
   return (
     ts.isNumericLiteral(row) ||
     ts.isBigIntLiteral(row) ||
