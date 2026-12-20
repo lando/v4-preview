@@ -175,7 +175,10 @@ test("rejects aliases that compete for the same template flag", async () => {
   const { template } = await Effect.runPromise(inspectTemplate(root, "starter"));
   expect(await Effect.runPromise(Effect.result(describeQuestions(template.questions)))).toMatchObject({
     _tag: "Failure",
-    failure: { _tag: "TemplateManifestError", issues: ["Duplicate question flag --title."] },
+    failure: {
+      _tag: "TemplateManifestError",
+      issues: [{ path: [], message: "Duplicate question flag --title." }],
+    },
   });
 });
 

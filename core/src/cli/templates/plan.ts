@@ -3,7 +3,6 @@ import { landofileRuntimeInputs } from "@lando/engine/composition";
 import { buildTemplateEngineRegistry } from "@lando/landofile/template-render";
 import {
   type CompiledTemplateSource,
-  type TemplateManifestError,
   TemplateProjectReadError,
   type TemplateScopes,
   evaluate,
@@ -12,6 +11,7 @@ import {
   templateStepId,
 } from "@lando/scaffold/template";
 import { mapFailures } from "@lando/sdk/command-result";
+import type { TemplateManifestError } from "@lando/sdk/errors";
 import type { TemplateRenderContext } from "@lando/sdk/schema";
 import { type TemplateEngine, landoTemplateEngine } from "@lando/sdk/template";
 import { Effect, Predicate } from "effect";

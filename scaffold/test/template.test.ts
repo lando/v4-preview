@@ -1,10 +1,11 @@
 import { expect, test } from "bun:test";
-import { TemplateSource } from "@lando/sdk/schema";
+import { TemplateSource, formatValidationIssueLine } from "@lando/sdk/schema";
 import { emitYamlDocument } from "@lando/sdk/yaml";
 import { Result, Schema } from "effect";
 import {
   compileLocalTemplateChild,
   compileTemplateSource,
+  manifestAt,
   parseTemplateSource,
   validateStepIds,
   validateTemplateApplication,
@@ -48,8 +49,21 @@ test.each(["{{ answers. }}", "{{ answers.missing }}", "{{ values.missing }}", "{
     );
     expect(error._tag).toBe("TemplateManifestError");
     expect(error.message).toContain("Merge 1 path");
+    expect(error.issues.map(({ path }) => path)).toEqual([["merges", 0, "path"]]);
   },
 );
+
+test("a wrapped nested-template issue keeps its own path and names where it came from", () => {
+  const child = Result.getOrThrow(
+    Result.flip(
+      compileTemplateSource(`${base}\nquestions:\n  - name: q\n    type: nope\n    message: Q\n`, false),
+    ),
+  );
+  const wrapped = manifestAt("Template child", child);
+  expect(wrapped.issues.map(({ path }) => path)).toEqual(child.issues.map(({ path }) => path));
+  expect(wrapped.issues.map(({ path }) => path)).toContainEqual(["questions", 0, "type"]);
+  expect(wrapped.issues.every(({ message }) => message.startsWith("Template child: "))).toBe(true);
+});
 
 test.each([
   "{{ values.folder }}/config.json",
@@ -383,7 +397,7 @@ test.each([
   if (Result.isSuccess(decoded) && Result.isSuccess(compiled)) {
     expect(compiled.success.questions).toEqual(decoded.success.questions ?? []);
   } else if (Result.isFailure(compiled)) {
-    expect(compiled.failure.issues).toEqual(["questions[0].choicesFrom: Use either choices or choicesFrom."]);
+    expect(compiled.failure.issues.map(({ path }) => path)).toEqual([["questions", 0, "choicesFrom"]]);
   }
 });
 
@@ -403,7 +417,7 @@ test.each([
 ] as const)("schema errors identify the rejected field without echoing values: %s", (suffix, expected) => {
   const failure = Result.getOrThrow(Result.flip(compileTemplateSource(base + suffix, false)));
   expect(failure._tag).toBe("TemplateManifestError");
-  expect(failure.issues.some((issue) => issue.includes(expected))).toBe(true);
+  expect(failure.issues.map(formatValidationIssueLine).some((line) => line.includes(expected))).toBe(true);
   expect(failure.message).toContain(expected);
   expect(failure.remediation).toContain("templates:validate");
   expect(JSON.stringify(failure)).not.toContain("serviceDefaults");
@@ -421,9 +435,9 @@ rules:
     rennder: private-manifest-value
 `;
   const failure = Result.getOrThrow(Result.flip(compileTemplateSource(manifest, false)));
-  expect(failure.issues).toEqual([
-    'questions[0].type: Expected "text" | "select" | "multiselect" | "confirm" | "number" | "path" | "editor"',
-    'rules[0].rennder: Expected no excess property. Did you mean "render"?',
+  expect(failure.issues.map(({ path }) => path)).toEqual([
+    ["questions", 0, "type"],
+    ["rules", 0, "rennder"],
   ]);
   expect(JSON.stringify(failure)).not.toContain("private-manifest-value");
 });
@@ -475,7 +489,27 @@ test.each([
   const result = templateWithCheck(expression);
   expect(result).toMatchObject({
     _tag: "Failure",
-    failure: { _tag: "TemplateManifestError", issues: [expect.stringContaining("checks[1].assert:")] },
+    failure: {
+      _tag: "TemplateManifestError",
+      issues: [expect.objectContaining({ path: ["checks", 1, "assert"] })],
+    },
+  });
+});
+
+test("reports an invalid detect expression at detect", () => {
+  const result = compileTemplateSource(
+    emitYamlDocument({
+      id: "demo",
+      title: "Demo",
+      description: "Test detect",
+      version: "1.2.3",
+      detect: "true",
+    }),
+    true,
+  );
+  expect(result).toMatchObject({
+    _tag: "Failure",
+    failure: { _tag: "TemplateManifestError", issues: [expect.objectContaining({ path: ["detect"] })] },
   });
 });
 
