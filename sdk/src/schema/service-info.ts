@@ -210,10 +210,13 @@ export const ServiceInfo = Schema.Struct({
   artifact: Schema.optionalKey(ServiceInfoArtifact).annotate({
     description: "Selected artifact identity without build context, arguments, or inline source.",
   }),
-  user: Schema.optionalKey(Schema.String).annotate({ description: "Planned container user." }),
+  user: Schema.optionalKey(Schema.String).annotate({
+    description:
+      "Composed user input for the image USER and build key. See processUser for runtime identity.",
+  }),
   processUser: Schema.optionalKey(ServiceProcessUser).annotate({
     description:
-      "Main process identity Lando plans for the service: `project-user` or `user` with the account, or `image` when creation defers to the image's configured user, which Lando does not read.",
+      "Planned main process identity: `project-user` or `user` with the account, or `image` to use the image's configured user.",
   }),
   projectUser: Schema.optionalKey(ServiceProjectUser).annotate({
     description: "Realized project-user identity whose files belong to the host user.",

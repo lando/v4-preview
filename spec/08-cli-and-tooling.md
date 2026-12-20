@@ -1465,7 +1465,8 @@ A service starts as `ServicePlan.processUser` (§6.2.3); `ServicePlan.user` is t
 | Tooling tasks and container Landofile event steps | User-command selector; `:host` steps keep the host identity. |
 | `build.app` steps | User-command selector, resolved into the build step and its build key so a changed mapping cannot reuse an earlier success. |
 | SQLite operations that create app files | The applied service's project user. |
-| Artifact build steps and the main process | Unchanged process identity. |
+| Artifact build steps | Explicit step user or the composed build input `ServicePlan.user` (§6.3, §6.11.5). |
+| Main process | Resolved `ServicePlan.processUser` (§6.2.3). |
 | Readiness probes, native healthchecks, catalog database liveness probes, listener diagnostics, and log reads | Unchanged; a probe keeps its explicit `user` or the process identity. |
 | Catalog database credential convergence and `db:creds:apply` admin batches | Family-specific: socket families use `ExecTarget.user` for the stock OS admin identity (for example PostgreSQL `postgres`, MySQL/MariaDB `mysql`); app password proofs use TCP as specified in §6.12.4. Not the project user. |
 | Scheduled jobs | A job without `user` keeps the parent process identity; its sidecar inherits the parent's namespace mapping and numeric substitution, while an explicit job `user` wins. |

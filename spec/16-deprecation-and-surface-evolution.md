@@ -58,7 +58,7 @@ These unreleased authored spellings are removed without a deprecation cycle or a
 
 The unreleased `HealthcheckTargetUnsupportedError.role` field is renamed to required `probeRole` without a compatibility alias or deprecation cycle so it stays distinct from `AdditionalErrorJson.role` (§6.7), and `mapStreamCause`, `resolveRedactedObjectKey`, `collectSensitiveInputTokens`, and `ExecutableCommandFlagSpec.sensitive`/`ExecutableCommandArgSpec.sensitive` are additive pre-release SDK contracts (§3.7, §5.7, §8.3). These updates refresh public-surface fixtures and schema artifacts.
 
-`ServicePlan.processUser` is required (§6.2.3). Applied state advances to v22 and projects the historical create user when reading either older layout (§5.5). The desired app-plan cache advances to version 90 and the scratch plan envelope to version 9.
+`ServicePlan.processUser` is required (§6.2.3). Applied state advances to v22 and projects the historical create user when reading either older layout (§5.5.2). The desired app-plan cache advances to version 90 and the scratch plan envelope to version 9.
 
 ### 18.2 The `DeprecationNotice` schema
 

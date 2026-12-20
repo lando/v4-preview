@@ -103,6 +103,7 @@ If you are looking for a public surface or policy:
 | Service bases and common service schema, including `extraArgs` | 06 | §6.1 + §6.2 |
 | Native container init: one authored `init` key, canonical `ServicePlan.init`, base default, opt-out, `serviceInit` capability, signal guarantees, and command supervision eligibility (including derived workers) | 06 | §6.2.1 |
 | Scheduled jobs: per-service `schedule`, schedule text and cadence, clock changes, per-job overlap, the helper scheduler (`schedule-serve`) and manual-run client (`schedule-run`) contracts, the state directory and run record with output tails, timezone and built-in zone data, identity, sidecar grouping and naming, and the `schedule:list` (bound copy-out, host-side tail redaction) / `schedule:run` commands | 01 + 05 + 06 + 08 + 11 + 15 | §1.4 + §5.3 + §6.2.2 + §8.2.8 + §10.14 + §17.3 |
+| Project user, main process user, and user-command execution identity | 05 + 06 + 08 | §5.3.2 + §5.5 + §6.2.3 + §6.10 + §8.12 |
 | App primary service: top-level `primary` over sole-service and `web` defaults, `unknown-primary-service` validation, and desired or observed `ServiceInfo.primary` projection | 06 | §6.2.5 |
 | Authored derived services: `from`, process replacement, command supervision, stop-setting inheritance and overrides, shared builds and mounted dependencies, and independent service selection | 06 | §6.2.1 + §6.2.7 |
 | Artifact build contract and authored versus decoded inline Dockerfile spelling | 06 | §6.3 |
@@ -357,7 +358,7 @@ If you are looking for a public surface or policy:
 ## Conventions
 
 - Cross-references use stable `§N` section numbers, not file numbers; section numbers are independent of part numbers.
-- Schemas are named in the spec and published canonically from `@lando/sdk` and `@lando/core/schema` (§7.8).
+- Schemas are named in the spec and published canonically from `@lando/sdk` and `@lando/core/schema` (§7.8), including `ServiceProjectUser` and `ServiceProcessUser` (§6.2.3).
 - **MUST**, **MUST NOT**, **SHOULD**, and **MAY** carry RFC 2119 weight.
 - Status words keep fixed meanings. **Stable** or **frozen** means a published shape is compatibility-governed (§18); building the runtime behind a stable contract needs no contract change. **Deferred** or **not yet implemented** means specified but not built: it is in scope whenever a task asks for it, built to the contract, with any missing design authored in the owning part first. Only §14.1 and the part-level non-goal sections put work out of scope. Release stages never change these meanings.
 
