@@ -41,7 +41,7 @@ export const makeSourceStore = (input: SourceStoreOptions): SourceStore => {
       const createdAt = yield* Clock.currentTimeMillis;
       const lexicalRoot = yield* storeRoot();
       const canonicalRoot = yield* io("source store root", async () => {
-        await mkdir(lexicalRoot, { recursive: true });
+        await mkdir(lexicalRoot, { recursive: true, mode: 0o755 });
         return realpath(lexicalRoot);
       });
       resolvedRoot = canonicalRoot;

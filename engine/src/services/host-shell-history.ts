@@ -16,7 +16,7 @@ const HistorySchema = Schema.Array(Schema.String);
 const ensureHistoryRoot = (path: string): Effect.Effect<void, StateStoreError> =>
   Effect.tryPromise({
     try: async () => {
-      await mkdir(dirname(path), { recursive: true });
+      await mkdir(dirname(path), { recursive: true, mode: 0o755 });
     },
     catch: (cause) =>
       new StateStoreError({

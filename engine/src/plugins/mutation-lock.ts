@@ -16,7 +16,7 @@ export const withPluginMutationLock = Effect.fnUntraced(
     const privateFileAccess = yield* PrivateFileAccessService;
     const context = yield* Effect.context<R>();
     const root = yield* Effect.promise(async () => {
-      await mkdir(pluginsRoot, { recursive: true });
+      await mkdir(pluginsRoot, { recursive: true, mode: 0o755 });
       return realpath(pluginsRoot);
     });
     return yield* withAdvisoryLockUsing(privateFileAccess, {

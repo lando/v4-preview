@@ -46,7 +46,7 @@ export const extractArchive = async (
       throw cause;
     }
   }
-  await mkdir(destDir, { recursive: true });
+  await mkdir(destDir, { recursive: true, mode: 0o755 });
   let pos = 0;
   let longName: string | undefined;
   while (pos + 512 <= tar.length) {
