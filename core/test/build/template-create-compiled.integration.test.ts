@@ -14,9 +14,11 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { captureCheckpointTree } from "@lando/git/checkpoint";
 import { BATCH_JOURNAL_KEY } from "@lando/managed-file/batch-journal";
 import { managedStateDirForRoot } from "@lando/managed-file/publish";
 import { sha256Hex } from "@lando/sdk/digest";
+import { appIdentityKey } from "@lando/sdk/schema";
 import { runCaptured } from "./fixtures/host-execution-process.ts";
 import { runPrompt } from "./fixtures/opentui-prompt.ts";
 
@@ -138,6 +140,181 @@ test("local and pinned Git create materialize the same common file plan", async 
   expect(refused.error._tag).toBe("TemplateManifestError");
   await expect(lstat(join(site.root, "unsafe-out"))).rejects.toMatchObject({ code: "ENOENT" });
 }, 120_000);
+
+test.skipIf(process.platform === "win32")(
+  "create verifies a retained checkpoint without exporting or changing the original run",
+  async () => {
+    await using site = await fixture();
+    await mkdir(join(site.destination, ".git"), { recursive: true });
+    await mkdir(join(site.destination, "empty"));
+    await chmod(join(site.destination, "empty"), 0o750);
+    const gitFile = join(site.destination, ".git", "config");
+    const file = join(site.destination, "README");
+    await writeFile(file, "captured synthetic text");
+    await chmod(file, 0o640);
+    await writeFile(gitFile, "untouched synthetic project metadata");
+    const excluded = join(site.destination, "not-for-export.txt");
+    const ignored = join(site.destination, ".gitignore");
+    await writeFile(ignored, "not-for-export.txt\n");
+    await chmod(ignored, 0o644);
+    await writeFile(excluded, "synthetic excluded text");
+
+    const runRoot = join(site.dataRoot, "template-runs", appIdentityKey("owner", site.destination));
+    const gitdir = join(runRoot, "snapshot.git");
+    await mkdir(gitdir, { recursive: true, mode: 0o700 });
+    const { checkpoint } = await captureCheckpointTree({ root: site.destination, gitdir, managedPaths: [] });
+    const journal = join(runRoot, "journal.json");
+    const journalFrame = {
+      version: 1,
+      data: {
+        runId: crypto.randomUUID(),
+        revision: 1,
+        destination: site.destination,
+        inputs: {
+          templateDigest: "1".repeat(64),
+          planDigest: "2".repeat(64),
+          answerDigest: "3".repeat(64),
+          mode: "new",
+        },
+        steps: [{ id: "files" }],
+        state: { phase: "running", checkpoint, keepFailed: false },
+        initial: checkpoint,
+        completed: [],
+        ownedResources: [],
+        notRestored: [],
+      },
+    };
+    const journalBytes = JSON.stringify(journalFrame);
+    await writeFile(journal, journalBytes, { mode: 0o600 });
+    const stage = join(runRoot, "file-stage");
+    await mkdir(stage, { mode: 0o700 });
+    const evidence = join(stage, "0");
+    await writeFile(evidence, "retained staging evidence");
+    await writeFile(file, "subsequent user edit");
+
+    const inspect = async () =>
+      runCaptured(
+        [...cli, "create", "--inspect-checkpoint", "site-news", "--format=json"],
+        site.root,
+        site.env,
+      );
+    const verified = await inspect();
+    expect(verified.exitCode, verified.stderr + verified.stdout).toBe(0);
+    expect(JSON.parse(verified.stdout).result).toEqual({
+      inspection: "verified",
+      destination: site.destination,
+      phase: "running",
+      entries: [
+        { kind: "file", path: ".gitignore", mode: 0o644 },
+        { kind: "file", path: "README", mode: 0o640 },
+        { kind: "directory", path: "empty", mode: 0o750 },
+      ],
+      emptyDirectories: ["empty"],
+      exportScope: { status: "inspection-only", allowed: 0, excluded: 1, protected: 3 },
+    });
+    expect(verified.stdout).not.toContain("captured synthetic text");
+    expect(verified.stdout).not.toContain("not-for-export.txt");
+    expect(verified.stdout).not.toContain("synthetic excluded text");
+
+    const { exportScope: _scope, ...olderCheckpoint } = checkpoint;
+    const olderJournal = JSON.stringify({
+      ...journalFrame,
+      data: {
+        ...journalFrame.data,
+        initial: olderCheckpoint,
+        state: { ...journalFrame.data.state, checkpoint: olderCheckpoint },
+      },
+    });
+    await writeFile(journal, olderJournal);
+    const legacy = await inspect();
+    expect(legacy.exitCode, legacy.stderr + legacy.stdout).toBe(0);
+    expect(JSON.parse(legacy.stdout).result.exportScope).toEqual({ status: "unrecorded" });
+    expect(await readFile(journal, "utf8")).toBe(olderJournal);
+    await writeFile(journal, journalBytes);
+
+    // Corrupt only an inert retained object in this disposable fixture.
+    const object = join(gitdir, "objects", checkpoint.ref.slice(0, 2), checkpoint.ref.slice(2));
+    await writeFile(object, "invalid synthetic object");
+    const rejected = await inspect();
+    expect(rejected.exitCode, rejected.stderr + rejected.stdout).toBe(1);
+    expect(JSON.parse(rejected.stdout).error).toMatchObject({ _tag: "TemplateRunStateError" });
+    expect(await readFile(journal, "utf8")).toBe(journalBytes);
+    expect(await readFile(evidence, "utf8")).toBe("retained staging evidence");
+    expect(await readFile(file, "utf8")).toBe("subsequent user edit");
+    expect(await readFile(gitFile, "utf8")).toBe("untouched synthetic project metadata");
+    expect(await readFile(excluded, "utf8")).toBe("synthetic excluded text");
+    expect((await readdir(site.root)).filter((name) => name.startsWith("site-"))).toEqual(["site-news"]);
+  },
+  60_000,
+);
+
+test("create and doctor preserve a held private publication and its destination", async () => {
+  await using site = await fixture();
+  await site.manifest("");
+  await site.file("README", "template bytes");
+  await mkdir(site.destination);
+  const target = join(site.destination, "README");
+  await writeFile(target, "independent user bytes");
+  const before = await lstat(target, { bigint: true });
+  const runRoot = join(site.dataRoot, "template-runs", appIdentityKey("owner", site.destination));
+  await mkdir(runRoot, { recursive: true, mode: 0o700 });
+  const staged = join(runRoot, "file-stage", "0");
+  await mkdir(join(runRoot, "file-stage"), { mode: 0o700 });
+  await writeFile(staged, "independent staging bytes", { mode: 0o600 });
+  const journal = join(runRoot, "journal.json");
+  const checkpoint = { ref: "empty", modes: {}, emptyDirectories: [] };
+  const identity = { device: "1", inode: "2", birth: "3" };
+  const data = JSON.stringify({
+    version: 1,
+    data: {
+      runId: crypto.randomUUID(),
+      revision: 4,
+      destination: site.destination,
+      inputs: {
+        templateDigest: "1".repeat(64),
+        planDigest: "2".repeat(64),
+        answerDigest: "3".repeat(64),
+        mode: "new",
+      },
+      steps: [{ id: "files" }],
+      state: { phase: "running", checkpoint, keepFailed: false },
+      initial: checkpoint,
+      completed: [],
+      ownedResources: [],
+      notRestored: [],
+      publication: {
+        parent: identity,
+        root: { ...identity, inode: "4" },
+        staging: { ...identity, inode: "5" },
+        snapshot: { root: { ...identity, inode: "6" }, entries: [] },
+        files: [{ path: "README", identity: { ...identity, inode: "7" } }],
+      },
+    },
+  });
+  await writeFile(journal, data, { mode: 0o600 });
+
+  const create = await site.run(1, "create", "site-news", "--no-interactive");
+  expect(create.error).toMatchObject({
+    _tag: "TemplateRunStateError",
+    message: "This template publication is held for safety. No files were restored.",
+  });
+  const doctor = await runCaptured(
+    [...cli, "doctor", "--section", "template-runs", "--format=json"],
+    site.root,
+    site.env,
+  );
+  expect(doctor.exitCode, doctor.stderr).toBe(0);
+  expect(doctor.stdout).toContain("template-run-publication-held");
+  expect(doctor.stdout).not.toContain("Rerun the original");
+  expect(doctor.stdout).not.toContain("3".repeat(64));
+
+  const after = await lstat(target, { bigint: true });
+  expect(after.ino).toBe(before.ino);
+  expect(after.mtimeNs).toBe(before.mtimeNs);
+  expect(await readFile(target, "utf8")).toBe("independent user bytes");
+  expect(await readFile(staged, "utf8")).toBe("independent staging bytes");
+  expect(await readFile(journal, "utf8")).toBe(data);
+}, 60_000);
 
 test("explicit local create reports a pending file update and preserves the interrupted publication", async () => {
   await using site = await fixture();

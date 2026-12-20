@@ -153,6 +153,49 @@ const failedCapturedRun = Effect.fnUntraced(function* (journal: Handle) {
   yield* journal.settle(step.token, { kind: "step-failed" });
 });
 
+test("a held publication cannot issue a restore action or settle a receipt", () => {
+  const destination = AbsolutePath.make(join(tmpdir(), "synthetic"));
+  const checkpoint = { ref: "empty", modes: {}, emptyDirectories: [] };
+  const identity = { device: "1", inode: "2", birth: "3" };
+  const record: TemplateRunJournal = {
+    destination,
+    runId: crypto.randomUUID(),
+    revision: 4,
+    inputs,
+    steps: [{ id: "files" }],
+    state: { phase: "running", checkpoint, keepFailed: false },
+    initial: checkpoint,
+    ownedResources: [],
+    completed: [],
+    notRestored: [],
+    publication: {
+      parent: identity,
+      root: { ...identity, inode: "4" },
+      staging: { ...identity, inode: "5" },
+      snapshot: { root: { ...identity, inode: "6" }, entries: [] },
+      files: [{ path: "README", identity: { ...identity, inode: "7" } }],
+    },
+  };
+  for (const decision of [
+    planNext(record, { kind: "resume", inputs }),
+    planNext(
+      record,
+      { kind: "abort" },
+      {
+        observed: { runId: record.runId, revision: record.revision },
+        action: "restore-run",
+        drift: "unchanged",
+      },
+    ),
+    planReceipt(record, { kind: "step-completed", createdPaths: ["README"] }),
+  ]) {
+    expect(decision).toBeInstanceOf(TemplateRunStateError);
+    expect(decision).toMatchObject({
+      message: "This template publication is held for safety. No files were restored.",
+    });
+  }
+});
+
 test("canonical aliases compete for one owner-only journal before a destination exists", async () => {
   const { root, destination, path, run } = await fixture();
   const alias = join(root, "alias");
@@ -642,6 +685,11 @@ test("captures the requested checkpoint under the journal lock before claiming t
         expect(claimed.checkpoint.ref).toMatch(/^[a-f0-9]{40}$/u);
         expect(claimed.checkpoint.modes["managed.generated"]).toBeDefined();
         expect(claimed.checkpoint.modes["user.generated"]).toBeUndefined();
+        expect((yield* journal.read)?.initial?.exportScope).toEqual({
+          allowed: 0,
+          excluded: 1,
+          protected: 2,
+        });
         expect((yield* journal.read)?.state).toMatchObject({ checkpoint: claimed.checkpoint });
         expect((yield* Effect.result(journal.captureCheckpoint(request.observed, [])))._tag).toBe("Failure");
       }),
@@ -1061,7 +1109,14 @@ test("inspection rejects a stale journal revision and invalid retained metadata 
       });
       expect(yield* Effect.promise(() => treeFingerprint(path))).toEqual(wrongOwner);
 
-      const invalid = { ...state.checkpoint, modes: { ...state.checkpoint.modes, "extra.txt": 0o644 } };
+      const modes = { ...state.checkpoint.modes, "extra.txt": 0o644 };
+      const invalid = {
+        ...state.checkpoint,
+        modes,
+        ...(state.checkpoint.exportScope === undefined
+          ? {}
+          : { exportScope: { ...state.checkpoint.exportScope, protected: Object.keys(modes).length } }),
+      };
       for (const request of [resume, abort]) {
         const bad = JSON.stringify({
           ...changed,

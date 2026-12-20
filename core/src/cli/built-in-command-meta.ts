@@ -970,6 +970,9 @@ const RAW_BUILT_IN_COMMAND_META = [
       destination: Args.string({ description: "New or empty output directory.", ignoreStdin: true }),
     },
     flags: {
+      "inspect-checkpoint": Flags.boolean({
+        description: "Inspect the saved initial checkpoint for a destination without restoring files.",
+      }),
       describe: Flags.boolean({ description: "Show the template questions without applying it." }),
       "dry-run": Flags.boolean({ description: "Plan the output files without writing them." }),
       ...TEMPLATE_FLAGS,

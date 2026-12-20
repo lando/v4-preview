@@ -563,7 +563,15 @@ lando create 'https://github.com/your-team/starters.git@v1#site' demo --title=We
 
 `--dry-run` renders the files and checks the destination. Look at `result.source.commit` and `result.files` for the revision, paths, byte counts and SHA-256 digests. Neither preview writes to `demo`, though both can fetch and cache the repository. To apply exactly the revision you inspected, replace `v1` with the full commit. If you have a local copy of that template, compare the paths and digests in its preview using the same answers. Matching digests tell you the resulting files have the same bytes.
 
-If Lando reports an unfinished template run, leave its files and journal in place and choose another empty directory. Both `--dry-run` and creation stop before asking for answers. You can still use `--describe` to list the questions and output paths.
+If Lando reports an unfinished template run, leave its files and journal in place and choose another empty directory. Both `--dry-run` and creation stop before asking for answers. You can still use `--describe` to list the questions and output paths. If Lando holds a saved publication for safety, keep its staging data with the journal and destination. Use [`lando doctor --section template-runs`](../subsystems/doctor-walkthrough.mdx#find-saved-template-runs) to locate the journal.
+
+When an unfinished run has a saved initial checkpoint, inspect its captured paths and modes with:
+
+```sh
+lando create --inspect-checkpoint demo
+```
+
+Inspection verifies the saved tree. It leaves the destination, staging data and journal in place, and never returns file contents. If capture recorded export coverage, inspection reports captured entries withheld from export and excluded paths. A skipped directory counts as one excluded path. A verified tree alone does not authorize export. Paths absent from the listing may have been excluded from the checkpoint.
 
 ## Approve and write a Git template
 

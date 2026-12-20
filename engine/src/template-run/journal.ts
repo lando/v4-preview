@@ -11,7 +11,11 @@ import {
   canonicalMissingAppRoot,
   withAppMutationLock,
 } from "../operations/app-mutation-lock.ts";
-import { captureLockedTemplateCheckpoint, readLockedTemplateCheckpoint } from "./checkpoint.ts";
+import {
+  captureLockedTemplateCheckpoint,
+  listLockedTemplateCheckpoint,
+  readLockedTemplateCheckpoint,
+} from "./checkpoint.ts";
 import {
   type Change,
   type Checkpoint,
@@ -23,6 +27,7 @@ import {
   TEMPLATE_RUN_JOURNAL_VERSION,
   TemplateRunJournal,
   TemplateRunStateError,
+  heldPublicationError,
   newRun,
   planNext,
   planReceipt,
@@ -78,6 +83,8 @@ type InventoryEntry =
       readonly phase: TemplateRunJournal["state"]["phase"];
       readonly completedSteps: number;
       readonly totalSteps: number;
+      readonly publicationHeld?: true;
+      readonly hasInitialCheckpoint?: true;
     }
   | { readonly kind: "unreadable"; readonly path: string; readonly reason: string };
 
@@ -112,6 +119,8 @@ const inspectJournal = Effect.fnUntraced(function* (root: string, key: string) {
     phase: record.state.phase,
     completedSteps: record.completed.length,
     totalSteps: record.steps.length,
+    ...(record.initial === undefined ? {} : { hasInitialCheckpoint: true as const }),
+    ...(record.publication === undefined ? {} : { publicationHeld: true as const }),
   } as const;
 });
 
@@ -166,7 +175,9 @@ export const readTemplateRunInventory = Effect.fn("TemplateRun.readInventory")(f
 export const assertNoTemplateRun = Effect.fn("TemplateRun.assertNoRun")(function* (destination: string) {
   const canonical = AbsolutePath.make(yield* canonicalMissingAppRoot(destination));
   const bucket = yield* openJournal(appIdentityKey("owner", canonical));
-  if ((yield* bucket.get.pipe(mapFailures(journalFailure))) !== null)
+  const run = yield* bucket.get.pipe(mapFailures(journalFailure));
+  if (run?.publication !== undefined) return yield* heldPublicationError(canonical);
+  if (run !== null)
     return yield* new TemplateRunStateError({
       destination: canonical,
       message: "An unfinished template run owns this destination.",
@@ -436,6 +447,28 @@ class LockedTemplateRun {
       }),
     );
   }
+
+  readonly inspectInitialCheckpoint = Effect.fnUntraced(function* (this: LockedTemplateRun) {
+    const current = yield* this.read;
+    if ((yield* SynchronizedRef.get(this.session)).kind !== "open" || current?.initial === undefined)
+      return yield* new TemplateRunStateError({
+        destination: this.destination,
+        message: "This destination has no retained initial template checkpoint to inspect.",
+        remediation: "Check the destination and keep any existing journal and snapshot in place.",
+      });
+    const entries = yield* listLockedTemplateCheckpoint(this.destination, this.bucket.path, current.initial);
+    return {
+      inspection: "verified" as const,
+      destination: this.destination,
+      phase: current.state.phase,
+      entries,
+      emptyDirectories: current.initial.emptyDirectories,
+      exportScope:
+        current.initial.exportScope === undefined
+          ? { status: "unrecorded" as const }
+          : { status: "inspection-only" as const, ...current.initial.exportScope },
+    };
+  });
 
   settle(token: ReceiptToken, receipt: EffectReceipt) {
     return SynchronizedRef.modifyEffect(this.session, (session) =>

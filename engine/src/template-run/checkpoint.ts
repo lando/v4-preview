@@ -1,6 +1,10 @@
 import { lstat, mkdir, realpath, rmdir } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { captureCheckpointTree, inspectCheckpointRecovery } from "@lando/git/checkpoint";
+import {
+  captureCheckpointTree,
+  inspectCheckpointRecovery,
+  readCheckpointManifest,
+} from "@lando/git/checkpoint";
 import { isPathWithin } from "@lando/paths";
 import type { AbsolutePath } from "@lando/sdk/schema";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
@@ -99,6 +103,45 @@ export const captureLockedTemplateCheckpoint = Effect.fnUntraced(function* (
   );
 });
 
+const verifiedSnapshotDirectory = async (
+  destination: AbsolutePath,
+  journalPath: AbsolutePath,
+  access: typeof PrivateFileAccessService.Service,
+) => {
+  const runRoot = dirname(journalPath);
+  const gitdir = snapshotPath(runRoot);
+  if (isPathWithin(destination, runRoot) || isPathWithin(runRoot, destination))
+    throw new Error("The retained checkpoint is not outside the destination.");
+  await checkedDirectory(runRoot);
+  const info = await checkedDirectory(gitdir);
+  await verifyAccess(gitdir, info, access);
+  return gitdir;
+};
+
+const checkpointReadError = (destination: AbsolutePath) =>
+  new TemplateRunStateError({
+    destination,
+    message: "The retained template checkpoint could not be read safely.",
+    remediation:
+      "Preserve the destination, journal and snapshot. Check the retained snapshot and its access.",
+  });
+
+export const listLockedTemplateCheckpoint = Effect.fnUntraced(function* (
+  destination: AbsolutePath,
+  journalPath: AbsolutePath,
+  checkpoint: Checkpoint,
+) {
+  const access = yield* PrivateFileAccessService;
+  return yield* checkpointOperation(
+    async (signal) => {
+      const gitdir = await verifiedSnapshotDirectory(destination, journalPath, access);
+      const entries = await readCheckpointManifest({ root: destination, gitdir, checkpoint, signal });
+      return entries.map(({ kind, path, mode }) => ({ kind, path, mode }));
+    },
+    () => checkpointReadError(destination),
+  );
+});
+
 export const readLockedTemplateCheckpoint = Effect.fnUntraced(function* (
   destination: AbsolutePath,
   journalPath: AbsolutePath,
@@ -107,22 +150,10 @@ export const readLockedTemplateCheckpoint = Effect.fnUntraced(function* (
   const access = yield* PrivateFileAccessService;
   return yield* checkpointOperation(
     async (signal) => {
-      const runRoot = dirname(journalPath);
-      const gitdir = snapshotPath(runRoot);
-      if (isPathWithin(destination, runRoot) || isPathWithin(gitdir, destination))
-        throw new Error("The retained checkpoint is not outside the destination.");
-      await checkedDirectory(runRoot);
-      const info = await checkedDirectory(gitdir);
-      await verifyAccess(gitdir, info, access);
+      const gitdir = await verifiedSnapshotDirectory(destination, journalPath, access);
       signal.throwIfAborted();
       return await inspectCheckpointRecovery({ root: destination, gitdir, checkpoint, signal });
     },
-    () =>
-      new TemplateRunStateError({
-        destination,
-        message: "The retained template checkpoint could not be read safely.",
-        remediation:
-          "Preserve the destination, journal and snapshot. Check the retained snapshot and its access.",
-      }),
+    () => checkpointReadError(destination),
   );
 });

@@ -61,6 +61,11 @@ test("captures ordinary and managed ignored files without using the project's Gi
   expect(new TextDecoder().decode(captured.blob)).toBe("captured\n");
   expect(observed.checkpoint.emptyDirectories).toEqual(["empty"]);
   expect(observed.excluded).toEqual(["cache/other.txt", "nested", "other.ignored"]);
+  expect(observed.checkpoint.exportScope).toEqual({
+    allowed: 0,
+    excluded: 3,
+    protected: 5,
+  });
   const manifest = await readCheckpointManifest({ root, gitdir, checkpoint: observed.checkpoint });
   expect(manifest.map(({ path }) => path)).toEqual([
     ".gitignore",

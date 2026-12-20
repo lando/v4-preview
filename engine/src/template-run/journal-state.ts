@@ -36,11 +36,24 @@ export type RunInputs = typeof RunInputs.Type;
 const PlannedStep = closedStruct({ id: Identifier, group: Schema.optionalKey(Identifier) });
 export type PlannedStep = typeof PlannedStep.Type;
 
+const ExportScope = closedStruct({
+  allowed: Schema.Literal(0),
+  excluded: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+  protected: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+});
+
 const Checkpoint = closedStruct({
   ref: Identifier,
   modes: Schema.Record(ProjectPath, Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 0o7777 }))),
   emptyDirectories: Schema.Array(ProjectPath),
-});
+  exportScope: Schema.optionalKey(ExportScope),
+}).check(
+  Schema.makeFilter(
+    ({ modes, exportScope }) =>
+      exportScope === undefined || exportScope.protected === Object.keys(modes).length,
+    { expected: "all captured entries covered by the inspection-only scope" },
+  ),
+);
 export type Checkpoint = typeof Checkpoint.Type;
 
 const CompletedStep = closedStruct({ checkpoint: Checkpoint, createdPaths: Schema.Array(ProjectPath) });
@@ -84,6 +97,40 @@ const JournalState = Schema.Union([
 type JournalState = typeof JournalState.Type;
 type Phase = JournalState["phase"];
 
+// Decode the private proof record for inspection only. It grants no mutation authority.
+const NativeIdentity = closedStruct({
+  device: Schema.String.check(Schema.isPattern(/^(0|[1-9][0-9]*)$/u)),
+  inode: Schema.String.check(Schema.isPattern(/^[1-9][0-9]*$/u)),
+  birth: Schema.String.check(Schema.isPattern(/^[1-9][0-9]*$/u)),
+});
+const PublicationName = Schema.String.check(
+  Schema.isPattern(/^(?!\.{1,2}$)(?!\.git$)[^/\\:\p{Cc}\p{Cf}]+$/iu),
+);
+const FilePublication = closedStruct({
+  parent: NativeIdentity,
+  root: Schema.optionalKey(NativeIdentity),
+  staging: Schema.optionalKey(NativeIdentity),
+  snapshot: Schema.optionalKey(
+    closedStruct({
+      root: NativeIdentity,
+      entries: Schema.Array(
+        closedStruct({
+          path: ProjectPath,
+          identity: NativeIdentity,
+          kind: Schema.Literals(["file", "directory"]),
+          modified: Schema.optionalKey(Schema.String),
+        }),
+      ),
+    }),
+  ),
+  files: Schema.Array(
+    closedStruct({
+      path: PublicationName,
+      identity: Schema.optionalKey(NativeIdentity),
+    }),
+  ),
+});
+
 const JournalFields = closedStruct({
   runId: Schema.String.check(Schema.isUUID()),
   revision: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
@@ -95,6 +142,7 @@ const JournalFields = closedStruct({
   initial: Schema.optionalKey(Checkpoint),
   ownedResources: Schema.Array(Resource),
   notRestored: Schema.Array(ProjectPath),
+  publication: Schema.optionalKey(FilePublication),
 });
 const rewindIndex = (steps: readonly PlannedStep[], failedIndex: number): number => {
   const group = steps[failedIndex]?.group;
@@ -103,6 +151,8 @@ const rewindIndex = (steps: readonly PlannedStep[], failedIndex: number): number
 
 const sameCheckpoint = (a: Checkpoint, b: Checkpoint): boolean =>
   a.ref === b.ref &&
+  a.exportScope?.excluded === b.exportScope?.excluded &&
+  a.exportScope?.protected === b.exportScope?.protected &&
   a.emptyDirectories.length === b.emptyDirectories.length &&
   a.emptyDirectories.every((path, index) => path === b.emptyDirectories[index]) &&
   Object.keys(a.modes).length === Object.keys(b.modes).length &&
@@ -113,6 +163,20 @@ const resourceKey = ({ kind, ref }: Resource): string => `${kind}:${ref}`;
 const consistentJournal = (run: typeof JournalFields.Type): boolean => {
   const { state, steps, revision } = run;
   const cursor = run.completed.length;
+  const publication = run.publication;
+  if (publication !== undefined) {
+    const { root, staging, snapshot, files } = publication;
+    if (
+      run.inputs.mode !== "new" ||
+      steps.length !== 1 ||
+      steps[0]?.id !== "files" ||
+      files.length === 0 ||
+      new Set(files.map(({ path }) => path)).size !== files.length ||
+      (root === undefined && (staging !== undefined || snapshot !== undefined)) ||
+      (staging === undefined && files.some(({ identity }) => identity !== undefined))
+    )
+      return false;
+  }
   if (new Set(steps.map(({ id }) => id)).size !== steps.length || cursor > steps.length) return false;
   if (run.inputs.mode === "add" && run.ownedResources.length > 0) return false;
   if (new Set(run.ownedResources.map(resourceKey)).size !== run.ownedResources.length) return false;
@@ -122,7 +186,9 @@ const consistentJournal = (run: typeof JournalFields.Type): boolean => {
     if (cursor > 0 || run.ownedResources.length > 0 || run.notRestored.length > 0) return false;
     switch (state.phase) {
       case "planned":
-        return revision === 0;
+        return run.publication === undefined
+          ? revision === 0
+          : revision === (run.publication.root === undefined ? 0 : 1);
       case "completed":
         return revision === 1 && steps.length === 0;
       case "aborting":
@@ -205,6 +271,13 @@ export class TemplateRunStateError extends Schema.TaggedError<TemplateRunStateEr
   "TemplateRunStateError",
   { destination: AbsolutePath, message: Schema.String, remediation: Schema.String },
 ) {}
+
+export const heldPublicationError = (destination: AbsolutePath) =>
+  new TemplateRunStateError({
+    destination,
+    message: "This template publication is held for safety. No files were restored.",
+    remediation: "Keep the destination, staging data and journal together.",
+  });
 
 export const runError = (destination: AbsolutePath, message: string) =>
   new TemplateRunStateError({
@@ -339,6 +412,7 @@ export const planNext = (
   evidence?: DriftEvidence,
 ): Decision | TemplateRunStateError => {
   if (run === null) return { action: { kind: request.kind === "resume" ? "start" : "no-run" } };
+  if (run.publication !== undefined) return heldPublicationError(run.destination);
   const current = run.state;
   if (current.phase === "completed" || current.phase === "aborted")
     return { action: { kind: "cleanup", outcome: current.phase } };
@@ -424,6 +498,7 @@ export const planReceipt = (
   run: TemplateRunJournal,
   receipt: EffectReceipt,
 ): Change | TemplateRunStateError => {
+  if (run.publication !== undefined) return heldPublicationError(run.destination);
   const current = run.state;
   if (current.phase === "running" && (receipt.kind === "step-completed" || receipt.kind === "step-failed")) {
     const reported = receipt.ownedResources ?? [];

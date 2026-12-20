@@ -1,7 +1,7 @@
 import { homedir } from "node:os";
 import { basename, resolve } from "node:path";
 import { canonicalMissingAppRoot } from "@lando/engine/operations/app-mutation-lock";
-import { assertNoTemplateRun } from "@lando/engine/template-run/journal";
+import { assertNoTemplateRun, withTemplateRunJournal } from "@lando/engine/template-run/journal";
 import { CORE_VERSION } from "@lando/engine/version";
 import { satisfiesRange } from "@lando/landofile/version-constraint";
 import { parseLocalSourceLocator } from "@lando/scaffold/local-source-locator";
@@ -108,7 +108,29 @@ const CreateResult = Schema.Struct({
   ),
 });
 const ResultSchema = Schema.Union([Description, CreateResult]);
-const CreateCommandResult = Schema.Union([Description, CreateResult, GitCreateResult]);
+const CheckpointInspection = Schema.Struct({
+  inspection: Schema.Literal("verified"),
+  destination: Schema.String,
+  phase: Schema.String,
+  entries: Schema.Array(
+    Schema.Struct({
+      kind: Schema.Literals(["file", "directory"]),
+      path: Schema.String,
+      mode: Schema.Number,
+    }),
+  ),
+  emptyDirectories: Schema.Array(Schema.String),
+  exportScope: Schema.Union([
+    Schema.Struct({ status: Schema.Literal("unrecorded") }),
+    Schema.Struct({
+      status: Schema.Literal("inspection-only"),
+      allowed: Schema.Literal(0),
+      excluded: Schema.Number,
+      protected: Schema.Number,
+    }),
+  ]),
+});
+const CreateCommandResult = Schema.Union([Description, CreateResult, GitCreateResult, CheckpointInspection]);
 const templateCatalog = Effect.fnUntraced(function* (indexUrl: string | undefined) {
   const { listBundledTemplates } = yield* Effect.promise(() => import("@lando/scaffold/bundled-templates"));
   const bundled = listBundledTemplates();
@@ -262,6 +284,7 @@ const resolveDestination = Effect.fnUntraced(function* (
     const result = yield* inspect(resolve(cwd, suppliedPath ?? "."));
     if (result.conflictPath === undefined) return result;
     if (onOccupied === "report-pending-update") {
+      yield* assertNoTemplateRun(result.destination);
       const batches = yield* templateBatches();
       // Unreadable private state leaves the ordinary occupancy diagnostic in place.
       const journal = yield* batches.readJournal(result.destination).pipe(Effect.orElseSucceed(() => null));
@@ -595,12 +618,13 @@ const routeTemplate = Effect.fnUntraced(function* (
   });
 });
 
+const TemplateDescriptionResult = Schema.Union([Description, CreateResult, GitCreateResult]);
 const templateSpec = (
   id: "meta:templates:describe" | "meta:templates:validate",
   operation: "describe" | "validate",
-): LandoCommandSpec<typeof CreateCommandResult.Type> => ({
+): LandoCommandSpec<typeof TemplateDescriptionResult.Type> => ({
   ...builtInMeta(id),
-  resultSchema: CreateCommandResult,
+  resultSchema: TemplateDescriptionResult,
   run: (input) => routeTemplate(input, operation).pipe(Effect.scoped),
   render: (result, _input, ctx) => ("status" in result ? renderGitCreateResult(result, ctx) : render(result)),
 });
@@ -610,6 +634,32 @@ export const createSpec: LandoCommandSpec<typeof CreateCommandResult.Type> = {
   run: Effect.fn("CreateCommand.run")(function* (input: unknown) {
     const options = request(input);
     const { flags } = options;
+    if (flags["inspect-checkpoint"] === true) {
+      if (
+        !options.ref ||
+        options.tokens.length > 0 ||
+        flags.describe ||
+        flags["dry-run"] ||
+        flags.add ||
+        flags.trust ||
+        flags.yes ||
+        flags.answer !== undefined ||
+        flags.answers !== undefined
+      ) {
+        return yield* new CommandInputValidationError({
+          target: "apps:create",
+          kind: "flag",
+          field: "inspect-checkpoint",
+          reason: "conflict",
+          message: "Pass one destination and no template or execution options when inspecting a checkpoint.",
+          remediation: "Run lando create --inspect-checkpoint <destination>.",
+        });
+      }
+      const { cwd } = yield* CliInvocation;
+      return yield* withTemplateRunJournal(resolve(cwd, options.ref), (journal) =>
+        journal.inspectInitialCheckpoint(),
+      );
+    }
     if (flags.describe === true && flags["dry-run"] === true)
       return yield* new CommandInputValidationError({
         target: "apps:create",
@@ -621,7 +671,20 @@ export const createSpec: LandoCommandSpec<typeof CreateCommandResult.Type> = {
       });
     return yield* routeTemplate(input, "create");
   }, Effect.scoped),
-  render: (result, _input, ctx) => ("status" in result ? renderGitCreateResult(result, ctx) : render(result)),
+  render: (result, _input, ctx) => {
+    if ("inspection" in result) {
+      const heading = `Verified initial checkpoint for ${escapeDiagnosticText(result.destination)} (run phase ${result.phase})`;
+      const lines = result.entries.map(
+        ({ kind, path, mode }) => `  ${mode.toString(8).padStart(4, "0")}  ${kind}  ${path}`,
+      );
+      const coverage =
+        result.exportScope.status === "unrecorded"
+          ? "Export authorization was not recorded for this checkpoint."
+          : `Export authorization covers 0 entries. Capture excluded ${result.exportScope.excluded} and withheld ${result.exportScope.protected} from export.`;
+      return [heading, ...lines, coverage, "Inspection did not restore or export any files."].join("\n");
+    }
+    return "status" in result ? renderGitCreateResult(result, ctx) : render(result);
+  },
 };
 export const describeSpec = templateSpec("meta:templates:describe", "describe");
 export const validateSpec = templateSpec("meta:templates:validate", "validate");

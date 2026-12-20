@@ -196,7 +196,20 @@ export const captureCheckpointTree = async ({
   if (!hasProject && (await exists(project)))
     throw new Error("Checkpoint destination appeared while capturing.");
   signal?.throwIfAborted();
-  return { checkpoint: { ref, modes, emptyDirectories }, excluded };
+  // Capture has no disclosure grant. Preserve that decision with the observed coverage.
+  return {
+    checkpoint: {
+      ref,
+      modes,
+      emptyDirectories,
+      exportScope: {
+        allowed: 0 as const,
+        excluded: excluded.length,
+        protected: Object.keys(modes).length,
+      },
+    },
+    excluded,
+  };
 };
 
 type CheckpointMetadata = {
