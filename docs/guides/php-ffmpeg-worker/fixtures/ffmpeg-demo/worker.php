@@ -9,6 +9,7 @@ $base = __DIR__ . '/var';
 $stop = false;
 pcntl_async_signals(true);
 pcntl_signal(SIGTERM, function () use (&$stop): void {
+    echo "stopping after the current job\n";
     $stop = true;
 });
 
@@ -20,7 +21,7 @@ function save_job(string $file, array $job): void
 
 function run(array $command): bool
 {
-    $process = proc_open($command, [1 => ['file', '/dev/null', 'w'], 2 => ['pipe', 'w']], $pipes);
+    $process = proc_open($command, [0 => ['file', '/dev/null', 'r'], 1 => ['file', '/dev/null', 'w'], 2 => ['pipe', 'w']], $pipes);
     if (!is_resource($process)) {
         return false;
     }
@@ -56,12 +57,14 @@ while (!$stop) {
         $input = dirname($base) . '/' . $job['source'];
         $video = "var/outputs/$id.mp4";
         $poster = "var/outputs/$id.jpg";
-        $ok = run(['ffmpeg', '-y', '-i', $input, '-vf', 'scale=160:120', '-movflags', '+faststart', dirname($base) . "/$video"])
-            && run(['ffmpeg', '-y', '-i', $input, '-frames:v', '1', dirname($base) . "/$poster"]);
+        $ok = run(['ffmpeg', '-v', 'error', '-y', '-i', $input, '-vf', 'scale=160:120', '-movflags', '+faststart', dirname($base) . "/$video"])
+            && run(['ffmpeg', '-v', 'error', '-y', '-i', $input, '-frames:v', '1', dirname($base) . "/$poster"]);
 
         if ($ok) {
             $job['status'] = 'done';
             $job['outputs'] = ['video' => $video, 'poster' => $poster];
+        } elseif ($stop) {
+            $job['status'] = 'queued';
         } else {
             $job['status'] = 'failed';
         }

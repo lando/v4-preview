@@ -30,7 +30,7 @@ if ($file === null || $file['error'] !== UPLOAD_ERR_OK) {
     respond(400, ['error' => 'upload failed', 'code' => $file['error'] ?? UPLOAD_ERR_NO_FILE]);
 }
 
-foreach (['uploads', 'jobs', 'outputs'] as $dir) {
+foreach (['uploads', 'jobs'] as $dir) {
     if (!is_dir("$base/$dir") && !mkdir("$base/$dir", 0775, true) && !is_dir("$base/$dir")) {
         respond(500, ['error' => "cannot create var/$dir"]);
     }
