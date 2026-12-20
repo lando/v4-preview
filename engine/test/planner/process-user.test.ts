@@ -180,7 +180,7 @@ describe("planned process user", () => {
     );
     const defaultJob = app.services[ServiceName.make("defaultuser-prepare")];
     expect(defaultJob?.user).toBe("1000:1000");
-    expect(defaultJob?.processUser).toEqual({ source: "user", user: "1000:1000" });
+    expect(defaultJob?.processUser).toEqual({ source: "project-user", user: "1000:1000" });
     const rootJob = app.services[ServiceName.make("rootstep-prepare")];
     expect(rootJob?.user).toBe("root");
     expect(rootJob?.processUser).toEqual({ source: "user", user: "root" });
