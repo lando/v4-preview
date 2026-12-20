@@ -253,7 +253,12 @@ test("rejects inconsistent metadata, missing objects, and mismatched tree or blo
     oid: tool.oid,
   };
   const duplicateRef = await git.writeTree({ fs, gitdir, tree: [duplicate, duplicate] });
-  await complain({ ref: duplicateRef, modes: { tool: toolMode }, emptyDirectories: [] });
+  await complain({
+    ref: duplicateRef,
+    modes: { tool: toolMode },
+    emptyDirectories: [],
+    exportScope: { allowed: 0, excluded: 0, protected: 1 },
+  });
 
   const other = await git.writeBlob({ fs, gitdir, blob: new TextEncoder().encode("different fixture") });
   const mismatched = await fs.readFile(objectPath(other));
