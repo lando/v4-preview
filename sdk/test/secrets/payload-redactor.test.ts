@@ -24,6 +24,18 @@ describe("payload byte redaction", () => {
     }
   });
 
+  test("a held prefix survives the caller reusing its Buffer before the next write", () => {
+    const redactor = createPayloadRedactor(() => ["split-secret"]);
+    const chunk = Buffer.from("split-");
+
+    const first = redactor.write(chunk);
+    chunk.fill(0x41);
+    const rest = [redactor.write(encoder.encode("secret")), redactor.flush()];
+
+    expect(decode(first)).toBe("");
+    expect(rest.map(decode).join("")).toBe(REDACTED);
+  });
+
   test.each(["x", "\u00a0", "/", "[redacted]"])(
     "raw left context survives empty writes and registrations: %s",
     (prefix) => {
