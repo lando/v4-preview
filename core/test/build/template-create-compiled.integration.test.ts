@@ -13,7 +13,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { captureCheckpointTree } from "@lando/git/checkpoint";
 import { BATCH_JOURNAL_KEY } from "@lando/managed-file/batch-journal";
 import { managedStateDirForRoot } from "@lando/managed-file/publish";
@@ -1797,12 +1797,24 @@ describe.skipIf(suppliedBinary === undefined)("bundled template selection in the
 
 test
   .skipIf(process.platform === "win32")
-  .each(["accept", "editor failure", "default no", "no with --yes", "yaml", "json"] as const)(
+  .each([
+    "accept",
+    "editor failure",
+    "default no",
+    "no with --yes",
+    "yaml",
+    "json",
+    "redirected accept",
+    "redirected default no",
+    "plain pipes",
+  ] as const)(
   "local editor questions require consent and clean up their buffer (%s)",
   async (mode) => {
     const failed = mode === "editor failure";
     const machine = mode === "yaml" || mode === "json";
-    const decline = mode === "default no" || mode === "no with --yes";
+    const defaultNo = mode === "default no" || mode === "redirected default no";
+    const decline = defaultNo || mode === "no with --yes";
+    const redirected = mode === "redirected accept" || mode === "redirected default no";
     await using site = await fixture();
     await site.manifest(`questions:
   - name: notes
@@ -1813,10 +1825,11 @@ test
     await site.file("README.md.tmpl", "{{ answers.notes }}");
     const editor = join(site.root, "test-editor");
     const receipt = join(site.root, "editor-buffer-path");
+    const resultFile = join(site.root, "create-result");
     await writeFile(
       editor,
       '#!/bin/sh\nset -eu\ntest "$PWD" = "$EXPECTED_CWD"\ntest ! -e site-news\n' +
-        'printf "%s" "$1" > "$EDITOR_RECEIPT"\nif [ "$EDITOR_FAIL" = 1 ]; then exit 7; fi\nprintf "first line\\nsecond line\\n" > "$1"\n',
+        'printf "%s" "$1" > "$EDITOR_RECEIPT"\nprintf "inert editor chrome\\n"\nif [ "$EDITOR_FAIL" = 1 ]; then exit 7; fi\nprintf "first line\\nsecond line\\n" > "$1"\n',
     );
     await chmod(editor, 0o700);
     const env = {
@@ -1824,6 +1837,7 @@ test
       LANDO_NO_OPENTUI_PROMPTS: "1",
       VISUAL: editor,
       EDITOR_RECEIPT: receipt,
+      EDITOR_RESULT: resultFile,
       EXPECTED_CWD: site.root,
       EDITOR_FAIL: failed ? "1" : "0",
     };
@@ -1836,12 +1850,26 @@ test
     expect(preview.exitCode, preview.stderr).toBe(0);
     await expect(lstat(receipt)).rejects.toMatchObject({ code: "ENOENT" });
     await expect(lstat(site.destination)).rejects.toMatchObject({ code: "ENOENT" });
+    if (mode === "plain pipes") {
+      const result = await runCaptured([...cli, ...args, "--yes"], site.root, env);
+      expect(result.exitCode, result.stderr).toBe(0);
+      expect(result.stdout + result.stderr).not.toContain("Open your configured editor");
+      await expect(lstat(receipt)).rejects.toMatchObject({ code: "ENOENT" });
+      expect(await readFile(join(site.destination, "README.md"), "utf8")).toBe("machine-default");
+      return;
+    }
     let output = "";
     let confirmed = false;
     let fellBack = false;
     const outputFlags = mode === "yaml" ? ["--format=yaml"] : mode === "json" ? ["--format=json"] : [];
+    const command = [
+      ...cli,
+      ...args,
+      ...(machine || mode === "no with --yes" ? ["--yes"] : []),
+      ...outputFlags,
+    ];
     const proc = Bun.spawn({
-      cmd: [...cli, ...args, ...(machine || mode === "no with --yes" ? ["--yes"] : []), ...outputFlags],
+      cmd: redirected ? ["sh", "-c", 'exec "$@" > "$EDITOR_RESULT"', "redirect-result", ...command] : command,
       cwd: site.root,
       env,
       terminal: {
@@ -1851,7 +1879,7 @@ test
           output += new TextDecoder().decode(data);
           if (!confirmed && output.includes("Open your configured editor")) {
             confirmed = true;
-            terminal.write(mode === "default no" ? "\n" : decline || machine ? "n\n" : "y\n");
+            terminal.write(defaultNo ? "\n" : decline || machine ? "n\n" : "y\n");
           }
           if (
             !fellBack &&
@@ -1872,12 +1900,19 @@ test
       proc.terminal?.close();
     }
     expect(confirmed, output).toBe(!machine);
+    if (redirected) {
+      const result = await readFile(resultFile, "utf8");
+      expect(result).toContain("Applied");
+      expect(result).not.toContain("inert editor chrome");
+      expect(result).not.toContain("Open your configured editor");
+      expect(output.includes("inert editor chrome")).toBe(!decline);
+    }
     expect(await Bun.file(join(site.destination, "README.md")).exists(), output).toBe(true);
     expect(fellBack).toBe(failed || decline);
     if (decline || machine) await expect(lstat(receipt)).rejects.toMatchObject({ code: "ENOENT" });
     else {
       const buffer = await readFile(receipt, "utf8");
-      await expect(lstat(buffer)).rejects.toMatchObject({ code: "ENOENT" });
+      await expect(lstat(dirname(buffer))).rejects.toMatchObject({ code: "ENOENT" });
     }
     expect(await readFile(join(site.destination, "README.md"), "utf8")).toBe(
       machine ? "machine-default" : failed || decline ? "fallback" : "first line\nsecond line\n",

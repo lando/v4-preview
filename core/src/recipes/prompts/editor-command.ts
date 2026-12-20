@@ -31,9 +31,8 @@ export interface EditorSpawner {
 const EDITOR_TERMINATION_GRACE_MS = 1_000;
 
 /**
- * Default editor spawner: inherits the parent stdio so an interactive
- * editor (vim, nano, …) drives the terminal directly. Mirrors the
- * `ProcessRunner` spawn seam but keeps stdio attached to the TTY.
+ * Default editor spawner: uses the prompt terminal for editor output.
+ * Keep the command's stdout available for its result, including when redirected.
  */
 export const defaultEditorSpawner: EditorSpawner = {
   spawn: async ({ cmd, args, cwd, signal }) => {
@@ -42,7 +41,7 @@ export const defaultEditorSpawner: EditorSpawner = {
       cmd: [cmd, ...args],
       cwd,
       stdin: "inherit",
-      stdout: "inherit",
+      stdout: 2,
       stderr: "inherit",
     });
     const running = () => proc.exitCode === null && proc.signalCode === null;
