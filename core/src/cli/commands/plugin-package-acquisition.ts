@@ -16,7 +16,7 @@ import type { PluginAddOptions } from "./plugin-add-options";
 import { type PluginGitLocator, acquireGitPlugin } from "./plugin-git";
 
 export const ensurePluginsRoot = async (root: string): Promise<void> => {
-  await mkdir(root, { recursive: true });
+  await mkdir(root, { recursive: true, mode: 0o755 });
   const path = join(root, "package.json");
   if (!existsSync(path))
     await writeFile(
@@ -85,7 +85,7 @@ export const acquirePluginPackage = Effect.fn("PluginAdd.acquirePackage")(functi
   const stage = Effect.fnUntraced(function* (source: string, parent: string, targetDir: string) {
     const stagingRoot = yield* Effect.tryPromise({
       try: async () => {
-        await mkdir(parent, { recursive: true });
+        await mkdir(parent, { recursive: true, mode: 0o755 });
         return mkdtemp(join(parent, ".staging-"));
       },
       catch: (cause) => failure("extract", cause),

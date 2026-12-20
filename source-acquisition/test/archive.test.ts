@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { access, readFile, readdir, writeFile } from "node:fs/promises";
+import { access, readFile, readdir, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Effect } from "effect";
 import { withTestSources } from "../src/testing.ts";
@@ -153,4 +153,33 @@ describe("source-acquisition archive", () => {
       }),
     );
   });
+
+  test.skipIf(process.platform === "win32")(
+    "extracted member directories carry no group or other write under a permissive umask",
+    async () => {
+      const archive = makeFakeArchiveTransport();
+      const bytes = makeTarGz([
+        { name: "explicit/", bytes: new Uint8Array(), typeflag: 53 },
+        { name: "implied/nested/file.txt", bytes: new TextEncoder().encode("x") },
+      ]);
+      const sha256 = sha256Of(bytes);
+      const url = "https://example.test/modes.tgz";
+      archive.set(url, bytes);
+      const previousUmask = process.umask(0o002);
+      try {
+        await withTestSources({ archive: archive.transport }, ({ session }) =>
+          Effect.gen(function* () {
+            const { root } = yield* session.acquireArchive({ url, sha256 });
+            for (const directory of ["explicit", "implied", "implied/nested"]) {
+              const info = yield* Effect.promise(() => stat(join(root, directory)));
+              expect(info.isDirectory()).toBe(true);
+              expect(info.mode & 0o022).toBe(0);
+            }
+          }),
+        );
+      } finally {
+        process.umask(previousUmask);
+      }
+    },
+  );
 });

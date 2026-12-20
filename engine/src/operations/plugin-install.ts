@@ -197,7 +197,7 @@ export const finalizePluginInstall = Effect.fn("AppOperation.finalizePluginInsta
               let parent = options.pluginsRoot;
               for (const part of options.entry.name.split("/")) {
                 parent = join(parent, part);
-                await mkdir(parent).catch((cause: unknown) => {
+                await mkdir(parent, { mode: 0o755 }).catch((cause: unknown) => {
                   if (!isErrnoCode(cause, "EEXIST")) throw cause;
                 });
                 if (!(await lstat(parent)).isDirectory()) throw new Error("Unsafe Git plugin destination.");

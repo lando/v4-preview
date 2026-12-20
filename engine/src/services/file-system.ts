@@ -1,4 +1,4 @@
-import { appendFile, lstat as nodeLstat, rename } from "node:fs/promises";
+import { appendFile, lstat as nodeLstat, mkdir as nodeMkdir, rename } from "node:fs/promises";
 import { FileIoError, FileNotFoundError, FilePermissionError } from "@lando/sdk/errors";
 import { type FileStat, FileSystem, type FileSystemError } from "@lando/sdk/services";
 import { writeFileAtomic } from "@lando/state-store/atomic";
@@ -138,9 +138,7 @@ const lstat = async (path: string): Promise<FileStat> => {
 };
 
 const mkdir = async (path: string): Promise<void> => {
-  const marker = joinPath(path, `.lando-mkdir-${crypto.randomUUID()}`);
-  await Bun.write(marker, "");
-  await Bun.file(marker).delete();
+  await nodeMkdir(path, { recursive: true, mode: 0o755 });
 };
 
 const readDir = async (path: string): Promise<ReadonlyArray<string>> => {
