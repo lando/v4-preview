@@ -17,6 +17,9 @@ const Reply = Schema.Struct({
   tree: Schema.String,
   device: Schema.String,
   inode: Schema.String,
+  outputDevice: Schema.optionalKey(Schema.String),
+  outputInode: Schema.optionalKey(Schema.String),
+  outputChange: Schema.optionalKey(Schema.String),
 });
 const decodeReply = Schema.decodeUnknownSync(Reply);
 

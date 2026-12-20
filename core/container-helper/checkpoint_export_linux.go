@@ -62,13 +62,16 @@ type exportPayloadEntry struct {
 }
 
 type exportReply struct {
-	Kind     string `json:"kind"`
-	Location string `json:"location,omitempty"`
-	RunID    string `json:"runId,omitempty"`
-	Revision uint64 `json:"revision"`
-	Tree     string `json:"tree,omitempty"`
-	Device   string `json:"device,omitempty"`
-	Inode    string `json:"inode,omitempty"`
+	Kind         string `json:"kind"`
+	Location     string `json:"location,omitempty"`
+	RunID        string `json:"runId,omitempty"`
+	Revision     uint64 `json:"revision"`
+	Tree         string `json:"tree,omitempty"`
+	Device       string `json:"device,omitempty"`
+	Inode        string `json:"inode,omitempty"`
+	OutputDevice string `json:"outputDevice,omitempty"`
+	OutputInode  string `json:"outputInode,omitempty"`
+	OutputChange string `json:"outputChange,omitempty"`
 }
 
 func exportReadFrame(reader *bufio.Reader, limit int, target any) error {
@@ -162,8 +165,8 @@ func exportLayout(p exportIdentities, readOnly bool) (syscall.Stat_t, error) {
 	if exportRootOwned(exportRoot) != nil {
 		return empty, errExport
 	}
-	if _, err := exportDir(filepath.Dir(exportSocket), p.BrokerUID); err != nil {
-		return empty, err
+	if socketDir, err := exportDir(filepath.Dir(exportSocket), p.BrokerUID); err != nil || socketDir.Gid != p.ReaderGID {
+		return empty, errExport
 	}
 	store, err := exportDir(exportStore, p.BrokerUID)
 	if err != nil {
@@ -192,8 +195,17 @@ func (r exportIntent) valid() bool {
 	return exportName.MatchString(r.Folder) && exportRunID.MatchString(r.RunID) && exportTree.MatchString(r.Tree) && r.Revision <= (1<<53)-1
 }
 func (r exportIntent) result(kind string, directory syscall.Stat_t) exportReply {
-	return exportReply{kind, filepath.Join(exportParent, r.Folder), r.RunID, r.Revision, r.Tree,
-		fmt.Sprint(directory.Dev), fmt.Sprint(directory.Ino)}
+	return exportReply{
+		Kind: kind, Location: filepath.Join(exportParent, r.Folder), RunID: r.RunID,
+		Revision: r.Revision, Tree: r.Tree, Device: fmt.Sprint(directory.Dev), Inode: fmt.Sprint(directory.Ino),
+	}
+}
+
+func (r exportReply) bindOutput(output syscall.Stat_t) exportReply {
+	r.OutputDevice = fmt.Sprint(output.Dev)
+	r.OutputInode = fmt.Sprint(output.Ino)
+	r.OutputChange = fmt.Sprintf("%d:%d", output.Ctim.Sec, output.Ctim.Nsec)
+	return r
 }
 
 func exportSyncDir(path string) error {
@@ -229,8 +241,9 @@ func exportExisting(r exportIntent, dir syscall.Stat_t) exportReply {
 		var receipt exportReply
 		if exportReadFrame(bufio.NewReader(f), 1024, &receipt) == nil {
 			recorded := exportIntent{r.Folder, receipt.RunID, receipt.Revision, receipt.Tree}
-			if recorded.valid() && receipt == recorded.result("published", dir) {
-				if _, err := exportDir(receipt.Location, dir.Uid); err == nil {
+			expected := recorded.result("published", dir)
+			if recorded.valid() && receipt.Location == expected.Location {
+				if output, err := exportDir(expected.Location, dir.Uid); err == nil && receipt == expected.bindOutput(output) {
 					if recorded != r {
 						return r.result("occupied", dir)
 					}
@@ -362,7 +375,11 @@ func exportPublish(r exportIntent, dir syscall.Stat_t, entries []exportPayloadEn
 	if exportSyncDir(exportParent) != nil || exportSyncDir(exportPrivate) != nil {
 		return result
 	}
-	receipt := r.result("published", dir)
+	output, err := exportDir(result.Location, dir.Uid)
+	if err != nil {
+		return result
+	}
+	receipt := r.result("published", dir).bindOutput(output)
 	data, err := json.Marshal(receipt)
 	if err != nil {
 		return result
@@ -434,7 +451,7 @@ func exportServe(policy exportIdentities) error {
 		return err
 	}
 	defer listener.Close()
-	if err = os.Chmod(exportSocket, 0666); err != nil {
+	if err = os.Chmod(exportSocket, 0660); err != nil {
 		return err
 	}
 	for {
@@ -456,7 +473,7 @@ func exportClient(policy exportIdentities, streams helperIO) error {
 	}
 	var endpoint syscall.Stat_t
 	if syscall.Lstat(exportSocket, &endpoint) != nil || endpoint.Mode&syscall.S_IFMT != syscall.S_IFSOCK ||
-		endpoint.Uid != policy.BrokerUID || endpoint.Gid != policy.ReaderGID {
+		endpoint.Uid != policy.BrokerUID || endpoint.Gid != policy.ReaderGID || endpoint.Mode&0777 != 0660 {
 		return errExport
 	}
 	connRaw, err := net.DialTimeout("unix", exportSocket, 3*time.Second)
@@ -481,20 +498,25 @@ func exportClient(policy exportIdentities, streams helperIO) error {
 	reader := bufio.NewReader(conn)
 	readResult := func(allowReady bool) (exportReply, error) {
 		var result exportReply
-		if exportReadFrame(reader, 1024, &result) != nil || result != intent.result(result.Kind, dir) {
+		if exportReadFrame(reader, 1024, &result) != nil {
 			return result, errExport
 		}
+		expected := intent.result(result.Kind, dir)
 		switch result.Kind {
 		case "ready":
-			if allowReady {
+			if allowReady && result == expected {
 				return result, nil
 			}
 		case "published":
-			if exportReadableResult(result.Location, policy) {
+			output, err := exportReadableResult(expected.Location, policy)
+			if err == nil && result == expected.bindOutput(output) {
 				return result, nil
 			}
+			return intent.result("unconfirmed", dir), nil
 		case "refused", "occupied", "unconfirmed":
-			return result, nil
+			if result == expected {
+				return result, nil
+			}
 		}
 		return result, errExport
 	}
@@ -520,14 +542,20 @@ func exportClient(policy exportIdentities, streams helperIO) error {
 	return reply.Encode(result)
 }
 
-func exportReadableResult(path string, policy exportIdentities) bool {
+func exportReadableResult(path string, policy exportIdentities) (syscall.Stat_t, error) {
+	var output syscall.Stat_t
 	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NOFOLLOW, 0)
 	if err != nil {
-		return false
+		return output, err
 	}
 	defer f.Close()
-	info, err := f.Stat()
-	return err == nil && info.Sys().(*syscall.Stat_t).Uid == policy.BrokerUID
+	if err = syscall.Fstat(int(f.Fd()), &output); err != nil {
+		return output, err
+	}
+	if output.Uid != policy.BrokerUID || output.Mode&0022 != 0 {
+		return output, errExport
+	}
+	return output, nil
 }
 
 func exportNoCapabilities() bool {

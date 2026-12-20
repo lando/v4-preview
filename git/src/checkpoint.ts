@@ -210,7 +210,7 @@ export const captureCheckpointTree = async ({
       const approvedDirectory = selectedDirectories.has(path);
       if (
         approvedDirectory &&
-        (!entry.isDirectory() || entry.uid !== process.getuid?.() || (entry.mode & 0o7022) !== 0)
+        (!entry.isDirectory() || entry.uid !== process.getuid?.() || (entry.mode & 0o7072) !== 0o050)
       )
         throw new Error("Selected checkpoint directory is not an ordinary empty directory.");
       if (

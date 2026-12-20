@@ -72,10 +72,15 @@ const Checkpoint = closedStruct({
         emptyDirectories.every((path, index) => path === directories[index]) &&
         approvedFiles.length + directories.length === allowed &&
         new Set([...approvedFiles, ...directories]).size === allowed &&
-        directories.every(
-          (path) =>
-            isExportEmptyDirectory(path) && Object.hasOwn(modes, path) && ((modes[path] ?? 0) & 0o7022) === 0,
-        ) &&
+        directories.every((path) => {
+          const mode = modes[path];
+          return (
+            isExportEmptyDirectory(path) &&
+            Object.hasOwn(modes, path) &&
+            mode !== undefined &&
+            (mode & 0o7072) === 0o050
+          );
+        }) &&
         Object.keys(modes).length === allowed &&
         approvedFiles.every((path) => isExportDocument(path) && modes[path] === 0o644)
       );

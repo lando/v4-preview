@@ -207,6 +207,22 @@ test.skipIf(process.platform === "win32")(
     expect(await readdir(other)).toEqual(["nested"]);
     expect((await invoke("--inspect-checkpoint", "other")).exitCode).toBe(1);
 
+    const noReader = join(site.root, "no-reader");
+    const ownerOnly = join(noReader, "private");
+    await mkdir(ownerOnly, { recursive: true });
+    await chmod(ownerOnly, 0o700);
+    const unsupportedMode = await invoke(
+      "./starter",
+      "no-reader",
+      "--yes",
+      "--checkpoint-for-export",
+      "--approve-export-empty-directory",
+      "private",
+    );
+    expect(unsupportedMode.exitCode).toBe(1);
+    expect(await readdir(noReader)).toEqual(["private"]);
+    expect((await invoke("--inspect-checkpoint", "no-reader")).exitCode).toBe(1);
+
     const renderedRoot = join(site.root, "rendered");
     await mkdir(renderedRoot);
     await writeFile(join(renderedRoot, "README.md"), "approved", { mode: 0o644 });
