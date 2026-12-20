@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
   chmod,
+  copyFile,
   lstat,
   mkdir,
   mkdtemp,
@@ -1713,6 +1714,44 @@ describe.skipIf(suppliedBinary === undefined)("Hugo template in the compiled CLI
 });
 
 describe.skipIf(suppliedBinary === undefined)("bundled template selection in the compiled CLI", () => {
+  test("previews and applies the bundled Rails SQLite starter from a relocated binary", async () => {
+    await using site = await fixture();
+    const binary = join(site.root, process.platform === "win32" ? "lando.exe" : "lando");
+    await copyFile(resolve(suppliedBinary ?? ""), binary);
+    if (process.platform !== "win32") await chmod(binary, 0o755);
+    const args = [
+      binary,
+      "create",
+      "rails",
+      site.destination,
+      "--yes",
+      "--answer=database=sqlite",
+      "--format=json",
+    ];
+    const preview = await runCaptured([...args, "--dry-run"], site.root, site.env);
+    expect(preview.exitCode, preview.stdout + preview.stderr).toBe(0);
+    const planned = JSON.parse(preview.stdout);
+    expect(planned).toMatchObject({ ok: true, result: { source: "bundled", dryRun: true, started: false } });
+    await expect(lstat(site.destination)).rejects.toMatchObject({ code: "ENOENT" });
+
+    const apply = await runCaptured(args, site.root, site.env);
+    expect(apply.exitCode, apply.stdout + apply.stderr).toBe(0);
+    const applied = JSON.parse(apply.stdout);
+    expect(applied).toMatchObject({ ok: true, result: { source: "bundled", dryRun: false, started: false } });
+    expect(applied.result.files).toEqual(planned.result.files);
+    const landofile = await readFile(join(site.destination, ".lando.yml"), "utf8");
+    const gemfile = await readFile(join(site.destination, "Gemfile"));
+    expect(applied.result.files).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ path: ".lando.yml", digest: sha256Hex(landofile) }),
+        expect.objectContaining({ path: "Gemfile", digest: sha256Hex(gemfile) }),
+      ]),
+    );
+    expect(Bun.YAML.parse(landofile)).toMatchObject({
+      recipe: { id: "rails", options: { database: "sqlite" } },
+    });
+  }, 30_000);
+
   test("shows a picker in a terminal and does not write on cancellation", async () => {
     await using site = await fixture();
     const cmd = [resolve(suppliedBinary ?? "")];
