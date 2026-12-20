@@ -241,6 +241,7 @@ export const runCommandInScope = <A, E, R, RE>(
   const gate = makePromptDelivery();
   const sharesTerminal =
     output.payloadStdout || (output.realIO.isTTY === true && output.realIO.stdoutIsTTY === true);
+  const gateLiveOutput = routing.stdout === "human" || sharesTerminal;
   const commandEffect = interruptOnAbort(effect, options.signal).pipe(
     Effect.provideService(ChildOutput, scope.childOutput),
     Effect.withErrorReporting({ defectsOnly: true }),
@@ -296,11 +297,9 @@ export const runCommandInScope = <A, E, R, RE>(
           : { kind: routing.stdout };
     const run = Effect.useSpan("CommandLifecycle.run", (span) =>
       withStageParent(
-        withRunOutputOwner(
-          commandEffect,
-          route,
-          routing.stdout === "human" || sharesTerminal ? live : undefined,
-        ).pipe(Effect.ensuring(Effect.suspend(() => finishStream))),
+        withRunOutputOwner(commandEffect, route, gateLiveOutput ? live : undefined).pipe(
+          Effect.ensuring(Effect.suspend(() => finishStream)),
+        ),
         span,
       ),
     );
@@ -338,7 +337,7 @@ export const runCommandInScope = <A, E, R, RE>(
         ? Effect.gen(function* () {
             const owner = yield* RendererOutput.makeStreamFrameSink(
               routing.stdout === "frames" ? "json" : (options.resultFormat ?? DEFAULT_RESULT_FORMAT),
-              routing.stdout === "human" || sharesTerminal ? gate.deliver : undefined,
+              gateLiveOutput ? gate.deliver : undefined,
             );
             finishStream = owner.finish();
             return yield* executeCommand(finishFrames, owner).pipe(

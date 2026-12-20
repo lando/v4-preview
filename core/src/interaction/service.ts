@@ -51,7 +51,7 @@ import { Cause, Context, Effect, Layer, Option, Redacted, Semaphore } from "effe
 
 import { suspendCommandProgress } from "../cli/command-progress.ts";
 import { withPromptOutput } from "../cli/run-output";
-import type { PromptDriverRequest, PromptDriverSession } from "../recipes/prompts/driver";
+import type { PromptDriverRequest } from "../recipes/prompts/driver";
 import {
   type CollectPromptsOptions,
   type EditorRunner,
@@ -367,14 +367,12 @@ export const makeInteractionService = (deps: InteractionServiceDeps = {}): Inter
     return yield* Effect.uninterruptibleMask((restore) =>
       restore(
         Effect.callback<EnginePromptAnswers, InteractionError>((resume, signal) => {
-          let separated = false;
+          let separation: Promise<void> | undefined;
           const beforePaint = async (): Promise<void> => {
             if (signal.aborted) throw new PromptCancelledError("Prompt aborted.");
-            if (!separated) {
-              separated = true;
-              // The barrier itself can paint a sentinel and must be joined as well.
-              await Effect.runPromise(output.intervene);
-            }
+            // Every paint joins the one barrier, which can itself paint a sentinel.
+            separation ??= Effect.runPromise(output.intervene);
+            await separation;
             if (signal.aborted) throw new PromptCancelledError("Prompt aborted.");
           };
           const editorRunner = deps.editorRunner ?? createDefaultEditorRunner({ beforeSpawn: beforePaint });
@@ -384,48 +382,47 @@ export const makeInteractionService = (deps: InteractionServiceDeps = {}): Inter
             const content = redact(request.content) === request.content ? request.content : "";
             return editorRunner({ ...request, content, signal });
           };
-          const wrapSession = (session: PromptDriverSession): PromptDriverSession => ({
-            readRaw: async (request, readSignal) => {
-              await beforePaint();
-              return session.readRaw(maskRequest(request), readSignal);
-            },
-            close: () => session.close(),
-          });
           const rawModeBefore = readRawMode(stdin);
           const io = buildIo({ ...output, signal, redact, beforePaint });
           const driver = collect.interactiveDriver;
           const openSession = driver?.openSession;
-          const activeCollect: Omit<CollectPromptsOptions, "io"> =
+          const interactiveDriver: typeof driver =
             driver === undefined
-              ? { ...collect, editorRunner: maskedEditorRunner }
+              ? undefined
               : {
-                  ...collect,
-                  editorRunner: maskedEditorRunner,
-                  interactiveDriver: {
-                    readRaw: async (request) => {
-                      await beforePaint();
-                      return driver.readRaw(maskRequest(request), signal);
-                    },
-                    ...(driver.declines === undefined ? {} : { declines: driver.declines }),
-                    ...(driver.supportsOmission === true ? { supportsOmission: true } : {}),
-                    ...(openSession === undefined
-                      ? {}
-                      : {
-                          openSession: async () => {
-                            await beforePaint();
-                            return wrapSession(await openSession(signal));
-                          },
-                        }),
+                  readRaw: async (request) => {
+                    await beforePaint();
+                    return driver.readRaw(maskRequest(request), signal);
                   },
+                  ...(driver.declines === undefined ? {} : { declines: driver.declines }),
+                  ...(driver.supportsOmission === true ? { supportsOmission: true } : {}),
+                  ...(openSession === undefined
+                    ? {}
+                    : {
+                        openSession: async () => {
+                          await beforePaint();
+                          const session = await openSession(signal);
+                          return {
+                            readRaw: async (request, readSignal) => {
+                              await beforePaint();
+                              return session.readRaw(maskRequest(request), readSignal);
+                            },
+                            close: () => session.close(),
+                          };
+                        },
+                      }),
                 };
-          const collectPromise = callbackBatch.run(batch, () => collectPrompts({ ...activeCollect, io }));
+          const collectPromise = callbackBatch.run(batch, () =>
+            collectPrompts({
+              ...collect,
+              editorRunner: maskedEditorRunner,
+              ...(interactiveDriver === undefined ? {} : { interactiveDriver }),
+              io,
+            }),
+          );
           collectPromise.then(
-            (answers) => {
-              resume(Effect.succeed(answers));
-            },
-            (cause) => {
-              resume(Effect.fail(mapInteractionError(cause, id)));
-            },
+            (answers) => resume(Effect.succeed(answers)),
+            (cause) => resume(Effect.fail(mapInteractionError(cause, id))),
           );
           return Effect.promise(() =>
             collectPromise.then(

@@ -105,8 +105,7 @@ export const makeRunOutputQueue = Effect.fnUntraced(function* (
         return "completed";
       }
       const reservation: Reservation = { measure, bytes: size, cancel: Deferred.interrupt(receipt) };
-      const deliver = write();
-      const delivery = Effect.exit(deliver).pipe(
+      const delivery = Effect.exit(write()).pipe(
         Effect.flatMap((exit) => Deferred.done(receipt, exit)),
         Effect.andThen(
           Effect.sync(() => {

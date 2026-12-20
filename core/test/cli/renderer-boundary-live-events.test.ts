@@ -38,10 +38,10 @@ test.each(["human", "stdout grant"] as const)(
     let beforeAnswer = "";
     const io = {
       ...terminal,
-      async writePrompt(chunk: string) {
+      async writePrompt(chunk: string): Promise<true> {
         terminal.writeStderr(chunk);
         question.resolve();
-        return true as const;
+        return true;
       },
     };
     const visible = () => terminal.stdout() + terminal.stderr();
@@ -76,12 +76,13 @@ test.each(["human", "stdout grant"] as const)(
       },
     );
     expect(beforeAnswer).toBe("Name: ");
-    expect(visible()).toContain("out");
     if (route === "stdout grant") {
       expect(terminal.stdout()).toBe("");
       const frames = decodeFrames(terminal.stderr().slice("Name: ".length));
       expect(frames).toContainEqual({ _tag: "stdout", chunk: "out\n" });
       expect(frames).toContainEqual(expect.objectContaining({ _tag: "event", event: "message.info" }));
+    } else {
+      expect(visible()).toContain("out");
     }
   },
 );

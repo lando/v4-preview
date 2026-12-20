@@ -228,7 +228,7 @@ export const createStdioPromptIO = (options: StdioPromptIOOptions = {}): PromptI
         return await reader.readSecretLine(signal);
       } finally {
         stdin.setRawMode(wasRaw);
-        // Raw mode did not echo Enter. Do not submit an echo for an aborted read.
+        // Raw mode did not echo Enter.
         if (signal?.aborted !== true) await writePromptToStream(stderr, "\n");
       }
     }
