@@ -36,7 +36,7 @@ const checksFor = async (root: string, cache: string, options: WebReportStorageD
         makeLandoPaths({ userCacheRoot: cache, userConfRoot: join(root, "conf") }),
       ),
     ),
-  );
+  ).then(({ checks }) => checks);
 
 const withRoot = async (body: (root: string) => Promise<void>) => {
   const root = await realpath(await temp.mkdtemp("lando-web-report-doctor-"));

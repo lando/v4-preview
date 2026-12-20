@@ -172,6 +172,14 @@ lando setup --yes --no-interactive
 
 `--no-interactive` on its own approves no privileged change; add `--yes` for that. Enabling lingering keeps a systemd user manager running after you log out and after a reboot, so `--yes` does not approve it either. Setup asks about it separately in a terminal; in automation, pass `--enable-linger`. When your session has a [usable runtime directory](../setup/first-run-readiness.mdx#how-the-managed-runtime-stays-isolated) (`/run/user/<uid>` or `XDG_RUNTIME_DIR`), lingering is recommended: without it, setup skips lingering and says how to enable it later. When your session has none, as on a host you reach only through `su` or a service account, the managed runtime cannot start without lingering, so setup requires it. In a terminal its question says so, and answering no stops setup with `HostChangeDeclinedError`. A run with `--yes` but without `--enable-linger`, or any run that cannot ask, stops with `HostChangeConsentRequiredError`. Its remediation names `--enable-linger`, the `sudo loginctl enable-linger <user>` command, and logging in through a session with pam_systemd, such as a desktop or SSH login. Either way setup stops before it downloads or changes anything, and `lando setup --dry-run --yes --no-interactive` lists lingering as `required` and `blocked`, with `--enable-linger` in its `approvedBy`.
 
+## Let setup fix Lando's directory permissions
+
+If another user on the host could write to Lando's data, cache, or config directory, Lando refuses to keep private files there, such as its database administrator seed and `--web` reports. Setup offers to fix that as one of its host changes, named `core:repair-root-privacy`. It needs no administrator access. In a terminal, setup lists the directories and asks before it changes them. Without a terminal, `--yes` approves it.
+
+The change is recommended, not required. If you decline it, or a run that cannot ask has no `--yes`, setup finishes anyway and warns with the directories it left and the `chmod` command for each. `lando setup --dry-run` lists the change with the others.
+
+Setup only fixes Lando's own directories at their default locations, and only ones that fail the check. [Let Lando fix its own directories](../subsystems/doctor-walkthrough.mdx#let-lando-fix-its-own-directories) has the exact list and what Lando leaves to you.
+
 ## Keep lando on PATH in new terminals
 
 On Linux, macOS, and WSL, `lando setup` in a terminal adds a PATH block to the startup file of your login shell, in that shell's syntax. It reads the shell from `$SHELL`:

@@ -147,9 +147,19 @@ export const doctorSections = (input: {
         Effect.flatMap((roots) =>
           Effect.gen(function* () {
             const git = yield* gitGlobalIgnoreDoctor(sourceEnv, redact);
-            const seed = yield* databaseAdminSeedRootDoctor(redact);
-            const web = yield* webReportStorageDoctor(redact);
-            return { ...roots, checks: [...roots.checks, ...git, ...seed, ...web] };
+            const seed = yield* databaseAdminSeedRootDoctor(redact, {
+              fix: options.fix === true,
+              env: sourceEnv,
+            });
+            const web = yield* webReportStorageDoctor(redact, {
+              fix: options.fix === true,
+              env: sourceEnv,
+            });
+            const fixes = [...(roots.fixes ?? []), ...(seed.fixes ?? []), ...(web.fixes ?? [])];
+            return {
+              checks: [...roots.checks, ...git, ...seed.checks, ...web.checks],
+              ...(fixes.length === 0 ? {} : { fixes }),
+            };
           }),
         ),
       ),

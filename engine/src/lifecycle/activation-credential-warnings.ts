@@ -1,16 +1,23 @@
 import { RedactionService } from "@lando/redaction/service";
 import { runProbeDetailed } from "@lando/sdk/probe";
 import type { LandoCommandWarning } from "@lando/sdk/schema";
+import { PathsService } from "@lando/sdk/services";
 import {
   type DatabaseAdminSeedFailure,
   databaseAdminSeedRemedy,
 } from "@lando/state-store/database-admin-seed-policy";
-import { Duration, Effect } from "effect";
+import { Duration, Effect, Option } from "effect";
+import {
+  ROOT_PRIVACY_REPAIR_ADVICE,
+  rootPrivacyDefaultRoots,
+  rootPrivacyRefusalIsEligible,
+} from "../host/root-privacy-repair.ts";
 import {
   type DatabaseCredentialCheckInput,
   checkDatabaseCredentials,
 } from "../operations/database-credentials.ts";
 import { publishCommandWarnings } from "../services/command-warnings.ts";
+import { resolveScopedHostEnv } from "../services/host-execution-context.ts";
 
 type LoginContext = Extract<
   LandoCommandWarning,
@@ -23,6 +30,8 @@ const observationDelayMs = 250;
 export interface AdminSeedUnavailableNotice {
   readonly failure: DatabaseAdminSeedFailure | undefined;
   readonly seedPath: string;
+  /** The configured data root, so a refusal naming it can point at the directory repair. */
+  readonly dataRoot: string;
 }
 
 /** Report one database administrator seed refusal with its path and the specific remedy. */
@@ -41,12 +50,30 @@ export const publishAdminSeedUnavailable = Effect.fn("Activation.publishAdminSee
     refusal?.reason ?? (failure?._tag === "DatabaseAdminSeedMissing" ? "missing" : "unavailable");
   const seedExists = failure?.seedExists === true;
   const seedNote = seedExists ? " Do not replace an existing seed." : "";
+  const paths = Option.getOrUndefined(yield* Effect.serviceOption(PathsService));
+  const env = yield* resolveScopedHostEnv();
+  const defaultDataRoot =
+    paths === undefined || env === undefined
+      ? undefined
+      : rootPrivacyDefaultRoots({ env, platform: paths.platform }).userDataRoot;
+  const advice =
+    refusal !== undefined &&
+    rootPrivacyRefusalIsEligible({
+      policy: "go-w",
+      platform: paths?.platform ?? process.platform,
+      path: refusal.path,
+      configuredRoot: notice.dataRoot,
+      defaultRoot: defaultDataRoot,
+      reason: refusal.reason,
+    })
+      ? ` ${ROOT_PRIVACY_REPAIR_ADVICE}`
+      : "";
   const remediation =
     refusal === undefined
       ? seedExists
         ? "Check ownership and permissions on db-admin/key.v1 in your Lando data directory, or restore the original seed from backup. Do not replace an existing seed."
         : "Check ownership and permissions on db-admin/key.v1 in your Lando data directory."
-      : `${profile.redactString(databaseAdminSeedRemedy({ reason: refusal.reason, path }))}${seedNote}`;
+      : `${profile.redactString(databaseAdminSeedRemedy({ reason: refusal.reason, path }))}${seedNote}${advice}`;
   yield* publishCommandWarnings([
     {
       code: "LANDO_DATABASE_ADMIN_SEED_UNAVAILABLE",

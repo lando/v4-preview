@@ -1,4 +1,9 @@
 import { type BrowserStatus, renderAppStatusPage } from "@lando/container-runtime/http-status-page";
+import {
+  ROOT_PRIVACY_REPAIR_ADVICE,
+  rootPrivacyDefaultRoots,
+  rootPrivacyRefusalIsEligible,
+} from "@lando/engine/host/root-privacy-repair";
 import type { InfoObservations } from "@lando/engine/operations/info";
 import { canOpenHost } from "@lando/engine/services/host-opener";
 import { RedactionService } from "@lando/redaction/service";
@@ -7,14 +12,14 @@ import { writeDiagnosticLine } from "@lando/renderer/output";
 import { layerPlainService } from "@lando/renderer/runtime";
 import { escapeDiagnosticText } from "@lando/sdk/renderer";
 import type { StartAppResult } from "@lando/sdk/schema";
-import { Renderer } from "@lando/sdk/services";
+import { PathsService, Renderer } from "@lando/sdk/services";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Cause, Clock, DateTime, Effect, Exit, Option } from "effect";
 import { CliInvocation } from "../runtime/invocation-context";
 import { resolveSecretsRedactor } from "./commands/secrets-redactor";
 import { statusFromInfo, statusFromStart } from "./commands/web-status";
 import { WebReportError, createWebReport } from "./web-report";
-import { webReportRefusalText } from "./web-report-storage";
+import { type WebReportRefusal, webReportRefusalText } from "./web-report-storage";
 
 type WebReport = Effect.Success<ReturnType<typeof createWebReport>>;
 
@@ -45,16 +50,46 @@ const settleSuccess = (status: BrowserStatus) => (commandSucceeded: boolean) =>
 const warn = (message: string) =>
   Renderer.use((renderer) => renderer.message.warn(message)).pipe(Effect.ignoreCause);
 
-const redactedFailure = (cause: Cause.Cause<unknown>, env: Readonly<Record<string, string | undefined>>) =>
+export interface WebReportAdviceContext {
+  readonly cacheRoot: string;
+  readonly defaultCacheRoot: string | undefined;
+  readonly platform: string;
+}
+
+/** The repair advice appended when a refusal names an eligible cache root or web-reports path. */
+export const webReportPrivacyAdvice = (
+  refusal: WebReportRefusal,
+  context: WebReportAdviceContext,
+): string => {
+  const shared = {
+    platform: context.platform,
+    configuredRoot: context.cacheRoot,
+    defaultRoot: context.defaultCacheRoot,
+    path: refusal.path,
+    reason: refusal.reason,
+  };
+  const eligible =
+    rootPrivacyRefusalIsEligible({ policy: "go-w", ...shared }) ||
+    rootPrivacyRefusalIsEligible({ policy: "0700", ...shared });
+  return eligible ? ` ${ROOT_PRIVACY_REPAIR_ADVICE}` : "";
+};
+
+const redactedFailure = (
+  cause: Cause.Cause<unknown>,
+  env: Readonly<Record<string, string | undefined>>,
+  adviceContext?: WebReportAdviceContext,
+) =>
   Effect.gen(function* () {
     const failure = Option.getOrUndefined(Cause.findErrorOption(cause));
     if (!(failure instanceof WebReportError)) return undefined;
     const { redact } = yield* resolveSecretsRedactor({ sourceEnv: env });
     if (failure.refusal !== undefined) {
+      const advice =
+        adviceContext === undefined ? "" : webReportPrivacyAdvice(failure.refusal, adviceContext);
       // Redact the path before quoting it into the remedy, so a redacted token cannot leave broken quotes.
       const path = redact(failure.refusal.path);
       const fields = webReportRefusalText({ ...failure.refusal, path });
-      return `${fields.message} ${fields.remediation}`.trim();
+      return `${fields.message} ${fields.remediation}${advice}`.trim();
     }
     return redact(`${failure.message} ${failure.remediation}`.trim());
   }).pipe(Effect.catchCause(() => Effect.succeed(undefined)));
@@ -64,7 +99,8 @@ const warnFailure = (
   fallback: string,
   cause: Cause.Cause<unknown>,
   env: Readonly<Record<string, string | undefined>>,
-) => redactedFailure(cause, env).pipe(Effect.flatMap((message) => warn(message ?? fallback)));
+  adviceContext?: WebReportAdviceContext,
+) => redactedFailure(cause, env, adviceContext).pipe(Effect.flatMap((message) => warn(message ?? fallback)));
 
 /**
  * Late settlement runs after runtime teardown, when the invocation's registered redaction values are
@@ -80,7 +116,19 @@ const lateFailureMessage = (fallback: string, cause: Cause.Cause<unknown>): stri
 const warnOperationFailure = (fallback: string) =>
   Effect.fnUntraced(function* (cause: Cause.Cause<unknown>) {
     const { env } = yield* CliInvocation;
-    yield* warnFailure(fallback, cause, env);
+    const paths = Option.getOrUndefined(yield* Effect.serviceOption(PathsService));
+    const adviceContext: WebReportAdviceContext | undefined =
+      paths === undefined
+        ? undefined
+        : {
+            cacheRoot: paths.roots.userCacheRoot,
+            defaultCacheRoot: rootPrivacyDefaultRoots({
+              env,
+              platform: paths.platform,
+            }).userCacheRoot,
+            platform: paths.platform,
+          };
+    yield* warnFailure(fallback, cause, env, adviceContext);
   });
 
 const present = Effect.fnUntraced(

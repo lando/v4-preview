@@ -45,7 +45,12 @@ import {
   inputProviderFlag,
   sourceInstallDir,
 } from "./setup-inputs";
-import { applyLandoRootsRepair, planLandoRootsRepair } from "./setup-lando-roots";
+import {
+  applyLandoRootsPrivacy,
+  applyLandoRootsRepair,
+  planLandoRootsPrivacy,
+  planLandoRootsRepair,
+} from "./setup-lando-roots";
 import { makeRunPrivilege } from "./setup-privilege";
 import {
   SYSTEM_RUNTIME_PROVIDERS,
@@ -99,6 +104,7 @@ export const runSetupOperation: (
   // A dry run writes nothing, not even the readiness record.
   const dryRun = inputBooleanFlag(input, "dry-run");
   const rootRepair = yield* planLandoRootsRepair();
+  const rootPrivacy = yield* planLandoRootsPrivacy();
   const redaction = yield* Effect.serviceOption(RedactionService);
   const recorder = makeSetupReadinessRecorder(
     dryRun ? undefined : userDataRoot,
@@ -161,6 +167,7 @@ export const runSetupOperation: (
       privilege: Option.getOrUndefined(hostPrivilege),
       recorder,
       rootRepair: rootRepair?.proposal,
+      rootPrivacy: rootPrivacy?.proposal,
       interaction,
     });
   }
@@ -187,11 +194,15 @@ export const runSetupOperation: (
     privilege,
     recorder,
     rootRepair: rootRepair?.proposal,
+    rootPrivacy: rootPrivacy?.proposal,
   }).pipe(withHostProvider);
   const hostChanges = yield* approveSetupHostChanges({ plan, input, interaction, privilege, recorder });
   if (rootRepair !== undefined) {
     yield* applyLandoRootsRepair(hostChanges.applier, rootRepair);
     yield* startRecorder;
+  }
+  if (rootPrivacy !== undefined) {
+    yield* applyLandoRootsPrivacy(hostChanges.applier, rootPrivacy, recorder);
   }
 
   yield* runProviderSetupStep({
