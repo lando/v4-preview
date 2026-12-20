@@ -1,0 +1,13 @@
+name: restart-warning
+router:
+  enabled: false
+services:
+  app:
+    type: compose
+    image: docker.io/library/busybox:1.37
+    appMount: false
+    restart: always
+    command:
+      - sh
+      - -c
+      - "if [ -f /tmp/restart-warning-ran ]; then exec sleep 600; fi; touch /tmp/restart-warning-ran; sleep 1; exit 7"

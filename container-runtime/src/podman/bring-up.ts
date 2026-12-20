@@ -1956,6 +1956,11 @@ export const bringUp = Effect.fn("RuntimeProvider.bringUp")(function* (
   });
   const startedIds = new Map<ServiceName, string>();
   const startedIncarnations = new Map<ServiceName, IncarnationSnapshot>();
+  const previousDependencyExitCodes = new Map<ServiceName, number>();
+  const withPreviousExit = (service: ServiceName, exit: DependencyExit): DependencyExit => {
+    const previousExitCode = previousDependencyExitCodes.get(service);
+    return previousExitCode === undefined ? exit : { ...exit, previousExitCode };
+  };
   const inspectedConsumers = new Map<ServiceName, InspectResult>();
   const idleJobs = new Set<ServiceName>();
   const inspectConsumer = Effect.fnUntraced(function* (consumer: ServicePlan) {
@@ -2130,7 +2135,9 @@ export const bringUp = Effect.fn("RuntimeProvider.bringUp")(function* (
       if (observed._tag === "TimedOut") return { _tag: "Retry", timedOut: true };
       if (observed.state.status === "running") return { _tag: "Running" };
       const exit = terminalDependency(observed.state, nativeId);
-      return exit === undefined ? { _tag: "Retry" } : { _tag: "Terminal", exit };
+      return exit === undefined
+        ? { _tag: "Retry" }
+        : { _tag: "Terminal", exit: withPreviousExit(service.name, exit) };
     }),
     watchDependencyExit: Effect.fnUntraced(function* (service): Effect.fn.Return<
       DependencyWatchResult,
@@ -2157,7 +2164,6 @@ export const bringUp = Effect.fn("RuntimeProvider.bringUp")(function* (
         | { readonly _tag: "Disarmed"; readonly reason: DependencyUnavailableReason }
         | { readonly _tag: "Rearm"; readonly incarnation: IncarnationSnapshot }
         | { readonly _tag: "Inconclusive" };
-      let previousExitCode: number | undefined;
       while (true) {
         const waited = yield* waitNativeContainer(nativeId, {
           api,
@@ -2169,8 +2175,6 @@ export const bringUp = Effect.fn("RuntimeProvider.bringUp")(function* (
         const waitedExitCode = waited.exitCode;
         let progress: RestartProgress | undefined;
         let progressAt: number | undefined;
-        const withPreviousExit = (base: DependencyExit): DependencyExit =>
-          previousExitCode === undefined ? base : { ...base, previousExitCode };
         const inspectOnce = inspectDependency(deps, { plan, service, nativeId }).pipe(
           Effect.flatMap((observed) =>
             Effect.gen(function* (): Effect.fn.Return<WatchInspection> {
@@ -2178,28 +2182,40 @@ export const bringUp = Effect.fn("RuntimeProvider.bringUp")(function* (
               if (observed._tag === "TimedOut") return { _tag: "Inconclusive" };
               const state = observed.state;
               const incarnation = observationIncarnation(nativeId, state);
-              if (state.status === "running")
-                return armed !== undefined && compareIncarnations(armed, incarnation) === "restarted"
-                  ? { _tag: "Rearm", incarnation }
+              if (state.status === "running") {
+                const verdict = armed === undefined ? "different" : compareIncarnations(armed, incarnation);
+                if (verdict === "restarted") return { _tag: "Rearm", incarnation };
+                // A running observation is not continuous exit evidence; an unprovable identity disarms.
+                progressAt = undefined;
+                return verdict === "different"
+                  ? { _tag: "Disarmed", reason: "unverified" }
                   : { _tag: "Inconclusive" };
+              }
+              if (state.status !== "exited" && state.status !== "dead") {
+                // Restarting, created, and other non-exit observations break the quiet window.
+                progressAt = undefined;
+                return { _tag: "Inconclusive" };
+              }
               const exit = terminalDependency(state, nativeId);
-              if (exit !== undefined) return { _tag: "Terminal", exit: withPreviousExit(exit) };
+              if (exit !== undefined) return { _tag: "Terminal", exit: withPreviousExit(service.name, exit) };
               const now = yield* Clock.currentTimeMillis;
-              if (state.status === "restarting" || progressChanged(progress, incarnation)) {
+              if (progressChanged(progress, incarnation)) {
                 progress = mergeRestartProgress(progress, incarnation);
                 progressAt = now;
+              } else if (progressAt === undefined) {
+                progressAt = now;
               }
-              if (progressAt === undefined || now - progressAt < DEPENDENCY_RESTART_QUIET_MS)
-                return { _tag: "Inconclusive" };
+              if (now - progressAt < DEPENDENCY_RESTART_QUIET_MS) return { _tag: "Inconclusive" };
               const settled = dependencyExitFromState(state, nativeId);
               return settled === undefined
                 ? { _tag: "Inconclusive" }
-                : { _tag: "Terminal", exit: withPreviousExit(settled) };
+                : { _tag: "Terminal", exit: withPreviousExit(service.name, settled) };
             }),
           ),
         );
-        // A restarting dependency or a crash loop can outlast any fixed window; the probe race
-        // owns the watch deadline and a quiet exited container settles the terminal exit.
+        // The probe race owns the watch deadline: a restarting dependency or a crash loop can
+        // outlast any fixed window. Terminal settlement of an expected or indeterminate exit needs
+        // 5 s of continuous exited/dead observations with no restart count or start-time progress.
         const inspected = yield* runProbeDetailed(
           {
             id: `dependency-exit:${String(service.name)}`,
@@ -2217,7 +2233,7 @@ export const bringUp = Effect.fn("RuntimeProvider.bringUp")(function* (
           return { _tag: "Disarmed", reason: "unverified" };
         if (step._tag === "Terminal") return { _tag: "Terminal", exit: step.exit };
         if (step._tag === "Disarmed") return { _tag: "Disarmed", reason: step.reason };
-        previousExitCode = waitedExitCode;
+        previousDependencyExitCodes.set(service.name, waitedExitCode);
         armed = step.incarnation;
         startedIncarnations.set(service.name, step.incarnation);
       }

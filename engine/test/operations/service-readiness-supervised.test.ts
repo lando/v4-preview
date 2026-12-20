@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { type AppPlan, ServiceName } from "@lando/sdk/schema";
+import type { ServiceRuntimeInfo } from "@lando/sdk/services";
 import { TestRuntimeProvider, makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { Clock, DateTime, Deferred, Effect, Result, Stream } from "effect";
 import { waitForServiceReadiness } from "../../src/operations/service-readiness.ts";
@@ -521,3 +522,91 @@ test.each(["failed", "timeout"] as const)(
     expect(await Effect.runPromise(warnings.list)).toEqual([]);
   },
 );
+
+test("on-failure rejects an exited-zero fresh observation before warning after a restart-count jump", async () => {
+  const warnings = makeCommandWarnings();
+  const initial = {
+    app: plan.id,
+    service: web.name,
+    providerId: plan.provider,
+    status: "running" as const,
+    containerId: "worker",
+    lastStartedAt: DateTime.toDate(DateTime.makeUnsafe(1_000)),
+    restartCount: 0,
+    publications: { status: "unknown" as const },
+  };
+  const missed = { ...initial, restartCount: 1 };
+  const exitedZero = { ...missed, status: "exited" as const, exitCode: 0 };
+  const provider = { ...TestRuntimeProvider, inspect: () => Effect.succeed(exitedZero) };
+  const target = { provider, plan: supervised("on-failure"), service: web.name };
+  const outcome = await Effect.runPromise(
+    Effect.gen(function* () {
+      const supervision = yield* makeServiceSupervision([{ target, initial }]);
+      return yield* Effect.result(
+        supervision.wait(
+          String(web.name),
+          guardServiceRunning(target, missed, initial).pipe(
+            Effect.map((runtime) => ({
+              name: String(web.name),
+              state: "running" as const,
+              runtime,
+              initial,
+            })),
+          ),
+        ),
+      );
+    }).pipe(Effect.provideService(CommandWarnings, warnings), Effect.provide(Events.layerRuntime)),
+  );
+  expect(outcome).toMatchObject({
+    failure: {
+      _tag: "ServiceNotReadyError",
+      service: web.name,
+      reason: "not-running",
+      exitCode: 0,
+      state: "exited",
+    },
+  });
+  expect(await Effect.runPromise(warnings.list)).toEqual([]);
+});
+
+test("on-failure rejects an exited-zero fresh observation at final settlement", async () => {
+  const warnings = makeCommandWarnings();
+  const initial = {
+    app: plan.id,
+    service: web.name,
+    providerId: plan.provider,
+    status: "running" as const,
+    containerId: "worker",
+    lastStartedAt: DateTime.toDate(DateTime.makeUnsafe(1_000)),
+    restartCount: 0,
+    publications: { status: "unknown" as const },
+  };
+  const missed = { ...initial, restartCount: 1 };
+  let snapshot: ServiceRuntimeInfo = missed;
+  const provider = { ...TestRuntimeProvider, inspect: () => Effect.sync(() => snapshot) };
+  const target = { provider, plan: supervised("on-failure"), service: web.name };
+  const outcome = await Effect.runPromise(
+    Effect.gen(function* () {
+      const supervision = yield* makeServiceSupervision([{ target, initial }]);
+      const row = yield* supervision.wait(
+        String(web.name),
+        guardServiceRunning(target, missed, initial).pipe(
+          Effect.map((runtime) => ({ name: String(web.name), state: "running" as const, runtime, initial })),
+        ),
+      );
+      expect(row.state).toBe("restarting");
+      snapshot = { ...missed, status: "exited" as const, exitCode: 0 };
+      return yield* Effect.result(supervision.finish(target, row));
+    }).pipe(Effect.provideService(CommandWarnings, warnings), Effect.provide(Events.layerRuntime)),
+  );
+  expect(outcome).toMatchObject({
+    failure: {
+      _tag: "ServiceNotReadyError",
+      service: web.name,
+      reason: "not-running",
+      exitCode: 0,
+      state: "exited",
+    },
+  });
+  expect(await Effect.runPromise(warnings.list)).toHaveLength(1);
+});

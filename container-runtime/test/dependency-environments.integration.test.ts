@@ -26,7 +26,7 @@ for (const target of [
   { socket: docker, kind: "docker" },
 ] as const) {
   test.skipIf(target.socket === undefined)(
-    `${target.kind}: prepare gates start, skips keep, stops on cancellation, and watches a restarted dependency`,
+    `${target.kind}: prepare gates start, skips keep, stops on cancellation, and watches a crash loop through backoff`,
     async () => {
       const provider = ProviderId.make(target.kind);
       if (target.socket === undefined) throw new TypeError("Missing explicit test socket");
@@ -106,14 +106,14 @@ for (const target of [
                   command: [
                     "sh",
                     "-c",
-                    "sleep 2; if [ -f /tmp/depwatch-ran ]; then exit 0; fi; touch /tmp/depwatch-ran; exit 3",
+                    "n=$(cat /tmp/depwatch-n 2>/dev/null || echo 0); n=$((n+1)); echo $n > /tmp/depwatch-n; [ $n -ge 8 ] && exit 0; exit 3",
                   ],
                   readiness: {
                     kind: "command",
                     command: ["sh", "-c", "exit 1"],
                     intervalSeconds: 1,
                     timeoutSeconds: 5,
-                    retries: 30,
+                    retries: 60,
                   },
                   extensions: { compose: { restart: "on-failure" } },
                   dependsOn: [],
@@ -177,14 +177,14 @@ for (const target of [
               failure: {
                 _tag: "ServiceStartError",
                 service: watchConsumerName,
-                message: expect.stringContaining("Dependency db exited with code 0 after 1 restart."),
+                message: expect.stringContaining("Dependency db exited with code 0 after 7 restarts."),
                 details: {
                   dependencyExit: {
                     service: watchDbName,
                     gate: "db:healthy",
                     status: "exited",
                     exitCode: 0,
-                    restartCount: 1,
+                    restartCount: 7,
                   },
                 },
               },
@@ -194,6 +194,6 @@ for (const target of [
         ),
       );
     },
-    60_000,
+    90_000,
   );
 }

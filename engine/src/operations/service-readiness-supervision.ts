@@ -1,7 +1,7 @@
 import { completionIntentServices } from "@lando/container-runtime/dependency-gates";
 import { isSupervisedService, restartVerdict } from "@lando/container-runtime/supervision";
 import type { HealthcheckTargetUnsupportedError, ServiceNotReadyError } from "@lando/sdk/errors";
-import type { LandoCommandWarning } from "@lando/sdk/schema";
+import type { LandoCommandWarning, ServicePlan } from "@lando/sdk/schema";
 import type { ServiceRuntimeInfo } from "@lando/sdk/services";
 import { Deferred, Duration, Effect, Option, Result } from "effect";
 import { publishCommandWarnings } from "../services/command-warnings.ts";
@@ -30,6 +30,35 @@ const inspectSameIncarnation = (target: ReadinessTarget, initial: ServiceRuntime
         ? Effect.succeed(runtime)
         : failReadinessIncarnation(target, runtime),
     ),
+  );
+
+/**
+ * A fresh observation still permits the restarting row: running or restarting, or an exit
+ * whose verified code the planned policy expects. An indeterminate or broken exit fails.
+ */
+const supervisedRuntimeAllowed = (service: ServicePlan, runtime: ServiceRuntimeInfo): boolean => {
+  if (runtime.status === "restarting" || runtime.status === "running") return true;
+  if (runtime.status !== "exited" || runtime.exitCode === undefined) return false;
+  return (
+    restartVerdict({
+      source: "planned",
+      service,
+      state: "exited",
+      exitCode: runtime.exitCode,
+    }) === "expected"
+  );
+};
+
+const inspectSupervisedRuntime = (target: ReadinessTarget, initial: ServiceRuntimeInfo) =>
+  inspectSameIncarnation(target, initial).pipe(
+    Effect.flatMap((runtime) => {
+      const service = target.plan.services[target.service];
+      if (service === undefined)
+        return Effect.die("Supervised readiness service is absent from its full plan.");
+      return supervisedRuntimeAllowed(service, runtime)
+        ? Effect.succeed(runtime)
+        : failReadiness(target, { reason: "not-running", runtime });
+    }),
   );
 
 type ReadinessRow = ObservedService & { readonly initial: ServiceRuntimeInfo };
@@ -127,7 +156,7 @@ export const makeServiceSupervision = Effect.fnUntraced(function* (
     if (actor.row !== undefined) return actor.row;
     if (actor.publishing) return yield* Deferred.await(actor.signal);
     actor.publishing = true;
-    const runtime = yield* inspectSameIncarnation(actor.target, actor.initial).pipe(
+    const runtime = yield* inspectSupervisedRuntime(actor.target, actor.initial).pipe(
       Effect.tapError((cause) => Deferred.fail(actor.signal, cause)),
     );
     const countIncreased =
@@ -206,7 +235,7 @@ export const makeServiceSupervision = Effect.fnUntraced(function* (
   };
   const finish = (target: ReadinessTarget, row: ReadinessRow) =>
     (row.state === "restarting"
-      ? inspectSameIncarnation(target, row.initial)
+      ? inspectSupervisedRuntime(target, row.initial)
       : inspectServiceRunning(target, row.initial)
     ).pipe(
       Effect.map((runtime) => ({ ...row, runtime, state: reconcileReadinessState(row.state, runtime) })),

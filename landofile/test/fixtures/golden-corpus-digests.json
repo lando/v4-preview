@@ -2339,6 +2339,10 @@
       "digest": "23cf751b69409c3e065f7ff5d69950f5ba83c8d34cc692fe585044bb21550255"
     },
     {
+      "fixture": "docs/guides/wait-for-your-app/fixtures/restart-warning",
+      "digest": "9cf568254395e08863bf5e5b057d78d5a628cf4bab3c0795f5f9767119a77132"
+    },
+    {
       "fixture": "docs/guides/wait-for-your-app/fixtures/terminal-dependency",
       "digest": "cb77114f0421cbf73e8e41f2e53436eb48ba863e676431e12427fb43d6506cd5"
     },

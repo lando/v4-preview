@@ -177,6 +177,7 @@ const withReadinessApp = async <E>(
             userCacheRoot: AbsolutePath.make(join(root, "cache")),
             userConfRoot: AbsolutePath.make(join(root, "conf")),
           },
+          projectHostApproval: () => true,
           plugins: {
             policy: "bundled-only",
             layers: [Layer.succeed(RouterService, TestRouterService), layerUnavailable],
@@ -285,6 +286,43 @@ const busybox = {
   appMount: false,
   home: false,
 } as const;
+
+live(
+  "a service that exits during the readiness barrier fails with ServiceNotReadyError and its exit evidence",
+  () =>
+    withReadinessApp(
+      {
+        [web]: {
+          ...busybox,
+          command: ["sh", "-c", "sleep 2; echo barrier-fixture-exit; exit 4"],
+          readiness: {
+            kind: "command",
+            command: ["sleep", "60"],
+            target: "host",
+            intervalSeconds: 60,
+            timeoutSeconds: 60,
+            retries: 1,
+          },
+        },
+      },
+      Effect.fnUntraced(function* (app, provider, plan) {
+        const result = yield* Effect.result(app.start().pipe(Effect.timeout("30 seconds")));
+        if (!Result.isFailure(result) || !(result.failure instanceof ServiceNotReadyError))
+          return yield* Effect.die(`Expected post-apply ServiceNotReadyError: ${JSON.stringify(result)}`);
+        expect(result.failure).toMatchObject({
+          _tag: "ServiceNotReadyError",
+          service: web,
+          reason: "not-running",
+          exitCode: 4,
+        });
+        expect(result.failure.logTail?.lines.join("\n")).toContain("barrier-fixture-exit");
+        const observed = yield* provider.inspect({ app: plan.id, service: web });
+        expect(observed.containerId).toBeDefined();
+        expect(observed.exitCode).toBe(4);
+      }),
+    ),
+  90_000,
+);
 
 live(
   "an exited healthy dependency stops retries and leaves owned partial apply for destroy (#2431)",
