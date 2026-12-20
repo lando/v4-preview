@@ -644,10 +644,15 @@ class LockedTemplateRun {
             (yield* readLockedExportCheckpoint(this.destination, this.bucket.path, checkpoint).pipe(
               Effect.flatMap(claim.publish),
             ));
+          if (receipt.kind === "occupied")
+            return yield* error(
+              "The managed export folder is already occupied.",
+              "Choose a new managed folder name. Keep the existing folder in place.",
+            );
           if (receipt.kind === "refused")
             return yield* error(
               "The managed writer refused to publish the checkpoint.",
-              "Check managed export availability and choose a fresh folder name.",
+              "Preserve the checkpoint and ask the managed writer operator to check export policy.",
             );
           if (
             receipt.kind !== "published" ||
@@ -658,7 +663,7 @@ class LockedTemplateRun {
           )
             return yield* error(
               "The managed export outcome could not be confirmed.",
-              "Preserve the managed folder and retained checkpoint. Choose a fresh folder name for another export.",
+              "Preserve the managed folder and retained checkpoint. Check the same folder name for a confirmed receipt.",
             );
           return { export: "published" as const, folder: receipt.location };
         }),

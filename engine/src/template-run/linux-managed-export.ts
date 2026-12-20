@@ -10,7 +10,7 @@ const policy = "/etc/lando/checkpoint-export.json";
 const output = "/run/lando-checkpoint/managed/exports";
 
 const Reply = Schema.Struct({
-  kind: Schema.Literals(["ready", "refused", "unconfirmed", "published"]),
+  kind: Schema.Literals(["ready", "refused", "occupied", "unconfirmed", "published"]),
   location: AbsolutePath,
   runId: Schema.String,
   revision: Schema.Int,

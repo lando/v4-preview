@@ -232,7 +232,7 @@ func exportExisting(r exportIntent, dir syscall.Stat_t) exportReply {
 			if recorded.valid() && receipt == recorded.result("published", dir) {
 				if _, err := exportDir(receipt.Location, dir.Uid); err == nil {
 					if recorded != r {
-						return r.result("refused", dir)
+						return r.result("occupied", dir)
 					}
 					if exportSyncDir(exportParent) == nil && f.Sync() == nil && exportSyncDir(exportPrivate) == nil {
 						return receipt
@@ -247,7 +247,7 @@ func exportExisting(r exportIntent, dir syscall.Stat_t) exportReply {
 		if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
 			result.Kind = "unconfirmed"
 			if i == 2 && err == nil {
-				result.Kind = "refused"
+				result.Kind = "occupied"
 			}
 			return result
 		}
@@ -355,7 +355,7 @@ func exportPublish(r exportIntent, dir syscall.Stat_t, entries []exportPayloadEn
 	}
 	if err = renameNoReplace(stage, result.Location); err != nil {
 		if errors.Is(err, syscall.EEXIST) {
-			result.Kind = "refused"
+			result.Kind = "occupied"
 		}
 		return result
 	}
@@ -485,7 +485,7 @@ func exportClient(policy exportIdentities, streams helperIO) error {
 	}
 	reply := json.NewEncoder(streams.stdout)
 	switch result.Kind {
-	case "ready", "refused", "unconfirmed", "published":
+	case "ready", "refused", "occupied", "unconfirmed", "published":
 	default:
 		return errExport
 	}
@@ -503,7 +503,7 @@ func exportClient(policy exportIdentities, streams helperIO) error {
 		result != intent.result(result.Kind, dir) {
 		return errExport
 	}
-	if result.Kind != "published" && result.Kind != "refused" && result.Kind != "unconfirmed" {
+	if result.Kind != "published" && result.Kind != "refused" && result.Kind != "occupied" && result.Kind != "unconfirmed" {
 		return errExport
 	}
 	if result.Kind == "published" && !exportReadableResult(result.Location, policy) {

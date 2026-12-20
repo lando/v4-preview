@@ -24,6 +24,7 @@ type ManagedExportReceipt =
       readonly tree: string;
     }
   | { readonly kind: "refused" }
+  | { readonly kind: "occupied" }
   | { readonly kind: "unconfirmed" };
 
 export type ManagedExportWriter = {
