@@ -27,6 +27,7 @@ test("keeps the real default tools/list within discovery budgets and accepts doc
       LANDO_USER_CONF_ROOT: join(root, "conf"),
       LANDO_USER_CACHE_ROOT: join(root, "cache"),
       LANDO_PROVIDER: "podman",
+      LANDO_TEST_PODMAN_SOCKET: join(root, "no-podman.sock"),
       PATH: "/no-such-path",
     },
     stdin: "pipe",
