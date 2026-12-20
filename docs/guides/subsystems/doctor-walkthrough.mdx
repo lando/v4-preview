@@ -153,7 +153,7 @@ yet. Selection and loading errors appear as their own findings.
 | missing-app-root-scan | Lando could not read app state to look for missing app folders. Fix the reported problem, then rerun `lando doctor`. |
 | orphaned-volume-snapshots | Inspect uncatalogued native images past the one-hour grace period with `lando snapshots:gc`. `lando snapshots:gc --prune` deletes eligible images after rechecking catalog references. GC never starts or repairs a runtime, including during removal. See [Import and export app databases](../tooling/db-import-export.mdx). |
 | database-credentials | The running database rejected the configured login, or the configured database is absent. Run `lando start` after editing `creds`. For drift or a password changed at the same secret reference, restart the affected service or [preview and apply a repair](../tooling/db-creds-apply.mdx). |
-| database-admin-seed-root, web-report-storage | Lando's seed storage in your data directory, or its report storage in your cache directory, isn't private to you. Follow the fix the finding gives for the `path` it names, then rerun doctor. See [Check that Lando's storage is private](#check-that-landos-storage-is-private). |
+| database-admin-seed-root, web-report-storage | Lando's seed storage in your data directory, or its report storage in your cache directory, isn't private to you. When the finding says `recovery: automatic`, run `lando doctor --fix` or `lando setup` and approve the change. Otherwise follow the fix it gives for the `path` it names, then rerun doctor. See [Check that Lando's storage is private](#check-that-landos-storage-is-private). |
 | managed-runtime-dir-base | On Linux and WSL, the managed runtime has no usable base for its private directory. Follow the fix for the directory the finding names. See [How the managed runtime stays isolated](../setup/first-run-readiness.mdx#how-the-managed-runtime-stays-isolated). |
 | legacy-snapshot-catalogs | Review the reported count and catalog paths. These catalogs came from a development build. Their snapshots are no longer listed or restorable, but their referenced provider images stay protected from GC. Deleting a catalog directory releases that protection so GC can reclaim the images. |
 
@@ -199,7 +199,28 @@ lando doctor --section lando-roots --format=json
 
 `database-admin-seed-root` checks what Lando would check before it reads or creates the seed that derives its `lando_admin` database password. That is the data directory and every directory above it, starting from the nearest one that exists, plus the seed's own storage when it is there: `db-admin` has to be a real directory you own with mode 0700, and `db-admin/key.v1` a regular file you own with mode 0600. If another user could delete the seed, Lando would create a new one and its administrator logins to your existing databases would stop working, so Lando refuses to use the seed there and [warns at start](../tooling/db-creds-apply.mdx#preview-and-apply-a-repair-if-start-cant-authenticate) instead. `web-report-storage` checks your cache directory, every directory above it, and an existing `web-reports` directory (which has to be mode 0700) the way `lando start --web` and `lando info --web` do before they [save a report](../tutorial/app-lifecycle.mdx#check-app-status-in-a-browser).
 
-Both pass with the checked `path` in their context. A warning carries `reason`, `path`, and, when Lando read it, the `mode` of the directory or file. Its solution says what to do. For a directory other users can write, that is a command such as `chmod o-w '/home/you/.cache/lando'`. Other reasons have other fixes, such as moving Lando's directory out from under one that belongs to another user. Follow it, then run doctor again. `--fix` never changes these permissions for you.
+Both pass with the checked `path` in their context. A warning carries `reason`, `path`, and, when Lando read it, the `mode` of the directory or file.
+
+### Let Lando fix its own directories
+
+When the warning names one of Lando's own directories, Lando can fix the permissions for you. The finding then has `recovery: automatic`, and its solution starts with "Run `lando doctor --fix` or `lando setup`". On Linux, WSL, and macOS, run:
+
+```sh
+lando doctor --fix --section lando-roots
+```
+
+Doctor finishes its checks, asks in your terminal before it changes anything, applies the change, and checks again. The finding's `fixOutcome` is `recovered` when the check now passes, or `failed` with the reason. This needs no administrator access. Doctor has no `--yes`, so without a terminal (in a script or through MCP) it changes nothing, reports `fixOutcome: skipped-manual`, and points you at `lando setup --yes`. Setup offers the same change; see [Let setup fix Lando's directory permissions](../install/path-and-setup.mdx#let-setup-fix-landos-directory-permissions).
+
+Lando fixes only these directories:
+
+- Your data, cache, and config directories, when each is at its default location, is a real directory you own, fails the rule on its own permissions, and sits below directories that already pass. Lando removes write access for the group and for other users. A directory that passes, such as `0775` with your own private group, is left as it is.
+- An existing `web-reports` directory in your cache that isn't mode `0700`. Lando sets it to `0700`.
+
+It never changes a directory you moved with `LANDO_USER_DATA_ROOT`, `LANDO_USER_CACHE_ROOT`, `LANDO_USER_CONF_ROOT`, or config, a directory above Lando's own, a symbolic link, the seed's `db-admin` directory or `key.v1` file, your Git files, or the managed runtime's base directory. Before it changes a directory, Lando checks that it is still the same directory, with the same owner, that it looked at when it planned the change. If something replaced it in between, Lando leaves it alone.
+
+### Fix the rest yourself
+
+For anything else, the finding stays `recovery: manual` and its solution says what to do. For a directory other users can write, that is a command such as `chmod o-w '/srv/lando-data'`. Other reasons have other fixes, such as moving Lando's directory out from under one that belongs to another user. Follow it, then run doctor again.
 
 On Linux and WSL with the `lando` provider, the `provider` section's `managed-runtime-dir-base` check applies the same rule to the base directory that holds the runtime's private directory, and to every directory above it. See [How the managed runtime stays isolated](../setup/first-run-readiness.mdx#how-the-managed-runtime-stays-isolated).
 

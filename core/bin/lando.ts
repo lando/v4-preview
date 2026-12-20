@@ -82,6 +82,15 @@ const main = async (): Promise<void> => {
     });
     return;
   }
+  if (argv[0] === "__internal:repair-root-privacy") {
+    await installProcessLifecycle();
+    const { runRootPrivacyCli } = await import("@lando/engine/host/root-privacy-repair");
+    const { guardedWrite } = await import("@lando/renderer/native-stdio");
+    process.exitCode = runRootPrivacyCli(argv.slice(1), (line) => {
+      guardedWrite("stdout", process.stdout, line);
+    });
+    return;
+  }
   let captured: ColdConfigSnapshot | undefined;
   const capturedEnv = { ...process.env };
   const config = () => (captured ??= acquireColdConfig({ env: capturedEnv }).coldConfig);

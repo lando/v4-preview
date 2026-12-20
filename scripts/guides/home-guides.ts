@@ -18,6 +18,8 @@ import type { HomeGuideEntry } from "./home-guide-registry.ts";
  *   `sqlite-recovery-failure.ts`: no guide scenario exercises them.
  * - `plugins/provider-lando/src/managed-runtime-dir-check.ts`: the check runs only on a
  *   managed Linux runtime, which no doctor scenario selects.
+ * - `engine/src/host/root-privacy-repair.ts`: setup re-invokes the CLI to apply the repair,
+ *   which the in-process scenario runner cannot do.
  * - `paths/src/account-database.ts`: the private-group proof needs a group-writable
  *   directory, and scenarios never create one.
  *
@@ -290,6 +292,8 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     sources: [
       "core/src/cli/commands/doctor-database-admin-seed.ts",
       "core/src/cli/commands/doctor-web-report-storage.ts",
+      "core/src/cli/host-changes/root-privacy-change.ts",
+      "core/src/cli/host-changes/root-privacy-doctor.ts",
       "paths/src/private-group.ts",
       "paths/src/private-write.ts",
     ],

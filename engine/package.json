@@ -80,6 +80,7 @@
     "./host/proc-fd": "./src/host/proc-fd.ts",
     "./host/root-ownership": "./src/host/root-ownership.ts",
     "./host/root-ownership-repair-cli": "./src/host/root-ownership-repair-cli.ts",
+    "./host/root-privacy-repair": "./src/host/root-privacy-repair.ts",
     "./host/shell-profile": "./src/host/shell-profile.ts",
     "./http/local-ca-trust": "./src/http/local-ca-trust.ts",
     "./install/owned-executable": "./src/install/owned-executable.ts",
