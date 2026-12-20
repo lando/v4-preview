@@ -122,8 +122,11 @@ test.each(["readiness", "protected receipt", "foreign engine"] as const)(
     });
     const teardown = spyOn(registry, "resolveTeardownEvidence");
     onTestFinished(() => {
-      expect(teardown).not.toHaveBeenCalled();
-      teardown.mockRestore();
+      try {
+        expect(teardown).not.toHaveBeenCalled();
+      } finally {
+        teardown.mockRestore();
+      }
     });
     const services = Layer.mergeAll(
       Layer.succeed(ServiceReadiness, {

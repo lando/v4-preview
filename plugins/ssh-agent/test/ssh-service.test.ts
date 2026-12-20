@@ -37,8 +37,11 @@ const registry = makeTestRuntimeProviderRegistry({
 beforeEach(() => {
   const teardown = spyOn(registry, "resolveTeardownEvidence");
   onTestFinished(() => {
-    expect(teardown).not.toHaveBeenCalled();
-    teardown.mockRestore();
+    try {
+      expect(teardown).not.toHaveBeenCalled();
+    } finally {
+      teardown.mockRestore();
+    }
   });
 });
 

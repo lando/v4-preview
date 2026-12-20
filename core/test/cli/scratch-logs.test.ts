@@ -117,8 +117,11 @@ const harness = (input: {
   });
   const teardown = spyOn(registry, "resolveTeardownEvidence");
   onTestFinished(() => {
-    expect(teardown).not.toHaveBeenCalled();
-    teardown.mockRestore();
+    try {
+      expect(teardown).not.toHaveBeenCalled();
+    } finally {
+      teardown.mockRestore();
+    }
   });
   const layer = Layer.merge(
     Layer.succeed(
