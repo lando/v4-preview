@@ -302,7 +302,7 @@ test("default reviewed index admits only pinned files and preserves source prece
                       (choice) =>
                         typeof choice === "object" &&
                         choice.value === locator &&
-                        choice.label?.includes("index:hugo, shadowed by bundled hugo"),
+                        choice.label?.slice(0, 40).startsWith("index:hugo (bundled winner: hugo)"),
                     ),
                   );
                 }
@@ -536,6 +536,8 @@ test("default reviewed index admits only pinned files and preserves source prece
     // Listing exposes a shadow while winning bundled creation never requests an index.
     const shadow = JSON.parse(document);
     shadow.entries[0].name = "hugo";
+    shadow.entries[0].summary =
+      "A reviewed static website with a deliberately long title for the terminal picker";
     responseText = JSON.stringify(shadow);
     const listing = await run(0, "templates");
     assert.deepEqual(listing.result.shadowed, ["hugo"]);
@@ -548,6 +550,35 @@ test("default reviewed index admits only pinned files and preserves source prece
     assert.ok(shadowRefused.failure instanceof TemplateConsentRequiredError);
     await assert.rejects(access(join(root, "shadow-refused")), { code: "ENOENT" });
     assert.deepEqual((await run(0, "templates:trust")).result.receipts, persisted);
+
+    const shadowApproved = await pick("shadow-approved", true, "index:hugo");
+    assert.equal(shadowApproved._tag, "Success");
+    assert.ok("status" in shadowApproved.success && shadowApproved.success.status === "created");
+    const entry = shadow.entries[0];
+    assert.deepEqual(shadowApproved.success.source, {
+      kind: "index",
+      url: entry.locator.url,
+      commit,
+      subdir: entry.locator.subdir,
+    });
+    const approvedRoot = join(root, "shadow-approved");
+    const names = ["README.md", "index.html", "styles.css"];
+    assert.deepEqual((await readdir(approvedRoot)).sort(), names);
+    for (const file of names) {
+      assert.deepEqual(
+        await readFile(join(approvedRoot, file)),
+        await readFile(join(templateRoot, "files", file)),
+      );
+    }
+    const afterShadow = (await run(0, "templates:trust")).result.receipts;
+    assert.equal(afterShadow.length, persisted.length + 1);
+    const shadowReceipt = afterShadow.find(
+      ({ destination }: { destination: string }) => destination === approvedRoot,
+    );
+    assert.ok(shadowReceipt);
+    assert.equal(shadowReceipt.locator, `${entry.locator.url}#${entry.locator.subdir}`);
+    assert.equal(shadowReceipt.revision, commit);
+    assert.equal(shadowReceipt.runnableDigest, entry.runnableDigest);
 
     responseText = document;
     await Bun.write(join(root, ".lando.yml"), `sources:\n  indexUrl: ${customUrl}\n`);

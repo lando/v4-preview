@@ -229,7 +229,7 @@ const pickTemplate = Effect.fnUntraced(function* (indexUrl: string | undefined) 
       })),
       ...shadowed.map(({ id, title, locator }) => ({
         value: locator,
-        label: escapeDiagnosticText(`${title} (${locator}, shadowed by bundled ${id})`),
+        label: escapeDiagnosticText(`${locator} (bundled winner: ${id}) — ${title}`),
       })),
     ],
   });
