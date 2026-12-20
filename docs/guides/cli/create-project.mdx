@@ -13,7 +13,7 @@ tags: [docs, cli, template, git]
 Run `lando create` in a terminal to choose a bundled or reviewed Git template and enter a path to a new or empty folder. If you choose a reviewed Git template, Lando asks for approval before writing files.
 In a script, run `lando templates` to list available template IDs and pass one to `lando create`.
 In this release, Lando looks for a bare ID among bundled templates first, then among reviewed Git templates. Support for templates contributed by installed plugins is deferred.
-Use `index:static-site` to select the reviewed static website starter explicitly. If a bundled template shadows an index name, `lando templates` shows the qualified index name.
+Use `index:static-site` to select the reviewed static website starter explicitly. If a bundled template shadows an index name, `lando templates` shows the qualified index name. The terminal picker offers the reviewed entry under that qualified name and identifies the bundled template that shadows it.
 The `--index-url` flag takes precedence over `sources.indexUrl` in global user configuration. Both accept credential-free HTTPS URLs.
 For example, `lando create index:static-site my-site --dry-run` previews its files. Add `--yes` in a separate invocation for one-time approval, or `--trust` to save approval for the exact source revision, runnable digest, destination, and planned files.
 An accepted terminal confirmation also saves that approval. Use `lando templates:trust` to list saved approvals and `lando templates:trust --revoke <id>` to revoke one.

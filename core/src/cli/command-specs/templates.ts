@@ -115,11 +115,12 @@ const templateCatalog = Effect.fnUntraced(function* (indexUrl: string | undefine
   const indexed = yield* loadReviewedIndex(indexUrl, { optionalDefault: true });
   const claimed = new Set(bundled.map(({ id }) => id));
   const templates = bundled.map(({ id, title }) => ({ id, title, locator: id }));
-  const shadowed: string[] = [];
+  const shadowed: typeof templates = [];
   for (const { kind, name, summary, locator } of indexed?.entries ?? []) {
     if (kind !== "template" || locator.kind !== "git") continue;
-    if (claimed.has(name)) shadowed.push(name);
-    else templates.push({ id: name, title: summary, locator: `index:${name}` });
+    const row = { id: name, title: summary, locator: `index:${name}` };
+    if (claimed.has(name)) shadowed.push(row);
+    else templates.push(row);
   }
   return { templates, shadowed };
 });
@@ -135,7 +136,7 @@ export const listSpec: LandoCommandSpec<typeof List.Type> = {
     templateCatalog(stringFlag(specFlagsOf(input), "index-url")).pipe(
       Effect.map(({ templates, shadowed }) => ({
         templates: templates.map(({ id, title }) => ({ id, title })),
-        ...(shadowed.length === 0 ? {} : { shadowed }),
+        ...(shadowed.length === 0 ? {} : { shadowed: shadowed.map(({ id }) => id) }),
       })),
       Effect.scoped,
     ),
@@ -216,15 +217,21 @@ const missingTemplate = () =>
 const pickTemplate = Effect.fnUntraced(function* (indexUrl: string | undefined) {
   const interaction = yield* InteractionService;
   if (!(yield* interaction.isInteractive)) return yield* missingTemplate();
-  const { templates } = yield* templateCatalog(indexUrl);
+  const { templates, shadowed } = yield* templateCatalog(indexUrl);
   if (templates.length === 0) return yield* missingTemplate();
   return yield* interaction.select({
     name: "template",
     message: "Pick a template",
-    choices: templates.map(({ id, title, locator }) => ({
-      value: locator,
-      label: escapeDiagnosticText(`${title} (${id})`),
-    })),
+    choices: [
+      ...templates.map(({ id, title, locator }) => ({
+        value: locator,
+        label: escapeDiagnosticText(`${title} (${id})`),
+      })),
+      ...shadowed.map(({ id, title, locator }) => ({
+        value: locator,
+        label: escapeDiagnosticText(`${title} (${locator}, shadowed by bundled ${id})`),
+      })),
+    ],
   });
 });
 

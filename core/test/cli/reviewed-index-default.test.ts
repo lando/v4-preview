@@ -283,7 +283,7 @@ test("default reviewed index admits only pinned files and preserves source prece
     await assert.rejects(access(join(env.LANDO_USER_CONF_ROOT, "template-consents.json")), {
       code: "ENOENT",
     });
-    const pick = async (destination: string, approve: boolean) => {
+    const pick = async (destination: string, approve: boolean, locator = "index:static-site") => {
       const io = createBufferedRendererIO();
       const prompts: string[] = [];
       const result = await Effect.runPromise(
@@ -293,9 +293,22 @@ test("default reviewed index admits only pinned files and preserves source prece
             isInteractive: Effect.succeed(true),
             select: <A extends string | number | boolean>(spec: SelectSpec<A>) =>
               Effect.sync(() => {
+                if (locator === "index:hugo") {
+                  assert.ok(
+                    spec.choices.some((choice) => typeof choice === "object" && choice.value === "hugo"),
+                  );
+                  assert.ok(
+                    spec.choices.some(
+                      (choice) =>
+                        typeof choice === "object" &&
+                        choice.value === locator &&
+                        choice.label.includes("index:hugo, shadowed by bundled hugo"),
+                    ),
+                  );
+                }
                 const selected = spec.choices
                   .map((choice) => (typeof choice === "object" ? choice.value : choice))
-                  .find((value) => value === "index:static-site");
+                  .find((value) => value === locator);
                 assert.ok(selected, "The actual reviewed index choice is offered");
                 prompts.push("template");
                 return selected;
@@ -530,6 +543,11 @@ test("default reviewed index admits only pinned files and preserves source prece
     await run(0, "create", "hugo", "--describe");
     assert.equal(indexRequests, beforeBundled);
     assert.equal((await run(0, "create", "index:hugo", "--describe")).result.source.kind, "index");
+    const shadowRefused = await pick("shadow-refused", false, "index:hugo");
+    assert.equal(shadowRefused._tag, "Failure");
+    assert.ok(shadowRefused.failure instanceof TemplateConsentRequiredError);
+    await assert.rejects(access(join(root, "shadow-refused")), { code: "ENOENT" });
+    assert.deepEqual((await run(0, "templates:trust")).result.receipts, persisted);
 
     responseText = document;
     await Bun.write(join(root, ".lando.yml"), `sources:\n  indexUrl: ${customUrl}\n`);
