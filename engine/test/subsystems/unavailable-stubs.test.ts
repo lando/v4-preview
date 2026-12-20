@@ -1,12 +1,10 @@
 import { expect, test } from "bun:test";
-import { CaError, HealthcheckError, ProxyApplyError } from "@lando/sdk/errors";
-import { AppId, ServiceName, appIdentityKey } from "@lando/sdk/schema";
-import { CertificateAuthority, HealthcheckRunner, RouterService } from "@lando/sdk/services";
+import { CaError, ProxyApplyError } from "@lando/sdk/errors";
+import { AppId, appIdentityKey } from "@lando/sdk/schema";
+import { CertificateAuthority, RouterService } from "@lando/sdk/services";
 import { Effect, Result } from "effect";
 import * as Certs from "../../src/subsystems/certs/api.ts";
-import * as Healthcheck from "../../src/subsystems/healthcheck/api.ts";
 import * as Router from "../../src/subsystems/proxy/api.ts";
-import { nonePlan } from "./healthcheck/support.ts";
 
 test.each(["first-app", "second-app"])("unavailable route application retains app id %s", async (id) => {
   const result = await Effect.runPromise(
@@ -23,24 +21,6 @@ test.each(["first-app", "second-app"])("unavailable route application retains ap
         app: id,
         remediation:
           "Install a RouterService plugin and set `defaultRouterService` to an installed router id.",
-      }),
-    ),
-  );
-});
-
-test.each(["web", "database"])("unavailable healthcheck retains service %s", async (service) => {
-  const result = await Effect.runPromise(
-    Effect.flatMap(HealthcheckRunner, (runner) =>
-      runner.run(nonePlan(), AppId.make("test-app"), ServiceName.make(service)),
-    ).pipe(Effect.provide(Healthcheck.layerUnavailable), Effect.result),
-  );
-  expect(result).toEqual(
-    Result.fail(
-      new HealthcheckError({
-        message:
-          "No provider-bound healthcheck runner is available in this context. Run `lando setup`, then start the app so readiness uses its selected provider.",
-        service,
-        remediation: "Run `lando setup` to install a runtime provider, then retry healthchecks.",
       }),
     ),
   );

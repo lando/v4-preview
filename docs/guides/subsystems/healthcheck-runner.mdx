@@ -8,9 +8,9 @@ tags: [docs, subsystems, healthcheck, provider-exec]
 
 # How the healthcheck runner gates readiness
 
-`HealthcheckRunner` gates startup readiness by probing a service before its
-post-start subscribers run. This contributor reference describes accepted input,
-probe timing, and failure retention. For app configuration, use
+Startup readiness probes a service before its post-start subscribers run. This
+contributor reference describes accepted input, probe timing, and failure
+retention. For app configuration, use
 [Make start wait for your app](../services/wait-for-your-app.mdx).
 
 Service `healthcheck:` configures native ongoing container health; `readiness:` configures the engine's lifecycle gate. Both accept `false`, a non-empty shell string, literal argv, or an object for a command, HTTP, or TCP probe. Compose `CMD`, `CMD-SHELL`, and `NONE` markers only mean something in an object's `test` list. The object accepts `kind`, `command`, `url`, `port`, `intervalSeconds`, `timeoutSeconds`, `retries`, `startPeriodSeconds`, and `startIntervalSeconds`; Compose spellings `test`, `disable`, `interval`, `timeout`, and `start_period` also decode. Compose `start_interval` stays a preserved duration string. Lando health and readiness use numeric `startIntervalSeconds` instead. Under `readiness`, it paces this runner's startup gate on every provider. Under `healthcheck`, it lowers to the preserved `healthcheck.start_interval`, which only a provider that declares it may realize. A provider that does not declare it refuses it at planning with `CapabilityError`, whose remediation names `readiness.startIntervalSeconds`.
@@ -33,7 +33,7 @@ services:
     readiness: false
 ```
 
-The engine owns readiness attempt execution. Service execution uses the selected `RuntimeProvider.exec`: strings use `sh -c`, argv stays exact, and an explicit `user` selects only the probe's container identity. HTTP and TCP probes run as literal argv against the mounted helper, including in native healthchecks. See [Probe HTTP or TCP without curl](../services/wait-for-your-app.mdx#probe-http-or-tcp-without-curl) for the supported inputs and what they prove. Host execution uses `ShellRunner` with Bun Shell for strings or `ProcessRunner` for exact argv, with the CLI machine's current identity and the app root as cwd. Planning rejects a host string that uses a form Bun Shell would misread, such as `${NAME}` or `>&2`, with `LandofileValidationError`. It is not the provider VM or a sandbox. `kind: none` skips the probe gate, not process-running or completion supervision.
+The engine owns readiness attempt execution; healthcheck runners are not a plugin seam. Service execution uses the selected `RuntimeProvider.exec`: strings use `sh -c`, argv stays exact, and an explicit `user` selects only the probe's container identity. HTTP and TCP probes run as literal argv against the mounted helper, including in native healthchecks. See [Probe HTTP or TCP without curl](../services/wait-for-your-app.mdx#probe-http-or-tcp-without-curl) for the supported inputs and what they prove. Host execution uses `ShellRunner` with Bun Shell for strings or `ProcessRunner` for exact argv, with the CLI machine's current identity and the app root as cwd. Planning rejects a host string that uses a form Bun Shell would misread, such as `${NAME}` or `>&2`, with `LandofileValidationError`. It is not the provider VM or a sandbox. `kind: none` skips the probe gate, not process-running or completion supervision.
 
 The runner probes immediately, including during `startPeriodSeconds`. Failed probes during that period do not consume retries. The runner waits `startIntervalSeconds` between attempts if set. Otherwise, it waits one second or `intervalSeconds`, whichever is shorter. The grace-period delay is never less than one millisecond. The first passing probe returns immediately. After the start period, the runner permits `retries` attempts (at least one) at `intervalSeconds`, with `timeoutSeconds` per attempt.
 
@@ -65,7 +65,7 @@ Lando 3 API-4 and raw-service conversion maps every supported top-level `healthc
 
 A type-owned command probe can carry `target: EndpointRef` for one of its declared listeners. Port and transport identify the listener. The shared compiler supplies `LANDO_PROBE_HOST` and `LANDO_PROBE_PORT` from managed network intent: the service alias on a private bridge, or its canonical qualified alias on a shared-only network. It never discovers an interface address or falls back to loopback. Unavailable topology and reserved or overridden service DNS fail planning before provider action. A contributed probe keeps dialling the service's own listener even when the author narrowed or hid its `endpoints:`, because those replace exposure and routing, not the port the daemon listens on. Custom untargeted commands receive no injected target.
 
-Direct runner calls with a targeted probe must pass the full app plan as the fourth argument: `runner.run(probe, appPlan.id, serviceName, appPlan)`. Provider create requests, dependency gates, and the engine runner share the compiler, so their target and command cannot drift independently.
+Direct healthcheck runner calls with a targeted probe must pass the full app plan as the fourth argument: `runner.run(probe, appPlan.id, serviceName, appPlan)`. Provider create requests, dependency gates, and the healthcheck runner share the compiler, so their target and command cannot drift independently.
 
 ## Distinguish inspection from a successful gate
 

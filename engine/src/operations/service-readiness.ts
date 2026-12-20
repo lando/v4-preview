@@ -1,11 +1,11 @@
 import { runProbe } from "@lando/sdk/probe";
 import type { AppPlanBase, ServiceName } from "@lando/sdk/schema";
-import type { HealthcheckRunnerShape, RuntimeProviderShape, ServiceRuntimeInfo } from "@lando/sdk/services";
+import type { RuntimeProviderShape, ServiceRuntimeInfo } from "@lando/sdk/services";
 import { ServiceReadiness } from "@lando/sdk/services";
 import { Duration, Effect, Fiber, Layer, Ref, Result } from "effect";
 import { recheckProjectExposure } from "../project-approval/exposure.ts";
 import { captureHostProbeRunners } from "../subsystems/healthcheck/attempt.ts";
-import { makeHealthcheckRunner } from "../subsystems/healthcheck/runner-factory.ts";
+import { type HealthcheckRunner, makeHealthcheckRunner } from "../subsystems/healthcheck/runner-factory.ts";
 import { readinessSupervisorBudgetMs } from "./service-readiness-budget.ts";
 import { failReadiness, inspectReadinessRuntime } from "./service-readiness-error.ts";
 import { makeReadinessProgress } from "./service-readiness-progress.ts";
@@ -19,7 +19,7 @@ export const waitForServiceReadiness = Effect.fn("ServiceReadiness.wait")(functi
   readonly plan: AppPlanBase;
   readonly services: ReadonlyArray<ServiceName>;
   readonly signal?: AbortSignal;
-  readonly runner?: HealthcheckRunnerShape;
+  readonly runner?: HealthcheckRunner;
   readonly initial?: ReadonlyMap<string, ServiceRuntimeInfo>;
   readonly credentialUnready?: ReadonlySet<ServiceName> | undefined;
 }) {

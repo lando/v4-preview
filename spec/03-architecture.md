@@ -36,9 +36,9 @@ Levels form a chain `none` → `minimal` → `plugins` → `commands`; `tooling`
 | `commands` | Complete native command registry and command-cache refresh | `plugins` + `CommandRegistry` and `UserAppResolver` |
 | `tooling` | Command services plus cache-only `ToolingProgram` and app-plan access | `commands` + lazy selected `ToolingEngine`; no live provider or full planner |
 | `provider` | Provider selection and provider-dependent subsystems | `commands` + eager `RuntimeProviderRegistry`, engine-private `FileSyncResolver`; lazy `CertificateAuthority` and `DataMover`; `RouterService` is selected at bootstrap, where an unselectable router becomes the unavailable router (§10.2) and a selected implementation's layer-build failure is a bootstrap failure |
-| `global` | Global-app lifecycle (§20) | `provider` + eager `GlobalAppService` and global-root `LandofileService`; lazy `BuildOrchestrator`, `HealthcheckRunner`, `CheckRunner` |
+| `global` | Global-app lifecycle (§20) | `provider` + eager `GlobalAppService` and global-root `LandofileService`; lazy `BuildOrchestrator`, `CheckRunner` |
 | `scratch` | Scoped scratch-app lifecycle (§21) and `apps:poweroff` | `app` + eager `ScratchAppService`, so scratch commands and poweroff run Landofile event steps, tooling, command steps, and plugin subscribers exactly as user-app commands do; building the graph performs no provider or global-app work |
-| `app` | Full user-app planning and lifecycle | `global` + eager user-root `AppPlanner` and `LandofileService` and `DatabaseCredentialConvergence`; lazy `HealthcheckRunner`, `CheckRunner`, host-proxy worker, `TunnelService`, `BuildOrchestrator`; no globally provided `FileSyncEngine` (selected engines are scope-acquired through the provider-tier `FileSyncResolver`) |
+| `app` | Full user-app planning and lifecycle | `global` + eager user-root `AppPlanner` and `LandofileService` and `DatabaseCredentialConvergence`; lazy `CheckRunner`, host-proxy worker, `TunnelService`, `BuildOrchestrator`; no globally provided `FileSyncEngine` (selected engines are scope-acquired through the provider-tier `FileSyncResolver`) |
 
 The `LandoCommandSpec` registry is canonical for built-in command-to-level assignment, and a plugin command's validated `ExecutableCommandSpec` `bootstrap` is canonical for that command (§8.3). Levels `minimal` through `app` emit `pre-bootstrap-<level>` and `post-bootstrap-<level>`, followed by `post-bootstrap` and `ready`; `none` emits no events through the command-base path. A retained MCP host emits its bootstrap sequence once; building, reusing, superseding, or releasing an app contribution generation (§10.14) MUST NOT replay bootstrap or `ready` events.
 
@@ -92,7 +92,6 @@ All services are consumed through their tags inside Effect. Core-provided does n
 | `RuntimeProviderRegistry` | Discover and select the runtime provider (§5) |
 | `CertificateAuthority` | Issue and trust development certificates (§10.3) |
 | `RouterService` | Realize provider-neutral route plans (§10.2) |
-| `HealthcheckRunner` | Run provider or host health probes (§10.5) |
 | `CheckRunner` | Run the app's checks after start and on demand, through the canonical probe model (§10.5.2) |
 | `AppPlanner` | Produce provider-neutral service, route, and app plans (§5–§7). `plan(landofile, options)` resolves the plan's provider and its capabilities itself from the caller's capability source (`live`, `available` by default, `declared-first`, or `placed`; §5.2), requires every caller to state what the plan is for (`create`, or `existing` for a command that acts on containers the app already has), and needs `RuntimeProviderRegistry` per call |
 | `BuildOrchestrator` | Build and execute the `BuildPlan` DAG, lifecycle, cache, transcripts, and progress (§6.13) |

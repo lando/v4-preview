@@ -1,9 +1,6 @@
 import { Context, type Effect, type Scope } from "effect";
 import type {
   AppPlacementError,
-  HealthcheckError,
-  HealthcheckTargetUnsupportedError,
-  HealthcheckTimeoutError,
   HttpTrustErrorKind,
   ProxyApplyError,
   ProxyError,
@@ -21,7 +18,6 @@ import type {
   AppPlanBase,
   AppRouteOwner,
   EndpointRef,
-  HealthcheckPlan,
   ProxyApplyResult,
   ProxyAuthority,
   ProxyCapabilities,
@@ -137,33 +133,6 @@ export class SshService extends Context.Service<
 >()("@lando/core/SshService") {}
 
 export type SshServiceShape = SshService["Service"];
-
-export interface HealthcheckResult {
-  readonly healthy: boolean;
-  readonly service: ServiceName;
-  readonly attempts: number;
-  readonly lastStatus?: string;
-}
-
-export type HealthcheckRunError =
-  | HealthcheckTimeoutError
-  | HealthcheckError
-  | HealthcheckTargetUnsupportedError;
-
-export class HealthcheckRunner extends Context.Service<
-  HealthcheckRunner,
-  {
-    readonly id: string;
-    readonly run: (
-      plan: HealthcheckPlan,
-      appId: AppId,
-      service: ServiceName,
-      appPlan?: AppPlanBase,
-    ) => Effect.Effect<HealthcheckResult, HealthcheckRunError>;
-  }
->()("@lando/core/HealthcheckRunner") {}
-
-export type HealthcheckRunnerShape = HealthcheckRunner["Service"];
 
 export type { ScanFailureCause, ScanVerdict } from "../schema/networking.ts";
 

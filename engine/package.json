@@ -290,8 +290,6 @@
     "./subsystems/gpg-agent/discovery": "./src/subsystems/gpg-agent/discovery.ts",
     "./subsystems/gpg-agent/intent": "./src/subsystems/gpg-agent/intent.ts",
     "./subsystems/gpg-agent/keyring": "./src/subsystems/gpg-agent/keyring.ts",
-    "./subsystems/healthcheck/api": "./src/subsystems/healthcheck/api.ts",
-    "./subsystems/healthcheck/runner-factory": "./src/subsystems/healthcheck/runner-factory.ts",
     "./subsystems/host-proxy/api": "./src/subsystems/host-proxy/api.ts",
     "./subsystems/host-proxy/detached-worker": "./src/subsystems/host-proxy/detached-worker.ts",
     "./subsystems/host-proxy/dispatch": "./src/subsystems/host-proxy/dispatch.ts",
