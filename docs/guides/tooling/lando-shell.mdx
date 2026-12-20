@@ -108,7 +108,8 @@ lando exec <service> -- <command>
 ```
 
 <Guide>
-  <Scenario id="lando-shell-config-check" render={false} reason="Host mode, service mode, agent-context forwarding, terminal forwarding, and REPL semantics above are covered by shell and exec scenario tests without opening an interactive TTY in guide tests. This scenario keeps one real CLI check in the guide harness.">
+  {/* The companion cases drive host-mode output through a real terminal. */}
+  <Scenario id="lando-shell-config-check" render={false} reason="Verify the config command returns its JSON envelope.">
     <Step name="config-check">
       <Run command="lando config --format=json" />
       <Verify command="lando config --format=json" expect={{ stdout: { regex: "\"config\":\\s*\\{" } }} />
