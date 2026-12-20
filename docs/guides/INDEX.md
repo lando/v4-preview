@@ -305,6 +305,7 @@ They document everyday CLI, config, service, tooling, install, and Landofile cap
 | - | - | WordPress recipe day-to-day workflow | `docs/guides/recipes/wordpress-workflow.mdx` | Shipped |
 | - | - | WordPress Vite HMR with a Node service | `docs/guides/recipes/wordpress-vite.mdx` | Shipped |
 | - | - | WordPress multisite network on subdomains | `docs/guides/recipes/wordpress-multisite.mdx` | Shipped |
+| - | - | Bedrock WordPress site with Composer, wp-packages, Pest, and Pint | `docs/guides/recipes/wordpress-bedrock.mdx` | Shipped |
 | - | - | WordPress plugin or theme checkout: site in a volume, plugin PHPUnit | `docs/guides/recipes/wordpress-plugin-workflow.mdx` | Shipped |
 | - | - | Scaffold Drupal 11 or 12 and install a site with Drush | `docs/guides/recipes/drupal-workflow.mdx` | Shipped |
 | - | - | Drupal CMS recipe day-to-day workflow | `docs/guides/recipes/drupal-cms-workflow.mdx` | Shipped |
