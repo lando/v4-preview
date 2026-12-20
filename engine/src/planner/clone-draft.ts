@@ -9,7 +9,7 @@ import { Predicate } from "effect";
 import { catalogDatabaseKey } from "../operations/database-convergence/catalog.ts";
 import type { AppFeatureServiceDraft, RecordedClonedService } from "../services/app-feature-types.ts";
 import { mergeComposeKnobs } from "../services/compose-knobs.ts";
-import { type DerivedStopField, derivedStopFieldsProvenance } from "./derived-source.ts";
+import { derivedStopFieldsProvenance } from "./derived-source.ts";
 import type { PlannedServiceDraft } from "./service-types.ts";
 
 const COMPOSE_PARENT_PROCESS_KEYS = [
@@ -19,11 +19,6 @@ const COMPOSE_PARENT_PROCESS_KEYS = [
   "stop_signal",
   "stop_grace_period",
 ] as const;
-
-const DERIVED_STOP_FIELDS = [
-  "stop_signal",
-  "stop_grace_period",
-] as const satisfies ReadonlyArray<DerivedStopField>;
 
 // These inputs can recreate a parent's network presence during finalization.
 const CLONE_OMITTED_CONFIG_KEYS = [
@@ -146,13 +141,11 @@ export const clonePlannedDraft = (
     capabilities?.composeSpec === "native" &&
     capabilities.composeKnobs?.supported.includes("stop_signal") === true;
   const extensions = companionExtensions(derived === undefined ? parent.extensions : inheritedExtensions, {
-    // A derived worker's own stop setting wins, falling back to its source's. A generated companion
-    // replaces the server, whose image may specify its own shutdown signal.
+    // A generated companion replaces the server, whose image may specify its own shutdown signal.
     stop_signal:
-      derived?.config.stop_signal ??
       (derived === undefined ? undefined : authoredStopSignal(parent.extensions)) ??
       (stopSignalKnob ? "SIGTERM" : undefined),
-    stop_grace_period: derived?.config.stop_grace_period ?? authoredStopGracePeriod(parent.extensions),
+    stop_grace_period: authoredStopGracePeriod(parent.extensions),
   });
   const parentCertTargets = new Set<string>();
   // An entrypoint without a command replaces the image ENTRYPOINT and suppresses its CMD.
@@ -237,9 +230,7 @@ export const clonePlannedDraft = (
           : {
               ...parentProvenance,
               derivedFrom: request.from,
-              ...derivedStopFieldsProvenance(
-                DERIVED_STOP_FIELDS.filter((field) => derived?.config[field] !== undefined),
-              ),
+              ...derivedStopFieldsProvenance(request.authored.config),
             },
     },
     serviceName: { replace: request.name },

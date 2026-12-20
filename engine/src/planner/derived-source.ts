@@ -1,8 +1,9 @@
-import { clonedServiceParent } from "@lando/sdk/schema";
+import { type ServiceConfig, clonedServiceParent } from "@lando/sdk/schema";
 
 const DERIVED_STOP_FIELDS_PROVENANCE_KEY = "derivedStopFields";
+const DERIVED_STOP_FIELDS = ["stop_signal", "stop_grace_period"] as const;
 
-export type DerivedStopField = "stop_signal" | "stop_grace_period";
+type DerivedStopField = (typeof DERIVED_STOP_FIELDS)[number];
 
 /** Generated companions can inherit their parent's provenance, but are not authored workers. */
 export const derivedServiceSource = (
@@ -14,13 +15,13 @@ export const derivedServiceSource = (
     : undefined;
 };
 
-/** Provenance entry naming the stop fields a derived worker authored instead of inheriting. */
 export const derivedStopFieldsProvenance = (
-  fields: ReadonlyArray<DerivedStopField>,
-): Readonly<Record<string, unknown>> =>
-  fields.length === 0 ? {} : { [DERIVED_STOP_FIELDS_PROVENANCE_KEY]: [...fields] };
+  config: Pick<ServiceConfig, DerivedStopField>,
+): Readonly<Record<string, unknown>> => {
+  const fields = DERIVED_STOP_FIELDS.filter((field) => config[field] !== undefined);
+  return fields.length === 0 ? {} : { [DERIVED_STOP_FIELDS_PROVENANCE_KEY]: fields };
+};
 
-/** Whether a derived worker authored this stop field itself. */
 export const derivedStopFieldAuthored = (
   service: Parameters<typeof clonedServiceParent>[0],
   field: DerivedStopField,
@@ -29,7 +30,6 @@ export const derivedStopFieldAuthored = (
   return Array.isArray(fields) && fields.includes(field);
 };
 
-/** The service that authored a stop setting: the worker for its own value, otherwise its source. */
 export const derivedStopFieldOwner = (
   service: Parameters<typeof clonedServiceParent>[0] & { readonly name: string },
   field: DerivedStopField,

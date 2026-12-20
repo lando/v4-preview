@@ -104,7 +104,7 @@ If you are looking for a public surface or policy:
 | Native container init: one authored `init` key, canonical `ServicePlan.init`, base default, opt-out, `serviceInit` capability, signal guarantees, and command supervision eligibility (including derived workers) | 06 | §6.2.1 |
 | Scheduled jobs: per-service `schedule`, schedule text and cadence, clock changes, per-job overlap, the helper scheduler (`schedule-serve`) and manual-run client (`schedule-run`) contracts, the state directory and run record with output tails, timezone and built-in zone data, identity, sidecar grouping and naming, and the `schedule:list` (bound copy-out, host-side tail redaction) / `schedule:run` commands | 01 + 05 + 06 + 08 + 11 + 15 | §1.4 + §5.3 + §6.2.2 + §8.2.8 + §10.14 + §17.3 |
 | App primary service: top-level `primary` over sole-service and `web` defaults, `unknown-primary-service` validation, and desired or observed `ServiceInfo.primary` projection | 06 | §6.2.5 |
-| Authored derived services: `from`, process replacement, command supervision with per-worker stop settings that fall back to the source, shared builds and mounted dependencies, and independent service selection | 06 | §6.2.1 + §6.2.7 |
+| Authored derived services: `from`, process replacement, command supervision, stop-setting inheritance and overrides, shared builds and mounted dependencies, and independent service selection | 06 | §6.2.1 + §6.2.7 |
 | Artifact build contract and authored versus decoded inline Dockerfile spelling | 06 | §6.3 |
 | App mounts and mount realization | 06 | §6.4 |
 | File-sync eligibility, shared policy, and provider prepared-volume support | 04 + 05 | §4.3 + §4.4 + §5.4 |

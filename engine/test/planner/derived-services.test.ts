@@ -202,19 +202,26 @@ test("refuses a shell string on a shell-less source but plans an argv process", 
   expect(app.services[worker]?.entrypoint).toEqual(["/jobs"]);
 });
 
-test("checks an authored restart override against the chosen provider", async () => {
+test.each([
+  ["restart", {}, { restart: "always" }],
+  ["stop_signal", { stop_signal: "SIGINT" }, { stop_signal: "SIGINT" }],
+  ["stop_grace_period", { stop_grace_period: "30s" }, { stop_grace_period: 30 }],
+] as const)("reports an unsupported worker %s at its author", async (key, sourceKnobs, workerKnobs) => {
   const result = await Effect.runPromise(
     Effect.flip(
       plan(
-        { web: { image: "alpine" }, worker: { from: "web", command: "jobs", restart: "always" } },
+        {
+          web: { image: "alpine", ...sourceKnobs },
+          a_worker: { from: "web", command: "jobs", ...workerKnobs },
+        },
         { ...TestRuntimeProvider.capabilities, composeSpec: "native", composeKnobs: { supported: [] } },
       ),
     ),
   );
-  expect(result).toMatchObject({ _tag: "CapabilityError", service: worker, key: "restart" });
+  expect(result).toMatchObject({ _tag: "CapabilityError", service: "a_worker", key });
 });
 
-test("an unsupervised worker recreates when its stop settings change", async () => {
+test("changing an unsupervised worker's grace period changes its create-config fingerprint", async () => {
   const planWorker = (stop_grace_period: string) =>
     plan(
       {

@@ -68,9 +68,9 @@ When you're done, `lando destroy --volumes` removes this example's containers an
 
 In an existing app, add only the `worker` block under `services`. Replace `web` with the name of your source service and the pipeline with your worker command. If Lando flags `services.worker.from`, point it directly at an existing service, not the worker itself or another service that uses `from`.
 
-Set `command` to a nonblank string for `sh -c`, as in the pipeline above, or a nonempty argument list such as `[node, worker.js]` to run without a shell. It replaces the whole process, including the image's entrypoint. `restart`, `stop_signal`, and `stop_grace_period` on the worker change how it runs or stops; every other service setting belongs on the source.
+Set `command` to a nonblank string for `sh -c`, as in the pipeline above, or a nonempty argument list such as `[node, worker.js]` to run without a shell. It replaces the whole process, including the image's entrypoint. The worker can also set its own `restart` policy and [stop settings](#give-the-worker-its-own-stop-settings).
 
-When the source is a Lando service with `init` enabled, Lando [supervises the worker's command](./stop-cleanly.mdx#what-supervision-covers) the same way it supervises a command you set on the source. Without its own setting, the worker stops with its source's `stop_signal` and `stop_grace_period`.
+When the source is a Lando service with `init` enabled, Lando [supervises the worker's command](./stop-cleanly.mdx#what-supervision-covers) the same way it supervises a command you set on the source.
 
 Keep `environment` and `build` on the source service. The worker uses the same user, working directory and environment, including secrets, but its `LANDO_SERVICE_NAME` is `worker`. It joins the same networks without taking the source's aliases, ports, routes or health checks. If Lando warns about a shared setting, fix it on the source service, even if you started only the worker.
 
@@ -82,7 +82,7 @@ For a Rails job runner, see [Run Solid Queue](../recipes/rails-solid-queue.mdx).
 
 ## Give the worker its own stop settings
 
-Set `stop_signal`, `stop_grace_period`, or both on the worker when its jobs need different shutdown settings from the source. Each field you set on the worker wins, and a field you leave unset still comes from the source.
+Set `stop_signal`, `stop_grace_period`, or both on the worker. It inherits whichever field you leave unset.
 
 ```yaml fixture="worker-stop-settings/.lando.yml"
 name: worker-stop-settings
@@ -114,14 +114,14 @@ Here `worker` stops with `SIGINT` from `web` and gets 30 seconds instead of `web
     </Step>
   </Scenario>
 
-  <Scenario id="worker-stop-errors" render={false} reason="Locate an invalid stop setting at the worker when it sets its own, and at the source when it inherits it">
+  <Scenario id="worker-stop-errors" render={false} reason="Locate authored and inherited stop errors">
     <Step name="scaffold">
       <UseFixture name="alert-worker" />
     </Step>
     <Step name="worker-stop">
       <Run command="lando app:config:set services.worker.stop_signal BANANA" />
       <Verify command={`lando app:config:lint --format=json --jq '.result.violations[] | select(.rule == "landofile.validation" and .path[2] == "stop_signal") | .path | join(".")'`} expectExit={1} expect={{ stdout: "services.worker.stop_signal\n" }} />
-      <Run command="lando app:config unset services.worker.stop_signal" />
+      <Run command="lando app:config:unset services.worker.stop_signal" />
     </Step>
     <Step name="source-stop">
       <Run command="lando app:config:set services.web.stop_signal BANANA" />
