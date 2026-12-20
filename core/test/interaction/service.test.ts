@@ -15,7 +15,7 @@ import {
   makeDefaultResolveInteractionDriver,
   makeInteractionService as makeStdioInteractionService,
 } from "../../src/interaction/service.ts";
-import type { PromptDriverRequest } from "../../src/recipes/prompts/driver.ts";
+import { type PromptDriverRequest, PromptGoBackError } from "../../src/recipes/prompts/driver.ts";
 
 type RendererService = Context.Service.Shape<typeof Renderer>;
 
@@ -667,6 +667,72 @@ describe("InteractionServiceLive — secret redaction", () => {
     expect(requests[1]?.selected).toEqual([1]);
     expect(requests[1]?.defaultRaw).toBeUndefined();
     expect(requests[1]?.step?.summary.map(({ value }) => value).join(" ")).not.toContain(registered);
+  });
+
+  test("a revisited text step keeps a safe previous answer and withholds only the seed that needs masking", async () => {
+    const registered = "revisit-registered-secret-8817";
+    const requests: PromptDriverRequest[] = [];
+    // token: safe answer; label: registered answer; done: back twice to revisit label, then token.
+    const script: ReadonlyArray<string | Error> = [
+      "safe-answer",
+      registered,
+      new PromptGoBackError(),
+      new PromptGoBackError(),
+      "",
+      "relabeled",
+      "finished",
+    ];
+    let cursor = 0;
+    const redaction = makeRedactionService();
+    await Effect.runPromise(redaction.registerValues([registered]));
+    const service = makeInteractionService({
+      stdin: Object.assign(scriptedStdin([""]), { isTTY: true }),
+      stderr: Object.assign(capturingWritable().stream, { isTTY: true }),
+      resolveDriver: async () => ({
+        readRaw: async () => {
+          throw new Error("the session should read every prompt");
+        },
+        openSession: async () => ({
+          readRaw: async (request: PromptDriverRequest) => {
+            requests.push(request);
+            const next = script[cursor++];
+            if (next === undefined) throw new Error("Ran out of scripted answers");
+            if (next instanceof Error) throw next;
+            return next;
+          },
+          close: async () => {},
+        }),
+        declines: () => false,
+        supportsOmission: true,
+      }),
+    });
+
+    const answers = await runScoped(
+      service
+        .promptAll(
+          [
+            { name: "token", type: "text", message: "Token", default: registered },
+            { name: "label", type: "text", message: "Label", default: "plain-default" },
+            { name: "done", type: "text", message: "Done" },
+          ],
+          { interactive: true },
+        )
+        .pipe(Effect.provideService(RedactionService, redaction)),
+    );
+
+    const [, , , labelRevisit, tokenRevisit] = requests;
+    // The previous label answer needs masking, so only it is withheld; the safe default still shows.
+    expect(labelRevisit?.prompt.name).toBe("label");
+    expect(labelRevisit?.initialRaw).toBeUndefined();
+    expect(labelRevisit?.defaultRaw).toBe("plain-default");
+    expect(labelRevisit?.prompt.default).toBe("plain-default");
+    // The token default needs masking, so only it is withheld; the safe previous answer still prefills.
+    expect(tokenRevisit?.prompt.name).toBe("token");
+    expect(tokenRevisit?.initialRaw).toBe("safe-answer");
+    expect(tokenRevisit?.defaultRaw).toBeUndefined();
+    expect(tokenRevisit?.prompt.default).toBeUndefined();
+    // An empty answer still takes the real default.
+    expect(answers).toEqual({ token: registered, label: "relabeled", done: "finished" });
   });
 
   test("a select default named by a label that needs masking still preselects that choice", async () => {

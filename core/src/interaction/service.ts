@@ -88,19 +88,6 @@ const redactChoices = (
   redact: (text: string) => string,
 ): ReadonlyArray<PromptChoice> => choices.map((choice) => redactChoice(choice, redact));
 
-/**
- * Text controls prefill the default or previous answer and show the default as a
- * placeholder, so a seed that needs masking is withheld rather than shown or
- * submitted as the sentinel. The runtime still applies the real default to an
- * empty answer, and choice controls preselect from `selected`, not seed text.
- */
-const seedsNeedMasking = (request: PromptDriverRequest, redact: (text: string) => string): boolean =>
-  [
-    request.defaultRaw,
-    request.initialRaw,
-    request.prompt.default === undefined ? undefined : String(request.prompt.default),
-  ].some((seed) => seed !== undefined && redact(seed) !== seed);
-
 const redactPromptText = (
   request: PromptDriverRequest,
   redact: (text: string) => string,
@@ -143,15 +130,34 @@ const redactPromptText = (
 const seedNeverShown = (request: PromptDriverRequest): boolean =>
   request.mode === "confirm" || (request.mode === "normal" && request.prompt.type === "confirm");
 
-const redactPromptRequest = (
+/**
+ * Text controls prefill the previous answer or the default and show the default as
+ * a placeholder, so each seed that needs masking is withheld rather than shown or
+ * submitted as the sentinel; a safe one is kept. The runtime still applies the real
+ * default to an empty answer, and choice controls preselect from `selected`, not seed text.
+ */
+const withholdMaskedSeeds = (
   request: PromptDriverRequest,
   redact: (text: string) => string,
 ): PromptDriverRequest => {
-  if (seedNeverShown(request) || !seedsNeedMasking(request, redact)) return redactPromptText(request, redact);
-  const { defaultRaw: _defaultRaw, initialRaw: _initialRaw, ...unseeded } = request;
-  const { default: _default, ...prompt } = request.prompt;
-  return redactPromptText({ ...unseeded, prompt }, redact);
+  const needsMasking = (seed: string | undefined): boolean => seed !== undefined && redact(seed) !== seed;
+  const { defaultRaw, initialRaw, ...unseeded } = request;
+  const { default: promptDefault, ...prompt } = request.prompt;
+  const withholdDefault =
+    needsMasking(defaultRaw) || needsMasking(promptDefault === undefined ? undefined : String(promptDefault));
+  return {
+    ...unseeded,
+    prompt: withholdDefault ? prompt : request.prompt,
+    ...(withholdDefault || defaultRaw === undefined ? {} : { defaultRaw }),
+    ...(initialRaw === undefined || needsMasking(initialRaw) ? {} : { initialRaw }),
+  };
 };
+
+const redactPromptRequest = (
+  request: PromptDriverRequest,
+  redact: (text: string) => string,
+): PromptDriverRequest =>
+  redactPromptText(seedNeverShown(request) ? request : withholdMaskedSeeds(request, redact), redact);
 
 interface PromptIoOptions {
   readonly renderer: Option.Option<RendererService>;
