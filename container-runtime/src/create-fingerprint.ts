@@ -130,7 +130,10 @@ export const createConfigFingerprint = (
     }
     const prepared = service.extensions[BUILD_PREPARE_EXTENSION_KEY];
     const loweredUser = createUser(service);
-    const numericImageRenumber =
+    // Old labels hashed an explicit user that lost to the numeric renumber (#3826), so
+    // the same user string must not match a container created as the host ids.
+    const explicitOverNumericRenumber =
+      service.processUser.source === "user" &&
       service.projectUser !== undefined &&
       serviceProjectUserMapping(service) === "image-renumber" &&
       /^[0-9]+$/u.test(service.projectUser.name);
@@ -144,8 +147,7 @@ export const createConfigFingerprint = (
       // The steps its prepare job ran are part of what this container was started on.
       prepare: Schema.is(BuildPrepareStamp)(prepared) ? prepared.digest : undefined,
       user: loweredUser.source === "plan" ? loweredUser.user : undefined,
-      // Old labels hashed the composed user even when create sent host ids.
-      numericImageRenumber: numericImageRenumber ? true : undefined,
+      numericImageRenumber: explicitOverNumericRenumber ? true : undefined,
       // The mapping is part of what was created; a plan that gains, loses, or
       // changes it must not be mistaken for the same container.
       projectUser:
