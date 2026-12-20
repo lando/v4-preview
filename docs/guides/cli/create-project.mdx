@@ -23,7 +23,7 @@ For example, [create a Hugo site](../../../templates/hugo/README.mdx),
 [create a Drupal module](../../../templates/drupal-module/README.mdx)
 or [start a Lando plugin](../../../templates/plugin/README.mdx) with its own tests and compiler.
 
-For Git templates, including those from the reviewed index, Lando reports whether it acquired the source. The lifecycle event includes the source kind and outcome, not the source address or answers.
+Lando reports whether it acquired a bundled, local, or Git template, including Git templates from the reviewed index. The acquisition events identify the source kind and time, and the final event records the outcome.
 
 Run `lando create ./starter my-site --dry-run` from the parent of a local template directory to preview the files Lando would write. You can do this before running `lando setup`. Choose a missing or empty destination. Adding files to an existing project with `--add` is currently unsupported.
 
