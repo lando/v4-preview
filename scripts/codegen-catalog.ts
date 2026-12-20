@@ -45,7 +45,7 @@ export const CODEGEN_CATALOG = [
     workspace: "repo",
   },
   {
-    dependsOn: ["bundled-plugins"],
+    dependsOn: ["bundled-plugins", "bundled-recipes"],
     id: "recipe-fixtures",
     ownership: "derived",
     script: "build-recipe-fixtures.ts",

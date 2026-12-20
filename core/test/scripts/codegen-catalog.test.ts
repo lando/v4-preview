@@ -74,7 +74,7 @@ const expectedCatalogRows = [
   ["author-dependency-worker", "derived", "build-author-dependency-worker.ts", "repo"],
   ["build-guide-scenarios", "derived", "build-guide-scenarios.ts", "repo"],
   ["build-recipe-readmes", "derived", "build-recipe-readmes.ts", "repo"],
-  ["recipe-fixtures", "derived", "build-recipe-fixtures.ts", "repo", ["bundled-plugins"]],
+  ["recipe-fixtures", "derived", "build-recipe-fixtures.ts", "repo", ["bundled-plugins", "bundled-recipes"]],
   [
     "bundled-plugins",
     "derived",
