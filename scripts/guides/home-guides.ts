@@ -441,6 +441,11 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     ],
   },
   {
+    feature: "healthy-dependency-exit-watch",
+    guide: "docs/guides/services/wait-for-your-app.mdx",
+    sources: ["container-runtime/src/podman/bring-up.ts"],
+  },
+  {
     feature: "landofile-author-packages",
     guide: "docs/guides/landofile/your-landofile.mdx",
     sources: ["landofile/src/author-modules.ts", "landofile/src/ts-loader.ts"],
@@ -979,6 +984,11 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     feature: "start-local-overrides",
     guide: "docs/guides/tutorial/app-lifecycle.mdx",
     sources: ["engine/src/operations/start-warnings.ts"],
+  },
+  {
+    feature: "startup-readiness-supervision",
+    guide: "docs/guides/services/wait-for-your-app.mdx",
+    sources: ["engine/src/operations/service-readiness-supervision.ts"],
   },
   {
     feature: "storage-list",

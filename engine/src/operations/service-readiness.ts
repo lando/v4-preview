@@ -46,8 +46,13 @@ export const waitForServiceReadiness = Effect.fn("ServiceReadiness.wait")(functi
   const work = Effect.gen(function* () {
     const rows = yield* Effect.forEach(
       targets,
-      ({ target, initial }) =>
-        supervision.wait(String(target.service), waitForService(target, initial, runner)).pipe(
+      ({ target, initial }) => {
+        const completion = supervision.completionFor(target);
+        const waiting =
+          completion === undefined
+            ? waitForService({ mode: "readiness", target, initial, runner })
+            : waitForService({ mode: "completion", target, initial, runner, completion });
+        return supervision.wait(String(target.service), waiting).pipe(
           Effect.map((row) =>
             options.credentialUnready?.has(target.service) === true &&
             (row.state === "ready" || row.state === "running")
@@ -55,7 +60,8 @@ export const waitForServiceReadiness = Effect.fn("ServiceReadiness.wait")(functi
               : row,
           ),
           Effect.tap(progress.complete),
-        ),
+        );
+      },
       { concurrency: "unbounded" },
     );
     return yield* Effect.forEach(
@@ -75,10 +81,7 @@ export const waitForServiceReadiness = Effect.fn("ServiceReadiness.wait")(functi
       { concurrency: "unbounded" },
     );
   });
-  const observe = Effect.forEach(targets, supervision.observe, {
-    concurrency: "unbounded",
-    discard: true,
-  });
+  const observe = Effect.forEach(targets, supervision.observe, { concurrency: "unbounded", discard: true });
   const first = targets[0];
   if (first === undefined) return [];
   const watch = Effect.gen(function* () {

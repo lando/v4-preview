@@ -268,9 +268,15 @@ services:
 
 ## Inspect a failed start
 
-If a `service_healthy` dependency exits and the runtime confirms it won't restart, Lando stops retrying that gate. The same exit report applies when a `service_completed_successfully` job finishes nonzero. `ServiceStartError` names the blocked service and the dependency. With `--format=json`, `error.details.dependencyExit` reports the dependency's state and its process exit code when available, even if the container logged nothing. When a selected restart finds an unselected dependency stopped or missing, `error.details.dependencyStopped` names the dependency and its gate instead.
+When a `service_healthy` dependency exits, Lando keeps watching the same container across an expected restart and stops retrying the gate once the process exits for good. A `restarting` backoff keeps the watch alive for as long as the probe runs. An exited or dead state, including one whose policy is unknown or indeterminate, becomes terminal only after 5 seconds of continuous exited or dead observations with no restart-count or start-time progress; any running-without-proven-restart, created, or restarting observation resets that window, while an observation missing those fields resets nothing. A crash loop that keeps restarting therefore keeps watching. The same exit report applies when a `service_completed_successfully` job finishes nonzero. `ServiceStartError` names the blocked service and the dependency. With `--format=json`, `error.details.dependencyExit` reports the dependency's state, restart count, previous exit code, and process exit code when available, even if the container logged nothing. When a selected restart finds an unselected dependency stopped or missing, `error.details.dependencyStopped` names the dependency and its gate instead.
 
-If the dependency is missing, replaced, or unverified just after start, the gate can fail before the probe runs. If the runtime discovers the change while watching for an exit, the readiness probe keeps its original retry budget. If those attempts fail, `error.details.dependencyUnavailable` gives the reason (`missing`, `replaced`, or `unverified`). Lando leaves out logs and listener advice because those would describe a container it couldn't verify. Check the provider with `lando doctor`, then retry start.
+If the dependency is missing, replaced, or unverified just after start, the gate can fail before the probe runs. If the runtime discovers the change while watching for an exit, the exit watcher disarms with that reason and the readiness probe keeps its original retry budget. If those attempts fail, `error.details.dependencyUnavailable` gives the reason (`missing`, `replaced`, or `unverified`). Lando leaves out logs and listener advice because those would describe a container it couldn't verify. Check the provider with `lando doctor`, then retry start.
+
+The human message adds `after N restarts` when the container restarted under its policy (omitted at zero). When the watcher saw an earlier exit before re-arming, it adds the previous exit code:
+
+```text
+Dependency db exited with code 0 after 1 restart. Its previous exit code was 3. Service web could not start because dependency gate db:healthy was not satisfied.
+```
 
 A oneshot that exits 7 while `web` waits on `init:completed` fails like this:
 
@@ -284,10 +290,13 @@ Dependency init exited with code 7. Service web could not start because dependen
     "service": "init",
     "gate": "init:completed",
     "status": "exited",
-    "exitCode": 7
+    "exitCode": 7,
+    "restartCount": 0
   }
 }
 ```
+
+`restartCount` is the runtime's count of policy restarts for that container, when the runtime reports one. A dependency that restarted before exiting for good shows how many times it restarted. `previousExitCode` appears only when the dependency gate's watcher saw an earlier exit before re-arming, and is absent otherwise.
 
 Start, restart, and rebuild normally wait for effective readiness. If it exhausts its attempts, the command fails with `ServiceNotReadyError` and retains the applied app, routes, and volumes. When a restart policy allows recovery, an exit or observed restart can instead produce a warning and a `restarting` result before the probe passes.
 
@@ -348,6 +357,26 @@ Info never executes probes or reports a durable last-readiness proof. `not-obser
       <Verify command="lando start --format=json" expectExit={1} expect={{ stdout: { regex: "\"_tag\":\\s*\"ServiceStartError\"[^\\n]*\"dependencyExit\":\\s*\\{[^}]*\"exitCode\":\\s*7" } }} />
     </Step>
     <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
+    </Step>
+  </Scenario>
+  <Scenario id="restart-warning" layer="e2e" render={false} reason="Check that a supervised restart during the readiness barrier warns and reports a restarting row">
+    <Step name="observe-restart-warning">
+      <UseFixture name="restart-warning" />
+      <Verify command={`lando start --jq '[.result.servicesStarted[] | select(.name == "app") | .state] + [.warnings[] | select(.code == "LANDO_SERVICE_RESTARTING") | .context.service] | join(",")'`} expect={{ stdout: "restarting,app\n" }} />
+    </Step>
+    <Step name="cleanup-restart-warning">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
+    </Step>
+  </Scenario>
+  <Scenario id="restart-terminal-dependency" layer="e2e" render={false} reason="Check that a healthy gate re-arms across an expected restart and reports the final terminal exit">
+    <Step name="observe-restart-terminal-exit">
+      <UseFixture name="restart-terminal-dependency" />
+      <Verify command="lando start --format=json" expectExit={1} expect={{ stdout: { regex: "\"_tag\":\\s*\"ServiceStartError\"[^\\n]*\"dependencyExit\":\\s*\\{(?=[^}]*\"restartCount\":\\s*1)(?=[^}]*\"previousExitCode\":\\s*3)(?=[^}]*\"exitCode\":\\s*0)" } }} />
+    </Step>
+    <Step name="cleanup-restart-terminal">
       <Cleanup />
       <Run command="lando destroy -y --volumes" />
     </Step>
