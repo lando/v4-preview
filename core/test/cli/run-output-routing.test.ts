@@ -1,11 +1,14 @@
 import { expect, test } from "bun:test";
 import { RedactionService } from "@lando/redaction/service";
+import { createBufferedRendererIO } from "@lando/renderer/io";
 import type { ExecutableCommandSpec } from "@lando/sdk/plugins";
 import { CommandOutput, CommandResultEnvelope, StreamFrame } from "@lando/sdk/schema";
 import { Renderer, StreamFrameSink } from "@lando/sdk/services";
 import { uiDocument } from "@lando/sdk/ui";
 import { Effect, Schema } from "effect";
 import { ChildOutput } from "../../src/cli/child-output";
+import { runWithRendererHandling } from "../../src/cli/renderer-boundary";
+import { withRunOutput } from "../../src/cli/run-output";
 import {
   dispatchRunOutput as dispatch,
   runOutputResult as result,
@@ -275,3 +278,23 @@ test.each(["json", "ndjson"] as const)(
     ]);
   },
 );
+
+test("a frame stream without a live sink carries run output in its result frame", async () => {
+  const io = createBufferedRendererIO();
+  await runWithRendererHandling(withRunOutput(splitLine.pipe(Effect.as({ done: true }))), {
+    runtime: RedactionService.layer,
+    rendererMode: "json",
+    resultFormat: "ndjson",
+    command: "fixture:buffered",
+    resultSchema: Schema.Struct({ done: Schema.Boolean }),
+    streaming: StreamFrame,
+    streamFrames: () => [],
+    formatError: () => "unexpected failure",
+    io,
+    setExitCode: () => {},
+  });
+
+  const frames = io.stdout().trimEnd().split("\n").map(parseFrame);
+  expect(frames.at(-1)).toMatchObject({ _tag: "result", envelope: { ok: true, output: envelopeOutput } });
+  expect(io.stdout()).not.toContain("hunter2xyz");
+});

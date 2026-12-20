@@ -27,7 +27,7 @@ export interface RunOutputMasking {
 export type RunOutputRoute =
   | { readonly kind: "human" }
   | { readonly kind: "report" }
-  | { readonly kind: "frames"; readonly sinks: RunFrameSinks | undefined }
+  | { readonly kind: "frames"; readonly sinks: RunFrameSinks }
   | { readonly kind: "envelope"; readonly collect: ChildOutputPolicy["collect"] };
 
 interface RunFrameSinks {
@@ -118,7 +118,7 @@ export const machineRunOutput = (
 ): RunOutputDestination => {
   switch (route.kind) {
     case "frames":
-      return route.sinks === undefined ? discardRunOutput : frameRoute(route.sinks, masking);
+      return frameRoute(route.sinks, masking);
     case "envelope":
       return collectRoute(route.collect, masking);
     case "report":

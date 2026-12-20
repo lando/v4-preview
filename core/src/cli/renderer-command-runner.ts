@@ -279,11 +279,12 @@ export const runCommandInScope = <A, E, R, RE>(
     finishFrames: Effect.Effect<void>,
     runSinks?: Extract<RunOutputRoute, { readonly kind: "frames" }>["sinks"],
   ) {
+    // A frame stream without a live sink carries run output in its result frame's envelope.
     const route: RunOutputRoute =
-      routing.stdout === "envelope"
-        ? { kind: "envelope", collect: scope.childOutput.collect }
-        : routing.stdout === "frames"
-          ? { kind: "frames", sinks: runSinks }
+      routing.stdout === "frames" && runSinks !== undefined
+        ? { kind: "frames", sinks: runSinks }
+        : routing.stdout === "envelope" || routing.stdout === "frames"
+          ? { kind: "envelope", collect: scope.childOutput.collect }
           : { kind: routing.stdout };
     const run = Effect.useSpan("CommandLifecycle.run", (span) =>
       withStageParent(
