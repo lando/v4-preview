@@ -1,55 +1,63 @@
 name: laravel-reverb
 primary: appserver
+recipe:
+  id: laravel
+  options:
+    composer: "2"
+    database: mariadb:11.4
+    php: "8.4"
+    scheduler: false
+    webroot: public
+    worker: true
+  producer:
+    contentDigest: sha256:753f720bf68af4991f2699d71a284110a164e17b85e2c4bd5220508ec65a2e36
+    manifestVersion: 0.1.0
+    packageName: "@lando/recipe-laravel"
+    recipeId: laravel
+    sourceKind: bundled
+  version: 0.1.0
+runtime: 4
 services:
   appserver:
-    type: "php:8.4"
-    webroot: public
-    composer: "2"
     allowOverride: true
-    port: 80
-    environment:
-      APP_URL: "{{ services.appserver.url }}"
-      DB_PASSWORD: "{{ services.database.creds.password }}"
+    composer: "{{ recipe.composer }}"
+    depends_on:
+      - cache
+      - database
     dotenv:
       seed: .env.example
       values:
-        DB_CONNECTION: mysql
+        DB_CONNECTION: "{{ startsWith(recipe.database, \"postgres:\") ? \"pgsql\" : \"mysql\" }}"
+        DB_DATABASE: "{{ services.database.creds.database }}"
         DB_HOST: database
         DB_PORT: "{{ services.database.port }}"
-        DB_DATABASE: "{{ services.database.creds.database }}"
         DB_USERNAME: "{{ services.database.creds.user }}"
-    depends_on:
-      - database
-      - cache
+    environment:
+      APP_URL: "{{ services.appserver.url }}"
+      DB_PASSWORD: "{{ services.database.creds.password }}"
+    port: 80
     routes:
       - hostname: "{{ app.name }}.{{ proxy.defaultDomain }}"
         scheme: both
-  database:
-    type: mariadb:11.4
+    type: "php:{{ recipe.php }}"
+    uploadDirs:
+      - storage
+    webroot: "{{ recipe.webroot }}"
   cache:
     type: redis
-  worker:
-    type: "php:8.4"
-    via: cli
-    command: php artisan queue:listen
-    dotenv:
-      seed: .env.example
-      values:
-        DB_CONNECTION: mysql
-        DB_HOST: database
-        DB_PORT: "{{ services.database.port }}"
-        DB_DATABASE: "{{ services.database.creds.database }}"
-        DB_USERNAME: "{{ services.database.creds.user }}"
+  database:
+    type: "{{ recipe.database }}"
+  node:
+    endpoints: []
     environment:
-      APP_URL: "{{ services.appserver.url }}"
-      DB_PASSWORD: "{{ services.database.creds.password }}"
-    depends_on:
-      database:
-        condition: service_healthy
+      VITE_REVERB_HOST: "{{ services.reverb.hostname }}"
+      VITE_REVERB_PORT: "{{ services.reverb.publicPort }}"
+      VITE_REVERB_SCHEME: "{{ services.reverb.scheme }}"
+    type: node:22
   reverb:
-    type: "php:8.4"
+    type: "php:{{ recipe.php }}"
     port: 8080
-    command: php artisan reverb:start --host=0.0.0.0 --port=8080
+    command: "php artisan reverb:start --host=0.0.0.0 --port={{ service.port }}"
     depends_on:
       database:
         condition: service_healthy
@@ -57,34 +65,50 @@ services:
       - hostname: "ws.{{ app.name }}.{{ proxy.defaultDomain }}"
     scanner:
       path: /up
-  node:
-    type: "node:22"
-    endpoints: []
+  worker:
+    command: php artisan queue:listen
+    depends_on:
+      database:
+        condition: service_healthy
+    dotenv:
+      seed: .env.example
+      values:
+        DB_CONNECTION: "{{ startsWith(recipe.database, \"postgres:\") ? \"pgsql\" : \"mysql\" }}"
+        DB_DATABASE: "{{ services.database.creds.database }}"
+        DB_HOST: database
+        DB_PORT: "{{ services.database.port }}"
+        DB_USERNAME: "{{ services.database.creds.user }}"
     environment:
-      VITE_REVERB_HOST: "{{ services.reverb.hostname }}"
-      VITE_REVERB_PORT: "{{ services.reverb.publicPort }}"
-      VITE_REVERB_SCHEME: "{{ services.reverb.scheme }}"
+      APP_URL: "{{ services.appserver.url }}"
+      DB_PASSWORD: "{{ services.database.creds.password }}"
+    restart: unless-stopped
+    type: "php:{{ recipe.php }}"
+    via: cli
 tooling:
   artisan:
+    cmd:
+      - :php-local
+      - artisan
+    description: "Run a Laravel Artisan command inside the appserver service."
     service: appserver
-    cmd: php artisan
+    wrapper: true
   composer:
+    cmds:
+      - composer
+    description: "Run Composer inside the appserver service."
     service: appserver
-    cmd: composer
+    wrapper: true
   create-project:
-    service: appserver
-    description: Create a Composer project in the mounted app root.
+    args:
+      package:
+        description: "Composer package to create, for example laravel/laravel."
+        required: true
+      version:
+        description: "Optional Composer version or constraint."
     cmd: lando-create-project
+    description: "Create a Composer project in the mounted app root."
     flags:
       no-scripts:
         boolean: true
-        description: Skip the project's Composer hooks and install scripts.
-    args:
-      package:
-        required: true
-        description: Composer package to create, for example laravel/laravel.
-      version:
-        description: Optional Composer version or constraint.
-  npm:
-    service: node
-    cmd: npm
+        description: "Skip the project's Composer hooks and install scripts."
+    service: appserver
