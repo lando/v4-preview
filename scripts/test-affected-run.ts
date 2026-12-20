@@ -1,5 +1,6 @@
 import type { AffectedGuideRunPlan } from "./guides/affected-guide-run.ts";
 import { notExecutedReason } from "./guides/affected-guide-run.ts";
+import { LIVE_TEST_ADMISSION_ENV, scrubLiveEnvironment } from "./test-live-environment.ts";
 import { withRunnerOwnedTestRoots } from "./test-preload-roots.ts";
 
 export const affectedTestCommand = (selected: readonly string[]): readonly string[] => [
@@ -10,24 +11,12 @@ export const affectedTestCommand = (selected: readonly string[]): readonly strin
   ...selected.map((path) => `./${path}`),
 ];
 
-/**
- * Live-provider and real-root opt-ins. Unit tests are not live suites, so the
- * unit child never inherits them, matching CI's unit shard environment.
- */
-const LIVE_TEST_ENVIRONMENT = [
-  "LANDO_GUIDE_E2E",
-  "LANDO_SCENARIO_E2E_BINARY",
-  "LANDO_TEST_PODMAN_SOCKET",
-  "LANDO_TEST_DOCKER_SOCKET",
-  "LANDO_TEST_WINDOWS_DOCKER_SOCKET",
-  "LANDO_TEST_USE_REAL_ROOTS",
-] as const;
-
 /** The caller's environment without the live-test opt-ins, for the unit child. */
-export const unitTestEnvironment = (env: NodeJS.ProcessEnv): NodeJS.ProcessEnv =>
-  Object.fromEntries(
-    Object.entries(env).filter(([name]) => !LIVE_TEST_ENVIRONMENT.some((withheld) => withheld === name)),
-  );
+export const unitTestEnvironment = (env: NodeJS.ProcessEnv): NodeJS.ProcessEnv => {
+  const { env: scrubbed } = scrubLiveEnvironment(env);
+  const withheld = new Set<string>(["LANDO_TEST_USE_REAL_ROOTS", LIVE_TEST_ADMISSION_ENV]);
+  return Object.fromEntries(Object.entries(scrubbed).filter(([name]) => !withheld.has(name)));
+};
 
 /**
  * A run that executes nothing must fail; a run that executed units or guide

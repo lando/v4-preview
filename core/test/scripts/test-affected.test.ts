@@ -1463,6 +1463,7 @@ test("the unit child drops live-test opt-ins while the guide child keeps them", 
     LANDO_TEST_DOCKER_SOCKET: "/var/run/docker.sock",
     LANDO_TEST_WINDOWS_DOCKER_SOCKET: "//./pipe/docker_engine",
     LANDO_TEST_USE_REAL_ROOTS: "1",
+    LANDO_TEST_LIVE: "1",
     PATH: "/bin",
     HOME: "/home/test",
   };

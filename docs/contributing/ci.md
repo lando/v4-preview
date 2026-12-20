@@ -408,6 +408,8 @@ Runners that forward `SIGINT` and `SIGTERM` (`test:selection`, `test:affected --
 
 A bare `bun test <path>` has no runner, so the test preload creates the tree, and only a serial run on Linux removes it, after the last file's `afterAll`. `--parallel`, `--isolate`, `--rerun-each`, `--bail`, and hard signals leave it. Other hosts always leave it: Bun hides `--isolate` and `--rerun-each` from `process.argv` there, so the preload cannot tell when removal is safe.
 
+The test preload deletes `LANDO_TEST_PODMAN_SOCKET`, `LANDO_TEST_DOCKER_SOCKET`, `LANDO_TEST_WINDOWS_DOCKER_SOCKET`, `LANDO_GUIDE_E2E`, and `LANDO_SCENARIO_E2E_BINARY` unless `LANDO_TEST_LIVE=1` is set. When it removes one, it also prints one stderr line naming what it ignored and the marker. Repository runners set the marker for selections that declare a live provider and strip it for unit children. A direct `bun test <path>` that needs those live opt-ins must set `LANDO_TEST_LIVE=1`.
+
 `bun scripts/live-test-roots.ts reap --under <dir> [--yes]` removes leftover containers, networks, and named volumes below a disposable test-root directory. It applies the same missing-root and local-engine rules as `lando apps:gc --prune`, plus named volumes, and it needs a `--under` directory the current user owns because a root whose deepest existing ancestor has another owner is treated as unknown.
 
 ### Rerun a failing property test
@@ -551,7 +553,7 @@ Regenerate and run the focused checks:
 bun run codegen:tomcat-catalog
 bun run codegen:service-type-reference
 bun run test:selection tomcat-bump
-LANDO_TEST_PODMAN_SOCKET=/path/to/podman.sock bun test plugins/service-lando/test/tomcat-config.integration.test.ts
+LANDO_TEST_LIVE=1 LANDO_TEST_PODMAN_SOCKET=/path/to/podman.sock bun test plugins/service-lando/test/tomcat-config.integration.test.ts
 ```
 
 Replace `/path/to/podman.sock` with a running Podman-compatible provider socket. The live test starts each major unbuilt at the default and nondefault ports, checks ROOT content and authored startup, and verifies the old port is closed. A skipped live test is not compatibility evidence.
@@ -881,6 +883,7 @@ integration job's `dist/lando` artifact:
 
 ```bash
 export LANDO_TEST_PODMAN_SOCKET="$(bun -e 'import { makeLandoPaths } from "@lando/paths"; console.log(makeLandoPaths().providerSocketPath)')"
+LANDO_TEST_LIVE=1 \
 LANDO_TEST_USE_REAL_ROOTS=1 \
 LANDO_SCENARIO_E2E_BINARY="$PWD/dist/lando" \
 bun test core/test/live/mssql-transfer-roundtrip-live.integration.test.ts \
@@ -918,6 +921,7 @@ export LANDO_TEST_PODMAN_SOCKET="$(bun -e 'import { makeLandoPaths } from "@land
 export LANDO_SCENARIO_E2E_BINARY="$PWD/core/dist/lando"
 export LANDO_TEST_MINIO_IMAGE="localhost/lando-listener-minio:qa-$(date +%s)"
 bun scripts/build-service-listener-qa-image.ts "$LANDO_TEST_MINIO_IMAGE"
+LANDO_TEST_LIVE=1 \
 LANDO_TEST_LISTENERS_STRICT=1 bun test \
   plugins/service-lando/test/service-listener-journeys.integration.test.ts \
   --max-concurrency=1
@@ -949,6 +953,7 @@ With the same prepared roots and explicit managed socket, exercise the compiled
 CLI rather than a synthetic producer:
 
 ```bash
+LANDO_TEST_LIVE=1 \
 LANDO_TEST_USE_REAL_ROOTS=1 \
 LANDO_GUIDE_E2E=1 \
 LANDO_SCENARIO_E2E_BINARY="$PWD/dist/lando" \
@@ -972,7 +977,7 @@ podman system service --time=0 unix:///tmp/podman.sock > /tmp/podman-service.log
 export LANDO_TEST_PODMAN_SOCKET=/tmp/podman.sock
 export LANDO_CONFIG__default_provider_id=lando
 export LANDO_TEST_DOCKER_SOCKET=/var/run/docker.sock
-LANDO_TEST_PODMAN_SOCKET=/tmp/podman.sock bun test plugins/service-lando/test/postgres-config.integration.test.ts
+LANDO_TEST_LIVE=1 LANDO_TEST_PODMAN_SOCKET=/tmp/podman.sock bun test plugins/service-lando/test/postgres-config.integration.test.ts
 ```
 
 `plugins/service-lando/test/package-installs.integration.test.ts` bind-mounts
