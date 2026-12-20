@@ -99,6 +99,9 @@ const makeAttempt = Effect.fnUntraced(function* (
             Effect.provideService(RequestPolicy, {
               redirect: config.maxRedirects > 0 ? "follow" : "manual",
               callerId: "url-scanner",
+              // The probe deadline owns this attempt's timing, however configured.
+              headersTimeoutMs: false,
+              bodyIdleTimeoutMs: false,
             }),
             Effect.map((response): AttemptStatus => {
               const routerMarker = response.headers["x-lando-router"];

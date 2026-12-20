@@ -226,7 +226,7 @@ App-declared plugins install only into their app-scoped store, use the same trus
 | `cwd`, `userConfRoot`, `userCacheRoot`, `userDataRoot`, `platform` | Validated host context and roots. |
 | `logger` | Host logger. |
 | `stateStore` | Durable store pre-rooted to `plugins/<id>` (§12.7). |
-| `httpClient` | The host-owned standard Effect `HttpClient` with Lando trust wiring (§10.3.2); per-request `RequestPolicy` is fiber-scoped and supplied by the calling fiber, not pre-wired. |
+| `httpClient` | The host-owned standard Effect `HttpClient` with Lando trust wiring (§10.3.2); per-request `RequestPolicy` is fiber-scoped and supplied by the calling fiber, not pre-wired. Plugin authors bound or opt out of a request's stall deadlines with the fiber-scoped `HttpRequestTimeout` reference from `@lando/sdk/services`, provided around the request (§10.3.2). |
 | `managedFiles` | Managed-file view pre-namespaced to `owner:<id>` (§10.13). |
 | `secrets` | Durable `lando` credential view bound to the encoded plugin namespace: `get`, `has`, `list`, `describe`, `put`, `remove`, and `reference(key)` returning `${secret:lando://<namespace>/<id>}` (§9.5.1). Session credentials use the operation context, not this persistent view. |
 | `events.publishRender` | Publish-only access to the closed `RenderEvent` union (§8.9). |
