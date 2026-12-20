@@ -52,6 +52,11 @@ export const gitGlobalIgnoreDoctor = Effect.fn("Doctor.gitGlobalIgnore")(functio
           targetPath,
           missing,
           ...(plan.kind === undefined ? {} : { kind: plan.kind }),
+          ...(plan.pathSetting === undefined ? {} : { pathSetting: plan.pathSetting }),
+          ...(plan.workTreeKind === undefined ? {} : { workTreeKind: plan.workTreeKind }),
+          ...(plan.workTreeRelocatable === undefined
+            ? {}
+            : { workTreeRelocatable: plan.workTreeRelocatable }),
         });
         return [
           warnCheck({
@@ -82,6 +87,9 @@ export const gitGlobalIgnoreDoctor = Effect.fn("Doctor.gitGlobalIgnore")(functio
         reason: plan.reason,
         ...(path === undefined ? {} : { path }),
         ...(plan.kind === undefined ? {} : { kind: plan.kind }),
+        ...(plan.pathSetting === undefined ? {} : { pathSetting: plan.pathSetting }),
+        ...(plan.workTreeKind === undefined ? {} : { workTreeKind: plan.workTreeKind }),
+        ...(plan.workTreeRelocatable === undefined ? {} : { workTreeRelocatable: plan.workTreeRelocatable }),
       });
       return [
         warnCheck({

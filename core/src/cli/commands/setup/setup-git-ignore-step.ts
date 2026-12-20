@@ -71,6 +71,11 @@ export const gitIgnoreWriteWarning = (
       reason,
       path,
       ...(outcome.kind === undefined ? {} : { kind: outcome.kind }),
+      ...(outcome.pathSetting === undefined ? {} : { pathSetting: outcome.pathSetting }),
+      ...(outcome.workTreeKind === undefined ? {} : { workTreeKind: outcome.workTreeKind }),
+      ...(outcome.workTreeRelocatable === undefined
+        ? {}
+        : { workTreeRelocatable: outcome.workTreeRelocatable }),
     }),
   });
 };
@@ -115,6 +120,11 @@ export const runGitIgnoreSetupStep = Effect.fn("SetupCommand.runGitIgnoreStep")(
               targetPath,
               missing: plan.missing,
               ...(plan.kind === undefined ? {} : { kind: plan.kind }),
+              ...(plan.pathSetting === undefined ? {} : { pathSetting: plan.pathSetting }),
+              ...(plan.workTreeKind === undefined ? {} : { workTreeKind: plan.workTreeKind }),
+              ...(plan.workTreeRelocatable === undefined
+                ? {}
+                : { workTreeRelocatable: plan.workTreeRelocatable }),
             }),
           }),
         ]);
@@ -133,6 +143,11 @@ export const runGitIgnoreSetupStep = Effect.fn("SetupCommand.runGitIgnoreStep")(
             reason: plan.reason,
             ...(path === undefined ? {} : { path }),
             ...(plan.kind === undefined ? {} : { kind: plan.kind }),
+            ...(plan.pathSetting === undefined ? {} : { pathSetting: plan.pathSetting }),
+            ...(plan.workTreeKind === undefined ? {} : { workTreeKind: plan.workTreeKind }),
+            ...(plan.workTreeRelocatable === undefined
+              ? {}
+              : { workTreeRelocatable: plan.workTreeRelocatable }),
           }),
         }),
       ]);

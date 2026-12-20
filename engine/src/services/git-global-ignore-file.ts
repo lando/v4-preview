@@ -16,8 +16,10 @@ import { ProcessRunner } from "@lando/sdk/services";
 import { AtomicCommitAborted, syncDirectory, writeFileAtomicScoped } from "@lando/state-store/atomic";
 import { Effect, Option, Result } from "effect";
 import {
+  type GitIgnorePathSetting,
   GitIgnoreUnsafeError,
   type GitIgnoreUnsafeReason,
+  type GitIgnoreWorkTreeKind,
   type GitIgnoreWriteOutcome,
 } from "./git-global-ignore-refusal.ts";
 import * as BunProcessRunner from "./process-runner.ts";
@@ -66,12 +68,16 @@ export const findExcludesFile = Effect.fnUntraced(function* (
     .filter((dir) => safePath(dir))
     .join(delimiter);
   if ((!env.HOME && !env.USERPROFILE) || !path) return { status: "unavailable" } as const;
+  const homeSetting: GitIgnorePathSetting = env.HOME !== undefined ? "HOME" : "USERPROFILE";
+  const homeRefusal = pathRefusal(home);
+  if (homeRefusal !== undefined) return { ...homeRefusal, pathSetting: homeSetting } as const;
   const config = env.XDG_CONFIG_HOME || join(home, ".config");
-  const rootsRefusal = pathRefusal(home) ?? pathRefusal(config);
-  if (rootsRefusal !== undefined) return rootsRefusal;
+  const configSetting: GitIgnorePathSetting = env.XDG_CONFIG_HOME ? "XDG_CONFIG_HOME" : homeSetting;
+  const configRefusal = pathRefusal(config);
+  if (configRefusal !== undefined) return { ...configRefusal, pathSetting: configSetting } as const;
   const global = env.GIT_CONFIG_GLOBAL;
   const globalRefusal = global === undefined ? undefined : pathRefusal(global);
-  if (globalRefusal !== undefined) return globalRefusal;
+  if (globalRefusal !== undefined) return { ...globalRefusal, pathSetting: "GIT_CONFIG_GLOBAL" } as const;
   const runner =
     Option.getOrUndefined(yield* Effect.serviceOption(ProcessRunner)) ?? BunProcessRunner.service;
   const environment: GlobalConfigEnvironment = {
@@ -87,6 +93,7 @@ export const findExcludesFile = Effect.fnUntraced(function* (
   let file: string;
   let origin: string | undefined;
   let origins: readonly string[];
+  let fileSetting: GitIgnorePathSetting;
   switch (discovery.status) {
     case "unsafe":
       return { status: "unsafe", reason: "config-unsafe" } as const;
@@ -95,24 +102,39 @@ export const findExcludesFile = Effect.fnUntraced(function* (
     case "absent":
       file = join(config, "git", "ignore");
       origins = discovery.origins;
+      fileSetting = configSetting;
       break;
     case "configured":
       ({ file, origin, origins } = discovery);
+      fileSetting = "core.excludesFile";
       break;
     default:
       return discovery satisfies never;
   }
   // null means explicitly disabled; a missing discoveredPath means discovery failed.
-  if (file === "") return { status: "unsafe", reason: "disabled", discoveredPath: null } as const;
+  if (file === "")
+    return {
+      status: "unsafe",
+      reason: "disabled",
+      discoveredPath: null,
+      pathSetting: "core.excludesFile",
+    } as const;
   if (!knownAbsolutePath(file))
     return {
       status: "unsafe",
       reason: hostPathIsAbsolute(file) ? "unsafe-path" : "relative-path",
       path: file,
+      pathSetting: fileSetting,
     } as const;
   // Preserve the raw path for purge: resolving ".." lexically can cross a symlink.
   if (!safePath(file))
-    return { status: "unsafe", reason: "unsafe-path", path: file, discoveredPath: file } as const;
+    return {
+      status: "unsafe",
+      reason: "unsafe-path",
+      path: file,
+      discoveredPath: file,
+      pathSetting: fileSetting,
+    } as const;
   const discoveredPath = resolve(file);
   const base = [home, config].find((root) => isPathWithin(root, file));
   // A discovered path can warrant purge protection even when we must never edit it.
@@ -272,6 +294,9 @@ const unsafeError = (
     readonly mode?: number;
     readonly kind?: "directory" | "file";
     readonly configSource?: string;
+    readonly pathSetting?: GitIgnorePathSetting;
+    readonly workTreeKind?: GitIgnoreWorkTreeKind;
+    readonly workTreeRelocatable?: boolean;
   } = {},
 ) =>
   new GitIgnoreUnsafeError({
@@ -280,6 +305,11 @@ const unsafeError = (
     ...(details.mode === undefined ? {} : { mode: details.mode }),
     ...(details.kind === undefined ? {} : { kind: details.kind }),
     ...(details.configSource === undefined ? {} : { configSource: details.configSource }),
+    ...(details.pathSetting === undefined ? {} : { pathSetting: details.pathSetting }),
+    ...(details.workTreeKind === undefined ? {} : { workTreeKind: details.workTreeKind }),
+    ...(details.workTreeRelocatable === undefined
+      ? {}
+      : { workTreeRelocatable: details.workTreeRelocatable }),
   });
 
 const existing = async (file: string, kind: "directory" | "file") => {
@@ -398,6 +428,15 @@ const snapshot = async ({ base, file, origins }: Target): Promise<ExcludesSnapsh
   }
 };
 
+const workTreeRelocatable = async (root: string, environment: GlobalConfigEnvironment) => {
+  const [rootPhysical, home, config] = await Promise.all([
+    realpath(root).catch(() => root),
+    realpath(environment.HOME).catch(() => resolve(environment.HOME)),
+    realpath(environment.XDG_CONFIG_HOME).catch(() => resolve(environment.XDG_CONFIG_HOME)),
+  ]);
+  return !(isPathWithin(rootPhysical, home) && isPathWithin(rootPhysical, config));
+};
+
 const workTreeRefusal = Effect.fnUntraced(function* (
   path: string,
   probe: ExcludesProbeHost,
@@ -408,10 +447,18 @@ const workTreeRefusal = Effect.fnUntraced(function* (
   if (found.status === "outside") return undefined;
   const reported = found.status === "inside" ? found.root : directory;
   const info = yield* Effect.promise(() => lstat(reported).catch(() => undefined));
+  const workTreeKind: GitIgnoreWorkTreeKind | undefined =
+    found.status === "inside" ? "work tree" : found.status === "git-directory" ? "git directory" : undefined;
+  const relocatable =
+    found.status === "inside"
+      ? yield* Effect.promise(() => workTreeRelocatable(found.root, probe.environment))
+      : undefined;
   return new GitIgnoreUnsafeError({
     reason: "inside-git-worktree",
     path: reported,
     ...(info === undefined ? {} : { mode: permissionBits(info.mode), kind: "directory" }),
+    ...(workTreeKind === undefined ? {} : { workTreeKind }),
+    ...(relocatable === undefined ? {} : { workTreeRelocatable: relocatable }),
   });
 });
 
@@ -476,6 +523,11 @@ const unsafeWriteOutcome = (failure: unknown, file: string): GitIgnoreWriteOutco
       ...(failure.mode === undefined ? {} : { mode: failure.mode }),
       ...(failure.kind === undefined ? {} : { kind: failure.kind }),
       ...(failure.configSource === undefined ? {} : { configSource: failure.configSource }),
+      ...(failure.pathSetting === undefined ? {} : { pathSetting: failure.pathSetting }),
+      ...(failure.workTreeKind === undefined ? {} : { workTreeKind: failure.workTreeKind }),
+      ...(failure.workTreeRelocatable === undefined
+        ? {}
+        : { workTreeRelocatable: failure.workTreeRelocatable }),
     };
   }
   if (failure instanceof AtomicCommitAborted)

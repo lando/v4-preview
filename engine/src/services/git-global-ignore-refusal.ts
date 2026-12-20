@@ -30,6 +30,14 @@ export type GitIgnoreUnsafeReason = (typeof GIT_IGNORE_UNSAFE_REASONS)[number];
 export type GitIgnoreWriteFailureReason = GitIgnoreUnsafeReason | "commit-refused" | "write-failed";
 export type GitIgnoreWriteReason = GitIgnoreWriteFailureReason | "sync-failed";
 
+export type GitIgnoreWorkTreeKind = "work tree" | "git directory";
+export type GitIgnorePathSetting =
+  | "HOME"
+  | "USERPROFILE"
+  | "XDG_CONFIG_HOME"
+  | "GIT_CONFIG_GLOBAL"
+  | "core.excludesFile";
+
 export type GitIgnoreWriteOutcome =
   | { readonly status: "published"; readonly path: string }
   | { readonly status: "sync-failed"; readonly path: string }
@@ -40,6 +48,9 @@ export type GitIgnoreWriteOutcome =
       readonly mode?: number;
       readonly kind?: PrivateWriteEntryKind;
       readonly configSource?: string;
+      readonly pathSetting?: GitIgnorePathSetting;
+      readonly workTreeKind?: GitIgnoreWorkTreeKind;
+      readonly workTreeRelocatable?: boolean;
     };
 
 export interface GitIgnoreUnsafe {
@@ -48,6 +59,9 @@ export interface GitIgnoreUnsafe {
   readonly mode?: number;
   readonly kind?: PrivateWriteEntryKind;
   readonly configSource?: string;
+  readonly pathSetting?: GitIgnorePathSetting;
+  readonly workTreeKind?: GitIgnoreWorkTreeKind;
+  readonly workTreeRelocatable?: boolean;
 }
 
 export interface GitIgnoreUnsafeRefusal {
@@ -56,6 +70,9 @@ export interface GitIgnoreUnsafeRefusal {
   readonly mode?: number;
   readonly kind?: PrivateWriteEntryKind;
   readonly configSource?: string;
+  readonly pathSetting?: GitIgnorePathSetting;
+  readonly workTreeKind?: GitIgnoreWorkTreeKind;
+  readonly workTreeRelocatable?: boolean;
 }
 
 export class GitIgnoreUnsafeError extends Error {
@@ -64,6 +81,9 @@ export class GitIgnoreUnsafeError extends Error {
   readonly mode?: number;
   readonly kind?: PrivateWriteEntryKind;
   readonly configSource?: string;
+  readonly pathSetting?: GitIgnorePathSetting;
+  readonly workTreeKind?: GitIgnoreWorkTreeKind;
+  readonly workTreeRelocatable?: boolean;
 
   constructor(refusal: GitIgnoreUnsafeRefusal) {
     super(`Unsafe global Git ignore target (${refusal.reason}): ${refusal.path}`);
@@ -73,6 +93,9 @@ export class GitIgnoreUnsafeError extends Error {
     if (refusal.mode !== undefined) this.mode = refusal.mode;
     if (refusal.kind !== undefined) this.kind = refusal.kind;
     if (refusal.configSource !== undefined) this.configSource = refusal.configSource;
+    if (refusal.pathSetting !== undefined) this.pathSetting = refusal.pathSetting;
+    if (refusal.workTreeKind !== undefined) this.workTreeKind = refusal.workTreeKind;
+    if (refusal.workTreeRelocatable !== undefined) this.workTreeRelocatable = refusal.workTreeRelocatable;
   }
 }
 
@@ -97,9 +120,43 @@ const causeClause = (reason: GitIgnoreWriteReason): string => {
       return "which Lando could not read safely";
     case "insecure-mode":
       return "which does not have the required owner-only permissions";
+    case "inside-git-worktree":
+      return "which is inside a Git work tree";
     default:
       return `which Lando refused (${reason})`;
   }
+};
+
+const workTreeLabel = (kind: GitIgnoreWorkTreeKind | undefined): string =>
+  kind === "work tree"
+    ? "Git work tree"
+    : kind === "git directory"
+      ? "Git directory"
+      : "Git work tree or Git directory";
+
+const workTreeRemedy = (input: {
+  readonly path?: string;
+  readonly targetPath?: string;
+  readonly missing?: readonly string[];
+  readonly workTreeKind?: GitIgnoreWorkTreeKind;
+  readonly workTreeRelocatable?: boolean;
+}): string => {
+  const where = quotePath(input.path) ?? "the reported path";
+  const label = workTreeLabel(input.workTreeKind);
+  const alternative =
+    input.workTreeRelocatable === true
+      ? ` Alternatively, point core.excludesFile outside that ${label} and rerun.`
+      : "";
+  if (input.targetPath !== undefined && input.missing !== undefined) {
+    const target = quotePath(input.targetPath) ?? "the reported ignore file";
+    const handEdit = `Add the missing global Git ignore rules to ${target} by hand: ${input.missing.join(", ")}.`;
+    return `${handEdit} Lando won't edit that file because the ${label} at ${where} contains it.${alternative}`;
+  }
+  const lead = `Lando won't edit a global Git ignore file inside the ${label} at ${where}.`;
+  const handEdit = "Add the rules to your global Git ignore file by hand.";
+  return input.workTreeRelocatable === true
+    ? `${lead} ${handEdit} Alternatively, point core.excludesFile outside that ${label} and rerun.`
+    : `${lead} ${handEdit}`;
 };
 
 /** Names a config file whose containing path refused, for warning and doctor messages. */
@@ -120,10 +177,14 @@ export const gitIgnoreUnsafeRemedy = (refusal: {
   readonly reason: GitIgnoreWriteReason;
   readonly path?: string;
   readonly kind?: PrivateWriteEntryKind;
+  readonly pathSetting?: GitIgnorePathSetting;
+  readonly workTreeKind?: GitIgnoreWorkTreeKind;
+  readonly workTreeRelocatable?: boolean;
 }): string => {
   const quoted = quotePath(refusal.path);
   const where = quoted ?? "the reported path";
   const kind = refusal.kind;
+  const setting = refusal.pathSetting ?? "core.excludesFile";
   switch (refusal.reason) {
     case "world-writable":
     case "shared-group-writable":
@@ -139,11 +200,19 @@ export const gitIgnoreUnsafeRemedy = (refusal: {
         ...(kind === undefined ? {} : { kind }),
       });
     case "relative-path":
-      return quoted === undefined
-        ? "Set core.excludesFile to an absolute path."
-        : `Set core.excludesFile to an absolute path; ${quoted} is relative.`;
+      if (quoted === undefined)
+        return setting === "GIT_CONFIG_GLOBAL"
+          ? "Set GIT_CONFIG_GLOBAL to an absolute path, or unset it so Git uses its default global config; it is empty."
+          : `Set ${setting} to an absolute path; it is empty.`;
+      return setting === "GIT_CONFIG_GLOBAL"
+        ? `Set GIT_CONFIG_GLOBAL to an absolute path, or unset it so Git uses its default global config; ${quoted} is relative.`
+        : `Set ${setting} to an absolute path; ${quoted} is relative.`;
     case "unsafe-path":
-      return `Use a global Git excludes path that is absolute and contains no control characters or .. segments, or remove that setting so Lando can manage its default; ${where} cannot be used safely.`;
+      if (setting === "GIT_CONFIG_GLOBAL")
+        return `Set GIT_CONFIG_GLOBAL to an absolute path that contains no control characters or .. segments, or unset it so Git uses its default global config; ${where} cannot be used safely.`;
+      if (setting === "core.excludesFile")
+        return `Set core.excludesFile to an absolute path that contains no control characters or .. segments, or remove that setting so Lando can manage its default; ${where} cannot be used safely.`;
+      return `Set ${setting} to an absolute path that contains no control characters or .. segments; ${where} cannot be used safely.`;
     case "outside-home":
       return `Move core.excludesFile inside your home directory or XDG config directory, or remove the setting so Lando can manage its default; ${where} is outside both.`;
     case "protected-path":
@@ -165,7 +234,13 @@ export const gitIgnoreUnsafeRemedy = (refusal: {
         ? "Remove the special permission bits from the reported path (mode 0600)."
         : `Remove the special permission bits from ${quoted} with \`chmod 600 ${quoted}\`.`;
     case "inside-git-worktree":
-      return `Choose a core.excludesFile path outside a Git work tree; ${where} sits inside one.`;
+      return workTreeRemedy({
+        ...(refusal.path === undefined ? {} : { path: refusal.path }),
+        ...(refusal.workTreeKind === undefined ? {} : { workTreeKind: refusal.workTreeKind }),
+        ...(refusal.workTreeRelocatable === undefined
+          ? {}
+          : { workTreeRelocatable: refusal.workTreeRelocatable }),
+      });
     case "too-large":
       return `Replace ${where} with a Git ignore file smaller than 1 MiB.`;
     case "not-text":
@@ -221,10 +296,23 @@ export const gitIgnoreManualRemedy = (refusal: {
   readonly targetPath: string;
   readonly missing: readonly string[];
   readonly kind?: PrivateWriteEntryKind;
+  readonly pathSetting?: GitIgnorePathSetting;
+  readonly workTreeKind?: GitIgnoreWorkTreeKind;
+  readonly workTreeRelocatable?: boolean;
 }): string => {
   const quotedTarget = quotePath(refusal.targetPath) ?? "the reported Git ignore file";
   const handEdit = `Add the missing global Git ignore rules to ${quotedTarget}: ${refusal.missing.join(", ")}.`;
   switch (refusal.reason) {
+    case "inside-git-worktree":
+      return workTreeRemedy({
+        ...(refusal.path === undefined ? {} : { path: refusal.path }),
+        targetPath: refusal.targetPath,
+        missing: refusal.missing,
+        ...(refusal.workTreeKind === undefined ? {} : { workTreeKind: refusal.workTreeKind }),
+        ...(refusal.workTreeRelocatable === undefined
+          ? {}
+          : { workTreeRelocatable: refusal.workTreeRelocatable }),
+      });
     case "world-writable":
     case "shared-group-writable":
     case "group-unproven":

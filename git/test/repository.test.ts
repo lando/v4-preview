@@ -123,6 +123,12 @@ test.skipIf(Bun.which("git") === null)(
         status: "inside",
         root: await realpath(repo),
       });
+      await mkdir(join(repo, ".git", "info"), { recursive: true });
+      expect(await Effect.runPromise(gitWorkTreeAt(runner, join(repo, ".git", "info"), environment))).toEqual(
+        {
+          status: "git-directory",
+        },
+      );
       expect(await Effect.runPromise(gitWorkTreeAt(runner, outside, environment))).toEqual({
         status: "outside",
       });

@@ -11,9 +11,11 @@ import {
   readUnmanagedExcludesFile,
 } from "./git-global-ignore-file.ts";
 import {
+  type GitIgnorePathSetting,
   type GitIgnoreUnsafe,
   GitIgnoreUnsafeError,
   type GitIgnoreUnsafeReason,
+  type GitIgnoreWorkTreeKind,
 } from "./git-global-ignore-refusal.ts";
 
 export type { GitIgnoreWriteOutcome } from "./git-global-ignore-refusal.ts";
@@ -32,6 +34,9 @@ export interface GitIgnoreUnsafePlan {
   readonly targetPath?: string;
   readonly missing?: readonly string[];
   readonly configSource?: string;
+  readonly pathSetting?: GitIgnorePathSetting;
+  readonly workTreeKind?: GitIgnoreWorkTreeKind;
+  readonly workTreeRelocatable?: boolean;
 }
 
 const patterns = [".lando.local.yml", ".lando.local.ts", ".lando.user.yml", ".lando.user.ts"] as const;
@@ -153,6 +158,11 @@ const unsafeFields = (refusal: GitIgnoreUnsafe) =>
     ...(refusal.mode === undefined ? {} : { mode: refusal.mode }),
     ...(refusal.kind === undefined ? {} : { kind: refusal.kind }),
     ...(refusal.configSource === undefined ? {} : { configSource: refusal.configSource }),
+    ...(refusal.pathSetting === undefined ? {} : { pathSetting: refusal.pathSetting }),
+    ...(refusal.workTreeKind === undefined ? {} : { workTreeKind: refusal.workTreeKind }),
+    ...(refusal.workTreeRelocatable === undefined
+      ? {}
+      : { workTreeRelocatable: refusal.workTreeRelocatable }),
   }) as const;
 
 const unsafePlan = (refusal: GitIgnoreUnsafe): GitIgnoreUnsafePlan => unsafeFields(refusal);
@@ -220,6 +230,11 @@ export const inspectGitGlobalIgnore = Effect.fn("GitGlobalIgnore.plan")(function
             ...(read.failure.mode === undefined ? {} : { mode: read.failure.mode }),
             ...(read.failure.kind === undefined ? {} : { kind: read.failure.kind }),
             ...(read.failure.configSource === undefined ? {} : { configSource: read.failure.configSource }),
+            ...(read.failure.pathSetting === undefined ? {} : { pathSetting: read.failure.pathSetting }),
+            ...(read.failure.workTreeKind === undefined ? {} : { workTreeKind: read.failure.workTreeKind }),
+            ...(read.failure.workTreeRelocatable === undefined
+              ? {}
+              : { workTreeRelocatable: read.failure.workTreeRelocatable }),
           }
         : { reason: "unreadable", path: found.target.file, kind: "file" };
     const unmanaged = yield* inspectReadableUnsafe(found.probe, refusal, found.target.file);

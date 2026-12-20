@@ -92,7 +92,7 @@ describe.skipIf(!Bun.which("git"))("setup global Git ignore warning", () => {
       code: "LANDO_GIT_GLOBAL_IGNORE_NOT_WRITTEN",
       context: { reason: "relative-path", path: "relative" },
     });
-    expect(warnings[0]?.remediation).toContain("absolute");
+    expect(warnings[0]?.remediation).toContain("Set core.excludesFile to an absolute path");
   });
 
   test.skipIf(process.platform === "win32")(
@@ -273,6 +273,92 @@ describe.skipIf(!Bun.which("git"))("setup global Git ignore warning", () => {
       expect(warnings).toEqual([]);
     },
   );
+
+  test.skipIf(process.platform === "win32")(
+    "leads with hand editing the target for a home-as-repo ignore file missing rules",
+    async () => {
+      const target = join(home, ".config", "git", "ignore");
+      await mkdir(join(home, ".config", "git"), { recursive: true });
+      await writeFile(target, ".lando.local.yml\n");
+      initRepo(home);
+      const targetReal = await realpath(target);
+      const homeReal = await realpath(home);
+      const missing = ".lando.local.ts, .lando.user.yml, .lando.user.ts";
+
+      const { exit, warnings } = await runStep();
+
+      expect(Exit.isSuccess(exit)).toBe(true);
+      expect(warnings).toHaveLength(1);
+      expect(warnings[0]).toMatchObject({
+        code: "LANDO_GIT_GLOBAL_IGNORE_NOT_WRITTEN",
+        context: {
+          reason: "inside-git-worktree",
+          path: homeReal,
+          targetPath: targetReal,
+          missing,
+        },
+      });
+      const remediation = warnings[0]?.remediation ?? "";
+      expect(
+        remediation.startsWith(
+          `Add the missing global Git ignore rules to '${targetReal}' by hand: ${missing}.`,
+        ),
+      ).toBe(true);
+      expect(remediation).toContain(`the Git work tree at '${homeReal}' contains it`);
+      expect(remediation).not.toContain("core.excludesFile");
+      expect(remediation.match(/Add the missing global Git ignore rules/gu)).toHaveLength(1);
+      expect(remediation).not.toContain("Lando does not edit");
+    },
+  );
+
+  test.skipIf(process.platform === "win32")(
+    "offers hand editing and relocating core.excludesFile for a repo inside home",
+    async () => {
+      const repo = join(home, "repo");
+      const ignore = join(repo, "ignore");
+      await mkdir(repo);
+      initRepo(repo);
+      await writeFile(ignore, "*.log\n");
+      await writeFile(join(home, ".gitconfig"), "[core]\nexcludesFile = ~/repo/ignore\n");
+      const repoReal = await realpath(repo);
+      const ignoreReal = await realpath(ignore);
+      const missing = ".lando.local.yml, .lando.local.ts, .lando.user.yml, .lando.user.ts";
+
+      const { exit, warnings } = await runStep();
+
+      expect(Exit.isSuccess(exit)).toBe(true);
+      expect(warnings).toHaveLength(1);
+      const remediation = warnings[0]?.remediation ?? "";
+      expect(
+        remediation.startsWith(
+          `Add the missing global Git ignore rules to '${ignoreReal}' by hand: ${missing}.`,
+        ),
+      ).toBe(true);
+      expect(remediation).toContain(`the Git work tree at '${repoReal}' contains it`);
+      expect(remediation).toContain(
+        "Alternatively, point core.excludesFile outside that Git work tree and rerun.",
+      );
+      expect(remediation.match(/Add the missing global Git ignore rules/gu)).toHaveLength(1);
+    },
+  );
+
+  test.each([
+    ["relative XDG_CONFIG_HOME", { XDG_CONFIG_HOME: "relative-xdg" }, "XDG_CONFIG_HOME", "relative-xdg"],
+    ["relative HOME", { HOME: "relative-home" }, "HOME", "relative-home"],
+    ["empty GIT_CONFIG_GLOBAL", { GIT_CONFIG_GLOBAL: "" }, "GIT_CONFIG_GLOBAL", undefined],
+  ] as const)("names %s in the relative-path remedy", async (_label, env, setting, expectedPath) => {
+    const { exit, warnings } = await runStep(env);
+
+    expect(Exit.isSuccess(exit)).toBe(true);
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]?.context).toMatchObject({
+      reason: "relative-path",
+      ...(expectedPath === undefined ? {} : { path: expectedPath }),
+    });
+    const remediation = warnings[0]?.remediation ?? "";
+    expect(remediation).toContain(`Set ${setting} to an absolute path`);
+    expect(remediation).not.toContain("core.excludesFile");
+  });
 
   test("stays silent when the user explicitly disables global excludes", async () => {
     await mkdir(join(home, "repo", ".git"), { recursive: true });

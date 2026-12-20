@@ -73,6 +73,10 @@ describe.skipIf(!Bun.which("git"))("git-global-ignore doctor check", () => {
       }),
     ]);
     expect(findings[0]?.solutions[0]?.description).not.toBe("");
+    if (reason === "relative-path")
+      expect(findings[0]?.solutions[0]?.description).toContain(
+        "Set core.excludesFile to an absolute path; 'relative' is relative.",
+      );
     expect(JSON.stringify(findings)).not.toContain(home);
   });
 
@@ -293,10 +297,72 @@ describe.skipIf(!Bun.which("git"))("git-global-ignore doctor check", () => {
       });
       expect(findings[0]?.context.mode).toMatch(/^0[0-7]{3}$/u);
       const description = findings[0]?.solutions[0]?.description ?? "";
-      expect(description).toContain("'<home>/repo/ignore'");
-      expect(description).not.toContain("'<home>/repo'");
+      expect(
+        description.startsWith(
+          "Add the missing global Git ignore rules to '<home>/repo/ignore' by hand: .lando.local.yml, .lando.local.ts, .lando.user.yml, .lando.user.ts.",
+        ),
+      ).toBe(true);
+      expect(description).toContain("the Git work tree at '<home>/repo' contains it");
+      expect(description).toContain(
+        "Alternatively, point core.excludesFile outside that Git work tree and rerun.",
+      );
+      expect(description.match(/Add the missing global Git ignore rules/gu)).toHaveLength(1);
     },
   );
+
+  test.skipIf(process.platform === "win32")(
+    "leads with hand editing for a home-as-repo ignore file missing rules",
+    async () => {
+      const ignore = join(home, ".config", "git", "ignore");
+      await mkdir(join(home, ".config", "git"), { recursive: true });
+      await writeFile(ignore, ".lando.local.yml\n");
+      initRepo(home);
+      const missing = ".lando.local.ts, .lando.user.yml, .lando.user.ts";
+
+      const findings = await doctor();
+
+      expect(findings[0]).toMatchObject({
+        status: "warn",
+        subject: "<home>/.config/git/ignore",
+        context: {
+          reason: "inside-git-worktree",
+          path: "<home>",
+          targetPath: "<home>/.config/git/ignore",
+          managed: "no",
+          missing,
+        },
+      });
+      const description = findings[0]?.solutions[0]?.description ?? "";
+      expect(
+        description.startsWith(
+          `Add the missing global Git ignore rules to '<home>/.config/git/ignore' by hand: ${missing}.`,
+        ),
+      ).toBe(true);
+      expect(description).toContain("the Git work tree at '<home>' contains it");
+      expect(description).not.toContain("core.excludesFile");
+      expect(description.match(/Add the missing global Git ignore rules/gu)).toHaveLength(1);
+      expect(description).not.toContain("Lando does not edit");
+    },
+  );
+
+  test.each([
+    ["relative XDG_CONFIG_HOME", { XDG_CONFIG_HOME: "relative-xdg" }, "XDG_CONFIG_HOME", "relative-xdg"],
+    ["relative HOME", { HOME: "relative-home" }, "HOME", "relative-home"],
+    ["empty GIT_CONFIG_GLOBAL", { GIT_CONFIG_GLOBAL: "" }, "GIT_CONFIG_GLOBAL", undefined],
+  ] as const)("names %s in the relative-path solution", async (_label, env, setting, expectedPath) => {
+    const findings = await doctor(env);
+
+    expect(findings[0]).toMatchObject({
+      status: "warn",
+      context: {
+        reason: "relative-path",
+        ...(expectedPath === undefined ? {} : { path: expectedPath }),
+      },
+    });
+    const description = findings[0]?.solutions[0]?.description ?? "";
+    expect(description).toContain(`Set ${setting} to an absolute path`);
+    expect(description).not.toContain("core.excludesFile");
+  });
 
   test.skipIf(process.platform === "win32")(
     "keeps an unsafe config source in path and mode and names the readable ignore file as targetPath",

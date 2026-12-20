@@ -434,6 +434,33 @@ describe.skipIf(!Bun.which("git"))("Git global ignore", () => {
     },
   );
 
+  test("carries the setting whose value failed path validation", async () => {
+    expect(await inspect({ XDG_CONFIG_HOME: "relative-xdg" })).toMatchObject({
+      status: "unsafe",
+      reason: "relative-path",
+      path: "relative-xdg",
+      pathSetting: "XDG_CONFIG_HOME",
+    });
+    expect(await inspect({ HOME: "relative-home" })).toMatchObject({
+      status: "unsafe",
+      reason: "relative-path",
+      path: "relative-home",
+      pathSetting: "HOME",
+    });
+    expect(await inspect({ GIT_CONFIG_GLOBAL: "" })).toMatchObject({
+      status: "unsafe",
+      reason: "relative-path",
+      pathSetting: "GIT_CONFIG_GLOBAL",
+    });
+    await writeFile(join(home, ".gitconfig"), "[core]\nexcludesFile = relative\n");
+    expect(await inspect()).toMatchObject({
+      status: "unsafe",
+      reason: "relative-path",
+      path: "relative",
+      pathSetting: "core.excludesFile",
+    });
+  });
+
   test.each([
     ["a .git directory", "repo/.git/info/exclude", "repo/.git/info", false],
     ["a bare repository", "bare.git/info/exclude", "bare.git/info", true],
@@ -455,6 +482,7 @@ describe.skipIf(!Bun.which("git"))("Git global ignore", () => {
         status: "unsafe",
         reason: "inside-git-worktree",
         path: join(home, refused),
+        workTreeKind: "git directory",
       });
       expect(await readFile(join(home, target), "utf8").catch(() => undefined)).toBe(before);
     },
@@ -750,7 +778,28 @@ describe.skipIf(!Bun.which("git"))("Git global ignore", () => {
       reason: "inside-git-worktree",
       path: await realpath(home),
       targetPath: await realpath(ignore),
+      workTreeKind: "work tree",
+      workTreeRelocatable: false,
       missing: [],
+    });
+  });
+
+  test("reports a repository inside home as a relocatable Git work tree", async () => {
+    const repo = join(home, "repo");
+    const ignore = join(repo, "ignore");
+    await mkdir(repo);
+    initRepo(repo);
+    await writeFile(ignore, "*.log\n");
+    await writeFile(join(home, ".gitconfig"), "[core]\nexcludesFile = ~/repo/ignore\n");
+
+    expect(await inspect()).toMatchObject({
+      status: "unsafe",
+      reason: "inside-git-worktree",
+      path: await realpath(repo),
+      workTreeKind: "work tree",
+      workTreeRelocatable: true,
+      targetPath: await realpath(ignore),
+      missing: [".lando.local.yml", ".lando.local.ts", ".lando.user.yml", ".lando.user.ts"],
     });
   });
 

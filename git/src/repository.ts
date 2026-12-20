@@ -125,6 +125,7 @@ const runSanitizedGit = (
 export type GitWorkTreeProbe =
   | { readonly status: "outside" }
   | { readonly status: "inside"; readonly root: string }
+  | { readonly status: "git-directory" }
   | { readonly status: "unknown" };
 
 /** Whether Git resolves `directory` inside a work tree, without allowing environment redirects. */
@@ -159,7 +160,8 @@ export const gitWorkTreeAt = Effect.fnUntraced(function* (
     const root = top.success.stdout.trim();
     return root === "" ? ({ status: "unknown" } as const) : ({ status: "inside", root } as const);
   }
-  if (exitCode === 0 && stderr === "" && stdout.trim() === "false") return { status: "unknown" } as const;
+  if (exitCode === 0 && stderr === "" && stdout.trim() === "false")
+    return { status: "git-directory" } as const;
   if (exitCode !== 0 && stderr.includes("not a git repository")) return { status: "outside" } as const;
   return { status: "unknown" } as const;
 });
