@@ -392,8 +392,18 @@ const runTemplate = Effect.fn("Template.create")(function* (
   const dryRun = operation === "validate" || flags["dry-run"] === true;
   const bundledPlugin = template.kind === "bundled" && id === "plugin";
   const withExportCheckpoint = flags["checkpoint-for-export"] === true;
-  if (withExportCheckpoint && (template.kind !== "local" || template.parent !== undefined))
-    return yield* templateUsageError(operation, "Export checkpoints require a standalone local template.");
+  if (
+    withExportCheckpoint &&
+    (template.kind !== "local" ||
+      template.parent !== undefined ||
+      questions.length > 0 ||
+      source.lando !== undefined ||
+      Object.keys(values ?? {}).length > 0)
+  )
+    return yield* templateUsageError(
+      operation,
+      "Export checkpoints require a standalone local template with static files and no answers.",
+    );
   let onOccupied: OccupiedDestinationPolicy = "conflict";
   if (withExportCheckpoint) onOccupied = "export-checkpoint";
   else if (bundledPlugin && !dryRun) onOccupied = "bundled-plugin-retry";
@@ -467,13 +477,17 @@ const runTemplate = Effect.fn("Template.create")(function* (
     if (
       outputs.length === 0 ||
       outputs.some(
-        ({ action, path, replaced }) =>
-          action === "merge" || replaced || path.includes("/") || approved.has(path),
+        ({ action, path, replaced, mode }) =>
+          action !== "copy" ||
+          replaced ||
+          path.includes("/") ||
+          approved.has(path) ||
+          ((mode ?? 0o644) & 0o004) === 0,
       )
     )
       return yield* templateUsageError(
         operation,
-        "Checkpoint-approved creation requires new, independent root files.",
+        "Checkpoint-approved creation requires new, publicly readable static root files.",
       );
 
     const verifyDestination = Effect.gen(function* () {
@@ -495,11 +509,9 @@ const runTemplate = Effect.fn("Template.create")(function* (
           directories,
           {
             mode: "add",
-            templateDigest: sha256Hex(JSON.stringify(source)),
-            planDigest: sha256Hex(
-              JSON.stringify(outputs.map(({ path, content, mode }) => [path, mode, sha256Hex(content)])),
-            ),
-            answerDigest: sha256Hex(JSON.stringify(Object.keys(answers).sort())),
+            templateDigest: sha256Hex(JSON.stringify(identity)),
+            planDigest: sha256Hex(JSON.stringify(outputs.map(({ path, mode }) => [path, mode]))),
+            answerDigest: sha256Hex("[]"),
           },
           verifyDestination.pipe(
             Effect.andThen(publishInPlace(templateBatchRequest(destination, outputs), true, batches)),

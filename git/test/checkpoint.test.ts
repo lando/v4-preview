@@ -3,7 +3,7 @@ import * as fs from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as git from "isomorphic-git";
-import { captureCheckpointTree, readCheckpointManifest } from "../src/checkpoint.ts";
+import { captureCheckpointTree, readCheckpointContents, readCheckpointManifest } from "../src/checkpoint.ts";
 
 const modeAt = (modes: Readonly<Record<string, number>>, path: string) => {
   const mode = modes[path];
@@ -24,6 +24,17 @@ const fixture = async () => {
     [Symbol.asyncDispose]: () => fs.rm(base, { recursive: true, force: true }),
   };
 };
+
+test("bounds checkpoint export bytes while leaving inspection available", async () => {
+  await using box = await fixture();
+  const { root, gitdir } = box;
+  const path = join(root, "README.md");
+  await fs.writeFile(path, Buffer.alloc(9 * 1024 * 1024, 0x41));
+  const { checkpoint } = await captureCheckpointTree({ root, gitdir, managedPaths: [] });
+  const options = { root, gitdir, checkpoint };
+  expect((await readCheckpointManifest(options)).map(({ path }) => path)).toEqual(["README.md"]);
+  await expect(readCheckpointContents(options)).rejects.toThrow("could not be read safely");
+});
 
 test("captures ordinary and managed ignored files without using the project's Git metadata", async () => {
   await using box = await fixture();

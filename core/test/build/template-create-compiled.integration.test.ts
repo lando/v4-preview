@@ -180,6 +180,15 @@ test.skipIf(process.platform === "win32")(
         { path: "empty", kind: "directory", mode: 0o750 },
       ],
     });
+    const doctor = await runCaptured(
+      [...cli, "doctor", "--section", "template-runs", "--format=json"],
+      site.root,
+      site.env,
+    );
+    expect(doctor.exitCode, doctor.stdout + doctor.stderr).toBe(0);
+    expect(doctor.stdout).toContain('"exportEligibility":"approved"');
+    expect(doctor.stdout).toContain('"exportWriter":"unavailable"');
+    expect(doctor.stdout).not.toContain("--export-checkpoint");
     const ordinary = await invoke("./starter", "site-news", "--yes", "--dry-run");
     expect(JSON.parse(ordinary.stdout).error._tag).toBe("TemplateConflictError");
 
@@ -197,6 +206,44 @@ test.skipIf(process.platform === "win32")(
     expect(rejected.exitCode).toBe(1);
     expect(await readdir(other)).toEqual(["nested"]);
     expect((await invoke("--inspect-checkpoint", "other")).exitCode).toBe(1);
+
+    const renderedRoot = join(site.root, "rendered");
+    await mkdir(renderedRoot);
+    await writeFile(join(renderedRoot, "README.md"), "approved", { mode: 0o644 });
+    await chmod(join(renderedRoot, "README.md"), 0o644);
+    await site.removeFile("created.txt");
+    await site.file("created.txt.tmpl", "{{ destination.name }}");
+    const rendered = await invoke(
+      "./starter",
+      "rendered",
+      "--yes",
+      "--checkpoint-for-export",
+      "--approve-export-file",
+      "README.md",
+    );
+    expect(rendered.exitCode, rendered.stdout + rendered.stderr).toBe(1);
+    expect(JSON.parse(rendered.stdout).error.message).toContain("publicly readable static root files");
+    expect(await readdir(renderedRoot)).toEqual(["README.md"]);
+    expect(
+      await Bun.file(
+        join(site.dataRoot, "template-runs", appIdentityKey("owner", renderedRoot), "journal.json"),
+      ).exists(),
+    ).toBe(false);
+    await site.removeFile("created.txt.tmpl");
+    await site.file("created.txt", "private synthetic asset");
+    await site.manifest('rules:\n  - match: created.txt\n    mode: "0600"\n');
+    const privateMode = await invoke(
+      "./starter",
+      "rendered",
+      "--yes",
+      "--checkpoint-for-export",
+      "--approve-export-file",
+      "README.md",
+    );
+    expect(privateMode.exitCode).toBe(1);
+    expect(JSON.parse(privateMode.stdout).error.message).toContain("publicly readable static root files");
+    expect(await readdir(renderedRoot)).toEqual(["README.md"]);
+    expect((await invoke("--inspect-checkpoint", "rendered")).exitCode).toBe(1);
   },
   60_000,
 );

@@ -1,6 +1,7 @@
 import { type Stats, constants } from "node:fs";
 import * as fs from "node:fs/promises";
 import { dirname, isAbsolute, join, normalize, relative, sep } from "node:path";
+import { inflateSync } from "node:zlib";
 import * as git from "isomorphic-git";
 
 export interface CaptureCheckpointOptions {
@@ -313,6 +314,9 @@ type CheckpointManifestOptions = {
  * Captured paths only: omissions (including children of empty trees) are not
  * worktree absence evidence. Capture stores loose objects, never refs or packs.
  */
+const exportEntryLimit = 128;
+const exportByteLimit = 8 * 1024 * 1024;
+
 const readVerifiedCheckpoint = async (
   { root, gitdir, checkpoint, signal }: CheckpointManifestOptions,
   blobSizes?: Map<string, number>,
@@ -326,6 +330,9 @@ const readVerifiedCheckpoint = async (
     const storeInfo = await fs.lstat(store);
     if (!storeInfo.isDirectory()) throw invalidSnapshot();
     await assertUnredirected(store);
+    let exportBytesRemaining = exportByteLimit;
+    if (verifiedBytes !== undefined && Object.keys(checkpoint.modes).length > exportEntryLimit)
+      throw invalidSnapshot();
     const readObject = async (oid: string) => {
       signal?.throwIfAborted();
       if (!objectId.test(oid)) throw invalidSnapshot();
@@ -333,7 +340,13 @@ const readVerifiedCheckpoint = async (
       await assertUnredirected(dirname(path));
       const info = await fs.lstat(path);
       if (!info.isFile() || info.nlink !== 1) throw invalidSnapshot();
+      if (verifiedBytes !== undefined && info.size > exportByteLimit) throw invalidSnapshot();
       const bytes = await readRegular(path, info);
+      if (verifiedBytes !== undefined) {
+        if (exportBytesRemaining === 0) throw invalidSnapshot();
+        // Bound decompression before the Git library verifies and parses the same bytes.
+        exportBytesRemaining -= inflateSync(bytes, { maxOutputLength: exportBytesRemaining }).byteLength;
+      }
       // isomorphic-git synthesizes the empty tree without reading disk.
       if (
         oid === emptyTree &&

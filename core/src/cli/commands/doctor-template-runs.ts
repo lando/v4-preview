@@ -86,20 +86,11 @@ export const templateRunsDoctor = Effect.fnUntraced(function* (redact: (text: st
           journalPath: redact(entry.path),
           completedSteps: String(entry.completedSteps),
           totalSteps: String(entry.totalSteps),
+          ...(entry.exportEligible
+            ? { exportEligibility: "approved", exportWriter: inventory.exportWriter }
+            : {}),
         },
-        solutions: [
-          preserveJournal,
-          ...(entry.hasInitialCheckpoint ? [inspectCheckpoint] : []),
-          ...(entry.phase === "export-running"
-            ? [
-                {
-                  kind: "manual" as const,
-                  description:
-                    "A managed writer can export the approved initial snapshot using lando create --export-checkpoint <folder> <destination>.",
-                },
-              ]
-            : []),
-        ],
+        solutions: [preserveJournal, ...(entry.hasInitialCheckpoint ? [inspectCheckpoint] : [])],
       }),
     );
   }

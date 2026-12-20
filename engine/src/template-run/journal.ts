@@ -93,6 +93,7 @@ type InventoryEntry =
       readonly totalSteps: number;
       readonly publicationHeld?: true;
       readonly hasInitialCheckpoint?: true;
+      readonly exportEligible?: true;
     }
   | { readonly kind: "unreadable"; readonly path: string; readonly reason: string };
 
@@ -128,6 +129,7 @@ const inspectJournal = Effect.fnUntraced(function* (root: string, key: string) {
     completedSteps: record.state.phase === "export-completed" ? record.steps.length : record.completed.length,
     totalSteps: record.steps.length,
     ...(record.initial === undefined ? {} : { hasInitialCheckpoint: true as const }),
+    ...(record.initial?.exportScope?.approvedFiles === undefined ? {} : { exportEligible: true as const }),
     ...(record.publication === undefined ? {} : { publicationHeld: true as const }),
   } as const;
 });
@@ -151,11 +153,14 @@ const inventoryDirectory = Effect.fnUntraced(function* () {
 
 /** Report only the journal at each owner key: no snapshots, target probes, locks, or repairs. */
 export const readTemplateRunInventory = Effect.fn("TemplateRun.readInventory")(function* () {
+  const exportWriter =
+    (yield* ManagedCheckpointWriter) === undefined ? ("unavailable" as const) : ("unverified" as const);
   const paths = yield* PathsService;
   const directory = yield* inventoryDirectory().pipe(Effect.result);
   if (Result.isFailure(directory) || directory.success === null)
     return {
       entries: [],
+      exportWriter,
       unreadableRoot: join(paths.roots.userDataRoot, journalNamespace),
       truncated: false,
       limit: inventoryLimit,
@@ -176,7 +181,13 @@ export const readTemplateRunInventory = Effect.fn("TemplateRun.readInventory")(f
       entries.push({ kind: "unreadable", path: join(root, key, journalFile), reason });
     } else if (entry.success !== null) entries.push(entry.success);
   }
-  return { entries, unreadableRoot: null, truncated: keys.length > inventoryLimit, limit: inventoryLimit };
+  return {
+    entries,
+    exportWriter,
+    unreadableRoot: null,
+    truncated: keys.length > inventoryLimit,
+    limit: inventoryLimit,
+  };
 });
 
 /** Check a planned destination without creating it or acquiring a mutation lock. */
