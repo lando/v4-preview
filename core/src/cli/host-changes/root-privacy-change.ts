@@ -23,8 +23,8 @@ import { ancestryWriteRefusal, writeAccessVerdict } from "@lando/paths/private-w
 import { quoteShellPath } from "@lando/paths/shell-quote";
 import { HostChangeFailedError } from "@lando/sdk/errors";
 import { type HostChange, HostChangeId } from "@lando/sdk/schema";
-import type { HostChangeProposal, LandoPaths } from "@lando/sdk/services";
-import { Effect, Schema } from "effect";
+import { FileSystem, type HostChangeProposal, type LandoPaths } from "@lando/sdk/services";
+import { type Context, Effect, Schema } from "effect";
 
 export const REPAIR_ROOT_PRIVACY = HostChangeId.make("core:repair-root-privacy");
 const REPAIR_STEP = "repair";
@@ -52,6 +52,18 @@ export interface RootPrivacyRepairInput {
   readonly lstat?: RootPrivacyLstat | undefined;
   /** Doctor re-checks a single refusal path; setup plans every eligible target. */
   readonly targetPaths?: ReadonlyArray<string> | undefined;
+  /**
+   * Root-owned paths this run's ownership repair gives back before privacy applies. These
+   * targets are planned with the invoking user as their expected owner; `chown` preserves the
+   * device and inode identity recorded here.
+   */
+  readonly rootOwnershipRepair?:
+    | {
+        readonly paths: ReadonlyArray<string>;
+        /** The group the ownership repair assigns. */
+        readonly gid?: number | undefined;
+      }
+    | undefined;
 }
 
 export interface RootPrivacyRepairPlan {
@@ -63,6 +75,29 @@ export interface RootPrivacyRepairPlan {
 }
 
 const defaultLstat: RootPrivacyLstat = (path) => fsLstat(path, { bigint: true });
+
+/** FileSystem reports numbers; re-read bigint identity when a value exceeds JavaScript's exact range. */
+const fileSystemLstat =
+  (fs: Context.Service.Shape<typeof FileSystem>): RootPrivacyLstat =>
+  async (path) => {
+    const stat = await Effect.runPromise(fs.lstat(path));
+    if (
+      stat.dev !== undefined &&
+      stat.ino !== undefined &&
+      (!Number.isSafeInteger(stat.dev) || !Number.isSafeInteger(stat.ino))
+    ) {
+      return defaultLstat(path);
+    }
+    return {
+      mode: stat.mode ?? 0,
+      uid: stat.uid ?? -1,
+      gid: stat.gid ?? -1,
+      ...(stat.dev === undefined ? {} : { dev: stat.dev }),
+      ...(stat.ino === undefined ? {} : { ino: stat.ino }),
+      isDirectory: () => stat.isDirectory,
+      isSymbolicLink: () => stat.isSymbolicLink === true,
+    };
+  };
 
 const toBigint = (value: number | bigint): bigint => (typeof value === "bigint" ? value : BigInt(value));
 
@@ -87,11 +122,27 @@ const verdictFor = (stat: RootPrivacyStat, uid: number, host: PrivateGroupHost |
     ? writeAccessVerdict(stat.mode, [uid], stat.gid)
     : writeAccessVerdict(stat.mode, [uid], stat.gid, host);
 
-const collectTargets = async (input: RootPrivacyRepairInput): Promise<ReadonlyArray<RootPrivacyTarget>> => {
+const collectTargets = async (
+  input: RootPrivacyRepairInput,
+  lstat: RootPrivacyLstat,
+): Promise<ReadonlyArray<RootPrivacyTarget>> => {
   const platform = input.paths.platform;
   if (platform === "win32") return [];
-  const lstat = input.lstat ?? defaultLstat;
   const defaults = rootPrivacyDefaultRoots({ env: input.env, platform });
+  const ownershipRepaired = input.rootOwnershipRepair?.paths ?? [];
+  const repairGid = input.rootOwnershipRepair?.gid;
+  const ownershipRepairCovers = (path: string): boolean =>
+    ownershipRepaired.some((repaired) => path === repaired || path.startsWith(`${repaired}/`));
+  const ownedByUser = (path: string, stat: RootPrivacyStat): boolean =>
+    Number(stat.uid) === input.uid || (Number(stat.uid) === 0 && ownershipRepairCovers(path));
+  const privacyStat = (path: string, stat: RootPrivacyStat): RootPrivacyStat =>
+    Number(stat.uid) !== 0 || !ownershipRepairCovers(path)
+      ? stat
+      : {
+          ...stat,
+          uid: input.uid,
+          ...(repairGid === undefined ? {} : { gid: repairGid }),
+        };
   const allowed = input.targetPaths === undefined ? undefined : new Set(input.targetPaths);
   const within = (path: string): boolean => allowed === undefined || allowed.has(path);
   const ancestryPrivate = async (path: string): Promise<boolean> => {
@@ -123,8 +174,8 @@ const collectTargets = async (input: RootPrivacyRepairInput): Promise<ReadonlyAr
     if (seen.has(path) || !within(path)) continue;
     const stat = await safeLstat(lstat, path);
     if (stat === undefined || stat.isSymbolicLink() || !stat.isDirectory()) continue;
-    if (Number(stat.uid) !== input.uid) continue;
-    const verdict = verdictFor(stat, input.uid, input.host);
+    if (!ownedByUser(path, stat)) continue;
+    const verdict = verdictFor(privacyStat(path, stat), input.uid, input.host);
     if (verdict.private) continue;
     if (
       !rootPrivacyRefusalIsEligible({
@@ -152,15 +203,15 @@ const collectTargets = async (input: RootPrivacyRepairInput): Promise<ReadonlyAr
         cacheStat !== undefined &&
         !cacheStat.isSymbolicLink() &&
         cacheStat.isDirectory() &&
-        Number(cacheStat.uid) === input.uid &&
+        ownedByUser(cacheRoot, cacheStat) &&
         (await ancestryPrivate(posix.dirname(cacheRoot)));
-      if (cacheUsable) {
+      if (cacheUsable && cacheStat !== undefined) {
         const reportStat = await safeLstat(lstat, reportPath);
         if (
           reportStat !== undefined &&
           !reportStat.isSymbolicLink() &&
           reportStat.isDirectory() &&
-          Number(reportStat.uid) === input.uid &&
+          ownedByUser(reportPath, reportStat) &&
           (Number(reportStat.mode) & 0o777) !== 0o700 &&
           rootPrivacyRefusalIsEligible({
             policy: "0700",
@@ -173,7 +224,7 @@ const collectTargets = async (input: RootPrivacyRepairInput): Promise<ReadonlyAr
         ) {
           const identity = identityOf(reportStat);
           const cacheBecomesPrivate =
-            verdictFor(cacheStat, input.uid, input.host).private ||
+            verdictFor(privacyStat(cacheRoot, cacheStat), input.uid, input.host).private ||
             targets.some((target) => target.path === cacheRoot && target.policy === "go-w");
           if (identity !== undefined && cacheBecomesPrivate)
             add({ policy: "0700", ...identity, path: reportPath });
@@ -294,9 +345,12 @@ const proposalFor = (
 export const planRootPrivacyRepair = Effect.fn("RootPrivacy.planRepair")(function* (
   input: RootPrivacyRepairInput,
 ) {
-  const targets = yield* Effect.promise(() => collectTargets(input));
+  const fileSystem = yield* Effect.serviceOption(FileSystem);
+  const lstat =
+    input.lstat ?? (fileSystem._tag === "Some" ? fileSystemLstat(fileSystem.value) : defaultLstat);
+  const targets = yield* Effect.promise(() => collectTargets(input, lstat));
   const proposal = proposalFor(input, targets);
-  const remaining = Effect.promise(() => collectTargets(input)).pipe(
+  const remaining = Effect.promise(() => collectTargets(input, lstat)).pipe(
     Effect.catchCause(() => Effect.succeed([])),
   );
   return {

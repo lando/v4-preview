@@ -355,6 +355,16 @@ export const COMMAND_WARNING_CODES = {
     },
     owner: "@lando/engine",
   },
+  LANDO_HOST_CHANGE_FAILED: {
+    summary: "An approved host change did not complete.",
+    remediation:
+      "Follow the reported reason and manual commands, then rerun `lando setup` to retry the change.",
+    context: {
+      change: "Host change identifier.",
+      reason: "Why the approved change did not complete.",
+    },
+    owner: "@lando/core",
+  },
   LANDO_HOST_CHANGE_SKIPPED: {
     summary: "A recommended host change was not approved.",
     remediation: "To apply it, approve the change in a terminal or use the manual instructions.",

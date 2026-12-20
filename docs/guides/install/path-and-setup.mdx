@@ -174,9 +174,9 @@ lando setup --yes --no-interactive
 
 ## Let setup fix Lando's directory permissions
 
-If another user on the host could write to Lando's data, cache, or config directory, Lando refuses to keep private files there, such as its database administrator seed and `--web` reports. Setup offers to fix that as one of its host changes, named `core:repair-root-privacy`. It needs no administrator access. In a terminal, setup lists the directories and asks before it changes them. Without a terminal, `--yes` approves it.
+If another user on the host could write to Lando's data, cache, or config directory, Lando refuses to keep private files there, such as its database administrator seed and `--web` reports. Setup offers to fix that as one of its host changes, named `core:repair-root-privacy`. It needs no administrator access. In a terminal, setup lists the directories and asks before it changes them. Without a terminal, `--yes` approves it. If one of those default directories belongs to root, setup's root-ownership repair gives it back first, and the same run plans and applies its permission fix after that repair, so you do not need a second setup.
 
-The change is recommended, not required. If you decline it, or a run that cannot ask has no `--yes`, setup finishes anyway and warns with the directories it left and the `chmod` command for each. `lando setup --dry-run` lists the change with the others.
+The change is recommended, not required. If you decline it, or a run that cannot ask has no `--yes`, setup finishes anyway and warns with `LANDO_HOST_CHANGE_SKIPPED`, naming the directories it left and the `chmod` command for each. If you approve it but the repair fails or leaves a directory eligible, setup still finishes and warns with `LANDO_HOST_CHANGE_FAILED`, naming the reason, what remains, and the commands to run yourself. `lando setup --dry-run` lists the change with the others.
 
 Setup only fixes Lando's own directories at their default locations, and only ones that fail the check. [Let Lando fix its own directories](../subsystems/doctor-walkthrough.mdx#let-lando-fix-its-own-directories) has the exact list and what Lando leaves to you.
 

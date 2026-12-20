@@ -261,6 +261,59 @@ describe.skipIf(process.platform === "win32")("planning the root privacy repair"
     ]);
   });
 
+  test("a root-owned default root the ownership repair gives back is a target", async () => {
+    const tree = {
+      ...baseTree(),
+      [data]: { mode: 0o1777, uid: 0, gid: 0, ino: 71n },
+    };
+
+    const unrepaired = await plan(tree, { host: sharedGroup });
+    const repaired = await plan(tree, {
+      host: sharedGroup,
+      rootOwnershipRepair: { paths: [data], gid: GID },
+    });
+
+    expect(unrepaired.targets).toEqual([]);
+    expect(repaired.targets).toEqual([{ policy: "go-w", dev: 5n, ino: 71n, path: data }]);
+  });
+
+  test("a root-owned group-writable root is judged at the group ownership repair assigns", async () => {
+    const tree = {
+      ...baseTree(),
+      [data]: { mode: 0o1775, uid: 0, gid: 0, ino: 72n },
+    };
+
+    const shared = await plan(tree, {
+      host: sharedGroup,
+      rootOwnershipRepair: { paths: [data], gid: GID },
+    });
+    const privateGroupPlan = await plan(tree, {
+      host: privateGroup,
+      rootOwnershipRepair: { paths: [data], gid: GID },
+    });
+
+    expect(shared.targets).toEqual([{ policy: "go-w", dev: 5n, ino: 72n, path: data }]);
+    expect(privateGroupPlan.targets).toEqual([]);
+  });
+
+  test("a root-owned cache repair covers its root-owned web-reports directory", async () => {
+    const tree = {
+      ...baseTree(),
+      [cache]: { mode: 0o1777, uid: 0, gid: 0, ino: 73n },
+      [reports]: { mode: 0o755, uid: 0, gid: 0, ino: 74n },
+    };
+
+    const { targets } = await plan(tree, {
+      host: sharedGroup,
+      rootOwnershipRepair: { paths: [cache], gid: GID },
+    });
+
+    expect(targets.map(({ policy, path: target }) => ({ policy, path: target }))).toEqual([
+      { policy: "go-w", path: cache },
+      { policy: "0700", path: reports },
+    ]);
+  });
+
   test("a missing target is not eligible", async () => {
     const tree = baseTree();
     delete tree[data];

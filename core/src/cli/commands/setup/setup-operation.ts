@@ -104,7 +104,7 @@ export const runSetupOperation: (
   // A dry run writes nothing, not even the readiness record.
   const dryRun = inputBooleanFlag(input, "dry-run");
   const rootRepair = yield* planLandoRootsRepair();
-  const rootPrivacy = yield* planLandoRootsPrivacy();
+  const rootPrivacy = yield* planLandoRootsPrivacy(rootRepair);
   const redaction = yield* Effect.serviceOption(RedactionService);
   const recorder = makeSetupReadinessRecorder(
     dryRun ? undefined : userDataRoot,
