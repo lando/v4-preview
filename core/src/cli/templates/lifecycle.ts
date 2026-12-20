@@ -6,13 +6,15 @@ export const observeTemplateAcquire = Effect.fnUntraced(function* <A, E, R>(
   sourceKind: TemplateEvent["sourceKind"],
   execute: Effect.Effect<A, E, R>,
 ) {
-  yield* publishOptionalEvent({
+  const timestamp = yield* DateTime.now;
+  // Publication can deliver the pre-event before its effect returns.
+  return yield* publishOptionalEvent({
     _tag: "pre-template-acquire",
     scope: "template",
     sourceKind,
-    timestamp: yield* DateTime.now,
-  });
-  return yield* execute.pipe(
+    timestamp,
+  }).pipe(
+    Effect.andThen(execute),
     Effect.onExit((exit) =>
       Effect.gen(function* () {
         yield* publishOptionalEvent({
