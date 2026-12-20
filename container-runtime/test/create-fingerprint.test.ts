@@ -308,7 +308,7 @@ describe("desired immutable create config", () => {
       "v4:21a60358fe3c2b3d0783107b20080800adc7f7a4146ae833e7e2d29a713a2d08",
     );
 
-    // Given the parent numeric image-renumber service, its lowered host ids invalidate the old label too.
+    // Given the parent numeric image-renumber service, its hashed user moves from the composed label to the host ids it runs as.
     const parent = makeServicePlanFixture({
       ...minimal,
       user: "2000:2000",

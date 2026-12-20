@@ -73,7 +73,7 @@ export const makeServicePlanFixture = (overrides: ServicePlanFixtureOverrides = 
     metadata: fixtureMetadata(),
     extensions: {},
     ...overrides,
-    ...(overrides.processUser === undefined ? { processUser } : {}),
+    processUser,
   };
   return validFixture("service plan", checkServicePlan(plan));
 };

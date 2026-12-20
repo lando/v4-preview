@@ -37,16 +37,6 @@ export { CREATE_CONFIG_LABEL };
 const CREATE_ARTIFACT_IDENTITY = "@lando/container-runtime/create-artifact";
 const SCRATCH_PLAN_EXTENSION_KEY = "@lando/core/scratch";
 
-/**
- * A numeric custom-image project user realized by `image-renumber`. Older
- * projections hashed the composed `user:` while creation sent these host ids,
- * so these hashes must change once even when the corrected user string matches.
- */
-const numericImageRenumber = (service: ServicePlan): boolean =>
-  service.projectUser !== undefined &&
-  serviceProjectUserMapping(service) === "image-renumber" &&
-  /^[0-9]+$/u.test(service.projectUser.name);
-
 const scratchHostExecutionRoot = (plan: AppPlanBase): string => {
   const extension = plan.extensions[SCRATCH_PLAN_EXTENSION_KEY];
   if (typeof extension === "object" && extension !== null && "projectRoot" in extension) {
@@ -140,6 +130,13 @@ export const createConfigFingerprint = (
     }
     const prepared = service.extensions[BUILD_PREPARE_EXTENSION_KEY];
     const loweredUser = createUser(service);
+    // Old labels hashed an explicit user that lost to the numeric renumber (#3826), so
+    // the same user string must not match a container created as the host ids.
+    const explicitOverNumericRenumber =
+      service.processUser.source === "user" &&
+      service.projectUser !== undefined &&
+      serviceProjectUserMapping(service) === "image-renumber" &&
+      /^[0-9]+$/u.test(service.projectUser.name);
     const projection = {
       artifactProvenance: createArtifactIdentity(service),
       artifact: artifactIdentity(service.artifact),
@@ -150,8 +147,7 @@ export const createConfigFingerprint = (
       // The steps its prepare job ran are part of what this container was started on.
       prepare: Schema.is(BuildPrepareStamp)(prepared) ? prepared.digest : undefined,
       user: loweredUser.source === "plan" ? loweredUser.user : undefined,
-      // Invalidate the historical numeric image-renumber projection once.
-      numericImageRenumber: numericImageRenumber(service) ? true : undefined,
+      numericImageRenumber: explicitOverNumericRenumber ? true : undefined,
       // The mapping is part of what was created; a plan that gains, loses, or
       // changes it must not be mistaken for the same container.
       projectUser:

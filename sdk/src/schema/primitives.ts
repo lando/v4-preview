@@ -90,17 +90,11 @@ export const ServiceProjectUser = Schema.Struct({
 });
 export type ServiceProjectUser = typeof ServiceProjectUser.Type;
 
-/**
- * The identity Lando resolved for a service's main process, from the same
- * decision container creation uses. `project-user` carries the realized
- * project user when it replaces the composed input, `user` names a composed or
- * clone-local process user, and `image` defers to the image's configured user.
- */
 export const ServiceProcessUser = Schema.Union([
   Schema.Struct({
     source: Schema.Literal("project-user").annotate({
       description:
-        "The realized project user the main process runs as, including a numeric image-renumber substitution.",
+        "The main process runs as the host uid and gid substituted for the matching numeric user on an image-renumber provider.",
     }),
     user: Schema.String.annotate({
       description: "Account or numeric identity the service's main process runs as.",
@@ -108,7 +102,7 @@ export const ServiceProcessUser = Schema.Union([
   }),
   Schema.Struct({
     source: Schema.Literal("user").annotate({
-      description: "The service's composed or clone-local process user (`user:` or a service type default).",
+      description: "The service's composed user or a clone's own user.",
     }),
     user: Schema.String.annotate({
       description: "Account or numeric identity the service's main process runs as.",
@@ -116,14 +110,13 @@ export const ServiceProcessUser = Schema.Union([
   }),
   Schema.Struct({
     source: Schema.Literal("image").annotate({
-      description:
-        "The image's configured user applies; Lando does not read it without creating the container.",
+      description: "The image's configured user applies; it is not resolved during planning.",
     }),
   }),
 ]).annotate({
   identifier: "ServiceProcessUser",
   description:
-    "Main process identity Lando resolves for a service, from the same decision container creation uses; the image default is not read.",
+    "Main process identity resolved at planning and used at creation. The image arm leaves the account to the image configuration.",
 });
 export type ServiceProcessUser = typeof ServiceProcessUser.Type;
 

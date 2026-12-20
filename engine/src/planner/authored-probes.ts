@@ -62,5 +62,5 @@ export function applyAuthoredHealthcheck(
           readiness: mergeProbe(service.readiness, readinessBase),
           readinessSource: "authored" as const,
         }),
-  } as PreFinalizationServicePlan;
+  };
 }

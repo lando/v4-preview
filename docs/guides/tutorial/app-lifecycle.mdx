@@ -52,7 +52,7 @@ lando logs --service app --follow
 lando app:config --format=json
 ```
 
-In `lando info`, look for `process user` (`processUser` in JSON) to see where the service gets its main process user. That can differ from the project user that `lando exec` uses. See [Who owns your app files](../services/file-ownership.mdx#see-the-services-project-user).
+Look for `process user` (`processUser` in JSON) to see who runs the service itself. If the row says `image default`, the image sets the user. This can differ from the account that `lando exec` uses. See [Who owns your app files](../services/file-ownership.mdx#see-the-services-project-user).
 
   <Scenario id="info-process-user" render>
     <Step name="inspect">

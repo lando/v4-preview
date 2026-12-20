@@ -86,7 +86,6 @@ export interface CreateLoweringInputs {
   readonly endpoints?: ReadonlyArray<EndpointPlan>;
 }
 
-/** Lowers the planner's resolved main-process identity into the create request's user intent. */
 export const createUser = (service: ServicePlan): CreateUser => {
   switch (service.processUser.source) {
     case "project-user":

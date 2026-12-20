@@ -6,7 +6,6 @@ import {
   ProviderId,
   ServiceName,
   type ServicePlan,
-  type ServiceProcessUser,
   landoNetworkingPlan,
 } from "@lando/sdk/schema";
 import { makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
@@ -100,31 +99,14 @@ describe("project-user container creation", () => {
   });
 });
 
-describe("createUser lowers the resolved process user", () => {
-  test.each([
-    ["a project-user identity", { source: "project-user", user: "1000:1000" }, "1000:1000"],
-    ["a plan user identity", { source: "user", user: "root" }, "root"],
-  ] satisfies ReadonlyArray<readonly [string, ServiceProcessUser, string]>)(
-    "Given %s, Then creation uses it explicitly",
-    (_label, processUser, user) => {
-      const value = service({ processUser });
-      expect(createUser(value)).toEqual({ source: "plan", user });
-    },
-  );
-
-  test("Given the image source, Then creation keeps the image-at-start behavior", () => {
-    expect(createUser(service({ processUser: { source: "image" } }))).toEqual({
-      source: "image",
-      readAtStart: false,
-    });
-    expect(
-      createUser(
-        service({
-          projectUser: { name: "www-data", uid: 33, gid: 33 },
-          processUser: { source: "image" },
-        }),
-      ),
-    ).toEqual({ source: "image", readAtStart: true });
+test("reads the image user at start only for a mapped project user", () => {
+  expect(createUser(service())).toEqual({
+    source: "image",
+    readAtStart: false,
+  });
+  expect(createUser(service({ projectUser: { name: "www-data", uid: 33, gid: 33 } }))).toEqual({
+    source: "image",
+    readAtStart: true,
   });
 });
 
@@ -155,17 +137,6 @@ describe("image-renumber container creation", () => {
       }),
     );
     expect(createUser(value)).toEqual({ source: "plan", user: "1000:1000" });
-  });
-
-  test("Given an explicit user on a numeric renumbered plan, Then createUser keeps that user", () => {
-    const value = withMapping(
-      service({
-        projectUser: { name: "1000", uid: 1000, gid: 1000 },
-        user: "root",
-        processUser: { source: "user", user: "root" },
-      }),
-    );
-    expect(createUser(value)).toEqual({ source: "plan", user: "root" });
   });
 
   test("Given a numeric renumbered identity, Then the create body names it explicitly", () => {

@@ -384,7 +384,9 @@ test("two different commands for one service are a conflict", async () => {
 
 ### Build plan fixtures
 
-For pure tests that need an `AppPlan` or `ServicePlan`, import `makeAppPlanFixture`, `makeExecutableAppPlanFixture`, and `makeServicePlanFixture` from `@lando/sdk/test` instead of writing the plan by hand. When the plan's fields change, the fixtures change with them and your tests don't. The service fixture always carries the required `processUser`, defaulting to the image default or to the `user` you pass unless you set `processUser` yourself.
+For pure tests that need an `AppPlan` or `ServicePlan`, import `makeAppPlanFixture`, `makeExecutableAppPlanFixture`, and `makeServicePlanFixture` from `@lando/sdk/test` instead of writing the plan by hand. When the plan's fields change, the fixtures change with them and your tests don't.
+
+The service fixture uses the image's default user unless you pass a `user`. To set the account the service runs as independently of `user`, pass `processUser`.
 
 The app plan defaults to one primary `web` service, empty events and collections, and fixed metadata. Overrides replace whole fields rather than deep-merging. A custom `services` map replaces the default service, and the plan keeps `web` as its primary only when that map has one. Pass `primaryService` to elect another, or `primaryService: undefined` for a plan with none. Each map key must match its service's `name`.
 
