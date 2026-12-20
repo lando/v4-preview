@@ -548,6 +548,8 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
       "core/src/cli/commands/plugin-build.ts",
       "core/src/cli/commands/plugin-publish.ts",
       "core/src/cli/commands/plugin-test.ts",
+      "core/src/cli/run-output-machine.ts",
+      "core/src/cli/run-output.ts",
       "core/src/plugins/authoring-kit/catalog.ts",
       "core/src/plugins/authoring-kit/closure.ts",
       "core/src/plugins/authoring-kit/dependencies.ts",
