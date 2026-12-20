@@ -1456,7 +1456,7 @@ Opt-in OTLP export:
 
 ### 8.12 Execution identity for user commands
 
-A service's process identity is `ServicePlan.processUser` (`project-user` or `user` with its account, or `image` for the image's configured user); `ServicePlan.user` is the composed build input. The Apache master stays root while its workers are `www-data`. User commands instead follow one selector: CLI `--user`, then a tooling step user, then a task user, then the applied service plan's realized `projectUser` (§6.2.3), then the container default.
+A service's process identity is `ServicePlan.processUser` (`project-user` or `user` with its account, or `image` for the image's configured user); `ServicePlan.user` is the composed build input. The Apache master stays root while its workers are `www-data`; an authored `command:`, derived worker, and inherit schedule sidecar run as the realized project user by default (§6.2.3, §6.2.7). User commands instead follow one selector: CLI `--user`, then a tooling step user, then a task user, then the applied service plan's realized `projectUser` (§6.2.3), then the container default.
 
 | Surface | Identity |
 |---|---|
@@ -1465,10 +1465,10 @@ A service's process identity is `ServicePlan.processUser` (`project-user` or `us
 | Tooling tasks and container Landofile event steps | User-command selector; `:host` steps keep the host identity. |
 | `build.app` steps | User-command selector, resolved into the build step and its build key so a changed mapping cannot reuse an earlier success. |
 | SQLite operations that create app files | The applied service's project user. |
-| Artifact build steps and the main process | Unchanged process identity. |
-| Readiness probes, native healthchecks, catalog database liveness probes, listener diagnostics, and log reads | Unchanged; a probe keeps its explicit `user` or the process identity. |
+| Artifact build steps | Planned service user or image default unless the step selects another user. |
+| Service readiness probes, native healthchecks, catalog database liveness probes, listener diagnostics, and log reads | Container process identity unless the operation selects another user, such as an explicit readiness probe `user`. |
 | Catalog database credential convergence and `db:creds:apply` admin batches | Family-specific: socket families use `ExecTarget.user` for the stock OS admin identity (for example PostgreSQL `postgres`, MySQL/MariaDB `mysql`); app password proofs use TCP as specified in §6.12.4. Not the project user. |
-| Scheduled jobs | A job without `user` keeps the parent process identity; its sidecar inherits the parent's namespace mapping and numeric substitution, while an explicit job `user` wins. |
+| Scheduled jobs | Sidecar container user (§6.2.2). A job without `user` runs as its inherit sidecar's container identity: the parent's process user when planned, otherwise the parent's realized project user, otherwise the image default; an explicit job `user` names its sidecar's container user. |
 | Data-mover, file-sync helpers, and the container-helper supervisor | Unchanged helper identities. |
 
 The selector reads the applied service plan, never the desired plan, so a container created before its project user was mapped keeps its old command defaults. This applies even when the realized project user is a request worker and the main process runs as root. When the selected identity is the realized project user, the command also receives `LANDO_USER`, `LANDO_UID`, and `LANDO_GID`, plus `HOME` when the planned home is known. An explicit identity keeps its own environment, and a root process keeps the image's home. Generated administrative tooling that rewrites service configuration is pinned to root explicitly rather than inheriting the project user; Xdebug's toggle task is the first such task.
