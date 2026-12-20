@@ -1,9 +1,9 @@
 import { resolve as resolvePath } from "node:path";
+import { shellArg } from "@lando/paths/shell-quote";
 import { AppResolveError, isErrnoCode } from "@lando/sdk/errors";
 import { AbsolutePath } from "@lando/sdk/schema";
 import { FileSystem } from "@lando/sdk/services";
 import { Effect } from "effect";
-import { shellArg } from "../services/shell-quote.ts";
 import { canonicalMissingAppRoot } from "./app-mutation-lock.ts";
 
 export const canonicalStopRoot = (root: string) => {

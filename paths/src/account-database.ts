@@ -1,8 +1,8 @@
 /**
  * The system's account database, asked the same way by every host safety check that needs it
- * (`account-home.ts`, `private-group.ts`). It goes through `getent`, so directory accounts
- * (LDAP, sssd) resolve as they do for login, and reads `/etc/passwd` and `/etc/group` only
- * where a caller decides local files are enough. `getent` runs by absolute path with argv
+ * (`engine/src/host/account-home.ts`, `private-group.ts`). It goes through `getent`, so directory
+ * accounts (LDAP, sssd) resolve as they do for login, and reads `/etc/passwd` and `/etc/group`
+ * only where a caller decides local files are enough. `getent` runs by absolute path with argv
  * only, no shell, and an empty environment, so it is safe in the walker that runs as root.
  * Each caller keeps its own fallback policy; this module only owns how the database is asked.
  */

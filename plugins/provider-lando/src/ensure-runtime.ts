@@ -1,5 +1,8 @@
 import { dirname } from "node:path";
-import { resolveManagedRuntimeDir } from "@lando/container-runtime/podman/managed-runtime-dir";
+import type {
+  ManagedRuntimeBaseResolution,
+  ManagedRuntimeDirSeams,
+} from "@lando/container-runtime/podman/managed-runtime-base";
 import { readManagedLinuxBundleInstall } from "@lando/container-runtime/podman/managed-status-io";
 import { redactDetails, standaloneSecretsRedactor } from "@lando/container-runtime/redact";
 import { mapFailures } from "@lando/sdk/command-result";
@@ -35,8 +38,10 @@ import {
   readPodmanServiceLogTail,
 } from "./podman-service-runner.ts";
 import {
+  type RootlessProbeResults,
   type RootlessProbes,
   classifyRootlessFailure,
+  isXdgRuntimeDirFailure,
   makeSystemRootlessProbes,
 } from "./rootless-preflight.ts";
 import type { ArtifactDownload } from "./runtime-bundle.ts";
@@ -48,6 +53,9 @@ const hostSecretsRedactor = () => standaloneSecretsRedactor({ ...process.env });
 
 export interface EnsureRuntimeDeps extends Omit<LinuxRuntimeHealthDeps, "privateRuntimeDir"> {
   readonly privateRuntimeDir?: string | undefined;
+  /** Invocation environment used to resolve the runtime base, matching rootless preflight. */
+  readonly env?: Readonly<Record<string, string | undefined>>;
+  readonly runtimeDirSeams?: ManagedRuntimeDirSeams;
   readonly platform: HostPlatform;
   readonly arch?: string;
   readonly prepareNativeInit?: boolean;
@@ -124,6 +132,20 @@ const writePidFile = (pidPath: string, pid: number): Effect.Effect<void, Provide
       }),
   });
 
+const rootlessProbeSeams = (deps: Pick<EnsureRuntimeDeps, "runRoot" | "runtimeDirSeams">) => {
+  const seams = deps.runtimeDirSeams;
+  return {
+    ...(seams?.fs === undefined ? {} : { fs: seams.fs }),
+    ...(seams?.getuid === undefined ? {} : { getuid: seams.getuid }),
+    ...(seams?.accountHost === undefined ? {} : { accountHost: seams.accountHost }),
+    runtimeDirForProbe: dirname(deps.runRoot),
+  };
+};
+
+const rootlessProbesFor = (deps: EnsureRuntimeDeps): RootlessProbes =>
+  deps.rootlessProbes ??
+  makeSystemRootlessProbes(deps.env ?? deps.runtimeDirSeams?.env ?? process.env, rootlessProbeSeams(deps));
+
 const mapLaunchLockError = (
   deps: EnsureRuntimeDeps,
   cause: ProviderUnavailableError | StateStoreError,
@@ -153,6 +175,8 @@ interface InstalledRuntime {
 const launchRuntime = Effect.fn("ProviderLando.launchRuntime")(function* (
   deps: EnsureRuntimeDeps & LinuxRuntimeHealthDeps & InstalledRuntime,
   scope: PodmanServiceScope | undefined,
+  resolution: ManagedRuntimeBaseResolution,
+  probeResults: RootlessProbeResults | undefined,
 ): Effect.fn.Return<number, ProviderUnavailableError> {
   const spec = buildPodmanServiceArgs({
     podmanBin: deps.podmanBin,
@@ -161,14 +185,21 @@ const launchRuntime = Effect.fn("ProviderLando.launchRuntime")(function* (
     configDir: deps.configDir,
     socketPath: deps.socketPath,
     privateRuntimeDir: deps.privateRuntimeDir,
+    ...(deps.env === undefined ? {} : { env: deps.env }),
     ...(deps.serviceHealthchecks === true ? { serviceHealthchecks: true } : {}),
   });
 
   yield* deps.admit ?? Effect.void;
-  const pid = yield* deps.serviceRunner.launch(spec, scope).pipe(
+  const pid = yield* deps.serviceRunner.launch(spec, scope, resolution).pipe(
     Effect.catch((launchError: RuntimeLaunchError) => {
-      const probes = deps.rootlessProbes ?? makeSystemRootlessProbes();
-      const rootlessError = classifyRootlessFailure(probes.probe(), launchError.stderr);
+      const launchCause = launchError.cause;
+      // Preparation failed before spawning with this operation's carried base resolution;
+      // keep its rejection details instead of probing the host again.
+      if (isXdgRuntimeDirFailure(launchCause)) return Effect.fail(launchError);
+      const rootlessError = classifyRootlessFailure(
+        probeResults ?? rootlessProbesFor(deps).probe(),
+        launchError.stderr,
+      );
       return Effect.fail(rootlessError ?? launchError);
     }),
   );
@@ -254,18 +285,31 @@ const ensureLinuxRuntime = Effect.fn("ProviderLando.ensureLinuxRuntime")(functio
 ): Effect.fn.Return<void, ProviderUnavailableError> {
   const socketPathError = validateManagedSocketPath(rawInput.socketPath);
   if (socketPathError !== undefined) return yield* Effect.fail(socketPathError);
-  const privateRuntimeDir =
-    rawInput.privateRuntimeDir ?? (yield* resolveManagedRuntimeDir(dirname(rawInput.runRoot)));
-  const input: EnsureRuntimeDeps & LinuxRuntimeHealthDeps = { ...rawInput, privateRuntimeDir };
   const eligibility =
-    input.delegatedScope === undefined
+    rawInput.delegatedScope === undefined
       ? undefined
-      : delegatedLaunchEligibility(input.platform, input.delegatedScope);
+      : delegatedLaunchEligibility(rawInput.platform, rawInput.delegatedScope);
   const scope: PodmanServiceScope | undefined =
     eligibility?.eligible === true
       ? { systemdRun: eligibility.systemdRun, userRuntimeDir: eligibility.userRuntimeDir }
       : undefined;
   const repair = Effect.gen(function* () {
+    // Resolve inside the launch lock, once: the transition guard, the spawn, and the launch
+    // record must all use this resolution. An absent resolution is carried, never re-resolved.
+    let resolution: ManagedRuntimeBaseResolution;
+    let probeResults: RootlessProbeResults | undefined;
+    if (rawInput.privateRuntimeDir === undefined) {
+      // Carry the synchronous rootless preflight's resolution into launch and error
+      // classification instead of proving the base a second time.
+      probeResults = rootlessProbesFor(rawInput).probe();
+      resolution = probeResults.xdgRuntimeDir;
+    } else {
+      resolution = { privateRuntimeDir: rawInput.privateRuntimeDir, base: undefined, rejected: [] };
+    }
+    const input: EnsureRuntimeDeps & LinuxRuntimeHealthDeps = {
+      ...rawInput,
+      privateRuntimeDir: resolution.privateRuntimeDir,
+    };
     const installedRuntimeBinDir =
       input.runtimeBinDir ?? (input.podmanBin.includes("/") ? dirname(input.podmanBin) : undefined);
     if (installedRuntimeBinDir === undefined) {
@@ -374,7 +418,7 @@ const ensureLinuxRuntime = Effect.fn("ProviderLando.ensureLinuxRuntime")(functio
       });
     }
     let launchedPid: number | undefined;
-    const launch = launchRuntime(deps, scope).pipe(
+    const launch = launchRuntime(deps, scope, resolution, probeResults).pipe(
       Effect.tap((pid) =>
         Effect.sync(() => {
           launchedPid = pid;
@@ -391,7 +435,7 @@ const ensureLinuxRuntime = Effect.fn("ProviderLando.ensureLinuxRuntime")(functio
               readPodmanServiceLogTail(deps.socketPath).pipe(
                 Effect.flatMap((stderr) => {
                   const classified = classifyRootlessFailure(
-                    (deps.rootlessProbes ?? makeSystemRootlessProbes()).probe(),
+                    probeResults ?? rootlessProbesFor(deps).probe(),
                     stderr,
                   );
                   const logPath = podmanServiceLogPath(deps.socketPath);
@@ -409,6 +453,9 @@ const ensureLinuxRuntime = Effect.fn("ProviderLando.ensureLinuxRuntime")(functio
                           logPath,
                           stderr,
                           ...(classified === undefined ? {} : { prerequisite: classified.prerequisite }),
+                          ...(classified?.candidates === undefined
+                            ? {}
+                            : { candidates: classified.candidates }),
                         },
                         hostSecretsRedactor(),
                       ),
@@ -433,8 +480,8 @@ const ensureLinuxRuntime = Effect.fn("ProviderLando.ensureLinuxRuntime")(functio
           );
     yield* deps.setupProgress?.readiness(readiness) ?? readiness;
   });
-  const launchAndReadiness = (input.withLaunchLock?.(repair) ?? repair).pipe(
-    mapFailures((cause) => mapLaunchLockError(input, cause)),
+  const launchAndReadiness = (rawInput.withLaunchLock?.(repair) ?? repair).pipe(
+    mapFailures((cause) => mapLaunchLockError(rawInput, cause)),
   );
   yield* launchAndReadiness;
 });

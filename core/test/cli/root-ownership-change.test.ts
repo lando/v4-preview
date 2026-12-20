@@ -7,6 +7,7 @@ import { type FileStat, FileSystem } from "@lando/sdk/services";
 import { Effect, Exit, Stream } from "effect";
 import {
   REPAIR_ROOT_OWNERSHIP,
+  type RootOwnershipRepairInput,
   planRootOwnershipRepair,
 } from "../../src/cli/host-changes/root-ownership-change.ts";
 
@@ -82,14 +83,28 @@ const fileSystem = (tree: Record<string, Node>) =>
 
 // The fixture's group is shared unless a test says it is the user's private group. The lstat
 // stub gives every node gid = uid, so a root-owned node is writable through root's group.
-const sharedGroupWrite = (mode: number) => (mode & 0o022) === 0;
-const privateGroupWrite = (mode: number, uid: number, gid: number) =>
-  (mode & 0o002) === 0 && ((mode & 0o020) === 0 || gid === uid);
+const sharedGroupWrite: RootOwnershipRepairInput["writeAccessVerdict"] = (mode) => {
+  const bits = Number(mode);
+  if ((bits & 0o022) === 0) return { private: true };
+  return {
+    private: false,
+    reason: (bits & 0o002) !== 0 ? "world-writable" : "shared-group-writable",
+  };
+};
+const privateGroupWrite: RootOwnershipRepairInput["writeAccessVerdict"] = (mode, owners, gid) => {
+  const bits = Number(mode);
+  if ((bits & 0o002) !== 0) return { private: false, reason: "world-writable" };
+  if ((bits & 0o020) === 0) return { private: true };
+  const group = Number(gid);
+  return owners.some((owner) => group === owner)
+    ? { private: true }
+    : { private: false, reason: "shared-group-writable" };
+};
 
 const plan = (
   tree: Record<string, Node>,
   platform = "linux",
-  writeAccessIsPrivate: (mode: number, uid: number, gid: number) => boolean = sharedGroupWrite,
+  writeAccessVerdict: RootOwnershipRepairInput["writeAccessVerdict"] = sharedGroupWrite,
 ) =>
   Effect.runPromise(
     planRootOwnershipRepair({
@@ -100,7 +115,7 @@ const plan = (
       platform,
       home,
       invocation: ["/usr/local/bin/lando"],
-      writeAccessIsPrivate,
+      writeAccessVerdict,
     }).pipe(Effect.provideService(FileSystem, fileSystem(tree))),
   );
 
@@ -218,7 +233,7 @@ describe.skipIf(process.platform === "win32")("planning the root-owned files rep
         platform: "linux",
         home,
         invocation: ["/usr/local/bin/lando"],
-        writeAccessIsPrivate: sharedGroupWrite,
+        writeAccessVerdict: sharedGroupWrite,
       }).pipe(Effect.provideService(FileSystem, fileSystem(baseTree()))),
     );
 

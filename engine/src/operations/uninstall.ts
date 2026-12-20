@@ -2,7 +2,12 @@ import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync, writeFi
 import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { managedRuntimeDirForTeardown } from "@lando/container-runtime/podman/managed-runtime-dir";
+import type { ManagedRuntimeDirSeams } from "@lando/container-runtime/podman/managed-runtime-base";
+import {
+  type ManagedRuntimeTeardownResolution,
+  assertManagedRuntimeBaseUsable,
+  resolveManagedRuntimeTeardown,
+} from "@lando/container-runtime/podman/managed-runtime-dir";
 import {
   type ColdConfigSnapshot,
   type LandoPaths,
@@ -29,7 +34,7 @@ import {
   UninstallPlanStep as UninstallPlanStepSchema,
   UninstallStepResult,
 } from "@lando/sdk/schema";
-import { PrivilegeService, ProcessRunner } from "@lando/sdk/services";
+import { HostEnvironment, PrivilegeService, ProcessRunner } from "@lando/sdk/services";
 import { type PrivateFileAccess, PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { makeStateStore } from "@lando/state-store/service";
 import { type Context, DateTime, Effect, Option, Result, Schema } from "effect";
@@ -155,6 +160,8 @@ export interface PreparedUninstallCleanup {
 
 export interface UninstallOptions {
   readonly env?: Readonly<Record<string, string | undefined>>;
+  /** Host/test override for the runtime base filesystem used by teardown resolution. */
+  readonly runtimeDirSeams?: ManagedRuntimeDirSeams;
   readonly dryRun?: boolean;
   readonly yes?: boolean;
   readonly keepData?: boolean;
@@ -319,6 +326,12 @@ type LocatedUninstall = UninstallOptions & { readonly paths: LandoPaths };
 const uninstallPaths = (options: UninstallOptions, coldConfig?: ColdConfigSnapshot) =>
   makeLandoPaths({ ...options, coldConfig }, ["userDataRoot", "userCacheRoot"]);
 
+const runtimeBaseSeams = (options: UninstallOptions): ManagedRuntimeDirSeams => ({
+  ...(options.runtimeDirSeams ?? {}),
+  env: options.env ?? process.env,
+  providerId: "lando",
+});
+
 const uninstallShellProfiles = (options: LocatedUninstall): ReadonlyArray<string> => {
   const recordFile = options.paths.installRecordFile;
   const text = tryReadText(recordFile, defaultReadText);
@@ -434,6 +447,7 @@ const defaultTeardownHostProxySessions = async (
 const defaultTeardownRuntimeService = (
   registry: Option.Option<HostMaintenanceRegistryShape>,
   paths: LandoPaths,
+  env: Readonly<Record<string, string | undefined>> = process.env,
 ): Promise<{ readonly terminated: boolean; readonly pid?: number }> => {
   return Option.match(registry, {
     onNone: () => Promise.resolve({ terminated: false }),
@@ -447,7 +461,7 @@ const defaultTeardownRuntimeService = (
             privateFileAccess,
             stateStore: makeStateStore({ privateFileAccess, roots: paths.roots, writer: CORE_VERSION }),
           });
-        }).pipe(Effect.provide(PrivateFileAccessService.layer)),
+        }).pipe(Effect.provide(PrivateFileAccessService.layer), Effect.provideService(HostEnvironment, env)),
       ),
   });
 };
@@ -657,6 +671,8 @@ interface UninstallPlanBuild {
   readonly steps: ReadonlyArray<UninstallPlanStep>;
   readonly contributionBindings: ReadonlyMap<string, ContributionBinding>;
   readonly resourceCleanup?: PreparedUninstallCleanup;
+  /** One teardown resolution carrying protection, preparation, and cleanup for this operation. */
+  readonly privateRuntimeResolution?: ManagedRuntimeTeardownResolution;
   readonly protection?: {
     readonly targets: ReadonlyMap<string, readonly string[]>;
     readonly read: NonNullable<ReturnType<typeof makePurgePathGuard>>;
@@ -804,12 +820,13 @@ const buildUninstallPlanWithContributions = async (
     );
     return step;
   };
+  const privateRuntimeResolution =
+    checkProtectedPaths !== undefined && process.platform === "linux" && exists(runtimeDir)
+      ? await Effect.runPromise(resolveManagedRuntimeTeardown(runtimeDir, runtimeBaseSeams(options)))
+      : undefined;
   const privateRuntimeTarget =
-    checkProtectedPaths !== undefined &&
-    process.platform === "linux" &&
-    options.remove === undefined &&
-    exists(runtimeDir)
-      ? await Effect.runPromise(managedRuntimeDirForTeardown(runtimeDir))
+    privateRuntimeResolution !== undefined && options.remove === undefined
+      ? privateRuntimeResolution.privateRuntimeDir
       : undefined;
 
   // keep-data never touches app state, so skip container-runtime discovery
@@ -1042,6 +1059,7 @@ const buildUninstallPlanWithContributions = async (
     steps: withMode,
     contributionBindings: bindings,
     ...(resourceCleanup === undefined ? {} : { resourceCleanup }),
+    ...(privateRuntimeResolution === undefined ? {} : { privateRuntimeResolution }),
     ...(protection === undefined ? {} : { protection }),
   };
 };
@@ -1111,7 +1129,8 @@ const executeUninstall = async (
   const terminateRuntimeBinProcesses =
     options.terminateRuntimeBinProcesses ?? defaultTerminateRuntimeBinProcesses;
   const teardownRuntimeService =
-    options.teardownRuntimeService ?? (() => defaultTeardownRuntimeService(hostMaintenanceRegistry, paths));
+    options.teardownRuntimeService ??
+    (() => defaultTeardownRuntimeService(hostMaintenanceRegistry, paths, options.env ?? process.env));
   const teardownProviderMachines =
     options.teardownProviderMachines ?? ((root: string) => teardownManagedProviderMachine(root));
 
@@ -1151,7 +1170,7 @@ const executeUninstall = async (
     throw cause;
   }
 
-  const { steps, contributionBindings, resourceCleanup, protection } = planBuild;
+  const { steps, contributionBindings, resourceCleanup, protection, privateRuntimeResolution } = planBuild;
   const shellProfiles = uninstallShellProfiles(options);
   const recordFile = paths.installRecordFile;
   const runtimeStorage = join(paths.runtimeDir, "storage");
@@ -1506,10 +1525,18 @@ const executeUninstall = async (
       if (step.id === "runtime-service") {
         const state = await refreshProtection();
         if (state?._tag === "blocked") throw state.error;
-        const privateRuntime =
+        const teardownResolution =
           state !== undefined && process.platform === "linux"
-            ? await Effect.runPromise(managedRuntimeDirForTeardown(step.target))
+            ? (privateRuntimeResolution ??
+              (await Effect.runPromise(
+                resolveManagedRuntimeTeardown(step.target, runtimeBaseSeams(options)),
+              )))
             : undefined;
+        const privateRuntime = teardownResolution?.privateRuntimeDir;
+        if (privateRuntime !== undefined) {
+          // Revalidate the selected base before any destructive cleanup, never falling through.
+          await Effect.runPromise(assertManagedRuntimeBaseUsable(privateRuntime, runtimeBaseSeams(options)));
+        }
         const keptIn = async (path: string): Promise<readonly string[]> => {
           if (state?._tag !== "open") return [];
           const canonical = await canonicalPurgeTarget(path);
@@ -1531,7 +1558,11 @@ const executeUninstall = async (
           continue;
         }
         if (options.remove === undefined) {
-          await defaultRemoveRuntimeDir(step.target);
+          await defaultRemoveRuntimeDir(step.target, {
+            hostEnv: options.env ?? process.env,
+            ...(options.runtimeDirSeams === undefined ? {} : { runtimeDirSeams: options.runtimeDirSeams }),
+            ...(teardownResolution === undefined ? {} : { teardownResolution }),
+          });
         } else {
           await options.remove(step.target);
         }

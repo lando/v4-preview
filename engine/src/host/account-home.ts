@@ -8,7 +8,7 @@ import {
   getentPath,
   passwdEntries,
   systemAccountDatabaseHost,
-} from "./account-database.ts";
+} from "@lando/paths/account-database";
 
 export type AccountHomeHost = Pick<AccountDatabaseHost, "exists" | "run" | "readPasswd">;
 

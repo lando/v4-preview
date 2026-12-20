@@ -144,7 +144,7 @@ Run them after you've uninstalled every Lando installation that uses the CA. The
 
 ## Private runtime directory
 
-On Linux, the managed `lando` runtime keeps its rootless Podman state (the pause process, user namespace handles, and temporary files) in a private directory under `/run/user/<uid>/`, named `lando-<id>` where the id is derived from this data root's runtime path. It lives outside the data root, so removing the data root alone would leave it behind. `--purge` stops this root's Podman pause process and removes that private directory after the runtime directory is gone. It never touches another data root's private runtime directory or pause process. `--keep-data` leaves both in place so retained apps keep working.
+On Linux, the managed `lando` runtime keeps its rootless Podman state (the pause process, user namespace handles, and temporary files) in a private directory under `/run/user/<uid>/` (or under your `XDG_RUNTIME_DIR` when [`/run/user/<uid>` is unusable](./first-run-readiness.mdx#how-the-managed-runtime-stays-isolated)), named `lando-<id>` where the id is derived from this data root's runtime path. It lives outside the data root, so removing the data root alone would leave it behind. `--purge` stops this root's Podman pause process and removes that private directory after the runtime directory is gone. It never touches another data root's private runtime directory or pause process. `--keep-data` leaves both in place so retained apps keep working.
 
 ## Resume a failed uninstall
 

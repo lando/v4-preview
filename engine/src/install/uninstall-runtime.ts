@@ -9,12 +9,10 @@ import {
   managedPodmanOverlayEnv,
   withoutPodmanRedirectsDefined,
 } from "@lando/container-runtime/podman/managed-invocation";
-import {
-  type ManagedRuntimeDirSeams,
-  prepareLaunchedManagedRuntimeDir,
-} from "@lando/container-runtime/podman/managed-runtime-dir";
+import type { ManagedRuntimeDirSeams } from "@lando/container-runtime/podman/managed-runtime-base";
+import { prepareLaunchedManagedRuntimeDir } from "@lando/container-runtime/podman/managed-runtime-dir";
 import { makeLandoPaths, normalizeHostPlatform, runtimeLayoutPaths } from "@lando/paths";
-import { isErrnoCode } from "@lando/sdk/errors";
+import { ProviderUnavailableError, isErrnoCode } from "@lando/sdk/errors";
 import { Effect, Result } from "effect";
 
 import {
@@ -160,21 +158,26 @@ const prepareManagedLinuxRuntime = async (
 ): Promise<UninstallRuntime> => {
   if (runtime.managedSpawn !== "linux" || runtime.runtimeDir === undefined) return runtime;
   const prepare = seams.prepareRuntimeDir ?? prepareLaunchedManagedRuntimeDir;
+  const hostEnv = seams.hostEnv ?? process.env;
   const prepared = await Effect.runPromise(
     Effect.result(
       prepare(runtime.runtimeDir, {
+        env: hostEnv,
         ...(seams.runtimeDirSeams ?? {}),
         providerId: runtime.providerId,
       }),
     ),
   );
   if (Result.isFailure(prepared)) {
+    const detail =
+      prepared.failure instanceof ProviderUnavailableError
+        ? prepared.failure.remediation
+        : "ensure a usable /run/user/$(id -u) or XDG_RUNTIME_DIR, then retry.";
     throw uninstallCleanupFailure(
-      `Cannot prepare the private runtime directory for ${runtime.cmd}; ensure a usable /run/user/$(id -u) or XDG_RUNTIME_DIR, then retry.`,
+      `Cannot prepare the private runtime directory for ${runtime.cmd}; ${detail}`,
       prepared.failure,
     );
   }
-  const hostEnv = seams.hostEnv ?? process.env;
   const paths = runtimeLayoutPaths(dirname(runtime.runtimeDir));
   return {
     ...runtime,

@@ -101,7 +101,11 @@ describe("managed native init readiness", () => {
               subidRangesDisjoint: true,
               hasUidmapTools: true,
               cgroupsV2Delegated: true,
-              hasXdgRuntimeDir: true,
+              xdgRuntimeDir: {
+                privateRuntimeDir: "/run/user/1000/lando-test",
+                base: "/run/user/1000",
+                rejected: [],
+              },
             }),
           },
         }),

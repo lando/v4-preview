@@ -9,10 +9,12 @@ import { escapeDiagnosticText } from "@lando/sdk/renderer";
 import type { StartAppResult } from "@lando/sdk/schema";
 import { Renderer } from "@lando/sdk/services";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
-import { Cause, Clock, DateTime, Effect, Exit } from "effect";
+import { Cause, Clock, DateTime, Effect, Exit, Option } from "effect";
 import { CliInvocation } from "../runtime/invocation-context";
+import { resolveSecretsRedactor } from "./commands/secrets-redactor";
 import { statusFromInfo, statusFromStart } from "./commands/web-status";
-import { createWebReport } from "./web-report";
+import { WebReportError, createWebReport } from "./web-report";
+import { webReportRefusalText } from "./web-report-storage";
 
 type WebReport = Effect.Success<ReturnType<typeof createWebReport>>;
 
@@ -43,6 +45,44 @@ const settleSuccess = (status: BrowserStatus) => (commandSucceeded: boolean) =>
 const warn = (message: string) =>
   Renderer.use((renderer) => renderer.message.warn(message)).pipe(Effect.ignoreCause);
 
+const redactedFailure = (cause: Cause.Cause<unknown>, env: Readonly<Record<string, string | undefined>>) =>
+  Effect.gen(function* () {
+    const failure = Option.getOrUndefined(Cause.findErrorOption(cause));
+    if (!(failure instanceof WebReportError)) return undefined;
+    const { redact } = yield* resolveSecretsRedactor({ sourceEnv: env });
+    if (failure.refusal !== undefined) {
+      // Redact the path before quoting it into the remedy, so a redacted token cannot leave broken quotes.
+      const path = redact(failure.refusal.path);
+      const fields = webReportRefusalText({ ...failure.refusal, path });
+      return `${fields.message} ${fields.remediation}`.trim();
+    }
+    return redact(`${failure.message} ${failure.remediation}`.trim());
+  }).pipe(Effect.catchCause(() => Effect.succeed(undefined)));
+
+/** Shows a typed report refusal's message and remedy, redacted; only untyped defects use the fallback. */
+const warnFailure = (
+  fallback: string,
+  cause: Cause.Cause<unknown>,
+  env: Readonly<Record<string, string | undefined>>,
+) => redactedFailure(cause, env).pipe(Effect.flatMap((message) => warn(message ?? fallback)));
+
+/**
+ * Late settlement runs after runtime teardown, when the invocation's registered redaction values are
+ * gone. Omit the path and its remedy rather than quote text a fallback redactor cannot guarantee safe.
+ */
+const lateFailureMessage = (fallback: string, cause: Cause.Cause<unknown>): string => {
+  const failure = Option.getOrUndefined(Cause.findErrorOption(cause));
+  if (!(failure instanceof WebReportError) || failure.refusal === undefined) return fallback;
+  const base = fallback.replace(/\.$/u, "");
+  return `${base} (${failure.refusal.reason}). Run \`lando doctor --section lando-roots\` to check the web report storage.`;
+};
+
+const warnOperationFailure = (fallback: string) =>
+  Effect.fnUntraced(function* (cause: Cause.Cause<unknown>) {
+    const { env } = yield* CliInvocation;
+    yield* warnFailure(fallback, cause, env);
+  });
+
 const present = Effect.fnUntraced(
   function* (report: WebReport) {
     const { env, io } = yield* CliInvocation;
@@ -52,11 +92,13 @@ const present = Effect.fnUntraced(
       yield* report.open.pipe(
         Effect.interruptible,
         Effect.timeout("5 seconds"),
-        Effect.catchCause(() => warn("Could not open the web report. Open the file above in a browser.")),
+        Effect.catchCause(
+          warnOperationFailure("Could not open the web report. Open the file above in a browser."),
+        ),
       );
     }
   },
-  Effect.catchCause(() => warn("Could not display the web report.")),
+  Effect.catchCause(warnOperationFailure("Could not display the web report.")),
 );
 
 /**
@@ -72,7 +114,7 @@ const makeSettlement = () => {
     return Effect.runPromise(
       Effect.suspend(() => current.report.replace(renderAppStatusPage(current.settle(exitCode === 0)))).pipe(
         Effect.provide(PrivateFileAccessService.layer),
-        Effect.catchCause(() => warn("Could not update the web report.")),
+        Effect.catchCause((cause) => warn(lateFailureMessage("Could not update the web report.", cause))),
         Effect.provide(layerPlainService(current.io)),
       ),
     );
@@ -88,7 +130,11 @@ const makeSettlement = () => {
 const startingReport = Effect.gen(function* () {
   const deadlineMs = (yield* Clock.currentTimeMillis) + 10 * 60_000;
   return yield* createWebReport(renderAppStatusPage({ kind: "starting", deadlineMs }));
-}).pipe(Effect.catchCause(() => Effect.as(warn("Could not save the web report."), undefined)));
+}).pipe(
+  Effect.catchCause((cause) =>
+    warnOperationFailure("Could not save the web report.")(cause).pipe(Effect.as(undefined)),
+  ),
+);
 
 export const reportStart = <E, R>(operation: Effect.Effect<StartAppResult, E, R>, selected: boolean) => {
   const settlement = makeSettlement();
@@ -124,7 +170,10 @@ export const reportInfo = <E, R>(operation: Effect.Effect<InfoObservations, E, R
   const settlement = makeSettlement();
   const publish = Effect.fnUntraced(function* (status: BrowserStatus, settle?: PendingReport["settle"]) {
     const report = yield* createWebReport(renderAppStatusPage(status));
-    if (settle !== undefined) settlement.hold({ report, io: (yield* CliInvocation).io, settle });
+    if (settle !== undefined) {
+      const { io } = yield* CliInvocation;
+      settlement.hold({ report, io, settle });
+    }
     yield* present(report);
   });
   const run = Effect.onExit(operation, (exit) =>
@@ -135,7 +184,7 @@ export const reportInfo = <E, R>(operation: Effect.Effect<InfoObservations, E, R
       }
       // A cancelled snapshot leaves no report and opens no browser.
       if (!Cause.hasInterruptsOnly(exit.cause)) yield* publish(unavailable);
-    }).pipe(Effect.catchCause(() => warn("Could not save the web report."))),
+    }).pipe(Effect.catchCause(warnOperationFailure("Could not save the web report."))),
   ).pipe(Effect.map(({ result }) => result));
   return { operation: run, finish: settlement.finish };
 };

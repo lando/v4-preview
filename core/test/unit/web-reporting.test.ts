@@ -1,19 +1,23 @@
-import { expect, test } from "bun:test";
+import { test as bunTest, expect } from "bun:test";
 import { ok } from "node:assert/strict";
-import { readFile, readdir } from "node:fs/promises";
+import { chmod, mkdir, readFile, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { renderAppStatusPage } from "@lando/container-runtime/http-status-page";
+import { makeLandoPaths } from "@lando/paths";
 import { RedactionService, makeRedactionService } from "@lando/redaction/service";
-import { createBufferedRendererIO } from "@lando/renderer/io";
+import { type BufferedRendererIO, createBufferedRendererIO } from "@lando/renderer/io";
 import { layerPlainService } from "@lando/renderer/runtime";
 import type { StartAppResult } from "@lando/sdk/schema";
+import { PathsService } from "@lando/sdk/services";
 import { PrivateFileAccessError, PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Cause, Effect, Exit } from "effect";
 import { reportInfo, reportStart } from "../../src/cli/web-reporting";
 import { CliInvocation } from "../../src/runtime/invocation-context";
 import { withProcess } from "../_support/process-runner";
-import { webReportFixture } from "../_support/web-report";
+import { webReportFixture, webReportTempSkipReason } from "../_support/web-report";
 import { result as infoResult } from "../cli/info-storage-fixtures";
+
+const test = bunTest.skipIf(webReportTempSkipReason !== undefined);
 
 const reportPath = async (cache: string) => {
   const directory = join(cache, "web-reports");
@@ -30,8 +34,15 @@ const tabTitle = (html: string) => {
   return title;
 };
 
-const runReport = <A, E, R>(operation: Effect.Effect<A, E, R>, cwd: string) => {
-  const io = createBufferedRendererIO({ isTTY: false, stdoutIsTTY: false });
+const runReport = <A, E, R>(
+  operation: Effect.Effect<A, E, R>,
+  cwd: string,
+  options: {
+    readonly io?: BufferedRendererIO;
+    readonly env?: Readonly<Record<string, string | undefined>>;
+  } = {},
+) => {
+  const io = options.io ?? createBufferedRendererIO({ isTTY: false, stdoutIsTTY: false });
   return Effect.gen(function* () {
     const access = yield* PrivateFileAccessService;
     let closed = false;
@@ -52,7 +63,12 @@ const runReport = <A, E, R>(operation: Effect.Effect<A, E, R>, cwd: string) => {
     });
     return yield* operation.pipe(
       Effect.provideService(PrivateFileAccessService, scopedAccess),
-      Effect.provideService(CliInvocation, { cwd, env: {}, io, setExitCode: () => undefined }),
+      Effect.provideService(CliInvocation, {
+        cwd,
+        env: options.env ?? {},
+        io,
+        setExitCode: () => undefined,
+      }),
       Effect.provideService(RedactionService, makeRedactionService()),
       Effect.provide(layerPlainService(io)),
       withProcess(async () => ({ exitCode: 1 })),
@@ -60,9 +76,13 @@ const runReport = <A, E, R>(operation: Effect.Effect<A, E, R>, cwd: string) => {
   }).pipe(Effect.scoped);
 };
 
-const runStart = <E>(operation: Effect.Effect<StartAppResult, E>, cwd: string) => {
+const runStart = <E>(
+  operation: Effect.Effect<StartAppResult, E>,
+  cwd: string,
+  options: Parameters<typeof runReport>[2] = {},
+) => {
   const { operation: reported, finish } = reportStart(operation, false);
-  return { operation: runReport(reported, cwd), finish };
+  return { operation: runReport(reported, cwd, options), finish };
 };
 
 test("a successful start settles after command teardown and withholds the snapshot on late failure", async () => {
@@ -87,6 +107,55 @@ test("a successful start settles after command teardown and withholds the snapsh
       expect(tabTitle(settled)).toBe(tabTitle(renderAppStatusPage({ kind: "unavailable" })));
     }
   }
+});
+
+test("a refused report warning names the directory and remedy, redacted, and keeps the operation result", async () => {
+  await using site = await webReportFixture();
+  const secret = "web'report-secret-1234";
+  const shared = join(site.root, `${secret}-shared`);
+  await mkdir(shared, { mode: 0o700 });
+  await chmod(shared, 0o777);
+  const cache = join(shared, "cache");
+  const paths = makeLandoPaths({ userCacheRoot: cache, userConfRoot: join(site.root, "conf") });
+  const io = createBufferedRendererIO({ isTTY: false, stdoutIsTTY: false });
+  const result = { ...infoResult(), app: "refused-report" };
+  const info = reportInfo(Effect.succeed({ result, exited: new Set<string>() }), false);
+
+  const observed = await site.run(
+    runReport(info.operation.pipe(Effect.provideService(PathsService, paths)), site.root, {
+      io,
+      env: { API_TOKEN: secret },
+    }),
+  );
+
+  expect(observed).toBe(result);
+  const warning = io.stderr();
+  expect(warning).toContain("Could not safely store the private web report");
+  expect(warning).toContain("chmod o-w");
+  expect(warning).toContain("[redacted]-shared");
+  expect(warning).not.toContain(secret);
+  expect(warning).not.toContain("report-secret-1234");
+});
+
+test("a failed report update warns without the path after runtime teardown", async () => {
+  await using site = await webReportFixture();
+  const io = createBufferedRendererIO({ isTTY: false, stdoutIsTTY: false });
+  const result = { ...infoResult(), app: "update-refusal-sentinel" };
+  const info = reportInfo(Effect.succeed({ result, exited: new Set<string>() }), false);
+
+  expect(await site.run(runReport(info.operation, site.root, { io }))).toBe(result);
+  const directory = join(site.cache, "web-reports");
+  await chmod(directory, 0o755);
+  const before = io.stderr();
+
+  await info.finish(0);
+
+  const warning = io.stderr().slice(before.length);
+  expect(warning).toContain("Could not update the web report");
+  expect(warning).toContain("(insecure-mode)");
+  expect(warning).toContain("lando doctor --section lando-roots");
+  expect(warning).not.toContain(directory);
+  expect(warning).not.toContain("chmod 700");
 });
 
 test("info withdraws its snapshot after command teardown when the command fails late", async () => {
