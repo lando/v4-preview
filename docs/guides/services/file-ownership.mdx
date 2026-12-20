@@ -156,6 +156,20 @@ Existing files from an older container or an imported site can retain their prev
     </Step>
     <Step name="cleanup"><Cleanup /></Step>
   </Scenario>
+  <Scenario id="authored-default-warning" render={false} projectUserMapping="userns-keep-id" reason="Changing an applied service from its image launcher to an authored command warns through the public result with project-user identity">
+    <Step name="scaffold">
+      <UseFixture name="process-user-warning" />
+    </Step>
+    <Step name="baseline-launcher">
+      <Run command="lando start --format=json" />
+      <Verify command={`lando info --jq '.result.services[] | select(.service == "app") | .processUser.source'`} expect={{ stdout: "image\n" }} />
+    </Step>
+    <Step name="authored-command">
+      <Run command={`lando app:config:set services.app.command '["sleep","600"]' --type json`} />
+      <Verify command={`lando start --jq '[.warnings[] | select(.code == "LANDO_PROCESS_USER_CHANGED") | .code + ":" + .context.service + ":" + .context.from + ":" + .context.to] | join(",")'`} expect={{ stdout: "LANDO_PROCESS_USER_CHANGED:app:image:www-data\n" }} />
+    </Step>
+    <Step name="cleanup"><Cleanup /></Step>
+  </Scenario>
   <Scenario id="host-owns-written-files" layer="e2e" render={false} timeout={600000} reason="An authored command actually writes an app file, and the host cleanup check proves the host user owns it">
     <Step name="scaffold">
       <UseFixture name="process-user-writes" />

@@ -981,6 +981,10 @@
       "digest": "8acd0762c4333d880070a5f8575a231628a2b6fe3ee3a73ea5e21737a26904aa"
     },
     {
+      "fixture": "docs/guides/file-ownership/fixtures/process-user-warning",
+      "digest": "834ff83bf0ac6ca3a02d4352c315bf953f31857b6de003e5bc83a33d9c3413ff"
+    },
+    {
       "fixture": "docs/guides/file-ownership/fixtures/process-user-writes",
       "digest": "a04b837530bc1afd363299017624541874e3f0004c6e3a12affa177e07701c18"
     },
