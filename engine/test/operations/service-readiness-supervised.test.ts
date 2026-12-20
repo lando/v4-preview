@@ -329,3 +329,195 @@ test.each(["running", "restarting"] as const)(
     expect(byTag(harness.events, "message.warn")).toHaveLength(1);
   },
 );
+
+test("a missed restart reported by restartCount warns with the count", async () => {
+  const plannedApp = supervised("always");
+  const warnings = makeCommandWarnings();
+  const harness = makeHarness({ plannedApp, logs });
+  const provider = {
+    ...TestRuntimeProvider,
+    logs,
+    inspect: (target: Parameters<typeof TestRuntimeProvider.inspect>[0]) =>
+      Effect.map(Clock.currentTimeMillis, (now) => ({
+        app: plan.id,
+        service: target.service,
+        providerId: plan.provider,
+        publications: { status: "unknown" as const },
+        containerId: "worker",
+        lastStartedAt: DateTime.toDate(DateTime.makeUnsafe(0)),
+        restartCount: now >= 250 ? 1 : 0,
+        status: "running" as const,
+      })),
+  } satisfies Parameters<typeof waitForServiceReadiness>[0]["provider"];
+  const timed = await runExitUnderClock(
+    waitForServiceReadiness({ provider, plan: plannedApp, services: [web.name] }).pipe(
+      Effect.provide(harness.layer),
+      Effect.provideService(CommandWarnings, warnings),
+    ),
+    "2 seconds",
+  );
+  expect(successOf(timed.exit).map((row) => row.state)).toEqual(["restarting"]);
+  const [warning] = await Effect.runPromise(warnings.list);
+  expect(warning).toMatchObject({
+    code: "LANDO_SERVICE_RESTARTING",
+    context: { restartCount: "1" },
+  });
+  expect(warning?.message).toContain("restart count 1");
+});
+
+test("a timestamp-proven missed restart warns with its observed restart count even when unchanged", async () => {
+  const plannedApp = supervised("always");
+  const warnings = makeCommandWarnings();
+  const harness = makeHarness({ plannedApp, logs });
+  const provider = {
+    ...TestRuntimeProvider,
+    logs,
+    inspect: (target: Parameters<typeof TestRuntimeProvider.inspect>[0]) =>
+      Effect.map(Clock.currentTimeMillis, (now) => ({
+        app: plan.id,
+        service: target.service,
+        providerId: plan.provider,
+        publications: { status: "unknown" as const },
+        containerId: "worker",
+        lastStartedAt: DateTime.toDate(DateTime.makeUnsafe(now >= 250 ? 250 : 0)),
+        restartCount: 0,
+        status: "running" as const,
+      })),
+  } satisfies Parameters<typeof waitForServiceReadiness>[0]["provider"];
+  const timed = await runExitUnderClock(
+    waitForServiceReadiness({ provider, plan: plannedApp, services: [web.name] }).pipe(
+      Effect.provide(harness.layer),
+      Effect.provideService(CommandWarnings, warnings),
+    ),
+    "2 seconds",
+  );
+  expect(successOf(timed.exit).map((row) => row.state)).toEqual(["restarting"]);
+  const [warning] = await Effect.runPromise(warnings.list);
+  expect(warning).toMatchObject({
+    code: "LANDO_SERVICE_RESTARTING",
+    context: { restartCount: "0" },
+  });
+  expect(warning?.message).toContain("restart count 0");
+});
+
+test("an unexpected missed restart under restart: no fails readiness", async () => {
+  const plannedApp = supervised("no");
+  const provider = {
+    ...TestRuntimeProvider,
+    inspect: (target: Parameters<typeof TestRuntimeProvider.inspect>[0]) =>
+      Effect.map(Clock.currentTimeMillis, (now) => ({
+        app: plan.id,
+        service: target.service,
+        providerId: plan.provider,
+        publications: { status: "unknown" as const },
+        containerId: "worker",
+        lastStartedAt: DateTime.toDate(DateTime.makeUnsafe(0)),
+        restartCount: now >= 250 ? 1 : 0,
+        status: "running" as const,
+      })),
+  } satisfies Parameters<typeof waitForServiceReadiness>[0]["provider"];
+  const timed = await runExitUnderClock(
+    waitForServiceReadiness({ provider, plan: plannedApp, services: [web.name] }),
+    "2 seconds",
+  );
+  expect(failureOf(timed.exit)).toMatchObject({
+    _tag: "ServiceNotReadyError",
+    reason: "not-running",
+    state: "running",
+    lastStatus: expect.stringContaining("restarted"),
+  });
+});
+
+test("an unexpected exit under restart: no fails with exit evidence", async () => {
+  const plannedApp = supervised("no");
+  const provider = {
+    ...TestRuntimeProvider,
+    inspect: (target: Parameters<typeof TestRuntimeProvider.inspect>[0]) =>
+      Effect.map(Clock.currentTimeMillis, (now) => {
+        const base = {
+          app: plan.id,
+          service: target.service,
+          providerId: plan.provider,
+          publications: { status: "unknown" as const },
+          containerId: "worker",
+          lastStartedAt: DateTime.toDate(DateTime.makeUnsafe(0)),
+          restartCount: now >= 250 ? 1 : 0,
+        };
+        return now >= 250
+          ? { ...base, status: "exited" as const, exitCode: 17 }
+          : { ...base, status: "running" as const };
+      }),
+  } satisfies Parameters<typeof waitForServiceReadiness>[0]["provider"];
+  const timed = await runExitUnderClock(
+    waitForServiceReadiness({ provider, plan: plannedApp, services: [web.name] }),
+    "2 seconds",
+  );
+  expect(failureOf(timed.exit)).toMatchObject({
+    _tag: "ServiceNotReadyError",
+    reason: "not-running",
+    exitCode: 17,
+    lastStatus: expect.stringContaining("restarted"),
+  });
+});
+
+test.each(["failed", "timeout"] as const)(
+  "a supervised exhausted healthcheck (%s) stays fatal when the container restarted meanwhile",
+  async (mode) => {
+    const failureAt = mode === "timeout" ? 900 : 400;
+    const plannedApp = {
+      ...supervised("always"),
+      services: {
+        [web.name]: {
+          ...web,
+          extensions: { compose: { restart: "always" } },
+          healthcheck: {
+            kind: "command" as const,
+            command: ["check"],
+            intervalSeconds: 1,
+            timeoutSeconds: mode === "timeout" ? 0.9 : 5,
+            retries: 1,
+          },
+        },
+      },
+    };
+    const harness = makeHarness({ plannedApp, logs });
+    const warnings = makeCommandWarnings();
+    const probing = Deferred.makeUnsafe<void>();
+    const provider = {
+      ...TestRuntimeProvider,
+      logs,
+      inspect: (target: Parameters<typeof TestRuntimeProvider.inspect>[0]) =>
+        Effect.map(Clock.currentTimeMillis, (now) => ({
+          app: plan.id,
+          service: target.service,
+          providerId: plan.provider,
+          publications: { status: "unknown" as const },
+          containerId: "worker",
+          lastStartedAt: DateTime.toDate(DateTime.makeUnsafe(0)),
+          restartCount: now >= failureAt ? 1 : 0,
+          status: "running" as const,
+        })),
+      exec: () =>
+        Deferred.succeed(probing, undefined).pipe(
+          Effect.andThen(
+            mode === "timeout"
+              ? Effect.never
+              : Effect.sleep("400 millis").pipe(Effect.as({ exitCode: 1, stdout: "", stderr: "" })),
+          ),
+        ),
+    } satisfies Parameters<typeof waitForServiceReadiness>[0]["provider"];
+    const timed = await runExitUnderClock(
+      waitForServiceReadiness({ provider, plan: plannedApp, services: [web.name] }).pipe(
+        Effect.provide(harness.layer),
+        Effect.provideService(CommandWarnings, warnings),
+      ),
+      `${failureAt} millis`,
+      Deferred.await(probing),
+    );
+    expect(failureOf(timed.exit)).toMatchObject({
+      _tag: "ServiceNotReadyError",
+      reason: `healthcheck-${mode}`,
+    });
+    expect(await Effect.runPromise(warnings.list)).toEqual([]);
+  },
+);

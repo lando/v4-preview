@@ -2335,6 +2335,10 @@
       "digest": "ab62b9f480ab3fd73128f399c3d421666e60a01ba47d846b648d35dd48bcb5f9"
     },
     {
+      "fixture": "docs/guides/wait-for-your-app/fixtures/restart-terminal-dependency",
+      "digest": "23cf751b69409c3e065f7ff5d69950f5ba83c8d34cc692fe585044bb21550255"
+    },
+    {
       "fixture": "docs/guides/wait-for-your-app/fixtures/terminal-dependency",
       "digest": "cb77114f0421cbf73e8e41f2e53436eb48ba863e676431e12427fb43d6506cd5"
     },

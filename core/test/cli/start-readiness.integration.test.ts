@@ -304,7 +304,13 @@ live(
         if (!Result.isFailure(result) || !(result.failure instanceof ServiceStartError))
           return yield* Effect.die(`Expected dependency-gate ServiceStartError: ${JSON.stringify(result)}`);
         expect(result.failure.details).toEqual({
-          dependencyExit: { service: "db", gate: "db:healthy", status: "exited", exitCode: 7 },
+          dependencyExit: {
+            service: "db",
+            gate: "db:healthy",
+            status: "exited",
+            exitCode: 7,
+            restartCount: 0,
+          },
         });
         expect(result.failure.logTail?.lines).toContain("readiness-fixture-exit");
         const observed = yield* provider.list({ app: plan.id, includeUnplanned: true });
@@ -343,7 +349,13 @@ live(
           "Dependency init exited with code 7. Service web could not start because dependency gate init:completed was not satisfied.",
         );
         expect(result.failure.details).toEqual({
-          dependencyExit: { service: "init", gate: "init:completed", status: "exited", exitCode: 7 },
+          dependencyExit: {
+            service: "init",
+            gate: "init:completed",
+            status: "exited",
+            exitCode: 7,
+            restartCount: 0,
+          },
         });
         expect(result.failure.logTail?.lines).toContain("oneshot-fixture-exit");
         const observed = yield* provider.list({ app: plan.id, includeUnplanned: true });
@@ -390,7 +402,13 @@ live(
         if (!Result.isFailure(result) || !(result.failure instanceof ServiceStartError))
           return yield* Effect.die(`Expected watcher fail-fast ServiceStartError: ${JSON.stringify(result)}`);
         expect(result.failure.details).toEqual({
-          dependencyExit: { service: "db", gate: "db:healthy", status: "exited", exitCode: 7 },
+          dependencyExit: {
+            service: "db",
+            gate: "db:healthy",
+            status: "exited",
+            exitCode: 7,
+            restartCount: 0,
+          },
         });
         expect(result.failure.logTail?.lines).toContain("watcher-fail-fast-exit");
         // Fail-fast must beat the 30s interval; record the observed settle time.

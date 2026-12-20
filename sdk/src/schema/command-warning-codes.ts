@@ -676,6 +676,7 @@ export const COMMAND_WARNING_CODES = {
       service: "Restarting service.",
       reason: "Readiness failure reason.",
       exitCode: "Last known exit code.",
+      restartCount: "Policy restart count the runtime reported for the container.",
       logTail: "Redacted tail of the service log.",
     },
     owner: "@lando/engine",
@@ -848,7 +849,10 @@ type ContextVariants = {
     ContextFor<"LANDO_RECOVERY_SNAPSHOT_RETENTION_FAILED">,
     "operation" | "recoverySnapshot"
   >;
-  LANDO_SERVICE_RESTARTING: OptionalKeys<ContextFor<"LANDO_SERVICE_RESTARTING">, "exitCode" | "logTail">;
+  LANDO_SERVICE_RESTARTING: OptionalKeys<
+    ContextFor<"LANDO_SERVICE_RESTARTING">,
+    "exitCode" | "restartCount" | "logTail"
+  >;
   LANDO_BUILD_OUTPUT_CLEANUP_FAILED:
     | (Omit<ContextFor<"LANDO_BUILD_OUTPUT_CLEANUP_FAILED">, "path"> & { readonly path?: never })
     | (Pick<ContextFor<"LANDO_BUILD_OUTPUT_CLEANUP_FAILED">, "provider" | "path"> & {

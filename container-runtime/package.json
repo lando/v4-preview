@@ -75,6 +75,7 @@
     "./listener-parser": "./src/listener-parser.ts",
     "./listener-diagnostic": "./src/listener-diagnostic.ts",
     "./supervision": "./src/supervision.ts",
+    "./incarnation": "./src/incarnation.ts",
     "./engine-api": "./src/engine-api.ts",
     "./engine-identity": "./src/engine-identity.ts",
     "./resource-names": "./src/resource-names.ts",
