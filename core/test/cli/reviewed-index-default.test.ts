@@ -302,7 +302,7 @@ test("default reviewed index admits only pinned files and preserves source prece
                       (choice) =>
                         typeof choice === "object" &&
                         choice.value === locator &&
-                        choice.label.includes("index:hugo, shadowed by bundled hugo"),
+                        choice.label?.includes("index:hugo, shadowed by bundled hugo"),
                     ),
                   );
                 }
