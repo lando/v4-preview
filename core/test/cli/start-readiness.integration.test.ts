@@ -21,7 +21,7 @@ import {
 } from "@lando/sdk/schema";
 import { RouterService, RuntimeProviderRegistry, type RuntimeProviderShape } from "@lando/sdk/services";
 import { TestRouterService } from "@lando/sdk/test";
-import { Effect, Exit, Fiber, Layer, Result } from "effect";
+import { Effect, Exit, Fiber, Layer, Result, Schema } from "effect";
 
 const upstreamSocket = process.env.LANDO_READINESS_WAIT_UPSTREAM;
 const socket = upstreamSocket === undefined ? resolveLiveProviderSocket() : undefined;
@@ -29,6 +29,9 @@ const live = test.skipIf(socket === undefined);
 const podman = ProviderId.make("podman");
 const db = ServiceName.make("db");
 const web = ServiceName.make("web");
+const ExitedStartFailure = Schema.Struct({
+  startFailure: Schema.Struct({ status: Schema.Literal("exited"), exitCode: Schema.Number }),
+});
 
 /** True when the HTTP request line is a container wait (Docker or libpod). */
 const isWaitRequestLine = (line: string): boolean => {
@@ -256,25 +259,16 @@ live(
         const result = yield* Effect.result(app.start().pipe(Effect.timeout("90 seconds")));
         if (!Result.isFailure(result))
           return yield* Effect.die(`Expected startup failure: ${JSON.stringify(result)}`);
+        // Apache can exit before or after the provider's start guard observes it running (#3706).
         const failure = result.failure;
-        let exitCode: number | undefined;
-        if (failure instanceof ServiceStartError) {
-          const startFailure =
-            typeof failure.details === "object" && failure.details !== null
-              ? Reflect.get(failure.details, "startFailure")
-              : undefined;
-          expect(startFailure).toMatchObject({ status: "exited" });
-          if (typeof startFailure === "object" && startFailure !== null) {
-            const observedExitCode = Reflect.get(startFailure, "exitCode");
-            exitCode = typeof observedExitCode === "number" ? observedExitCode : undefined;
-          }
-        } else if (failure instanceof ServiceNotReadyError) {
-          exitCode = failure.exitCode;
-        } else {
+        if (!(failure instanceof ServiceNotReadyError || failure instanceof ServiceStartError))
           return yield* Effect.die(
             `Expected ServiceStartError or ServiceNotReadyError: ${JSON.stringify(result)}`,
           );
-        }
+        const exitCode =
+          failure instanceof ServiceNotReadyError
+            ? failure.exitCode
+            : Schema.decodeUnknownSync(ExitedStartFailure)(failure.details).startFailure.exitCode;
         expect(exitCode).toBeGreaterThan(0);
         expect(failure.logTail?.lines.join("\n")).toContain("AH00526");
         const observed = yield* provider.inspect({ app: plan.id, service: web });

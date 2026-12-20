@@ -1548,41 +1548,24 @@ const verifiedStartId = (deps: BringUpDeps, plan: AppPlanBase, service: ServiceP
     Effect.catchTag("ProviderUnavailableError", () => Effect.succeed(undefined)),
   );
 
-interface RestartProgress {
-  readonly restartCount?: number;
-  readonly startedAtMillis?: number;
-}
-
-const restartProgress = (incarnation: IncarnationSnapshot): RestartProgress => ({
-  ...(incarnation.restartCount === undefined ? {} : { restartCount: incarnation.restartCount }),
-  ...(incarnation.startedAtMillis === undefined ? {} : { startedAtMillis: incarnation.startedAtMillis }),
-});
+type RestartProgress = Pick<IncarnationSnapshot, "restartCount" | "startedAtMillis">;
 
 const mergeRestartProgress = (
   progress: RestartProgress | undefined,
-  incarnation: IncarnationSnapshot,
+  next: IncarnationSnapshot,
 ): RestartProgress => {
-  const next = restartProgress(incarnation);
+  const restartCount = next.restartCount ?? progress?.restartCount;
+  const startedAtMillis = next.startedAtMillis ?? progress?.startedAtMillis;
   return {
-    ...(next.restartCount !== undefined
-      ? { restartCount: next.restartCount }
-      : progress?.restartCount === undefined
-        ? {}
-        : { restartCount: progress.restartCount }),
-    ...(next.startedAtMillis !== undefined
-      ? { startedAtMillis: next.startedAtMillis }
-      : progress?.startedAtMillis === undefined
-        ? {}
-        : { startedAtMillis: progress.startedAtMillis }),
+    ...(restartCount === undefined ? {} : { restartCount }),
+    ...(startedAtMillis === undefined ? {} : { startedAtMillis }),
   };
 };
 
-const progressChanged = (progress: RestartProgress | undefined, next: RestartProgress): boolean => {
-  if (progress === undefined) return true;
-  if (next.restartCount !== undefined && next.restartCount !== progress.restartCount) return true;
-  if (next.startedAtMillis !== undefined && next.startedAtMillis !== progress.startedAtMillis) return true;
-  return false;
-};
+const progressChanged = (progress: RestartProgress | undefined, next: IncarnationSnapshot): boolean =>
+  progress === undefined ||
+  (next.restartCount !== undefined && next.restartCount !== progress.restartCount) ||
+  (next.startedAtMillis !== undefined && next.startedAtMillis !== progress.startedAtMillis);
 
 const dependencyExitDetails = (service: string, gate: string, exit: DependencyExit) => {
   const restart = exit.restartCount === undefined ? {} : { restartCount: exit.restartCount };
@@ -2188,45 +2171,33 @@ export const bringUp = Effect.fn("RuntimeProvider.bringUp")(function* (
         let progressAt: number | undefined;
         const withPreviousExit = (base: DependencyExit): DependencyExit =>
           previousExitCode === undefined ? base : { ...base, previousExitCode };
-        const inspectOnce = () =>
-          inspectDependency(deps, { plan, service, nativeId }).pipe(
-            Effect.flatMap((observed): Effect.Effect<WatchInspection> => {
-              if (observed._tag === "Unavailable")
-                return Effect.succeed({ _tag: "Disarmed", reason: observed.reason });
-              if (observed._tag === "TimedOut") return Effect.succeed({ _tag: "Inconclusive" });
+        const inspectOnce = inspectDependency(deps, { plan, service, nativeId }).pipe(
+          Effect.flatMap((observed) =>
+            Effect.gen(function* (): Effect.fn.Return<WatchInspection> {
+              if (observed._tag === "Unavailable") return { _tag: "Disarmed", reason: observed.reason };
+              if (observed._tag === "TimedOut") return { _tag: "Inconclusive" };
               const state = observed.state;
               const incarnation = observationIncarnation(nativeId, state);
-              if (state.status === "running") {
-                if (armed !== undefined && compareIncarnations(armed, incarnation) === "restarted")
-                  return Effect.succeed({ _tag: "Rearm", incarnation });
-                return Effect.succeed({ _tag: "Inconclusive" });
-              }
-              if (state.status === "restarting") {
-                // A restart backoff has no inspection deadline of its own; only the probe race ends it.
-                return Effect.map(Clock.currentTimeMillis, (now) => {
-                  progress = mergeRestartProgress(progress, incarnation);
-                  progressAt = now;
-                  return { _tag: "Inconclusive" } as WatchInspection;
-                });
-              }
+              if (state.status === "running")
+                return armed !== undefined && compareIncarnations(armed, incarnation) === "restarted"
+                  ? { _tag: "Rearm", incarnation }
+                  : { _tag: "Inconclusive" };
               const exit = terminalDependency(state, nativeId);
-              if (exit !== undefined)
-                return Effect.succeed({ _tag: "Terminal", exit: withPreviousExit(exit) });
-              return Effect.gen(function* (): Effect.fn.Return<WatchInspection> {
-                const now = yield* Clock.currentTimeMillis;
-                const next = restartProgress(incarnation);
-                if (progressChanged(progress, next)) {
-                  progress = mergeRestartProgress(progress, incarnation);
-                  progressAt = now;
-                }
-                if (progressAt === undefined || now - progressAt < DEPENDENCY_RESTART_QUIET_MS)
-                  return { _tag: "Inconclusive" };
-                const settled = dependencyExitFromState(state, nativeId);
-                if (settled === undefined) return { _tag: "Inconclusive" };
-                return { _tag: "Terminal", exit: withPreviousExit(settled) };
-              });
+              if (exit !== undefined) return { _tag: "Terminal", exit: withPreviousExit(exit) };
+              const now = yield* Clock.currentTimeMillis;
+              if (state.status === "restarting" || progressChanged(progress, incarnation)) {
+                progress = mergeRestartProgress(progress, incarnation);
+                progressAt = now;
+              }
+              if (progressAt === undefined || now - progressAt < DEPENDENCY_RESTART_QUIET_MS)
+                return { _tag: "Inconclusive" };
+              const settled = dependencyExitFromState(state, nativeId);
+              return settled === undefined
+                ? { _tag: "Inconclusive" }
+                : { _tag: "Terminal", exit: withPreviousExit(settled) };
             }),
-          );
+          ),
+        );
         // A restarting dependency or a crash loop can outlast any fixed window; the probe race
         // owns the watch deadline and a quiet exited container settles the terminal exit.
         const inspected = yield* runProbeDetailed(
@@ -2239,7 +2210,7 @@ export const bringUp = Effect.fn("RuntimeProvider.bringUp")(function* (
             },
             classify: (step: WatchInspection) => (step._tag === "Inconclusive" ? "red" : "green"),
           },
-          inspectOnce(),
+          inspectOnce,
         );
         const step = inspected.last?.value;
         if (step === undefined || step._tag === "Inconclusive")
