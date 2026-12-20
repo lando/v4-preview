@@ -69,8 +69,6 @@ services:
   worker:
     command: "php artisan queue:listen"
     depends_on:
-      cache:
-        condition: service_started
       database:
         condition: service_healthy
     dotenv:

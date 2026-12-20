@@ -1,12 +1,8 @@
 import { resolve } from "node:path";
+import { discoverRecipeFixtureSpecs, recipeFixtureLandofilePath } from "./recipe-fixture-specs.ts";
 
 export const CATALOG_OUTPUT_PATHS = [
   "core/test/fixtures/compose/manifest.json",
-  "docs/guides/laravel-horizon/fixtures/laravel-horizon/.lando.yml",
-  "docs/guides/laravel-reverb/fixtures/laravel-reverb/.lando.yml",
-  "docs/guides/laravel-vite/fixtures/laravel-vite/.lando.yml",
-  "docs/guides/rails-solid-queue/fixtures/rails-jobs/.lando.yml",
-  "docs/guides/symfony-messenger/fixtures/symfony-messenger/.lando.yml",
   "docs/reference/commands.mdx",
   "docs/reference/compose-key-matrix.mdx",
   "images/php",
@@ -90,8 +86,18 @@ export const checkCodegenDrift = async (
   options: CheckCodegenDriftOptions = {},
 ): Promise<CodegenDriftResult> => {
   const root = options.root ?? REPO_ROOT;
+  const recipeFixturePaths = (await discoverRecipeFixtureSpecs(root)).map(recipeFixtureLandofilePath);
   const child = Bun.spawn({
-    cmd: ["git", "status", "--porcelain=v1", "--untracked-files=all", "-z", "--", ...CATALOG_OUTPUT_PATHS],
+    cmd: [
+      "git",
+      "status",
+      "--porcelain=v1",
+      "--untracked-files=all",
+      "-z",
+      "--",
+      ...CATALOG_OUTPUT_PATHS,
+      ...recipeFixturePaths,
+    ],
     cwd: root,
     env: options.env ?? process.env,
     stdin: "ignore",

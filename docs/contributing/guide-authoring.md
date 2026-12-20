@@ -567,18 +567,18 @@ flags. Omit `answers` when it is empty. `overlay` is a partial Landofile
 holding only the edits the guide tells readers to make after init; omit it
 when the fixture needs no edits. Codegen renders the recipe through the real
 init pipeline, merges the overlay with Landofile layer semantics (maps merge,
-scalars replace, lists replace except schema keyed lists, and `!override` or
-`!reset` applies a merge directive), and writes the sibling `.lando.yml`.
+scalars replace, lists replace except schema keyed lists), and writes the
+sibling `.lando.yml`. Use `!override` where the guide replaces an inherited
+value and `!reset` where it deletes a key, so the fixture matches the reader's
+edit rather than a layer merge.
 
-Run `bun run codegen` after editing a spec or a bundled recipe. Commit the
+Run `bun run codegen` after editing a spec or a bundled recipe, commit the
 regenerated `.lando.yml`, then update the golden corpus and run the fixture
-selection from [Register a new fixture](#register-a-new-fixture). Add the
-generated `.lando.yml` path to `CATALOG_OUTPUT_PATHS` in
-`scripts/check-codegen-drift.ts` so `codegen:check` watches it, and add its
-fixture to the guide's scenarios; a test fails while a spec's generated path
-is missing from that list. Never edit the generated `.lando.yml` by hand.
-`<UseFixture>` omits `recipe-fixture.yml` when it copies the fixture, so the
-scenario workspace holds only what readers get.
+selection from [Register a new fixture](#register-a-new-fixture). Never edit
+the generated `.lando.yml` by hand. `codegen:check` watches the sibling
+`.lando.yml` of every discovered spec. `<UseFixture>` omits
+`recipe-fixture.yml` when it copies the fixture, so the scenario workspace
+holds only what readers get.
 
 ## Keep a code block and its fixture file identical
 

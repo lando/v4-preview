@@ -73,8 +73,8 @@ overlay:
       uploadDirs:
         - public
     worker:
-      command: php artisan queue:listen
-      depends_on:
+      command: !override php artisan queue:listen
+      depends_on: !override
         database:
           condition: service_healthy
     node:
@@ -97,8 +97,7 @@ overlay:
       DB_PASSWORD: "{{ services.database.creds.password }}",
     });
     expect(rendered.services.worker.command).toBe("php artisan queue:listen");
-    expect(rendered.services.worker.depends_on.database).toEqual({ condition: "service_healthy" });
-    expect(rendered.services.worker.depends_on.cache).toEqual({ condition: "service_started" });
+    expect(rendered.services.worker.depends_on).toEqual({ database: { condition: "service_healthy" } });
     expect(Object.keys(rendered.tooling)).toEqual(
       expect.arrayContaining(["artisan", "composer", "create-project"]),
     );

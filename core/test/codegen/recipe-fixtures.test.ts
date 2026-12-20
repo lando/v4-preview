@@ -4,7 +4,8 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { parseLandofile } from "@lando/sdk/landofile";
 import { Effect, Schema } from "effect";
-import { buildRecipeFixtures, discoverRecipeFixtureSpecs } from "../../../scripts/build-recipe-fixtures.ts";
+import { buildRecipeFixtures } from "../../../scripts/build-recipe-fixtures.ts";
+import { discoverRecipeFixtureSpecs } from "../../../scripts/recipe-fixture-specs.ts";
 
 const withTempRoot = async <T>(run: (root: string) => Promise<T>): Promise<T> => {
   const root = await mkdtemp(join(tmpdir(), "lando-recipe-fixtures-"));

@@ -145,11 +145,11 @@ export const renderRecipeFixture = Effect.fn("RecipeFixture.render")(function* (
   );
   const merged = yield* Effect.try({
     try: () => mergeLandofiles([base, spec.overlay ?? {}]),
-    catch: () =>
+    catch: (cause) =>
       specError(
         request.specPath,
         "merge",
-        "Could not merge the overlay into the recipe Landofile.",
+        `Could not merge the overlay into the recipe Landofile: ${cause instanceof Error ? cause.message : String(cause)}`,
         "Fix the overlay mapping and retry `bun run codegen`.",
       ),
   });

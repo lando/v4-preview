@@ -11,11 +11,6 @@ import {
 
 const EXPECTED_CATALOG_PATHS = [
   "core/test/fixtures/compose/manifest.json",
-  "docs/guides/laravel-horizon/fixtures/laravel-horizon/.lando.yml",
-  "docs/guides/laravel-reverb/fixtures/laravel-reverb/.lando.yml",
-  "docs/guides/laravel-vite/fixtures/laravel-vite/.lando.yml",
-  "docs/guides/rails-solid-queue/fixtures/rails-jobs/.lando.yml",
-  "docs/guides/symfony-messenger/fixtures/symfony-messenger/.lando.yml",
   "docs/reference/commands.mdx",
   "docs/reference/compose-key-matrix.mdx",
   "images/php",
@@ -46,7 +41,6 @@ const GITIGNORED_DERIVED_PATHS = [
 
 const TRACKED_CATALOG_SENTINELS = [
   "core/test/fixtures/compose/manifest.json",
-  "docs/guides/laravel-reverb/fixtures/laravel-reverb/.lando.yml",
   "docs/reference/commands.mdx",
   "images/php/8.4/Dockerfile",
   "plugins/file-sync-mutagen/mutagen-versions.json",
@@ -242,23 +236,28 @@ describe("check:codegen-drift", () => {
     expect(CATALOG_OUTPUT_PATHS).toEqual(EXPECTED_CATALOG_PATHS);
   });
 
-  test("covers the generated Landofile of every recipe-derived fixture", async () => {
-    // Given: every co-located recipe fixture spec.
-    const specs = [
-      ...new Bun.Glob("docs/guides/**/fixtures/**/recipe-fixture.yml").scanSync({
-        cwd: repoRoot,
-        dot: true,
-      }),
-    ].map((path) => path.replaceAll("\\", "/"));
+  test("checks the generated Landofile beside each recipe fixture spec", async () => {
+    // Given: a committed spec with an untracked generated Landofile and an unrelated hand-written fixture edit.
+    const { root, env } = await makeRepository();
+    await write(
+      root,
+      "docs/guides/demo/fixtures/recipe-derived/recipe-fixture.yml",
+      "recipe: laravel\nname: recipe-derived\n",
+    );
+    await write(root, "docs/guides/demo/fixtures/handwritten/.lando.yml", "name: handwritten\n");
+    await runGit(root, env, ["add", "."]);
+    await runGit(root, env, ["commit", "-m", "recipe fixture spec"]);
+    await write(root, "docs/guides/demo/fixtures/recipe-derived/.lando.yml", "name: recipe-derived\n");
+    await write(root, "docs/guides/demo/fixtures/handwritten/.lando.yml", "name: changed\n");
 
-    // When: each spec's sibling Landofile path is compared with the drift path set.
-    const uncovered = specs
-      .map((spec) => spec.replace(/recipe-fixture\.yml$/u, ".lando.yml"))
-      .filter((path) => !CATALOG_OUTPUT_PATHS.some((entry) => entry === path));
+    // When: catalog drift is checked.
+    const result = await checkCodegenDrift({ env, root });
 
-    // Then: the drift gate watches every generated fixture Landofile.
-    expect(specs.length).toBeGreaterThan(0);
-    expect(uncovered).toEqual([]);
+    // Then: only the spec's sibling generated Landofile is inspected.
+    expect(result).toEqual({
+      dirtyPaths: ["docs/guides/demo/fixtures/recipe-derived/.lando.yml"],
+      ok: false,
+    });
   });
 
   test("excludes gitignored derived outputs from the git-status drift check", () => {

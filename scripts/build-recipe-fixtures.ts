@@ -1,22 +1,11 @@
 #!/usr/bin/env bun
-import { dirname, join, resolve } from "node:path";
+import { resolve } from "node:path";
 import { Effect } from "effect";
 import { loadRecipeEncoder } from "../core/src/cli/commands/init-preparation.ts";
-import { RECIPE_FIXTURE_FILE_NAME } from "../core/src/docs/guide-compiler/fixtures.ts";
 import { renderRecipeFixture } from "../core/src/recipes/recipe-fixture.ts";
+import { discoverRecipeFixtureSpecs, recipeFixtureLandofilePath } from "./recipe-fixture-specs.ts";
 
 const REPO_ROOT = resolve(import.meta.dirname, "..");
-const LANDOFILE_NAME = ".lando.yml";
-
-export const discoverRecipeFixtureSpecs = async (root = REPO_ROOT): Promise<ReadonlyArray<string>> =>
-  [
-    ...new Bun.Glob(`docs/guides/**/fixtures/**/${RECIPE_FIXTURE_FILE_NAME}`).scanSync({
-      cwd: root,
-      dot: true,
-    }),
-  ]
-    .map((path) => path.replaceAll("\\", "/"))
-    .sort((a, b) => a.localeCompare(b));
 
 export const buildRecipeFixtures = async (root = REPO_ROOT): Promise<ReadonlyArray<string>> => {
   const encoder = await loadRecipeEncoder();
@@ -26,7 +15,7 @@ export const buildRecipeFixtures = async (root = REPO_ROOT): Promise<ReadonlyArr
     const text = await Effect.runPromise(
       renderRecipeFixture({ specPath, content, repositoryRoot: root, encoder }),
     );
-    const outputPath = join(dirname(specPath), LANDOFILE_NAME).replaceAll("\\", "/");
+    const outputPath = recipeFixtureLandofilePath(specPath);
     await Bun.write(resolve(root, outputPath), text);
     outputs.push(outputPath);
   }

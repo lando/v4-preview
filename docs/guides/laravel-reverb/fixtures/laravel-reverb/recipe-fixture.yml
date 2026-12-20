@@ -8,10 +8,10 @@ overlay:
       environment:
         APP_URL: "{{ services.appserver.url }}"
     worker:
-      command: php artisan queue:listen
+      command: !override php artisan queue:listen
       environment:
         APP_URL: "{{ services.appserver.url }}"
-      depends_on:
+      depends_on: !override
         database:
           condition: service_healthy
     reverb:
