@@ -16,6 +16,7 @@
  */
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
+import { RedactionService, createStandaloneRedactor } from "@lando/redaction/service";
 import { RendererHost, writePromptToHost } from "@lando/renderer/io";
 import {
   InteractionCancelledError,
@@ -48,23 +49,116 @@ import {
 import { Cause, type Context, Effect, Layer, Option, Redacted, Semaphore } from "effect";
 
 import { suspendCommandProgress } from "../cli/command-progress.ts";
+import type { PromptDriverRequest, PromptDriverSession } from "../recipes/prompts/driver";
 import {
   type CollectPromptsOptions,
+  type EditorRunner,
   type PromptAnswers as EnginePromptAnswers,
   PromptCancelledError,
   type PromptDriver,
   type PromptIO,
   type PromptLineReader,
   collectPrompts,
+  createDefaultEditorRunner,
   createLineReader,
   createStdioPromptIO,
 } from "../recipes/prompts/index";
+import { CliInvocation } from "../runtime/invocation-context";
 import { type InteractiveDriverGate, resolveInteractivePromptDriver } from "./interactive-driver";
 import { getInteractionServiceOverride } from "./testing-override";
 
 const STDIO_INTERACTION_ID = "stdio";
 
 type RendererService = Context.Service.Shape<typeof Renderer>;
+
+/** A choice without a label shows its value, so a value that needs masking gets a masked label. */
+const redactChoice = (choice: PromptChoice, redact: (text: string) => string): PromptChoice => {
+  const shown = typeof choice === "object" ? (choice.label ?? String(choice.value)) : String(choice);
+  const label = redact(shown);
+  if (typeof choice !== "object") return label === shown ? choice : { value: choice, label };
+  return {
+    ...choice,
+    ...(choice.label === undefined && label === shown ? {} : { label }),
+    ...(choice.description === undefined ? {} : { description: redact(choice.description) }),
+  };
+};
+
+const redactChoices = (
+  choices: ReadonlyArray<PromptChoice>,
+  redact: (text: string) => string,
+): ReadonlyArray<PromptChoice> => choices.map((choice) => redactChoice(choice, redact));
+
+/**
+ * Text controls prefill the default or previous answer and show the default as a
+ * placeholder, so a seed that needs masking is withheld rather than shown or
+ * submitted as the sentinel. The runtime still applies the real default to an
+ * empty answer, and choice controls preselect from `selected`, not seed text.
+ */
+const seedsNeedMasking = (request: PromptDriverRequest, redact: (text: string) => string): boolean =>
+  [
+    request.defaultRaw,
+    request.initialRaw,
+    request.prompt.default === undefined ? undefined : String(request.prompt.default),
+  ].some((seed) => seed !== undefined && redact(seed) !== seed);
+
+const redactPromptText = (
+  request: PromptDriverRequest,
+  redact: (text: string) => string,
+): PromptDriverRequest => ({
+  ...request,
+  prompt: {
+    ...request.prompt,
+    message: redact(request.prompt.message),
+    ...(request.prompt.choices === undefined
+      ? {}
+      : { choices: redactChoices(request.prompt.choices, redact) }),
+  },
+  ...(request.choices === undefined ? {} : { choices: redactChoices(request.choices, redact) }),
+  ...(request.issue === undefined ? {} : { issue: redact(request.issue) }),
+  ...(request.help === undefined ? {} : { help: redact(request.help) }),
+  ...(request.footer === undefined
+    ? {}
+    : {
+        footer: request.footer.map((line) => ({
+          ...line,
+          render: (raw: string) => redact(line.render(raw)),
+        })),
+      }),
+  ...(request.step === undefined
+    ? {}
+    : {
+        step: {
+          ...request.step,
+          ...(request.step.header === undefined ? {} : { header: redact(request.step.header) }),
+          summary: request.step.summary.map((item) => ({
+            ...item,
+            label: redact(item.label),
+            value: redact(item.value),
+          })),
+        },
+      }),
+});
+
+/** A confirm control reads its seed only as yes or no and never displays it. */
+const seedNeverShown = (request: PromptDriverRequest): boolean =>
+  request.mode === "confirm" || (request.mode === "normal" && request.prompt.type === "confirm");
+
+const redactPromptRequest = (
+  request: PromptDriverRequest,
+  redact: (text: string) => string,
+): PromptDriverRequest => {
+  if (seedNeverShown(request) || !seedsNeedMasking(request, redact)) return redactPromptText(request, redact);
+  const { defaultRaw: _defaultRaw, initialRaw: _initialRaw, ...unseeded } = request;
+  const { default: _default, ...prompt } = request.prompt;
+  return redactPromptText({ ...unseeded, prompt }, redact);
+};
+
+interface PromptIoOptions {
+  readonly renderer: Option.Option<RendererService>;
+  readonly host: typeof RendererHost.Service;
+  readonly signal: AbortSignal;
+  readonly redact: (text: string) => string;
+}
 
 /** Driver-resolution seam: render rich (e.g. OpenTUI) controls when interactive on a TTY. */
 export type ResolveInteractionDriver = (gate: {
@@ -99,6 +193,8 @@ export interface InteractionServiceDeps {
   readonly stdout?: NodeJS.WritableStream;
   readonly stderr?: NodeJS.WritableStream;
   readonly resolveDriver?: ResolveInteractionDriver;
+  /** Opens `editor` prompts; defaults to the user's `$VISUAL`/`$EDITOR`. */
+  readonly editorRunner?: EditorRunner;
   readonly id?: string;
   readonly defaultMode?: PromptMode;
 }
@@ -214,11 +310,7 @@ export const makeInteractionService = (deps: InteractionServiceDeps = {}): Inter
   // Serialize batches: every batch reads the one stdin stream.
   const promptLock = Semaphore.makeUnsafe(1);
 
-  const buildIo = (
-    rendererOption: Option.Option<RendererService>,
-    host: typeof RendererHost.Service,
-    signal: AbortSignal,
-  ): PromptIO => {
+  const buildIo = ({ renderer: rendererOption, host, signal, redact }: PromptIoOptions): PromptIO => {
     const base = createStdioPromptIO({
       stdin,
       lineReader,
@@ -227,47 +319,74 @@ export const makeInteractionService = (deps: InteractionServiceDeps = {}): Inter
     });
     const write =
       host === undefined
-        ? base.write
+        ? (chunk: string) => base.write(redact(chunk))
         : (chunk: string) =>
             Effect.runPromise(
-              Effect.promise(() => writePromptToHost(host.io, chunk)),
+              Effect.promise(() => writePromptToHost(host.io, redact(chunk))),
               { signal },
             );
-    if (Option.isNone(rendererOption)) return { ...base, write };
+    if (Option.isNone(rendererOption)) {
+      return {
+        ...base,
+        write,
+        writeError: host === undefined ? (chunk) => base.writeError(redact(chunk)) : write,
+      };
+    }
     const renderer = rendererOption.value;
+    const rendererWrite = (chunk: string) =>
+      Effect.runPromise(renderer.output.stderr(redact(chunk)), { signal });
     return {
       isTTY: base.isTTY,
       readLine: base.readLine,
-      write:
-        host === undefined ? (chunk) => Effect.runPromise(renderer.output.stderr(chunk), { signal }) : write,
-      writeError: (chunk) => {
-        Effect.runSync(renderer.output.stderr(chunk));
-      },
+      write: host === undefined ? rendererWrite : write,
+      writeError: host === undefined ? rendererWrite : write,
     };
   };
 
-  const runEngine = (
+  const runEngine = Effect.fnUntraced(function* (
     collect: Omit<CollectPromptsOptions, "io">,
     rendererOption: Option.Option<RendererService>,
     host: typeof RendererHost.Service,
-  ): Effect.Effect<EnginePromptAnswers, InteractionError> =>
-    Effect.uninterruptibleMask((restore) =>
+  ) {
+    const redaction = yield* Effect.serviceOption(RedactionService);
+    const scoped = { sourceEnv: (yield* CliInvocation).env };
+    const redactor =
+      redaction._tag === "Some"
+        ? yield* redaction.value.forProfile("secrets", scoped)
+        : createStandaloneRedactor("secrets", scoped);
+    const redact = redactor.redactString;
+    const maskRequest = (request: PromptDriverRequest): PromptDriverRequest =>
+      redactPromptRequest(request, redact);
+    const editorRunner = deps.editorRunner ?? createDefaultEditorRunner();
+    return yield* Effect.uninterruptibleMask((restore) =>
       restore(
         Effect.callback<EnginePromptAnswers, InteractionError>((resume, signal) => {
+          // An editor buffer is the answer being edited: withhold a seed that needs masking instead of masking it.
+          const maskedEditorRunner: EditorRunner = (request) =>
+            editorRunner(redact(request.content) === request.content ? request : { ...request, content: "" });
+          const wrapSession = (session: PromptDriverSession): PromptDriverSession => ({
+            readRaw: (request, readSignal) => session.readRaw(maskRequest(request), readSignal),
+            close: () => session.close(),
+          });
           const rawModeBefore = readRawMode(stdin);
-          const io = buildIo(rendererOption, host, signal);
+          const io = buildIo({ renderer: rendererOption, host, signal, redact });
           const driver = collect.interactiveDriver;
           const openSession = driver?.openSession;
           const activeCollect: Omit<CollectPromptsOptions, "io"> =
             driver === undefined
-              ? collect
+              ? { ...collect, editorRunner: maskedEditorRunner }
               : {
                   ...collect,
+                  editorRunner: maskedEditorRunner,
                   interactiveDriver: {
-                    readRaw: (request) => driver.readRaw(request, signal),
+                    readRaw: (request) => driver.readRaw(maskRequest(request), signal),
                     ...(driver.declines === undefined ? {} : { declines: driver.declines }),
                     ...(driver.supportsOmission === true ? { supportsOmission: true } : {}),
-                    ...(openSession === undefined ? {} : { openSession: () => openSession(signal) }),
+                    ...(openSession === undefined
+                      ? {}
+                      : {
+                          openSession: async () => wrapSession(await openSession(signal)),
+                        }),
                   },
                 };
           let settled = false;
@@ -301,6 +420,7 @@ export const makeInteractionService = (deps: InteractionServiceDeps = {}): Inter
         ),
       ),
     );
+  });
 
   const resolveDriver = (
     interactive: boolean,
@@ -376,7 +496,10 @@ export const makeInteractionService = (deps: InteractionServiceDeps = {}): Inter
     };
     const engine = runEngine(collect, rendererOption, host);
     const reads =
-      gate.interactive && tty && !gate.yes && specs.some(({ name }) => answers[name] === undefined);
+      gate.interactive &&
+      tty &&
+      !gate.yes &&
+      specs.some(({ name }) => !Object.hasOwn(answers, name) || answers[name] === undefined);
     return yield* promptLock.withPermits(1)(reads ? suspendCommandProgress(engine) : engine);
   });
 
