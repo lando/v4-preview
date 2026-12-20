@@ -26,12 +26,13 @@ type ManagedExportReceipt =
   | { readonly kind: "refused" }
   | { readonly kind: "unconfirmed" };
 
-type ManagedExportWriter = {
+export type ManagedExportWriter = {
   // Trusted runtime composition only. Admission is read-only and binds the
   // canonical managed parent and exact request into the returned capability.
   readonly admit: (request: ExportRequest) => Effect.Effect<
     {
       readonly location: AbsolutePath;
+      readonly release?: Effect.Effect<void>;
       // Report a retained outcome for the exact admission, without modifying storage.
       readonly outcome?: ManagedExportReceipt;
       // The writer owns both staging and the output parent. It validates the

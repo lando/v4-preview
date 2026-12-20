@@ -41,7 +41,7 @@ import {
   sameVersion,
   templateRunTransitions,
 } from "./journal-state.ts";
-
+import { linuxManagedExportWriter } from "./linux-managed-export.ts";
 import { ManagedCheckpointWriter } from "./managed-export.ts";
 
 const journalNamespace = "template-runs";
@@ -154,7 +154,9 @@ const inventoryDirectory = Effect.fnUntraced(function* () {
 /** Report only the journal at each owner key: no snapshots, target probes, locks, or repairs. */
 export const readTemplateRunInventory = Effect.fn("TemplateRun.readInventory")(function* () {
   const exportWriter =
-    (yield* ManagedCheckpointWriter) === undefined ? ("unavailable" as const) : ("unverified" as const);
+    ((yield* ManagedCheckpointWriter) ?? (yield* linuxManagedExportWriter())) === undefined
+      ? ("unavailable" as const)
+      : ("unverified" as const);
   const paths = yield* PathsService;
   const directory = yield* inventoryDirectory().pipe(Effect.result);
   if (Result.isFailure(directory) || directory.success === null)
@@ -608,54 +610,60 @@ class LockedTemplateRun {
         "This destination has no export-authorized checkpoint.",
         "Use --inspect-checkpoint to inspect the retained record.",
       );
-    const writer = yield* ManagedCheckpointWriter;
+    const writer = (yield* ManagedCheckpointWriter) ?? (yield* linuxManagedExportWriter());
     if (writer === undefined)
       return yield* error(
         "A managed checkpoint export writer is unavailable.",
         "Use --inspect-checkpoint to verify the saved checkpoint.",
       );
-    const claim = yield* writer.admit({
-      folder,
-      runId: current.runId,
-      revision: current.revision,
-      tree: checkpoint.ref,
-      source: this.destination,
-      journal: this.bucket.path,
-    });
-    const runRoot = dirname(this.bucket.path);
-    if (
-      basename(claim.location) !== folder ||
-      isPathWithin(this.destination, claim.location) ||
-      isPathWithin(claim.location, this.destination) ||
-      isPathWithin(runRoot, claim.location) ||
-      isPathWithin(claim.location, runRoot)
-    )
-      return yield* error(
-        "The managed writer did not admit a distinct export location.",
-        "Preserve the destination and checkpoint. Check managed export availability.",
-      );
-    const receipt =
-      claim.outcome ??
-      (yield* readLockedExportCheckpoint(this.destination, this.bucket.path, checkpoint).pipe(
-        Effect.flatMap(claim.publish),
-      ));
-    if (receipt.kind === "refused")
-      return yield* error(
-        "The managed writer refused to publish the checkpoint.",
-        "Check managed export availability and choose a fresh folder name.",
-      );
-    if (
-      receipt.kind !== "published" ||
-      receipt.location !== claim.location ||
-      receipt.runId !== current.runId ||
-      receipt.revision !== current.revision ||
-      receipt.tree !== checkpoint.ref
-    )
-      return yield* error(
-        "The managed export outcome could not be confirmed.",
-        "Preserve the managed folder and retained checkpoint. Choose a fresh folder name for another export.",
-      );
-    return { export: "published" as const, folder: receipt.location };
+    return yield* Effect.acquireUseRelease(
+      writer.admit({
+        folder,
+        runId: current.runId,
+        revision: current.revision,
+        tree: checkpoint.ref,
+        source: this.destination,
+        journal: this.bucket.path,
+      }),
+      (claim) =>
+        Effect.gen({ self: this }, function* () {
+          const runRoot = dirname(this.bucket.path);
+          if (
+            basename(claim.location) !== folder ||
+            isPathWithin(this.destination, claim.location) ||
+            isPathWithin(claim.location, this.destination) ||
+            isPathWithin(runRoot, claim.location) ||
+            isPathWithin(claim.location, runRoot)
+          )
+            return yield* error(
+              "The managed writer did not admit a distinct export location.",
+              "Preserve the destination and checkpoint. Check managed export availability.",
+            );
+          const receipt =
+            claim.outcome ??
+            (yield* readLockedExportCheckpoint(this.destination, this.bucket.path, checkpoint).pipe(
+              Effect.flatMap(claim.publish),
+            ));
+          if (receipt.kind === "refused")
+            return yield* error(
+              "The managed writer refused to publish the checkpoint.",
+              "Check managed export availability and choose a fresh folder name.",
+            );
+          if (
+            receipt.kind !== "published" ||
+            receipt.location !== claim.location ||
+            receipt.runId !== current.runId ||
+            receipt.revision !== current.revision ||
+            receipt.tree !== checkpoint.ref
+          )
+            return yield* error(
+              "The managed export outcome could not be confirmed.",
+              "Preserve the managed folder and retained checkpoint. Choose a fresh folder name for another export.",
+            );
+          return { export: "published" as const, folder: receipt.location };
+        }),
+      (claim) => claim.release ?? Effect.void,
+    );
   });
 
   settle(token: ReceiptToken, receipt: EffectReceipt) {
