@@ -27,7 +27,9 @@ lando app:config:lint --format=json
 
 In the terminal view, `lando info` shows a `project user` row with the account name and its `uid:gid` when the plan realizes one. On a provider that cannot map it, the row gives the reason instead.
 
-In JSON, each service has `projectUser` (`name`, `uid`, `gid`) when realized. It has `projectUserExplanation` with a `state` of `opted-out`, `provider-unsupported`, `unresolved`, or `not-applicable` and a `detail` sentence when no project user is realized. For a service Lando has already applied, `lando info` reports the applied identity, even if you have edited the Landofile since then. For an unapplied service, it reports the planned identity. `lando app:config:lint` checks the desired plan and warns for `opted-out` and `provider-unsupported`.
+The same view shows the service's main process identity as a `process user` row, for example `www-data (project user)`, `root (user)`, or `image default`. The main process can run as a different account than the project user, such as root for a stock PHP Apache master.
+
+In JSON, each service has `projectUser` (`name`, `uid`, `gid`) when realized. It has `projectUserExplanation` with a `state` of `opted-out`, `provider-unsupported`, `unresolved`, or `not-applicable` and a `detail` sentence when no project user is realized. Its `processUser` is `{ "source": "project-user", "user": "<host-uid>:<host-gid>" }` when main-process creation uses the realized project user, including a numeric image-renumber mapping, `{ "source": "user", "user": "root" }` when `user:` or a service type sets it, and `{ "source": "image" }` when the image's configured user applies. An explicit `user:` wins over a numeric image-renumber project user, including on a generated sidecar. For a service Lando has already applied, `lando info` reports the applied identity, even if you have edited the Landofile since then. For an unapplied service, it reports the planned identity. `lando app:config:lint` checks the desired plan and warns for `opted-out` and `provider-unsupported`.
 
 After upgrading Lando, run `lando start` to apply the new plan. In a running stock PHP service named `appserver`, check the command identity and home with:
 
@@ -116,6 +118,7 @@ Existing files from an older container or an imported site can retain their prev
       <Run command="lando app:cache:refresh" />
       <Run command="lando info --format=json" />
       <Verify command="lando info --format=json" expect={{ stdout: { regex: "\"projectUser(?:Explanation)?\":\\s*\\{" } }} />
+      <Verify command="lando info --format=json" expect={{ stdout: { regex: "\"service\":\\s*\"appserver\"(?:(?!\"service\")[\\s\\S])*?\"processUser\":\\s*\\{\\s*\"source\":\\s*\"image\"\\s*\\}" } }} />
     </Step>
     <Step name="cleanup"><Cleanup /></Step>
   </Scenario>

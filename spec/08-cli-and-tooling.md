@@ -1456,7 +1456,7 @@ Opt-in OTLP export:
 
 ### 8.12 Execution identity for user commands
 
-A service's process identity is `ServicePlan.user`, or the image's configured user when absent; the Apache master stays root while its workers are `www-data`. User commands instead follow one selector: CLI `--user`, then a tooling step user, then a task user, then the applied service plan's realized `projectUser` (§6.2.3), then the container default.
+A service's process identity is `ServicePlan.processUser` (`project-user` or `user` with its account, or `image` for the image's configured user); `ServicePlan.user` is the composed build input. The Apache master stays root while its workers are `www-data`. User commands instead follow one selector: CLI `--user`, then a tooling step user, then a task user, then the applied service plan's realized `projectUser` (§6.2.3), then the container default.
 
 | Surface | Identity |
 |---|---|
@@ -1468,7 +1468,7 @@ A service's process identity is `ServicePlan.user`, or the image's configured us
 | Artifact build steps and the main process | Unchanged process identity. |
 | Readiness probes, native healthchecks, catalog database liveness probes, listener diagnostics, and log reads | Unchanged; a probe keeps its explicit `user` or the process identity. |
 | Catalog database credential convergence and `db:creds:apply` admin batches | Family-specific: socket families use `ExecTarget.user` for the stock OS admin identity (for example PostgreSQL `postgres`, MySQL/MariaDB `mysql`); app password proofs use TCP as specified in §6.12.4. Not the project user. |
-| Scheduled jobs | A job without `user` keeps the parent process identity; its sidecar inherits the parent's namespace mapping. |
+| Scheduled jobs | A job without `user` keeps the parent process identity; its sidecar inherits the parent's namespace mapping and numeric substitution, while an explicit job `user` wins. |
 | Data-mover, file-sync helpers, and the container-helper supervisor | Unchanged helper identities. |
 
 The selector reads the applied service plan, never the desired plan, so a container created before its project user was mapped keeps its old command defaults. This applies even when the realized project user is a request worker and the main process runs as root. When the selected identity is the realized project user, the command also receives `LANDO_USER`, `LANDO_UID`, and `LANDO_GID`, plus `HOME` when the planned home is known. An explicit identity keeps its own environment, and a root process keeps the image's home. Generated administrative tooling that rewrites service configuration is pinned to root explicitly rather than inheriting the project user; Xdebug's toggle task is the first such task.

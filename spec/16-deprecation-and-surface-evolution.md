@@ -58,6 +58,8 @@ These unreleased authored spellings are removed without a deprecation cycle or a
 
 The unreleased `HealthcheckTargetUnsupportedError.role` field is renamed to required `probeRole` without a compatibility alias or deprecation cycle so it stays distinct from `AdditionalErrorJson.role` (§6.7), and `mapStreamCause`, `resolveRedactedObjectKey`, `collectSensitiveInputTokens`, and `ExecutableCommandFlagSpec.sensitive`/`ExecutableCommandArgSpec.sensitive` are additive pre-release SDK contracts (§3.7, §5.7, §8.3). These updates refresh public-surface fixtures and schema artifacts.
 
+The required `ServicePlan.processUser` adds the one resolved main-process identity every runtime consumer reads (§6.2.3, §6.10), while `ServicePlan.user` remains the composed build input. It updates the public-surface fixture and schema artifacts, bumps applied state to v22 (older records project `processUser` from their recorded old create decision in both layouts), the desired-plan app-plan cache to version 90, and the scratch desired-plan envelope to version 9.
+
 ### 18.2 The `DeprecationNotice` schema
 
 `DeprecationNotice` is an Effect Schema in `@lando/sdk`, re-exported by `@lando/core/schema`, and published through the §13.2 artifact set.
