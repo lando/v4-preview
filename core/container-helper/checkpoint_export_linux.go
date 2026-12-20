@@ -479,19 +479,30 @@ func exportClient(policy exportIdentities, streams helperIO) error {
 		return errExport
 	}
 	reader := bufio.NewReader(conn)
-	var result exportReply
-	if exportReadFrame(reader, 1024, &result) != nil || result != intent.result(result.Kind, dir) {
-		return errExport
+	readResult := func(allowReady bool) (exportReply, error) {
+		var result exportReply
+		if exportReadFrame(reader, 1024, &result) != nil || result != intent.result(result.Kind, dir) {
+			return result, errExport
+		}
+		switch result.Kind {
+		case "ready":
+			if allowReady {
+				return result, nil
+			}
+		case "published":
+			if exportReadableResult(result.Location, policy) {
+				return result, nil
+			}
+		case "refused", "occupied", "unconfirmed":
+			return result, nil
+		}
+		return result, errExport
+	}
+	result, err := readResult(true)
+	if err != nil {
+		return err
 	}
 	reply := json.NewEncoder(streams.stdout)
-	switch result.Kind {
-	case "ready", "refused", "occupied", "unconfirmed", "published":
-	default:
-		return errExport
-	}
-	if result.Kind == "published" && !exportReadableResult(result.Location, policy) {
-		return errExport
-	}
 	if err = reply.Encode(result); err != nil || result.Kind != "ready" {
 		return err
 	}
@@ -499,15 +510,12 @@ func exportClient(policy exportIdentities, streams helperIO) error {
 	if exportReadFrame(input, exportWireLimit, &entries) != nil || !exportValidateEntries(entries) {
 		return errExport
 	}
-	if out.Encode(entries) != nil || exportReadFrame(reader, 1024, &result) != nil ||
-		result != intent.result(result.Kind, dir) {
+	if out.Encode(entries) != nil {
 		return errExport
 	}
-	if result.Kind != "published" && result.Kind != "refused" && result.Kind != "occupied" && result.Kind != "unconfirmed" {
-		return errExport
-	}
-	if result.Kind == "published" && !exportReadableResult(result.Location, policy) {
-		return errExport
+	result, err = readResult(false)
+	if err != nil {
+		return err
 	}
 	return reply.Encode(result)
 }
