@@ -507,7 +507,7 @@ describe("@lando/service-lando registration", () => {
     if (web === undefined || api === undefined) throw new Error("php services missing");
 
     expect(web.type).toBe("php:8.2");
-    expect(String(web.workingDirectory)).toBe("/app/web");
+    expect(String(web.workingDirectory)).toBe("/app");
     expect(web.environment.LANDO_APP_NAME).toBe("php-app");
     expect(web.environment.LANDO_SERVICE_TYPE).toBe("php:8.2");
     expect(web.environment.LANDO_WEBROOT).toBe("/app/web");
@@ -515,7 +515,7 @@ describe("@lando/service-lando registration", () => {
     expect(web.healthcheck).toEqual(tcpProbe(80, 10));
 
     expect(api.type).toBe("php:8.3");
-    expect(String(api.workingDirectory)).toBe("/app/public");
+    expect(String(api.workingDirectory)).toBe("/app");
     expect(api.environment.LANDO_SERVICE_TYPE).toBe("php:8.3");
     expect(api.environment.LANDO_WEBROOT).toBe("/app/public");
   });

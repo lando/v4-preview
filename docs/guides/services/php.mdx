@@ -37,6 +37,12 @@ fails, inspect `lando logs -s app`. Your project is mounted read-write at `/app`
       <Run command="lando app:config:lint --format=json" />
       <Verify command="lando app:config:lint --format=json" expect={{ stdout: { regex: "\"valid\":\\s*true" } }} />
     </Step>
+    <Hidden reason="A public document root leaves the PHP process in the app mount">
+      <Step name="check-webroot-and-working-directory">
+        <Run command="lando app:config:set services.app.webroot public" />
+        <Verify command="lando app:info --format=json" expect={{ stdout: { regex: "\"workingDirectory\":\\s*\"/app\"" } }} />
+      </Step>
+    </Hidden>
     <Step name="cleanup">
       <Cleanup />
     </Step>
@@ -364,6 +370,8 @@ both on the same stderr pipe. These names select pipes, not individual writers.
 See [Read service logs](../cli/service-logs.mdx#select-a-php-console-alias).
 
 ## Set the webroot yourself
+
+The webroot doesn't move the working directory, which defaults to the app mount (`/app` unless you set `appMount`).
 
 `framework: wordpress` installs pinned, checksum-verified WP-CLI on stock PHP images (Lando downloads it on your host, the [same way as Composer](../tooling/php-composer-workflows.mdx#where-composer-comes-from)), and sets `WP_CLI_ALLOW_ROOT=1` for tooling. It writes no PHP settings of its own: the 512M memory limit comes from [Lando's PHP baseline](./php-customization.mdx#see-the-php-baseline), which every stock PHP service gets. PHP accepts only `framework: wordpress` or `framework: none` (or omit `framework:`); other names such as `drupal` or `laravel` fail planning because PHP recipes configure webroot, `allowOverride`, extensions, and tooling directly. Omit `webroot:` or use `.` to serve the app root at `/app`. To serve a framework public directory, set `webroot: public`, or put nginx in front with `via: fpm`. Relative paths resolve against `/app`; `LANDO_WEBROOT` inside the container is always the resolved absolute path. An absolute value such as `webroot: /srv/site` is allowed when you need a very specific container path outside the usual app layout. To change PHP settings, set them under `ini:`. See [Change PHP settings](./php-settings.mdx). For a whole `php.ini` file of your own, use a read-only mount or a Compose `configs:` grant. See [Customize PHP](./php-customization.mdx#mount-a-custom-phpini) for both forms.
 

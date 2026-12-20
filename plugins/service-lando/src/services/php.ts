@@ -135,7 +135,7 @@ const makePhpServiceType = (version: SupportedPhpVersion): ServiceType => ({
             },
           },
           { id: "lando.env", config: { webroot } },
-          { id: "lando.app-mount", config: { target: APP_MOUNT_TARGET, workingDirectory: webroot } },
+          { id: "lando.app-mount", config: { target: APP_MOUNT_TARGET } },
         ],
         ...(xdebug === false ? {} : { tooling: phpXdebugTooling(input.name, via, xdebug.mode) }),
       };

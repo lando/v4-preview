@@ -92,6 +92,16 @@ test("a derived service keeps the source build and storage but replaces the runt
   );
 });
 
+test("a worker derived from PHP with a public webroot runs from the app mount", async () => {
+  const app = await Effect.runPromise(
+    plan({
+      web: { type: "php:8.3", webroot: "public" },
+      worker: { from: "web", command: ["php", "worker.php"] },
+    }),
+  );
+  expect(String(app.services[worker]?.workingDirectory)).toBe("/app");
+});
+
 test("reuses finalized ownership, log-redirect and config build inputs without following source logs", async () => {
   const root = await mkdtemp(join(tmpdir(), "lando-derived-build-"));
   try {

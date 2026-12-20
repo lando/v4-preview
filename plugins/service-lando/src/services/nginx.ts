@@ -282,7 +282,7 @@ export const nginxServiceType: ServiceType = {
           },
           {
             id: "lando.app-mount",
-            config: { target: APP_MOUNT_TARGET, workingDirectory: webroot },
+            config: { target: APP_MOUNT_TARGET },
           },
         ],
       };
