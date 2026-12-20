@@ -25,7 +25,11 @@ export interface HttpJsonOptions {
   readonly headers?: ReadonlyArray<{ readonly name: string; readonly value: string }>;
   /** Redirect mode; defaults to following redirects like the prior fetch calls. */
   readonly redirect?: "follow" | "error" | "manual";
-  /** Optional overall deadline applied with `Effect.timeout` around get + body. */
+  /**
+   * Optional overall deadline applied with `Effect.timeout` around get + body.
+   * The ambient `HttpRequestTimeout` propagates deliberately, so a `timeoutMs`
+   * above the 30s headers default would be preempted by that stall deadline.
+   */
   readonly timeoutMs?: number;
   /** Abort the in-flight get + body collection when aborted. */
   readonly signal?: AbortSignal;

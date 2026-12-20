@@ -5,9 +5,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { RedactionService, makeRedactionService } from "@lando/redaction/service";
-import { ConfigError } from "@lando/sdk/errors";
+import { ConfigError, HttpTimeoutError } from "@lando/sdk/errors";
 import { GlobalConfig, ProviderId } from "@lando/sdk/schema";
-import { ConfigService, EventService, type LandoEvent } from "@lando/sdk/services";
+import { ConfigService, EventService, HttpRequestTimeout, type LandoEvent } from "@lando/sdk/services";
 import { testCaPem } from "@lando/sdk/test";
 import { Cause, Duration, Effect, Exit, Fiber, Layer, Schema, Stream, Tracer } from "effect";
 import * as HttpClient from "effect/http/HttpClient";
@@ -929,5 +929,275 @@ describe("HttpClient Bun 1.4 fetch failures", () => {
     } finally {
       server.stop(true);
     }
+  });
+});
+
+describe("HttpClient stall timeouts", () => {
+  const hangFetch = (seen: { signal?: AbortSignal }) =>
+    ((_input: unknown, init?: RequestInit) => {
+      seen.signal = init?.signal ?? undefined;
+      return new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => reject(new Error("aborted")));
+      });
+    }) as unknown as typeof fetch;
+
+  const delayedFetch = (delayMs: number) =>
+    (async () => {
+      await new Promise((resolve) => setTimeout(resolve, delayMs));
+      return new Response("slow but alive", { status: 200 });
+    }) as unknown as typeof fetch;
+
+  test("a headers stall fails at the policy deadline, names the origin, and aborts", async () => {
+    const seen: { signal?: AbortSignal } = {};
+    const cap = captureEvents();
+    const secret = "STALLSECRET-abc";
+    const exit = await Effect.runPromiseExit(
+      Effect.gen(function* () {
+        const client = yield* HttpClient.HttpClient;
+        return yield* client.get(`https://user:${secret}@stall.test/r?token=${secret}`);
+      }).pipe(
+        policy({ headersTimeoutMs: 20, redactionTokens: [secret] }),
+        Effect.provide(layerWith({ fetch: hangFetch(seen) }).pipe(Layer.provide(cap.layer))),
+      ),
+    );
+    const error = failureOf(exit);
+    expect(isHttpClientError(error)).toBe(true);
+    const cause = transportCause(error);
+    expect(cause).toBeInstanceOf(HttpTimeoutError);
+    if (cause instanceof HttpTimeoutError) {
+      expect(cause.phase).toBe("headers");
+      expect(cause.urlOrigin).toBe("https://stall.test");
+      expect(cause.timeoutMs).toBe(20);
+      expect(cause.message).toContain("no response headers arrived within 20 ms");
+      expect(cause.message).toContain("including sending the request");
+      expect(cause.remediation).toContain("https://stall.test");
+      expect(cause.remediation).toContain("redirect target or proxy");
+    }
+    expect(JSON.stringify(error)).not.toContain(secret);
+    expect(seen.signal?.aborted).toBe(true);
+    const posts = cap.events().filter((e) => e._tag === "post-http-call") as ReadonlyArray<{
+      outcome?: string;
+    }>;
+    expect(posts).toHaveLength(1);
+    expect(posts[0]?.outcome).toBe("failure");
+  });
+
+  test("false disables the headers deadline for a slow response", async () => {
+    const result = await run(
+      getCollect("https://stall.test/slow", { headersTimeoutMs: false, bodyIdleTimeoutMs: false }),
+      layerWith({ fetch: delayedFetch(50) }),
+    );
+    expect(result.status).toBe(200);
+    expect(new TextDecoder().decode(result.body)).toBe("slow but alive");
+  });
+
+  test("a longer policy override beats a short plugin-facing deadline", async () => {
+    const result = await Effect.runPromise(
+      getCollect("https://stall.test/slow", { headersTimeoutMs: 500 }).pipe(
+        Effect.provideService(HttpRequestTimeout, { headersTimeoutMs: 10 }),
+        Effect.provide(layerWith({ fetch: delayedFetch(50) })),
+      ),
+    );
+    expect(result.status).toBe(200);
+  });
+
+  test("the plugin-facing HttpRequestTimeout reference bounds a stall", async () => {
+    const seen: { signal?: AbortSignal } = {};
+    const exit = await Effect.runPromiseExit(
+      Effect.gen(function* () {
+        const client = yield* HttpClient.HttpClient;
+        return yield* client.get("https://stall.test/hang");
+      }).pipe(
+        Effect.provideService(HttpRequestTimeout, { headersTimeoutMs: 20 }),
+        Effect.provide(layerWith({ fetch: hangFetch(seen) })),
+      ),
+    );
+    const cause = transportCause(failureOf(exit));
+    expect(cause).toBeInstanceOf(HttpTimeoutError);
+    expect(seen.signal?.aborted).toBe(true);
+  });
+
+  test("the headers deadline covers the whole redirect chain", async () => {
+    const seen: { signal?: AbortSignal } = {};
+    let hops = 0;
+    const redirectThenHang = ((input: unknown, init?: RequestInit) => {
+      hops += 1;
+      if (hops === 1)
+        return Promise.resolve(
+          new Response(null, { status: 302, headers: { location: "https://stall.test/final" } }),
+        );
+      return hangFetch(seen)(input as never, init);
+    }) as unknown as typeof fetch;
+    const exit = await runExit(
+      Effect.gen(function* () {
+        const client = yield* HttpClient.HttpClient;
+        return yield* client.get("https://stall.test/start");
+      }).pipe(policy({ headersTimeoutMs: 30 })),
+      layerWith({ fetch: redirectThenHang }),
+    );
+    const cause = transportCause(failureOf(exit));
+    expect(cause).toBeInstanceOf(HttpTimeoutError);
+    if (cause instanceof HttpTimeoutError) expect(cause.phase).toBe("headers");
+    expect(hops).toBe(2);
+    expect(seen.signal?.aborted).toBe(true);
+  });
+
+  test("the headers deadline does not abort a body that arrives after headers", async () => {
+    const slowBody = (() =>
+      Promise.resolve(
+        new Response(
+          new ReadableStream<Uint8Array>({
+            async pull(controller) {
+              await new Promise((resolve) => setTimeout(resolve, 60));
+              controller.enqueue(new TextEncoder().encode("late body"));
+              controller.close();
+            },
+          }),
+          { status: 200 },
+        ),
+      )) as unknown as typeof fetch;
+    const result = await run(
+      getCollect("https://stall.test/late-body", { headersTimeoutMs: 30, bodyIdleTimeoutMs: false }),
+      layerWith({ fetch: slowBody }),
+    );
+    expect(new TextDecoder().decode(result.body)).toBe("late body");
+  });
+
+  test("a body stall fails the stream at the idle deadline and aborts", async () => {
+    const seen: { signal?: AbortSignal } = {};
+    const cap = captureEvents();
+    let pulled = false;
+    const chunkThenHang = ((_input: unknown, init?: RequestInit) => {
+      seen.signal = init?.signal ?? undefined;
+      return Promise.resolve(
+        new Response(
+          new ReadableStream<Uint8Array>({
+            pull(controller) {
+              if (pulled) return;
+              pulled = true;
+              controller.enqueue(new Uint8Array([1]));
+            },
+          }),
+          { status: 200 },
+        ),
+      );
+    }) as unknown as typeof fetch;
+    const exit = await Effect.runPromiseExit(
+      getCollect("https://stall.test/body-hang", { bodyIdleTimeoutMs: 30 }).pipe(
+        Effect.provide(layerWith({ fetch: chunkThenHang }).pipe(Layer.provide(cap.layer))),
+      ),
+    );
+    const cause = transportCause(failureOf(exit));
+    expect(cause).toBeInstanceOf(HttpTimeoutError);
+    if (cause instanceof HttpTimeoutError) {
+      expect(cause.phase).toBe("body");
+      expect(cause.remediation).toContain("https://stall.test");
+    }
+    expect(seen.signal?.aborted).toBe(true);
+    const posts = cap.events().filter((e) => e._tag === "post-http-call");
+    expect(posts).toHaveLength(1);
+  });
+
+  test("a steady slow stream resets the body idle deadline per chunk", async () => {
+    let chunks = 0;
+    const trickle = (() =>
+      Promise.resolve(
+        new Response(
+          new ReadableStream<Uint8Array>({
+            async pull(controller) {
+              await new Promise((resolve) => setTimeout(resolve, 10));
+              chunks += 1;
+              if (chunks > 4) {
+                controller.close();
+                return;
+              }
+              controller.enqueue(new Uint8Array([chunks]));
+            },
+          }),
+          { status: 200 },
+        ),
+      )) as unknown as typeof fetch;
+    const result = await run(
+      getCollect("https://stall.test/trickle", { bodyIdleTimeoutMs: 90 }),
+      layerWith({ fetch: trickle }),
+    );
+    expect([...result.body]).toEqual([1, 2, 3, 4]);
+  });
+
+  test("a stalled buffered read fails at the body deadline", async () => {
+    const hangBody = (() =>
+      Promise.resolve(
+        new Response(new ReadableStream<Uint8Array>({ pull() {} }), { status: 200 }),
+      )) as unknown as typeof fetch;
+    const exit = await runExit(
+      Effect.gen(function* () {
+        const client = yield* HttpClient.HttpClient;
+        const response = yield* client.get("https://stall.test/text-hang");
+        return yield* response.text;
+      }).pipe(policy({ bodyIdleTimeoutMs: 30 })),
+      layerWith({ fetch: hangBody }),
+    );
+    const cause = transportCause(failureOf(exit));
+    expect(cause).toBeInstanceOf(HttpTimeoutError);
+    if (cause instanceof HttpTimeoutError) {
+      expect(cause.phase).toBe("body");
+      expect(cause.message).toContain("the response body did not finish within 30 ms");
+      expect(cause.message).not.toContain("no body data");
+    }
+  });
+
+  test("a buffered read that keeps receiving data still fails at the total bound", async () => {
+    let cancelled = false;
+    const flowingBody = (() =>
+      Promise.resolve(
+        new Response(
+          new ReadableStream<Uint8Array>({
+            async pull(controller) {
+              await new Promise((resolve) => setTimeout(resolve, 10));
+              if (!cancelled) controller.enqueue(new TextEncoder().encode("x"));
+            },
+            cancel() {
+              cancelled = true;
+            },
+          }),
+          { status: 200 },
+        ),
+      )) as unknown as typeof fetch;
+    const exit = await runExit(
+      Effect.gen(function* () {
+        const client = yield* HttpClient.HttpClient;
+        const response = yield* client.get("https://stall.test/text-flowing");
+        return yield* response.text;
+      }).pipe(policy({ bodyIdleTimeoutMs: 45 })),
+      layerWith({ fetch: flowingBody }),
+    );
+    const cause = transportCause(failureOf(exit));
+    expect(cause).toBeInstanceOf(HttpTimeoutError);
+    if (cause instanceof HttpTimeoutError) {
+      expect(cause.phase).toBe("body");
+      expect(cause.message).toContain("did not finish within 45 ms");
+      expect(cause.message).not.toContain("no body data");
+    }
+  });
+
+  test("HttpRequestTimeout around only the get still bounds the body read", async () => {
+    const hangBody = (() =>
+      Promise.resolve(
+        new Response(new ReadableStream<Uint8Array>({ pull() {} }), { status: 200 }),
+      )) as unknown as typeof fetch;
+    const exit = await Effect.runPromiseExit(
+      Effect.gen(function* () {
+        const client = yield* HttpClient.HttpClient;
+        // Provided around the request only; the stream read below runs
+        // outside it and must still inherit the captured body deadline.
+        const response = yield* client
+          .get("https://stall.test/captured-body")
+          .pipe(Effect.provideService(HttpRequestTimeout, { bodyIdleTimeoutMs: 30 }));
+        return yield* Stream.runDrain(response.stream);
+      }).pipe(Effect.provide(layerWith({ fetch: hangBody }))),
+    );
+    const cause = transportCause(failureOf(exit));
+    expect(cause).toBeInstanceOf(HttpTimeoutError);
+    if (cause instanceof HttpTimeoutError) expect(cause.phase).toBe("body");
   });
 });
