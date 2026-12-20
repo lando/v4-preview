@@ -45,6 +45,13 @@ export const CODEGEN_CATALOG = [
     workspace: "repo",
   },
   {
+    dependsOn: ["bundled-plugins", "bundled-recipes"],
+    id: "recipe-fixtures",
+    ownership: "derived",
+    script: "build-recipe-fixtures.ts",
+    workspace: "repo",
+  },
+  {
     // Imports every bundled plugin, including their mutagen and PHP msmtp pins and the
     // provider-image pins that `@lando/container-runtime` re-exports.
     // Without these edges pin generators and importers run in the same

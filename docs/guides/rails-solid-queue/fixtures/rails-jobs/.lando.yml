@@ -42,8 +42,8 @@ services:
     type: ruby:3.3
     webroot: public
   worker:
-    from: web
     command: bin/jobs
+    from: web
     restart: unless-stopped
 tooling:
   bundle:

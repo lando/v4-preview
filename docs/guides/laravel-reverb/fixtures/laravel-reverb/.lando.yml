@@ -1,3 +1,4 @@
+# yaml-language-server: $schema=https://lando.github.io/v4-preview/schemas/landofile.schema.json
 name: laravel-reverb
 primary: appserver
 recipe:
@@ -55,18 +56,18 @@ services:
       VITE_REVERB_SCHEME: "{{ services.reverb.scheme }}"
     type: node:22
   reverb:
-    type: "php:{{ recipe.php }}"
-    port: 8080
     command: "php artisan reverb:start --host=0.0.0.0 --port={{ service.port }}"
     depends_on:
       database:
         condition: service_healthy
+    port: 8080
     routes:
       - hostname: "ws.{{ app.name }}.{{ proxy.defaultDomain }}"
     scanner:
       path: /up
+    type: "php:{{ recipe.php }}"
   worker:
-    command: php artisan queue:listen
+    command: "php artisan queue:listen"
     depends_on:
       database:
         condition: service_healthy

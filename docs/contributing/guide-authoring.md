@@ -540,6 +540,44 @@ them locally, so finish these steps from the repository root before you push:
    bun run test:selection guide-fixtures
    ```
 
+## Derive a fixture from a recipe
+
+When a guide starts from `lando init --recipe <id>`, keep the fixture's
+`.lando.yml` derived from the bundled recipe instead of hand-copying init
+output. Put a `recipe-fixture.yml` spec beside it in
+`docs/guides/<guide-id>/fixtures/<name>/`:
+
+```yaml
+recipe: laravel
+name: laravel-reverb
+answers:
+  worker: true
+overlay:
+  services:
+    appserver:
+      environment:
+        APP_URL: "{{ services.appserver.url }}"
+    worker:
+      command: php artisan queue:listen
+      depends_on: !override
+        database:
+          condition: service_healthy
+```
+
+`recipe` names a bundled recipe, `name` is the app name for init, and
+`answers` maps option names to typed YAML values like the recipe's `--answer`
+flags. Omit `answers` when it is empty. `overlay` is a partial Landofile
+holding only the edits the guide tells readers to make after init; omit it
+when the fixture needs no edits. The overlay follows Landofile layer semantics:
+maps merge, scalars replace, and lists replace except schema-keyed lists. Use
+`!override` to replace an inherited value and `!reset` to delete an inherited key.
+
+Run `bun run codegen` after editing a spec or a bundled recipe, commit the
+regenerated `.lando.yml`, then update the golden corpus and run the fixture
+selection from [Register a new fixture](#register-a-new-fixture).
+`codegen:check` catches edits to the generated `.lando.yml`. `<UseFixture>`
+copies the Landofile but skips `recipe-fixture.yml`.
+
 ## Keep a code block and its fixture file identical
 
 A scenario often copies a fixture file that holds the same text as a code
