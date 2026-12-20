@@ -68,19 +68,70 @@ When you're done, `lando destroy --volumes` removes this example's containers an
 
 In an existing app, add only the `worker` block under `services`. Replace `web` with the name of your source service and the pipeline with your worker command. If Lando flags `services.worker.from`, point it directly at an existing service, not the worker itself or another service that uses `from`.
 
-Set `command` to a nonblank string for `sh -c`, as in the pipeline above, or a nonempty argument list such as `[node, worker.js]` to run without a shell. It replaces the whole process, including the image's entrypoint. The only other setting that changes how the worker runs is `restart`.
+Set `command` to a nonblank string for `sh -c`, as in the pipeline above, or a nonempty argument list such as `[node, worker.js]` to run without a shell. It replaces the whole process, including the image's entrypoint. `restart`, `stop_signal`, and `stop_grace_period` on the worker change how it runs or stops; every other service setting belongs on the source.
 
-When the source is a Lando service with `init` enabled, Lando [supervises the worker's command](./stop-cleanly.mdx#what-supervision-covers) the same way it supervises a command you set on the source. The worker stops with its source's `stop_signal` and `stop_grace_period`, so set them on the source service. The worker can't set its own.
+When the source is a Lando service with `init` enabled, Lando [supervises the worker's command](./stop-cleanly.mdx#what-supervision-covers) the same way it supervises a command you set on the source. Without its own setting, the worker stops with its source's `stop_signal` and `stop_grace_period`.
 
 Keep `environment` and `build` on the source service. The worker uses the same user, working directory and environment, including secrets, but its `LANDO_SERVICE_NAME` is `worker`. It joins the same networks without taking the source's aliases, ports, routes or health checks. If Lando warns about a shared setting, fix it on the source service, even if you started only the worker.
 
-Sharing a dependency directory like `node_modules` doesn't install packages or repeat the source's `build.app` steps. If a module is missing, run your project's usual install in the source service. Starting the worker before its source still prepares any fresh shared volumes—including dependency shadows, data trees, and shared package caches—with the source service's permissions, so you don't need to start the source service first.
+Sharing a dependency directory like `node_modules` doesn't install packages or repeat the source's `build.app` steps. If a module is missing, run your project's usual install in the source service. Starting the worker before its source still prepares any fresh shared volumes, including dependency shadows, data trees, and shared package caches, with the source service's permissions, so you don't need to start the source service first.
 
 You can't derive a worker from a service with [`build.prepare` steps](./build-steps.mdx). The [preparation job is tied to the original service](https://github.com/lando/v4-preview/issues/3593). If the setup only changes the image, move it to `build.artifact`. If it needs your project mounted, define the worker as a separate service with its own setup instead of using `from`.
 
 For a Rails job runner, see [Run Solid Queue](../recipes/rails-solid-queue.mdx). For a Node queue worker, see [Run a BullMQ worker on Node](./node-bullmq-worker.mdx).
 
+## Give the worker its own stop settings
+
+Set `stop_signal`, `stop_grace_period`, or both on the worker when its jobs need different shutdown settings from the source. Each field you set on the worker wins, and a field you leave unset still comes from the source.
+
+```yaml fixture="worker-stop-settings/.lando.yml"
+name: worker-stop-settings
+primary: web
+services:
+  web:
+    type: "node:22"
+    endpoints: []
+    stop_signal: SIGINT
+    stop_grace_period: 5s
+  worker:
+    from: web
+    command: [node, worker.js]
+    stop_grace_period: 30s
+```
+
+Here `worker` stops with `SIGINT` from `web` and gets 30 seconds instead of `web`'s 5 seconds. Run `lando info --create-config --format=json` to check the `stop` settings the worker's container will use.
+
 <Guide>
+  <Scenario id="worker-stop-settings" render>
+    <Step name="scaffold">
+      <UseFixture name="worker-stop-settings" />
+    </Step>
+    <Step name="inspect-stop">
+      <Verify command={`lando info --create-config --format=json --jq '.result.services[] | select(.service == "worker") | .createConfig.stop | "\\(.signal) \\(.gracePeriodSeconds) \\(.enforcedBy)"'`} expect={{ stdout: "SIGINT 30 lando-service-run\n" }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+    </Step>
+  </Scenario>
+
+  <Scenario id="worker-stop-errors" render={false} reason="Locate an invalid stop setting at the worker when it sets its own, and at the source when it inherits it">
+    <Step name="scaffold">
+      <UseFixture name="alert-worker" />
+    </Step>
+    <Step name="worker-stop">
+      <Run command="lando app:config:set services.worker.stop_signal BANANA" />
+      <Verify command={`lando app:config:lint --format=json --jq '.result.violations[] | select(.rule == "landofile.validation" and .path[2] == "stop_signal") | .path | join(".")'`} expectExit={1} expect={{ stdout: "services.worker.stop_signal\n" }} />
+      <Run command="lando app:config unset services.worker.stop_signal" />
+    </Step>
+    <Step name="source-stop">
+      <Run command="lando app:config:set services.web.stop_signal BANANA" />
+      <Verify command={`lando app:config:lint --format=json --jq '.result.violations[] | select(.rule == "landofile.validation" and .path[2] == "stop_signal") | .path | join(".")'`} expectExit={1} expect={{ stdout: "services.web.stop_signal\n" }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+    </Step>
+  </Scenario>
+
   <Scenario id="worker-config" render={false} reason="Check the source reference and the worker's planned Node dependency volume before starting either service">
     <Step name="inspect-worker">
       <UseFixture name="alert-worker" />
@@ -91,13 +142,6 @@ For a Rails job runner, see [Run Solid Queue](../recipes/rails-solid-queue.mdx).
     <Hidden reason="Reject a non-string source at the field the author needs to fix">
       <Step name="invalid-source">
         <Verify command={`lando app:config set services.worker.from true --type yaml --dry-run --jq '.error.issues[0].path | join(".")'`} expectExit={1} expect={{ stdout: "services.worker.from\n" }} />
-      </Step>
-    </Hidden>
-    <Hidden reason="Supervise the worker command with the stop settings it inherits from its source">
-      <Step name="inherited-stop">
-        <Verify command={`lando app:config set services.worker.stop_grace_period 30s --dry-run --jq '.error.issues[0] | .reason + " " + (.path | join("."))'`} expectExit={1} expect={{ stdout: "derived-service.override services.worker.stop_grace_period\n" }} />
-        <Run command="lando app:config:set services.web.stop_grace_period 30s" />
-        <Verify command={`lando info --create-config --jq '.result.services[] | select(.service == "worker") | .createConfig | "\\(.entrypointSource) \\(.stop.signal) \\(.stop.gracePeriodSeconds) \\(.stop.enforcedBy)"'`} expect={{ stdout: "supervised SIGTERM 30 lando-service-run\n" }} />
       </Step>
     </Hidden>
     <Hidden reason="Report inherited settings once at their editable paths, even on a worker-only start">

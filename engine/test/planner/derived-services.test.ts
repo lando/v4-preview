@@ -2,9 +2,11 @@ import { expect, test } from "bun:test";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { COMMAND_SUPERVISION_EXTENSION_KEY } from "@lando/container-runtime/command-supervision";
+import { createConfigFingerprint } from "@lando/container-runtime/create-fingerprint";
 import { DEPENDENCY_ENVIRONMENT_EXTENSION_KEY, ServiceName, clonedServiceParent } from "@lando/sdk/schema";
 import { TestFileSyncEngine, TestRuntimeProvider } from "@lando/sdk/test";
-import { Effect, Layer } from "effect";
+import { Effect, Layer, Result } from "effect";
 import { selectRebuildPlan } from "../../src/operations/service-selection.ts";
 import { serviceFeatureBuildSteps, serviceFeatureExtension } from "../../src/planner/extensions.ts";
 import * as Registry from "../../src/plugins/registry.ts";
@@ -210,6 +212,31 @@ test("checks an authored restart override against the chosen provider", async ()
     ),
   );
   expect(result).toMatchObject({ _tag: "CapabilityError", service: worker, key: "restart" });
+});
+
+test("an unsupervised worker recreates when its stop settings change", async () => {
+  const planWorker = (stop_grace_period: string) =>
+    plan(
+      {
+        web: { image: "alpine:3.22", init: false, command: ["sleep", "60"] },
+        worker: { from: "web", command: ["sleep", "60"], stop_grace_period },
+      },
+      {
+        ...TestRuntimeProvider.capabilities,
+        composeSpec: "native",
+        composeKnobs: { supported: ["stop_signal", "stop_grace_period"] },
+      },
+    );
+  const fingerprintOf = (app: Parameters<typeof createConfigFingerprint>[0]) => {
+    const service = app.services[worker];
+    if (service === undefined) throw new TypeError("Missing planned worker");
+    return Result.getOrThrow(createConfigFingerprint(app, service, {}));
+  };
+  const first = await Effect.runPromise(planWorker("30s"));
+  const second = await Effect.runPromise(planWorker("45s"));
+  expect(first.services[worker]?.extensions[COMMAND_SUPERVISION_EXTENSION_KEY]).toBeUndefined();
+  expect(first.services[worker]?.extensions.compose).toMatchObject({ stop_grace_period: 30 });
+  expect(fingerprintOf(first)).not.toBe(fingerprintOf(second));
 });
 
 test("selected rebuild closes over shared prerequisites but never adds the other service", async () => {

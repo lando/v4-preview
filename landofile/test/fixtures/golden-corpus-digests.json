@@ -683,6 +683,10 @@
       "digest": "9152590d47fe247d69dd31e87ae961b55624e128d6a7b20e6b4fa57321df46ca"
     },
     {
+      "fixture": "docs/guides/derived-services/fixtures/worker-stop-settings",
+      "digest": "cab20b51c62f5c5f9887ef8ad66dbe476b91bbc16371eca987143993ed3599aa"
+    },
+    {
       "fixture": "docs/guides/desktop/fixtures/desktop-demo",
       "digest": "32101488d7e2bd11f904528f11449d0ab4359f09d0995e16c25e5f7b4d940599"
     },

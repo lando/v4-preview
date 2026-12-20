@@ -1,7 +1,7 @@
 import type { ProviderCapabilities, ServiceConfig, ServicePlan } from "@lando/sdk/schema";
 import { ComposeServiceKnobKey, clonedServiceParent } from "@lando/sdk/schema";
 import { Predicate } from "effect";
-import { derivedServiceSource } from "../planner/derived-source.ts";
+import { derivedServiceSource, derivedStopFieldAuthored } from "../planner/derived-source.ts";
 
 export type ComposeKnobUse = {
   readonly service: string;
@@ -83,7 +83,10 @@ export const collectComposeKnobs = (
             ? usesDeviceReservation(resources)
             : compose[key] !== undefined;
       if (!used) continue;
+      const authoredStopField =
+        (key === "stop_signal" || key === "stop_grace_period") && derivedStopFieldAuthored(servicePlan, key);
       const inherited =
+        !authoredStopField &&
         source !== undefined &&
         Predicate.isObject(sourceCompose) &&
         knobValue(sourceCompose, key) === knobValue(compose, key);
