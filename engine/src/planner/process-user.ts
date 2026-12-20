@@ -62,19 +62,19 @@ export const resolveServiceProcessUser = (input: {
 };
 
 /** Whether the service runs a process the author or a clone asked for. */
-export const isAuthoredProcess = (input: {
-  readonly draft: Pick<PlannedServiceDraft["draft"], "command" | "entrypoint">;
-  readonly authoredCommand: PlannedServiceDraft["authoredCommand"];
-  readonly derivedFrom: string | undefined;
-  readonly clonedFrom: string | undefined;
-}): boolean => {
-  const command = input.authoredCommand;
+export const isAuthoredProcess = (
+  draft: Pick<PlannedServiceDraft["draft"], "command" | "entrypoint">,
+  authoredCommand: PlannedServiceDraft["authoredCommand"],
+  derivedFrom: string | undefined,
+  clonedFrom: string | undefined,
+): boolean => {
+  const command = authoredCommand;
   return (
-    input.derivedFrom !== undefined ||
-    input.clonedFrom !== undefined ||
+    derivedFrom !== undefined ||
+    clonedFrom !== undefined ||
     (command !== undefined &&
       command.argv !== undefined &&
       command.argv.length > 0 &&
-      sameServiceCommand(command.argv, input.draft[command.runsAs]))
+      sameServiceCommand(command.argv, draft[command.runsAs]))
   );
 };
