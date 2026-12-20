@@ -97,5 +97,5 @@ picks up from here: [edit code and reload](../../../docs/guides/recipes/wordpres
 [run your PHPUnit tests](../../../docs/guides/recipes/wordpress-plugin-workflow.mdx#run-the-phpunit-tests),
 and [apply Composer, WordPress version, slug, or database changes](../../../docs/guides/recipes/wordpress-plugin-workflow.mdx#apply-a-change).
 
-`lando destroy -y` removes the app containers and networks and keeps its named
+`lando destroy --keep-data` removes containers and networks but keeps named data
 volumes, including the WordPress site at `/app`.

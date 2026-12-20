@@ -110,7 +110,7 @@ export const stopMissingRootStart = Effect.fnUntraced(function* (
           engineId: pending.engineId,
           sessionRef: pending.appId,
           message: "The applied app or provider differs from the pending file-sync journal.",
-          remediation: `Restore the app folder or run \`lando destroy --root ${shellArg(root)}\`.`,
+          remediation: `Restore the app folder or run \`lando destroy --root ${shellArg(root)} --keep-data\`.`,
         }),
       );
     }

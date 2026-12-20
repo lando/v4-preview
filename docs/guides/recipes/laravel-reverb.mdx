@@ -262,10 +262,10 @@ If nothing arrives within 60 seconds, the script exits 1. Check `lando logs -s w
 
 ## Tear down
 
-This removes containers and networks. Volumes stay unless you pass `--volumes` or `--purge`; those flags delete data.
+Use `--keep-data` to remove containers and networks without deleting the app's named data volumes.
 
 ```sh
-lando destroy -y
+lando destroy --keep-data
 ```
 
 <Guide>

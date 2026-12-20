@@ -1425,7 +1425,7 @@ describe("hostEvents runtime", () => {
     expect(error._tag).toBe("LandofileEventStepFailedError");
     if (error._tag !== "LandofileEventStepFailedError") throw error;
     expect(error.outputTail).toContain("unix:///first/podman.sock");
-    expect(error.remediation).toContain("lando destroy --provider=test --yes");
+    expect(error.remediation).toContain("lando destroy --provider=test --keep-data --yes");
     expect(inspected).toEqual([]);
     expect(invocations).toEqual([]);
   });

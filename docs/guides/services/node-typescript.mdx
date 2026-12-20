@@ -273,10 +273,10 @@ monorepo.
   </Scenario>
 </Guide>
 
-When you're finished, `lando destroy -y` removes the app containers and app-owned networks. Data volumes stay unless you pass `--volumes` or `--purge`. Add `--purge-caches` to remove cache volumes and the built images Lando otherwise keeps for reuse. Lando reports and keeps shared caches that are still in use. None of those flags deletes your source files.
+When you're finished, `lando destroy --keep-data` removes the app containers and app-owned networks. Without `--keep-data`, Lando deletes the app's data volumes. Add `--purge-caches` to remove cache volumes and the built images Lando otherwise keeps for reuse. Lando reports and keeps shared caches that are still in use. None of those flags deletes your source files.
 
 ```sh
-lando destroy -y
+lando destroy --keep-data
 ```
 
 ## Keep developing with Node

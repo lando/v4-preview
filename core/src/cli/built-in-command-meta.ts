@@ -402,7 +402,7 @@ const RAW_BUILT_IN_COMMAND_META = [
   {
     id: "app:destroy",
     namespace: "app",
-    summary: "Destroy the current Lando app (preserves named volumes unless --purge or --volumes).",
+    summary: "Destroy the current Lando app and its data volumes, including databases.",
     bootstrap: "app",
     topLevelAlias: true,
     helpGroup: "common",
@@ -413,13 +413,16 @@ const RAW_BUILT_IN_COMMAND_META = [
       root: Flags.string({
         description: "Clean up an app whose folder no longer exists, using the path lando doctor prints.",
       }),
+      "keep-data": Flags.boolean({
+        description: "Keep named data volumes. Cannot be combined with --volumes or --purge.",
+        default: false,
+      }),
       volumes: Flags.boolean({
-        description: "Also remove app/service-scoped storage volumes.",
+        description: "Explicitly remove app and service data volumes (already the default).",
         default: false,
       }),
       purge: Flags.boolean({
-        description:
-          "Also remove app/service-scoped storage volumes and this folder's snapshots, including provider-stored data.",
+        description: "Also delete this folder's snapshots, including provider-stored data.",
         default: false,
       }),
       "purge-caches": Flags.boolean({

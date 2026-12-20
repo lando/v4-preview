@@ -116,7 +116,7 @@ export const validateForgetEngines = (
     const commands = unattributable.flatMap((record) =>
       record.appRoots.map(
         (root) =>
-          `\`lando destroy --provider=${record.providerId} --yes\` from ${root}, or \`lando destroy --root ${root} --provider=${record.providerId} --yes\` if that folder is gone`,
+          `\`lando destroy --provider=${record.providerId} --keep-data --yes\` from ${root}, or \`lando destroy --root ${root} --provider=${record.providerId} --keep-data --yes\` if that folder is gone`,
       ),
     );
     return Effect.fail(

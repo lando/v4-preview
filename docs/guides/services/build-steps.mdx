@@ -194,7 +194,7 @@ A service's `environment`, `command`, `entrypoint`, working directory, and mount
 
 The files in the build context are build inputs. When the context is the app folder, the Landofile is inside it, so editing the Landofile builds the image again. To keep unrelated files out of the build, point the build's `context` at a subfolder or list them in a `.dockerignore`, as you would for any Docker build.
 
-`lando destroy` keeps the newest image of each built service for up to seven days, so a `lando start` in that window reuses it without building. `lando destroy --purge-caches` removes those images right away. See [Tear down](../cli/everyday-commands.mdx#tear-down).
+`lando destroy` keeps the newest image of each built service for up to seven days, so a `lando start` in that window reuses it without building. `lando destroy --keep-data --purge-caches` removes those images right away. See [Tear down](../cli/everyday-commands.mdx#tear-down).
 
 A `build.app` step did its work inside one container, so its result counts only for that container. `lando start` can reuse it only if Lando recorded exit code `0`. A result without a recorded exit code is not reusable, even if the container stayed. For a step with a recorded success:
 

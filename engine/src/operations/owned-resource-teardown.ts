@@ -42,8 +42,8 @@ const existsCommand = (
   providerId: ProviderId,
   folderExists: boolean | undefined,
 ): string => {
-  const fromFolder = `From ${root}, run \`lando destroy --provider=${providerId} --yes\``;
-  const fromRoot = `run \`lando destroy --root ${root} --provider=${providerId} --yes\``;
+  const fromFolder = `From ${root}, run \`lando destroy --provider=${providerId} --keep-data --yes\``;
+  const fromRoot = `run \`lando destroy --root ${root} --provider=${providerId} --keep-data --yes\``;
   if (folderExists === true) return fromFolder;
   if (folderExists === false) return `If that folder is gone, ${fromRoot}`;
   return `${fromFolder}, or ${fromRoot} if that folder is gone`;

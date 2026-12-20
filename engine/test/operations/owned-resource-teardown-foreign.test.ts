@@ -287,7 +287,7 @@ test("a plain destroy on a mixed root cleans here and keeps the foreign group", 
 });
 
 test.each([
-  { kind: "user" as const, command: "lando destroy --provider=test --yes" },
+  { kind: "user" as const, command: "lando destroy --provider=test --keep-data --yes" },
   { kind: "global" as const, command: "lando global:destroy --provider=test --yes" },
   { kind: "scratch" as const, command: "lando scratch:destroy scratch-one --keep-volumes --yes" },
 ])("a $kind refusal names the command that reaches that owner", async ({ kind, command }) => {
@@ -311,7 +311,7 @@ test("a refusal with no known owner names the root form, which works for any own
     ),
   );
   expect((failure as { readonly remediation: string }).remediation).toContain(
-    `\`lando destroy --root ${root} --provider=test --yes\``,
+    `\`lando destroy --root ${root} --provider=test --keep-data --yes\``,
   );
 });
 

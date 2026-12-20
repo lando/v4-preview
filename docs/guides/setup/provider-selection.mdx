@@ -233,7 +233,7 @@ Setup refuses with `AppPlacementError` and lists running apps, including scratch
 3. Read setup's list of user apps still applied on the old provider. From each app directory, retire the old realization and start on the new provider:
 
 ```sh
-lando destroy --provider=lando --yes
+lando destroy --provider=lando --keep-data
 lando start
 lando info --format=json
 ```
@@ -252,15 +252,15 @@ lando setup --provider=lando
 Changing the default never moves an applied app or copies its data. Export any data you need before retiring the old copy. When `lando start` fails with `AppPlacementError`, run the following from the app directory, replacing `lando` in `--provider=lando` with the old provider named by the error:
 
 ```sh
-lando destroy --provider=lando --yes
+lando destroy --provider=lando --keep-data
 lando start
 ```
 
-Data volumes stay on the old provider; they are not copied.
+`--keep-data` leaves data volumes on the old provider; it doesn't copy them. Without that flag, `lando destroy` deletes them.
 
-If older starts left copies on two providers, retire the unwanted copy with `lando destroy --provider=<id> --yes`. Without that explicit selection, ambiguous cleanup fails closed. The global app has the same escape hatch: `lando global:destroy --provider=<id> --yes`.
+If older starts left copies on two providers, retire the unwanted copy with `lando destroy --provider=<id> --keep-data`. Without that explicit selection, ambiguous cleanup fails closed. The global app has the same escape hatch: `lando global:destroy --provider=<id> --yes`.
 
-Two Docker contexts can also point to different engines. If Lando reports different engines, restore the original connection with `docker context use <name>` or `DOCKER_HOST` to keep using that copy. If the original engine is gone, run `lando destroy --provider=docker --yes` from the app directory, or `lando global:destroy --provider=docker --yes` for the global app. Explicit destroy cleans up the app on the **currently connected** engine and forgets every other engine's records for it, with a warning that names what may remain there. It does not connect to the old engine or remove anything left there. A plain `lando destroy` never forgets: it refuses while only another engine holds the app, and on a root both engines recorded it cleans the connected engine's leftovers and reports the rest as kept. Records an earlier engine holds stay attributed to it, so a sweep never reports them absent. `lando uninstall --purge` lists them and refuses until you reconnect or waive them; see [Uninstall and purge](./uninstall-and-purge.mdx#forget-an-engine-you-no-longer-have).
+Two Docker contexts can also point to different engines. If Lando reports different engines, restore the original connection with `docker context use <name>` or `DOCKER_HOST` to keep using that copy. If the original engine is gone, run `lando destroy --provider=docker --keep-data` from the app directory, or `lando global:destroy --provider=docker --yes` for the global app. Explicit destroy cleans up the app on the **currently connected** engine and forgets every other engine's records for it, with a warning that names what may remain there. It does not connect to the old engine or remove anything left there. A plain `lando destroy` never forgets: it refuses while only another engine holds the app, and on a root both engines recorded it cleans the connected engine's leftovers and reports the rest as kept. Records an earlier engine holds stay attributed to it, so a sweep never reports them absent. `lando uninstall --purge` lists them and refuses until you reconnect or waive them; see [Uninstall and purge](./uninstall-and-purge.mdx#forget-an-engine-you-no-longer-have).
 
 ## Know which commands refuse a different engine
 
@@ -274,7 +274,7 @@ Lando records the engine that holds an app's containers, so replacing the connec
 
 `lando poweroff` does not fail on that app. It skips it, reports why, and powers off the rest.
 
-Restore the original connection to keep using that copy. If the old engine is gone, run the explicit destroy the error names, such as `lando destroy --provider=docker --yes`, to drop Lando's record. Anything left on the old engine stays there.
+Restore the original connection to keep using that copy. If the old engine is gone, run the explicit destroy the error names, such as `lando destroy --provider=docker --keep-data`, to drop Lando's record. Anything left on the old engine stays there.
 
 ## Recover a recreated data volume
 

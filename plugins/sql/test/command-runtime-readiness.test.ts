@@ -183,7 +183,7 @@ test.each(["readiness", "protected receipt", "foreign engine"] as const)(
         failure: {
           _tag: "AppPlacementError",
           message: expect.stringContaining("unix:///first/podman.sock"),
-          remediation: expect.stringContaining("lando destroy --provider=test --yes"),
+          remediation: expect.stringContaining("lando destroy --provider=test --keep-data --yes"),
         },
       });
       expect(observed).toEqual([]);

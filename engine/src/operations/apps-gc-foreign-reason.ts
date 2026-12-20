@@ -22,11 +22,11 @@ export const foreignRootReason = (
     const foreignOnly = byProvider.get(id);
     const effect =
       foreignOnly === undefined
-        ? `removes this engine's leftovers for ${id}`
+        ? `removes this engine's leftovers for ${id} while keeping named data volumes`
         : foreignOnly
           ? `forgets ${id}'s records; nothing is removed on that engine`
-          : `removes this engine's leftovers and forgets the other engine's records for ${id}, which removes nothing on that engine`;
-    return `${index + 1}) \`lando destroy --root ${record.root} --provider=${id} --yes\` (${effect})`;
+          : `removes this engine's leftovers except named data volumes and forgets the other engine's records for ${id}, which removes nothing on that engine`;
+    return `${index + 1}) \`lando destroy --root ${record.root} --provider=${id} --keep-data --yes\` (${effect})`;
   });
   const stepText = steps.join("; ");
   const engineText = [...engines].join(", ");

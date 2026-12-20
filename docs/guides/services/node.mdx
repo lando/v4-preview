@@ -573,7 +573,7 @@ Otherwise, pnpm falls back to its own settings. Yarn keeps its own cache in
 the service home.
 
 The shared cache survives rebuilds and ordinary `lando destroy` runs.
-`lando destroy --purge-caches` destroys the current app and can remove its
+`lando destroy --keep-data --purge-caches` tears down the app but keeps its data volumes. It can remove its
 other shared caches too, even those another app created. Lando skips volumes
 that another container still references, even if that container is stopped.
 After a purge, apps may need to download packages again.

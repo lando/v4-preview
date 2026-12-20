@@ -45,7 +45,7 @@ test.each([
           expect(failure.value._tag).toBe(tag);
           expect(failure.value.message).toContain(`Mutagen app "cms" cannot ${edge} while completed`);
           expect(failure.value.message).toContain(`to ${to}.`);
-          expect(failure.value.message).toContain("lando destroy");
+          expect(failure.value.message).toContain("lando destroy --keep-data");
           expect(failure.value.message).toContain("lando start");
         }
       }

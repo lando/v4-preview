@@ -14,7 +14,7 @@ lando start
 lando info
 ```
 
-Use the URLs and connection details from `lando info` to reach your services. When you finish working, use `lando stop` to stop the app; its containers and named volumes stay, and the next `lando start` picks up where you left off. Use `lando destroy` only when you want to remove its containers and networks.
+Use the URLs and connection details from `lando info` to reach your services. When you finish working, use `lando stop` to stop the app; its containers and named volumes stay, and the next `lando start` picks up where you left off. To remove containers and networks but keep your database, use `lando destroy --keep-data`. Plain `lando destroy` deletes the app's named data volumes too.
 
 ## Everyday commands
 
@@ -31,7 +31,7 @@ Use the URLs and connection details from `lando info` to reach your services. Wh
 | `lando storage:list` | Show each service's volumes, what a reset would replace, and the app's volumes the Landofile no longer uses. Read-only; never starts the runtime. Alias of `app:storage:list`. |
 | `lando storage:reset -s <service>` | Delete the selected service's resettable volumes without a snapshot and start it on fresh storage. Asks first. Use `--path` to target a container mount path. Alias of `app:storage:reset`. |
 | `lando storage:prune` | Delete this app's volumes that no service in the Landofile mounts, without a snapshot. Asks before deleting anything, removes leftover containers of services the Landofile no longer defines, and keeps any volume another container still holds. See [Remove volumes your Landofile no longer uses](./storage.mdx#remove-volumes-your-landofile-no-longer-uses). Alias of `app:storage:prune`. |
-| `lando destroy -y` | Remove this app's containers and networks. Named volumes stay unless you pass `--volumes` or `--purge`. Alias of `app:destroy`. |
+| `lando destroy` | Remove this app's containers, networks, and named data volumes, including databases. Pass `--keep-data` to keep those volumes. Alias of `app:destroy`. |
 | `lando doctor` | Report setup, provider, proxy, and cert health. Alias of `meta:doctor`. |
 | `lando poweroff -y` | Stop every Lando app on this host. Alias of `apps:poweroff`. |
 | `lando list` | List apps belonging to this Lando data root. Alias of `apps:list`. |
@@ -135,7 +135,7 @@ Fix the reported error, then run `lando start`. It converges rather than startin
 
 When the reported error is a failed build step, it includes the last lines of that step's output. Run `lando logs --build` to print the full output of the app's most recent build, or `lando logs --build --service <service>` for one service. Fix the step, then run `lando start`; see [Recover from a failed build step](../services/php-build-failures.mdx).
 
-If you'd rather shut the half-started app down, `lando stop` does that and `lando destroy` removes it; add `--volumes` to drop data volumes too.
+To shut the half-started app down, run `lando stop`. To remove its containers and networks without deleting named data volumes, run `lando destroy --keep-data`.
 
 Start, restart, and rebuild wait for every affected service's effective readiness before reporting success or running post-start steps. Authored `readiness:` controls the lifecycle gate; `healthcheck:` controls ongoing native health independently. Omitted readiness preserves a type's contributed check, such as MongoDB's stronger protocol ping, otherwise it falls back to native health. `readiness: false` blocks that fallback; `healthcheck: false` disables only native monitoring. Longer waits show readiness progress. The summary reports `ready` after a command gate passes, `running` without one, and `completed` for a successful `service_completed_successfully` dependency target. Readiness probes immediately; the start period is a grace period for failures, not a mandatory sleep. `lando info` observes state and configuration without rerunning probes or proving the last readiness gate.
 
@@ -192,7 +192,7 @@ Two different Lando builds that share the same data root do not always wait on e
 
 Different apps don't wait on each other's app locks. If they share a package cache such as Composer's `lando-cache-composer`, their hooks and image builds can run at the same time, even before the cache exists. The only start phase that locks the cache is the one that creates or starts containers. Apps take turns in that phase when the cache is new, or whenever they use Docker. With Lando's managed provider or Podman, they can share that phase once the cache exists.
 
-`lando stop` and `lando destroy` without `--purge-caches` don't lock the shared cache. `lando destroy --purge-caches` works from any app that uses the cache, even if another app created it. It waits for that container startup phase to finish and removes the cache when no container is using it. If another container still uses it, or Lando can't confirm the volume is its shared cache, Lando keeps it, says why, and finishes the rest of the teardown.
+`lando stop` and `lando destroy` without `--purge-caches` don't lock the shared cache. `lando destroy --keep-data --purge-caches` works from any app that uses the cache, even if another app created it. It waits for that container startup phase to finish and removes the cache when no container is using it. If another container still uses it, or Lando can't confirm the volume is its shared cache, Lando keeps it, says why, and finishes the rest of the teardown.
 
 The operating system releases a lock when the command holding it exits, even if it was killed or the machine crashed, so a killed command never leaves a lock held and there's nothing to delete. Lando needs its data directory on a local disk for this; on a filesystem that can't hold locks, it stops with an error that says so.
 
@@ -202,10 +202,11 @@ A `lando` command that a running mutation starts for the same app, such as a chi
 
 ## Tear down
 
-`destroy` deletes this app's containers and networks. Named volumes stay unless you pass `--volumes` or `--purge`.
-Run it again with `--volumes` when you want those named volumes gone; Lando removes them from what the provider
-still holds, and reports `unchanged` when there is nothing left to remove.
-`lando info` keeps working after a plain `destroy`: it lists each service as `stopped` with the volumes Lando kept.
+**`lando destroy` deletes the named data volumes owned by the app and its services, including databases**, along with the containers and app-owned networks. Back up anything you need first. `--volumes` explicitly requests the same deletion. `-y` skips confirmation, not deletion.
+
+To keep the data volumes, run `lando destroy --keep-data`. You can't combine `--keep-data` with `--volumes` or `--purge`.
+`lando info` then lists each service as `stopped` with the volumes Lando kept.
+If you later decide to delete those volumes, run `lando destroy` again. Lando reports `unchanged` when there's nothing left to remove.
 See [Tear down](../tutorial/app-lifecycle.mdx#tear-down).
 
 To replace one service's data volumes without tearing down the app, use `lando storage:reset -s <service>` instead. Lando takes no snapshot, so export any data you need first. See [Reset service storage](./storage.mdx).
@@ -226,11 +227,11 @@ With `--format=json`, read `result.builtImages`. `removed` counts the images rem
 
 Snapshots stay with plain `destroy` and `--volumes`. **`--purge` also deletes this folder's catalogued snapshots and their provider-stored data**, even when an earlier destroy left only ownership inventory. Selection uses the volume owner's canonical app root, not the app name, so another worktree's snapshots stay untouched. Native data is removed through the provider that recorded each snapshot; a failed deletion leaves its catalog entry available for retry.
 
-```sh
-lando destroy -y
-```
+Cache cleanup is independent of data and snapshot deletion. To remove caches and built images during teardown while keeping your database, run:
 
-`-y` skips the confirmation prompt.
+```sh
+lando destroy --keep-data --purge-caches
+```
 
 `pre-destroy` fires before anything is removed, and `post-destroy` only after everything, leftovers included, is gone. Destroy also runs your stop steps, as `restart` and `rebuild` do: `pre-stop` after `pre-destroy`, and `post-stop` before `post-destroy`. Earlier Lando 4 versions ran no stop steps on destroy, so a step listed under both `pre-stop` and `pre-destroy` now runs twice. When Lando finds no trace of the app, destroy reports `unchanged` and fires none of them.
 
@@ -295,11 +296,11 @@ lando apps:gc --prune --approve <token>
 `lando doctor` points missing-folder findings at this command. To clean up just
 one root, use its old path:
 `--root` refuses folders that still exist; run `lando destroy` from inside those
-folders instead. `--volumes` deletes the app's retained data, so use it only when
-you no longer need that data.
+folders instead. Unlike `apps:gc --prune`, `destroy --root` deletes the app's
+retained data by default. To keep it, use:
 
 ```sh
-lando destroy --root <path> --volumes
+lando destroy --root <path> --keep-data
 ```
 
 `poweroff` reaches beyond this app. Run it only when you mean to stop every app. It stops each app at its recorded root through the same lifecycle as `lando stop`, skips apps whose containers have already exited, and keeps a stopped app's named volumes. `--keep-global` leaves shared host services such as the proxy up. `--keep-scratch` leaves scratch apps up. Either keep flag also leaves the managed runtime service running. If one app fails, the others still stop and the command reports every failure; the global app and runtime stay available for recovery. The next `lando start` brings back the global services that app uses, including Traefik and the SSH agent sidecar.

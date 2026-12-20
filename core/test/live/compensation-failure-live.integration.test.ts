@@ -166,8 +166,7 @@ test.skipIf(target === undefined)(
         "lando logs",
         "lando start",
         "lando stop",
-        "lando destroy",
-        "--volumes",
+        "lando destroy --keep-data",
       ]) {
         expect(trailingWarning).toContain(command);
       }

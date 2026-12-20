@@ -78,7 +78,7 @@ test("a record that names another engine is refused with both endpoints", () => 
   expect(mismatch?._tag).toBe("AppPlacementError");
   expect(mismatch?.message).toContain("unix:///first/podman.sock");
   expect(mismatch?.message).toContain("unix:///second/podman.sock");
-  expect(mismatch?.remediation).toContain("lando destroy --provider=podman --yes");
+  expect(mismatch?.remediation).toContain("lando destroy --provider=podman --keep-data --yes");
   expect(mismatch?.remediation).toContain("DOCKER_HOST");
 });
 
@@ -112,7 +112,7 @@ test("records without identity and providers without one are never judged", () =
 
 test("a refusal names the command that retires each app kind", () => {
   expect(destroyCommand({ kind: "user", id: AppId.make("web") }, ProviderId.make("podman"))).toBe(
-    "lando destroy --provider=podman --yes",
+    "lando destroy --provider=podman --keep-data --yes",
   );
   expect(destroyCommand({ kind: "global", id: AppId.make("global") }, ProviderId.make("podman"))).toBe(
     "lando global:destroy --provider=podman --yes",

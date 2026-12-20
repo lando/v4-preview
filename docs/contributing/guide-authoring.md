@@ -129,8 +129,9 @@ What each part does:
   table output, because the table wraps at terminal width.
 - `<Cleanup />` marks a step to run once after the scenario's other steps, even
   on failure or interruption. Keep it in every scenario that creates an app.
-  For `layer="e2e"`, put `lando destroy -y --volumes` or `lando destroy -y --purge`
-  in the same step.
+  For `layer="e2e"`, put `lando destroy -y` in the same step. `--volumes`
+  makes the default deletion explicit. Use `--purge` to remove snapshots too.
+  The linter rejects `--keep-data` because retained volumes can block the next run.
 - Write `expect={{ ... }}` with literals, arrays, and plain objects only. The
   compiler evaluates the prop without running it, so a variable, a function
   call, or a template with `${}` fails the guide build. Either quote style works.
