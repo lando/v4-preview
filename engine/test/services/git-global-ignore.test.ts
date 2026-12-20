@@ -408,6 +408,25 @@ describe.skipIf(!Bun.which("git"))("Git global ignore", () => {
     });
   });
 
+  test("does not offer relocation when the config that names an in-tree ignore file is in that tree", async () => {
+    const repo = join(home, "repo");
+    const ignore = join(repo, "ignore");
+    await mkdir(repo);
+    initRepo(repo);
+    await writeFile(ignore, "*.log\n");
+    await writeFile(join(repo, "settings"), "[core]\nexcludesFile = ~/repo/ignore\n");
+    await writeFile(join(home, ".gitconfig"), "[include]\npath = ~/repo/settings\n");
+
+    expect(await inspect()).toMatchObject({
+      status: "unsafe",
+      reason: "inside-git-worktree",
+      path: await realpath(repo),
+      workTreeKind: "work tree",
+      workTreeRelocatable: false,
+      targetPath: await realpath(ignore),
+    });
+  });
+
   test.skipIf(process.platform === "win32")(
     "reports a config file Git reads inside a work tree as the config source",
     async () => {

@@ -441,6 +441,7 @@ const workTreeRefusal = Effect.fnUntraced(function* (
   path: string,
   probe: ExcludesProbeHost,
   origin?: string,
+  configInWorkTree = false,
 ): Effect.fn.Return<GitIgnoreUnsafeError | undefined> {
   const directory = yield* Effect.promise(() => nearestExistingPhysicalParent(path));
   if (directory === undefined) return undefined;
@@ -453,9 +454,11 @@ const workTreeRefusal = Effect.fnUntraced(function* (
   const configSource =
     origin === undefined ? undefined : yield* Effect.promise(() => realpath(origin).catch(() => origin));
   const relocatable =
-    found.status === "inside" && origin === undefined
-      ? yield* Effect.promise(() => workTreeRelocatable(found.root, probe.environment))
-      : undefined;
+    found.status !== "inside" || origin !== undefined
+      ? undefined
+      : configInWorkTree
+        ? false
+        : yield* Effect.promise(() => workTreeRelocatable(found.root, probe.environment));
   return new GitIgnoreUnsafeError({
     reason: "inside-git-worktree",
     path: reported,
@@ -468,11 +471,17 @@ const workTreeRefusal = Effect.fnUntraced(function* (
 
 /** Proof before any write: Git work-tree boundary, then full ancestry and file privacy. */
 const proveTarget = Effect.fnUntraced(function* (target: Target) {
-  for (const [index, path] of [target.file, ...target.origins].entries()) {
-    const origin = index === 0 ? undefined : target.origins[index - 1];
-    const refusal = yield* workTreeRefusal(path, target.probe, origin);
-    if (refusal !== undefined) return yield* Effect.fail(refusal);
+  let configRefusal: GitIgnoreUnsafeError | undefined;
+  for (const origin of target.origins) {
+    configRefusal = yield* workTreeRefusal(origin, target.probe, origin);
+    if (configRefusal !== undefined) break;
   }
+  // The excludes file's own refusal leads, but it offers moving core.excludesFile only when no
+  // config file Git reads sits in a work tree, since that config would still refuse.
+  const refusal =
+    (yield* workTreeRefusal(target.file, target.probe, undefined, configRefusal !== undefined)) ??
+    configRefusal;
+  if (refusal !== undefined) return yield* Effect.fail(refusal);
   return yield* Effect.tryPromise({
     try: () => snapshot(target),
     catch: (cause) =>
