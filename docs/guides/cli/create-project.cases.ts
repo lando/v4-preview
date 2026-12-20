@@ -1,5 +1,5 @@
 import { expect } from "bun:test";
-import { mkdir, readFile, readdir, realpath, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readFile, readdir, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { ScenarioContext } from "@lando/core/testing";
 import { layer as eventLayer } from "@lando/engine/services/event-service";
@@ -447,6 +447,78 @@ version: 1.0.0
         expect(
           yield* Effect.promise(() => readFile(join(destination, "news_site.info.yml"), "utf8")),
         ).toContain("name: 'news_site'");
+      }),
+  },
+  {
+    id: "inspect-approved-initial-checkpoint",
+    reason: "Exercise the guide's standalone capture and inspection in separate CLI processes.",
+    tags: ["cli", "template"],
+    layer: "scenario",
+    platforms: ["linux", "darwin"],
+    timeout: 30_000,
+    run: (context) =>
+      Effect.gen(function* () {
+        const root = yield* Effect.promise(() => realpath(context.testDir));
+        const destination = join(root, "checkpoint-project");
+        const readme = join(destination, "README.md");
+        const journal = join(
+          root,
+          "host",
+          "data",
+          "template-runs",
+          appIdentityKey("owner", destination),
+          "journal.json",
+        );
+        yield* Effect.promise(async () => {
+          await mkdir(destination);
+          await writeFile(readme, "Fixture checkpoint contents\n");
+          await chmod(readme, 0o644);
+        });
+
+        const capture = yield* context.startCli([
+          "lando",
+          "create",
+          "--capture-export-checkpoint",
+          destination,
+          "--approve-export-file",
+          "README.md",
+          "--format=json",
+        ]);
+        const captured = yield* capture.result;
+        expect(captured.exitCode, captured.stdout + captured.stderr).toBe(0);
+
+        // A live edit distinguishes verification of the saved mode from a worktree probe.
+        yield* Effect.promise(async () => {
+          await writeFile(readme, "Fixture edit after capture\n");
+          await chmod(readme, 0o600);
+        });
+        const before = yield* Effect.promise(() => stat(readme, { bigint: true }));
+        const journalBytes = yield* Effect.promise(() => readFile(journal));
+        const inspection = yield* context.startCli([
+          "lando",
+          "create",
+          "--inspect-checkpoint",
+          destination,
+          "--format=json",
+        ]);
+        const inspected = yield* inspection.result;
+        expect(inspected.exitCode, inspected.stdout + inspected.stderr).toBe(0);
+        expect(JSON.parse(inspected.stdout).result).toMatchObject({
+          inspection: "verified",
+          phase: "captured",
+          entries: [{ kind: "file", path: "README.md", mode: 0o644 }],
+          exportScope: { status: "authorized", allowed: 1 },
+        });
+        expect(inspected.stdout).not.toContain("Fixture checkpoint contents");
+        expect(inspected.stdout).not.toContain("Fixture edit after capture");
+        expect(yield* Effect.promise(() => readFile(journal))).toEqual(journalBytes);
+        expect(yield* Effect.promise(() => readdir(destination))).toEqual(["README.md"]);
+        expect(yield* Effect.promise(() => readFile(readme, "utf8"))).toBe("Fixture edit after capture\n");
+        expect(yield* Effect.promise(() => stat(readme, { bigint: true }))).toMatchObject({
+          ino: before.ino,
+          mode: before.mode,
+          mtimeNs: before.mtimeNs,
+        });
       }),
   },
   {

@@ -571,7 +571,7 @@ When an unfinished run has a saved initial checkpoint, inspect its captured path
 lando create --inspect-checkpoint demo
 ```
 
-Inspection verifies the saved tree. It leaves the destination, staging data and journal in place, and never returns file contents. If capture recorded export coverage, inspection reports captured entries withheld from export and excluded paths. A skipped directory counts as one excluded path. A verified tree alone does not authorize export. Paths absent from the listing may have been excluded from the checkpoint.
+Inspection verifies the saved tree and leaves staging data in place. Inspection reports captured file modes, not live file modes, and does not show file contents or change the project or journal. If capture recorded export coverage, inspection reports captured entries withheld from export and excluded paths. A skipped directory counts as one excluded path. A verified tree alone does not authorize export. Paths absent from the listing may have been excluded from the checkpoint.
 
 To save an initial checkpoint before applying a standalone local template, approve each entry explicitly:
 
