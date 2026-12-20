@@ -142,7 +142,7 @@ test("yamlRoundTripRecord maps stable corpus indices into fresh records", () => 
 });
 
 test.each([1e-7, 1e-6, 1e20, 1e21, Number.MAX_VALUE, Number.MIN_VALUE, -0, 0.1 + 0.2])(
-  "emits %s without exponent notation",
+  "emits %p without exponent notation",
   (value) => {
     const text = emitYamlDocument(value).trim();
     expect(text).toMatch(/^-?\d+(?:\.\d+)?$/);

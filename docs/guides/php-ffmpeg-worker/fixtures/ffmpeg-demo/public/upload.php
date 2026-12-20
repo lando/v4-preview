@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 
-$base = __DIR__ . '/var';
+$base = dirname(__DIR__) . '/var';
 header('Content-Type: application/json');
 
 function respond(int $code, array $body): never
@@ -38,7 +38,7 @@ foreach (['uploads', 'jobs'] as $dir) {
 
 $id = bin2hex(random_bytes(6));
 $source = "var/uploads/$id.bin";
-if (!move_uploaded_file($file['tmp_name'], __DIR__ . "/$source")) {
+if (!move_uploaded_file($file['tmp_name'], dirname(__DIR__) . "/$source")) {
     respond(500, ['error' => 'cannot store upload']);
 }
 

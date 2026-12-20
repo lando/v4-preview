@@ -113,7 +113,7 @@ describe("Mongo archive completeness", () => {
   for (const { name, bytes } of fixtures) {
     const ends = boundaries(bytes);
     test.each([0, 1, 3, -1])(
-      `${name} is complete with chunk size %i (0=whole, -1=seeded random)`,
+      `${name} is complete with chunk size %d (0=whole, -1=seeded random)`,
       (size) => {
         expect(check(bytes, size)).toBe(true);
       },
@@ -142,7 +142,7 @@ describe("Mongo archive completeness", () => {
   }
 
   test.each([0, 1, 4, -2, 16 * 1024 * 1024 + 65537, 0x7fffffff])(
-    "rejects invalid BSON length %i",
+    "rejects invalid BSON length %d",
     (length) => {
       const fixture = fixtures[0];
       if (!fixture) throw new RangeError("Missing concurrent fixture");

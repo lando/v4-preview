@@ -146,7 +146,7 @@ test.each([
   [7, false, 7],
   [0, true, 1],
   [7, true, 7],
-] as const)("run exits %i with retirement failure=%s (combined status %i)", async (code, fails, combined) => {
+] as const)("run exits %d with retirement failure=%p (combined status %d)", async (code, fails, combined) => {
   let reaped = false;
   let retirements = 0;
   const diagnostic = spyOn(console, "error").mockImplementation(() => undefined);

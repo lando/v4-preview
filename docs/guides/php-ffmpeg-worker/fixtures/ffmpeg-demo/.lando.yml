@@ -3,6 +3,8 @@ primary: app
 services:
   app:
     type: "php:8.3"
+    webroot: public
+    working_dir: /app
     ini:
       upload_max_filesize: 256M
       post_max_size: 300M
@@ -14,6 +16,7 @@ services:
     from: app
     command: [php, worker.php]
     restart: unless-stopped
+    stop_grace_period: 30s
 tooling:
   ffmpeg:
     service: app

@@ -19,6 +19,7 @@
   "types": "./src/index.ts",
   "exports": {
     ".": "./src/index.ts",
+    "./attributed-payload": "./src/attributed-payload.ts",
     "./service": "./src/service.ts",
     "./line-stream": "./src/line-stream.ts",
     "./live-hold-timer": "./src/live-hold-timer.ts",

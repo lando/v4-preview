@@ -7,6 +7,7 @@ import type { McpAppGeneration } from "@lando/mcp/apps";
 import type { McpDiagnostic, McpToolingCatalog } from "@lando/mcp/service";
 import { resolveLandoRoots } from "@lando/paths";
 import { ToolingCommandUnavailableError } from "@lando/sdk/errors";
+import { PathsService } from "@lando/sdk/services";
 import { Effect, Option } from "effect";
 import { CliInvocation } from "../../../runtime/invocation-context";
 import { commandAliasRegistrationError } from "../../command-alias-policy";
@@ -53,7 +54,15 @@ export const toolingCatalogFromCache = (
 
 export const readMcpToolingCatalog = Effect.fnUntraced(function* (generation: McpAppGeneration) {
   const invocation = yield* CliInvocation;
-  const roots = yield* withConfigRootResolution(() => resolveLandoRoots({ env: invocation.env }));
+  // Read under the retained generation's roots, the same roots its refresh
+  // writes under; re-resolving from disk would split reads from writes when
+  // config.yml roots change mid-session (#3422). Generations built without a
+  // PathsService (tests) fall back to resolving from the invocation env.
+  const retainedPaths = yield* Effect.serviceOption(PathsService).pipe(Effect.provide(generation.context));
+  const roots =
+    retainedPaths._tag === "Some"
+      ? retainedPaths.value.roots
+      : yield* withConfigRootResolution(() => resolveLandoRoots({ env: invocation.env }));
   const options = {
     cwd: invocation.cwd,
     env: invocation.env,

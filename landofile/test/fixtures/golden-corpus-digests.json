@@ -683,6 +683,10 @@
       "digest": "9152590d47fe247d69dd31e87ae961b55624e128d6a7b20e6b4fa57321df46ca"
     },
     {
+      "fixture": "docs/guides/derived-services/fixtures/worker-stop-settings",
+      "digest": "cab20b51c62f5c5f9887ef8ad66dbe476b91bbc16371eca987143993ed3599aa"
+    },
+    {
       "fixture": "docs/guides/desktop/fixtures/desktop-demo",
       "digest": "32101488d7e2bd11f904528f11449d0ab4359f09d0995e16c25e5f7b4d940599"
     },
@@ -971,6 +975,18 @@
     {
       "fixture": "docs/guides/fastapi-workflow/fixtures/venv-and-env",
       "digest": "e81e6976f9e0142ba115ca670ada691b09f7afe3806dc216c8d0bf5eac710019"
+    },
+    {
+      "fixture": "docs/guides/file-ownership/fixtures/process-user-sources",
+      "digest": "8acd0762c4333d880070a5f8575a231628a2b6fe3ee3a73ea5e21737a26904aa"
+    },
+    {
+      "fixture": "docs/guides/file-ownership/fixtures/process-user-warning",
+      "digest": "834ff83bf0ac6ca3a02d4352c315bf953f31857b6de003e5bc83a33d9c3413ff"
+    },
+    {
+      "fixture": "docs/guides/file-ownership/fixtures/process-user-writes",
+      "digest": "a04b837530bc1afd363299017624541874e3f0004c6e3a12affa177e07701c18"
     },
     {
       "fixture": "docs/guides/file-sync-excludes/fixtures/default-app-mount",
@@ -1688,11 +1704,11 @@
     },
     {
       "fixture": "docs/guides/php-deployer/fixtures/deployer-demo",
-      "digest": "9c9ffb34d34a16c0f9dc84d394bda7c6d8aac6ed3ff580915f3557fe59a420b6"
+      "digest": "8a937ec49916752ab0c3936fabcd8c196774f679220d0864a109fc1949710125"
     },
     {
       "fixture": "docs/guides/php-ffmpeg-worker/fixtures/ffmpeg-demo",
-      "digest": "7284caffb7e9a2102096b945739f2f5972d16ca373d84b2a383abc50dfcd1ad0"
+      "digest": "d16843c07df033a57c106e286df605af0268c1afefe5c9eb3699b1227f32e9b7"
     },
     {
       "fixture": "docs/guides/php-security-updates/fixtures/php-patch-demo",
@@ -2145,7 +2161,7 @@
     },
     {
       "fixture": "docs/guides/ssh-server/fixtures/ssh-demo",
-      "digest": "1d05b5b99eff257d81bd51bf399d99123ef27ed902f87d83c1344ead4d43d0f7"
+      "digest": "2d8c47d8b568eed582eb51bad4c67ee1a89c1de87b94d8e44f3c29796f5ca6c8"
     },
     {
       "fixture": "docs/guides/ssh-sidecar/fixtures/sidecar-default",

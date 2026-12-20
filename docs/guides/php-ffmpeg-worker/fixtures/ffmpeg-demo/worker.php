@@ -1,10 +1,6 @@
 <?php
 declare(strict_types=1);
 
-if (PHP_SAPI !== 'cli') {
-    exit(1);
-}
-
 $base = __DIR__ . '/var';
 $stop = false;
 pcntl_async_signals(true);
@@ -34,6 +30,16 @@ function run(array $command): bool
     return $code === 0;
 }
 
+// This demo runs one worker, so a job still marked processing at startup was cut off by a crash.
+foreach (glob("$base/jobs/*.json") ?: [] as $file) {
+    $job = json_decode((string) file_get_contents($file), true);
+    if (is_array($job) && ($job['status'] ?? '') === 'processing') {
+        $job['status'] = 'queued';
+        save_job($file, $job);
+        echo "requeued {$job['id']}\n";
+    }
+}
+
 echo "worker ready\n";
 while (!$stop) {
     $worked = false;
@@ -57,8 +63,9 @@ while (!$stop) {
         $input = dirname($base) . '/' . $job['source'];
         $video = "var/outputs/$id.mp4";
         $poster = "var/outputs/$id.jpg";
-        $ok = run(['ffmpeg', '-v', 'error', '-y', '-i', $input, '-vf', 'scale=160:120', '-movflags', '+faststart', dirname($base) . "/$video"])
-            && run(['ffmpeg', '-v', 'error', '-y', '-i', $input, '-frames:v', '1', dirname($base) . "/$poster"]);
+        $read = ['ffmpeg', '-v', 'error', '-y', '-protocol_whitelist', 'file', '-format_whitelist', 'mov,matroska', '-i', $input];
+        $ok = run([...$read, '-vf', 'scale=160:120', '-movflags', '+faststart', dirname($base) . "/$video"])
+            && run([...$read, '-frames:v', '1', dirname($base) . "/$poster"]);
 
         if ($ok) {
             $job['status'] = 'done';

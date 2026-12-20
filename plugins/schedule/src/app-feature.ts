@@ -90,7 +90,11 @@ export const scheduleCompileFeature: AppFeatureDefinition = {
           schedulerJob(service.serviceName, jobs, job),
         );
         const command = scheduleServeArgv({
-          state: scheduleStatePath(ctx.appRoot, group.name),
+          state: scheduleStatePath(
+            ctx.appRoot,
+            group.name,
+            group.user ?? service.normalizedConfig.user ?? "default",
+          ),
           zone,
           jobs: entries,
         });

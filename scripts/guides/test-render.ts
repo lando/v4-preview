@@ -234,7 +234,7 @@ ${
   try {
 `
 }${caseSetup}  const exit = await Effect.runPromiseExit(
-    ${contextRunner}({ guideId: ${JSON.stringify(guide.frontmatter.id)}, scenarioId: ${JSON.stringify(scenario.id)}, render: ${scenario.render}${axes}${scenario.faults === undefined ? "" : `, faults: ${JSON.stringify(scenario.faults)}`} }, (context) =>
+    ${contextRunner}({ guideId: ${JSON.stringify(guide.frontmatter.id)}, scenarioId: ${JSON.stringify(scenario.id)}, render: ${scenario.render}${axes}${scenario.faults === undefined ? "" : `, faults: ${JSON.stringify(scenario.faults)}`}${scenario.projectUserMapping === undefined ? "" : `, projectUserMapping: ${JSON.stringify(scenario.projectUserMapping)}`} }, (context) =>
       Effect.gen(function* () {
         let lastRun: ScenarioRunResult | undefined;
         // <Verify event> asserts on what the most recent CLI invocation published.

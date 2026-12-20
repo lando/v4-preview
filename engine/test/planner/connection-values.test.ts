@@ -56,7 +56,7 @@ const compose = () =>
         },
       },
     ],
-  });
+  }).pipe(Effect.map(makeServicePlanFixture));
 
 test("carries typed connection through service and app feature views and finalization", async () => {
   // Given

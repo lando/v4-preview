@@ -403,7 +403,7 @@ describe("provider data plane", () => {
   });
 
   test.each([204, 404, 500, "transport failure"] as const)(
-    "rolls back a committed snapshot and preserves the inspect error when deletion returns %s",
+    "rolls back a committed snapshot and preserves the inspect error when deletion returns %p",
     async (deleteResult) => {
       // Given: commit succeeds but the following image inspection fails.
       const requests: string[] = [];

@@ -7,7 +7,7 @@ import { Effect } from "effect";
 test.each([
   [500, "ProviderUnavailableError"],
   [200, "ProviderInternalError"],
-] as const)("redacts runtime-registered values in list failures with HTTP %s", async (status, tag) => {
+] as const)("redacts runtime-registered values in list failures with HTTP %p", async (status, tag) => {
   // Given
   const canary = "opaque-docker-canary-1261";
   const redaction = makeRedactionService();

@@ -38,9 +38,9 @@ Check the installed dependencies inside the service:
 lando composer check-platform-reqs --no-dev
 ```
 
-Resolve any reported PHP or extension requirement before running the app. For
-a stock service with `user: www-data`, Lando prepares and persists `/var/www`
-as that user's home by default.
+Resolve any reported PHP or extension requirement before running the app. When
+Lando maps `www-data` as the project user, it keeps that user's home at `/var/www`
+across rebuilds.
 
 Stock PHP services with Composer enabled share the `lando-cache-composer`
 volume on the same provider. Apps can reuse downloads when Composer runs

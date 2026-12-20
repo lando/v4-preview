@@ -10,7 +10,7 @@
  * a superseded fiber only after releasing the semaphore, and `close` owns the
  * timer scope so no fiber survives `finish`.
  */
-import { Duration, Effect, Exit, Fiber, Scope, type Semaphore } from "effect";
+import { Duration, Effect, Exit, Fiber, Scope } from "effect";
 
 interface LiveHoldTimer {
   /** Call under the sink semaphore; returns a superseded timer to interrupt after release. */
@@ -21,7 +21,9 @@ interface LiveHoldTimer {
 }
 
 interface LiveHoldTimerOptions {
-  readonly lock: Semaphore.Semaphore;
+  readonly lock: {
+    readonly withPermits: (permits: number) => (body: Effect.Effect<void>) => Effect.Effect<void>;
+  };
   readonly scope: Scope.Closeable;
   /** Refreshes the caller's clock snapshot; the sink's `now` closure reads it. */
   readonly refreshNow: Effect.Effect<void>;

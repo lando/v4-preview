@@ -143,7 +143,7 @@ test.skipIf(process.platform === "win32")(
             io: {
               input,
               writeStdout: (chunk) => {
-                stdout += chunk;
+                stdout += typeof chunk === "string" ? chunk : new TextDecoder().decode(chunk);
                 if (stdout.includes("first\n")) firstOutput.resolve();
               },
               writeStderr: () => {},

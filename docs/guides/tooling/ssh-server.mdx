@@ -25,7 +25,7 @@ services:
   sshd:
     type: php:8.4
     via: cli
-    command: mkdir -p /run/sshd && exec /usr/sbin/sshd -D -e
+    entrypoint: mkdir -p /run/sshd && exec /usr/sbin/sshd -D -e
     ports:
       - 127.0.0.1:2201:22
     build:
@@ -43,7 +43,7 @@ events:
 What each part does:
 
 - `sshd` uses the same PHP image as `appserver` with no web server (`via: cli`), and it mounts your app at `/app` like every service that runs your code. Give it the same `type:` as your app's PHP service, and any extensions you add there, so a remote interpreter runs the PHP your site runs. Every stock `php` image is Debian-based, so the same build steps work on other PHP versions.
-- `command:` runs sshd in the foreground as the service's main process. Lando starts, stops, and restarts it with the app, and `lando logs` shows its output.
+- `entrypoint:` runs sshd in the foreground as the service's main process. sshd uses `entrypoint:` rather than `command:` because sshd must start as root; a replacement `command:` runs as the project user, while an `entrypoint:` keeps the image's user. Lando starts, stops, and restarts it with the app, and `lando logs` shows its output.
 - `127.0.0.1:2201:22` publishes the SSH port on your host's loopback address only, at a port that stays the same across restarts. Other devices on your network can't reach it. Give each app its own host port.
 - The [root build steps](../services/build-steps.mdx) install OpenSSH and rsync, turn off password and keyboard-interactive login and root login, start login shells in `/app`, and give `www-data` a login shell. The stock image ships `www-data` with `/usr/sbin/nologin`, which sshd won't start a session for.
 - The `post-start` event copies your public keys into the home of `www-data`, the account `lando exec` uses, on every `lando start`. sshd ignores `authorized_keys` when `~/.ssh` or the file can be written by other accounts, so the step creates them with modes `700` and `600`.
@@ -152,12 +152,13 @@ If `lando start` says host port `2201` is already in use, another app or program
 - [Deploy a PHP app with Deployer](./php-deployer.mdx)
 
 <Guide>
-  <Scenario id="sshd-service-plan" render={false} reason="The sshd service plans on the stock PHP CLI image with a loopback-only fixed port and the key event">
+  <Scenario id="sshd-service-plan" render={false} projectUserMapping="userns-keep-id" reason="The sshd service plans on the stock PHP CLI image with a loopback-only fixed port, the key event, and the www-data project user">
     <Step name="plan">
       <UseFixture name="ssh-demo" />
       <Verify command="lando app:config:lint" />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"sshd\":\\{[\\s\\S]*\"via\":\"cli\"[\\s\\S]*\"published\":2201,\"host_ip\":\"127\\.0\\.0\\.1\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"post-start\":\\[\\{\"cmd\":\"install -d -m 700 ~/\\.ssh && install -m 600 /app/\\.lando/ssh/authorized_keys ~/\\.ssh/authorized_keys\"" } }} />
+      <Verify command={`lando info --jq '.result.services[] | select(.service == "sshd") | [.projectUser.name, .processUser.source, .home.state, .home.target] | join(" ")'`} expect={{ stdout: "www-data image persisted /var/www\n" }} />
     </Step>
   </Scenario>
   <Scenario id="sshd-service-live" layer="e2e" tags={["@smoke"]} timeout={600000} render={false} reason="Prove key-only SSH login on the loopback port, the /app login directory, php over SSH, rsync and sftp through the documented host entry, and the sshd log">

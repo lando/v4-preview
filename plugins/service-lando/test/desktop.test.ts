@@ -157,7 +157,7 @@ describe("desktop ServiceType", () => {
   test.each([
     [6000, "X display TCP listener"],
     [5900, "loopback VNC listener"],
-  ])("rejects the reserved listener port %i", async (port, listener) => {
+  ])("rejects the reserved listener port %d", async (port, listener) => {
     await expect(planDesktop({ port })).rejects.toMatchObject({
       issues: [expect.objectContaining({ path: ["port"], message: expect.stringContaining(listener) })],
     });

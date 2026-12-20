@@ -257,11 +257,13 @@ describe("cloned services", () => {
     ["supports", true],
     ["lacks", false],
   ] as const)(
-    "replaces the parent's stop signal only when the provider %s stop_signal",
+    "replaces the parent's stop signal only when the provider %s stop_signal and keeps its grace period",
     (_label, supported) => {
       const parent = {
-        ...parentDraft({ normalizedConfig: { stop_signal: "SIGWINCH" } }),
-        extensions: { compose: { stop_signal: "SIGQUIT", restart: "unless-stopped" } },
+        ...parentDraft({ normalizedConfig: { stop_signal: "SIGWINCH", stop_grace_period: 30 } }),
+        extensions: {
+          compose: { stop_signal: "SIGQUIT", stop_grace_period: 30, restart: "unless-stopped" },
+        },
       };
       const cloned = materializeClonedServices({
         plannedServiceDrafts: [parent],
@@ -274,6 +276,7 @@ describe("cloned services", () => {
       }).drafts[0];
       expect(cloned?.extensions.compose).toEqual({
         restart: "unless-stopped",
+        stop_grace_period: 30,
         ...(supported ? { stop_signal: "SIGTERM" } : {}),
       });
       expect(cloned?.draft.normalizedConfig).not.toHaveProperty("stop_signal");

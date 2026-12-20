@@ -36,6 +36,12 @@ export interface PayloadRedactor {
    * Never releases a possible registered-value prefix raw.
    */
   readonly expire: () => PayloadExpiry;
+  /**
+   * Text from another surface appears before the next byte, so a whole-token
+   * value may start there whatever the previous byte was. Held bytes stay held
+   * and substring matching continues across.
+   */
+  readonly boundary: () => void;
 }
 
 /**
@@ -59,6 +65,8 @@ export const createPayloadRedactor = (
   // End of the union whose sentinel was already emitted, relative to pending.
   let coveredUntil = 0;
   let previousByte: number | undefined;
+  // Input offsets, relative to pending, at which text from another surface intervened.
+  let boundaries: number[] = [];
   let redactions = 0;
   let inputOffset = 0;
 
@@ -85,7 +93,10 @@ export const createPayloadRedactor = (
       previous = values;
     }
     if (matcher.empty && pending.length === 0) {
-      if (chunk.length > 0) previousByte = chunk[chunk.length - 1];
+      if (chunk.length > 0) {
+        previousByte = chunk[chunk.length - 1];
+        if (boundaries.length > 0) boundaries = [];
+      }
       onOutputSpan?.(inputOffset, chunk.length, true);
       inputOffset += chunk.length;
       return chunk;
@@ -103,12 +114,15 @@ export const createPayloadRedactor = (
       if (!matcher.canStart(input[index])) continue;
       const match = matcher.matchAt(input, index, {
         final,
-        leftBoundary: isRedactionTokenBoundaryUnit(index === 0 ? previousByte : input[index - 1]),
+        leftBoundary:
+          (boundaries.length > 0 && boundaries.includes(index)) ||
+          isRedactionTokenBoundaryUnit(index === 0 ? previousByte : input[index - 1]),
       });
       if (!final && match.partial) {
         // Covered bytes must remain raw here: an overlapping occurrence may
         // start inside them and extend the union in a subsequent chunk.
-        pending = input.slice(index);
+        // Copy through the constructor: a caller's Buffer slices to a view it may reuse.
+        pending = new Uint8Array(input.subarray(index));
         break;
       }
       if (match.end > index) {
@@ -126,6 +140,9 @@ export const createPayloadRedactor = (
     onOutputSpan?.(inputOffset + start, tail.length, true);
     inputOffset += index;
     if (index > 0) previousByte = input[index - 1];
+    if (boundaries.length > 0) {
+      boundaries = boundaries.filter((offset) => offset >= index).map((offset) => offset - index);
+    }
     coveredUntil = Math.max(0, coveredUntil - index);
     if (pieces.length === 0) return tail;
     pieces.push(tail);
@@ -145,5 +162,8 @@ export const createPayloadRedactor = (
     retainedBytes: () => pending.length,
     redactions: () => redactions,
     expire,
+    boundary: () => {
+      if (boundaries.at(-1) !== pending.length) boundaries.push(pending.length);
+    },
   };
 };

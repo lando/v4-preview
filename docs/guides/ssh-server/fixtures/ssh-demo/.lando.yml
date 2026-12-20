@@ -6,7 +6,7 @@ services:
   sshd:
     type: php:8.4
     via: cli
-    command: mkdir -p /run/sshd && exec /usr/sbin/sshd -D -e
+    entrypoint: mkdir -p /run/sshd && exec /usr/sbin/sshd -D -e
     ports:
       - 127.0.0.1:2201:22
     build:

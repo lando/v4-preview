@@ -29,6 +29,7 @@ import {
   type VolumeInfo,
   appIdentityKey,
   appliedPlanRecord,
+  normalizeAppSlug,
 } from "@lando/sdk/schema";
 import type { AppliedOrphanGroup, ExecChunk, ListFilter, ServiceRuntimeInfo } from "@lando/sdk/services";
 import {
@@ -233,6 +234,7 @@ const withTempRoot = async <A>(use: (root: string) => Promise<A>): Promise<A> =>
 
 const makeLayer = (input: {
   readonly appliedPlan?: AppPlanBase;
+  readonly appliedPlans?: ReadonlyArray<AppPlanBase>;
   readonly desiredPlan?: AppPlan;
   readonly orphans?: ReadonlyArray<AppliedOrphanGroup>;
   readonly providerId?: string;
@@ -376,7 +378,9 @@ const makeLayer = (input: {
   const registry = makeTestRuntimeProviderRegistry({
     appliedPlansFor: (root: AbsolutePath) =>
       Effect.succeed(
-        appliedPlan !== undefined && appliedPlan.identity?.appRoot === root ? [appliedPlan] : [],
+        (input.appliedPlans ?? (appliedPlan === undefined ? [] : [appliedPlan]))
+          .map((plan) => appliedPlanRecord(plan))
+          .filter((plan) => plan.identity?.appRoot === root),
       ),
     list: Effect.succeed([providerId]),
     select: () => Effect.succeed(provider),
@@ -384,8 +388,13 @@ const makeLayer = (input: {
       resolveAppliedPlan: (_cwd: AbsolutePath) => Effect.succeed(appliedPlan),
       // Providers answer only for the root they are asked about. Either root field may match, so a
       // malformed plan still reaches the ownership validators under test.
-      resolveTeardownEvidence: (root: AbsolutePath) => {
+      resolveTeardownEvidence: (root: AbsolutePath, app?: { readonly id: string }) => {
         evidenceRoots.push(root);
+        if (input.ambiguous === true && app !== undefined) {
+          const selected = (input.appliedPlans ?? []).find((plan) => plan.id === app.id);
+          if (selected !== undefined)
+            return Effect.succeed({ kind: "applied" as const, plan: appliedPlanRecord(selected) });
+        }
         if (input.ambiguous === true)
           return Effect.flatMap(TeardownProvider, (selected) =>
             selected === appliedPlan?.provider && appliedPlan !== undefined
@@ -584,6 +593,25 @@ describe("applied-state teardown", () => {
       expect(result.outcome).toBe("destroyed");
       expect(harness.destroyCalls).toEqual([appliedPlanRecord(applied)]);
       expect(harness.destroyTargets[0]?.volumes).toBe(false);
+    });
+  });
+  test("ambiguous teardown recovery selects the root-hash ID for a non-ASCII app name (#3050)", async () => {
+    await withTempRoot(async (root) => {
+      await Bun.write(join(root, ".lando.yml"), "name: 日本語サイト\n");
+      const current = {
+        ...planAt(root),
+        id: AppId.make(normalizeAppSlug("日本語サイト", root)),
+        name: "日本語サイト",
+        slug: normalizeAppSlug("日本語サイト", root),
+      };
+      const old = { ...planAt(root), id: AppId.make("old-realization"), name: "old", slug: "old" };
+      const harness = makeLayer({ appliedPlans: [old, current], desiredPlan: current, ambiguous: true });
+      const result = await Effect.runPromise(
+        withResolvedCwd(root, destroyApp()).pipe(Effect.provide(harness.layer)),
+      );
+      expect(result.outcome).toBe("destroyed");
+      // Current realization recognized by its root-hash ID; old one reconciled too.
+      expect(harness.destroyCalls.map((plan) => plan.id)).toEqual([old.id, current.id]);
     });
   });
   const corruptInventory = new ProviderUnavailableError({

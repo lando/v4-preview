@@ -47,7 +47,6 @@ import {
 } from "./data-tree.ts";
 import { createDependencyEnvironments } from "./dependency-environments.ts";
 import { inheritDerivedBuildInputs } from "./derived-build-inputs.ts";
-import { derivedProcessUserExtension } from "./derived-process-user.ts";
 import { derivedServiceSource } from "./derived-source.ts";
 import { endpointsForRoutes, resolveRoute } from "./endpoint-routes.ts";
 import { LOG_SOURCES_EXTENSION_KEY, servicePlanFromDraft } from "./extensions.ts";
@@ -57,6 +56,7 @@ import { applyServiceHome, homeIntentForArtifact } from "./home.ts";
 import { withLocalCaTrust } from "./local-ca-trust.ts";
 import { deriveMountOverlays, prepareServiceMounts, realizeServiceMounts } from "./mounts.ts";
 import { encodeServicePlan } from "./plan-decode.ts";
+import { isAuthoredProcess, resolveServiceProcessUser } from "./process-user.ts";
 import {
   type ResolvedProjectUser,
   projectUserRenumberStep,
@@ -229,7 +229,15 @@ export const finalizeServices = Effect.fn("AppPlanner.finalizeServices")(functio
     )
       return yield* Effect.fail(projectUserResolution);
     projectUsers.set(name, projectUserResolution);
+    const processUser = resolveServiceProcessUser({
+      cloneLocalUser: entry.cloneLocalUser,
+      composedUser: draft.user,
+      numericCreateSubstitution: projectUserResolution.numericCreateSubstitution,
+      projectUser: projectUserResolution.projectUser,
+      authoredProcess: isAuthoredProcess(draft, entry.authoredCommand, derivedFrom, clonedFrom),
+    });
     const projectUserFields = {
+      processUser,
       ...(projectUserResolution.projectUser === undefined
         ? {}
         : { projectUser: projectUserResolution.projectUser }),
@@ -266,16 +274,7 @@ export const finalizeServices = Effect.fn("AppPlanner.finalizeServices")(functio
     const extensionsForService = stampCommandSupervision({
       draft,
       authoredCommand: entry.authoredCommand,
-      extensions: {
-        ...extensionsForPlan,
-        ...projectUserMapping,
-        ...derivedProcessUserExtension({
-          derivedFrom,
-          authoredUser: draft.normalizedConfig.user,
-          processUser: draft.user,
-          projectUser: projectUserResolution.projectUser,
-        }),
-      },
+      extensions: { ...extensionsForPlan, ...projectUserMapping },
     });
     const engine =
       appMount !== undefined &&

@@ -357,14 +357,27 @@ const applyWindowsSelfUpdate = Effect.fn("Update.applyWindowsSelfUpdate")(functi
     ...(completedResult === undefined ? {} : { completedResult }),
   };
 
-  yield* writeDownloadedBinary(stagedBinaryPath, binaryBytes, executablePath, manualFallback).pipe(
-    Effect.tapError(() => cleanupUpdateTempDir(tempDir)),
-  );
+  // The staged binary is deleted with the temp dir on write/probe failure, so
+  // those remediations must not name it; only a scheduling failure keeps it
+  // for the manual fallback below (#2096).
+  yield* writeDownloadedBinary(
+    stagedBinaryPath,
+    binaryBytes,
+    executablePath,
+    "Close every running Lando process, then rerun `lando update`. If Windows requires elevation, run it from PowerShell as Administrator; Lando will not request UAC automatically.",
+  ).pipe(Effect.tapError(() => cleanupUpdateTempDir(tempDir)));
   yield* runLaunchProbe(stagedBinaryPath, attemptedVersion, updatePlatformId(selfUpdate)).pipe(
     Effect.tapError(() => cleanupUpdateTempDir(tempDir)),
   );
+  // Keep the staging dir only when scheduling itself was attempted and
+  // failed, so the manual fallback names a real file; a guard failure before
+  // that cleans up like write/probe failures (#2096).
+  let schedulingAttempted = false;
   yield* guardCoreReplacement(
-    selfUpdate.replaceWindows(replacementInput).pipe(
+    Effect.suspend(() => {
+      schedulingAttempted = true;
+      return selfUpdate.replaceWindows(replacementInput);
+    }).pipe(
       mapFailures(
         (cause) =>
           new UpdatePermissionError({
@@ -375,7 +388,7 @@ const applyWindowsSelfUpdate = Effect.fn("Update.applyWindowsSelfUpdate")(functi
           }),
       ),
     ),
-  ).pipe(Effect.tapError(() => cleanupUpdateTempDir(tempDir)));
+  ).pipe(Effect.tapError(() => (schedulingAttempted ? Effect.void : cleanupUpdateTempDir(tempDir))));
 });
 
 const applySelfUpdate = ({

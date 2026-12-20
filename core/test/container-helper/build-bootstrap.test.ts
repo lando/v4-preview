@@ -91,7 +91,9 @@ test("bootstrap uses one ephemeral image process with tar-only stdout and no hos
     GOFLAGS: "-mod=mod",
     GOTOOLCHAIN: "local",
   });
-  expect(spec.command[2]).toContain("go vet ./... >&2\ngo test -v ./... >&2");
+  expect(spec.command[2]).toContain(
+    'gofmt -d . >&2\ntest -z "$(gofmt -l .)"\ngo vet ./... >&2\ngo test -v ./... >&2',
+  );
   expect(spec.command[2]).toContain('-ldflags="$1"');
   expect(spec.command.at(-1)).toBe('-X main.value=a"b');
   expect(spec.command[2]).toContain("tar -cf - -C dist");
@@ -127,7 +129,7 @@ test("bootstrap writes binary chunks exactly and joins provider cleanup before r
     expect(containerHelperBuildArtifacts(await readFile(path)).get(entries[0][0])).toEqual(entries[0][1]);
   }));
 
-test.each([undefined, 1])("bootstrap rejects unproven or failing terminal status %s", (exitCode) =>
+test.each([undefined, 1])("bootstrap rejects unproven or failing terminal status %p", (exitCode) =>
   withRoot(async (root) => {
     const chunks: ExecChunk[] = [
       { kind: "stdout", chunk: encoder.encode(archive(entries).toString("base64")) },

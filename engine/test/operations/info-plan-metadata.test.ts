@@ -61,6 +61,18 @@ test("reports only safe build identity and omits absent plan metadata", async ()
   expect(commandJson).not.toContain("/host/private/build");
 });
 
+test.each([
+  ["a project-user identity", { source: "project-user", user: "1000:1000" }],
+  ["a planned user identity", { source: "user", user: "root" }],
+  ["the image default", { source: "image" }],
+] as const)("reports the main process identity from %s", async (_label, processUser) => {
+  const { row, calls } = await runInfo({ ...service, processUser });
+  if (row === undefined) throw new Error("Expected a service info row");
+  expect(row.processUser).toEqual(processUser);
+  expect(Schema.encodeSync(ServiceInfo)(row).processUser).toEqual(processUser);
+  expect(calls).toEqual(["select", "inspect:web"]);
+});
+
 test("deduplicates canonical network aliases without including certificate or host-alias names", async () => {
   const networked = {
     ...plan,
@@ -210,7 +222,7 @@ test.each([
     },
     "object",
   ],
-] as const)("omits malformed certificate provenance %s (%s)", async (marker) => {
+] as const)("omits malformed certificate provenance", async (marker) => {
   const { row, calls } = await runInfo({
     ...service,
     extensions: {

@@ -6,7 +6,9 @@ import (
 )
 
 // Framed stdin control protocol for exec-run:
-//   1 byte type + 4 bytes big-endian uint32 length + payload.
+//
+//	1 byte type + 4 bytes big-endian uint32 length + payload.
+//
 // DATA forwards payload input; logical EOF detaches a terminal's keyboard and
 // closes a pipe's stdin; SIGNAL requests owned-tree cancellation; RESIZE sets
 // a terminal's window size. Raw control EOF is host disconnect.

@@ -40,7 +40,7 @@ test.each(["0", "-1", "1001", "1.5", "NaN"])("rejects doctor limit %s", (limit) 
   expect(() => inputDoctorOptions({ flags: { limit } })).toThrow(MalformedCliFlagValueError);
 });
 
-test.each([1, 1000])("accepts doctor limit boundary %i", (limit) => {
+test.each([1, 1000])("accepts doctor limit boundary %d", (limit) => {
   expect(validateCliFlagValues(["--limit", String(limit)], metaDoctorSpec.flags ?? {})).toBeUndefined();
   expect(inputDoctorOptions({ flags: { limit } }).limit).toBe(limit);
 });

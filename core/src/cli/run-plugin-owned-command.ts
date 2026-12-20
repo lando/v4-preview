@@ -49,7 +49,7 @@ import {
 import type { PluginCommandDiagnostic } from "./plugin-command-diagnostic";
 import { pluginFlagDefinitions } from "./plugin-flag-definitions";
 import { pluginOwnedCliFlagError, pluginOwnedCommandInputFromArgv } from "./plugin-owned-command-input";
-import { withRedactedRenderer } from "./redacted-renderer";
+import { withRunOutput } from "./run-output";
 
 export { pluginFlagDefinitions } from "./plugin-flag-definitions";
 export {
@@ -116,7 +116,12 @@ const compiledPluginOptions = (spec: ExecutableCommandSpec, options: RunPluginOw
 const withGrantedStdio = Effect.fnUntraced(function* <A, E, R>(
   spec: Pick<ExecutableCommandSpec<A, E, R>, "id" | "args" | "run">,
   input: ExecutableCommandInput,
-  grantOptions: PluginOwnedCommandEffectOptions,
+  {
+    redactionTokens,
+    ...grantOptions
+  }: PluginOwnedCommandEffectOptions & {
+    readonly redactionTokens?: readonly string[];
+  },
 ): Effect.fn.Return<A, E | CommandStdioError, R | Renderer> {
   const renderer = yield* Renderer;
   const payloadStdout = yield* Effect.serviceOption(CommandPayloadStdout);
@@ -134,7 +139,10 @@ const withGrantedStdio = Effect.fnUntraced(function* <A, E, R>(
     rendererMode: grantOptions.rendererMode ?? "lando",
   });
   const grantedInput: ExecutableCommandInput = stdio === undefined ? input : { ...input, stdio };
-  return yield* withRedactedRenderer(spec.run(grantedInput));
+  return yield* withRunOutput(
+    spec.run(grantedInput),
+    redactionTokens === undefined ? {} : { redactionTokens },
+  );
 });
 
 const collectPluginOwnedSensitiveTokens = (
@@ -174,7 +182,7 @@ export const pluginOwnedCommandEffect = <A, E, R>(
   return registerSensitive.pipe(
     Effect.andThen(validateEventCommandInput(spec, parsed)),
     Effect.flatMap((input) =>
-      withGrantedStdio(spec, input, options).pipe(
+      withGrantedStdio(spec, input, { ...options, redactionTokens: sensitiveInputTokens }).pipe(
         Effect.tap((result) => {
           if (!renderResult || spec.render === undefined) return Effect.void;
           const completion = spec.completion;

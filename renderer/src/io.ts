@@ -178,7 +178,10 @@ export const createStdioRendererIO = (
   // A styled pipe has no terminal width; `COLUMNS` supplies one.
   const pipeColumns = pipeColumnsFrom(env.COLUMNS);
   const columnsOf = (stream: NodeJS.WriteStream): number | undefined => {
-    if (typeof stream.columns === "number") return stream.columns;
+    // A PTY can report 0x0 before it is sized; that is unknown width, not a
+    // one-column terminal, so fall back like a pipe instead of wrapping
+    // every character onto its own line.
+    if (typeof stream.columns === "number" && stream.columns > 0) return stream.columns;
     return streamStyle(stream.isTTY === true, colorMode).styled ? pipeColumns : undefined;
   };
   const terminalNewlines = options.terminalNewlines !== false && platform === "win32";
@@ -226,7 +229,7 @@ export const createStdioRendererIO = (
       return columnsOf(stderr);
     },
     get terminalRows() {
-      return typeof stderr.rows === "number" ? stderr.rows : undefined;
+      return typeof stderr.rows === "number" && stderr.rows > 0 ? stderr.rows : undefined;
     },
     subscribeInput: (onKey) => {
       if (stdin.isTTY !== true) return () => {};

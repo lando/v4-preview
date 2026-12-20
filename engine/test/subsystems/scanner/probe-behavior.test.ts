@@ -58,7 +58,7 @@ describe("makeUrlScanner probe behavior", () => {
   test.each([
     [0, 1],
     [3, 4],
-  ])("scanConfigFromPlan maps retries %i to %i attempts", (retries, attempts) => {
+  ])("scanConfigFromPlan maps retries %d to %d attempts", (retries, attempts) => {
     // Given resolved settings distinct from every overridden base field.
     const scan = { enabled: false, path: "/ready", okCodes: [418], retries, timeoutMs: 1234 };
     // When the plan is mapped onto the base configuration.
@@ -212,7 +212,7 @@ describe("makeUrlScanner probe behavior", () => {
     [true, 502, undefined, 9000, [], "service-error", 3],
     [false, 504, "upstream-unreachable", 8080, [], "lando-error", 3],
   ] as const)(
-    "classifies keepAlive %s, HTTP %s, marker %s, listener %s, okCodes %j as %s",
+    "classifies keepAlive %p, HTTP %p, marker %p, listener %p, okCodes %j as %p",
     async (keepAlive, status, routerMarker, port, okCodes, verdict, count) => {
       const http = requestSequence([
         httpStatus(status, routerMarker === undefined ? {} : { "x-lando-router": routerMarker }),

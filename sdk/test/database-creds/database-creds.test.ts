@@ -15,7 +15,7 @@ describe("database connection facts", () => {
     ["postgres", 5432],
     ["mongodb", 27017],
     ["mssql", 1433],
-  ] as const)("preserves %s's planned port independently of published default %s", (family, port) => {
+  ] as const)("preserves %s's planned port independently of published default %p", (family, port) => {
     // Given
     const input = {
       family,

@@ -106,7 +106,7 @@ describe("npm registry requests", () => {
     expect(JSON.stringify(packument)).not.toContain(token);
   });
 
-  test.each([401, 403, 404])("provides safe npmrc remediation for HTTP %i", async (status) => {
+  test.each([401, 403, 404])("provides safe npmrc remediation for HTTP %d", async (status) => {
     const client = defaultNpmRegistryClient({
       fetchJson: async () => ({ status, bytes: bytes({ error: token }) }),
       snapshot: async () => config(),
@@ -170,7 +170,7 @@ describe("npm registry requests", () => {
     [401, "auth"],
     [403, "auth"],
     [500, "download-failed"],
-  ] as const)("classifies tarball HTTP %i as %s without exposing tokens", async (status, kind) => {
+  ] as const)("classifies tarball HTTP %d as %s without exposing tokens", async (status, kind) => {
     const client = defaultNpmRegistryClient({
       fetchJson: async () => ({ status: 200, bytes: bytes(metadata) }),
       snapshot: async () => config(),

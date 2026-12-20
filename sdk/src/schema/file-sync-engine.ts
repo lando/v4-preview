@@ -128,7 +128,7 @@ export const PreparedFileSyncTarget = Schema.Struct({
 export type PreparedFileSyncTarget = Schema.Schema.Type<typeof PreparedFileSyncTarget>;
 
 /** Lifecycle status surfaced by `FileSyncEngine.listSessions`. */
-export const FileSyncSessionStatus = Schema.Literals(["running", "paused", "draining", "errored"]);
+export const FileSyncSessionStatus = Schema.Literals(["running", "paused", "errored"]);
 export type FileSyncSessionStatus = typeof FileSyncSessionStatus.Type;
 
 /**

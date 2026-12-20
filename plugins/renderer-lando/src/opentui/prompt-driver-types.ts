@@ -32,6 +32,8 @@ export interface PromptDriverRequestLike {
   initialRaw?: string;
   issue?: string;
   choices?: ReadonlyArray<unknown>;
+  /** 0-based indices of `choices` a select or multiselect starts on, resolved by the runtime. */
+  selected?: ReadonlyArray<number>;
   help?: string;
   footer?: ReadonlyArray<PromptFooterLineLike>;
   omittable?: boolean;

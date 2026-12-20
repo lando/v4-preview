@@ -1,0 +1,60 @@
+import {
+  type AppPlanBase,
+  type LandoCommandWarning,
+  type ServicePlan,
+  planAppIdentity,
+} from "@lando/sdk/schema";
+import { Predicate } from "effect";
+import { derivedServiceSource } from "../planner/derived-source.ts";
+import { buildAppKind } from "../services/build-app-kind.ts";
+
+type ProcessUserChangedWarning = Extract<LandoCommandWarning, { code: "LANDO_PROCESS_USER_CHANGED" }>;
+
+const scheduleParent = (service: ServicePlan): string | undefined => {
+  const stamp = service.provenance?.clonedBy;
+  return Predicate.isObject(stamp) && stamp.feature === "schedule.compile" && typeof stamp.from === "string"
+    ? stamp.from
+    : undefined;
+};
+
+const remediation = (service: ServicePlan): string => {
+  const name = String(service.name);
+  const scheduled = scheduleParent(service);
+  if (scheduled !== undefined)
+    return `If this job needs root, set user: root on the job in services.${scheduled}.schedule. Setting services.${scheduled}.user changes the parent and its other jobs too.`;
+  const source = derivedServiceSource(service);
+  if (source !== undefined)
+    return `Setting services.${source}.user: root changes the source and its derived workers together; a from: worker cannot set its own user:. To give this worker a different identity, define it as a standalone service with its own user:.`;
+  return `If this command needs root, set services.${name}.user: root.`;
+};
+
+export const selectProcessUserChangedWarnings = (
+  plan: AppPlanBase,
+  baseline: AppPlanBase | undefined,
+): readonly ProcessUserChangedWarning[] => {
+  if (baseline === undefined || buildAppKind(plan) !== "user") return [];
+  if (
+    plan.id !== baseline.id ||
+    plan.provider !== baseline.provider ||
+    planAppIdentity(plan).appRoot !== planAppIdentity(baseline).appRoot
+  )
+    return [];
+  const warnings: ProcessUserChangedWarning[] = [];
+  for (const service of Object.values(plan.services)) {
+    const previous = baseline.services[service.name];
+    if (previous?.processUser.source !== "image") continue;
+    const current = service.processUser;
+    if (current.source !== "project-user") continue;
+    warnings.push({
+      code: "LANDO_PROCESS_USER_CHANGED",
+      message: `Service \`${service.name}\` will start as \`${current.user}\` (project user) instead of using the image's default user. Existing files keep their owners.`,
+      remediation: remediation(service),
+      context: {
+        service: String(service.name),
+        from: "image",
+        to: current.user,
+      },
+    });
+  }
+  return warnings;
+};

@@ -85,9 +85,11 @@ Lines run independently. A `cd` or variable assignment affects only that line; i
 
 A `${secret:<id>}` or `${secret:<scheme>://path}` reference (for example `${secret:DB_PASSWORD}` from `LANDO_SECRET_DB_PASSWORD`, or `${secret:op://Vault/Item/field}` from 1Password) resolves only when that line runs, through the same routed secret stores as `lando start`. The REPL never preloads secrets into the environment. Resolved secret values are redacted before they reach stdout, stderr, lifecycle events, or history.
 
+A line's output reaches your terminal as the command writes it, byte for byte, through the same value-only redaction as [a `:host` task](./bun-shell-scripts.mdx#declare-a-host-task-in-the-landofile). Lando masks the secret values it knows about: resolved `${secret:...}` references, values of secret-named environment variables such as `GITHUB_TOKEN`, and values Lando registered earlier in the session. From the environment, it skips published default credentials and values that would mask ordinary output, such as a short number. Lando's matching treats stdout and stderr as one stream, so a value split between writes, or across the two streams, is still masked. Output that only looks like a credential, such as a `PASSWORD=...` line from `cat .env`, prints unchanged, as it does from `lando exec` or `lando shell --service`. A prompt without a trailing newline, such as `Password: `, appears immediately. The one exception is a trailing fragment that could start a known secret value: Lando holds it until the command writes more or finishes.
+
 Host-mode history persists per accepted line to a per-app history file under the user data root, so clearing Lando's cache doesn't erase it. `lando shell --no-history` skips saving shell history for that session. History is bounded, and every line is redacted before it is appended, so a line that resolved a secret never lands on disk raw.
 
-Every accepted line publishes `pre-shell-exec` before it runs and `post-shell-exec` with its exit code after. Subscribers receive the redacted command text, cwd, and output, not the raw line.
+Every accepted line publishes `pre-shell-exec` before it runs and `post-shell-exec` with its exit code after. Subscribers receive the redacted command text, cwd, and output, not the raw line. Event output gets Lando's full secret masking, so a credential-shaped line your terminal showed unchanged is masked in the event. Each output field starts from the first 64 KiB the command wrote to that stream, as your terminal showed it, without the newline the REPL adds before the next prompt.
 
 Ctrl+C aborts only the currently running line. The REPL prompt returns. An interrupted line reports exit status 130.
 
@@ -106,7 +108,8 @@ lando exec <service> -- <command>
 ```
 
 <Guide>
-  <Scenario id="lando-shell-config-check" render={false} reason="Host mode, service mode, agent-context forwarding, terminal forwarding, and REPL semantics above are covered by shell and exec scenario tests without opening an interactive TTY in guide tests. This scenario keeps one real CLI check in the guide harness.">
+  {/* The companion cases drive host-mode output through a real terminal. */}
+  <Scenario id="lando-shell-config-check" render={false} reason="Verify the config command returns its JSON envelope.">
     <Step name="config-check">
       <Run command="lando config --format=json" />
       <Verify command="lando config --format=json" expect={{ stdout: { regex: "\"config\":\\s*\\{" } }} />

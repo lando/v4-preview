@@ -72,7 +72,7 @@ test("pages by section order and plain string id comparison, with filtered total
 });
 
 test.each([1, 2, 3, 5])(
-  "#2201 keyset pages retain every surviving id exactly once across changed runs (limit %i)",
+  "#2201 keyset pages retain every surviving id exactly once across changed runs (limit %d)",
   (limit) => {
     const original = Array.from({ length: 12 }, (_, index) => finding(String(index).padStart(2, "0")));
     const reportA = reportFrom(original);

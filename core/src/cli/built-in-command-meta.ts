@@ -967,9 +967,33 @@ const RAW_BUILT_IN_COMMAND_META = [
           "Bundled template ID, local directory, or Git locator with optional ref and subdirectory.",
         ignoreStdin: true,
       }),
-      destination: Args.string({ description: "New or empty output directory.", ignoreStdin: true }),
+      destination: Args.string({
+        description:
+          "New or empty output directory. An existing project can opt in with --checkpoint-for-export.",
+        ignoreStdin: true,
+      }),
     },
     flags: {
+      "export-checkpoint": Flags.string({
+        description: "Export the verified checkpoint under a new folder name in managed local storage.",
+      }),
+      "capture-export-checkpoint": Flags.boolean({
+        description: "Save approved documentation from an existing project without running a template.",
+      }),
+      "checkpoint-for-export": Flags.boolean({
+        description: "Save approved entries before applying a local template.",
+      }),
+      "approve-export-empty-directory": Flags.string({
+        description: "Approve one empty root directory and its mode.",
+        multiple: true,
+      }),
+      "approve-export-file": Flags.string({
+        description: "Approve one reviewed root documentation file for export.",
+        multiple: true,
+      }),
+      "inspect-checkpoint": Flags.boolean({
+        description: "Inspect the saved initial checkpoint for a destination without restoring files.",
+      }),
       describe: Flags.boolean({ description: "Show the template questions without applying it." }),
       "dry-run": Flags.boolean({ description: "Plan the output files without writing them." }),
       ...TEMPLATE_FLAGS,

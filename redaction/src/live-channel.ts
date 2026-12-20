@@ -61,6 +61,8 @@ interface ChannelBase {
 
 export interface LiveBytesChannel extends ChannelBase {
   readonly kind: "bytes";
+  /** Commit a possible registered-value prefix without breaking the matcher. Raw channels return bytes. */
+  readonly barrier: () => Uint8Array;
   /**
    * Feed raw bytes. A raw channel returns bytes that must be written
    * immediately; a live channel queues its delivered chunks and returns empty
