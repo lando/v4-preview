@@ -27,6 +27,7 @@ import {
   type ExcludesFileReadOps,
   readUnmanagedExcludesFile,
 } from "../../src/services/git-global-ignore-file.ts";
+import { gitIgnoreUnsafeRemedy } from "../../src/services/git-global-ignore-refusal.ts";
 
 const temp = safeTempBase();
 const test = bunTest.skipIf(temp.skipReason !== undefined);
@@ -430,6 +431,32 @@ describe.skipIf(!Bun.which("git"))("Git global ignore", () => {
       initRepo(repo);
       await writeFile(join(home, ".gitconfig"), config);
       expect(await inspect()).toMatchObject({ status: "unsafe", ...expected(home) });
+    },
+  );
+
+  test.each([
+    ["a .git directory", "repo/.git/info/exclude", "repo/.git/info", false],
+    ["a bare repository", "bare.git/info/exclude", "bare.git/info", true],
+  ] as const)(
+    "refuses a target inside %s, where Git reports no work tree",
+    async (_label, target, refused, bare) => {
+      if (bare) {
+        expect(
+          Bun.spawnSync(["git", "init", "-q", "--bare", join(home, "bare.git")], { env: environment() })
+            .exitCode,
+        ).toBe(0);
+      } else {
+        await mkdir(join(home, "repo"));
+        initRepo(join(home, "repo"));
+      }
+      await writeFile(join(home, ".gitconfig"), `[core]\nexcludesFile = ~/${target}\n`);
+      const before = await readFile(join(home, target), "utf8").catch(() => undefined);
+      expect(await inspect()).toMatchObject({
+        status: "unsafe",
+        reason: "inside-git-worktree",
+        path: join(home, refused),
+      });
+      expect(await readFile(join(home, target), "utf8").catch(() => undefined)).toBe(before);
     },
   );
 
@@ -879,4 +906,15 @@ describe.skipIf(!Bun.which("git"))("Git global ignore", () => {
       expect((await readdir(join(home, ".config"))).filter((name) => name.startsWith("ignore"))).toEqual([]);
     },
   );
+});
+
+bunTest("chmod remedies give a runnable command only for a path they can quote", () => {
+  expect(gitIgnoreUnsafeRemedy({ reason: "read-only", path: "/home/you/git ignore" })).toBe(
+    "Make '/home/you/git ignore' writable by your user with `chmod u+w '/home/you/git ignore'`, then rerun.",
+  );
+  for (const reason of ["read-only", "special-mode-bits"] as const) {
+    const remedy = gitIgnoreUnsafeRemedy({ reason, path: "/home/you/git\nignore" });
+    expect(remedy).not.toContain("chmod");
+    expect(remedy).not.toContain("`");
+  }
 });

@@ -157,9 +157,13 @@ export const gitIgnoreUnsafeRemedy = (refusal: {
     case "hard-link":
       return `Remove the hard link on ${where} and leave one regular file, or choose another core.excludesFile path.`;
     case "read-only":
-      return `Make ${where} writable by your user with \`chmod u+w ${where}\`, then rerun.`;
+      return quoted === undefined
+        ? "Make the reported path writable by your user, then rerun."
+        : `Make ${quoted} writable by your user with \`chmod u+w ${quoted}\`, then rerun.`;
     case "special-mode-bits":
-      return `Remove the special permission bits from ${where} with \`chmod 600 ${where}\`.`;
+      return quoted === undefined
+        ? "Remove the special permission bits from the reported path (mode 0600)."
+        : `Remove the special permission bits from ${quoted} with \`chmod 600 ${quoted}\`.`;
     case "inside-git-worktree":
       return `Choose a core.excludesFile path outside a Git work tree; ${where} sits inside one.`;
     case "too-large":
