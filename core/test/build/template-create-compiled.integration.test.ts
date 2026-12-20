@@ -554,7 +554,28 @@ test("create and doctor preserve a held private publication and its destination"
     site.env,
   );
   expect(doctor.exitCode, doctor.stderr).toBe(0);
-  expect(doctor.stdout).toContain("template-run-publication-held");
+  expect(JSON.parse(doctor.stdout).result.checks).toContainEqual(
+    expect.objectContaining({
+      name: "template-run-publication-held",
+      context: expect.objectContaining({
+        phase: "running",
+        completedSteps: "0",
+        totalSteps: "1",
+        initialCheckpoint: "recorded",
+      }),
+      solutions: expect.arrayContaining([
+        expect.objectContaining({
+          kind: "manual",
+          description:
+            "Doctor reads the checkpoint record in the journal. Use lando create --inspect-checkpoint <destination> to verify the saved initial checkpoint.",
+        }),
+      ]),
+    }),
+  );
+  const inspection = await site.runFor(1, "create", "site-news", "--inspect-checkpoint");
+  expect(inspection.error).toMatchObject({ _tag: "TemplateRunStateError" });
+  expect(doctor.stdout).not.toContain("exportEligibility");
+  expect(doctor.stdout).not.toContain("exportWriter");
   expect(doctor.stdout).not.toContain("Rerun the original");
   expect(doctor.stdout).not.toContain("3".repeat(64));
 
@@ -564,6 +585,29 @@ test("create and doctor preserve a held private publication and its destination"
   expect(await readFile(target, "utf8")).toBe("independent user bytes");
   expect(await readFile(staged, "utf8")).toBe("independent staging bytes");
   expect(await readFile(journal, "utf8")).toBe(data);
+
+  // A held publication cannot carry an approved export scope.
+  const hybrid = JSON.parse(data);
+  hybrid.data.initial = {
+    ref: "empty",
+    modes: { "README.md": 0o644 },
+    emptyDirectories: [],
+    exportScope: { allowed: 1, excluded: 0, protected: 0, approvedFiles: ["README.md"] },
+  };
+  const hybridBytes = JSON.stringify(hybrid);
+  await writeFile(journal, hybridBytes);
+  const invalid = await runCaptured(
+    [...cli, "doctor", "--section", "template-runs", "--format=json"],
+    site.root,
+    site.env,
+  );
+  expect(invalid.exitCode, invalid.stderr).toBe(0);
+  expect(JSON.parse(invalid.stdout).result.checks).toContainEqual(
+    expect.objectContaining({ name: "template-run-journal", status: "warn" }),
+  );
+  expect(invalid.stdout).not.toContain("exportEligibility");
+  expect(invalid.stdout).not.toContain("exportWriter");
+  expect(await readFile(journal, "utf8")).toBe(hybridBytes);
 }, 60_000);
 
 test("explicit local create reports a pending file update and preserves the interrupted publication", async () => {

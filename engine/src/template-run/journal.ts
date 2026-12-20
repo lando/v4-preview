@@ -91,6 +91,7 @@ type InventoryEntry =
       readonly phase: TemplateRunJournal["state"]["phase"];
       readonly completedSteps: number;
       readonly totalSteps: number;
+      readonly recordedNotRestoredPaths?: number;
       readonly publicationHeld?: true;
       readonly hasInitialCheckpoint?: true;
       readonly exportEligible?: true;
@@ -121,6 +122,7 @@ const inspectJournal = Effect.fnUntraced(function* (root: string, key: string) {
   if (appIdentityKey("owner", record.destination) !== key)
     return { kind: "unreadable", path, reason: "The journal belongs to another destination." } as const;
 
+  const recordedNotRestoredPaths = new Set(record.notRestored).size;
   return {
     kind: "run",
     path,
@@ -128,6 +130,7 @@ const inspectJournal = Effect.fnUntraced(function* (root: string, key: string) {
     phase: record.state.phase,
     completedSteps: record.state.phase === "export-completed" ? record.steps.length : record.completed.length,
     totalSteps: record.steps.length,
+    ...(recordedNotRestoredPaths === 0 ? {} : { recordedNotRestoredPaths }),
     ...(record.initial === undefined ? {} : { hasInitialCheckpoint: true as const }),
     ...(record.initial?.exportScope?.approvedFiles === undefined ? {} : { exportEligible: true as const }),
     ...(record.publication === undefined ? {} : { publicationHeld: true as const }),

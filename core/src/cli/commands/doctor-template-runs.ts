@@ -14,7 +14,8 @@ const preserveJournal = {
 
 const inspectCheckpoint = {
   kind: "manual",
-  description: "Use lando create --inspect-checkpoint <destination> to verify the saved initial checkpoint.",
+  description:
+    "Doctor reads the checkpoint record in the journal. Use lando create --inspect-checkpoint <destination> to verify the saved initial checkpoint.",
 } as const;
 
 export const templateRunsDoctor = Effect.fnUntraced(function* (redact: (text: string) => string) {
@@ -51,13 +52,23 @@ export const templateRunsDoctor = Effect.fnUntraced(function* (redact: (text: st
       continue;
     }
 
+    const context = {
+      phase: entry.phase,
+      journalPath: redact(entry.path),
+      completedSteps: String(entry.completedSteps),
+      totalSteps: String(entry.totalSteps),
+      initialCheckpoint: entry.hasInitialCheckpoint ? "recorded" : "absent",
+      ...(entry.recordedNotRestoredPaths !== undefined
+        ? { recordedNotRestoredPaths: String(entry.recordedNotRestoredPaths) }
+        : {}),
+    };
     if (entry.publicationHeld) {
       checks.push(
         warnCheck({
           name: "template-run-publication-held",
           subject: redact(entry.destination),
           recovery: "manual",
-          context: { phase: entry.phase, journalPath: redact(entry.path) },
+          context,
           solutions: [
             {
               kind: "manual",
@@ -82,10 +93,7 @@ export const templateRunsDoctor = Effect.fnUntraced(function* (redact: (text: st
         subject: redact(entry.destination),
         recovery: "manual",
         context: {
-          phase: entry.phase,
-          journalPath: redact(entry.path),
-          completedSteps: String(entry.completedSteps),
-          totalSteps: String(entry.totalSteps),
+          ...context,
           ...(entry.exportEligible
             ? { exportEligibility: "approved", exportWriter: inventory.exportWriter }
             : {}),
