@@ -95,7 +95,7 @@ test("tooling catalog reads under the retained generation roots, not re-resolved
     });
     const generation = {
       key: cwd,
-      context: Context.make(PathsService, paths),
+      context: Context.makeUnsafe<unknown>(Context.make(PathsService, paths).mapUnsafe),
       commands: new Map(),
     };
     const catalog = await Effect.runPromise(
