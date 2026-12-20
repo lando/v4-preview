@@ -51,6 +51,7 @@ export const gitGlobalIgnoreDoctor = Effect.fn("Doctor.gitGlobalIgnore")(functio
           ...(path === undefined ? {} : { path }),
           targetPath,
           missing,
+          ...(configSource === undefined ? {} : { configSource }),
           ...(plan.kind === undefined ? {} : { kind: plan.kind }),
           ...(plan.pathSetting === undefined ? {} : { pathSetting: plan.pathSetting }),
           ...(plan.workTreeKind === undefined ? {} : { workTreeKind: plan.workTreeKind }),
@@ -86,6 +87,7 @@ export const gitGlobalIgnoreDoctor = Effect.fn("Doctor.gitGlobalIgnore")(functio
       const remedy = gitIgnoreUnsafeRemedy({
         reason: plan.reason,
         ...(path === undefined ? {} : { path }),
+        ...(configSource === undefined ? {} : { configSource }),
         ...(plan.kind === undefined ? {} : { kind: plan.kind }),
         ...(plan.pathSetting === undefined ? {} : { pathSetting: plan.pathSetting }),
         ...(plan.workTreeKind === undefined ? {} : { workTreeKind: plan.workTreeKind }),

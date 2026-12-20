@@ -342,6 +342,56 @@ describe.skipIf(!Bun.which("git"))("setup global Git ignore warning", () => {
     },
   );
 
+  test.skipIf(process.platform === "win32")(
+    "moves or stops including an included config file inside a work tree before hand editing",
+    async () => {
+      const repo = join(home, "repo");
+      const include = join(repo, "include.gitconfig");
+      const ignore = join(home, ".config", "git", "ignore");
+      await mkdir(repo);
+      initRepo(repo);
+      await mkdir(join(home, ".config", "git"), { recursive: true });
+      await writeFile(include, "[user]\nname = Example\n");
+      await writeFile(ignore, "*.log\n");
+      await writeFile(join(home, ".gitconfig"), `[include]\npath = ${include}\n`);
+      const repoReal = await realpath(repo);
+      const includeReal = await realpath(include);
+      const ignoreReal = await realpath(ignore);
+      const missing = ".lando.local.yml, .lando.local.ts, .lando.user.yml, .lando.user.ts";
+
+      const { exit, warnings } = await runStep();
+
+      expect(Exit.isSuccess(exit)).toBe(true);
+      expect(warnings).toHaveLength(1);
+      expect(warnings[0]).toMatchObject({
+        code: "LANDO_GIT_GLOBAL_IGNORE_NOT_WRITTEN",
+        context: {
+          reason: "inside-git-worktree",
+          path: repoReal,
+          targetPath: ignoreReal,
+          missing,
+        },
+      });
+      const remediation = warnings[0]?.remediation ?? "";
+      expect(
+        remediation.startsWith(
+          `Move the Git config file '${includeReal}' out of the Git work tree at '${repoReal}', or stop including it, so Lando can manage your global Git ignore file.`,
+        ),
+      ).toBe(true);
+      expect(remediation).toContain(
+        `Alternatively, add the missing global Git ignore rules to '${ignoreReal}' by hand: ${missing}.`,
+      );
+      expect(remediation).not.toContain("contains it");
+      expect(remediation).not.toContain("core.excludesFile");
+      expect(remediation.match(/Move the Git config file/gu)).toHaveLength(1);
+      expect(remediation.match(/stop including it/gu)).toHaveLength(1);
+      expect(remediation.match(/Alternatively, add the missing/gu)).toHaveLength(1);
+      expect(warnings[0]?.body).toContain(
+        `the Git config file '${includeReal}' sits in '${repoReal}', which is inside a Git work tree`,
+      );
+    },
+  );
+
   test.each([
     ["relative XDG_CONFIG_HOME", { XDG_CONFIG_HOME: "relative-xdg" }, "XDG_CONFIG_HOME", "relative-xdg"],
     ["relative HOME", { HOME: "relative-home" }, "HOME", "relative-home"],

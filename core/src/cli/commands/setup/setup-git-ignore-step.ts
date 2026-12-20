@@ -70,6 +70,7 @@ export const gitIgnoreWriteWarning = (
     remediation: gitIgnoreUnsafeRemedy({
       reason,
       path,
+      ...(configSource === undefined ? {} : { configSource }),
       ...(outcome.kind === undefined ? {} : { kind: outcome.kind }),
       ...(outcome.pathSetting === undefined ? {} : { pathSetting: outcome.pathSetting }),
       ...(outcome.workTreeKind === undefined ? {} : { workTreeKind: outcome.workTreeKind }),
@@ -119,6 +120,7 @@ export const runGitIgnoreSetupStep = Effect.fn("SetupCommand.runGitIgnoreStep")(
               ...(path === undefined ? {} : { path }),
               targetPath,
               missing: plan.missing,
+              ...(configSource === undefined ? {} : { configSource }),
               ...(plan.kind === undefined ? {} : { kind: plan.kind }),
               ...(plan.pathSetting === undefined ? {} : { pathSetting: plan.pathSetting }),
               ...(plan.workTreeKind === undefined ? {} : { workTreeKind: plan.workTreeKind }),
@@ -142,6 +144,7 @@ export const runGitIgnoreSetupStep = Effect.fn("SetupCommand.runGitIgnoreStep")(
           remediation: gitIgnoreUnsafeRemedy({
             reason: plan.reason,
             ...(path === undefined ? {} : { path }),
+            ...(configSource === undefined ? {} : { configSource }),
             ...(plan.kind === undefined ? {} : { kind: plan.kind }),
             ...(plan.pathSetting === undefined ? {} : { pathSetting: plan.pathSetting }),
             ...(plan.workTreeKind === undefined ? {} : { workTreeKind: plan.workTreeKind }),

@@ -138,11 +138,21 @@ const workTreeRemedy = (input: {
   readonly path?: string;
   readonly targetPath?: string;
   readonly missing?: readonly string[];
+  readonly configSource?: string;
   readonly workTreeKind?: GitIgnoreWorkTreeKind;
   readonly workTreeRelocatable?: boolean;
 }): string => {
   const where = quotePath(input.path) ?? "the reported path";
   const label = workTreeLabel(input.workTreeKind);
+  if (input.configSource !== undefined) {
+    const source = quotePath(input.configSource) ?? "the reported Git config file";
+    const move = `Move the Git config file ${source} out of the ${label} at ${where}, or stop including it, so Lando can manage your global Git ignore file.`;
+    if (input.targetPath !== undefined && input.missing !== undefined) {
+      const target = quotePath(input.targetPath) ?? "the reported ignore file";
+      return `${move} Alternatively, add the missing global Git ignore rules to ${target} by hand: ${input.missing.join(", ")}.`;
+    }
+    return move;
+  }
   const alternative =
     input.workTreeRelocatable === true
       ? ` Alternatively, point core.excludesFile outside that ${label} and rerun.`
@@ -177,6 +187,7 @@ export const gitIgnoreUnsafeRemedy = (refusal: {
   readonly reason: GitIgnoreWriteReason;
   readonly path?: string;
   readonly kind?: PrivateWriteEntryKind;
+  readonly configSource?: string;
   readonly pathSetting?: GitIgnorePathSetting;
   readonly workTreeKind?: GitIgnoreWorkTreeKind;
   readonly workTreeRelocatable?: boolean;
@@ -236,6 +247,7 @@ export const gitIgnoreUnsafeRemedy = (refusal: {
     case "inside-git-worktree":
       return workTreeRemedy({
         ...(refusal.path === undefined ? {} : { path: refusal.path }),
+        ...(refusal.configSource === undefined ? {} : { configSource: refusal.configSource }),
         ...(refusal.workTreeKind === undefined ? {} : { workTreeKind: refusal.workTreeKind }),
         ...(refusal.workTreeRelocatable === undefined
           ? {}
@@ -296,6 +308,7 @@ export const gitIgnoreManualRemedy = (refusal: {
   readonly targetPath: string;
   readonly missing: readonly string[];
   readonly kind?: PrivateWriteEntryKind;
+  readonly configSource?: string;
   readonly pathSetting?: GitIgnorePathSetting;
   readonly workTreeKind?: GitIgnoreWorkTreeKind;
   readonly workTreeRelocatable?: boolean;
@@ -308,6 +321,7 @@ export const gitIgnoreManualRemedy = (refusal: {
         ...(refusal.path === undefined ? {} : { path: refusal.path }),
         targetPath: refusal.targetPath,
         missing: refusal.missing,
+        ...(refusal.configSource === undefined ? {} : { configSource: refusal.configSource }),
         ...(refusal.workTreeKind === undefined ? {} : { workTreeKind: refusal.workTreeKind }),
         ...(refusal.workTreeRelocatable === undefined
           ? {}

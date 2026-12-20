@@ -440,6 +440,7 @@ const workTreeRelocatable = async (root: string, environment: GlobalConfigEnviro
 const workTreeRefusal = Effect.fnUntraced(function* (
   path: string,
   probe: ExcludesProbeHost,
+  origin?: string,
 ): Effect.fn.Return<GitIgnoreUnsafeError | undefined> {
   const directory = yield* Effect.promise(() => nearestExistingPhysicalParent(path));
   if (directory === undefined) return undefined;
@@ -449,8 +450,10 @@ const workTreeRefusal = Effect.fnUntraced(function* (
   const info = yield* Effect.promise(() => lstat(reported).catch(() => undefined));
   const workTreeKind: GitIgnoreWorkTreeKind | undefined =
     found.status === "inside" ? "work tree" : found.status === "git-directory" ? "git directory" : undefined;
+  const configSource =
+    origin === undefined ? undefined : yield* Effect.promise(() => realpath(origin).catch(() => origin));
   const relocatable =
-    found.status === "inside"
+    found.status === "inside" && origin === undefined
       ? yield* Effect.promise(() => workTreeRelocatable(found.root, probe.environment))
       : undefined;
   return new GitIgnoreUnsafeError({
@@ -459,13 +462,15 @@ const workTreeRefusal = Effect.fnUntraced(function* (
     ...(info === undefined ? {} : { mode: permissionBits(info.mode), kind: "directory" }),
     ...(workTreeKind === undefined ? {} : { workTreeKind }),
     ...(relocatable === undefined ? {} : { workTreeRelocatable: relocatable }),
+    ...(configSource === undefined ? {} : { configSource }),
   });
 });
 
 /** Proof before any write: Git work-tree boundary, then full ancestry and file privacy. */
 const proveTarget = Effect.fnUntraced(function* (target: Target) {
-  for (const path of [target.file, ...target.origins]) {
-    const refusal = yield* workTreeRefusal(path, target.probe);
+  for (const [index, path] of [target.file, ...target.origins].entries()) {
+    const origin = index === 0 ? undefined : target.origins[index - 1];
+    const refusal = yield* workTreeRefusal(path, target.probe, origin);
     if (refusal !== undefined) return yield* Effect.fail(refusal);
   }
   return yield* Effect.tryPromise({

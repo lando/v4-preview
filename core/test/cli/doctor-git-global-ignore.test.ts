@@ -311,6 +311,53 @@ describe.skipIf(!Bun.which("git"))("git-global-ignore doctor check", () => {
   );
 
   test.skipIf(process.platform === "win32")(
+    "moves or stops including an included config file inside a work tree before hand editing",
+    async () => {
+      const repo = join(home, "repo");
+      const include = join(repo, "include.gitconfig");
+      const ignore = join(home, ".config", "git", "ignore");
+      await mkdir(repo);
+      initRepo(repo);
+      await mkdir(join(home, ".config", "git"), { recursive: true });
+      await writeFile(include, "[user]\nname = Example\n");
+      await writeFile(ignore, "*.log\n");
+      await writeFile(join(home, ".gitconfig"), `[include]\npath = ${include}\n`);
+      const missing = ".lando.local.yml, .lando.local.ts, .lando.user.yml, .lando.user.ts";
+
+      const findings = await doctor();
+
+      expect(findings[0]).toMatchObject({
+        status: "warn",
+        subject: "<home>/.config/git/ignore",
+        context: {
+          reason: "inside-git-worktree",
+          path: "<home>/repo",
+          targetPath: "<home>/.config/git/ignore",
+          managed: "no",
+          missing,
+        },
+      });
+      const description = findings[0]?.solutions[0]?.description ?? "";
+      expect(
+        description.startsWith(
+          "Lando won't edit your global Git ignore file because the Git config file '<home>/repo/include.gitconfig' sits in '<home>/repo', which is inside a Git work tree.",
+        ),
+      ).toBe(true);
+      expect(description).toContain(
+        "Move the Git config file '<home>/repo/include.gitconfig' out of the Git work tree at '<home>/repo', or stop including it, so Lando can manage your global Git ignore file.",
+      );
+      expect(description).toContain(
+        `Alternatively, add the missing global Git ignore rules to '<home>/.config/git/ignore' by hand: ${missing}.`,
+      );
+      expect(description).not.toContain("contains it");
+      expect(description).not.toContain("core.excludesFile");
+      expect(description.match(/Move the Git config file/gu)).toHaveLength(1);
+      expect(description.match(/stop including it/gu)).toHaveLength(1);
+      expect(description.match(/Alternatively, add the missing/gu)).toHaveLength(1);
+    },
+  );
+
+  test.skipIf(process.platform === "win32")(
     "leads with hand editing for a home-as-repo ignore file missing rules",
     async () => {
       const ignore = join(home, ".config", "git", "ignore");

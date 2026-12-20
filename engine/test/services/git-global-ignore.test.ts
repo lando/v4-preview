@@ -404,8 +404,37 @@ describe.skipIf(!Bun.which("git"))("Git global ignore", () => {
       status: "unsafe",
       reason: "inside-git-worktree",
       path: repo,
+      configSource: await realpath(join(repo, "settings")),
     });
   });
+
+  test.skipIf(process.platform === "win32")(
+    "reports a config file Git reads inside a work tree as the config source",
+    async () => {
+      const repo = join(home, "repo");
+      const include = join(repo, "include.gitconfig");
+      const ignore = join(home, ".config", "git", "ignore");
+      await mkdir(repo);
+      initRepo(repo);
+      await mkdir(join(home, ".config", "git"), { recursive: true });
+      await writeFile(include, "[user]\nname = Example\n");
+      await writeFile(ignore, "*.log\n");
+      await writeFile(join(home, ".gitconfig"), `[include]\npath = ${include}\n`);
+
+      const plan = await inspect();
+
+      expect(plan).toMatchObject({
+        status: "unsafe",
+        reason: "inside-git-worktree",
+        path: await realpath(repo),
+        configSource: await realpath(include),
+        workTreeKind: "work tree",
+        targetPath: await realpath(ignore),
+        missing: [".lando.local.yml", ".lando.local.ts", ".lando.user.yml", ".lando.user.ts"],
+      });
+      expect(plan).not.toHaveProperty("workTreeRelocatable");
+    },
+  );
 
   const badConfigs: ReadonlyArray<readonly [string, (root: string) => Record<string, unknown>]> = [
     ["[broken", () => ({ reason: "config-unsafe" })],
