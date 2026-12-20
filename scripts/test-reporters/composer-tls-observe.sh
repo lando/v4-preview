@@ -16,7 +16,8 @@ real=${LANDO_CI_REAL_BINARY:-}
 # Filter both sides identically. No free-form paths, URLs, error strings,
 # certificate fields or environment values are admitted.
 observe() {
-  local scope=$1 deadline=$2 timestamp output= evidence= line mapping=unavailable
+  local scope=$1 deadline=$2 timestamp output= evidence= provenance= mapping=unavailable
+  local complete=no LC_ALL=C
   shift 2
   namespace_tag=
   printf 'scope=%s\n' "$scope"
@@ -27,20 +28,29 @@ observe() {
   fi
   if (( $# )); then
     local address='(([0-9]{1,3}\.){3}[0-9]{1,3}|[0-9a-fA-F:.]{0,22}:[0-9a-fA-F:.]{0,22})'
-    evidence=$(timeout -k 1 "$deadline" "$@" 2>/dev/null | head -c 4096) || :
-    output=$(printf '%s\n' "$evidence" |
+    # Keep trailing newlines in the byte count and retain a failed probe's TLS lines.
+    if evidence=$(
+      timeout -k 1 "$deadline" "$@" 2>/dev/null | head -c 4097
+      status=$?
+      printf .
+      exit "$status"
+    ) && (( ${#evidence} <= 4097 )); then
+      complete=yes
+    fi
+    evidence=${evidence%.}
+    output=$(printf '%s\n' "${evidence:0:4096}" |
       LC_ALL=C grep -aEx "(proxy-present=(yes|no)|curl-remote=$address?|openssl-connecting-to=$address|curl-verify=[0-9]{1,3}|curl-exit=[0-9]{1,3}|curl=unavailable|openssl-verify-error=[0-9]{1,3}|openssl-exit=[0-9]{1,3}|openssl=unavailable)" |
       head -12) || :
   fi
   printf '%s\n' "${output:-probe=unavailable}"
   if [[ "$phase" == first-composer-tls-failure ]]; then
-    while IFS= read -r line; do
-      if [[ "$line" =~ ^namespace-tag=([a-f0-9]{64})$ ]]; then
+    if [[ "$complete" == yes ]]; then
+      provenance=$(printf '%s\n' "$evidence" | grep -a '^local-provenance=') || :
+      if [[ "$provenance" =~ ^local-provenance=([a-f0-9]{64}),(loopback|other|absent)$ ]]; then
         namespace_tag=${BASH_REMATCH[1]}
-      elif [[ "$line" =~ ^hosts-mapping=(loopback|other|absent|unavailable)$ ]]; then
-        mapping=${BASH_REMATCH[1]}
+        mapping=${BASH_REMATCH[2]}
       fi
-    done <<< "$evidence"
+    fi
     printf 'hosts-mapping=%s\n' "$mapping"
   fi
 }

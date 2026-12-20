@@ -3,13 +3,9 @@
 # makes this comparison inconclusive; do not send traffic or override routing.
 set -u -o pipefail
 unset SSLKEYLOGFILE
-if [[ ${1:-} == first-composer-tls-failure ]]; then
-  # The collector compares these tags in memory and records only their relation.
-  tag=$(stat -Lc '%d:%i' /proc/self/ns/net 2>/dev/null | sha256sum 2>/dev/null) || tag=
-  tag=${tag%% *}
-  [[ "$tag" =~ ^[a-f0-9]{64}$ ]] && printf 'namespace-tag=%s\n' "$tag"
-
-  mapping=$(LC_ALL=C awk '
+classify_hosts() {
+  # "loopback" means at least one matching entry, not the resolver's choice.
+  LC_ALL=C awk '
     function loopback(ip, fields, count, i) {
       count = split(ip, fields, ".")
       if (count == 4 && fields[1] == "127") {
@@ -30,11 +26,20 @@ if [[ ${1:-} == first-composer-tls-failure ]]; then
         if (tolower($i) == "api.github.com") {
           found = 1
           if (loopback($1)) loop = 1
+          next
         }
     }
     END { print loop ? "loopback" : found ? "other" : "absent" }
-  ' /etc/hosts 2>/dev/null) || mapping=unavailable
-  printf 'hosts-mapping=%s\n' "$mapping"
+  ' /etc/hosts 2>/dev/null
+}
+
+if [[ ${1:-} == first-composer-tls-failure ]]; then
+  # Emit one complete observation. The collector keeps the tag out of the report.
+  tag=$(stat -Lc '%d:%i' /proc/self/ns/net 2>/dev/null | sha256sum 2>/dev/null) || tag=
+  tag=${tag%% *}
+  if [[ "$tag" =~ ^[a-f0-9]{64}$ ]] && mapping=$(classify_hosts); then
+    printf 'local-provenance=%s,%s\n' "$tag" "$mapping"
+  fi
 fi
 
 if [[ -n ${HTTPS_PROXY:-}${https_proxy:-}${HTTP_PROXY:-}${http_proxy:-}${ALL_PROXY:-}${all_proxy:-} ]]; then

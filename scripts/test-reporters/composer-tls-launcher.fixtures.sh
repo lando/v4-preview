@@ -78,7 +78,12 @@ case "$1" in
     printf 'raw auth: fake-sensitive-token\n'
     [[ ${FIXTURE_APP_UNAVAILABLE:-} != yes ]] || exit 127
     shift 3
-    FIXTURE_SCOPE=appserver exec "$@"
+    case ${FIXTURE_APP_END:-complete} in
+      complete) FIXTURE_SCOPE=appserver exec "$@" ;;
+      failed) FIXTURE_SCOPE=appserver "$@"; exit 1 ;;
+      timed-out) FIXTURE_SCOPE=appserver "$@"; exit 124 ;;
+      truncated) FIXTURE_SCOPE=appserver "$@"; printf '%5000s' x ;;
+    esac
     ;;
   *)
     # An unrelated command must inherit the caller's stdout, not a temp file.
@@ -154,7 +159,7 @@ FIXTURE_PASSTHROUGH=yes run 34 "$signature"
 check_report
 [[ "$(cat "$root/provenance-calls")" == $'provenance host\nprovenance appserver' ]]
 printf '2001:db8::1 api.github.com.invalid # api.github.com\n' > "$root/hosts-host"
-printf '0:0:0:0:0:0:0:0001 alias api.github.com # inert\n' > "$root/hosts-appserver"
+printf '192.0.2.10 api.github.com\n0:0:0:0:0:0:0:0001 alias api.github.com # inert\n' > "$root/hosts-appserver"
 [[ "$(cat "$FIXTURE_LOG")" == $'curl host success\nopenssl host success\ncurl host success\nopenssl host success\ncurl host success\nopenssl host success\ncurl appserver success\nopenssl appserver success\ncurl host mismatch\nopenssl host mismatch\ncurl appserver mismatch\nopenssl appserver mismatch' ]]
 
 # Each original reader path still triggers probes; a proxy skips ALL traffic.
@@ -185,6 +190,28 @@ check_report
 export PATH="$root/bin" LANDO_CI_COMPOSER_REPORT="$root/no-appserver"
 FIXTURE_APP_UNAVAILABLE=yes run 17 "$signature"
 { phase first-composer-tls-failure; scope runner-host 1234567894 mismatch absent; scope appserver 1234567895 unavailable unavailable; relation unavailable; } > "$root/expected"
+check_report
+
+# A valid-looking observation followed by failure, timeout, or truncation
+# still leaves provenance unavailable. The prior TLS lines survive.
+for end in failed timed-out truncated; do
+  export LANDO_CI_COMPOSER_REPORT="$root/$end"
+  printf '1234567890\n' > "$FIXTURE_CLOCK"
+  FIXTURE_APP_END=$end run 17 "$signature"
+  {
+    phase first-composer-tls-failure
+    scope runner-host 1234567890 mismatch absent
+    scope appserver 1234567891 mismatch unavailable
+    relation unavailable
+  } > "$root/expected"
+  check_report
+done
+
+# One missing local field invalidates the entire scope observation.
+rm "$root/hosts-appserver"
+export LANDO_CI_COMPOSER_REPORT="$root/missing-hosts"
+printf '1234567890\n' > "$FIXTURE_CLOCK"
+run 17 "$signature"
 check_report
 
 calls=$(cat "$FIXTURE_LOG")
