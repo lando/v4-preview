@@ -4,9 +4,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 test.each([
-  { output: "direct", stdout: "inert stdout\n", stderr: "inert stderr\n", descriptor: undefined },
-  { output: "prompt", stdout: "", stderr: "inert stdout\ninert stderr\n", descriptor: 2 },
-])("$output editor runner uses its configured output streams", async ({ stdout, stderr, descriptor }) => {
+  { output: "direct", stdout: "inert stdout\n", stderr: "inert stderr\n", stdoutToStderr: false },
+  { output: "prompt", stdout: "", stderr: "inert stdout\ninert stderr\n", stdoutToStderr: true },
+])("$output editor runner uses its configured output streams", async ({ stdout, stderr, stdoutToStderr }) => {
   const root = await mkdtemp(join(tmpdir(), "lando-editor-streams-"));
   try {
     const editor = join(root, "editor.ts");
@@ -17,7 +17,7 @@ test.each([
     const runnerModule = new URL("../../../src/recipes/prompts/editor-command.ts", import.meta.url);
     const launcher = `
       import { createDefaultEditorRunner } from ${JSON.stringify(runnerModule.href)};
-      const run = createDefaultEditorRunner({ tmpRoot: process.cwd(), stdout: ${descriptor} });
+      const run = createDefaultEditorRunner({ tmpRoot: process.cwd(), stdoutToStderr: ${stdoutToStderr} });
       const answer = await run({ name: "notes", content: "seed", cwd: process.cwd() });
       if (answer.kind !== "edited" || answer.content !== "edited") process.exit(1);
     `;

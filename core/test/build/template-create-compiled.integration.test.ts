@@ -1844,14 +1844,16 @@ test
       EDITOR_FAIL: failed ? "1" : "0",
     };
     const args = ["create", "./starter", "site-news"];
-    const preview = await runCaptured(
-      [...cli, ...args, "--dry-run", "--format=json", "--notes=explicit"],
-      site.root,
-      env,
-    );
-    expect(preview.exitCode, preview.stderr).toBe(0);
-    await expect(lstat(receipt)).rejects.toMatchObject({ code: "ENOENT" });
-    await expect(lstat(site.destination)).rejects.toMatchObject({ code: "ENOENT" });
+    if (mode === "accept") {
+      const preview = await runCaptured(
+        [...cli, ...args, "--dry-run", "--format=json", "--notes=explicit"],
+        site.root,
+        env,
+      );
+      expect(preview.exitCode, preview.stderr).toBe(0);
+      await expect(lstat(receipt)).rejects.toMatchObject({ code: "ENOENT" });
+      await expect(lstat(site.destination)).rejects.toMatchObject({ code: "ENOENT" });
+    }
     if (mode === "plain pipes") {
       const result = await runCaptured([...cli, ...args, "--yes"], site.root, env);
       expect(result.exitCode, result.stderr).toBe(0);
@@ -1908,7 +1910,10 @@ test
     try {
       if (stderrRedirected) {
         while (proc.exitCode === null && proc.signalCode === null) {
-          const prompts = await readFile(resultFile, "utf8").catch(() => "");
+          const prompts = await readFile(resultFile, "utf8").catch((error: NodeJS.ErrnoException) => {
+            if (error.code === "ENOENT") return "";
+            throw error;
+          });
           if (prompts.includes("Release notes")) {
             proc.terminal?.write("fallback\r");
             fellBack = true;

@@ -34,14 +34,14 @@ const EDITOR_TERMINATION_GRACE_MS = 1_000;
  * Spawn the editor on inherited stdio, optionally using the prompt terminal
  * for its stdout so the invoking command can keep stdout for its result.
  */
-const makeEditorSpawner = (stdout: "inherit" | 2): EditorSpawner => ({
+const makeEditorSpawner = (stdoutToStderr: boolean): EditorSpawner => ({
   spawn: async ({ cmd, args, cwd, signal }) => {
     signal?.throwIfAborted();
     const proc = Bun.spawn({
       cmd: [cmd, ...args],
       cwd,
       stdin: "inherit",
-      stdout,
+      stdout: stdoutToStderr ? 2 : "inherit",
       stderr: "inherit",
     });
     const running = () => proc.exitCode === null && proc.signalCode === null;
@@ -146,7 +146,7 @@ export interface DefaultEditorRunnerOptions {
   readonly spawner?: EditorSpawner;
   readonly env?: Readonly<Record<string, string | undefined>>;
   readonly beforeSpawn?: () => Promise<void>;
-  readonly stdout?: "inherit" | 2;
+  readonly stdoutToStderr?: boolean;
   /** Override the temp-directory root (tests). */
   readonly tmpRoot?: string;
 }
@@ -158,7 +158,7 @@ export interface DefaultEditorRunnerOptions {
  * file. Reports `no-editor` when no editor is configured.
  */
 export const createDefaultEditorRunner = (options: DefaultEditorRunnerOptions = {}): EditorRunner => {
-  const spawner = options.spawner ?? makeEditorSpawner(options.stdout ?? "inherit");
+  const spawner = options.spawner ?? makeEditorSpawner(options.stdoutToStderr ?? false);
   const env = options.env ?? process.env;
   return async ({ name, content, cwd, signal }) => {
     const editor = resolveEditorCommand(env);
