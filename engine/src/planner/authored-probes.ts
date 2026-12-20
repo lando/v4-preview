@@ -14,6 +14,12 @@ const mergeProbe = (authored: HealthcheckInput, existing?: HealthcheckPlan): Hea
     (authored.target === "host" || authored.kind === "tcp" ? undefined : inherited?.command);
   const url = authored.url ?? inherited?.url;
   const port = authored.port ?? inherited?.port;
+  const target =
+    authored.port === undefined &&
+    authored.target !== "host" &&
+    (kind === "tcp" || authored.command === undefined)
+      ? inherited?.target
+      : undefined;
   const startPeriodSeconds = authored.startPeriodSeconds ?? existing?.startPeriodSeconds;
   const startIntervalSeconds = authored.startIntervalSeconds ?? existing?.startIntervalSeconds;
   const executionTarget = authored.target ?? existing?.executionTarget;
@@ -30,12 +36,7 @@ const mergeProbe = (authored: HealthcheckInput, existing?: HealthcheckPlan): Hea
     ...(port === undefined ? {} : { port }),
     ...(startPeriodSeconds === undefined ? {} : { startPeriodSeconds }),
     ...(startIntervalSeconds === undefined ? {} : { startIntervalSeconds }),
-    ...(authored.command === undefined &&
-    authored.port === undefined &&
-    authored.target !== "host" &&
-    inherited?.target !== undefined
-      ? { target: inherited.target }
-      : {}),
+    ...(target === undefined ? {} : { target }),
   };
 };
 

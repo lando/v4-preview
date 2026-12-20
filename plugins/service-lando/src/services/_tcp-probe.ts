@@ -1,13 +1,6 @@
-import { type EndpointRef, type HealthcheckPlan, PortNumber } from "@lando/sdk/schema";
+import { type HealthcheckPlan, PortNumber } from "@lando/sdk/schema";
 
 type ProbeTiming = Partial<Pick<HealthcheckPlan, "intervalSeconds" | "timeoutSeconds" | "retries">>;
-
-const tcpListener = (port: number): EndpointRef => ({
-  port: PortNumber.make(port),
-  transport: "tcp",
-  names: [],
-  primary: false,
-});
 
 export const tcpProbe = (
   port: number,
@@ -15,7 +8,7 @@ export const tcpProbe = (
   timing: ProbeTiming = {},
 ): HealthcheckPlan => ({
   kind: "tcp",
-  target: tcpListener(port),
+  target: { port: PortNumber.make(port), transport: "tcp", names: [], primary: false },
   intervalSeconds: timing.intervalSeconds ?? 10,
   timeoutSeconds: timing.timeoutSeconds ?? 5,
   retries: timing.retries ?? 5,

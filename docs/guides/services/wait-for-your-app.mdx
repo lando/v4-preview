@@ -137,7 +137,7 @@ services:
       port: 6379
 ```
 
-You can use either kind under `healthcheck:` for ongoing monitoring, with the same timing fields as a command probe (`intervalSeconds`, `timeoutSeconds`, `retries`, `startPeriodSeconds`). Neither needs a shell or network tools in the image. `target: host` fails planning with `HealthcheckTargetUnsupportedError` (reporting `probeRole: "healthcheck"` or `probeRole: "readiness"` in `--format=json` to name the failing probe block); use a command under `readiness:` for host-side execution or when you need to check a response body.
+You can use either kind under `healthcheck:` for ongoing monitoring, with the same timing fields as a command probe (`intervalSeconds`, `timeoutSeconds`, `retries`, `startPeriodSeconds`). The HTTP request and the TCP dial need no shell or network tools in the image. `target: host` fails planning with `HealthcheckTargetUnsupportedError` (reporting `probeRole: "healthcheck"` or `probeRole: "readiness"` in `--format=json` to name the failing probe block); use a command under `readiness:` for host-side execution or when you need to check a response body.
 
 `kind: tcp` also accepts `command`: Lando dials the port first and runs that argv (or `sh -c` for a string) only after the dial succeeds, so a protocol check waits for the listener and its exit status becomes the probe result. The command receives the resolved listener as `LANDO_PROBE_HOST` and `LANDO_PROBE_PORT`.
 
@@ -150,7 +150,7 @@ lando start --format=json
 
 `app:config --format=json` shows the normalized `kind`, `url`, and `port` on each service. `app:cache:refresh` runs the planner and records the plan without starting containers. Start waits until each probe succeeds.
 
-Compiled probe argv is part of container create identity. Editing a probe, or upgrading to a Lando version whose contributed catalog TCP probe changed, replaces only that service's container on the next `lando start` and keeps its named volumes.
+Compiled probe argv is part of container create identity for a non-parked service. Editing a probe, or upgrading to a Lando version whose contributed catalog TCP probe changed, replaces only that service's container on the next `lando start` and keeps its named volumes. A parked service's holder replaces its probe terms, so a probe change alone does not replace its parked container.
 
 ## Run the probe as a container user
 
@@ -325,7 +325,7 @@ This configuration advice is separate from socket evidence. It appears only for 
 
 The post-start URL scan reuses these listener findings for unreachable URLs, including a routed 502 or 504 that turns out to be a missing listener. See [Turn the router off and tune the post-start URL scanner](./router-and-scanner.mdx).
 
-Lando's built-in TCP checks connect through the service's network name, the same way other services reach it, so a daemon bound only to loopback fails them. They run through Lando's mounted helper and need no shell, `bash`, or `nc` in the image, so a minimal or distroless image works too. You can still replace a contributed check with your own `healthcheck:` or `readiness:`.
+Lando's built-in TCP checks connect through the service's network name, the same way other services reach it, so a daemon bound only to loopback fails them. The dial runs through Lando's mounted helper and needs no shell, `bash`, or `nc` in the image, so a minimal or distroless image works for the dial. A catalog type's protocol follow-up may need its own tools; MongoDB's readiness follow-up runs `bash` and `mongosh` after the dial. You can still replace a contributed check with your own `healthcheck:` or `readiness:`.
 
 ```sh
 lando app:config --format=json
@@ -613,6 +613,16 @@ expect(envelope.result.app).toBe("wait-http-tcp");
 const names = envelope.result.services.map((row: { service: string }) => row.service).sort();
 expect(names).toEqual(["cache", "web"]);
 }`} />
+    </Step>
+  </Scenario>
+
+  <Scenario id="tcp-follow-up" render={false} reason="Authored TCP follow-ups keep contributed listeners and readiness override precedence">
+    <Step name="plan-tcp-follow-up">
+      <UseFixture name="tcp-follow-up" />
+      <Run command="lando app:cache:refresh --format=json" />
+      <Verify command={`lando info --jq '.result.services[] | select(.service == "cache") | [.health.check.kind, .health.check.listener.port, .health.check.commandConfigured, .readiness.check.kind, .readiness.check.listener.port, .readiness.check.commandConfigured] | join(" ")'`} expect={{ stdout: { regex: "^\\s*tcp 11211 true tcp 11211 true\\s*$" } }} />
+      <Verify command={`lando info --jq '.result.services[] | select(.service == "timed") | [.readiness.check.kind, .readiness.check.listener.port, .readiness.check.commandConfigured] | join(" ")'`} expect={{ stdout: { regex: "^\\s*tcp 5672 true\\s*$" } }} />
+      <Verify command={`lando info --jq '.result.services[] | select(.service == "bare") | [.readiness.check.kind, .readiness.check.listener.port, .readiness.check.commandConfigured] | join(" ")'`} expect={{ stdout: { regex: "^\\s*tcp 5672 false\\s*$" } }} />
     </Step>
   </Scenario>
 

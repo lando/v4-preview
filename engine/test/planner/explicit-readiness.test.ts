@@ -231,7 +231,37 @@ test("timing-only readiness keeps a contributed TCP follow-up command", () => {
   // Then
   expect(result.readiness).toMatchObject({
     kind: "tcp",
+    target: { port: 27017, transport: "tcp", names: [], primary: false },
     command: ["mongosh", "--eval", "ping"],
     timeoutSeconds: 9,
+  });
+});
+
+test("authored TCP follow-up keeps the contributed listener target", () => {
+  // Given: a contributed readiness check with a declared listener and follow-up command.
+  const contributed = {
+    ...web,
+    readiness: {
+      kind: "tcp" as const,
+      target: { port: 27017, transport: "tcp" as const, names: [], primary: false },
+      command: ["mongosh", "--eval", "ping"],
+      intervalSeconds: 10,
+      timeoutSeconds: 5,
+      retries: 5,
+    },
+  };
+  const config = Schema.decodeUnknownSync(ServiceConfig)({
+    readiness: { kind: "tcp", command: ["custom-check"] },
+  });
+  // When
+  const result = applyAuthoredHealthcheck(contributed, config);
+  // Then
+  expect(result.readiness).toEqual({
+    kind: "tcp",
+    target: { port: 27017, transport: "tcp", names: [], primary: false },
+    command: ["custom-check"],
+    intervalSeconds: 10,
+    timeoutSeconds: 5,
+    retries: 5,
   });
 });

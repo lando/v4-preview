@@ -721,6 +721,27 @@ describe("@lando/service-lando registration", () => {
     });
   });
 
+  test("AppPlanner keeps a catalog listener for an authored TCP follow-up command", async () => {
+    const appPlan = await plan(
+      Schema.decodeUnknownSync(LandofileShape)({
+        name: "tcp-follow-up",
+        runtime: 4,
+        services: {
+          [ServiceName.make("queue")]: {
+            type: "rabbitmq",
+            readiness: { kind: "tcp", command: ["rabbitmq-diagnostics", "-q", "ping"] },
+          },
+        },
+      }),
+    );
+    const queue = appPlan.services[ServiceName.make("queue")];
+    expect(queue?.readiness).toMatchObject({
+      kind: "tcp",
+      target: { port: 5672, transport: "tcp", names: [], primary: false },
+      command: ["rabbitmq-diagnostics", "-q", "ping"],
+    });
+  });
+
   test("AppPlanner composes Tomcat and Varnish through PluginRegistry", async () => {
     const landofile: LandofileShape = {
       name: "catalog-app",
