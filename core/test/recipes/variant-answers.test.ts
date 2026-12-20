@@ -36,7 +36,7 @@ test("bounded lists include every permitted length without repeating the default
   expect(plan.answers).not.toContainEqual({ flags: [false, true] });
 });
 
-test.each([0, 1])("the shared limit counts the default and detects overflow of %i", (extra) => {
+test.each([0, 1])("the shared limit counts the default and detects overflow of %d", (extra) => {
   const max = RECIPE_SOURCE_VARIANT_BUDGET + extra;
   const optionTypes = { n: { kind: "number", min: 1, max, integer: true } } as const;
   const plan = variantAnswers({ optionTypes, defaults: { n: max } }, []);
