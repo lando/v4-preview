@@ -933,7 +933,7 @@ describe("HttpClient Bun 1.4 fetch failures", () => {
 });
 
 describe("HttpClient stall timeouts", () => {
-  const hangFetch = (seen: { signal?: AbortSignal }) =>
+  const hangFetch = (seen: { signal?: AbortSignal | undefined }) =>
     ((_input: unknown, init?: RequestInit) => {
       seen.signal = init?.signal ?? undefined;
       return new Promise<Response>((_resolve, reject) => {
@@ -948,7 +948,7 @@ describe("HttpClient stall timeouts", () => {
     }) as unknown as typeof fetch;
 
   test("a headers stall fails at the policy deadline, names the origin, and aborts", async () => {
-    const seen: { signal?: AbortSignal } = {};
+    const seen: { signal?: AbortSignal | undefined } = {};
     const cap = captureEvents();
     const secret = "STALLSECRET-abc";
     const exit = await Effect.runPromiseExit(
@@ -1002,7 +1002,7 @@ describe("HttpClient stall timeouts", () => {
   });
 
   test("the plugin-facing HttpRequestTimeout reference bounds a stall", async () => {
-    const seen: { signal?: AbortSignal } = {};
+    const seen: { signal?: AbortSignal | undefined } = {};
     const exit = await Effect.runPromiseExit(
       Effect.gen(function* () {
         const client = yield* HttpClient.HttpClient;
@@ -1018,7 +1018,7 @@ describe("HttpClient stall timeouts", () => {
   });
 
   test("the headers deadline covers the whole redirect chain", async () => {
-    const seen: { signal?: AbortSignal } = {};
+    const seen: { signal?: AbortSignal | undefined } = {};
     let hops = 0;
     const redirectThenHang = ((input: unknown, init?: RequestInit) => {
       hops += 1;
@@ -1064,7 +1064,7 @@ describe("HttpClient stall timeouts", () => {
   });
 
   test("a body stall fails the stream at the idle deadline and aborts", async () => {
-    const seen: { signal?: AbortSignal } = {};
+    const seen: { signal?: AbortSignal | undefined } = {};
     const cap = captureEvents();
     let pulled = false;
     const chunkThenHang = ((_input: unknown, init?: RequestInit) => {

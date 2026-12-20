@@ -243,7 +243,7 @@ describe("HttpClient contract suite", () => {
               ? Effect.flatMap(service.get("https://contract.test/timeout-hang.bin"), (response) =>
                   Stream.runDrain(response.stream),
                 )
-              : service.get("https://contract.test/headers-hang.bin"),
+              : Effect.asVoid(service.get("https://contract.test/headers-hang.bin")),
           ),
       },
     };
@@ -293,7 +293,7 @@ describe("HttpClient contract suite", () => {
               ? Effect.flatMap(handle.service.get("https://contract.test/body-hang.bin"), (response) =>
                   Stream.runDrain(response.stream),
                 )
-              : handle.service.get("https://contract.test/headers-hang.bin"),
+              : Effect.asVoid(handle.service.get("https://contract.test/headers-hang.bin")),
           ),
       },
     };
