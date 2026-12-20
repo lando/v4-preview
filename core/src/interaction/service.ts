@@ -375,7 +375,8 @@ export const makeInteractionService = (deps: InteractionServiceDeps = {}): Inter
             await separation;
             if (signal.aborted) throw new PromptCancelledError("Prompt aborted.");
           };
-          const editorRunner = deps.editorRunner ?? createDefaultEditorRunner({ beforeSpawn: beforePaint });
+          const editorRunner =
+            deps.editorRunner ?? createDefaultEditorRunner({ beforeSpawn: beforePaint, stdout: 2 });
           // An editor buffer is the answer being edited: withhold a seed that needs masking instead of masking it.
           const maskedEditorRunner: EditorRunner = async (request) => {
             if (deps.editorRunner !== undefined) await beforePaint();

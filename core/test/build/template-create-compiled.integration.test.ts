@@ -1807,10 +1807,12 @@ test
     "redirected accept",
     "redirected default no",
     "plain pipes",
+    "redirected stderr",
   ] as const)(
   "local editor questions require consent and clean up their buffer (%s)",
   async (mode) => {
     const failed = mode === "editor failure";
+    const stderrRedirected = mode === "redirected stderr";
     const machine = mode === "yaml" || mode === "json";
     const defaultNo = mode === "default no" || mode === "redirected default no";
     const decline = defaultNo || mode === "no with --yes";
@@ -1866,10 +1868,20 @@ test
       ...cli,
       ...args,
       ...(machine || mode === "no with --yes" ? ["--yes"] : []),
+      ...(stderrRedirected ? ["--interactive"] : []),
       ...outputFlags,
     ];
     const proc = Bun.spawn({
-      cmd: redirected ? ["sh", "-c", 'exec "$@" > "$EDITOR_RESULT"', "redirect-result", ...command] : command,
+      cmd:
+        redirected || stderrRedirected
+          ? [
+              "sh",
+              "-c",
+              stderrRedirected ? 'exec "$@" 2> "$EDITOR_RESULT"' : 'exec "$@" > "$EDITOR_RESULT"',
+              "redirect-stream",
+              ...command,
+            ]
+          : command,
       cwd: site.root,
       env,
       terminal: {
@@ -1894,12 +1906,29 @@ test
     });
     const deadline = setTimeout(() => proc.kill(), 15_000);
     try {
+      if (stderrRedirected) {
+        while (proc.exitCode === null && proc.signalCode === null) {
+          const prompts = await readFile(resultFile, "utf8").catch(() => "");
+          if (prompts.includes("Release notes")) {
+            proc.terminal?.write("fallback\r");
+            fellBack = true;
+            break;
+          }
+          await Bun.sleep(20);
+        }
+      }
       expect(await proc.exited, output).toBe(0);
     } finally {
       clearTimeout(deadline);
       proc.terminal?.close();
     }
-    expect(confirmed, output).toBe(!machine);
+    expect(confirmed, output).toBe(!machine && !stderrRedirected);
+    if (stderrRedirected) {
+      const prompts = await readFile(resultFile, "utf8");
+      expect(prompts).toContain("Release notes");
+      expect(prompts).not.toContain("Open your configured editor");
+      expect(output).toContain("Applied");
+    }
     if (redirected) {
       const result = await readFile(resultFile, "utf8");
       expect(result).toContain("Applied");
@@ -1908,14 +1937,19 @@ test
       expect(output.includes("inert editor chrome")).toBe(!decline);
     }
     expect(await Bun.file(join(site.destination, "README.md")).exists(), output).toBe(true);
-    expect(fellBack).toBe(failed || decline);
-    if (decline || machine) await expect(lstat(receipt)).rejects.toMatchObject({ code: "ENOENT" });
+    expect(fellBack).toBe(failed || decline || stderrRedirected);
+    if (decline || machine || stderrRedirected)
+      await expect(lstat(receipt)).rejects.toMatchObject({ code: "ENOENT" });
     else {
       const buffer = await readFile(receipt, "utf8");
       await expect(lstat(dirname(buffer))).rejects.toMatchObject({ code: "ENOENT" });
     }
     expect(await readFile(join(site.destination, "README.md"), "utf8")).toBe(
-      machine ? "machine-default" : failed || decline ? "fallback" : "first line\nsecond line\n",
+      machine
+        ? "machine-default"
+        : failed || decline || stderrRedirected
+          ? "fallback"
+          : "first line\nsecond line\n",
     );
   },
   30_000,
