@@ -4,7 +4,6 @@ services:
   app:
     type: "php:8.3"
     webroot: public
-    working_dir: /app
     ini:
       upload_max_filesize: 256M
       post_max_size: 300M

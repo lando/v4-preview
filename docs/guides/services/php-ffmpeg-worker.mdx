@@ -22,7 +22,6 @@ services:
   app:
     type: "php:8.3"
     webroot: public
-    working_dir: /app
     ini:
       upload_max_filesize: 256M
       post_max_size: 300M
@@ -46,7 +45,7 @@ tooling:
     wrapper: true
 ```
 
-The [PHP service](./php.mdx) serves `public/` through Apache, leaving `var/` and `worker.php` out of reach over HTTP. `working_dir: /app` gives `lando exec` and the worker the same starting directory, so relative paths like `var/` and `worker.php` resolve outside the web root.
+The [PHP service](./php.mdx) serves `public/` through Apache, leaving `var/` and `worker.php` out of reach over HTTP. The webroot doesn't move the working directory, so the worker and `lando exec` still start in `/app`, where relative paths like `var/` and `worker.php` resolve.
 
 The `ini:` block raises PHP's [100 MB upload limit](./php-upload-limits.mdx) to 256 MB per file and allows 300 MB for the whole request. The [`build.artifact` step](./build-steps.mdx) installs Debian's `ffmpeg` package, which also provides `ffprobe`.
 
