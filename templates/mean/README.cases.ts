@@ -129,7 +129,9 @@ export const cases: readonly GuideCase[] = [
           await mkdir(join(authored, "src"), { recursive: true });
         });
         const manifest = '{"name":"authored-api","private":true,"scripts":{"start":"node src/api.js"}}\n';
-        const entrypoint = "// Authored API entrypoint fixture\n";
+        const entrypoint = `const { createServer } = require("node:http");
+createServer((_request, response) => response.end("Authored API")).listen(3000, "0.0.0.0");
+`;
         yield* Effect.promise(() =>
           Promise.all([
             writeFile(join(authored, "package.json"), manifest),
