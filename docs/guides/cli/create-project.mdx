@@ -598,7 +598,7 @@ lando create ./starter ./site --checkpoint-for-export \
   --approve-export-file README.md --approve-export-empty-directory empty
 ```
 
-The destination must exist. The template can copy new, publicly readable root files. Templates requiring answers, rendering, or private output modes are ineligible. An empty-directory approval covers just that directory and its mode. File approval accepts root-level `README`, `LICENSE`, and `CHANGELOG` files with an optional `.md` or `.txt` extension and mode `0644`. Review each file for protected content before approving it.
+The destination must exist. The template can copy new, publicly readable root files. Templates requiring answers, rendering, or private output modes are ineligible. Install any missing required plugins separately before using checkpoint mode. An empty-directory approval covers just that directory and its mode. File approval accepts root-level `README`, `LICENSE`, and `CHANGELOG` files with an optional `.md` or `.txt` extension and mode `0644`. Review each file for protected content before approving it.
 
 Use `lando create --capture-export-checkpoint ./site --approve-export-file README.md` to save a standalone checkpoint without applying a template.
 
