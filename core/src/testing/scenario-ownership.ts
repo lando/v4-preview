@@ -15,10 +15,14 @@ export class ScenarioOwnershipError extends Schema.TaggedError<ScenarioOwnership
     hostUid: Schema.Number,
     offenders: Schema.Array(OwnershipMismatch),
     message: Schema.String,
+    remediation: Schema.String,
   },
 ) {}
 
 const offenderLimit = 20;
+
+const remediation =
+  "Run the process as the project user or fix its user: setting. See docs/guides/services/file-ownership.mdx.";
 
 export const isPermissionDenied = (error: unknown): boolean =>
   error instanceof Error && "code" in error && (error.code === "EACCES" || error.code === "EPERM");
@@ -64,8 +68,9 @@ export const checkScenarioOwnership = (root: string) => {
                 ...offenders.map(({ path, uid, gid }) => `  ${JSON.stringify(path)} (${uid}:${gid})`),
                 ...(offenders.length === offenderLimit ? ["  More paths may have incorrect ownership."] : []),
                 "A service process wrote files as a user other than the project user.",
-                "Run the process as the project user or fix its user: setting. See docs/guides/services/file-ownership.mdx.",
+                remediation,
               ].join("\n"),
+              remediation,
             }),
           ),
     ),
