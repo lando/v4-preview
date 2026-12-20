@@ -68,9 +68,8 @@ func (s *scaffold) contribComposer(dir, step string, args []string) error {
 
 func stageDrupalContrib(s *scaffold, manifest *scaffoldManifest, o drupalContribOptions) error {
 	stage := s.stageDir
-	if err := s.contribComposer(s.appRoot, "create-project", []string{"create-project", "--no-install", "--no-scripts", "--no-interaction",
-		"drupal/recommended-project:" + o.constraint, stage}); err != nil {
-		return err
+	if err := s.downloadDrupalProject(o.constraint); err != nil {
+		return fmt.Errorf("Drupal contrib sync: Composer create-project failed; fix the Composer error, then rerun lando drupal-contrib-sync: %w", err)
 	}
 	if !isRegularFile(filepath.Join(stage, "composer.json")) {
 		return errors.New("Drupal contrib sync did not stage a composer.json.")

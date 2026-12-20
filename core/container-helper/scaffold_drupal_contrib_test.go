@@ -49,7 +49,7 @@ func assertContribCalls(t *testing.T, f *scaffoldFixture, argv ...[]string) {
 func contribSetupCalls(f *scaffoldFixture) [][]string {
 	stage := filepath.Join(f.appRoot, ".lando-scaffold", "drupal-contrib-sync")
 	return [][]string{
-		{"create-project", "--no-install", "--no-scripts", "--no-interaction", "drupal/recommended-project:^11", stage},
+		{"create-project", "--no-install", "--no-scripts", "--no-plugins", "--no-interaction", "drupal/recommended-project:^11", stage},
 		{"--working-dir=" + stage, "require", "--no-update", "--no-interaction", "drupal/core-composer-scaffold:^11", "drupal/core-project-message:^11", "drupal/core-recommended:^11", "drush/drush:^12.5 || ^13.8"},
 		{"--working-dir=" + stage, "require", "--dev", "--no-update", "--no-interaction", "drupal/coder:*", "drupal/core-dev:^11"},
 	}

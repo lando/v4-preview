@@ -57,7 +57,7 @@ func TestDrupalContribSyncUsesDrush14DevForDrupal12(t *testing.T) {
 	runContribSync(t, f, "12")
 	stage := filepath.Join(f.appRoot, ".lando-scaffold", "drupal-contrib-sync")
 	assertContribCalls(t, f,
-		[]string{"create-project", "--no-install", "--no-scripts", "--no-interaction", "drupal/recommended-project:^12", stage},
+		[]string{"create-project", "--no-install", "--no-scripts", "--no-plugins", "--no-interaction", "drupal/recommended-project:^12", stage},
 		[]string{"--working-dir=" + stage, "require", "--no-update", "--no-interaction", "drupal/core-composer-scaffold:^12", "drupal/core-project-message:^12", "drupal/core-recommended:^12", "drush/drush:^14@dev"},
 		[]string{"--working-dir=" + stage, "require", "--dev", "--no-update", "--no-interaction", "drupal/coder:*", "drupal/core-dev:^12"},
 		[]string{"--working-dir=" + stage, "config", "--no-plugins", "--no-interaction", "minimum-stability", "dev"},

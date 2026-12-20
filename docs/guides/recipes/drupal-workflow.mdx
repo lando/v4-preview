@@ -31,6 +31,8 @@ lando mariadb -e 'SELECT 1 AS ok;'
 
 Scaffold installs Drupal, Drush, Drupal Coder, and PHPStan in a staging directory before publishing the project. The generated `phpcs.xml.dist` and `phpstan.neon.dist` target custom code under your webroot. To scaffold into `docroot/`, pass `--answer=webroot=docroot` at init. Use one directory name, not a nested path.
 
+Lando retries the staged Drupal download once for a transient connection failure. Certificate and integrity failures stop setup immediately. The retry does not rerun project scripts.
+
 If the first start is interrupted, run `lando start` again with the same Landofile. It resumes and will not replace an existing completed project. A later start with an intact site skips Composer.
 
 ## Install Drupal with Drush
