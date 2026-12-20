@@ -1149,7 +1149,7 @@
     },
     {
       "fixture": "docs/guides/jekyll-workflow/fixtures/serve-built-site",
-      "digest": "fa948239492e630f53c64aa916a52d77fe93b2cc19e100a45f061bc6c9a5c937"
+      "digest": "911741247851de10c9274cad2c85e1e42ecce45824a2e6a815990e166019fd9a"
     },
     {
       "fixture": "docs/guides/keycloak/fixtures/keycloak-demo",

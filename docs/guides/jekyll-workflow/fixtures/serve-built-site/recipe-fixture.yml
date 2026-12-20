@@ -1,0 +1,11 @@
+recipe: jekyll
+name: jekyll-demo
+overlay:
+  tooling:
+    build-prod:
+      service: builder
+      description: Build the site with JEKYLL_ENV=production.
+      cmds:
+        - bundle exec jekyll build
+      env:
+        JEKYLL_ENV: production
