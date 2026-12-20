@@ -1,5 +1,5 @@
 import { lstat, mkdir, realpath, rmdir } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { dirname, join, sep } from "node:path";
 import {
   captureCheckpointTree,
   inspectCheckpointRecovery,
@@ -91,15 +91,44 @@ export const captureLockedTemplateCheckpoint = Effect.fnUntraced(function* (
   destination: AbsolutePath,
   journalPath: AbsolutePath,
   managedPaths: readonly string[],
+  selectedFiles?: readonly string[],
 ) {
   const access = yield* PrivateFileAccessService;
   return yield* checkpointOperation(
     async (signal) => {
-      const gitdir = await createStore(dirname(journalPath), access);
+      const runRoot = dirname(journalPath);
+      if (isPathWithin(destination, runRoot) || isPathWithin(runRoot, destination))
+        throw new Error("Checkpoint storage must be outside the destination.");
+      if (selectedFiles !== undefined) {
+        if (
+          process.platform === "win32" ||
+          destination.split(sep).some((part) => part.toLowerCase() === ".git")
+        )
+          throw new Error("Selected capture requires a POSIX project directory outside Git metadata.");
+        const parent = dirname(runRoot);
+        await mkdir(parent, { recursive: true, mode: 0o700 });
+        await checkedDirectory(parent);
+        await mkdir(runRoot, { mode: 0o700 });
+      }
+      const gitdir = await createStore(runRoot, access);
       signal.throwIfAborted();
-      return await captureCheckpointTree({ root: destination, gitdir, managedPaths, signal });
+      return await captureCheckpointTree({
+        root: destination,
+        gitdir,
+        managedPaths,
+        signal,
+        ...(selectedFiles === undefined ? {} : { selectedFiles }),
+      });
     },
-    () => runError(destination, "The template checkpoint could not be captured safely."),
+    () =>
+      selectedFiles === undefined
+        ? runError(destination, "The template checkpoint could not be captured safely.")
+        : new TemplateRunStateError({
+            destination,
+            message: "The approved files could not be captured safely.",
+            remediation:
+              "Check that the files exist, are ordinary and unignored, and that this destination has no retained snapshot.",
+          }),
   );
 });
 

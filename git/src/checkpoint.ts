@@ -9,6 +9,7 @@ export interface CaptureCheckpointOptions {
   /** An existing, owner-only, run-owned directory outside the project. */
   readonly gitdir: string;
   readonly managedPaths: readonly string[];
+  readonly selectedFiles?: readonly string[];
   readonly signal?: AbortSignal;
 }
 
@@ -37,6 +38,7 @@ const sameEntry = (left: Stats, right: Stats) => left.dev === right.dev && left.
 const sameContent = (left: Stats, right: Stats) =>
   sameEntry(left, right) &&
   left.mode === right.mode &&
+  left.nlink === right.nlink &&
   left.size === right.size &&
   left.mtimeMs === right.mtimeMs &&
   left.ctimeMs === right.ctimeMs;
@@ -80,6 +82,7 @@ export const captureCheckpointTree = async ({
   root,
   gitdir,
   managedPaths,
+  selectedFiles,
   signal,
 }: CaptureCheckpointOptions) => {
   signal?.throwIfAborted();
@@ -93,6 +96,15 @@ export const captureCheckpointTree = async ({
     throw new Error("Checkpoint storage must be a run-owned directory.");
   if (managedPaths.some((path) => !validProjectPath(path)))
     throw new Error("Invalid managed checkpoint path.");
+  const selected = selectedFiles === undefined ? undefined : new Set(selectedFiles);
+  if (
+    selected !== undefined &&
+    (!hasProject ||
+      managedPaths.length !== 0 ||
+      selected.size === 0 ||
+      [...selected].some((path) => !validProjectPath(path) || path.includes("/")))
+  )
+    throw new Error("Invalid checkpoint selection.");
   const managed = new Set(managedPaths);
   const managedParents = new Set<string>();
   for (const path of managed) {
@@ -152,6 +164,10 @@ export const captureCheckpointTree = async ({
       signal?.throwIfAborted();
       const path = parent === "" ? name : `${parent}/${name}`;
       if (name.toLowerCase() === ".git") continue;
+      if (selected !== undefined && !selected.has(path)) {
+        excluded.push(path);
+        continue;
+      }
       if (!validProjectPath(path)) throw new Error("Invalid project path while capturing a checkpoint.");
       const absolute = join(directory, name);
       const entry = await fs.lstat(absolute);
@@ -166,6 +182,14 @@ export const captureCheckpointTree = async ({
         excluded.push(path);
         continue;
       }
+      if (
+        selected !== undefined &&
+        (!entry.isFile() ||
+          entry.nlink !== 1 ||
+          entry.uid !== process.getuid?.() ||
+          (entry.mode & 0o7777) !== 0o644)
+      )
+        throw new Error("Selected checkpoint file does not have ordinary file permissions.");
       if (entry.isDirectory()) {
         if (await exists(join(absolute, ".git"))) {
           excluded.push(path);
@@ -196,6 +220,8 @@ export const captureCheckpointTree = async ({
   if (!hasProject && (await exists(project)))
     throw new Error("Checkpoint destination appeared while capturing.");
   signal?.throwIfAborted();
+  if (selected !== undefined && [...selected].some((path) => !Object.hasOwn(modes, path)))
+    throw new Error("A selected checkpoint file was missing or excluded.");
   // Capture has no disclosure grant. Preserve that decision with the observed coverage.
   return {
     checkpoint: {

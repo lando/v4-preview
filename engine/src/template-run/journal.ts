@@ -1,5 +1,7 @@
 import { join } from "node:path";
+import { isPathWithin } from "@lando/paths";
 import { mapFailures } from "@lando/sdk/command-result";
+import { sha256Hex } from "@lando/sdk/digest";
 import { StateStoreError } from "@lando/sdk/errors";
 import { AbsolutePath, appIdentityKey } from "@lando/sdk/schema";
 import { FileSystem, PathsService, StateStore, type StateWrite } from "@lando/sdk/services";
@@ -28,6 +30,7 @@ import {
   TemplateRunJournal,
   TemplateRunStateError,
   heldPublicationError,
+  isExportDocument,
   newRun,
   planNext,
   planReceipt,
@@ -395,6 +398,64 @@ class LockedTemplateRun {
     );
   }
 
+  captureApprovedCheckpoint(approvedFiles: readonly string[]) {
+    const files = [...approvedFiles].sort();
+    return SynchronizedRef.modifyEffect(this.session, (session) =>
+      Effect.gen({ self: this }, function* () {
+        if (
+          session.kind !== "open" ||
+          files.length === 0 ||
+          new Set(files).size !== files.length ||
+          files.some((path) => !isExportDocument(path))
+        )
+          return yield* new TemplateRunStateError({
+            destination: this.destination,
+            message: "A fresh capture requires explicit approval of supported root documentation files.",
+            remediation: "Review each file and pass --approve-export-file once per eligible file.",
+          });
+        if ((yield* this.read) !== null)
+          return yield* new TemplateRunStateError({
+            destination: this.destination,
+            message: "This destination already has a retained template journal.",
+            remediation: "Use --inspect-checkpoint and preserve the current journal and snapshot.",
+          });
+        const { checkpoint } = yield* captureLockedTemplateCheckpoint(
+          this.destination,
+          this.bucket.path,
+          [],
+          files,
+        );
+        yield* listLockedTemplateCheckpoint(this.destination, this.bucket.path, checkpoint);
+        const next = newRun(this.destination, crypto.randomUUID(), {
+          inputs: {
+            mode: "add",
+            templateDigest: sha256Hex("standalone-export-checkpoint"),
+            planDigest: sha256Hex(JSON.stringify([this.destination, files])),
+            answerDigest: sha256Hex("[]"),
+          },
+          steps: [],
+        });
+        yield* this.write(null, {
+          operation: "capture-export",
+          next: {
+            ...next,
+            state: { phase: "captured" },
+            initial: {
+              ...checkpoint,
+              exportScope: {
+                allowed: files.length,
+                excluded: checkpoint.exportScope.excluded,
+                protected: 0,
+                approvedFiles: files,
+              },
+            },
+          },
+        });
+        return [undefined, session] as const;
+      }),
+    );
+  }
+
   /** A verified checkpoint manifest is not worktree evidence or restore authority. */
   inspectRecoveryCheckpoint(observed: RunVersion) {
     return SynchronizedRef.modifyEffect(this.session, (session) =>
@@ -457,6 +518,7 @@ class LockedTemplateRun {
         remediation: "Check the destination and keep any existing journal and snapshot in place.",
       });
     const entries = yield* listLockedTemplateCheckpoint(this.destination, this.bucket.path, current.initial);
+    const scope = current.initial.exportScope;
     return {
       inspection: "verified" as const,
       destination: this.destination,
@@ -464,9 +526,15 @@ class LockedTemplateRun {
       entries,
       emptyDirectories: current.initial.emptyDirectories,
       exportScope:
-        current.initial.exportScope === undefined
+        scope === undefined
           ? { status: "unrecorded" as const }
-          : { status: "inspection-only" as const, ...current.initial.exportScope },
+          : {
+              status:
+                scope.approvedFiles === undefined ? ("inspection-only" as const) : ("authorized" as const),
+              allowed: scope.allowed,
+              excluded: scope.excluded,
+              protected: scope.protected,
+            },
     };
   });
 
@@ -507,6 +575,15 @@ export const withTemplateRunJournal = Effect.fnUntraced(function* <A, E, R>(
       }),
     );
   }
+  const paths = yield* PathsService;
+  const canonicalDestination = AbsolutePath.make(yield* canonicalMissingAppRoot(destination));
+  const dataRoot = yield* canonicalMissingAppRoot(paths.roots.userDataRoot);
+  if (isPathWithin(canonicalDestination, dataRoot) || isPathWithin(dataRoot, canonicalDestination))
+    return yield* new TemplateRunStateError({
+      destination: canonicalDestination,
+      message: "The destination overlaps Lando’s private state.",
+      remediation: "Use a project outside of Lando’s private state paths.",
+    });
   return yield* withAppMutationLock(
     { id: "template-run", kind: "user", root: destination },
     Effect.gen(function* () {

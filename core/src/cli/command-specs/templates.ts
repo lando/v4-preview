@@ -123,8 +123,8 @@ const CheckpointInspection = Schema.Struct({
   exportScope: Schema.Union([
     Schema.Struct({ status: Schema.Literal("unrecorded") }),
     Schema.Struct({
-      status: Schema.Literal("inspection-only"),
-      allowed: Schema.Literal(0),
+      status: Schema.Literals(["inspection-only", "authorized"]),
+      allowed: Schema.Number,
       excluded: Schema.Number,
       protected: Schema.Number,
     }),
@@ -634,10 +634,26 @@ export const createSpec: LandoCommandSpec<typeof CreateCommandResult.Type> = {
   run: Effect.fn("CreateCommand.run")(function* (input: unknown) {
     const options = request(input);
     const { flags } = options;
-    if (flags["inspect-checkpoint"] === true) {
+    const capture = flags["capture-export-checkpoint"] === true;
+    const inspect = flags["inspect-checkpoint"] === true;
+    const approvals = flags["approve-export-file"];
+    if (capture || inspect || (Array.isArray(approvals) && approvals.length > 0)) {
+      const approvedFiles = Schema.is(Schema.Array(Schema.String))(approvals) ? approvals : [];
+      const field = capture
+        ? "capture-export-checkpoint"
+        : inspect
+          ? "inspect-checkpoint"
+          : "approve-export-file";
       if (
+        capture === inspect ||
+        (capture && (!(Predicate.isObject(input) && input.hostIo === "cli") || approvedFiles.length === 0)) ||
+        (!capture && approvedFiles.length > 0) ||
         !options.ref ||
         options.tokens.length > 0 ||
+        flags.name !== undefined ||
+        flags["index-url"] !== undefined ||
+        flags.interactive ||
+        flags["no-interactive"] ||
         flags.describe ||
         flags["dry-run"] ||
         flags.add ||
@@ -649,15 +665,20 @@ export const createSpec: LandoCommandSpec<typeof CreateCommandResult.Type> = {
         return yield* new CommandInputValidationError({
           target: "apps:create",
           kind: "flag",
-          field: "inspect-checkpoint",
+          field,
           reason: "conflict",
-          message: "Pass one destination and no template or execution options when inspecting a checkpoint.",
-          remediation: "Run lando create --inspect-checkpoint <destination>.",
+          message:
+            "Choose inspection or native capture with explicit file approvals. Pass one destination and no template options.",
+          remediation:
+            "Use --inspect-checkpoint <destination> or --capture-export-checkpoint <destination> --approve-export-file README.md.",
         });
       }
       const { cwd } = yield* CliInvocation;
       return yield* withTemplateRunJournal(resolve(cwd, options.ref), (journal) =>
-        journal.inspectInitialCheckpoint(),
+        Effect.gen(function* () {
+          if (capture) yield* journal.captureApprovedCheckpoint(approvedFiles);
+          return yield* journal.inspectInitialCheckpoint();
+        }),
       );
     }
     if (flags.describe === true && flags["dry-run"] === true)
@@ -680,8 +701,8 @@ export const createSpec: LandoCommandSpec<typeof CreateCommandResult.Type> = {
       const coverage =
         result.exportScope.status === "unrecorded"
           ? "Export authorization was not recorded for this checkpoint."
-          : `Export authorization covers 0 entries. Capture excluded ${result.exportScope.excluded} and withheld ${result.exportScope.protected} from export.`;
-      return [heading, ...lines, coverage, "Inspection did not restore or export any files."].join("\n");
+          : `Export authorization covers ${result.exportScope.allowed} entries. Capture excluded ${result.exportScope.excluded} and withheld ${result.exportScope.protected} from export.`;
+      return [heading, ...lines, coverage, "No files were restored or exported."].join("\n");
     }
     return "status" in result ? renderGitCreateResult(result, ctx) : render(result);
   },

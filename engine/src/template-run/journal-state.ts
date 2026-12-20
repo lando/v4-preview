@@ -36,8 +36,12 @@ export type RunInputs = typeof RunInputs.Type;
 const PlannedStep = closedStruct({ id: Identifier, group: Schema.optionalKey(Identifier) });
 export type PlannedStep = typeof PlannedStep.Type;
 
+export const isExportDocument = (path: string) =>
+  /^(?:README|LICENSE|CHANGELOG)(?:\.md|\.txt)?$/u.test(path) && !/[\p{Cc}\p{Cf}]/u.test(path);
+
 const ExportScope = closedStruct({
-  allowed: Schema.Literal(0),
+  allowed: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+  approvedFiles: Schema.optionalKey(Schema.Array(ProjectPath)),
   excluded: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
   protected: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
 });
@@ -49,9 +53,21 @@ const Checkpoint = closedStruct({
   exportScope: Schema.optionalKey(ExportScope),
 }).check(
   Schema.makeFilter(
-    ({ modes, exportScope }) =>
-      exportScope === undefined || exportScope.protected === Object.keys(modes).length,
-    { expected: "all captured entries covered by the inspection-only scope" },
+    ({ modes, emptyDirectories, exportScope }) => {
+      if (exportScope === undefined) return true;
+      const { allowed, protected: withheld, approvedFiles } = exportScope;
+      if (approvedFiles === undefined) return allowed === 0 && withheld === Object.keys(modes).length;
+      return (
+        allowed > 0 &&
+        withheld === 0 &&
+        emptyDirectories.length === 0 &&
+        approvedFiles.length === allowed &&
+        new Set(approvedFiles).size === allowed &&
+        Object.keys(modes).length === allowed &&
+        approvedFiles.every((path) => isExportDocument(path) && modes[path] === 0o644)
+      );
+    },
+    { expected: "all captured entries accounted for by the recorded export scope" },
   ),
 );
 export type Checkpoint = typeof Checkpoint.Type;
@@ -84,6 +100,7 @@ const state = <P extends string, F extends Schema.Struct.Fields>(phase: P, field
   closedStruct({ phase: Schema.Literal(phase), ...fields });
 const JournalState = Schema.Union([
   state("planned", {}),
+  state("captured", {}),
   state("ready", {}),
   state("running", { checkpoint: Checkpoint, keepFailed: Schema.Boolean }),
   state("failed-kept", { checkpoint: Checkpoint, failure: Failure }),
@@ -151,6 +168,7 @@ const rewindIndex = (steps: readonly PlannedStep[], failedIndex: number): number
 
 const sameCheckpoint = (a: Checkpoint, b: Checkpoint): boolean =>
   a.ref === b.ref &&
+  a.exportScope?.allowed === b.exportScope?.allowed &&
   a.exportScope?.excluded === b.exportScope?.excluded &&
   a.exportScope?.protected === b.exportScope?.protected &&
   a.emptyDirectories.length === b.emptyDirectories.length &&
@@ -164,6 +182,25 @@ const consistentJournal = (run: typeof JournalFields.Type): boolean => {
   const { state, steps, revision } = run;
   const cursor = run.completed.length;
   const publication = run.publication;
+  if (state.phase === "captured")
+    return (
+      revision === 0 &&
+      run.inputs.mode === "add" &&
+      run.initial?.exportScope?.approvedFiles !== undefined &&
+      steps.length === 0 &&
+      cursor === 0 &&
+      publication === undefined &&
+      run.ownedResources.length === 0 &&
+      run.notRestored.length === 0
+    );
+  if (
+    run.initial?.exportScope?.approvedFiles !== undefined ||
+    run.completed.some(({ checkpoint }) => checkpoint.exportScope?.approvedFiles !== undefined) ||
+    ((state.phase === "running" || state.phase === "failed-kept" || state.phase === "failed-pending") &&
+      state.checkpoint.exportScope?.approvedFiles !== undefined) ||
+    (state.phase === "restoring-step" && state.target.checkpoint.exportScope?.approvedFiles !== undefined)
+  )
+    return false;
   if (publication !== undefined) {
     const { root, staging, snapshot, files } = publication;
     if (
@@ -243,6 +280,7 @@ export type RunVersion = Pick<TemplateRunJournal, "runId" | "revision">;
 export const TEMPLATE_RUN_JOURNAL_VERSION = 1;
 
 export const templateRunTransitions = defineTransitions<"absent" | Phase>()({
+  "capture-export": { from: ["absent"], to: "captured" },
   start: { from: ["absent"], to: "planned" },
   "begin-step": { from: ["planned", "ready", "failed-restored"], to: "running" },
   "finish-step": { from: ["running"], to: "ready" },
@@ -271,6 +309,14 @@ export class TemplateRunStateError extends Schema.TaggedError<TemplateRunStateEr
   "TemplateRunStateError",
   { destination: AbsolutePath, message: Schema.String, remediation: Schema.String },
 ) {}
+
+const captureOnlyError = (destination: AbsolutePath) =>
+  new TemplateRunStateError({
+    destination,
+    message: "This journal records a standalone export checkpoint.",
+    remediation:
+      "Use --inspect-checkpoint to verify it. Preserve the destination and its retained checkpoint.",
+  });
 
 export const heldPublicationError = (destination: AbsolutePath) =>
   new TemplateRunStateError({
@@ -412,6 +458,7 @@ export const planNext = (
   evidence?: DriftEvidence,
 ): Decision | TemplateRunStateError => {
   if (run === null) return { action: { kind: request.kind === "resume" ? "start" : "no-run" } };
+  if (run.state.phase === "captured") return captureOnlyError(run.destination);
   if (run.publication !== undefined) return heldPublicationError(run.destination);
   const current = run.state;
   if (current.phase === "completed" || current.phase === "aborted")
@@ -498,6 +545,7 @@ export const planReceipt = (
   run: TemplateRunJournal,
   receipt: EffectReceipt,
 ): Change | TemplateRunStateError => {
+  if (run.state.phase === "captured") return captureOnlyError(run.destination);
   if (run.publication !== undefined) return heldPublicationError(run.destination);
   const current = run.state;
   if (current.phase === "running" && (receipt.kind === "step-completed" || receipt.kind === "step-failed")) {

@@ -142,6 +142,92 @@ test("local and pinned Git create materialize the same common file plan", async 
 }, 120_000);
 
 test.skipIf(process.platform === "win32")(
+  "native capture grants only explicitly approved ordinary files",
+  async () => {
+    await using site = await fixture();
+    const readme = join(site.destination, "README.md");
+    const protectedPath = join(site.destination, "LICENSE");
+    const ignoredPath = join(site.destination, "CHANGELOG.md");
+    const gitConfig = join(site.destination, ".git", "config");
+    await mkdir(join(site.destination, ".git"), { recursive: true });
+    await writeFile(gitConfig, "inert project metadata");
+    await writeFile(readme, "inert approved contents", { mode: 0o644 });
+    await chmod(readme, 0o644);
+    await writeFile(protectedPath, "inert protected contents", { mode: 0o600 });
+    await writeFile(ignoredPath, "inert ignored contents", { mode: 0o644 });
+    await chmod(ignoredPath, 0o644);
+    await writeFile(join(site.destination, ".gitignore"), "CHANGELOG.md\n");
+    const run = (...args: string[]) =>
+      runCaptured([...cli, "create", ...args, "--format=json"], site.root, site.env);
+    const capture = (...files: string[]) =>
+      run(
+        "site-news",
+        "--capture-export-checkpoint",
+        ...files.flatMap((file) => ["--approve-export-file", file]),
+      );
+    const journal = join(
+      site.dataRoot,
+      "template-runs",
+      appIdentityKey("owner", site.destination),
+      "journal.json",
+    );
+    const noApproval = await capture();
+    expect(noApproval.exitCode, noApproval.stdout + noApproval.stderr).toBe(2);
+    expect(await Bun.file(journal).exists()).toBe(false);
+
+    const result = await capture("README.md");
+    expect(result.exitCode, result.stdout + result.stderr).toBe(0);
+    expect(JSON.parse(result.stdout).result).toMatchObject({
+      phase: "captured",
+      entries: [{ kind: "file", path: "README.md", mode: 0o644 }],
+      emptyDirectories: [],
+      exportScope: { status: "authorized", allowed: 1, excluded: 3, protected: 0 },
+    });
+    expect(result.stdout).not.toContain("inert");
+    expect(result.stdout).not.toContain("LICENSE");
+    expect(result.stdout).not.toContain("CHANGELOG");
+    const retained = await readFile(journal, "utf8");
+    const initial = JSON.parse(retained).data.initial;
+    expect(initial.exportScope.approvedFiles).toEqual(["README.md"]);
+    expect(Object.keys(initial.modes)).toEqual(["README.md"]);
+    expect(retained).not.toContain("inert");
+    const inspected = await run("site-news", "--inspect-checkpoint");
+    expect(inspected.exitCode, inspected.stdout + inspected.stderr).toBe(0);
+    expect(JSON.parse(inspected.stdout).result).toEqual(JSON.parse(result.stdout).result);
+    const second = await capture("README.md");
+    expect(second.exitCode).toBe(1);
+    expect(await readFile(journal, "utf8")).toBe(retained);
+    expect(await readFile(gitConfig, "utf8")).toBe("inert project metadata");
+    expect(await readFile(readme, "utf8")).toBe("inert approved contents");
+    expect(await readFile(protectedPath, "utf8")).toBe("inert protected contents");
+    expect(await readFile(ignoredPath, "utf8")).toBe("inert ignored contents");
+
+    for (const [rootName, file, mode, ignored] of [
+      ["protected", "LICENSE", 0o600, false],
+      ["ignored", "CHANGELOG.md", 0o644, true],
+      ["unclassified", ".env", 0o644, false],
+    ] as const) {
+      const root = join(site.root, rootName);
+      await mkdir(root);
+      const path = join(root, file);
+      await writeFile(path, "inert withheld contents", { mode });
+      await chmod(path, mode);
+      if (ignored) await writeFile(join(root, ".gitignore"), `${file}\n`);
+      const denied = await run(rootName, "--capture-export-checkpoint", "--approve-export-file", file);
+      expect(denied.exitCode, denied.stdout + denied.stderr).toBe(1);
+      expect(denied.stdout).not.toContain("inert withheld contents");
+      expect(await readFile(path, "utf8")).toBe("inert withheld contents");
+      expect(
+        await Bun.file(
+          join(site.dataRoot, "template-runs", appIdentityKey("owner", root), "journal.json"),
+        ).exists(),
+      ).toBe(false);
+    }
+  },
+  30_000,
+);
+
+test.skipIf(process.platform === "win32")(
   "create verifies a retained checkpoint without exporting or changing the original run",
   async () => {
     await using site = await fixture();
@@ -229,6 +315,20 @@ test.skipIf(process.platform === "win32")(
     const legacy = await inspect();
     expect(legacy.exitCode, legacy.stderr + legacy.stdout).toBe(0);
     expect(JSON.parse(legacy.stdout).result.exportScope).toEqual({ status: "unrecorded" });
+    const upgrade = await runCaptured(
+      [
+        ...cli,
+        "create",
+        "site-news",
+        "--capture-export-checkpoint",
+        "--approve-export-file",
+        "README",
+        "--format=json",
+      ],
+      site.root,
+      site.env,
+    );
+    expect(upgrade.exitCode, upgrade.stdout + upgrade.stderr).toBe(1);
     expect(await readFile(journal, "utf8")).toBe(olderJournal);
     await writeFile(journal, journalBytes);
 

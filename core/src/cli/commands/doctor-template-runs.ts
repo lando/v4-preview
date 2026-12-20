@@ -73,7 +73,12 @@ export const templateRunsDoctor = Effect.fnUntraced(function* (redact: (text: st
     const cleanupPending = entry.phase === "completed" || entry.phase === "aborted";
     checks.push(
       warnCheck({
-        name: cleanupPending ? "template-run-cleanup-pending" : "template-run",
+        name:
+          entry.phase === "captured"
+            ? "template-run-export-checkpoint"
+            : cleanupPending
+              ? "template-run-cleanup-pending"
+              : "template-run",
         subject: redact(entry.destination),
         recovery: "manual",
         context: {
