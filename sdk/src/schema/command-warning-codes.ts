@@ -438,7 +438,7 @@ export const COMMAND_WARNING_CODES = {
     summary:
       "An applied service starts its main process as the realized project user instead of the image's default user.",
     remediation:
-      "If the command needs a different account, set the service's user: (or the source's user: for a derived worker, or the job's user: for a scheduled job).",
+      "If the command needs root, set services.<name>.user: root. For a scheduled job, set the job's user: instead; for a derived worker, the source's user: (which changes both) or a standalone service.",
     context: {
       service: "Service whose main process identity changed.",
       from: "Previous process identity source (image).",

@@ -25,7 +25,7 @@ services:
   sshd:
     type: php:8.4
     via: cli
-    entrypoint: mkdir -p /run/sshd && exec /usr/sbin/sshd -D -e
+    entrypoint: [sh, -c, "mkdir -p /run/sshd && exec /usr/sbin/sshd -D -e"]
     ports:
       - 127.0.0.1:2201:22
     build:
@@ -159,6 +159,7 @@ If `lando start` says host port `2201` is already in use, another app or program
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"sshd\":\\{[\\s\\S]*\"via\":\"cli\"[\\s\\S]*\"published\":2201,\"host_ip\":\"127\\.0\\.0\\.1\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"post-start\":\\[\\{\"cmd\":\"install -d -m 700 ~/\\.ssh && install -m 600 /app/\\.lando/ssh/authorized_keys ~/\\.ssh/authorized_keys\"" } }} />
       <Verify command={`lando info --jq '.result.services[] | select(.service == "sshd") | [.projectUser.name, .processUser.source, .home.state, .home.target] | join(" ")'`} expect={{ stdout: "www-data image persisted /var/www\n" }} />
+      <Verify command={`lando info --create-config --jq '.result.services[] | select(.service == "sshd") | .createConfig.entrypoint | tojson'`} expect={{ stdout: "[\"sh\",\"-c\",\"mkdir -p /run/sshd && exec /usr/sbin/sshd -D -e\"]\n" }} />
     </Step>
   </Scenario>
   <Scenario id="sshd-service-live" layer="e2e" tags={["@smoke"]} timeout={600000} render={false} reason="Prove key-only SSH login on the loopback port, the /app login directory, php over SSH, rsync and sftp through the documented host entry, and the sshd log">
