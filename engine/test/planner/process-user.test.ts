@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { ServiceName } from "@lando/sdk/schema";
+import { type ProviderCapabilities, ServiceName } from "@lando/sdk/schema";
 import type { ServiceTypeHostFacts } from "@lando/sdk/services";
 import { TestFileSyncEngine, TestRuntimeProvider } from "@lando/sdk/test";
 import { Effect, Layer } from "effect";
@@ -25,7 +25,7 @@ const imageRenumber = {
   bindOwnership: "host-ids" as const,
 };
 
-const plan = (services: Record<string, unknown>, capabilities = imageRenumber) =>
+const plan = (services: Record<string, unknown>, capabilities: ProviderCapabilities = imageRenumber) =>
   compileTestLandofile({ name: "process-user", services }, "/srv/process-user").pipe(
     Effect.flatMap((landofile) =>
       planApp(
@@ -84,6 +84,35 @@ describe("resolveServiceProcessUser precedence", () => {
 });
 
 describe("planned process user", () => {
+  test("keeps image defaults and explicit service and job users when mapping is unsupported", async () => {
+    const app = await Effect.runPromise(
+      plan(
+        {
+          stock: { type: "php:8.3" },
+          appserver: {
+            type: "php:8.3",
+            user: "www-data",
+            schedule: [{ name: "as-root", every: "@hourly", run: "true", user: "root" }],
+          },
+        },
+        TestRuntimeProvider.capabilities,
+      ),
+    );
+
+    const stock = app.services[ServiceName.make("stock")];
+    expect(stock?.processUser).toEqual({ source: "image" });
+    expect(stock?.projectUser).toBeUndefined();
+    expect(stock?.projectUserExplanation?.state).toBe("provider-unsupported");
+    expect(app.services[ServiceName.make("appserver")]?.processUser).toEqual({
+      source: "user",
+      user: "www-data",
+    });
+    expect(app.services[ServiceName.make("appserver-schedule-root")]?.processUser).toEqual({
+      source: "user",
+      user: "root",
+    });
+  });
+
   test("an image-renumber parent and its inherited jobs use host ids while explicit users win", async () => {
     const app = await Effect.runPromise(
       plan({
