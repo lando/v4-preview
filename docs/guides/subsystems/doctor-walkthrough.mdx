@@ -90,11 +90,12 @@ Selecting `subsystems` also builds the runtime so doctor can inspect the router
 and SSH services; if the runtime cannot start, those two checks appear under
 `skipped` and host DNS is still checked.
 
-A check passes only after doctor inspects it. Loading a healthcheck runner or an
-endpoint scanner does not prove either one works against your provider. Doctor
-reports `healthcheck` and `scanner` as `SKIPPED`, with a reason, because it does
-not run service probes or scan app endpoints. `lando start` runs those checks
-against the app's selected provider; rebuild also runs service readiness gates.
+A check passes only after doctor inspects it. A healthcheck runner or an
+endpoint scanner that has never run does not prove either one works against your
+provider. Doctor reports `healthcheck` and `scanner` as `SKIPPED`, with a reason,
+because it does not run service probes or scan app endpoints. `lando start` runs
+those checks against the app's selected provider; rebuild also runs service
+readiness gates.
 `--fix` does not turn an uninspected check into a pass.
 
 A fix that changes your system, such as installing the router's port helper,

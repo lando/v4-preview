@@ -1,8 +1,9 @@
 import { completionIntentServices } from "@lando/container-runtime/dependency-gates";
 import { runProbe } from "@lando/sdk/probe";
 import { effectiveReadiness } from "@lando/sdk/schema";
-import type { HealthcheckRunnerShape, ServiceRuntimeInfo } from "@lando/sdk/services";
+import type { ServiceRuntimeInfo } from "@lando/sdk/services";
 import { Clock, DateTime, Duration, Effect, Ref, Result } from "effect";
+import type { HealthcheckRunner } from "../subsystems/healthcheck/runner-factory.ts";
 import { reconcileReadinessState } from "./connection-state.ts";
 import {
   type ReadinessTarget,
@@ -15,7 +16,7 @@ import {
 export const waitForService = Effect.fn("ServiceReadiness.waitForService")(function* (
   target: ReadinessTarget,
   initial: ServiceRuntimeInfo,
-  runner: HealthcheckRunnerShape,
+  runner: HealthcheckRunner,
 ) {
   const service = target.plan.services[target.service];
   if (service === undefined) return yield* Effect.die("Readiness service is absent from the full plan.");
