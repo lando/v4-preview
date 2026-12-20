@@ -1017,6 +1017,11 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     ],
   },
   {
+    feature: "template-rails",
+    guide: "templates/rails/README.mdx",
+    sources: ["templates/rails/template.yml", "templates/rails/files/**"],
+  },
+  {
     feature: "tooling-data-binding",
     guide: "docs/guides/tooling/flags-and-args.mdx",
     sources: [
