@@ -35,10 +35,9 @@ classify_hosts() {
 
 if [[ ${1:-} == first-composer-tls-failure ]]; then
   # Emit one complete observation. The collector keeps the tag out of the report.
-  tag=$(stat -Lc '%d:%i' /proc/self/ns/net 2>/dev/null | sha256sum 2>/dev/null) || tag=
-  tag=${tag%% *}
-  if [[ "$tag" =~ ^[a-f0-9]{64}$ ]] && mapping=$(classify_hosts); then
-    printf 'local-provenance=%s,%s\n' "$tag" "$mapping"
+  if tag=$(stat -Lc '%d:%i' /proc/self/ns/net 2>/dev/null | sha256sum 2>/dev/null) &&
+    mapping=$(classify_hosts); then
+    printf 'local-provenance=%s,%s\n' "${tag%% *}" "$mapping"
   fi
 fi
 

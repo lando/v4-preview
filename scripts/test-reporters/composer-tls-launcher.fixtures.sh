@@ -78,11 +78,13 @@ case "$1" in
     printf 'raw auth: fake-sensitive-token\n'
     [[ ${FIXTURE_APP_UNAVAILABLE:-} != yes ]] || exit 127
     shift 3
-    case ${FIXTURE_APP_END:-complete} in
-      complete) FIXTURE_SCOPE=appserver exec "$@" ;;
-      failed) FIXTURE_SCOPE=appserver "$@"; exit 1 ;;
-      timed-out) FIXTURE_SCOPE=appserver "$@"; exit 124 ;;
-      truncated) FIXTURE_SCOPE=appserver "$@"; printf '%5000s' x ;;
+    end=${FIXTURE_APP_END:-complete}
+    if [[ "$end" == complete || "$end" == missing-hosts ]]; then FIXTURE_SCOPE=appserver exec "$@"; fi
+    FIXTURE_SCOPE=appserver "$@"
+    case "$end" in
+      failed) exit 1 ;;
+      timed-out) exit 124 ;;
+      truncated) printf '%5000s' x ;;
     esac
     ;;
   *)
@@ -194,25 +196,19 @@ check_report
 
 # A valid-looking observation followed by failure, timeout, or truncation
 # still leaves provenance unavailable. The prior TLS lines survive.
-for end in failed timed-out truncated; do
+{
+  phase first-composer-tls-failure
+  scope runner-host 1234567890 mismatch absent
+  scope appserver 1234567891 mismatch unavailable
+  relation unavailable
+} > "$root/expected"
+for end in failed timed-out truncated missing-hosts; do
+  if [[ "$end" == missing-hosts ]]; then rm "$root/hosts-appserver"; fi
   export LANDO_CI_COMPOSER_REPORT="$root/$end"
   printf '1234567890\n' > "$FIXTURE_CLOCK"
   FIXTURE_APP_END=$end run 17 "$signature"
-  {
-    phase first-composer-tls-failure
-    scope runner-host 1234567890 mismatch absent
-    scope appserver 1234567891 mismatch unavailable
-    relation unavailable
-  } > "$root/expected"
   check_report
 done
-
-# One missing local field invalidates the entire scope observation.
-rm "$root/hosts-appserver"
-export LANDO_CI_COMPOSER_REPORT="$root/missing-hosts"
-printf '1234567890\n' > "$FIXTURE_CLOCK"
-run 17 "$signature"
-check_report
 
 calls=$(cat "$FIXTURE_LOG")
 export LANDO_CI_COMPOSER_REPORT="$root/missing-parent/report"
