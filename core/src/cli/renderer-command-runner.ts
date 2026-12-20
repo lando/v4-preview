@@ -40,6 +40,7 @@ import type { RunWithRendererHandlingOptions } from "./renderer-boundary";
 import { collectInvocationDeprecations, renderDeprecationDiagnostics } from "./renderer-deprecations";
 import { withEventConsumer } from "./renderer-event-consumer";
 import type { RendererMode } from "./renderer-selection";
+import { withRunOutputOwner } from "./run-output";
 import type { TerminalWrite } from "./terminal-document";
 
 /**
@@ -242,7 +243,7 @@ export const runCommandInScope = <A, E, R, RE>(
   let finishStream: Effect.Effect<void> = Effect.void;
   const runCommand = Effect.useSpan("CommandLifecycle.run", (span) =>
     withStageParent(
-      commandEffect.pipe(Effect.scoped, Effect.ensuring(Effect.suspend(() => finishStream))),
+      withRunOutputOwner(commandEffect).pipe(Effect.ensuring(Effect.suspend(() => finishStream))),
       span,
     ),
   );

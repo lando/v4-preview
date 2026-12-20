@@ -7,8 +7,8 @@ import { MessageInfoEvent } from "@lando/sdk/events";
 import { StreamFrame } from "@lando/sdk/schema";
 import { EnvironmentValueResolver, EventService, Renderer, SecretStore } from "@lando/sdk/services";
 import { DateTime, Effect, Layer, Queue, Schema } from "effect";
-import { withRedactedRenderer } from "../../src/cli/redacted-renderer.ts";
 import { runWithRendererHandling } from "../../src/cli/renderer-boundary.ts";
+import { withRunOutput } from "../../src/cli/run-output.ts";
 import { makeLandoRuntime } from "../../src/runtime/layer.ts";
 
 const ValueSchema = Schema.Struct({ value: Schema.String });
@@ -82,7 +82,7 @@ test.each(["error", "defect", "interrupt", "success"] as const)(
     // Given
     const h = fixture();
     const io = createBufferedRendererIO({ isTTY: false });
-    const effect = withRedactedRenderer(
+    const effect = withRunOutput(
       Effect.gen(function* () {
         yield* h.resolve;
         const renderer = yield* Renderer;
