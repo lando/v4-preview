@@ -151,6 +151,7 @@ Generated tests MUST preserve source path, line range, scenario, variant, step, 
 - Variable-only or documentation-only scenarios are forbidden.
 - Feature behavior the page does not document still belongs to the feature's home guide, as hidden steps, test-only scenarios, or case scenarios.
 - Fixtures are immutable and copied before mutation; shared fixtures require explicit ownership.
+- A fixture MAY derive its `.lando.yml` from a bundled recipe through a co-located `recipe-fixture.yml` spec holding `recipe`, `name`, and optional `answers` and `overlay`. Codegen MUST render the bundled recipe through the real init pipeline, merge the overlay with Landofile layer semantics, emit the sibling `.lando.yml`, and cover that generated path in the codegen drift check. `<UseFixture>` MUST NOT copy `recipe-fixture.yml` into the scenario workspace.
 - Static fixture lookup MUST use exact names, searching `docs/guides/<guide-id>/fixtures/<name>` before `docs/guides/fixtures/<name>`. The first existing entry shadows later roots, even when it lacks a requested file. Selection, lint, snippets, and docs generation share this lookup rule; each caller's accepted filesystem objects and handling of missing or unusable entries remain unchanged.
 - A fixture MUST NOT override the recipe or service configuration under test, including by disabling its routes, unless that override is itself the subject of the scenario.
 - Each feature names one home guide. Other pages that teach the feature link to it instead of repeating its edge-case and regression tests.

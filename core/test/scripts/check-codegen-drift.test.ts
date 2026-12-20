@@ -11,6 +11,11 @@ import {
 
 const EXPECTED_CATALOG_PATHS = [
   "core/test/fixtures/compose/manifest.json",
+  "docs/guides/laravel-horizon/fixtures/laravel-horizon/.lando.yml",
+  "docs/guides/laravel-reverb/fixtures/laravel-reverb/.lando.yml",
+  "docs/guides/laravel-vite/fixtures/laravel-vite/.lando.yml",
+  "docs/guides/rails-solid-queue/fixtures/rails-jobs/.lando.yml",
+  "docs/guides/symfony-messenger/fixtures/symfony-messenger/.lando.yml",
   "docs/reference/commands.mdx",
   "docs/reference/compose-key-matrix.mdx",
   "images/php",
@@ -41,6 +46,7 @@ const GITIGNORED_DERIVED_PATHS = [
 
 const TRACKED_CATALOG_SENTINELS = [
   "core/test/fixtures/compose/manifest.json",
+  "docs/guides/laravel-reverb/fixtures/laravel-reverb/.lando.yml",
   "docs/reference/commands.mdx",
   "images/php/8.4/Dockerfile",
   "plugins/file-sync-mutagen/mutagen-versions.json",
@@ -234,6 +240,25 @@ describe("check:codegen-drift", () => {
     // When: the checker path set is inspected.
     // Then: all committed output paths and no others are present in documented order.
     expect(CATALOG_OUTPUT_PATHS).toEqual(EXPECTED_CATALOG_PATHS);
+  });
+
+  test("covers the generated Landofile of every recipe-derived fixture", async () => {
+    // Given: every co-located recipe fixture spec.
+    const specs = [
+      ...new Bun.Glob("docs/guides/**/fixtures/**/recipe-fixture.yml").scanSync({
+        cwd: repoRoot,
+        dot: true,
+      }),
+    ].map((path) => path.replaceAll("\\", "/"));
+
+    // When: each spec's sibling Landofile path is compared with the drift path set.
+    const uncovered = specs
+      .map((spec) => spec.replace(/recipe-fixture\.yml$/u, ".lando.yml"))
+      .filter((path) => !CATALOG_OUTPUT_PATHS.some((entry) => entry === path));
+
+    // Then: the drift gate watches every generated fixture Landofile.
+    expect(specs.length).toBeGreaterThan(0);
+    expect(uncovered).toEqual([]);
   });
 
   test("excludes gitignored derived outputs from the git-status drift check", () => {

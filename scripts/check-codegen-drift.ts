@@ -2,6 +2,11 @@ import { resolve } from "node:path";
 
 export const CATALOG_OUTPUT_PATHS = [
   "core/test/fixtures/compose/manifest.json",
+  "docs/guides/laravel-horizon/fixtures/laravel-horizon/.lando.yml",
+  "docs/guides/laravel-reverb/fixtures/laravel-reverb/.lando.yml",
+  "docs/guides/laravel-vite/fixtures/laravel-vite/.lando.yml",
+  "docs/guides/rails-solid-queue/fixtures/rails-jobs/.lando.yml",
+  "docs/guides/symfony-messenger/fixtures/symfony-messenger/.lando.yml",
   "docs/reference/commands.mdx",
   "docs/reference/compose-key-matrix.mdx",
   "images/php",

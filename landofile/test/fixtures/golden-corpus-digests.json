@@ -1181,11 +1181,11 @@
     },
     {
       "fixture": "docs/guides/laravel-horizon/fixtures/laravel-horizon",
-      "digest": "667f6ba8fe8944e79fcd8b24662218bae05cdd9c7f1de09bfd9b050000f3e14e"
+      "digest": "1184bf52613434a229df8a0f59b00fe567a57ff3f6842287de6edb2bcf1e8d1c"
     },
     {
       "fixture": "docs/guides/laravel-reverb/fixtures/laravel-reverb",
-      "digest": "8611bcb623efbc519d879bf21acf503969cb4089a446fffaffc942b932afb686"
+      "digest": "ea09741a8eb138c0b7c475ec80065cc13295686f2300d5e136026e270be9393f"
     },
     {
       "fixture": "docs/guides/laravel-testing/fixtures/phpunit-shadow",
@@ -1193,7 +1193,7 @@
     },
     {
       "fixture": "docs/guides/laravel-vite/fixtures/laravel-vite",
-      "digest": "013e6ecdd003665241eaad02bf8bd20046f6ca3cad89b65ebe73201f44079a5a"
+      "digest": "b335eb85a2b26066f28792074d720250bbc8834d80c0daafc85aafc76843278e"
     },
     {
       "fixture": "docs/guides/list-and-info/fixtures/scratch-info-web",
@@ -2181,7 +2181,7 @@
     },
     {
       "fixture": "docs/guides/symfony-messenger/fixtures/symfony-messenger",
-      "digest": "2fd8dc5f73caa15f3d31ea707b3ba7a204e7bf43127e1aaf3bb15f02abd55321"
+      "digest": "d33faa5dd055594d93d870442b765467c2fd425b9da5deab81a1be599ce458c3"
     },
     {
       "fixture": "docs/guides/task-events/fixtures/bracket-starts-target",
