@@ -100,7 +100,7 @@ questions:
     message: What should the README say?
 ```
 
-When creating files in a terminal, Lando asks whether to open your configured editor (`VISUAL`, then `EDITOR`). It defaults to **No**, which lets you type the answer instead. `--yes` doesn't approve opening an editor. If stdin and stderr are attached to the terminal, you can redirect stdout to save the create result and still use the editor. Preview, validation, and machine output never open one. To supply the answer without a prompt, pass `--answer notes=...` or use an answer file. Git templates still accept only text questions.
+When creating files in a terminal, Lando asks whether to open your configured editor (`VISUAL`, then `EDITOR`). It defaults to **No**, which lets you type the answer instead. `--yes` doesn't approve opening an editor. You can redirect the create result on stdout and still use the editor as long as stdin and stderr stay connected to your terminal. Preview, validation, and machine output never open one. To supply the answer without a prompt, pass `--answer notes=...` or use an answer file. Git templates still accept only text questions.
 
 ## Check the answers and create the files
 
