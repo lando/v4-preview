@@ -7,11 +7,13 @@ import {
   managedPodmanGlobalArgs,
   managedPodmanOverlayEnv,
 } from "@lando/container-runtime/podman/managed-invocation";
+import type { ManagedRuntimeDirSeams } from "@lando/container-runtime/podman/managed-runtime-base";
 import {
   type ManagedPauseSeams,
-  type ManagedRuntimeDirSeams,
-  managedRuntimeDirForTeardown,
-  prepareLaunchedManagedRuntimeDir,
+  type ManagedRuntimeTeardownResolution,
+  assertManagedRuntimeBaseUsable,
+  prepareManagedRuntimeTeardown,
+  resolveManagedRuntimeTeardown,
   terminateManagedPause,
 } from "@lando/container-runtime/podman/managed-runtime-dir";
 import { isErrnoCode } from "@lando/sdk/errors";
@@ -322,6 +324,8 @@ export interface RemoveRuntimeDirDeps {
   readonly hostEnv?: Readonly<Record<string, string | undefined>>;
   readonly runtimeDirSeams?: ManagedRuntimeDirSeams;
   readonly pauseSeams?: ManagedPauseSeams;
+  /** A teardown resolution already chosen for protection; preparation and cleanup reuse it. */
+  readonly teardownResolution?: ManagedRuntimeTeardownResolution;
 }
 
 export const defaultRemoveRuntimeDir = async (
@@ -333,15 +337,27 @@ export const defaultRemoveRuntimeDir = async (
   const removeTree = deps.removeTree ?? defaultRemove;
   const terminate = deps.terminate ?? defaultTerminateRuntimeBinProcesses;
   const hostEnv = deps.hostEnv ?? process.env;
-  const defaultPrepare = (runtimeDir: string): Promise<string> =>
-    Effect.runPromise(
-      prepareLaunchedManagedRuntimeDir(runtimeDir, {
-        ...(deps.runtimeDirSeams ?? {}),
-        providerId: "lando",
-      }),
+  const runtimeSeams: ManagedRuntimeDirSeams = {
+    env: hostEnv,
+    ...(deps.runtimeDirSeams ?? {}),
+    providerId: "lando",
+  };
+  // One teardown resolution for this operation: the launch record when present, else one fallback
+  // resolution carried into preparation and reused by every cleanup step.
+  let teardownResolution = deps.teardownResolution;
+  const defaultPrepare = async (runtimeDir: string): Promise<string> => {
+    const prepared = await Effect.runPromise(
+      prepareManagedRuntimeTeardown(runtimeDir, runtimeSeams, teardownResolution),
     );
-  const defaultResolve = (runtimeDir: string): Promise<string | undefined> =>
-    Effect.runPromise(managedRuntimeDirForTeardown(runtimeDir, deps.runtimeDirSeams ?? {}));
+    teardownResolution = prepared.resolution;
+    return prepared.privateRuntimeDir;
+  };
+  const defaultResolve = async (runtimeDir: string): Promise<string | undefined> => {
+    if (teardownResolution === undefined) {
+      teardownResolution = await Effect.runPromise(resolveManagedRuntimeTeardown(runtimeDir, runtimeSeams));
+    }
+    return teardownResolution.privateRuntimeDir;
+  };
   const terminatePause =
     deps.terminatePause ??
     ((privateRuntimeDir: string) =>
@@ -355,8 +371,14 @@ export const defaultRemoveRuntimeDir = async (
 
   const cleanupPrivateRuntimeDirs = async (): Promise<void> => {
     // `unshare` may have started a pause in the current private dir; the service's own may differ.
-    for (const dir of new Set([launchedRuntimeDir, privateRuntimeDir])) {
-      if (dir === undefined) continue;
+    const dirs = [...new Set([launchedRuntimeDir, privateRuntimeDir])].filter(
+      (dir): dir is string => dir !== undefined,
+    );
+    // A carried resolution can carry a stale base verdict; revalidate before destructive cleanup.
+    for (const dir of dirs) {
+      await Effect.runPromise(assertManagedRuntimeBaseUsable(dir, runtimeSeams));
+    }
+    for (const dir of dirs) {
       await terminatePause(dir);
       await removePrivate(dir);
     }

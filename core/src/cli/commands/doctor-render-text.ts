@@ -1,4 +1,4 @@
-import { shellArg } from "@lando/engine/services/shell-quote";
+import { shellArg } from "@lando/paths/shell-quote";
 import { taggedErrorJson } from "@lando/sdk/command-result";
 import { describeFailure } from "@lando/sdk/renderer";
 import {

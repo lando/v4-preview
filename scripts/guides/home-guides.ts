@@ -16,6 +16,10 @@ import type { HomeGuideEntry } from "./home-guide-registry.ts";
  * - 1Password: the guide inspects config without accessing the store.
  * - The GitHub Actions scheduler, hashFiles, and action-source modules and
  *   `sqlite-recovery-failure.ts`: no guide scenario exercises them.
+ * - `plugins/provider-lando/src/managed-runtime-dir-check.ts`: the check runs only on a
+ *   managed Linux runtime, which no doctor scenario selects.
+ * - `paths/src/account-database.ts`: the private-group proof needs a group-writable
+ *   directory, and scenarios never create one.
  *
  * Shared sources without a single home:
  * consolidated domain command-spec modules (app-config, app-exec, app-lifecycle,
@@ -173,6 +177,7 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
       "core/src/cli/command-specs/app-lifecycle-input.ts",
       "core/src/cli/commands/web-status.ts",
       "core/src/cli/web-report.ts",
+      "core/src/cli/web-report-storage.ts",
       "core/src/cli/web-reporting.ts",
     ],
   },
@@ -280,6 +285,16 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     sources: ["core/src/cli/commands/doctor-git-global-ignore.ts"],
   },
   {
+    feature: "doctor-private-storage",
+    guide: "docs/guides/subsystems/doctor-walkthrough.mdx",
+    sources: [
+      "core/src/cli/commands/doctor-database-admin-seed.ts",
+      "core/src/cli/commands/doctor-web-report-storage.ts",
+      "paths/src/private-group.ts",
+      "paths/src/private-write.ts",
+    ],
+  },
+  {
     feature: "doctor-template-runs",
     guide: "docs/guides/subsystems/doctor-walkthrough.mdx",
     sources: ["core/src/cli/commands/doctor-template-runs.ts"],
@@ -319,7 +334,12 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
   {
     feature: "git-global-ignore",
     guide: "docs/guides/install/path-and-setup.mdx",
-    sources: ["engine/src/services/git-global-ignore.ts", "engine/src/services/git-global-ignore-file.ts"],
+    sources: [
+      "core/src/cli/commands/setup/setup-git-ignore-step.ts",
+      "engine/src/services/git-global-ignore.ts",
+      "engine/src/services/git-global-ignore-file.ts",
+      "engine/src/services/git-global-ignore-refusal.ts",
+    ],
   },
   {
     feature: "git-include-locator",

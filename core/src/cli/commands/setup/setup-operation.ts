@@ -16,7 +16,6 @@ import {
   resolveProviderSelection,
 } from "@lando/engine/providers/precedence";
 import { GlobalConfigSources } from "@lando/engine/services/config";
-import { planGitGlobalIgnore } from "@lando/engine/services/git-global-ignore";
 import { RedactionService } from "@lando/redaction/service";
 import { mapFailures } from "@lando/sdk/command-result";
 import { AppPlacementError } from "@lando/sdk/errors";
@@ -36,6 +35,7 @@ import { CliInvocation } from "../../../runtime/invocation-context";
 import { validateSetupNetworkTrust } from "../setup-network-trust";
 import { runCaSetupStep } from "./setup-ca-step";
 import { planSetupDryRun } from "./setup-dry-run";
+import { runGitIgnoreSetupStep } from "./setup-git-ignore-step";
 import { approveSetupHostChanges, planSetupHostChanges } from "./setup-host-changes";
 import {
   type SetupResult,
@@ -229,8 +229,7 @@ export const runSetupOperation: (
 
   if (userDataRoot !== undefined) {
     yield* runShellProfileSetupStep(input, userDataRoot, recorder);
-    const git = yield* planGitGlobalIgnore({ env: (yield* CliInvocation).env, userDataRoot });
-    if (git.status === "inspected" && git.install) yield* git.install;
+    yield* runGitIgnoreSetupStep((yield* CliInvocation).env, userDataRoot);
   }
 
   const fileSyncStatus = yield* runFileSyncSetupStep({

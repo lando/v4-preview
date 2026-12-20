@@ -1,5 +1,10 @@
+import { RedactionService } from "@lando/redaction/service";
 import { runProbeDetailed } from "@lando/sdk/probe";
 import type { LandoCommandWarning } from "@lando/sdk/schema";
+import {
+  type DatabaseAdminSeedFailure,
+  databaseAdminSeedRemedy,
+} from "@lando/state-store/database-admin-seed-policy";
 import { Duration, Effect } from "effect";
 import {
   type DatabaseCredentialCheckInput,
@@ -14,6 +19,44 @@ type LoginContext = Extract<
 
 const observationWindowMs = 8_000;
 const observationDelayMs = 250;
+
+export interface AdminSeedUnavailableNotice {
+  readonly failure: DatabaseAdminSeedFailure | undefined;
+  readonly seedPath: string;
+}
+
+/** Report one database administrator seed refusal with its path and the specific remedy. */
+export const publishAdminSeedUnavailable = Effect.fn("Activation.publishAdminSeedUnavailable")(function* (
+  notice: AdminSeedUnavailableNotice,
+) {
+  const redaction = yield* RedactionService;
+  const profile = yield* redaction.forProfile("secrets");
+  const { failure } = notice;
+  const refusal = failure?._tag === "DatabaseAdminSeedRefusal" ? failure : undefined;
+  const rawPath =
+    refusal?.path ??
+    (failure === undefined || failure._tag === "DatabaseAdminSeedRefusal" ? notice.seedPath : failure.path);
+  const path = profile.redactString(rawPath);
+  const reason =
+    refusal?.reason ?? (failure?._tag === "DatabaseAdminSeedMissing" ? "missing" : "unavailable");
+  const seedExists = failure?.seedExists === true;
+  const seedNote = seedExists ? " Do not replace an existing seed." : "";
+  const remediation =
+    refusal === undefined
+      ? seedExists
+        ? "Check ownership and permissions on db-admin/key.v1 in your Lando data directory, or restore the original seed from backup. Do not replace an existing seed."
+        : "Check ownership and permissions on db-admin/key.v1 in your Lando data directory."
+      : `${profile.redactString(databaseAdminSeedRemedy({ reason: refusal.reason, path }))}${seedNote}`;
+  yield* publishCommandWarnings([
+    {
+      code: "LANDO_DATABASE_ADMIN_SEED_UNAVAILABLE",
+      message:
+        "Could not read or initialize the private database administrator seed. Lando will try the previous or desired administrator credentials without adopting lando_admin.",
+      remediation,
+      context: { reason, path },
+    },
+  ]);
+});
 
 export const observeUnmanagedCredentials = Effect.fn("Activation.observeUnmanagedCredentials")(function* (
   input: DatabaseCredentialCheckInput,

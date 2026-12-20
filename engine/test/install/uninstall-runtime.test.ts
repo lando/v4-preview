@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { resolveManagedRuntimeDir } from "@lando/container-runtime/podman/managed-runtime-dir";
 import { makeLandoPaths } from "@lando/paths";
+import { ProviderUnavailableError } from "@lando/sdk/errors";
 import { Effect } from "effect";
 import { UninstallResourceCleanupError } from "../../src/install/uninstall-cleanup-error.ts";
 import { makePrepareUninstallCleanup } from "../../src/install/uninstall-discovery.ts";
@@ -612,7 +613,55 @@ test("availableUninstallRuntimes prepares private runtime dir once on Linux and 
     expect((failure as UninstallResourceCleanupError).message).not.toContain(
       "Cannot query installed runtime",
     );
+
+    const rejected = await expectRejection(
+      availableUninstallRuntimes({
+        userDataRoot,
+        platform: "linux",
+        exec: async () => {
+          throw new Error("exec must not run when private runtime dir fails");
+        },
+        seams: {
+          prepareRuntimeDir: () =>
+            Effect.fail(
+              new ProviderUnavailableError({
+                providerId: "lando",
+                operation: "setup",
+                message: "Rootless Podman requires a private runtime directory base for your session.",
+                remediation:
+                  "Make '/run/user/1000' not writable by its group with `chmod g-w '/run/user/1000'`. Then rerun `lando setup` or the command you were running.",
+                details: {
+                  prerequisite: "xdg-runtime-dir",
+                  candidates: [{ path: "/run/user/1000", reason: "shared-group-writable", mode: "0775" }],
+                },
+              }),
+            ),
+        },
+      }),
+    );
+    expect(rejected).toBeInstanceOf(UninstallResourceCleanupError);
+    expect((rejected as UninstallResourceCleanupError).message).toContain("chmod g-w '/run/user/1000'");
+    expect((rejected as UninstallResourceCleanupError).message).not.toContain("mode 0700");
   }));
+
+test("runUninstallRuntime passes the host environment to private runtime dir preparation", async () => {
+  using f = fixture(inspectScript);
+  let seenEnv: Readonly<Record<string, string | undefined>> | undefined;
+  const hostEnv = { PATH: "/usr/bin", XDG_RUNTIME_DIR: "/host/xdg" };
+  await runUninstallRuntime(
+    async () => ({ stdout: "" }),
+    { ...f.runtime },
+    { args: ["--version"] },
+    {
+      hostEnv,
+      prepareRuntimeDir: (_dir, seams) => {
+        seenEnv = seams?.env;
+        return Effect.succeed(privateRuntimeDir);
+      },
+    },
+  );
+  expect(seenEnv).toEqual(hostEnv);
+});
 
 test.each([
   ["win32", "Windows"],

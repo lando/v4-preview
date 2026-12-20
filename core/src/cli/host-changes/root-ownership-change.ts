@@ -25,6 +25,7 @@ import {
   unreadableNameEntry,
 } from "@lando/engine/host/root-ownership";
 import { repairArgv } from "@lando/engine/host/root-ownership-repair-cli";
+import type { WriteAccessVerdict } from "@lando/paths/private-write";
 import { HostChangeFailedError } from "@lando/sdk/errors";
 import { type HostChange, HostChangeId } from "@lando/sdk/schema";
 import { FileSystem, type HostChangeProposal, type LandoPaths } from "@lando/sdk/services";
@@ -43,7 +44,11 @@ export interface RootOwnershipRepairInput {
   /** The invoking user's home directory, which the walker never treats as a root. */
   readonly home: string | undefined;
   /** Whether an entry's write bits reach nobody besides the user, as the walker itself judges. */
-  readonly writeAccessIsPrivate: (mode: number, uid: number, gid: number) => boolean;
+  readonly writeAccessVerdict: (
+    mode: number | bigint,
+    owners: readonly number[],
+    gid: number | bigint,
+  ) => WriteAccessVerdict;
   /** How to run this Lando again: the compiled binary, or bun and the entry script. */
   readonly invocation: ReadonlyArray<string>;
 }
@@ -130,7 +135,7 @@ const rootVerdict = Effect.fnUntraced(function* (
   root: string,
   uid: number,
   home: string | undefined,
-  writeAccessIsPrivate: RootOwnershipRepairInput["writeAccessIsPrivate"],
+  writeAccessVerdict: RootOwnershipRepairInput["writeAccessVerdict"],
 ) {
   if (!posix.isAbsolute(root) || posix.normalize(root) !== root || root === "/" || root === home)
     return "refused" as const;
@@ -146,12 +151,7 @@ const rootVerdict = Effect.fnUntraced(function* (
     if (!isDirectory || isSymbolicLink === true || owner === undefined || mode === undefined)
       return "refused" as const;
     if (owner !== 0 && owner !== uid) return "refused" as const;
-    if (
-      gid === undefined ||
-      ((mode & 0o1000) === 0 &&
-        !writeAccessIsPrivate(mode, owner, gid) &&
-        !writeAccessIsPrivate(mode, uid, gid))
-    )
+    if (gid === undefined || ((mode & 0o1000) === 0 && !writeAccessVerdict(mode, [owner, uid], gid).private))
       return "refused" as const;
     if (index === parts.length - 1 && owner !== uid) return "refused" as const;
   }
@@ -210,7 +210,7 @@ export const planRootOwnershipRepair = Effect.fn("RootOwnership.planRepair")(fun
   const candidates = [...new Set([dataRoot, roots.userConfRoot, roots.userCacheRoot])];
   const verdicts = new Map<string, "accepted" | "missing" | "refused">();
   for (const root of candidates)
-    verdicts.set(root, yield* rootVerdict(root, input.uid, input.home, input.writeAccessIsPrivate));
+    verdicts.set(root, yield* rootVerdict(root, input.uid, input.home, input.writeAccessVerdict));
   if (verdicts.get(dataRoot) === "refused") return none;
   const dataRootExists = verdicts.get(dataRoot) === "accepted";
   const rootOf = (path: string) => candidates.find((root) => inside(root, path));

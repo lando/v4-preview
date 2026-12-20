@@ -1,3 +1,4 @@
+import { shellArg } from "@lando/paths/shell-quote";
 import type { StopAppResult } from "@lando/sdk/app";
 import { FileSyncStopError } from "@lando/sdk/errors";
 import {
@@ -12,7 +13,6 @@ import { Effect } from "effect";
 import { routeOwnerFromPlan, routeOwnerFromRoot } from "../lifecycle/route-owner.ts";
 import { withdrawOwnerRoutes } from "../lifecycle/route-withdrawal.ts";
 import { requireOwningEngine } from "../providers/app-placement.ts";
-import { shellArg } from "../services/shell-quote.ts";
 import { readDiscardableStart } from "./accelerated-start-disposal.ts";
 import type { TeardownResolution } from "./applied-state-target.ts";
 import { cleanupAppWorkers } from "./destroy-provider.ts";

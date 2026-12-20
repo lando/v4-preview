@@ -865,7 +865,7 @@ bun run test:selection services-lando
 bun run test:selection services-lando-package-installs
 ```
 
-Setup needs `/run/user/$(id -u)` (owned by you, mode 0700) or an `XDG_RUNTIME_DIR` with the same properties as the base for the runtime's private directory; it does not use that base directly.
+Setup needs `/run/user/$(id -u)` or an `XDG_RUNTIME_DIR` as the base for the runtime's private directory: a directory you own that no other user can write to. It does not use that base directly.
 
 Any manual `podman` command against the managed runtime must join the service's private runtime directory. The service records it in `$LANDO_USER_DATA_ROOT/runtime/run/podman.pid.launch.json` under `.env.XDG_RUNTIME_DIR`; read it with `jq` and export it as `XDG_RUNTIME_DIR` before the command, as above and as the CI workflows and `scripts/ci-prepull-images.ts` do. A different `XDG_RUNTIME_DIR` makes Podman start a second rootless user namespace and pause process against the same `--root` storage, which corrupts the running service's view of its containers.
 

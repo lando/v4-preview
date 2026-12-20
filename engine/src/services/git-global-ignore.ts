@@ -1,7 +1,38 @@
 import { makeGitIgnoreProbe } from "@lando/git/repository";
+import type { PrivateWriteEntryKind } from "@lando/paths/private-write";
 import { sha256Hex } from "@lando/sdk/digest";
 import { Effect, Result } from "effect";
-import { type GitIgnoreHost, findExcludesFile, readExcludesFile } from "./git-global-ignore-file.ts";
+import {
+  type ExcludesDirectoryChainOps,
+  type ExcludesProbeHost,
+  type GitIgnoreHost,
+  findExcludesFile,
+  readExcludesFile,
+  readUnmanagedExcludesFile,
+} from "./git-global-ignore-file.ts";
+import {
+  type GitIgnoreUnsafe,
+  GitIgnoreUnsafeError,
+  type GitIgnoreUnsafeReason,
+} from "./git-global-ignore-refusal.ts";
+
+export type { GitIgnoreWriteOutcome } from "./git-global-ignore-refusal.ts";
+export {
+  gitIgnoreConfigSourceCause,
+  gitIgnoreManualRemedy,
+  gitIgnoreUnsafeRemedy,
+} from "./git-global-ignore-refusal.ts";
+
+export interface GitIgnoreUnsafePlan {
+  readonly status: "unsafe";
+  readonly reason: GitIgnoreUnsafeReason;
+  readonly path?: string;
+  readonly mode?: number;
+  readonly kind?: PrivateWriteEntryKind;
+  readonly targetPath?: string;
+  readonly missing?: readonly string[];
+  readonly configSource?: string;
+}
 
 const patterns = [".lando.local.yml", ".lando.local.ts", ".lando.user.yml", ".lando.user.ts"] as const;
 const begin = "# >>> LANDO4 gitignore";
@@ -114,30 +145,100 @@ const edits = Effect.fnUntraced(function* (
   return { ownership: "modified" };
 });
 
+const unsafeFields = (refusal: GitIgnoreUnsafe) =>
+  ({
+    status: "unsafe",
+    reason: refusal.reason,
+    ...(refusal.path === undefined ? {} : { path: refusal.path }),
+    ...(refusal.mode === undefined ? {} : { mode: refusal.mode }),
+    ...(refusal.kind === undefined ? {} : { kind: refusal.kind }),
+    ...(refusal.configSource === undefined ? {} : { configSource: refusal.configSource }),
+  }) as const;
+
+const unsafePlan = (refusal: GitIgnoreUnsafe): GitIgnoreUnsafePlan => unsafeFields(refusal);
+
+const unmanagedPlan = (
+  refusal: GitIgnoreUnsafe,
+  targetPath: string,
+  missing: readonly string[],
+): GitIgnoreUnsafePlan => ({
+  ...unsafeFields(refusal),
+  targetPath,
+  missing,
+});
+
+const missingPatternsFor = (
+  probe: (content: string, paths: readonly string[]) => Effect.Effect<readonly string[], unknown>,
+  candidate: string,
+) => {
+  const { rules, paths } = coverageProbe(candidate);
+  return probe(rules, paths).pipe(
+    Effect.map((missing) => {
+      const names = new Set(missing.map((path) => path.slice(path.lastIndexOf("/") + 1)));
+      return patterns.filter((name) => names.has(name));
+    }),
+  );
+};
+
+/** A target unsafe to edit can still be read for coverage; unreachable files keep the old refusal. */
+const inspectReadableUnsafe = Effect.fnUntraced(function* (
+  probeHost: ExcludesProbeHost,
+  refusal: GitIgnoreUnsafe,
+  candidatePath: string,
+) {
+  const readable = yield* Effect.promise(() => readUnmanagedExcludesFile(candidatePath));
+  if (readable === undefined) return undefined;
+  const missing = yield* Effect.gen(function* () {
+    const probe = yield* makeGitIgnoreProbe(probeHost);
+    return yield* missingPatternsFor(probe, readable.content);
+  }).pipe(Effect.scoped, Effect.result);
+  return Result.isFailure(missing) ? undefined : unmanagedPlan(refusal, readable.targetPath, missing.success);
+});
+
 /** Purge must protect a discovered excludes file whether or not we can edit it. */
-export const inspectGitGlobalIgnore = Effect.fn("GitGlobalIgnore.plan")(function* (host: GitIgnoreHost) {
-  const found = yield* findExcludesFile(host);
+export const inspectGitGlobalIgnore = Effect.fn("GitGlobalIgnore.plan")(function* (
+  host: GitIgnoreHost,
+  chain?: ExcludesDirectoryChainOps,
+) {
+  const found = yield* findExcludesFile(host, chain);
   const discoveredPath = "discoveredPath" in found ? found.discoveredPath : undefined;
-  if (found.status !== "editable") return { discoveredPath, plan: { status: found.status } } as const;
+  if (found.status === "unavailable") return { discoveredPath, plan: { status: "unavailable" } } as const;
+  if (found.status === "unsafe") {
+    if ("targetFile" in found && found.targetFile !== undefined && "probe" in found) {
+      const unmanaged = yield* inspectReadableUnsafe(found.probe, found, found.targetFile);
+      if (unmanaged !== undefined) return { discoveredPath, plan: unmanaged } as const;
+    }
+    return { discoveredPath, plan: unsafePlan(found) } as const;
+  }
   const read = yield* readExcludesFile(found.target, host.userDataRoot).pipe(Effect.result);
-  if (Result.isFailure(read)) return { discoveredPath, plan: { status: "unsafe" } } as const;
+  if (Result.isFailure(read)) {
+    const refusal: GitIgnoreUnsafe =
+      read.failure instanceof GitIgnoreUnsafeError
+        ? {
+            reason: read.failure.reason,
+            path: read.failure.path,
+            ...(read.failure.mode === undefined ? {} : { mode: read.failure.mode }),
+            ...(read.failure.kind === undefined ? {} : { kind: read.failure.kind }),
+            ...(read.failure.configSource === undefined ? {} : { configSource: read.failure.configSource }),
+          }
+        : { reason: "unreadable", path: found.target.file, kind: "file" };
+    const unmanaged = yield* inspectReadableUnsafe(found.probe, refusal, found.target.file);
+    return { discoveredPath, plan: unmanaged ?? unsafePlan(refusal) } as const;
+  }
   const { root, content, replace } = read.success;
   const planned = yield* Effect.gen(function* () {
     const probe = yield* makeGitIgnoreProbe(found.probe);
-    const missingPatterns = (candidate: string) => {
-      const { rules, paths } = coverageProbe(candidate);
-      return probe(rules, paths).pipe(
-        Effect.map((missing) => {
-          const names = new Set(missing.map((path) => path.slice(path.lastIndexOf("/") + 1)));
-          return patterns.filter((name) => names.has(name));
-        }),
-      );
-    };
+    const missingPatterns = (candidate: string) => missingPatternsFor(probe, candidate);
     const missing = yield* missingPatterns(content);
     const edit = yield* edits({ content, owner: sha256Hex(root), missing }, missingPatterns);
     return { missing, edit };
   }).pipe(Effect.scoped, Effect.result);
-  if (Result.isFailure(planned)) return { discoveredPath, plan: { status: "unsafe" } } as const;
+  if (Result.isFailure(planned)) {
+    return {
+      discoveredPath,
+      plan: unsafePlan({ reason: "probe-failed", path: found.target.file, kind: "file" }),
+    } as const;
+  }
   const { missing, edit } = planned.success;
   return {
     discoveredPath,
@@ -153,5 +254,5 @@ export const inspectGitGlobalIgnore = Effect.fn("GitGlobalIgnore.plan")(function
 });
 
 /** Inspection is read-only. Only setup and a confirmed purge run the corresponding edit. */
-export const planGitGlobalIgnore = (host: GitIgnoreHost) =>
-  inspectGitGlobalIgnore(host).pipe(Effect.map(({ plan }) => plan));
+export const planGitGlobalIgnore = (host: GitIgnoreHost, chain?: ExcludesDirectoryChainOps) =>
+  inspectGitGlobalIgnore(host, chain).pipe(Effect.map(({ plan }) => plan));

@@ -1,48 +1,56 @@
-import { lstatSync, realpathSync, statSync } from "node:fs";
-import { chmod, lstat, mkdir, readFile, readlink, realpath, rm, stat } from "node:fs/promises";
-import { basename, dirname, isAbsolute, join, resolve } from "node:path";
-import { mapFailures } from "@lando/sdk/command-result";
+import { readFile, readlink, rm } from "node:fs/promises";
+import { basename, dirname, isAbsolute, join } from "node:path";
 
+import {
+  formatPermissionMode,
+  permissionBits,
+  privateWriteRemedy,
+  writeAccessVerdict,
+} from "@lando/paths/private-write";
+import { mapFailures } from "@lando/sdk/command-result";
 import { ProviderUnavailableError, isErrnoCode } from "@lando/sdk/errors";
 import { Effect, Result } from "effect";
 
 import { managedLaunchStatePath, privateRuntimeDirName } from "./managed-invocation.ts";
+import {
+  type ManagedRuntimeDirSeams,
+  type ManagedRuntimeDirStat,
+  RUNTIME_DIR_FALLBACK_REMEDIATION,
+  type RuntimeBaseRejection,
+  canonicalizeRuntimeDir,
+  defaultGetuid,
+  defaultManagedRuntimeDirFsSeam,
+  managedRuntimeBaseRejection,
+  managedRuntimeBaseRemediation,
+  resolveManagedRuntimeBase,
+} from "./managed-runtime-base.ts";
 
 const OWNER_ONLY_MODE = 0o700;
-const GROUP_OTHER_BITS = 0o077;
 const PAUSE_PID_RELATIVE = join("libpod", "tmp", "pause.pid");
 const NS_HANDLES_RELATIVE = join("libpod", "tmp", "ns_handles");
 
-export interface ManagedRuntimeDirStat {
-  readonly isDirectory: boolean;
-  /** Present on lstat results; absent/false on stat (follows links). */
-  readonly isSymbolicLink?: boolean;
-  readonly uid: number;
-  readonly mode: number;
-}
+/**
+ * A carried runtime dir resolution for preparation. An explicitly absent `privateRuntimeDir`
+ * fails with its carried `rejected` candidates; it never resolves a base again.
+ */
+export type ManagedRuntimeDirPreparation = {
+  readonly privateRuntimeDir: string | undefined;
+  readonly rejected?: ReadonlyArray<RuntimeBaseRejection>;
+};
 
-export interface ManagedRuntimeDirFsSeam {
-  readonly realpath: (path: string) => Effect.Effect<string, unknown>;
-  /** Follows symlinks (base runtime dir candidates). */
-  readonly stat: (path: string) => Effect.Effect<ManagedRuntimeDirStat, unknown>;
-  /**
-   * Does not follow symlinks (private dir identity checks).
-   * Optional for resolve-only seams; prepare falls back to the default host lstat.
-   */
-  readonly lstat?: (path: string) => Effect.Effect<ManagedRuntimeDirStat, unknown>;
-  readonly mkdir: (
-    path: string,
-    options: { readonly recursive: boolean; readonly mode: number },
-  ) => Effect.Effect<void, unknown>;
-  readonly chmod: (path: string, mode: number) => Effect.Effect<void, unknown>;
-}
+type PrivateDirRejectionReason =
+  | "symlink"
+  | "not-directory"
+  | "foreign-owner"
+  | "not-owner-only"
+  | "prepare-failed";
 
-export interface ManagedRuntimeDirSeams {
-  readonly fs?: ManagedRuntimeDirFsSeam;
-  readonly getuid?: () => number | undefined;
-  readonly env?: Readonly<Record<string, string | undefined>>;
-  readonly providerId?: string;
-}
+type PrivateDirRejection = {
+  readonly path: string;
+  readonly reason: PrivateDirRejectionReason;
+  /** Four-digit octal permission bits (e.g. `0700`) when the entry was statted. */
+  readonly mode?: string;
+};
 
 export interface ManagedPauseFsSeam {
   readonly readFile: (path: string) => Effect.Effect<string, unknown>;
@@ -60,66 +68,6 @@ export interface ManagedPauseSeams {
   readonly process?: ManagedPauseProcessSeam;
   readonly getuid?: () => number | undefined;
 }
-
-const defaultGetuid = (): number | undefined => process.getuid?.();
-
-const modeIsOwnerOnly = (mode: number): boolean => (mode & GROUP_OTHER_BITS) === 0;
-
-const toRuntimeDirStat = (info: {
-  isDirectory: () => boolean;
-  isSymbolicLink: () => boolean;
-  uid: number;
-  mode: number;
-}): ManagedRuntimeDirStat => ({
-  isDirectory: info.isDirectory(),
-  isSymbolicLink: info.isSymbolicLink(),
-  uid: info.uid,
-  mode: info.mode,
-});
-
-const defaultManagedRuntimeDirFsSeam = {
-  realpath: (path) =>
-    Effect.tryPromise({
-      try: () => realpath(path),
-      catch: (cause) => cause,
-    }),
-  stat: (path) =>
-    Effect.tryPromise({
-      try: async () => toRuntimeDirStat(await stat(path)),
-      catch: (cause) => cause,
-    }),
-  lstat: (path) =>
-    Effect.tryPromise({
-      try: async () => toRuntimeDirStat(await lstat(path)),
-      catch: (cause) => cause,
-    }),
-  mkdir: (path, options) =>
-    Effect.tryPromise({
-      try: () => mkdir(path, options),
-      catch: (cause) => cause,
-    }),
-  chmod: (path, mode) =>
-    Effect.tryPromise({
-      try: () => chmod(path, mode),
-      catch: (cause) => cause,
-    }),
-} satisfies ManagedRuntimeDirFsSeam;
-
-/** Rootless preflight has a synchronous probe contract; service builders never use this seam. */
-export const synchronousManagedRuntimeDirFsSeam: ManagedRuntimeDirFsSeam = {
-  ...defaultManagedRuntimeDirFsSeam,
-  realpath: (path) => Effect.try({ try: () => realpathSync(path), catch: (cause) => cause }),
-  stat: (path) =>
-    Effect.try({
-      try: () => toRuntimeDirStat(statSync(path)),
-      catch: (cause) => cause,
-    }),
-  lstat: (path) =>
-    Effect.try({
-      try: () => toRuntimeDirStat(lstatSync(path)),
-      catch: (cause) => cause,
-    }),
-};
 
 const defaultManagedPauseFsSeam: ManagedPauseFsSeam = {
   readFile: (path) =>
@@ -158,65 +106,38 @@ const defaultManagedPauseProcessSeam: ManagedPauseProcessSeam = {
     }),
 };
 
-const isUsableRuntimeBase = (info: ManagedRuntimeDirStat, uid: number): boolean =>
-  info.isDirectory && info.isSymbolicLink !== true && info.uid === uid && modeIsOwnerOnly(info.mode);
+/** The private dir itself is always Lando's own exact owner-only 0700 directory. */
+const privateDirectoryRejection = (
+  info: ManagedRuntimeDirStat,
+  uid: number,
+  path: string,
+): PrivateDirRejection | undefined => {
+  if (info.isSymbolicLink === true) return { path, reason: "symlink" };
+  const mode = formatPermissionMode(info.mode);
+  if (!info.isDirectory) return { path, reason: "not-directory", mode };
+  if (info.uid !== uid) return { path, reason: "foreign-owner", mode };
+  return undefined;
+};
 
-/**
- * Canonicalize `runtimeDir` so the hash key stays identical before and after the directory is
- * created under a symlinked ancestor. Stops climbing on non-ENOENT failures or dangling symlinks.
- */
-const canonicalizeRuntimeDir = Effect.fnUntraced(function* (
-  runtimeDir: string,
-  fsSeam: ManagedRuntimeDirFsSeam,
-): Effect.fn.Return<string> {
-  const direct = yield* Effect.result(fsSeam.realpath(runtimeDir));
-  if (Result.isSuccess(direct)) return direct.success;
+const privateDirectoryModeRejection = (
+  info: ManagedRuntimeDirStat,
+  uid: number,
+  path: string,
+): PrivateDirRejection | undefined => {
+  const rejection = privateDirectoryRejection(info, uid, path);
+  if (rejection !== undefined) return rejection;
+  const mode = permissionBits(info.mode);
+  return mode === OWNER_ONLY_MODE
+    ? undefined
+    : { path, reason: "not-owner-only", mode: formatPermissionMode(mode) };
+};
 
-  const absolute = resolve(runtimeDir);
-  if (!isErrnoCode(direct.failure, "ENOENT")) return absolute;
-
-  const missingSegments: string[] = [];
-  let current = absolute;
-  while (true) {
-    if (fsSeam.lstat !== undefined) {
-      const probed = yield* Effect.result(fsSeam.lstat(current));
-      if (Result.isSuccess(probed) || !isErrnoCode(probed.failure, "ENOENT")) return absolute;
-    }
-    const parent = dirname(current);
-    if (parent === current) return absolute;
-    missingSegments.push(basename(current));
-    current = parent;
-
-    const parentReal = yield* Effect.result(fsSeam.realpath(current));
-    if (Result.isSuccess(parentReal)) return join(parentReal.success, ...missingSegments.reverse());
-    if (!isErrnoCode(parentReal.failure, "ENOENT")) return absolute;
-  }
-});
-
-/**
- * Resolve the private runtime dir path without creating it. Undefined when no
- * usable base (`/run/user/<uid>` preferred, else owner-only `XDG_RUNTIME_DIR`).
- */
+/** The resolved private runtime dir path, without its rejection details. */
 export const resolveManagedRuntimeDir = Effect.fnUntraced(function* (
   runtimeDir: string,
   seams: ManagedRuntimeDirSeams = {},
 ): Effect.fn.Return<string | undefined> {
-  const fsSeam = seams.fs ?? defaultManagedRuntimeDirFsSeam;
-  const getuid = seams.getuid ?? defaultGetuid;
-  const env = seams.env ?? process.env;
-  const uid = getuid();
-  if (uid === undefined) return undefined;
-
-  const canonical = yield* canonicalizeRuntimeDir(runtimeDir, fsSeam);
-
-  const candidates = [`/run/user/${uid}`, env.XDG_RUNTIME_DIR];
-  for (const candidate of candidates) {
-    if (typeof candidate !== "string" || candidate.length === 0) continue;
-    const info = yield* fsSeam.stat(candidate).pipe(Effect.catch(() => Effect.succeed(undefined)));
-    if (info === undefined || !isUsableRuntimeBase(info, uid)) continue;
-    return join(candidate, privateRuntimeDirName(canonical));
-  }
-  return undefined;
+  return (yield* resolveManagedRuntimeBase(runtimeDir, seams)).privateRuntimeDir;
 });
 
 const recordedXdgRuntimeDir = (launchState: string): string | undefined => {
@@ -233,55 +154,174 @@ const recordedXdgRuntimeDir = (launchState: string): string | undefined => {
 };
 
 /**
- * The private runtime dir a launched service actually used, falling back to the current resolution.
- * Teardown must find the pause process where the service put it even if the session's runtime base
- * changed since launch. The record is trusted only when its name matches this runtime dir.
+ * The resolution a teardown operation uses: the launch-recorded private dir when its name matches
+ * this runtime dir, otherwise the single fallback base resolution. Teardown carries this value
+ * through protection, preparation, and cleanup; it is never resolved again mid-operation.
  */
-export const managedRuntimeDirForTeardown = (
+export type ManagedRuntimeTeardownResolution =
+  | {
+      readonly source: "recorded";
+      readonly privateRuntimeDir: string;
+      readonly rejected: ReadonlyArray<RuntimeBaseRejection>;
+    }
+  | {
+      readonly source: "resolved";
+      readonly privateRuntimeDir: string | undefined;
+      readonly base: string | undefined;
+      readonly rejected: ReadonlyArray<RuntimeBaseRejection>;
+    };
+
+type TeardownSeams = ManagedRuntimeDirSeams & {
+  readonly readFile?: (path: string) => Effect.Effect<string, unknown>;
+};
+
+type RecordedPrivateDirLookup =
+  | { readonly kind: "absent" }
+  | { readonly kind: "recorded"; readonly path: string }
+  | { readonly kind: "unreadable"; readonly path: string; readonly cause: unknown };
+
+const inspectRecordedPrivateRuntimeDir = (
   runtimeDir: string,
-  seams: ManagedRuntimeDirSeams & {
-    readonly readFile?: (path: string) => Effect.Effect<string, unknown>;
-  } = {},
-): Effect.Effect<string | undefined> =>
+  seams: TeardownSeams,
+): Effect.Effect<RecordedPrivateDirLookup> =>
   Effect.gen(function* () {
     const fsSeam = seams.fs ?? defaultManagedRuntimeDirFsSeam;
+    const lstatPath = fsSeam.lstat ?? defaultManagedRuntimeDirFsSeam.lstat;
     const read = seams.readFile ?? defaultManagedPauseFsSeam.readFile;
     const launchState = yield* read(managedLaunchStatePath(join(runtimeDir, "run", "podman.pid"))).pipe(
       Effect.catch(() => Effect.succeed(undefined)),
     );
     const recorded = launchState === undefined ? undefined : recordedXdgRuntimeDir(launchState);
-    if (recorded !== undefined && isAbsolute(recorded)) {
-      const canonical = yield* canonicalizeRuntimeDir(runtimeDir, fsSeam);
-      if (basename(recorded) === privateRuntimeDirName(canonical)) return recorded;
+    if (recorded === undefined || !isAbsolute(recorded)) return { kind: "absent" };
+    const canonical = yield* canonicalizeRuntimeDir(runtimeDir, fsSeam);
+    if (basename(recorded) !== privateRuntimeDirName(canonical)) return { kind: "absent" };
+    const lstatOutcome = yield* Effect.result(lstatPath(recorded));
+    if (Result.isSuccess(lstatOutcome)) return { kind: "recorded", path: recorded };
+    // Only confirmed absence may fall back to a fresh resolution; an unreadable recorded dir
+    // (EACCES, EIO, ...) fails closed instead of silently targeting another dir.
+    if (isErrnoCode(lstatOutcome.failure, "ENOENT") || isErrnoCode(lstatOutcome.failure, "ENOTDIR")) {
+      return { kind: "absent" };
     }
-    return yield* resolveManagedRuntimeDir(runtimeDir, seams);
+    return { kind: "unreadable", path: recorded, cause: lstatOutcome.failure };
   });
 
-const privateRuntimeDirUnavailable = (providerId: string, cause?: unknown): ProviderUnavailableError =>
-  new ProviderUnavailableError({
+/**
+ * Resolve the teardown target once: the launch-recorded dir only while its lstat confirms it
+ * exists, otherwise one fallback resolution. An unreadable recorded dir fails closed. Protection,
+ * preparation, and cleanup all use this selected dir.
+ */
+export const resolveManagedRuntimeTeardown = (
+  runtimeDir: string,
+  seams: TeardownSeams = {},
+): Effect.Effect<ManagedRuntimeTeardownResolution, ProviderUnavailableError> =>
+  Effect.gen(function* () {
+    const recorded = yield* inspectRecordedPrivateRuntimeDir(runtimeDir, seams);
+    if (recorded.kind === "unreadable") {
+      return yield* Effect.fail(
+        privateRuntimeDirUnavailable(
+          seams.providerId ?? "lando",
+          { privateDir: { path: recorded.path, reason: "prepare-failed" } },
+          recorded.cause,
+        ),
+      );
+    }
+    if (recorded.kind === "recorded") {
+      return { source: "recorded", privateRuntimeDir: recorded.path, rejected: [] };
+    }
+    const fallback = yield* resolveManagedRuntimeBase(runtimeDir, seams);
+    return { source: "resolved", ...fallback };
+  });
+
+/**
+ * The recorded-or-fallback path for pause-only teardown (provider shutdown), which has no error
+ * channel. An unreadable recorded dir keeps targeting that recorded path instead of selecting
+ * another one; callers that protect, prepare, or remove files use resolveManagedRuntimeTeardown
+ * and fail closed with ProviderUnavailableError.
+ */
+export const managedRuntimeDirForTeardown = (
+  runtimeDir: string,
+  seams: TeardownSeams = {},
+): Effect.Effect<string | undefined> =>
+  Effect.gen(function* () {
+    const recorded = yield* inspectRecordedPrivateRuntimeDir(runtimeDir, seams);
+    if (recorded.kind === "recorded" || recorded.kind === "unreadable") return recorded.path;
+    const fallback = yield* resolveManagedRuntimeBase(runtimeDir, seams);
+    return fallback.privateRuntimeDir;
+  });
+
+const privateDirRemedy = (rejection: PrivateDirRejection): string => {
+  const { reason, path } = rejection;
+  switch (reason) {
+    case "not-owner-only":
+      return `Lando will not adopt ${JSON.stringify(path)} as its private runtime directory because it is not exact owner-only mode 0700; remove it so Lando can recreate it.`;
+    case "prepare-failed":
+      return `Lando could not prepare ${JSON.stringify(path)} as an owner-only private runtime directory; check its parent directory and permissions.`;
+    case "symlink":
+    case "not-directory":
+    case "foreign-owner":
+      return privateWriteRemedy({ reason, path });
+    default:
+      return reason satisfies never;
+  }
+};
+
+const privateRuntimeDirUnavailable = (
+  providerId: string,
+  options: {
+    readonly candidates?: ReadonlyArray<RuntimeBaseRejection>;
+    readonly privateDir?: PrivateDirRejection;
+  } = {},
+  cause?: unknown,
+): ProviderUnavailableError => {
+  const candidates = options.candidates ?? [];
+  const privateDir = options.privateDir;
+  const parts = [
+    ...(candidates.length > 0 ? [managedRuntimeBaseRemediation(candidates)] : []),
+    ...(privateDir === undefined ? [] : [privateDirRemedy(privateDir)]),
+  ];
+  const remediation = `${parts.length === 0 ? RUNTIME_DIR_FALLBACK_REMEDIATION : parts.join(" ")} Then rerun \`lando setup\` or the command you were running.`;
+  return new ProviderUnavailableError({
     providerId,
     operation: "setup",
-    message: "Rootless Podman requires a private runtime directory base for your session.",
-    remediation:
-      "Ensure /run/user/$(id -u) exists, is owned by your user, and has mode 0700 (no group/other bits), or export XDG_RUNTIME_DIR to a directory with the same properties, then rerun `lando setup`.",
-    details: { prerequisite: "xdg-runtime-dir" },
-    cause,
+    message:
+      privateDir === undefined
+        ? "Rootless Podman requires a private runtime directory base for your session."
+        : "Rootless Podman could not prepare its private runtime directory.",
+    remediation,
+    details: {
+      prerequisite: "xdg-runtime-dir",
+      candidates,
+      ...(privateDir === undefined ? {} : { privateDir }),
+    },
+    ...(cause === undefined ? {} : { cause }),
   });
+};
 
-const isSafeOwnedDirectory = (info: ManagedRuntimeDirStat, uid: number): boolean =>
-  info.isSymbolicLink !== true && info.isDirectory && info.uid === uid;
+/** Fail closed when the selected private dir's base no longer passes the resolver predicate. */
+export const assertManagedRuntimeBaseUsable = (
+  privateRuntimeDir: string,
+  seams: ManagedRuntimeDirSeams = {},
+): Effect.Effect<void, ProviderUnavailableError> =>
+  managedRuntimeBaseRejection(dirname(privateRuntimeDir), seams).pipe(
+    Effect.flatMap((rejection) =>
+      rejection === undefined
+        ? Effect.void
+        : Effect.fail(privateRuntimeDirUnavailable(seams.providerId ?? "lando", { candidates: [rejection] })),
+    ),
+  );
 
 /**
  * Create (0700) and verify the private runtime dir under a usable base.
  * Fails closed with the rootless xdg-runtime-dir prerequisite shape when no base exists.
  *
- * Never chmods a foreign-owned path or follows a private-dir symlink: owner and
- * non-symlink checks run via lstat before chmod.
+ * The base may be group/other readable; the private dir itself is always exact owner-only
+ * 0700 and is verified after chmod. Never chmods a foreign-owned path or follows a
+ * private-dir symlink: owner and non-symlink checks run via lstat before chmod.
  */
 export const prepareManagedRuntimeDir = (
   runtimeDir: string,
   seams: ManagedRuntimeDirSeams = {},
-  resolved?: { readonly privateRuntimeDir: string | undefined },
+  resolved?: ManagedRuntimeDirPreparation,
 ): Effect.Effect<string, ProviderUnavailableError> =>
   Effect.gen(function* () {
     const providerId = seams.providerId ?? "lando";
@@ -293,71 +333,98 @@ export const prepareManagedRuntimeDir = (
       return yield* Effect.fail(privateRuntimeDirUnavailable(providerId));
     }
 
-    const privateDir =
-      resolved === undefined
-        ? yield* resolveManagedRuntimeDir(runtimeDir, seams)
-        : resolved.privateRuntimeDir;
+    const resolution: ManagedRuntimeDirPreparation =
+      resolved === undefined ? yield* resolveManagedRuntimeBase(runtimeDir, seams) : resolved;
+    const rejected = resolution.rejected ?? [];
+    const privateDir = resolution.privateRuntimeDir;
     if (privateDir === undefined) {
-      return yield* Effect.fail(privateRuntimeDirUnavailable(providerId));
+      return yield* Effect.fail(privateRuntimeDirUnavailable(providerId, { candidates: rejected }));
     }
+    const childUnavailable = (privateDirRejection: PrivateDirRejection, cause?: unknown) =>
+      privateRuntimeDirUnavailable(
+        providerId,
+        { candidates: rejected, privateDir: privateDirRejection },
+        cause,
+      );
+
+    // A carried resolution can carry a stale base verdict: revalidate the selected base before
+    // touching the private dir, and never fall through to another candidate.
+    yield* assertManagedRuntimeBaseUsable(privateDir, seams);
 
     const existing = yield* lstatPath(privateDir).pipe(Effect.catch(() => Effect.succeed(undefined)));
     if (existing !== undefined) {
-      if (!isSafeOwnedDirectory(existing, uid)) {
-        return yield* Effect.fail(privateRuntimeDirUnavailable(providerId));
+      const rejection = privateDirectoryRejection(existing, uid, privateDir);
+      if (rejection !== undefined) return yield* Effect.fail(childUnavailable(rejection));
+      // An existing child others could write may already contain planted entries: refuse it
+      // outright instead of chmod-adopting. Read-only group/other bits are still tightened below.
+      const writable = writeAccessVerdict(existing.mode, [], existing.gid);
+      if (!writable.private) {
+        return yield* Effect.fail(
+          childUnavailable({
+            path: privateDir,
+            reason: "not-owner-only",
+            mode: formatPermissionMode(existing.mode),
+          }),
+        );
       }
     } else {
       yield* fsSeam
         .mkdir(privateDir, { recursive: true, mode: OWNER_ONLY_MODE })
-        .pipe(mapFailures((cause) => privateRuntimeDirUnavailable(providerId, cause)));
+        .pipe(
+          mapFailures((cause) => childUnavailable({ path: privateDir, reason: "prepare-failed" }, cause)),
+        );
       const created = yield* lstatPath(privateDir).pipe(
-        mapFailures((cause) => privateRuntimeDirUnavailable(providerId, cause)),
+        mapFailures((cause) => childUnavailable({ path: privateDir, reason: "prepare-failed" }, cause)),
       );
-      if (!isSafeOwnedDirectory(created, uid)) {
-        return yield* Effect.fail(privateRuntimeDirUnavailable(providerId));
-      }
+      const rejection = privateDirectoryRejection(created, uid, privateDir);
+      if (rejection !== undefined) return yield* Effect.fail(childUnavailable(rejection));
     }
 
     yield* fsSeam
       .chmod(privateDir, OWNER_ONLY_MODE)
-      .pipe(mapFailures((cause) => privateRuntimeDirUnavailable(providerId, cause)));
+      .pipe(mapFailures((cause) => childUnavailable({ path: privateDir, reason: "prepare-failed" }, cause)));
 
     const info = yield* lstatPath(privateDir).pipe(
-      mapFailures((cause) => privateRuntimeDirUnavailable(providerId, cause)),
+      mapFailures((cause) => childUnavailable({ path: privateDir, reason: "prepare-failed" }, cause)),
     );
-    if (!isUsableRuntimeBase(info, uid)) {
-      return yield* Effect.fail(privateRuntimeDirUnavailable(providerId));
-    }
+    const modeRejection = privateDirectoryModeRejection(info, uid, privateDir);
+    if (modeRejection !== undefined) return yield* Effect.fail(childUnavailable(modeRejection));
     return privateDir;
   });
 
+export interface PreparedManagedRuntimeTeardown {
+  /** The resolution used for preparation: the recorded dir, or the single fallback resolution. */
+  readonly resolution: ManagedRuntimeTeardownResolution;
+  readonly privateRuntimeDir: string;
+}
+
 /**
- * Prepare the private dir for work on an existing runtime (uninstall, cleanup). A live service's
- * user namespace lives in the dir it launched with, so that recorded dir is reused while it exists;
- * once it is gone (reboot, purge) nothing runs there and the current resolution is safe.
+ * Prepare the private dir selected for teardown (uninstall, cleanup). The carried resolution is
+ * never changed: if the selected dir vanished in between, this prepares that same path after the
+ * base check, or fails closed. It never switches to another candidate.
  */
+export const prepareManagedRuntimeTeardown = (
+  runtimeDir: string,
+  seams: TeardownSeams = {},
+  teardown?: ManagedRuntimeTeardownResolution,
+): Effect.Effect<PreparedManagedRuntimeTeardown, ProviderUnavailableError> =>
+  Effect.gen(function* () {
+    const selected = teardown ?? (yield* resolveManagedRuntimeTeardown(runtimeDir, seams));
+    const privateRuntimeDir = yield* prepareManagedRuntimeDir(runtimeDir, seams, {
+      privateRuntimeDir: selected.privateRuntimeDir,
+      rejected: selected.rejected,
+    });
+    return { resolution: selected, privateRuntimeDir };
+  });
+
 export const prepareLaunchedManagedRuntimeDir = (
   runtimeDir: string,
-  seams: ManagedRuntimeDirSeams & {
-    readonly readFile?: (path: string) => Effect.Effect<string, unknown>;
-  } = {},
+  seams: TeardownSeams = {},
+  teardown?: ManagedRuntimeTeardownResolution,
 ): Effect.Effect<string, ProviderUnavailableError> =>
-  Effect.gen(function* () {
-    const recorded = yield* managedRuntimeDirForTeardown(runtimeDir, seams);
-    const lstatPath = seams.fs?.lstat ?? defaultManagedRuntimeDirFsSeam.lstat;
-    const recordedExists =
-      recorded !== undefined &&
-      lstatPath !== undefined &&
-      (yield* lstatPath(recorded).pipe(
-        Effect.as(true),
-        Effect.catch(() => Effect.succeed(false)),
-      ));
-    return yield* prepareManagedRuntimeDir(
-      runtimeDir,
-      seams,
-      recordedExists ? { privateRuntimeDir: recorded } : undefined,
-    );
-  });
+  prepareManagedRuntimeTeardown(runtimeDir, seams, teardown).pipe(
+    Effect.map((prepared) => prepared.privateRuntimeDir),
+  );
 
 const parsePausePid = (raw: string): number | undefined => {
   const trimmed = raw.trim();

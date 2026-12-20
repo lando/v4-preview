@@ -8,6 +8,7 @@ import {
 } from "@lando/container-runtime/native-ownership";
 import { ownedVolumeLockTier } from "@lando/container-runtime/volume-ownership";
 import { makeLandoPaths } from "@lando/paths";
+import { shellArg } from "@lando/paths/shell-quote";
 import { mapFailures } from "@lando/sdk/command-result";
 import { VolumeOperationError } from "@lando/sdk/errors";
 import type { AppPlanBase, DataStorePlan, VolumeIdentity, VolumeLocator, VolumeRef } from "@lando/sdk/schema";
@@ -19,9 +20,7 @@ import {
 } from "@lando/sdk/schema";
 import { type ProviderError, RuntimeProviderRegistry, type RuntimeProviderShape } from "@lando/sdk/services";
 import { Effect, Option } from "effect";
-
 import { scratchIdForInstanceRoot } from "../scratch-app/identity.ts";
-import { shellArg } from "../services/shell-quote.ts";
 
 // Locating a plan's volumes and proving they did not change while their locks were held.
 
