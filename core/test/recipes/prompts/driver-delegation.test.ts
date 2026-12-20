@@ -311,6 +311,7 @@ describe("collectPrompts — wizard session, breadcrumbs, omission, and Back (S5
       header: "Drupal CMS",
       io,
       interactiveDriver: driver,
+      phpComposerCompat: true,
     });
 
     expect(answers).toEqual({ name: "my-site", php: "8.5", composer: "2", testing: true });
