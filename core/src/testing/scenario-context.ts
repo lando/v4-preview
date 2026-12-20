@@ -27,18 +27,7 @@ import {
   NotImplementedError,
 } from "@lando/sdk/errors";
 import { FileSystem, type FileSystemError, type LandoEvent } from "@lando/sdk/services";
-import {
-  type Cause,
-  Clock,
-  Console,
-  Context,
-  DateTime,
-  Effect,
-  Exit,
-  Schema,
-  type Scope,
-  Stream,
-} from "effect";
+import { Cause, Clock, Console, Context, DateTime, Effect, Exit, Schema, type Scope, Stream } from "effect";
 import { initSpec } from "../cli/command-specs/apps-init.ts";
 import { resolveInitDestination } from "../cli/commands/init-destination";
 import { flagDefinitionsByToken, specOwnerPolicy, splitCommandTokens } from "../cli/invocation-parse";
@@ -56,6 +45,7 @@ import {
   requestScenarioRoute,
   resolveFetchUrl,
 } from "./scenario-fetch.ts";
+import { ScenarioOwnershipError, checkScenarioOwnership, isPermissionDenied } from "./scenario-ownership.ts";
 import { errorTagFromStderr, scenarioChild, startScenarioProcess } from "./scenario-process";
 import { ScenarioProcessError } from "./scenario-process-error";
 import { makeScenarioProvider } from "./scenario-provider.ts";
@@ -290,6 +280,8 @@ export interface WithScenarioContextOptions {
   readonly render?: boolean;
   /** Faults to inject into this scenario's in-memory provider. */
   readonly faults?: NonNullable<ScenarioProps["faults"]>;
+  /** In-memory scenario provider project-user mapping option. */
+  readonly projectUserMapping?: ScenarioProps["projectUserMapping"];
   /** Variables available to scenario code. */
   readonly vars?: ReadonlyMap<string, ScenarioVariable>;
   /** Runtime services to expose through the context. Defaults to provider bootstrap test runtime. */
@@ -732,8 +724,9 @@ const createScenarioRunCli = (
   env: Readonly<Record<string, string | undefined>>,
   faults: ScenarioProps["faults"],
   observeAuthoring?: (evidence: AuthoringEvidence) => void,
+  projectUserMapping?: ScenarioProps["projectUserMapping"],
 ): ArgvRunner => {
-  const provider = makeScenarioProvider(faults);
+  const provider = makeScenarioProvider(faults, projectUserMapping);
   return (command, options) =>
     runInterruptibleCli((signal) => {
       const args = appendInitAnswers(command, options?.answers);
@@ -813,6 +806,7 @@ const selectRunner = (
   env: Readonly<Record<string, string | undefined>>,
   faults: ScenarioProps["faults"],
   observeAuthoring?: (evidence: AuthoringEvidence) => void,
+  projectUserMapping?: ScenarioProps["projectUserMapping"],
 ): ArgvRunner => {
   if (runnerKind === "e2e") return createE2eRunCli(getWorkingDirectory, setWorkingDirectory, env);
   return createScenarioRunCli(
@@ -822,6 +816,7 @@ const selectRunner = (
     env,
     faults,
     observeAuthoring,
+    projectUserMapping,
   );
 };
 
@@ -832,9 +827,12 @@ const createRunCli = (
   setWorkingDirectory: (path: string) => void,
   runnerKind: ScenarioRunnerKind,
   env: Readonly<Record<string, string | undefined>>,
-  options: Pick<WithScenarioContextOptions, "runCli" | "faults" | "guideId" | "scenarioId">,
+  options: Pick<
+    WithScenarioContextOptions,
+    "runCli" | "faults" | "guideId" | "scenarioId" | "projectUserMapping"
+  >,
 ): ScenarioContext["runCli"] => {
-  const { runCli: override, faults } = options;
+  const { runCli: override, faults, projectUserMapping } = options;
 
   // Use only static case names and a call ordinal; argv, paths and output may contain secrets.
   const authoringCase =
@@ -876,6 +874,7 @@ const createRunCli = (
           env,
           faults,
           observeAuthoring,
+          projectUserMapping,
         )
       : (args, options) => Effect.tryPromise(() => override(args, options));
 
@@ -1130,11 +1129,18 @@ const removeScenarioDir = (dir: string) =>
     await rm(dir, { recursive: true, force: true });
   });
 
-const withScenarioContextInternal = <A, E, R>(
+const withScenarioContextInternal = <A, E, R, WorkspaceError = never>(
   options: WithScenarioContextOptions,
-  runnerKind: ScenarioRunnerKind,
+  runner: {
+    readonly kind: ScenarioRunnerKind;
+    readonly checkWorkspace?: (root: string) => Effect.Effect<void, WorkspaceError>;
+  },
   body: (context: InternalScenarioContext) => Effect.Effect<A, E, R>,
-): Effect.Effect<A, E | Cause.UnknownError, Exclude<Exclude<R, ScenarioContext>, Scope.Scope>> =>
+): Effect.Effect<
+  A,
+  E | Cause.UnknownError | WorkspaceError,
+  Exclude<Exclude<R, ScenarioContext>, Scope.Scope>
+> =>
   Effect.scoped(
     Effect.acquireRelease(
       Effect.tryPromise(() =>
@@ -1142,9 +1148,19 @@ const withScenarioContextInternal = <A, E, R>(
           mkdtemp(join(root, `lando-scenario-${options.guideId}-${options.scenarioId}-`)),
         ),
       ),
-      (testDir) => {
+      (testDir, exit) => {
         if (process.env.KEEP_SCENARIO_DIRS !== "1") {
-          return Effect.promise(() => removeScenarioDir(testDir));
+          return Effect.promise(() =>
+            removeScenarioDir(testDir).catch((error: unknown) => {
+              const ownershipFailed =
+                Exit.isFailure(exit) &&
+                exit.cause.reasons.some(
+                  (reason) => Cause.isFailReason(reason) && reason.error instanceof ScenarioOwnershipError,
+                );
+              // The ownership diagnostic already explains why the workspace could not be removed.
+              if (!ownershipFailed || !isPermissionDenied(error)) throw error;
+            }),
+          );
         }
         return process.env.LANDO_DOCS_SCENARIO_KEEP === "1"
           ? Console.log(`Scenario temp dir: ${testDir}`)
@@ -1153,14 +1169,15 @@ const withScenarioContextInternal = <A, E, R>(
     ).pipe(
       Effect.flatMap(
         Effect.fnUntraced(function* (testDir) {
-          const context = makeScenarioContext(options, testDir, runnerKind);
+          const context = makeScenarioContext(options, testDir, runner.kind);
           const startedAt = DateTime.formatIso(yield* DateTime.now);
           // Inner Effect.scoped is load-bearing: it closes the body's scope
-          // (running `addFinalizer` callbacks that push cleanup frames) BEFORE
-          // Effect.onExit fires persistTranscript. Do not remove.
+          // (running `addFinalizer` callbacks that push cleanup frames) before
+          // the ownership check and transcript persistence.
           return yield* Effect.scoped(
             body(context).pipe(Effect.provideService(ScenarioContext, context)),
           ).pipe(
+            Effect.onExit(() => runner.checkWorkspace?.(testDir) ?? Effect.void),
             Effect.onExit((exit) =>
               persistTranscript(context, startedAt, exit, options.repositoryRoot ?? repoRoot),
             ),
@@ -1182,7 +1199,7 @@ export const withScenarioContext = <A, E, R>(
   options: WithScenarioContextOptions,
   body: (context: ScenarioContext) => Effect.Effect<A, E, R>,
 ): Effect.Effect<A, E | Cause.UnknownError, Exclude<Exclude<R, ScenarioContext>, Scope.Scope>> =>
-  withScenarioContextInternal(options, "testOnlyFake", body);
+  withScenarioContextInternal(options, { kind: "testOnlyFake" }, body);
 
 /**
  * Factory for running scenario bodies against each supported runner.
@@ -1199,7 +1216,7 @@ export const ScenarioContextFactory = {
     options: WithScenarioContextOptions,
     body: (context: ScenarioContext) => Effect.Effect<A, E, R>,
   ): Effect.Effect<A, E | Cause.UnknownError, Exclude<Exclude<R, ScenarioContext>, Scope.Scope>> =>
-    withScenarioContextInternal(options, "scenario", body),
+    withScenarioContextInternal(options, { kind: "scenario" }, body),
   /**
    * Runs with the compiled binary e2e runner.
    * @param options Context creation options for the guide scenario.
@@ -1209,11 +1226,19 @@ export const ScenarioContextFactory = {
   e2e: <A, E, R>(
     options: WithScenarioContextOptions,
     body: (context: E2eScenarioContext) => Effect.Effect<A, E, R>,
-  ): Effect.Effect<A, E | Cause.UnknownError, Exclude<Exclude<R, ScenarioContext>, Scope.Scope>> =>
-    withScenarioContextInternal(options, "e2e", ({ fetch, ...context }) => {
-      if (fetch === undefined) throw new Error("The e2e runner must supply Fetch.");
-      return body({ ...context, fetch });
-    }),
+  ): Effect.Effect<
+    A,
+    E | Cause.UnknownError | ScenarioOwnershipError,
+    Exclude<Exclude<R, ScenarioContext>, Scope.Scope>
+  > =>
+    withScenarioContextInternal(
+      options,
+      { kind: "e2e", checkWorkspace: checkScenarioOwnership },
+      ({ fetch, ...context }) => {
+        if (fetch === undefined) throw new Error("The e2e runner must supply Fetch.");
+        return body({ ...context, fetch });
+      },
+    ),
   /**
    * Runs the real CLI in process against the scenario's in-memory provider, as generated guides do.
    * @param options Context creation options for the guide scenario.
@@ -1224,5 +1249,5 @@ export const ScenarioContextFactory = {
     options: WithScenarioContextOptions,
     body: (context: ScenarioContext) => Effect.Effect<A, E, R>,
   ): Effect.Effect<A, E | Cause.UnknownError, Exclude<Exclude<R, ScenarioContext>, Scope.Scope>> =>
-    withScenarioContextInternal(options, "testOnlyFake", body),
+    withScenarioContextInternal(options, { kind: "testOnlyFake" }, body),
 } as const;
