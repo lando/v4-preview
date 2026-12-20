@@ -150,15 +150,15 @@ func wpPositionals(args []string) []string {
 
 func fakeWpDownload(path string) int {
 	for name, body := range map[string]string{
-		"wp-load.php":                              "<?php // wp-load\n",
-		"index.php":                                "<?php // index\n",
-		"wp-admin/index.php":                       "<?php // wp-admin\n",
-		"wp-includes/version.php":                  "<?php $wp_version = '6.7.1';\n",
-		"wp-content/index.php":                     "<?php // silence\n",
-		"wp-content/themes/index.php":              "<?php // silence\n",
+		"wp-load.php":                                  "<?php // wp-load\n",
+		"index.php":                                    "<?php // index\n",
+		"wp-admin/index.php":                           "<?php // wp-admin\n",
+		"wp-includes/version.php":                      "<?php $wp_version = '6.7.1';\n",
+		"wp-content/index.php":                         "<?php // silence\n",
+		"wp-content/themes/index.php":                  "<?php // silence\n",
 		"wp-content/themes/twentytwentyfive/style.css": "/*\nTheme Name: Twenty Twenty-Five\n*/\n",
-		"wp-content/plugins/akismet/akismet.php":   "<?php\n/* Plugin Name: Akismet */\n",
-		"wp-content/plugins/hello.php":             "<?php\n/* Plugin Name: Hello Dolly */\n",
+		"wp-content/plugins/akismet/akismet.php":       "<?php\n/* Plugin Name: Akismet */\n",
+		"wp-content/plugins/hello.php":                 "<?php\n/* Plugin Name: Hello Dolly */\n",
 	} {
 		target := filepath.Join(path, name)
 		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
