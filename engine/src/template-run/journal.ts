@@ -1,4 +1,4 @@
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { isPathWithin } from "@lando/paths";
 import { mapFailures } from "@lando/sdk/command-result";
 import { sha256Hex } from "@lando/sdk/digest";
@@ -16,6 +16,7 @@ import {
 import {
   captureLockedTemplateCheckpoint,
   listLockedTemplateCheckpoint,
+  readLockedExportCheckpoint,
   readLockedTemplateCheckpoint,
 } from "./checkpoint.ts";
 import {
@@ -38,6 +39,8 @@ import {
   sameVersion,
   templateRunTransitions,
 } from "./journal-state.ts";
+
+import { ManagedCheckpointWriter } from "./managed-export.ts";
 
 const journalNamespace = "template-runs";
 const journalFile = "journal.json";
@@ -536,6 +539,75 @@ class LockedTemplateRun {
               protected: scope.protected,
             },
     };
+  });
+
+  readonly exportInitialCheckpoint = Effect.fn("TemplateRun.exportInitialCheckpoint")(function* (
+    this: LockedTemplateRun,
+    folder: string,
+  ) {
+    const error = (message: string, remediation: string) =>
+      new TemplateRunStateError({ destination: this.destination, message, remediation });
+    if (!/^[a-z0-9][a-z0-9-]{0,62}$/u.test(folder) || folder.trim() !== folder)
+      return yield* error(
+        "Choose a managed export folder name.",
+        "Use a name of up to 63 lowercase letters, digits, or hyphens, beginning with a letter or digit.",
+      );
+    const current = yield* this.read;
+    const checkpoint = current?.initial;
+    if (
+      (yield* SynchronizedRef.get(this.session)).kind !== "open" ||
+      current?.state.phase !== "captured" ||
+      checkpoint?.exportScope?.approvedFiles === undefined
+    )
+      return yield* error(
+        "This destination has no export-authorized checkpoint.",
+        "Use --inspect-checkpoint to inspect the retained record.",
+      );
+    const writer = yield* ManagedCheckpointWriter;
+    if (writer === undefined)
+      return yield* error(
+        "A managed checkpoint export writer is unavailable.",
+        "Use --inspect-checkpoint to verify the saved checkpoint.",
+      );
+    const claim = yield* writer.admit({
+      folder,
+      runId: current.runId,
+      revision: current.revision,
+      tree: checkpoint.ref,
+      source: this.destination,
+      journal: this.bucket.path,
+    });
+    const runRoot = dirname(this.bucket.path);
+    if (
+      basename(claim.location) !== folder ||
+      isPathWithin(this.destination, claim.location) ||
+      isPathWithin(claim.location, this.destination) ||
+      isPathWithin(runRoot, claim.location) ||
+      isPathWithin(claim.location, runRoot)
+    )
+      return yield* error(
+        "The managed writer did not admit a distinct export location.",
+        "Preserve the destination and checkpoint. Check managed export availability.",
+      );
+    const entries = yield* readLockedExportCheckpoint(this.destination, this.bucket.path, checkpoint);
+    const receipt = yield* claim.publish(entries);
+    if (receipt.kind === "refused")
+      return yield* error(
+        "The managed writer refused to publish the checkpoint.",
+        "Check managed export availability and choose a fresh folder name.",
+      );
+    if (
+      receipt.kind !== "published" ||
+      receipt.location !== claim.location ||
+      receipt.runId !== current.runId ||
+      receipt.revision !== current.revision ||
+      receipt.tree !== checkpoint.ref
+    )
+      return yield* error(
+        "The managed export outcome could not be confirmed.",
+        "Preserve the managed folder and retained checkpoint. Choose a fresh folder name for another export.",
+      );
+    return { export: "published" as const, folder: receipt.location };
   });
 
   settle(token: ReceiptToken, receipt: EffectReceipt) {

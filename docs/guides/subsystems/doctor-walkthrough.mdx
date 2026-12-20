@@ -212,6 +212,8 @@ A `template-run-publication-held` warning means Lando cannot verify safe recover
 
 If the run has a saved initial checkpoint, `lando create --inspect-checkpoint <destination>` verifies and lists its captured paths and modes without restoring or exporting files.
 
+A `template-run-export-checkpoint` finding identifies a standalone capture. Inspect it to see its recorded scope. A managed export requires a verified local writer, and Doctor leaves the checkpoint in place.
+
 This section does not resume or undo a run, even with `--fix`. It reports unreadable run journals, unreadable saved template approval files, and warns if it stops before checking every candidate.
 
 ## Inspect leftover snapshot images

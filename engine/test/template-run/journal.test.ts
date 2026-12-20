@@ -41,6 +41,8 @@ import {
   planReceipt,
 } from "../../src/template-run/journal-state.ts";
 
+import { ManagedCheckpointWriter } from "../../src/template-run/managed-export.ts";
+
 const roots: string[] = [];
 afterEach(async () => {
   await Promise.all(roots.splice(0).map((root) => rm(root, { force: true, recursive: true })));
@@ -656,6 +658,62 @@ test("refuses a redirected destination and invalidates the earlier capture", asy
   );
   expect(await readFile(join(outside, "untouched.txt"), "utf8")).toBe("independent data");
 });
+
+test.skipIf(process.platform === "win32")(
+  "managed export refuses overlapping claims and unconfirmed receipts",
+  async () => {
+    const { root, destination, path, run } = await fixture();
+    await mkdir(destination);
+    const readme = join(destination, "README.md");
+    await writeFile(readme, "synthetic approved text");
+    await chmod(readme, 0o644);
+    await run((journal) => journal.captureApprovedCheckpoint(["README.md"]));
+    const retained = await readFile(path);
+    const folder = "review-copy";
+    const location = AbsolutePath.make(join(root, folder));
+    const overlapping = AbsolutePath.make(join(destination, folder));
+
+    // These injected capabilities only exercise contract errors. They never write.
+    for (const claimedLocation of [overlapping, location]) {
+      let sent = 0;
+      const exportEffect = run((journal) =>
+        journal.exportInitialCheckpoint(folder).pipe(
+          Effect.provideService(ManagedCheckpointWriter, {
+            admit: (request) =>
+              Effect.succeed({
+                location: claimedLocation,
+                publish: (entries) =>
+                  Effect.sync(() => {
+                    sent += 1;
+                    expect(entries.map(({ kind, path, mode }) => ({ kind, path, mode }))).toEqual([
+                      { kind: "file", path: "README.md", mode: 0o644 },
+                    ]);
+                    return {
+                      kind: "published" as const,
+                      location,
+                      runId: request.runId,
+                      revision: request.revision + 1,
+                      tree: request.tree,
+                    };
+                  }),
+              }),
+          }),
+        ),
+      );
+      const wasOverlapping = claimedLocation === overlapping;
+      await expect(exportEffect).rejects.toMatchObject({
+        _tag: "TemplateRunStateError",
+        message: wasOverlapping
+          ? "The managed writer did not admit a distinct export location."
+          : "The managed export outcome could not be confirmed.",
+      });
+      expect(sent).toBe(wasOverlapping ? 0 : 1);
+    }
+    expect(await readFile(path)).toEqual(retained);
+    expect(await readFile(readme, "utf8")).toBe("synthetic approved text");
+    await expect(lstat(location)).rejects.toMatchObject({ code: "ENOENT" });
+  },
+);
 
 test("captures the requested checkpoint under the journal lock before claiming the step", async () => {
   const { destination, path, layer } = await fixture();

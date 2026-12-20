@@ -970,6 +970,9 @@ const RAW_BUILT_IN_COMMAND_META = [
       destination: Args.string({ description: "New or empty output directory.", ignoreStdin: true }),
     },
     flags: {
+      "export-checkpoint": Flags.string({
+        description: "Export the verified checkpoint under a new folder name in managed local storage.",
+      }),
       "capture-export-checkpoint": Flags.boolean({
         description:
           "Privately capture explicitly approved documentation from an existing local destination.",

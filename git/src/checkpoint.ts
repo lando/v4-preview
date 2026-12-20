@@ -267,6 +267,7 @@ type CheckpointManifestOptions = {
 const readVerifiedCheckpoint = async (
   { root, gitdir, checkpoint, signal }: CheckpointManifestOptions,
   blobSizes?: Map<string, number>,
+  verifiedBytes?: Map<string, Uint8Array>,
 ): Promise<readonly ManifestEntry[]> => {
   try {
     signal?.throwIfAborted();
@@ -356,6 +357,7 @@ const readVerifiedCheckpoint = async (
           // isomorphic-git verifies the loose object's SHA against the requested OID.
           if (blob.type !== "blob" || blob.format !== "content") throw invalidSnapshot();
           blobSizes?.set(path, blob.object.byteLength);
+          verifiedBytes?.set(path, blob.object);
           entries.push({ kind: "file", path, mode, oid: entry.oid });
         }
       }
@@ -371,6 +373,19 @@ const readVerifiedCheckpoint = async (
 };
 
 export const readCheckpointManifest = (options: CheckpointManifestOptions) => readVerifiedCheckpoint(options);
+
+/** Read the bytes from the same verified object reads that establish the manifest. */
+export const readCheckpointContents = async (options: CheckpointManifestOptions) => {
+  const bytes = new Map<string, Uint8Array>();
+  const entries = await readVerifiedCheckpoint(options, undefined, bytes);
+  return entries.map((entry) => {
+    const { kind, path, mode } = entry;
+    if (kind === "directory") return { kind, path, mode };
+    const contents = bytes.get(path);
+    if (contents === undefined) throw invalidSnapshot();
+    return { kind, path, mode, bytes: contents };
+  });
+};
 
 type PathAssessment = {
   readonly path: string;

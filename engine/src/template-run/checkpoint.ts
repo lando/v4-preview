@@ -3,6 +3,7 @@ import { dirname, join, sep } from "node:path";
 import {
   captureCheckpointTree,
   inspectCheckpointRecovery,
+  readCheckpointContents,
   readCheckpointManifest,
 } from "@lando/git/checkpoint";
 import { isPathWithin } from "@lando/paths";
@@ -182,6 +183,21 @@ export const readLockedTemplateCheckpoint = Effect.fnUntraced(function* (
       const gitdir = await verifiedSnapshotDirectory(destination, journalPath, access);
       signal.throwIfAborted();
       return await inspectCheckpointRecovery({ root: destination, gitdir, checkpoint, signal });
+    },
+    () => checkpointReadError(destination),
+  );
+});
+
+export const readLockedExportCheckpoint = Effect.fnUntraced(function* (
+  destination: AbsolutePath,
+  journalPath: AbsolutePath,
+  checkpoint: Checkpoint,
+) {
+  const access = yield* PrivateFileAccessService;
+  return yield* checkpointOperation(
+    async (signal) => {
+      const gitdir = await verifiedSnapshotDirectory(destination, journalPath, access);
+      return await readCheckpointContents({ root: destination, gitdir, checkpoint, signal });
     },
     () => checkpointReadError(destination),
   );

@@ -194,6 +194,19 @@ test.skipIf(process.platform === "win32")(
     const inspected = await run("site-news", "--inspect-checkpoint");
     expect(inspected.exitCode, inspected.stdout + inspected.stderr).toBe(0);
     expect(JSON.parse(inspected.stdout).result).toEqual(JSON.parse(result.stdout).result);
+    const unconfigured = await run("site-news", "--export-checkpoint", "review-copy");
+    expect(unconfigured.exitCode, unconfigured.stdout + unconfigured.stderr).toBe(1);
+    expect(JSON.parse(unconfigured.stdout).error).toMatchObject({
+      _tag: "TemplateRunStateError",
+      message: "A managed checkpoint export writer is unavailable.",
+    });
+    const arbitraryPath = await run("site-news", "--export-checkpoint", "./review-copy");
+    expect(arbitraryPath.exitCode).toBe(1);
+    expect(JSON.parse(arbitraryPath.stdout).error).toMatchObject({
+      _tag: "TemplateRunStateError",
+      message: "Choose a managed export folder name.",
+    });
+    await expect(lstat(join(site.root, "review-copy"))).rejects.toMatchObject({ code: "ENOENT" });
     const second = await capture("README.md");
     expect(second.exitCode).toBe(1);
     expect(await readFile(journal, "utf8")).toBe(retained);
@@ -224,7 +237,7 @@ test.skipIf(process.platform === "win32")(
       ).toBe(false);
     }
   },
-  30_000,
+  60_000,
 );
 
 test.skipIf(process.platform === "win32")(
@@ -315,6 +328,16 @@ test.skipIf(process.platform === "win32")(
     const legacy = await inspect();
     expect(legacy.exitCode, legacy.stderr + legacy.stdout).toBe(0);
     expect(JSON.parse(legacy.stdout).result.exportScope).toEqual({ status: "unrecorded" });
+    const ineligible = await runCaptured(
+      [...cli, "create", "site-news", "--export-checkpoint", "review-copy", "--format=json"],
+      site.root,
+      site.env,
+    );
+    expect(ineligible.exitCode, ineligible.stdout + ineligible.stderr).toBe(1);
+    expect(JSON.parse(ineligible.stdout).error).toMatchObject({
+      _tag: "TemplateRunStateError",
+      message: "This destination has no export-authorized checkpoint.",
+    });
     const upgrade = await runCaptured(
       [
         ...cli,

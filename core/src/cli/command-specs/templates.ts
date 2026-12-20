@@ -130,7 +130,17 @@ const CheckpointInspection = Schema.Struct({
     }),
   ]),
 });
-const CreateCommandResult = Schema.Union([Description, CreateResult, GitCreateResult, CheckpointInspection]);
+const ManagedCheckpointExport = Schema.Struct({
+  export: Schema.Literal("published"),
+  folder: Schema.String,
+});
+const CreateCommandResult = Schema.Union([
+  Description,
+  CreateResult,
+  GitCreateResult,
+  CheckpointInspection,
+  ManagedCheckpointExport,
+]);
 const templateCatalog = Effect.fnUntraced(function* (indexUrl: string | undefined) {
   const { listBundledTemplates } = yield* Effect.promise(() => import("@lando/scaffold/bundled-templates"));
   const bundled = listBundledTemplates();
@@ -637,16 +647,25 @@ export const createSpec: LandoCommandSpec<typeof CreateCommandResult.Type> = {
     const capture = flags["capture-export-checkpoint"] === true;
     const inspect = flags["inspect-checkpoint"] === true;
     const approvals = flags["approve-export-file"];
-    if (capture || inspect || (Array.isArray(approvals) && approvals.length > 0)) {
+    const exportFolder = stringFlag(flags, "export-checkpoint");
+    if (
+      capture ||
+      inspect ||
+      exportFolder !== undefined ||
+      (Array.isArray(approvals) && approvals.length > 0)
+    ) {
       const approvedFiles = Schema.is(Schema.Array(Schema.String))(approvals) ? approvals : [];
       const field = capture
         ? "capture-export-checkpoint"
         : inspect
           ? "inspect-checkpoint"
-          : "approve-export-file";
+          : exportFolder !== undefined
+            ? "export-checkpoint"
+            : "approve-export-file";
       if (
-        capture === inspect ||
-        (capture && (!(Predicate.isObject(input) && input.hostIo === "cli") || approvedFiles.length === 0)) ||
+        Number(capture) + Number(inspect) + Number(exportFolder !== undefined) !== 1 ||
+        ((capture || exportFolder !== undefined) && !(Predicate.isObject(input) && input.hostIo === "cli")) ||
+        (capture && approvedFiles.length === 0) ||
         (!capture && approvedFiles.length > 0) ||
         !options.ref ||
         options.tokens.length > 0 ||
@@ -668,14 +687,15 @@ export const createSpec: LandoCommandSpec<typeof CreateCommandResult.Type> = {
           field,
           reason: "conflict",
           message:
-            "Choose inspection or native capture with explicit file approvals. Pass one destination and no template options.",
+            "Choose inspection, native capture with explicit approval, or native managed export. Pass one source destination and no template options.",
           remediation:
-            "Use --inspect-checkpoint <destination> or --capture-export-checkpoint <destination> --approve-export-file README.md.",
+            "Use --inspect-checkpoint, --capture-export-checkpoint with --approve-export-file, or --export-checkpoint <folder-name>.",
         });
       }
       const { cwd } = yield* CliInvocation;
       return yield* withTemplateRunJournal(resolve(cwd, options.ref), (journal) =>
         Effect.gen(function* () {
+          if (exportFolder !== undefined) return yield* journal.exportInitialCheckpoint(exportFolder);
           if (capture) yield* journal.captureApprovedCheckpoint(approvedFiles);
           return yield* journal.inspectInitialCheckpoint();
         }),
@@ -693,6 +713,7 @@ export const createSpec: LandoCommandSpec<typeof CreateCommandResult.Type> = {
     return yield* routeTemplate(input, "create");
   }, Effect.scoped),
   render: (result, _input, ctx) => {
+    if ("export" in result) return `Checkpoint exported to ${escapeDiagnosticText(result.folder)}.`;
     if ("inspection" in result) {
       const heading = `Verified initial checkpoint for ${escapeDiagnosticText(result.destination)} (run phase ${result.phase})`;
       const lines = result.entries.map(
