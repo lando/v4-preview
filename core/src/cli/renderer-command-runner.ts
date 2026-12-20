@@ -41,6 +41,7 @@ import { collectInvocationDeprecations, renderDeprecationDiagnostics } from "./r
 import { withEventConsumer } from "./renderer-event-consumer";
 import type { RendererMode } from "./renderer-selection";
 import { withRunOutputOwner } from "./run-output";
+import type { RunOutputRoute } from "./run-output-machine";
 import type { TerminalWrite } from "./terminal-document";
 
 /**
@@ -241,12 +242,13 @@ export const runCommandInScope = <A, E, R, RE>(
     Effect.withErrorReporting({ defectsOnly: true }),
   );
   let finishStream: Effect.Effect<void> = Effect.void;
-  const runCommand = Effect.useSpan("CommandLifecycle.run", (span) =>
-    withStageParent(
-      withRunOutputOwner(commandEffect).pipe(Effect.ensuring(Effect.suspend(() => finishStream))),
-      span,
-    ),
-  );
+  const runCommand = (route: RunOutputRoute) =>
+    Effect.useSpan("CommandLifecycle.run", (span) =>
+      withStageParent(
+        withRunOutputOwner(commandEffect, route).pipe(Effect.ensuring(Effect.suspend(() => finishStream))),
+        span,
+      ),
+    );
   const concludeRun = Effect.fnUntraced(function* (
     commandExit: Exit.Exit<CompletedCommandResult<A>, unknown>,
   ): Effect.fn.Return<CommandRun<A>, unknown, R | Renderer | RedactionService> {
@@ -280,16 +282,24 @@ export const runCommandInScope = <A, E, R, RE>(
       ...(rendered === undefined ? {} : { rendered }),
     };
   });
-  const executeCommand = Effect.fnUntraced(function* (finishFrames: Effect.Effect<void>) {
+  const executeCommand = Effect.fnUntraced(function* (
+    finishFrames: Effect.Effect<void>,
+    runSinks?: Extract<RunOutputRoute, { readonly kind: "frames" }>["sinks"],
+  ) {
+    const route: RunOutputRoute =
+      routing.stdout === "envelope"
+        ? { kind: "envelope", collect: scope.childOutput.collect }
+        : routing.stdout === "frames"
+          ? { kind: "frames", sinks: runSinks }
+          : { kind: routing.stdout };
+    const run = runCommand(route);
     if (invocation === undefined) yield* stages.init.end(Exit.void);
     const commandExit =
       invocation === undefined
         ? yield* Effect.exit(
-            runCommand.pipe(
-              Effect.map((value) => resolveCommandCompletion(command, value, options.completion)),
-            ),
+            run.pipe(Effect.map((value) => resolveCommandCompletion(command, value, options.completion))),
           )
-        : yield* runCommandLifecycle(runCommand, {
+        : yield* runCommandLifecycle(run, {
             invocation,
             onInitialized: stages.init.end(Exit.void),
             ...(options.completion === undefined ? {} : { completion: options.completion }),
@@ -319,7 +329,7 @@ export const runCommandInScope = <A, E, R, RE>(
               routing.stdout === "frames" ? "json" : (options.resultFormat ?? DEFAULT_RESULT_FORMAT),
             );
             finishStream = owner.finish();
-            return yield* executeCommand(finishFrames).pipe(
+            return yield* executeCommand(finishFrames, owner.runOutput).pipe(
               Effect.provideService(StreamFrameSink, owner.sink),
             );
           })

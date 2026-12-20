@@ -1,23 +1,21 @@
 import { createAttributedPayload } from "@lando/redaction/attributed-payload";
 import { RedactionService } from "@lando/redaction/service";
 import { RendererHost } from "@lando/renderer/io";
-import type { TieredRedactionValues } from "@lando/sdk/secrets";
 import { Renderer } from "@lando/sdk/services";
 import { redactUiDocument } from "@lando/sdk/ui";
 import { type Cause, Context, Deferred, Effect, Fiber, Queue } from "effect";
 import { CliInvocation } from "../runtime/invocation-context";
+import {
+  type RunOutputDestination,
+  type RunOutputMasking,
+  type RunOutputRoute,
+  machineRunOutput,
+} from "./run-output-machine";
 
 type Channel = "stdout" | "stderr";
 type Render = Renderer["Service"];
 type Source = { readonly channel: Channel; readonly kind: "text" | "bytes" };
 type Run = { readonly source: Source; readonly parts: Uint8Array[] };
-
-interface Destination {
-  readonly payload: (source: Source, bytes: Uint8Array) => Effect.Effect<void>;
-  readonly barrier: (channel: Channel) => Effect.Effect<void>;
-  readonly document: Render["output"]["document"];
-  readonly end: Effect.Effect<void>;
-}
 
 const sources = {
   stdout: { text: { channel: "stdout", kind: "text" }, bytes: { channel: "stdout", kind: "bytes" } },
@@ -40,9 +38,9 @@ const joinedBytes = (parts: readonly Uint8Array[]): Uint8Array => {
 
 const terminalDestination = (
   output: Render["output"],
-  values: () => TieredRedactionValues,
+  { redactor, values }: RunOutputMasking,
   mergeTerminals: boolean,
-): Destination => {
+): RunOutputDestination => {
   const runs: Run[] = [];
   const onRelease = (source: Source, bytes: Uint8Array) => {
     const last = runs.at(-1);
@@ -66,7 +64,11 @@ const terminalDestination = (
     payload: (source, bytes) =>
       Effect.sync(() => streams[source.channel].write(source, bytes)).pipe(Effect.andThen(deliver)),
     barrier: (channel) => Effect.sync(() => streams[channel].barrier()).pipe(Effect.andThen(deliver)),
-    document: output.document,
+    document: (doc, options) =>
+      output.document(
+        redactUiDocument(doc, redactor.redactString),
+        options?.plain === undefined ? options : { ...options, plain: redactor.redactString(options.plain) },
+      ),
     end: Effect.sync(() => {
       stdout.flush();
       if (stderr !== stdout) stderr.flush();
@@ -84,17 +86,22 @@ const RunOutput = Context.Reference<Owner | undefined>("@lando/core/RunOutput", 
   defaultValue: () => undefined,
 });
 
-const makeOwner = Effect.fnUntraced(function* () {
+const makeOwner = Effect.fnUntraced(function* (route: RunOutputRoute) {
   const renderer = yield* Renderer;
   const redaction = yield* RedactionService;
   const options = { sourceEnv: (yield* CliInvocation).env };
   const host = yield* RendererHost;
-  const destination = terminalDestination(
-    renderer.output,
-    yield* redaction.payloadValues(options),
-    host?.io.isTTY === true && host.io.stdoutIsTTY === true,
-  );
-  const { redactString } = yield* redaction.forProfile("secrets", options);
+  const values = yield* redaction.payloadValues(options);
+  const redactor = yield* redaction.forProfile("secrets", options);
+  const { redactString } = redactor;
+  const destination =
+    route.kind === "human"
+      ? terminalDestination(
+          renderer.output,
+          { values, redactor },
+          host?.io.isTTY === true && host.io.stdoutIsTTY === true,
+        )
+      : machineRunOutput(route, { values, redactor });
   // The consumer handles heterogeneous delivery results through each entry's own typed receipt.
   const queue = yield* Queue.unbounded<Effect.Effect<void>, Cause.Done>();
   const pending = new Set<Effect.Effect<boolean>>();
@@ -159,15 +166,8 @@ const makeOwner = Effect.fnUntraced(function* () {
       output: {
         stdout: payload("stdout"),
         stderr: payload("stderr"),
-        document: (doc, docOptions) =>
-          around(docOptions?.channel ?? "stdout", () =>
-            destination.document(
-              redactUiDocument(doc, redactString),
-              docOptions?.plain === undefined
-                ? docOptions
-                : { ...docOptions, plain: redactString(docOptions.plain) },
-            ),
-          ),
+        document: (doc, options) =>
+          around(options?.channel ?? "stdout", () => destination.document(doc, options)),
       },
     }),
     end: Queue.end(queue).pipe(Effect.andThen(Fiber.join(worker))),
@@ -175,9 +175,9 @@ const makeOwner = Effect.fnUntraced(function* () {
 });
 
 /** Join the run and its child fibers, including their finalizers, before ending the owner. */
-const ownRunOutput = <A, E, R>(use: (owner: Owner) => Effect.Effect<A, E, R>) =>
+const ownRunOutput = <A, E, R>(use: (owner: Owner) => Effect.Effect<A, E, R>, route: RunOutputRoute) =>
   Effect.gen(function* () {
-    const owner = yield* makeOwner();
+    const owner = yield* makeOwner(route);
     const producers = use(owner).pipe(Effect.provideService(RunOutput, owner), Effect.scoped);
     return yield* Effect.forkScoped(producers, { startImmediately: true }).pipe(
       Effect.flatMap(Fiber.join),
@@ -186,7 +186,8 @@ const ownRunOutput = <A, E, R>(use: (owner: Owner) => Effect.Effect<A, E, R>) =>
     );
   }).pipe(Effect.scoped, Effect.provide(RedactionService.layer));
 
-export const withRunOutputOwner = <A, E, R>(effect: Effect.Effect<A, E, R>) => ownRunOutput(() => effect);
+export const withRunOutputOwner = <A, E, R>(effect: Effect.Effect<A, E, R>, route: RunOutputRoute) =>
+  ownRunOutput(() => effect, route);
 
 export const withRunOutput = Effect.fnUntraced(function* <A, E, R>(
   effect: Effect.Effect<A, E, R>,
@@ -197,5 +198,5 @@ export const withRunOutput = Effect.fnUntraced(function* <A, E, R>(
     (redactionTokens.length === 0 ? Effect.void : owner.redaction.registerValues(redactionTokens)).pipe(
       Effect.andThen(effect.pipe(Effect.provideService(Renderer, owner.renderer))),
     );
-  return yield* owner === undefined ? ownRunOutput(run) : Effect.scoped(run(owner));
+  return yield* owner === undefined ? ownRunOutput(run, { kind: "human" }) : Effect.scoped(run(owner));
 });
