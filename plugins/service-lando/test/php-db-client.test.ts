@@ -217,6 +217,15 @@ describe("PHP dbClient option", () => {
     expect(resolvePhpDbClient("mongodb:7")).toEqual({ mode: "explicit", family: "mongodb", version: "7" });
   });
 
+  test("rejects the unavailable MariaDB 10.6 client and lists supported alternatives", async () => {
+    await expectRejectsToThrow(
+      resolvePhp({ dbClient: "mariadb:10.6" }),
+      /Unsupported database client "mariadb:10\.6"/,
+    );
+    expect(PHP_DB_CLIENT_REMEDIATION).not.toContain("mariadb:10.6");
+    expect(PHP_DB_CLIENT_REMEDIATION).toContain("mariadb:10.11");
+  });
+
   test("Given an unknown dbClient, when resolving the PHP service, then it fails closed with remediation", async () => {
     await expectRejectsToThrow(resolvePhp({ dbClient: "nope" }), /Unsupported database client/);
     await expectRejectsToThrow(
@@ -241,12 +250,14 @@ describe("PHP dbClient option", () => {
       viewOf({ serviceName: "sql2", serviceType: "mysql" }),
       viewOf({ serviceName: "mssql", serviceType: "mssql" }),
     ]);
-    expect(detected.map((entry) => entry.family)).toEqual(["mariadb", "mongodb", "mysql", "postgres"]);
+    expect(detected).toEqual(
+      ["mariadb", "mongodb", "mysql", "postgres"].map((family) => expect.objectContaining({ family })),
+    );
   });
 
   test("Given duplicate families at different versions, when detecting, then it keeps the highest supported version", () => {
     const detected = detectPhpDbClients([
-      viewOf({ serviceName: "old", serviceType: "mariadb:10.6" }),
+      viewOf({ serviceName: "old", serviceType: "mariadb:10.11" }),
       viewOf({ serviceName: "new", serviceType: "mariadb:11.4" }),
     ]);
     expect(detected).toEqual([{ family: "mariadb", version: "11.4" }]);
@@ -472,13 +483,59 @@ describe("PHP dbClient option", () => {
     });
   });
 
-  test("Given an uncataloged official MariaDB image, when planning an app, then PHP auto selection falls back to default", async () => {
-    const step = await planPhpDbClientStep({ type: "mariadb", image: "mariadb:10.3" }, "mariadb");
-    expect(String(step?.command)).toContain("https://deb.mariadb.org/11.4/debian bookworm main");
+  test.each(["10.3", "10.6"])(
+    "auto refuses to substitute a different client for MariaDB %s",
+    async (version) => {
+      await expect(
+        planPhpDbClientStep({ type: "mariadb", image: `mariadb:${version}` }, "mariadb"),
+      ).rejects.toMatchObject({
+        _tag: "LandofileValidationError",
+        context: expect.objectContaining({ _tag: "ServiceFeatureError", service: "app" }),
+        issues: [expect.objectContaining({ path: ["services", "app", "dbClient"] })],
+        message: expect.stringContaining(`MariaDB ${version}`),
+        remediation: expect.stringContaining("dbClient: false"),
+      });
+    },
+  );
+
+  test("a custom MariaDB image without a recognized series retains the default client", async () => {
+    const step = await planPhpDbClientStep({ type: "mariadb", image: "example/custom:10.6" }, "mariadb");
     expect(String(step?.command)).toContain("'mariadb-client=1:11.4.*'");
-    expect(step?.buildKeyInputs).toMatchObject({
-      dbClient: { family: "mariadb", version: "11.4", source: { package: "mariadb-client" } },
+  });
+
+  test("a patch-tagged MariaDB image flags only the PHP services using automatic selection", async () => {
+    const planned = planMysqlApp({
+      [ServiceName.make("web")]: { type: "php:8.3", dbClient: false },
+      [ServiceName.make("admin")]: { type: "php:8.3", dbClient: "mariadb:10.11" },
+      [ServiceName.make("worker")]: { type: "php:8.3" },
+      [ServiceName.make("queue")]: { type: "php:8.3", dbClient: "auto" },
+      [ServiceName.make("legacy")]: { type: "mariadb", image: "mariadb:10.6.19" },
     });
+    await expect(planned).rejects.toHaveProperty("issues.length", 2);
+    await expect(planned).rejects.toMatchObject({
+      _tag: "LandofileValidationError",
+      message: expect.stringContaining('"legacy" running MariaDB 10.6'),
+      issues: expect.arrayContaining(
+        ["worker", "queue"].map((name) => expect.objectContaining({ path: ["services", name, "dbClient"] })),
+      ),
+      remediation: expect.stringContaining("mariadb:10.11"),
+    });
+  });
+
+  test("an explicit MariaDB client and a disabled client bypass automatic detection independently", async () => {
+    const plan = await planMysqlApp({
+      [ServiceName.make("web")]: { type: "php:8.3", dbClient: false },
+      [ServiceName.make("worker")]: { type: "php:8.3", dbClient: "mariadb:10.11" },
+      [ServiceName.make("legacy")]: { type: "mariadb", image: "mariadb:10.6.19" },
+    });
+    const web = plan.services[ServiceName.make("web")];
+    const worker = plan.services[ServiceName.make("worker")];
+    if (web === undefined || worker === undefined) throw new Error("PHP services missing");
+    const clients = (service: ServicePlan) =>
+      buildStepsFor(service).filter((step) => step.id?.startsWith("service-lando.php:db-client:"));
+    expect(clients(web)).toEqual([]);
+    expect(clients(worker)).toHaveLength(1);
+    expect(String(clients(worker)[0]?.command)).toContain("'mariadb-client=1:10.11.*'");
   });
 
   test("Given stock PHP planning without AppFeature, when composing a single service, then it does not invent db-client steps", async () => {
