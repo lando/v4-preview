@@ -537,6 +537,24 @@ requires:
 
 Use `lando templates:describe ./starter` or `lando create ./starter --describe` to see the requirement and whether your installed Lando meets it. Describe doesn't run the template, even if the version is incompatible. Preview, validation, and creation reject an incompatible version before asking for answers or touching the destination. The Landofile setting `LANDO_SKIP_VERSION_CONSTRAINT` does not bypass this check. A local child template inherits each prerequisite it leaves unspecified. An inherited template locator resolves from the template that declared it. Bundled templates can be dependencies of local templates. Only local templates can declare `requires.templates`. The files-only Git workflow doesn't accept `requires`.
 
+## Require a plugin
+
+List npm package names under `requires.plugins` when your template needs plugins that aren't installed with Lando. Use bare names, without a version or Git locator:
+
+```yaml
+requires:
+  plugins:
+    - "@acme/lando-plugin-search"
+```
+
+When you run `lando create` in a terminal and a required plugin is missing, Lando first plans the project's files, so a broken template fails before anything is installed. Then it shows the package name and the version it would install, and asks whether to trust it as host code for this Lando session. The default is No. Saved trust from `lando plugin:trust` doesn't skip this question, because the template chose the package, not you. If the package has a `postinstall` script, the question says so, and Lando runs the script after you approve.
+
+After each install, Lando checks that the new plugin is selected and loads before it offers the next one. Once every required plugin is active, it writes the project and lists each plugin it installed, for example `Installed plugin @acme/lando-plugin-search@1.0.0, which this template requires.`
+
+`--dry-run`, `templates:validate`, `--no-interactive`, `--yes`, `--trust`, `--format=json`, and runs without a terminal never install plugins. They stop with `TemplateRequirementError` and name the `lando plugin:add` command to run.
+
+A required plugin that is installed but fails to load also stops the run with `TemplateRequirementError`, whether it was already there or Lando just installed it. The error includes the load failure and how to fix it, and with `--format=json` its `cause` is the `PluginLoadError`. You can also remove the plugin with `lando plugin:remove` and run `lando create` again. Plugins you approved stay installed when a later step fails, for example when you decline a second plugin, so the next `lando create` doesn't ask for them again.
+
 ## Read the destination, not the template directory
 
 For a local or bundled template, project expressions refer to the destination you pass to `lando create`. When that directory doesn't exist, `project.landofile` has no value, `fs.exists("input.txt")` is false, and `glob("**/*.txt")` is empty. Guard file reads with an existence check. Lando doesn't fall back to files beside `template.yml` or in the directory you ran the command from.

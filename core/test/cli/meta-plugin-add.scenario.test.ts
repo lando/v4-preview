@@ -110,16 +110,16 @@ const packumentFor = (packageName: string, bytes: Uint8Array, version = "1.2.3")
   },
 });
 
-const pluginPackageJson = (name: string, version: string, landoPlugin: Record<string, unknown> = {}) =>
+const pluginPackageJson = (name: string, version: string, scripts?: Readonly<Record<string, string>>) =>
   JSON.stringify({
     name,
     version,
+    scripts,
     landoPlugin: {
       name,
       version,
       api: 4,
       entry: "index.js",
-      ...landoPlugin,
     },
   });
 
@@ -167,6 +167,108 @@ beforeEach(async () => {
 afterEach(async () => {
   if (userDataRoot !== undefined) await rm(userDataRoot, { recursive: true, force: true });
 });
+
+test("required template package refuses saved trust in noninteractive mode", async () => {
+  const spec = "@fixture/template-required";
+  const source = await sourceFixture(spec, "1.2.3");
+  const trustStore = new Set([spec]);
+  const exit = await Effect.runPromiseExit(
+    pluginAdd({ ...source, spec, requiredPackage: spec, trustStore, trust: true, nonInteractive: true }).pipe(
+      Effect.provide(pluginAddLayer(userDataRoot)),
+    ),
+  );
+  expect(failureError(exit)).toMatchObject({ _tag: "PluginTrustRequiredError" });
+  expect(await exists(join(pluginsRoot, spec, "1.2.3"))).toBe(false);
+  expect(await exists(join(pluginsRoot, "registry.json"))).toBe(false);
+  expect([...trustStore]).toEqual([spec]);
+});
+
+test("required template package rejects a staged manifest that disagrees with its registry pin", async () => {
+  const spec = "@fixture/template-required";
+  const source = await sourceFixture(spec, "1.2.3", {
+    "package.json": pluginPackageJson(spec, "1.2.4"),
+    "index.js": "export {};\n",
+  });
+  const exit = await Effect.runPromiseExit(
+    pluginAdd({ ...source, spec, requiredPackage: spec, nonInteractive: true }).pipe(
+      Effect.provide(pluginAddLayer(userDataRoot)),
+    ),
+  );
+  expect(failureError(exit)).toMatchObject({
+    _tag: "PluginPackageOperationError",
+    operation: "verify",
+  });
+  expect(await exists(join(pluginsRoot, spec, "1.2.3"))).toBe(false);
+  expect(await exists(join(pluginsRoot, "registry.json"))).toBe(false);
+});
+
+test("required template package with postinstall refuses noninteractive installation", async () => {
+  const spec = "@fixture/template-required";
+  const source = await sourceFixture(spec, "1.2.3", {
+    "package.json": pluginPackageJson(spec, "1.2.3", { postinstall: "echo fixture" }),
+    "index.js": "export {};\n",
+  });
+  const exit = await Effect.runPromiseExit(
+    pluginAdd({ ...source, spec, requiredPackage: spec, nonInteractive: true }).pipe(
+      Effect.provide(pluginAddLayer(userDataRoot)),
+    ),
+  );
+  expect(failureError(exit)).toMatchObject({
+    _tag: "PluginTrustRequiredError",
+    reason: "non-interactive",
+  });
+  expect(await exists(join(pluginsRoot, spec, "1.2.3"))).toBe(false);
+  expect(await exists(join(pluginsRoot, "registry.json"))).toBe(false);
+});
+
+test.each([
+  { lifecycle: "postinstall", scripts: { postinstall: "echo fixture" }, expectedSpawns: [["install"]] },
+  {
+    lifecycle: "only prepare/preinstall",
+    scripts: { prepare: "echo fixture", preinstall: "echo fixture" },
+    expectedSpawns: [],
+  },
+])(
+  "required template package with $lifecycle installs after approval",
+  async ({ scripts, expectedSpawns }) => {
+    const spec = "@fixture/template-required";
+    const source = await sourceFixture(spec, "1.2.3", {
+      "package.json": pluginPackageJson(spec, "1.2.3", scripts),
+      "index.js": "export {};\n",
+    });
+    const prompts: string[] = [];
+    const spawns: (readonly string[])[] = [];
+    const interaction: InteractionPrompter = {
+      promptAll: async () => ({}),
+      confirm: async ({ message }) => {
+        prompts.push(message);
+        return true;
+      },
+      select: async () => {
+        throw new Error("unexpected select");
+      },
+    };
+    const result = await Effect.runPromise(
+      pluginAdd({ ...source, spec, requiredPackage: spec, interaction, trustStore: new Set<string>() }).pipe(
+        Effect.provideService(
+          ProcessRunner,
+          processRunnerFor(({ args }) =>
+            Effect.sync(() => {
+              spawns.push(args);
+              return { exitCode: 0 };
+            }),
+          ),
+        ),
+        Effect.provide(pluginAddLayer(userDataRoot)),
+      ),
+    );
+    expect(prompts).toEqual([expect.stringContaining(`${spec}@1.2.3`)]);
+    if ("postinstall" in scripts) expect(prompts[0]).toContain("postinstall");
+    expect(spawns).toEqual([...expectedSpawns]);
+    expect(result.trustSource).toBe("prompt");
+    expect(await exists(join(pluginsRoot, spec, "1.2.3", "package.json"))).toBe(true);
+  },
+);
 
 const failureError = (exit: Exit.Exit<unknown, unknown>): unknown => {
   if (exit._tag !== "Failure") throw new Error("expected failure");

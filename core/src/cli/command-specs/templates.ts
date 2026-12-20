@@ -12,11 +12,12 @@ import { escapeDiagnosticText } from "@lando/sdk/renderer";
 import { PromptAnswer, TemplateSource } from "@lando/sdk/schema";
 import { InteractionService } from "@lando/sdk/services";
 import { uiCallout, uiDiff, uiDocument, uiKv, uiList, uiSection, uiTable } from "@lando/sdk/ui";
-import { Effect, Predicate, Schema } from "effect";
+import { Effect, Option, Predicate, Schema } from "effect";
 import { CliInvocation } from "../../runtime/invocation-context";
 import { builtInMeta } from "../built-in-command-meta";
 import { GitCreateResult, createGitProject, renderGitCreateResult } from "../commands/create";
 import { isMachineResultFormat } from "../format-flags";
+import { PluginGraphRefresh } from "../plugin-graph-refresh";
 import type { LandoCommandSpec } from "../spec/command-spec";
 import { commandResultFormat, specArgsOf, specFlagsOf, stringFlag } from "../spec/input-coercion";
 import {
@@ -43,7 +44,7 @@ import {
   templateArguments,
   templateUsageError,
 } from "../templates/questions";
-import { checkTemplateRequirements } from "../templates/requirements";
+import { installTemplatePlugins, missingPlugin, missingTemplatePlugins } from "../templates/requirements";
 import { loadReviewedIndex } from "../templates/reviewed-index";
 import { uiDocumentResult } from "../ui-render";
 
@@ -460,22 +461,17 @@ const runTemplate = Effect.fn("Template.create")(function* (
             : "After the authored files, Lando materialized its bundled SDK, compiler and types offline in node_modules/ (ignored by Git).",
         ];
   const outputs = plugin?.outputs ?? ordinary.outputs;
-  yield* checkTemplateRequirements(
+  const missing = yield* missingTemplatePlugins(
     [root, ...children.values()],
     operation === "validate" || flags["dry-run"] !== true,
   );
-  const backups = yield* Effect.gen(function* () {
-    if (dryRun) return [];
-    if (!withExportCheckpoint)
-      return plugin === undefined
-        ? yield* publish(destination, outputs)
-        : yield* publishPluginFiles(destination, plugin);
-
-    const files = approvedPaths(flags["approve-export-file"]);
-    const directories = approvedPaths(flags["approve-export-empty-directory"]);
-    const approved = new Set([...files, ...directories]);
-    if (
-      outputs.length === 0 ||
+  const files = approvedPaths(flags["approve-export-file"]);
+  const directories = approvedPaths(flags["approve-export-empty-directory"]);
+  const approved = new Set([...files, ...directories]);
+  if (
+    withExportCheckpoint &&
+    !dryRun &&
+    (outputs.length === 0 ||
       outputs.some(
         ({ action, path, replaced, mode }) =>
           action !== "copy" ||
@@ -483,12 +479,35 @@ const runTemplate = Effect.fn("Template.create")(function* (
           path.includes("/") ||
           approved.has(path) ||
           ((mode ?? 0o644) & 0o004) === 0,
-      )
+      ))
+  )
+    return yield* templateUsageError(
+      operation,
+      "Checkpoint-approved creation requires new, publicly readable static root files.",
+    );
+  const installedPlugins = yield* Effect.gen(function* () {
+    const [first] = missing;
+    if (first === undefined) return [];
+    const refresh = yield* Effect.serviceOption(PluginGraphRefresh);
+    if (
+      dryRun ||
+      !nativePrompt ||
+      flags["no-interactive"] === true ||
+      options.mode === "non-interactive" ||
+      options.yes ||
+      flags.trust === true ||
+      Option.isNone(refresh) ||
+      !(yield* (yield* InteractionService).isInteractive)
     )
-      return yield* templateUsageError(
-        operation,
-        "Checkpoint-approved creation requires new, publicly readable static root files.",
-      );
+      return yield* missingPlugin(first);
+    return yield* installTemplatePlugins(missing, refresh.value);
+  });
+  const backups = yield* Effect.gen(function* () {
+    if (dryRun) return [];
+    if (!withExportCheckpoint)
+      return plugin === undefined
+        ? yield* publish(destination, outputs)
+        : yield* publishPluginFiles(destination, plugin);
 
     const verifyDestination = Effect.gen(function* () {
       const observed = yield* observeDestination(destination);
@@ -540,7 +559,12 @@ const runTemplate = Effect.fn("Template.create")(function* (
       kind,
       status: !active ? ("skipped" as const) : dryRun ? ("planned" as const) : ("completed" as const),
     })),
-    messages,
+    messages: [
+      ...installedPlugins.map(
+        ({ name, version }) => `Installed plugin ${name}@${version}, which this template requires.`,
+      ),
+      ...messages,
+    ],
     backups,
     started: false as const,
   };
