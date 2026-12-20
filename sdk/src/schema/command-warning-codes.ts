@@ -562,6 +562,12 @@ export const COMMAND_WARNING_CODES = {
     },
     owner: "@lando/engine",
   },
+  LANDO_RUN_OUTPUT_TRUNCATED: {
+    summary: "Run output exceeded the buffer available while a prompt was open.",
+    remediation: "Provide answers non-interactively to avoid buffering run output during prompts.",
+    context: {},
+    owner: "@lando/core",
+  },
   LANDO_SCRATCH_CLEANUP_FAILED: {
     summary: "Lando could not clean up a scoped scratch app when its session closed.",
     remediation: "Follow the scratch cleanup diagnostic.",

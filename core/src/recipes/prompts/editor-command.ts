@@ -21,6 +21,7 @@ export interface EditorSpawnerOptions {
   readonly cmd: string;
   readonly args: ReadonlyArray<string>;
   readonly cwd: string;
+  readonly signal?: AbortSignal;
 }
 
 export interface EditorSpawner {
@@ -33,13 +34,15 @@ export interface EditorSpawner {
  * `ProcessRunner` spawn seam but keeps stdio attached to the TTY.
  */
 export const defaultEditorSpawner: EditorSpawner = {
-  spawn: async ({ cmd, args, cwd }) => {
+  spawn: async ({ cmd, args, cwd, signal }) => {
+    signal?.throwIfAborted();
     const proc = Bun.spawn({
       cmd: [cmd, ...args],
       cwd,
       stdin: "inherit",
       stdout: "inherit",
       stderr: "inherit",
+      ...(signal === undefined ? {} : { signal, killSignal: "SIGKILL" }),
     });
     const exitCode = await proc.exited;
     return { exitCode };
@@ -127,6 +130,7 @@ const sanitizeName = (name: string): string => name.replace(/[^a-zA-Z0-9._-]/g, 
 export interface DefaultEditorRunnerOptions {
   readonly spawner?: EditorSpawner;
   readonly env?: Readonly<Record<string, string | undefined>>;
+  readonly beforeSpawn?: () => Promise<void>;
   /** Override the temp-directory root (tests). */
   readonly tmpRoot?: string;
 }
@@ -140,7 +144,7 @@ export interface DefaultEditorRunnerOptions {
 export const createDefaultEditorRunner = (options: DefaultEditorRunnerOptions = {}): EditorRunner => {
   const spawner = options.spawner ?? defaultEditorSpawner;
   const env = options.env ?? process.env;
-  return async ({ name, content, cwd }) => {
+  return async ({ name, content, cwd, signal }) => {
     const editor = resolveEditorCommand(env);
     if (editor === undefined) return { kind: "no-editor" };
     const dir = await mkdtemp(join(options.tmpRoot ?? tmpdir(), "lando-editor-"));
@@ -153,7 +157,14 @@ export const createDefaultEditorRunner = (options: DefaultEditorRunnerOptions = 
       }
       let result: Awaited<ReturnType<EditorSpawner["spawn"]>>;
       try {
-        result = await spawner.spawn({ cmd: editor.cmd, args: [...editor.args, file], cwd });
+        if (options.beforeSpawn !== undefined) await options.beforeSpawn();
+        signal?.throwIfAborted();
+        result = await spawner.spawn({
+          cmd: editor.cmd,
+          args: [...editor.args, file],
+          cwd,
+          ...(signal === undefined ? {} : { signal }),
+        });
       } catch (cause) {
         return { kind: "failed", reason: `editor failed to run: ${describeCause(cause)}` };
       }

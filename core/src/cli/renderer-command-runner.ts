@@ -36,6 +36,7 @@ import { finishCommandProgress } from "./command-progress";
 import { DEFAULT_RESULT_FORMAT } from "./format-flags";
 import { interruptOnAbort } from "./interrupt-on-abort";
 import type { OutputRouting } from "./output-routing";
+import { PromptDelivery, makePromptDelivery } from "./prompt-delivery";
 import type { RunWithRendererHandlingOptions } from "./renderer-boundary";
 import { collectInvocationDeprecations, renderDeprecationDiagnostics } from "./renderer-deprecations";
 import { withEventConsumer } from "./renderer-event-consumer";
@@ -237,6 +238,9 @@ export const runCommandInScope = <A, E, R, RE>(
 ) => {
   const { options, command, invocation, output, commandWarnings, warningsCoverage, stages } = scope;
   const { routing, machineStdout } = output;
+  const gate = makePromptDelivery();
+  const sharesTerminal =
+    output.payloadStdout || (output.realIO.isTTY === true && output.realIO.stdoutIsTTY === true);
   const commandEffect = interruptOnAbort(effect, options.signal).pipe(
     Effect.provideService(ChildOutput, scope.childOutput),
     Effect.withErrorReporting({ defectsOnly: true }),
@@ -284,7 +288,11 @@ export const runCommandInScope = <A, E, R, RE>(
       routing.stdout === "frames" && runSinks !== undefined
         ? { kind: "frames", sinks: runSinks }
         : routing.stdout === "envelope" || routing.stdout === "frames"
-          ? { kind: "envelope", collect: scope.childOutput.collect }
+          ? {
+              kind: "envelope",
+              collect: scope.childOutput.collect,
+              markTruncated: scope.childOutput.markTruncated,
+            }
           : { kind: routing.stdout };
     const run = Effect.useSpan("CommandLifecycle.run", (span) =>
       withStageParent(
@@ -326,6 +334,7 @@ export const runCommandInScope = <A, E, R, RE>(
         ? Effect.gen(function* () {
             const owner = yield* RendererOutput.makeStreamFrameSink(
               routing.stdout === "frames" ? "json" : (options.resultFormat ?? DEFAULT_RESULT_FORMAT),
+              routing.stdout === "human" || sharesTerminal ? gate.deliver : undefined,
             );
             finishStream = owner.finish();
             return yield* executeCommand(finishFrames, owner.runOutput).pipe(
@@ -352,6 +361,7 @@ export const runCommandInScope = <A, E, R, RE>(
     },
     redactor: scope.redactor,
     encodeEventFrame: scope.encodeEventFrame,
+    deliverFrame: sharesTerminal ? gate.deliver : (body) => body,
   });
   const observeScenarioEvent = options.context?.observeEvent;
   const runInScope = (runtimeScope: Scope.Scope) =>
@@ -367,6 +377,7 @@ export const runCommandInScope = <A, E, R, RE>(
       return yield* withCommandEventService(executeWithEventConsumer).pipe(Effect.provide(runtimeContext));
     }).pipe(
       Effect.provideService(EventCommitObserver, (event) => observeProgress?.(event)),
+      Effect.provideService(PromptDelivery, gate),
       Effect.provideService(EventPublicationObserver, (event) =>
         observeScenarioEvent === undefined ? Effect.void : Effect.sync(() => observeScenarioEvent(event)),
       ),

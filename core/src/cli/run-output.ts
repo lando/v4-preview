@@ -3,14 +3,16 @@ import { RedactionService } from "@lando/redaction/service";
 import { RendererHost } from "@lando/renderer/io";
 import { Renderer } from "@lando/sdk/services";
 import { redactUiDocument } from "@lando/sdk/ui";
-import { type Cause, Context, Deferred, Effect, Fiber, Queue } from "effect";
+import { Context, Effect, Fiber } from "effect";
 import { CliInvocation } from "../runtime/invocation-context";
+import { PromptDelivery, makePromptDelivery } from "./prompt-delivery";
 import {
   type RunOutputDestination,
   type RunOutputMasking,
   type RunOutputRoute,
   machineRunOutput,
 } from "./run-output-machine";
+import { makeRunOutputQueue, runOutputSize } from "./run-output-queue";
 
 type Channel = "stdout" | "stderr";
 type Render = Renderer["Service"];
@@ -86,6 +88,9 @@ const terminalDestination = (
 
 interface Owner {
   readonly renderer: Render;
+  readonly base: Render;
+  readonly gate: ReturnType<typeof makePromptDelivery>;
+  readonly intervene: Effect.Effect<void>;
   readonly redaction: RedactionService["Service"];
   readonly end: Effect.Effect<void>;
 }
@@ -96,6 +101,7 @@ const RunOutput = Context.Reference<Owner | undefined>("@lando/core/RunOutput", 
 
 const makeOwner = Effect.fnUntraced(function* (route: RunOutputRoute) {
   const renderer = yield* Renderer;
+  const gate = (yield* PromptDelivery) ?? makePromptDelivery();
   const redaction = yield* RedactionService;
   const options = { sourceEnv: (yield* CliInvocation).env };
   const host = yield* RendererHost;
@@ -111,60 +117,44 @@ const makeOwner = Effect.fnUntraced(function* (route: RunOutputRoute) {
         : withPayloadMasking(terminal, values, "per-fd")
       : machineRunOutput(route, { values, redactor });
   const destination = withPayloadMasking(downstream, values, "merged");
-  // The consumer handles heterogeneous delivery results through each entry's own typed receipt.
-  const queue = yield* Queue.unbounded<Effect.Effect<void>, Cause.Done>();
-  const pending = new Set<Effect.Effect<boolean>>();
-  const worker = yield* Effect.forkScoped(
-    Queue.take(queue).pipe(
-      Effect.flatten,
-      Effect.forever,
-      Effect.catchTag("Done", () => destination.end),
-      Effect.ensuring(
-        Queue.shutdown(queue).pipe(
-          Effect.andThen(Effect.forEach(pending, (cancel) => cancel, { discard: true })),
-          Effect.andThen(Effect.sync(() => pending.clear())),
-        ),
-      ),
-    ),
-  );
-  const submit = Effect.fnUntraced(function* <E>(write: Effect.Effect<void, E>): Effect.fn.Return<void, E> {
-    const receipt = yield* Deferred.make<void, E>();
-    const cancel = Deferred.interrupt(receipt);
-    const entry = Effect.exit(write).pipe(
-      Effect.flatMap((exit) => Deferred.done(receipt, exit)),
-      Effect.andThen(Effect.sync(() => void pending.delete(cancel))),
-    );
-    const admitted = yield* Effect.sync(() => {
-      pending.add(cancel);
-      if (Queue.offerUnsafe(queue, entry)) return true;
-      pending.delete(cancel);
-      return false;
-    });
-    return admitted ? yield* Deferred.await(receipt) : yield* Effect.interrupt;
+  const intervene = destination.barrier("stderr").pipe(Effect.andThen(destination.barrier("stdout")));
+  const { submit, end } = yield* makeRunOutputQueue(gate, {
+    end: destination.end,
+    truncated:
+      route.kind === "envelope"
+        ? intervene.pipe(Effect.andThen(Effect.sync(route.markTruncated)))
+        : intervene,
   });
   const payload = (channel: Channel) => (chunk: string | Uint8Array) =>
     Effect.suspend(() =>
-      submit(
+      submit(runOutputSize(chunk), () =>
         typeof chunk === "string"
           ? destination.payload(sources[channel].text, encoder.encode(chunk))
           : destination.payload(sources[channel].bytes, new Uint8Array(chunk)),
       ),
     );
-  const around = <E>(channel: Channel, write: () => Effect.Effect<void, E>) =>
-    submit(destination.barrier(channel).pipe(Effect.andThen(Effect.suspend(write))));
+  const around = <E>(channel: Channel, content: unknown, write: () => Effect.Effect<void, E>) =>
+    Effect.suspend(() =>
+      submit(runOutputSize(content), () =>
+        destination.barrier(channel).pipe(Effect.andThen(Effect.suspend(write))),
+      ),
+    );
 
   return {
     redaction,
+    base: renderer,
+    gate,
+    intervene,
     renderer: Renderer.of({
       id: renderer.id,
       get capabilities() {
         return renderer.capabilities;
       },
       message: {
-        info: (body) => around("stderr", () => renderer.message.info(redactString(body))),
-        warn: (body) => around("stderr", () => renderer.message.warn(redactString(body))),
+        info: (body) => around("stderr", body, () => renderer.message.info(redactString(body))),
+        warn: (body) => around("stderr", body, () => renderer.message.warn(redactString(body))),
         error: (body, remediation) =>
-          around("stderr", () =>
+          around("stderr", [body, remediation], () =>
             renderer.message.error(
               redactString(body),
               remediation === undefined ? undefined : redactString(remediation),
@@ -175,12 +165,19 @@ const makeOwner = Effect.fnUntraced(function* (route: RunOutputRoute) {
         stdout: payload("stdout"),
         stderr: payload("stderr"),
         document: (doc, options) =>
-          around(options?.channel ?? "stdout", () => destination.document(doc, options)),
+          around(options?.channel ?? "stdout", [doc, options], () => destination.document(doc, options)),
       },
     }),
-    end: Queue.end(queue).pipe(Effect.andThen(Fiber.join(worker))),
+    end,
   } satisfies Owner;
 });
+
+export const withPromptOutput = <A, E, R>(
+  use: (
+    output: { readonly base: Render; readonly intervene: Effect.Effect<void> } | undefined,
+  ) => Effect.Effect<A, E, R>,
+): Effect.Effect<A, E, R> =>
+  Effect.flatMap(RunOutput, (owner) => (owner === undefined ? use(undefined) : owner.gate.lease(use(owner))));
 
 /** Join the run and its child fibers, including their finalizers, before ending the owner. */
 const ownRunOutput = <A, E, R>(use: (owner: Owner) => Effect.Effect<A, E, R>, route: RunOutputRoute) =>

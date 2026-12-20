@@ -68,7 +68,10 @@ const earliest = (left: number | undefined, right: number | undefined): number |
  * `finish`; every path that produces output must run it so held construction
  * is released and the timer scope is closed.
  */
-export const makeStreamFrameSink = Effect.fnUntraced(function* (format: CommandResultFormat) {
+export const makeStreamFrameSink = Effect.fnUntraced(function* (
+  format: CommandResultFormat,
+  deliver: (body: Effect.Effect<void>) => Effect.Effect<void> = (body) => body,
+) {
   const renderer = yield* Renderer;
   const redaction = yield* RedactionService;
   const sourceEnv = (yield* RendererHost)?.env ?? process.env;
@@ -176,7 +179,8 @@ export const makeStreamFrameSink = Effect.fnUntraced(function* (format: CommandR
   });
 
   const delay = makeLiveHoldTimer({
-    lock,
+    // Wait for the terminal before locking channel state: prompt barriers use the same channel lock.
+    lock: { withPermits: (permits) => (body) => deliver(lock.withPermits(permits)(body)) },
     scope: timerScope,
     refreshNow,
     now: () => nowMs,
@@ -263,7 +267,9 @@ export const makeStreamFrameSink = Effect.fnUntraced(function* (format: CommandR
   });
 
   const sinkFor = (provenance: Provenance) =>
-    StreamFrameSink.of({ emit: (frame) => emit(provenance, frame) });
+    StreamFrameSink.of({
+      emit: (frame) => (provenance === "native" ? deliver(emit(provenance, frame)) : emit(provenance, frame)),
+    });
   return {
     sink: sinkFor("native"),
     runOutput: {
@@ -282,7 +288,7 @@ export const makeStreamFrameSink = Effect.fnUntraced(function* (format: CommandR
       },
       document: sinkFor("document"),
     },
-    finish,
+    finish: () => deliver(finish()),
   };
 });
 

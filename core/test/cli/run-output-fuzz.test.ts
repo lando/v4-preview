@@ -1,9 +1,10 @@
 import { expect, test } from "bun:test";
+import type { EventError } from "@lando/sdk/errors";
 import { REDACTED } from "@lando/sdk/secrets";
 import { Renderer } from "@lando/sdk/services";
 import { uiDocument } from "@lando/sdk/ui";
 import { Effect } from "effect";
-import { withRunOutput } from "../../src/cli/run-output";
+import { withPromptOutput, withRunOutput } from "../../src/cli/run-output";
 import { recordingRenderer } from "./run-output-fixture";
 
 type Channel = "stdout" | "stderr";
@@ -11,7 +12,8 @@ type Write = { readonly channel: Channel; readonly chunk: string | Uint8Array };
 type Step =
   | (Write & { readonly kind: "write" })
   | { readonly kind: "message"; readonly text: string }
-  | { readonly kind: "document"; readonly channel: Channel; readonly text: string };
+  | { readonly kind: "document"; readonly channel: Channel; readonly text: string }
+  | { readonly kind: "lease"; readonly steps: readonly Step[] };
 
 const rng = (seed: number) => {
   let state = seed >>> 0;
@@ -29,26 +31,31 @@ const selectFd = (draw: ReturnType<typeof rng>): Channel => (draw(2) === 0 ? "st
 
 const run = (steps: readonly Step[], secret: string, merged: boolean) => {
   const fixture = recordingRenderer({ stdoutIsTTY: merged });
-  const writes = Effect.gen(function* () {
-    const { message, output } = yield* Renderer;
-    for (const step of steps) {
-      switch (step.kind) {
-        case "write":
-          yield* output[step.channel](step.chunk);
-          break;
-        case "message":
-          yield* message.info(step.text);
-          break;
-        case "document":
-          yield* output.document(uiDocument({ title: step.text }), { channel: step.channel });
-          break;
-        default:
-          return step satisfies never;
+  const writes = (sequence: readonly Step[]) =>
+    Effect.gen(function* (): Effect.fn.Return<void, EventError, Renderer> {
+      const { message, output } = yield* Renderer;
+      for (const step of sequence) {
+        switch (step.kind) {
+          case "write":
+            yield* output[step.channel](step.chunk);
+            break;
+          case "message":
+            yield* message.info(step.text);
+            break;
+          case "document":
+            yield* output.document(uiDocument({ title: step.text }), { channel: step.channel });
+            break;
+          case "lease":
+            yield* withPromptOutput(() => writes(step.steps));
+            break;
+          default:
+            return step satisfies never;
+        }
       }
-    }
-    return fixture.transcript;
-  });
-  return Effect.runPromise(fixture.provide(withRunOutput(writes, { redactionTokens: [secret] })));
+    });
+  return Effect.runPromise(fixture.provide(withRunOutput(writes(steps), { redactionTokens: [secret] }))).then(
+    () => fixture.transcript,
+  );
 };
 
 const generate = (seed: number, merged: boolean) => {
@@ -110,7 +117,15 @@ const generate = (seed: number, merged: boolean) => {
     }
     return parts;
   });
-  return { steps, rechunked, secret, expected };
+  const leased: Step[] = [];
+  for (let cursor = 0; cursor < rechunked.length; ) {
+    const next = cursor + 1 + draw(7);
+    const part = rechunked.slice(cursor, next);
+    if (draw(2) === 0) leased.push(...part);
+    else leased.push({ kind: "lease", steps: part });
+    cursor = next;
+  }
+  return { steps, rechunked, leased, secret, expected };
 };
 
 // Renderer call boundaries can change, but each byte keeps its order, fd, and input type.
@@ -126,13 +141,15 @@ test.each([true, false])(
   "random re-chunking preserves the ordered transcript (merged=%s)",
   async (merged) => {
     for (let seed = 0x6c11_0000; seed < 0x6c11_0028; seed++) {
-      const { steps, rechunked, secret, expected } = generate(seed, merged);
+      const { steps, rechunked, leased, secret, expected } = generate(seed, merged);
       const original = await run(steps, secret, merged);
       const fragmented = await run(rechunked, secret, merged);
+      const deferred = await run(leased, secret, merged);
 
       const context = `seed=${seed.toString(16)}, merged=${merged}`;
       expect(typedBytes(original), context).toEqual(typedBytes(expected));
       expect(typedBytes(fragmented), context).toEqual(typedBytes(original));
+      expect(typedBytes(deferred), context).toEqual(typedBytes(original));
       for (const channel of [undefined, "stdout", "stderr"] as const) {
         const bytes = fragmented.filter((write) => channel === undefined || write.channel === channel);
         expect(Buffer.concat(bytes.map(({ chunk }) => bytesOf(chunk))).includes(secret), context).toBe(false);
