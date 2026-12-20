@@ -40,6 +40,10 @@ test("dispatches typed invocation credentials as concrete provider exec environm
       {
         service: {
           ...service,
+          processUser:
+            service.user !== undefined && service.user.length > 0
+              ? { source: "user" as const, user: service.user }
+              : { source: "image" as const },
           mounts: [
             {
               type: "bind",
