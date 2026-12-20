@@ -5,6 +5,7 @@ import {
   parseScheduleServeArgv,
   scheduleRunArgv,
   scheduleServeArgv,
+  scheduleStateOwner,
   scheduleStatePath,
 } from "../src/scheduler-argv.ts";
 
@@ -20,10 +21,21 @@ const served = {
 };
 
 describe("scheduler argv", () => {
-  test("the state directory is /tmp plus 16 hex of the app root and sidecar digest", () => {
-    expect(scheduleStatePath("/srv/app", "web-schedule")).toBe(
-      `/tmp/lando-schedule-${sha256Hex("/srv/app\0web-schedule").slice(0, 16)}`,
+  test("the state directory is /tmp plus 16 hex of the app root, sidecar, and owner digest", () => {
+    expect(scheduleStatePath("/srv/app", "web-schedule", "default")).toBe(
+      `/tmp/lando-schedule-${sha256Hex("/srv/app\0web-schedule\0default").slice(0, 16)}`,
     );
+  });
+
+  test("a changed process owner gets a fresh state path and the pre-upgrade path stays untouched", () => {
+    const oldPath = `/tmp/lando-schedule-${sha256Hex("/srv/app\0web-schedule").slice(0, 16)}`;
+    const projectUser = scheduleStatePath("/srv/app", "web-schedule", "default");
+    const root = scheduleStatePath("/srv/app", "web-schedule", "root");
+    expect(projectUser).not.toBe(oldPath);
+    expect(root).not.toBe(projectUser);
+    expect(scheduleStateOwner(undefined, undefined)).toBe("default");
+    expect(scheduleStateOwner(undefined, "www-data")).toBe("www-data");
+    expect(scheduleStateOwner("root", "www-data")).toBe("root");
   });
 
   test("an applied serve argv reads back as the table it was built from", () => {

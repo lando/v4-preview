@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { sha256Hex } from "@lando/sdk/digest";
 import { ServiceFeatureError } from "@lando/sdk/errors";
 import type { AppFeatureContext, ClonedServiceRequest } from "@lando/sdk/services";
 import { Effect } from "effect";
@@ -222,4 +223,33 @@ describe("schedule compile feature", () => {
     expect(error).toBeInstanceOf(ServiceFeatureError);
     expect(error).toMatchObject({ service: "web", issues: [{ path: ["schedule"] }] });
   });
+});
+
+test("an existing scheduler gets fresh state for a new process owner after an upgrade", async () => {
+  const stateFor = async (user?: string) => {
+    const [clone] = await apply([
+      view("web", {
+        image: "php:8.3",
+        ...(user === undefined ? {} : { user }),
+        schedule: [job("tick", "@hourly", "true")],
+      }),
+    ]);
+    return table(clone)?.state;
+  };
+  const inherited = await stateFor();
+  const root = await stateFor("root");
+  const numeric = await stateFor("1001");
+  const jobOwner = table(
+    (
+      await apply([
+        view("web", {
+          image: "php:8.3",
+          schedule: [job("tick", "@hourly", "true", "root")],
+        }),
+      ])
+    )[0],
+  )?.state;
+  const preUpgrade = `/tmp/lando-schedule-${sha256Hex(`${APP_ROOT}\0web-schedule`).slice(0, 16)}`;
+  expect(new Set([inherited, root, numeric, jobOwner]).size).toBe(4);
+  expect([inherited, root, numeric, jobOwner]).not.toContain(preUpgrade);
 });

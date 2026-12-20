@@ -27,12 +27,17 @@ export interface ScheduleServeTable {
 
 /**
  * The scheduler's state directory. A clone shares its parent's mounts, so
- * `/tmp` can be shared by several sidecars and apps; the digest of the app root
- * and sidecar name keeps their directories apart, and the scheduler's claim
- * lock refuses a second scheduler on one directory.
+ * `/tmp` can be shared by several sidecars and apps; the digest of the app root,
+ * sidecar name, and the process owner keeps their directories apart. A changed
+ * process user therefore gets fresh state, and the scheduler's claim lock still
+ * refuses a second scheduler or a directory owned by another user.
  */
-export const scheduleStatePath = (appRoot: string, sidecar: string): string =>
-  `/tmp/lando-schedule-${sha256Hex(`${appRoot}\0${sidecar}`).slice(0, STATE_DIGEST_LENGTH)}`;
+export const scheduleStatePath = (appRoot: string, sidecar: string, owner: string): string =>
+  `/tmp/lando-schedule-${sha256Hex(`${appRoot}\0${sidecar}\0${owner}`).slice(0, STATE_DIGEST_LENGTH)}`;
+
+/** The declared process owner a sidecar's state directory is keyed by. */
+export const scheduleStateOwner = (jobUser: string | undefined, parentUser: string | undefined): string =>
+  jobUser ?? parentUser ?? "default";
 
 export const scheduleStatusRecordPath = (state: string): string => `${state}/status.json`;
 
