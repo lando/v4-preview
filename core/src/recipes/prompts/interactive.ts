@@ -5,7 +5,7 @@ import {
   validateTypedAnswer,
 } from "@lando/scaffold/prompt-validation";
 import type { PromptAnswer, RecipePrompt, RecipePromptChoice } from "@lando/sdk/schema";
-import { canOmitAnswer, promptDefaultRaw } from "./answer-resolution.ts";
+import { canOmitAnswer, missingAnswer, promptDefaultRaw } from "./answer-resolution.ts";
 import { coerceAnswer } from "./coerce.ts";
 import {
   PromptCancelledError,
@@ -197,12 +197,18 @@ export const runInteractivePrompt = async (
   const def = promptDefaultRaw(prompt);
   while (true) {
     await io.write(renderPromptLine(prompt));
-    const raw = await io.readLine(prompt.type === "secret" ? { secret: true } : undefined);
+    const read = await io.readLine(prompt.type === "secret" ? { secret: true } : undefined);
+    // End of input answers like a blank line; a prompt that would ask again fails instead.
+    const raw = read ?? "";
+    const retry = (issue: string): void => {
+      if (read === undefined) throw missingAnswer(prompt);
+      io.writeError(issue);
+    };
     if (raw === "" && canOmitAnswer(prompt)) return undefined;
     if (raw === "" && prompt.validate?.valueType !== undefined && prompt.default !== undefined) {
       const result = validateTypedAnswer(prompt, prompt.default);
       if (result.ok) return result.value;
-      io.writeError(`Invalid value: ${result.issue}. Please try again.\n`);
+      retry(`Invalid value: ${result.issue}. Please try again.\n`);
       continue;
     }
     const effective = raw === "" && def.hasDefault ? def.raw : raw;
@@ -210,14 +216,14 @@ export const runInteractivePrompt = async (
       if (prompt.type === "multiselect") {
         const bounds = enforceMultiSelectBounds(prompt, 0);
         if (bounds.ok) return [];
-        io.writeError(`Invalid value: ${bounds.issue}. Please try again.\n`);
+        retry(`Invalid value: ${bounds.issue}. Please try again.\n`);
         continue;
       }
-      io.writeError("Value is required. Please try again.\n");
+      retry("Value is required. Please try again.\n");
       continue;
     }
     const result = await coerceAnswer(prompt, effective, cwd);
     if (result.ok) return result.value;
-    io.writeError(`Invalid value: ${result.issue}. Please try again.\n`);
+    retry(`Invalid value: ${result.issue}. Please try again.\n`);
   }
 };

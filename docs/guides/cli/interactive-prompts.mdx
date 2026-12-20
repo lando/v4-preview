@@ -36,3 +36,5 @@ The prompt message lives on the panel's border title. Standalone decision confir
 ## Validation and cancellation
 
 A value that fails the recipe constraint re-prompts in place with the validation message shown inline. In non-interactive paths the same failure is a tagged error carrying the `--answer` remediation. Ctrl-C or Esc cancels the prompt, restores the terminal, and aborts the command.
+
+With line input, a blank line accepts an offered default, and the last answer doesn't need a trailing newline. When stdin runs out, each remaining prompt takes what a blank line would give it. A prompt that would ask again instead stops the command with an error that names it, so a script that pipes too few answers fails fast rather than looping.

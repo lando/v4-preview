@@ -1,7 +1,7 @@
 import { resolve } from "node:path";
 import { activeRendererMode } from "@lando/engine/runtime/cli-options";
 import { makeSnapshotBoundary } from "@lando/managed-file/snapshot-boundary";
-import { RecipeMissingAnswerError } from "@lando/sdk/errors";
+import { InteractionRequiredError, RecipeMissingAnswerError } from "@lando/sdk/errors";
 import type { PromptBatchOptions, RecipeManifest, RecipePrompt, RecipePromptChoice } from "@lando/sdk/schema";
 import type { ConfigTranslatorShape } from "@lando/sdk/services";
 import { Effect } from "effect";
@@ -53,10 +53,21 @@ const resolveRecipeSelection = async (
   if (options.nonInteractive === true || interaction === undefined || options.yes === true) {
     return "empty";
   }
-  const collected = await interaction.promptAll([buildRecipeSelectPrompt()], {
-    cwd: options.cwd,
-    mode: "interactive",
-  });
+  const collected = await interaction
+    .promptAll([buildRecipeSelectPrompt()], {
+      cwd: options.cwd,
+      mode: "interactive",
+    })
+    .catch((cause: unknown) => {
+      if (!(cause instanceof InteractionRequiredError) || cause.promptName !== RECIPE_SELECT_PROMPT)
+        throw cause;
+      throw new InteractionRequiredError({
+        message: "No recipe was chosen before input ended.",
+        promptName: "recipe",
+        remediation:
+          "Choose a recipe with --recipe <id>. Supply recipe answers via --answer or --answers, or use --yes to accept defaults.",
+      });
+    });
   const picked = collected[RECIPE_SELECT_PROMPT];
   return typeof picked === "string" ? picked : (sortedRecipeCatalog()[0]?.id ?? "empty");
 };
