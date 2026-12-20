@@ -238,12 +238,12 @@ test("an over-budget document can leave only the truncation flag after projectio
   );
   const io = await dispatch(specFor(write), { resultFormat: "json", projectResultKeys: ["done"] });
 
-  expect(parseEnvelope(io.stdout())).toMatchObject({
+  const envelope = parseEnvelope(io.stdout());
+  expect(envelope).toMatchObject({
     ok: true,
-    result: { done: true },
     output: { chunks: [], truncated: true },
   });
-  expect(parseEnvelope(io.stdout()).result).toEqual({ done: true });
+  expect(envelope.result).toEqual({ done: true });
 });
 
 test.each(["json", "ndjson"] as const)(

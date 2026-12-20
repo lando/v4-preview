@@ -15,7 +15,7 @@ import {
 type Channel = "stdout" | "stderr";
 type Render = Renderer["Service"];
 type Source = { readonly channel: Channel; readonly kind: "text" | "bytes" };
-type Run = { readonly source: Source; readonly parts: Uint8Array[] };
+type Run = { readonly source: Source; readonly parts: [Uint8Array, ...Uint8Array[]] };
 
 const sources = {
   stdout: { text: { channel: "stdout", kind: "text" }, bytes: { channel: "stdout", kind: "bytes" } },
@@ -24,9 +24,8 @@ const sources = {
 const encoder = new TextEncoder();
 const decoder = new TextDecoder("utf-8", { ignoreBOM: true });
 
-const joinedBytes = (parts: readonly Uint8Array[]): Uint8Array => {
-  const [first] = parts;
-  if (parts.length === 1 && first !== undefined) return first;
+const joinedBytes = (parts: Readonly<Run["parts"]>): Uint8Array => {
+  if (parts.length === 1) return parts[0];
   const bytes = new Uint8Array(parts.reduce((size, part) => size + part.length, 0));
   let offset = 0;
   for (const part of parts) {
@@ -135,7 +134,6 @@ const makeOwner = Effect.fnUntraced(function* (route: RunOutputRoute) {
       Effect.flatMap((exit) => Deferred.done(receipt, exit)),
       Effect.andThen(Effect.sync(() => void pending.delete(cancel))),
     );
-    // Admission and tracking are one synchronous step, separate from delivery.
     const admitted = yield* Effect.sync(() => {
       pending.add(cancel);
       if (Queue.offerUnsafe(queue, entry)) return true;

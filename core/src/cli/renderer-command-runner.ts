@@ -242,13 +242,6 @@ export const runCommandInScope = <A, E, R, RE>(
     Effect.withErrorReporting({ defectsOnly: true }),
   );
   let finishStream: Effect.Effect<void> = Effect.void;
-  const runCommand = (route: RunOutputRoute) =>
-    Effect.useSpan("CommandLifecycle.run", (span) =>
-      withStageParent(
-        withRunOutputOwner(commandEffect, route).pipe(Effect.ensuring(Effect.suspend(() => finishStream))),
-        span,
-      ),
-    );
   const concludeRun = Effect.fnUntraced(function* (
     commandExit: Exit.Exit<CompletedCommandResult<A>, unknown>,
   ): Effect.fn.Return<CommandRun<A>, unknown, R | Renderer | RedactionService> {
@@ -292,7 +285,12 @@ export const runCommandInScope = <A, E, R, RE>(
         : routing.stdout === "frames"
           ? { kind: "frames", sinks: runSinks }
           : { kind: routing.stdout };
-    const run = runCommand(route);
+    const run = Effect.useSpan("CommandLifecycle.run", (span) =>
+      withStageParent(
+        withRunOutputOwner(commandEffect, route).pipe(Effect.ensuring(Effect.suspend(() => finishStream))),
+        span,
+      ),
+    );
     if (invocation === undefined) yield* stages.init.end(Exit.void);
     const commandExit =
       invocation === undefined
