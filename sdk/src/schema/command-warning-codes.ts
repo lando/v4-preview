@@ -434,6 +434,18 @@ export const COMMAND_WARNING_CODES = {
     },
     owner: "@lando/engine",
   },
+  LANDO_PROCESS_USER_CHANGED: {
+    summary:
+      "An applied service starts its main process as the realized project user instead of the image's default user.",
+    remediation:
+      "If the command needs a different account, set the service's user: (or the source's user: for a derived worker, or the job's user: for a scheduled job).",
+    context: {
+      service: "Service whose main process identity changed.",
+      from: "Previous process identity source (image).",
+      to: "New project user, as an account name or numeric <uid>:<gid> pair.",
+    },
+    owner: "@lando/engine",
+  },
   LANDO_RAILS_DATABASE_CONFIG: {
     summary:
       "A Rails service's container environment or config/database.yml can send tests to the development database or disconnect Lando database commands from the Rails development database.",
