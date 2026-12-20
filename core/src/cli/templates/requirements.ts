@@ -7,7 +7,7 @@ import {
 } from "@lando/scaffold/template";
 import type { PluginLoadError } from "@lando/sdk/errors";
 import { Effect, Option } from "effect";
-import { makeInteractionPrompter } from "../../interaction/prompter";
+import { makeScopedInteractionPrompter } from "../../interaction/prompter";
 import { pluginAdd } from "../commands/plugin-add";
 import type { PluginGraphRefresh } from "../plugin-graph-refresh";
 import type { ResolvedTemplateApplication } from "./questions";
@@ -63,10 +63,7 @@ export const installTemplatePlugins = Effect.fn("Template.installPlugins")(funct
   missing: ReadonlyArray<string>,
   refresh: typeof PluginGraphRefresh.Service,
 ) {
-  // The trust prompt runs on its own promise, so end it when this command stops.
-  const cancel = new AbortController();
-  yield* Effect.addFinalizer(() => Effect.sync(() => cancel.abort()));
-  const interaction = yield* makeInteractionPrompter(cancel.signal);
+  const interaction = yield* makeScopedInteractionPrompter();
   const installed: Array<{ readonly name: string; readonly version: string }> = [];
   for (const name of missing) {
     const { entry, pluginVersion: version } = yield* pluginAdd({
