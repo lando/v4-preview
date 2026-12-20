@@ -3,7 +3,7 @@ export const repository = "lando/v4-preview";
 export const liveGuides = {
   id: "live-guides",
   label: "Live guides",
-  detail: "Linux smoke tests and eligible changed guides",
+  detail: "Linux smoke tests and changed guides, including PR-deferred scenarios",
 };
 export const workflowPath = ".github/workflows/ci-defer.yml";
 export const runTitle = (number: string | number, sha: string) =>
