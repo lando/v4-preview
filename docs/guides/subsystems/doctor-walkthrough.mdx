@@ -208,7 +208,13 @@ lando doctor --section template-runs
 
 Doctor reports the saved phase and step counts. A `running` phase does not tell you whether the original process is still running. A cleanup warning means the run ended but its journal is still present. Keep the journal and its snapshot files. If you need another project now, create it in a different empty directory.
 
-This section does not resume or undo a run, even with `--fix`. It reports unreadable run journals, unreadable saved template approval files, and warns if it stops before checking every candidate.
+A `template-run-publication-held` warning means Lando cannot verify safe recovery. Keep the destination, staging data, and journal together.
+
+If the run has a saved initial checkpoint, `lando create --inspect-checkpoint <destination>` verifies and lists its captured paths and modes without restoring or exporting files.
+
+A `template-run-export-checkpoint` finding identifies a retained checkpoint from a standalone capture or a completed export-opted-in create. Inspect it to see its recorded scope. Doctor reports approval and writer availability separately. A configured writer remains unverified until export admission. Doctor leaves the checkpoint in place.
+
+An `export-running` journal can remain after a create is interrupted. Inspect the saved initial checkpoint before requesting a managed export. Doctor preserves both the checkpoint and any pending publication data. This section does not resume or undo a run, even with `--fix`. It reports unreadable run journals, unreadable saved template approval files, and warns if it stops before checking every candidate.
 
 ## Inspect leftover snapshot images
 
