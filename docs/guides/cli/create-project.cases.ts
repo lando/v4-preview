@@ -299,6 +299,12 @@ export const cases: readonly GuideCase[] = [
         const { exit, prompts, text } = yield* createInTerminal(fixture, ["\r"]);
         expect(exit, text).toBe(1);
         expect(prompts, text).toBe(1);
+        expect(text).toMatch(/^code: PluginTrustRequiredError\r?$/mu);
+        expect(text).toMatch(/^reason: declined\r?$/mu);
+        expect(text).toContain(
+          `Review ${requiredPlugin}, then retry and approve it, or install it first with \`lando plugin:add ${requiredPlugin} --trust\`.`,
+        );
+        expect(text).not.toContain("lando plugin:trust");
         yield* expectMissing(
           fixture.destination,
           fixture.registry,
@@ -320,9 +326,11 @@ export const cases: readonly GuideCase[] = [
         const first = yield* createInTerminal(fixture, ["y\r"]);
         expect(first.exit, first.text).toBe(1);
         expect(first.prompts, first.text).toBe(1);
-        const messagePrefix = `Required plugin ${requiredPlugin} is installed but did not load: `;
-        const firstMessage = first.text.split(/\r?\n/u).find((line) => line.startsWith(messagePrefix));
-        expect(firstMessage, first.text).toContain("missing.js");
+        const loadFailures = (text: string) =>
+          text.split(/\r?\n/u).filter((line) => line.startsWith(`Failed to import plugin ${requiredPlugin}`));
+        const [firstFailure, ...repeated] = loadFailures(first.text);
+        expect(firstFailure, first.text).toContain("missing.js");
+        expect(repeated, first.text).toEqual([]);
         const registry: unknown = yield* Effect.promise(() => Bun.file(fixture.registry).json());
         expect(registry).toMatchObject({ [requiredPlugin]: { version: pluginVersion } });
         yield* expectMissing(fixture.destination);
@@ -331,14 +339,59 @@ export const cases: readonly GuideCase[] = [
         const retry = yield* createInTerminal(fixture, []);
         expect(retry.exit, retry.text).toBe(1);
         expect(retry.prompts, retry.text).toBe(0);
-        const retryMessage = retry.text.split(/\r?\n/u).find((line) => line.startsWith(messagePrefix));
-        expect(retryMessage).toBe(firstMessage);
+        expect(loadFailures(retry.text), retry.text).toEqual(loadFailures(first.text));
         for (const { text } of [first, retry]) {
+          expect(text.split(/\r?\n/u)).toContain(
+            `Required plugin ${requiredPlugin} is installed but did not load.`,
+          );
           expect(text).toMatch(/^code: TemplateRequirementError\r?$/mu);
           expect(text).toContain(`lando plugin:remove ${requiredPlugin}`);
         }
+        const machineRetry = yield* context.runCli(["create", ...templateArgs, "--format=json"], {
+          env: fixture.env,
+        });
+        expect(machineRetry.exitCode, machineRetry.stdout + machineRetry.stderr).toBe(1);
+        const envelope: unknown = JSON.parse(machineRetry.stdout);
+        expect(envelope, machineRetry.stdout).toMatchObject({
+          error: { _tag: "TemplateRequirementError", cause: { _tag: "PluginLoadError" } },
+        });
         expect(fixture.requests).toEqual(previousRequests);
         yield* expectMissing(fixture.destination);
+      }),
+  },
+  {
+    tags: ["cli", "template", "plugins"],
+    layer: "scenario",
+    platforms: ["linux", "darwin"],
+    id: "required-plugin-checkpoint-policy",
+    reason: "Refuse nested checkpoint output before prompting for or installing a missing plugin.",
+    run: (context) =>
+      Effect.gen(function* () {
+        const fixture = yield* requiredPluginFixture(context);
+        const nested = join(fixture.cwd, "starter", "files", "sub");
+        const license = join(fixture.destination, "LICENSE");
+        yield* Effect.promise(async () => {
+          await mkdir(nested, { recursive: true });
+          await mkdir(fixture.destination);
+          await Promise.all([
+            writeFile(join(nested, "README"), "Nested output\n"),
+            writeFile(license, "Existing license\n"),
+          ]);
+        });
+        const { exit, prompts, text } = yield* createInTerminal(
+          fixture,
+          [],
+          ["create", ...templateArgs, "--checkpoint-for-export", "--approve-export-file", "LICENSE"],
+        );
+        expect(exit, text).toBe(1);
+        expect(prompts, text).toBe(0);
+        expect(text).toContain(
+          "Checkpoint-approved creation requires new, publicly readable static root files.",
+        );
+        expect(fixture.requests).toEqual([]);
+        expect(yield* Effect.promise(() => readdir(fixture.destination))).toEqual(["LICENSE"]);
+        expect(yield* Effect.promise(() => readFile(license, "utf8"))).toBe("Existing license\n");
+        yield* expectMissing(fixture.registry, join(fixture.pluginsRoot, requiredPlugin, pluginVersion));
       }),
   },
   {
@@ -381,6 +434,7 @@ export const cases: readonly GuideCase[] = [
           ["create", ...templateArgs, "--dry-run"],
           ["templates:validate", ...templateArgs],
           ["create", ...templateArgs, "--no-interactive"],
+          ["create", ...templateArgs, "--interactive", "--no-interactive"],
           ["create", ...templateArgs, "--yes"],
           ["create", ...templateArgs, "--trust"],
         ]) {

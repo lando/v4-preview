@@ -1,10 +1,13 @@
 import { realpath } from "node:fs/promises";
 import { PluginContributionGraph } from "@lando/engine/plugins/contribution-graph";
-import { templateRequirement, validateTemplateChecks } from "@lando/scaffold/template";
+import {
+  TemplateRequirementError,
+  templateRequirement,
+  validateTemplateChecks,
+} from "@lando/scaffold/template";
 import type { PluginLoadError } from "@lando/sdk/errors";
-import { InteractionService } from "@lando/sdk/services";
 import { Effect, Option } from "effect";
-import { makePromiseInteractionPrompter } from "../../interaction/prompter";
+import { makeInteractionPrompter } from "../../interaction/prompter";
 import { pluginAdd } from "../commands/plugin-add";
 import type { PluginGraphRefresh } from "../plugin-graph-refresh";
 import type { ResolvedTemplateApplication } from "./questions";
@@ -12,11 +15,12 @@ import type { ResolvedTemplateApplication } from "./questions";
 export const missingPlugin = (name: string) =>
   templateRequirement(`This template requires plugin ${name}.`, `Run lando plugin:add ${name} and retry.`);
 
-const inactivePlugin = (name: string, failure: PluginLoadError) =>
-  templateRequirement(
-    `Required plugin ${name} is installed but did not load: ${failure.message}`,
-    `${failure.remediation} Or run lando plugin:remove ${name} and retry.`,
-  );
+const inactivePlugin = (name: string, cause: PluginLoadError) =>
+  new TemplateRequirementError({
+    message: `Required plugin ${name} is installed but did not load.`,
+    remediation: `${cause.remediation} Or run lando plugin:remove ${name} and retry.`,
+    cause,
+  });
 
 export const missingTemplatePlugins = Effect.fn("Template.checkRequirements")(function* (
   applications: Iterable<ResolvedTemplateApplication>,
@@ -59,13 +63,16 @@ export const installTemplatePlugins = Effect.fn("Template.installPlugins")(funct
   missing: ReadonlyArray<string>,
   refresh: typeof PluginGraphRefresh.Service,
 ) {
-  const interaction = yield* InteractionService;
+  // The trust prompt runs on its own promise, so end it when this command stops.
+  const cancel = new AbortController();
+  yield* Effect.addFinalizer(() => Effect.sync(() => cancel.abort()));
+  const interaction = yield* makeInteractionPrompter(cancel.signal);
   const installed: Array<{ readonly name: string; readonly version: string }> = [];
   for (const name of missing) {
     const { entry, pluginVersion: version } = yield* pluginAdd({
       spec: name,
       requiredPackage: name,
-      interaction: makePromiseInteractionPrompter(interaction),
+      interaction,
     });
     const path = yield* Effect.tryPromise({
       try: () => realpath(entry),

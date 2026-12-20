@@ -551,9 +551,9 @@ When you run `lando create` in a terminal and a required plugin is missing, Land
 
 After each install, Lando checks that the new plugin is selected and loads before it offers the next one. Once every required plugin is active, it writes the project and lists each plugin it installed, for example `Installed plugin @acme/lando-plugin-search@1.0.0, which this template requires.`
 
-`--dry-run`, `templates:validate`, `--no-interactive`, `--yes`, `--trust`, and runs without a terminal never install plugins. They stop with `TemplateRequirementError` and name the `lando plugin:add` command to run.
+`--dry-run`, `templates:validate`, `--no-interactive`, `--yes`, `--trust`, `--format=json`, and runs without a terminal never install plugins. They stop with `TemplateRequirementError` and name the `lando plugin:add` command to run.
 
-A required plugin that is installed but fails to load also stops the run with `TemplateRequirementError`, whether it was already there or Lando just installed it. The error includes the load failure and how to fix it. You can also remove the plugin with `lando plugin:remove` and run `lando create` again. Plugins you approved stay installed when a later step fails, for example when you decline a second plugin, so the next `lando create` doesn't ask for them again.
+A required plugin that is installed but fails to load also stops the run with `TemplateRequirementError`, whether it was already there or Lando just installed it. The error includes the load failure and how to fix it, and with `--format=json` its `cause` is the `PluginLoadError`. You can also remove the plugin with `lando plugin:remove` and run `lando create` again. Plugins you approved stay installed when a later step fails, for example when you decline a second plugin, so the next `lando create` doesn't ask for them again.
 
 ## Read the destination, not the template directory
 

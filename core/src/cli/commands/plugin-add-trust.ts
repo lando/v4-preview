@@ -9,7 +9,7 @@ export const globalTrustStore: PluginTrustStore = new Set<string>();
 
 const trustRequired = (
   plugin: string,
-  spec: string,
+  options: PluginAddOptions,
   reason: PluginTrustRequiredError["reason"],
   gitCommit?: string,
 ): PluginTrustRequiredError =>
@@ -21,9 +21,11 @@ const trustRequired = (
         ? `Plugin ${plugin} was not installed because you declined to trust it as host code.`
         : `Plugin ${plugin} runs as trusted host code, and Lando cannot ask you to trust it without an interactive terminal.`,
     remediation:
-      gitCommit === undefined
-        ? `Review ${plugin}, then re-run \`lando plugin:add ${spec} --trust\`, or save trust first with \`lando plugin:trust ${plugin}\`.`
-        : `Review ${plugin} at Git commit ${gitCommit}, then repeat the install with --trust. Git approval applies only to this installation.`,
+      gitCommit !== undefined
+        ? `Review ${plugin} at Git commit ${gitCommit}, then repeat the install with --trust. Git approval applies only to this installation.`
+        : options.requiredPackage !== undefined
+          ? `Review ${plugin}, then retry and approve it, or install it first with \`lando plugin:add ${plugin} --trust\`.`
+          : `Review ${plugin}, then re-run \`lando plugin:add ${options.spec} --trust\`, or save trust first with \`lando plugin:trust ${plugin}\`.`,
   });
 
 export const ensureTrust = async (
@@ -57,8 +59,7 @@ export const ensureTrust = async (
     if (persistentStore !== undefined) await Effect.runPromise(persistentStore.trustPlugin(trustName));
     return "flag";
   }
-  if (options.nonInteractive === true)
-    throw trustRequired(trustName, options.spec, "non-interactive", gitCommit);
+  if (options.nonInteractive === true) throw trustRequired(trustName, options, "non-interactive", gitCommit);
   const ok =
     options.prompter === undefined
       ? await (options.interaction ?? makePromiseInteractionPrompter(makeInteractionService())).confirm({
@@ -74,7 +75,7 @@ export const ensureTrust = async (
           spec: options.spec,
           ...(gitCommit === undefined ? {} : { gitCommit }),
         });
-  if (!ok) throw trustRequired(trustName, options.spec, "declined", gitCommit);
+  if (!ok) throw trustRequired(trustName, options, "declined", gitCommit);
   if (gitCommit === undefined) store.add(trustName);
   return "prompt";
 };

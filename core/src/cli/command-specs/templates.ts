@@ -465,6 +465,26 @@ const runTemplate = Effect.fn("Template.create")(function* (
     [root, ...children.values()],
     operation === "validate" || flags["dry-run"] !== true,
   );
+  const files = approvedPaths(flags["approve-export-file"]);
+  const directories = approvedPaths(flags["approve-export-empty-directory"]);
+  const approved = new Set([...files, ...directories]);
+  if (
+    withExportCheckpoint &&
+    !dryRun &&
+    (outputs.length === 0 ||
+      outputs.some(
+        ({ action, path, replaced, mode }) =>
+          action !== "copy" ||
+          replaced ||
+          path.includes("/") ||
+          approved.has(path) ||
+          ((mode ?? 0o644) & 0o004) === 0,
+      ))
+  )
+    return yield* templateUsageError(
+      operation,
+      "Checkpoint-approved creation requires new, publicly readable static root files.",
+    );
   const installedPlugins = yield* Effect.gen(function* () {
     const [first] = missing;
     if (first === undefined) return [];
@@ -472,6 +492,7 @@ const runTemplate = Effect.fn("Template.create")(function* (
     if (
       dryRun ||
       !nativePrompt ||
+      flags["no-interactive"] === true ||
       options.mode === "non-interactive" ||
       options.yes ||
       flags.trust === true ||
@@ -487,25 +508,6 @@ const runTemplate = Effect.fn("Template.create")(function* (
       return plugin === undefined
         ? yield* publish(destination, outputs)
         : yield* publishPluginFiles(destination, plugin);
-
-    const files = approvedPaths(flags["approve-export-file"]);
-    const directories = approvedPaths(flags["approve-export-empty-directory"]);
-    const approved = new Set([...files, ...directories]);
-    if (
-      outputs.length === 0 ||
-      outputs.some(
-        ({ action, path, replaced, mode }) =>
-          action !== "copy" ||
-          replaced ||
-          path.includes("/") ||
-          approved.has(path) ||
-          ((mode ?? 0o644) & 0o004) === 0,
-      )
-    )
-      return yield* templateUsageError(
-        operation,
-        "Checkpoint-approved creation requires new, publicly readable static root files.",
-      );
 
     const verifyDestination = Effect.gen(function* () {
       const observed = yield* observeDestination(destination);

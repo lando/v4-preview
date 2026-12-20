@@ -245,7 +245,7 @@ Each planned step has an effective ID: its authored ID, otherwise its one-based 
 
 **Modes.** `target` is checked against the invocation. A new project requires a destination that is missing or empty. `--add` requires `existing` or `either`. A mismatch fails with `TemplateTargetError` naming the flag that selects the other mode.
 
-**Requirements.** `requires.lando` is checked first. Missing `requires.plugins` entries are detected after the plan is built (§23.12), so a template whose plan fails installs nothing. Each entry is a bare registry package name. For each missing entry, an interactive run shows the plugin trust prompt (§9.6) naming the exact resolved version, defaulting to no, installs, and continues. The prompt appears even when the package name already has a session or saved grant, because the template chose the package, not the user. An affirmative answer also authorizes the package's `postinstall`, and the prompt says so. Template consent never grants plugin trust: a run with `--yes` or `--trust`, a non-interactive run, a preview, and validation install nothing and stop with `TemplateRequirementError` and the exact install command. The install refuses a version selector, a Git locator, and an existing install directory for the resolved version. After each install Lando resolves the plugin graph again and requires the installed copy to be selected and its entry to load before it offers the next plugin; that check does not change the plugins the running invocation selected (§9.7). A required plugin that is selected but failed to load is unsatisfied, not missing: the run stops with `TemplateRequirementError` carrying the load failure and its remediation, and offers no install. Installation errors pass through unchanged (§23.16). Installed plugins stay installed when a later phase fails, and a successful result lists each plugin it installed in `messages`.
+**Requirements.** `requires.lando` is checked first. Missing `requires.plugins` entries are detected after the plan is built (§23.12), so a template whose plan fails installs nothing. Each entry is a bare registry package name. For each missing entry, an interactive run shows the plugin trust prompt (§9.6) naming the exact resolved version, defaulting to no, installs, and continues. The prompt appears even when the package name already has a session or saved grant, because the template chose the package, not the user. An affirmative answer also authorizes the package's `postinstall`, and the prompt says so. Template consent never grants plugin trust: a run with `--yes` or `--trust`, a non-interactive run, a preview, and validation install nothing and stop with `TemplateRequirementError` and the exact install command. The install refuses a version selector, a Git locator, and an existing install directory for the resolved version. After each install Lando resolves the plugin graph again and requires the installed copy to be selected and its entry to load before it offers the next plugin; that check does not change the plugins the running invocation selected (§9.7). A required plugin that is selected but failed to load is unsatisfied, not missing: the run stops with `TemplateRequirementError` whose `cause` is the `PluginLoadError` and whose remediation includes that error's, and offers no install. Installation errors pass through unchanged (§23.16). Installed plugins stay installed when a later phase fails, and a successful result lists each plugin it installed in `messages`.
 
 ### 23.11 Consent
 
@@ -277,7 +277,7 @@ Trust reasons mark what reaches past a throwaway container holding a new directo
 3. Check `requires.lando`.
 4. Resolve the mode, destination, and instance and inspect unfinished-run state. Mutating runs recheck the journal and inputs under the canonical app mutation lock before changing the destination.
 5. Resolve answers and values.
-6. Build the `TemplatePlan`: the resolved step list, file inventory with digests, merges, the Lando part preview, environments, and consent items. `--dry-run` and `--describe` stop here. Output that only an upstream generator can produce is reported as unknown.
+6. Build the `TemplatePlan`: the resolved step list, file inventory with digests, merges, the Lando part preview, environments, and consent items. Output that only an upstream generator can produce is reported as unknown. `--dry-run` stops after this phase, failing first when a `requires.plugins` entry is missing (phase 7). `--describe` reports the compiled declarations after phase 2 and plans nothing (§23.2).
 7. Evaluate `detect`, `conflicts`, and `checks`, detect missing `requires.plugins`, validate policy, and report statically known conflicts.
 8. Obtain consent.
 9. Install missing required plugins after their trust prompts (§23.10).
@@ -331,7 +331,7 @@ Telemetry records the source kind (bundled, local, git, npm, archive, plugin, or
 | `contributes.templateChoices` | Choice sources: `{ id, module, summary }` returning bounded choices for a question. |
 | command `templateStepAllowed` | A plugin command descriptor MAY opt in to being called from a `command` step. |
 
-Plugin step kinds and commands run as trusted host code, which is the only way a template causes host work. Every implementation MUST pass the template-step contract suite (§13.1). A step kind MUST report what it will do through `plan`, and MUST NOT run anything in `plan`.
+Plugin step kinds and commands run as trusted host code. Apart from installing a required plugin the user approves (§23.10), they are the only way a template causes host work. Every implementation MUST pass the template-step contract suite (§13.1). A step kind MUST report what it will do through `plan`, and MUST NOT run anything in `plan`.
 
 ### 23.15 Persistence
 
@@ -366,7 +366,7 @@ The snapshot integration must stage ignored paths in Lando’s own write and mer
 | `TemplateStepError` | A step failed; carries step `id`, `kind`, observed exit code, and `rolledBack` |
 | `TemplateRunStateError` | An unfinished run blocks this invocation, or the run lock is held |
 
-Interaction (§8.10), source-store (§12.8), recipe (§8.8), execution (§22.11), provider (§5.7), and host-approval (§7.9) errors pass through unchanged. Cancellation is Effect interruption and follows the failure rule in §23.12.
+Interaction (§8.10), source-store (§12.8), recipe (§8.8), execution (§22.11), provider (§5.7), host-approval (§7.9), and plugin install and trust (§9.6) errors pass through unchanged. Cancellation is Effect interruption and follows the failure rule in §23.12.
 
 ### 23.17 Non-goals
 
