@@ -6,7 +6,6 @@ import { CORE_VERSION } from "@lando/engine/version";
 import { satisfiesRange } from "@lando/landofile/version-constraint";
 import { parseLocalSourceLocator } from "@lando/scaffold/local-source-locator";
 import { TemplateChecks, TemplateRequires, incompatibleLandoVersion } from "@lando/scaffold/template";
-import { mapFailures } from "@lando/sdk/command-result";
 import { sha256Hex } from "@lando/sdk/digest";
 import { CommandInputValidationError, InteractionRequiredError } from "@lando/sdk/errors";
 import { escapeDiagnosticText } from "@lando/sdk/renderer";
@@ -45,12 +44,7 @@ import {
   templateArguments,
   templateUsageError,
 } from "../templates/questions";
-import {
-  type RecordedTemplatePlugin,
-  installTemplatePlugins,
-  missingPlugin,
-  missingTemplatePlugins,
-} from "../templates/requirements";
+import { installTemplatePlugins, missingPlugin, missingTemplatePlugins } from "../templates/requirements";
 import { loadReviewedIndex } from "../templates/reviewed-index";
 import { uiDocumentResult } from "../ui-render";
 
@@ -344,22 +338,6 @@ const resolveDestination = Effect.fnUntraced(function* (
   }
 });
 
-class TemplatePluginContinuationError extends Schema.TaggedError<TemplatePluginContinuationError>()(
-  "TemplatePluginContinuationError",
-  {
-    message: Schema.String,
-    remediation: Schema.String,
-    recordedPlugins: Schema.Array(
-      Schema.Struct({
-        name: Schema.String,
-        version: Schema.String,
-        status: Schema.Literals(["active", "inactive", "unverified"]),
-      }),
-    ),
-    failureCode: Schema.String,
-  },
-) {}
-
 const runTemplate = Effect.fn("Template.create")(function* (
   { ref, tokens, flags, nativePrompt }: ReturnType<typeof request> & { readonly ref: string },
   operation: "create" | "describe" | "validate",
@@ -468,143 +446,127 @@ const runTemplate = Effect.fn("Template.create")(function* (
     },
   );
   const verifyOutput = recovering ? checkOutputPath : undefined;
+  const ordinary = yield* planFiles(root, children, verifyOutput);
+  const plugin = bundledPlugin
+    ? yield* planPluginFiles(root.scopes, ordinary.outputs, undefined, verifyOutput)
+    : undefined;
+  const { steps } = ordinary;
+  const messages =
+    plugin === undefined
+      ? ordinary.messages
+      : [
+          ...ordinary.messages,
+          dryRun
+            ? "After the authored files, Lando will materialize its bundled SDK, compiler and types offline in node_modules/ (ignored by Git); dependency files are not listed."
+            : "After the authored files, Lando materialized its bundled SDK, compiler and types offline in node_modules/ (ignored by Git).",
+        ];
+  const outputs = plugin?.outputs ?? ordinary.outputs;
   const missing = yield* missingTemplatePlugins(
     [root, ...children.values()],
-    operation === "validate" || !dryRun,
+    operation === "validate" || flags["dry-run"] !== true,
   );
   const refresh = yield* Effect.serviceOption(PluginGraphRefresh);
-  const interaction = yield* InteractionService;
   const [firstMissing] = missing;
   if (
     firstMissing !== undefined &&
     (dryRun ||
       !nativePrompt ||
-      flags.yes === true ||
+      options.mode === "non-interactive" ||
+      options.yes ||
       flags.trust === true ||
       Option.isNone(refresh) ||
-      !(yield* interaction.isInteractive))
+      !(yield* (yield* InteractionService).isInteractive))
   )
     return yield* missingPlugin(firstMissing);
-  const recordedPlugins = new Map<string, RecordedTemplatePlugin>();
-  let publicationStarted = false;
-  const apply = Effect.gen(function* () {
-    const ordinary = yield* planFiles(root, children, verifyOutput);
-    const plugin = bundledPlugin
-      ? yield* planPluginFiles(root.scopes, ordinary.outputs, undefined, verifyOutput)
-      : undefined;
-    const { steps } = ordinary;
-    const messages =
-      plugin === undefined
-        ? ordinary.messages
-        : [
-            ...ordinary.messages,
-            dryRun
-              ? "After the authored files, Lando will materialize its bundled SDK, compiler and types offline in node_modules/ (ignored by Git); dependency files are not listed."
-              : "After the authored files, Lando materialized its bundled SDK, compiler and types offline in node_modules/ (ignored by Git).",
-          ];
-    const outputs = plugin?.outputs ?? ordinary.outputs;
-    publicationStarted = !dryRun;
-    const backups = yield* Effect.gen(function* () {
-      if (dryRun) return [];
-      if (!withExportCheckpoint)
-        return plugin === undefined
-          ? yield* publish(destination, outputs)
-          : yield* publishPluginFiles(destination, plugin);
+  const installedPlugins =
+    firstMissing === undefined || Option.isNone(refresh)
+      ? []
+      : yield* installTemplatePlugins(missing, refresh.value);
+  const backups = yield* Effect.gen(function* () {
+    if (dryRun) return [];
+    if (!withExportCheckpoint)
+      return plugin === undefined
+        ? yield* publish(destination, outputs)
+        : yield* publishPluginFiles(destination, plugin);
 
-      const files = approvedPaths(flags["approve-export-file"]);
-      const directories = approvedPaths(flags["approve-export-empty-directory"]);
-      const approved = new Set([...files, ...directories]);
-      if (
-        outputs.length === 0 ||
-        outputs.some(
-          ({ action, path, replaced, mode }) =>
-            action !== "copy" ||
-            replaced ||
-            path.includes("/") ||
-            approved.has(path) ||
-            ((mode ?? 0o644) & 0o004) === 0,
-        )
+    const files = approvedPaths(flags["approve-export-file"]);
+    const directories = approvedPaths(flags["approve-export-empty-directory"]);
+    const approved = new Set([...files, ...directories]);
+    if (
+      outputs.length === 0 ||
+      outputs.some(
+        ({ action, path, replaced, mode }) =>
+          action !== "copy" ||
+          replaced ||
+          path.includes("/") ||
+          approved.has(path) ||
+          ((mode ?? 0o644) & 0o004) === 0,
       )
-        return yield* templateUsageError(
-          operation,
-          "Checkpoint-approved creation requires new, publicly readable static root files.",
-        );
-
-      const verifyDestination = Effect.gen(function* () {
-        const observed = yield* observeDestination(destination);
-        if (
-          destinationIdentity === undefined ||
-          observed.identity === undefined ||
-          !sameDestination(destinationIdentity, observed.identity)
-        )
-          return yield* conflict(destination);
-      });
-      return yield* withTemplateRunJournal(destination, (journal) =>
-        Effect.gen(function* () {
-          yield* verifyDestination;
-          const batches = yield* templateBatches();
-          if ((yield* batches.readJournal(destination)) !== null) return yield* conflict(destination);
-          return yield* journal.runWithExportCheckpoint(
-            files,
-            directories,
-            {
-              mode: "add",
-              templateDigest: sha256Hex(JSON.stringify(identity)),
-              planDigest: sha256Hex(JSON.stringify(outputs.map(({ path, mode }) => [path, mode]))),
-              answerDigest: sha256Hex("[]"),
-            },
-            verifyDestination.pipe(
-              Effect.andThen(publishInPlace(templateBatchRequest(destination, outputs), true, batches)),
-            ),
-          );
-        }),
+    )
+      return yield* templateUsageError(
+        operation,
+        "Checkpoint-approved creation requires new, publicly readable static root files.",
       );
+
+    const verifyDestination = Effect.gen(function* () {
+      const observed = yield* observeDestination(destination);
+      if (
+        destinationIdentity === undefined ||
+        observed.identity === undefined ||
+        !sameDestination(destinationIdentity, observed.identity)
+      )
+        return yield* conflict(destination);
     });
-    return {
-      ...identity,
-      mode,
-      instance,
-      destination,
-      dryRun,
-      ...(ordinary.fragments.length === 0 ? {} : { fragments: ordinary.fragments }),
-      valid: true as const,
-      answers,
-      files: outputs.map(({ path, content, action, replaced }) => ({
-        path,
-        action,
-        digest: sha256Hex(content),
-        replaced: replaced ?? false,
-      })),
-      steps: steps.map(({ id, kind, active }) => ({
-        id,
-        kind,
-        status: !active ? ("skipped" as const) : dryRun ? ("planned" as const) : ("completed" as const),
-      })),
-      messages,
-      backups,
-      started: false as const,
-    };
+    return yield* withTemplateRunJournal(destination, (journal) =>
+      Effect.gen(function* () {
+        yield* verifyDestination;
+        const batches = yield* templateBatches();
+        if ((yield* batches.readJournal(destination)) !== null) return yield* conflict(destination);
+        return yield* journal.runWithExportCheckpoint(
+          files,
+          directories,
+          {
+            mode: "add",
+            templateDigest: sha256Hex(JSON.stringify(identity)),
+            planDigest: sha256Hex(JSON.stringify(outputs.map(({ path, mode }) => [path, mode]))),
+            answerDigest: sha256Hex("[]"),
+          },
+          verifyDestination.pipe(
+            Effect.andThen(publishInPlace(templateBatchRequest(destination, outputs), true, batches)),
+          ),
+        );
+      }),
+    );
   });
-  if (Option.isNone(refresh) || firstMissing === undefined) return yield* apply;
-  return yield* Effect.gen(function* () {
-    const refreshed = yield* installTemplatePlugins(missing, refresh.value, recordedPlugins);
-    return yield* apply.pipe(Effect.provide(refreshed));
-  }).pipe(
-    mapFailures((error) => {
-      if (recordedPlugins.size === 0) return error;
-      const recorded = [...recordedPlugins].map(([name, detail]) => ({ name, ...detail }));
-      const inactive = recorded.filter(({ status }) => status !== "active").map(({ name }) => name);
-      return new TemplatePluginContinuationError({
-        message: `${publicationStarted ? "Project publication did not complete" : "The project was not created"}: ${error.message} Plugins installed: ${recorded.map(({ name, version, status }) => `${name}@${version} (${status})`).join(", ")}.`,
-        remediation:
-          inactive.length === 0
-            ? `${Predicate.hasProperty(error, "remediation") && typeof error.remediation === "string" ? `${error.remediation} ` : ""}Installed plugins stay installed, so running lando create again does not reinstall them.`
-            : `Run lando doctor to see why ${inactive.join(", ")} did not load, then run lando plugin:remove ${inactive.join(" ")} and retry.`,
-        recordedPlugins: recorded,
-        failureCode: error._tag,
-      });
-    }),
-  );
+  return {
+    ...identity,
+    mode,
+    instance,
+    destination,
+    dryRun,
+    ...(ordinary.fragments.length === 0 ? {} : { fragments: ordinary.fragments }),
+    valid: true as const,
+    answers,
+    files: outputs.map(({ path, content, action, replaced }) => ({
+      path,
+      action,
+      digest: sha256Hex(content),
+      replaced: replaced ?? false,
+    })),
+    steps: steps.map(({ id, kind, active }) => ({
+      id,
+      kind,
+      status: !active ? ("skipped" as const) : dryRun ? ("planned" as const) : ("completed" as const),
+    })),
+    messages: [
+      ...installedPlugins.map(
+        ({ name, version }) => `Installed plugin ${name}@${version}, which this template requires.`,
+      ),
+      ...messages,
+    ],
+    backups,
+    started: false as const,
+  };
 });
 
 function render(result: typeof ResultSchema.Type) {

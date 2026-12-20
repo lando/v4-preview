@@ -110,16 +110,16 @@ const packumentFor = (packageName: string, bytes: Uint8Array, version = "1.2.3")
   },
 });
 
-const pluginPackageJson = (name: string, version: string, landoPlugin: Record<string, unknown> = {}) =>
+const pluginPackageJson = (name: string, version: string, scripts?: Readonly<Record<string, string>>) =>
   JSON.stringify({
     name,
     version,
+    scripts,
     landoPlugin: {
       name,
       version,
       api: 4,
       entry: "index.js",
-      ...landoPlugin,
     },
   });
 
@@ -202,13 +202,10 @@ test("required template package rejects a staged manifest that disagrees with it
   expect(await exists(join(pluginsRoot, "registry.json"))).toBe(false);
 });
 
-test("required template package refuses lifecycle declarations before publication", async () => {
+test("required template package with postinstall refuses noninteractive installation", async () => {
   const spec = "@fixture/template-required";
   const source = await sourceFixture(spec, "1.2.3", {
-    "package.json": JSON.stringify({
-      ...JSON.parse(pluginPackageJson(spec, "1.2.3")),
-      scripts: { preinstall: "echo fixture" },
-    }),
+    "package.json": pluginPackageJson(spec, "1.2.3", { postinstall: "echo fixture" }),
     "index.js": "export {};\n",
   });
   const exit = await Effect.runPromiseExit(
@@ -217,119 +214,60 @@ test("required template package refuses lifecycle declarations before publicatio
     ),
   );
   expect(failureError(exit)).toMatchObject({
-    _tag: "NotImplementedError",
-    message: "A required template plugin declares an install lifecycle script.",
+    _tag: "PluginTrustRequiredError",
+    reason: "non-interactive",
   });
   expect(await exists(join(pluginsRoot, spec, "1.2.3"))).toBe(false);
   expect(await exists(join(pluginsRoot, "registry.json"))).toBe(false);
 });
 
-test
-  .skipIf(process.platform === "win32")
-  .each(["approve", "decline", "failed activation", "preview", "noninteractive", "second decline"] as const)(
-  "native create required plugin: %s",
-  async (mode) => {
-    const readOnly = mode === "preview" || mode === "noninteractive";
+test.each([
+  { lifecycle: "postinstall", scripts: { postinstall: "echo fixture" }, expectedSpawns: [["install"]] },
+  {
+    lifecycle: "only prepare/preinstall",
+    scripts: { prepare: "echo fixture", preinstall: "echo fixture" },
+    expectedSpawns: [],
+  },
+])(
+  "required template package with $lifecycle installs after approval",
+  async ({ scripts, expectedSpawns }) => {
     const spec = "@fixture/template-required";
-    const second = "@fixture/template-second";
-    const starter = join(userDataRoot, "starter");
-    await mkdir(join(starter, "files"), { recursive: true });
-    await writeFile(
-      join(starter, "template.yml"),
-      `id: starter
-title: Starter
-description: Offline required plugin
-version: 1.0.0
-requires:
-  plugins: ${JSON.stringify(mode === "second decline" ? [spec, second] : [spec])}
-`,
+    const source = await sourceFixture(spec, "1.2.3", {
+      "package.json": pluginPackageJson(spec, "1.2.3", scripts),
+      "index.js": "export {};\n",
+    });
+    const prompts: string[] = [];
+    const spawns: (readonly string[])[] = [];
+    const interaction: InteractionPrompter = {
+      promptAll: async () => ({}),
+      confirm: async ({ message }) => {
+        prompts.push(message);
+        return true;
+      },
+      select: async () => {
+        throw new Error("unexpected select");
+      },
+    };
+    const result = await Effect.runPromise(
+      pluginAdd({ ...source, spec, requiredPackage: spec, interaction, trustStore: new Set<string>() }).pipe(
+        Effect.provideService(
+          ProcessRunner,
+          processRunnerFor(({ args }) =>
+            Effect.sync(() => {
+              spawns.push(args);
+              return { exitCode: 0 };
+            }),
+          ),
+        ),
+        Effect.provide(pluginAddLayer(userDataRoot)),
+      ),
     );
-    await writeFile(join(starter, "files/README"), "created");
-    const bytes = await makeNpmTarball({
-      "package.json": pluginPackageJson(spec, "1.2.3", {
-        entry: mode === "failed activation" ? "missing.js" : undefined,
-      }),
-    });
-    const secondBytes = await makeNpmTarball({
-      "package.json": pluginPackageJson(second, "1.2.3", { entry: undefined }),
-    });
-    const child = join(userDataRoot, "invocation.ts");
-    await writeFile(
-      child,
-      `
-import { runCli } from ${JSON.stringify(new URL("../../src/cli/run.ts", import.meta.url).pathname)};
-import { processInvocationContext } from ${JSON.stringify(new URL("../../src/runtime/invocation-context.ts", import.meta.url).pathname)};
-await runCli({
-  argv: ${JSON.stringify(["create", "./starter", "destination", ...(mode === "preview" ? ["--dry-run"] : mode === "noninteractive" ? ["--no-interactive"] : [])])},
-  rootUrl: ${JSON.stringify(new URL("../../bin/lando.ts", import.meta.url).href)},
-  context: {
-    ...processInvocationContext(),
-    requiredPluginRegistry: {
-      registryFor: () => "https://registry.example/",
-      packument: async (name) => {
-        await Bun.write("registry-request", name);
-        if (name === ${JSON.stringify(second)}) return ${JSON.stringify(packumentFor(second, secondBytes))};
-        if (name !== ${JSON.stringify(spec)}) throw new Error("Unexpected offline package");
-        return ${JSON.stringify(packumentFor(spec, bytes))};
-      },
-      tarball: async ({ dist }) => dist.tarball.includes("template-second") ? Buffer.from(${JSON.stringify(Buffer.from(secondBytes).toString("base64"))}, "base64") : Buffer.from(${JSON.stringify(Buffer.from(bytes).toString("base64"))}, "base64"),
-    },
+    expect(prompts).toEqual([expect.stringContaining(`${spec}@1.2.3`)]);
+    if ("postinstall" in scripts) expect(prompts[0]).toContain("postinstall");
+    expect(spawns).toEqual([...expectedSpawns]);
+    expect(result.trustSource).toBe("prompt");
+    expect(await exists(join(pluginsRoot, spec, "1.2.3", "package.json"))).toBe(true);
   },
-});
-`,
-    );
-    let output = "";
-    let prompts = 0;
-    const proc = Bun.spawn([process.execPath, child], {
-      cwd: userDataRoot,
-      env: {
-        ...process.env,
-        TERM: "xterm",
-        LANDO_NO_OPENTUI_PROMPTS: "1",
-        LANDO_USER_CACHE_ROOT: join(userDataRoot, "cache"),
-        LANDO_USER_CONF_ROOT: join(userDataRoot, "conf"),
-        LANDO_USER_DATA_ROOT: userDataRoot,
-      },
-      signal: AbortSignal.timeout(25_000),
-      terminal: {
-        cols: 100,
-        rows: 30,
-        data: (terminal, data) => {
-          output += new TextDecoder().decode(data);
-          if ((output.match(/Trust this plugin for the current Lando session\?/gu)?.length ?? 0) > prompts) {
-            prompts++;
-            terminal.write(mode === "decline" || (mode === "second decline" && prompts === 2) ? "\r" : "y\r");
-          }
-        },
-      },
-    });
-    try {
-      const exit = await proc.exited;
-      const approved = mode === "approve";
-      expect(prompts, output).toBe(readOnly ? 0 : mode === "second decline" ? 2 : 1);
-      expect(await exists(join(userDataRoot, "registry-request"))).toBe(!readOnly);
-      expect(exit, output).toBe(approved ? 0 : 1);
-      expect(await exists(join(userDataRoot, "destination", "README"))).toBe(approved);
-      expect(await exists(join(pluginsRoot, "registry.json"))).toBe(!readOnly && mode !== "decline");
-      if (!readOnly) expect(output).toContain(`Plugin ${spec}@1.2.3 will run as TRUSTED HOST CODE`);
-      if (mode === "second decline") {
-        const registry = await readFile(join(pluginsRoot, "registry.json"), "utf8");
-        expect(registry).toContain(spec);
-        expect(registry).not.toContain(second);
-      }
-      if (mode === "failed activation" || mode === "second decline") {
-        expect(output).toContain("The project was not created.");
-        expect(output).toContain(`${spec}@1.2.3 (${mode === "failed activation" ? "inactive" : "active"})`);
-        expect(output).toContain("lando plugin:remove");
-        expect(output).not.toContain(`${second}@1.2.3 (active)`);
-      }
-    } finally {
-      proc.terminal?.close();
-      if (proc.exitCode === null) proc.kill("SIGKILL");
-      await proc.exited;
-    }
-  },
-  30_000,
 );
 
 const failureError = (exit: Exit.Exit<unknown, unknown>): unknown => {

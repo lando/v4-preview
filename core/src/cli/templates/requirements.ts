@@ -1,23 +1,21 @@
 import { realpath } from "node:fs/promises";
-import {
-  type LoadedPluginContribution,
-  PluginContributionGraph,
-} from "@lando/engine/plugins/contribution-graph";
+import { PluginContributionGraph } from "@lando/engine/plugins/contribution-graph";
 import { templateRequirement, validateTemplateChecks } from "@lando/scaffold/template";
+import type { PluginLoadError } from "@lando/sdk/errors";
 import { InteractionService } from "@lando/sdk/services";
-import { Context, Effect, Option } from "effect";
+import { Effect, Option } from "effect";
 import { makePromiseInteractionPrompter } from "../../interaction/prompter";
 import { pluginAdd } from "../commands/plugin-add";
-import type { PluginGraphRefresh, PluginGraphServices } from "../plugin-graph-refresh";
+import type { PluginGraphRefresh } from "../plugin-graph-refresh";
 import type { ResolvedTemplateApplication } from "./questions";
 
 export const missingPlugin = (name: string) =>
   templateRequirement(`This template requires plugin ${name}.`, `Run lando plugin:add ${name} and retry.`);
 
-const inactivePlugin = (plugin: LoadedPluginContribution) =>
+const inactivePlugin = (name: string, failure: PluginLoadError) =>
   templateRequirement(
-    `Required plugin ${plugin.manifest.name} is installed but did not load${plugin.loadFailure === undefined ? "." : `: ${plugin.loadFailure.message}`}`,
-    `Run lando doctor for details, or run lando plugin:remove ${plugin.manifest.name} and retry.`,
+    `Required plugin ${name} is installed but did not load: ${failure.message}`,
+    `${failure.remediation} Or run lando plugin:remove ${name} and retry.`,
   );
 
 export const missingTemplatePlugins = Effect.fn("Template.checkRequirements")(function* (
@@ -35,7 +33,8 @@ export const missingTemplatePlugins = Effect.fn("Template.checkRequirements")(fu
   if (Option.isSome(graph)) {
     for (const plugin of graph.value.plugins) {
       if (!required.has(plugin.manifest.name)) continue;
-      if (plugin.loadFailure !== undefined) return yield* inactivePlugin(plugin);
+      if (plugin.loadFailure !== undefined)
+        return yield* inactivePlugin(plugin.manifest.name, plugin.loadFailure);
       required.delete(plugin.manifest.name);
     }
   }
@@ -46,50 +45,43 @@ export const missingTemplatePlugins = Effect.fn("Template.checkRequirements")(fu
   return [...required];
 });
 
-export type RecordedTemplatePlugin = {
-  readonly version: string;
-  readonly status: "active" | "inactive" | "unverified";
-};
+const unselectedPlugin = (name: string, version: string) =>
+  templateRequirement(
+    `Plugin ${name}@${version} was installed, but Lando did not select it.`,
+    `A plugin with the same name from another scope, such as the app's own plugins, may take precedence. Resolve that, or run lando plugin:remove ${name}, then retry.`,
+  );
 
 /**
- * Installs each missing required plugin after its trust prompt and returns the refreshed plugin
- * services, failing unless every installed copy is the one the refreshed graph loaded.
+ * Installs each missing required plugin after its trust prompt and checks that a fresh plugin graph
+ * selects and loads the installed copy before the next one is offered.
  */
 export const installTemplatePlugins = Effect.fn("Template.installPlugins")(function* (
   missing: ReadonlyArray<string>,
   refresh: typeof PluginGraphRefresh.Service,
-  recorded: Map<string, RecordedTemplatePlugin>,
 ) {
   const interaction = yield* InteractionService;
-  const installed = new Map<string, { readonly version: string; readonly path: string }>();
-  let refreshed: Context.Context<PluginGraphServices> | undefined;
+  const installed: Array<{ readonly name: string; readonly version: string }> = [];
   for (const name of missing) {
-    const result = yield* pluginAdd({
+    const { entry, pluginVersion: version } = yield* pluginAdd({
       spec: name,
       requiredPackage: name,
       interaction: makePromiseInteractionPrompter(interaction),
     });
-    recorded.set(name, { version: result.pluginVersion, status: "unverified" });
-    const packageRoot = result.entry;
     const path = yield* Effect.tryPromise({
-      try: () => realpath(packageRoot),
-      catch: () => missingPlugin(name),
+      try: () => realpath(entry),
+      catch: () => unselectedPlugin(name, version),
     });
-    installed.set(name, { version: result.pluginVersion, path });
-    refreshed = yield* refresh.refresh;
-    const graph = Context.get(refreshed, PluginContributionGraph);
-    for (const [plugin, identity] of installed) {
-      const loaded = graph.plugins.find(
-        (candidate) =>
-          candidate.manifest.name === plugin &&
-          candidate.manifest.version === identity.version &&
-          candidate.source === "user" &&
-          candidate.packageRoot?.canonical === identity.path,
-      );
-      const active = loaded !== undefined && loaded.loadFailure === undefined;
-      recorded.set(plugin, { version: identity.version, status: active ? "active" : "inactive" });
-      if (!active) return yield* loaded === undefined ? missingPlugin(plugin) : inactivePlugin(loaded);
-    }
+    const graph = yield* refresh.refresh;
+    const loaded = graph.plugins.find(
+      (candidate) =>
+        candidate.manifest.name === name &&
+        candidate.manifest.version === version &&
+        candidate.source === "user" &&
+        candidate.packageRoot?.canonical === path,
+    );
+    if (loaded === undefined) return yield* unselectedPlugin(name, version);
+    if (loaded.loadFailure !== undefined) return yield* inactivePlugin(name, loaded.loadFailure);
+    installed.push({ name, version });
   }
-  return refreshed ?? Context.empty();
+  return installed;
 });

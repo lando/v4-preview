@@ -245,7 +245,7 @@ Each planned step has an effective ID: its authored ID, otherwise its one-based 
 
 **Modes.** `target` is checked against the invocation. A new project requires a destination that is missing or empty. `--add` requires `existing` or `either`. A mismatch fails with `TemplateTargetError` naming the flag that selects the other mode.
 
-**Requirements.** `requires.lando` is checked first. For each missing `requires.plugins` entry, an interactive run shows the plugin trust prompt (§9.6), installs, and continues; a non-interactive run stops with `TemplateRequirementError` and the exact install command.
+**Requirements.** `requires.lando` is checked first. Missing `requires.plugins` entries are detected after the plan is built (§23.12), so a template whose plan fails installs nothing. Each entry is a bare registry package name. For each missing entry, an interactive run shows the plugin trust prompt (§9.6) naming the exact resolved version, defaulting to no, installs, and continues. The prompt appears even when the package name already has a session or saved grant, because the template chose the package, not the user. An affirmative answer also authorizes the package's `postinstall`, and the prompt says so. Template consent never grants plugin trust: a run with `--yes` or `--trust`, a non-interactive run, a preview, and validation install nothing and stop with `TemplateRequirementError` and the exact install command. The install refuses a version selector, a Git locator, and an existing install directory for the resolved version. After each install Lando resolves the plugin graph again and requires the installed copy to be selected and its entry to load before it offers the next plugin; that check does not change the plugins the running invocation selected (§9.7). A required plugin that is selected but failed to load is unsatisfied, not missing: the run stops with `TemplateRequirementError` carrying the load failure and its remediation, and offers no install. Installation errors pass through unchanged (§23.16). Installed plugins stay installed when a later phase fails, and a successful result lists each plugin it installed in `messages`.
 
 ### 23.11 Consent
 
@@ -274,15 +274,16 @@ Trust reasons mark what reaches past a throwaway container holding a new directo
 
 1. Resolve the locator and acquire the source in one source session.
 2. Compile the manifest with its parent and required templates.
-3. Check `requires`.
+3. Check `requires.lando`.
 4. Resolve the mode, destination, and instance and inspect unfinished-run state. Mutating runs recheck the journal and inputs under the canonical app mutation lock before changing the destination.
 5. Resolve answers and values.
 6. Build the `TemplatePlan`: the resolved step list, file inventory with digests, merges, the Lando part preview, environments, and consent items. `--dry-run` and `--describe` stop here. Output that only an upstream generator can produce is reported as unknown.
-7. Evaluate `detect`, `conflicts`, and `checks`, validate policy, and report statically known conflicts.
+7. Evaluate `detect`, `conflicts`, and `checks`, detect missing `requires.plugins`, validate policy, and report statically known conflicts.
 8. Obtain consent.
-9. Verify the runtime when a step needs one.
-10. Execute the steps.
-11. Remove the journal and snapshot, release the lock, and return the result.
+9. Install missing required plugins after their trust prompts (§23.10).
+10. Verify the runtime when a step needs one.
+11. Execute the steps.
+12. Remove the journal and snapshot, release the lock, and return the result.
 
 **Snapshots.** Steps work on the real destination. Before the first step and before each later step, Lando records a checkpoint of the destination in a private repository outside the project, using the bundled git implementation with the destination as its work tree. It MUST NOT read or write the project's own `.git`, index, or configuration, and it does not require the project to use git or to be clean. A checkpoint holds the files the project's ignore rules do not exclude, plus any ignored file Lando itself writes or merges into, stored privately with its mode. The journal records file modes and empty directories, which the repository does not. Nested repositories and ignored paths that steps change, such as dependency folders, are not captured. A verified managed rollback names those paths in `notRestored`.
 

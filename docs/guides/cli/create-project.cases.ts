@@ -1,6 +1,6 @@
 import { expect } from "bun:test";
 import { chmod, mkdir, readFile, readdir, realpath, rm, stat, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import type { ScenarioContext } from "@lando/core/testing";
 import { layer as eventLayer } from "@lando/engine/services/event-service";
 import { withTemplateRunJournal } from "@lando/engine/template-run/journal";
@@ -8,9 +8,10 @@ import { makeLandoPaths } from "@lando/paths";
 import { sha256Hex } from "@lando/sdk/digest";
 import { appIdentityKey } from "@lando/sdk/schema";
 import { PathsService } from "@lando/sdk/services";
+import { makeMintingCertificateAuthority } from "@lando/sdk/test";
 import { layerAt } from "@lando/state-store";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
-import { Effect, Layer, Schema } from "effect";
+import { Effect, Layer, Redacted, Schema } from "effect";
 import type { GuideCase } from "../../../scripts/guides/guide-case.ts";
 
 async function createGitTemplate(root: string): Promise<string> {
@@ -54,6 +55,166 @@ questions:
 const expectMissing = (...paths: readonly string[]) =>
   Effect.promise(async () => {
     for (const path of paths) await expect(stat(path)).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
+const lando = resolve(import.meta.dirname, "../../../core/bin/lando.ts");
+const requiredPlugin = "@fixture/template-required";
+const secondPlugin = "@fixture/template-second";
+const pluginVersion = "1.2.3";
+const trustQuestion = "Trust this plugin for the current Lando session?";
+const installedPluginMessage = `Installed plugin ${requiredPlugin}@${pluginVersion}, which this template requires.`;
+const templateMessage = "Starter files are ready.";
+
+type RegistryPlugin = {
+  readonly name: string;
+  readonly entry?: string;
+  readonly postinstall?: string;
+};
+
+const requiredPluginFixture = Effect.fnUntraced(function* (
+  { testDir }: ScenarioContext,
+  plugins: readonly RegistryPlugin[] = [{ name: requiredPlugin }],
+) {
+  const starter = join(testDir, "starter");
+  yield* Effect.promise(async () => {
+    await mkdir(join(starter, "files"), { recursive: true });
+    await Promise.all([
+      writeFile(
+        join(starter, "template.yml"),
+        `id: starter
+title: Starter
+description: Create a project with required plugins.
+version: 1.0.0
+requires:
+  plugins: ${JSON.stringify(plugins.map(({ name }) => name))}
+steps:
+  - files: {}
+  - message: ${templateMessage}
+`,
+      ),
+      writeFile(join(starter, "files", "README"), "created\n"),
+    ]);
+  });
+  const packages = new Map<string, { readonly archive: Blob; readonly integrity: string }>(
+    yield* Effect.promise(() =>
+      Promise.all(
+        plugins.map(async ({ name, entry = "index.js", postinstall }) => {
+          const archive = await new Bun.Archive(
+            {
+              "package/package.json": JSON.stringify({
+                name,
+                version: pluginVersion,
+                landoPlugin: { name, version: pluginVersion, api: 4, entry },
+                ...(postinstall === undefined ? {} : { scripts: { postinstall } }),
+              }),
+              "package/index.js": "export {};\n",
+            },
+            { compress: "gzip" },
+          ).blob();
+          const integrity = `sha512-${new Bun.CryptoHasher("sha512").update(await archive.arrayBuffer()).digest("base64")}`;
+          return [`/${name}`, { archive, integrity }] as const;
+        }),
+      ),
+    ),
+  );
+  const leaf = yield* makeMintingCertificateAuthority().issueCert({ cn: "127.0.0.1", sans: ["127.0.0.1"] });
+  const caPath = join(testDir, "registry-ca.pem");
+  yield* Effect.promise(() => writeFile(caPath, leaf.root.certificate));
+  const requests: string[] = [];
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    tls: { cert: leaf.certificate, key: Redacted.value(leaf.privateKey) },
+    fetch: (request) => {
+      const url = new URL(request.url);
+      const path = decodeURIComponent(url.pathname);
+      requests.push(path);
+      const archive = path.endsWith(".tgz");
+      const pkg = packages.get(archive ? path.slice(0, -4) : path);
+      if (pkg === undefined) return new Response(null, { status: 404 });
+      if (archive) return new Response(pkg.archive);
+      return Response.json({
+        "dist-tags": { latest: pluginVersion },
+        versions: {
+          [pluginVersion]: { dist: { tarball: `${url.origin}${path}.tgz`, integrity: pkg.integrity } },
+        },
+      });
+    },
+  });
+  yield* Effect.addFinalizer(() => Effect.sync(() => server.stop(true)));
+  const dataRoot = join(testDir, "data");
+  const env = {
+    PATH: process.env.PATH,
+    TERM: "xterm",
+    LANDO_NO_OPENTUI_PROMPTS: "1",
+    LANDO_USER_CONF_ROOT: join(testDir, "conf"),
+    LANDO_USER_DATA_ROOT: dataRoot,
+    LANDO_USER_CACHE_ROOT: join(testDir, "cache"),
+    LANDO_SYSTEM_PLUGIN_ROOT: join(testDir, "system-plugins"),
+    NPM_CONFIG_REGISTRY: server.url.href,
+    NPM_CONFIG_USERCONFIG: join(testDir, "absent.npmrc"),
+    LANDO_NETWORK_CA_CERTS: JSON.stringify([caPath]),
+  };
+  const pluginsRoot = join(dataRoot, "plugins");
+  return {
+    cwd: testDir,
+    env,
+    requests,
+    pluginsRoot,
+    registry: join(pluginsRoot, "registry.json"),
+    destination: join(testDir, "destination"),
+  };
+});
+
+const templateArgs = ["./starter", "destination"] as const;
+
+const createInTerminal = (
+  { cwd, env }: { readonly cwd: string; readonly env: Readonly<Record<string, string | undefined>> },
+  answers: readonly ("y\r" | "\r")[],
+  args: readonly string[] = ["create", ...templateArgs],
+) =>
+  Effect.promise(async () => {
+    let output = "";
+    let prompts = 0;
+    const decoder = new TextDecoder();
+    const drained = Promise.withResolvers<void>();
+    const child = Bun.spawn({
+      cmd: [process.execPath, "--no-env-file", lando, "--renderer=plain", ...args],
+      cwd,
+      env,
+      terminal: {
+        cols: 160,
+        rows: 30,
+        data: (terminal, chunk) => {
+          output += decoder.decode(chunk, { stream: true });
+          const count = Bun.stripANSI(output).split(trustQuestion).length - 1;
+          while (prompts < count) {
+            terminal.write(answers[prompts] ?? "\r");
+            prompts++;
+          }
+        },
+        exit: () => drained.resolve(),
+      },
+    });
+    const timedOut = Promise.withResolvers<"timeout">();
+    const deadline = setTimeout(() => timedOut.resolve("timeout"), 20_000);
+    try {
+      const exit = await Promise.race([
+        Promise.all([child.exited, drained.promise]).then(([code]) => code),
+        timedOut.promise,
+      ]);
+      const text = Bun.stripANSI(output + decoder.decode());
+      if (exit === "timeout") throw new Error(`Template CLI timed out (${args.join(" ")}):\n${text}`);
+      return { exit, prompts, text };
+    } finally {
+      clearTimeout(deadline);
+      if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+      try {
+        await child.exited;
+      } finally {
+        child.terminal?.close();
+      }
+    }
   });
 
 const starterManifest = `id: starter
@@ -105,6 +266,197 @@ const prepareStarter = Effect.fnUntraced(function* (
 });
 
 export const cases: readonly GuideCase[] = [
+  {
+    tags: ["cli", "template", "plugins"],
+    layer: "scenario",
+    platforms: ["linux", "darwin"],
+    id: "required-plugin-approve",
+    reason: "Approve the named plugin in a terminal and create the project only after installation.",
+    run: (context) =>
+      Effect.gen(function* () {
+        const fixture = yield* requiredPluginFixture(context);
+        const { exit, prompts, text } = yield* createInTerminal(fixture, ["y\r"]);
+        expect(exit, text).toBe(0);
+        expect(prompts, text).toBe(1);
+        expect(text).toContain(`Plugin ${requiredPlugin}@${pluginVersion} will run as TRUSTED HOST CODE`);
+        expect(text.replaceAll("\r\n", "\n")).toContain(`${installedPluginMessage}\n${templateMessage}`);
+        expect(yield* Effect.promise(() => Bun.file(join(fixture.destination, "README")).text())).toBe(
+          "created\n",
+        );
+        const registry: unknown = yield* Effect.promise(() => Bun.file(fixture.registry).json());
+        expect(registry).toMatchObject({ [requiredPlugin]: { version: pluginVersion } });
+      }),
+  },
+  {
+    tags: ["cli", "template", "plugins"],
+    layer: "scenario",
+    platforms: ["linux", "darwin"],
+    id: "required-plugin-decline",
+    reason: "Reject the install and leave the project untouched when the user takes the default No.",
+    run: (context) =>
+      Effect.gen(function* () {
+        const fixture = yield* requiredPluginFixture(context);
+        const { exit, prompts, text } = yield* createInTerminal(fixture, ["\r"]);
+        expect(exit, text).toBe(1);
+        expect(prompts, text).toBe(1);
+        yield* expectMissing(
+          fixture.destination,
+          fixture.registry,
+          join(fixture.pluginsRoot, requiredPlugin, pluginVersion),
+        );
+      }),
+  },
+  {
+    tags: ["cli", "template", "plugins"],
+    layer: "scenario",
+    platforms: ["linux", "darwin"],
+    id: "required-plugin-inactive-retry",
+    reason: "Report a failed activation and refuse a retry without prompting or fetching again.",
+    run: (context) =>
+      Effect.gen(function* () {
+        const fixture = yield* requiredPluginFixture(context, [
+          { name: requiredPlugin, entry: "missing.js" },
+        ]);
+        const first = yield* createInTerminal(fixture, ["y\r"]);
+        expect(first.exit, first.text).toBe(1);
+        expect(first.prompts, first.text).toBe(1);
+        const messagePrefix = `Required plugin ${requiredPlugin} is installed but did not load: `;
+        const firstMessage = first.text.split(/\r?\n/u).find((line) => line.startsWith(messagePrefix));
+        expect(firstMessage, first.text).toContain("missing.js");
+        const registry: unknown = yield* Effect.promise(() => Bun.file(fixture.registry).json());
+        expect(registry).toMatchObject({ [requiredPlugin]: { version: pluginVersion } });
+        yield* expectMissing(fixture.destination);
+
+        const previousRequests = [...fixture.requests];
+        const retry = yield* createInTerminal(fixture, []);
+        expect(retry.exit, retry.text).toBe(1);
+        expect(retry.prompts, retry.text).toBe(0);
+        const retryMessage = retry.text.split(/\r?\n/u).find((line) => line.startsWith(messagePrefix));
+        expect(retryMessage).toBe(firstMessage);
+        for (const { text } of [first, retry]) {
+          expect(text).toMatch(/^code: TemplateRequirementError\r?$/mu);
+          expect(text).toContain(`lando plugin:remove ${requiredPlugin}`);
+        }
+        expect(fixture.requests).toEqual(previousRequests);
+        yield* expectMissing(fixture.destination);
+      }),
+  },
+  {
+    tags: ["cli", "template", "plugins"],
+    layer: "scenario",
+    platforms: ["linux", "darwin"],
+    id: "required-plugin-plan-failure",
+    reason: "Report an invalid file expression before prompting for or downloading a missing plugin.",
+    run: (context) =>
+      Effect.gen(function* () {
+        const fixture = yield* requiredPluginFixture(context);
+        yield* Effect.promise(() =>
+          writeFile(join(fixture.cwd, "starter", "files", "broken.txt.tmpl"), "{{ if }}\n"),
+        );
+
+        const { exit, prompts, text } = yield* createInTerminal(fixture, []);
+        expect(exit, text).toBe(1);
+        expect(prompts, text).toBe(0);
+        expect(text).toMatch(/^code: TemplateManifestError\r?$/mu);
+        expect(text).toContain("Cannot compile broken.txt.tmpl");
+        expect(fixture.requests).toEqual([]);
+        yield* expectMissing(
+          fixture.destination,
+          fixture.registry,
+          join(fixture.pluginsRoot, requiredPlugin, pluginVersion),
+        );
+      }),
+  },
+  {
+    tags: ["cli", "template", "plugins"],
+    layer: "scenario",
+    platforms: ["linux", "darwin"],
+    id: "required-plugin-no-install",
+    reason: "Preview, validation, and prompt-bypassing flags refuse missing plugins without registry access.",
+    timeout: 120_000,
+    run: (context) =>
+      Effect.gen(function* () {
+        const fixture = yield* requiredPluginFixture(context);
+        for (const args of [
+          ["create", ...templateArgs, "--dry-run"],
+          ["templates:validate", ...templateArgs],
+          ["create", ...templateArgs, "--no-interactive"],
+          ["create", ...templateArgs, "--yes"],
+          ["create", ...templateArgs, "--trust"],
+        ]) {
+          const { exit, prompts, text } = yield* createInTerminal(fixture, [], args);
+          expect(exit, `${args.join(" ")}:\n${text}`).toBe(1);
+          expect(prompts, `${args.join(" ")}:\n${text}`).toBe(0);
+          expect(text).toContain(`lando plugin:add ${requiredPlugin}`);
+          const { exitCode, stdout } = yield* context.runCli([...args, "--format=json"], {
+            env: fixture.env,
+          });
+          expect(exitCode, stdout).toBe(1);
+          const result: unknown = JSON.parse(stdout);
+          expect(result).toMatchObject({
+            error: {
+              _tag: "TemplateRequirementError",
+              message: `This template requires plugin ${requiredPlugin}.`,
+              remediation: `Run lando plugin:add ${requiredPlugin} and retry.`,
+            },
+          });
+          expect(fixture.requests).toEqual([]);
+          yield* expectMissing(
+            fixture.destination,
+            fixture.registry,
+            join(fixture.pluginsRoot, requiredPlugin, pluginVersion),
+          );
+        }
+      }),
+  },
+  {
+    tags: ["cli", "template", "plugins"],
+    layer: "scenario",
+    platforms: ["linux", "darwin"],
+    id: "required-plugin-second-decline",
+    reason: "Keep the first plugin installed and report the second plugin's trust refusal.",
+    run: (context) =>
+      Effect.gen(function* () {
+        const fixture = yield* requiredPluginFixture(context, [
+          { name: requiredPlugin },
+          { name: secondPlugin },
+        ]);
+        const { exit, prompts, text } = yield* createInTerminal(fixture, ["y\r", "\r"]);
+        expect(exit, text).toBe(1);
+        expect(prompts, text).toBe(2);
+        expect(text).toContain(`Plugin ${secondPlugin}@${pluginVersion} will run as TRUSTED HOST CODE`);
+        expect(text).toMatch(/^code: PluginTrustRequiredError\r?$/mu);
+        expect(text.split(/\r?\n/u)).toContain(`plugin: ${secondPlugin}`);
+        expect(text).toMatch(/^reason: declined\r?$/mu);
+        const registry: unknown = yield* Effect.promise(() => Bun.file(fixture.registry).json());
+        expect(registry).toMatchObject({ [requiredPlugin]: { version: pluginVersion } });
+        expect(registry).not.toHaveProperty([secondPlugin]);
+        yield* expectMissing(fixture.destination, join(fixture.pluginsRoot, secondPlugin, pluginVersion));
+      }),
+  },
+  {
+    tags: ["cli", "template", "plugins"],
+    layer: "scenario",
+    platforms: ["linux", "darwin"],
+    id: "required-plugin-postinstall",
+    reason: "Warn about postinstall before approval and keep the script's output in the installed package.",
+    run: (context) =>
+      Effect.gen(function* () {
+        const fixture = yield* requiredPluginFixture(context, [
+          { name: requiredPlugin, postinstall: "echo ran > postinstall-ran" },
+        ]);
+        const { exit, prompts, text } = yield* createInTerminal(fixture, ["y\r"]);
+        expect(exit, text).toBe(0);
+        expect(prompts, text).toBe(1);
+        expect(text).toContain("starting with its postinstall script");
+        expect(text.replaceAll("\r\n", "\n")).toContain(`${installedPluginMessage}\n${templateMessage}`);
+        const marker = join(fixture.pluginsRoot, requiredPlugin, pluginVersion, "postinstall-ran");
+        expect(yield* Effect.promise(() => Bun.file(marker).text())).toBe("ran\n");
+        expect(yield* Effect.promise(() => Bun.file(join(fixture.destination, "README")).text())).toBe(
+          "created\n",
+        );
+      }),
+  },
   {
     id: "template-project-context",
     reason: "Preview and validate a missing destination without reading from the working directory.",
