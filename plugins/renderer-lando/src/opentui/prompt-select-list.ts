@@ -40,11 +40,7 @@ export const addSelectList = <R extends RendererLike>(
   extraChromeRows: () => number = () => 0,
 ): PromptDisposer => {
   const choices = request.choices ?? request.prompt.choices ?? [];
-  const defaultRaw =
-    request.initialRaw ??
-    request.defaultRaw ??
-    (request.prompt.default === undefined ? undefined : String(request.prompt.default));
-  let state = createSelectFilterState(choices, defaultRaw, request.omittable === true);
+  let state = createSelectFilterState(choices, request.selected?.[0], request.omittable === true);
   const catalog = state.catalog;
   const panelCols = () => selectPanelWidth(renderer, hasPreview ? SELECT_PREVIEW_LAYOUT.PANEL_MAX : 72);
   let previewChoice: string | undefined;

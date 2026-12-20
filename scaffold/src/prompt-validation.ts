@@ -81,6 +81,18 @@ const choiceValue = (choice: RecipePromptChoice): string | number | boolean =>
 export const choiceLabel = (choice: RecipePromptChoice): string =>
   typeof choice === "object" ? (choice.label ?? String(choice.value)) : String(choice);
 
+/** The choice a token names. Values and labels take precedence over 1-based indices, including numeric values. */
+export const choiceIndex = (choices: ReadonlyArray<RecipePromptChoice>, raw: string): number | undefined => {
+  const trimmed = raw.trim();
+  const named = choices.findIndex(
+    (choice) => String(choiceValue(choice)) === trimmed || choiceLabel(choice) === trimmed,
+  );
+  if (named >= 0) return named;
+  if (!/^\d+$/.test(trimmed)) return undefined;
+  const index = Number(trimmed) - 1;
+  return index >= 0 && index < choices.length ? index : undefined;
+};
+
 export const resolveSelection = (
   prompt: RecipePrompt,
   raw: string,
@@ -88,18 +100,12 @@ export const resolveSelection = (
   const choices = prompt.choices ?? [];
   if (choices.length === 0) return { ok: false, issue: "select prompt requires choices" };
   const trimmed = raw.trim();
-  // Values and labels take precedence over 1-based indices, including numeric values.
-  for (const choice of choices) {
-    const value = choiceValue(choice);
-    if (String(value) === trimmed || choiceLabel(choice) === trimmed) return { ok: true, value };
-  }
-  if (/^\d+$/.test(trimmed)) {
-    const picked = choices[Number(trimmed) - 1];
-    return picked === undefined
-      ? { ok: false, issue: `selection index ${trimmed} is out of range` }
-      : { ok: true, value: choiceValue(picked) };
-  }
-  return { ok: false, issue: `no choice matches "${trimmed}"` };
+  const index = choiceIndex(choices, trimmed);
+  const picked = index === undefined ? undefined : choices[index];
+  if (picked !== undefined) return { ok: true, value: choiceValue(picked) };
+  return /^\d+$/.test(trimmed)
+    ? { ok: false, issue: `selection index ${trimmed} is out of range` }
+    : { ok: false, issue: `no choice matches "${trimmed}"` };
 };
 
 export const resolveMultiSelection = (prompt: RecipePrompt, raw: string): CoerceResult => {

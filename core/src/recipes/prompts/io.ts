@@ -51,7 +51,7 @@ export interface PromptIO {
   /** Write to the user-visible prompt transcript on stderr. */
   readonly write: (chunk: PromptIOWriteChunk) => void | Promise<void>;
   /** Write to the diagnostic surface (stderr-equivalent) — validation messages, banners. */
-  readonly writeError: (chunk: PromptIOWriteChunk) => void;
+  readonly writeError: (chunk: PromptIOWriteChunk) => void | Promise<void>;
   /** True when the user-facing transcript is a real terminal. */
   readonly isTTY: boolean;
 }
