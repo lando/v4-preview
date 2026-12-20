@@ -19,6 +19,7 @@ export interface ChildOutputPolicy {
     output: { readonly stdout: string; readonly stderr: string },
   ) => Effect.Effect<void, ProcessExecError>;
   readonly collect: (channel: CommandOutputChunk["_tag"], chunk: string) => void;
+  readonly markTruncated: () => void;
   readonly output: () => CommandOutput | undefined;
   readonly check: Effect.Effect<void, ProcessExecError>;
 }
@@ -85,6 +86,9 @@ export const makeChildOutputPolicy = (
       retained.bytes += size;
       retained.chunks.set(entry, size);
       chunks.add(entry);
+    },
+    markTruncated: () => {
+      truncated = true;
     },
     output: () => (chunks.size === 0 && !truncated ? undefined : { chunks: [...chunks], truncated }),
   };

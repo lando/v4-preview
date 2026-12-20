@@ -50,6 +50,7 @@ export const labeledOutputLine = (label: FramedMetadata, line: string, timestamp
 };
 
 interface Channel {
+  readonly provenance: Provenance;
   readonly frame: FramedMetadata;
   readonly live: LiveChannel;
 }
@@ -68,7 +69,10 @@ const earliest = (left: number | undefined, right: number | undefined): number |
  * `finish`; every path that produces output must run it so held construction
  * is released and the timer scope is closed.
  */
-export const makeStreamFrameSink = Effect.fnUntraced(function* (format: CommandResultFormat) {
+export const makeStreamFrameSink = Effect.fnUntraced(function* (
+  format: CommandResultFormat,
+  deliver: (body: Effect.Effect<void>) => Effect.Effect<void> = (body) => body,
+) {
   const renderer = yield* Renderer;
   const redaction = yield* RedactionService;
   const sourceEnv = (yield* RendererHost)?.env ?? process.env;
@@ -100,7 +104,7 @@ export const makeStreamFrameSink = Effect.fnUntraced(function* (format: CommandR
     ...(frame.source === undefined ? {} : { source: redactor.redactString(frame.source) }),
   });
 
-  const newChannel = (frame: StreamFrameSinkFrame): Channel => {
+  const newChannel = (provenance: Provenance, frame: StreamFrameSinkFrame): Channel => {
     const common = { payloadValues: values, timeBound };
     let live: LiveChannel;
     if (frame.kind === "record") {
@@ -117,7 +121,7 @@ export const makeStreamFrameSink = Effect.fnUntraced(function* (format: CommandR
       // Interactive text output stays a raw value-only passthrough.
       live = createLiveChannel({ kind: "bytes", redactor: bodyRedactor, raw: true, ...common });
     }
-    return { frame: metadataFor(frame), live };
+    return { provenance, frame: metadataFor(frame), live };
   };
 
   const encodeFrame = (channel: Channel, chunk: string) => {
@@ -176,7 +180,8 @@ export const makeStreamFrameSink = Effect.fnUntraced(function* (format: CommandR
   });
 
   const delay = makeLiveHoldTimer({
-    lock,
+    // Wait for the terminal before locking channel state: prompt barriers use the same channel lock.
+    lock: { withPermits: (permits) => (body) => deliver(lock.withPermits(permits)(body)) },
     scope: timerScope,
     refreshNow,
     now: () => nowMs,
@@ -214,7 +219,7 @@ export const makeStreamFrameSink = Effect.fnUntraced(function* (format: CommandR
     }
     let channel = channels.get(key);
     if (channel === undefined) {
-      channel = newChannel(frame);
+      channel = newChannel(provenance, frame);
       channels.set(key, channel);
     }
     if (frame.kind === "record") {
@@ -266,6 +271,12 @@ export const makeStreamFrameSink = Effect.fnUntraced(function* (format: CommandR
     StreamFrameSink.of({ emit: (frame) => emit(provenance, frame) });
   return {
     sink: sinkFor("native"),
+    discardNativeTail: serialized(
+      Effect.sync(() => {
+        // The missing suffix may have completed a held value. Do not flush it at finish.
+        for (const [key, channel] of channels) if (channel.provenance === "native") channels.delete(key);
+      }),
+    ),
     runOutput: {
       payload: {
         ...sinkFor("run"),
@@ -282,7 +293,7 @@ export const makeStreamFrameSink = Effect.fnUntraced(function* (format: CommandR
       },
       document: sinkFor("document"),
     },
-    finish,
+    finish: () => deliver(finish()),
   };
 });
 

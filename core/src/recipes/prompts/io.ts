@@ -13,26 +13,6 @@ import { PromptCancelledError } from "./driver";
 /** Captured write stream payload. Either a string or a raw byte buffer. */
 export type PromptIOWriteChunk = string;
 
-// Reject a pending read with PromptCancelledError when `signal` aborts, so the
-// caller's `finally` (raw-mode restore) runs; the underlying read is abandoned
-// (JS reads cannot be force-cancelled). The abort listener is always removed.
-const raceAbort = async <T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> => {
-  if (signal === undefined) return promise;
-  if (signal.aborted) throw new PromptCancelledError("Prompt aborted.");
-  let onAbort: (() => void) | undefined;
-  const aborted = new Promise<never>((_, reject) => {
-    onAbort = () => {
-      reject(new PromptCancelledError("Prompt aborted."));
-    };
-    signal.addEventListener("abort", onAbort, { once: true });
-  });
-  try {
-    return await Promise.race([promise, aborted]);
-  } finally {
-    if (onAbort !== undefined) signal.removeEventListener("abort", onAbort);
-  }
-};
-
 /** Reader options applied per `readLine` invocation. */
 export interface PromptReadOptions {
   /**
@@ -248,8 +228,8 @@ export const createStdioPromptIO = (options: StdioPromptIOOptions = {}): PromptI
         return await reader.readSecretLine(signal);
       } finally {
         stdin.setRawMode(wasRaw);
-        // Raw mode did not echo the Enter that ended the line.
-        stderr.write("\n");
+        // Raw mode did not echo Enter.
+        if (signal?.aborted !== true) await writePromptToStream(stderr, "\n");
       }
     }
     return reader.readLine(signal);
@@ -257,12 +237,15 @@ export const createStdioPromptIO = (options: StdioPromptIOOptions = {}): PromptI
 
   return {
     readLine,
-    write: (chunk) => raceAbort(writePromptToStream(stderr, chunk), signal),
-    writeError: (chunk) => {
-      stderr.write(chunk);
-    },
+    write: writeChrome,
+    writeError: writeChrome,
     isTTY,
   };
+
+  async function writeChrome(chunk: string): Promise<void> {
+    if (signal?.aborted === true) throw new PromptCancelledError("Prompt aborted.");
+    await writePromptToStream(stderr, chunk);
+  }
 };
 
 /** A `PromptIO` implementation that pulls scripted answers from memory. */

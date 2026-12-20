@@ -28,7 +28,11 @@ export type RunOutputRoute =
   | { readonly kind: "human" }
   | { readonly kind: "report" }
   | { readonly kind: "frames"; readonly sinks: RunFrameSinks }
-  | { readonly kind: "envelope"; readonly collect: ChildOutputPolicy["collect"] };
+  | {
+      readonly kind: "envelope";
+      readonly collect: ChildOutputPolicy["collect"];
+      readonly markTruncated: ChildOutputPolicy["markTruncated"];
+    };
 
 interface RunFrameSinks {
   readonly payload: StreamFrameSinkShape & { readonly barrier: (channel: Channel) => Effect.Effect<void> };
