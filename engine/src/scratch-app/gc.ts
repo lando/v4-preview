@@ -12,7 +12,7 @@ import { scratchGcCandidates } from "./gc-candidates.ts";
 import { isCanonicalScratchId, scratchIdForInstanceRoot } from "./identity.ts";
 import type { makeScratchLifecycleLock } from "./lifecycle-lock.ts";
 import { ScratchRegistry } from "./registry.ts";
-import { ScratchResourceScanner } from "./scanner.ts";
+import { ScratchResourceScanner, type SkippedScratchVolume } from "./scanner.ts";
 
 const directoryScratchIds = (base: string, accept: (id: string) => boolean) =>
   Effect.tryPromise({
@@ -91,6 +91,7 @@ export const makeScratchGc = Effect.fnUntraced(function* (services: {
     if (options?.prune !== true) return { inspected, candidates, reaped: [], errors: [] };
     const reaped: string[] = [];
     const errors: string[] = [];
+    const skipped: SkippedScratchVolume[] = [];
     // One built-image sweep after every reap, not one per scratch id.
     yield* withBuiltImageCleanupBatch(
       Effect.gen(function* () {
@@ -104,21 +105,22 @@ export const makeScratchGc = Effect.fnUntraced(function* (services: {
             .withLock(
               { id, instanceRoot },
               Effect.gen(function* () {
-                if (!(yield* candidatesNow).candidates.includes(id)) return false;
+                if (!(yield* candidatesNow).candidates.includes(id))
+                  return { finalized: false, skipped: [] as ReadonlyArray<SkippedScratchVolume> };
                 // Desired cache may miss after a frame bump; reap recovers the applied plan first.
                 const plan = yield* services.readCachedPlan(planCache);
-                yield* services.reap({
+                return yield* services.reap({
                   id,
                   instanceRoot,
                   reason: "gc",
                   ...(plan === undefined ? {} : { plan }),
                 });
-                return true;
               }),
             )
             .pipe(Effect.result);
           if (result._tag === "Success") {
-            if (result.success) reaped.push(id);
+            if (result.success.finalized) reaped.push(id);
+            else skipped.push(...result.success.skipped);
           } else errors.push(`${id}: ${result.failure.message}`);
         }
       }),
@@ -127,6 +129,12 @@ export const makeScratchGc = Effect.fnUntraced(function* (services: {
       Effect.provideService(StateStore, stateStore),
       Effect.provideService(RuntimeProviderRegistry, providers),
     );
-    return { inspected, candidates, reaped, errors };
+    return {
+      inspected,
+      candidates,
+      reaped,
+      errors,
+      ...(skipped.length === 0 ? {} : { skipped }),
+    };
   });
 });

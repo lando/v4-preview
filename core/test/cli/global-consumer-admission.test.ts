@@ -190,7 +190,7 @@ const scratchLayerFor = async (
     Layer.succeed(
       RuntimeProviderRegistry,
       makeTestRuntimeProviderRegistry({
-        ...registry,
+        base: registry,
         select: (target) =>
           registry.select(target).pipe(
             Effect.map((provider) => ({
@@ -351,7 +351,7 @@ test("selected restart rechecks policy after its pre-restart hook before stoppin
         Effect.provideService(
           RuntimeProviderRegistry,
           makeTestRuntimeProviderRegistry({
-            ...registry,
+            base: registry,
             resolveAppliedPlan: (root) =>
               root === f.plan.root ? Effect.succeed(f.plan) : registry.resolveAppliedPlan(root),
             appliedPlansFor: (root, options) =>
@@ -888,7 +888,9 @@ test("a completed sibling activation invalidates the earlier consumer scan befor
     const releaseActivation = Deferred.makeUnsafe<void>();
     let pause = true;
     const guarded = makeTestRuntimeProviderRegistry({
-      ...registry,
+      base: registry,
+      // Pause only the policy scan. Activation must still be able to read its own receipt.
+      readAppliedPlanStrict: registry.readAppliedPlanStrict,
       appliedStateInventory: () =>
         Effect.suspend(() => {
           const plans = [...new Map(f.harness.applyCalls.map((call) => [call.plan.id, call.plan])).values()];
@@ -957,7 +959,7 @@ test("policy cleanup keeps its claim until completion and refuses sibling enable
     const resume = Deferred.makeUnsafe<void>();
     let intercept = true;
     const guarded = makeTestRuntimeProviderRegistry({
-      ...registry,
+      base: registry,
       select: (target) =>
         registry.select(target).pipe(
           Effect.map((provider) => ({

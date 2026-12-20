@@ -291,10 +291,10 @@ For breakpoints, map the checkout to its own path on the `appserver` service, no
 
 ## Destroy the app
 
-This removes containers and networks. Add `--volumes` only if you also want to delete the WordPress site and database. The plugin checkout stays on the host.
+This removes containers and networks. Omit `--keep-data` only if you also want to delete the WordPress site and database. The plugin checkout stays on the host.
 
 ```sh
-lando destroy -y
+lando destroy --keep-data
 ```
 
 ## Next

@@ -573,7 +573,7 @@ Otherwise, pnpm falls back to its own settings. Yarn keeps its own cache in
 the service home.
 
 The shared cache survives rebuilds and ordinary `lando destroy` runs.
-`lando destroy --purge-caches` destroys the current app and can remove its
+`lando destroy --keep-data --purge-caches` tears down the app but keeps its data volumes. It can remove its
 other shared caches too, even those another app created. Lando skips volumes
 that another container still references, even if that container is stopped.
 After a purge, apps may need to download packages again.
@@ -1039,6 +1039,28 @@ installs no package manager into it, and adds no `lando npm`, `lando yarn`, or
 [`globals`](#install-global-npm-packages), then declare the tooling you want
 in the Landofile.
 
+Without `command:`, Lando runs its keep-alive in place of the image's
+`ENTRYPOINT`, so a tool image whose entrypoint runs a program, such as
+`cypress/included` with `cypress run`, still stays up for `lando exec` and
+tooling. A `command:` you set runs through the image's entrypoint as usual. To
+start the keep-alive through an entrypoint of your own, set `entrypoint:`.
+
+  <Scenario id="tool-image-keep-alive" render={false} reason="Lando's keep-alive runs without the custom image's entrypoint, and an authored entrypoint still receives it">
+    <Step name="keep-alive-runs-directly">
+      <UseFixture name="node-tool-image" />
+      <Verify command={`lando info --create-config --jq '.result.services[] | select(.service == "e2e") | .createConfig | [.entrypointSource, (.entrypoint | tojson), .command[0]] | join(" ")'`} expect={{ stdout: { regex: "^\\s*plan \\[\\] node\\s*$" } }} />
+      <Verify command="lando info --create-config" expect={{ stdout: { regex: "e2e\\tentrypoint\\tnone\\n" } }} />
+      <Verify command={`lando info --jq '.result.services[] | select(.service == "e2e") | .listenerAuthority.keepAlive'`} expect={{ stdout: { regex: "^\\s*true\\s*$" } }} />
+    </Step>
+    <Step name="authored-entrypoint-receives-keep-alive">
+      <Run command="lando app:config:set services.e2e.entrypoint '[docker-entrypoint.sh]' --type yaml" />
+      <Verify command={`lando info --create-config --jq '.result.services[] | select(.service == "e2e") | .createConfig | [(.entrypoint | join(" ")), .command[0]] | join(" ")'`} expect={{ stdout: { regex: "^\\s*docker-entrypoint[.]sh node\\s*$" } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+    </Step>
+  </Scenario>
+
 Bare `type: node` can't be combined with `image:` or a replacement Compose
 build, and planning fails if you try. Use an explicit Node type with a custom
 image or replacement Compose build, and remove `packageRoot`; Lando rejects it
@@ -1048,6 +1070,7 @@ when your build owns the toolchain.
 
 - [Run a TanStack Start app on Postgres](./node-tanstack-start.mdx) for a full-stack React app with Drizzle and a server function
 - [Run Playwright end-to-end tests against your app](./node-playwright.mdx) for browser tests from an `e2e` service
+- [Run Cypress end-to-end tests against your app](./node-cypress.mdx) for headless and interactive Cypress runs from an `e2e` service
 - [Run a Nuxt app on Node](./node-nuxt.mdx) for a Nuxt dev server on your Lando URL, Vitest, and a production build
 
 </Guide>

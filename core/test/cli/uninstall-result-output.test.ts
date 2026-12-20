@@ -108,8 +108,8 @@ test("a record that names no engine is listed as unwaivable in text and machine 
   const text = formatUninstallResult(result);
   expect(text).toContain("names no engine");
   expect(text).toContain("`--forget-engine` cannot waive it");
-  expect(text).toContain("from /apps/gone run `lando destroy --provider=podman --yes`");
-  expect(text).toContain("`lando destroy --root /apps/gone --provider=podman --yes`");
+  expect(text).toContain("from /apps/gone run `lando destroy --provider=podman --keep-data --yes`");
+  expect(text).toContain("`lando destroy --root /apps/gone --provider=podman --keep-data --yes`");
   const decoded = Schema.decodeUnknownSync(UninstallResultSchema)(JSON.parse(JSON.stringify(result)));
   expect(decoded.unattributableRecords).toEqual(result.unattributableRecords);
 });

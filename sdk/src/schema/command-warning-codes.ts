@@ -292,6 +292,17 @@ export const COMMAND_WARNING_CODES = {
     },
     owner: "@lando/engine",
   },
+  LANDO_EXEC_CONTAINER_ENDED: {
+    summary:
+      "The container run an exec belonged to ended while the command was running, so the kernel killed the command with it.",
+    remediation:
+      "Check the service logs with `lando logs -s <service>` to see why the container stopped or restarted.",
+    context: {
+      service: "Service whose container run ended while the command was running.",
+      state: "Container state the provider observed after that run ended.",
+    },
+    owner: "@lando/engine",
+  },
   LANDO_FRAMEWORK_ENV_SHADOWED: {
     summary:
       "A service sets a framework or test-selector variable in its container environment that overrides project or test-runner defaults.",
@@ -484,7 +495,7 @@ export const COMMAND_WARNING_CODES = {
     summary:
       "The router could not update its membership of app networks, so public hostnames may not resolve, or may still resolve, from Lando containers.",
     remediation:
-      "Run `lando doctor` to check the runtime provider, then start an app again to retry. If the same network keeps failing, run `lando destroy` in the folder of the app that owns it, or `lando destroy --root <path>` if that folder is gone.",
+      "Run `lando doctor` to check the runtime provider, then start an app again to retry. If the same network keeps failing, run `lando destroy --keep-data` in the folder of the app that owns it, or `lando destroy --root <path> --keep-data` if that folder is gone.",
     context: {
       owner: "App whose operation triggered the update, or global for a global service operation.",
       networks: "Comma-separated app networks the router could not join, update or leave.",
@@ -574,6 +585,15 @@ export const COMMAND_WARNING_CODES = {
     remediation:
       "Reconnect to the recorded engine and run `lando scratch:gc --prune` to remove verified orphans.",
     context: { scratch: "Scratch app identifier." },
+    owner: "@lando/engine",
+  },
+  LANDO_SCRATCH_VOLUME_RETAINED: {
+    summary: "A scratch app was kept because one of its volumes was replaced during removal.",
+    remediation: "Inspect the replaced volume, then run the command again.",
+    context: {
+      scratch: "Scratch app identifier.",
+      volume: "Native name of the replaced volume.",
+    },
     owner: "@lando/engine",
   },
   LANDO_SCRIPT_INVALID: {

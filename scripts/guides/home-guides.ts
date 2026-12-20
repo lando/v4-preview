@@ -88,6 +88,7 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     feature: "cli-create-project",
     guide: "docs/guides/cli/create-project.mdx",
     sources: [
+      "core/src/cli/command-specs/template-trust.ts",
       "core/src/cli/command-specs/templates.ts",
       "core/src/cli/commands/create.ts",
       "core/src/cli/templates/files.ts",
@@ -97,13 +98,22 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
       "core/src/cli/templates/merges.ts",
       "core/src/cli/templates/git-destination.ts",
       "core/src/cli/templates/git-source.ts",
+      "engine/src/templates/consent-receipts.ts",
+      "core/src/cli/templates/lando-part.ts",
+      "core/src/cli/templates/lando-candidate.ts",
+      "core/src/cli/templates/lando-recipe.ts",
+      "core/src/cli/templates/requirements.ts",
       "scaffold/src/template.ts",
     ],
   },
   {
     feature: "cli-exec",
     guide: "docs/guides/cli/exec.mdx",
-    sources: ["core/src/cli/commands/exec.ts"],
+    sources: [
+      "core/src/cli/commands/exec.ts",
+      "container-runtime/src/exec-launch.ts",
+      "container-runtime/src/podman/exec-transport.ts",
+    ],
   },
   {
     feature: "cli-init-source",
@@ -450,6 +460,15 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
       "plugins/proxy-traefik/src/loopback-forwarder-plist.ts",
       "plugins/proxy-traefik/src/loopback-forwarder-readiness.ts",
       "plugins/proxy-traefik/src/loopback-forwarder-script.ts",
+    ],
+  },
+  {
+    feature: "orphaned-data-root-reclaim",
+    guide: "docs/guides/cli/everyday-commands.mdx",
+    sources: [
+      "engine/src/operations/orphaned-data-roots.ts",
+      "container-runtime/src/data-root-resources.ts",
+      "container-runtime/src/data-root-state.ts",
     ],
   },
   {
@@ -985,6 +1004,20 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     ],
   },
   {
+    feature: "tooling-data-binding",
+    guide: "docs/guides/tooling/flags-and-args.mdx",
+    sources: [
+      "sdk/src/landofile/shell-context.ts",
+      "sdk/src/landofile/shell-insertion.ts",
+      "sdk/src/landofile/lowered-secret.ts",
+      "sdk/src/landofile/shell-dialect.ts",
+      "landofile/src/tooling-shell-binding.ts",
+      "landofile/src/tooling-raw-placement.ts",
+      "engine/src/tooling/task-shape.ts",
+      "engine/src/tooling/step-runner.ts",
+    ],
+  },
+  {
     feature: "unindexed-alias-routing",
     guide: "docs/guides/cli/cache-refresh.mdx",
     sources: [
@@ -993,6 +1026,11 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
       "core/src/cli/routed-alias-policy.ts",
       "core/src/cli/unindexed-alias-route.ts",
     ],
+  },
+  {
+    feature: "user-app-destroy",
+    guide: "docs/guides/tutorial/app-lifecycle.mdx",
+    sources: ["core/src/cli/command-specs/app-destroy.ts"],
   },
   {
     feature: "user-app-info",

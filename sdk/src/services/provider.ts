@@ -37,6 +37,8 @@ import type {
   ArtifactRemovalRequest,
   ArtifactSelector,
   CommandWarning,
+  DataRootResource,
+  DataRootResourceRemoval,
   DoctorResourceNameQuery,
   EngineIdentity,
   FileSyncSessionSpec,
@@ -44,6 +46,7 @@ import type {
   HostPlatform,
   HostProxyBridgeInput,
   HostProxyBridgeResult,
+  LandoCommandWarning,
   LogSource,
   LogSourceId,
   NetworkConfig,
@@ -60,6 +63,7 @@ import type {
   ServiceName,
   ServicePlan,
   ServiceRunObservation,
+  ServiceRunStatus,
   VolumeCreationFact,
   VolumeFilter,
   VolumeIdentity,
@@ -67,6 +71,7 @@ import type {
   VolumeLocator,
   VolumeMountPlan,
   VolumeRef,
+  VolumeRemovalOutcome,
   VolumeRestoreSpec,
   VolumeSnapshotArtifact,
   VolumeSnapshotRef,
@@ -327,9 +332,57 @@ export interface ExecResult {
   readonly stderr: string;
 }
 
-export type ExecChunk =
-  | { readonly kind: "stdout" | "stderr"; readonly chunk: Uint8Array }
-  | { readonly exitCode: number };
+/**
+ * The provider's observation that the container run an exec belonged to ended while the exec was
+ * still attached. `state` is the normalized container state the provider observed after that run
+ * ended; a running, paused, or unknown container is a new run of the same container.
+ */
+export interface ExecContainerEnded {
+  readonly state: ServiceRunStatus;
+}
+
+const execContainerEndedMessage = (service: string, state: ServiceRunStatus): string => {
+  switch (state) {
+    case "running":
+    case "paused":
+    case "unknown":
+      return `The ${service} container restarted while the command was running, so the command was stopped with it.`;
+    case "absent":
+    case "created":
+    case "restarting":
+    case "removing":
+    case "exited":
+    case "dead":
+      return `The ${service} container stopped (${state}) while the command was running, so the command was stopped with it.`;
+    default:
+      return state satisfies never;
+  }
+};
+
+/**
+ * The coded warning an exec-shaped command reports when the provider observed the container's
+ * run end while the command was still attached. `service` is the service whose container ended.
+ */
+export const execContainerEndedWarning = (
+  service: string,
+  containerEnded: ExecContainerEnded,
+): LandoCommandWarning => ({
+  code: "LANDO_EXEC_CONTAINER_ENDED",
+  message: execContainerEndedMessage(service, containerEnded.state),
+  remediation: `Run \`lando logs -s ${service}\` to see why the container stopped or restarted.`,
+  context: { service, state: containerEnded.state },
+});
+
+/**
+ * An observed exec exit. Only exit status 137 (killed with SIGKILL) can carry the provider's proof
+ * that the container run ended; a command killed with SIGKILL inside a running container has no
+ * `containerEnded`.
+ */
+export type ExecExit =
+  | { readonly exitCode: number; readonly containerEnded?: never }
+  | { readonly exitCode: 137; readonly containerEnded: ExecContainerEnded };
+
+export type ExecChunk = { readonly kind: "stdout" | "stderr"; readonly chunk: Uint8Array } | ExecExit;
 
 export const EphemeralBindMount = Schema.Struct({
   source: Schema.NonEmptyString,
@@ -630,6 +683,21 @@ export class RuntimeProvider extends Context.Service<
       options: OwnedResourcesCleanupOptions,
     ) => Effect.Effect<OwnedResourcesCleanupResult, ProviderError>;
     /**
+     * Every container and network on this engine carrying `dev.lando.data-root`, whatever root it
+     * names. Read-only. Never starts the engine. Present exactly when capabilities.dataRootResources.
+     */
+    readonly listDataRootResources?: Effect.Effect<ReadonlyArray<DataRootResource>, ProviderError>;
+    /**
+     * Removes exactly this object. Re-inspects it by id first: gone gives `absent`, another name or
+     * data-root label gives `changed`. Then runs `stillOrphaned`; false gives `changed`. Then stops
+     * and removes a container together with its anonymous volumes, or removes a network. Never
+     * removes a named volume.
+     */
+    readonly removeDataRootResource?: (
+      resource: DataRootResource,
+      stillOrphaned: Effect.Effect<boolean>,
+    ) => Effect.Effect<DataRootResourceRemoval, ProviderError>;
+    /**
      * Inspect the host read-only and propose the host changes setup needs. Never mutates the
      * host, downloads, or prompts. Absent means the provider needs no host changes.
      */
@@ -883,10 +951,14 @@ export class RuntimeProvider extends Context.Service<
       target: ServiceSelector,
       destination: PortablePath,
     ) => Effect.Effect<VolumeInfo, ProviderError>;
+    /**
+     * A missing, replaced, or definitively held volume is an outcome, not a failure.
+     * The caller holds the exclusive physical-volume lock.
+     */
     readonly removeVolume: (
       ref: VolumeRef,
       expectedGeneration: VolumeIdentity["generation"],
-    ) => Effect.Effect<void, ProviderError>;
+    ) => Effect.Effect<VolumeRemovalOutcome, ProviderError>;
     readonly copyToService: (
       target: ExecTarget,
       spec: ServiceCopyInSpec,

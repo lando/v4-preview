@@ -231,7 +231,7 @@ for (const phase of phases) {
           Effect.provideService(
             RuntimeProviderRegistry,
             makeTestRuntimeProviderRegistry({
-              ...harness.runtimeProviderRegistry,
+              base: harness.runtimeProviderRegistry,
               select: () =>
                 Effect.succeed({
                   ...provider,

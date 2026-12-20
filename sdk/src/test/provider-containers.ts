@@ -1,4 +1,4 @@
-import { Clock, DateTime, Effect } from "effect";
+import { Clock, DateTime, Effect, Option } from "effect";
 import {
   HealthcheckTargetUnsupportedError,
   ProviderUnavailableError,
@@ -13,14 +13,18 @@ import {
   type ObservedBringDown,
   type ServiceName,
   type VolumeCreationFact,
+  type VolumeIdentity,
   effectiveReadiness,
+  landoNativeAppSlug,
+  landoServiceContainerName,
   planDataId,
 } from "../schema/index.ts";
-import type {
-  ApplyOptions,
-  RuntimeProviderShape,
-  ServiceRuntimeFields,
-  ServiceSelector,
+import {
+  type ApplyOptions,
+  type RuntimeProviderShape,
+  type ServiceRuntimeFields,
+  type ServiceSelector,
+  VolumeReceipts,
 } from "../services/index.ts";
 import { TEST_PROVIDER_ID } from "./_shared.ts";
 import { orderedServices } from "./provider-service-graph.ts";
@@ -44,6 +48,7 @@ export const makeTestProviderContainers = (options: TestProviderVolumesOptions =
   >();
   // Containers created parked, as the real providers' creation label records it.
   const parkedContainers = new Set<string>();
+  const containerNames = new Map<string, string>();
   let generation = 0;
   const key = (target: ServiceSelector) => JSON.stringify([target.app, target.service]);
   const observe = <C extends { readonly status: "running" | "exited"; readonly containerId: string }>(
@@ -149,6 +154,10 @@ export const makeTestProviderContainers = (options: TestProviderVolumesOptions =
         if (reused === undefined) generation += 1;
         const containerId = reused?.containerId ?? `test-container-${generation}`;
         if (parked) parkedContainers.add(containerId);
+        containerNames.set(
+          containerId,
+          landoServiceContainerName(landoNativeAppSlug(plan), String(service.name)),
+        );
         createdVolumes.push(
           ...volumes.attach({ plan, service, containerId, environment: environments.get(service.name) }),
         );
@@ -197,7 +206,7 @@ export const makeTestProviderContainers = (options: TestProviderVolumesOptions =
     },
   );
   const bringDown: RuntimeProviderShape["bringDown"] = (target, options) =>
-    Effect.sync((): BringDownOutcome => {
+    Effect.gen(function* () {
       const receipts: ContainerBringDownReceipt[] = [];
       for (const [id, container] of containers) {
         if (container.app !== target.app) continue;
@@ -206,21 +215,32 @@ export const makeTestProviderContainers = (options: TestProviderVolumesOptions =
           containers.delete(id);
           volumes.forget(container.containerId);
           parkedContainers.delete(container.containerId);
+          containerNames.delete(container.containerId);
           receipts.push({ ...receipt, action: "removed" });
         } else if (container.status === "running") {
           containers.set(id, { ...container, status: "exited" });
           receipts.push({ ...receipt, action: "stopped" });
         } else receipts.push({ ...receipt, action: "already-stopped" });
       }
-      const data =
+      const removedVolumes: ReadonlyArray<VolumeIdentity> =
         options.containers === "remove" && options.volumes === true
           ? volumes.purge(target.plan === undefined ? target.app : planDataId(target.plan))
-          : 0;
+          : [];
+      const data = removedVolumes.length;
+      const port = yield* Effect.serviceOption(VolumeReceipts);
+      if (Option.isSome(port))
+        yield* Effect.forEach(removedVolumes, (identity) => port.value.settleGone(identity), {
+          discard: true,
+        });
       if (receipts.length === 0 && target.plan === undefined && data === 0)
-        return { kind: "no-op", reason: "no-applied-plan" };
+        return { kind: "no-op", reason: "no-applied-plan" } satisfies BringDownOutcome;
       return options.containers === "remove"
-        ? { kind: "removed", containers: receipts, volumesRemoved: { data, cache: 0 } }
-        : { kind: "stopped", containers: receipts };
+        ? ({
+            kind: "removed",
+            containers: receipts,
+            volumesRemoved: { data, cache: 0 },
+          } satisfies BringDownOutcome)
+        : ({ kind: "stopped", containers: receipts } satisfies BringDownOutcome);
     });
   // The observation only addresses a container: ownership is proven by what the double stored.
   const bringDownObserved: RuntimeProviderShape["bringDownObserved"] = (observed, disposition) =>
@@ -249,12 +269,52 @@ export const makeTestProviderContainers = (options: TestProviderVolumesOptions =
         containers.delete(id);
         volumes.forget(containerId);
         parkedContainers.delete(containerId);
+        containerNames.delete(containerId);
         return Effect.succeed({ service, containerId, action: "removed" });
       }
       if (current.status !== "running")
         return Effect.succeed({ service, containerId, action: "already-stopped" });
       containers.set(id, { ...current, status: "exited" });
       return Effect.succeed({ service, containerId, action: "stopped" });
+    });
+  const listDataRootResources: NonNullable<RuntimeProviderShape["listDataRootResources"]> = Effect.sync(() =>
+    [...containers.values()].flatMap((container) => {
+      const dataRoot = container.labels?.[LANDO_DATA_ROOT_LABEL];
+      if (dataRoot === undefined || dataRoot.length === 0) return [];
+      return [
+        {
+          kind: "container" as const,
+          id: container.containerId,
+          name:
+            containerNames.get(container.containerId) ??
+            `${String(container.app)}--${String(container.service)}`,
+          dataRoot,
+          app: String(container.app),
+          service: String(container.service),
+          running: container.status === "running",
+        },
+      ];
+    }),
+  );
+  const removeDataRootResource: NonNullable<RuntimeProviderShape["removeDataRootResource"]> = (
+    resource,
+    stillOrphaned,
+  ) =>
+    Effect.gen(function* () {
+      if (resource.kind !== "container") return "absent" as const;
+      const entry = [...containers.entries()].find(([, container]) => container.containerId === resource.id);
+      if (entry === undefined) return "absent" as const;
+      const [key, container] = entry;
+      const name =
+        containerNames.get(container.containerId) ?? `${String(container.app)}--${String(container.service)}`;
+      if (resource.name !== name || container.labels?.[LANDO_DATA_ROOT_LABEL] !== resource.dataRoot)
+        return "changed" as const;
+      if (!(yield* stillOrphaned)) return "changed" as const;
+      containers.delete(key);
+      volumes.forget(container.containerId);
+      parkedContainers.delete(container.containerId);
+      containerNames.delete(container.containerId);
+      return "removed" as const;
     });
   return {
     volumes,
@@ -263,6 +323,8 @@ export const makeTestProviderContainers = (options: TestProviderVolumesOptions =
     restart,
     bringDown,
     bringDownObserved,
+    listDataRootResources,
+    removeDataRootResource,
     list: (filter: Parameters<RuntimeProviderShape["list"]>[0]) =>
       Effect.sync(() =>
         [...containers.values()]

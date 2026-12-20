@@ -10,7 +10,7 @@ export const buildStopAppDocument = (result: StopAppResult): UiDocument => {
   const notes = kept === undefined || kept.length === 0 ? [] : [`Still running: ${kept.join(", ")}`];
   if (result.runtimeState === "idle" && result.servicesStopped.length === 0) {
     return uiVerdict({
-      title: `Stopped ${result.app}`,
+      title: `Unchanged · ${result.app}`,
       tone: "info",
       variant: "compact",
       subtitle: "runtime idle · nothing was running",

@@ -166,7 +166,7 @@ Don't import this dump back into the populated sample database unless you've cle
 
 ## Rebuild without losing rows
 
-With the same app and Postgres major, `lando rebuild -y` and `lando destroy -y` followed by `lando start` preserve the named database volume. Check the table after rebuilding:
+With the same app and Postgres major, `lando rebuild -y` and `lando destroy --keep-data` followed by `lando start` preserve the named database volume. Check the table after rebuilding:
 
 ```sh
 lando rebuild -y

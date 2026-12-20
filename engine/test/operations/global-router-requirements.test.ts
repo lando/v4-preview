@@ -134,7 +134,7 @@ test("#2138 a selected global start refuses when sibling reconciliation joins a 
     RuntimeProviderRegistry,
     Effect.map(RuntimeProviderRegistry, (registry) =>
       makeTestRuntimeProviderRegistry({
-        ...registry,
+        base: registry,
         select: (target) =>
           Effect.map(registry.select(target), (provider) => ({
             ...provider,

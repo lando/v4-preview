@@ -36,15 +36,13 @@ const isRunningGlyphRow = (line: string): boolean => {
 const isSettledGlyphRow = (line: string): boolean =>
   SETTLED_GLYPHS.some((glyph) => line.startsWith(`│ ${glyph} `));
 
-const selectBodyStyle = (line: string, csi: TerminalPalette): BodyStyle | undefined => {
+const selectBodyStyle = (line: string, csi: TerminalPalette, cached: boolean): BodyStyle | undefined => {
   if (line.startsWith(`│ ${INFO_MARKER} `)) return DIM_DURATION;
-  if (line.includes("✗")) return { start: csi.red, end: csi.reset };
-  if (line.includes("  cached")) return { start: csi.cyan, end: csi.reset };
-  if (line.includes("  skipped"))
-    return { start: `${csi.dim}${csi.cyan}`, end: `${csi.dimReset}${csi.reset}` };
-  if (line.includes("✓")) return { start: csi.green, end: csi.reset };
+  if (line.startsWith("│ ✗ ")) return { start: csi.red, end: csi.reset };
+  if (line.startsWith("│ – ")) return { start: `${csi.dim}${csi.cyan}`, end: `${csi.dimReset}${csi.reset}` };
+  if (line.startsWith("│ ✓ ")) return { start: cached ? csi.cyan : csi.green, end: csi.reset };
   if (line.startsWith(`│ ${WARNED_MARKER} `)) return { start: csi.amber, end: csi.reset };
-  if (line.includes(PENDING_MARKER)) return { start: csi.amber, end: csi.reset };
+  if (line.startsWith(`│ ${PENDING_MARKER} `)) return { start: csi.amber, end: csi.reset };
   if (line.startsWith("│   ")) return { start: csi.dim, end: `${csi.dimReset}${csi.reset}` };
   if (isRunningGlyphRow(line)) return { start: csi.cyan, end: csi.reset };
   return undefined;
@@ -90,11 +88,15 @@ const paintBody = (line: string, style: BodyStyle, settled: boolean, csi: Termin
   return styleBodyFrameSegments(line, segments, csi);
 };
 
-export const styleFrame = (logical: ReadonlyArray<string>, color: boolean): ReadonlyArray<string> => {
+export const styleFrame = (
+  logical: ReadonlyArray<string>,
+  color: boolean,
+  cachedRows?: ReadonlySet<number>,
+): ReadonlyArray<string> => {
   const csi = terminalPalette(color);
   let rowStyle: BodyStyle | undefined;
   let settledRow = false;
-  return logical.map((line) => {
+  return logical.map((line, index) => {
     if (line.startsWith("╭─")) {
       rowStyle = undefined;
       settledRow = false;
@@ -105,7 +107,7 @@ export const styleFrame = (logical: ReadonlyArray<string>, color: boolean): Read
       settledRow = false;
       return styleBottomFrame(line, csi);
     }
-    const selected = selectBodyStyle(line, csi);
+    const selected = selectBodyStyle(line, csi, cachedRows?.has(index) === true);
     if (selected !== undefined) {
       rowStyle = selected;
       settledRow = isSettledGlyphRow(line);

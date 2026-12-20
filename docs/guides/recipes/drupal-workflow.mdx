@@ -31,6 +31,8 @@ lando mariadb -e 'SELECT 1 AS ok;'
 
 Scaffold installs Drupal, Drush, Drupal Coder, and PHPStan in a staging directory before publishing the project. The generated `phpcs.xml.dist` and `phpstan.neon.dist` target custom code under your webroot. To scaffold into `docroot/`, pass `--answer=webroot=docroot` at init. Use one directory name, not a nested path.
 
+Lando retries the staged Drupal download once for a transient connection failure. Certificate and integrity failures stop setup immediately. The retry does not rerun project scripts.
+
 If the first start is interrupted, run `lando start` again with the same Landofile. It resumes and will not replace an existing completed project. A later start with an intact site skips Composer.
 
 ## Install Drupal with Drush
@@ -143,7 +145,15 @@ On earlier versions, `lando dr` exits with a message that `dr` needs Drupal 11.4
 
 ### Move to Drush 15
 
-Drush 15 supports Drupal 11.5 and newer, including Drupal 12. It moves its commands into `dr`; `lando drush` prints a notice and exits with status 1. The Drupal 11 scaffold requires `drush/drush:^12.5 || ^13.8`. Use `lando drush` on both the Drupal 11 and Drupal 12 scaffolds. Since Drush 15 has no `site:install`, install a site on the recipe database before upgrading an existing Drupal 11.5+ project.
+Drush 15 supports Drupal 11.5 and newer, including Drupal 12. It moves its commands into `dr`; `lando drush` prints a notice and exits with status 1. The Drupal 11 scaffold requires `drush/drush:^12.5 || ^13.8`. Use `lando drush` on both the Drupal 11 and Drupal 12 scaffolds. Since Drush 15 has no `site:install`, install a site on the recipe database before you upgrade.
+
+On a Drupal 11 project, require Drush 15 and Drupal 11.5 or newer together:
+
+```sh
+lando composer require drupal/core-recommended:^11.5 drush/drush:^15@RC --with-all-dependencies
+```
+
+`@RC` lets Composer install Drush 15's release candidate, and the stable release once it ships.
 
 After upgrading, run Drush commands with `lando dr`. Use `--url` or `DRUPAL_URI` instead of `--uri` or `-l`. The `user:login` command has no `--no-browser`, and `status` has no `--field`. Run `lando dr help <command>` to check its options.
 
@@ -458,8 +468,7 @@ lando exec appserver -- php -v
       </Step>
     </Hidden>
     <Step name="require-drush-15">
-      <Run command="lando composer config minimum-stability RC" />
-      <Run command="lando composer require drupal/core-recommended:11.5.0-rc1 drush/drush:15.x-dev#4805bf71e3a2f1d48851c5a215285fdc366329ce@dev --with-all-dependencies --no-interaction" />
+      <Run command="lando composer require drupal/core-recommended:^11.5 drush/drush:^15@RC --with-all-dependencies" />
     </Step>
     <Step name="run-drush-through-dr">
       <Verify command="lando drush status" expectExit={1} expect={{ stderr: { regex: "Run lando dr instead, with --url in place of --uri or -l\\." } }} />
@@ -492,10 +501,10 @@ with tooling `dir:`, then `lando npm install` and the theme's build script. See
 ## Destroy the app
 
 ```sh
-lando destroy -y
+lando destroy --keep-data
 ```
 
-That removes containers and networks. Volumes stay unless you pass `--volumes` or `--purge`.
+This removes containers and networks. Without `--keep-data`, Lando also deletes the app's named data volumes, including any databases stored there.
 
 ## Next
 

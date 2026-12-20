@@ -40,7 +40,6 @@ export const runtimeOnline = (provider: ObservableRuntime) =>
 
 export const prepareTeardownOwners = Effect.fn("RuntimeObservation.prepareTeardownOwners")(function* (
   providers: readonly RuntimeProviderShape[],
-  retryCommand = "destroy",
 ) {
   for (const provider of new Map(providers.map((provider) => [provider.id, provider])).values()) {
     const observed = yield* observeRuntime(provider);
@@ -49,7 +48,7 @@ export const prepareTeardownOwners = Effect.fn("RuntimeObservation.prepareTeardo
         continue;
       case "unavailable":
         if (observed.error === undefined || provider.ensureReady === undefined)
-          return yield* Effect.fail(observed.error ?? unavailableRuntime(provider.id, retryCommand));
+          return yield* Effect.fail(observed.error ?? unavailableRuntime(provider.id));
         break;
       case "idle":
         break;
@@ -62,14 +61,14 @@ export const prepareTeardownOwners = Effect.fn("RuntimeObservation.prepareTeardo
       case "running":
         break;
       case "unavailable":
-        return yield* Effect.fail(prepared.error ?? unavailableRuntime(provider.id, retryCommand));
+        return yield* Effect.fail(prepared.error ?? unavailableRuntime(provider.id));
       case "idle":
         return yield* Effect.fail(
           new ProviderUnavailableError({
             providerId: provider.id,
             operation: "ensureReady",
             message: "The owning runtime remains idle after teardown preparation.",
-            remediation: `Repair the owning runtime provider and retry ${retryCommand}.`,
+            remediation: "Repair the owning runtime provider, then run the same command again.",
           }),
         );
       default:
@@ -78,10 +77,10 @@ export const prepareTeardownOwners = Effect.fn("RuntimeObservation.prepareTeardo
   }
 });
 
-const unavailableRuntime = (providerId: string, retryCommand: string) =>
+const unavailableRuntime = (providerId: string) =>
   new ProviderUnavailableError({
     providerId,
     operation: "getStatus",
     message: "The owning runtime provider is unavailable.",
-    remediation: `Restore the owning runtime provider and retry ${retryCommand}.`,
+    remediation: "Restore the owning runtime provider, then run the same command again.",
   });

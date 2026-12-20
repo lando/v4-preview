@@ -124,6 +124,7 @@ Flags:
 | `--editor` | Editor binary for edit. |
 | `--path` | Key selector with dots, [0] for indices, and ["key.with.dots"] for literal keys. |
 | `--source` | Inspect raw layers, authored composition, or resolved config. (one of `raw`, `merged`, `resolved`) |
+| `--summary` | Show only the full view's summary in table output. Use --path to inspect a section. |
 | `--type` | Value type for set; inferred from the config schema when omitted. (one of `string`, `number`, `boolean`, `json`, `yaml`) |
 
 ## `lando app:config:describe`
@@ -228,7 +229,7 @@ Validate the app's Landofile against the schema.
 
 ## `lando app:destroy`
 
-Destroy the current Lando app (preserves named volumes unless --purge or --volumes).
+Destroy the current Lando app and its data volumes, including databases.
 
 Aliases: `lando destroy`
 
@@ -236,11 +237,12 @@ Flags:
 
 | Flag | Description |
 | --- | --- |
+| `--keep-data` | Keep named data volumes. Cannot be combined with --volumes or --purge. |
 | `--provider` | Destroy only this provider's applied app and owned resources. |
-| `--purge` | Also remove app/service-scoped storage volumes and this folder's snapshots, including provider-stored data. |
+| `--purge` | Also delete this folder's snapshots, including provider-stored data. |
 | `--purge-caches` | Remove cache storage volumes and built images. |
 | `--root` | Clean up an app whose folder no longer exists, using the path lando doctor prints. |
-| `--volumes` | Also remove app/service-scoped storage volumes. |
+| `--volumes` | Explicitly remove app and service data volumes (already the default). |
 | `--yes, -y` | Skip the confirmation prompt. |
 
 ## `lando app:exec`
@@ -695,24 +697,25 @@ Flags:
 | `--interactive` | Prompt for missing answers. |
 | `--name` | Name the project instance. |
 | `--no-interactive` | Never prompt for missing answers. |
-| `--trust` | Approve a Git template for this run without selecting defaults. |
-| `--yes, -y` | Use default answers and approve a Git template for this run. |
+| `--trust` | Approve a Git template without selecting defaults and save approval for this exact source revision, destination, and file plan. |
+| `--yes, -y` | Use default answers and approve a Git template for this run only. |
 
 ## `lando apps:gc`
 
-Report or clean up user apps whose folders no longer exist.
+Report or clean up apps whose folders no longer exist and leftovers of deleted Lando data roots.
 
 
 Flags:
 
 | Flag | Description |
 | --- | --- |
+| `--approve` | With --prune, remove only the orphaned data roots whose approval token from apps:gc is given (repeatable). Exit 1 if a token matches nothing. |
 | `--provider` | Inspect and clean up only this provider. |
 | `--prune` | Confirm once, then clean up the reported missing app roots. |
 | `--purge` | Delete data volumes, file-sync copies of app files, and snapshots. |
 | `--purge-caches` | Delete cache volumes and built images. |
 | `--volumes` | Delete data volumes and file-sync copies of app files. |
-| `--yes, -y` | Skip the confirmation prompt. |
+| `--yes, -y` | Skip the confirmation prompt for missing app roots. Never approves orphaned data roots. |
 
 ## `lando apps:init`
 
@@ -1689,6 +1692,19 @@ Flags:
 | Flag | Description |
 | --- | --- |
 | `--index-url` | Select a reviewed index at a credential-free HTTPS URL. |
+
+## `lando meta:templates:trust`
+
+List or revoke saved template approvals.
+
+Aliases: `lando templates:trust`
+
+Flags:
+
+| Flag | Description |
+| --- | --- |
+| `--revoke` | Revoke the saved approval matching this receipt ID or unique 8+ character hex prefix. |
+| `--revoke-all` | Revoke all saved template approvals. |
 
 ## `lando meta:templates:validate`
 

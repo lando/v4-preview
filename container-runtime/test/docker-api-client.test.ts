@@ -237,27 +237,23 @@ describe("Docker API client", () => {
     },
   );
 
-  test("TCP transport reads DOCKER_TLS_VERIFY from invocation env rather than process.env", async () => {
+  test("HTTPS transport always verifies, whatever DOCKER_TLS_VERIFY says", async () => {
     const prev = process.env.DOCKER_TLS_VERIFY;
-    const seen: boolean[] = [];
+    const seen: unknown[] = [];
     const connect = async (target: ConnectionOptions) => {
-      seen.push("rejectUnauthorized" in target && target.rejectUnauthorized === true);
+      seen.push(target.rejectUnauthorized);
       return connection([]);
     };
     try {
-      process.env.DOCKER_TLS_VERIFY = "1";
-      const insecureClient = makeTcpTransportClient("https://docker.example:2376", connect, undefined, {
-        DOCKER_TLS_VERIFY: "0",
-      });
-      await insecureClient.request({ method: "GET", path: "/info" });
-
-      process.env.DOCKER_TLS_VERIFY = "0";
-      const secureClient = makeTcpTransportClient("https://docker.example:2376", connect, undefined, {
-        DOCKER_TLS_VERIFY: "1",
-      });
-      await secureClient.request({ method: "GET", path: "/info" });
-
-      expect(seen).toEqual([false, true]);
+      for (const value of ["0", "1", undefined]) {
+        if (value === undefined) delete process.env.DOCKER_TLS_VERIFY;
+        else process.env.DOCKER_TLS_VERIFY = value;
+        await makeTcpTransportClient("https://docker.example:2376", connect).request({
+          method: "GET",
+          path: "/info",
+        });
+      }
+      expect(seen).toEqual([true, true, true]);
     } finally {
       if (prev === undefined) delete process.env.DOCKER_TLS_VERIFY;
       else process.env.DOCKER_TLS_VERIFY = prev;

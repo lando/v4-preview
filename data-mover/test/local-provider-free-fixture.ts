@@ -23,8 +23,7 @@ export const runLocal = <A, E>(
   const registry = makeTestRuntimeProviderRegistry({
     list: Effect.die("Local copy must not enumerate providers"),
     appliedPlansFor: () => Effect.die("Local copy must not inspect applied plans"),
-    resolveAppliedPlan: () => Effect.die("Local copy must not resolve a provider"),
-    resolveTeardownEvidence: () => Effect.die("Local copy must not resolve teardown"),
+    appliedState: () => Effect.die("Local copy must not resolve teardown"),
     select: () => Effect.die("Local copy must not select a provider"),
   });
   const dependencies = Layer.mergeAll(

@@ -120,7 +120,9 @@ describe("app cache refresh capability source", () => {
         // When
         const failure = await Effect.runPromise(
           Effect.flip(
-            refreshAppCache({ capabilities: source, cwd: dir, cacheRoot }).pipe(Effect.provide(layer)),
+            refreshAppCache({ capabilities: source, purpose: "create", cwd: dir, cacheRoot }).pipe(
+              Effect.provide(layer),
+            ),
           ),
         );
         // Then
@@ -222,7 +224,7 @@ describe("lando app:cache:refresh", () => {
         );
 
         const result = await Effect.runPromise(
-          refreshAppCache({ capabilities: "declared-first", cwd: dir, cacheRoot }).pipe(
+          refreshAppCache({ capabilities: "declared-first", purpose: "create", cwd: dir, cacheRoot }).pipe(
             Effect.provide(layer),
           ),
         );
@@ -308,7 +310,7 @@ describe("lando app:cache:refresh", () => {
         await writeFile(blockedPath, "not a directory");
 
         const exit = await Effect.runPromiseExit(
-          refreshAppCache({ capabilities: "declared-first", cwd: dir, cacheRoot }).pipe(
+          refreshAppCache({ capabilities: "declared-first", purpose: "create", cwd: dir, cacheRoot }).pipe(
             Effect.provide(layer),
           ),
         );

@@ -198,10 +198,10 @@ lando artisan horizon:forget JOB_UUID
 
 ## Tear down
 
-This removes containers and networks. Volumes stay unless you pass `--volumes` or `--purge`; those flags delete data.
+Use `--keep-data` to remove containers and networks without deleting the app's named data volumes.
 
 ```sh
-lando destroy -y
+lando destroy --keep-data
 ```
 
 <Guide>
@@ -217,7 +217,7 @@ lando destroy -y
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"APP_URL\":\\s*\"\\{\\{ services\\.appserver\\.url \\}\\}\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"run\":\\s*\"a2enmod rewrite\",\\s*\"user\":\\s*\"root\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"cache\":\\s*\\{[^}]*\"type\":\\s*\"redis\"" } }} />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"worker\":\\s*\\{[\\s\\S]*?\"depends_on\":\\s*\\{\\s*\"database\":\\s*\\{\\s*\"condition\":\\s*\"service_healthy\"\\s*\\},\\s*\"cache\":\\s*\\{\\s*\"condition\":\\s*\"service_healthy\"" } }} />
+      <Verify command={`lando app:config --jq '.result.landofile.services.worker.depends_on | [.cache.condition, .database.condition] | join(",")'`} expect={{ stdout: "service_healthy,service_healthy\n" }} />
     </Step>
     <Step name="start">
       <Run command="lando start" />

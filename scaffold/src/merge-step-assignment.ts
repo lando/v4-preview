@@ -15,7 +15,8 @@ export type MergeStepAssignmentIssue = {
 export function assignMergeSteps(input: {
   readonly steps: readonly (
     | CompiledFileMessageDeclaration
-    | { readonly id: string; readonly template: string }
+    | { readonly id?: string; readonly template: string }
+    | { readonly lando: true }
   )[];
   readonly selectors: readonly (string | undefined)[];
 }): Result.Result<readonly number[], MergeStepAssignmentIssue> {

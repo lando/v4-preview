@@ -1,5 +1,5 @@
+import { dataRootStateOf } from "@lando/container-runtime/data-root-state";
 import { Effect } from "effect";
-
 import {
   commLooksLikeRootlessport,
   normalizeProcExe,
@@ -9,7 +9,7 @@ import {
 } from "./leftover-proxy-ports-linux.ts";
 import type { OccupiedPeerHolder } from "./occupied-port-warning.ts";
 import { describePortSelection } from "./port-acquisition.ts";
-import { bestEffortInspection, boundedProcInspection, dataRootStateOf } from "./port-acquisition-holders.ts";
+import { bestEffortInspection, boundedProcInspection } from "./port-acquisition-holders.ts";
 import type {
   AcquisitionFingerprint,
   DirectOrFallback,

@@ -631,6 +631,9 @@ describe("complete env-reference exemption (all profiles)", () => {
     expect(redactor.redactString(`--token=\\"$${name}\\"`)).toBe(`--token=\\"$${name}\\"`);
     // The single-quoted insertion is a single-quoted value, so it stays masked.
     expect(redactor.redactString(`--token='"$${name}"'`)).toContain(REDACTED);
+    // A lowered tooling data binding uses the same quoted word form.
+    const valueName = "LANDO_BOUND_VALUE_12";
+    expect(redactor.redactString(`--value="$${valueName}"""`)).toBe(`--value="$${valueName}"""`);
   });
 
   test("a stop character of each grammar verifies the terminator", () => {

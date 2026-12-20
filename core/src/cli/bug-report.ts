@@ -180,9 +180,28 @@ const logTailField = (value: unknown): readonly [string, string] | undefined => 
   return [parts.length === 0 ? "logTail" : `logTail (${parts.join(", ")})`, expandTabs(text)];
 };
 
+// Only inventory categories and schema locations may cross the human diagnostic boundary.
+const hostExposureLocations = [
+  /^bind-mount: services\.<redacted>\.(?:(?:volumes|mounts|configs)(?:\.\d+)?|(?:mounts\.\d+|appMount)\.includes(?:\.\d+)?|appMount)$/u,
+  /^container-security: services\.<redacted>\.(?:privileged|cap_add|cap_drop|devices|security_opt|gpus|deploy(?:\.resources\.reservations\.devices)?)$/u,
+  /^agent-forwarding: (?:sshAgent(?:\.(?:socket|sidecar))?|gpgAgent(?:\.(?:socket|forward))?)$/u,
+  /^router-bind: router\.bindAddress$/u,
+  /^agent-sandbox: agent\.sandboxes\.<redacted>$/u,
+];
+
+const exposureRows = (exposures: readonly string[]): string => {
+  const rows = exposures
+    .filter((item) => item.length <= 120 && hostExposureLocations.some((pattern) => pattern.test(item)))
+    .slice(0, 6)
+    .map((item) => `  - ${item}`);
+  if (rows.length < exposures.length) rows.push("  - Additional exposure locations omitted.");
+  return `\n${rows.join("\n")}`;
+};
+
 const diagnosticFields = (
   error: typeof TaggedErrorJson.Type,
   redact: RedactComponent,
+  templateExposures?: readonly string[],
 ): ReadonlyArray<readonly [string, string]> => {
   const out: Array<readonly [string, string]> = [];
   const description = describeFailure(error, redact);
@@ -197,7 +216,9 @@ const diagnosticFields = (
       continue;
     }
     const path = key === "path" ? formatDiagnosticPath(value) : undefined;
-    if (key === "failures") {
+    if (key === "hostExposures" && templateExposures !== undefined) {
+      push("Host exposure", exposureRows(templateExposures));
+    } else if (key === "failures") {
       if (description.failureLines.length > 0) out.push([key, description.failureLines.join("\n")]);
     } else if (path !== undefined) {
       push(key, path);
@@ -378,19 +399,30 @@ const humanAdvice = (diagnostics: readonly (typeof TaggedErrorJson.Type)[]): str
   return kept.join(kept.some((block) => block.includes("\n")) ? "\n" : " ");
 };
 
-export const buildBugReport = (input: {
-  readonly error: unknown;
-  readonly additionalErrors?: ProjectedFailure["additionalErrors"];
-  readonly context: BugReportContext;
-  readonly redactor?: Redactor;
-  readonly sourceEnv?: Readonly<Record<string, string | undefined>>;
-}): BugReportEnvelope => {
+export const buildBugReport = (
+  input: {
+    readonly error: unknown;
+    readonly additionalErrors?: ProjectedFailure["additionalErrors"];
+    readonly context: BugReportContext;
+    readonly redactor?: Redactor;
+    readonly sourceEnv?: Readonly<Record<string, string | undefined>>;
+  },
+  human = false,
+): BugReportEnvelope => {
   const redactor =
     input.redactor ??
     createStandaloneRedactor("secrets", {
       sourceEnv: { ...(input.sourceEnv ?? process.env) },
     });
   const error = projectCommandDiagnostic(input.error, redactor);
+  const templateExposures =
+    human &&
+    input.context.commandId === "apps:create" &&
+    error._tag === "TemplatePolicyError" &&
+    Schema.is(Schema.Array(Schema.String))(error.hostExposures) &&
+    error.hostExposures.length > 0
+      ? error.hostExposures
+      : undefined;
   const causes: Array<typeof error> = [];
   let current = error.cause;
   for (let depth = 0; depth < 4 && current !== undefined; depth++) {
@@ -453,7 +485,7 @@ export const buildBugReport = (input: {
       ...(deepest === undefined ? [] : [["cause", redactor.redactString(deepest._tag)] as const]),
       ...causeFields,
     ],
-    diagnosticFields(error, redactor.redactString),
+    diagnosticFields(error, redactor.redactString, templateExposures),
   );
   const issues = diagnostics.flatMap((item) => item.issues ?? []);
   const failures = Array.isArray(error.failures) ? redactor.redactValue(error.failures) : undefined;
@@ -473,9 +505,15 @@ export const buildBugReport = (input: {
   return {
     code: redactor.redactString(error._tag),
     commandId: redactor.redactString(ctx.commandId),
-    body: redactor.redactString(text.message.join("\n")),
+    body:
+      templateExposures === undefined
+        ? redactor.redactString(text.message.join("\n"))
+        : "The template declares host exposure. Nothing was written.",
     remediation: redactor.redactString(text.remediation.join(" ")),
-    [plainRemediation]: redactor.redactString(humanAdvice(diagnostics)),
+    [plainRemediation]:
+      templateExposures === undefined
+        ? redactor.redactString(humanAdvice(diagnostics))
+        : "Remove the exposure from the template before applying it.",
     appId: appId === undefined ? undefined : redactor.redactString(appId),
     providerId: providerId === undefined ? undefined : redactor.redactString(providerId),
     logsDir:
@@ -536,7 +574,7 @@ export const formatBugReport = (
     readonly usage?: boolean;
   },
 ): string => {
-  const envelope = buildBugReport(input);
+  const envelope = buildBugReport(input, input.rendererMode !== "json");
   return input.rendererMode === "json"
     ? renderJsonBugReport(envelope)
     : renderPlainBugReport(envelope, { usage: input.usage === true });

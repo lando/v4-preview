@@ -1,6 +1,8 @@
 import { expect, test } from "bun:test";
-import { ProviderId, ServiceName } from "@lando/sdk/schema";
-import { BuildOrchestrator, EventService } from "@lando/sdk/services";
+import { AppResolveError } from "@lando/sdk/errors";
+import { AppId, ProviderId, ServiceName, appIdentityKey } from "@lando/sdk/schema";
+import { BuildOrchestrator, EventService, type ServiceRuntimeInfo } from "@lando/sdk/services";
+import { TestRuntimeProvider } from "@lando/sdk/test";
 import { Cause, Effect, Exit, Option } from "effect";
 import {
   beginOrResumeAcceleratedStart,
@@ -208,7 +210,7 @@ test("stop with an open attempt also stops applied services the Landofile no lon
   const harness = await Effect.runPromise(
     recoveryHarness({
       harnessOptions: {
-        resolveAppliedPlan: () => Effect.succeed(applied),
+        resolveTeardownEvidence: () => Effect.succeed({ kind: "applied" as const, plan: applied }),
         onDestroy: (destroyTarget) => {
           destroyed.push(Object.keys(destroyTarget.plan?.services ?? {}).toSorted());
         },
@@ -235,4 +237,209 @@ test("stop before any session exists stops writers without draining", async () =
   expect(harness.calls).not.toContain("drain");
   const { pending } = await Effect.runPromise(readJournal(app).pipe(Effect.provide(harness.layer)));
   expect(pending?.phase).toBe("preparing");
+});
+
+test("stop with an open attempt and unrecorded containers stops them and keeps the attempt", async () => {
+  const refusal = new AppResolveError({
+    message: `The lando runtime has containers for ${app.root} that no applied app state describes: worker.`,
+    reason: "mismatch",
+    detail: "provider-resources",
+    remediation: `From ${app.root}, run \`lando start\` to reconcile them with the Landofile, or \`lando destroy\` to remove them. Named volumes stay either way.`,
+  });
+  const worker: ServiceRuntimeInfo = {
+    app: app.id,
+    appRoot: app.root,
+    service: ServiceName.make("worker"),
+    providerId: acceleratedPlan.provider,
+    containerId: "cid-worker",
+    status: "running",
+    publications: { status: "unknown" },
+  };
+  const foreign: ServiceRuntimeInfo = {
+    app: AppId.make("other-app"),
+    appRoot: app.root,
+    service: ServiceName.make("db"),
+    providerId: acceleratedPlan.provider,
+    containerId: "cid-foreign",
+    status: "running",
+    publications: { status: "unknown" },
+  };
+  const stopped: Array<{ readonly containerId?: string; readonly mode: string }> = [];
+  const probe: { calls?: ReadonlyArray<string> } = {};
+  let drainSeenWhenForeignStopped: boolean | undefined;
+  const harness = await Effect.runPromise(
+    recoveryHarness({
+      harnessOptions: {
+        appliedPlans: [],
+        divergent: {
+          resolveAppliedPlan: () => Effect.fail(refusal),
+          resolveTeardownEvidence: () =>
+            Effect.succeed({
+              kind: "orphans" as const,
+              groups: [
+                { providerId: acceleratedPlan.provider, appId: app.id, services: [worker], volumes: [] },
+                {
+                  providerId: acceleratedPlan.provider,
+                  appId: foreign.app,
+                  services: [foreign],
+                  volumes: [],
+                },
+              ],
+            }),
+        },
+        providerOverrides: {
+          list: () => Effect.succeed([worker]),
+          bringDownObserved: (observed, mode) =>
+            Effect.sync(() => {
+              stopped.push({
+                ...(observed.containerId === undefined ? {} : { containerId: observed.containerId }),
+                mode,
+              });
+              if (observed.containerId === "cid-foreign")
+                drainSeenWhenForeignStopped = probe.calls?.includes("drain");
+              return {
+                service: observed.service,
+                ...(observed.containerId === undefined ? {} : { containerId: observed.containerId }),
+                action: "stopped" as const,
+              };
+            }),
+        },
+      },
+    }),
+  );
+  probe.calls = harness.calls;
+  const before = await Effect.runPromise(readJournal(app).pipe(Effect.provide(harness.layer)));
+
+  // When stop is requested with an unfinished attempt and containers no applied record describes.
+  const result = await Effect.runPromise(stopApp({}, target).pipe(Effect.provide(harness.layer)));
+
+  // Then both the same-app unplanned container and the foreign app's container stopped once each.
+  expect(stopped).toHaveLength(2);
+  expect(stopped.map(({ containerId, mode }) => `${containerId}:${mode}`).toSorted()).toEqual([
+    "cid-foreign:stop",
+    "cid-worker:stop",
+  ]);
+  expect(result.containers).toContainEqual({
+    service: foreign.service,
+    containerId: "cid-foreign",
+    action: "stopped",
+  });
+  expect(drainSeenWhenForeignStopped).toBe(false);
+  expect(harness.calls).toContain("drain");
+  expect(
+    harness.events.some(
+      (event) =>
+        event._tag === "message.info" &&
+        event.body ===
+          `Also stopped containers at this root that belong to ${foreign.app} (${acceleratedPlan.provider}). They stay until that app is started or destroyed.`,
+    ),
+  ).toBe(true);
+  const after = await Effect.runPromise(readJournal(app).pipe(Effect.provide(harness.layer)));
+  expect(after.pending?.phase).toBe("apply-intent");
+  expect(after.pending?.attemptId).toBe(before.pending?.attemptId);
+});
+
+test("idle stop with an unfinished attempt stops a running group on a second provider and keeps the attempt", async () => {
+  const foreign: ServiceRuntimeInfo = {
+    app: app.id,
+    appRoot: app.root,
+    service: ServiceName.make("db"),
+    providerId: ProviderId.make("docker"),
+    containerId: "cid-docker",
+    status: "running",
+    publications: { status: "unknown" },
+  };
+  const stopped: string[] = [];
+  const secondProvider = {
+    ...TestRuntimeProvider,
+    id: "docker",
+    bringDownObserved: (observed: ServiceRuntimeInfo) =>
+      Effect.sync(() => {
+        if (observed.containerId !== undefined) stopped.push(observed.containerId);
+        return {
+          service: observed.service,
+          ...(observed.containerId === undefined ? {} : { containerId: observed.containerId }),
+          action: "stopped" as const,
+        };
+      }),
+  };
+  const idleProvider = {
+    ...TestRuntimeProvider,
+    id: "lando",
+    getStatus: Effect.succeed({ state: "idle" as const }),
+  };
+  const harness = await Effect.runPromise(
+    recoveryHarness({
+      harnessOptions: {
+        selectProvider: (selected) => {
+          const id = typeof selected === "string" ? selected : selected?.provider;
+          return Effect.succeed(id === "docker" ? secondProvider : idleProvider);
+        },
+        resolveTeardownEvidence: () =>
+          Effect.succeed({
+            kind: "orphans" as const,
+            groups: [
+              {
+                providerId: ProviderId.make("docker"),
+                appId: app.id,
+                services: [foreign],
+                volumes: [],
+              },
+            ],
+          }),
+      },
+    }),
+  );
+  const before = await Effect.runPromise(readJournal(app).pipe(Effect.provide(harness.layer)));
+
+  // When stop is requested against an idle owning runtime.
+  const result = await Effect.runPromise(stopApp({}, target).pipe(Effect.provide(harness.layer)));
+
+  // Then the running group's container on the other provider stops once and the attempt stays.
+  expect(stopped).toEqual(["cid-docker"]);
+  expect(result.containers).toContainEqual({
+    service: foreign.service,
+    containerId: "cid-docker",
+    action: "stopped",
+  });
+  const after = await Effect.runPromise(readJournal(app).pipe(Effect.provide(harness.layer)));
+  expect(after.pending?.phase).toBe("apply-intent");
+  expect(after.pending?.attemptId).toBe(before.pending?.attemptId);
+});
+
+test("idle stop with an unfinished attempt accepts an ownership record and keeps the attempt", async () => {
+  const refusal = new AppResolveError({
+    message: `The lando runtime has containers for ${app.root} that no applied app state describes.`,
+    reason: "mismatch",
+    detail: "provider-resources",
+    remediation: `From ${app.root}, run \`lando start\` to reconcile them with the Landofile.`,
+  });
+  const hints = {
+    appRoot: app.root,
+    ownerKey: appIdentityKey("owner", app.root),
+    providerId: acceleratedPlan.provider,
+    appIds: [app.id],
+  };
+  const harness = await Effect.runPromise(
+    recoveryHarness({
+      harnessOptions: {
+        appliedPlans: [],
+        providerOverrides: { getStatus: Effect.succeed({ state: "idle" as const }) },
+        divergent: {
+          resolveAppliedPlan: () => Effect.fail(refusal),
+          resolveTeardownEvidence: () => Effect.succeed({ kind: "owned" as const, ownership: [hints] }),
+        },
+      },
+    }),
+  );
+  const before = await Effect.runPromise(readJournal(app).pipe(Effect.provide(harness.layer)));
+
+  // When stop is requested against an idle owning runtime with only ownership evidence.
+  const result = await Effect.runPromise(stopApp({}, target).pipe(Effect.provide(harness.layer)));
+
+  // Then it succeeds rather than refusing, and the unfinished attempt is still pending.
+  expect(result.app).toBe(acceleratedPlan.name);
+  const after = await Effect.runPromise(readJournal(app).pipe(Effect.provide(harness.layer)));
+  expect(after.pending?.phase).toBe("apply-intent");
+  expect(after.pending?.attemptId).toBe(before.pending?.attemptId);
 });

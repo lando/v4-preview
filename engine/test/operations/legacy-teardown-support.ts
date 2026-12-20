@@ -7,10 +7,7 @@ import {
 } from "@lando/sdk/schema";
 import { TestRuntimeProvider, makeAppPlanFixture } from "@lando/sdk/test";
 import { Effect } from "effect";
-import {
-  resolveAppliedPlanEvidence,
-  resolveTeardownEvidence,
-} from "../../src/providers/applied-state-resolution.ts";
+import { resolveTeardownEvidence } from "../../src/providers/applied-state-resolution.ts";
 import { makeHarness, plan } from "./start-progress-topology-support.ts";
 
 export const current: AppPlan = makeAppPlanFixture({
@@ -41,8 +38,7 @@ export const fixture = (root = current.root) => {
   const harness = makeHarness({
     plannedApp: { ...current, root, identity: { appRoot: root, ownerKey: appIdentityKey("owner", root) } },
     appliedPlans: applied,
-    resolveAppliedPlan: (root, app) => resolveAppliedPlanEvidence(root, providers, app),
-    resolveTeardownEvidence: (root, app) => resolveTeardownEvidence(root, providers, app),
+    appliedState: (root, app) => resolveTeardownEvidence(root, providers, app),
     onDestroy: (ref, options) => {
       running.delete(ref.app);
       if (options.containers === "stop") return;

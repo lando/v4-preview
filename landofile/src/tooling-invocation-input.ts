@@ -39,7 +39,7 @@ export const toolingInvocationIssues = (task: ToolingTaskShape, sites: readonly 
         message: "raw is unavailable on tasks with declared flags or args.",
         suggestion: `Use flags.<name> or args.<name> at ${site.source.path.join(".")}, or remove the input declarations to accept a raw tail.`,
       });
-    else if (rawPlacementRefused(site))
+    else if (rawPlacementRefused(site, task))
       issues.push({
         reason: "raw-placement",
         rule: "landofile.tooling",

@@ -52,7 +52,7 @@ const unattributableNextStep = (result: UninstallResult): string | undefined => 
       records.flatMap((record) =>
         record.appRoots.map(
           (root) =>
-            `from ${root} run \`lando destroy --provider=${record.providerId} --yes\`, or \`lando destroy --root ${root} --provider=${record.providerId} --yes\` if that folder is gone`,
+            `from ${root} run \`lando destroy --provider=${record.providerId} --keep-data --yes\`, or \`lando destroy --root ${root} --provider=${record.providerId} --keep-data --yes\` if that folder is gone`,
         ),
       ),
     ),

@@ -5,12 +5,8 @@ import { createBufferedRendererIO } from "@lando/renderer/io";
 import { InteractionService, LandofileService, RuntimeProviderRegistry } from "@lando/sdk/services";
 import { makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import { Cause, Effect, Exit, Layer, Result } from "effect";
-import {
-  destroySpec,
-  rebuildSpec,
-  runDestroyCommand,
-  runRebuildCommand,
-} from "../../src/cli/command-specs/app-lifecycle";
+import { destroySpec, runDestroyCommand } from "../../src/cli/command-specs/app-destroy";
+import { rebuildSpec, runRebuildCommand } from "../../src/cli/command-specs/app-lifecycle";
 import { metaGlobalDestroySpec } from "../../src/cli/command-specs/meta-global";
 import { commandErrorMessage } from "../../src/cli/compiled-runtime";
 import { runWithRendererHandling } from "../../src/cli/renderer-boundary";
@@ -21,31 +17,20 @@ describe("lifecycle confirmation boundary", () => {
   const confirmationRoot = resolve("missing-confirmation-app");
   test.each([
     {
-      flags: { root: confirmationRoot, volumes: true },
-      message: `Delete the containers and data volumes left by ${confirmationRoot}?`,
+      flags: {},
+      target: "this app",
+      risk: /Delete:.*databases.*\n.*Keep:.*saved snapshots.*\n.*--keep-data/u,
     },
+    { flags: { volumes: true }, target: "this app", risk: /Delete:.*databases.*\n.*Keep:.*saved snapshots/u },
+    { flags: { purge: true }, target: "this app", risk: /Delete:.*databases.*saved snapshots/u },
     {
-      flags: { root: confirmationRoot, "purge-caches": true },
-      message: `Delete the containers, cache volumes and built images left by ${confirmationRoot}? Named data volumes are kept.`,
-    },
-    { flags: {}, message: "Delete this app's containers? Named data volumes are kept." },
-    { flags: { volumes: true }, message: "Delete this app's containers and data volumes?" },
-    {
-      flags: { "purge-caches": true },
-      message: "Delete this app's containers, cache volumes and built images? Named data volumes are kept.",
-    },
-    { flags: { purge: true }, message: "Delete this app's containers, data volumes and snapshots?" },
-    {
-      flags: { volumes: true, "purge-caches": true },
-      message: "Delete this app's containers, data volumes, cache volumes and built images?",
-    },
-    {
-      flags: { purge: true, "purge-caches": true },
-      message: "Delete this app's containers, data volumes, snapshots, cache volumes and built images?",
+      flags: { root: confirmationRoot, provider: "lando", "keep-data": true, "purge-caches": true },
+      target: `${confirmationRoot} on provider lando`,
+      risk: /Delete:.*shared cache volumes.*\nKeep:.*data volumes.*file-sync copies.*\n.*only copy/u,
     },
   ])(
-    "destroy confirmation leads with what it deletes and declines before engine access: $message",
-    async ({ flags, message }) => {
+    "destroy confirmation names its target and the data at risk before engine access: $flags",
+    async ({ flags, target, risk }) => {
       const interaction = makeTestInteractionService({ answers: { confirm: "false" } });
       const result = await Effect.runPromise(
         runDestroyCommand({ flags }).pipe(
@@ -78,7 +63,8 @@ describe("lifecycle confirmation boundary", () => {
       if (result._tag !== "Failure") throw new TypeError("expected declined confirmation");
       expect(result.failure).toMatchObject({ _tag: "CommandConfirmationError", reason: "declined" });
       expect(interaction.transcript()).toHaveLength(1);
-      expect(interaction.transcript()[0]?.message).toBe(message);
+      expect(interaction.transcript()[0]?.message).toContain(target);
+      expect(interaction.transcript()[0]?.message).toMatch(risk);
     },
   );
 

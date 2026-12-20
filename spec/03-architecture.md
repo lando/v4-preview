@@ -94,11 +94,12 @@ All services are consumed through their tags inside Effect. Core-provided does n
 | `RouterService` | Realize provider-neutral route plans (§10.2) |
 | `HealthcheckRunner` | Run provider or host health probes (§10.5) |
 | `CheckRunner` | Run the app's checks after start and on demand, through the canonical probe model (§10.5.2) |
-| `AppPlanner` | Produce provider-neutral service, route, and app plans (§5–§7). `plan(landofile, options)` resolves the plan's provider and its capabilities itself from the caller's capability source (`live`, `available` by default, `declared-first`, or `placed`; §5.2), states what the plan is for (`create` by default, or `existing` for a command that acts on containers the app already has), and needs `RuntimeProviderRegistry` per call |
+| `AppPlanner` | Produce provider-neutral service, route, and app plans (§5–§7). `plan(landofile, options)` resolves the plan's provider and its capabilities itself from the caller's capability source (`live`, `available` by default, `declared-first`, or `placed`; §5.2), requires every caller to state what the plan is for (`create`, or `existing` for a command that acts on containers the app already has), and needs `RuntimeProviderRegistry` per call |
 | `BuildOrchestrator` | Build and execute the `BuildPlan` DAG, lifecycle, cache, transcripts, and progress (§6.13) |
 | `EventService` | Typed lifecycle pub/sub, waiting, and bounded history (§11) |
 | `CacheService` | Atomic ephemeral cache operations (§12) |
 | `StateStore` | Durable, atomic, versioned, schema-validated, lockable state (§12.7); host/test-overridable, never plugin-replaceable |
+| `VolumeReceipts` | Engine-provided port through which providers retire exact volume creation receipts under the delete lock (§5.3, §6.15); providers consume it; not plugin-replaceable |
 | `ManagedFileService` | Canonical guarded working-tree writes (§10.13); host/test-overridable, never plugin-replaceable |
 | `CodeSync` | Host-`git` application-code fetch, fast-forward, and branch switch for remote sync and init acquisition (§10.12.1); host/test-overridable, never plugin-replaceable |
 | `FileSystem` | Bun-first filesystem boundary |

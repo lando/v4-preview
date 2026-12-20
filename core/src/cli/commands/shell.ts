@@ -4,6 +4,7 @@ import { loadUserLandofile } from "@lando/engine/landofile/app-resolution";
 import { execExitUnobserved } from "@lando/engine/operations/exec-stream-drain";
 import { unknownPlanServiceError } from "@lando/engine/operations/unknown-service";
 import { planAppKind, requireOwningEngine } from "@lando/engine/providers/app-placement";
+import { publishCommandWarnings } from "@lando/engine/services/command-warnings";
 import {
   appliedAppPlan,
   appliedServicePlanFrom,
@@ -35,6 +36,7 @@ import {
   SecretStore,
   ShellRunner,
   drainExecStream,
+  execContainerEndedWarning,
 } from "@lando/sdk/services";
 /**
  * `lando shell` — host shell at the app root by default, or a service shell with `--service`.
@@ -245,7 +247,7 @@ export const shellApp = Effect.fn("ShellApp.shell")(function* (
   const registry = yield* RuntimeProviderRegistry;
 
   const landofile = yield* loadUserLandofile(landofileService);
-  const plan = yield* AppPlanner.use((planner) => planner.plan(landofile));
+  const plan = yield* AppPlanner.use((planner) => planner.plan(landofile, { purpose: "existing" }));
 
   if (options.service !== undefined && options.service.length > 0) {
     const io =
@@ -300,7 +302,7 @@ export const shellApp = Effect.fn("ShellApp.shell")(function* (
       ...(terminalSize === undefined ? {} : { terminalSize }),
       terminalResize: resizeStream(io),
     };
-    const exitCode = yield* withInteractiveStdinRawMode(
+    const exit = yield* withInteractiveStdinRawMode(
       io,
       drainExecStream(
         provider.execStream(target, spec),
@@ -321,13 +323,15 @@ export const shellApp = Effect.fn("ShellApp.shell")(function* (
         Effect.scoped,
       ),
     );
+    if (exit.containerEnded !== undefined)
+      yield* publishCommandWarnings([execContainerEndedWarning(String(service.name), exit.containerEnded)]);
     return {
       mode: "service" as const,
       app: plan.name,
       service: String(service.name),
       shell: "sh",
       cwd: options.cwd ?? service.workingDirectory ?? "/app",
-      exitCode,
+      exitCode: exit.exitCode,
     };
   }
 

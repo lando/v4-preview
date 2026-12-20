@@ -54,6 +54,8 @@ interface StartupFixtureOptions {
   readonly defaultDomain?: string | undefined;
   /** Fields merged into the source app's `web` service. */
   readonly web?: Partial<Pick<ServicePlan, "user" | "endpoints">>;
+  /** Model a replaced volume whose planful removal is skipped. */
+  readonly changedVolume?: boolean;
 }
 
 export const withStartupFixture = async (
@@ -98,6 +100,7 @@ const makeFixture = async (
     planner,
     planScratch,
     web: webOverrides,
+    changedVolume,
   }: StartupFixtureOptions,
 ) => {
   const sourceRoot = AbsolutePath.make(join(root, "source"));
@@ -152,7 +155,22 @@ const makeFixture = async (
     bringDown: (target, options) =>
       Effect.sync(() => {
         if (options.removeState === true) destroyed.push(String(target.app));
-        return { kind: "removed" as const, containers: [], volumesRemoved: { data: 0, cache: 0 } };
+        return {
+          kind: "removed" as const,
+          containers: [],
+          volumesRemoved: { data: 0, cache: 0 },
+          ...(changedVolume === true && options.volumes === true
+            ? {
+                skipped: [
+                  {
+                    appId: AppId.make(String(target.app)),
+                    resource: "data",
+                    reason: "volume changed after enumeration",
+                  },
+                ],
+              }
+            : {}),
+        };
       }),
     ...overrides,
   };

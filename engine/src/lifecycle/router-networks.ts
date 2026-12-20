@@ -10,7 +10,7 @@ const CODE = "LANDO_ROUTER_APP_NETWORK_FAILED";
 // A bridge that keeps refusing usually belongs to an app whose record outlived it (a deleted folder,
 // a provider switch); destroying that app removes the record, its names, and the router's attachment.
 const FAILED_REMEDIATION =
-  "Run `lando doctor` to check the runtime provider, then start an app again to retry. If the same network keeps failing, run `lando destroy` in the folder of the app that owns it, or `lando destroy --root <path>` if that folder is gone.";
+  "Run `lando doctor` to check the runtime provider, then start an app again to retry. If the same network keeps failing, run `lando destroy --keep-data` in the folder of the app that owns it, or `lando destroy --root <path> --keep-data` if that folder is gone.";
 
 /**
  * Bring the router's membership of app networks in line with the applied apps on its provider:

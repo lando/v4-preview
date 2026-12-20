@@ -8,6 +8,7 @@ import { isErrnoCode } from "@lando/sdk/errors";
 import { ProcessRunner } from "@lando/sdk/services";
 import { AtomicCommitAborted, writeFileAtomicScoped } from "@lando/state-store/atomic";
 import { Effect, Option } from "effect";
+import { writeAccessIsPrivate } from "../host/private-group.ts";
 import * as BunProcessRunner from "./process-runner.ts";
 
 export interface GitIgnoreHost {
@@ -102,7 +103,9 @@ const checkParents = async (base: string, file: string) => {
     if (
       info &&
       (!info.isDirectory() ||
-        (uid !== undefined && (info.uid !== uid || info.mode & 0o002)) ||
+        (uid !== undefined &&
+          (info.uid !== uid ||
+            ((info.mode & 0o1000) === 0 && !writeAccessIsPrivate(info.mode, uid, info.gid)))) ||
         (await existing(join(dir, ".git"))))
     )
       throw new AtomicCommitAborted();
@@ -121,7 +124,7 @@ const snapshot = async ({ base, file, origin, roots }: Target) => {
       !root ||
       source === file ||
       !info.isFile() ||
-      (uid !== undefined && (info.uid !== uid || info.mode & 0o022))
+      (uid !== undefined && (info.uid !== uid || !writeAccessIsPrivate(info.mode, uid, info.gid)))
     )
       throw new AtomicCommitAborted();
     await checkParents(resolve(root), source);
@@ -132,7 +135,11 @@ const snapshot = async ({ base, file, origin, roots }: Target) => {
   if (
     !entry.isFile() ||
     entry.nlink !== 1 ||
-    (uid !== undefined && (entry.uid !== uid || !(entry.mode & 0o200) || entry.mode & 0o7000))
+    (uid !== undefined &&
+      (entry.uid !== uid ||
+        !(entry.mode & 0o200) ||
+        entry.mode & 0o7000 ||
+        !writeAccessIsPrivate(entry.mode, uid, entry.gid)))
   )
     throw new AtomicCommitAborted();
   const handle = await open(

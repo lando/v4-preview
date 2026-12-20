@@ -10,7 +10,9 @@ export type CompiledFileMessageDeclaration =
   | ComposedTemplateMessageStep;
 
 /** Normalize the ordinary steps in authored order, retaining other already-decoded step kinds. */
-export function normalizeFileMessageDeclarations<T extends { readonly template: string } = never>(
+export function normalizeFileMessageDeclarations<
+  T extends { readonly template: string } | { readonly lando: true } = never,
+>(
   declarations: readonly (ComposedTemplateFileStep | ComposedTemplateMessageStep | T)[],
   hasDefaultFiles: boolean,
 ): readonly (CompiledFileMessageDeclaration | T)[] {

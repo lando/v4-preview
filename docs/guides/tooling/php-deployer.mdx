@@ -1,0 +1,493 @@
+---
+id: php-deployer
+provider: test
+platforms: [linux, darwin, win32, wsl]
+timeout: 60000
+tags: [docs, tooling, php, deployer, deploy, ssh, rollback]
+---
+
+# Deploy a PHP app with Deployer
+
+Run your existing Deployer v8 recipe from your app's PHP service with `lando deploy` and `lando rollback`. You need a Lando app whose PHP service runs PHP 8.3 or later and a `deploy.php` in the app root. Run the commands from the app directory on your host.
+
+If you don't have a recipe yet, [rehearse against a throwaway target](#rehearse-against-a-throwaway-target). You'll deploy to a second local service instead of a real server.
+
+## Add Deployer tooling to your Landofile
+
+Merge these keys into your Landofile. Keep your recipe, service type, and existing entries. Replace `appserver` with your PHP service's name. The build step uses the stock PHP image's package manager. Skip it if your image already has SSH and Git.
+
+```yaml
+services:
+  appserver:
+    build:
+      artifact:
+        - run: apt-get update && apt-get install -y --no-install-recommends openssh-client git && rm -rf /var/lib/apt/lists/*
+          user: root
+events:
+  post-start:
+    - cmd: install -d -m 700 ~/.ssh
+      service: appserver
+tooling:
+  dep:
+    service: appserver
+    cmd: vendor/bin/dep
+    wrapper: true
+  deploy:
+    service: appserver
+    cmd: vendor/bin/dep deploy
+    wrapper: true
+  rollback:
+    service: appserver
+    cmd: vendor/bin/dep rollback
+    wrapper: true
+```
+
+The root [build step](../services/build-steps.mdx) adds the SSH and Git clients. The `post-start` step creates the `~/.ssh` directory where Deployer keeps its SSH control socket. `wrapper: true` passes flags such as `--plan` and `--help` to Deployer instead of Lando.
+
+If `lando composer` isn't available in your app, add a `composer` task of the same shape with `cmd: composer`.
+
+## Install Deployer v8
+
+Check the Landofile, apply the new build step, and install Deployer as a dev dependency. The quotes keep your shell from interpreting the `^`:
+
+```sh
+lando app:config:lint
+lando start
+lando composer require --dev 'deployer/deployer:^8'
+```
+
+Confirm the installed release and that the wrapper reaches it:
+
+```sh
+lando composer show deployer/deployer --format=json
+lando dep --version
+```
+
+Look for an 8.x release in the `versions` field of Composer's output. `lando dep --version` can print `Deployer master` even for a tagged release, so it only proves that the task runs Deployer.
+
+## Check each SSH hop
+
+Replace `<host>` with a single host alias from `deploy.php`, and `<repository>` with the Git URL the server will fetch. Start with a staging server. The following checks use Deployer's default Git deployment strategy.
+
+1. **Choose a key.** Lando's default SSH sidecar loads keys from your host's `~/.ssh`. If your key lives in a running agent such as 1Password, [use your host SSH agent inside services](../subsystems/ssh-host-agent.mdx) instead. In that mode, check `ssh-add -l` on the host first.
+
+2. **Check the PHP service.** Run `lando exec appserver -- ssh-add -l` and look for the expected fingerprint. If the agent is unreachable, check `lando doctor`. An empty agent is reachable but has no keys. Don't copy private keys into the project.
+
+3. **Verify the server.** Lando normally mounts your host's `~/.ssh/known_hosts` read-only in the service. On the host, look up the actual server name, not the Deployer alias:
+
+   ```sh
+   ssh-keygen -F deploy.example.com
+   ```
+
+   If there's no entry, compare the fingerprint on your first SSH connection with one from the server operator before accepting it. If you created or replaced `known_hosts`, run `lando start` again. Don't disable host key verification.
+
+4. **Check the remote user.** Deployer forwards your SSH agent to the server by default. If the server has its own repository credentials, set `->set('forward_agent', false)` on the host in `deploy.php` before connecting. Check which account you reach:
+
+   ```sh
+   lando dep run whoami <host>
+   ```
+
+   `Permission denied (publickey)` points back to hop 1 or 2, or to the server's `authorized_keys`. `Host key verification failed` points to hop 3.
+
+5. **The server can read your repository.** Deployer runs `git` on the server, so the server needs its own access to the `repository` in your `deploy.php`:
+
+   ```sh
+   lando dep run 'git ls-remote <repository> HEAD' <host>
+   ```
+
+   Look for a commit hash followed by `HEAD`. If the repository denies access, check the server's read-only deploy key. Signing in to the server and fetching code from Git are separate operations.
+
+## Preview the deploy with `--plan`
+
+Preview the task order without deploying. Lando still runs any `pre-deploy` and `post-deploy` events attached to the `deploy` wrapper. To skip those events, use `lando dep deploy <host> --plan` instead.
+
+```sh
+lando dep tree deploy
+lando deploy <host> --plan
+```
+
+`tree` shows how `deploy` breaks down into subtasks. `--plan` lists the order they run on the hosts you selected. When the plan matches what you expect, `lando deploy <host>` deploys and `lando rollback <host>` returns `current` to the previous release.
+
+## Gate deploys with a `pre-deploy` step
+
+Because `deploy` is a tooling task, Lando accepts `pre-deploy` and `post-deploy` under `events:`. Use `pre-deploy` for a check that must pass first. Replace `composer test` with your own check:
+
+```yaml
+events:
+  pre-deploy:
+    - cmd: composer test
+      service: appserver
+```
+
+If the step exits non-zero, Lando reports `LandofileEventStepFailedError` and never starts Deployer. This protects `lando deploy`, not direct calls to `dep`. See [what happens on failure](../events/task-events.mdx#what-happens-on-failure).
+
+## Retry after a failed deploy
+
+The common recipe switches `current` in `deploy:symlink`. If an earlier task fails, the symlink still points to the previous release. Check any changes your recipe makes to shared files or databases separately.
+
+If Deployer reports a lock, stop. Another deployment may still be running. Only after the lock owner confirms that the run ended and left a stale lock should you clear it:
+
+```sh
+lando dep deploy:unlock <host>
+```
+
+Fix the cause of the failure before you retry `lando deploy <host>`. Don't automate a manual unlock on a shared server.
+
+## Rehearse against a throwaway target
+
+This optional demo deploys two releases to a local SSH service, rolls back, then fails a deploy and retries it. Nothing in it touches a real server. The `sshd` service, the generated key, and `accept-new` exist only for the rehearsal, so don't copy them into a real project.
+
+### Create an empty demo folder
+
+On your host, you need Git with a commit name and email configured. Start outside any existing project. The demo writes `.gitignore`, commits files, and ends by deleting the demo's containers and volumes.
+
+```sh
+mkdir deployer-demo && cd deployer-demo
+```
+
+Run the rehearsal commands from that new folder. If `mkdir` fails or `git rev-parse --show-toplevel` prints a path there, stop and pick a different location.
+
+### Write the demo files
+
+Save this as `.lando.yml`:
+
+```yaml fixture="deployer-demo/.lando.yml"
+name: deployer-demo
+primary: appserver
+services:
+  appserver:
+    type: php:8.4
+    webroot: public
+    build:
+      artifact:
+        - run: apt-get update && apt-get install -y --no-install-recommends openssh-client git && rm -rf /var/lib/apt/lists/*
+          user: root
+  sshd:
+    type: php:8.4
+    via: cli
+    command: mkdir -p /run/sshd && exec /usr/sbin/sshd -D -e
+    build:
+      artifact:
+        - run: apt-get update && apt-get install -y --no-install-recommends openssh-server git && rm -rf /var/lib/apt/lists/*
+          user: root
+        - run: printf 'PasswordAuthentication no\nKbdInteractiveAuthentication no\nPermitRootLogin no\n' > /etc/ssh/sshd_config.d/lando.conf && usermod --shell /bin/bash www-data
+          user: root
+events:
+  post-start:
+    - cmd: |
+        set -e
+        install -d -m 700 ~/.ssh
+        if [ ! -f ~/.ssh/deploy_key ]; then
+          ssh-keygen -q -t ed25519 -N '' -C deployer-rehearsal -f ~/.ssh/deploy_key
+        fi
+        mkdir -p /app/.lando/ssh
+        cp ~/.ssh/deploy_key.pub /app/.lando/ssh/authorized_keys
+      service: appserver
+    - cmd: install -d -m 700 ~/.ssh && install -m 600 /app/.lando/ssh/authorized_keys ~/.ssh/authorized_keys
+      service: sshd
+tooling:
+  composer:
+    service: appserver
+    cmd: composer
+    wrapper: true
+  dep:
+    service: appserver
+    cmd: vendor/bin/dep
+    wrapper: true
+  deploy:
+    service: appserver
+    cmd: vendor/bin/dep deploy
+    wrapper: true
+  rollback:
+    service: appserver
+    cmd: vendor/bin/dep rollback
+    wrapper: true
+```
+
+The `sshd` service is the deploy target. It mirrors [Connect to a service over SSH](./ssh-server.mdx) at hostname `sshd` on the app's internal network, with `git` added because Deployer's `deploy:update_code` task runs `git` on the target. At startup, `appserver` generates a demo key in its own `~/.ssh`. Only the public key crosses the shared app directory to `sshd`.
+
+Create `composer.json` and `public/index.php`:
+
+```json fixture="deployer-demo/composer.json"
+{
+  "name": "lando/deployer-demo",
+  "type": "project",
+  "require": {
+    "php": ">=8.3"
+  }
+}
+```
+
+```php fixture="deployer-demo/public/index.php"
+<?php
+echo "release v1\n";
+```
+
+Save this as `deploy.php`. It targets `sshd` at `/var/www/site` and clones from `/app`, which both services mount:
+
+```php fixture="deployer-demo/deploy.php"
+<?php
+namespace Deployer;
+
+require 'recipe/common.php';
+
+set('application', 'deployer-demo');
+set('repository', '/app');
+set('shared_files', []);
+set('shared_dirs', []);
+set('writable_dirs', []);
+
+host('rehearsal')
+    ->setHostname('sshd')
+    ->setRemoteUser('www-data')
+    ->setDeployPath('/var/www/site')
+    ->setIdentityFile('~/.ssh/deploy_key')
+    ->set('forward_agent', false)
+    ->setSshArguments([
+        '-o', 'IdentitiesOnly=yes',
+        '-o', 'StrictHostKeyChecking=accept-new',
+    ]);
+
+after('deploy:failed', 'deploy:unlock');
+```
+
+`recipe/common.php` defines the `deploy` task. This single-user demo adds an unlock hook so you can retry a failed release. `accept-new` records the local server's host key on the first connection.
+
+### Commit the first release
+
+Ignore generated files and make an initial commit so `deploy:update_code` has a revision to fetch:
+
+```sh
+printf 'vendor/
+.lando/ssh/
+' > .gitignore
+git init -b main
+git add .
+git commit -m 'release v1'
+```
+
+This recipe publishes committed files only. Both services see `/app`, but the release excludes the ignored `vendor/` and `.lando/ssh/` directories. The demo's private key stays in the PHP service's home.
+
+### Start, install, and check the connection
+
+```sh
+lando app:config:lint
+lando start
+lando composer require --dev 'deployer/deployer:^8'
+lando dep run whoami rehearsal
+lando dep run 'git ls-remote /app HEAD' rehearsal
+lando deploy rehearsal --plan
+```
+
+Expect `www-data`, a commit hash, and a task list that includes `deploy:update_code` and `deploy:symlink`. The plan doesn't create `/var/www/site`.
+
+### Deploy two releases and roll back
+
+Deploy the first release (`-n` disables interactive prompts):
+
+```sh
+lando deploy rehearsal -n
+```
+
+Check the release on the target. `readlink` shows which release directory `current` points to, and `php` runs that release's `public/index.php` with the PHP CLI. The `sshd` service doesn't serve HTTP, so this checks the deployed files, not a web request. Expect `releases/1` and `release v1`:
+
+```sh
+lando exec sshd -- readlink /var/www/site/current
+lando exec sshd -- php /var/www/site/current/public/index.php
+```
+
+Commit a second release and deploy it:
+
+```sh
+printf '<?php
+echo "release v2\n";
+' > public/index.php
+git add public/index.php
+git commit -m 'release v2'
+lando deploy rehearsal -n
+```
+
+Deployer built `releases/2` beside the first release and then repointed `current` at it. The same two checks now print `releases/2` and `release v2`.
+
+Roll back to the previous release:
+
+```sh
+lando rollback rehearsal -n
+```
+
+`current` points back to `releases/1`, and its script prints `release v1`. Deployer also leaves a `BAD_RELEASE` marker in `releases/2`:
+
+```sh
+lando exec sshd -- ls /var/www/site/releases/2/BAD_RELEASE
+```
+
+### Fail a deploy and retry
+
+Ask for a revision that doesn't exist. The deploy takes the lock, creates `releases/3`, then fails in `deploy:update_code`:
+
+```sh
+lando deploy rehearsal -n --revision=nonexistent
+lando exec sshd -- readlink /var/www/site/current
+```
+
+`current` still points to `releases/1`. The `deploy:failed` hook removed the lock, so a plain retry works with no cleanup:
+
+```sh
+lando deploy rehearsal -n
+lando exec sshd -- readlink /var/www/site/current
+lando exec sshd -- php /var/www/site/current/public/index.php
+```
+
+The retry prints `releases/4` and `release v2`. Number 3 belongs to the failed attempt.
+
+### Clean up
+
+Remove the demo containers, network, and volumes. Run this from the demo folder, because `lando destroy` acts on the app in the current directory:
+
+```sh
+lando destroy -y --volumes
+```
+
+If you keep the app and SSH reports `REMOTE HOST IDENTIFICATION HAS CHANGED`, stop unless you can confirm that you replaced the demo server. After a confirmed replacement, forget its old key with:
+
+```sh
+lando exec appserver -- ssh-keygen -R sshd
+```
+
+## Next
+
+- [Use your host SSH agent inside services](../subsystems/ssh-host-agent.mdx)
+- [Run steps before and after a tooling task](../events/task-events.mdx)
+- [Connect to a service over SSH](./ssh-server.mdx)
+
+<Guide>
+  <Scenario id="deployer-config" render={false} reason="Validate the Landofile, wrapper tooling tasks, and pre-deploy/post-deploy event acceptance on the test provider">
+    <Step name="lint">
+      <UseFixture name="deployer-demo" />
+      <Verify command="lando app:config:lint" />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: '"composer":\\{[^{}]*"wrapper":true' } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: '"dep":\\{[^{}]*"wrapper":true' } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: '"deploy":\\{[^{}]*"wrapper":true' } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: '"rollback":\\{[^{}]*"wrapper":true' } }} />
+    </Step>
+    <Hidden reason="Defining the deploy tooling task makes pre-deploy and post-deploy valid event names in app:config:lint">
+      <Step name="deploy-events">
+        <Run command={`lando app:config:set events.pre-deploy '[{"cmd":"true","service":"appserver"}]' --type json`} />
+        <Run command={`lando app:config:set events.post-deploy '[{"cmd":"true","service":"appserver"}]' --type json`} />
+        <Verify command="lando app:config:lint" />
+      </Step>
+    </Hidden>
+  </Scenario>
+
+  <Scenario id="deployer-rehearsal" layer="e2e" timeout={600000} render={false} reason="Install Deployer v8, check the SSH hops and plan, deploy two atomic releases to sshd, roll back, fail a deploy before and after the lock, and retry">
+    <Step name="scaffold">
+      <UseFixture name="deployer-demo" />
+    </Step>
+    <Hidden reason="Make the initial Git commit in the scratch app directory">
+      <Step name="init-git">
+        <Run command={`lando app:config:set tooling.setup-rehearsal '{"service":":host","cmds":["printf \\"vendor/\\\\n.lando/ssh/\\\\n\\" > .gitignore","git init -b main","git config user.name Demo","git config user.email demo@example.com","git add .","git commit -m \\"release v1\\""]}' --type json`} />
+        <Run command={`lando app:config:set tooling.commit-v2 '{"service":":host","cmds":["printf \\"<?php\\\\necho \\\\\\"release v2\\\\\\\\n\\\\\\";\\\\n\\" > public/index.php","git add public/index.php","git commit -m \\"release v2\\""]}' --type json`} />
+        <Run command="lando app:trust --format=json" />
+        <Run command="lando setup-rehearsal" />
+      </Step>
+    </Hidden>
+    <Step name="start-and-install">
+      <Verify command="lando app:config:lint" />
+      <Run command="lando start" />
+      <Run command="lando composer require --dev 'deployer/deployer:^8'" />
+      <Verify command="lando composer show deployer/deployer --format=json" expect={{ stdout: { regex: "\"versions\":\\s*\\[\\s*\"v?8\\." } }} />
+      <Verify command="lando dep --version" expect={{ stdout: { regex: "Deployer" } }} />
+      <Verify command="lando dep tree deploy" expect={{ stdout: { regex: "deploy:prepare[\\s\\S]*deploy:update_code[\\s\\S]*deploy:publish[\\s\\S]*deploy:symlink" } }} />
+    </Step>
+    <Step name="check-ssh-hops">
+      <Verify command="lando dep run whoami rehearsal" expect={{ stdout: { regex: "www-data" } }} />
+      <Verify command="lando dep run 'git ls-remote /app HEAD' rehearsal" expect={{ stdout: { regex: "[0-9a-f]{40}\\s+HEAD" } }} />
+    </Step>
+    <Step name="plan">
+      <Verify command="lando deploy rehearsal --plan" expect={{ stdout: { regex: "rehearsal[\\s\\S]*deploy:update_code[\\s\\S]*deploy:symlink" } }} />
+    </Step>
+    <Hidden reason="Planning must not create the deployment directory">
+      <Step name="plan-left-target-untouched">
+        <Verify command="lando exec sshd -- test '!' -e /var/www/site" />
+      </Step>
+    </Hidden>
+    <Step name="deploy-v1">
+      <Verify command="lando deploy rehearsal -n" expect={{ stdout: { regex: "successfully deployed" } }} />
+      <Verify command="lando exec sshd -- readlink /var/www/site/current" expect={{ stdout: { regex: "^releases/1\\s*$" } }} />
+      <Verify command="lando exec sshd -- php /var/www/site/current/public/index.php" expect={{ stdout: { regex: "^release v1\\s*$" } }} />
+    </Step>
+    <Hidden reason="The demo private key stays in the appserver home: not in the app mount, the target home, or the published release">
+      <Step name="credentials-stay-private">
+        <Verify command="lando exec appserver -- sh -c 'test -f ~/.ssh/deploy_key'" />
+        <Verify command="lando exec appserver -- test '!' -e /app/.lando/ssh/deploy_key" />
+        <Verify command="lando exec appserver -- grep -rl --exclude-dir=vendor --exclude-dir=.git -e 'PRIVATE KEY' /app" expectExit={1} />
+        <Verify command="lando exec sshd -- sh -c 'test ! -e ~/.ssh/deploy_key'" />
+        <Verify command="lando exec sshd -- grep -rl -e 'PRIVATE KEY' /var/www/site/current/" expectExit={1} />
+        <Verify command="lando exec appserver -- test -s /app/.lando/ssh/authorized_keys" />
+        <Verify command="lando exec sshd -- sh -c 'cd /var/www/site/current && test -f deploy.php && test ! -e .lando && test ! -e vendor'" />
+      </Step>
+    </Hidden>
+    <Hidden reason="Commit the second release in the scratch Git repo">
+      <Step name="commit-v2">
+        <Run command="lando commit-v2" />
+      </Step>
+    </Hidden>
+    <Step name="deploy-v2">
+      <Verify command="lando deploy rehearsal -n" expect={{ stdout: { regex: "successfully deployed" } }} />
+      <Verify command="lando exec sshd -- readlink /var/www/site/current" expect={{ stdout: { regex: "^releases/2\\s*$" } }} />
+      <Verify command="lando exec sshd -- php /var/www/site/current/public/index.php" expect={{ stdout: { regex: "^release v2\\s*$" } }} />
+    </Step>
+    <Step name="rollback">
+      <Verify command="lando rollback rehearsal -n" expect={{ stdout: { regex: "rollback to release 1 was successful" } }} />
+      <Verify command="lando exec sshd -- readlink /var/www/site/current" expect={{ stdout: { regex: "^releases/1\\s*$" } }} />
+      <Verify command="lando exec sshd -- php /var/www/site/current/public/index.php" expect={{ stdout: { regex: "^release v1\\s*$" } }} />
+      <Verify command="lando exec sshd -- ls /var/www/site/releases/2/BAD_RELEASE" expect={{ stdout: { regex: "BAD_RELEASE" } }} />
+    </Step>
+    <Hidden reason="A failing pre-deploy step stops lando deploy before Deployer runs, so the target records no new release">
+      <Step name="pre-deploy-gate">
+        <Run command={`lando app:config:set events.pre-deploy '[{"cmd":"false","service":"appserver"}]' --type json`} />
+        <Run command="lando deploy rehearsal --plan" expectExit={1} />
+        <Verify errorTag="LandofileEventStepFailedError" expect={{ regex: "pre-deploy" }} />
+        <Verify command="lando dep deploy rehearsal --plan" expect={{ stdout: { regex: "deploy:update_code" } }} />
+        <Run command="lando deploy rehearsal -n" expectExit={1} />
+        <Verify errorTag="LandofileEventStepFailedError" expect={{ regex: "pre-deploy" }} />
+        <Verify command="lando exec sshd -- cat /var/www/site/.dep/latest_release" expect={{ stdout: { regex: "^2\\s*$" } }} />
+        <Verify command="lando exec sshd -- readlink /var/www/site/current" expect={{ stdout: { regex: "^releases/1\\s*$" } }} />
+        <Run command="lando app:config:unset events.pre-deploy" />
+      </Step>
+    </Hidden>
+    <Step name="failed-deploy">
+      <Verify command="lando deploy rehearsal -n --revision=nonexistent" expectExit={2} expect={{ stdout: { regex: "deploy:lock[\\s\\S]*deploy:update_code", not: { regex: "deploy:symlink|successfully deployed" } } }} />
+      <Verify command="lando exec sshd -- readlink /var/www/site/current" expect={{ stdout: { regex: "^releases/1\\s*$" } }} />
+    </Step>
+    <Hidden reason="The failed deploy got past deploy:release, kept release v1 live, and the deploy:failed hook removed the lock">
+      <Step name="failed-deploy-state">
+        <Verify command="lando exec sshd -- cat /var/www/site/.dep/latest_release" expect={{ stdout: { regex: "^3\\s*$" } }} />
+        <Verify command="lando exec sshd -- php /var/www/site/current/public/index.php" expect={{ stdout: { regex: "^release v1\\s*$" } }} />
+        <Verify command="lando exec sshd -- test '!' -e /var/www/site/.dep/deploy.lock" />
+      </Step>
+    </Hidden>
+    <Step name="retry">
+      <Verify command="lando deploy rehearsal -n" expect={{ stdout: { regex: "successfully deployed" } }} />
+      <Verify command="lando exec sshd -- readlink /var/www/site/current" expect={{ stdout: { regex: "^releases/4\\s*$" } }} />
+      <Verify command="lando exec sshd -- php /var/www/site/current/public/index.php" expect={{ stdout: { regex: "^release v2\\s*$" } }} />
+    </Step>
+    <Hidden reason="A competing deployment must leave the existing lock and active release intact">
+      <Step name="lock-contention">
+        <Run command="lando dep deploy:lock rehearsal" />
+        <Verify command="lando deploy rehearsal -n" expectExit={1} expect={{ stdout: { regex: "Deploy locked by" } }} />
+        <Verify command="lando exec sshd -- test -s /var/www/site/.dep/deploy.lock" />
+        <Verify command="lando exec sshd -- readlink /var/www/site/current" expect={{ stdout: { regex: "^releases/4\\s*$" } }} />
+        <Verify command="lando dep deploy:unlock rehearsal" />
+        <Verify command="lando exec sshd -- test '!' -e /var/www/site/.dep/deploy.lock" />
+      </Step>
+    </Hidden>
+    <Step name="forget-host-key">
+      <Verify command="lando exec appserver -- ssh-keygen -R sshd" />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
+    </Step>
+  </Scenario>
+</Guide>

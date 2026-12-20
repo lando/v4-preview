@@ -33,7 +33,7 @@ export const resolveScratchTeardown = Effect.fn("ScratchApp.resolveTeardown")(fu
       new ScratchAppError({
         operation: "destroy",
         message: "Cached scratch plan belongs to a different app.",
-        remediation: "Repair the scratch plan cache before retrying destroy.",
+        remediation: "Repair the scratch plan cache, then run the same command again.",
       }),
     );
   const recorded = plan === undefined ? undefined : yield* providers.readAppliedPlanStrict(plan);

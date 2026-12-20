@@ -151,7 +151,20 @@ You can run the [live guide shards](#guide-e2e-smoke-subset) early on an open dr
 bun run ci-defer 123
 ```
 
-The command replaces a standalone `CI-Defer: live-guides` line in the PR description or adds the checklist at the end. Expand **Run optional CI early** for the listed commit. Check **Live guides** to request Linux smoke tests and eligible changed guides. Required CI still runs when you mark the draft ready. The merge queue and CI on `main` stay unchanged.
+The command replaces a standalone `CI-Defer: live-guides` line in the PR description or adds the checklist at the end. Expand **Run optional CI early** for the listed commit. Check **Live guides** to request Linux smoke tests, eligible changed guides, and the changed e2e scenarios PR CI deferred for its timeout or count cap. Scenarios deferred for a nightly-only host setup requirement stay deferred. The optional job passes `--include-deferred` and runs those scenarios across its three shards with a 90-minute job cap. Required CI still runs when you mark the draft ready. The merge queue and CI on `main` stay unchanged.
+
+To prove PR-deferred scenarios before review, including from an agent with write access, turn the PR into a draft and refresh the checklist:
+
+```bash
+gh pr ready --undo 123
+bun run ci-defer 123
+```
+
+Check **Live guides** in the expanded checklist, wait for the **Optional CI** checks to finish, then mark the PR ready:
+
+```bash
+gh pr ready 123
+```
 
 Follow **View Live guides in PR checks** and open **Check optional CI request** for the run link. Checking the box again links to the original run while its request artifact is retained. To retry a failed or canceled run, keep the box checked and choose **Re-run all jobs** on the original run. Both the original requester and the person retrying need write access.
 
@@ -317,9 +330,9 @@ The command is read-only and offline. It selects the latest supplied unique run 
 
 ### Refresh file timings
 
-The daily `test-timings-refresh` workflow replaces the serial nightly timing run. It reads the latest successful `main` push run of `ci.yml` and opens or updates one PR for `.bun-test-timings.json`. It skips the proposal if the measured commit is not the current `main` tip or if the artifacts do not cover every unit test file exactly once. The PR links the source run and records its commit in the timing file.
+The daily `test-timings-refresh` workflow replaces the serial nightly timing run. The timing refresh uses successful unit shards from the current `main` commit. A failure in an unrelated job does not discard those measurements. If a required shard or its timing artifact is missing or stale, the refresh skips that run. It uses the newest eligible `ci.yml` push run whose artifacts cover every unit test file exactly once to open or update one PR for `.bun-test-timings.json`. The PR links the source run and records its commit in the timing file.
 
-An existing entry changes only when the difference is at least 250 ms and at least 20% of its baseline. New and removed files always count once coverage is verified. The workflow does not auto-merge or dispatch another broad CI run. If the PR needs the required `ci` check, dispatch `ci.yml` on `automation/test-timings-refresh` before merging.
+An existing entry changes only when the difference is at least 250 ms and at least 20% of its baseline. New and removed files always count once coverage is verified. When the workflow opens the PR or pushes a new commit to it, the PR's own CI runs. The workflow does not auto-merge.
 
 To measure the full unit set locally instead, run:
 
@@ -394,6 +407,8 @@ Every repository runner that starts `bun test` owns the Lando roots of its test 
 Runners that forward `SIGINT` and `SIGTERM` (`test:selection`, `test:affected --run`, `dev:guides`, and the guide-scenario wrapper) still remove the tree after the interrupted child exits. Interrupting the other runners can leave it.
 
 A bare `bun test <path>` has no runner, so the test preload creates the tree, and only a serial run on Linux removes it, after the last file's `afterAll`. `--parallel`, `--isolate`, `--rerun-each`, `--bail`, and hard signals leave it. Other hosts always leave it: Bun hides `--isolate` and `--rerun-each` from `process.argv` there, so the preload cannot tell when removal is safe.
+
+`bun scripts/live-test-roots.ts reap --under <dir> [--yes]` removes leftover containers, networks, and named volumes below a disposable test-root directory. It applies the same missing-root and local-engine rules as `lando apps:gc --prune`, plus named volumes, and it needs a `--under` directory the current user owns because a root whose deepest existing ancestor has another owner is treated as unknown.
 
 ### Rerun a failing property test
 
@@ -541,7 +556,7 @@ LANDO_TEST_PODMAN_SOCKET=/path/to/podman.sock bun test plugins/service-lando/tes
 
 Replace `/path/to/podman.sock` with a running Podman-compatible provider socket. The live test starts each major unbuilt at the default and nondefault ports, checks ROOT content and authored startup, and verifies the old port is closed. A skipped live test is not compatibility evidence.
 
-Normal codegen is offline: it checks local hashes and template invariants and derives the ignored embedded TypeScript catalog. Commit the changed pins and matching `server-*.xml` files together. The daily or manually dispatched `tomcat-bump` workflow merges `main` into its rolling branch, prepares candidates, runs the same test selection, then dispatches `ci.yml` on the proposal branch. That CI run includes service-lando live integration tests. The workflow does not auto-merge.
+Normal codegen is offline: it checks local hashes and template invariants and derives the ignored embedded TypeScript catalog. Commit the changed pins and matching `server-*.xml` files together. The daily or manually dispatched `tomcat-bump` workflow prepares candidates against current `main` and runs the same test selection before it publishes a changed proposal. The PR's own CI selects the `providers` profile, which runs the service-lando live integration tests, including the Tomcat test, on Linux x64. The workflow does not auto-merge.
 
 ## Update the Xdebug pins
 
@@ -565,19 +580,46 @@ The daily `xdebug-bump` workflow builds only changed pins before it opens or upd
 
 ## Extend the internal maintenance workflows
 
-`.github/workflows/_maintenance.yml` and `scripts/ci-maintenance-pr.ts` provide the shared reusable workflow used by `tomcat-bump.yml`, `compose-vendor-bump.yml`, `node-releases-bump.yml`, `xdebug-bump.yml`, and `test-timings-refresh.yml`. Together they own the `main` guard, frozen install, bot authentication, merge-based rolling-branch reconciliation, owned-path no-op detection and staging, commit/push, PR create-or-edit, optional `ci.yml` dispatch, and failure issues scoped by `GH_REPO`. They never force-push or auto-merge.
+`.github/workflows/_maintenance.yml` and `scripts/ci-maintenance-pr.ts` provide the shared reusable workflow used by `tomcat-bump.yml`, `compose-vendor-bump.yml`, `node-releases-bump.yml`, `xdebug-bump.yml`, and `test-timings-refresh.yml`. It runs only on `main` and keeps one rolling PR per caller up to date with the caller's owned paths. The `Lando Maintenance` GitHub App, not `GITHUB_TOKEN`, pushes the branch and opens the PR, so each new head starts the PR's own `pull_request` CI without manual run approval, including the required `ci` check. The workflow never force-pushes or auto-merges.
+
+### Know when a run publishes
+
+A run has two jobs:
+
+1. `bump` has no write access. It merges `main` into a local copy of the rolling branch and runs the caller's `prepare` hook. If the owned paths then match what the rolling branch already has, and the branch has an open PR, the run ends there: nothing is pushed and the PR's CI does not restart. Otherwise it runs the caller's test selection and `check-and-report` hook and uploads the proposal as data: the PR title, the report, and the owned paths' full content.
+2. `publish` runs only when `bump` has a proposal. It checks out `main`, installs Bun but no dependencies, and downloads the proposal. It then mints a one-hour App token, rebuilds the same branch, and replaces the owned paths with the proposal. It refuses a proposal that touches any other path. It commits as `lando-maintenance[bot]`, pushes, and creates or edits the PR. No hook, test selection, dependency, or rolling-branch code runs in this job, so nothing the `bump` job ran can reach the token.
+
+If `publish` fails after it pushed, for example while it creates the PR, rerun the failed job. It finds its own push and creates or edits the PR without pushing again. If someone else pushed to the branch meanwhile, it leaves the branch for the next run.
+
+Because merging `main` alone never pushes, a rolling branch falls behind `main` until its proposal changes. That is safe: the merge queue tests every PR against current `main`. A conflict between `main` and the branch shows up the next time `bump` merges them, and the run files an automation failure issue.
+
+The PR's CI picks its profile from the owned paths. Tomcat, Node, and Xdebug PRs get the `providers` profile, which runs the service-lando live integration tests on Linux x64. Compose and test-timings PRs get the `runtime` profile. Other platforms run these paths in nightly after the PR merges.
+
+If you close a rolling PR without merging it, the next run opens a new one while the branch still differs from `main`. Delete the branch as well to start the proposal over from `main`.
+
+### Set up the maintenance GitHub App
+
+`Lando Maintenance` is a private GitHub App owned by the `lando` organization and installed only on `lando/v4-preview`. It has **Read & write** access to **Contents** and **Pull requests**, and its webhook is off. The workflow reads its Client ID from the repository variable `LANDO_AUTOMATION_APP_CLIENT_ID` and its private key from the repository secret `LANDO_AUTOMATION_APP_PRIVATE_KEY`.
+
+To rotate the key, open the App under the `lando` organization's **Settings → Developer settings → GitHub Apps**, generate a new private key, and replace the secret with the full contents of the downloaded PEM file. Then delete the old key on the same page.
+
+To recreate the App, register a private App with the permissions above, install it on `lando/v4-preview` only, and set the variable and the secret. The workflow requests only `contents: write` and `pull-requests: write` for each token, scoped to this repository.
+
+Runs with nothing to publish never mint a token. When a run has a proposal and the variable or secret is missing, or the App is not installed on the repository, the **Mint maintenance App token** step fails and `report-failure` files the automation failure issue with that step's log. The workflow does not fall back to `GITHUB_TOKEN`.
+
+### Understand failure reporting and caller hooks
 
 The `report-failure` job runs on `main` after every run that was not cancelled as a whole, and it is the only job with `issues: write`; it also gets `actions: read` to read job logs. It reports every job whose result is not `success` or `skipped`, so a timeout (reported as `cancelled`), a lost runner (`abandoned`), and any result GitHub adds later all count. When nothing failed, it closes the open `<workflow name> automation failure` issue with a link to the green run, unless a newer run of the same workflow on `main` has already failed. A failed close only logs a warning. Otherwise it searches open issues in `GH_REPO` for the title `<workflow name> automation failure`, keeps only exact title matches, comments on the oldest match, and files a new issue only when none is open. The issue or comment links the run and lists the failed jobs, marking them `(timed out or cancelled)` or with their result name, such as `(abandoned)`. For up to five failed jobs it then names the step that failed and quotes the last 30 log lines up to where the first failed step exited (or the last error, for a job that was cut off), with timestamps, colors, group markers, and blank lines removed and long lines cut. GitHub has already masked secrets in those logs. Each request has a 20-second limit and at most eight logs are tried, so the report always has time to file. When the jobs or a log cannot be read, or GitHub rejects the quoted body, the report is filed with just the run link and failed jobs.
 
 The automation owns the PR title and the body text between `<!-- maintenance-report:start -->` and `<!-- maintenance-report:end -->`. A marker counts only when it starts a line, so a sentence can quote one. Text outside the markers survives every run, so put review notes and `Closes #N` lines there. The section ends at the first end marker and starts at the nearest start marker above it. If no start marker comes before the first end marker, the next run replaces the whole body with the marked report.
 
-Each caller supplies its schedule, concurrency group, branch, owned paths, optional `test-selection`, and trusted repository-authored `prepare` and `check-and-report` hooks. `prepare` runs after branch reconciliation and may touch `$MAINT_SKIP_FILE` when discovery finds nothing to do. The runner then checks both working-tree and pending-branch owned-path differences. `check-and-report` runs before any publication and writes the PR title to `$MAINT_TITLE_FILE` and the report body to `$MAINT_BODY_FILE`. Hook failures stop publication.
+Each caller supplies its schedule, concurrency group, branch, owned paths, optional `test-selection`, and trusted repository-authored `prepare` and `check-and-report` hooks. `prepare` runs after branch reconciliation and may touch `$MAINT_SKIP_FILE` when discovery finds nothing to do. `check-and-report` runs only when the proposal changed and writes the PR title to `$MAINT_TITLE_FILE` and the report body to `$MAINT_BODY_FILE`. Both run in the `bump` job, which never holds the App token. Hook failures stop publication.
 
-Owned-path detection includes staged and untracked outputs. Commits include only owned paths, even when a hook stages an unrelated file.
+Owned-path detection includes staged and untracked outputs. A hook's changes outside the owned paths never reach the PR, because only the owned paths' content leaves the `bump` job.
 
 Tomcat keeps paired candidate validation in `update:tomcat`, captures the `main` baseline, runs codegen and focused candidate checks, and reports baseline changes. Compose keeps stable-tag selection through `selectNewerComposeGoTag`, skips schema fetching when current without a pending bump, reconciles pending bumps even without a newer tag, and reports schema-key differences with a versioned title. Compose also runs `check:compose-coverage`, only to report: the report leads with any key paths that still need a disposition, and a failing gate never blocks the proposal. Classification stays with a person.
 
-To add another internal consumer, create a small caller workflow under `.github/workflows/` that calls `./.github/workflows/_maintenance.yml` with only the paths it owns and its local hooks. Verify workflow syntax, pinning, and test bindings with:
+To add another internal consumer, create a small caller workflow under `.github/workflows/` that calls `./.github/workflows/_maintenance.yml`. Pass the `LANDO_AUTOMATION_APP_PRIVATE_KEY` secret explicitly, along with only the paths the caller owns and its local hooks. Verify workflow syntax, pinning, and test bindings with:
 
 ```bash
 bun test core/test/build/workflow-job-env-contexts.test.ts
@@ -1042,9 +1084,9 @@ The live region exists so a hung job leaves evidence of where it stopped; see th
 
 The e2e `@smoke` scenarios run in `guide-e2e-linux-x64-runner`, so the generated-scenario job above does not wait for the binary or spend its time limit on them. Each of its three shards downloads the Linux x64 compiled binary, provisions the same managed Podman socket that provider integration uses, sets `LANDO_GUIDE_E2E=1`, and runs its assigned scenarios one at a time. The wrapper's `--smoke-e2e` flag selects those files from their generated headers. On `pull_request` and `merge_group` runs, CI also passes `--include-changed` with `CI_BASE_SHA` (`HEAD^1` on `pull_request`, or `merge_group.base_sha`) and `CI_HEAD_SHA`, which adds Linux-eligible non-`@smoke` `[e2e]` scenarios for guides affected by the diff.
 
-To keep shards inside the 30-minute job cap, PR CI defers scenarios to nightly if their authored timeout exceeds 10 minutes (`600000` ms) or they require nightly-only host setup (such as `bun-shell-scripts:smoke-published-url`'s `CURL_CA_BUNDLE`). If more than 6 extra scenarios qualify, PR CI defers all of them and runs only `@smoke` scenarios. Check `bun run test:affected` before you push. In CI, look for the `guide-e2e-changed` warning and the list of deferred scenarios and reasons in the first shard's job summary. Deferrals do not fail the job. If comparison history cannot be resolved, the wrapper warns and falls back to `@smoke` only. Non-git failures and missing generated files still fail closed.
+To keep PR shards inside the 30-minute job cap, PR CI defers scenarios to nightly if their authored timeout exceeds 10 minutes (`600000` ms) or they require nightly-only host setup (such as `bun-shell-scripts:smoke-published-url`'s `CURL_CA_BUNDLE`). If more than 6 extra scenarios qualify, PR CI defers all of them and runs only `@smoke` scenarios. The warning and job summary point to [Request live guides before review](#request-live-guides-before-review): optional Live guides passes `--include-deferred`, admits the timeout- and count-deferred scenarios, weights each admitted scenario at its full authored timeout, and raises that job's cap to 90 minutes. Nightly-only host setup deferrals stay deferred. Check `bun run test:affected` before you push. In CI, look for the `guide-e2e-changed` warning and the list of deferred scenarios and reasons in the first shard's job summary. Deferrals do not fail the job. If comparison history cannot be resolved, the wrapper warns and falls back to `@smoke` only. Non-git failures and missing generated files still fail closed.
 
-With `--shard=<i>/<n>`, the wrapper splits scenarios the way the unit shards are split: longest first, by the median CI duration recorded in `.guide-e2e-timings.json`, each file going to the shard with the lowest estimated total. An untimed `@smoke` file uses the median of the recorded `@smoke` ones, and an extra changed-guide scenario weighs at least that median or a quarter of its authored timeout so slower scenarios balance onto lighter shards. The Laravel testing and Statamic scenarios stay on one shard, because Statamic reuses the Laravel recipe's PHP image and Composer cache and takes about twice as long without them. The wrapper refuses to shard if the timing file names a scenario that is not in the `@smoke` e2e set (extra changed scenarios never mask a stale timing entry); regenerate guides or refresh the file. Nightly runs every `[e2e]` scenario, including those outside the smoke shards, above the timeout ceiling, or above the PR cap.
+With `--shard=<i>/<n>`, the wrapper splits scenarios the way the unit shards are split: longest first, by the median CI duration recorded in `.guide-e2e-timings.json`, each file going to the shard with the lowest estimated total. An untimed `@smoke` file uses the median of the recorded `@smoke` ones, and an extra changed-guide scenario weighs at least that median or a quarter of its authored timeout in PR CI, or its full authored timeout when admitted with `--include-deferred` in optional Live guides, so slower scenarios balance onto lighter shards. The Laravel testing and Statamic scenarios stay on one shard, because Statamic reuses the Laravel recipe's PHP image and Composer cache and takes about twice as long without them. The wrapper refuses to shard if the timing file names a scenario that is not in the `@smoke` e2e set (extra changed scenarios never mask a stale timing entry); regenerate guides or refresh the file. Nightly runs every `[e2e]` scenario, including those outside the smoke shards, above the timeout ceiling, or above the PR cap.
 
 Refresh `.guide-e2e-timings.json` from the guide e2e job logs of recent `ci.yml` runs (the last 30 by default), then commit it:
 
@@ -1091,6 +1133,12 @@ LANDO_TEST_PODMAN_SOCKET=/tmp/podman.sock bun run test:selection nightly-provide
 ```
 
 Failures upload `provider-lando-e2e-diagnostics-linux-x64` with the Podman service log, the guide internal transcripts, and recent journal output. The job has a 90-minute timeout, including room for six additional Composer install scenarios at about three minutes each.
+
+The `browser-guides-e2e-linux-arm64` job runs the `[e2e]` scenarios of the `node-cypress`, `node-playwright`, and `desktop` guides on a native `ubuntu-24.04-arm` runner with the managed `lando` provider and the arm64 runtime bundle. ARM64 browser images differ from their x86-64 builds (`cypress/included` ships no Edge there), and Apple Silicon hosts pull them, so these guides need a run on that architecture. Failures upload `browser-guides-e2e-diagnostics-linux-arm64`. Run the same scenarios locally with:
+
+```bash
+LANDO_GUIDE_E2E=1 LANDO_SCENARIO_E2E_BINARY="$PWD/core/dist/lando" bun run scripts/test-reporters/run-guide-scenarios.ts test/scenarios/generated/guides/node-cypress test/scenarios/generated/guides/node-playwright test/scenarios/generated/guides/desktop --max-concurrency=1 --test-name-pattern="\[e2e\]"
+```
 
 On scheduled runs on `main`, the `report-failure` job in `nightly.yml` waits for every other job and reports any result other than `success` or `skipped`, even when other dependencies were skipped. It lists a timeout as `(timed out or cancelled)` and a lost runner as `(abandoned)`. It files nothing if no job failed, the whole run was cancelled, the run was dispatched manually, or it ran on another branch.
 

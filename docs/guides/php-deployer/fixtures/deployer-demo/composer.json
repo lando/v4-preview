@@ -1,0 +1,7 @@
+{
+  "name": "lando/deployer-demo",
+  "type": "project",
+  "require": {
+    "php": ">=8.3"
+  }
+}

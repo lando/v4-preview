@@ -57,7 +57,9 @@ test("global Mailpit preserves its expression in dist and replans it after a dom
         yield* globalApp.regenerateDist({ services: { mailpit } });
       }).pipe(Effect.provide(layer)),
     );
-    const initial = await Effect.runPromise(loadGlobalPlan().pipe(Effect.provide(layer)));
+    const initial = await Effect.runPromise(
+      loadGlobalPlan({ purpose: "create" }).pipe(Effect.provide(layer)),
+    );
     if (!initial.materialized) throw new Error("Global app was not materialized");
     expect(initial.landofile.document.services?.[mail]?.routes).toEqual([
       { hostname: "mailpit.{{ proxy.defaultDomain }}", endpoint: 8025 },
@@ -69,7 +71,9 @@ test("global Mailpit preserves its expression in dist and replans it after a dom
     });
 
     // When: the unchanged dist file is planned and published with the new global domain.
-    const changed = await Effect.runPromise(loadGlobalPlan().pipe(Effect.provide(layer)));
+    const changed = await Effect.runPromise(
+      loadGlobalPlan({ purpose: "create" }).pipe(Effect.provide(layer)),
+    );
     if (!changed.materialized) throw new Error("Global app was not materialized");
     const router = makeTestRouterService();
     const outcome = await Effect.runPromise(

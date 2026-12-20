@@ -67,7 +67,7 @@ const makeHarness = (root: string) => {
     Layer.succeed(
       RuntimeProviderRegistry,
       makeTestRuntimeProviderRegistry({
-        resolveTeardownEvidence: () =>
+        appliedState: () =>
           Effect.sync(() =>
             appliedPlan === undefined
               ? { kind: "absent" as const }
@@ -79,7 +79,6 @@ const makeHarness = (root: string) => {
           ),
         list: Effect.succeed([providerId]),
         select: () => Effect.succeed(provider),
-        resolveAppliedPlan: () => Effect.sync(() => appliedPlan),
       }),
     ),
     Layer.succeed(RouterService, RouterService.of(TestRouterService)),

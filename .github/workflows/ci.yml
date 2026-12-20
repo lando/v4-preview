@@ -73,7 +73,11 @@ jobs:
         if: startsWith(matrix.platform, 'windows-')
         run: bun run test:selection windows-private-file-access
 
-      - name: Host Bun Shell dialect conformance
+      - name: Install BusyBox for shell dialect conformance
+        if: runner.os == 'Linux'
+        run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends busybox
+
+      - name: Host shell dialect conformance
         run: bun run test:selection shell-dialect
 
       - name: Portable host tree copy tests

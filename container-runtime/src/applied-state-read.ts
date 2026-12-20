@@ -122,7 +122,7 @@ export const unreadableAppliedStateError = (
     operation: `applied-state.${input.operation ?? "read"}`,
     message: `The applied provider state file "${input.path}" is unreadable; refusing to mutate runtime resources.${input.detail === undefined ? "" : ` Found ${input.detail.foundVersion === null ? "an unreadable version" : `v${input.detail.foundVersion}`}, expected v${input.detail.expectedVersion}; invalid at ${input.detail.coordinate}.`}${input.layout === "record" ? " This file contains state for several apps; no app in this record can be safely mutated." : ""}`,
     details: { path: input.path, ...input.detail },
-    remediation: `Restore "${input.path}" from backup; or, accepting that unflushed accelerated sync changes may be lost, move it aside and rerun ${input.appId === "global" ? "`lando global:destroy --yes`" : "`lando destroy`"}, which then cleans up by ownership labels.${input.layout === "record" ? " Moving this file aside affects every app in the record." : ""}`,
+    remediation: `Restore "${input.path}" from backup; or, accepting that unflushed accelerated sync changes may be lost, move it aside and rerun ${input.appId === "global" ? "`lando global:destroy --yes`" : "`lando destroy --keep-data`"}, which then cleans up by ownership labels.${input.layout === "record" ? " Moving this file aside affects every app in the record." : ""}`,
     ...(input.cause === undefined ? {} : { cause: input.cause }),
   });
 

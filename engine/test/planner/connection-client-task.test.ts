@@ -35,7 +35,7 @@ test("retains the provider lookup failure when refusing an applied connection cl
         Effect.provideService(
           RuntimeProviderRegistry,
           makeTestRuntimeProviderRegistry({
-            ...registry,
+            base: registry,
             readAppliedPlanStrict: () => Effect.fail(cause),
           }),
         ),

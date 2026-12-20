@@ -71,9 +71,8 @@ const fixture = async (
       RuntimeProviderRegistry,
       makeTestRuntimeProviderRegistry({
         list: Effect.succeed([plan.provider]),
-        resolveAppliedPlan: () => Effect.succeed(plan),
         appliedPlansFor: () => Effect.succeed([plan]),
-        resolveTeardownEvidence: () => Effect.succeed({ kind: "applied" as const, plan }),
+        appliedState: () => Effect.succeed({ kind: "applied" as const, plan }),
         select: () => Effect.succeed(provider),
       }),
     ),

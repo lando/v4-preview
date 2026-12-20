@@ -191,10 +191,10 @@ lando exec worker -- printenv REDIS_URL
 ## Tear down the app
 
 ```sh
-lando destroy -y
+lando destroy --keep-data
 ```
 
-Your project files stay on the host. The Redis data volume and `node_modules` volume stay unless you pass `--volumes` or `--purge`. Those flags delete data.
+Your project files stay on the host. Without `--keep-data`, Lando deletes the Redis data volume and the `node_modules` volume.
 
 <Guide>
   <Scenario id="queue-config" render={false} reason="Check the worker's derivation, dependencies and routes without installing packages">

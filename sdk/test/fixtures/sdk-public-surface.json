@@ -137,7 +137,7 @@
   },
   "serviceTags": {
     "AppPlanner": [
-      "plan:(landofile:LoadScopedLandofile,options?:AppPlanOptions) => Effect.Effect<CurrentExecutableAppPlan,AppPlannerError|ProviderSelectionError,RuntimeProviderRegistry>"
+      "plan:(landofile:LoadScopedLandofile,options:AppPlanOptions) => Effect.Effect<CurrentExecutableAppPlan,AppPlannerError|ProviderSelectionError,RuntimeProviderRegistry>"
     ],
     "AppPlanSanitizer": ["sanitizeForPersistence:(plan:AppPlanBase) => AppliedAppPlan"],
     "BuildOrchestrator": [
@@ -446,6 +446,7 @@
       "isAvailable:Effect.Effect<boolean,ProviderUnavailableError>",
       "list:(filter:ListFilter) => Effect.Effect<ReadonlyArray<ServiceRuntimeInfo>,ProviderError>",
       "listArtifacts:(selector:ArtifactSelector) => Effect.Effect<ReadonlyArray<ArtifactListing>,ProviderUnavailableError|ProviderInternalError>",
+      "listDataRootResources?:Effect.Effect<ReadonlyArray<DataRootResource>,ProviderError>",
       "listVolumeSnapshots?:() => Effect.Effect<ReadonlyArray<VolumeSnapshotArtifact>,ProviderError>",
       "listVolumes:(filter:VolumeFilter,options?:{ readonly requireComplete?:true }) => Effect.Effect<ReadonlyArray<VolumeInfo>,ProviderError>",
       "locateVolume:(ref:VolumeRef,options?:{ readonly metadataOnly?:boolean }) => Effect.Effect<VolumeLocator,ProviderError>",
@@ -467,7 +468,8 @@
       "readAppEnvironment:(target:AppSelector,names:Readonly<Record<string,ReadonlyArray<string>>>) => Effect.Effect<ReadonlyArray<Redacted.Redacted<string>>,ProviderError>",
       "reconcileAppNetworks?:(target:ServiceSelector,apps:ReadonlyArray<AppPlanBase>,aliases:ReadonlyArray<string>) => Effect.Effect<AppNetworkReconcile,ProviderError>",
       "removeArtifact:(request:ArtifactRemovalRequest) => Effect.Effect<ArtifactRemoval,ProviderError>",
-      "removeVolume:(ref:VolumeRef,expectedGeneration:VolumeIdentity[\"generation\"]) => Effect.Effect<void,ProviderError>",
+      "removeDataRootResource?:(resource:DataRootResource,stillOrphaned:Effect.Effect<boolean>) => Effect.Effect<DataRootResourceRemoval,ProviderError>",
+      "removeVolume:(ref:VolumeRef,expectedGeneration:VolumeIdentity[\"generation\"]) => Effect.Effect<VolumeRemovalOutcome,ProviderError>",
       "removeVolumeSnapshot:(snapshot:VolumeSnapshotRef,options?:{ readonly startRuntime?:boolean }) => Effect.Effect<void,ProviderError,Scope.Scope>",
       "restart:(target:ServiceSelector) => Effect.Effect<void,ProviderError>",
       "restoreVolume:<E = never>(spec:VolumeRestoreSpec,options?:{ beforeCommit?:Effect.Effect<void,E>}) => Effect.Effect<void,ProviderError|E,Scope.Scope>",
@@ -563,6 +565,10 @@
     "UserAppResolver": [
       "current:Effect.Effect<LoadScopedLandofile,UserLandofileError>",
       "load:(root:AbsolutePath) => Effect.Effect<LoadScopedLandofile,UserLandofileError>"
+    ],
+    "VolumeReceipts": [
+      "settleAbsent:(volume:{ coordinationKey:string;nativeName:string;ownerRoot:AbsolutePath;}) => Effect.Effect<void>",
+      "settleGone:(identity:VolumeIdentity) => Effect.Effect<void>"
     ]
   },
   "subpathExports": {
@@ -1021,6 +1027,7 @@
       "SshError",
       "StateStoreError",
       "SubscriberLevelMismatchError",
+      "TemplateConsentRequiredError",
       "ToolExtractError",
       "ToolInstallPathError",
       "ToolManifestError",
@@ -1191,6 +1198,7 @@
       "TaskStartEvent",
       "TaskTreeCompleteEvent",
       "TaskTreeStartEvent",
+      "TemplateEvent",
       "TunnelReadyEvent",
       "TunnelStatusEvent",
       "commandWarningEvent"
@@ -1328,6 +1336,7 @@
       "ExecutionSiteMatch",
       "INVOCATION_SCOPES",
       "ROUTE_URL_SITE_REMEDIATION",
+      "bindingInsertionAt",
       "commandShellAt",
       "decideAuthoredValue",
       "executableExpressionPath",
@@ -1339,18 +1348,21 @@
       "isServiceDotenvValuePath",
       "isServiceEnvironmentValuePath",
       "isServiceUrlInvocationPath",
-      "loweredSecretText",
+      "isShellWordBoundary",
+      "loweredBindingText",
       "nextShellSegment",
       "readsServiceUrl",
+      "resolvedToolingShellDialect",
       "routeReadRefusal",
       "scalarKindsAt",
-      "secretInsertionAt",
       "servicePortExpression",
       "servicePortRefusal",
       "serviceUrlReadPath",
       "serviceUrlReads",
       "shellContext",
+      "shellDialectForService",
       "staticServicePathName",
+      "toolingShellDialect",
       "unsupportedSecretReference"
     ],
     "./landofile/flow-mapping-remediation": ["GENERIC_FLOW_MAPPING_REMEDIATION", "flowMappingRemediation"],
@@ -1666,6 +1678,8 @@
       "DEPENDENCY_ENVIRONMENT_EXTENSION_KEY",
       "DOCTOR_RESOURCE_QUERY_MAX_LIMIT",
       "DataEndpoint",
+      "DataRootResource",
+      "DataRootResourceRemoval",
       "DataStorePlan",
       "DataTransferProgress",
       "DataTransferResult",
@@ -2260,6 +2274,7 @@
       "VolumeMountPlan",
       "VolumeRef",
       "VolumeRemovalCounts",
+      "VolumeRemovalOutcome",
       "VolumeRestoreSpec",
       "VolumeRootInitialization",
       "VolumeRootInitializationPhase",
@@ -2578,9 +2593,11 @@
       "UpdateService",
       "UrlScanner",
       "UserAppResolver",
+      "VolumeReceipts",
       "collectExecStream",
       "createCollectingStreamFrameSink",
       "drainExecStream",
+      "execContainerEndedWarning",
       "makeDeprecationRecorder",
       "markDeprecated",
       "physicalVolumeLockKey",

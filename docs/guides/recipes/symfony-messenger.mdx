@@ -222,10 +222,10 @@ Check that both `async` and `failed` show a count of `0`.
 
 ## Tear down
 
-This removes containers and networks. Volumes, including the queue tables, stay unless you pass `--volumes` or `--purge`; those flags delete data. `--purge` also deletes the app's database snapshots. The shared project files remain on your host.
+Use `--keep-data` to remove containers and networks without deleting the database that holds the queue tables. Using `--purge` instead deletes both the data and the app's database snapshots. The shared project files remain on your host.
 
 ```sh
-lando destroy -y
+lando destroy --keep-data
 ```
 
 <Guide>

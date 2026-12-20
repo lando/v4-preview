@@ -29,6 +29,42 @@ afterEach(async () => {
   await rm(root, { recursive: true, force: true });
 });
 
+test(
+  "summarizes loaded root layers in precedence order without including fragments or payloads",
+  async () => {
+    await writeFile(join(root, ".lando.local.yml"), "includes: [./fragment.yml]\n");
+    await writeFile(join(root, "fragment.yml"), "services:\n  worker:\n    image: alpine\n");
+    for (const source of ["resolved", "merged", "raw"]) {
+      const { stdout, stderr, exitCode } = await runSource({ root }, [
+        "app:config",
+        "--source",
+        source,
+        "--summary",
+      ]);
+      expect({ exitCode, stderr }).toEqual({ exitCode: 0, stderr: "" });
+      const layers = "layers\t.lando.base.yml, .lando.yml, .lando.local.yml";
+      const rows = source === "raw" ? [layers] : ["app\twire", "services\tweb, worker", layers];
+      if (source === "resolved") rows.push("includes\t1");
+      expect(stdout.trim()).toBe(rows.join("\n"));
+    }
+  },
+  sourceCliTestTimeout(3),
+);
+
+test.each(["json", "yaml"])(
+  "summary leaves resolved %s output byte-for-byte unchanged",
+  async (format) => {
+    const args = ["app:config", `--format=${format}`];
+    const full = await runSource({ root }, args);
+    const summary = await runSource({ root }, [...args, "--summary"]);
+    expect(full.exitCode, full.stderr).toBe(0);
+    expect(summary.exitCode, summary.stderr).toBe(0);
+    expect(summary.stdout).toBe(full.stdout);
+    expect(summary.stdout).not.toContain("layerFiles");
+  },
+  sourceCliTestTimeout(2),
+);
+
 test.each(["raw", "merged", "resolved"])(
   "redacts %s JSON and YAML before full or projected emission",
   async (source) => {
@@ -56,6 +92,7 @@ test.each(["raw", "merged", "resolved"])(
         expect(output).not.toContain("top-wire-canary");
         expect(output).toContain("[redacted]");
         expect(output).not.toContain("redactionTokens");
+        expect(output).not.toContain("layerFiles");
         if (format === "yaml")
           expect(output.startsWith("apiVersion:")).toBe(source !== "resolved" || projection.length > 0);
       }

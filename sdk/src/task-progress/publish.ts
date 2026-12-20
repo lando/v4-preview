@@ -102,6 +102,7 @@ export interface TaskCompleteArgs {
   readonly taskId: string;
   readonly summary?: string;
   readonly outcome?: TaskOutcome;
+  readonly disposition?: TaskCompleteEvent["disposition"];
   readonly durationMs?: number;
 }
 
@@ -116,6 +117,7 @@ export const publishTaskComplete = Effect.fnUntraced(function* (
       taskId: args.taskId,
       ...(args.summary === undefined ? {} : { summary: args.summary }),
       ...(args.outcome === undefined ? {} : { outcome: args.outcome }),
+      ...(args.disposition === undefined ? {} : { disposition: args.disposition }),
       ...(args.durationMs === undefined ? {} : { durationMs: args.durationMs }),
       timestamp,
     }),

@@ -40,9 +40,8 @@ test("destroy fails closed before its bracket when only an unfinished root journ
           Effect.provideService(
             RuntimeProviderRegistry,
             makeTestRuntimeProviderRegistry({
-              ...registry,
-              resolveAppliedPlan: () => Effect.succeed(undefined),
-              resolveTeardownEvidence: () => Effect.succeed({ kind: "absent" as const }),
+              base: registry,
+              appliedState: () => Effect.succeed({ kind: "absent" as const }),
             }),
           ),
           Effect.provideService(LandofileService, {
@@ -166,7 +165,7 @@ test("destroy reports unchanged when the provider returns no-op and nothing else
         Effect.provideService(
           RuntimeProviderRegistry,
           makeTestRuntimeProviderRegistry({
-            ...registry,
+            base: registry,
             select: () =>
               Effect.succeed({
                 ...provider,
@@ -234,7 +233,7 @@ test.each([false, true])(
             Effect.provideService(
               RuntimeProviderRegistry,
               makeTestRuntimeProviderRegistry({
-                ...registry,
+                base: registry,
                 select: () => Effect.succeed({ ...provider, locateVolume: () => Effect.succeed(locator) }),
               }),
             ),

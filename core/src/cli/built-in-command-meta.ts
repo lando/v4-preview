@@ -264,6 +264,9 @@ const RAW_BUILT_IN_COMMAND_META = [
       path: Flags.string({
         description: 'Key selector with dots, [0] for indices, and ["key.with.dots"] for literal keys.',
       }),
+      summary: Flags.boolean({
+        description: "Show only the full view's summary in table output. Use --path to inspect a section.",
+      }),
       source: Flags.string({
         description: "Inspect raw layers, authored composition, or resolved config.",
         options: ["raw", "merged", "resolved"],
@@ -402,7 +405,7 @@ const RAW_BUILT_IN_COMMAND_META = [
   {
     id: "app:destroy",
     namespace: "app",
-    summary: "Destroy the current Lando app (preserves named volumes unless --purge or --volumes).",
+    summary: "Destroy the current Lando app and its data volumes, including databases.",
     bootstrap: "app",
     topLevelAlias: true,
     helpGroup: "common",
@@ -413,13 +416,16 @@ const RAW_BUILT_IN_COMMAND_META = [
       root: Flags.string({
         description: "Clean up an app whose folder no longer exists, using the path lando doctor prints.",
       }),
+      "keep-data": Flags.boolean({
+        description: "Keep named data volumes. Cannot be combined with --volumes or --purge.",
+        default: false,
+      }),
       volumes: Flags.boolean({
-        description: "Also remove app/service-scoped storage volumes.",
+        description: "Explicitly remove app and service data volumes (already the default).",
         default: false,
       }),
       purge: Flags.boolean({
-        description:
-          "Also remove app/service-scoped storage volumes and this folder's snapshots, including provider-stored data.",
+        description: "Also delete this folder's snapshots, including provider-stored data.",
         default: false,
       }),
       "purge-caches": Flags.boolean({
@@ -912,7 +918,8 @@ const RAW_BUILT_IN_COMMAND_META = [
   {
     id: "apps:gc",
     namespace: "apps",
-    summary: "Report or clean up user apps whose folders no longer exist.",
+    summary:
+      "Report or clean up apps whose folders no longer exist and leftovers of deleted Lando data roots.",
     bootstrap: "provider",
     flags: {
       prune: Flags.boolean({
@@ -932,7 +939,12 @@ const RAW_BUILT_IN_COMMAND_META = [
         description: "Delete cache volumes and built images.",
       }),
       provider: Flags.string({ description: "Inspect and clean up only this provider." }),
-      yes: yesFlag("Skip the confirmation prompt."),
+      approve: Flags.string({
+        multiple: true,
+        description:
+          "With --prune, remove only the orphaned data roots whose approval token from apps:gc is given (repeatable). Exit 1 if a token matches nothing.",
+      }),
+      yes: yesFlag("Skip the confirmation prompt for missing app roots. Never approves orphaned data roots."),
     },
   },
   {
@@ -961,9 +973,10 @@ const RAW_BUILT_IN_COMMAND_META = [
       describe: Flags.boolean({ description: "Show the template questions without applying it." }),
       "dry-run": Flags.boolean({ description: "Plan the output files without writing them." }),
       ...TEMPLATE_FLAGS,
-      yes: yesFlag("Use default answers and approve a Git template for this run."),
+      yes: yesFlag("Use default answers and approve a Git template for this run only."),
       trust: Flags.boolean({
-        description: "Approve a Git template for this run without selecting defaults.",
+        description:
+          "Approve a Git template without selecting defaults and save approval for this exact source revision, destination, and file plan.",
       }),
     },
   },
@@ -1880,6 +1893,27 @@ const RAW_BUILT_IN_COMMAND_META = [
       template: Args.string({
         description: "Bundled template ID or local template directory.",
         ignoreStdin: true,
+      }),
+    },
+  },
+  {
+    id: "meta:templates:trust",
+    namespace: "meta",
+    summary: "List or revoke saved template approvals.",
+    bootstrap: "minimal",
+    topLevelAlias: true,
+    aliases: ["templates:trust"],
+    embeddingExempt: {
+      reason: "Saved template approvals are managed only through the native CLI.",
+      remediation: "Run `lando templates:trust` from the CLI.",
+    },
+    flags: {
+      revoke: Flags.string({
+        description: "Revoke the saved approval matching this receipt ID or unique 8+ character hex prefix.",
+      }),
+      "revoke-all": Flags.boolean({
+        default: false,
+        description: "Revoke all saved template approvals.",
       }),
     },
   },

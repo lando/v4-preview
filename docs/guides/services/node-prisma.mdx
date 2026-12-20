@@ -284,7 +284,7 @@ lando npx prisma migrate reset --force
       </Step>
     </Hidden>
     <Step name="tear-down">
-      <Run command="lando destroy -y" />
+      <Run command="lando destroy -y --keep-data" />
       <Run command="lando start" />
       <Verify command="lando exec web -- test -e /app/node_modules/.guide-marker" />
       <Verify command="lando psql -tA -c 'SELECT count(*) FROM notes'" expect={{ stdout: { regex: "^1\\s*$" } }} />
@@ -319,10 +319,10 @@ lando npx prisma migrate reset --force
 Remove the app containers and networks and keep your source, Postgres data, and installed packages:
 
 ```sh
-lando destroy -y
+lando destroy --keep-data
 ```
 
-Add `--volumes` only if you also want to delete the app's volumes: every row in Postgres and the `node_modules` volume Lando installs packages into.
+Omit `--keep-data` only if you also want to delete the app's volumes: every row in Postgres and the `node_modules` volume Lando installs packages into.
 
 ## Keep building
 

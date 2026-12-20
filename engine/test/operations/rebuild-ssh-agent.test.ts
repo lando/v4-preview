@@ -95,7 +95,7 @@ test.each(["sidecar", "host"] as const)(
           Effect.provideService(
             RuntimeProviderRegistry,
             makeTestRuntimeProviderRegistry({
-              ...harness.runtimeProviderRegistry,
+              base: harness.runtimeProviderRegistry,
               select: () =>
                 Effect.succeed({
                   ...provider,

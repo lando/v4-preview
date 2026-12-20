@@ -105,6 +105,33 @@ describe("lint authoring parity and primary file selection (#3663, #3665, #3667,
     ]);
   });
 
+  test("reports an invalid image and port on the same service in one pass", async () => {
+    const root = await makeTempApp({
+      ".lando.yml": `name: demo
+services:
+  web:
+    type: lando
+    image: "bad image:1"
+    ports:
+      - "not-a-port"
+`,
+    });
+    const { result } = await Effect.runPromise(lintLandofileSnapshot({ cwd: root }));
+    expect(result.valid).toBe(false);
+    expect(result.violations).toEqual([
+      expect.objectContaining({
+        reason: "image.invalid-reference",
+        path: ["services", "web", "image"],
+        scopes: ["fragment", "effective"],
+      }),
+      expect.objectContaining({
+        message: 'Invalid container port or range "not-a-port".',
+        path: ["services", "web", "ports", 0],
+        scopes: ["fragment", "effective"],
+      }),
+    ]);
+  });
+
   test("rejects an expression-produced malformed service image at effective scope (#3665)", async () => {
     const root = await makeTempApp({
       ".lando.yml":

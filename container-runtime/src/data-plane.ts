@@ -9,15 +9,9 @@ import { type LifecycleDialect, libpodLifecycleDialect } from "./dialect.ts";
 import type { EngineHttpRequest } from "./engine-api.ts";
 import { tryParseJson } from "./engine-json.ts";
 import {
-  type VolumeHolder,
   ephemeralDataHelperLabels,
-  isVolumeDeleteConflict,
-  isVolumeInUse,
   leftoverHelperRemediation,
-  listVolumeHolders,
   readVolumeHolders,
-  volumeInUseMessage,
-  volumeInUseRemediation,
 } from "./ephemeral-data-helpers.ts";
 import { ensureEphemeral2xx, runtimeRemediation } from "./ephemeral-http-failure.ts";
 import { type PinnedHelperImage, dataHelperImage, volumeWitnessImage } from "./helper-images.ts";
@@ -63,13 +57,13 @@ import { VolumeArchiveGate } from "./volume-archive-gate.ts";
 import { VOLUME_REPLACED_PREFIX } from "./volume-archive-reserved.ts";
 import {
   type MountedVolumeTarget,
-  type NativeVolumeIdentityResolution,
   type VolumeAdoptionTarget,
   adoptMountedVolume,
   locateVolume,
   observeMountedVolume,
   resolveNativeVolumeIdentity,
 } from "./volume-observation.ts";
+import { removeExactVolume, volumeRemovalHttpFailureOf } from "./volume-removal.ts";
 import { VOLUME_WITNESS_MOUNT } from "./volume-witness-helper.ts";
 
 export {
@@ -87,7 +81,6 @@ import {
   annotateFailureRole,
   failureDefectCause,
   internalErrorRemediation,
-  mapFailureCause,
   mapFailures,
   mapStreamFailures,
   mergeFailure,
@@ -111,6 +104,7 @@ import {
   type StorageScope,
   type VolumeInfo,
   type VolumeRef,
+  type VolumeRemovalOutcome,
   type VolumeRestoreSpec,
   type VolumeSnapshotRef,
 } from "@lando/sdk/schema";
@@ -1672,37 +1666,39 @@ export const makeProviderDataPlane = (input: ProviderDataPlaneOptions) => {
         remove: true,
       }),
   };
-  const verifyExpectedIdentity = (input: {
+  const observeExpectedIdentity = (input: {
     readonly ref: Parameters<RuntimeProviderShape["locateVolume"]>[0];
     readonly expectedGeneration: string;
     readonly operation: "restoreVolume" | "removeVolume";
-  }) =>
+  }): Effect.Effect<"absent" | "matches" | "differs", ProviderError> =>
     request(options, input.operation, {
       method: "GET",
       path: `/volumes/${encodeURIComponent(volumeName(input.ref.store))}`,
     }).pipe(
-      Effect.flatMap((response) =>
-        response.status === 200
-          ? tryParseJson(response.body, (cause) =>
-              volumeError(
-                options,
-                input.operation,
-                "Lando couldn't read the storage volume's identity.",
-                undefined,
-                cause,
-              ),
-            ).pipe(Effect.map((value) => value as EngineVolume))
-          : Effect.fail(
-              volumeError(
-                options,
-                input.operation,
-                `The container engine couldn't inspect the storage volume (HTTP ${response.status}).`,
-                response,
-              ),
+      Effect.flatMap((response): Effect.Effect<EngineVolume | "absent", ProviderError> => {
+        if (response.status === 404) return Effect.succeed("absent" as const);
+        if (response.status !== 200)
+          return Effect.fail(
+            volumeError(
+              options,
+              input.operation,
+              `The container engine couldn't inspect the storage volume (HTTP ${response.status}).`,
+              response,
             ),
-      ),
-      Effect.flatMap((current) =>
-        current.Name === volumeName(input.ref.store)
+          );
+        return tryParseJson(response.body, (cause) =>
+          volumeError(
+            options,
+            input.operation,
+            "Lando couldn't read the storage volume's identity.",
+            undefined,
+            cause,
+          ),
+        ).pipe(Effect.map((value) => value as EngineVolume));
+      }),
+      Effect.flatMap((current) => {
+        if (current === "absent") return Effect.succeed("absent" as const);
+        return current.Name === volumeName(input.ref.store)
           ? resolveNativeVolumeIdentity(
               observation,
               {
@@ -1712,13 +1708,38 @@ export const makeProviderDataPlane = (input: ProviderDataPlaneOptions) => {
                 ...(current.Labels === undefined ? {} : { Labels: current.Labels }),
               },
               { _tag: "named" },
+            ).pipe(
+              Effect.map((resolution): "matches" | "differs" =>
+                (resolution.identity?.generation ?? resolution.creationGeneration) ===
+                input.expectedGeneration
+                  ? "matches"
+                  : "differs",
+              ),
             )
-          : Effect.succeed<NativeVolumeIdentityResolution>({}),
-      ),
-      Effect.flatMap((resolution) =>
-        (resolution.identity?.generation ?? resolution.creationGeneration) === input.expectedGeneration
-          ? Effect.void
-          : Effect.fail(
+          : Effect.succeed("differs" as const);
+      }),
+    );
+  const verifyExpectedIdentity = (input: {
+    readonly ref: Parameters<RuntimeProviderShape["locateVolume"]>[0];
+    readonly expectedGeneration: string;
+    readonly operation: "restoreVolume" | "removeVolume";
+  }) =>
+    observeExpectedIdentity(input).pipe(
+      Effect.flatMap((state) => {
+        switch (state) {
+          case "matches":
+            return Effect.void;
+          case "absent":
+            return Effect.fail(
+              volumeError(
+                options,
+                input.operation,
+                "The container engine couldn't inspect the storage volume (HTTP 404).",
+                { status: 404, body: "" },
+              ),
+            );
+          case "differs":
+            return Effect.fail(
               volumeError(
                 options,
                 input.operation,
@@ -1727,8 +1748,11 @@ export const makeProviderDataPlane = (input: ProviderDataPlaneOptions) => {
                 undefined,
                 input.ref.store,
               ),
-            ),
-      ),
+            );
+          default:
+            return state satisfies never;
+        }
+      }),
     );
   return {
     locateVolume: (
@@ -2131,77 +2155,47 @@ export const makeProviderDataPlane = (input: ProviderDataPlaneOptions) => {
       )) satisfies RuntimeProviderShape["listVolumes"],
     removeVolume: ((ref, expectedGeneration) => {
       const volume = volumeName(ref.store);
-      const deleteVolume = request(options, "removeVolume", {
-        method: "DELETE",
-        path: `/volumes/${encodeURIComponent(volume)}`,
-      }).pipe(
-        Effect.tap((response) => ensure2xx(options, "removeVolume", response, ref.store)),
-        Effect.asVoid,
-      );
-      const isInUseFailure = (error: ProviderError): error is VolumeOperationError =>
-        error instanceof VolumeOperationError && isVolumeInUse(error.details);
-      const hasInUseFailure = (cause: Cause.Cause<ProviderError>) =>
-        cause.reasons.some((reason) => Cause.isFailReason(reason) && isInUseFailure(reason.error));
-      const volumeInUseFailure = (cause: Cause.Cause<ProviderError>, holders: ReadonlyArray<VolumeHolder>) =>
-        Effect.failCause(
-          mapFailureCause(cause, (error) => {
-            if (!isInUseFailure(error)) return error;
-            return new VolumeOperationError({
-              providerId: options.providerId,
-              operation: "removeVolume",
-              store: ref.store,
-              message: volumeInUseMessage(
-                "The container engine couldn't remove the storage volume because it is in use.",
-                holders,
-                error.details,
-                options.redactor,
-              ),
-              remediation: volumeInUseRemediation(options.redactor),
-              ...(isVolumeDeleteConflict(error.details)
-                ? { inUseBy: holders.map(({ name }) => options.redactor.redactString(name)) }
-                : {}),
-              details: redactDetails(error.details, options.redactor),
-              cause: error,
-            });
-          }),
-        );
-      const verifyGeneration = () =>
-        verifyExpectedIdentity({ ref, expectedGeneration, operation: "removeVolume" });
-      const remove = deleteVolume.pipe(
-        Effect.catchCause(
-          Effect.fnUntraced(function* (cause) {
-            if (!hasInUseFailure(cause)) return yield* Effect.failCause(cause);
-            const holders =
-              options.api.request === undefined
-                ? []
-                : yield* listVolumeHolders(options.api.request, volume, options.providerId);
-            const recovered = yield* removeAllStaleVolumeHolders(options.api.request, {
-              providerId: options.providerId,
-              holders,
-              redactor: options.redactor,
-              ...(options.helperReclaim === undefined ? {} : { helperReclaim: options.helperReclaim }),
-            });
-            if (recovered) {
-              // Another process can replace the volume while stale holders are reclaimed.
-              const retry = deleteVolume.pipe(
-                Effect.catchCause((retryCause) => {
-                  if (!hasInUseFailure(retryCause)) return Effect.failCause(retryCause);
-                  return Effect.gen(function* () {
-                    const remaining =
-                      options.api.request === undefined
-                        ? holders
-                        : yield* listVolumeHolders(options.api.request, volume, options.providerId);
-                    return yield* volumeInUseFailure(retryCause, remaining);
-                  });
-                }),
-              );
-              return yield* verifyGeneration().pipe(Effect.andThen(retry));
-            }
-            return yield* volumeInUseFailure(cause, holders);
-          }),
+      const removalError = (error: ProviderError): ProviderError => {
+        if (!(error instanceof ProviderUnavailableError)) return error;
+        const http = volumeRemovalHttpFailureOf(error);
+        if (http === undefined) return error;
+        return new VolumeOperationError({
+          providerId: options.redactor.redactString(options.providerId),
+          operation: "removeVolume",
+          store: options.redactor.redactString(ref.store),
+          message: options.redactor.redactString(error.message),
+          remediation: options.redactor.redactString(error.remediation),
+          details: redactDetails({ name: http.name, status: http.status, body: http.body }, options.redactor),
+        });
+      };
+      return removeExactVolume(
+        {
+          request: (input) => request(options, "removeVolume", input),
+          providerId: options.providerId,
+          redactor: options.redactor,
+          ...(options.helperReclaim === undefined ? {} : { helperReclaim: options.helperReclaim }),
+        },
+        {
+          name: volume,
+          recheck: observeExpectedIdentity({ ref, expectedGeneration, operation: "removeVolume" }),
+          reclaimStaleHolders: true,
+        },
+      ).pipe(
+        mapFailures(removalError),
+        Effect.map(
+          (outcome): VolumeRemovalOutcome =>
+            outcome.outcome === "in-use"
+              ? {
+                  outcome: "in-use",
+                  holders: outcome.holders.map(({ id, name, helper }) => ({
+                    id: options.redactor.redactString(id),
+                    name: options.redactor.redactString(name),
+                    ...(helper === true ? { helper: true as const } : {}),
+                  })),
+                }
+              : outcome,
         ),
       );
-      return verifyGeneration().pipe(Effect.andThen(remove));
     }) satisfies RuntimeProviderShape["removeVolume"],
     copyToService: ((target, spec) =>
       Effect.tryPromise({

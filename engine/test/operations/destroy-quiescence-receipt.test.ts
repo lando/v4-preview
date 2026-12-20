@@ -134,10 +134,9 @@ test.each(["accelerated", "ordinary", "no-observations"] as const)(
           Effect.provideService(
             RuntimeProviderRegistry,
             makeTestRuntimeProviderRegistry({
-              ...registry,
+              base: registry,
               select: () => Effect.succeed(provider),
-              resolveAppliedPlan: () => Effect.succeed(plan),
-              resolveTeardownEvidence: () => Effect.succeed({ kind: "applied" as const, plan }),
+              appliedState: () => Effect.succeed({ kind: "applied" as const, plan }),
             }),
           ),
         );

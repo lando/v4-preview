@@ -110,7 +110,7 @@ On macOS and Windows, an absent API endpoint and a managed machine inspected as 
 
 On Linux and WSL, Lando's shutdown receipt establishes idle after a quiescent `lando poweroff`, or when the receipt comes from an earlier boot, provided the API is absent and no managed processes match. Each launch invalidates the receipt before starting the service. Doctor passes `selected-provider` for idle, and `lando list` reports apps as `stopped`. Without valid receipt evidence, runtime state remains unknown; process observations alone cannot prove workloads stopped. HTTP, protocol, permission, and timeout failures remain failures rather than becoming idle.
 
-To remove an app while runtime state is unknown, use `lando destroy`. It starts or repairs the managed runtime holding that app's resources, then checks the live inventory before cleanup. This also works after a crash, `wsl --terminate`, or the first poweroff after an upgrade without shutdown evidence. `lando destroy --root` and `lando apps:gc --prune` prepare owning runtimes the same way; if preparation fails, cleanup reports that failure. Doctor, other observation commands, and `lando stop` never launch the runtime.
+To remove an app while runtime state is unknown and keep its named data volumes, use `lando destroy --keep-data`. It starts or repairs the managed runtime holding that app's resources, then checks the live inventory before cleanup. This also works after a crash, `wsl --terminate`, or the first poweroff after an upgrade without shutdown evidence. `lando destroy --root` and `lando apps:gc --prune` prepare owning runtimes the same way; if preparation fails, cleanup reports that failure. Doctor, other observation commands, and `lando stop` never launch the runtime.
 
 JSON reports keep these entries in `result.skipped`, separate from
 `result.checks`. Each entry has a `section` and a `reason`, plus a `check` name
@@ -160,7 +160,7 @@ If doctor names a host prerequisite, fix it and rerun `lando setup`. If the mana
 
 Run `lando doctor --section lando-roots` from any directory. With Git on your `PATH`, the `git-global-ignore` check warns if your global ignore file no longer covers a [personal Landofile](../install/path-and-setup.mdx#keep-personal-landofiles-out-of-git). For example, a later `!.lando.local.*` rule makes both local overrides visible to Git again. Even with `--fix`, doctor leaves the file alone.
 
-Run `lando setup` again to restore missing rules. If doctor can't verify the file, check your global `core.excludesFile` setting and file permissions. If you edited the Lando block, review it and add any missing rules yourself.
+Run `lando setup` again to restore missing rules. If doctor can't verify the file, check your global `core.excludesFile` setting and permissions: Lando leaves the file alone when it, the config file naming it, or a parent directory is writable by a shared group or by others, so remove that write access (`chmod g-w,o-w`) and run `lando setup` again. A group that contains only you, as Ubuntu sets up by default, does not count as shared. If you edited the Lando block, review it and add any missing rules yourself.
 
 ## Fix Lando files owned by root
 
@@ -208,7 +208,7 @@ lando doctor --section template-runs
 
 Doctor reports the saved phase and step counts. A `running` phase does not tell you whether the original process is still running. A cleanup warning means the run ended but its journal is still present. Keep the journal and its snapshot files. If you need another project now, create it in a different empty directory.
 
-This section does not resume or undo a run, even with `--fix`. It reports unreadable journals and warns if it stops before checking every candidate.
+This section does not resume or undo a run, even with `--fix`. It reports unreadable run journals, unreadable saved template approval files, and warns if it stops before checking every candidate.
 
 ## Inspect leftover snapshot images
 
@@ -288,22 +288,29 @@ expect(report.checks.every((check: { readonly section: string }) => check.sectio
 expect(report.skipped).toEqual([]);`} />
     </Step>
   </Scenario>
-  <Scenario id="template-runs-read-only" render={false} reason="Verify template journal inventory without a provider or repair.">
+  <Scenario id="template-runs-read-only" render={false} reason="Verify template journal and approval-store inventory without a provider or repair.">
     <Step name="inspect-template-run-journal">
       <Run runtime="library" displayCode="lando doctor --section template-runs" code={`const data = join(context.testDir, "template-run-data");
+const conf = join(context.testDir, "template-run-conf");
 const file = join(data, "template-runs", "f".repeat(64), "journal.json");
+const consents = join(conf, "template-consents.json");
 const args = ["doctor", "--section", "template-runs", "--format=json"];
-const options = { env: { LANDO_USER_DATA_ROOT: data } };
+const options = { env: { LANDO_USER_DATA_ROOT: data, LANDO_USER_CONF_ROOT: conf } };
 const clean = yield* context.runCli(args, options);
 expect(clean.exitCode).toBe(0);
 expect(JSON.parse(clean.stdout).result.checks.at(-1)).toMatchObject({ section: "template-runs", name: "template-runs", status: "pass" });
 const unreadable = "{private-template-data";
 yield* Effect.promise(() => Bun.write(file, unreadable));
+yield* Effect.promise(() => Bun.write(consents, '{"version":1,"data":"private-consent-data"}'));
 const check = yield* context.runCli([...args, "--fix"], options);
 expect(check.exitCode).toBe(0);
-expect(JSON.parse(check.stdout).result.checks.at(-1)).toMatchObject({ section: "template-runs", name: "template-run-journal", status: "warn", recovery: "manual" });
+const checks = JSON.parse(check.stdout).result.checks;
+expect(checks).toContainEqual(expect.objectContaining({ section: "template-runs", name: "template-run-journal", status: "warn", recovery: "manual" }));
+expect(checks).toContainEqual(expect.objectContaining({ section: "template-runs", name: "template-consents", status: "warn", recovery: "manual" }));
 expect(check.stdout).not.toContain("private-template-data");
-expect(yield* Effect.promise(() => Bun.file(file).text())).toBe(unreadable);`} />
+expect(check.stdout).not.toContain("private-consent-data");
+expect(yield* Effect.promise(() => Bun.file(file).text())).toBe(unreadable);
+expect(yield* Effect.promise(() => Bun.file(consents).text())).toBe('{"version":1,"data":"private-consent-data"}');`} />
     </Step>
   </Scenario>
   <Scenario id="listeners-no-plan" render={false} reason="The test provider cannot observe real container listeners; verify the no-applied-plan skip instead.">
@@ -387,7 +394,7 @@ lando info
 
 That finishes the attempt with its existing sync sessions and history. `lando restart` and `lando rebuild` finish it first too, then do their own work.
 
-`lando stop` and `lando destroy` work from any phase, as long as the attempt's sessions and sync targets still check out as this app's and nothing you wrote could be lost. Stop pauses the sessions and keeps the attempt for the next start. Destroy syncs each session's pending changes back to the project, then discards the attempt's sync sessions and sync targets. **`--volumes` still means your app's data volumes**; leave it off to keep that data.
+`lando stop` and `lando destroy` work from any phase, as long as Lando can verify the attempt's sessions and sync targets belong to this app and safely recover pending file changes. Stop pauses the sessions and keeps the attempt for the next start. Destroy syncs each session's pending changes back to the project, then discards the attempt's sync sessions and sync targets. **Destroy also deletes the app's named data volumes by default.** Use `lando destroy --keep-data` to keep them.
 
 Start refuses to finish an attempt in three cases:
 
@@ -454,8 +461,9 @@ folder. Without `--volumes`, file-sync targets and their owning journal stay
 and keep being reported. A target that cannot be verified, or an unavailable
 engine, leaves the targets and journal in place with a reported failure.
 
-To target only one missing root, `lando destroy --root <path> --volumes` remains
-available; replace `<path>` with that root and quote it if needed.
+To target only one missing root, use `lando destroy --root <path> --keep-data`;
+replace `<path>` with that root and quote it if needed. Unlike `apps:gc --prune`,
+`destroy --root` deletes data volumes by default.
 `lando doctor --fix` never cleans up these resources. Check again after cleanup:
 
 ```sh

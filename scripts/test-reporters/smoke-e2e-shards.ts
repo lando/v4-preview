@@ -50,7 +50,8 @@ export const selectSmokeE2eShard = async (
   const groups = new Map(smokeE2eColocated.map((group) => [group[0], group]));
   const grouped = new Set(smokeE2eColocated.flat());
   const units = allFiles.filter((file) => groups.has(file) || !grouped.has(file));
-  // An untimed group member or extra changed scenario weighs at least the smoke median.
+  // An untimed group member or extra changed scenario weighs at least the smoke median;
+  // admitted cap-deferred scenarios arrive weighted at their full authored timeout.
   const median = medianTiming(smokeFiles, timings);
   const unitTimings = new Map(timings);
   for (const [lead, group] of groups) {

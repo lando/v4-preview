@@ -1,0 +1,32 @@
+import { Cause, DateTime, Effect } from "effect";
+import { publishOptionalEvent } from "../commands/optional-event-publish";
+
+export const observeTemplateAcquire = Effect.fnUntraced(function* <A, E, R>(
+  sourceKind: "git" | "index",
+  execute: Effect.Effect<A, E, R>,
+) {
+  yield* publishOptionalEvent({
+    _tag: "pre-template-acquire",
+    scope: "template",
+    sourceKind,
+    timestamp: yield* DateTime.now,
+  });
+  return yield* execute.pipe(
+    Effect.onExit((exit) =>
+      Effect.gen(function* () {
+        yield* publishOptionalEvent({
+          _tag: "post-template-acquire",
+          scope: "template",
+          sourceKind,
+          timestamp: yield* DateTime.now,
+          outcome:
+            exit._tag === "Success"
+              ? "success"
+              : Cause.hasInterruptsOnly(exit.cause)
+                ? "interrupted"
+                : "failure",
+        });
+      }),
+    ),
+  );
+});

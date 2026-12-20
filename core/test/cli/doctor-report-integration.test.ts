@@ -246,7 +246,7 @@ describe("runtime-wired subsystem doctor", () => {
         Layer.succeed(
           RuntimeProviderRegistry,
           makeTestRuntimeProviderRegistry({
-            ...registryService,
+            base: registryService,
             select: (target) =>
               Effect.map(registryService.select(target), (provider) => ({
                 ...provider,

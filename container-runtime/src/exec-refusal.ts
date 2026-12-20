@@ -9,6 +9,7 @@ export const InspectState = Schema.Struct({
   Running: Schema.optionalKey(Schema.Boolean),
   Paused: Schema.optionalKey(Schema.Boolean),
   Restarting: Schema.optionalKey(Schema.Boolean),
+  StartedAt: Schema.optionalKey(Schema.String),
 });
 
 /** The container-inspect `Mounts` fields that prove a creation-time bind. Engines omit `Source` and `RW` on tmpfs and some volume entries. */

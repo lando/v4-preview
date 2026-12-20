@@ -316,12 +316,12 @@ This command checks PHP style, not whether the module works or its XML is valid.
 To pause the app, run `lando stop`. It keeps the containers, and the cron sidecar stops with them. To remove its containers and networks, run:
 
 ```sh
-lando destroy -y
+lando destroy --keep-data
 ```
 
-By default, the database and OpenSearch volumes remain. Run `lando start` when you want to use the store again; Magento cron starts with it.
+With `--keep-data`, the database and OpenSearch volumes remain. Run `lando start` when you want to use the store again; Magento cron starts with it.
 
-Adding `--volumes` permanently deletes those volumes. It doesn't remove the application files or `app/etc/env.php` from your project. Back up anything you need before deleting data; for a clean reinstall, use a new empty project directory rather than rerunning `setup:install` against leftover configuration.
+Omitting `--keep-data` permanently deletes those volumes. It doesn't remove the application files or `app/etc/env.php` from your project. Back up anything you need before deleting data; for a clean reinstall, use a new empty project directory rather than rerunning `setup:install` against leftover configuration.
 
 ## Next
 

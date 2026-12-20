@@ -12,7 +12,6 @@ import {
   matchesSharedCache,
   skippedVolume,
   snapshotVolumeDeletion,
-  teardownVolumeFailure,
 } from "../teardown-volumes.ts";
 import {
   STORAGE_SCOPE_LABEL,
@@ -27,6 +26,7 @@ import {
   ownedVolumeLockTier,
   planVolumeFilters,
 } from "../volume-ownership.ts";
+import { teardownVolumeFailure } from "../volume-removal.ts";
 
 const NativeVolumes = Schema.Array(NativeVolumeSchema);
 const VolumeList = Schema.fromJsonString(

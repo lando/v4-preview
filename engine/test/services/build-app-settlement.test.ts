@@ -64,6 +64,20 @@ test("failure receipt failure keeps exit 7 primary and records a redacted struct
   });
 });
 
+test("only a reused app step publishes a cached completion", async () => {
+  await withTempRoots(async () => {
+    const store = settlementStore();
+    const first = await Effect.runPromise(captureBuild(retainedProvider, store));
+    const second = await Effect.runPromise(captureBuild(retainedProvider, store));
+    expect(first.events.find((event) => event._tag === "task.complete")).not.toHaveProperty("disposition");
+    expect(second.events.find((event) => event._tag === "task.complete")).toMatchObject({
+      taskId: "web:app:install",
+      disposition: "cached",
+      durationMs: 0,
+    });
+  });
+});
+
 test("cached mark-used failure publishes one start and failure without dispatching", async () => {
   await withTempRoots(async () => {
     let failMutation = false;

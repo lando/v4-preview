@@ -284,7 +284,7 @@ Add `node` next to `appserver`, point `lando npm` at the theme with tooling
   </Scenario>
 </Guide>
 
-`lando destroy -y` removes containers and networks. Volumes stay unless you pass `--volumes` or `--purge`.
+`lando destroy` removes containers, networks, and the app's named data volumes. Use `lando destroy --keep-data` to keep the volumes.
 
 ## Next
 

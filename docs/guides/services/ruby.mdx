@@ -233,7 +233,7 @@ try {
   const plan = yield* Effect.gen(function* () {
     const landofile = yield* Effect.flatMap(LandoCore.LandofileService, (service) => service.discover);
     const planner = yield* LandoCore.AppPlanner;
-    return yield* planner.plan(landofile);
+    return yield* planner.plan(landofile, { purpose: "create" });
   }).pipe(Effect.provide(layer));
   const appEnv = plan.services[ServiceName.make("app")]?.environment;
   const stagingEnv = plan.services[ServiceName.make("staging")]?.environment;

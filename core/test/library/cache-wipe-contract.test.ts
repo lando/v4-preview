@@ -92,8 +92,7 @@ const providerLayers = () => {
     Layer.succeed(
       RuntimeProviderRegistry,
       makeTestRuntimeProviderRegistry({
-        resolveAppliedPlan: (root) => Effect.sync(() => plans.get(root)),
-        resolveTeardownEvidence: (root) =>
+        appliedState: (root) =>
           Effect.sync(() => {
             const plan = plans.get(root);
             return plan === undefined ? { kind: "absent" as const } : { kind: "applied" as const, plan };

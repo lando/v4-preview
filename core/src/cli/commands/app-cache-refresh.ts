@@ -38,6 +38,7 @@ import type {
 import { type LandoCommandWarning, ValidationIssue } from "@lando/sdk/schema";
 import { createRedactor } from "@lando/sdk/secrets";
 import {
+  type AppPlanPurpose,
   AppPlanner,
   LandofileService,
   PluginRegistry,
@@ -58,6 +59,11 @@ export interface AppCacheRefreshOptions {
    * declaration, a conservative lower bound, and asks the provider only when that refuses.
    */
   readonly capabilities: "live" | "declared-first";
+  /**
+   * Automatic command-index rebuilds use `existing`; explicit refresh uses `create` to report
+   * what a subsequent start would refuse.
+   */
+  readonly purpose: AppPlanPurpose;
   readonly env?: Readonly<Record<string, string | undefined>>;
   readonly cwd?: string;
   readonly cacheRoot?: string;
@@ -189,7 +195,10 @@ export const refreshAppCache = Effect.fn("AppCacheRefresh.refresh")(function* (
 
   const landofile = yield* loadUserLandofile(landofileService, { env });
   const dataIdentityFingerprint = yield* readDataIdentityFingerprint(landofile.context.appRoot);
-  const plan = yield* planner.plan(landofile, { capabilities: options.capabilities });
+  const plan = yield* planner.plan(landofile, {
+    capabilities: options.capabilities,
+    purpose: options.purpose,
+  });
   yield* publishHostShellWarnings(plan);
   const manifests = yield* pluginRegistry.list;
   const aliasPolicy = yield* effectiveCommandAliasPolicy(landofile.document.commandAliases);

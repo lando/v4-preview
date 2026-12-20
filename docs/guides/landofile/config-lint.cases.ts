@@ -76,6 +76,69 @@ services:
       }),
   },
   {
+    id: "literal-label-and-command-arguments",
+    reason: "Check the label repair while leaving dotenv, commands, URLs and embedded dollars alone.",
+    tags: ["lint"],
+    layer: "scenario",
+    run: (context) =>
+      Effect.gen(function* () {
+        const env = { TEAM: "docs" };
+        const lint = (team: string) =>
+          Effect.gen(function* () {
+            yield* Effect.promise(() =>
+              Bun.write(
+                join(context.testDir, ".lando.yml"),
+                `name: literal-label
+services:
+  web:
+    type: compose
+    build:
+      args:
+        TAG: pre-$TAG-post
+    labels:
+      team: ${team}
+    dotenv:
+      values:
+        APP_URL: $APP_URL
+    command: ["sh", "-c", "echo $HOME"]
+    healthcheck:
+      kind: http
+      url: https://example.invalid/$PATH
+tooling:
+  show:
+    cmd: [echo, $HOME]
+`,
+              ),
+            );
+            const report = yield* context.runCli("lando app:config:lint --format=json", { env });
+            expect(report.exitCode, report.stdout).toBe(0);
+            const { result } = JSON.parse(report.stdout);
+            expect(result.valid).toBe(true);
+            expect(result.skipped).toBeUndefined();
+            return result.violations;
+          });
+        const repair = '"{{ env.TEAM }}"';
+        expect(yield* lint("$TEAM")).toEqual([
+          expect.objectContaining({
+            rule: "landofile.literal-shell-parameter",
+            severity: "warning",
+            path: ["services", "web", "labels", "team"],
+            suggestion: `If you meant your host's value, write ${repair}.`,
+          }),
+        ]);
+        expect(yield* lint(repair)).toEqual([]);
+        const config = yield* context.runCli("lando app:config --format=json", { env });
+        expect(config.exitCode, config.stdout).toBe(0);
+        expect(JSON.parse(config.stdout).result.landofile.services.web).toMatchObject({
+          labels: { team: "docs" },
+          build: { args: { TAG: "pre-$TAG-post" } },
+          dotenv: { values: { APP_URL: "$APP_URL" } },
+          command: ["sh", "-c", "echo $HOME"],
+          healthcheck: { url: "https://example.invalid/$PATH" },
+        });
+      }),
+  },
+  {
     id: "compose-field-literal-shell-parameter",
     reason:
       "Bare Compose variables in service name and path fields warn with a whole-value rewrite that loads as intended.",

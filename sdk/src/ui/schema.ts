@@ -82,6 +82,9 @@ export const UiTableCellObject = Schema.Struct({
   muted: Schema.optionalKey(Schema.Boolean).annotate({
     description: "Whether the cell is visually de-emphasized.",
   }),
+  codeSpans: Schema.optionalKey(Schema.Boolean).annotate({
+    description: "Whether inline backtick spans should be highlighted as code.",
+  }),
 }).annotate({ description: "Styled cell object inside a UI table row." });
 export type UiTableCellObject = typeof UiTableCellObject.Type;
 
@@ -114,6 +117,9 @@ export const UiKvItem = Schema.Struct({
   muted: Schema.optionalKey(Schema.Boolean).annotate({
     description: "Whether the item is visually de-emphasized.",
   }),
+  codeSpans: Schema.optionalKey(Schema.Boolean).annotate({
+    description: "Whether inline backtick spans should be highlighted as code.",
+  }),
 }).annotate({ description: "One key/value entry inside a UI kv block." });
 export type UiKvItem = typeof UiKvItem.Type;
 
@@ -141,6 +147,9 @@ export const UiListItemObject = Schema.Struct({
   remedy: Schema.optionalKey(Schema.String).annotate({ description: "Actionable remediation hint." }),
   muted: Schema.optionalKey(Schema.Boolean).annotate({
     description: "Whether the item is visually de-emphasized.",
+  }),
+  codeSpans: Schema.optionalKey(Schema.Boolean).annotate({
+    description: "Whether inline backtick spans should be highlighted as code.",
   }),
 }).annotate({ description: "Styled list item inside a UI list block." });
 export type UiListItemObject = typeof UiListItemObject.Type;

@@ -70,7 +70,7 @@ import {
   renderMetaBunResult,
   renderMetaXResult,
 } from "../commands/bun";
-import { renderConfigResult } from "../commands/config";
+import { presentConfigResult } from "../commands/config";
 import { configRedactionTokens } from "../commands/config-redaction";
 import {
   ShellenvInstallRecordError,
@@ -133,7 +133,7 @@ export const metaConfigSpec: LandoCommandSpec<ConfigResult> = {
   run: Effect.fn("ConfigCommand.run")(function* (input: unknown) {
     return yield* runConfig(metaConfigOptionsFromInput(input, yield* CliInvocation));
   }),
-  render: (result, _input, ctx) => renderConfigResult(result, ctx),
+  render: (result) => presentConfigResult(result),
 };
 
 const metaEventsFollowMeta = builtInMeta("meta:events:follow");

@@ -149,7 +149,7 @@ export const ensurePrivateNetwork = Effect.fnUntraced(function* (
   if (decoded.value.Driver !== driver) {
     return yield* fail(
       `driver differs from planned driver ${driver}.`,
-      "Run `lando destroy`, then `lando start` to recreate the network with the planned driver.",
+      "Run `lando destroy --keep-data`, then `lando start` to recreate the network with the planned driver.",
     );
   }
   return nativeId;

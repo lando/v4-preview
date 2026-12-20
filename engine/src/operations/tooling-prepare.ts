@@ -1,7 +1,7 @@
-import type { InvocationProgram } from "@lando/landofile/compiled-sites";
+import { type InvocationProgram, dynamicToolingNames } from "@lando/landofile/compiled-sites";
 import { RedactionService } from "@lando/redaction/service";
 import { mapFailureCause, projectToolingDiagnostic } from "@lando/sdk/command-result";
-import { ToolingCompileError } from "@lando/sdk/errors";
+import { ToolingCompileError, ToolingExecError } from "@lando/sdk/errors";
 import type { ExpressionContext } from "@lando/sdk/expressions";
 import type { AppPlan, ToolingInputRevision, ToolingInvocationInput } from "@lando/sdk/schema";
 import { createRedactor, isSecretEnvName } from "@lando/sdk/secrets";
@@ -79,6 +79,12 @@ export const prepareToolingInvocation = Effect.fnUntraced(function* (input: {
   return yield* Effect.gen(function* () {
     const preparedInput = { ...admitted, redactionTokens };
     const name = input.options.lookupKey;
+    const serviceExpressions = {
+      sites,
+      dynamicVars: dynamicToolingNames(input.options.task),
+      callerVars: new Set(Object.keys(callerVars)),
+    };
+    const options = { ...input.options, source: normalizationSource, serviceExpressions };
     const serviceUrls = yield* resolveInvocationServiceUrls({
       plan: input.plan,
       tool: name,
@@ -105,7 +111,7 @@ export const prepareToolingInvocation = Effect.fnUntraced(function* (input: {
       name: input.options.lookupKey,
       evaluate: makeDynamicToolingVarResolver({
         plan: input.plan,
-        options: input.options,
+        options,
         admitted: preparedInput,
         authorizeHost: () => authorize({ ...approval, force: true }),
       }),
@@ -114,9 +120,8 @@ export const prepareToolingInvocation = Effect.fnUntraced(function* (input: {
     });
     const compiled = yield* compileToolingInvocations(
       {
-        ...input.options,
+        ...options,
         ...resolved,
-        source: normalizationSource,
         admitted: preparedInput,
       },
       input.plan,
@@ -134,14 +139,23 @@ export const prepareToolingInvocation = Effect.fnUntraced(function* (input: {
               wholeTokenValues: planValues.wholeToken,
             });
         return yield* Effect.failCause(
-          mapFailureCause(cause, (error) =>
-            error._tag === "ToolingCompileError"
-              ? preserveInvocationRefusal(
+          mapFailureCause(cause, (error) => {
+            switch (error._tag) {
+              case "ToolingCompileError":
+                return preserveInvocationRefusal(
                   error,
                   new ToolingCompileError(projectToolingDiagnostic(error, redactor)),
-                )
-              : error,
-          ),
+                );
+              case "ToolingExecError":
+                return new ToolingExecError({
+                  ...error,
+                  message: redactor.redactString(error.message),
+                  remediation: redactor.redactString(error.remediation),
+                });
+              default:
+                return error;
+            }
+          }),
         );
       }),
     ),

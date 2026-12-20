@@ -31,6 +31,7 @@ export const observePruneTarget = Effect.fn("StoragePrune.observeTarget")(functi
 ) {
   const { app, plan } = yield* reconcileAppDataIdentity(desired, {
     capabilities: "available",
+    purpose: "existing",
     readOnly: true,
   });
   const { pending } = yield* readJournal(app);
@@ -43,7 +44,7 @@ export const observePruneTarget = Effect.fn("StoragePrune.observeTarget")(functi
     });
   const owned = yield* resolveStorageOwner({ app, plan });
   const { provider } = owned;
-  if (readiness === "prepare" && owned.applied) yield* prepareTeardownOwners([provider], "storage:prune");
+  if (readiness === "prepare" && owned.applied) yield* prepareTeardownOwners([provider]);
   else {
     const runtime = yield* observeRuntime(provider);
     switch (runtime.kind) {

@@ -58,7 +58,7 @@ const planGlobalApp = async (input: {
             },
           },
         });
-        return yield* loadGlobalPlan();
+        return yield* loadGlobalPlan({ purpose: "create" });
       }).pipe(Effect.provide(layer)),
     );
   } finally {

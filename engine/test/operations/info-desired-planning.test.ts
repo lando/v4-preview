@@ -122,7 +122,7 @@ test("info falls back to desired planning when applied discovery is protected", 
   const harness = makeHarness({ appliedPlans: [], resolveAppliedPlan: () => Effect.fail(protection) });
   try {
     const registry = makeTestRuntimeProviderRegistry({
-      ...harness.runtimeProviderRegistry,
+      base: harness.runtimeProviderRegistry,
       readAppliedPlanStrict: () => Effect.fail(protection),
     });
     const result = await Effect.runPromise(
@@ -200,7 +200,7 @@ for (const stage of ["target verification", "service inspection", "applied polic
             Effect.provideService(
               RuntimeProviderRegistry,
               makeTestRuntimeProviderRegistry({
-                ...harness.runtimeProviderRegistry,
+                base: harness.runtimeProviderRegistry,
                 ...(stage === "target verification" ? { select: () => Effect.fail(failure) } : {}),
               }),
             ),

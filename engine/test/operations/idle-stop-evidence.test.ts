@@ -60,8 +60,7 @@ test.each([
         plannedApp: desired,
         appliedPlans: kind === "applied" ? [applied] : [],
         selectProvider: () => Effect.succeed(provider),
-        resolveAppliedPlan: () => Effect.succeed(kind === "applied" ? applied : undefined),
-        resolveTeardownEvidence: (root, app) => resolveTeardownEvidence(root, [provider], app),
+        appliedState: (root, app) => resolveTeardownEvidence(root, [provider], app),
       });
       const directories = [
         paths.hostProxyRunDir(app.id, root),
@@ -128,8 +127,9 @@ test.each([
           : {
               _tag: "Success",
               success: {
-                outcome: kind === "applied" ? "stopped" : "unchanged",
+                outcome: "unchanged",
                 servicesStopped: [],
+                runtimeState: "idle",
               },
             },
       );

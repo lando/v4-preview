@@ -166,8 +166,7 @@ test("strict inspection retains known consumers alongside unreadable evidence an
   const registry = makeTestRuntimeProviderRegistry({
     list: Effect.succeed([providerId]),
     appliedPlansFor: () => Effect.die("Root-only enumeration cannot prove consumer absence."),
-    resolveAppliedPlan: () => Effect.die("not used"),
-    resolveTeardownEvidence: () => Effect.die("not used"),
+    appliedState: () => Effect.die("not used"),
     appliedStateInventory: () =>
       Effect.succeed({ plans: [plan], unreadable: [{ path: "/state/broken.json", reason: "unreadable" }] }),
     select: () =>
@@ -198,8 +197,7 @@ test("audits old cross-provider requirement claims but does not probe unrelated 
   const registry = makeTestRuntimeProviderRegistry({
     list: Effect.succeed([providerId, docker, empty]),
     appliedPlansFor: () => Effect.die("not used"),
-    resolveAppliedPlan: () => Effect.die("not used"),
-    resolveTeardownEvidence: () => Effect.die("not used"),
+    appliedState: () => Effect.die("not used"),
     appliedStateInventory: (id) => Effect.succeed({ plans: id === docker ? [legacy] : [], unreadable: [] }),
     select: (id) =>
       Effect.sync(() => {
@@ -224,8 +222,7 @@ test("offline inspection is uncertainty and empty selections avoid all provider 
   const registry = makeTestRuntimeProviderRegistry({
     list: Effect.succeed([providerId]),
     appliedPlansFor: () => Effect.die("not used"),
-    resolveAppliedPlan: () => Effect.die("not used"),
-    resolveTeardownEvidence: () => Effect.die("not used"),
+    appliedState: () => Effect.die("not used"),
     appliedStateInventory: () => Effect.succeed({ plans: [app()], unreadable: [] }),
     select: () =>
       Effect.succeed({ ...TestRuntimeProvider, id: providerId, isAvailable: Effect.succeed(false) }),
@@ -242,7 +239,7 @@ test("offline inspection is uncertainty and empty selections avoid all provider 
       Effect.provideService(
         RuntimeProviderRegistry,
         makeTestRuntimeProviderRegistry({
-          ...registry,
+          base: registry,
           list: Effect.die("Empty selections must not inspect providers."),
         }),
       ),

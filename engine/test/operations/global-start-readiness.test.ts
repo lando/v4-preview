@@ -269,7 +269,7 @@ test("global rebuild refuses a record from another engine before removing anythi
         engineIdentity: engine("first"),
       };
       const guarded = makeTestRuntimeProviderRegistry({
-        ...registry,
+        base: registry,
         appliedPlansFor: (root, options) =>
           root === harness.globalAdmission.root
             ? Effect.succeed([recorded])
@@ -314,7 +314,7 @@ test.each(["start", "selected start", "rebuild"] as const)(
       Effect.gen(function* () {
         const registry = yield* RuntimeProviderRegistry;
         const guardedRegistry = makeTestRuntimeProviderRegistry({
-          ...registry,
+          base: registry,
           select: (target) =>
             registry.select(target).pipe(
               Effect.map((provider) => ({

@@ -90,7 +90,7 @@ import { withApplyProgress, withGlobalStartProgress } from "./start-progress-pha
 import { retireUnusedSshAgentWorker } from "./start-ssh-agent.ts";
 import { publishStartWarnings } from "./start-warnings.ts";
 import { withStepRelayHandoff } from "./step-relay-handoff.ts";
-import type { StopAppPreflight } from "./stop-internal.ts";
+import type { StopPlan } from "./stop-internal.ts";
 
 export type StartAppError = SdkStartAppError | ComposeKeyRejectedError | LandofileLoadExpressionError;
 export type { StartAppOptions, StartAppResult } from "@lando/sdk/app";
@@ -126,7 +126,7 @@ export const ensureStartTransactionConsistent = (target: ResolvedAppTarget) =>
  */
 export const preflightStartAppDrain = Effect.fnUntraced(function* (
   target: ResolvedAppTarget,
-  stopPreflight?: StopAppPreflight,
+  stopPreflight?: StopPlan,
   selected?: AppPlanBase,
 ) {
   const execution = selected ?? target.plan;

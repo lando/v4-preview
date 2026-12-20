@@ -14,6 +14,7 @@ import { resolveLandofileForPlanning } from "../../src/planner/event-set.ts";
 import { planningLintFindings } from "../../src/planner/lint-planning.ts";
 import { CertificateAuthorityResolver } from "../../src/plugins/certificate-authority-resolver.ts";
 import * as Plugins from "../../src/plugins/registry.ts";
+import * as BunFileSystem from "../../src/services/file-system.ts";
 import { compileTestLandofile } from "../compiled-landofile.ts";
 
 test.each([
@@ -213,6 +214,33 @@ test("lint reports an app-feature schedule timezone refusal at services.<name>.e
         path: ["services", "appserver", "environment", "TZ"],
         line: 6,
         source: { file, layer: "canonical", path: ["services", "appserver", "environment", "TZ"] },
+      },
+    ]);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("lint reports a supervised stop signal that only a create refuses", async () => {
+  const root = await mkdtemp(join(tmpdir(), "lando-lint-stop-signal-"));
+  const file = join(root, ".lando.yml");
+  try {
+    await writeFile(
+      file,
+      "name: lint-stop-signal\nservices:\n  web:\n    type: node:22\n    command: node server.mjs\n    stop_signal: SIGCHLD\n",
+    );
+
+    const result = await Effect.runPromise(
+      appConfigLint({ cwd: root }).pipe(Effect.provide(Plugins.layer), Effect.provide(BunFileSystem.layer)),
+    );
+
+    expect(result.valid).toBe(false);
+    expect(result.violations).toMatchObject([
+      {
+        rule: "landofile.validation",
+        severity: "error",
+        path: ["services", "web", "stop_signal"],
+        source: { file, layer: "canonical", path: ["services", "web", "stop_signal"] },
       },
     ]);
   } finally {

@@ -789,7 +789,7 @@ describe("selected service start", () => {
       const disposed: string[][] = [];
       let applied = appliedPlanRecord(appliedSibling);
       const harness = runStart(desired, {
-        resolveAppliedPlan: () => Effect.succeed(applied),
+        appliedState: () => Effect.succeed({ kind: "applied" as const, plan: applied }),
         afterApply: (plan, options) => {
           applied = mergeAppliedPlan(applied, options?.recordedPlan ?? plan);
         },

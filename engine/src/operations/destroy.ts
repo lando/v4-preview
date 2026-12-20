@@ -154,7 +154,7 @@ export const destroyApp = Effect.fn("AppOperation.destroy")(
             message: "The explicit provider differs from the app handle's applied provider.",
             reason: "mismatch",
             detail: "provider",
-            remediation: `Run \`lando destroy --provider=${providerId} --yes\` from the app directory.`,
+            remediation: `Run \`lando destroy --provider=${providerId} --keep-data\` from the app directory, or omit --keep-data to delete its named data volumes.`,
           }),
         );
     }
@@ -184,7 +184,9 @@ export const destroyApp = Effect.fn("AppOperation.destroy")(
             builtImages,
           };
         }
-        return yield* runTeardown(resolution, options, { desired: resolveDesiredAppTarget("available") });
+        return yield* runTeardown(resolution, options, {
+          desired: resolveDesiredAppTarget("available", "existing"),
+        });
       }),
     );
   },
@@ -198,7 +200,6 @@ export const destroyAppAtRoot = Effect.fn("AppOperation.destroyAtRoot")(
   function* (
     root: string,
     options: DestroyAppOptions = {},
-    retryCommand?: string,
   ): Effect.fn.Return<
     DestroyAppResult,
     DestroyAppError | FileIoError | FileNotFoundError | FilePermissionError,
@@ -209,11 +210,10 @@ export const destroyAppAtRoot = Effect.fn("AppOperation.destroyAtRoot")(
         desired: Effect.succeed(undefined),
         snapshotRoots: candidates,
         missingRoot: true,
-        ...(retryCommand === undefined ? {} : { retryCommand }),
       }),
     );
   },
-  (effect, _root: string, options?: DestroyAppOptions, _retryCommand?: string) =>
+  (effect, _root: string, options?: DestroyAppOptions) =>
     options?.providerId === undefined
       ? effect
       : Effect.provideService(effect, TeardownProvider, options.providerId),

@@ -136,7 +136,7 @@ const fakeProvider = (overrides: Partial<RuntimeProviderShape> = {}): RuntimePro
     removeVolumeSnapshot: () => Effect.die("not used"),
     restoreVolume: () => Effect.die("not used"),
     listVolumes: () => Effect.succeed([]),
-    removeVolume: () => Effect.void,
+    removeVolume: () => Effect.succeed({ outcome: "removed" as const }),
     copyToService: () => Effect.die("not used"),
     copyFromService: () => Effect.die("not used") as never,
     exportArtifact: () => Effect.die("not used") as never,
@@ -335,7 +335,7 @@ describe("shellApp — shell modes", () => {
 
     expect(error._tag).toBe("AppPlacementError");
     expect(error.message).toContain("unix:///first/podman.sock");
-    expect(error.remediation).toContain("lando destroy --provider=lando --yes");
+    expect(error.remediation).toContain("lando destroy --provider=lando --keep-data --yes");
     expect(observed).toEqual([]);
   });
 

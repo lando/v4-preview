@@ -169,7 +169,7 @@ const changedEntryIssue = <State extends string, Operation extends string>(
       }),
     );
   }
-  return `${messages.join(" ")} Requested state: ${change.to}. Run lando destroy to finish interrupted disposal, then lando start to recreate the sessions.`;
+  return `${messages.join(" ")} Requested state: ${change.to}. Run lando destroy --keep-data to finish interrupted disposal, then lando start to recreate the sessions.`;
 };
 
 /** Check only changed identities against the ledger read under the bucket lock. */

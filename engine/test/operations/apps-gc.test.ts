@@ -104,8 +104,7 @@ const fixture = (names: readonly string[] = ["one", "two"], retainData = false, 
     list: Effect.sync(() => listed),
     select: () => Effect.succeed(provider),
     appliedPlansFor: (root) => Effect.sync(() => plans.filter((plan) => plan.root === root)),
-    resolveAppliedPlan: (root) => Effect.sync(() => plans.find((plan) => plan.root === root)),
-    resolveTeardownEvidence: (root) =>
+    appliedState: (root) =>
       Effect.sync(() => {
         const applied = plans.find((plan) => plan.root === root);
         return applied === undefined
@@ -357,7 +356,7 @@ test("a failed provider scan does not hide another provider's roots", async () =
         Effect.provideService(
           RuntimeProviderRegistry,
           makeTestRuntimeProviderRegistry({
-            ...registry,
+            base: registry,
             list: Effect.succeed([broken, providerId]),
             observeRuntime: Effect.flatMap(TeardownProvider, (id) =>
               id === broken
@@ -410,7 +409,7 @@ test("an answering runtime does not hide unreadable applied-state records", asyn
         Effect.provideService(
           RuntimeProviderRegistry,
           makeTestRuntimeProviderRegistry({
-            ...registry,
+            base: registry,
             appliedStateInventory: () =>
               Effect.succeed({
                 plans: [],
@@ -471,8 +470,7 @@ test("an owner that cannot start does not block another owner's confirmation", a
           (plan) => plan.root === root && (providerId === undefined || plan.provider === providerId),
         ),
       ),
-    resolveAppliedPlan: (root) => Effect.sync(() => plans.find((plan) => plan.root === root)),
-    resolveTeardownEvidence: (root) =>
+    appliedState: (root) =>
       Effect.sync(() => {
         const applied = plans.find((plan) => plan.root === root);
         return applied === undefined

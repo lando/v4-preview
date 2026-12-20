@@ -14,8 +14,8 @@ test("an unreadable global record points at global cleanup, not the current app'
     }).remediation;
   // Running `lando destroy` from an app directory would remove that app instead of the global app.
   expect(read("global")).toContain("`lando global:destroy --yes`");
-  expect(read("global")).not.toContain("`lando destroy`");
-  expect(read("app1")).toContain("`lando destroy`");
+  expect(read("global")).not.toMatch(/`lando destroy\b/u);
+  expect(read("app1")).toContain("`lando destroy --keep-data`");
 });
 
 test("a shared record that is unreadable names the cleanup command for the app being read", async () => {

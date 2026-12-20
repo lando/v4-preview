@@ -113,8 +113,7 @@ const fixture = async (options: { readonly mixed?: boolean } = {}) => {
       makeTestRuntimeProviderRegistry({
         list: Effect.succeed([providerId]),
         select: () => Effect.succeed(provider),
-        resolveAppliedPlan: () => Effect.succeed(undefined),
-        resolveTeardownEvidence: () => Effect.succeed({ kind: "owned" as const, ownership: [ownership] }),
+        appliedState: () => Effect.succeed({ kind: "owned" as const, ownership: [ownership] }),
         appliedStateInventory: () => Effect.succeed({ plans: [], unreadable: [] }),
       }),
     ),
@@ -146,7 +145,7 @@ test("a missing root's refusal names destroy --root, not a cwd destroy", async (
     Effect.flip(destroyAppAtRoot(root, { yes: true }).pipe(Effect.provide(f.layer))),
   );
   expect((failure as { readonly remediation: string }).remediation).toContain(
-    `\`lando destroy --root ${root} --provider=${providerId} --yes\``,
+    `\`lando destroy --root ${root} --provider=${providerId} --keep-data --yes\``,
   );
   expect((failure as { readonly remediation: string }).remediation).not.toContain(
     "`lando destroy --provider=",
@@ -162,7 +161,7 @@ test("the mixed-root destroy it prints removes this engine's leftovers and forge
     [engineA.fingerprint, engineB.fingerprint].sort(),
   );
 
-  // The command apps:gc prints for a mixed root: `lando destroy --root <root> --provider=<id> --yes`.
+  // The command apps:gc prints for a mixed root keeps named data.
   const result = await Effect.runPromise(
     destroyAppAtRoot(root, { providerId, yes: true }).pipe(Effect.provide(f.layer)),
   );

@@ -40,6 +40,10 @@ test("explicit scratch destroy nests standard events and removes its snapshots b
       evidence: "applied",
       outcome: "destroyed",
     });
+    expect(f.events.find((event) => event._tag === "task.tree.complete")).toMatchObject({
+      parentId: `destroy-${f.id}`,
+      summary: `${f.id} destroyed`,
+    });
     expect(f.calls.indexOf("post-destroy")).toBeLessThan(f.calls.indexOf("registry"));
     expect(f.calls.at(-1)).toBe("post-scratch-destroy");
     expect(f.removed).toEqual([`${f.id}-snapshot`]);
@@ -50,6 +54,22 @@ test("explicit scratch destroy nests standard events and removes its snapshots b
     expect(f.events.at(-1)).toMatchObject({
       reason: "explicit",
       retainedArtifacts: { volumes: false, snapshots: "none" },
+    });
+  });
+});
+
+test("explicit scratch destroy closes an unchanged tree when it removes nothing", async () => {
+  // Given a registered scratch whose plan is unknown and no provider resources exist.
+  await withDestroyFixture({ skipDesiredPlan: true }, async (f) => {
+    // When explicit destroy completes without removing anything.
+    await runDestroy(f);
+    // Then the result event and the progress tree both say unchanged.
+    expect(f.events.find((event) => event._tag === "post-destroy")).toMatchObject({
+      outcome: "unchanged",
+    });
+    expect(f.events.find((event) => event._tag === "task.tree.complete")).toMatchObject({
+      parentId: `destroy-${f.id}`,
+      summary: `${f.id} unchanged`,
     });
   });
 });
@@ -308,6 +328,68 @@ test.each([false, true])("GC retries failed destroy despite a live owner, detach
     expect(f.entries.size).toBe(0);
   });
 });
+
+test("explicit destroy fails and keeps the scratch when a volume was replaced", async () => {
+  await withDestroyFixture({ changedVolume: true }, async (f) => {
+    const result = await Effect.runPromise(
+      Effect.flatMap(ScratchAppService, (scratch) => scratch.destroy(f.id)).pipe(
+        Effect.result,
+        Effect.provide(f.layer),
+      ),
+    );
+    expect(result).toMatchObject({
+      _tag: "Failure",
+      failure: {
+        _tag: "ScratchAppError",
+        operation: "destroy",
+        scratchId: f.id,
+      },
+    });
+    if (result._tag !== "Failure") return;
+    expect(result.failure.message).toContain(f.id);
+    expect(result.failure.message).toContain("data");
+    expect(result.failure.message).toMatch(/kept|retained/i);
+    expect(result.failure.remediation).toMatch(/inspect/i);
+    expect(result.failure.remediation).toMatch(/same command/i);
+    expect(f.entries.has(f.id)).toBe(true);
+    await access(f.instanceRoot);
+  });
+});
+
+test.each(["plan", "orphan", "inventory"] as const)(
+  "GC keeps a scratch candidate when a volume was replaced (%s)",
+  async (mode) => {
+    await withDestroyFixture(
+      {
+        changedVolume: true,
+        orphan: mode === "orphan",
+        ownershipOnly: mode === "inventory",
+      },
+      async (f) => {
+        const gc = (prune: boolean) =>
+          Effect.runPromise(
+            Effect.flatMap(ScratchAppService, (s) => s.gc({ prune })).pipe(Effect.provide(f.layer)),
+          );
+        const pruned = await gc(true);
+        expect(pruned.reaped).toEqual([]);
+        expect(pruned.errors).toEqual([]);
+        expect(pruned.skipped).toEqual([
+          { appId: f.id, resource: "data", reason: "volume changed after enumeration" },
+        ]);
+        const after = await gc(false);
+        expect(after.candidates).toContain(f.id);
+        if (mode === "plan") {
+          expect(f.entries.has(f.id)).toBe(true);
+          await access(f.instanceRoot);
+        }
+        if (mode === "inventory") {
+          expect(f.ownership().some((group) => group.appIds.includes(f.id))).toBe(true);
+          expect(f.calls).not.toContain(`cleanup:${f.id}:releaseCaches=true`);
+        }
+      },
+    );
+  },
+);
 
 test("scratch GC inspection reports candidates without publishing a reap", async () => {
   await withDestroyFixture({ orphan: true }, async (f) => {

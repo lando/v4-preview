@@ -126,6 +126,7 @@ func fakeCreateComposer(command string, positional []string, env map[string]stri
 		return 0
 	case "install":
 		if env["LANDO_TEST_COMPOSER_FAIL_INSTALL"] == "1" {
+			fmt.Fprintln(os.Stderr, "synthetic Composer failure")
 			return 42
 		}
 		_ = os.MkdirAll("vendor", 0o755)
@@ -142,7 +143,7 @@ func fakeDrupalComposer(command, workingDir string, arguments []string, mode str
 		if len(arguments) < 2 {
 			return 2
 		}
-		target := arguments[1]
+		target := arguments[len(arguments)-1]
 		writeFakeJSON(filepath.Join(target, "composer.json"), map[string]any{
 			"require": map[string]string{"drupal/core-recommended": "^11.4"},
 			"extra":   json.RawMessage(`{"drupal-scaffold":{"locations":{"web-root":"web/"}},"installer-paths":{"web/core":["type:drupal-core"],"web/modules/contrib/{$name}":["type:drupal-module"],"drush/Commands/contrib/{$name}":["type:drupal-drush"]}}`),

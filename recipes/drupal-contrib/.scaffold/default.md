@@ -73,7 +73,7 @@ lando init . --recipe drupal-contrib --name=example --yes \
   --answer=drupal=11.4
 ```
 
-`lando destroy -y` removes the app containers and networks and keeps its named
+`lando destroy --keep-data` removes containers and networks but keeps named data
 volumes, including the Drupal site at `/app`. See [Keep data across stop,
 restart, and destroy](../../../docs/guides/tutorial/app-lifecycle.mdx#keep-data-across-stop-restart-and-destroy).
 

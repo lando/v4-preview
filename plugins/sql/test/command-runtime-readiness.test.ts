@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, onTestFinished, spyOn, test } from "bun:test";
 import { makeTestDataMover } from "@lando/data-mover/testing";
 import { makeLandoPaths } from "@lando/paths";
 import { ServiceNotFoundError, appliedStateVersionError } from "@lando/sdk/errors";
@@ -111,6 +111,23 @@ test.each(["readiness", "protected receipt", "foreign engine"] as const)(
     const entered = Deferred.makeUnsafe<Parameters<typeof ServiceReadiness.Service.wait>[0]>();
     const release = Deferred.makeUnsafe<void>();
     const unused = Effect.die("Unused test service method");
+    const registry = makeTestRuntimeProviderRegistry({
+      list: Effect.succeed([providerId]),
+      appliedPlansFor: () => Effect.succeed([recorded]),
+      readAppliedPlanStrict: () =>
+        scenario === "protected receipt" ? Effect.fail(protection) : Effect.succeed(recorded),
+      select: () => Effect.succeed(provider),
+      resolveAppliedPlan: (_root, _app, lookup) =>
+        lookup === "exact" ? Effect.succeed(recorded) : Effect.die("SQL commands must ask for the exact app"),
+    });
+    const teardown = spyOn(registry, "resolveTeardownEvidence");
+    onTestFinished(() => {
+      try {
+        expect(teardown).not.toHaveBeenCalled();
+      } finally {
+        teardown.mockRestore();
+      }
+    });
     const services = Layer.mergeAll(
       Layer.succeed(ServiceReadiness, {
         wait: (options) => Deferred.succeed(entered, options).pipe(Effect.andThen(Deferred.await(release))),
@@ -129,21 +146,7 @@ test.each(["readiness", "protected receipt", "foreign engine"] as const)(
         }),
         load: () => Effect.die("unused"),
       }),
-      Layer.succeed(
-        RuntimeProviderRegistry,
-        makeTestRuntimeProviderRegistry({
-          list: Effect.succeed([providerId]),
-          appliedPlansFor: () => Effect.succeed([recorded]),
-          readAppliedPlanStrict: () =>
-            scenario === "protected receipt" ? Effect.fail(protection) : Effect.succeed(recorded),
-          select: () => Effect.succeed(provider),
-          resolveAppliedPlan: (_root, _app, lookup) =>
-            lookup === "exact"
-              ? Effect.succeed(recorded)
-              : Effect.die("SQL commands must ask for the exact app"),
-          resolveTeardownEvidence: () => unused,
-        }),
-      ),
+      Layer.succeed(RuntimeProviderRegistry, registry),
       Layer.succeed(DataMover, makeTestDataMover().service),
       Layer.succeed(EnvironmentValueResolver, f.deps.environmentResolver),
       Layer.succeed(InteractionService, {
@@ -183,7 +186,7 @@ test.each(["readiness", "protected receipt", "foreign engine"] as const)(
         failure: {
           _tag: "AppPlacementError",
           message: expect.stringContaining("unix:///first/podman.sock"),
-          remediation: expect.stringContaining("lando destroy --provider=test --yes"),
+          remediation: expect.stringContaining("lando destroy --provider=test --keep-data --yes"),
         },
       });
       expect(observed).toEqual([]);

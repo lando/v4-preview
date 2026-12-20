@@ -208,8 +208,9 @@ const makeHarness = (input: {
       }),
     removeVolume: (ref: VolumeRef) =>
       Effect.sync(() => {
-        volumes.delete(ref.store);
+        const removed = volumes.delete(ref.store);
         removedVolumes.push(ref.store);
+        return { outcome: removed ? ("removed" as const) : ("absent" as const) };
       }),
     cleanupOwnedResources: (root: AbsolutePath, options: OwnedResourcesCleanupOptions) =>
       Effect.sync(() => {
@@ -241,25 +242,28 @@ const makeHarness = (input: {
         ...provider,
         id: typeof target === "string" ? target : (target?.provider ?? provider.id),
       }),
-    resolveAppliedPlan: readAppliedPlan,
-    resolveTeardownEvidence: (root: AbsolutePath) =>
-      Effect.gen(function* () {
-        const scope = yield* TeardownProvider;
-        evidenceScopes.push(scope);
-        if (appliedPlan !== undefined && appliedPlan.identity?.appRoot === root) {
-          return scope === undefined || scope === appliedPlan.provider
-            ? { kind: "applied" as const, plan: appliedPlan }
-            : { kind: "absent" as const };
-        }
-        const groups = (input.orphans ?? []).filter(
-          (group) =>
-            group.services.some((service) => service.appRoot === root) ||
-            group.volumes.some((volume) => volume.identity?.ownerRoot === root),
-        );
-        if (groups.length > 0) return { kind: "orphans" as const, groups };
-        if (input.ownership !== undefined) return { kind: "owned" as const, ownership: input.ownership };
-        return { kind: "absent" as const };
-      }),
+    // Only teardown scopes evidence to the selected provider.
+    divergent: {
+      resolveAppliedPlan: readAppliedPlan,
+      resolveTeardownEvidence: (root: AbsolutePath) =>
+        Effect.gen(function* () {
+          const scope = yield* TeardownProvider;
+          evidenceScopes.push(scope);
+          if (appliedPlan !== undefined && appliedPlan.identity?.appRoot === root) {
+            return scope === undefined || scope === appliedPlan.provider
+              ? { kind: "applied" as const, plan: appliedPlan }
+              : { kind: "absent" as const };
+          }
+          const groups = (input.orphans ?? []).filter(
+            (group) =>
+              group.services.some((service) => service.appRoot === root) ||
+              group.volumes.some((volume) => volume.identity?.ownerRoot === root),
+          );
+          if (groups.length > 0) return { kind: "orphans" as const, groups };
+          if (input.ownership !== undefined) return { kind: "owned" as const, ownership: input.ownership };
+          return { kind: "absent" as const };
+        }),
+    },
     resourceOwnership: () => Effect.succeed(undefined),
     observeRuntime: Effect.succeed([]),
   });
@@ -451,6 +455,34 @@ describe("stopAppAtRoot", () => {
       expect(harness.removedVolumes).toEqual([]);
       expect(harness.routeRemovals).toEqual(["orphan-app"]);
       expect(harness.statusReads).toEqual([]);
+    });
+  });
+
+  test("leaves idle orphan containers untouched while stopping an app", async () => {
+    await withTempRoot(async (parent) => {
+      const root = join(parent, "gone");
+      const base = orphanGroup(root, ["running"]);
+      const group: AppliedOrphanGroup = {
+        ...base,
+        services: [
+          ...base.services,
+          {
+            app: base.appId,
+            appRoot: AbsolutePath.make(root),
+            service: ServiceName.make("exited"),
+            providerId,
+            status: "exited",
+            containerId: "container-exited",
+            publications: { status: "unknown" },
+          },
+        ],
+      };
+      const harness = makeHarness({ orphans: [group] });
+      const result = await Effect.runPromise(stopAppAtRoot(root).pipe(Effect.provide(harness.layer)));
+      expect(result.outcome).toBe("stopped");
+      expect(result.servicesStopped).toEqual(["running"]);
+      expect(harness.removalAttempts).toEqual([{ service: "running", containerId: "container-running" }]);
+      expect(harness.routeRemovals).toEqual(["orphan-app"]);
     });
   });
 
@@ -732,9 +764,7 @@ describe("stopAppAtRoot", () => {
             failure: { _tag: "FileSyncStopError", sessionRef: app.id },
           });
           if ((kind === "unavailable-engine" || poweroff) && stopped._tag === "Failure") {
-            expect(stopped.failure.remediation).toContain(
-              poweroff ? "`lando poweroff`" : "`lando stop --root ",
-            );
+            expect(stopped.failure.remediation).toContain("run the same command again");
           }
           expect(harness.calls).toEqual([]);
           expect((await Effect.runPromise(readJournal(app).pipe(Effect.provide(layer)))).pending).toEqual(

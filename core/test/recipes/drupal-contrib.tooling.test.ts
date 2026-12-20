@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createBufferedRendererIO } from "@lando/renderer/io";
@@ -9,7 +9,7 @@ import { Effect, Layer, Stream } from "effect";
 import { runCli } from "../../src/cli/index.ts";
 import { makeScenarioProvider } from "../../src/testing/scenario-provider.ts";
 
-test("contrib start syncs the site and tooling delivers argv from the right directory", async () => {
+test.each(["success", "failure"])("contrib start and tooling after sync %s", async (sync) => {
   const cwd = await mkdtemp(join(tmpdir(), "lando-contrib-tooling-"));
   try {
     const scenario = makeScenarioProvider();
@@ -18,12 +18,20 @@ test("contrib start syncs the site and tooling delivers argv from the right dire
       RuntimeProviderRegistry,
       Effect.map(RuntimeProviderRegistry, (registry) =>
         makeTestRuntimeProviderRegistry({
-          ...registry,
+          base: registry,
           select: (target) =>
             Effect.map(registry.select(target), (provider) => ({
               ...provider,
               execStream: (_target, spec) => {
                 commands.push({ command: spec.command, cwd: spec.cwd });
+                if (sync === "failure" && spec.command[0] === "lando-drupal-contrib-sync") {
+                  const output =
+                    "curl error 60 while downloading https://api.github.com/repos/fixture?token=private-value: certificate hostname mismatch\nDrupal contrib sync: Composer create-project failed";
+                  return Stream.make(
+                    { kind: "stderr" as const, chunk: new TextEncoder().encode(output) },
+                    { exitCode: 1 },
+                  );
+                }
                 return Stream.make({ exitCode: 0 });
               },
             })),
@@ -53,7 +61,7 @@ test("contrib start syncs the site and tooling delivers argv from the right dire
           },
         },
       });
-      expect(exitCode, io.stderr()).toBe(0);
+      expect(exitCode, io.stderr() || io.stdout()).toBe(0);
       return io.stdout();
     };
 
@@ -66,12 +74,31 @@ test("contrib start syncs the site and tooling delivers argv from the right dire
       "--answer=project=my_module",
       "--answer=drupal=11.4",
     );
-    await invoke("start");
+    // The fixture supplies Composer commands through execStream, without real build downloads.
+    await writeFile(join(cwd, ".lando.local.yml"), "services:\n  appserver:\n    composer: false\n");
+    const output = await invoke("start", "--format=json");
     // post-start runs the sync task with the constraint as one argument.
     expect(commands).toContainEqual({
       command: ["lando-drupal-contrib-sync", "module", "my_module", "11.4"],
       cwd: "/app",
     });
+    if (sync === "failure") {
+      expect(JSON.parse(output.trim().split("\n").at(-1) ?? "{}").envelope).toMatchObject({
+        ok: true,
+        warnings: expect.arrayContaining([
+          expect.objectContaining({
+            code: "LANDO_EVENT_STEP_FAILED",
+            context: expect.objectContaining({ event: "post-start" }),
+            message: expect.stringMatching(
+              /curl error 60.*api[.]github[.]com.*certificate hostname mismatch[\s\S]*Composer create-project failed/,
+            ),
+          }),
+        ]),
+      });
+      expect(output).not.toContain("private-value");
+      return;
+    }
+    expect(output).not.toContain("LANDO_EVENT_STEP_FAILED");
     commands.length = 0;
 
     await invoke("drupal-contrib-sync");

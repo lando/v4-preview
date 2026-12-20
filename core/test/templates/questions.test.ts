@@ -97,9 +97,8 @@ values:
     root: join(tmpdir(), "starter"),
     source,
     parent: undefined,
-    inheritedStepIndices: new Set(),
     children: new Map([
-      [step.id, { step, template: { kind: "bundled", source: child, directories: new Map() } }],
+      ["module", { step, template: { kind: "bundled", source: child, directories: new Map() } }],
     ]),
   };
   const resolve = (explicit: Record<string, string>) => {

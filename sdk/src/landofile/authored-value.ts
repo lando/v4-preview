@@ -25,6 +25,7 @@ import { routeReadRefusal } from "./route-read-refusal.ts";
 import { eligibleBindingPath, secretReferenceSite } from "./secret-binding-sites.ts";
 import { unsupportedSecretReference } from "./secret-reference-advice.ts";
 import { servicePortRefusal } from "./service-port-refusal.ts";
+import { authoredShellDialect } from "./shell-dialect.ts";
 
 type ConfigPath = readonly (string | number)[];
 
@@ -196,7 +197,11 @@ export const decideAuthoredValue = (
   const bindable = eligibleBindingPath(path);
   const unboundReferences = references.length > 0 && !bindable;
   const lowered = unboundReferences && secretReferenceSite(path) === "lowered-command";
-  const secretContext = lowered ? loweredSecretRefusal(template) : undefined;
+  // Layered composition can change a service target after this source loads; a literal target
+  // is known here, while a template target makes the shared refusal check dialect-ambiguous.
+  const secretContext = lowered
+    ? loweredSecretRefusal(template, authoredShellDialect(path, context.document))
+    : undefined;
   if (unboundReferences && (!lowered || secretContext !== undefined))
     return refused(
       {

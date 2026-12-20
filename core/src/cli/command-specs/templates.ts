@@ -5,12 +5,7 @@ import { assertNoTemplateRun } from "@lando/engine/template-run/journal";
 import { CORE_VERSION } from "@lando/engine/version";
 import { satisfiesRange } from "@lando/landofile/version-constraint";
 import { parseLocalSourceLocator } from "@lando/scaffold/local-source-locator";
-import {
-  TemplateChecks,
-  TemplateRequires,
-  incompatibleLandoVersion,
-  validateTemplateChecks,
-} from "@lando/scaffold/template";
+import { TemplateChecks, TemplateRequires, incompatibleLandoVersion } from "@lando/scaffold/template";
 import { sha256Hex } from "@lando/sdk/digest";
 import { CommandInputValidationError, InteractionRequiredError } from "@lando/sdk/errors";
 import { escapeDiagnosticText } from "@lando/sdk/renderer";
@@ -46,6 +41,7 @@ import {
   templateArguments,
   templateUsageError,
 } from "../templates/questions";
+import { checkTemplateRequirements } from "../templates/requirements";
 import { loadReviewedIndex } from "../templates/reviewed-index";
 import { uiDocumentResult } from "../ui-render";
 
@@ -60,6 +56,7 @@ const Description = Schema.Struct({
   description: Schema.String,
   target: Schema.String,
   extends: Schema.optionalKey(Schema.String),
+  extendsSource: Schema.optionalKey(Schema.Literals(["local", "bundled"])),
   questions: Schema.Array(DescribedQuestion),
   values: Schema.Record(Schema.String, Schema.String),
   checks: TemplateChecks,
@@ -93,13 +90,22 @@ const CreateResult = Schema.Struct({
   steps: Schema.Array(
     Schema.Struct({
       id: Schema.String,
-      kind: Schema.Literals(["files", "message", "template"]),
+      kind: Schema.Literals(["files", "message", "template", "lando"]),
       status: Schema.Literals(["planned", "completed", "skipped"]),
     }),
   ),
   messages: Schema.Array(Schema.String),
   backups: Schema.Array(Schema.String),
   started: Schema.Literal(false),
+  fragments: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        path: Schema.String,
+        root: Schema.String,
+        included: Schema.Boolean,
+      }),
+    ),
+  ),
 });
 const ResultSchema = Schema.Union([Description, CreateResult]);
 const CreateCommandResult = Schema.Union([Description, CreateResult, GitCreateResult]);
@@ -296,25 +302,20 @@ const runTemplate = Effect.fn("Template.create")(function* (
   picking: boolean,
 ) {
   const { cwd } = yield* CliInvocation;
+  const mode = "new" as const;
   const template = yield* loadTemplate(ref, cwd, homedir());
   const { source } = template;
   const { id, title, description, version, target, values, requires } = source;
   const describing = operation === "describe" || flags.describe === true;
-  const requirement =
-    requires === undefined
+  const landoCompatibility =
+    requires?.lando === undefined
       ? undefined
       : {
-          requires,
-          landoCompatibility: {
-            runningVersion: CORE_VERSION,
-            satisfied: satisfiesRange(CORE_VERSION, requires.lando),
-          },
+          runningVersion: CORE_VERSION,
+          satisfied: satisfiesRange(CORE_VERSION, requires.lando),
         };
-  if (!describing && requirement?.landoCompatibility.satisfied === false)
-    return yield* incompatibleLandoVersion(
-      requirement.requires.lando,
-      requirement.landoCompatibility.runningVersion,
-    );
+  if (!describing && requires?.lando !== undefined && landoCompatibility?.satisfied === false)
+    return yield* incompatibleLandoVersion(requires.lando, CORE_VERSION);
   const { questions, known, mapped } = yield* describeTemplateQuestions(template);
   const identity = { id, version, source: template.kind };
   if (describing)
@@ -323,14 +324,17 @@ const runTemplate = Effect.fn("Template.create")(function* (
       title,
       description,
       target,
-      ...(template.kind === "local" && template.parent ? { extends: template.parent.source.id } : {}),
+      ...(template.kind === "local" && template.parent
+        ? { extends: template.parent.source.id, extendsSource: template.parent.kind }
+        : {}),
       questions,
       values,
       steps: source.steps,
       ...(source.checks === undefined ? {} : { checks: source.checks }),
-      ...requirement,
+      ...(requires === undefined ? {} : { requires }),
+      ...(landoCompatibility === undefined ? {} : { landoCompatibility }),
     };
-  if (target === "existing") return yield* Effect.fail(targetError());
+  if (target === "existing") return yield* targetError();
   const options = yield* templateArguments(known, { flags, tokens, cwd, operation });
   for (const answer of Object.keys(options.explicit)) {
     const step = mapped.get(answer);
@@ -352,13 +356,9 @@ const runTemplate = Effect.fn("Template.create")(function* (
     onOccupied = "report-pending-update";
   const {
     destination,
-    recovering,
     identity: destinationIdentity,
-  } = yield* resolveDestination(cwd, options.destination ?? name, {
-    picking,
-    onOccupied,
-  });
-  const mode = "new" as const;
+    recovering,
+  } = yield* resolveDestination(cwd, options.destination ?? name, { picking, onOccupied });
   const instance = name ?? basename(destination);
   if (!instance || /[\r\n]/u.test(instance))
     return yield* Effect.fail(
@@ -400,8 +400,10 @@ const runTemplate = Effect.fn("Template.create")(function* (
             : "After the authored files, Lando materialized its bundled SDK, compiler and types offline in node_modules/ (ignored by Git).",
         ];
   const outputs = plugin?.outputs ?? ordinary.outputs;
-  if (operation === "validate" || flags["dry-run"] !== true)
-    yield* validateTemplateChecks(root.template.source, root.scopes);
+  yield* checkTemplateRequirements(
+    [root, ...children.values()],
+    operation === "validate" || flags["dry-run"] !== true,
+  );
   const backups = dryRun
     ? []
     : plugin === undefined
@@ -413,6 +415,7 @@ const runTemplate = Effect.fn("Template.create")(function* (
     instance,
     destination,
     dryRun,
+    ...(ordinary.fragments.length === 0 ? {} : { fragments: ordinary.fragments }),
     valid: true as const,
     answers,
     files: outputs.map(({ path, content, action, replaced }) => ({
@@ -439,8 +442,10 @@ function render(result: typeof ResultSchema.Type) {
         ? [
             `${result.title} (${result.id} ${result.version})`,
             result.description,
-            ...(result.extends ? [`Extends bundled template: ${result.extends}`] : []),
-            ...(result.requires === undefined ? [] : [`Requires Lando: ${result.requires.lando}`]),
+            ...(result.extends
+              ? [`Extends ${result.extendsSource ?? "parent"} template: ${result.extends}`]
+              : []),
+            ...(result.requires?.lando === undefined ? [] : [`Requires Lando: ${result.requires.lando}`]),
             ...(result.landoCompatibility === undefined
               ? []
               : [
@@ -461,7 +466,7 @@ function render(result: typeof ResultSchema.Type) {
   if ("questions" in result) {
     const kv = [
       ...(result.extends ? [{ label: "extends", value: escapeDiagnosticText(result.extends) }] : []),
-      ...(result.requires === undefined
+      ...(result.requires?.lando === undefined
         ? []
         : [{ label: "requires", value: escapeDiagnosticText(`Lando ${result.requires.lando}`) }]),
       ...(result.landoCompatibility === undefined

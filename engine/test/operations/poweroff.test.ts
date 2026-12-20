@@ -325,7 +325,11 @@ describe("poweroff operation", () => {
         expect(reason).toContain("tcp://old.example:2375");
         expect(reason).toContain("unix:///current.sock");
         expect(reason).not.toContain("secret");
-        expect(reason).toContain(`lando ${kind === "global" ? "global:" : ""}destroy --provider=lando --yes`);
+        expect(reason).toContain(
+          kind === "global"
+            ? "lando global:destroy --provider=lando --yes"
+            : "lando destroy --provider=lando --keep-data --yes",
+        );
         expect(harness.calls).not.toContain(`stop:${kind === "user" ? a : quiet}`);
         expect(harness.calls).toContain(`stop:${b}`);
         if (kind === "user")

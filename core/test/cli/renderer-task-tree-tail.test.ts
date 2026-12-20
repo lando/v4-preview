@@ -49,9 +49,15 @@ const detail = (taskId: string, line: string, stream: "stdout" | "stderr" = "std
     timestamp: ts,
   });
 
-const taskComplete = (taskId: string, summary?: string, durationMs?: number): LandoEvent =>
+const taskComplete = (
+  taskId: string,
+  summary?: string,
+  durationMs?: number,
+  disposition?: TaskCompleteEvent["disposition"],
+): LandoEvent =>
   Schema.decodeUnknownSync(TaskCompleteEvent)({
     _tag: "task.complete",
+    disposition,
     taskId,
     ...(summary === undefined ? {} : { summary }),
     ...(durationMs === undefined ? {} : { durationMs }),
@@ -290,83 +296,27 @@ describe("TaskTreeViewModel — concurrent sibling panels", () => {
   });
 });
 
-describe("TaskTreeViewModel — cached/skipped badges", () => {
-  const completeWith = (summary: string, durationMs = 12400): string => {
+describe("TaskTreeViewModel — completion disposition", () => {
+  const completeWith = (summary?: string, disposition?: TaskCompleteEvent["disposition"]): string => {
     const painter = new TaskTreeViewModel({ color: true });
     painter.apply(treeStart("build", "Building", ["a"]));
     painter.apply(taskStart("a", "step a", "build"));
-    painter.apply(taskComplete("a", summary, durationMs));
-    return painter.snapshot().frameLines.join("\n");
+    painter.apply(taskComplete("a", summary, 12400, disposition));
+    return stripCsi(painter.frameLines().join("\n"));
   };
 
-  test("renders a [CACHED] badge, keeps the success glyph, and strips the parenthetical marker", () => {
-    const frame = completeWith("composer install (cached)");
-    expect(frame).toContain("│ ✓ composer install  cached  12.4s");
-    expect(frame).not.toContain("[CACHED]");
-    expect(frame).not.toContain("(cached)");
-  });
+  test.each(["composer install (cached)", "deps · cached", "seed (Skipped)", "node  cached", "warm cache"])(
+    "keeps the ordinary success glyph and summary for %s without a disposition",
+    (summary) => {
+      expect(completeWith(summary)).toContain(`│ ✓ ${summary}  12.4s`);
+    },
+  );
 
-  test("renders a [CACHED] badge for the cockpit `· cached` marker form", () => {
-    const frame = completeWith("deps · cached");
-    expect(frame).toContain("│ ✓ deps  cached");
-    expect(frame).not.toContain("· cached");
-  });
-
-  test("renders a [SKIPPED] badge and strips the parenthetical marker", () => {
-    const frame = completeWith("run migrations (skipped)");
-    expect(frame).toContain("│ – run migrations  skipped");
-    expect(frame).not.toContain("[SKIPPED]");
-    expect(frame).not.toContain("(skipped)");
-  });
-
-  test("renders a [SKIPPED] badge for the cockpit `· skipped` marker form", () => {
-    const frame = completeWith("seed · skipped");
-    expect(frame).toContain("│ – seed  skipped");
-  });
-
-  test("matches the cached/skipped marker case-insensitively", () => {
-    expect(completeWith("Build (CACHED)")).toContain("│ ✓ Build  cached");
-    expect(completeWith("Build (Skipped)")).toContain("│ – Build  skipped");
-  });
-
-  test("does not treat undelimited prose as a badge (no false positives)", () => {
-    expect(completeWith("warm cache")).toContain("│ ✓ warm cache");
-    expect(completeWith("warm cache")).not.toContain("cached");
-    expect(completeWith("skipped migrations were applied")).toContain("│ ✓ skipped migrations were applied");
-    expect(completeWith("skipped migrations were applied")).not.toContain("  skipped");
-  });
-
-  test("a child whose label is literally 'cache' stays ONLINE without a marker", () => {
-    const painter = new TaskTreeViewModel({ color: true });
-    painter.apply(treeStart("build", "Building", ["cache"]));
-    painter.apply(taskStart("cache", "cache", "build"));
-    painter.apply(taskComplete("cache", "cache", 500));
-    const frame = painter.snapshot().frameLines.join("\n");
-    expect(frame).toContain("│ ✓ cache  500ms");
-    expect(frame).not.toContain("cached");
-  });
-
-  test("falls back to the task label when stripping the marker empties the summary", () => {
-    const painter = new TaskTreeViewModel({ color: true });
-    painter.apply(treeStart("build", "Building", ["a"]));
-    painter.apply(taskStart("a", "warm step", "build"));
-    painter.apply(taskComplete("a", "(cached)", 100));
-    const frame = painter.snapshot().frameLines.join("\n");
-    expect(frame).toContain("│ ✓ warm step  cached  100ms");
-  });
-
-  test("cached and skipped rows are color-accented in TTY but never status-by-color-only", () => {
-    const painter = new TaskTreeViewModel({ color: true });
-    painter.apply(treeStart("build", "Building", ["a", "b"]));
-    painter.apply(taskStart("a", "a", "build"));
-    painter.apply(taskStart("b", "b", "build"));
-    painter.apply(taskComplete("a", "a (cached)", 10));
-    const cachedFrame = painter.frameLines().join("\n");
-    painter.apply(taskComplete("b", "b (skipped)", 10));
-    const skippedFrame = painter.frameLines().join("\n");
-    expect(cachedFrame.includes(String.fromCharCode(27))).toBe(true);
-    expect(stripCsi(skippedFrame)).toContain("cached");
-    expect(stripCsi(skippedFrame)).toContain("skipped");
+  test("uses only the disposition for the glyph, even when the summary suggests otherwise", () => {
+    expect(completeWith("Already available", "cached")).toContain("│ ✓ Already available  12.4s");
+    expect(completeWith("deps · cached", "skipped")).toContain("│ – deps · cached  12.4s");
+    expect(completeWith(undefined, "cached")).toContain("│ ✓ step a  12.4s");
+    expect(completeWith(undefined, "skipped")).toContain("│ – step a  12.4s");
   });
 });
 

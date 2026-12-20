@@ -158,7 +158,7 @@ function activate<A, E, R, TE, TR>(
         const reviewed = request.operation === "start" ? request.reviewed : undefined;
         const target: DesiredAppTarget = yield* reconcileDesiredDataIdentity(
           yield* requireDesiredTarget(yield* resolved),
-          { capabilities: "live" },
+          { capabilities: "live", purpose: "create" },
         );
         const plan = target.plan;
         let scoped = false;
@@ -344,7 +344,7 @@ function activate<A, E, R, TE, TR>(
                   break;
                 case "restart":
                 case "rebuild": {
-                  const stopPreflight = yield* preflightStopApp(target);
+                  const stopPreflight = yield* preflightStopApp(target, { evidence: "applied" });
                   yield* preflightStartAppDrain(target, stopPreflight);
                   break;
                 }
@@ -459,7 +459,11 @@ export const withStorageResetActivation = <A, E, R>(
     activate(
       request.reviewed === undefined
         ? Effect.succeed(request.target)
-        : reloadAppTarget(request.reviewed.target, { readOnly: false, capabilities: "live" }),
+        : reloadAppTarget(request.reviewed.target, {
+            readOnly: false,
+            capabilities: "live",
+            purpose: "create",
+          }),
       request,
       body,
     ),

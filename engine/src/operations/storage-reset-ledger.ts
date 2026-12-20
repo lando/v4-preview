@@ -51,6 +51,16 @@ export const recordStorageDeleteRefused = (store: string): Effect.Effect<void> =
         })),
   );
 
+export const recordStorageDeleteAbsent = (store: string): Effect.Effect<void> =>
+  Effect.flatMap(StorageResetLedgerRef, (ledger) =>
+    ledger === undefined
+      ? Effect.void
+      : Ref.update(ledger, (state) => ({
+          ...state,
+          attempted: state.attempted.filter((name) => name !== store),
+        })),
+  );
+
 export const recordStorageDeleted = (store: string): Effect.Effect<void> => recordStore("deleted", store);
 
 export const recordStorageCreated = (store: string): Effect.Effect<void> => recordStore("created", store);

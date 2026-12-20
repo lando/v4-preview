@@ -337,7 +337,7 @@ export const composeLandofileRootLayers = Effect.fn("Landofile.composeLayers")(f
   return evaluated;
 }, Effect.scoped);
 
-export const composeProjectLandofile = Effect.fnUntraced(function* (
+export const composeProjectLandofileDocument = Effect.fnUntraced(function* (
   appRoot: string,
   layers: readonly { readonly layer: PresentLandofileLayer; readonly content: string }[],
   projectFiles: ProjectIncludeReader,
@@ -366,5 +366,8 @@ export const composeProjectLandofile = Effect.fnUntraced(function* (
   });
   const session = yield* createIncludeResolutionSession({ appRoot, readOnly: true });
   const { document } = yield* composePreparedLayers(prepared, context, { session, projectFiles });
-  return document.value;
+  return document;
 }, Effect.scoped);
+
+export const composeProjectLandofile = (...input: Parameters<typeof composeProjectLandofileDocument>) =>
+  composeProjectLandofileDocument(...input).pipe(Effect.map(({ value }) => value));

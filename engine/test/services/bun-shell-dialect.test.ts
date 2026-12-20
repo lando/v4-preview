@@ -338,6 +338,24 @@ describe("bunShellDialectIssues: quotes, escapes, comments, nesting", () => {
     expect(bunShellDialectIssues("# ${X}\necho ok")).toEqual([]);
   });
 
+  test.each(["echo a\\ #${X}", "echo a\r#${X}"])(
+    "a comment after an escaped space or CR hides the braced form: %j",
+    (source) => {
+      expect(bunShellDialectIssues(source)).toEqual([]);
+    },
+  );
+
+  test("a comment after an escaped newline hides the braced form but keeps the continuation issue", () => {
+    expect(texts(bunShellDialectIssues("echo a\\\n#${X}"))).toEqual(["\\\n"]);
+  });
+
+  test.each(["echo a\u00a0#${X}", "echo a\u000b#${X}", "echo a\u000c#${X}"])(
+    "NBSP, VT, and FF before # keep the braced form visible: %j",
+    (source) => {
+      expect(texts(bunShellDialectIssues(source))).toEqual(["${X}"]);
+    },
+  );
+
   test("hash inside a word is not a comment", () => {
     const issues = bunShellDialectIssues("echo a#${X}");
     expect(texts(issues)).toEqual(["${X}"]);

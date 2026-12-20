@@ -22,7 +22,7 @@ const makeFixture = async (dispatch = runCli) => {
     RuntimeProviderRegistry,
     Effect.map(RuntimeProviderRegistry, (registry) =>
       makeTestRuntimeProviderRegistry({
-        ...registry,
+        base: registry,
         select: (target) =>
           Effect.map(registry.select(target), (provider) => ({
             ...provider,

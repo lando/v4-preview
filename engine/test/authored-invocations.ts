@@ -17,7 +17,7 @@ export const compileAuthoredEventPlan = (plan: AppPlan, events: LandofileEvents)
       );
       const registry = yield* PluginRegistry;
       const compiled = yield* planApp(
-        { landofile: loaded, providerCapabilities: TestRuntimeProvider.capabilities },
+        { purpose: "create", landofile: loaded, providerCapabilities: TestRuntimeProvider.capabilities },
         Layer.succeed(PluginRegistry, registry),
       );
       return {

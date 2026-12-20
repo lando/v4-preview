@@ -60,7 +60,7 @@ export const rebuildApp = Effect.fn("AppOperation.rebuild")(function* (
   target?: ResolvedAppTarget,
   managed?: StartManagedScope,
 ): Effect.fn.Return<RebuildAppResult, RebuildAppError, RebuildAppServices> {
-  const initialTarget = target ?? (yield* resolveDesiredAppTarget("live"));
+  const initialTarget = target ?? (yield* resolveDesiredAppTarget("live", "create"));
   return yield* withAppActivation(
     {
       operation: "rebuild",

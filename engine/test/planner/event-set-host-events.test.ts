@@ -46,7 +46,11 @@ describe("event-set global config load failures", () => {
     const exit = await Effect.runPromiseExit(
       Effect.gen(function* () {
         return yield* planApp(
-          { landofile: yield* compileTestLandofile(landofile), providerCapabilities: capabilities },
+          {
+            purpose: "create",
+            landofile: yield* compileTestLandofile(landofile),
+            providerCapabilities: capabilities,
+          },
           Layer.mergeAll(
             Layer.succeed(PluginRegistry, pluginRegistry),
             Layer.succeed(ConfigService, yield* ConfigService),

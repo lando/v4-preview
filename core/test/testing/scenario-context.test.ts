@@ -492,6 +492,37 @@ describe("withScenarioContext", () => {
     },
   );
 
+  test("fixtures.use omits the co-located recipe fixture spec from the copied app", async () => {
+    const result = await withTempCwd(async (root) => {
+      const fixture = join("docs", "guides", "node-postgres", "fixtures", "recipe-derived");
+      await mkdir(join(fixture, "nested"), { recursive: true });
+      await writeFile(join(fixture, ".lando.yml"), "name: recipe-derived\n");
+      await writeFile(join(fixture, "recipe-fixture.yml"), "recipe: node-postgres\nname: recipe-derived\n");
+      await writeFile(join(fixture, "nested", "recipe-fixture.yml"), "nested\n");
+
+      return Effect.runPromise(
+        withScenarioContext(
+          { guideId: "node-postgres", scenarioId: "recipe-fixture-spec", repositoryRoot: root },
+          (context) =>
+            Effect.promise(async () => {
+              const copied = await Effect.runPromise(context.fixtures.use("recipe-derived"));
+              return {
+                landofile: await readFile(join(copied, ".lando.yml"), "utf8"),
+                specCopied: existsSync(join(copied, "recipe-fixture.yml")),
+                specStillInFixture: existsSync(join(fixture, "recipe-fixture.yml")),
+                nestedCopied: existsSync(join(copied, "nested", "recipe-fixture.yml")),
+              };
+            }),
+        ),
+      );
+    });
+
+    expect(result.landofile).toBe("name: recipe-derived\n");
+    expect(result.specCopied).toBe(false);
+    expect(result.specStillInFixture).toBe(true);
+    expect(result.nestedCopied).toBe(true);
+  });
+
   test("fixtures.use fails missing fixtures with candidate paths", async () => {
     const exit = await withTempCwd(async (root) =>
       Effect.runPromiseExit(

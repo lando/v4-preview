@@ -222,7 +222,11 @@ export const startSshAgentSession = Effect.fnUntraced(function* (
           },
         );
       }),
-    { success: "SSH agent ready", failure: "SSH agent unavailable", interrupt: "SSH agent interrupted" },
+    {
+      success: () => "SSH agent ready",
+      failure: "SSH agent unavailable",
+      interrupt: "SSH agent interrupted",
+    },
   );
 });
 

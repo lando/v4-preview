@@ -25,7 +25,7 @@ lando scratch:gc
 lando scratch:list
 ```
 
-`lando scratch:gc` is the alias of `apps:scratch:gc`. The report prints how many scratch ids it inspected, then lists the candidate ids `--prune` would remove, then the `reaped` and `errors` counts. With `--format=json` the same report is the `inspected`, `candidates`, `reaped`, and `errors` fields.
+`lando scratch:gc` is the alias of `apps:scratch:gc`. The report prints how many scratch ids it inspected, then lists the candidate ids `--prune` would remove, then the `reaped` and `errors` counts. With `--format=json` the same report is the `inspected`, `candidates`, `reaped`, and `errors` fields. When a replaced volume is left in place, `skipped` lists the retained volume and its reason, and its scratch stays a candidate.
 
 Without `--prune`, Lando only inspects and reports scratch state. Provider resources, scratch directories, and registry entries stay unchanged.
 

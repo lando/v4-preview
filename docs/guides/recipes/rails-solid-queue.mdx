@@ -136,10 +136,10 @@ Enqueue the job again. Restarting loads the new class but doesn't retry the fail
 When you're done, remove the containers and networks:
 
 ```sh
-lando destroy -y
+lando destroy --keep-data
 ```
 
-Your project files stay on the host. Volumes, including the database volume, stay unless you pass `--volumes` or `--purge`. Those flags delete data.
+Your project files stay on the host. Without `--keep-data`, Lando deletes the app's named data volumes, including the database.
 
 <Guide>
   <Scenario id="worker-config" render={false} reason="Check the worker's command, shared bundle mount and independent service selection without running Rails">

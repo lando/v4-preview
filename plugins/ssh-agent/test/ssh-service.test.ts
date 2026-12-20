@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { beforeEach, expect, onTestFinished, spyOn, test } from "bun:test";
 import { chmod, mkdir, mkdtemp, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -31,11 +31,18 @@ const globalApp = {
 };
 
 const registry = makeTestRuntimeProviderRegistry({
-  list: Effect.succeed([]),
-  appliedPlansFor: () => Effect.succeed([]),
   select: () => Effect.die("unexpected provider selection"),
-  resolveAppliedPlan: () => Effect.succeed(undefined),
-  resolveTeardownEvidence: () => Effect.die("unexpected teardown lookup"),
+});
+
+beforeEach(() => {
+  const teardown = spyOn(registry, "resolveTeardownEvidence");
+  onTestFinished(() => {
+    try {
+      expect(teardown).not.toHaveBeenCalled();
+    } finally {
+      teardown.mockRestore();
+    }
+  });
 });
 
 const setup = Effect.fnUntraced(

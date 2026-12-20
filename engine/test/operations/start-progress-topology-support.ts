@@ -12,13 +12,11 @@ import {
   AppId,
   type AppPlan,
   type AppPlanBase,
-  type AppRef,
   LoadScopedLandofile,
   type ProviderCapabilities,
   ProviderId,
   type ServicePlan,
   appIdentityKey,
-  appliedPlanRecord,
   planAppIdentity,
 } from "@lando/sdk/schema";
 import {
@@ -40,6 +38,7 @@ import {
   StateStore,
 } from "@lando/sdk/services";
 import {
+  type AppliedStateFixture,
   type AppliedStateSource,
   TestRouterService,
   TestRuntimeProvider,
@@ -123,7 +122,7 @@ export const startOwnedParentIds = (events: ReadonlyArray<LandoEvent>): Readonly
     .filter((parentId) => parentId.startsWith("start-"));
 
 export const makeHarness = (
-  options: {
+  options: AppliedStateFixture & {
     readonly plannedApp?: AppPlan;
     readonly dataMoverLayer?: Layer.Layer<DataMover>;
     readonly globalServiceIds?: ReadonlyArray<string>;
@@ -133,8 +132,6 @@ export const makeHarness = (
     readonly appliedPlans?: ReadonlyArray<AppliedStateSource>;
     readonly providerOverrides?: Partial<RuntimeProviderShape>;
     readonly selectProvider?: (target?: AppPlanBase | ProviderId) => Effect.Effect<RuntimeProviderShape>;
-    readonly resolveAppliedPlan?: AppliedStateOverride<"resolveAppliedPlan">;
-    readonly resolveTeardownEvidence?: AppliedStateOverride<"resolveTeardownEvidence">;
     readonly resourceOwnership?: RegistryMember<"resourceOwnership">;
     readonly readAppliedPlanStrict?: AppliedStateOverride<"readAppliedPlanStrict">;
     readonly stateStore?: ReturnType<typeof makeTestStateStore>;
@@ -383,9 +380,14 @@ export const makeHarness = (
     logs: options.logs ?? (() => Stream.empty),
   };
   const provider = globalAdmission.wrapProvider(userProvider);
-  // What a provider really hands back: a decoded record, never the planner's object, with no events.
-  const resolveUserAppliedPlan =
-    options.resolveAppliedPlan ?? (() => Effect.succeed(appliedPlanRecord(plannedApp)));
+  const evidence = options.appliedState ?? options.resolveTeardownEvidence;
+  const userRegistry = makeTestRuntimeProviderRegistry(
+    options.divergent
+      ? { divergent: options.divergent }
+      : evidence
+        ? { appliedState: evidence }
+        : { resolveAppliedPlan: options.resolveAppliedPlan ?? (() => Effect.succeed(plannedApp)) },
+  );
   const selectProvider = (target?: AppPlanBase | ProviderId) => {
     const select = options.selectProvider;
     return select === undefined
@@ -408,28 +410,20 @@ export const makeHarness = (
           return global === undefined ? [] : [global];
         }
         if (options.appliedPlans !== undefined) return [];
-        const applied = yield* resolveUserAppliedPlan(root).pipe(Effect.orDie);
+        const applied = yield* userRegistry.resolveAppliedPlan(root).pipe(Effect.orDie);
         return applied !== undefined && planAppIdentity(applied).appRoot === root ? [applied] : [];
       }),
     ...(options.resourceOwnership === undefined ? {} : { resourceOwnership: options.resourceOwnership }),
     list: Effect.succeed([providerId]),
     select: selectProvider,
-    resolveAppliedPlan: (
-      root: AbsolutePath,
-      app?: Pick<AppRef, "kind" | "id">,
-      lookup?: "ancestor" | "exact",
-    ) =>
-      root === globalAdmission.root
-        ? Effect.sync(() => globalAdmission.appliedPlan())
-        : resolveUserAppliedPlan(root, app, lookup),
-    resolveTeardownEvidence:
-      options.resolveTeardownEvidence ??
-      ((root: AbsolutePath) =>
-        resolveUserAppliedPlan(root).pipe(
-          Effect.map((plan) =>
-            plan === undefined ? { kind: "absent" as const } : { kind: "applied" as const, plan },
-          ),
-        )),
+    // Global admission is visible to plan lookup while teardown targets the user app.
+    divergent: {
+      resolveAppliedPlan: (root, app, lookup) =>
+        root === globalAdmission.root
+          ? Effect.sync(() => globalAdmission.appliedPlan())
+          : userRegistry.resolveAppliedPlan(root, app, lookup),
+      resolveTeardownEvidence: userRegistry.resolveTeardownEvidence,
+    },
   });
   const layer = Layer.mergeAll(
     options.dataMoverLayer ?? emptySnapshotsLayer,

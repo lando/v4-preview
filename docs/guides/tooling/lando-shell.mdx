@@ -41,7 +41,7 @@ lando shell --service appserver --no-history
 lando ssh --service appserver --no-history
 ```
 
-`lando ssh` opens the same kind of interactive service shell; see [Open a shell in a service](../cli/ssh.mdx). Treat history as sensitive: passwords typed on command lines can land in it. `lando destroy --volumes` removes the app's home volumes and the history stored in them.
+`lando ssh` opens the same kind of interactive service shell; see [Open a shell in a service](../cli/ssh.mdx). Treat history as sensitive: passwords typed on command lines can land in it. `lando destroy` removes the app's home volumes and the history stored in them.
 
 ## Forward agent-context env
 

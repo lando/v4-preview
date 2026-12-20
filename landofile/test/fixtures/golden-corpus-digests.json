@@ -814,6 +814,10 @@
       "digest": "4d4a6072168455d04799ecb027de410d565489e59cbb512b70335c57b021e4b9"
     },
     {
+      "fixture": "docs/guides/exec/fixtures/exec-restart",
+      "digest": "9f76007ad151fba8be64d36b655793d46a2697ee29205d995e9edf3e3beb9d7f"
+    },
+    {
       "fixture": "docs/guides/expressions/fixtures/expressions-bound-password-helper",
       "digest": "00b87b024aaf9e185c4ea5f1bcfc66c09a813c4b73731ee576a3cf3d9707aacd"
     },
@@ -1009,6 +1013,14 @@
       "digest": "690bcdd3f2b55e8a6c09434b1bd5a8d3332df896882250f5d830c674d84cb264"
     },
     {
+      "fixture": "docs/guides/fixtures/orphan-leftovers",
+      "digest": "f6d5f16cf3e6b65f43e5cc0452cb61550a9e14aebd0d1ff644d23fe9cbe6cbf4"
+    },
+    {
+      "fixture": "docs/guides/flags-and-args/fixtures/env-here-document",
+      "digest": "77491bb7f7739c046168089e0f74e2b871c1a4825bce51a0100d1fb21ee50dc7"
+    },
+    {
       "fixture": "docs/guides/flags-and-args/fixtures/flags-demo",
       "digest": "7190f70ada9c26897275d166f93635791c8a857c8ab274d59722654719a87649"
     },
@@ -1137,7 +1149,7 @@
     },
     {
       "fixture": "docs/guides/jekyll-workflow/fixtures/serve-built-site",
-      "digest": "fa948239492e630f53c64aa916a52d77fe93b2cc19e100a45f061bc6c9a5c937"
+      "digest": "911741247851de10c9274cad2c85e1e42ecce45824a2e6a815990e166019fd9a"
     },
     {
       "fixture": "docs/guides/keycloak/fixtures/keycloak-demo",
@@ -1169,11 +1181,11 @@
     },
     {
       "fixture": "docs/guides/laravel-horizon/fixtures/laravel-horizon",
-      "digest": "667f6ba8fe8944e79fcd8b24662218bae05cdd9c7f1de09bfd9b050000f3e14e"
+      "digest": "1184bf52613434a229df8a0f59b00fe567a57ff3f6842287de6edb2bcf1e8d1c"
     },
     {
       "fixture": "docs/guides/laravel-reverb/fixtures/laravel-reverb",
-      "digest": "db0e1603c739176333c9304e0eab06a153dba262588f8cc3d17b206d354be2ff"
+      "digest": "8611bcb623efbc519d879bf21acf503969cb4089a446fffaffc942b932afb686"
     },
     {
       "fixture": "docs/guides/laravel-testing/fixtures/phpunit-shadow",
@@ -1181,7 +1193,7 @@
     },
     {
       "fixture": "docs/guides/laravel-vite/fixtures/laravel-vite",
-      "digest": "afad796e1d50729b5f4c74eeca4a71003db0fb06b8170872781d93c0b350160b"
+      "digest": "b335eb85a2b26066f28792074d720250bbc8834d80c0daafc85aafc76843278e"
     },
     {
       "fixture": "docs/guides/list-and-info/fixtures/scratch-info-web",
@@ -1439,6 +1451,10 @@
       "digest": "b2453461315ca83ebbfd4e4eb1c6b74967ca88f4c6354d022b51d264029936c2"
     },
     {
+      "fixture": "docs/guides/node-cypress/fixtures/cypress-demo",
+      "digest": "2b22ccd15a62e530886ad19fc392346356f889862a46aec79b72ee2292883d5e"
+    },
+    {
       "fixture": "docs/guides/node-nuxt/fixtures/nuxt-demo",
       "digest": "d5bab8cdfb1f1db4fc2e8604c95a77f12261b4ba3923fed79b6f21d23a91fff2"
     },
@@ -1529,6 +1545,10 @@
     {
       "fixture": "docs/guides/node/fixtures/node-port",
       "digest": "a46c69af113f682cd3e3bc9d35e0798c4118f96b40310286ad2fb85632210963"
+    },
+    {
+      "fixture": "docs/guides/node/fixtures/node-tool-image",
+      "digest": "cdcfdbd4c4f38424d30f96712842af846c2480c0a9447799ceb9b8c6b1344d58"
     },
     {
       "fixture": "docs/guides/node/fixtures/node-vite",
@@ -1665,6 +1685,10 @@
     {
       "fixture": "docs/guides/php-customization/fixtures/replacement-context",
       "digest": "3cee9298a795f001b4e035d0e5236613cb7be8ee63cab004a8484dd8e4fecc60"
+    },
+    {
+      "fixture": "docs/guides/php-deployer/fixtures/deployer-demo",
+      "digest": "9c9ffb34d34a16c0f9dc84d394bda7c6d8aac6ed3ff580915f3557fe59a420b6"
     },
     {
       "fixture": "docs/guides/php-ffmpeg-worker/fixtures/ffmpeg-demo",
@@ -2056,6 +2080,10 @@
       "digest": "3c89944bcebbc76296deee163b366c0559692d24c38dbf1290874a4081542775"
     },
     {
+      "fixture": "docs/guides/service-stop-signals/fixtures/node-stop-existing",
+      "digest": "291b2c42e078c2af5a821bf2c9490284c5302712d402f78635eb4f8b2c29e6d3"
+    },
+    {
       "fixture": "docs/guides/service-stop-signals/fixtures/node-stop-handler",
       "digest": "b8d266cc1c6ee042563b5a8396e9527285757d23f0f2d55fef769e7f93f6c19e"
     },
@@ -2157,7 +2185,7 @@
     },
     {
       "fixture": "docs/guides/symfony-messenger/fixtures/symfony-messenger",
-      "digest": "2fd8dc5f73caa15f3d31ea707b3ba7a204e7bf43127e1aaf3bb15f02abd55321"
+      "digest": "d33faa5dd055594d93d870442b765467c2fd425b9da5deab81a1be599ce458c3"
     },
     {
       "fixture": "docs/guides/task-events/fixtures/bracket-starts-target",

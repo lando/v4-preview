@@ -986,14 +986,19 @@ export const ServiceConfig = Object.assign(
 );
 export type ServiceConfig = typeof ServiceConfig.Type;
 
-export const ServiceConfigInput = ServiceConfig.pipe(Schema.toEncoded).annotate({
+const serviceConfigInputAnnotations = {
   identifier: "ServiceConfigInput",
   title: "Service Config Input",
   description: "Accepted Landofile service authoring fields.",
-});
+};
+export const ServiceConfigInput = ServiceConfig.pipe(Schema.toEncoded).annotate(
+  serviceConfigInputAnnotations,
+);
 export type ServiceConfigInput = typeof ServiceConfigInput.Type;
 
-const ServiceConfigDecode = ServiceConfigInput.pipe(Schema.decodeTo(ServiceConfig));
+// Name the wire schema without pre-validating the whole service. A failed field
+// check must not prevent sibling transforms from reporting their own errors.
+const ServiceConfigDecode = ServiceConfig.pipe(Schema.annotateEncoded(serviceConfigInputAnnotations));
 
 /**
  * ToolingVarSh — `vars.<name>: { sh: <command> }`. Captured once after input

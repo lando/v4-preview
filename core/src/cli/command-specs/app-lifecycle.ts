@@ -1,6 +1,4 @@
-import { resolve } from "node:path";
 import { checkApp } from "@lando/engine/operations/check";
-import { destroyApp, destroyAppAtRoot } from "@lando/engine/operations/destroy";
 import { infoApp } from "@lando/engine/operations/info";
 import { rebuildApp } from "@lando/engine/operations/rebuild";
 import { restartApp } from "@lando/engine/operations/restart";
@@ -11,9 +9,7 @@ import type { McpCommandSpec } from "@lando/mcp/registry";
 import { CommandInputValidationError } from "@lando/sdk/errors";
 import {
   CheckAppResult,
-  DestroyAppResult,
   InfoAppResult,
-  ProviderId,
   RebuildAppResult,
   RestartAppResult,
   StartAppResult,
@@ -21,7 +17,6 @@ import {
   StreamFrame,
 } from "@lando/sdk/schema";
 import { Effect } from "effect";
-import { CliInvocation } from "../../runtime/invocation-context";
 import { builtInMeta } from "../built-in-command-meta";
 import {
   type AppCacheRefreshResult,
@@ -31,7 +26,6 @@ import {
   renderPlainAppCacheRefreshResult,
 } from "../commands/app-cache-refresh";
 import { buildCheckSummary, renderPlainCheckAppResult } from "../commands/check";
-import { buildDestroyAppDocument, renderPlainDestroyAppResult } from "../commands/destroy";
 import { renderInfoAppResult } from "../commands/info-render";
 import {
   type OpenAppResult,
@@ -49,13 +43,7 @@ import { buildStopAppDocument, renderPlainStopAppResult } from "../commands/stop
 import { uiDocumentResult } from "../renderer-boundary";
 import { requireConfirmation } from "../require-confirmation";
 import type { LandoCommandSpec } from "../spec/command-spec";
-import {
-  booleanFlag,
-  serviceNamesFlag,
-  specFlagsOf,
-  stringArrayFlag,
-  stringFlag,
-} from "../spec/input-coercion";
+import { booleanFlag, serviceNamesFlag, specFlagsOf, stringArrayFlag } from "../spec/input-coercion";
 import { activationOptionsFromInput, prepareWebInfo, prepareWebStart } from "./app-lifecycle-input";
 
 export const startOptionsFromInput = (input: unknown): NonNullable<Parameters<typeof startApp>[0]> => ({
@@ -80,7 +68,7 @@ const validateStartInput = (input: unknown): CommandInputValidationError | undef
 const runStartCommand = (input: unknown) => {
   const options = startOptionsFromInput(input);
   return withIncompleteStartNotice(
-    Effect.andThen(refreshAppCache({ capabilities: "live" }), startApp(options)),
+    Effect.andThen(refreshAppCache({ capabilities: "live", purpose: "create" }), startApp(options)),
     {
       verb: "start",
       ...(options.services === undefined ? {} : { services: options.services }),
@@ -127,7 +115,7 @@ export const restartSpec = {
   run: (input) => {
     const options = restartOptionsFromInput(input);
     return withIncompleteStartNotice(
-      Effect.andThen(refreshAppCache({ capabilities: "live" }), restartApp(options)),
+      Effect.andThen(refreshAppCache({ capabilities: "live", purpose: "create" }), restartApp(options)),
       {
         verb: "restart",
         ...(options.services === undefined ? {} : { services: options.services }),
@@ -152,7 +140,7 @@ export const runRebuildCommand = Effect.fn("RebuildCommand.run")(function* (inpu
   const yes = booleanFlag(flags, "yes");
   yield* requireConfirmation({ yes, message: rebuildConfirmationMessage(options.services) });
   return yield* withIncompleteStartNotice(
-    Effect.andThen(refreshAppCache({ capabilities: "live" }), rebuildApp(options)),
+    Effect.andThen(refreshAppCache({ capabilities: "live", purpose: "create" }), rebuildApp(options)),
     {
       verb: "rebuild",
       ...(options.services === undefined ? {} : { services: options.services }),
@@ -170,56 +158,6 @@ export const rebuildSpec = {
       leadingNewline: true,
     }),
 } satisfies LandoCommandSpec<RebuildAppResult>;
-
-const destroyConfirmation = (
-  root: string | undefined,
-  deletes: { readonly volumes: boolean; readonly snapshots: boolean; readonly caches: boolean },
-): string => {
-  const items = [
-    "containers",
-    ...(deletes.volumes ? ["data volumes"] : []),
-    ...(deletes.snapshots ? ["snapshots"] : []),
-    ...(deletes.caches ? ["cache volumes", "built images"] : []),
-  ];
-  const list = items.length === 1 ? items[0] : `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`;
-  const subject = root === undefined ? `this app's ${list}` : `the ${list} left by ${root}`;
-  return `Delete ${subject}?${deletes.volumes ? "" : " Named data volumes are kept."}`;
-};
-
-export const runDestroyCommand = Effect.fn("DestroyCommand.run")(function* (input: unknown) {
-  const flags = specFlagsOf(input);
-  const volumes = booleanFlag(flags, "volumes") || booleanFlag(flags, "purge");
-  const rootFlag = stringFlag(flags, "root");
-  const root = rootFlag === undefined ? undefined : resolve((yield* CliInvocation).cwd, rootFlag);
-  yield* requireConfirmation({
-    yes: booleanFlag(flags, "yes"),
-    message: destroyConfirmation(root, {
-      volumes,
-      snapshots: booleanFlag(flags, "purge"),
-      caches: booleanFlag(flags, "purge-caches"),
-    }),
-  });
-  const options = {
-    ...(stringFlag(flags, "provider") === undefined
-      ? {}
-      : { providerId: ProviderId.make(stringFlag(flags, "provider") ?? "") }),
-    volumes,
-    purgeCaches: booleanFlag(flags, "purge-caches"),
-    purgeSnapshots: booleanFlag(flags, "purge"),
-    yes: booleanFlag(flags, "yes"),
-  };
-  const result = yield* root === undefined ? destroyApp(options) : destroyAppAtRoot(root, options);
-  yield* publishShutdownWarnings(result);
-  return result;
-});
-
-export const destroySpec: LandoCommandSpec<DestroyAppResult> = {
-  ...builtInMeta("app:destroy"),
-  resultSchema: DestroyAppResult,
-  run: runDestroyCommand,
-  render: (result) =>
-    uiDocumentResult(buildDestroyAppDocument(result), () => renderPlainDestroyAppResult(result)),
-};
 
 export const infoOptionsFromInput = (input: unknown): NonNullable<Parameters<typeof infoApp>[0]> => {
   const flags = specFlagsOf(input);
@@ -265,7 +203,7 @@ export const openSpec: LandoCommandSpec<OpenAppResult> = {
 export const appCacheRefreshSpec: LandoCommandSpec<AppCacheRefreshResult> = {
   ...builtInMeta("app:cache:refresh"),
   resultSchema: AppCacheRefreshResultSchema,
-  run: () => refreshAppCache({ capabilities: "declared-first" }),
+  run: () => refreshAppCache({ capabilities: "declared-first", purpose: "create" }),
   render: (result) =>
     uiDocumentResult(buildAppCacheRefreshDocument(result), () => renderPlainAppCacheRefreshResult(result)),
 };

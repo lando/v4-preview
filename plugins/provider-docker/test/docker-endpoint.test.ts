@@ -469,6 +469,72 @@ describe("DOCKER_HOST and TLS", () => {
     );
   });
 
+  test.each(["https://remote.example:2376", "http://remote.example:2376"])(
+    "%s follows the same TLS policy as tcp://, so the scheme cannot downgrade it",
+    (host) => {
+      const certs = writeDockerTlsFiles(tempDir());
+      // DOCKER_TLS_VERIFY=0 still verifies: material is read, never an unverified connection.
+      const verified = resolved({
+        platform: "linux",
+        env: { DOCKER_HOST: host, DOCKER_TLS_VERIFY: "0", DOCKER_CERT_PATH: certs },
+      });
+      expect(materialOf(verified).directory).toBe(certs);
+      // Missing material refuses instead of connecting plain or unverified.
+      expect(
+        rejected({
+          platform: "linux",
+          env: { DOCKER_HOST: host, DOCKER_TLS_VERIFY: "0", DOCKER_CERT_PATH: tempDir() },
+        }).reason,
+      ).toBe("tls-files");
+      // DOCKER_TLS without verification is refused for every network scheme.
+      expect(rejected({ platform: "linux", env: { DOCKER_HOST: host, DOCKER_TLS: "1" } }).reason).toBe(
+        "skip-tls-verify",
+      );
+    },
+  );
+
+  test("an https:// DOCKER_HOST with no TLS variables is plain transport, verified by the client", () => {
+    expect(
+      resolved({ platform: "linux", env: { DOCKER_HOST: "https://remote.example:2376" } }).transport,
+    ).toEqual(PLAIN);
+  });
+
+  test.each(["TCP://remote.example:2376", "Http://remote.example:2376", "HTTPS://remote.example:2376"])(
+    "%s: scheme casing cannot bypass TLS policy",
+    (host) => {
+      expect(rejected({ platform: "linux", env: { DOCKER_HOST: host, DOCKER_TLS: "1" } }).reason).toBe(
+        "skip-tls-verify",
+      );
+      const certs = writeDockerTlsFiles(tempDir());
+      const endpoint = resolved({
+        platform: "linux",
+        env: { DOCKER_HOST: host, DOCKER_TLS_VERIFY: "1", DOCKER_CERT_PATH: certs },
+      });
+      expect(endpoint.host).toBe(host.toLowerCase());
+      expect(materialOf(endpoint).directory).toBe(certs);
+    },
+  );
+
+  test("an unsupported DOCKER_HOST scheme is refused, naming only the scheme", () => {
+    const error = rejected({ platform: "linux", env: { DOCKER_HOST: "ssh://alice@build.example" } });
+    expect(error).toMatchObject({ source: { kind: "DOCKER_HOST" }, reason: "unsupported-endpoint" });
+    expect(error.message).toContain("ssh://");
+    expect(error.message).not.toContain("alice");
+  });
+
+  test("the explicit option follows the same TLS policy as DOCKER_HOST", () => {
+    expect(
+      rejected({
+        platform: "linux",
+        dockerHost: "https://remote.example:2376",
+        env: { DOCKER_TLS: "1" },
+      }),
+    ).toMatchObject({ source: { kind: "option" }, reason: "skip-tls-verify" });
+    expect(rejected({ platform: "linux", dockerHost: "ssh://alice@build.example", env: {} }).reason).toBe(
+      "unsupported-endpoint",
+    );
+  });
+
   test("TLS variables do not apply to a socket DOCKER_HOST, as in the Docker CLI", () => {
     expect(
       resolved({

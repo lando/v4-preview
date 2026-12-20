@@ -37,7 +37,9 @@ lando restart
 lando ssh -- ssh-add -l
 ```
 
-`ssh-add -l` inside the service now lists the keys your host agent holds. Private keys and hardware tokens never leave the host: the container asks, your agent signs. That is how 1Password's SSH agent, gpg-agent, yubikey-agent, and FIDO2 `sk` keys work with Lando. Touch and biometric prompts still happen on the host.
+Compare the fingerprints with the ones you saw on the host. Private keys and hardware tokens stay on the host: the container asks, your agent signs. Touch and biometric prompts for 1Password, gpg-agent, YubiKey, and FIDO2 `sk` keys still happen on the host.
+
+If `ssh-add` is missing, check the service image before changing agents. Lando provides a socket, not the SSH client. For example, on a stock PHP service, install `openssh-client` in a [build step](../services/build-steps.mdx). If `ssh-add` runs but can't reach the agent, check the `ssh` result in `lando doctor`. An empty identity list means the agent answered but has no keys loaded.
 
 ## Pick the agent
 

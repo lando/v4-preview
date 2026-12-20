@@ -20,6 +20,7 @@ const compile = (document: unknown, env: Readonly<Record<string, string>> = {}) 
       const registry = yield* PluginRegistry;
       return yield* planApp(
         {
+          purpose: "create",
           landofile: LoadScopedLandofile.make({ ...loaded, context: { ...loaded.context, env } }),
           providerCapabilities: TestRuntimeProvider.capabilities,
         },
@@ -55,18 +56,43 @@ const execute = (plan: AppPlan, context: ExpressionContext) =>
           Effect.gen(function* () {
             const task = effectiveToolingForPlan(plan)?.[leaf.task];
             if (task === undefined) return yield* Effect.die("Missing fixture task");
-            const { task: resolved } = yield* resolveToolingTaskShape(
+            const { task: resolved, bindings } = yield* resolveToolingTaskShape(
               task,
               taskContext,
               sitesUnder(sites, ["tooling", leaf.task]),
             );
-            return commands.push({ command: resolved.cmd, env: resolved.env, service: resolved.service });
+            const bound = bindings.commands.get("cmd") ?? {};
+            const env =
+              resolved.env === undefined && Object.keys(bound).length === 0
+                ? undefined
+                : { ...resolved.env, ...bound };
+            return commands.push({ command: resolved.cmd, env, service: resolved.service });
           }),
         present: () => Effect.void,
       });
       return commands;
     }),
   );
+
+interface ExecutedCommand {
+  readonly command?: unknown;
+  readonly env?: unknown;
+  readonly service?: unknown;
+  readonly flags?: unknown;
+  readonly args?: unknown;
+  readonly raw?: unknown;
+}
+const expectBound = (entry: ExecutedCommand | undefined, value: string) => {
+  expect(entry).toBeDefined();
+  const command = entry?.command;
+  expect(typeof command).toBe("string");
+  if (typeof command !== "string") throw new Error("expected command text");
+  const binding = Object.entries((entry?.env ?? {}) as Record<string, unknown>).find(
+    ([, candidate]) => candidate === value,
+  );
+  expect(binding).toBeDefined();
+  expect(command).toContain(binding?.[0] ?? "<missing>");
+};
 
 test("distinguishes equal authored runtime text from escaped and helper-produced data", async () => {
   // Given
@@ -85,14 +111,14 @@ test("distinguishes equal authored runtime text from escaped and helper-produced
     },
   });
   // When
-  const commands = await execute(plan, { event: { CANARY: "active" } });
+  const commands = (await execute(plan, { event: { CANARY: "active" } })) as ExecutedCommand[];
   // Then
-  expect(commands).toEqual([
-    { command: "'active'", env: undefined },
-    { command: "{{ event.CANARY }}", env: undefined },
-    { command: "{{ event.CANARY }}", env: undefined },
-    { command: "'{{ event.CANARY }}'", env: undefined, service: undefined },
-  ]);
+  expect(commands).toHaveLength(4);
+  expectBound(commands[0], "active");
+  expect(commands[1]).toMatchObject({ command: "{{ event.CANARY }}", env: undefined });
+  expect(commands[2]).toMatchObject({ command: "{{ event.CANARY }}", env: undefined });
+  expectBound(commands[3], "{{ event.CANARY }}");
+  expect(commands[3]?.service).toBeUndefined();
 });
 
 test("persists bounded static dependencies and preserves lazy missing paths across JSON roundtrip", async () => {
@@ -110,9 +136,10 @@ test("persists bounded static dependencies and preserves lazy missing paths acro
     JSON.parse(JSON.stringify(Schema.encodeSync(AppPlan)(plan))),
   );
   // When
-  const commands = await execute(cached, { event: { use: true, CANARY: "runtime" } });
+  const commands = (await execute(cached, { event: { use: true, CANARY: "runtime" } })) as ExecutedCommand[];
   // Then
-  expect(commands).toEqual([{ command: "'captured-runtime'", env: undefined }]);
+  expect(commands).toHaveLength(1);
+  expectBound(commands[0], "captured-runtime");
   expect(cached.events).toEqual(plan.events);
   expect(invocationAuthorityForPlan(cached)).not.toHaveProperty("events");
   expect(JSON.stringify(cached.extensions)).not.toContain("must-not-persist");
@@ -137,12 +164,21 @@ test("preserves default winners without granting equal overriding literals autho
     events: { "pre-start": [{ task: "inherited" }, { task: "override" }] },
   });
   // When
-  const commands = await execute(plan, { event: { CANARY: "runtime", count: 17 } });
+  const commands = (await execute(plan, { event: { CANARY: "runtime", count: 17 } })) as ExecutedCommand[];
   // Then
-  expect(commands).toEqual([
-    { command: "'runtime'", env: { VALUE: "runtime", COUNT: "17" }, service: undefined },
-    { command: "{{ event.CANARY }}", env: { VALUE: "{{ event.CANARY }}", COUNT: "17" }, service: undefined },
-  ]);
+  expect(commands).toHaveLength(2);
+  expectBound(commands[0], "runtime");
+  expect(commands[0]?.env).toEqual({
+    VALUE: "runtime",
+    COUNT: "17",
+    LANDO_BOUND_VALUE_0: "runtime",
+  });
+  expect(commands[0]?.service).toBeUndefined();
+  expect(commands[1]).toEqual({
+    command: "{{ event.CANARY }}",
+    env: { VALUE: "{{ event.CANARY }}", COUNT: "17" },
+    service: undefined,
+  });
 });
 
 test("instantiates predicates and canonical inputs at their recorded sites in loop and defer order", async () => {
@@ -162,15 +198,20 @@ test("instantiates predicates and canonical inputs at their recorded sites in lo
     },
   });
   // When
-  const commands = await execute(plan, { event: { enabled: true, count: 17, CANARY: "raw", first: "a" } });
+  const commands = (await execute(plan, {
+    event: { enabled: true, count: 17, CANARY: "raw", first: "a" },
+  })) as ExecutedCommand[];
   // Then
-  expect(commands).toEqual([
-    { command: "body-'a'", env: undefined },
-    { command: "body-'b'", env: undefined },
-    { flags: { count: 17, env: 17, inert: "{{ event.count }}" }, args: {}, raw: ["raw"] },
-    { command: "cleanup-'b'", env: undefined },
-    { command: "cleanup-'a'", env: undefined },
-  ]);
+  expect(commands).toHaveLength(5);
+  expectBound(commands[0], "a");
+  expectBound(commands[1], "b");
+  expect(commands[2]).toEqual({
+    flags: { count: 17, env: 17, inert: "{{ event.count }}" },
+    args: {},
+    raw: ["raw"],
+  });
+  expectBound(commands[3], "b");
+  expectBound(commands[4], "a");
 });
 
 test("keeps runtime scopes out of service configuration", async () => {
@@ -195,9 +236,11 @@ test("lets call vars override an unevaluated missing task default", async () => 
     events: { "pre-start": [{ task: "check", vars: { value: "{{{{ event.CANARY }}" } }] },
   });
   // When
-  const commands = await execute(plan, {});
+  const commands = (await execute(plan, {})) as ExecutedCommand[];
   // Then
-  expect(commands).toEqual([{ command: "'{{ event.CANARY }}'", env: undefined, service: undefined }]);
+  expect(commands).toHaveLength(1);
+  expectBound(commands[0], "{{ event.CANARY }}");
+  expect(commands[0]?.service).toBeUndefined();
 });
 
 test("captures typed secret bindings in mixed runtime environment expressions", async () => {
