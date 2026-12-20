@@ -4,17 +4,15 @@ import {
   type ServicePlan,
   planAppIdentity,
 } from "@lando/sdk/schema";
+import { Predicate } from "effect";
 import { derivedServiceSource } from "../planner/derived-source.ts";
 import { buildAppKind } from "../services/build-app-kind.ts";
 
 type ProcessUserChangedWarning = Extract<LandoCommandWarning, { code: "LANDO_PROCESS_USER_CHANGED" }>;
 
-const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
-
 const scheduleParent = (service: ServicePlan): string | undefined => {
   const stamp = service.provenance?.clonedBy;
-  return isRecord(stamp) && stamp.feature === "schedule.compile" && typeof stamp.from === "string"
+  return Predicate.isObject(stamp) && stamp.feature === "schedule.compile" && typeof stamp.from === "string"
     ? stamp.from
     : undefined;
 };
