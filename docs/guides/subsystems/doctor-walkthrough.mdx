@@ -206,7 +206,9 @@ If Lando says a saved template run owns your destination, inspect it without sta
 lando doctor --section template-runs
 ```
 
-Doctor reports the saved phase and step counts. A `running` phase does not tell you whether the original process is still running. A cleanup warning means the run ended but its journal is still present. Keep the journal and its snapshot files. If you need another project now, create it in a different empty directory.
+Doctor reports the saved phase, step counts, and whether the journal records an initial checkpoint. A `running` phase does not tell you whether the original process is still running. A cleanup warning means the run ended but its journal is still present. Keep the journal and its snapshot files. If you need another project now, create it in a different empty directory.
+
+If the journal lists paths that were not restored, Doctor reports the count as `recordedNotRestoredPaths`. The count comes from the journal. Doctor leaves the live files unexamined.
 
 A `template-run-publication-held` warning means Lando cannot verify safe recovery. Keep the destination, staging data, and journal together.
 
