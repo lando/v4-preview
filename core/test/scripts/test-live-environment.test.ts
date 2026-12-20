@@ -1,7 +1,6 @@
 import { expect, test } from "bun:test";
 import {
   LIVE_TEST_ADMISSION_ENV,
-  LIVE_TEST_ENVIRONMENT,
   scrubLiveEnvironment,
   withLiveTestAdmission,
 } from "../../../scripts/test-live-environment.ts";
@@ -23,7 +22,8 @@ test("scrubLiveEnvironment removes only the live-provider opt-ins and reports th
 
   const result = scrubLiveEnvironment(caller);
 
-  expect(result.removed).toEqual([...LIVE_TEST_ENVIRONMENT]);
+  const removed: readonly string[] = result.removed.toSorted();
+  expect(removed).toEqual(Object.keys(variables).sort());
   expect(result.env).toEqual({
     [LIVE_TEST_ADMISSION_ENV]: "1",
     LANDO_TEST_USE_REAL_ROOTS: "1",

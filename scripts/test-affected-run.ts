@@ -11,11 +11,13 @@ export const affectedTestCommand = (selected: readonly string[]): readonly strin
   ...selected.map((path) => `./${path}`),
 ];
 
-/** The caller's environment without the live-test opt-ins, for the unit child. */
 export const unitTestEnvironment = (env: NodeJS.ProcessEnv): NodeJS.ProcessEnv => {
   const { env: scrubbed } = scrubLiveEnvironment(env);
-  const withheld = new Set<string>(["LANDO_TEST_USE_REAL_ROOTS", LIVE_TEST_ADMISSION_ENV]);
-  return Object.fromEntries(Object.entries(scrubbed).filter(([name]) => !withheld.has(name)));
+  return Object.fromEntries(
+    Object.entries(scrubbed).filter(
+      ([name]) => name !== "LANDO_TEST_USE_REAL_ROOTS" && name !== LIVE_TEST_ADMISSION_ENV,
+    ),
+  );
 };
 
 /**

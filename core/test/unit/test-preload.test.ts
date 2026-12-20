@@ -304,7 +304,7 @@ describe("test preload live environment admission", () => {
     LANDO_TEST_DOCKER_SOCKET: "/tmp/docker-live.sock",
     LANDO_TEST_WINDOWS_DOCKER_SOCKET: "//./pipe/docker_engine",
   } as const;
-  const liveKeys = Object.keys(liveVariables) as readonly (keyof typeof liveVariables)[];
+  const liveKeys = Object.keys(liveVariables);
   const dump = `console.log(JSON.stringify(Object.fromEntries(${JSON.stringify(liveKeys)}.map((key) => [key, process.env[key] ?? null]))));`;
   const run = (overrides: NodeJS.ProcessEnv) => {
     const env = { ...process.env };
@@ -327,7 +327,7 @@ process.stdout.write(child.stdout);`,
       .toString()
       .trim()
       .split("\n")
-      .map((line) => JSON.parse(line) as Record<string, string | null>);
+      .map((line): unknown => JSON.parse(line));
     return { parsed, stderr: child.stderr.toString() };
   };
   const absent = Object.fromEntries(liveKeys.map((key) => [key, null]));
