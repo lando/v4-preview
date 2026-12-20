@@ -1713,6 +1713,54 @@ describe.skipIf(suppliedBinary === undefined)("Hugo template in the compiled CLI
 });
 
 describe.skipIf(suppliedBinary === undefined)("bundled template selection in the compiled CLI", () => {
+  test("previews and applies bundled MEAN defaults and Node 22 with Redis", async () => {
+    for (const redis of [false, true]) {
+      await using site = await fixture({ LANDO_PROVIDER: "disabled" });
+      const args = [site.destination, "--yes", ...(redis ? ["--answer=node=22", "--answer=redis=true"] : [])];
+      const preview = await site.runFor(0, "create", "mean", ...args, "--dry-run");
+      expect(preview).toMatchObject({
+        ok: true,
+        result: { source: "bundled", dryRun: true, started: false },
+      });
+      await expect(lstat(site.destination)).rejects.toMatchObject({ code: "ENOENT" });
+
+      const applied = await site.runFor(0, "create", "mean", ...args);
+      expect(applied).toMatchObject({
+        ok: true,
+        result: { source: "bundled", dryRun: false, started: false },
+      });
+      expect(applied.result.files).toEqual(preview.result.files);
+      const paths = [".lando.yml", "package.json", "server.js", "welcome.html"];
+      expect((await readdir(site.destination)).sort()).toEqual(paths);
+      expect(applied.result.files.map(({ path }: { path: string }) => path).sort()).toEqual(paths);
+      for (const { path, digest } of applied.result.files) {
+        expect(sha256Hex(await readFile(join(site.destination, path)))).toBe(digest);
+      }
+
+      const config = await runCaptured([...cli, "app:config", "--format=json"], site.destination, site.env);
+      expect(config.exitCode, config.stdout + config.stderr).toBe(0);
+      const landofile = JSON.parse(config.stdout).result.landofile;
+      expect(landofile).toMatchObject({
+        recipe: { id: "mean", options: { node: redis ? "22" : "lts", redis } },
+        services: {
+          api: {
+            type: redis ? "node:22" : "node:lts",
+            depends_on: redis ? ["database", "cache"] : ["database"],
+          },
+          database: { type: "mongodb" },
+        },
+      });
+      if (redis) {
+        expect(landofile).toMatchObject({
+          services: { cache: { type: "redis" }, api: { environment: { REDIS_URL: "redis://cache:6379" } } },
+        });
+      } else {
+        expect(landofile).not.toHaveProperty("services.cache");
+        expect(landofile).not.toHaveProperty("services.api.environment.REDIS_URL");
+      }
+    }
+  }, 30_000);
+
   test("shows a picker in a terminal and does not write on cancellation", async () => {
     await using site = await fixture();
     const cmd = [resolve(suppliedBinary ?? "")];
