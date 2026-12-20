@@ -33,7 +33,7 @@ classify_hosts() {
   ' /etc/hosts 2>/dev/null
 }
 
-# Classify configured nameservers only; this cannot identify the resolver used.
+# Configured nameserver categories do not identify the responder, route, or TLS peer.
 classify_resolver() {
   LC_ALL=C awk '
     function address(ip, groups, n, i, compressed) {

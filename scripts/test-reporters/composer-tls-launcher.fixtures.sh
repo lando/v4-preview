@@ -46,6 +46,9 @@ printf 'Peer certificate: fake-sensitive-token\n-----BEGIN CERTIFICATE-----\n' >
 if [[ "$FIXTURE_TLS_MODE" == mismatch ]]; then
   printf 'Connecting to 127.0.0.2\nverify error:num=62:hostname mismatch fake-sensitive-token\n' >&2
   exit 1
+elif [[ "$FIXTURE_TLS_MODE" == issuer ]]; then
+  printf 'Connecting to 127.0.0.2\nverify error:num=20:unable to get local issuer certificate fake-sensitive-token\n' >&2
+  exit 1
 fi
 printf 'Connecting to 192.0.2.1\n' >&2
 SH
@@ -140,7 +143,10 @@ scope() {
   printf 'scope=%s\nobserved-at-unix=%s\n' "$1" "$2"
   case "$3" in
     success) printf 'proxy-present=no\ncurl-remote=192.0.2.1\ncurl-verify=0\ncurl-exit=0\nopenssl-connecting-to=192.0.2.1\nopenssl-exit=0\n';;
-    mismatch) printf 'proxy-present=no\ncurl-remote=\ncurl-verify=1\ncurl-exit=60\nopenssl-connecting-to=127.0.0.2\nopenssl-verify-error=62\nopenssl-exit=1\n';;
+    mismatch|issuer)
+      local verify=62
+      if [[ "$3" == issuer ]]; then verify=20; fi
+      printf 'proxy-present=no\ncurl-remote=\ncurl-verify=1\ncurl-exit=60\nopenssl-connecting-to=127.0.0.2\nopenssl-verify-error=%s\nopenssl-exit=1\n' "$verify";;
     proxy) printf 'proxy-present=yes\n';;
     unavailable) printf 'probe=unavailable\n';;
     no-tools) printf 'proxy-present=no\ncurl=unavailable\nopenssl=unavailable\n';;
@@ -178,41 +184,45 @@ printf '2001:db8::1 api.github.com.invalid # api.github.com\n' > "$root/hosts-ho
 printf '192.0.2.10 api.github.com\n0:0:0:0:0:0:0:0001 alias api.github.com # inert\n' > "$root/hosts-appserver"
 [[ "$(cat "$FIXTURE_LOG")" == $'curl host success\nopenssl host success\ncurl host success\nopenssl host success\ncurl host success\nopenssl host success\ncurl appserver success\nopenssl appserver success\ncurl host mismatch\nopenssl host mismatch\ncurl appserver mismatch\nopenssl appserver mismatch' ]]
 
-# Each original reader path still triggers probes; a proxy skips ALL traffic.
+# Reuse the reader paths for proxy and issuer controls.
 calls=$(cat "$FIXTURE_LOG")
-for scenario in drupal-cms-reader-path drupal-reader-path; do
-  if [[ "$scenario" == drupal-reader-path ]]; then printf '::1 api.github.com\n' > "$root/hosts-appserver"; fi
-  cd "$root/lando-scenario-$scenario-abc123"
-  export LANDO_CI_COMPOSER_REPORT="$root/$scenario"
-  printf '1234567890\n' > "$FIXTURE_CLOCK"
-  FIXTURE_NAMESPACE_SAME=yes HTTPS_PROXY='https://user:fake-sensitive-token@example.invalid' run 17 "$signature"
-  { phase first-composer-tls-failure; scope runner-host 1234567890 proxy absent; scope appserver 1234567891 proxy loopback; relation same; } > "$root/expected"
-  check_report
-done
+cd "$root/lando-scenario-drupal-cms-reader-path-abc123"
+export LANDO_CI_COMPOSER_REPORT="$root/proxy"
+printf '1234567890\n' > "$FIXTURE_CLOCK"
+FIXTURE_NAMESPACE_SAME=yes HTTPS_PROXY='https://user:fake-sensitive-token@example.invalid' run 17 "$signature"
+{ phase first-composer-tls-failure; scope runner-host 1234567890 proxy absent; scope appserver 1234567891 proxy loopback; relation same; } > "$root/expected"
+check_report
+[[ "$(cat "$FIXTURE_LOG")" == "$calls" && ! -e "$SSLKEYLOGFILE" ]]
+
+printf '::1 api.github.com\n' > "$root/hosts-appserver"
+cd "$root/lando-scenario-drupal-reader-path-abc123"
+export LANDO_CI_COMPOSER_REPORT="$root/issuer"
+printf '1234567890\n' > "$FIXTURE_CLOCK"
+FIXTURE_TLS_MODE=issuer run 17 "$signature"
+{ phase first-composer-tls-failure; scope runner-host 1234567890 issuer absent; scope appserver 1234567891 issuer loopback; relation different; } > "$root/expected"
+check_report
+run 17 "$signature"
+check_report
+
+# The production parser runs in the probe. An inert proxy marker returns
+# before either fake TLS command, avoiding a launcher per parser case.
+check_resolver() {
+  local expected=$1
+  printf 'local-resolver=%s\n' "$expected" > "$root/expected"
+  HTTPS_PROXY=fixture bash "$LANDO_CI_COMPOSER_PROBE" first-composer-tls-failure |
+    grep '^local-resolver=' | cmp - "$root/expected"
+}
+calls=$(cat "$FIXTURE_LOG")
+check_resolver mixed
+FIXTURE_SCOPE=appserver check_resolver unavailable
+printf 'nameserver 2001::db8::53\n' > "$root/resolver-host"
+check_resolver unavailable
+printf 'search fake-sensitive-token\n' > "$root/resolver-host"
+check_resolver unavailable
+rm "$root/resolver-host"
+HTTPS_PROXY=fixture bash "$LANDO_CI_COMPOSER_PROBE" first-composer-tls-failure > "$root/probe-output"
+if grep -q '^local-resolver=' "$root/probe-output"; then exit 1; fi
 [[ "$(cat "$FIXTURE_LOG")" == "$calls" ]]
-[[ ! -e "$SSLKEYLOGFILE" ]]
-for categories in mixed missing; do
-  if [[ "$categories" == missing ]]; then
-    rm "$root/resolver-host"
-    printf 'search fake-sensitive-token\n' > "$root/resolver-appserver"
-  fi
-  export LANDO_CI_COMPOSER_REPORT="$root/resolver-$categories"
-  printf '1234567890\n' > "$FIXTURE_CLOCK"
-  run 17 "$signature"
-  {
-    phase first-composer-tls-failure
-    scope runner-host 1234567890 mismatch absent
-    scope appserver 1234567891 mismatch loopback
-    relation different
-    if [[ "$categories" == mixed ]]; then
-      printf 'runner-host-resolver-config=mixed\n'
-    else
-      printf 'runner-host-resolver-config=unavailable\n'
-    fi
-    printf 'appserver-resolver-config=unavailable\n'
-  } > "$root/expected"
-  check_report
-done
 
 # Missing timeout, missing TLS tools, or missing appserver do not affect start.
 export PATH="$root/minimal" LANDO_CI_COMPOSER_REPORT="$root/no-timeout"
