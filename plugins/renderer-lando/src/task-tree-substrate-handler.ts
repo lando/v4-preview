@@ -72,8 +72,10 @@ export const makeTaskTreeSubstrateHandler = (
     controller.commitScrollback(line.endsWith("\n") ? line : `${line}\n`);
   };
   const resize = (width: number, height: number): void => {
-    terminalColumns = width;
-    terminalRows = height;
+    // A 0x0 resize means the PTY is not sized yet; keep the last known size
+    // rather than wrapping every character onto its own line.
+    if (width > 0) terminalColumns = width;
+    if (height > 0) terminalRows = height;
     renderFooter();
   };
   const openSession = (commandId: string): void => {

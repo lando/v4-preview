@@ -63,7 +63,7 @@ for (const mode of ["take", "interrupt", "signal", "timeout"] as const) {
   }, 4500);
 }
 
-test.each([0, 7])("keeps native exit %i when the signal aborts during output delivery", async (code) => {
+test.each([0, 7])("keeps native exit %d when the signal aborts during output delivery", async (code) => {
   const controller = new AbortController();
   const source = `process.stdout.write("ready"); process.exit(${code});`;
   const spawn = spyOn(Bun, "spawn");

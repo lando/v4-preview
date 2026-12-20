@@ -168,7 +168,7 @@ describe("next-line Landofile flow collections", () => {
     });
   });
 
-  test.each([0, 1, 2, 3, 4])("matches inline depth limits at %i", (maxDepth) => {
+  test.each([0, 1, 2, 3, 4])("matches inline depth limits at %d", (maxDepth) => {
     for (const flow of ["[]", "{}", "[[1]]", "[[[]]]"]) {
       const result = (content: string) =>
         Effect.runSync(

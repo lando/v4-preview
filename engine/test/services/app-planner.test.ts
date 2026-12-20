@@ -4772,7 +4772,7 @@ describe("AppPlannerLayer.layer", () => {
     });
   });
 
-  test.each([undefined, 0, 65536, 3.5])("rejects invalid authored TCP port %s", async (port) => {
+  test.each([undefined, 0, 65536, 3.5])("rejects invalid authored TCP port %p", async (port) => {
     await withTempCwd(async () => {
       const exit = await compiledPlanExit({
         name: "myapp",

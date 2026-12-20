@@ -845,7 +845,7 @@ describe("bringUp start-failure log tail", () => {
   });
 
   test.each([500, 204])(
-    "keeps interruption primary when stop HTTP %i leaves the completion job running",
+    "keeps interruption primary when stop HTTP %d leaves the completion job running",
     async (status) => {
       const base = dependentPlan();
       const plan = {

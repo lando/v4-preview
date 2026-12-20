@@ -10,7 +10,7 @@ import {
 import { ServiceConfig } from "@lando/sdk/schema";
 import { Schema } from "effect";
 
-test.each([1, 100, 1000])("untracked mapping merge allocates no provenance maps for %i keys", (size) => {
+test.each([1, 100, 1000])("untracked mapping merge allocates no provenance maps for %d keys", (size) => {
   // Given: resolve schema rules before measuring input-dependent allocations.
   const environment = Object.fromEntries(Array.from({ length: size }, (_, i) => [`KEY${i}`, String(i)]));
   const left = { environment };
@@ -81,7 +81,7 @@ test("untracked keyed and directive paths allocate no provenance maps", () => {
   });
 });
 
-test.each([1, 100, 1000])("tracked merge allocates only container maps for %i keys", (size) => {
+test.each([1, 100, 1000])("tracked merge allocates only container maps for %d keys", (size) => {
   // Given: input origins and schema rules are prepared outside the allocation counter.
   const environment = Object.fromEntries(Array.from({ length: size }, (_, i) => [`KEY${i}`, String(i)]));
   const left = withValueOrigins({ environment: { ...environment, KEEP: "retained" } }, (path) => ({

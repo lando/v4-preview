@@ -210,7 +210,7 @@ test.each([
     },
     "object",
   ],
-] as const)("omits malformed certificate provenance %s (%s)", async (marker) => {
+] as const)("omits malformed certificate provenance", async (marker) => {
   const { row, calls } = await runInfo({
     ...service,
     extensions: {

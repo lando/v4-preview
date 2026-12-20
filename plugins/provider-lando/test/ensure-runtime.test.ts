@@ -394,7 +394,7 @@ describe("ensureRuntime", () => {
   });
 
   test.each([107, 108, "multibyte"] as const)(
-    "checks managed socket UTF-8 bytes before launching: %s",
+    "checks managed socket UTF-8 bytes before launching: %p",
     async (size) => {
       const dir = await mkdtemp(join(tmpdir(), "lando-socket-limit-"));
       try {

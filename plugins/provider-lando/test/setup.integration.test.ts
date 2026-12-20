@@ -688,6 +688,38 @@ describe("provider-lando setup", () => {
     });
   });
 
+  test("a state-store failure inside the installation lock is not reported as lock contention", async () => {
+    const events = captureEvents();
+    const bodyFailure = new StateStoreError({
+      reason: "io",
+      operation: "write",
+      remediation: "Check the state directory is writable, then retry `lando setup`.",
+    });
+
+    const exit = await Effect.runPromiseExit(
+      setupProviderLando({
+        platform: "linux",
+        podmanCommand: podmanCommand("podman version 6.0.2"),
+        skipSocketProbe: true,
+        withRuntimeLock: (body) => body,
+        managedRuntimeSetup: () => Effect.fail(bodyFailure),
+        eventService: events.eventService,
+      }),
+    );
+
+    expect(Exit.isFailure(exit)).toBe(true);
+    if (Exit.isFailure(exit)) {
+      const failure = Cause.findErrorOption(exit.cause);
+      expect(failure._tag).toBe("Some");
+      if (failure._tag === "Some") {
+        expect(failure.value).toBeInstanceOf(ProviderUnavailableError);
+        expect(failure.value.message).toBe(bodyFailure.message);
+        expect(failure.value.message).not.toContain("installation lock");
+        expect((failure.value as ProviderUnavailableError).remediation).toContain("writable");
+      }
+    }
+  });
+
   test("runs readiness before persisting setup state or reporting the setup tree ready", async () => {
     const captured: Array<{ readonly _tag: string; readonly [key: string]: unknown }> = [];
     const stateDir = await mkdtemp(join(tmpdir(), "lando-provider-readiness-fail-"));

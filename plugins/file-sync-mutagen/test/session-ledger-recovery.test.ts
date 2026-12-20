@@ -173,7 +173,7 @@ test.each(initialStates)(
   },
 );
 
-test.each([1, 2])("direct termination converges after successful ledger write %i", async (after) => {
+test.each([1, 2])("direct termination converges after successful ledger write %d", async (after) => {
   const root = await mkdtemp(join(tmpdir(), "lando-mutagen-terminate-"));
   try {
     const harness = await prepare(root, "fresh");

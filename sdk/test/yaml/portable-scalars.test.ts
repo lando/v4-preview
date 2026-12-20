@@ -20,7 +20,7 @@ test("a YAML scalar round-trips every non-surrogate UTF-16 code unit", () => {
 });
 
 test.each([0, 0x4000, 0x8000, 0xc000])(
-  "YAML mapping keys round-trip non-surrogate UTF-16 code units in the block starting at %i",
+  "YAML mapping keys round-trip non-surrogate UTF-16 code units in the block starting at %d",
   (block) => {
     for (let start = block; start < block + 0x4000; start += 512) {
       const batch = codeUnits

@@ -106,7 +106,7 @@ describe("lamp decomposition", () => {
     ["webroot", 42],
     ["webroot", "unsafe path"],
     ["webroot", "/app;bad"],
-  ] as const)("rejects %s=%s with a typed option path", (name, value) => {
+  ] as const)("rejects %s=%p with a typed option path", (name, value) => {
     // Given
     const input = { ...validInput, options: { ...defaults, [name]: value } };
     // When

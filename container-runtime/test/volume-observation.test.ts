@@ -46,7 +46,7 @@ test("preserves transport failures across volume and daemon observations", async
 });
 
 test.each([200, 503])(
-  "retains decode cause or HTTP status without response body for status %i",
+  "retains decode cause or HTTP status without response body for status %d",
   async (status) => {
     // Given malformed or unsuccessful provider output containing private bytes.
     const body = "private-response-bytes";

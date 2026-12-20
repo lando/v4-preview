@@ -101,7 +101,9 @@ const processShellIO: ShellIO = {
   terminalSize: () => {
     const columns = process.stdout.columns;
     const rows = process.stdout.rows;
-    return typeof columns === "number" && typeof rows === "number" ? { columns, rows } : undefined;
+    return typeof columns === "number" && columns > 0 && typeof rows === "number" && rows > 0
+      ? { columns, rows }
+      : undefined;
   },
   onResize: (listener) => {
     // Bun reports the previous size inside a SIGWINCH handler; the stdout `resize` event carries the

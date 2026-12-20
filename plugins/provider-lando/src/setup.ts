@@ -218,7 +218,7 @@ export interface SetupOptions {
   readonly readinessCheck?: Effect.Effect<void, ProviderUnavailableError>;
   readonly managedRuntimeSetup?: (
     progress: RuntimeSetupProgress,
-  ) => Effect.Effect<void, ProviderError | HostChangeApplyError>;
+  ) => Effect.Effect<void, ProviderError | HostChangeApplyError | StateStoreError>;
   readonly smoke?: boolean;
   readonly artifactDownload?: ArtifactDownload;
   readonly nftArtifactDownload?: ArtifactDownload;
@@ -1310,9 +1310,30 @@ export const setupProviderLando = Effect.fn("ProviderLando.setup")(function* (
     return yield* Effect.die("internal: missing required setup steps");
   }
 
-  const withInstallationLock = <A, E>(body: Effect.Effect<A, E>) =>
-    (options.endpointOwnership === "external" ? body : (options.withRuntimeLock?.(body) ?? body)).pipe(
-      mapFailures((cause) =>
+  const withInstallationLock = <A, E extends ProviderError | HostChangeApplyError | StateStoreError>(
+    body: Effect.Effect<A, E>,
+  ): Effect.Effect<A, ProviderUnavailableError | Exclude<E, StateStoreError>> => {
+    // Map state-store failures raised by the locked body first, with their
+    // real message and remediation, so the lock mapping below only ever
+    // sees failures from acquiring the lock itself and cannot misreport a
+    // body failure as lock contention.
+    const guarded = body.pipe(
+      mapFailures((cause): ProviderUnavailableError | Exclude<E, StateStoreError> =>
+        cause instanceof StateStoreError
+          ? new ProviderUnavailableError({
+              providerId: "lando",
+              operation: "setup",
+              message: cause.message,
+              remediation: storeErrorRemediation(cause, cause.remediation),
+              cause,
+            })
+          : (cause as Exclude<E, StateStoreError>),
+      ),
+    );
+    const locked =
+      options.endpointOwnership === "external" ? guarded : (options.withRuntimeLock?.(guarded) ?? guarded);
+    return locked.pipe(
+      mapFailures((cause): ProviderUnavailableError | Exclude<E, StateStoreError> =>
         cause instanceof StateStoreError
           ? new ProviderUnavailableError({
               providerId: "lando",
@@ -1327,9 +1348,10 @@ export const setupProviderLando = Effect.fn("ProviderLando.setup")(function* (
               ),
               cause,
             })
-          : cause,
+          : (cause as Exclude<E, StateStoreError>),
       ),
     );
+  };
   const result = yield* Effect.gen(function* () {
     const runtimeBinDir = options.endpointOwnership === "external" ? undefined : options.runtimeBinDir;
     const runtimeConfigDir = options.endpointOwnership === "external" ? undefined : options.runtimeConfigDir;

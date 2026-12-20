@@ -71,7 +71,7 @@ test.each([
   ["alias", "setting"],
   ["merged", "setting"],
   ["flow", 0],
-] as const)("omits coordinates when %s.%s has no authored key or list marker", (key, child) => {
+] as const)("omits coordinates when %p.%p has no authored key or list marker", (key, child) => {
   const doc = {
     form: "yaml" as const,
     content: "base: &base\n  setting: no\nalias: *base\nmerged:\n  <<: *base\nflow: [one]\n",

@@ -60,7 +60,7 @@ test("actual native unhealthy state receives the established warning tone", () =
   expect(sectionRows(docSections(summary)[0])[0]?.tone).toBe("warn");
 });
 
-test.each([64, 80, 120])("probe details wrap within %i columns without forged terminal rows", (columns) => {
+test.each([64, 80, 120])("probe details wrap within %d columns without forged terminal rows", (columns) => {
   // Given
   const info = result(
     service("web", undefined, {

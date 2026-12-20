@@ -12,7 +12,7 @@ describe("authored source transport", () => {
     },
   );
   test.each([Number.NaN, Number.POSITIVE_INFINITY, undefined, () => 1, Symbol("unsupported")])(
-    "rejects non-JSON source %s",
+    "rejects non-JSON source %p",
     (value) => {
       expect(Schema.is(LandofileSourceValue)(encodeLandofileSourceValue(value))).toBe(false);
     },

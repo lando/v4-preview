@@ -179,7 +179,7 @@ test("resolve preserves the returned object", () => {
 });
 
 test.each([10, 20, 30])(
-  "TCP healthcheck preserves the target and timing at %i seconds",
+  "TCP healthcheck preserves the target and timing at %d seconds",
   (startPeriodSeconds) => {
     // Given
     const expected = {
