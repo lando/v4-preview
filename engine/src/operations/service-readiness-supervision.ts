@@ -180,19 +180,12 @@ export const makeServiceSupervision = Effect.fnUntraced(function* (
           Deferred.await(actor.signal),
         );
   };
-  const observe = (
-    {
-      target,
-      initial,
-    }: {
-      readonly target: ReadinessTarget;
-      readonly initial: ServiceRuntimeInfo;
-    },
+  const record = (
+    name: string,
+    initial: ServiceRuntimeInfo,
     observed: Result.Result<ServiceRuntimeInfo, ServiceNotReadyError>,
   ) => {
-    const name = String(target.service);
     const actor = actors.get(name);
-    if (actor?.row !== undefined) return Effect.void;
     const completion = completionSignals.get(name);
     if (Result.isSuccess(observed)) {
       lastObserved.set(name, observed.success);
@@ -208,6 +201,21 @@ export const makeServiceSupervision = Effect.fnUntraced(function* (
       return Deferred.fail(completion, error).pipe(Effect.andThen(Effect.fail(error)));
     return actor === undefined ? Effect.fail(error) : settle(error).pipe(Effect.asVoid);
   };
+  /** One inspection per tick feeds supervision and completion; a settled row needs none. */
+  const observe = ({
+    target,
+    initial,
+  }: {
+    readonly target: ReadinessTarget;
+    readonly initial: ServiceRuntimeInfo;
+  }) =>
+    Effect.suspend(() => {
+      const name = String(target.service);
+      if (actors.get(name)?.row !== undefined) return Effect.void;
+      return Effect.result(inspectServiceRunning(target, initial)).pipe(
+        Effect.flatMap((observed) => record(name, initial, observed)),
+      );
+    });
   const completionFor = (target: ReadinessTarget) => {
     const name = String(target.service);
     const signal = completionSignals.get(name);

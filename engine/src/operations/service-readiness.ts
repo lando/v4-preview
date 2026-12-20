@@ -7,7 +7,7 @@ import { recheckProjectExposure } from "../project-approval/exposure.ts";
 import { captureHostProbeRunners } from "../subsystems/healthcheck/attempt.ts";
 import { type HealthcheckRunner, makeHealthcheckRunner } from "../subsystems/healthcheck/runner-factory.ts";
 import { readinessSupervisorBudgetMs } from "./service-readiness-budget.ts";
-import { failReadiness, inspectReadinessRuntime, inspectServiceRunning } from "./service-readiness-error.ts";
+import { failReadiness, inspectReadinessRuntime } from "./service-readiness-error.ts";
 import { makeReadinessProgress } from "./service-readiness-progress.ts";
 import { makeServiceSupervision } from "./service-readiness-supervision.ts";
 import { waitForService } from "./service-readiness-wait.ts";
@@ -81,15 +81,7 @@ export const waitForServiceReadiness = Effect.fn("ServiceReadiness.wait")(functi
       { concurrency: "unbounded" },
     );
   });
-  const observe = Effect.forEach(
-    targets,
-    ({ target, initial }) =>
-      Effect.gen(function* () {
-        const observed = yield* Effect.result(inspectServiceRunning(target, initial));
-        yield* supervision.observe({ target, initial }, observed);
-      }),
-    { concurrency: "unbounded", discard: true },
-  );
+  const observe = Effect.forEach(targets, supervision.observe, { concurrency: "unbounded", discard: true });
   const first = targets[0];
   if (first === undefined) return [];
   const watch = Effect.gen(function* () {

@@ -659,3 +659,39 @@ test.each([
     expect(outcome).toMatchObject({ failure: { _tag: "ServiceNotReadyError", reason: "not-running" } });
   else expect(Result.isSuccess(outcome)).toBe(true);
 });
+
+test("a settled restarting row is not inspected again while a sibling waits", async () => {
+  const slow = ServiceName.make("slow");
+  const plannedApp = {
+    ...supervised("always"),
+    services: { ...supervised("always").services, [slow]: { ...web, name: slow } },
+  };
+  const harness = makeHarness();
+  let webLogReads = 0;
+  const provider = {
+    ...TestRuntimeProvider,
+    logs: (target: Parameters<typeof TestRuntimeProvider.logs>[0]) => {
+      if (target.service === web.name) webLogReads += 1;
+      return logs();
+    },
+    inspect: (target: Parameters<typeof TestRuntimeProvider.inspect>[0]) =>
+      Effect.map(Clock.currentTimeMillis, (now) => ({
+        app: plan.id,
+        service: target.service,
+        providerId: plan.provider,
+        status: "running" as const,
+        publications: { status: "unknown" as const },
+        containerId: "container",
+        // web crash-loops: every tick observes a newer run of the same container.
+        lastStartedAt: DateTime.toDate(DateTime.makeUnsafe(target.service === web.name ? now : 0)),
+      })),
+  };
+  const timed = await runExitUnderClock(
+    waitForServiceReadiness({ provider, plan: plannedApp, services: [web.name, slow] }).pipe(
+      Effect.provide(harness.layer),
+    ),
+    "2 seconds",
+  );
+  expect(successOf(timed.exit).map((row) => row.state)).toEqual(["restarting", "running"]);
+  expect(webLogReads).toBe(1);
+});
