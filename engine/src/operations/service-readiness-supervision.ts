@@ -32,22 +32,11 @@ const inspectSameIncarnation = (target: ReadinessTarget, initial: ServiceRuntime
     ),
   );
 
-/**
- * A fresh observation still permits the restarting row: running or restarting, or an exit
- * whose verified code the planned policy expects. An indeterminate or broken exit fails.
- */
-const supervisedRuntimeAllowed = (service: ServicePlan, runtime: ServiceRuntimeInfo): boolean => {
-  if (runtime.status === "restarting" || runtime.status === "running") return true;
-  if (runtime.status !== "exited" || runtime.exitCode === undefined) return false;
-  return (
-    restartVerdict({
-      source: "planned",
-      service,
-      state: "exited",
-      exitCode: runtime.exitCode,
-    }) === "expected"
-  );
-};
+/** A fresh observation keeps the restarting row unless it shows an exit the planned policy does not expect. */
+const supervisedRuntimeAllowed = (service: ServicePlan, runtime: ServiceRuntimeInfo): boolean =>
+  (runtime.status !== "exited" && runtime.status !== "dead") ||
+  restartVerdict({ source: "planned", service, state: runtime.status, exitCode: runtime.exitCode }) ===
+    "expected";
 
 const inspectSupervisedRuntime = (target: ReadinessTarget, initial: ServiceRuntimeInfo) =>
   inspectSameIncarnation(target, initial).pipe(

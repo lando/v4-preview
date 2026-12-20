@@ -610,3 +610,52 @@ test("on-failure rejects an exited-zero fresh observation at final settlement", 
   });
   expect(await Effect.runPromise(warnings.list)).toHaveLength(1);
 });
+
+test.each([
+  { restart: "always", fresh: { status: "created" as const }, fails: false },
+  { restart: "always", fresh: { status: "paused" as const }, fails: false },
+  { restart: "always", fresh: { status: "unknown" as const }, fails: false },
+  { restart: "always", fresh: { status: "exited" as const }, fails: false },
+  { restart: "always", fresh: { status: "dead" as const }, fails: false },
+  { restart: "on-failure", fresh: { status: "exited" as const, exitCode: 3 }, fails: false },
+  { restart: "on-failure", fresh: { status: "exited" as const }, fails: true },
+  { restart: "on-failure", fresh: { status: "dead" as const }, fails: true },
+])("final settlement under $restart with a fresh $fresh.status observation fails=$fails", async (input) => {
+  const warnings = makeCommandWarnings();
+  const initial = {
+    app: plan.id,
+    service: web.name,
+    providerId: plan.provider,
+    status: "running" as const,
+    containerId: "worker",
+    lastStartedAt: DateTime.toDate(DateTime.makeUnsafe(1_000)),
+    restartCount: 0,
+    publications: { status: "unknown" as const },
+  };
+  const missed = { ...initial, restartCount: 1 };
+  let snapshot: ServiceRuntimeInfo = missed;
+  const provider = { ...TestRuntimeProvider, inspect: () => Effect.sync(() => snapshot) };
+  const target = { provider, plan: supervised(input.restart), service: web.name };
+  const outcome = await Effect.runPromise(
+    Effect.gen(function* () {
+      const supervision = yield* makeServiceSupervision([{ target, initial }]);
+      const row = yield* supervision.wait(
+        String(web.name),
+        guardServiceRunning(target, missed, initial).pipe(
+          Effect.map((runtime) => ({
+            name: String(web.name),
+            state: "running" as const,
+            runtime,
+            initial,
+          })),
+        ),
+      );
+      expect(row.state).toBe("restarting");
+      snapshot = { ...missed, ...input.fresh };
+      return yield* Effect.result(supervision.finish(target, row));
+    }).pipe(Effect.provideService(CommandWarnings, warnings), Effect.provide(Events.layerRuntime)),
+  );
+  if (input.fails)
+    expect(outcome).toMatchObject({ failure: { _tag: "ServiceNotReadyError", reason: "not-running" } });
+  else expect(Result.isSuccess(outcome)).toBe(true);
+});
