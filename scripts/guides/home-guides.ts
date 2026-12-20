@@ -1008,6 +1008,11 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     sources: ["templates/hugo/template.yml", "templates/hugo/files/**"],
   },
   {
+    feature: "template-mean",
+    guide: "templates/mean/README.mdx",
+    sources: ["templates/mean/template.yml", "templates/mean/files/**"],
+  },
+  {
     feature: "template-plugin",
     guide: "templates/plugin/README.mdx",
     sources: [
