@@ -11,6 +11,7 @@
 import { userInfo } from "node:os";
 
 import { homeOfUid } from "@lando/engine/host/account-home";
+import { writeAccessIsPrivate } from "@lando/engine/host/private-group";
 import { HARD_LINK_REMEDY, type RootOwnedEntry } from "@lando/engine/host/root-ownership";
 import {
   FileSystem,
@@ -183,6 +184,7 @@ export const rootOwnershipDoctor = Effect.fnUntraced(function* (
     platform: options.platform ?? process.platform,
     home: account.home,
     invocation: options.invocation ?? landoInvocationPrefix(process.execPath, process.argv),
+    writeAccessIsPrivate,
   });
   const checks = findings({
     rootOwned: plan.scan.rootOwned,

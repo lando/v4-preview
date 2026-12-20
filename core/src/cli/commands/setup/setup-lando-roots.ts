@@ -10,6 +10,7 @@
 import { userInfo } from "node:os";
 
 import { homeOfUid } from "@lando/engine/host/account-home";
+import { writeAccessIsPrivate } from "@lando/engine/host/private-group";
 import type { RootOwnedEntry } from "@lando/engine/host/root-ownership";
 import { type HostChangeApplier, PathsService } from "@lando/sdk/services";
 import { Effect, Result } from "effect";
@@ -46,6 +47,7 @@ export const planLandoRootsRepair = Effect.fnUntraced(function* () {
     platform: process.platform,
     home: homeOfUid(uid),
     invocation: landoInvocationPrefix(process.execPath, process.argv),
+    writeAccessIsPrivate,
   });
   if (plan.manual.length > 0) return yield* Effect.fail(rootOwnedError(plan.manual));
   return plan.proposal === undefined ? undefined : plan;

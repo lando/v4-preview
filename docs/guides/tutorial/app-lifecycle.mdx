@@ -62,7 +62,7 @@ Next time you start the app, use `lando start --web` to see the result in a brow
 
 Lando saves each report as a private HTML file in your local cache. It doesn't run a dashboard server. When you use `--web` again, Lando removes unchanged reports at least 24 hours old.
 
-Lando prints the file path on stderr so you can open it yourself if no browser opens. If Lando can't save the report safely, it warns you and continues in the terminal. Omit `--web` in scripts. Lando rejects it with machine-readable output such as `--format=json` before starting the app.
+Lando prints the file path on stderr so you can open it yourself if no browser opens. If Lando can't save the report safely, it warns you and continues in the terminal. That includes a cache directory, or a directory above it, that a shared group or other users can write. Omit `--web` in scripts. Lando rejects it with machine-readable output such as `--format=json` before starting the app.
 
 ## Work inside the app
 
