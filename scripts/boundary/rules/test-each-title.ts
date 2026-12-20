@@ -77,7 +77,7 @@ const titleLeavesRowUnformatted = (title: string, rows: readonly ts.Expression[]
 /** Root identifier of a callee chain such as `test.skipIf(cond).each`. */
 const rootIdentifier = (node: ts.Expression): string | undefined => {
   let current: ts.Expression = node;
-  for (;;) {
+  while (true) {
     if (ts.isIdentifier(current)) return current.text;
     if (ts.isPropertyAccessExpression(current) || ts.isCallExpression(current)) {
       current = current.expression;
@@ -118,7 +118,10 @@ const titleSites = (source: ts.SourceFile): readonly TitleSite[] => {
         title !== undefined &&
         ts.isArrayLiteralExpression(unwrap(rows)) &&
         titleText(title) !== undefined &&
-        titleLeavesRowUnformatted(titleText(title) ?? "", (unwrap(rows) as ts.ArrayLiteralExpression).elements)
+        titleLeavesRowUnformatted(
+          titleText(title) ?? "",
+          (unwrap(rows) as ts.ArrayLiteralExpression).elements,
+        )
       ) {
         sites.push({
           line: source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1,
