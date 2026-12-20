@@ -83,6 +83,12 @@ export type TaskDetailCollapseEvent = typeof TaskDetailCollapseEvent.Type;
 export const TaskCompleteEvent = Schema.TaggedStruct("task.complete", {
   taskId: Schema.String,
   summary: Schema.optional(Schema.String),
+  disposition: Schema.optional(
+    Schema.Literals(["cached", "skipped"]).annotate({
+      description:
+        "Whether the task reused a cached result or skipped its work. If the field is absent, no cached or skipped disposition was reported.",
+    }),
+  ),
   outcome: Schema.optional(
     Schema.Literals(["ok", "warn", "info"]).annotate({
       description:

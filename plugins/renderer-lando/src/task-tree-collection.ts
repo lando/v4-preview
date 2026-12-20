@@ -5,7 +5,7 @@ import { aggregateRenderState } from "./task-tree-aggregate.ts";
 import { TaskTreeAnimationController } from "./task-tree-animation.ts";
 import { occurrenceTaskId, parseOccurrenceTaskId, rawEventTaskId } from "./task-tree-occurrence.ts";
 import { provisionalTitleFrame } from "./task-tree-provisional.ts";
-import { renderLogicalFrame, renderTreeFrame, styleFrame } from "./task-tree-render.ts";
+import { renderLogicalFrame, renderTreeFrame } from "./task-tree-render.ts";
 import {
   type TaskTreeInteractionModel,
   TaskTreeViewModel,
@@ -62,7 +62,7 @@ export class TaskTreeCollection implements TaskTreeInteractionModel {
     this.#footerVisible = false;
     if (commandId === undefined) return this.#selectedModel().treeFrameLines();
     if (this.#entries.size === 0) return [];
-    return styleFrame(renderTreeFrame(this.#aggregateState(commandId)), this.#viewModelOptions.color);
+    return renderTreeFrame(this.#aggregateState(commandId), this.#viewModelOptions.color);
   }
 
   /**
@@ -121,7 +121,7 @@ export class TaskTreeCollection implements TaskTreeInteractionModel {
     if (commandId === undefined) return this.#selectedModel().frameLines();
     // With every tree so far retired, only the command's title is left to show.
     if (this.#entries.size === 0) return provisionalTitleFrame(commandId, this.#viewModelOptions.color);
-    return styleFrame(renderLogicalFrame(this.#aggregateState(commandId)), this.#viewModelOptions.color);
+    return renderLogicalFrame(this.#aggregateState(commandId), this.#viewModelOptions.color);
   }
 
   get expandedTaskId(): string | undefined {

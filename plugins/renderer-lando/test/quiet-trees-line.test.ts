@@ -36,16 +36,43 @@ const narrate = async (events: ReadonlyArray<LandoEvent>): Promise<ReadonlyArray
 
 describe("line narration of quiet trees", () => {
   test("prints nothing for a build block whose every step was cached", async () => {
-    const events = block("build-app", "web", [completed("web", "web cached")]);
+    const events = block("build-app", "web", [completed("web", "web cached", undefined, "cached")]);
 
     expect(await narrate(events)).toEqual([]);
+  });
+
+  test("uses the disposition even with reworded or absent summaries", async () => {
+    const events = [
+      opened("build-app", "Building app", ["web", "api"]),
+      started("web", "build-app"),
+      completed("web", "Already available", undefined, "cached"),
+      started("api", "build-app"),
+      completed("api", undefined, undefined, "skipped"),
+      closed("build-app", 40),
+    ];
+    expect(await narrate(events)).toEqual([]);
+  });
+
+  test.each(["web cached", "web (skipped)", "web · cached"])(
+    "keeps a step that ran with summary %s",
+    async (summary) => {
+      const events = block("build-app", "web", [completed("web", summary)]);
+      expect(await narrate(events)).toEqual(plainLines(events));
+    },
+  );
+
+  test("keeps a skipped diagnostic with a neutral result visible", async () => {
+    const events = block("doctor", "provider", [
+      completed("provider", "Provider · skipped", "info", "skipped"),
+    ]);
+    expect(await narrate(events)).toEqual(plainLines(events));
   });
 
   test("prints the whole build block when one step was built", async () => {
     const events = [
       opened("build-app", "Building app", ["web", "api"]),
       started("web", "build-app"),
-      completed("web", "web cached"),
+      completed("web", "web cached", undefined, "cached"),
       started("api", "build-app"),
       completed("api", "Built api"),
       closed("build-app", 40),

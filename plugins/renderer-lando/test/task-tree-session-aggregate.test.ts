@@ -36,9 +36,14 @@ const taskStart = (taskId: string, label: string, parentId: string, transcriptPa
     ...(transcriptPath === undefined ? {} : { transcriptPath }),
     timestamp: ts,
   });
-const taskComplete = (taskId: string, summary: string): LandoEvent =>
+const taskComplete = (
+  taskId: string,
+  summary: string,
+  disposition?: TaskCompleteEvent["disposition"],
+): LandoEvent =>
   Schema.decodeUnknownSync(TaskCompleteEvent)({
     _tag: "task.complete",
+    disposition,
     taskId,
     summary,
     durationMs: 10,
@@ -135,7 +140,7 @@ describe("TaskTreeCollection session aggregate", () => {
     for (const id of ["kept", "gone"]) {
       collection.consume(treeStart(id, id, [`${id}-step`]));
       collection.consume(taskStart(`${id}-step`, `${id}-step`, id, "/lando/builds/step.log"));
-      collection.consume(taskComplete(`${id}-step`, `${id} cached`));
+      collection.consume(taskComplete(`${id}-step`, `${id} cached`, "cached"));
       collection.consume(treeComplete(id, id));
     }
     collection.expandTask("kept-step");
@@ -143,7 +148,7 @@ describe("TaskTreeCollection session aggregate", () => {
     expect([collection.retire("kept"), collection.retire("gone")]).toEqual([false, true]);
     collection.collapse();
     const frame = plainFrame(collection);
-    expect(frame).toContain("✓ kept  cached");
+    expect(frame).toContain("✓ kept cached");
     expect(frame).not.toContain("gone");
   });
 

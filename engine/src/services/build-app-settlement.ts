@@ -67,7 +67,12 @@ export const makeAppBuildSettlement = (input: AppBuildInput, steps: readonly App
     yield* input.events
       .publish(
         disposition.outcome === "succeeded"
-          ? TaskCompleteEvent.make(common)
+          ? TaskCompleteEvent.make({
+              ...common,
+              ...(disposition.taskDisposition === undefined
+                ? {}
+                : { disposition: disposition.taskDisposition }),
+            })
           : TaskFailEvent.make({
               ...common,
               ...(disposition.failure?.exitCode === undefined

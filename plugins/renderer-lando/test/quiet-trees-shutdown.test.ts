@@ -55,7 +55,7 @@ test("narrates an event the consumer already took before the events still queued
   const marker = wrote("api", "marker");
   const buildOpened = opened("build-app", "Building app", ["web"]);
   const buildStarted = started("web", "build-app");
-  const webCached = completed("web", "web cached");
+  const webCached = completed("web", "web cached", undefined, "cached");
   const buildClosed = closed("build-app", 40);
   const buffer = createBufferedRendererIO({ isTTY: false });
   const markerWritten = Latch.makeUnsafe(false);

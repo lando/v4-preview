@@ -56,7 +56,7 @@ const CACHED_BUILD_EVENTS = [
     children: [{ id: "web", label: "Build web" }],
   },
   { _tag: "task.start", taskId: "web", parentId: "build-artifact-app", label: "Build web" },
-  { _tag: "task.complete", taskId: "web", summary: "web cached", durationMs: 1 },
+  { _tag: "task.complete", taskId: "web", summary: "web cached", disposition: "cached", durationMs: 1 },
   { _tag: "task.tree.complete", parentId: "build-artifact-app", succeeded: 1, failed: 0, durationMs: 40 },
 ] as const;
 
