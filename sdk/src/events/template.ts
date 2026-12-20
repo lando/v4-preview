@@ -3,7 +3,7 @@ import { Timestamp } from "./_shared.ts";
 
 const source = {
   scope: Schema.Literal("template").annotate({ description: "Template lifecycle event scope." }),
-  sourceKind: Schema.Literals(["git", "index"]).annotate({
+  sourceKind: Schema.Literals(["git", "index", "local", "bundled"]).annotate({
     description: "Where the template was acquired.",
   }),
   timestamp: Timestamp.annotate({ description: "UTC instant when the event was emitted." }),

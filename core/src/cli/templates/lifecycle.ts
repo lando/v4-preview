@@ -1,8 +1,9 @@
+import type { TemplateEvent } from "@lando/sdk/events";
 import { Cause, DateTime, Effect } from "effect";
 import { publishOptionalEvent } from "../commands/optional-event-publish";
 
 export const observeTemplateAcquire = Effect.fnUntraced(function* <A, E, R>(
-  sourceKind: "git" | "index",
+  sourceKind: TemplateEvent["sourceKind"],
   execute: Effect.Effect<A, E, R>,
 ) {
   yield* publishOptionalEvent({
