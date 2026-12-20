@@ -52,7 +52,7 @@ lando logs --service app --follow
 lando app:config --format=json
 ```
 
-Each service in `lando info` reports its main process identity as `processUser`: `{ "source": "project-user", "user": "<account>" }` when the main process runs as the realized project user, `{ "source": "user", "user": "<account>" }` when `user:` or a service type sets it, and `{ "source": "image" }` when the image's own user applies. The human view shows a `process user` row (`www-data (project user)`, `root (user)`, or `image default`). This identity can differ from the `project user` row that `lando exec` uses; a stock PHP Apache master runs as root while `lando exec` runs as `www-data`. See [Who owns your app files](../services/file-ownership.mdx).
+In `lando info`, look for `process user` (`processUser` in JSON) to see where the service gets its main process user. That can differ from the project user that `lando exec` uses. See [Who owns your app files](../services/file-ownership.mdx#see-the-services-project-user).
 
   <Scenario id="info-process-user" render>
     <Step name="inspect">

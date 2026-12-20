@@ -25,6 +25,7 @@ services:
   sshd:
     type: php:8.4
     via: cli
+    user: root
     command: mkdir -p /run/sshd && exec /usr/sbin/sshd -D -e
     ports:
       - 127.0.0.1:2201:22
@@ -36,19 +37,19 @@ services:
           user: root
 events:
   post-start:
-    - cmd: install -d -m 700 ~/.ssh && install -m 600 /app/.lando/ssh/authorized_keys ~/.ssh/authorized_keys
+    - cmd: install -d -m 700 -o www-data -g www-data /var/www/.ssh && install -m 600 -o www-data -g www-data /app/.lando/ssh/authorized_keys /var/www/.ssh/authorized_keys
       service: sshd
 ```
 
 What each part does:
 
 - `sshd` uses the same PHP image as `appserver` with no web server (`via: cli`), and it mounts your app at `/app` like every service that runs your code. Give it the same `type:` as your app's PHP service, and any extensions you add there, so a remote interpreter runs the PHP your site runs. Every stock `php` image is Debian-based, so the same build steps work on other PHP versions.
-- `command:` runs sshd in the foreground as the service's main process. Lando starts, stops, and restarts it with the app, and `lando logs` shows its output.
+- `command:` runs sshd in the foreground as the service's main process. `user: root` lets sshd create `/run/sshd` and bind its private port. Lando starts, stops, and restarts sshd with the app, and `lando logs` shows its output.
 - `127.0.0.1:2201:22` publishes the SSH port on your host's loopback address only, at a port that stays the same across restarts. Other devices on your network can't reach it. Give each app its own host port.
 - The [root build steps](../services/build-steps.mdx) install OpenSSH and rsync, turn off password and keyboard-interactive login and root login, start login shells in `/app`, and give `www-data` a login shell. The stock image ships `www-data` with `/usr/sbin/nologin`, which sshd won't start a session for.
-- The `post-start` event copies your public keys into the home of `www-data`, the account `lando exec` uses, on every `lando start`. sshd ignores `authorized_keys` when `~/.ssh` or the file can be written by other accounts, so the step creates them with modes `700` and `600`.
+- The `post-start` event copies your public keys into `/var/www/.ssh`, the home of `www-data`, on every `lando start`. sshd ignores `authorized_keys` when `~/.ssh` or the file can be written by other accounts, so the step creates that directory and file owned by `www-data` with modes `700` and `600`.
 
-You log in as `www-data`, so files you write over SSH get the same owner as files `lando exec` writes. On Linux with the default provider, they belong to your host user; [Who owns your app files](../services/file-ownership.mdx) covers the other setups.
+You log in as `www-data`, which sshd resolves from the image so no `projectUser` is needed on a provider that cannot map one. On a provider that maps one container account to your host user, such as Lando's default Linux provider, also set `projectUser: www-data` under `sshd` when you want `lando exec` and tooling to run as that account while sshd keeps root; files written over SSH then belong to your host user. [Who owns your app files](../services/file-ownership.mdx) covers the other setups.
 
 ## Add your public key
 
@@ -97,7 +98,7 @@ You land in `/app` as `www-data`. Run a single command the same way:
 ssh ssh-demo php -v
 ```
 
-The shell `ssh ssh-demo` opens is a login shell. When `www-data` is the service's [project user](../services/file-ownership.mdx), as it is on Linux with the default provider, that shell gets the service environment the way [`lando ssh`](../cli/ssh.mdx#keep-the-service-path) does: the service `PATH`, Lando's `LANDO_*` variables, and the service's other variables, such as `COMPOSER_CACHE_DIR`. Variables sshd sets for the session, such as `HOME` and `SSH_CONNECTION`, keep sshd's values.
+The shell `ssh ssh-demo` opens is a login shell. On a provider that maps `www-data` as the service's [project user](../services/file-ownership.mdx), that shell gets the service environment the way [`lando ssh`](../cli/ssh.mdx#keep-the-service-path) does: the service `PATH`, Lando's `LANDO_*` variables, and the service's other variables, such as `COMPOSER_CACHE_DIR`. Variables sshd sets for the session, such as `HOME` and `SSH_CONNECTION`, keep sshd's values.
 
 A command you pass to `ssh`, such as `php -v`, runs without a login shell, so it gets only sshd's environment. PHP and Composer are on that `PATH` too. When a command needs the service environment, run it in a login shell. This prints `ssh-demo`:
 
@@ -139,7 +140,7 @@ Read sshd's own reason in the service log:
 lando logs --service sshd
 ```
 
-- `Authentication refused: bad ownership or modes for directory /var/www/.ssh` means `~/.ssh` is writable by other accounts. Run `lando start`, which runs the `post-start` step and sets its mode again.
+- `Authentication refused: bad ownership or modes for directory /var/www/.ssh` means `/var/www/.ssh` is writable by other accounts. Run `lando start`, which runs the `post-start` step and sets its owner and mode again.
 - `Connection closed by authenticating user www-data` with no `Accepted publickey` line means sshd didn't find the key you offered. Check that `.lando/ssh/authorized_keys` lists a key from `ssh-add -L`, then run `lando start` to copy it in.
 
 If `lando start` says host port `2201` is already in use, another app or program has it. Pick a free port in both `ports:` and your host entry.
@@ -157,7 +158,7 @@ If `lando start` says host port `2201` is already in use, another app or program
       <UseFixture name="ssh-demo" />
       <Verify command="lando app:config:lint" />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"sshd\":\\{[\\s\\S]*\"via\":\"cli\"[\\s\\S]*\"published\":2201,\"host_ip\":\"127\\.0\\.0\\.1\"" } }} />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"post-start\":\\[\\{\"cmd\":\"install -d -m 700 ~/\\.ssh && install -m 600 /app/\\.lando/ssh/authorized_keys ~/\\.ssh/authorized_keys\"" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"post-start\":\\[\\{\"cmd\":\"install -d -m 700 -o www-data -g www-data /var/www/\\.ssh && install -m 600 -o www-data -g www-data /app/\\.lando/ssh/authorized_keys /var/www/\\.ssh/authorized_keys\"" } }} />
     </Step>
   </Scenario>
   <Scenario id="sshd-service-live" layer="e2e" tags={["@smoke"]} timeout={600000} render={false} reason="Prove key-only SSH login on the loopback port, the /app login directory, php over SSH, rsync and sftp through the documented host entry, and the sshd log">
@@ -212,7 +213,7 @@ If `lando start` says host port `2201` is already in use, another app or program
         <Verify command="lando ssh-command-env" expectExit={1} expect={{ stdout: { regex: "^\\s*$" } }} />
       </Step>
     </Hidden>
-    <Hidden reason="Lando creates the home writable only by www-data, so sshd's StrictModes accepts keys in it with no chmod">
+    <Hidden reason="The stock image home is readable, and the key step owns the authorized_keys directory for www-data so sshd's StrictModes accepts it">
       <Step name="home-mode">
         <Verify command="lando exec sshd -- stat -c %a /var/www" expect={{ stdout: { regex: "^755\\s*$" } }} />
       </Step>
@@ -221,7 +222,7 @@ If `lando start` says host port `2201` is already in use, another app or program
       <Verify command="lando ssh-rsync" expect={{ stdout: { regex: "release\\.txt[\\s\\S]*\\nrelease\\.txt\\s*$" } }} />
       <Verify command="lando ssh-sftp" expect={{ stdout: { regex: "release 1" } }} />
     </Step>
-    <Hidden reason="Files rsync writes over SSH belong to www-data, the account lando exec uses">
+    <Hidden reason="Files rsync writes over SSH belong to www-data, the account I log in as">
       <Step name="rsync-owner">
         <Verify command="lando exec sshd -- stat -c %U /var/www/deploy-test/release.txt" expect={{ stdout: { regex: "^www-data\\s*$" } }} />
       </Step>
