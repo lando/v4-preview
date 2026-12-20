@@ -47,6 +47,7 @@ import {
 } from "./data-tree.ts";
 import { createDependencyEnvironments } from "./dependency-environments.ts";
 import { inheritDerivedBuildInputs } from "./derived-build-inputs.ts";
+import { derivedProcessUserExtension } from "./derived-process-user.ts";
 import { derivedServiceSource } from "./derived-source.ts";
 import { endpointsForRoutes, resolveRoute } from "./endpoint-routes.ts";
 import { LOG_SOURCES_EXTENSION_KEY, servicePlanFromDraft } from "./extensions.ts";
@@ -265,7 +266,16 @@ export const finalizeServices = Effect.fn("AppPlanner.finalizeServices")(functio
     const extensionsForService = stampCommandSupervision({
       draft,
       authoredCommand: entry.authoredCommand,
-      extensions: { ...extensionsForPlan, ...projectUserMapping },
+      extensions: {
+        ...extensionsForPlan,
+        ...projectUserMapping,
+        ...derivedProcessUserExtension({
+          derivedFrom,
+          authoredUser: draft.normalizedConfig.user,
+          processUser: draft.user,
+          projectUser: projectUserResolution.projectUser,
+        }),
+      },
     });
     const engine =
       appMount !== undefined &&

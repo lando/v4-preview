@@ -17,3 +17,16 @@ export const serviceProjectUserMapping = (service: ServicePlan): ProjectUserReal
   service.extensions[PROJECT_USER_MAPPING_EXTENSION_KEY] === "image-renumber"
     ? "image-renumber"
     : "userns-keep-id";
+
+/**
+ * The container process identity a derived service takes from its source's
+ * realized project user. It sits apart from `ServicePlan.user`, which stays
+ * the source's build and planned process user.
+ */
+export const PROCESS_USER_EXTENSION_KEY = "@lando/core/process-user";
+
+/** The runtime process identity stamped on a service; other values are ignored. */
+export const serviceProcessUser = (service: Pick<ServicePlan, "extensions">): string | undefined => {
+  const value = service.extensions[PROCESS_USER_EXTENSION_KEY];
+  return typeof value === "string" && value.length > 0 ? value : undefined;
+};

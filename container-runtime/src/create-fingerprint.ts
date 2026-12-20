@@ -26,7 +26,7 @@ import { PARKED_HEALTHCHECK } from "./parking.ts";
 import { physicalListenerPorts, physicalPublications } from "./physical-publications.ts";
 import { composeKnobIdentity } from "./podman/compose-knobs.ts";
 import { fileModeMountIdentity, inlineMountDigest } from "./private-file-mounts.ts";
-import { serviceProjectUserMapping } from "./project-user-realization.ts";
+import { serviceProcessUser, serviceProjectUserMapping } from "./project-user-realization.ts";
 import { ServiceLoweringError } from "./service-lowering-error.ts";
 import { compileServiceProbe } from "./service-probe.ts";
 
@@ -137,6 +137,8 @@ export const createConfigFingerprint = (
       // The steps its prepare job ran are part of what this container was started on.
       prepare: Schema.is(BuildPrepareStamp)(prepared) ? prepared.digest : undefined,
       user: service.user === "" ? undefined : service.user,
+      // A derived worker's runtime process identity is part of what its container runs as.
+      runtimeUser: serviceProcessUser(service),
       // The mapping is part of what was created; a plan that gains, loses, or
       // changes it must not be mistaken for the same container.
       projectUser:

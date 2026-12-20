@@ -45,7 +45,7 @@ tooling:
 
 `app` is a [PHP service](./php.mdx) served by Apache. Stock PHP services accept uploads of up to 100 MB, and `ini:` raises that to 256 MB per file and 300 MB per request, as [Change upload size limits](./php-upload-limits.mdx) describes. The [`build.artifact` step](./build-steps.mdx) installs Debian's `ffmpeg` package as root while Lando builds the image. That package also provides `ffprobe`.
 
-[`from: app`](./derived-services.mdx) gives `worker` the image Lando built for `app`, so it has `ffmpeg` and `ffprobe` without a second install. It also shares `app`'s `/app` mount, where the uploads and job files live, and runs as the same user. The worker can't set `build` of its own, so keep the FFmpeg install on `app`. With `restart: unless-stopped`, the container runtime restarts the worker if it crashes. If you stop it yourself, it stays down.
+[`from: app`](./derived-services.mdx) gives `worker` the image Lando built for `app`, so it has `ffmpeg` and `ffprobe` without a second install. It also shares `app`'s `/app` mount, where the uploads and job files live. Its command runs as `www-data`, the account Apache's request workers use, which Lando [maps to your host user](./file-ownership.mdx). The job files and outputs the worker writes belong to you on the host, the same as the uploads Apache saves. The worker can't set `build` of its own, so keep the FFmpeg install on `app`. With `restart: unless-stopped`, the container runtime restarts the worker if it crashes. If you stop it yourself, it stays down.
 
 The `ffmpeg` and `ffprobe` tooling tasks run those tools in `app`. `wrapper: true` passes everything after the task name to the tool, so `lando ffmpeg -version` and `lando ffmpeg -h` reach FFmpeg instead of Lando.
 
@@ -326,6 +326,11 @@ This removes the app's containers and networks. Your project files stay on the h
       <Verify command={`lando exec app -- sh -c 'for f in var/outputs/*.mp4; do ffprobe -v error -select_streams v:0 -show_entries stream=width,height -of csv=p=0 "$f"; done'`} expect={{ stdout: { regex: "(?:^|\\n)160,120\\r?\\n" } }} />
       <Verify command="lando exec app -- ls var/outputs" expect={{ stdout: { regex: "[a-f0-9]{12}\\.jpg" } }} />
     </Step>
+    <Hidden reason="The worker writes as www-data like Apache's request workers, so the directory it creates and the files it writes belong to the host user">
+      <Step name="worker-file-owner">
+        <Verify command={`lando exec app -- sh -c 'id=$(cat /tmp/job1); stat -c %U var/uploads/$id.bin var/outputs var/outputs/$id.mp4 var/jobs/$id.json | sort -u'`} expect={{ stdout: "www-data\n" }} />
+      </Step>
+    </Hidden>
     <Hidden reason="The transcoded MP4 carries its index at the front for faststart">
       <Step name="faststart">
         <Verify command={`lando exec app -- sh -c 'ffprobe -v trace var/outputs/$(cat /tmp/job1).mp4 2>&1 | grep -o "type:.moov.\\|type:.mdat." | head -2 | tr "\\n" " "'`} expect={{ stdout: "type:'moov' type:'mdat' " }} />

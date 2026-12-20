@@ -1449,7 +1449,7 @@ Opt-in OTLP export:
 
 ### 8.12 Execution identity for user commands
 
-A service's process identity is `ServicePlan.user`, or the image's configured user when absent; the Apache master stays root while its workers are `www-data`. User commands instead follow one selector: CLI `--user`, then a tooling step user, then a task user, then the applied service plan's realized `projectUser` (§6.2.3), then the container default.
+A service's process identity is `ServicePlan.user`, a derived worker's runtime process user (§6.2.7) when that field is absent, or the image's configured user when both are absent; the Apache master stays root while its workers are `www-data`. User commands instead follow one selector: CLI `--user`, then a tooling step user, then a task user, then the applied service plan's realized `projectUser` (§6.2.3), then the container default.
 
 | Surface | Identity |
 |---|---|
@@ -1458,7 +1458,7 @@ A service's process identity is `ServicePlan.user`, or the image's configured us
 | Tooling tasks and container Landofile event steps | User-command selector; `:host` steps keep the host identity. |
 | `build.app` steps | User-command selector, resolved into the build step and its build key so a changed mapping cannot reuse an earlier success. |
 | SQLite operations that create app files | The applied service's project user. |
-| Artifact build steps and the main process | Unchanged process identity. |
+| Artifact build steps and the main process | Unchanged process identity, except a derived worker's process follows §6.2.7. |
 | Readiness probes, native healthchecks, catalog database liveness probes, listener diagnostics, and log reads | Unchanged; a probe keeps its explicit `user` or the process identity. |
 | Catalog database credential convergence and `db:creds:apply` admin batches | Family-specific: socket families use `ExecTarget.user` for the stock OS admin identity (for example PostgreSQL `postgres`, MySQL/MariaDB `mysql`); app password proofs use TCP as specified in §6.12.4. Not the project user. |
 | Scheduled jobs | A job without `user` keeps the parent process identity; its sidecar inherits the parent's namespace mapping. |

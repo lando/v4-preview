@@ -10,6 +10,8 @@ import {
 import { makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { Effect, Result } from "effect";
 import { CREATE_CONFIG_LABEL } from "../src/create-fingerprint.ts";
+import { libpodLifecycleDialect } from "../src/dialect.ts";
+import { describeServiceCreate } from "../src/service-create-description.ts";
 import { projectUserNumericCreateUser } from "../src/service-create-lowering.ts";
 import {
   commonContainerLabels,
@@ -156,4 +158,56 @@ test("an image-renumber custom image is created as the realized host ids, not it
   // Then it runs as the host ids that replaced the configured user.
   const body = engine.calls.find((call) => call.path.startsWith("/containers/create?"))?.body;
   expect(body).toMatchObject({ User: "1000:1000" });
+});
+
+describe("derived worker runtime process user", () => {
+  const projectUser = { name: "www-data", uid: 33, gid: 33 };
+  const worker = (extraExtensions: Record<string, unknown> = {}): ServicePlan =>
+    makeServicePlanFixture({
+      ...baseService,
+      projectUser,
+      extensions: {
+        ...baseService.extensions,
+        "@lando/core/process-user": "www-data",
+        ...extraExtensions,
+      },
+    });
+  const described = (value: ServicePlan) => {
+    const result = describeServiceCreate(plan(value), value, libpodLifecycleDialect);
+    if (result.status !== "described") throw new Error(result.reason);
+    return result;
+  };
+
+  test.each([
+    ["keep-id", {}],
+    ["image-renumber", { "@lando/core/project-user-mapping": "image-renumber" }],
+  ] as const)(
+    "Given a runtime process user under %s, Then creation and the create description name it",
+    async (_mapping, extraExtensions) => {
+      const engine = fakeEngine();
+      const value = worker(extraExtensions);
+
+      await Effect.runPromise(bringUp(withService(value), { api: engine.api, ctx }));
+
+      const body = engine.calls.find((call) => call.path.startsWith("/containers/create?"))?.body;
+      expect(body).toMatchObject({ User: "www-data" });
+      const config = described(value);
+      expect(config).toMatchObject({ userSource: "plan", user: "www-data" });
+      expect(config.completedAtStart).not.toContain("image-user");
+    },
+  );
+
+  test("The runtime process user is part of the create fingerprint", () => {
+    const plain = service({ projectUser });
+    const plainLabel = Result.getOrThrow(commonContainerLabels(plan(plain), plain))[CREATE_CONFIG_LABEL];
+    const runtimeLabel = (runtimeUser: string) => {
+      const value = makeServicePlanFixture({
+        ...plain,
+        extensions: { ...plain.extensions, "@lando/core/process-user": runtimeUser },
+      });
+      return Result.getOrThrow(commonContainerLabels(plan(value), value))[CREATE_CONFIG_LABEL];
+    };
+    expect(runtimeLabel("www-data")).not.toBe(plainLabel);
+    expect(runtimeLabel("33:33")).not.toBe(runtimeLabel("www-data"));
+  });
 });

@@ -21,7 +21,7 @@ import type { ContainerLogConfig, LifecycleDialect } from "./dialect.ts";
 import { PARKED_HEALTHCHECK, PARKED_PROCESS_KNOBS, PARKED_STOP } from "./parking.ts";
 import { physicalListenerPorts, physicalPublications } from "./physical-publications.ts";
 import { type PodmanComposeKnobRealization, realizePodmanComposeKnobs } from "./podman/compose-knobs.ts";
-import { serviceProjectUserMapping } from "./project-user-realization.ts";
+import { serviceProcessUser, serviceProjectUserMapping } from "./project-user-realization.ts";
 import { type ServiceCreateLabels, serviceCreateLabels } from "./service-create-labels.ts";
 import type { ServiceLoweringError } from "./service-lowering-error.ts";
 
@@ -98,6 +98,7 @@ export const projectUserNumericCreateUser = (service: ServicePlan): string | und
 
 export const createUser = (service: ServicePlan): CreateUser => {
   const named =
+    serviceProcessUser(service) ??
     projectUserNumericCreateUser(service) ??
     (service.user !== undefined && service.user.length > 0 ? service.user : undefined);
   return named === undefined
