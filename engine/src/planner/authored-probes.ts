@@ -9,7 +9,9 @@ const mergeProbe = (authored: HealthcheckInput, existing?: HealthcheckPlan): Hea
   if (authored === false) return { ...base, kind: "none" };
   const kind = authored.kind ?? existing?.kind ?? "command";
   const inherited = existing?.kind === kind ? existing : undefined;
-  const command = authored.command ?? (authored.target === "host" ? undefined : inherited?.command);
+  const command =
+    authored.command ??
+    (authored.target === "host" || authored.kind === "tcp" ? undefined : inherited?.command);
   const url = authored.url ?? inherited?.url;
   const port = authored.port ?? inherited?.port;
   const startPeriodSeconds = authored.startPeriodSeconds ?? existing?.startPeriodSeconds;

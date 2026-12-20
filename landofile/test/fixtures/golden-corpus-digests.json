@@ -1312,6 +1312,10 @@
       "digest": "8da476be455b53ca3518fc6d259ebf22b2618cd634904ec7556bd51fbf178be9"
     },
     {
+      "fixture": "docs/guides/memcached/fixtures/memcached-minimal-image",
+      "digest": "d047854dba341a360fabfc14ca114dfed2654d8131ea7fb5a0d9474f4850f4de"
+    },
+    {
       "fixture": "docs/guides/memcached/fixtures/memcached-port",
       "digest": "4f3cbf8669c5a6bcb5638abaf9a858f2525d75215d3d1c772542fd8fb9fce074"
     },

@@ -183,3 +183,55 @@ test("final-plan host readiness string command rejects Bun Shell dialect", async
     expect(validation.failure.issues[0]?.path).toEqual(["services", "web", "readiness", "command"]);
   }
 });
+
+test("explicit authored TCP readiness drops a contributed follow-up command", () => {
+  // Given: a contributed readiness check that dials then runs a protocol command.
+  const contributed = {
+    ...web,
+    readiness: {
+      kind: "tcp" as const,
+      target: { port: 27017, transport: "tcp" as const, names: [], primary: false },
+      command: ["mongosh", "--eval", "ping"],
+      intervalSeconds: 10,
+      timeoutSeconds: 5,
+      retries: 5,
+    },
+  };
+  const config = Schema.decodeUnknownSync(ServiceConfig)({
+    readiness: { kind: "tcp", port: 27017 },
+  });
+  // When
+  const result = applyAuthoredHealthcheck(contributed, config);
+  // Then
+  expect(result.readiness).toEqual({
+    kind: "tcp",
+    port: 27017,
+    intervalSeconds: 10,
+    timeoutSeconds: 5,
+    retries: 5,
+  });
+});
+
+test("timing-only readiness keeps a contributed TCP follow-up command", () => {
+  // Given
+  const contributed = {
+    ...web,
+    readiness: {
+      kind: "tcp" as const,
+      target: { port: 27017, transport: "tcp" as const, names: [], primary: false },
+      command: ["mongosh", "--eval", "ping"],
+      intervalSeconds: 10,
+      timeoutSeconds: 5,
+      retries: 5,
+    },
+  };
+  const config = Schema.decodeUnknownSync(ServiceConfig)({ readiness: { timeoutSeconds: 9 } });
+  // When
+  const result = applyAuthoredHealthcheck(contributed, config);
+  // Then
+  expect(result.readiness).toMatchObject({
+    kind: "tcp",
+    command: ["mongosh", "--eval", "ping"],
+    timeoutSeconds: 9,
+  });
+});

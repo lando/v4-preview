@@ -95,6 +95,23 @@ Apply the change with `lando rebuild`.
     <Step name="cleanup"><Cleanup /></Step>
   </Scenario>
 
+  <Scenario id="tcp-probe-minimal-image" layer="e2e" timeout={300000} render={false} reason="Catalog TCP readiness works on an image with no bash, nc, or shell">
+    <Step name="start-minimal">
+      <UseFixture name="memcached-minimal-image" />
+      <Verify command="lando start --format=json" expect={{ stdout: { regex: "(?=[\\s\\S]*\"name\":\\s*\"cache\"[^{}]*\"state\":\\s*\"ready\")" } }} />
+    </Step>
+    <Hidden reason="The scratch image has no bash, nc, or sh, so only the helper probe can pass">
+      <Step name="assert-minimal-tools">
+        <Verify command="lando exec cache -- bash -c true" expectExit={127} />
+        <Verify command="lando exec cache -- nc -h" expectExit={127} />
+      </Step>
+    </Hidden>
+    <Step name="cleanup-minimal">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
+    </Step>
+  </Scenario>
+
 ## Pin a version
 
 Set `image:` when the default image isn't enough. For example, a Debian-based image:

@@ -139,6 +139,8 @@ services:
 
 You can use either kind under `healthcheck:` for ongoing monitoring, with the same timing fields as a command probe (`intervalSeconds`, `timeoutSeconds`, `retries`, `startPeriodSeconds`). Neither needs a shell or network tools in the image. `target: host` fails planning with `HealthcheckTargetUnsupportedError` (reporting `probeRole: "healthcheck"` or `probeRole: "readiness"` in `--format=json` to name the failing probe block); use a command under `readiness:` for host-side execution or when you need to check a response body.
 
+`kind: tcp` also accepts `command`: Lando dials the port first and runs that argv (or `sh -c` for a string) only after the dial succeeds, so a protocol check waits for the listener and its exit status becomes the probe result. The command receives the resolved listener as `LANDO_PROBE_HOST` and `LANDO_PROBE_PORT`.
+
 Validate the plan, then start:
 
 ```sh
@@ -147,6 +149,8 @@ lando start --format=json
 ```
 
 `app:config --format=json` shows the normalized `kind`, `url`, and `port` on each service. `app:cache:refresh` runs the planner and records the plan without starting containers. Start waits until each probe succeeds.
+
+Compiled probe argv is part of container create identity. Editing a probe, or upgrading to a Lando version whose contributed catalog TCP probe changed, replaces only that service's container on the next `lando start` and keeps its named volumes.
 
 ## Run the probe as a container user
 
@@ -321,7 +325,7 @@ This configuration advice is separate from socket evidence. It appears only for 
 
 The post-start URL scan reuses these listener findings for unreachable URLs, including a routed 502 or 504 that turns out to be a missing listener. See [Turn the router off and tune the post-start URL scanner](./router-and-scanner.mdx).
 
-Lando's built-in TCP checks connect through the service's network name, the same way other services reach it, so a daemon bound only to loopback fails them. They need `bash` or `nc` in the image; a custom image with neither fails with a message saying so, and you can replace the check with your own `healthcheck:` or `readiness:`.
+Lando's built-in TCP checks connect through the service's network name, the same way other services reach it, so a daemon bound only to loopback fails them. They run through Lando's mounted helper and need no shell, `bash`, or `nc` in the image, so a minimal or distroless image works too. You can still replace a contributed check with your own `healthcheck:` or `readiness:`.
 
 ```sh
 lando app:config --format=json

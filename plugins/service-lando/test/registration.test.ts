@@ -511,7 +511,7 @@ describe("@lando/service-lando registration", () => {
     expect(web.environment.LANDO_APP_NAME).toBe("php-app");
     expect(web.environment.LANDO_SERVICE_TYPE).toBe("php:8.2");
     expect(web.environment.LANDO_WEBROOT).toBe("/app/web");
-    expect(web.healthcheck?.kind).toBe("command");
+    expect(web.healthcheck?.kind).toBe("tcp");
     expect(web.healthcheck).toEqual(tcpProbe(80, 10));
 
     expect(api.type).toBe("php:8.3");
