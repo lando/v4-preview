@@ -631,7 +631,8 @@ and stderr, regardless of where those streams go. As with `lando exec`, payload
 such as `password=example` stays unchanged if the value isn't registered.
 Use `message.*` or `output.document` for text that needs full secret masking.
 On the terminal, those messages and documents keep their place between payload
-writes.
+writes. If your command prompts for an answer, Lando holds concurrent run output
+until the prompt closes.
 
 With `--format=json` or `--format=yaml`, stdout stays one result document.
 Lando collects masked payload and documents into the envelope's
