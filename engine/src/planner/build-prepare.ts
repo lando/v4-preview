@@ -106,8 +106,13 @@ export const createBuildPrepareJobs = Effect.fn("AppPlanner.buildPrepareJobs")(f
     }
     const identity = identities[0] ?? { environment: {} };
     const user = identity.user ?? consumer.user;
+    const stepChoseUser = steps.some((step) => step.user !== undefined && step.user.length > 0);
     const processUser: ServiceProcessUser =
-      user === undefined || user.length === 0 ? { source: "image" } : { source: "user", user };
+      user === undefined || user.length === 0
+        ? { source: "image" }
+        : !stepChoseUser && identity.user !== undefined
+          ? { source: "project-user", user }
+          : { source: "user", user };
     const command = ["sh", "-c", PREPARE_SCRIPT, "lando-prepare", ...steps.map((step) => step.run)];
     const name = ServiceName.make(`${entry.name}-prepare`);
     const claims = [name, `${name}.${input.appSlug}.internal`, landoServiceContainerName(slug, name)];
