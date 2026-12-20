@@ -9,8 +9,8 @@ test.skipIf(process.platform === "win32").each([false, true])(
   async (hostBun) => {
     // Given: an executable distinguishes embedded Bun from Lando, with an optional host Bun.
     const root = await mkdtemp(join(tmpdir(), "lando-host-line-env-"));
-    const stdout: string[] = [];
-    const stderr: string[] = [];
+    const stdout: Uint8Array[] = [];
+    const stderr: Uint8Array[] = [];
     try {
       const bin = join(root, "bin");
       await mkdir(bin);
@@ -28,12 +28,12 @@ test.skipIf(process.platform === "win32").each([false, true])(
         cwd: root,
         env: { PATH: bin },
         runtime: { standalone: true, execPath: binary, platform: process.platform },
-        writeStdout: stdout.push.bind(stdout),
-        writeStderr: stderr.push.bind(stderr),
+        writeStdout: (chunk) => stdout.push(chunk),
+        writeStderr: (chunk) => stderr.push(chunk),
       });
       // Then
-      expect(result.exitCode, stderr.join("")).toBe(0);
-      const lines = stdout.join("").trim().split("\n");
+      expect(result.exitCode, new TextDecoder().decode(Buffer.concat(stderr))).toBe(0);
+      const lines = new TextDecoder().decode(Buffer.concat(stdout)).trim().split("\n");
       expect(lines[0]).toBe(hostBun ? "host-bun" : "embedded-bun");
       expect(lines[1]).toBe("lando:unset:unset");
       const bunPath = lines[2];

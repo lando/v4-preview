@@ -108,7 +108,8 @@ export const createPayloadRedactor = (
       if (!final && match.partial) {
         // Covered bytes must remain raw here: an overlapping occurrence may
         // start inside them and extend the union in a subsequent chunk.
-        pending = input.slice(index);
+        // Copy through the constructor: a caller's Buffer slices to a view it may reuse.
+        pending = new Uint8Array(input.subarray(index));
         break;
       }
       if (match.end > index) {
