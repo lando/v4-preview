@@ -10,6 +10,7 @@ export interface CaptureCheckpointOptions {
   readonly gitdir: string;
   readonly managedPaths: readonly string[];
   readonly selectedFiles?: readonly string[];
+  readonly selectedEmptyDirectories?: readonly string[];
   readonly signal?: AbortSignal;
 }
 
@@ -83,6 +84,7 @@ export const captureCheckpointTree = async ({
   gitdir,
   managedPaths,
   selectedFiles,
+  selectedEmptyDirectories = [],
   signal,
 }: CaptureCheckpointOptions) => {
   signal?.throwIfAborted();
@@ -96,7 +98,11 @@ export const captureCheckpointTree = async ({
     throw new Error("Checkpoint storage must be a run-owned directory.");
   if (managedPaths.some((path) => !validProjectPath(path)))
     throw new Error("Invalid managed checkpoint path.");
-  const selected = selectedFiles === undefined ? undefined : new Set(selectedFiles);
+  const selectedDirectories = new Set(selectedEmptyDirectories);
+  if (selectedFiles === undefined && selectedDirectories.size !== 0)
+    throw new Error("Directory approval requires an explicit checkpoint selection.");
+  const selected =
+    selectedFiles === undefined ? undefined : new Set([...selectedFiles, ...selectedDirectories]);
   if (
     selected !== undefined &&
     (!hasProject ||
@@ -115,6 +121,7 @@ export const captureCheckpointTree = async ({
   const modes: Record<string, number> = Object.create(null);
   const emptyDirectories: string[] = [];
   const excluded: string[] = [];
+  const writtenDirectories = new Set([store]);
 
   // Use explicit metadata location even when reading ignore rules.
   const assertStorePath = async (path: string) => {
@@ -128,11 +135,25 @@ export const captureCheckpointTree = async ({
       ...fs,
       writeFile: async (path: string, data: string | Uint8Array) => {
         await assertStorePath(path);
-        return fs.writeFile(path, data, { mode: 0o600 });
+        if (selected === undefined) return fs.writeFile(path, data, { mode: 0o600 });
+        const handle = await fs.open(
+          path,
+          constants.O_WRONLY | constants.O_CREAT | constants.O_TRUNC | constants.O_NOFOLLOW,
+          0o600,
+        );
+        try {
+          await handle.writeFile(data);
+          await handle.sync();
+        } finally {
+          await handle.close();
+        }
+        writtenDirectories.add(dirname(path));
       },
       mkdir: async (path: string) => {
         await assertStorePath(path);
-        return fs.mkdir(path, { mode: 0o700 });
+        await fs.mkdir(path, { mode: 0o700 });
+        writtenDirectories.add(path);
+        writtenDirectories.add(dirname(path));
       },
       rename: async (from: string, to: string) => {
         await assertStorePath(from);
@@ -152,13 +173,16 @@ export const captureCheckpointTree = async ({
       },
     },
   };
-  const walk = async (parent: string): Promise<string> => {
+  const walk = async (parent: string, expected?: Stats): Promise<string> => {
     signal?.throwIfAborted();
     const directory = parent === "" ? project : join(project, ...parent.split("/"));
     await assertUnredirected(directory);
     const before = await fs.lstat(directory);
-    if (!before.isDirectory()) throw new Error("Checkpoint directory changed while capturing.");
+    if (!before.isDirectory() || (expected !== undefined && !sameContent(expected, before)))
+      throw new Error("Checkpoint directory changed while capturing.");
     const children = (await fs.readdir(directory)).sort();
+    if (selectedDirectories.has(parent) && children.length !== 0)
+      throw new Error("Selected checkpoint directory is no longer empty.");
     const tree: git.TreeObject = [];
     for (const name of children) {
       signal?.throwIfAborted();
@@ -182,8 +206,15 @@ export const captureCheckpointTree = async ({
         excluded.push(path);
         continue;
       }
+      const approvedDirectory = selectedDirectories.has(path);
+      if (
+        approvedDirectory &&
+        (!entry.isDirectory() || entry.uid !== process.getuid?.() || (entry.mode & 0o7022) !== 0)
+      )
+        throw new Error("Selected checkpoint directory is not an ordinary empty directory.");
       if (
         selected !== undefined &&
+        !approvedDirectory &&
         (!entry.isFile() ||
           entry.nlink !== 1 ||
           entry.uid !== process.getuid?.() ||
@@ -195,7 +226,9 @@ export const captureCheckpointTree = async ({
           excluded.push(path);
           continue;
         }
-        const oid = await walk(path);
+        const oid = await walk(path, approvedDirectory ? entry : undefined);
+        if (approvedDirectory && !emptyDirectories.includes(path))
+          throw new Error("Selected checkpoint directory is no longer empty.");
         tree.push({ mode: "040000", type: "tree", path: name, oid });
       } else {
         const blob = await readRegular(absolute, entry);
@@ -222,6 +255,22 @@ export const captureCheckpointTree = async ({
   signal?.throwIfAborted();
   if (selected !== undefined && [...selected].some((path) => !Object.hasOwn(modes, path)))
     throw new Error("A selected checkpoint file was missing or excluded.");
+  if (selected !== undefined) {
+    for (const directory of [...writtenDirectories, dirname(store), dirname(dirname(store))].sort(
+      (a, b) => b.length - a.length,
+    )) {
+      await assertUnredirected(directory);
+      const handle = await fs.open(
+        directory,
+        constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW,
+      );
+      try {
+        await handle.sync();
+      } finally {
+        await handle.close();
+      }
+    }
+  }
   // Capture has no disclosure grant. Preserve that decision with the observed coverage.
   return {
     checkpoint: {

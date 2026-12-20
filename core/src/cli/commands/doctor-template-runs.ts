@@ -74,7 +74,7 @@ export const templateRunsDoctor = Effect.fnUntraced(function* (redact: (text: st
     checks.push(
       warnCheck({
         name:
-          entry.phase === "captured"
+          entry.phase === "captured" || entry.phase === "export-completed"
             ? "template-run-export-checkpoint"
             : cleanupPending
               ? "template-run-cleanup-pending"
@@ -87,7 +87,19 @@ export const templateRunsDoctor = Effect.fnUntraced(function* (redact: (text: st
           completedSteps: String(entry.completedSteps),
           totalSteps: String(entry.totalSteps),
         },
-        solutions: [preserveJournal, ...(entry.hasInitialCheckpoint ? [inspectCheckpoint] : [])],
+        solutions: [
+          preserveJournal,
+          ...(entry.hasInitialCheckpoint ? [inspectCheckpoint] : []),
+          ...(entry.phase === "export-running"
+            ? [
+                {
+                  kind: "manual" as const,
+                  description:
+                    "A managed writer can export the approved initial snapshot using lando create --export-checkpoint <folder> <destination>.",
+                },
+              ]
+            : []),
+        ],
       }),
     );
   }

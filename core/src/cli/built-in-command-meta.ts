@@ -977,6 +977,15 @@ const RAW_BUILT_IN_COMMAND_META = [
         description:
           "Privately capture explicitly approved documentation from an existing local destination.",
       }),
+      "checkpoint-for-export": Flags.boolean({
+        description:
+          "Record an explicitly approved initial export checkpoint before local template creation.",
+      }),
+      "approve-export-empty-directory": Flags.string({
+        description:
+          "Approve an existing empty root directory for checkpoint export without approving descendants.",
+        multiple: true,
+      }),
       "approve-export-file": Flags.string({
         description: "Approve a reviewed, non-protected root documentation file for checkpoint export.",
         multiple: true,

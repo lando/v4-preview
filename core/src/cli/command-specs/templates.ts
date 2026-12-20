@@ -27,7 +27,9 @@ import {
   loadTemplate,
   observeDestination,
   publish,
+  publishInPlace,
   sameDestination,
+  templateBatchRequest,
   templateBatches,
 } from "../templates/files";
 import { planFiles } from "../templates/plan";
@@ -218,6 +220,8 @@ const targetError = () =>
       "Use a new-project template and a missing or empty destination. This command does not support --add.",
   });
 
+const approvedPaths = (input: unknown) => (Schema.is(Schema.Array(Schema.String))(input) ? input : []);
+
 const request = (input: unknown) => {
   const args = specArgsOf(input);
   const tokens =
@@ -260,7 +264,11 @@ const pickTemplate = Effect.fnUntraced(function* (indexUrl: string | undefined) 
   });
 });
 
-type OccupiedDestinationPolicy = "conflict" | "report-pending-update" | "bundled-plugin-retry";
+type OccupiedDestinationPolicy =
+  | "conflict"
+  | "report-pending-update"
+  | "bundled-plugin-retry"
+  | "export-checkpoint";
 
 const resolveDestination = Effect.fnUntraced(function* (
   cwd: string,
@@ -286,7 +294,7 @@ const resolveDestination = Effect.fnUntraced(function* (
     return {
       destination,
       identity: recovering ? undefined : canonical.identity,
-      conflictPath: recovering ? undefined : occupied,
+      conflictPath: recovering || onOccupied === "export-checkpoint" ? undefined : occupied,
       recovering,
     };
   });
@@ -383,8 +391,12 @@ const runTemplate = Effect.fn("Template.create")(function* (
   const name = yield* projectName(flags);
   const dryRun = operation === "validate" || flags["dry-run"] === true;
   const bundledPlugin = template.kind === "bundled" && id === "plugin";
+  const withExportCheckpoint = flags["checkpoint-for-export"] === true;
+  if (withExportCheckpoint && (template.kind !== "local" || template.parent !== undefined))
+    return yield* templateUsageError(operation, "Export checkpoints require a standalone local template.");
   let onOccupied: OccupiedDestinationPolicy = "conflict";
-  if (bundledPlugin && !dryRun) onOccupied = "bundled-plugin-retry";
+  if (withExportCheckpoint) onOccupied = "export-checkpoint";
+  else if (bundledPlugin && !dryRun) onOccupied = "bundled-plugin-retry";
   else if (operation === "create" && !picking && template.kind === "local")
     onOccupied = "report-pending-update";
   const {
@@ -401,6 +413,11 @@ const runTemplate = Effect.fn("Template.create")(function* (
       }),
     );
   yield* assertNoTemplateRun(destination);
+  if (withExportCheckpoint && destinationIdentity === undefined)
+    return yield* templateUsageError(
+      operation,
+      "Export checkpoint approval requires an existing destination.",
+    );
   const project = yield* templateProjectContext(destination, destinationIdentity);
   const { root, children, answers } = yield* resolveTemplatePrompts(
     template,
@@ -437,11 +454,60 @@ const runTemplate = Effect.fn("Template.create")(function* (
     [root, ...children.values()],
     operation === "validate" || flags["dry-run"] !== true,
   );
-  const backups = dryRun
-    ? []
-    : plugin === undefined
-      ? yield* publish(destination, outputs)
-      : yield* publishPluginFiles(destination, plugin);
+  const backups = yield* Effect.gen(function* () {
+    if (dryRun) return [];
+    if (!withExportCheckpoint)
+      return plugin === undefined
+        ? yield* publish(destination, outputs)
+        : yield* publishPluginFiles(destination, plugin);
+
+    const files = approvedPaths(flags["approve-export-file"]);
+    const directories = approvedPaths(flags["approve-export-empty-directory"]);
+    if (
+      recovering ||
+      outputs.length === 0 ||
+      outputs.some(
+        ({ action, path, replaced }) =>
+          action === "merge" || replaced || path.includes("/") || [...files, ...directories].includes(path),
+      )
+    )
+      return yield* templateUsageError(
+        operation,
+        "Checkpoint-approved creation requires new, independent root files.",
+      );
+
+    const verifyDestination = Effect.gen(function* () {
+      const observed = yield* observeDestination(destination);
+      if (
+        destinationIdentity === undefined ||
+        observed.identity === undefined ||
+        !sameDestination(destinationIdentity, observed.identity)
+      )
+        return yield* conflict(destination);
+    });
+    return yield* withTemplateRunJournal(destination, (journal) =>
+      Effect.gen(function* () {
+        yield* verifyDestination;
+        const batches = yield* templateBatches();
+        if ((yield* batches.readJournal(destination)) !== null) return yield* conflict(destination);
+        return yield* journal.runWithExportCheckpoint(
+          files,
+          directories,
+          {
+            mode: "add",
+            templateDigest: sha256Hex(JSON.stringify(source)),
+            planDigest: sha256Hex(
+              JSON.stringify(outputs.map(({ path, content, mode }) => [path, mode, sha256Hex(content)])),
+            ),
+            answerDigest: sha256Hex(JSON.stringify(Object.keys(answers).sort())),
+          },
+          verifyDestination.pipe(
+            Effect.andThen(publishInPlace(templateBatchRequest(destination, outputs), true, batches)),
+          ),
+        );
+      }),
+    );
+  });
   return {
     ...identity,
     mode,
@@ -616,6 +682,8 @@ const routeTemplate = Effect.fnUntraced(function* (
     const { findBundledTemplate } = yield* Effect.promise(() => import("@lando/scaffold/bundled-templates"));
     if (findBundledTemplate(local.name)) return yield* runTemplate({ ...options, ref }, operation, picking);
   }
+  if (flags["checkpoint-for-export"] === true)
+    return yield* templateUsageError("create", "Export checkpoints require a standalone local template.");
   return yield* createGitProject({
     locator: ref,
     flags: { ...flags, ...(operation === "describe" ? { describe: true } : {}) },
@@ -646,15 +714,36 @@ export const createSpec: LandoCommandSpec<typeof CreateCommandResult.Type> = {
     const { flags } = options;
     const capture = flags["capture-export-checkpoint"] === true;
     const inspect = flags["inspect-checkpoint"] === true;
-    const approvals = flags["approve-export-file"];
+    const approvals = approvedPaths(flags["approve-export-file"]);
+    const directoryApprovals = approvedPaths(flags["approve-export-empty-directory"]);
+    const withExportCheckpoint = flags["checkpoint-for-export"] === true;
     const exportFolder = stringFlag(flags, "export-checkpoint");
+    if (withExportCheckpoint) {
+      if (
+        !Predicate.isObject(input) ||
+        input.hostIo !== "cli" ||
+        !options.ref ||
+        capture ||
+        inspect ||
+        exportFolder !== undefined ||
+        flags.describe ||
+        flags["dry-run"] ||
+        flags.add ||
+        approvals.length + directoryApprovals.length === 0
+      )
+        return yield* templateUsageError(
+          "create",
+          "Run a native local create with explicit checkpoint approval.",
+        );
+      return yield* routeTemplate(input, "create");
+    }
     if (
       capture ||
       inspect ||
       exportFolder !== undefined ||
-      (Array.isArray(approvals) && approvals.length > 0)
+      approvals.length + directoryApprovals.length > 0
     ) {
-      const approvedFiles = Schema.is(Schema.Array(Schema.String))(approvals) ? approvals : [];
+      const approvedFiles = approvals;
       const field = capture
         ? "capture-export-checkpoint"
         : inspect
@@ -666,6 +755,7 @@ export const createSpec: LandoCommandSpec<typeof CreateCommandResult.Type> = {
         Number(capture) + Number(inspect) + Number(exportFolder !== undefined) !== 1 ||
         ((capture || exportFolder !== undefined) && !(Predicate.isObject(input) && input.hostIo === "cli")) ||
         (capture && approvedFiles.length === 0) ||
+        directoryApprovals.length > 0 ||
         (!capture && approvedFiles.length > 0) ||
         !options.ref ||
         options.tokens.length > 0 ||

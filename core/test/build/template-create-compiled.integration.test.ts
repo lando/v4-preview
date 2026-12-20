@@ -142,6 +142,66 @@ test("local and pinned Git create materialize the same common file plan", async 
 }, 120_000);
 
 test.skipIf(process.platform === "win32")(
+  "native create grants only the approved initial checkpoint and preserves unrelated entries",
+  async () => {
+    await using site = await fixture();
+    await site.manifest("");
+    await site.file("created.txt", "ordinary create output");
+    await mkdir(site.destination);
+    await mkdir(join(site.destination, "empty"));
+    await chmod(join(site.destination, "empty"), 0o750);
+    await writeFile(join(site.destination, "README.md"), "approved", { mode: 0o644 });
+    await chmod(join(site.destination, "README.md"), 0o644);
+    await mkdir(join(site.destination, "nonempty"));
+    await writeFile(join(site.destination, "nonempty", "excluded.txt"), "unreviewed");
+    const invoke = (...args: string[]) =>
+      runCaptured([...cli, "create", ...args, "--format=json"], site.root, site.env);
+    const result = await invoke(
+      "./starter",
+      "site-news",
+      "--yes",
+      "--checkpoint-for-export",
+      "--approve-export-file",
+      "README.md",
+      "--approve-export-empty-directory",
+      "empty",
+    );
+    expect(result.exitCode, result.stdout + result.stderr).toBe(0);
+    expect(await readFile(join(site.destination, "created.txt"), "utf8")).toBe("ordinary create output");
+    expect(await readFile(join(site.destination, "nonempty", "excluded.txt"), "utf8")).toBe("unreviewed");
+    const inspected = await invoke("--inspect-checkpoint", "site-news");
+    expect(inspected.exitCode, inspected.stdout + inspected.stderr).toBe(0);
+    expect(JSON.parse(inspected.stdout).result).toMatchObject({
+      phase: "export-completed",
+      exportScope: { status: "authorized", allowed: 2 },
+      emptyDirectories: ["empty"],
+      entries: [
+        { path: "README.md", kind: "file", mode: 0o644 },
+        { path: "empty", kind: "directory", mode: 0o750 },
+      ],
+    });
+    const ordinary = await invoke("./starter", "site-news", "--yes", "--dry-run");
+    expect(JSON.parse(ordinary.stdout).error._tag).toBe("TemplateConflictError");
+
+    const other = join(site.root, "other");
+    await mkdir(join(other, "nested"), { recursive: true });
+    await writeFile(join(other, "nested", "protected.txt"), "unreviewed");
+    const rejected = await invoke(
+      "./starter",
+      "other",
+      "--yes",
+      "--checkpoint-for-export",
+      "--approve-export-empty-directory",
+      "nested",
+    );
+    expect(rejected.exitCode).toBe(1);
+    expect(await readdir(other)).toEqual(["nested"]);
+    expect((await invoke("--inspect-checkpoint", "other")).exitCode).toBe(1);
+  },
+  60_000,
+);
+
+test.skipIf(process.platform === "win32")(
   "native capture grants only explicitly approved ordinary files",
   async () => {
     await using site = await fixture();

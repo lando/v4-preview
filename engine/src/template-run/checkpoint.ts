@@ -93,6 +93,7 @@ export const captureLockedTemplateCheckpoint = Effect.fnUntraced(function* (
   journalPath: AbsolutePath,
   managedPaths: readonly string[],
   selectedFiles?: readonly string[],
+  selectedEmptyDirectories?: readonly string[],
 ) {
   const access = yield* PrivateFileAccessService;
   return yield* checkpointOperation(
@@ -118,7 +119,12 @@ export const captureLockedTemplateCheckpoint = Effect.fnUntraced(function* (
         gitdir,
         managedPaths,
         signal,
-        ...(selectedFiles === undefined ? {} : { selectedFiles }),
+        ...(selectedFiles === undefined
+          ? {}
+          : {
+              selectedFiles,
+              ...(selectedEmptyDirectories === undefined ? {} : { selectedEmptyDirectories }),
+            }),
       });
     },
     () =>

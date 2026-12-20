@@ -24,6 +24,7 @@ import {
   type Checkpoint,
   type EffectAction,
   type EffectReceipt,
+  type RunInputs,
   type RunRequest,
   type RunStart,
   type RunVersion,
@@ -32,6 +33,7 @@ import {
   TemplateRunStateError,
   heldPublicationError,
   isExportDocument,
+  isExportEmptyDirectory,
   newRun,
   planNext,
   planReceipt,
@@ -123,7 +125,7 @@ const inspectJournal = Effect.fnUntraced(function* (root: string, key: string) {
     path,
     destination: record.destination,
     phase: record.state.phase,
-    completedSteps: record.completed.length,
+    completedSteps: record.state.phase === "export-completed" ? record.steps.length : record.completed.length,
     totalSteps: record.steps.length,
     ...(record.initial === undefined ? {} : { hasInitialCheckpoint: true as const }),
     ...(record.publication === undefined ? {} : { publicationHeld: true as const }),
@@ -183,7 +185,7 @@ export const assertNoTemplateRun = Effect.fn("TemplateRun.assertNoRun")(function
   const bucket = yield* openJournal(appIdentityKey("owner", canonical));
   const run = yield* bucket.get.pipe(mapFailures(journalFailure));
   if (run?.publication !== undefined) return yield* heldPublicationError(canonical);
-  if (run !== null && run.state.phase !== "captured")
+  if (run !== null && run.state.phase !== "captured" && run.state.phase !== "export-completed")
     return yield* new TemplateRunStateError({
       destination: canonical,
       message: "An unfinished template run owns this destination.",
@@ -401,20 +403,27 @@ class LockedTemplateRun {
     );
   }
 
-  captureApprovedCheckpoint(approvedFiles: readonly string[]) {
+  captureApprovedCheckpoint(
+    approvedFiles: readonly string[],
+    approvedEmptyDirectories: readonly string[] = [],
+    inputs?: RunInputs,
+  ) {
     const files = [...approvedFiles].sort();
+    const directories = [...approvedEmptyDirectories].sort();
     return SynchronizedRef.modifyEffect(this.session, (session) =>
       Effect.gen({ self: this }, function* () {
         if (
           session.kind !== "open" ||
-          files.length === 0 ||
-          new Set(files).size !== files.length ||
-          files.some((path) => !isExportDocument(path))
+          files.length + directories.length === 0 ||
+          new Set([...files, ...directories]).size !== files.length + directories.length ||
+          files.some((path) => !isExportDocument(path)) ||
+          directories.some((path) => !isExportEmptyDirectory(path))
         )
           return yield* new TemplateRunStateError({
             destination: this.destination,
-            message: "A fresh capture requires explicit approval of supported root documentation files.",
-            remediation: "Review each file and pass --approve-export-file once per eligible file.",
+            message:
+              "A fresh capture requires explicit approval of eligible root documentation or empty directories.",
+            remediation: "Review each entry and supply each approval only once.",
           });
         if ((yield* this.read) !== null)
           return yield* new TemplateRunStateError({
@@ -427,37 +436,56 @@ class LockedTemplateRun {
           this.bucket.path,
           [],
           files,
+          directories,
         );
         yield* listLockedTemplateCheckpoint(this.destination, this.bucket.path, checkpoint);
         const next = newRun(this.destination, crypto.randomUUID(), {
-          inputs: {
+          inputs: inputs ?? {
             mode: "add",
             templateDigest: sha256Hex("standalone-export-checkpoint"),
             planDigest: sha256Hex(JSON.stringify([this.destination, files])),
             answerDigest: sha256Hex("[]"),
           },
-          steps: [],
+          steps: inputs === undefined ? [] : [{ id: "files" }],
         });
-        yield* this.write(null, {
-          operation: "capture-export",
-          next: {
-            ...next,
-            state: { phase: "captured" },
-            initial: {
-              ...checkpoint,
-              exportScope: {
-                allowed: files.length,
-                excluded: checkpoint.exportScope.excluded,
-                protected: 0,
-                approvedFiles: files,
-              },
+        const record: TemplateRunJournal = {
+          ...next,
+          state: { phase: inputs === undefined ? "captured" : "export-running" },
+          initial: {
+            ...checkpoint,
+            exportScope: {
+              allowed: files.length + directories.length,
+              excluded: checkpoint.exportScope.excluded,
+              protected: 0,
+              approvedFiles: files,
+              ...(directories.length === 0 ? {} : { approvedEmptyDirectories: directories }),
             },
           },
+        };
+        yield* this.write(null, {
+          operation: inputs === undefined ? "capture-export" : "begin-export-run",
+          next: record,
         });
-        return [undefined, session] as const;
+        return [record, session] as const;
       }),
     );
   }
+
+  readonly runWithExportCheckpoint = Effect.fn("TemplateRun.runWithExportCheckpoint")(function* <A, E, R>(
+    this: LockedTemplateRun,
+    files: readonly string[],
+    directories: readonly string[],
+    inputs: RunInputs,
+    publish: Effect.Effect<A, E, R>,
+  ) {
+    const record = yield* this.captureApprovedCheckpoint(files, directories, inputs);
+    const result = yield* publish;
+    yield* this.write(record, {
+      operation: "finish-export-run",
+      next: { ...record, revision: record.revision + 1, state: { phase: "export-completed" } },
+    });
+    return result;
+  });
 
   /** A verified checkpoint manifest is not worktree evidence or restore authority. */
   inspectRecoveryCheckpoint(observed: RunVersion) {
@@ -556,7 +584,9 @@ class LockedTemplateRun {
     const checkpoint = current?.initial;
     if (
       (yield* SynchronizedRef.get(this.session)).kind !== "open" ||
-      current?.state.phase !== "captured" ||
+      (current?.state.phase !== "captured" &&
+        current?.state.phase !== "export-running" &&
+        current?.state.phase !== "export-completed") ||
       checkpoint?.exportScope?.approvedFiles === undefined
     )
       return yield* error(

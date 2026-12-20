@@ -579,6 +579,15 @@ To save a fresh private checkpoint of reviewed documentation on a POSIX filesyst
 lando create --capture-export-checkpoint ./site --approve-export-file README.md
 ```
 
+To capture an initial checkpoint before running a standalone local template, opt in explicitly:
+
+```sh
+lando create ./starter ./site --checkpoint-for-export \
+  --approve-export-file README.md --approve-export-empty-directory empty
+```
+
+The destination must already exist. This mode only creates new root-level files and refuses replacement or merging. Approve each initially empty root directory by name. Its approval covers the directory entry and mode without including any descendants. If creation stops before finishing, use `lando create --inspect-checkpoint ./site`. Keep the worktree, checkpoint, and pending publication data together. Managed export reconstructs the approved initial entries in a distinct folder when a verified writer is available.
+
 Repeat `--approve-export-file` for each file you have reviewed and approved for export. This capture accepts root-level `README`, `LICENSE`, and `CHANGELOG` files with an optional `.md` or `.txt` extension and mode `0644`. Keep credentials and other protected content out of the approved files. Capture leaves the project as it was and refuses a destination with a saved journal or snapshot. A saved standalone capture does not count as an unfinished run. Ordinary destination checks still apply. Use `lando create --inspect-checkpoint ./site` to verify the saved scope. If a capture stops before recording the checkpoint, it grants no export permission. Request a managed export with `lando create --export-checkpoint review-copy ./site`. The folder name selects a fresh child of managed local storage. A verified writer must own the staging and output parent and publish the complete folder without replacing an existing entry. If the writer is unavailable or cannot confirm the result, Lando reports failure. Preserve any unconfirmed output and keep the original project and checkpoint.
 
 ## Approve and write a Git template
