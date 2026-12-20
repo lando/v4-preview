@@ -148,74 +148,88 @@ const parseShortPort = (value: string): Result.Result<ReadonlyArray<ComposePortE
 
 const ComposePortInput = Schema.Union([Schema.String, Schema.Number, ComposePortLongInput]);
 
+const decodePortEntry = (
+  entry: typeof ComposePortInput.Type,
+  entries: ComposePortEntry[],
+): SchemaIssue.InvalidValue | undefined => {
+  const fail = (actual: unknown, message: string) => new SchemaIssue.InvalidValue({ message }, actual);
+  if (typeof entry === "string") {
+    const parsed = parseShortPort(entry);
+    if (Result.isFailure(parsed)) return fail(entry, parsed.failure);
+    entries.push(...parsed.success);
+    return;
+  }
+  if (typeof entry === "number") {
+    const target = decodePort(entry);
+    if (target === undefined) return fail(entry, "Expected a port number from 1 through 65535.");
+    entries.push({ target, protocol: "tcp" });
+    return;
+  }
+  if (typeof entry.published === "string" && entry.published.includes("-")) {
+    return fail(entry.published, "Published port ranges in long form must enumerate scalar entries.");
+  }
+  const published = entry.published === undefined ? undefined : decodePort(entry.published);
+  if (entry.published !== undefined && published === undefined) {
+    return fail(entry.published, "Expected a published port number from 1 through 65535.");
+  }
+  const { host_ip: hostIp, app_protocol: appProtocol } = entry;
+  entries.push({
+    target: entry.target,
+    ...(published === undefined ? {} : { published }),
+    ...(hostIp === undefined ? {} : { hostIp }),
+    protocol: entry.protocol ?? "tcp",
+    ...(entry.name === undefined ? {} : { name: entry.name }),
+    ...(appProtocol === undefined ? {} : { appProtocol }),
+  });
+};
+
 // JSON Schema publishes the encoded side, so both sides of each field carry the description.
 export const COMPOSE_PORTS_DESCRIPTION =
   'Published container ports as Compose short strings ("8080:80", "127.0.0.1:8080:80/udp", "80", ranges) or long objects; long objects take target, published, host_ip, protocol, and app_protocol. Lando turns each into an endpoint.';
 
-export const ComposePortsField = layerMerge(Schema.Array(ComposePortInput), PORT_MERGE)
-  .annotate({ description: COMPOSE_PORTS_DESCRIPTION })
-  .pipe(
-    Schema.decodeTo(
-      layerMerge(Schema.Array(ComposePortEntry), PORT_MERGE),
-      SchemaTransformation.transformEffect<
-        ReadonlyArray<typeof ComposePortEntry.Encoded>,
-        ReadonlyArray<typeof ComposePortInput.Type>
-      >({
-        decode: (input, _options) => {
-          const entries: Array<ComposePortEntry> = [];
-          for (const [index, entry] of input.entries()) {
-            const fail = (actual: unknown, message: string) =>
-              Effect.fail(
-                new SchemaIssue.Pointer([index], new SchemaIssue.InvalidValue({ message: message }, actual)),
-              );
-            if (typeof entry === "string") {
-              const parsed = parseShortPort(entry);
-              if (Result.isFailure(parsed)) return fail(entry, parsed.failure);
-              entries.push(...parsed.success);
-              continue;
-            }
-            if (typeof entry === "number") {
-              const target = decodePort(entry);
-              if (target === undefined) return fail(entry, "Expected a port number from 1 through 65535.");
-              entries.push({ target, protocol: "tcp" });
-              continue;
-            }
-            if (typeof entry.published === "string" && entry.published.includes("-")) {
-              return fail(
-                entry.published,
-                "Published port ranges in long form must enumerate scalar entries.",
-              );
-            }
-            const published = entry.published === undefined ? undefined : decodePort(entry.published);
-            if (entry.published !== undefined && published === undefined) {
-              return fail(entry.published, "Expected a published port number from 1 through 65535.");
-            }
-            const { host_ip: hostIp, app_protocol: appProtocol } = entry;
-            entries.push({
-              target: entry.target,
-              ...(published === undefined ? {} : { published }),
-              ...(hostIp === undefined ? {} : { hostIp }),
-              protocol: entry.protocol ?? "tcp",
-              ...(entry.name === undefined ? {} : { name: entry.name }),
-              ...(appProtocol === undefined ? {} : { appProtocol }),
-            });
-          }
-          return Effect.succeed(entries);
-        },
-        encode: (entries: ReadonlyArray<typeof ComposePortEntry.Encoded>) =>
-          Effect.succeed(
-            entries.map((entry) => ({
-              target: entry.target,
-              ...(entry.published === undefined ? {} : { published: entry.published }),
-              ...(entry.hostIp === undefined ? {} : { host_ip: entry.hostIp }),
-              protocol: entry.protocol,
-              ...(entry.name === undefined ? {} : { name: entry.name }),
-              ...(entry.appProtocol === undefined ? {} : { app_protocol: entry.appProtocol }),
-            })),
-          ),
-      }),
-    ),
-  )
+const ComposePortList = layerMerge(Schema.Array(ComposePortInput), PORT_MERGE).annotate({
+  description: COMPOSE_PORTS_DESCRIPTION,
+});
+
+export const ComposePortsField = ComposePortList.pipe(
+  Schema.decodeTo(
+    layerMerge(Schema.Array(ComposePortEntry), PORT_MERGE),
+    SchemaTransformation.transformEffect<
+      ReadonlyArray<typeof ComposePortEntry.Encoded>,
+      ReadonlyArray<typeof ComposePortInput.Type>
+    >({
+      decode: (input, options) => {
+        const entries: Array<ComposePortEntry> = [];
+        const issues: SchemaIssue.Issue[] = [];
+        for (const [index, entry] of input.entries()) {
+          const issue = decodePortEntry(entry, entries);
+          if (issue === undefined) continue;
+          const pointer = new SchemaIssue.Pointer([index], issue);
+          if (options.errors !== "all") return Effect.fail(pointer);
+          issues.push(pointer);
+        }
+        const [first, ...rest] = issues;
+        if (first !== undefined) {
+          return Effect.fail(
+            rest.length === 0 ? first : new SchemaIssue.Composite(ComposePortList.ast, [first, ...rest]),
+          );
+        }
+        return Effect.succeed(entries);
+      },
+      encode: (entries: ReadonlyArray<typeof ComposePortEntry.Encoded>) =>
+        Effect.succeed(
+          entries.map((entry) => ({
+            target: entry.target,
+            ...(entry.published === undefined ? {} : { published: entry.published }),
+            ...(entry.hostIp === undefined ? {} : { host_ip: entry.hostIp }),
+            protocol: entry.protocol,
+            ...(entry.name === undefined ? {} : { name: entry.name }),
+            ...(entry.appProtocol === undefined ? {} : { app_protocol: entry.appProtocol }),
+          })),
+        ),
+    }),
+  ),
+)
   .pipe((schema) => layerMerge(schema, PORT_MERGE))
   .annotate({ description: COMPOSE_PORTS_DESCRIPTION });
 
