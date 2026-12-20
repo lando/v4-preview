@@ -28,6 +28,8 @@ export interface EditorSpawner {
   readonly spawn: (options: EditorSpawnerOptions) => Promise<{ readonly exitCode: number }>;
 }
 
+const EDITOR_TERMINATION_GRACE_MS = 1_000;
+
 /**
  * Default editor spawner: inherits the parent stdio so an interactive
  * editor (vim, nano, …) drives the terminal directly. Mirrors the
@@ -42,10 +44,24 @@ export const defaultEditorSpawner: EditorSpawner = {
       stdin: "inherit",
       stdout: "inherit",
       stderr: "inherit",
-      ...(signal === undefined ? {} : { signal, killSignal: "SIGKILL" }),
     });
-    const exitCode = await proc.exited;
-    return { exitCode };
+    const running = () => proc.exitCode === null && proc.signalCode === null;
+    let escalation: ReturnType<typeof setTimeout> | undefined;
+    const abort = () => {
+      if (!running()) return;
+      // Give the editor a chance to restore its own terminal state.
+      proc.kill("SIGTERM");
+      escalation = setTimeout(() => {
+        if (running()) proc.kill("SIGKILL");
+      }, EDITOR_TERMINATION_GRACE_MS);
+    };
+    signal?.addEventListener("abort", abort, { once: true });
+    try {
+      return { exitCode: await proc.exited };
+    } finally {
+      signal?.removeEventListener("abort", abort);
+      clearTimeout(escalation);
+    }
   },
 };
 

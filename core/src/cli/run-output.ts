@@ -1,7 +1,7 @@
 import { createAttributedPayload } from "@lando/redaction/attributed-payload";
 import { RedactionService } from "@lando/redaction/service";
 import { RendererHost } from "@lando/renderer/io";
-import { Renderer } from "@lando/sdk/services";
+import { Renderer, StreamFrameSink, type StreamFrameSinkShape } from "@lando/sdk/services";
 import { redactUiDocument } from "@lando/sdk/ui";
 import { Context, Effect, Fiber } from "effect";
 import { CliInvocation } from "../runtime/invocation-context";
@@ -88,6 +88,7 @@ const terminalDestination = (
 
 interface Owner {
   readonly renderer: Render;
+  readonly nativeSink: StreamFrameSinkShape | undefined;
   readonly base: Render;
   readonly gate: ReturnType<typeof makePromptDelivery>;
   readonly intervene: Effect.Effect<void>;
@@ -95,11 +96,16 @@ interface Owner {
   readonly end: Effect.Effect<void>;
 }
 
+interface NativeRunOutput {
+  readonly sink: StreamFrameSinkShape;
+  readonly discardNativeTail: Effect.Effect<void>;
+}
+
 const RunOutput = Context.Reference<Owner | undefined>("@lando/core/RunOutput", {
   defaultValue: () => undefined,
 });
 
-const makeOwner = Effect.fnUntraced(function* (route: RunOutputRoute) {
+const makeOwner = Effect.fnUntraced(function* (route: RunOutputRoute, native: NativeRunOutput | undefined) {
   const renderer = yield* Renderer;
   const gate = (yield* PromptDelivery) ?? makePromptDelivery();
   const redaction = yield* RedactionService;
@@ -120,28 +126,48 @@ const makeOwner = Effect.fnUntraced(function* (route: RunOutputRoute) {
   const intervene = destination.barrier("stderr").pipe(Effect.andThen(destination.barrier("stdout")));
   const { submit, end } = yield* makeRunOutputQueue(gate, {
     end: destination.end,
-    truncated:
-      route.kind === "envelope"
-        ? intervene.pipe(Effect.andThen(Effect.sync(route.markTruncated)))
-        : intervene,
+    truncated: (route.kind === "envelope"
+      ? intervene.pipe(Effect.andThen(Effect.sync(route.markTruncated)))
+      : intervene
+    ).pipe(Effect.andThen(native?.discardNativeTail ?? Effect.void)),
   });
   const payload = (channel: Channel) => (chunk: string | Uint8Array) =>
     Effect.suspend(() =>
-      submit(runOutputSize(chunk), () =>
-        typeof chunk === "string"
-          ? destination.payload(sources[channel].text, encoder.encode(chunk))
-          : destination.payload(sources[channel].bytes, new Uint8Array(chunk)),
+      submit(
+        () => runOutputSize(chunk),
+        () =>
+          typeof chunk === "string"
+            ? destination.payload(sources[channel].text, encoder.encode(chunk))
+            : destination.payload(sources[channel].bytes, new Uint8Array(chunk)),
       ),
     );
   const around = <E>(channel: Channel, content: unknown, write: () => Effect.Effect<void, E>) =>
     Effect.suspend(() =>
-      submit(runOutputSize(content), () =>
-        destination.barrier(channel).pipe(Effect.andThen(Effect.suspend(write))),
+      submit(
+        () => runOutputSize(content),
+        () => destination.barrier(channel).pipe(Effect.andThen(Effect.suspend(write))),
       ),
     );
 
   return {
     redaction,
+    nativeSink:
+      native === undefined
+        ? undefined
+        : StreamFrameSink.of({
+            emit: (frame) =>
+              Effect.suspend(() =>
+                submit(
+                  () => runOutputSize(frame),
+                  () =>
+                    native.sink.emit(
+                      frame.kind === "bytes" && typeof frame.chunk !== "string"
+                        ? { ...frame, chunk: new Uint8Array(frame.chunk) }
+                        : { ...frame },
+                    ),
+                ),
+              ),
+          }),
     base: renderer,
     gate,
     intervene,
@@ -180,9 +206,13 @@ export const withPromptOutput = <A, E, R>(
   Effect.flatMap(RunOutput, (owner) => (owner === undefined ? use(undefined) : owner.gate.lease(use(owner))));
 
 /** Join the run and its child fibers, including their finalizers, before ending the owner. */
-const ownRunOutput = <A, E, R>(use: (owner: Owner) => Effect.Effect<A, E, R>, route: RunOutputRoute) =>
+const ownRunOutput = <A, E, R>(
+  use: (owner: Owner) => Effect.Effect<A, E, R>,
+  route: RunOutputRoute,
+  native?: NativeRunOutput,
+) =>
   Effect.gen(function* () {
-    const owner = yield* makeOwner(route);
+    const owner = yield* makeOwner(route, native);
     const producers = use(owner).pipe(Effect.provideService(RunOutput, owner), Effect.scoped);
     return yield* Effect.forkScoped(producers, { startImmediately: true }).pipe(
       Effect.flatMap(Fiber.join),
@@ -191,8 +221,17 @@ const ownRunOutput = <A, E, R>(use: (owner: Owner) => Effect.Effect<A, E, R>, ro
     );
   }).pipe(Effect.scoped, Effect.provide(RedactionService.layer));
 
-export const withRunOutputOwner = <A, E, R>(effect: Effect.Effect<A, E, R>, route: RunOutputRoute) =>
-  ownRunOutput(() => effect, route);
+export const withRunOutputOwner = <A, E, R>(
+  effect: Effect.Effect<A, E, R>,
+  route: RunOutputRoute,
+  native?: NativeRunOutput,
+) =>
+  ownRunOutput(
+    ({ nativeSink }) =>
+      nativeSink === undefined ? effect : effect.pipe(Effect.provideService(StreamFrameSink, nativeSink)),
+    route,
+    native,
+  );
 
 export const withRunOutput = Effect.fnUntraced(function* <A, E, R>(
   effect: Effect.Effect<A, E, R>,

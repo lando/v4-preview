@@ -281,12 +281,12 @@ export const runCommandInScope = <A, E, R, RE>(
   });
   const executeCommand = Effect.fnUntraced(function* (
     finishFrames: Effect.Effect<void>,
-    runSinks?: Extract<RunOutputRoute, { readonly kind: "frames" }>["sinks"],
+    live?: Effect.Success<ReturnType<typeof RendererOutput.makeStreamFrameSink>>,
   ) {
     // A frame stream without a live sink carries run output in its result frame's envelope.
     const route: RunOutputRoute =
-      routing.stdout === "frames" && runSinks !== undefined
-        ? { kind: "frames", sinks: runSinks }
+      routing.stdout === "frames" && live !== undefined
+        ? { kind: "frames", sinks: live.runOutput }
         : routing.stdout === "envelope" || routing.stdout === "frames"
           ? {
               kind: "envelope",
@@ -296,7 +296,11 @@ export const runCommandInScope = <A, E, R, RE>(
           : { kind: routing.stdout };
     const run = Effect.useSpan("CommandLifecycle.run", (span) =>
       withStageParent(
-        withRunOutputOwner(commandEffect, route).pipe(Effect.ensuring(Effect.suspend(() => finishStream))),
+        withRunOutputOwner(
+          commandEffect,
+          route,
+          routing.stdout === "human" || sharesTerminal ? live : undefined,
+        ).pipe(Effect.ensuring(Effect.suspend(() => finishStream))),
         span,
       ),
     );
@@ -337,7 +341,7 @@ export const runCommandInScope = <A, E, R, RE>(
               routing.stdout === "human" || sharesTerminal ? gate.deliver : undefined,
             );
             finishStream = owner.finish();
-            return yield* executeCommand(finishFrames, owner.runOutput).pipe(
+            return yield* executeCommand(finishFrames, owner).pipe(
               Effect.provideService(StreamFrameSink, owner.sink),
             );
           })

@@ -5,9 +5,17 @@ import type { makePromptDelivery } from "./prompt-delivery";
 const maxBytes = 1024 * 1024;
 const maxEntries = 1024;
 
+type OverflowLimit = "bytes" | "entries";
+
 type QueueEntry =
   | { readonly kind: "write"; readonly deliver: Effect.Effect<void> }
-  | { readonly kind: "truncated" };
+  | { readonly kind: "truncated"; readonly limit: OverflowLimit };
+
+interface Reservation {
+  readonly cancel: Effect.Effect<boolean>;
+  readonly measure: () => number;
+  bytes: number | undefined;
+}
 
 export const runOutputSize = (value: unknown): number => {
   if (typeof value === "string") return Buffer.byteLength(value);
@@ -28,17 +36,22 @@ export const makeRunOutputQueue = Effect.fnUntraced(function* (
   output: { readonly end: Effect.Effect<void>; readonly truncated: Effect.Effect<void> },
 ) {
   const queue = yield* Queue.unbounded<QueueEntry, Cause.Done>();
-  const pending = new Set<Effect.Effect<boolean>>();
+  const pending = new Set<Reservation>();
   let bytes = 0;
-  let entries = 0;
+  let hasUnmeasured = false;
   let truncated = false;
-  const warn = publishCommandWarnings([
-    {
-      code: "LANDO_RUN_OUTPUT_TRUNCATED",
-      message: "Run output was truncated while a prompt was open.",
-      remediation: "Provide answers non-interactively to avoid buffering run output during prompts.",
-    },
-  ]);
+  const warn = (limit: OverflowLimit) =>
+    publishCommandWarnings([
+      {
+        code: "LANDO_RUN_OUTPUT_TRUNCATED",
+        message:
+          limit === "bytes"
+            ? "Run output passed 1 MiB while a prompt waited for an answer; Lando dropped the rest of this run's output."
+            : "Run output passed the 1,024-write buffer limit while a prompt waited for an answer; Lando dropped the rest of this run's output.",
+        remediation:
+          "Answer the prompt sooner, or supply answers with flags or `--yes` so the command does not wait.",
+      },
+    ]);
   const worker = yield* Effect.forkScoped(
     Queue.take(queue).pipe(
       Effect.flatMap((entry) => {
@@ -46,7 +59,7 @@ export const makeRunOutputQueue = Effect.fnUntraced(function* (
           case "write":
             return gate.deliver(entry.deliver);
           case "truncated":
-            return gate.deliver(output.truncated).pipe(Effect.andThen(warn));
+            return gate.deliver(output.truncated).pipe(Effect.andThen(warn(entry.limit)));
           default:
             return entry satisfies never;
         }
@@ -55,39 +68,57 @@ export const makeRunOutputQueue = Effect.fnUntraced(function* (
       Effect.catchTag("Done", () => gate.deliver(output.end)),
       Effect.ensuring(
         Queue.shutdown(queue).pipe(
-          Effect.andThen(Effect.forEach(pending, (cancel) => cancel, { discard: true })),
+          Effect.andThen(Effect.forEach(pending, ({ cancel }) => cancel, { discard: true })),
           Effect.andThen(Effect.sync(() => pending.clear())),
         ),
       ),
     ),
   );
+  const sizeWhileLeased = (measure: () => number): number | OverflowLimit => {
+    if (pending.size >= maxEntries) return "entries";
+    // Writes already queued when the lease opened were not sized on the normal delivery path.
+    if (hasUnmeasured) {
+      for (const reservation of pending) {
+        if (reservation.bytes === undefined) {
+          reservation.bytes = reservation.measure();
+          bytes += reservation.bytes;
+          if (bytes > maxBytes) return "bytes";
+        }
+      }
+      hasUnmeasured = false;
+    }
+    const size = measure();
+    return bytes + size > maxBytes ? "bytes" : size;
+  };
   const submit = Effect.fnUntraced(function* <E>(
-    size: number,
+    measure: () => number,
     write: () => Effect.Effect<void, E>,
   ): Effect.fn.Return<void, E> {
     const receipt = yield* Deferred.make<void, E>();
-    const cancel = Deferred.interrupt(receipt);
     const admission = yield* Effect.sync(() => {
       if (truncated) return "completed";
       const leased = gate.isLeased();
-      if (leased && (bytes + size > maxBytes || entries >= maxEntries)) {
+      const size = leased ? sizeWhileLeased(measure) : undefined;
+      if (typeof size === "string") {
         truncated = true;
-        Queue.offerUnsafe(queue, { kind: "truncated" });
+        Queue.offerUnsafe(queue, { kind: "truncated", limit: size });
         return "completed";
       }
+      const reservation: Reservation = { measure, bytes: size, cancel: Deferred.interrupt(receipt) };
       const deliver = write();
-      const delivery = Effect.sync(() => {
-        bytes -= size;
-        entries--;
-      }).pipe(
-        Effect.andThen(Effect.exit(deliver)),
+      const delivery = Effect.exit(deliver).pipe(
         Effect.flatMap((exit) => Deferred.done(receipt, exit)),
-        Effect.andThen(Effect.sync(() => void pending.delete(cancel))),
+        Effect.andThen(
+          Effect.sync(() => {
+            pending.delete(reservation);
+            bytes -= reservation.bytes ?? 0;
+          }),
+        ),
       );
       if (!Queue.offerUnsafe(queue, { kind: "write", deliver: delivery })) return "closed";
-      bytes += size;
-      entries++;
-      pending.add(cancel);
+      if (size === undefined) hasUnmeasured = true;
+      else bytes += size;
+      pending.add(reservation);
       if (!leased) return "await";
       Deferred.doneUnsafe(receipt, Effect.void);
       return "completed";

@@ -86,9 +86,47 @@ test.each(["human", "stdout grant"] as const)(
   },
 );
 
-test.each(["bytes", "entries"] as const)(
-  "prompt overflow at the %s bound keeps one prefix and warns once",
-  async (bound) => {
+test("the reader can await a native live frame without painting into its prompt", async () => {
+  const terminal = createBufferedRendererIO();
+  const duringRead: string[] = [];
+  await runWithRendererHandling(
+    Effect.gen(function* () {
+      const sink = yield* Effect.serviceOption(StreamFrameSink);
+      if (Option.isNone(sink)) throw new Error("Expected a live stream sink.");
+      const service = makeInteractionService({
+        stdin: Object.assign(new PassThrough(), { isTTY: true }),
+        stderr: Object.assign(new PassThrough(), { isTTY: true }),
+        editorRunner: async ({ signal }) => {
+          const chunk = new TextEncoder().encode("native output\n");
+          await Effect.runPromise(sink.value.emit({ _tag: "stdout", kind: "bytes", chunk }), { signal });
+          chunk.fill(0);
+          duringRead.push(terminal.stdout());
+          return { kind: "edited", content: "answer" };
+        },
+      });
+      yield* Effect.scoped(
+        service.promptAll([{ name: "notes", type: "editor", message: "Notes" }], { interactive: true }),
+      ).pipe(Effect.timeout("1 second"));
+      return {};
+    }),
+    {
+      ...options,
+      io: terminal,
+      rendererMode: "plain",
+      resultFormat: "text",
+    },
+  );
+  expect(duringRead).toEqual([""]);
+  expect(terminal.stdout()).toContain("native output\n");
+});
+
+test.each([
+  { bound: "bytes", format: "json" },
+  { bound: "entries", format: "json" },
+  { bound: "bytes", format: "ndjson" },
+] as const)(
+  "prompt overflow at the $bound bound keeps one prefix and warns once in $format",
+  async ({ bound, format }) => {
     const { streamingMode: _live, ...bufferedOptions } = options;
     const terminal = createBufferedRendererIO();
     const question = Promise.withResolvers<void>();
@@ -115,6 +153,7 @@ test.each(["bytes", "entries"] as const)(
       ),
       {
         ...bufferedOptions,
+        resultFormat: format,
         io: {
           ...terminal,
           async writePrompt(chunk) {
@@ -125,7 +164,10 @@ test.each(["bytes", "entries"] as const)(
         },
       },
     );
-    const envelope = JSON.parse(terminal.stdout());
+    const finalFrame = format === "ndjson" ? decodeFrames(terminal.stdout()).at(-1) : undefined;
+    if (format === "ndjson" && finalFrame?._tag !== "result")
+      throw new Error("Missing terminal result frame.");
+    const envelope = finalFrame?._tag === "result" ? finalFrame.envelope : JSON.parse(terminal.stdout());
     expect(envelope.output).toEqual({ chunks: [{ _tag: "stdout", chunk: beforeGap }], truncated: true });
     expect(envelope.warnings.map(({ code }: { code: string }) => code)).toEqual([
       "LANDO_RUN_OUTPUT_TRUNCATED",

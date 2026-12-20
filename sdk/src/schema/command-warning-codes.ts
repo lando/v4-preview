@@ -563,8 +563,10 @@ export const COMMAND_WARNING_CODES = {
     owner: "@lando/engine",
   },
   LANDO_RUN_OUTPUT_TRUNCATED: {
-    summary: "Run output exceeded the buffer available while a prompt was open.",
-    remediation: "Provide answers non-interactively to avoid buffering run output during prompts.",
+    summary:
+      "Run output passed the 1 MiB or 1,024-write buffer limit while a prompt waited for an answer; Lando dropped the rest of this run's output.",
+    remediation:
+      "Answer the prompt sooner, or supply answers with flags or `--yes` so the command does not wait.",
     context: {},
     owner: "@lando/core",
   },

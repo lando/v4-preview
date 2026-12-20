@@ -50,6 +50,7 @@ export const labeledOutputLine = (label: FramedMetadata, line: string, timestamp
 };
 
 interface Channel {
+  readonly provenance: Provenance;
   readonly frame: FramedMetadata;
   readonly live: LiveChannel;
 }
@@ -103,7 +104,7 @@ export const makeStreamFrameSink = Effect.fnUntraced(function* (
     ...(frame.source === undefined ? {} : { source: redactor.redactString(frame.source) }),
   });
 
-  const newChannel = (frame: StreamFrameSinkFrame): Channel => {
+  const newChannel = (provenance: Provenance, frame: StreamFrameSinkFrame): Channel => {
     const common = { payloadValues: values, timeBound };
     let live: LiveChannel;
     if (frame.kind === "record") {
@@ -120,7 +121,7 @@ export const makeStreamFrameSink = Effect.fnUntraced(function* (
       // Interactive text output stays a raw value-only passthrough.
       live = createLiveChannel({ kind: "bytes", redactor: bodyRedactor, raw: true, ...common });
     }
-    return { frame: metadataFor(frame), live };
+    return { provenance, frame: metadataFor(frame), live };
   };
 
   const encodeFrame = (channel: Channel, chunk: string) => {
@@ -218,7 +219,7 @@ export const makeStreamFrameSink = Effect.fnUntraced(function* (
     }
     let channel = channels.get(key);
     if (channel === undefined) {
-      channel = newChannel(frame);
+      channel = newChannel(provenance, frame);
       channels.set(key, channel);
     }
     if (frame.kind === "record") {
@@ -267,11 +268,15 @@ export const makeStreamFrameSink = Effect.fnUntraced(function* (
   });
 
   const sinkFor = (provenance: Provenance) =>
-    StreamFrameSink.of({
-      emit: (frame) => (provenance === "native" ? deliver(emit(provenance, frame)) : emit(provenance, frame)),
-    });
+    StreamFrameSink.of({ emit: (frame) => emit(provenance, frame) });
   return {
     sink: sinkFor("native"),
+    discardNativeTail: serialized(
+      Effect.sync(() => {
+        // The missing suffix may have completed a held value. Do not flush it at finish.
+        for (const [key, channel] of channels) if (channel.provenance === "native") channels.delete(key);
+      }),
+    ),
     runOutput: {
       payload: {
         ...sinkFor("run"),
