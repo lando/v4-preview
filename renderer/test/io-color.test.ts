@@ -128,6 +128,23 @@ test("a terminal keeps its own width over COLUMNS", () => {
   expect(io.terminalColumns).toBe(90);
 });
 
+test("a zero-size terminal reports unknown width and rows, not one column", () => {
+  // Given a PTY that has not been sized yet
+  const zero = () => Object.assign(stream(true, 0), { rows: 0 });
+  // When
+  const io = createStdioRendererIO(zero(), zero(), undefined, {
+    env: { COLUMNS: "120" },
+    colorMode: "always",
+  });
+  const plain = createStdioRendererIO(zero(), zero(), undefined, { env: {} });
+  // Then COLUMNS supplies the width when styled; otherwise width is unknown
+  expect(io.stdoutColumns).toBe(120);
+  expect(io.terminalColumns).toBe(120);
+  expect(io.terminalRows).toBeUndefined();
+  expect(plain.stdoutColumns).toBeUndefined();
+  expect(plain.terminalRows).toBeUndefined();
+});
+
 test("applying a color mode after construction rebuilds native streams", () => {
   // Given
   const io = createStdioRendererIO(pipe(), pipe(), undefined, {

@@ -1,11 +1,5 @@
 import { truncateToWidth } from "../terminal-width.ts";
-import {
-  checkboxOption,
-  checkedIndicesFromDefault,
-  formatWizardBreadcrumbs,
-  isYesDefault,
-  readPromptType,
-} from "./prompt-choice.ts";
+import { checkboxOption, formatWizardBreadcrumbs, isYesDefault, readPromptType } from "./prompt-choice.ts";
 import type {
   KeyEventLike,
   PromptDriverRequestLike,
@@ -353,7 +347,7 @@ const addMultiselectControl = <R extends RendererLike>(
   extraChromeRows: () => number,
 ): PromptDisposer => {
   const choices = request.choices ?? request.prompt.choices ?? [];
-  const checked = checkedIndicesFromDefault(choices, request.initialRaw ?? request.defaultRaw);
+  const checked = new Set(request.selected);
   const buildOptions = (): SelectOptionLike[] =>
     choices.map((choice, index) => checkboxOption(choice, index, checked.has(index)));
   const currentWidth = () => Math.max(10, panelWidth(renderer) - 4);

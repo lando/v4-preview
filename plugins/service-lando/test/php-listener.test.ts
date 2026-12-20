@@ -50,7 +50,7 @@ test.each([
   }
 });
 
-test.each([undefined, 8123])("omits listener and probe for CLI even with port %s", async (port) => {
+test.each([undefined, 8123])("omits listener and probe for CLI even with port %p", async (port) => {
   // Given: a CLI-only service, with or without an authored port.
   const service = Schema.decodeUnknownSync(ServiceConfig)({
     type: "php:8.3",

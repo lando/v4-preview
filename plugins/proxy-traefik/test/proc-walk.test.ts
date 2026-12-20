@@ -52,7 +52,7 @@ test.each([
   [99, false],
   [100, true],
   [101, true],
-] as const)("deadline comparison at %i respects the inclusive boundary", (now, expected) => {
+] as const)("deadline comparison at %d respects the inclusive boundary", (now, expected) => {
   // Given: an injected clock and a fixed deadline.
   const walk = { ...systemProcWalk, now: () => now };
   // When

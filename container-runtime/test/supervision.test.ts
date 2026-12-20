@@ -16,7 +16,7 @@ test.each([
   ["observed", "on-failure", "exited", 0, "not-expected"],
   ["observed", "on-failure", "exited", undefined, "unknown"],
 ] as const)(
-  "decides restart from %s %s in state %s with code %s",
+  "decides restart from %s %p in state %s with code %p",
   (source, policy, state, exitCode, expected) => {
     const input =
       source === "observed"

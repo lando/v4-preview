@@ -281,7 +281,7 @@ describe("openBuildStepOutput", () => {
     });
   });
 
-  test.each([10, 300])("bounds the tail with %i-character line prefixes", async (width) => {
+  test.each([10, 300])("bounds the tail with %d-character line prefixes", async (width) => {
     await withTempRoots(async (root) => {
       // Given more output than the tail retains.
       const publisher = makePublisher();

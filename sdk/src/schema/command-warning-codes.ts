@@ -562,6 +562,14 @@ export const COMMAND_WARNING_CODES = {
     },
     owner: "@lando/engine",
   },
+  LANDO_RUN_OUTPUT_TRUNCATED: {
+    summary:
+      "Run output passed the 1 MiB or 1,024-write buffer limit while a prompt waited for an answer; Lando dropped the rest of this run's output.",
+    remediation:
+      "Answer the prompt sooner, or supply answers with flags or `--yes` so the command does not wait.",
+    context: {},
+    owner: "@lando/core",
+  },
   LANDO_SCRATCH_CLEANUP_FAILED: {
     summary: "Lando could not clean up a scoped scratch app when its session closed.",
     remediation: "Follow the scratch cleanup diagnostic.",

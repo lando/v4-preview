@@ -87,7 +87,7 @@ describe("LocalStack DNS listener", () => {
 });
 
 describe("Solr stop listener", () => {
-  test.each([1, 999, 1000])("rejects invalid derived STOP_PORT when port is %i", async (port) => {
+  test.each([1, 999, 1000])("rejects invalid derived STOP_PORT when port is %d", async (port) => {
     // Given / When / Then
     await expect(plan({ type: "solr", port })).rejects.toMatchObject({
       issues: [
@@ -100,14 +100,14 @@ describe("Solr stop listener", () => {
     });
   });
 
-  test.each([1001, 7983, 65535])("allows a valid derived stop port when primary is %i", async (port) => {
+  test.each([1001, 7983, 65535])("allows a valid derived stop port when primary is %d", async (port) => {
     // Given / When
     const result = await plan({ type: "solr", port });
     // Then
     expect(result.command).toEqual(["solr-foreground", "-p", String(port)]);
   });
 
-  test.each([80, 999, 1000])("allows low primary %i with an explicit valid stop port", async (port) => {
+  test.each([80, 999, 1000])("allows low primary %d with an explicit valid stop port", async (port) => {
     // Given / When
     const result = await plan({ type: "solr", port, environment: { STOP_PORT: "18000" } });
     // Then

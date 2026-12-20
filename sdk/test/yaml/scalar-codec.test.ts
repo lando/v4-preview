@@ -122,7 +122,7 @@ test.each([
 });
 
 test.each([1e-7, 1e-6, 1e20, 1e21, Number.MAX_VALUE, Number.MIN_VALUE, -0, 0.1 + 0.2])(
-  "writes %s as finite round-tripping decimal",
+  "writes %p as finite round-tripping decimal",
   (value) => {
     const text = decimalNumberText(value);
     expect(text).toMatch(/^-?\d+(?:\.\d+)?$/);
@@ -135,7 +135,7 @@ test.each([
   [1e21, "1000000000000000000000"],
   [-0, "0"],
   [1.5, "1.5"],
-] as const)("renders runtime number %s as decimal text", (value, expected) => {
+] as const)("renders runtime number %p as decimal text", (value, expected) => {
   expect(numberText(value)).toBe(expected);
 });
 

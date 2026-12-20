@@ -51,7 +51,7 @@ test("rejects malformed uninstall safety evidence", () => {
   expect(check).toThrow();
 });
 
-test.each([0, 1, 2, 3])("refuses pre-existing runtime resources from query %i", async (foreignIndex) => {
+test.each([0, 1, 2, 3])("refuses pre-existing runtime resources from query %d", async (foreignIndex) => {
   // Given one protected resource family is nonempty.
   let index = 0;
   const calls: string[][] = [];

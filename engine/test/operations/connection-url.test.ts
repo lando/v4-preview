@@ -23,7 +23,7 @@ test.each([
   ["Web.EXAMPLE.test", "https", 443, undefined, "web.example.test", "https://web.example.test"],
   ["127.0.0.1", "http", 80, undefined, "127.0.0.1", "http://127.0.0.1"],
 ] as const)(
-  "projects the route address for %s on %s/%s with prefix %s",
+  "projects the route address for %p on %p/%p with prefix %p",
   (hostname, protocol, port, pathPrefix, host, url) => {
     const address = routeAddress(route(hostname, pathPrefix), protocol, port);
     const expected = { host, protocol, port, pathPrefix: pathPrefix ?? "" };

@@ -466,7 +466,7 @@ describe("config write verbs", () => {
   test.each([
     ["app", true],
     [42, true],
-  ])("repairs the target despite pre-existing unrelated issues (%s)", async (name, succeeds) => {
+  ])("repairs the target despite pre-existing unrelated issues (%p)", async (name, succeeds) => {
     // Given
     const { io } = fixture();
     // When

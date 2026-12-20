@@ -240,7 +240,7 @@ for (const [operation, readLayers] of [
   ["acquire", acquireLandofileRootLayers],
   ["inspect", inspectLandofileRootLayers],
 ] as const) {
-  test.each([1, 2])(`${operation} rejects mixed layers after %i interleaved commit(s)`, async (commits) => {
+  test.each([1, 2])(`${operation} rejects mixed layers after %d interleaved commit(s)`, async (commits) => {
     await withApp(async (root) => {
       const options = batchOptions(root);
       const batches = makeManagedFileBatches(options);

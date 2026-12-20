@@ -44,6 +44,11 @@ func dispatch(argv0 string, args []string, streams helperIO) int {
 	}
 	if len(args) > 0 {
 		switch args[0] {
+		case "checkpoint-export-serve", "checkpoint-export-client":
+			if len(args) != 1 {
+				return 64
+			}
+			return runCheckpointExport(args[0], streams)
 		case "exec-run":
 			return runExecRun(args[1:], streams)
 		case "service-run":

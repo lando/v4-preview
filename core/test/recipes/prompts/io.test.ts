@@ -12,21 +12,23 @@ const expectReleased = (stream: PassThrough): void => {
 };
 
 describe("createLineReader", () => {
-  test("returns sequential buffered-ahead lines from one chunk", async () => {
+  test("returns sequential buffered-ahead lines, including a blank, before EOF", async () => {
     // Given
     const stream = new PassThrough();
     const reader = createLineReader(stream);
-    stream.end("first\nsecond\n");
+    stream.end("first\nsecond\n\n");
 
     // When
     const first = await reader.readLine();
     const second = await reader.readLine();
     const third = await reader.readLine();
+    const eof = await reader.readLine();
 
     // Then
     expect(first).toBe("first");
     expect(second).toBe("second");
     expect(third).toBe("");
+    expect(eof).toBeUndefined();
     expectReleased(stream);
   });
 
@@ -142,7 +144,7 @@ describe("createStdioPromptIO on a terminal", () => {
     return { io, stdin, rawModes };
   };
   const ask = (io: ReturnType<typeof terminal>["io"], kinds: ReadonlyArray<"text" | "secret">) =>
-    kinds.reduce<Promise<string[]>>(
+    kinds.reduce<Promise<(string | undefined)[]>>(
       async (answers, kind) => [...(await answers), await io.readLine({ secret: kind === "secret" })],
       Promise.resolve([]),
     );

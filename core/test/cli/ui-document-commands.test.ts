@@ -75,13 +75,13 @@ import { renderStorageListResult } from "../../src/cli/commands/storage.ts";
 import { renderStoragePruneResult } from "../../src/cli/commands/storage-prune.ts";
 import { presentEventCommandResult } from "../../src/cli/event-command-presentation.ts";
 import { renderBuiltInHumanResult } from "../../src/cli/human-result-render.ts";
-import { withRedactedRenderer } from "../../src/cli/redacted-renderer.ts";
 import {
   type RenderContext,
   renderDocumentOrText,
   runWithRendererHandling,
   uiDocumentResult,
 } from "../../src/cli/renderer-boundary.ts";
+import { withRunOutput } from "../../src/cli/run-output.ts";
 import { makeTerminalCommitter } from "../../src/cli/terminal-document.ts";
 import { CliInvocation } from "../../src/runtime/invocation-context.ts";
 import { renderedText } from "../_support/rendered-text.ts";
@@ -1165,7 +1165,7 @@ describe("Renderer.output.document before-paint redaction for plugin commands", 
     });
 
     await Effect.runPromise(
-      withRedactedRenderer(
+      withRunOutput(
         Effect.flatMap(Renderer, (svc) => svc.output.document(doc)),
         { redactionTokens: [secret] },
       ).pipe(
@@ -1195,7 +1195,7 @@ describe("Renderer.output.document before-paint redaction for plugin commands", 
     const doc = uiDocument({ title: "Job list", tone: "ok" });
 
     await Effect.runPromise(
-      withRedactedRenderer(
+      withRunOutput(
         Effect.flatMap(Renderer, (svc) => svc.output.document(doc, { plain: `job line ${secret}` })),
         { redactionTokens: [secret] },
       ).pipe(

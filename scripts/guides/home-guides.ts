@@ -14,7 +14,6 @@ import type { HomeGuideEntry } from "./home-guide-registry.ts";
  *   service guides do not check the listener, healthcheck, config or readiness.
  * - `lando run --help`: covers the command spec, not the operation or input parser.
  * - 1Password: the guide inspects config without accessing the store.
- * - `lando shell`: the guide runs `lando config`.
  * - The GitHub Actions scheduler, hashFiles, and action-source modules and
  *   `sqlite-recovery-failure.ts`: no guide scenario exercises them.
  *
@@ -134,6 +133,18 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     feature: "cli-poweroff",
     guide: "docs/guides/cli/poweroff.mdx",
     sources: ["core/src/cli/command-specs/apps.ts"],
+  },
+  {
+    feature: "cli-shell-host-output",
+    guide: "docs/guides/tooling/lando-shell.mdx",
+    sources: [
+      "core/src/cli/host-shell-terminal.ts",
+      "engine/src/services/host-shell-line.ts",
+      "engine/src/services/host-shell-output.ts",
+      "engine/src/services/host-shell-redaction.ts",
+      "engine/src/services/host-shell-repl-protocol.ts",
+      "engine/src/services/host-shell-repl.ts",
+    ],
   },
   {
     feature: "cli-shellenv",
@@ -537,6 +548,8 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
       "core/src/cli/commands/plugin-build.ts",
       "core/src/cli/commands/plugin-publish.ts",
       "core/src/cli/commands/plugin-test.ts",
+      "core/src/cli/run-output-machine.ts",
+      "core/src/cli/run-output.ts",
       "core/src/plugins/authoring-kit/catalog.ts",
       "core/src/plugins/authoring-kit/closure.ts",
       "core/src/plugins/authoring-kit/dependencies.ts",

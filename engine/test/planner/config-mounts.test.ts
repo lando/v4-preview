@@ -73,7 +73,7 @@ const withApp = async <A>(
 };
 
 test.each([undefined, "0440", 0o640])(
-  "configs compile default targets and mode %s into strict authored binds",
+  "configs compile default targets and mode %p into strict authored binds",
   async (mode) => {
     await withApp(
       { configs: [{ source: "first", ...(mode === undefined ? {} : { mode }) }] },
@@ -184,7 +184,7 @@ test("config grants retain service capability gating before provider action", as
 });
 
 test.each(["garbage", "0888", -1, 0o10000, 1.5])(
-  "invalid config mode %s fails lint and planning",
+  "invalid config mode %p fails lint and planning",
   async (mode) => {
     await withApp({ configs: [{ source: "first", mode }] }, async ({ plan, lint }) => {
       await expect(plan()).rejects.toMatchObject({ _tag: "LandofileValidationError" });

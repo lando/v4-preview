@@ -17,7 +17,9 @@ export const missingAnswer = (prompt: RecipePrompt): RecipeMissingAnswerError =>
   new RecipeMissingAnswerError({
     message: `Missing required answer for prompt "${prompt.name}".`,
     promptName: prompt.name,
-    remediation: `Provide it via --answer ${prompt.name}=<value> or add a default to the recipe.`,
+    remediation: `Provide it via --answer ${prompt.name}=<value> or --answers <file>.${
+      prompt.default === undefined ? "" : " Use --yes to accept defaults without prompting."
+    }`,
   });
 
 export const validationFail = (

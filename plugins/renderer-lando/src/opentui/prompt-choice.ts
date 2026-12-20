@@ -5,13 +5,6 @@ import type {
   SelectOptionLike,
 } from "./prompt-driver-types.ts";
 
-const choiceValue = (choice: unknown): unknown => {
-  if (choice !== null && typeof choice === "object" && "value" in choice) {
-    return (choice as { value?: unknown }).value;
-  }
-  return choice;
-};
-
 export const choiceLabel = (choice: unknown): string => {
   if (choice !== null && typeof choice === "object") {
     const record = choice as { label?: unknown; name?: unknown; value?: unknown; description?: unknown };
@@ -27,32 +20,6 @@ export const choiceDescription = (choice: unknown): string | undefined => {
     return description === undefined ? undefined : String(description);
   }
   return undefined;
-};
-
-// Exact value or label match wins before the 1-based index fallback, so a numeric-valued choice matches its literal value.
-const resolveTokenIndex = (choices: ReadonlyArray<unknown>, token: string): number | undefined => {
-  const trimmed = token.trim();
-  if (trimmed === "") return undefined;
-  const byValueOrLabel = choices.findIndex(
-    (choice) => String(choiceValue(choice)) === trimmed || choiceLabel(choice) === trimmed,
-  );
-  if (byValueOrLabel >= 0) return byValueOrLabel;
-  if (/^\d+$/.test(trimmed)) {
-    const index = Number(trimmed) - 1;
-    if (index >= 0 && index < choices.length) return index;
-  }
-  return undefined;
-};
-
-export const selectedChoiceIndex = (
-  choices: ReadonlyArray<unknown>,
-  defaultRaw: string | undefined,
-  omittable = false,
-): number => {
-  if (defaultRaw === undefined) return 0;
-  const matched = resolveTokenIndex(choices, defaultRaw);
-  if (matched === undefined) return 0;
-  return omittable ? matched + 1 : matched;
 };
 
 export const isYesDefault = (defaultRaw: string | undefined): boolean =>
@@ -92,19 +59,6 @@ export const formatWizardBreadcrumbs = (
   }
   if (kept.length > 0) return `${prefix}${kept.join(" · ")}`;
   return truncateToWidth(parts[parts.length - 1] as string, width);
-};
-
-export const checkedIndicesFromDefault = (
-  choices: ReadonlyArray<unknown>,
-  defaultRaw: string | undefined,
-): Set<number> => {
-  const checked = new Set<number>();
-  if (defaultRaw === undefined) return checked;
-  for (const token of defaultRaw.split(",")) {
-    const index = resolveTokenIndex(choices, token);
-    if (index !== undefined) checked.add(index);
-  }
-  return checked;
 };
 
 export const checkboxOption = (choice: unknown, index: number, checked: boolean): SelectOptionLike => ({

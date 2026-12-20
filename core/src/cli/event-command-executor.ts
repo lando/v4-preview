@@ -26,7 +26,7 @@ import { makeNestedCommandInvocation, runCommandLifecycle } from "./command-life
 import { validateEventCommandInput } from "./event-command-input";
 import { presentEventCommandResult } from "./event-command-presentation";
 import { resolveEventCommandTarget } from "./event-command-target";
-import { withRedactedRenderer } from "./redacted-renderer";
+import { withRunOutput } from "./run-output";
 import { embeddingExemptErrorForMeta, notImplementedErrorForMeta } from "./spec/command-spec";
 
 const silentRenderer = Renderer.of({
@@ -68,6 +68,7 @@ const mergeExecutorContext = (
   const merged = Context.merge(runtimeContext, callerContext);
   const runtimeRenderer = Context.getOrUndefined(runtimeContext, Renderer);
   if (runtimeRenderer !== undefined && !isLibraryRenderer(runtimeRenderer)) {
+    // Restore the base renderer, not the caller's separate run-output owner reference.
     return Context.add(merged, Renderer, runtimeRenderer);
   }
   return merged;
@@ -236,7 +237,7 @@ export const makeEventCommandExecutor = (
                 Effect.ensuring(streamOwner.finish()),
               );
         const redactionTokens = shellRedaction.substring;
-        const command = withRedactedRenderer(streamingCommand, { redactionTokens }).pipe(
+        const command = (suppressOutput ? streamingCommand : withRunOutput(streamingCommand)).pipe(
           Effect.provideService(Renderer, renderer),
         );
         const redactedCommand = withShellRedactionTokens(shellRedaction, command);

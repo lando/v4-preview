@@ -1,6 +1,6 @@
 import { rankFuzzy } from "@lando/sdk/fuzzy";
 
-import { choiceLabel, selectedChoiceIndex } from "./prompt-choice.ts";
+import { choiceLabel } from "./prompt-choice.ts";
 import type { SelectOptionLike } from "./prompt-driver-types.ts";
 
 export type SelectFilterState = {
@@ -13,7 +13,7 @@ export type SelectFilterState = {
 
 export const createSelectFilterState = (
   choices: readonly unknown[],
-  defaultRaw: string | undefined,
+  selected: number | undefined,
   omittable = false,
 ): SelectFilterState => {
   const mapped = choices.map((choice, index) => ({
@@ -24,7 +24,8 @@ export const createSelectFilterState = (
   const catalog = omittable
     ? [{ name: "Skip (leave unset)", description: "", value: "" }, ...mapped]
     : mapped;
-  const selectedIndex = selectedChoiceIndex(choices, defaultRaw, omittable);
+  // The skip row comes first, so it is the starting row when nothing is selected.
+  const selectedIndex = selected === undefined ? 0 : omittable ? selected + 1 : selected;
   return { catalog, options: catalog, query: "", selectedIndex, catalogHighlight: selectedIndex };
 };
 

@@ -5,7 +5,7 @@ import { renderInitReview } from "../../src/cli/commands/init-review";
 import { projectInitReviewRoutes } from "../../src/cli/commands/init-review-routes";
 import { reviewWith } from "./init-review-fixtures";
 
-test.each([80, 120])("wraps diagnostic prose to %i columns without losing its fields", (columns) => {
+test.each([80, 120])("wraps diagnostic prose to %d columns without losing its fields", (columns) => {
   // Given long diagnostic prose at the terminal width.
   const diagnostic = Schema.decodeUnknownSync(ConfigTranslateDiagnostic)({
     kind: "needs-review",

@@ -129,7 +129,7 @@ test("bootstrap writes binary chunks exactly and joins provider cleanup before r
     expect(containerHelperBuildArtifacts(await readFile(path)).get(entries[0][0])).toEqual(entries[0][1]);
   }));
 
-test.each([undefined, 1])("bootstrap rejects unproven or failing terminal status %s", (exitCode) =>
+test.each([undefined, 1])("bootstrap rejects unproven or failing terminal status %p", (exitCode) =>
   withRoot(async (root) => {
     const chunks: ExecChunk[] = [
       { kind: "stdout", chunk: encoder.encode(archive(entries).toString("base64")) },

@@ -1,10 +1,13 @@
 import { expect, test } from "bun:test";
+import { PassThrough } from "node:stream";
 import * as LandoEventService from "@lando/engine/services/event-service";
 import { createBufferedRendererIO } from "@lando/renderer/io";
 import { StreamFrame } from "@lando/sdk/schema";
-import { EventService, StreamFrameSink, collectExecStream } from "@lando/sdk/services";
-import { Effect, Layer, Option, Schema, Stream } from "effect";
+import { EventService, Renderer, StreamFrameSink, collectExecStream } from "@lando/sdk/services";
+import { Effect, Fiber, Layer, Option, Schema, Stream } from "effect";
 import { runWithRendererHandling } from "../../src/cli/renderer-boundary";
+import { withRunOutput } from "../../src/cli/run-output";
+import { makeInteractionService } from "../../src/interaction/service";
 
 const timestamp = "2026-10-30T00:00:00.000Z";
 const decodeFrame = (line: string) => Schema.decodeUnknownSync(StreamFrame)(JSON.parse(line));
@@ -24,6 +27,154 @@ const options = {
   formatError: ({ error }: { readonly error: unknown }) => String(error),
   setExitCode: () => undefined,
 } as const;
+
+test.each(["human", "stdout grant"] as const)(
+  "live output waits for the prompt on the %s route",
+  async (route) => {
+    const question = Promise.withResolvers<void>();
+    const stdin = new PassThrough();
+    const terminal = createBufferedRendererIO();
+    const service = makeInteractionService({ stdin });
+    let beforeAnswer = "";
+    const io = {
+      ...terminal,
+      async writePrompt(chunk: string): Promise<true> {
+        terminal.writeStderr(chunk);
+        question.resolve();
+        return true;
+      },
+    };
+    const visible = () => terminal.stdout() + terminal.stderr();
+    await runWithRendererHandling(
+      withRunOutput(
+        Effect.gen(function* () {
+          const ask = yield* Effect.forkChild(
+            service.promptAll([{ name: "name", type: "text", message: "Name" }], { interactive: true }),
+          );
+          yield* Effect.promise(() => question.promise);
+          const frame = yield* Effect.forkChild(emitOutput(), { startImmediately: true });
+          if (route === "stdout grant")
+            yield* (yield* EventService).publish({
+              _tag: "message.info",
+              body: "background event",
+              timestamp,
+            });
+          yield* Effect.yieldNow;
+          beforeAnswer = visible();
+          stdin.write("typed\n");
+          yield* Fiber.join(ask);
+          yield* Fiber.join(frame);
+          return {};
+        }),
+      ),
+      {
+        ...options,
+        rendererMode: "plain",
+        resultFormat: route === "human" ? "text" : "json",
+        payloadStdout: route === "stdout grant",
+        io,
+      },
+    );
+    expect(beforeAnswer).toBe("Name: ");
+    if (route === "stdout grant") {
+      expect(terminal.stdout()).toBe("");
+      const frames = decodeFrames(terminal.stderr().slice("Name: ".length));
+      expect(frames).toContainEqual({ _tag: "stdout", chunk: "out\n" });
+      expect(frames).toContainEqual(expect.objectContaining({ _tag: "event", event: "message.info" }));
+    } else {
+      expect(visible()).toContain("out");
+    }
+  },
+);
+
+test("the reader can await a native live frame without painting into its prompt", async () => {
+  const terminal = createBufferedRendererIO();
+  const duringRead: string[] = [];
+  await runWithRendererHandling(
+    Effect.gen(function* () {
+      const sink = yield* Effect.serviceOption(StreamFrameSink);
+      if (Option.isNone(sink)) throw new Error("Expected a live stream sink.");
+      const service = makeInteractionService({
+        stdin: Object.assign(new PassThrough(), { isTTY: true }),
+        stderr: Object.assign(new PassThrough(), { isTTY: true }),
+        editorRunner: async ({ signal }) => {
+          const chunk = new TextEncoder().encode("native output\n");
+          await Effect.runPromise(sink.value.emit({ _tag: "stdout", kind: "bytes", chunk }), { signal });
+          chunk.fill(0);
+          duringRead.push(terminal.stdout());
+          return { kind: "edited", content: "answer" };
+        },
+      });
+      yield* Effect.scoped(
+        service.promptAll([{ name: "notes", type: "editor", message: "Notes" }], { interactive: true }),
+      ).pipe(Effect.timeout("1 second"));
+      return {};
+    }),
+    {
+      ...options,
+      io: terminal,
+      rendererMode: "plain",
+      resultFormat: "text",
+    },
+  );
+  expect(duringRead).toEqual([""]);
+  expect(terminal.stdout()).toContain("native output\n");
+});
+
+test.each([
+  { bound: "bytes", format: "json" },
+  { bound: "entries", format: "json" },
+  { bound: "bytes", format: "ndjson" },
+] as const)(
+  "prompt overflow at the $bound bound keeps one prefix and warns once in $format",
+  async ({ bound, format }) => {
+    const { streamingMode: _live, ...bufferedOptions } = options;
+    const terminal = createBufferedRendererIO();
+    const question = Promise.withResolvers<void>();
+    const stdin = new PassThrough();
+    const service = makeInteractionService({ stdin });
+    const beforeGap = "kept\n";
+    await runWithRendererHandling(
+      withRunOutput(
+        Effect.gen(function* () {
+          const { output } = yield* Renderer;
+          const ask = yield* Effect.forkChild(
+            service.promptAll([{ name: "name", type: "text", message: "Name" }], { interactive: true }),
+          );
+          yield* Effect.promise(() => question.promise);
+          if (bound === "entries") for (let entry = 0; entry < 1023; entry++) yield* output.stdout("");
+          yield* output.stdout(beforeGap);
+          yield* output.stderr(bound === "bytes" ? new Uint8Array(1024 * 1024) : "past the limit\n");
+          yield* output.stdout("during the gap\n");
+          stdin.write("typed\n");
+          yield* Fiber.join(ask);
+          yield* output.stdout("after release\n");
+          return {};
+        }),
+      ),
+      {
+        ...bufferedOptions,
+        resultFormat: format,
+        io: {
+          ...terminal,
+          async writePrompt(chunk) {
+            terminal.writeStderr(chunk);
+            question.resolve();
+            return true;
+          },
+        },
+      },
+    );
+    const finalFrame = format === "ndjson" ? decodeFrames(terminal.stdout()).at(-1) : undefined;
+    if (format === "ndjson" && finalFrame?._tag !== "result")
+      throw new Error("Missing terminal result frame.");
+    const envelope = finalFrame?._tag === "result" ? finalFrame.envelope : JSON.parse(terminal.stdout());
+    expect(envelope.output).toEqual({ chunks: [{ _tag: "stdout", chunk: beforeGap }], truncated: true });
+    expect(envelope.warnings.map(({ code }: { code: string }) => code)).toEqual([
+      "LANDO_RUN_OUTPUT_TRUNCATED",
+    ]);
+  },
+);
 
 test("live JSON frames published messages in order and retains warnings in the last result", async () => {
   // Given

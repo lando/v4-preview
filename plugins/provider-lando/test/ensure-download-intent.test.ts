@@ -15,7 +15,7 @@ test.each([
   ["start", false, 1],
   ["setup", true, 3],
 ] as const)(
-  "provider ensure invoked during %s uses %s acquisition intent and %s attempts",
+  "provider ensure invoked during %s uses %p acquisition intent and %p attempts",
   async (_command, enabled, attempts) => {
     const root = await mkdtemp(join(tmpdir(), "lando-ensure-intent-"));
     try {
