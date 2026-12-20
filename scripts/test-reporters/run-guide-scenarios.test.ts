@@ -629,6 +629,35 @@ test("--include-changed validates flag pairing and SHA env vars and includes aff
     expect(warnings[0]).toContain("bun run ci-defer <PR>");
     expect(warnings[0]).toContain("docs/contributing/ci.md#request-live-guides-before-review");
 
+    // A PR-CI run that defers only a nightly-only scenario points to nightly, not live guides.
+    const nightlyNotices: string[] = [];
+    const nightlySummary = join(root, "nightly-summary.md");
+    const nightlyOnly = await expandGuideSelection(
+      ["--smoke-e2e", INCLUDE_CHANGED_FLAG],
+      root,
+      { ...env, GITHUB_STEP_SUMMARY: nightlySummary },
+      {
+        entries: entries.filter((entry) => entry.feature === "bun-shell-scripts"),
+        onNotice: (line) => nightlyNotices.push(line),
+      },
+    );
+    expect(nightlyOnly).toEqual([
+      `./${smokeA}`,
+      `./${smokeB}`,
+      `./${laravel}`,
+      `./${statamic}`,
+      "--test-name-pattern=@smoke.*\\[e2e\\]",
+    ]);
+    const nightlyWarnings = nightlyNotices.filter((line) =>
+      line.startsWith("::warning title=guide-e2e-changed::"),
+    );
+    expect(nightlyWarnings).toHaveLength(1);
+    expect(nightlyWarnings[0]).toContain(bunShellCurl);
+    expect(nightlyWarnings[0]).not.toContain("bun run ci-defer");
+    const nightlySummaryText = await readFile(nightlySummary, "utf8");
+    expect(nightlySummaryText).toContain(bunShellCurl);
+    expect(nightlySummaryText).not.toContain("bun run ci-defer");
+
     // Sharding places the extra file in exactly one shard, widening only that shard's pattern,
     // and reports global deferrals only on shard 1.
     const shard1Notices: string[] = [];

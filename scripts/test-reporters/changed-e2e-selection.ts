@@ -97,9 +97,9 @@ export const collectChangedNonSmokeE2eFiles = async (
 
   if (reportDeferrals && deferred.size > 0) {
     const entries = [...deferred];
-    const guidance = includeDeferred
-      ? ""
-      : " Request live guides on a draft to run scenarios deferred by the timeout or count cap before merge: `bun run ci-defer <PR>`, see docs/contributing/ci.md#request-live-guides-before-review.";
+    const guidance = entries.some(([, { kind }]) => kind === "cap")
+      ? " Request live guides on a draft to run scenarios deferred by the timeout or count cap before merge: `bun run ci-defer <PR>`, see docs/contributing/ci.md#request-live-guides-before-review."
+      : "";
     options.onNotice?.(
       `::warning title=guide-e2e-changed::Deferring ${deferred.size} changed non-@smoke [e2e] scenario(s) to nightly: ${entries.map(([file, { reason }]) => `${file} (${reason})`).join(", ")}.${guidance}`,
     );
