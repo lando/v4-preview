@@ -1,7 +1,7 @@
-import { realpathSync } from "node:fs";
+import { realpathSync, statSync } from "node:fs";
 import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chmodTreeUserWritable } from "@lando/engine/operations/uninstall-runtime-dir";
 import * as BunFileSystem from "@lando/engine/services/file-system";
@@ -113,6 +113,8 @@ export interface ScenarioRunResult {
 export interface ScenarioRunOptions {
   /** Prompt answers keyed by prompt name. */
   readonly answers?: Readonly<Record<string, string>>;
+  /** Enter a scenario-local directory after a successful command such as create. */
+  readonly enter?: string;
   /** Hard timeout for a compiled CLI child. */
   readonly timeoutMs?: number;
   /**
@@ -566,6 +568,7 @@ const appendInitAnswers = (
 
 type ArgvRunner = (
   args: ReadonlyArray<string>,
+  cwd: string,
   options?: ScenarioRunOptions,
 ) => Effect.Effect<ScenarioRunResult, unknown>;
 
@@ -647,7 +650,7 @@ const invokeRealCli = async (
   options: ScenarioRunOptions | undefined,
   events: LandoEvent[],
   provider: ReturnType<typeof makeScenarioProvider>,
-  getWorkingDirectory: () => string,
+  cwd: string,
   setWorkingDirectory: (path: string) => void,
   env: Readonly<Record<string, string | undefined>>,
   signal: AbortSignal,
@@ -656,7 +659,6 @@ const invokeRealCli = async (
   // Scenario commands read an empty stdin, never the test runner's.
   const io = createBufferedRendererIO({ stdin: "" });
   let exitCode = 0;
-  const cwd = getWorkingDirectory();
   const runEvents: LandoEvent[] = [];
   const context = {
     cwd,
@@ -727,14 +729,13 @@ const withRunEnv = (
 
 const createScenarioRunCli = (
   events: LandoEvent[],
-  getWorkingDirectory: () => string,
   setWorkingDirectory: (path: string) => void,
   env: Readonly<Record<string, string | undefined>>,
   faults: ScenarioProps["faults"],
   observeAuthoring?: (evidence: AuthoringEvidence) => void,
 ): ArgvRunner => {
   const provider = makeScenarioProvider(faults);
-  return (command, options) =>
+  return (command, cwd, options) =>
     runInterruptibleCli((signal) => {
       const args = appendInitAnswers(command, options?.answers);
       return invokeRealCli(
@@ -742,7 +743,7 @@ const createScenarioRunCli = (
         options,
         events,
         provider,
-        getWorkingDirectory,
+        cwd,
         setWorkingDirectory,
         withRunEnv(env, options?.env),
         signal,
@@ -761,11 +762,10 @@ const compiledLauncher = async (env: Readonly<Record<string, string | undefined>
 
 const createE2eRunCli =
   (
-    getWorkingDirectory: () => string,
     setWorkingDirectory: (path: string) => void,
     env: Readonly<Record<string, string | undefined>>,
   ): ArgvRunner =>
-  (command, options) =>
+  (command, cwd, options) =>
     runInterruptibleCli(async (signal) => {
       const args = appendInitAnswers(command, options?.answers);
       const runEnv = withRunEnv(env, options?.env);
@@ -780,7 +780,6 @@ const createE2eRunCli =
         } satisfies ScenarioRunResult;
       }
 
-      const cwd = getWorkingDirectory();
       const proc = Bun.spawn({
         ...scenarioChild([binary, ...args], { cwd, env: runEnv, mode: "compiled" }),
         signal,
@@ -808,26 +807,19 @@ const createE2eRunCli =
 const selectRunner = (
   runnerKind: ScenarioRunnerKind,
   events: LandoEvent[],
-  getWorkingDirectory: () => string,
   setWorkingDirectory: (path: string) => void,
   env: Readonly<Record<string, string | undefined>>,
   faults: ScenarioProps["faults"],
   observeAuthoring?: (evidence: AuthoringEvidence) => void,
 ): ArgvRunner => {
-  if (runnerKind === "e2e") return createE2eRunCli(getWorkingDirectory, setWorkingDirectory, env);
-  return createScenarioRunCli(
-    events,
-    getWorkingDirectory,
-    setWorkingDirectory,
-    env,
-    faults,
-    observeAuthoring,
-  );
+  if (runnerKind === "e2e") return createE2eRunCli(setWorkingDirectory, env);
+  return createScenarioRunCli(events, setWorkingDirectory, env, faults, observeAuthoring);
 };
 
 const createRunCli = (
   events: LandoEvent[],
   appendFrame: (frame: ScenarioTranscriptFrame) => void,
+  testDir: string,
   getWorkingDirectory: () => string,
   setWorkingDirectory: (path: string) => void,
   runnerKind: ScenarioRunnerKind,
@@ -868,16 +860,8 @@ const createRunCli = (
         };
   const runner: ArgvRunner =
     override === undefined
-      ? selectRunner(
-          runnerKind,
-          events,
-          getWorkingDirectory,
-          setWorkingDirectory,
-          env,
-          faults,
-          observeAuthoring,
-        )
-      : (args, options) => Effect.tryPromise(() => override(args, options));
+      ? selectRunner(runnerKind, events, setWorkingDirectory, env, faults, observeAuthoring)
+      : (args, _cwd, options) => Effect.tryPromise(() => override(args, options));
 
   return Effect.fn("ScenarioContext.runCli")(function* (command, options) {
     const started = yield* Clock.currentTimeMillis;
@@ -888,7 +872,8 @@ const createRunCli = (
         traceIO.writeStderr(`authoring-step case=${authoringCase} step=${stepNumber} start\n`);
       });
     }
-    const result = yield* runner(args, options);
+    const cwd = getWorkingDirectory();
+    const result = yield* runner(args, cwd, resolveWorkspaceEnv(testDir, options));
     const durationMs = Math.max(0, (yield* Clock.currentTimeMillis) - started);
     yield* Effect.sync(() => {
       if (traceIO !== undefined) {
@@ -904,6 +889,18 @@ const createRunCli = (
         exit: result.exitCode,
         durationMs,
       });
+      const enter = options?.enter;
+      if (result.exitCode === 0 && enter !== undefined) {
+        const target = resolve(cwd, enter);
+        if (isAbsolute(enter) || !isPathWithin(testDir, target)) {
+          throw new Error("Guide Run enter requires a relative path inside the scenario workspace.");
+        }
+        const directory = realpathSync(target);
+        if (!isPathWithin(testDir, directory) || !statSync(directory).isDirectory()) {
+          throw new Error("Guide Run enter requires a directory inside the scenario workspace.");
+        }
+        setWorkingDirectory(directory);
+      }
     });
     return result;
   });
@@ -1021,6 +1018,7 @@ const makeScenarioContext = (
   const runCli = createRunCli(
     events,
     appendFrame,
+    testDir,
     getWorkingDirectory,
     setWorkingDirectory,
     runnerKind,
@@ -1037,7 +1035,7 @@ const makeScenarioContext = (
     runtime,
     vars: new Map(options.vars ?? []),
     capture: makeScenarioCapture(),
-    runCli: (command, runOptions) => runCli(command, resolveWorkspaceEnv(testDir, runOptions)),
+    runCli,
     startCli: Effect.fn("ScenarioContext.startCli")(function* (command, startOptions) {
       const args = yield* parseCommand(command);
       let launcher: readonly string[];

@@ -182,6 +182,7 @@ export const RunProps = Schema.Union([
     answers: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
     expectExit: Schema.optionalKey(Schema.Number.pipe(Schema.check(Schema.isInt()))),
     capture: Schema.optionalKey(runCapture),
+    enter: Schema.optionalKey(Schema.String),
     env: Schema.optionalKey(stepEnv),
   }),
   Schema.Struct({

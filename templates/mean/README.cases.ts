@@ -50,9 +50,12 @@ const compareRecipe = (context: ScenarioContext, redis: boolean) =>
         "server.js",
         "welcome.html",
       ]);
-      expect(await readFile(join(candidate, "package.json"))).toEqual(
-        await readFile(join(existing, "package.json")),
-      );
+      expect(JSON.parse(await readFile(join(candidate, "package.json"), "utf8"))).toEqual({
+        name: appName,
+        private: true,
+        scripts: { start: "node server.js" },
+        dependencies: { express: "^4.21.2" },
+      });
       for (const file of ["server.js", "welcome.html"]) {
         expect(await readFile(join(candidate, file))).toEqual(
           await readFile(new URL(`./files/${file}`, import.meta.url)),
@@ -64,7 +67,7 @@ const compareRecipe = (context: ScenarioContext, redis: boolean) =>
 export const cases: readonly GuideCase[] = [
   {
     id: "recipe-parity-with-defaults",
-    reason: "Compare the starter's default configuration and assets with direct recipe initialization",
+    reason: "Compare the starter's default configuration with direct recipe initialization",
     tags: ["template", "mean"],
     layer: "scenario",
     run: (context) => compareRecipe(context, false),

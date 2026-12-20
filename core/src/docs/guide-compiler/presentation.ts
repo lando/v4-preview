@@ -43,6 +43,10 @@ const publicProps = (component: GuideStepComponent): Record<string, unknown> => 
         code: component.props.displayCode,
         displayCode: component.props.displayCode,
       };
+    if ("command" in component.props) {
+      const { answers: _answers, enter: _enter, ...display } = component.props;
+      return display;
+    }
     const { answers: _answers, ...display } = component.props;
     return display;
   }
