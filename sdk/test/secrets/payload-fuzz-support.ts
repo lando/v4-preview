@@ -1,4 +1,4 @@
-export type Chunk = { readonly bytes: Buffer; readonly after: "write" | "expire" };
+export type Chunk = { readonly bytes: Buffer; readonly after: "write" | "boundary" | "expire" | "barrier" };
 export type Values = { readonly substring: readonly string[]; readonly wholeToken: readonly string[] };
 
 export const mulberry32 = (seed: number) => {
@@ -53,7 +53,7 @@ export const generated = (seed: number) => {
   const steps: Chunk[] = [];
   for (let offset = 0; offset < input.length; ) {
     const end = offset + 1 + draw(12);
-    const after = (["write", "write", "expire"] as const)[draw(3)];
+    const after = (["write", "write", "boundary", "expire", "barrier"] as const)[draw(5)];
     steps.push(chunk(input.subarray(offset, end), after));
     if (draw(5) === 0) steps.push(chunk(""));
     offset = end;

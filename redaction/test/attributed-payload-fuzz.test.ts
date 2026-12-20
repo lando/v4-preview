@@ -4,7 +4,7 @@ import { createPayloadRedactor } from "@lando/sdk/secrets";
 import { type Source, type Write, bytesOf, generate, sentinel } from "./support/attributed-payload-fuzz.ts";
 
 const collect = (seed: number) => {
-  const plan = generate(seed);
+  const plan = generate(seed, false);
   const writes: Write[] = [];
   const payload = createAttributedPayload<Source>(
     () => plan.values,

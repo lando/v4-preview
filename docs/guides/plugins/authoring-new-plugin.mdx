@@ -606,6 +606,41 @@ get no stream, so when `input.stdio` lacks the stream you asked for, fail with
 description, so leave it out of your own. Each stream can be claimed by one
 argument, which can't be `multiple`.
 
+### Print output while `run` works
+
+Get `Renderer` from `@lando/sdk/services` in your command's `run`. Write
+strings or `Uint8Array` chunks to `output.stdout` or `output.stderr` for
+payload, and use `message.info` for a status update:
+
+```ts
+import { Renderer } from "@lando/sdk/services";
+
+run: Effect.fn("Export.run")(function* () {
+  const { output, message } = yield* Renderer;
+  yield* message.info("Export started.");
+  yield* output.stdout("id,name\n");
+  yield* output.stdout(new TextEncoder().encode("42,example\n"));
+}),
+```
+
+On a terminal, Lando preserves strings and bytes apart from masking registered
+secrets. It can combine adjacent writes of the same type to the same stream.
+Values from `sensitive: true` or secret-named flags and arguments are registered
+automatically. Lando masks them even when a value spans writes to stdout
+and stderr, regardless of where those streams go. As with `lando exec`, payload
+such as `password=example` stays unchanged if the value isn't registered.
+Use `message.*` or `output.document` for text that needs full secret masking.
+On the terminal, those messages and documents keep their place between payload
+writes.
+
+With `--format=json` or `--format=yaml`, stdout stays one result document.
+Lando collects masked payload and documents into the envelope's
+`output: { chunks: [{ _tag, chunk }], truncated }`. Use `--jq .output` to
+select that field. With `streamingMode: "live"`, JSON and NDJSON instead send
+`stdout` and `stderr` frames before the `result` frame. Messages stay on stderr.
+Don't depend on a document appearing between two payload chunks or frames:
+Lando can hold payload while checking for a secret split across writes.
+
 ### Stream a process's output while it runs
 
 A command that runs a long process, such as a scheduled job or a database
@@ -863,6 +898,63 @@ expect(JSON.parse(run.stdout).warnings).toEqual([
   { code: "ACME_QUOTA_LOW", message: "Quota is nearly used.", remediation: "Run \`lando quota:raise\`.", context: { used: "95" } },
   { code: "LANDO_MESSAGE_WARN", message: "Free-form notice." },
 ]);`} />
+    </Step>
+  </Scenario>
+  <Scenario id="command-run-output" render={false} reason="Check split secret masking in plain output and machine result envelopes">
+    <Step name="read-run-output-by-format">
+      <Run runtime="library" displayCode="" code={`const { mkdir } = yield* Effect.promise(() => import("node:fs/promises"));
+const { CommandResultEnvelope } = yield* Effect.promise(() => import("@lando/sdk/schema"));
+const plugin = join(context.testDir, ".lando", "plugins", "guide");
+const name = "@acme/lando-plugin-output";
+const write = (path: string, text: string) => Effect.promise(() => Bun.write(path, text));
+yield* Effect.promise(() => mkdir(plugin, { recursive: true }));
+yield* write(join(context.testDir, ".lando.yml"), "name: output-guide\n");
+yield* write(join(plugin, "..", "registry.json"), JSON.stringify({ [name]: { name, version: "1.0.0", path: plugin } }));
+yield* write(join(plugin, "package.json"), JSON.stringify({ landoPlugin: {
+  name, version: "1.0.0", api: 4, entry: "index.ts",
+  contributes: { commands: [{ id: "fixture:output", summary: "Write command output" }] },
+} }));
+yield* write(join(plugin, "index.ts"), [
+  'import { Renderer } from "@lando/sdk/services";',
+  'import { Effect, Schema } from "effect";',
+  'const spec = { id: "fixture:output", namespace: "fixture", bootstrap: "app", resultSchema: Schema.String,',
+  '  flags: { sample: { type: "string", required: true, sensitive: true } },',
+  '  run: ({ flags }) => Effect.gen(function* () {',
+  '    const { output, message } = yield* Renderer;',
+  '    yield* output.stdout("sample " + flags.sample.slice(0, 8));',
+  '    yield* output.stdout(new TextEncoder().encode(flags.sample.slice(8) + "\\n"));',
+  '    yield* output.stdout("cross " + flags.sample.slice(0, 8));',
+  '    yield* output.stderr(flags.sample.slice(8) + " done\\n");',
+  '    yield* output.stdout("password=example-unregistered\\n");',
+  '    yield* message.info("status password=example-message");',
+  '    return "done";',
+  '  }),',
+  '};',
+  'export const commands = new Map([[spec.id, async () => spec]]);',
+].join("\n"));
+const left = "cross842";
+const right = "channelCanary5936";
+const secret = left + right;
+const command = "lando fixture:output --sample=" + secret;
+const plain = yield* context.runCli(command + " --renderer=plain");
+expect(plain.exitCode, plain.stderr).toBe(0);
+expect(plain.stdout).toContain("sample [redacted]\ncross [redacted]password=example-unregistered\n");
+expect(plain.stdout).not.toContain(secret);
+const decode = Schema.decodeUnknownSync(CommandResultEnvelope);
+for (const format of ["json", "yaml"] as const) {
+  const run = yield* context.runCli(command + " --format=" + format);
+  expect(run.exitCode, run.stderr).toBe(0);
+  const envelope = decode(format === "json" ? JSON.parse(run.stdout) : Bun.YAML.parse(run.stdout));
+  expect(envelope).toMatchObject({ ok: true, result: "done", output: { truncated: false } });
+  const stdout = envelope.output?.chunks.filter(({ _tag }) => _tag === "stdout").map(({ chunk }) => chunk).join("");
+  expect(stdout).toContain("sample [redacted]\n");
+  expect(stdout).toContain("cross [redacted]");
+  expect(run.stdout).not.toContain(secret);
+  expect(run.stdout).not.toContain(left);
+  expect(run.stdout).not.toContain(right);
+  expect(run.stdout).not.toContain("status password=");
+  expect(run.stderr).toContain("status password=[redacted]");
+}`} />
     </Step>
   </Scenario>
 </Guide>

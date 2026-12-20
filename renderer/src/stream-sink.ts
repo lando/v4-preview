@@ -54,6 +54,12 @@ interface Channel {
   readonly live: LiveChannel;
 }
 
+type Provenance = "native" | "run" | "document";
+
+// Keep the redaction state separate without adding provenance to the wire frames.
+const channelKey = (provenance: Provenance, { _tag, service, source }: FramedMetadata) =>
+  JSON.stringify([provenance, _tag, service, source]);
+
 const earliest = (left: number | undefined, right: number | undefined): number | undefined =>
   left === undefined ? right : right === undefined ? left : Math.min(left, right);
 
@@ -198,9 +204,9 @@ export const makeStreamFrameSink = Effect.fnUntraced(function* (format: CommandR
     return effect.pipe(Effect.ensuring(Effect.suspend(() => delay.interrupt(state.stale))));
   };
 
-  const handleFrame = Effect.fnUntraced(function* (frame: StreamFrameSinkFrame) {
+  const handleFrame = Effect.fnUntraced(function* (provenance: Provenance, frame: StreamFrameSinkFrame) {
     if (format === "yaml") return;
-    const key = JSON.stringify([frame._tag, frame.service, frame.source]);
+    const key = channelKey(provenance, frame);
     const existing = channels.get(key);
     if (existing !== undefined && existing.live.kind !== frame.kind) {
       yield* endChannel(existing);
@@ -223,12 +229,15 @@ export const makeStreamFrameSink = Effect.fnUntraced(function* (format: CommandR
     yield* drain(channel);
   });
 
-  const emit = Effect.fnUntraced(function* (frame: StreamFrameSinkFrame): Effect.fn.Return<void> {
+  const emit = Effect.fnUntraced(function* (
+    provenance: Provenance,
+    frame: StreamFrameSinkFrame,
+  ): Effect.fn.Return<void> {
     yield* serialized(
       Effect.gen(function* () {
         yield* refreshNow;
         if (finished) return yield* Effect.die(new Error("Command output is already finished."));
-        yield* handleFrame(frame);
+        yield* handleFrame(provenance, frame);
       }),
     );
   });
@@ -253,7 +262,28 @@ export const makeStreamFrameSink = Effect.fnUntraced(function* (format: CommandR
       );
   });
 
-  return { sink: StreamFrameSink.of({ emit }), finish };
+  const sinkFor = (provenance: Provenance) =>
+    StreamFrameSink.of({ emit: (frame) => emit(provenance, frame) });
+  return {
+    sink: sinkFor("native"),
+    runOutput: {
+      payload: {
+        ...sinkFor("run"),
+        barrier: (_tag: FramedMetadata["_tag"]) =>
+          serialized(
+            Effect.gen(function* () {
+              const channel = channels.get(channelKey("run", { _tag }));
+              if (channel?.live.kind !== "bytes") return;
+              yield* refreshNow;
+              yield* writeRaw(channel, channel.live.barrier());
+              yield* drain(channel);
+            }),
+          ),
+      },
+      document: sinkFor("document"),
+    },
+    finish,
+  };
 });
 
 export const layerStreamFrameSink = (format: CommandResultFormat) =>

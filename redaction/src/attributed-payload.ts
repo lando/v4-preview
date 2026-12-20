@@ -11,6 +11,12 @@ export interface AttributedPayload<Source> {
   readonly write: (source: Source, chunk: Uint8Array) => void;
   /** Release the held tail; call once the sources are done. */
   readonly flush: () => void;
+  /**
+   * Text from another surface comes next: a held possible value prefix is
+   * committed as masked, a value that continues past it stays masked, and a
+   * whole-token value may start right after it. Nothing held is released raw.
+   */
+  readonly barrier: () => void;
 }
 
 interface Segment<Source> {
@@ -105,6 +111,12 @@ export const createAttributedPayload = <Source>(
     },
     flush: () => {
       payload.flush();
+      drain();
+      retire();
+    },
+    barrier: () => {
+      payload.expire();
+      payload.boundary();
       drain();
       retire();
     },

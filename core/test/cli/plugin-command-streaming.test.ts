@@ -3,10 +3,11 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { PluginContributionGraphShape } from "@lando/engine/plugins/contribution-graph";
+import { RedactionService } from "@lando/redaction/service";
 import { createBufferedRendererIO } from "@lando/renderer/io";
 import type { ExecutableCommandSpec } from "@lando/sdk/plugins";
 import { StreamFrame } from "@lando/sdk/schema";
-import { RuntimeProviderRegistry, StreamFrameSink } from "@lando/sdk/services";
+import { Renderer, RuntimeProviderRegistry, StreamFrameSink } from "@lando/sdk/services";
 import { Context, Effect, Layer, Option, Schema, Stream } from "effect";
 import { type ResultFormat, commandResultFormats } from "../../src/cli/format-flags.ts";
 import { BUNDLED_COMMAND_DESCRIPTORS } from "../../src/cli/generated/bundled-command-descriptors.ts";
@@ -107,6 +108,29 @@ const framesOf = (stdout: string) =>
     .map((line) => Schema.decodeUnknownSync(Schema.fromJsonString(StreamFrame))(line));
 
 describe("plugin command live streaming", () => {
+  test("run-output finalizer tail flushes before the live sink finishes and the terminal result renders", async () => {
+    const { io, context } = await invocation();
+    const canary = "shielded-run-value";
+    const sinkCanary = "sink-tail-value";
+    const spec = {
+      ...liveSpec(),
+      run: () =>
+        Effect.gen(function* () {
+          yield* (yield* RedactionService).registerValues([canary, sinkCanary]);
+          const { output } = yield* Renderer;
+          const sink = yield* StreamFrameSink;
+          yield* sink.emit({ _tag: "stdout", kind: "bytes", chunk: sinkCanary.slice(0, 9) });
+          yield* Effect.addFinalizer(() => output.stdout(canary.slice(0, 8)));
+          return { done: true, sawSink: true };
+        }),
+      render: () => Effect.flatMap(Renderer, ({ output }) => output.stdout("terminal-result\n")),
+    } satisfies ExecutableCommandSpec;
+
+    await dispatch(spec, "text", context);
+
+    expect(io.stdout()).toBe("shieldedsink-tailterminal-result\n");
+  });
+
   test("help advertises ndjson only for a command that streams live", () => {
     expect(renderPluginOwnedCommandHelp(liveSpec())).toContain("--format (text, json, yaml, ndjson)");
     const collected = renderPluginOwnedCommandHelp(collectedSpec());
