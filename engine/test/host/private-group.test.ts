@@ -85,14 +85,14 @@ describe("groupIsPrivateTo", () => {
   test("answers through getent without reading local files", () => {
     const host = getentHost({
       "passwd 1000": "ada:x:1000:1000:Ada:/home/ada:/bin/bash",
-      "group 1000": "ada:x:1000:",
+      group,
       passwd,
     });
     expect(groupIsPrivateTo(1000, 1000, host)).toBe(true);
   });
 
   test("a getent that cannot answer fails closed instead of falling back to local files", () => {
-    const host = getentHost({ "passwd 1000": undefined, "group 1000": "ada:x:1000:" });
+    const host = getentHost({ "passwd 1000": undefined, group });
     expect(groupIsPrivateTo(1000, 1000, host)).toBe(false);
   });
 
@@ -101,7 +101,7 @@ describe("groupIsPrivateTo", () => {
     // primary group is ada's is invisible to the single lookups, so the proof cannot complete.
     const host = getentHost({
       "passwd 1000": "ada:x:1000:1000:Ada:/home/ada:/bin/bash",
-      "group 1000": "ada:x:1000:",
+      group,
       passwd: undefined,
     });
     expect(groupIsPrivateTo(1000, 1000, host)).toBe(false);
@@ -116,6 +116,30 @@ describe("groupIsPrivateTo", () => {
     const duplicate = `${passwd}\nada:x:1003:1003:Other Ada:/home/other:/bin/bash`;
     const withMember = group.replace("ada:x:1000:", "ada:x:1000:ada");
     expect(groupIsPrivateTo(1000, 1000, localHost(duplicate, withMember))).toBe(false);
+  });
+
+  test("an empty or partial passwd listing fails closed", () => {
+    const empty = getentHost({
+      "passwd 1000": "ada:x:1000:1000:Ada:/home/ada:/bin/bash",
+      group,
+      passwd: "",
+    });
+    expect(groupIsPrivateTo(1000, 1000, empty)).toBe(false);
+    const localOnly = getentHost({
+      "passwd 1000": "ada:x:1000:1000:Ada:/home/ada:/bin/bash",
+      group,
+      passwd: "root:x:0:0:root:/root:/bin/bash",
+    });
+    expect(groupIsPrivateTo(1000, 1000, localOnly)).toBe(false);
+  });
+
+  test("duplicate group entries in the getent listing are vetoed", () => {
+    const host = getentHost({
+      "passwd 1000": "ada:x:1000:1000:Ada:/home/ada:/bin/bash",
+      group: `${group}\nada:x:1000:grace`,
+      passwd,
+    });
+    expect(groupIsPrivateTo(1000, 1000, host)).toBe(false);
   });
 
   test("caches the answer per host", () => {

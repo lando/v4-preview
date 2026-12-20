@@ -46,19 +46,26 @@ const provePrivateGroup = (uid: number, gid: number, host: PrivateGroupHost): bo
   if (!validId(uid) || !validId(gid)) return false;
   const getent = getentPath(host);
   const userText = getent === undefined ? host.readPasswd() : host.run([getent, "passwd", String(uid)]);
-  const groupText = getent === undefined ? host.readGroup() : host.run([getent, "group", String(gid)]);
-  // The listing vetoes another primary claimant and another account with the owner's name,
-  // neither of which the single lookups can see. It is enumerated at most once per host and
-  // gets a short timeout, because its absence already fails closed.
-  const listing = getent === undefined ? userText : passwdListing(host, getent);
-  if (userText === undefined || groupText === undefined || listing === undefined) return false;
+  // Full listings, not single lookups: a `getent group <gid>` record hides duplicate-gid
+  // entries that `initgroups` honors, and the passwd listing vetoes another primary claimant
+  // and another account with the owner's name, neither of which a single lookup can see.
+  // Each is enumerated at most once per host and gets a short timeout, because its absence
+  // already fails closed.
+  const groupText = getent === undefined ? host.readGroup() : listing(host, getent, "group");
+  const passwd = getent === undefined ? userText : listing(host, getent, "passwd");
+  if (userText === undefined || groupText === undefined || passwd === undefined) return false;
   const owner = passwdEntries(userText).find((entry) => entry.uid === uid);
   const groups = groupEntries(groupText, gid);
   if (owner === undefined || groups.length === 0) return false;
   if (owner.gid !== gid) return false;
   if (groups.some((group) => group.name !== owner.name)) return false;
   if (groups.some((group) => group.members.some((member) => member !== owner.name))) return false;
-  return passwdEntries(listing).every(
+  const entries = passwdEntries(passwd);
+  // A listing that does not contain the owner is partial (sssd without enumeration exits 0
+  // with only local accounts), so its silence about peers proves nothing.
+  if (!entries.some((entry) => entry.uid === uid && entry.name === owner.name && entry.gid === gid))
+    return false;
+  return entries.every(
     (entry) =>
       (entry.gid !== gid || entry.uid === uid) &&
       (entry.uid !== uid || entry.name === owner.name) &&
@@ -68,13 +75,22 @@ const provePrivateGroup = (uid: number, gid: number, host: PrivateGroupHost): bo
 
 const CACHE_TTL_MS = 60_000;
 const cache = new WeakMap<PrivateGroupHost, Map<string, { answer: boolean; at: number }>>();
-const listings = new WeakMap<PrivateGroupHost, { text: string | undefined; at: number }>();
+const listings = new WeakMap<PrivateGroupHost, Map<string, { text: string | undefined; at: number }>>();
 
-const passwdListing = (host: PrivateGroupHost, getent: string): string | undefined => {
-  const cached = listings.get(host);
+const listing = (
+  host: PrivateGroupHost,
+  getent: string,
+  database: "passwd" | "group",
+): string | undefined => {
+  let byDatabase = listings.get(host);
+  if (byDatabase === undefined) {
+    byDatabase = new Map();
+    listings.set(host, byDatabase);
+  }
+  const cached = byDatabase.get(database);
   if (cached !== undefined && Date.now() - cached.at < CACHE_TTL_MS) return cached.text;
-  const text = host.run([getent, "passwd"], 1_000);
-  listings.set(host, { text, at: Date.now() });
+  const text = host.run([getent, database], 1_000);
+  byDatabase.set(database, { text, at: Date.now() });
   return text;
 };
 
