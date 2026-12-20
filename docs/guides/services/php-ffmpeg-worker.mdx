@@ -396,22 +396,22 @@ lando destroy -y
         <Verify command="lando logs -s worker" expect={{ stdout: { regex: "Format not on whitelist" } }} />
       </Step>
     </Hidden>
-    <Hidden reason="A 10s transcode finishes inside the 30s grace period, while a 40s transcode cut off by the stop goes back to the queue. The realtime filter makes FFmpeg take as long as the clip">
+    <Hidden reason="A 15s transcode finishes inside the 30s grace period, while a 90s transcode cut off by the stop goes back to the queue. The realtime filter makes FFmpeg take as long as the clip">
       <Step name="stop-during-transcode">
         <Run command="lando exec app -- sed -i s/scale=160:120/realtime,scale=160:120/ worker.php" />
         <Run command="lando restart -s worker" />
-        <Run command="lando exec app -- ffmpeg -y -f lavfi -i testsrc=duration=10:size=320x240:rate=15 -pix_fmt yuv420p /tmp/short.mp4" />
+        <Run command="lando exec app -- ffmpeg -y -f lavfi -i testsrc=duration=15:size=320x240:rate=15 -pix_fmt yuv420p /tmp/short.mp4" />
         <Run command={`lando exec app -- sh -c 'curl -s -F video=@/tmp/short.mp4 http://localhost/upload.php | php -r "echo json_decode(stream_get_contents(STDIN))->id;" > /tmp/job3'`} />
-        <Run command={`lando exec worker -- sh -c 'for i in $(seq 1 100); do for c in /proc/[0-9]*/comm; do [ "$(cat $c 2>/dev/null)" = ffmpeg ] && exit 0; done; sleep 0.1; done; exit 1'`} />
+        <Run command={`lando exec worker -- sh -c 'for i in $(seq 1 300); do for c in /proc/[0-9]*/comm; do [ "$(cat $c 2>/dev/null)" = ffmpeg ] && exit 0; done; sleep 0.1; done; exit 1'`} />
         <Verify command="lando stop -s worker --format=json" expect={{ stdout: { regex: "\"service\":\"worker\"[^}]*\"exitCode\":0" } }} />
         <Verify command={`lando exec app -- sh -c 'curl -s "http://localhost/upload.php?id=$(cat /tmp/job3)"'`} expect={{ stdout: { regex: "\"status\":\"done\"" } }} />
         <Verify command="lando logs -s worker" expect={{ stdout: { regex: "stopping after the current job[^\\n]*\\n[^\\n]*[a-f0-9]{12} done[^\\n]*\\n[^\\n]*worker stopped" } }} />
       </Step>
       <Step name="stop-cuts-transcode-off">
         <Run command="lando start -s worker" />
-        <Run command="lando exec app -- ffmpeg -y -f lavfi -i testsrc=duration=40:size=320x240:rate=15 -pix_fmt yuv420p /tmp/long.mp4" />
+        <Run command="lando exec app -- ffmpeg -y -f lavfi -i testsrc=duration=90:size=320x240:rate=15 -pix_fmt yuv420p /tmp/long.mp4" />
         <Run command={`lando exec app -- sh -c 'curl -s -F video=@/tmp/long.mp4 http://localhost/upload.php | php -r "echo json_decode(stream_get_contents(STDIN))->id;" > /tmp/job4'`} />
-        <Run command={`lando exec worker -- sh -c 'for i in $(seq 1 100); do for c in /proc/[0-9]*/comm; do [ "$(cat $c 2>/dev/null)" = ffmpeg ] && exit 0; done; sleep 0.1; done; exit 1'`} />
+        <Run command={`lando exec worker -- sh -c 'for i in $(seq 1 300); do for c in /proc/[0-9]*/comm; do [ "$(cat $c 2>/dev/null)" = ffmpeg ] && exit 0; done; sleep 0.1; done; exit 1'`} />
         <Verify command="lando stop -s worker --format=json" expect={{ stdout: { regex: "\"service\":\"worker\"[^}]*\"exitCode\":0" } }} />
         <Verify command={`lando exec app -- sh -c 'curl -s "http://localhost/upload.php?id=$(cat /tmp/job4)"'`} expect={{ stdout: { regex: "\"status\":\"queued\"" } }} />
         <Verify command="lando logs -s worker" expect={{ stdout: { regex: "[a-f0-9]{12} queued[^\\n]*\\n[^\\n]*worker stopped" } }} />
