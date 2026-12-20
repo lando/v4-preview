@@ -5,4 +5,28 @@ timeout: 60000
 tags: [template, mean]
 ---
 
-# Create an Express starter for the MEAN recipe
+## Create a MEAN project
+
+Run this from the directory where you want the new project folder:
+
+```sh
+lando create mean my-mean-app --yes
+```
+
+The starter writes project files and a Landofile configured for Node LTS and MongoDB. Redis is off by default. To use Node 22 with Redis:
+
+```sh
+lando create mean my-mean-app --yes --answer=node=22 --answer=redis=true
+```
+
+Add `--dry-run` to either command to preview the files without creating the folder.
+
+## Adopt an existing checkout
+
+From the project root, run:
+
+```sh
+lando init . --recipe mean --yes
+```
+
+Create and init do not start your services. See the [MEAN recipe guide](../../recipes/mean/README.mdx) for startup.
