@@ -1185,7 +1185,7 @@
     },
     {
       "fixture": "docs/guides/laravel-reverb/fixtures/laravel-reverb",
-      "digest": "db0e1603c739176333c9304e0eab06a153dba262588f8cc3d17b206d354be2ff"
+      "digest": "8611bcb623efbc519d879bf21acf503969cb4089a446fffaffc942b932afb686"
     },
     {
       "fixture": "docs/guides/laravel-testing/fixtures/phpunit-shadow",
@@ -1193,7 +1193,7 @@
     },
     {
       "fixture": "docs/guides/laravel-vite/fixtures/laravel-vite",
-      "digest": "afad796e1d50729b5f4c74eeca4a71003db0fb06b8170872781d93c0b350160b"
+      "digest": "013e6ecdd003665241eaad02bf8bd20046f6ca3cad89b65ebe73201f44079a5a"
     },
     {
       "fixture": "docs/guides/list-and-info/fixtures/scratch-info-web",

@@ -53,9 +53,3 @@ tooling:
     description: "Run Composer inside the appserver service."
     wrapper: true
     service: appserver
-  npm:
-    cmds:
-      - npm
-    description: "Run npm inside the node service."
-    wrapper: true
-    service: node
