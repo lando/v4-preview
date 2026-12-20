@@ -3,6 +3,7 @@ import { composeService } from "@lando/engine/services/feature";
 
 import { PortablePath, ProviderId, ServiceName, ServicePlan } from "@lando/sdk/schema";
 import type { ServiceFeatureDefinition } from "@lando/sdk/services";
+import { makeServicePlanFixture } from "@lando/sdk/test";
 import { Cause, Effect, Option, Schema } from "effect";
 import { serviceFeatures } from "../src/features/index.ts";
 
@@ -32,17 +33,8 @@ const composeCerts = (config: Readonly<Record<string, unknown>> = {}, serviceNam
     features: [{ id: LANDO_CERTS_FEATURE_ID, config, definition: certsFeature() }],
   });
 
-const complete = (plan: Effect.Success<ReturnType<typeof composeService>>): ServicePlan =>
-  ({
-    ...plan,
-    processUser:
-      plan.user !== undefined && plan.user.length > 0
-        ? { source: "user", user: plan.user }
-        : { source: "image" },
-  }) as ServicePlan;
-
 const composeCertsPlan = (config: Readonly<Record<string, unknown>> = {}): Promise<ServicePlan> =>
-  Effect.runPromise(composeCerts(config).pipe(Effect.map(complete)));
+  Effect.runPromise(composeCerts(config).pipe(Effect.map(makeServicePlanFixture)));
 
 describe("lando.certs feature", () => {
   test("registers lando.certs at priority 1000", () => {

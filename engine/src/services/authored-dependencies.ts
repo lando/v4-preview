@@ -33,5 +33,5 @@ export function applyAuthoredDependencies(
         .filter(([service]) => !contributedServices.has(ServiceName.make(service)))
         .map(([, dependency]) => dependency),
     ],
-  } as PreFinalizationServicePlan;
+  };
 }

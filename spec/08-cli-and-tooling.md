@@ -1456,7 +1456,7 @@ Opt-in OTLP export:
 
 ### 8.12 Execution identity for user commands
 
-A service's process identity is `ServicePlan.processUser` (`project-user` or `user` with its account, or `image` for the image's configured user); `ServicePlan.user` is the composed build input. The Apache master stays root while its workers are `www-data`. User commands instead follow one selector: CLI `--user`, then a tooling step user, then a task user, then the applied service plan's realized `projectUser` (§6.2.3), then the container default.
+A service starts as `ServicePlan.processUser` (§6.2.3); `ServicePlan.user` is the composed build input. The Apache master stays root while its workers are `www-data`. User commands instead follow one selector: CLI `--user`, then a tooling step user, then a task user, then the applied service plan's realized `projectUser` (§6.2.3), then the container default.
 
 | Surface | Identity |
 |---|---|

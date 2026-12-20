@@ -90,12 +90,6 @@ export const ServiceProjectUser = Schema.Struct({
 });
 export type ServiceProjectUser = typeof ServiceProjectUser.Type;
 
-/**
- * The identity Lando resolved for a service's main process, from the same
- * decision container creation uses. `project-user` carries the realized
- * project user when it replaces the composed input, `user` names a composed or
- * clone-local process user, and `image` defers to the image's configured user.
- */
 export const ServiceProcessUser = Schema.Union([
   Schema.Struct({
     source: Schema.Literal("project-user").annotate({

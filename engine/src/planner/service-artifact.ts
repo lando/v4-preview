@@ -18,7 +18,7 @@ export const resolveServiceArtifact = <S extends PreFinalizationServicePlan>(
       ...plan,
       artifact,
       ...(entry.pullPolicy === undefined ? {} : { pullPolicy: entry.pullPolicy }),
-    } as S;
+    };
   const serviceType = plan.serviceTypeId ?? entry.draft.serviceType;
   const plugin = manifests.find((manifest) =>
     manifest.contributes?.serviceTypes?.some((type) => contributionId(type) === serviceType),

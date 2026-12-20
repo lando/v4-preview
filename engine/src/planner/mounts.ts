@@ -90,7 +90,7 @@ export const prepareServiceMounts = <S extends PreFinalizationServicePlan>(input
           : mount,
       ),
       extensions: { ...service.extensions, [SERVICE_FEATURES_EXTENSION_KEY]: { ...extension, dataTrees } },
-    } as S,
+    },
   };
 };
 

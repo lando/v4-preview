@@ -35,5 +35,5 @@ export const finalizeDataVersion = <
   )
     return service;
   const { series: _series, ...dataVersion } = service.dataVersion;
-  return { ...service, dataVersion } as S;
+  return { ...service, dataVersion };
 };

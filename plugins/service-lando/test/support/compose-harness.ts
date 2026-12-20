@@ -19,6 +19,7 @@ import type {
   ServiceTypeHostFacts,
   ServiceTypeProjectFileInput,
 } from "@lando/sdk/services";
+import { makeServicePlanFixture } from "@lando/sdk/test";
 import { Effect } from "effect";
 import { appNameFor } from "../../src/app-name.ts";
 import { serviceFeatures } from "../../src/features/index.ts";
@@ -60,15 +61,6 @@ const composeFeatureFor = (
   ...(featureRef.config === undefined ? {} : { config: featureRef.config }),
   definition: featureDefinitionFor(featureRef.id, featureOverrides),
 });
-
-const complete = (plan: Effect.Success<ReturnType<typeof composeService>>): ServicePlan =>
-  ({
-    ...plan,
-    processUser:
-      plan.user !== undefined && plan.user.length > 0
-        ? { source: "user", user: plan.user }
-        : { source: "image" },
-  }) as ServicePlan;
 
 export const composeServicePlan = async (args: ComposeServicePlanArgs): Promise<ServicePlan> => {
   const serviceName = args.serviceName ?? "web";
@@ -134,7 +126,7 @@ export const composeServicePlan = async (args: ComposeServicePlanArgs): Promise<
 
   if (resolution.connection !== undefined)
     assertConnectionProjections(resolution.connection, rawPlan.environment);
-  if (args.applyAuthoredWrappers === false) return complete(rawPlan);
+  if (args.applyAuthoredWrappers === false) return makeServicePlanFixture(rawPlan);
   const appMountError = validateAuthoredAppMount(args.service, args.appRoot, serviceName);
   if (appMountError !== undefined) throw appMountError;
   const planned = prepareServiceMounts({
@@ -144,7 +136,7 @@ export const composeServicePlan = async (args: ComposeServicePlanArgs): Promise<
     storage: args.service.storage,
   });
   if (planned instanceof Error) throw planned;
-  return complete(
+  return makeServicePlanFixture(
     applyAuthoredHealthcheck(
       { ...planned.servicePlan, mounts: orderMounts(planned.servicePlan.mounts) },
       args.service,

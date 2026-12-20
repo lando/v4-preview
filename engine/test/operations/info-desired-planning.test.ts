@@ -160,12 +160,20 @@ test("info retains a successful desired-versus-applied policy difference", async
   }
 });
 
+const desiredWithUser = {
+  ...plan,
+  services: {
+    [web.name]: makeServicePlanFixture({
+      ...web,
+      user: "app",
+      processUser: { source: "user", user: "app" },
+    }),
+  },
+};
+
 test("info reports the applied plan's main process identity rather than the desired plan's", async () => {
-  // Given an applied plan whose main process identity differs from the desired Landofile's.
   const appliedWithUser = makeAppliedAppPlanFixture({
-    ...recordedBase,
-    identity: { appRoot: plan.root, ownerKey: appIdentityKey("owner", plan.root) },
-    primaryService: acceleratedPlan.primaryService,
+    ...applied,
     services: {
       [web.name]: makeServicePlanFixture({
         ...web,
@@ -174,18 +182,8 @@ test("info reports the applied plan's main process identity rather than the desi
       }),
     },
   });
-  const desiredPlan = {
-    ...plan,
-    services: {
-      [web.name]: makeServicePlanFixture({
-        ...web,
-        user: "app",
-        processUser: { source: "user", user: "app" },
-      }),
-    },
-  };
   const harness = makeHarness({
-    plannedApp: desiredPlan,
+    plannedApp: desiredWithUser,
     appliedPlans: [appliedWithUser],
     resolveAppliedPlan: () => Effect.succeed(appliedWithUser),
   });
@@ -205,19 +203,8 @@ test("info reports the applied plan's main process identity rather than the desi
 });
 
 test("info reports the desired plan's main process identity when no applied plan exists", async () => {
-  // Given no applied record and a desired service whose main process identity is planned.
-  const desiredPlan = {
-    ...plan,
-    services: {
-      [web.name]: makeServicePlanFixture({
-        ...web,
-        user: "app",
-        processUser: { source: "user", user: "app" },
-      }),
-    },
-  };
   const harness = makeHarness({
-    plannedApp: desiredPlan,
+    plannedApp: desiredWithUser,
     appliedPlans: [],
     resolveAppliedPlan: () => Effect.succeed(undefined),
   });

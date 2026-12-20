@@ -270,11 +270,7 @@ const isMigratableVersion = (version: number): boolean =>
 const isAppId = Schema.is(Schema.toEncoded(AppId));
 const decodePlan = Schema.decodeUnknownOption(AppliedAppPlan);
 
-/**
- * The pre-v22 create decision, projected from the stored record in its old
- * precedence: a numeric image-renumber project user, then a non-empty `user`,
- * then the image default. History is never replanned with the corrected order.
- */
+// Preserve the old create decision rather than applying today's planner precedence.
 const legacyProcessUser = (service: Record<string, unknown>): unknown => {
   const projectUser = service.projectUser;
   const extensions = service.extensions;
@@ -323,8 +319,7 @@ export const migrateAppliedPlanWithCoordinate = (
   // plannedPort, v12 predates the optional RouteText part member, and v13 predates optional
   // service dataVersion. v14 predates the publicPort and scheme members, v15 predates the optional
   // service dotenv, v17 predates inline mounts, v18 predates parked services, and v19 predates bind
-  // sync owners and the generated-job reason. v21 predates the required process user projected below.
-  // These additions need no rewrite except that projection.
+  // sync owners and the generated-job reason. These additions need no rewrite.
   // No v5 record holds a Compose pull_policy knob, because no provider ever declared it.
   const initialized =
     fromVersion >= 3 ? raw : migrateAppliedInit(fromVersion === 1 ? migrateV1PlanRaw(raw) : raw);

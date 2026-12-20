@@ -26,10 +26,7 @@ const NUMERIC_PAIR = /^([0-9]+):([0-9]+)$/u;
 export interface ResolvedProjectUser {
   readonly projectUser?: ServiceProjectUser;
   readonly explanation?: ProjectUserExplanation;
-  /**
-   * The original numeric process user a custom image's project user was
-   * resolved from. Only the `image-renumber` create substitution uses it.
-   */
+  /** The custom image's numeric user before substitution with host ids. */
   readonly numericCreateSubstitution?: { readonly uid: number; readonly gid: number };
 }
 

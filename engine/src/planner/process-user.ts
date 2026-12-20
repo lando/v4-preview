@@ -13,19 +13,6 @@ const composedNumericIds = (
   return Number.isSafeInteger(uid) && Number.isSafeInteger(gid) ? { uid, gid } : undefined;
 };
 
-/**
- * Resolves the one main-process identity every runtime consumer and `lando info`
- * read, in precedence order:
- *
- * 1. a clone-local `user:` override (a job or feature clone);
- * 2. the composed `user:` when it is the numeric pair the project user was
- *    resolved from, replaced by the realized project user's ids;
- * 3. any other non-empty composed `user:`;
- * 4. otherwise the image's configured user.
- *
- * A clone without its own `user:` inherits the parent's composed identity, so it
- * inherits that substitution too.
- */
 export const resolveServiceProcessUser = (input: {
   readonly cloneLocalUser?: string | undefined;
   readonly composedUser?: string | undefined;
