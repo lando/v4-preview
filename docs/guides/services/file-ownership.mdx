@@ -62,11 +62,11 @@ An explicit identity takes precedence in this order: CLI `--user`, step `user`, 
 lando exec appserver --user root -- id
 ```
 
-Your `command:`, [`from:` workers](./derived-services.mdx), and [scheduled jobs](./schedule.mdx#choose-the-user) use the project user by default. A user set on the service takes precedence, and a scheduled job can set its own `user:`.
+An authored `command:`, [`from:` workers](./derived-services.mdx), and [scheduled jobs](./schedule.mdx#choose-the-user) use the project user by default. An `entrypoint:`-only override keeps the image's user, and an explicit `user:` chooses the process user and takes precedence. A scheduled job can set its own `user:`.
 
-The service type's launcher keeps its usual identity. The stock PHP Apache master still starts as root, and Apache and PHP-FPM workers run as `www-data`. Setting only `entrypoint:` also leaves the image's user in place unless the service sets a process user.
+The service type's launcher keeps its usual identity. The stock PHP Apache master still starts as root, and Apache and PHP-FPM workers run as `www-data`.
 
-If your command needs root, set `user: root`. On a provider that supports project users, also set `projectUser: www-data` to keep `lando exec` and tooling on that account. See [Connect to a service over SSH](../tooling/ssh-server.mdx).
+If your command needs root, set `user: root`. See [Connect to a service over SSH](../tooling/ssh-server.mdx).
 
 `lando start` reports `LANDO_PROCESS_USER_CHANGED` when an existing service switches from the image's default user to the project user. Existing files keep their owners. If the command needs root, set `user: root` on the service or scheduled job. A `from:` worker uses its source's `user:`. If only the worker needs root, define it as a standalone service instead.
 

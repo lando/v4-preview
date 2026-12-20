@@ -165,8 +165,7 @@ services:
   sshd:
     type: php:8.4
     via: cli
-    user: root
-    command: mkdir -p /run/sshd && exec /usr/sbin/sshd -D -e
+    entrypoint: mkdir -p /run/sshd && exec /usr/sbin/sshd -D -e
     build:
       artifact:
         - run: apt-get update && apt-get install -y --no-install-recommends openssh-server git && rm -rf /var/lib/apt/lists/*
@@ -184,7 +183,7 @@ events:
         mkdir -p /app/.lando/ssh
         cp ~/.ssh/deploy_key.pub /app/.lando/ssh/authorized_keys
       service: appserver
-    - cmd: install -d -m 700 -o www-data -g www-data /var/www/.ssh && install -m 600 -o www-data -g www-data /app/.lando/ssh/authorized_keys /var/www/.ssh/authorized_keys
+    - cmd: install -d -m 700 ~/.ssh && install -m 600 /app/.lando/ssh/authorized_keys ~/.ssh/authorized_keys
       service: sshd
 tooling:
   composer:
@@ -205,7 +204,7 @@ tooling:
     wrapper: true
 ```
 
-The deploy target is `sshd` on the app's internal network. It uses the [SSH service setup](./ssh-server.mdx) and adds `git` for Deployer's `deploy:update_code` task. The server starts as root, but Deployer logs in as `www-data`. At startup, `appserver` generates a demo key in its own `~/.ssh`. Only the public key crosses the shared app directory. The `post-start` step installs it in `/var/www/.ssh/authorized_keys` for `www-data`.
+The `sshd` service is the deploy target. It mirrors [Connect to a service over SSH](./ssh-server.mdx) at hostname `sshd` on the app's internal network, with `git` added because Deployer's `deploy:update_code` task runs `git` on the target. At startup, `appserver` generates a demo key in its own `~/.ssh`. Only the public key crosses the shared app directory to `sshd`.
 
 Create `composer.json` and `public/index.php`:
 

@@ -1704,7 +1704,7 @@
     },
     {
       "fixture": "docs/guides/php-deployer/fixtures/deployer-demo",
-      "digest": "251544cf8aac99a89abe70e1d1b0c8943469dd9d90fd4d0e211b31b36d8471d8"
+      "digest": "8a937ec49916752ab0c3936fabcd8c196774f679220d0864a109fc1949710125"
     },
     {
       "fixture": "docs/guides/php-security-updates/fixtures/php-patch-demo",
@@ -2157,7 +2157,7 @@
     },
     {
       "fixture": "docs/guides/ssh-server/fixtures/ssh-demo",
-      "digest": "383df3e3c0cc832078d2cf67749dc81a62d351209f033f2a59fd9d30bd130dc4"
+      "digest": "2d8c47d8b568eed582eb51bad4c67ee1a89c1de87b94d8e44f3c29796f5ca6c8"
     },
     {
       "fixture": "docs/guides/ssh-sidecar/fixtures/sidecar-default",
