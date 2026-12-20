@@ -30,9 +30,9 @@ export const makePluginsBootstrapBaseLayer = <R>(inputs: MinimalBootstrapLayerIn
       inputs.pluginDiscovery,
       bundledPluginModules(),
     ).pipe(Layer.provide(Layer.merge(runtime, contributionGraphLayer)));
-    const configTranslatorRegistryLayer = ConfigTranslatorRegistryLayer.layerWith(bundledPluginModules()).pipe(
-      Layer.provide(Layer.merge(runtime, contributionGraphLayer)),
-    );
+    const configTranslatorRegistryLayer = ConfigTranslatorRegistryLayer.layerWith(
+      bundledPluginModules(),
+    ).pipe(Layer.provide(Layer.merge(runtime, contributionGraphLayer)));
     return Layer.mergeAll(contributionGraphLayer, pluginRegistryLayer, configTranslatorRegistryLayer);
   };
   const pluginGraphLayer = pluginGraphLayers(minimalRuntimeLayer);

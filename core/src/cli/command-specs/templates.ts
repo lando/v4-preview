@@ -468,7 +468,10 @@ const runTemplate = Effect.fn("Template.create")(function* (
     },
   );
   const verifyOutput = recovering ? checkOutputPath : undefined;
-  const missing = yield* missingTemplatePlugins([root, ...children.values()], operation === "validate" || !dryRun);
+  const missing = yield* missingTemplatePlugins(
+    [root, ...children.values()],
+    operation === "validate" || !dryRun,
+  );
   const refresh = yield* Effect.serviceOption(PluginGraphRefresh);
   const interaction = yield* InteractionService;
   const [firstMissing] = missing;
