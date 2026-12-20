@@ -380,39 +380,41 @@ const makeLayer = (input: {
       ),
     list: Effect.succeed([providerId]),
     select: () => Effect.succeed(provider),
-    resolveAppliedPlan: (_cwd: AbsolutePath) => Effect.succeed(appliedPlan),
-    // Providers answer only for the root they are asked about. Either root field may match, so a
-    // malformed plan still reaches the ownership validators under test.
-    resolveTeardownEvidence: (root: AbsolutePath) => {
-      evidenceRoots.push(root);
-      if (input.ambiguous === true)
-        return Effect.flatMap(TeardownProvider, (selected) =>
-          selected === appliedPlan?.provider && appliedPlan !== undefined
-            ? Effect.succeed({ kind: "applied" as const, plan: appliedPlan })
-            : Effect.fail(
-                new AppResolveError({
-                  message: "Two providers claim this root",
-                  reason: "ambiguous",
-                  remediation: "Remove one of the conflicting providers or selector fields, then retry.",
-                }),
-              ),
+    divergent: {
+      resolveAppliedPlan: (_cwd: AbsolutePath) => Effect.succeed(appliedPlan),
+      // Providers answer only for the root they are asked about. Either root field may match, so a
+      // malformed plan still reaches the ownership validators under test.
+      resolveTeardownEvidence: (root: AbsolutePath) => {
+        evidenceRoots.push(root);
+        if (input.ambiguous === true)
+          return Effect.flatMap(TeardownProvider, (selected) =>
+            selected === appliedPlan?.provider && appliedPlan !== undefined
+              ? Effect.succeed({ kind: "applied" as const, plan: appliedPlan })
+              : Effect.fail(
+                  new AppResolveError({
+                    message: "Two providers claim this root",
+                    reason: "ambiguous",
+                    remediation: "Remove one of the conflicting providers or selector fields, then retry.",
+                  }),
+                ),
+          );
+        if (input.ownershipFailure !== undefined) return Effect.fail(input.ownershipFailure);
+        if (
+          appliedPlan !== undefined &&
+          (appliedPlan.root === root || appliedPlan.identity?.appRoot === root)
+        ) {
+          return Effect.succeed({ kind: "applied", plan: appliedPlan } as const);
+        }
+        const groups = (input.orphans ?? []).filter(
+          (group) =>
+            group.services.some((service) => service.appRoot === root) ||
+            group.volumes.some((volume) => volume.identity?.ownerRoot === root),
         );
-      if (input.ownershipFailure !== undefined) return Effect.fail(input.ownershipFailure);
-      if (
-        appliedPlan !== undefined &&
-        (appliedPlan.root === root || appliedPlan.identity?.appRoot === root)
-      ) {
-        return Effect.succeed({ kind: "applied", plan: appliedPlan } as const);
-      }
-      const groups = (input.orphans ?? []).filter(
-        (group) =>
-          group.services.some((service) => service.appRoot === root) ||
-          group.volumes.some((volume) => volume.identity?.ownerRoot === root),
-      );
-      if (groups.length > 0) {
-        return Effect.succeed({ kind: "orphans", groups } as const);
-      }
-      return Effect.succeed({ kind: "absent" } as const);
+        if (groups.length > 0) {
+          return Effect.succeed({ kind: "orphans", groups } as const);
+        }
+        return Effect.succeed({ kind: "absent" } as const);
+      },
     },
   });
   const layer = Layer.mergeAll(

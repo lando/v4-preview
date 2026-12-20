@@ -62,7 +62,7 @@ const fixture = async (phase: "preparing" | "apply-intent" = "apply-intent") => 
       Effect.provideService(
         RuntimeProviderRegistry,
         makeTestRuntimeProviderRegistry({
-          ...registry,
+          base: registry,
           select: () =>
             Effect.succeed({
               ...provider,
@@ -297,7 +297,7 @@ test("missing-root destroy preserves copies when session inventory fails", async
         Effect.provideService(
           RuntimeProviderRegistry,
           makeTestRuntimeProviderRegistry({
-            ...registry,
+            base: registry,
             select: () => Effect.succeed({ ...provider, capabilities }),
           }),
         ),

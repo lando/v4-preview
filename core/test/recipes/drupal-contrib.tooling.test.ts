@@ -18,7 +18,7 @@ test("contrib start syncs the site and tooling delivers argv from the right dire
       RuntimeProviderRegistry,
       Effect.map(RuntimeProviderRegistry, (registry) =>
         makeTestRuntimeProviderRegistry({
-          ...registry,
+          base: registry,
           select: (target) =>
             Effect.map(registry.select(target), (provider) => ({
               ...provider,

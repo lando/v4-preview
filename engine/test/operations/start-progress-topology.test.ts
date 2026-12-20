@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, expectTypeOf, test } from "bun:test";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
@@ -31,6 +31,18 @@ import {
   startOwnedParentIds,
   web,
 } from "./start-progress-topology-support.ts";
+
+test("the start harness uses one user fixture for plan lookup, placement and teardown", async () => {
+  const appliedState = () => Effect.succeed({ kind: "absent" as const });
+  const resolveAppliedPlan = () => Effect.succeed(plan);
+  type Options = Parameters<typeof makeHarness>[0];
+  expectTypeOf({ resolveAppliedPlan, resolveTeardownEvidence: appliedState }).not.toExtend<Options>();
+  expectTypeOf({ resolveAppliedPlan, appliedState }).not.toExtend<Options>();
+  const { runtimeProviderRegistry: registry } = makeHarness({ appliedState });
+  expect(await Effect.runPromise(registry.resolveAppliedPlan(plan.root))).toBeUndefined();
+  expect(await Effect.runPromise(registry.appliedPlansFor(plan.root))).toEqual([]);
+  expect(await Effect.runPromise(registry.resolveTeardownEvidence(plan.root))).toEqual({ kind: "absent" });
+});
 
 const planWithFileSync: AppPlan = makeAppPlanFixture({
   ...plan,

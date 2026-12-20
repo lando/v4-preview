@@ -215,12 +215,6 @@ export const makeScenarioProvider = (faults: ScenarioProps["faults"] = []) => {
       resolveExactPlan(root).pipe(Effect.map((plan) => (plan === undefined ? [] : [plan]))),
     resolveAppliedPlan: (root, _app, lookup) =>
       lookup === "exact" ? resolveExactPlan(root) : resolvePlan(root),
-    resolveTeardownEvidence: (root) =>
-      resolveExactPlan(root).pipe(
-        Effect.map((plan) =>
-          plan === undefined ? { kind: "absent" as const } : { kind: "applied" as const, plan },
-        ),
-      ),
     list: Effect.succeed([ProviderId.make(provider.id)]),
     select: (target) =>
       Effect.succeed({

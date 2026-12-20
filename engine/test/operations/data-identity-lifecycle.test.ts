@@ -82,7 +82,7 @@ test.each(["scratch", "global"] as const)(
         Effect.provideService(
           RuntimeProviderRegistry,
           makeTestRuntimeProviderRegistry({
-            ...identityRegistry(),
+            base: identityRegistry(),
             appliedPlansFor: () => Effect.die("must not read applied plans"),
           }),
         ),

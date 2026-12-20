@@ -126,7 +126,7 @@ for (const operation of ["start", "restart", "rebuild", "selected-restart", "sel
             Effect.provideService(
               RuntimeProviderRegistry,
               makeTestRuntimeProviderRegistry({
-                ...harness.runtimeProviderRegistry,
+                base: harness.runtimeProviderRegistry,
                 select: () =>
                   Effect.succeed({
                     ...provider,

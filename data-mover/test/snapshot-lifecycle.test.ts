@@ -153,7 +153,10 @@ test("a registry returning the wrong recording provider leaves the snapshot list
     // Given an A snapshot and a registry that incorrectly returns B for A.
     const handle = await runScoped(f.mover().snapshot(store));
     const wrong = f.provider({ id: "B" });
-    const registry = makeTestRuntimeProviderRegistry({ ...f.registry, select: () => Effect.succeed(wrong) });
+    const registry = makeTestRuntimeProviderRegistry({
+      base: f.registry,
+      select: () => Effect.succeed(wrong),
+    });
     const mover = f.mover(wrong, f.stateStore, registry);
 
     // When removal resolves a provider with the wrong identity.
@@ -170,7 +173,7 @@ test("missing recording provider leaves the snapshot listed", () =>
     // Given a snapshot recorded by A, which the registry can no longer select.
     const handle = await runScoped(f.mover().snapshot(store));
     const registry = makeTestRuntimeProviderRegistry({
-      ...f.registry,
+      base: f.registry,
       select: () =>
         Effect.fail(
           new ProviderUnavailableError({

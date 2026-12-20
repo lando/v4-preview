@@ -140,8 +140,7 @@ const withSwitch = async (
             Effect.succeed(
               globalApplied && id === global.id && provider === global.provider ? global : undefined,
             ),
-          resolveAppliedPlan: () => Effect.succeed(globalApplied ? global : undefined),
-          resolveTeardownEvidence: () =>
+          appliedState: () =>
             Effect.succeed(
               globalApplied ? { kind: "applied" as const, plan: global } : { kind: "absent" as const },
             ),

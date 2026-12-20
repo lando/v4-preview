@@ -370,85 +370,88 @@ const makeDestroyLayer = (
     Layer.succeed(
       RuntimeProviderRegistry,
       makeTestRuntimeProviderRegistry({
-        resolveTeardownEvidence: () =>
-          Effect.succeed(
-            options.absent !== true
-              ? { kind: "applied" as const, plan: plannedApp }
-              : { kind: "absent" as const },
-          ),
         list: Effect.succeed([providerId]),
         select: () => Effect.succeed(provider),
-        resolveAppliedPlan: () => Effect.succeed(options.absent === true ? undefined : plannedApp),
-        ...(options.ownedEvidence === true
-          ? {
-              resolveTeardownEvidence: () =>
-                Effect.succeed({
-                  kind: "owned" as const,
-                  ownership: [
-                    {
-                      providerId,
-                      ownerKey: ownerKey(plannedApp.root),
-                      appRoot: plannedApp.root,
-                      appIds: [plannedApp.id],
-                    },
-                  ],
-                }),
-            }
-          : {}),
-        ...(options.orphanEvidence === true
-          ? {
-              resolveTeardownEvidence: () =>
-                Effect.succeed({
-                  kind: "orphans" as const,
-                  groups: [
-                    {
-                      providerId,
-                      appId: plannedApp.id,
-                      volumes: [],
-                      services: [
-                        {
-                          app: plannedApp.id,
-                          appRoot: plannedApp.root,
-                          providerId,
-                          service: ServiceName.make("orphan"),
-                          status: "exited" as const,
-                          containerId: "orphan-container",
-                          publications: { status: "unknown" as const },
-                        },
-                      ],
-                    },
-                  ],
-                }),
-            }
-          : {}),
-        ...(options.appliedPlanEvidence === true
-          ? {
-              resolveTeardownEvidence: (root: AbsolutePath) => {
-                evidenceRoots.push(root);
-                return Effect.succeed(
-                  destroyCalls.length === 0
-                    ? {
-                        kind: "applied" as const,
-                        plan: appliedPlanRecord(plannedApp),
-                        ownership:
-                          options.appliedInventory === true
-                            ? [
-                                {
-                                  providerId,
-                                  ownerKey: ownerKey(plannedApp.root),
-                                  appRoot: plannedApp.root,
-                                  appIds: [plannedApp.id],
-                                },
-                              ]
-                            : [],
-                      }
-                    : options.leftoverOrphans === true
-                      ? { kind: "orphans" as const, groups: [orphanGroup] }
-                      : { kind: "absent" as const },
-                );
-              },
-            }
-          : {}),
+        // Teardown can find ownership or leftovers independently of the planned app.
+        divergent: {
+          resolveTeardownEvidence: () =>
+            Effect.succeed(
+              options.absent !== true
+                ? { kind: "applied" as const, plan: plannedApp }
+                : { kind: "absent" as const },
+            ),
+          resolveAppliedPlan: () => Effect.succeed(options.absent === true ? undefined : plannedApp),
+          ...(options.ownedEvidence === true
+            ? {
+                resolveTeardownEvidence: () =>
+                  Effect.succeed({
+                    kind: "owned" as const,
+                    ownership: [
+                      {
+                        providerId,
+                        ownerKey: ownerKey(plannedApp.root),
+                        appRoot: plannedApp.root,
+                        appIds: [plannedApp.id],
+                      },
+                    ],
+                  }),
+              }
+            : {}),
+          ...(options.orphanEvidence === true
+            ? {
+                resolveTeardownEvidence: () =>
+                  Effect.succeed({
+                    kind: "orphans" as const,
+                    groups: [
+                      {
+                        providerId,
+                        appId: plannedApp.id,
+                        volumes: [],
+                        services: [
+                          {
+                            app: plannedApp.id,
+                            appRoot: plannedApp.root,
+                            providerId,
+                            service: ServiceName.make("orphan"),
+                            status: "exited" as const,
+                            containerId: "orphan-container",
+                            publications: { status: "unknown" as const },
+                          },
+                        ],
+                      },
+                    ],
+                  }),
+              }
+            : {}),
+          ...(options.appliedPlanEvidence === true
+            ? {
+                resolveTeardownEvidence: (root: AbsolutePath) => {
+                  evidenceRoots.push(root);
+                  return Effect.succeed(
+                    destroyCalls.length === 0
+                      ? {
+                          kind: "applied" as const,
+                          plan: appliedPlanRecord(plannedApp),
+                          ownership:
+                            options.appliedInventory === true
+                              ? [
+                                  {
+                                    providerId,
+                                    ownerKey: ownerKey(plannedApp.root),
+                                    appRoot: plannedApp.root,
+                                    appIds: [plannedApp.id],
+                                  },
+                                ]
+                              : [],
+                        }
+                      : options.leftoverOrphans === true
+                        ? { kind: "orphans" as const, groups: [orphanGroup] }
+                        : { kind: "absent" as const },
+                  );
+                },
+              }
+            : {}),
+        },
       }),
     ),
     ...(options.proxyAvailable === false ? [] : [proxyLayer]),

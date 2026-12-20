@@ -162,7 +162,6 @@ const harnessAt = (
       makeTestRuntimeProviderRegistry({
         appliedPlansFor: () => Effect.succeed(input.applied ? [plan] : []),
         readAppliedPlanStrict: () => Effect.succeed(input.applied ? plan : undefined),
-        resolveAppliedPlan: () => Effect.succeed(input.applied ? plan : undefined),
         list: Effect.succeed([providerId, ProviderId.make("docker")]),
         select: (target) => {
           const id = typeof target === "string" ? target : target?.provider;
@@ -172,7 +171,7 @@ const harnessAt = (
           inventoryReads.push({ id, root: inventoryRoot });
           return id === "lando" ? Effect.succeed(hint) : Effect.die("must not read docker inventory");
         },
-        resolveTeardownEvidence: () => Effect.die("must not gather evidence from all providers"),
+        appliedState: () => Effect.die("must not gather evidence from all providers"),
       }),
     ),
   );

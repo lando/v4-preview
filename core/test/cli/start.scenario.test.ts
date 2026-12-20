@@ -702,9 +702,7 @@ const makeStartLayer = (
     Layer.succeed(
       RuntimeProviderRegistry,
       makeTestRuntimeProviderRegistry({
-        resolveAppliedPlan: (root) =>
-          Effect.sync(() => [...recordedPlans.values()].find((applied) => applied.root === root)),
-        resolveTeardownEvidence: (root) =>
+        appliedState: (root) =>
           Effect.sync(() => {
             const applied = [...recordedPlans.values()].find((plan) => plan.root === root);
             return applied === undefined
@@ -1031,9 +1029,7 @@ const makeAutoStartLayer = async (options: {
     Layer.succeed(
       RuntimeProviderRegistry,
       makeTestRuntimeProviderRegistry({
-        resolveAppliedPlan: (root) =>
-          Effect.sync(() => [...recordedPlans.values()].find((applied) => applied.root === root)),
-        resolveTeardownEvidence: (root) =>
+        appliedState: (root) =>
           Effect.sync(() => {
             const applied = [...recordedPlans.values()].find((plan) => plan.root === root);
             return applied === undefined

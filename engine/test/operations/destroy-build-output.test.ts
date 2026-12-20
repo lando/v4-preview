@@ -74,7 +74,7 @@ test.each([false, true])(
           app: { kind: "user" as const, id: plan.id, root: plan.root },
         };
         const selected = makeTestRuntimeProviderRegistry({
-          ...registry,
+          base: registry,
           select: () => Effect.succeed(provider),
         });
         const first = yield* destroyApp({}, target).pipe(

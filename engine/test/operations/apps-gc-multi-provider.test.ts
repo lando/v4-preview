@@ -133,8 +133,7 @@ const fixture = (docker: "mixed" | "unavailable") => {
     appliedPlansFor: (root) => Effect.sync(() => plans.filter((entry) => entry.root === root)),
     appliedStateInventory: (id) =>
       Effect.succeed({ plans: plansFor(ProviderId.make(String(id))), unreadable: [] }),
-    resolveAppliedPlan: (root: AbsolutePath) => Effect.sync(() => plans.find((entry) => entry.root === root)),
-    resolveTeardownEvidence: (root: AbsolutePath) =>
+    appliedState: (root: AbsolutePath) =>
       Effect.sync(() => {
         const applied = plans.find((entry) => entry.root === root);
         return applied === undefined

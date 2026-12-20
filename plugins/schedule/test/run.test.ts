@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, onTestFinished, spyOn, test } from "bun:test";
 import {
   AppPlacementError,
   type AppliedStateVersionError,
@@ -160,9 +160,16 @@ const makeRuntime = (
       lookup === "exact"
         ? Effect.succeed(options.applied === false ? undefined : plan)
         : Effect.die("schedule run must ask for the exact app"),
-    resolveTeardownEvidence: () => Effect.die("unused"),
     readAppliedPlanStrict: () =>
       options.protection === undefined ? Effect.succeed(plan) : Effect.fail(options.protection),
+  });
+  const teardown = spyOn(registry, "resolveTeardownEvidence");
+  onTestFinished(() => {
+    try {
+      expect(teardown).not.toHaveBeenCalled();
+    } finally {
+      teardown.mockRestore();
+    }
   });
   const published: LandoEvent[] = [];
   const layer = Layer.mergeAll(

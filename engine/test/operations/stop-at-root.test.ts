@@ -242,25 +242,28 @@ const makeHarness = (input: {
         ...provider,
         id: typeof target === "string" ? target : (target?.provider ?? provider.id),
       }),
-    resolveAppliedPlan: readAppliedPlan,
-    resolveTeardownEvidence: (root: AbsolutePath) =>
-      Effect.gen(function* () {
-        const scope = yield* TeardownProvider;
-        evidenceScopes.push(scope);
-        if (appliedPlan !== undefined && appliedPlan.identity?.appRoot === root) {
-          return scope === undefined || scope === appliedPlan.provider
-            ? { kind: "applied" as const, plan: appliedPlan }
-            : { kind: "absent" as const };
-        }
-        const groups = (input.orphans ?? []).filter(
-          (group) =>
-            group.services.some((service) => service.appRoot === root) ||
-            group.volumes.some((volume) => volume.identity?.ownerRoot === root),
-        );
-        if (groups.length > 0) return { kind: "orphans" as const, groups };
-        if (input.ownership !== undefined) return { kind: "owned" as const, ownership: input.ownership };
-        return { kind: "absent" as const };
-      }),
+    // Only teardown scopes evidence to the selected provider.
+    divergent: {
+      resolveAppliedPlan: readAppliedPlan,
+      resolveTeardownEvidence: (root: AbsolutePath) =>
+        Effect.gen(function* () {
+          const scope = yield* TeardownProvider;
+          evidenceScopes.push(scope);
+          if (appliedPlan !== undefined && appliedPlan.identity?.appRoot === root) {
+            return scope === undefined || scope === appliedPlan.provider
+              ? { kind: "applied" as const, plan: appliedPlan }
+              : { kind: "absent" as const };
+          }
+          const groups = (input.orphans ?? []).filter(
+            (group) =>
+              group.services.some((service) => service.appRoot === root) ||
+              group.volumes.some((volume) => volume.identity?.ownerRoot === root),
+          );
+          if (groups.length > 0) return { kind: "orphans" as const, groups };
+          if (input.ownership !== undefined) return { kind: "owned" as const, ownership: input.ownership };
+          return { kind: "absent" as const };
+        }),
+    },
     resourceOwnership: () => Effect.succeed(undefined),
     observeRuntime: Effect.succeed([]),
   });

@@ -327,7 +327,7 @@ export const rotationHarness = Effect.fnUntraced(function* (
     Layer.succeed(
       RuntimeProviderRegistry,
       makeTestRuntimeProviderRegistry({
-        ...harness.runtimeProviderRegistry,
+        base: harness.runtimeProviderRegistry,
         select: () => Effect.succeed(provider),
         resolveAppliedPlan: (_root, _app, lookup) =>
           lookup === "exact"

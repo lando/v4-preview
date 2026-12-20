@@ -187,7 +187,7 @@ const runRestart = (
     Effect.provideService(
       RuntimeProviderRegistry,
       makeTestRuntimeProviderRegistry({
-        ...harness.runtimeProviderRegistry,
+        base: harness.runtimeProviderRegistry,
         resolveAppliedPlan: () => Effect.succeed(applied),
       }),
     ),

@@ -82,12 +82,11 @@ test.each([
         Effect.provideService(
           RuntimeProviderRegistry,
           makeTestRuntimeProviderRegistry({
-            ...registry,
+            base: registry,
             ...(volumes === "journal-only"
               ? {
                   appliedPlansFor: () => Effect.succeed([]),
-                  resolveAppliedPlan: () => Effect.succeed(undefined),
-                  resolveTeardownEvidence: () => Effect.succeed({ kind: "absent" as const }),
+                  appliedState: () => Effect.succeed({ kind: "absent" as const }),
                 }
               : {}),
             select: () =>

@@ -121,7 +121,7 @@ test("returns one redacted manual warning when app state cannot be read", async 
           pathsLayer,
           Layer.succeed(
             RuntimeProviderRegistry,
-            makeTestRuntimeProviderRegistry({ ...registry([]), observeRuntime: Effect.fail(error) }),
+            makeTestRuntimeProviderRegistry({ base: registry([]), observeRuntime: Effect.fail(error) }),
           ),
         ),
       ),
@@ -154,7 +154,7 @@ test("does not observe the runtime without a filesystem", async () => {
       Effect.provideService(
         RuntimeProviderRegistry,
         makeTestRuntimeProviderRegistry({
-          ...registry([]),
+          base: registry([]),
           observeRuntime: Effect.sync(() => {
             observed = true;
             return [];
@@ -281,7 +281,7 @@ test.each([false, true])(
           Effect.provideService(
             RuntimeProviderRegistry,
             makeTestRuntimeProviderRegistry({
-              ...registry([snapshot(), snapshot(AbsolutePath.make("/apps/second"), true)]),
+              base: registry([snapshot(), snapshot(AbsolutePath.make("/apps/second"), true)]),
               select: () =>
                 Effect.succeed({
                   ...TestRuntimeProvider,
