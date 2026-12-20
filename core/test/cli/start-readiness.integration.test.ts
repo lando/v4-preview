@@ -254,13 +254,26 @@ live(
       },
       Effect.fnUntraced(function* (app, provider, plan) {
         const result = yield* Effect.result(app.start().pipe(Effect.timeout("90 seconds")));
-        if (!Result.isFailure(result) || !(result.failure instanceof ServiceNotReadyError))
-          return yield* Effect.die(`Expected post-apply ServiceNotReadyError: ${JSON.stringify(result)}`);
-        expect(result.failure.exitCode).toBeGreaterThan(0);
-        expect(result.failure.logTail?.lines.join("\n")).toContain("AH00526");
+        // Apache can exit before bringUp observes it running or during the subsequent readiness check.
+        if (
+          !Result.isFailure(result) ||
+          !(result.failure instanceof ServiceNotReadyError || result.failure instanceof ServiceStartError)
+        )
+          return yield* Effect.die(`Expected Apache startup failure: ${JSON.stringify(result)}`);
+        const { failure } = result;
+        expect(failure.service).toBe(web);
+        expect(failure.logTail?.lines.join("\n")).toContain("AH00526");
         const observed = yield* provider.inspect({ app: plan.id, service: web });
         expect(observed.containerId).toBeDefined();
-        expect(observed.exitCode).toBe(result.failure.exitCode);
+        expect(observed.exitCode).toBeGreaterThan(0);
+        if (failure instanceof ServiceStartError) {
+          expect(failure.operation).toBe("bringUp.start");
+          expect(failure.details).toMatchObject({
+            startFailure: { status: "exited", exitCode: observed.exitCode },
+          });
+        } else {
+          expect(failure.exitCode).toBe(observed.exitCode);
+        }
       }),
     ),
   150_000,
