@@ -403,9 +403,13 @@ class LockedTemplateRun {
     );
   }
 
-  captureApprovedCheckpoint(
+  captureApprovedCheckpoint(files: readonly string[]) {
+    return this.recordApprovedCheckpoint(files, []).pipe(Effect.asVoid);
+  }
+
+  private recordApprovedCheckpoint(
     approvedFiles: readonly string[],
-    approvedEmptyDirectories: readonly string[] = [],
+    approvedEmptyDirectories: readonly string[],
     inputs?: RunInputs,
   ) {
     const files = [...approvedFiles].sort();
@@ -478,7 +482,7 @@ class LockedTemplateRun {
     inputs: RunInputs,
     publish: Effect.Effect<A, E, R>,
   ) {
-    const record = yield* this.captureApprovedCheckpoint(files, directories, inputs);
+    const record = yield* this.recordApprovedCheckpoint(files, directories, inputs);
     const result = yield* publish;
     yield* this.write(record, {
       operation: "finish-export-run",

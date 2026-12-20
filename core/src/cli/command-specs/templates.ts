@@ -463,12 +463,12 @@ const runTemplate = Effect.fn("Template.create")(function* (
 
     const files = approvedPaths(flags["approve-export-file"]);
     const directories = approvedPaths(flags["approve-export-empty-directory"]);
+    const approved = new Set([...files, ...directories]);
     if (
-      recovering ||
       outputs.length === 0 ||
       outputs.some(
         ({ action, path, replaced }) =>
-          action === "merge" || replaced || path.includes("/") || [...files, ...directories].includes(path),
+          action === "merge" || replaced || path.includes("/") || approved.has(path),
       )
     )
       return yield* templateUsageError(
@@ -743,7 +743,6 @@ export const createSpec: LandoCommandSpec<typeof CreateCommandResult.Type> = {
       exportFolder !== undefined ||
       approvals.length + directoryApprovals.length > 0
     ) {
-      const approvedFiles = approvals;
       const field = capture
         ? "capture-export-checkpoint"
         : inspect
@@ -754,9 +753,9 @@ export const createSpec: LandoCommandSpec<typeof CreateCommandResult.Type> = {
       if (
         Number(capture) + Number(inspect) + Number(exportFolder !== undefined) !== 1 ||
         ((capture || exportFolder !== undefined) && !(Predicate.isObject(input) && input.hostIo === "cli")) ||
-        (capture && approvedFiles.length === 0) ||
+        (capture && approvals.length === 0) ||
         directoryApprovals.length > 0 ||
-        (!capture && approvedFiles.length > 0) ||
+        (!capture && approvals.length > 0) ||
         !options.ref ||
         options.tokens.length > 0 ||
         flags.name !== undefined ||
@@ -776,8 +775,7 @@ export const createSpec: LandoCommandSpec<typeof CreateCommandResult.Type> = {
           kind: "flag",
           field,
           reason: "conflict",
-          message:
-            "Choose inspection, native capture with explicit approval, or native managed export. Pass one source destination and no template options.",
+          message: "Choose one checkpoint operation and pass one destination.",
           remediation:
             "Use --inspect-checkpoint, --capture-export-checkpoint with --approve-export-file, or --export-checkpoint <folder-name>.",
         });
@@ -786,7 +784,7 @@ export const createSpec: LandoCommandSpec<typeof CreateCommandResult.Type> = {
       return yield* withTemplateRunJournal(resolve(cwd, options.ref), (journal) =>
         Effect.gen(function* () {
           if (exportFolder !== undefined) return yield* journal.exportInitialCheckpoint(exportFolder);
-          if (capture) yield* journal.captureApprovedCheckpoint(approvedFiles);
+          if (capture) yield* journal.captureApprovedCheckpoint(approvals);
           return yield* journal.inspectInitialCheckpoint();
         }),
       );

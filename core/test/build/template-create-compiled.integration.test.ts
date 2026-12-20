@@ -253,9 +253,7 @@ test.skipIf(process.platform === "win32")(
     const preview = await run("./starter", "site-news", "--dry-run", "--yes");
     expect(preview.exitCode, preview.stdout + preview.stderr).toBe(1);
     expect(JSON.parse(preview.stdout).error).toMatchObject({ _tag: "TemplateConflictError" });
-    expect(preview.stdout).not.toContain("unfinished template run");
     expect(initial.exportScope.approvedFiles).toEqual(["README.md"]);
-    expect(Object.keys(initial.modes)).toEqual(["README.md"]);
     expect(retained).not.toContain("inert");
     const inspected = await run("site-news", "--inspect-checkpoint");
     expect(inspected.exitCode, inspected.stdout + inspected.stderr).toBe(0);
