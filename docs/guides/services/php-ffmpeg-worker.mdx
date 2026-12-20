@@ -265,7 +265,7 @@ The waiting job moves to `done`. `lando stop -s worker` leaves `app` running, an
 lando destroy -y
 ```
 
-This removes the app's containers and networks. Your project files stay on the host, including the uploads, jobs, and outputs in `var/`.
+This removes the app's containers, networks, and data volumes. This app keeps its data in your project directory, so the uploads, jobs, and outputs in `var/` stay on the host.
 
 <Guide>
   <Scenario id="ffmpeg-config" render={false} reason="Check the upload limits, the FFmpeg build step, the derived worker and the tooling wrappers without building">
