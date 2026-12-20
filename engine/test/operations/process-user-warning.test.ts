@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import {
-  type AppPlan,
   AbsolutePath,
   AppId,
+  type AppPlan,
   type AppPlanBase,
   ServiceName,
   type ServicePlan,
@@ -73,7 +73,8 @@ describe("selectProcessUserChangedWarnings", () => {
     expect(warnings).toEqual([
       {
         code: "LANDO_PROCESS_USER_CHANGED",
-        message: "Service `web` will start as `www-data` (project user) instead of using the image's default user. Existing files keep their owners.",
+        message:
+          "Service `web` will start as `www-data` (project user) instead of using the image's default user. Existing files keep their owners.",
         remediation: expect.stringContaining("services.web.user: root"),
         context: { service: "web", from: "image", to: "www-data" },
       },
@@ -99,9 +100,16 @@ describe("selectProcessUserChangedWarnings", () => {
   test.each([
     ["no baseline", undefined],
     ["unchanged image identity", desired({ [web.name]: imageService(web.name) })],
-    ["explicit user change", desired({ [web.name]: imageService(web.name, { user: "root", processUser: { source: "user", user: "root" } }) })],
+    [
+      "explicit user change",
+      desired({
+        [web.name]: imageService(web.name, { user: "root", processUser: { source: "user", user: "root" } }),
+      }),
+    ],
   ] as const)("skips %s", (_label, current) => {
-    expect(selectProcessUserChangedWarnings(current ?? desired({}), current === undefined ? undefined : previous)).toEqual([]);
+    expect(
+      selectProcessUserChangedWarnings(current ?? desired({}), current === undefined ? undefined : previous),
+    ).toEqual([]);
   });
 
   test("skips another realization and non-user apps", () => {
@@ -112,7 +120,11 @@ describe("selectProcessUserChangedWarnings", () => {
       ),
     ).toEqual([]);
     expect(selectProcessUserChangedWarnings(next, previous)).toHaveLength(2);
-    const scratch = { ...next, id: AppId.make("scratch-1"), extensions: { "@lando/core/scratch": { id: "scratch-1" } } };
+    const scratch = {
+      ...next,
+      id: AppId.make("scratch-1"),
+      extensions: { "@lando/core/scratch": { id: "scratch-1" } },
+    };
     expect(selectProcessUserChangedWarnings(scratch as AppPlanBase, previous)).toEqual([]);
   });
 });
@@ -141,18 +153,12 @@ const operation = async (input: {
   };
   const call =
     input.name === "start"
-      ? startApp(
-          input.services === undefined ? {} : { services: [...input.services] },
-          target,
-        )
+      ? startApp(input.services === undefined ? {} : { services: [...input.services] }, target)
       : input.name === "restart"
         ? restartApp(input.services === undefined ? {} : { services: [...input.services] }, target)
         : rebuildApp(input.services === undefined ? {} : { services: [...input.services] }, target);
   const result = await Effect.runPromise(
-    call.pipe(
-      Effect.provideService(CommandWarnings, warnings),
-      Effect.provide(harness.layer),
-    ),
+    call.pipe(Effect.provideService(CommandWarnings, warnings), Effect.provide(harness.layer)),
   );
   return {
     result,
@@ -210,9 +216,7 @@ test("a selected relaunch warns for its selected service", async () => {
 });
 
 test("a first create and an unchanged identity warn nothing", async () => {
-  expect(
-    (await operation({ name: "start", plannedApp: next, appliedPlans: [] })).warnings,
-  ).toEqual([]);
+  expect((await operation({ name: "start", plannedApp: next, appliedPlans: [] })).warnings).toEqual([]);
   const unchanged = desired({
     [web.name]: projectService(web.name),
     [worker]: projectService(worker),

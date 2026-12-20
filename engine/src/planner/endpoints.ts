@@ -234,7 +234,12 @@ export const finalizeServices = Effect.fn("AppPlanner.finalizeServices")(functio
       composedUser: draft.user,
       numericCreateSubstitution: projectUserResolution.numericCreateSubstitution,
       projectUser: projectUserResolution.projectUser,
-      authoredProcess: isAuthoredProcess({ draft, authoredCommand: entry.authoredCommand, derivedFrom, clonedFrom }),
+      authoredProcess: isAuthoredProcess({
+        draft,
+        authoredCommand: entry.authoredCommand,
+        derivedFrom,
+        clonedFrom,
+      }),
     });
     const projectUserFields = {
       processUser,

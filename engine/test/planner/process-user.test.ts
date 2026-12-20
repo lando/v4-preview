@@ -109,9 +109,7 @@ describe("resolveServiceProcessUser precedence", () => {
           projectUser,
           authoredProcess,
         }),
-      ).toEqual(
-        authoredProcess ? { source: "project-user", user: "www-data" } : { source: "image" },
-      );
+      ).toEqual(authoredProcess ? { source: "project-user", user: "www-data" } : { source: "image" });
     },
   );
 

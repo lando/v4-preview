@@ -1,27 +1,25 @@
 import {
   type AppPlanBase,
   type LandoCommandWarning,
+  type ServicePlan,
   planAppIdentity,
 } from "@lando/sdk/schema";
 import { derivedServiceSource } from "../planner/derived-source.ts";
 import { buildAppKind } from "../services/build-app-kind.ts";
 
-type ProcessUserChangedWarning = Extract<
-  LandoCommandWarning,
-  { code: "LANDO_PROCESS_USER_CHANGED" }
->;
+type ProcessUserChangedWarning = Extract<LandoCommandWarning, { code: "LANDO_PROCESS_USER_CHANGED" }>;
 
 const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
-const scheduleParent = (service: AppPlanBase["services"][string]): string | undefined => {
+const scheduleParent = (service: ServicePlan): string | undefined => {
   const stamp = service.provenance?.clonedBy;
   return isRecord(stamp) && stamp.feature === "schedule.compile" && typeof stamp.from === "string"
     ? stamp.from
     : undefined;
 };
 
-const remediation = (service: AppPlanBase["services"][string]): string => {
+const remediation = (service: ServicePlan): string => {
   const name = String(service.name);
   const scheduled = scheduleParent(service);
   if (scheduled !== undefined)
@@ -69,4 +67,3 @@ export const selectProcessUserChangedWarnings = (
   }
   return warnings;
 };
-
