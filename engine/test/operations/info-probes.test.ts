@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import {
+  ContainerUser,
   type HealthcheckPlan,
   ServiceInfo,
   ServiceInfoConsistent,
@@ -118,6 +119,7 @@ test("native disabling does not hide contributed readiness or its listener", asy
     {
       ...web,
       user: "1000",
+      processUser: { source: "user", user: "1000" },
       healthcheck: { ...probe, kind: "none" },
       readiness: { ...probe, target: { port: 3000, transport: "tcp", names: [], primary: false } },
       readinessSource: "contributed",
@@ -293,6 +295,43 @@ test("the last check time accompanies only an observed native verdict", () => {
   expect(projectNativeHealth(checked, "healthy", "none")).not.toHaveProperty("checkedAt");
   const disabled = { ...web, healthcheck: { ...probe, kind: "none" as const } };
   expect(projectNativeHealth(disabled, "healthy", "native")).not.toHaveProperty("checkedAt");
+});
+
+test("a probe without its own user reports the service's resolved process user", async () => {
+  // Given
+  const { result } = await observe([
+    {
+      ...web,
+      projectUser: { name: "1000", uid: 1000, gid: 1000 },
+      processUser: { source: "project-user", user: "1000:1000" },
+      healthcheck: { ...probe, kind: "none" },
+      readiness: { ...probe, target: { port: 3000, transport: "tcp", names: [], primary: false } },
+      readinessSource: "contributed",
+    },
+  ]);
+  // Then
+  expect(result.services[0]?.readiness?.check).toMatchObject({
+    user: "1000:1000",
+    userSource: "service",
+  });
+});
+
+test("an explicit probe user still wins over the resolved process user", async () => {
+  // Given
+  const { result } = await observe([
+    {
+      ...web,
+      processUser: { source: "user", user: "root" },
+      healthcheck: { ...probe, kind: "none" },
+      readiness: { ...probe, user: ContainerUser.make("probe-user"), executionTarget: "service" },
+      readinessSource: "authored",
+    },
+  ]);
+  // Then
+  expect(result.services[0]?.readiness?.check).toMatchObject({
+    user: "probe-user",
+    userSource: "probe",
+  });
 });
 
 test("info reports a service parked only when the provider observes it parked", async () => {

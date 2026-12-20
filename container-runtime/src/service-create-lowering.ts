@@ -86,23 +86,17 @@ export interface CreateLoweringInputs {
   readonly endpoints?: ReadonlyArray<EndpointPlan>;
 }
 
-/** A renumbered numeric custom image runs as the host ids; a catalog image keeps its account name. */
-export const projectUserNumericCreateUser = (service: ServicePlan): string | undefined => {
-  const projectUser = service.projectUser;
-  return projectUser !== undefined &&
-    serviceProjectUserMapping(service) === "image-renumber" &&
-    /^[0-9]+$/u.test(projectUser.name)
-    ? `${projectUser.uid}:${projectUser.gid}`
-    : undefined;
-};
-
+/** Lowers the planner's resolved main-process identity into the create request's user intent. */
 export const createUser = (service: ServicePlan): CreateUser => {
-  const named =
-    projectUserNumericCreateUser(service) ??
-    (service.user !== undefined && service.user.length > 0 ? service.user : undefined);
-  return named === undefined
-    ? { source: "image", readAtStart: service.projectUser !== undefined }
-    : { source: "plan", user: named };
+  switch (service.processUser.source) {
+    case "project-user":
+    case "user":
+      return { source: "plan", user: service.processUser.user };
+    case "image":
+      return { source: "image", readAtStart: service.projectUser !== undefined };
+    default:
+      return service.processUser satisfies never;
+  }
 };
 
 const environmentKind = (value: EnvironmentValue): CreateEnvironmentKind => {

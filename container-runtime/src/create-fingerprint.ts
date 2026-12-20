@@ -16,6 +16,7 @@ import { acceleratedMountVolume } from "./container-mounts.ts";
 import { containerHealthcheck } from "./create-values.ts";
 import {
   AGENT_SESSION_LABEL,
+  CREATE_CONFIG_LABEL,
   GPG_AGENT_OVERLAY_LABEL,
   HOST_PROXY_CONTRACT_LABEL,
   HOST_PROXY_MOUNT_TARGETS,
@@ -27,13 +28,24 @@ import { physicalListenerPorts, physicalPublications } from "./physical-publicat
 import { composeKnobIdentity } from "./podman/compose-knobs.ts";
 import { fileModeMountIdentity, inlineMountDigest } from "./private-file-mounts.ts";
 import { serviceProjectUserMapping } from "./project-user-realization.ts";
+import { createUser } from "./service-create-lowering.ts";
 import { ServiceLoweringError } from "./service-lowering-error.ts";
 import { compileServiceProbe } from "./service-probe.ts";
 
-export const CREATE_CONFIG_LABEL = "dev.lando.create-config";
+export { CREATE_CONFIG_LABEL };
 
 const CREATE_ARTIFACT_IDENTITY = "@lando/container-runtime/create-artifact";
 const SCRATCH_PLAN_EXTENSION_KEY = "@lando/core/scratch";
+
+/**
+ * A numeric custom-image project user realized by `image-renumber`. Older
+ * projections hashed the composed `user:` while creation sent these host ids,
+ * so these hashes must change once even when the corrected user string matches.
+ */
+const numericImageRenumber = (service: ServicePlan): boolean =>
+  service.projectUser !== undefined &&
+  serviceProjectUserMapping(service) === "image-renumber" &&
+  /^[0-9]+$/u.test(service.projectUser.name);
 
 const scratchHostExecutionRoot = (plan: AppPlanBase): string => {
   const extension = plan.extensions[SCRATCH_PLAN_EXTENSION_KEY];
@@ -127,6 +139,7 @@ export const createConfigFingerprint = (
       for (const target of HOST_PROXY_MOUNT_TARGETS) sessionMountTargets.add(target);
     }
     const prepared = service.extensions[BUILD_PREPARE_EXTENSION_KEY];
+    const loweredUser = createUser(service);
     const projection = {
       artifactProvenance: createArtifactIdentity(service),
       artifact: artifactIdentity(service.artifact),
@@ -136,7 +149,9 @@ export const createConfigFingerprint = (
       init: service.init,
       // The steps its prepare job ran are part of what this container was started on.
       prepare: Schema.is(BuildPrepareStamp)(prepared) ? prepared.digest : undefined,
-      user: service.user === "" ? undefined : service.user,
+      user: loweredUser.source === "plan" ? loweredUser.user : undefined,
+      // Invalidate the historical numeric image-renumber projection once.
+      numericImageRenumber: numericImageRenumber(service) ? true : undefined,
       // The mapping is part of what was created; a plan that gains, loses, or
       // changes it must not be mistaken for the same container.
       projectUser:

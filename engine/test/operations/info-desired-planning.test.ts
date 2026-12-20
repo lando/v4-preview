@@ -9,12 +9,16 @@ import {
 } from "@lando/sdk/errors";
 import { type AppliedAppPlan, appIdentityKey, appliedPlanRecord } from "@lando/sdk/schema";
 import { AppPlanner, LandofileService, RuntimeProviderRegistry } from "@lando/sdk/services";
-import { makeAppliedAppPlanFixture, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import {
+  makeAppliedAppPlanFixture,
+  makeServicePlanFixture,
+  makeTestRuntimeProviderRegistry,
+} from "@lando/sdk/test";
 import { Effect, Result } from "effect";
 import { withResolvedCwd } from "../../src/landofile/app-resolution.ts";
 import { infoApp } from "../../src/operations/info.ts";
 import { acceleratedPlan } from "./accelerated-start-recovery-support.ts";
-import { makeHarness, plan } from "./start-progress-topology-support.ts";
+import { makeHarness, plan, web } from "./start-progress-topology-support.ts";
 
 const recordedBase = appliedPlanRecord(acceleratedPlan);
 const applied: AppliedAppPlan = makeAppliedAppPlanFixture({
@@ -150,6 +154,82 @@ test("info retains a successful desired-versus-applied policy difference", async
       planned: { mode: "ordinary" },
       applied: { mode: "accelerated", engineId: "mutagen" },
       pendingChange: true,
+    });
+  } finally {
+    rmSync(harness.userDataRoot, { recursive: true, force: true });
+  }
+});
+
+test("info reports the applied plan's main process identity rather than the desired plan's", async () => {
+  // Given an applied plan whose main process identity differs from the desired Landofile's.
+  const appliedWithUser = makeAppliedAppPlanFixture({
+    ...recordedBase,
+    identity: { appRoot: plan.root, ownerKey: appIdentityKey("owner", plan.root) },
+    primaryService: acceleratedPlan.primaryService,
+    services: {
+      [web.name]: makeServicePlanFixture({
+        ...web,
+        user: "root",
+        processUser: { source: "user", user: "root" },
+      }),
+    },
+  });
+  const desiredPlan = {
+    ...plan,
+    services: {
+      [web.name]: makeServicePlanFixture({
+        ...web,
+        user: "app",
+        processUser: { source: "user", user: "app" },
+      }),
+    },
+  };
+  const harness = makeHarness({
+    plannedApp: desiredPlan,
+    appliedPlans: [appliedWithUser],
+    resolveAppliedPlan: () => Effect.succeed(appliedWithUser),
+  });
+  try {
+    // When observing without an explicit target.
+    const result = await Effect.runPromise(
+      withResolvedCwd(plan.root, infoApp()).pipe(Effect.provide(harness.layer)),
+    );
+    // Then info reports the applied process user.
+    expect(result.services.find(({ service }) => service === "web")?.processUser).toEqual({
+      source: "user",
+      user: "root",
+    });
+  } finally {
+    rmSync(harness.userDataRoot, { recursive: true, force: true });
+  }
+});
+
+test("info reports the desired plan's main process identity when no applied plan exists", async () => {
+  // Given no applied record and a desired service whose main process identity is planned.
+  const desiredPlan = {
+    ...plan,
+    services: {
+      [web.name]: makeServicePlanFixture({
+        ...web,
+        user: "app",
+        processUser: { source: "user", user: "app" },
+      }),
+    },
+  };
+  const harness = makeHarness({
+    plannedApp: desiredPlan,
+    appliedPlans: [],
+    resolveAppliedPlan: () => Effect.succeed(undefined),
+  });
+  try {
+    // When observing without an explicit target.
+    const result = await Effect.runPromise(
+      withResolvedCwd(plan.root, infoApp()).pipe(Effect.provide(harness.layer)),
+    );
+    // Then info reports the desired process user.
+    expect(result.services.find(({ service }) => service === "web")?.processUser).toEqual({
+      source: "user",
+      user: "app",
     });
   } finally {
     rmSync(harness.userDataRoot, { recursive: true, force: true });
