@@ -107,61 +107,6 @@ const prepareStarter = Effect.fnUntraced(function* (
 
 export const cases: readonly GuideCase[] = [
   {
-    id: "template-acquisition-events",
-    reason:
-      "Describe observes only the outer acquisition, including when a local template inherits a bundled one.",
-    tags: ["cli", "template"],
-    layer: "scenario",
-    run: (context) =>
-      Effect.gen(function* () {
-        const root = context.testDir;
-        yield* Effect.promise(async () => {
-          await mkdir(join(root, "local"));
-          await mkdir(join(root, "malformed"));
-          await writeFile(
-            join(root, "local", "template.yml"),
-            "id: local-module\ntitle: Local module\ndescription: Fixture module.\nversion: 1.0.0\nextends: drupal-module\n",
-          );
-          await writeFile(join(root, "malformed", "template.yml"), "id: [");
-        });
-
-        for (const fixture of [
-          { ref: "drupal-module", kind: "bundled", id: "drupal-module" },
-          { ref: "./local", kind: "local", id: "local-module" },
-          { ref: "./malformed", kind: "local", id: undefined },
-        ]) {
-          const run = yield* context.runCli([
-            "lando",
-            "create",
-            fixture.ref,
-            "destination",
-            "--describe",
-            "--format=json",
-          ]);
-          expect(run.exitCode, run.stdout + run.stderr).toBe(fixture.id === undefined ? 1 : 0);
-          const response = JSON.parse(run.stdout);
-          if (fixture.id === undefined) {
-            expect(response.error._tag).toBe("TemplateManifestError");
-          } else {
-            expect(response.result).toMatchObject({ source: fixture.kind, id: fixture.id });
-          }
-
-          const events = run.events.filter((event) => "scope" in event && event.scope === "template");
-          expect(events.map(({ timestamp: _timestamp, ...event }) => event)).toEqual([
-            { _tag: "pre-template-acquire", scope: "template", sourceKind: fixture.kind },
-            {
-              _tag: "post-template-acquire",
-              scope: "template",
-              sourceKind: fixture.kind,
-              outcome: fixture.id === undefined ? "failure" : "success",
-            },
-          ]);
-          expect(Schema.is(Schema.Tuple([TemplateEvent, TemplateEvent]))(events)).toBe(true);
-          yield* expectMissing(join(root, "destination"));
-        }
-      }),
-  },
-  {
     id: "template-project-context",
     reason: "Preview and validate a missing destination without reading from the working directory.",
     tags: ["cli", "template"],
@@ -214,6 +159,61 @@ version: 1.0.0
         const { error } = yield* invoke(1, "templates:validate", "missing", "--yes");
         expect(error._tag).toBe("TemplateTargetError");
         yield* expectMissing(join(root, "missing"));
+      }),
+  },
+  {
+    id: "template-acquisition-events",
+    reason:
+      "Describe observes only the outer acquisition, including when a local template inherits a bundled one.",
+    tags: ["cli", "template"],
+    layer: "scenario",
+    run: (context) =>
+      Effect.gen(function* () {
+        const root = context.testDir;
+        yield* Effect.promise(async () => {
+          await mkdir(join(root, "local"));
+          await mkdir(join(root, "malformed"));
+          await writeFile(
+            join(root, "local", "template.yml"),
+            "id: local-module\ntitle: Local module\ndescription: Fixture module.\nversion: 1.0.0\nextends: drupal-module\n",
+          );
+          await writeFile(join(root, "malformed", "template.yml"), "id: [");
+        });
+
+        for (const fixture of [
+          { ref: "drupal-module", kind: "bundled", id: "drupal-module" },
+          { ref: "./local", kind: "local", id: "local-module" },
+          { ref: "./malformed", kind: "local", id: undefined },
+        ]) {
+          const run = yield* context.runCli([
+            "lando",
+            "create",
+            fixture.ref,
+            "destination",
+            "--describe",
+            "--format=json",
+          ]);
+          expect(run.exitCode, run.stdout + run.stderr).toBe(fixture.id === undefined ? 1 : 0);
+          const response = JSON.parse(run.stdout);
+          if (fixture.id === undefined) {
+            expect(response.error._tag).toBe("TemplateManifestError");
+          } else {
+            expect(response.result).toMatchObject({ source: fixture.kind, id: fixture.id });
+          }
+
+          const events = run.events.filter((event) => "scope" in event && event.scope === "template");
+          expect(events.map(({ timestamp: _timestamp, ...event }) => event)).toEqual([
+            { _tag: "pre-template-acquire", scope: "template", sourceKind: fixture.kind },
+            {
+              _tag: "post-template-acquire",
+              scope: "template",
+              sourceKind: fixture.kind,
+              outcome: fixture.id === undefined ? "failure" : "success",
+            },
+          ]);
+          expect(Schema.is(Schema.Tuple([TemplateEvent, TemplateEvent]))(events)).toBe(true);
+          yield* expectMissing(join(root, "destination"));
+        }
       }),
   },
   {
