@@ -32,6 +32,8 @@ type ManagedExportWriter = {
   readonly admit: (request: ExportRequest) => Effect.Effect<
     {
       readonly location: AbsolutePath;
+      // Report a retained outcome for the exact admission, without modifying storage.
+      readonly outcome?: ManagedExportReceipt;
       // The writer owns both staging and the output parent. It validates the
       // tree and modes before an atomic no-replacement publication. Success
       // requires a durable receipt. Uncertain effects must remain unconfirmed.

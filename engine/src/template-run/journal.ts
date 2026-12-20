@@ -183,7 +183,7 @@ export const assertNoTemplateRun = Effect.fn("TemplateRun.assertNoRun")(function
   const bucket = yield* openJournal(appIdentityKey("owner", canonical));
   const run = yield* bucket.get.pipe(mapFailures(journalFailure));
   if (run?.publication !== undefined) return yield* heldPublicationError(canonical);
-  if (run !== null)
+  if (run !== null && run.state.phase !== "captured")
     return yield* new TemplateRunStateError({
       destination: canonical,
       message: "An unfinished template run owns this destination.",
@@ -589,8 +589,11 @@ class LockedTemplateRun {
         "The managed writer did not admit a distinct export location.",
         "Preserve the destination and checkpoint. Check managed export availability.",
       );
-    const entries = yield* readLockedExportCheckpoint(this.destination, this.bucket.path, checkpoint);
-    const receipt = yield* claim.publish(entries);
+    const receipt =
+      claim.outcome ??
+      (yield* readLockedExportCheckpoint(this.destination, this.bucket.path, checkpoint).pipe(
+        Effect.flatMap(claim.publish),
+      ));
     if (receipt.kind === "refused")
       return yield* error(
         "The managed writer refused to publish the checkpoint.",

@@ -188,6 +188,12 @@ test.skipIf(process.platform === "win32")(
     expect(result.stdout).not.toContain("CHANGELOG");
     const retained = await readFile(journal, "utf8");
     const initial = JSON.parse(retained).data.initial;
+    await site.manifest("");
+    await site.file("index.txt", "inert template text");
+    const preview = await run("./starter", "site-news", "--dry-run", "--yes");
+    expect(preview.exitCode, preview.stdout + preview.stderr).toBe(1);
+    expect(JSON.parse(preview.stdout).error).toMatchObject({ _tag: "TemplateConflictError" });
+    expect(preview.stdout).not.toContain("unfinished template run");
     expect(initial.exportScope.approvedFiles).toEqual(["README.md"]);
     expect(Object.keys(initial.modes)).toEqual(["README.md"]);
     expect(retained).not.toContain("inert");
