@@ -172,7 +172,7 @@ const inventoryNotice = Effect.fnUntraced(function* (
       : rerun === undefined
         ? `${inspection}.`
         : `${inspection}; fix the reported error, then run \`${rerun}\`.`;
-  return `${VERB_LABEL[command.verb]} did not complete. Resources were left in place. Running: ${listed(running)}; created/stopped: ${listed(stopped)}; unverified: ${listed(unverified)}. Agent forwarding/file sync remain active where established. ${advice} Run \`lando stop\` to shut down or \`lando destroy\` to remove resources; named volumes require \`--volumes\`.`;
+  return `${VERB_LABEL[command.verb]} did not complete. Resources were left in place. Running: ${listed(running)}; created/stopped: ${listed(stopped)}; unverified: ${listed(unverified)}. Agent forwarding/file sync remain active where established. ${advice} Run \`lando stop\` to shut down or \`lando destroy --keep-data\` to tear down the app without deleting named data volumes.`;
 });
 
 /**

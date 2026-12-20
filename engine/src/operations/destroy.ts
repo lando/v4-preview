@@ -154,7 +154,7 @@ export const destroyApp = Effect.fn("AppOperation.destroy")(
             message: "The explicit provider differs from the app handle's applied provider.",
             reason: "mismatch",
             detail: "provider",
-            remediation: `Run \`lando destroy --provider=${providerId} --yes\` from the app directory.`,
+            remediation: `Run \`lando destroy --provider=${providerId} --keep-data\` from the app directory, or omit --keep-data to delete its named data volumes.`,
           }),
         );
     }
@@ -184,7 +184,9 @@ export const destroyApp = Effect.fn("AppOperation.destroy")(
             builtImages,
           };
         }
-        return yield* runTeardown(resolution, options, { desired: resolveDesiredAppTarget("available") });
+        return yield* runTeardown(resolution, options, {
+          desired: resolveDesiredAppTarget("available", "existing"),
+        });
       }),
     );
   },

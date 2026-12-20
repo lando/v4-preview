@@ -196,7 +196,7 @@ const restartAfterIssuing = async (rootAfterStart: "kept" | "rotated") => {
         Effect.provideService(
           RuntimeProviderRegistry,
           makeTestRuntimeProviderRegistry({
-            ...harness.runtimeProviderRegistry,
+            base: harness.runtimeProviderRegistry,
             resolveAppliedPlan: () => Effect.succeed(applied),
           }),
         ),

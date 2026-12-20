@@ -41,7 +41,7 @@ export const windowsManualFallback = ({
   executablePath,
   stagedBinaryPath,
 }: Pick<UpdateWindowsReplacementInput, "backupPath" | "executablePath" | "stagedBinaryPath">): string =>
-  `Close every running Lando process, then in PowerShell keep a backup with \`Copy-Item -LiteralPath "${executablePath}" -Destination "${backupPath}" -Force\` and replace the executable with \`Move-Item -LiteralPath "${stagedBinaryPath}" -Destination "${executablePath}" -Force\`. If the new binary does not run, restore the backup with \`Move-Item -LiteralPath "${backupPath}" -Destination "${executablePath}" -Force\`. Do not delete ${executablePath} first. If Windows requires elevation, open PowerShell as Administrator and run the same commands; Lando will not request UAC automatically.`;
+  `Close every running Lando process, then in PowerShell keep a backup with \`Copy-Item -LiteralPath "${executablePath}" -Destination "${backupPath}" -Force\` and replace the executable with \`Move-Item -LiteralPath "${stagedBinaryPath}" -Destination "${executablePath}" -Force\`. If the new binary does not run, restore the backup with \`Move-Item -LiteralPath "${backupPath}" -Destination "${executablePath}" -Force\`. Do not delete ${executablePath} first. Afterwards delete the staging directory ${dirname(stagedBinaryPath)}. If Windows requires elevation, open PowerShell as Administrator and run the same commands; Lando will not request UAC automatically.`;
 
 export const windowsPermissionRemediation = (executablePath: string): string =>
   `Lando will not request UAC automatically. If this install path is correct, open PowerShell as Administrator and replace ${executablePath} manually with the downloaded Lando binary, or reinstall Lando into a user-writable directory.`;

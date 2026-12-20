@@ -23,6 +23,19 @@ export const derivedCodegenMessage = (missing: string[]): string =>
 export const isModuleResolveError = (error: unknown): boolean =>
   error instanceof Error && /Cannot find module/.test(error.message);
 
+/**
+ * A resolve failure whose importer lives under a `generated/` directory: every
+ * sentinel exists, but a generated module imports a file that moved, so the
+ * fix is still to regenerate (#2240).
+ */
+export const isStaleGeneratedModuleError = (error: unknown): boolean =>
+  isModuleResolveError(error) && /imported from [^\n]*[\\/]generated[\\/]/u.test((error as Error).message);
+
+export const staleGeneratedCodegenMessage = (error?: unknown): string =>
+  `A generated module imports a file that no longer exists, so the generated output is stale. Run \`bun run codegen\` from the repo root, then retry.${
+    error instanceof Error ? ` Original error: ${error.message.split("\n")[0]}` : ""
+  }`;
+
 export const assertDerivedCodegen = (repoRoot: string): void => {
   const missing = missingDerivedCodegen(repoRoot);
   if (missing.length > 0) {

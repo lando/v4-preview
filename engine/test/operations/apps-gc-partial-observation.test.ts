@@ -32,7 +32,7 @@ test("GC reports attempted cleanup and unverified completion when its owner beco
         Effect.provideService(
           RuntimeProviderRegistry,
           makeTestRuntimeProviderRegistry({
-            ...registry,
+            base: registry,
             observeRuntime: Effect.sync(() => [
               {
                 providerId: plan.provider,
@@ -75,7 +75,7 @@ test("GC with volumes withholds prepared copy deletion before changing the app",
         Effect.provideService(
           RuntimeProviderRegistry,
           makeTestRuntimeProviderRegistry({
-            ...registry,
+            base: registry,
             observeRuntime: Effect.succeed([
               {
                 providerId: acceleratedPlan.provider,
@@ -98,8 +98,7 @@ test("GC with volumes withholds prepared copy deletion before changing the app",
         _tag: "FileSyncStopError",
         message:
           "Lando cannot remove this provider's file-sync copies of a deleted app yet (lando). The copies are kept.",
-        remediation:
-          "Rerun without --volumes to remove everything else and keep the file-sync copies and their ownership journal.",
+        remediation: expect.stringContaining("`lando apps:gc --prune` without --volumes and --purge"),
       },
     },
   ]);

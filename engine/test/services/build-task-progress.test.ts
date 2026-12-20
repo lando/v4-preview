@@ -114,9 +114,11 @@ describe("makeBuildTaskProgress", () => {
     await Effect.runPromise(progress.startTask(cache, transcriptPath));
 
     // When
-    await Effect.runPromise(progress.completeTask(web, `${String(web.name)} cached`));
-    await Effect.runPromise(progress.completeTask(db, `Built ${String(db.name)}`));
-    await Effect.runPromise(progress.completeTask(cache, `Built ${String(cache.name)}`));
+    await Effect.runPromise(
+      progress.completeTask(web, { summary: `${String(web.name)} cached`, disposition: "cached" }),
+    );
+    await Effect.runPromise(progress.completeTask(db, { summary: `Built ${String(db.name)}` }));
+    await Effect.runPromise(progress.completeTask(cache, { summary: `Built ${String(cache.name)}` }));
     await Effect.runPromise(progress.completeTree);
 
     // Then
@@ -142,7 +144,7 @@ describe("makeBuildTaskProgress", () => {
     await Effect.runPromise(progress.startTask(db, transcriptPath));
 
     // When
-    await Effect.runPromise(progress.completeTask(web, `Built ${String(web.name)}`));
+    await Effect.runPromise(progress.completeTask(web, { summary: `Built ${String(web.name)}` }));
     await Effect.runPromise(progress.failTask(db));
     await Effect.runPromise(progress.abortTask(cache));
     await Effect.runPromise(progress.failTree);
@@ -214,7 +216,7 @@ describe("makeBuildTaskProgress", () => {
     await Effect.runPromise(progress.startTask(web, transcriptPath));
 
     // When
-    await Effect.runPromise(progress.completeTask(db, `Built ${String(db.name)}`));
+    await Effect.runPromise(progress.completeTask(db, { summary: `Built ${String(db.name)}` }));
     await Effect.runPromise(progress.failTask(cache));
 
     // Then

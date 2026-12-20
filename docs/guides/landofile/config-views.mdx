@@ -7,6 +7,8 @@ tags: [docs, landofile, config]
 
 # Inspect each stage of your Landofile
 
+`lando app:config` shows the active Landofile layers in load order so you can see what overrides the base file. Use `lando app:config --summary` for a short overview or `lando app:config --path services.web` to inspect one part of a large config.
+
 Run `lando app:config --source raw --format=json` from your app directory to see what each layer authored.
 
 ## Compare raw, merged, and resolved values

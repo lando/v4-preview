@@ -1,12 +1,15 @@
 import type { AbsolutePath, AppPlanBase, ServicePlan } from "@lando/sdk/schema";
-import { type ProgressEmitter, makeTaskTree } from "@lando/sdk/task-progress";
+import { type ProgressEmitter, type TaskCompleteArgs, makeTaskTree } from "@lando/sdk/task-progress";
 import { Effect } from "effect";
 
 export interface BuildTaskProgress {
   readonly parentId: string;
   readonly startTree: Effect.Effect<void>;
   readonly startTask: (service: ServicePlan, transcriptPath?: AbsolutePath) => Effect.Effect<void>;
-  readonly completeTask: (service: ServicePlan, summary: string) => Effect.Effect<void>;
+  readonly completeTask: (
+    service: ServicePlan,
+    completion: Pick<TaskCompleteArgs, "summary" | "disposition">,
+  ) => Effect.Effect<void>;
   readonly failTask: (service: ServicePlan) => Effect.Effect<void>;
   readonly abortTask: (service: ServicePlan) => Effect.Effect<void>;
   readonly unsettledServices: () => ReadonlyArray<ServicePlan>;
@@ -38,8 +41,10 @@ export const makeBuildTaskProgress = (events: ProgressEmitter, plan: AppPlanBase
     startTree: tree.start,
     startTask: (service, transcriptPath) =>
       tree.startTask(String(service.name), transcriptPath === undefined ? {} : { transcriptPath }),
-    completeTask: (service, summary) =>
-      tree.completeTask(String(service.name), summary).pipe(Effect.andThen(markSettled(service, "complete"))),
+    completeTask: (service, { summary, disposition }) =>
+      tree
+        .completeTask(String(service.name), summary, undefined, disposition)
+        .pipe(Effect.andThen(markSettled(service, "complete"))),
     failTask: (service) =>
       tree
         .startTask(String(service.name))

@@ -37,8 +37,10 @@ func TestCreateProjectResumeSkipsSuccessfulRootHook(t *testing.T) {
 	if code := fixture.run(t, "create-project", "acme/resumable"); code == 0 {
 		t.Fatal("install failure was not reported")
 	}
-	if !strings.Contains(fixture.stderr.String(), "could not install dependencies") {
-		t.Fatalf("missing install remediation: %s", fixture.stderr.String())
+	for _, want := range []string{"synthetic Composer failure", "rerun the same lando create-project command to resume", "keep the checks enabled"} {
+		if !strings.Contains(fixture.stderr.String(), want) {
+			t.Fatalf("missing %q in %s", want, fixture.stderr.String())
+		}
 	}
 	delete(fixture.env, "LANDO_TEST_COMPOSER_FAIL_INSTALL")
 
@@ -103,10 +105,17 @@ func TestCreateProjectDefinedHookFailureFailsAndCanResume(t *testing.T) {
 func TestCreateProjectNoScriptsSkipsHooksAndInstallScripts(t *testing.T) {
 	fixture := newScaffoldFixture(t, map[string]string{"LANDO_TEST_COMPOSER_HOOKS": "both"})
 
-	if code := fixture.run(t, "create-project", "--no-scripts", "acme/skipped"); code != 0 {
-		t.Fatalf("create-project exited %d: %s", code, fixture.stderr.String())
+	args := []string{"--no-scripts", "acme/skipped", "^5"}
+	fixture.env["LANDO_TEST_COMPOSER_FAIL_INSTALL"] = "1"
+	if code := fixture.run(t, "create-project", args...); code != 1 {
+		t.Fatalf("expected install failure, got %d", code)
 	}
-	mustEqualStrings(t, fixture.calls(t), []string{"create-project", "install"})
+	delete(fixture.env, "LANDO_TEST_COMPOSER_FAIL_INSTALL")
+	if code := fixture.run(t, "create-project", args...); code != 0 {
+		t.Fatalf("resume exited %d: %s", code, fixture.stderr.String())
+	}
+	mustEqualStrings(t, fixture.calls(t), []string{"create-project", "install", "install"})
+	fixture.assertNoScaffoldState(t)
 }
 
 func TestCreateProjectAppRootPrecedence(t *testing.T) {

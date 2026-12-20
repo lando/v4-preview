@@ -1,3 +1,4 @@
+import { basename } from "node:path";
 import { describeConfigKey } from "@lando/engine/config-write/key-schema";
 import { type AppConfigResult, AppConfigResultSchema } from "@lando/engine/operations/app-config-result";
 import { type AppConfigViewOptions, appConfigView } from "@lando/engine/operations/app-config-view";
@@ -6,10 +7,10 @@ import { collectAuthoredRedactionTokens } from "@lando/engine/services/app-plan-
 import { findAppRoot } from "@lando/landofile/discovery";
 import { discoveryCwd } from "@lando/landofile/operation-discovery";
 import { emitLandofileYaml, isPlainRecord } from "@lando/sdk/landofile";
+import { escapeDiagnosticText } from "@lando/sdk/renderer";
 import { LandofileShape } from "@lando/sdk/schema";
 import {
   type UiBlock,
-  type UiDocument,
   type UiKvItem,
   type UiRow,
   type UiSection,
@@ -99,7 +100,7 @@ const authoredMetadata = (landofile: unknown) => {
     isPlainRecord(mapping.recipe) &&
     typeof mapping.recipe.version === "string" &&
     mapping.recipe.version.trim().length > 0
-      ? mapping.recipe.version.trim()
+      ? mapping.recipe.version
       : undefined;
   return {
     name: typeof mapping.name === "string" ? mapping.name : undefined,
@@ -112,54 +113,101 @@ const authoredMetadata = (landofile: unknown) => {
 const hostEventTone = (status: "active" | "skipped" | "deduped"): UiTone =>
   status === "active" ? "ok" : status === "skipped" ? "skipped" : "info";
 
-const buildAppConfigViewDocument = (
-  result: Extract<AppConfigResult, { readonly source: "resolved" | "merged" | "raw" }>,
-): UiDocument => {
+// These filenames travel to the presenter only, outside AppConfigResultSchema.
+type LayerMetadata = { readonly layerFiles?: readonly string[] };
+
+const servicePreview = (services: readonly string[], field: (text: string) => string): string => {
+  const shown: string[] = [];
+  for (const name of services.slice(0, 3)) {
+    const escaped = field(name);
+    if ([...shown, escaped].join(", ").length > 48) break;
+    shown.push(escaped);
+  }
+  if (shown.length === 0) return String(services.length);
+  const remaining = services.length - shown.length;
+  return shown.join(", ") + (remaining > 0 ? ` (+${remaining} more)` : "");
+};
+
+const viewFooter = (label: string, lines: number) =>
+  lines >= 24 ? `${label} · Try --summary or --path services.web` : label;
+
+const summaryResult = (items: UiKvItem[], subtitle: string, footer: string) =>
+  uiDocumentResult(
+    uiDocument({ title: "App config", tone: "info", subtitle, blocks: [uiKv(items)], footer }),
+    () => items.map(({ label, value }) => `${label.toLowerCase()}\t${value}`).join("\n"),
+  );
+
+const presentAppConfigView = (
+  result: Extract<AppConfigResult, { readonly source: "resolved" | "merged" | "raw" }> & LayerMetadata,
+  summary: boolean,
+  redact: RenderContext["redact"],
+): UiDocumentResult => {
+  // Both summary renderers use these fields. Match whole values before escaping or measuring them.
+  const field = (text: string) => (summary ? escapeDiagnosticText(redact?.(text) ?? text) : text);
+  const plain = () => tableRender(result);
   if ("layers" in result) {
     const path = "path" in result ? result.path : undefined;
+    const count = result.layers.length;
+    const footer = `${count} ${count === 1 ? "layer" : "layers"} · raw`;
+    if (summary) {
+      const files = result.layers.map(({ file }) => field(basename(file)));
+      return summaryResult([{ label: "Layers", value: files.join(", ") || "(none)" }], "raw layers", footer);
+    }
+    let lines = 0;
     const sections: UiSection[] = result.layers.map((layer) => {
       const blocks: UiBlock[] = [uiKv([{ label: "File", value: layer.file }])];
       if (layer.document === undefined) {
         blocks.push(uiText("(not set in this layer)", { dim: true }));
       } else {
         const yaml = formatConfigValueYaml(layer.document);
+        lines += yaml.split("\n", 24).length;
         blocks.push(uiCode(yaml, { language: "yaml" }));
       }
       return uiSection(`${layer.layer} · ${layer.form}`, blocks);
     });
-    const count = result.layers.length;
-    return uiDocument({
-      title: "App config",
-      tone: "info",
-      subtitle: path === undefined ? "raw layers" : `raw layers · ${path}`,
-      ...(sections.length === 0
-        ? { blocks: [uiText("No Landofile layers found.", { dim: true })] }
-        : { sections }),
-      footer: `${count} ${count === 1 ? "layer" : "layers"} · raw`,
-    });
+    return uiDocumentResult(
+      uiDocument({
+        title: "App config",
+        tone: "info",
+        subtitle: path === undefined ? "raw layers" : `raw layers · ${path}`,
+        ...(sections.length === 0
+          ? { blocks: [uiText("No Landofile layers found.", { dim: true })] }
+          : { sections }),
+        footer: viewFooter(footer, path === undefined ? lines : 0),
+      }),
+      plain,
+    );
   }
 
   const authored = authoredMetadata("landofile" in result ? result.landofile : undefined);
-  const app = ("app" in result ? result.app : undefined) ?? authored.name ?? "";
+  const app = field(("app" in result ? result.app : undefined) ?? authored.name ?? "");
   const { services } = authored;
   const kv: UiKvItem[] = [
     app.length > 0 ? { label: "App", value: app } : { label: "App", value: "(none)", muted: true },
   ];
   if (authored.recipe !== undefined) {
-    kv.push({
-      label: "Recipe",
-      value:
-        authored.recipeVersion === undefined
-          ? authored.recipe
-          : `${authored.recipe} ${authored.recipeVersion}`,
-    });
+    const recipe = field(authored.recipe);
+    const version = authored.recipeVersion === undefined ? undefined : field(authored.recipeVersion).trim();
+    kv.push({ label: "Recipe", value: version === undefined ? recipe : `${recipe} ${version}` });
   }
   kv.push(
     services.length === 0
       ? { label: "Services", value: "(none)", muted: true }
-      : { label: "Services", value: services.join(", ") },
+      : { label: "Services", value: summary ? servicePreview(services, field) : services.join(", ") },
   );
 
+  if (result.layerFiles?.length) kv.push({ label: "Layers", value: result.layerFiles.map(field).join(", ") });
+
+  const sources = "sources" in result ? (result.sources ?? []) : [];
+  const hostEvents = "hostEvents" in result ? (result.hostEvents ?? []) : [];
+  const subtitle = app.length > 0 ? `${app} · ${result.source}` : result.source;
+  const footer = `${services.length} ${services.length === 1 ? "service" : "services"} · ${result.source}`;
+  if (summary) {
+    if (sources.length) kv.push({ label: "Includes", value: String(sources.length) });
+    if (hostEvents.length) kv.push({ label: "Host events", value: String(hostEvents.length) });
+    return summaryResult(kv, subtitle, footer);
+  }
+  let lines = 0;
   const sections: UiSection[] = [];
   if ("landofile" in result) {
     const yaml =
@@ -167,11 +215,11 @@ const buildAppConfigViewDocument = (
         ? formatResolvedLandofileYaml(result.landofile)
         : formatConfigValueYaml(result.landofile);
     if (yaml.length > 0) {
+      lines = yaml.split("\n", 24).length;
       sections.push(uiSection("Landofile", [uiCode(yaml, { language: "yaml" })]));
     }
   }
 
-  const sources = "sources" in result ? (result.sources ?? []) : [];
   if (sources.length > 0) {
     const sourceRows: UiRow[] = sources.map((source) => ({
       label: source.id,
@@ -181,7 +229,6 @@ const buildAppConfigViewDocument = (
     sections.push(uiSection("Includes", [uiRows(sourceRows)]));
   }
 
-  const hostEvents = "hostEvents" in result ? (result.hostEvents ?? []) : [];
   if (hostEvents.length > 0) {
     const eventRows: UiRow[] = hostEvents.map((entry) => ({
       label: `${entry.event}[${entry.index}]`,
@@ -192,18 +239,20 @@ const buildAppConfigViewDocument = (
     sections.push(uiSection("Host events", [uiRows(eventRows)]));
   }
 
-  const serviceCount = `${services.length} ${services.length === 1 ? "service" : "services"}`;
-  return uiDocument({
-    title: "App config",
-    tone: "info",
-    subtitle: app.length > 0 ? `${app} · ${result.source}` : result.source,
-    blocks: [uiKv(kv)],
-    ...(sections.length === 0 ? {} : { sections }),
-    footer: `${serviceCount} · ${result.source}`,
-  });
+  return uiDocumentResult(
+    uiDocument({
+      title: "App config",
+      tone: "info",
+      subtitle,
+      blocks: [uiKv(kv)],
+      ...(sections.length === 0 ? {} : { sections }),
+      footer: viewFooter(footer, lines + sources.length + hostEvents.length),
+    }),
+    plain,
+  );
 };
 
-const tableRender = (result: AppConfigResult): string => {
+const tableRender = (result: AppConfigResult & LayerMetadata): string => {
   if ("layers" in result)
     return result.layers
       .map(
@@ -222,13 +271,16 @@ const tableRender = (result: AppConfigResult): string => {
   const { services } = authored;
   const lines = [`app\t${app}`, `services\t${services.length === 0 ? "(none)" : services.join(", ")}`];
   if (authored.recipe !== undefined) lines.push(`recipe\t${authored.recipe}`);
+  if (result.layerFiles?.length) lines.push(`layers\t${result.layerFiles.join(", ")}`);
   lines.push(...renderHostEventStatuses("hostEvents" in result ? (result.hostEvents ?? []) : []));
   return lines.join("\n");
 };
 
 export const presentAppConfigResult = (
-  result: AppConfigResult,
+  result: AppConfigResult & LayerMetadata,
   format: "json" | "yaml" | "table" = "table",
+  summary = false,
+  redact?: RenderContext["redact"],
 ): UiDocumentResult | string => {
   if ("subcommand" in result && result.subcommand !== undefined) {
     if (result.subcommand === "describe") return presentConfigKeyDescription(result, "Landofile");
@@ -256,7 +308,7 @@ export const presentAppConfigResult = (
     return emitLandofileYaml({ ...Schema.encodeSync(LandofileShape)(result.landofile) });
   if (format !== "table") return tableRender(result);
   if ("path" in result && !("layers" in result)) return "value" in result ? tableRender(result) : "";
-  return uiDocumentResult(buildAppConfigViewDocument(result), () => tableRender(result));
+  return presentAppConfigView(result, summary && !("path" in result), redact);
 };
 
 export const renderAppConfigResult = (
@@ -285,7 +337,11 @@ export const appConfig = Effect.fn("AppConfig.run")(function* (options: AppConfi
       const decoded = yield* Schema.decodeUnknownEffect(Schema.toType(AppConfigResultSchema))(inspected).pipe(
         Effect.orDie,
       );
-      const result = { ...decoded, redactionTokens: inspected.redactionTokens };
+      const result = {
+        ...decoded,
+        redactionTokens: inspected.redactionTokens,
+        ...("layerFiles" in inspected ? { layerFiles: inspected.layerFiles } : {}),
+      };
       if (!("source" in result) || result.source !== "resolved" || !("landofile" in result)) return result;
       const hostEvents = yield* hostEventStatusesForPlan({
         name: result.landofile.name ?? "",

@@ -29,6 +29,7 @@ import {
   type VolumeInfo,
   appIdentityKey,
   appliedPlanRecord,
+  normalizeAppSlug,
 } from "@lando/sdk/schema";
 import type { AppliedOrphanGroup, ExecChunk, ListFilter, ServiceRuntimeInfo } from "@lando/sdk/services";
 import {
@@ -137,7 +138,7 @@ for (const landofilePresent of [true, false]) {
             return "desired";
           }),
         (app) => `unchanged:${app}`,
-        resolveDesiredAppTarget("available"),
+        resolveDesiredAppTarget("available", "existing"),
       );
       // When
       const result = await Effect.runPromise(
@@ -167,7 +168,7 @@ test("calls onDesired when desired resolution succeeds", async () => {
           { kind: "absent", root: AbsolutePath.make(root), landofilePresent: true },
           (desired) => Effect.succeed(desired.plan),
           () => planAt("/tmp/wrong"),
-          resolveDesiredAppTarget("available"),
+          resolveDesiredAppTarget("available", "existing"),
         ),
       ).pipe(Effect.provide(harness.layer)),
     );
@@ -233,6 +234,7 @@ const withTempRoot = async <A>(use: (root: string) => Promise<A>): Promise<A> =>
 
 const makeLayer = (input: {
   readonly appliedPlan?: AppPlanBase;
+  readonly appliedPlans?: ReadonlyArray<AppPlanBase>;
   readonly desiredPlan?: AppPlan;
   readonly orphans?: ReadonlyArray<AppliedOrphanGroup>;
   readonly providerId?: string;
@@ -376,43 +378,52 @@ const makeLayer = (input: {
   const registry = makeTestRuntimeProviderRegistry({
     appliedPlansFor: (root: AbsolutePath) =>
       Effect.succeed(
-        appliedPlan !== undefined && appliedPlan.identity?.appRoot === root ? [appliedPlan] : [],
+        (input.appliedPlans ?? (appliedPlan === undefined ? [] : [appliedPlan]))
+          .map((plan) => appliedPlanRecord(plan))
+          .filter((plan) => plan.identity?.appRoot === root),
       ),
     list: Effect.succeed([providerId]),
     select: () => Effect.succeed(provider),
-    resolveAppliedPlan: (_cwd: AbsolutePath) => Effect.succeed(appliedPlan),
-    // Providers answer only for the root they are asked about. Either root field may match, so a
-    // malformed plan still reaches the ownership validators under test.
-    resolveTeardownEvidence: (root: AbsolutePath) => {
-      evidenceRoots.push(root);
-      if (input.ambiguous === true)
-        return Effect.flatMap(TeardownProvider, (selected) =>
-          selected === appliedPlan?.provider && appliedPlan !== undefined
-            ? Effect.succeed({ kind: "applied" as const, plan: appliedPlan })
-            : Effect.fail(
-                new AppResolveError({
-                  message: "Two providers claim this root",
-                  reason: "ambiguous",
-                  remediation: "Remove one of the conflicting providers or selector fields, then retry.",
-                }),
-              ),
+    divergent: {
+      resolveAppliedPlan: (_cwd: AbsolutePath) => Effect.succeed(appliedPlan),
+      // Providers answer only for the root they are asked about. Either root field may match, so a
+      // malformed plan still reaches the ownership validators under test.
+      resolveTeardownEvidence: (root: AbsolutePath, app?: { readonly id: string }) => {
+        evidenceRoots.push(root);
+        if (input.ambiguous === true && app !== undefined) {
+          const selected = (input.appliedPlans ?? []).find((plan) => plan.id === app.id);
+          if (selected !== undefined)
+            return Effect.succeed({ kind: "applied" as const, plan: appliedPlanRecord(selected) });
+        }
+        if (input.ambiguous === true)
+          return Effect.flatMap(TeardownProvider, (selected) =>
+            selected === appliedPlan?.provider && appliedPlan !== undefined
+              ? Effect.succeed({ kind: "applied" as const, plan: appliedPlan })
+              : Effect.fail(
+                  new AppResolveError({
+                    message: "Two providers claim this root",
+                    reason: "ambiguous",
+                    remediation: "Remove one of the conflicting providers or selector fields, then retry.",
+                  }),
+                ),
+          );
+        if (input.ownershipFailure !== undefined) return Effect.fail(input.ownershipFailure);
+        if (
+          appliedPlan !== undefined &&
+          (appliedPlan.root === root || appliedPlan.identity?.appRoot === root)
+        ) {
+          return Effect.succeed({ kind: "applied", plan: appliedPlan } as const);
+        }
+        const groups = (input.orphans ?? []).filter(
+          (group) =>
+            group.services.some((service) => service.appRoot === root) ||
+            group.volumes.some((volume) => volume.identity?.ownerRoot === root),
         );
-      if (input.ownershipFailure !== undefined) return Effect.fail(input.ownershipFailure);
-      if (
-        appliedPlan !== undefined &&
-        (appliedPlan.root === root || appliedPlan.identity?.appRoot === root)
-      ) {
-        return Effect.succeed({ kind: "applied", plan: appliedPlan } as const);
-      }
-      const groups = (input.orphans ?? []).filter(
-        (group) =>
-          group.services.some((service) => service.appRoot === root) ||
-          group.volumes.some((volume) => volume.identity?.ownerRoot === root),
-      );
-      if (groups.length > 0) {
-        return Effect.succeed({ kind: "orphans", groups } as const);
-      }
-      return Effect.succeed({ kind: "absent" } as const);
+        if (groups.length > 0) {
+          return Effect.succeed({ kind: "orphans", groups } as const);
+        }
+        return Effect.succeed({ kind: "absent" } as const);
+      },
     },
   });
   const layer = Layer.mergeAll(
@@ -582,6 +593,25 @@ describe("applied-state teardown", () => {
       expect(result.outcome).toBe("destroyed");
       expect(harness.destroyCalls).toEqual([appliedPlanRecord(applied)]);
       expect(harness.destroyTargets[0]?.volumes).toBe(false);
+    });
+  });
+  test("ambiguous teardown recovery selects the root-hash ID for a non-ASCII app name (#3050)", async () => {
+    await withTempRoot(async (root) => {
+      await Bun.write(join(root, ".lando.yml"), "name: 日本語サイト\n");
+      const current = {
+        ...planAt(root),
+        id: AppId.make(normalizeAppSlug("日本語サイト", root)),
+        name: "日本語サイト",
+        slug: normalizeAppSlug("日本語サイト", root),
+      };
+      const old = { ...planAt(root), id: AppId.make("old-realization"), name: "old", slug: "old" };
+      const harness = makeLayer({ appliedPlans: [old, current], desiredPlan: current, ambiguous: true });
+      const result = await Effect.runPromise(
+        withResolvedCwd(root, destroyApp()).pipe(Effect.provide(harness.layer)),
+      );
+      expect(result.outcome).toBe("destroyed");
+      // Current realization recognized by its root-hash ID; old one reconciled too.
+      expect(harness.destroyCalls.map((plan) => plan.id)).toEqual([old.id, current.id]);
     });
   });
   const corruptInventory = new ProviderUnavailableError({
@@ -1457,6 +1487,7 @@ describe("applied-state teardown", () => {
   });
 });
 
+import { expandBoundEnvironment } from "../_support/expand-bound-command.ts";
 import { literalTestLandofile } from "../compiled-landofile.ts";
 import { currentTestPlan } from "../current-plan.ts";
 
@@ -1466,7 +1497,8 @@ describe("Landofile events on applied-state teardown", () => {
       id: "recording",
       run: (invocation) =>
         Effect.sync(() => {
-          executed.push(invocation.commands[0]?.[2]?.replace(/ "[$]@"$/u, "") ?? invocation.tool);
+          const command = invocation.commands[0]?.[2]?.replace(/ "[$]@"$/u, "") ?? invocation.tool;
+          executed.push(expandBoundEnvironment(command, invocation.env));
           return {
             tool: invocation.tool,
             service: invocation.service ?? "web",

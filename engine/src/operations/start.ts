@@ -17,7 +17,7 @@ export const startApp = Effect.fn("AppOperation.start")(function* (
 ) {
   return yield* startAppForTarget(
     options,
-    target ?? (yield* resolveDesiredAppTarget("live")),
+    target ?? (yield* resolveDesiredAppTarget("live", "create")),
     managed,
     execution,
   );

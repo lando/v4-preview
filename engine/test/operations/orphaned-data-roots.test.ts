@@ -406,8 +406,7 @@ const prepareFixture = async (base: string) => {
     list: Effect.succeed([providerId]),
     select: () => Effect.succeed(provider),
     appliedPlansFor: (appRoot) => Effect.sync(() => plans.filter((plan) => plan.root === appRoot)),
-    resolveAppliedPlan: (appRoot) => Effect.sync(() => plans.find((plan) => plan.root === appRoot)),
-    resolveTeardownEvidence: (appRoot) =>
+    appliedState: (appRoot) =>
       Effect.sync(() => {
         const plan = plans.find((entry) => entry.root === appRoot);
         return plan === undefined ? { kind: "absent" as const } : { kind: "applied" as const, plan };

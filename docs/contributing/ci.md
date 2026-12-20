@@ -151,7 +151,20 @@ You can run the [live guide shards](#guide-e2e-smoke-subset) early on an open dr
 bun run ci-defer 123
 ```
 
-The command replaces a standalone `CI-Defer: live-guides` line in the PR description or adds the checklist at the end. Expand **Run optional CI early** for the listed commit. Check **Live guides** to request Linux smoke tests and eligible changed guides. Required CI still runs when you mark the draft ready. The merge queue and CI on `main` stay unchanged.
+The command replaces a standalone `CI-Defer: live-guides` line in the PR description or adds the checklist at the end. Expand **Run optional CI early** for the listed commit. Check **Live guides** to request Linux smoke tests, eligible changed guides, and the changed e2e scenarios PR CI deferred for its timeout or count cap. Scenarios deferred for a nightly-only host setup requirement stay deferred. The optional job passes `--include-deferred` and runs those scenarios across its three shards with a 90-minute job cap. Required CI still runs when you mark the draft ready. The merge queue and CI on `main` stay unchanged.
+
+To prove PR-deferred scenarios before review, including from an agent with write access, turn the PR into a draft and refresh the checklist:
+
+```bash
+gh pr ready --undo 123
+bun run ci-defer 123
+```
+
+Check **Live guides** in the expanded checklist, wait for the **Optional CI** checks to finish, then mark the PR ready:
+
+```bash
+gh pr ready 123
+```
 
 Follow **View Live guides in PR checks** and open **Check optional CI request** for the run link. Checking the box again links to the original run while its request artifact is retained. To retry a failed or canceled run, keep the box checked and choose **Re-run all jobs** on the original run. Both the original requester and the person retrying need write access.
 
@@ -317,7 +330,7 @@ The command is read-only and offline. It selects the latest supplied unique run 
 
 ### Refresh file timings
 
-The daily `test-timings-refresh` workflow replaces the serial nightly timing run. It reads the latest successful `main` push run of `ci.yml` and opens or updates one PR for `.bun-test-timings.json`. It skips the proposal if the measured commit is not the current `main` tip or if the artifacts do not cover every unit test file exactly once. The PR links the source run and records its commit in the timing file.
+The daily `test-timings-refresh` workflow replaces the serial nightly timing run. The timing refresh uses successful unit shards from the current `main` commit. A failure in an unrelated job does not discard those measurements. If a required shard or its timing artifact is missing or stale, the refresh skips that run. It uses the newest eligible `ci.yml` push run whose artifacts cover every unit test file exactly once to open or update one PR for `.bun-test-timings.json`. The PR links the source run and records its commit in the timing file.
 
 An existing entry changes only when the difference is at least 250 ms and at least 20% of its baseline. New and removed files always count once coverage is verified. When the workflow opens the PR or pushes a new commit to it, the PR's own CI runs. The workflow does not auto-merge.
 
@@ -1071,9 +1084,9 @@ The live region exists so a hung job leaves evidence of where it stopped; see th
 
 The e2e `@smoke` scenarios run in `guide-e2e-linux-x64-runner`, so the generated-scenario job above does not wait for the binary or spend its time limit on them. Each of its three shards downloads the Linux x64 compiled binary, provisions the same managed Podman socket that provider integration uses, sets `LANDO_GUIDE_E2E=1`, and runs its assigned scenarios one at a time. The wrapper's `--smoke-e2e` flag selects those files from their generated headers. On `pull_request` and `merge_group` runs, CI also passes `--include-changed` with `CI_BASE_SHA` (`HEAD^1` on `pull_request`, or `merge_group.base_sha`) and `CI_HEAD_SHA`, which adds Linux-eligible non-`@smoke` `[e2e]` scenarios for guides affected by the diff.
 
-To keep shards inside the 30-minute job cap, PR CI defers scenarios to nightly if their authored timeout exceeds 10 minutes (`600000` ms) or they require nightly-only host setup (such as `bun-shell-scripts:smoke-published-url`'s `CURL_CA_BUNDLE`). If more than 6 extra scenarios qualify, PR CI defers all of them and runs only `@smoke` scenarios. Check `bun run test:affected` before you push. In CI, look for the `guide-e2e-changed` warning and the list of deferred scenarios and reasons in the first shard's job summary. Deferrals do not fail the job. If comparison history cannot be resolved, the wrapper warns and falls back to `@smoke` only. Non-git failures and missing generated files still fail closed.
+To keep PR shards inside the 30-minute job cap, PR CI defers scenarios to nightly if their authored timeout exceeds 10 minutes (`600000` ms) or they require nightly-only host setup (such as `bun-shell-scripts:smoke-published-url`'s `CURL_CA_BUNDLE`). If more than 6 extra scenarios qualify, PR CI defers all of them and runs only `@smoke` scenarios. The warning and job summary point to [Request live guides before review](#request-live-guides-before-review): optional Live guides passes `--include-deferred`, admits the timeout- and count-deferred scenarios, weights each admitted scenario at its full authored timeout, and raises that job's cap to 90 minutes. Nightly-only host setup deferrals stay deferred. Check `bun run test:affected` before you push. In CI, look for the `guide-e2e-changed` warning and the list of deferred scenarios and reasons in the first shard's job summary. Deferrals do not fail the job. If comparison history cannot be resolved, the wrapper warns and falls back to `@smoke` only. Non-git failures and missing generated files still fail closed.
 
-With `--shard=<i>/<n>`, the wrapper splits scenarios the way the unit shards are split: longest first, by the median CI duration recorded in `.guide-e2e-timings.json`, each file going to the shard with the lowest estimated total. An untimed `@smoke` file uses the median of the recorded `@smoke` ones, and an extra changed-guide scenario weighs at least that median or a quarter of its authored timeout so slower scenarios balance onto lighter shards. The Laravel testing and Statamic scenarios stay on one shard, because Statamic reuses the Laravel recipe's PHP image and Composer cache and takes about twice as long without them. The wrapper refuses to shard if the timing file names a scenario that is not in the `@smoke` e2e set (extra changed scenarios never mask a stale timing entry); regenerate guides or refresh the file. Nightly runs every `[e2e]` scenario, including those outside the smoke shards, above the timeout ceiling, or above the PR cap.
+With `--shard=<i>/<n>`, the wrapper splits scenarios the way the unit shards are split: longest first, by the median CI duration recorded in `.guide-e2e-timings.json`, each file going to the shard with the lowest estimated total. An untimed `@smoke` file uses the median of the recorded `@smoke` ones, and an extra changed-guide scenario weighs at least that median or a quarter of its authored timeout in PR CI, or its full authored timeout when admitted with `--include-deferred` in optional Live guides, so slower scenarios balance onto lighter shards. The Laravel testing and Statamic scenarios stay on one shard, because Statamic reuses the Laravel recipe's PHP image and Composer cache and takes about twice as long without them. The wrapper refuses to shard if the timing file names a scenario that is not in the `@smoke` e2e set (extra changed scenarios never mask a stale timing entry); regenerate guides or refresh the file. Nightly runs every `[e2e]` scenario, including those outside the smoke shards, above the timeout ceiling, or above the PR cap.
 
 Refresh `.guide-e2e-timings.json` from the guide e2e job logs of recent `ci.yml` runs (the last 30 by default), then commit it:
 
@@ -1120,6 +1133,12 @@ LANDO_TEST_PODMAN_SOCKET=/tmp/podman.sock bun run test:selection nightly-provide
 ```
 
 Failures upload `provider-lando-e2e-diagnostics-linux-x64` with the Podman service log, the guide internal transcripts, and recent journal output. The job has a 90-minute timeout, including room for six additional Composer install scenarios at about three minutes each.
+
+The `browser-guides-e2e-linux-arm64` job runs the `[e2e]` scenarios of the `node-cypress`, `node-playwright`, and `desktop` guides on a native `ubuntu-24.04-arm` runner with the managed `lando` provider and the arm64 runtime bundle. ARM64 browser images differ from their x86-64 builds (`cypress/included` ships no Edge there), and Apple Silicon hosts pull them, so these guides need a run on that architecture. Failures upload `browser-guides-e2e-diagnostics-linux-arm64`. Run the same scenarios locally with:
+
+```bash
+LANDO_GUIDE_E2E=1 LANDO_SCENARIO_E2E_BINARY="$PWD/core/dist/lando" bun run scripts/test-reporters/run-guide-scenarios.ts test/scenarios/generated/guides/node-cypress test/scenarios/generated/guides/node-playwright test/scenarios/generated/guides/desktop --max-concurrency=1 --test-name-pattern="\[e2e\]"
+```
 
 On scheduled runs on `main`, the `report-failure` job in `nightly.yml` waits for every other job and reports any result other than `success` or `skipped`, even when other dependencies were skipped. It lists a timeout as `(timed out or cancelled)` and a lost runner as `(abandoned)`. It files nothing if no job failed, the whole run was cancelled, the run was dispatched manually, or it ran on another branch.
 

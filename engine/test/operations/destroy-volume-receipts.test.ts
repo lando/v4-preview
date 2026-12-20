@@ -113,8 +113,7 @@ test("destroy with volumes through a container-runtime-backed provider retires t
       appliedPlans: [applied],
       stateStore,
       selectProvider: () => Effect.succeed(provider),
-      resolveAppliedPlan: () => Effect.succeed(applied),
-      resolveTeardownEvidence: (rootDir) => resolveTeardownEvidence(rootDir, [provider]),
+      appliedState: (rootDir) => resolveTeardownEvidence(rootDir, [provider]),
     });
     const target = {
       phase: "applied" as const,

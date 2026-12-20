@@ -30,7 +30,9 @@ import type { AuthoredOrigin } from "./provenance.ts";
 export * from "./invocation-sites.ts";
 export { routeUrlSiteError } from "./route-url-expression.ts";
 export {
+  dynamicToolingNames,
   dynamicToolingReferenceIssues,
+  readsDynamicToolingVar,
   serviceUrlPlacementIssues,
 } from "./tooling-dynamic-references.ts";
 export { consumedToolingInputs, toolingInvocationIssues } from "./tooling-invocation-input.ts";

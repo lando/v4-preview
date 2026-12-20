@@ -125,7 +125,7 @@ For snapshots, `--from-app` only matches checkouts of the same Git repository. T
 
 ## Remove the worktree
 
-Destroy the app before you delete its folder. `--volumes` deletes the worktree's database; drop it to keep the data. The worktree's snapshots outlive both. **Use `--purge` instead of `--volumes` to delete its catalogued snapshots too**, through each snapshot's recording provider. This also works after an earlier destroy left only ownership inventory. The main checkout's snapshots stay either way:
+Destroy the app before you delete its folder. **This deletes the worktree's database by default.** To keep it, replace `--volumes` with `--keep-data`. The worktree's snapshots outlive both. **Use `--purge` instead of `--volumes` to delete its catalogued snapshots too**, through each snapshot's recording provider. This also works after an earlier destroy left only ownership inventory. The main checkout's snapshots stay either way:
 
 ```sh
 lando destroy -y --volumes

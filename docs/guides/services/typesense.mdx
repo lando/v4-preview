@@ -146,7 +146,7 @@ Keep the data directory and API key the same across bumps unless that release's 
   </Scenario>
 </Guide>
 
-`lando destroy -y` removes containers and networks. The bind-mounted `typesense-data/` directory on the host stays. Delete it yourself when you want a fresh index, or pass `--volumes` / `--purge` when you used a named volume instead.
+`lando destroy` leaves the bind-mounted `typesense-data/` directory on the host. Delete that directory yourself when you want a fresh index. If you used a named volume instead, `lando destroy` deletes it by default. Use `lando destroy --keep-data` to keep the index.
 
 ## Next
 

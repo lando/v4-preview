@@ -1,0 +1,10 @@
+name: node-stop-existing
+primary: app
+services:
+  app:
+    type: node:22
+    command: node server.mjs
+tooling:
+  hello:
+    service: app
+    cmd: echo hello-ok

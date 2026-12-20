@@ -167,6 +167,7 @@ test.each(resources.map((entry) => [entry.uri, entry] as const))(
     const payload: unknown = JSON.parse(result.contents[0]?.text ?? "null");
     expect(Schema.is(Schema.toEncoded(entry.resultSchema))(payload)).toBe(true);
     if (uri === "lando://app/config") {
+      expect(payload).not.toHaveProperty("layerFiles");
       expect(payload).toMatchObject({
         app: "resource-app",
         landofile: {

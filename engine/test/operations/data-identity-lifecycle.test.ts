@@ -23,7 +23,7 @@ test("reconcile prefers the durable name over applied and prepared plan names", 
   const prepared = identityPlan("current", "current");
   await Effect.runPromise(recordAppDataIdentity(identity, "recorded").pipe(Effect.provide(store.layer)));
   const result = await Effect.runPromise(
-    reconcileAppDataIdentity(identityTarget(prepared), { capabilities: "available" }).pipe(
+    reconcileAppDataIdentity(identityTarget(prepared), { capabilities: "available", purpose: "create" }).pipe(
       Effect.provide(store.layer),
       Effect.provideService(RuntimeProviderRegistry, identityRegistry([identityPlan("applied", "applied")])),
       Effect.provideService(AppPlanner, identityPlanner(prepared)),
@@ -36,7 +36,7 @@ test("reconcile seeds from a legacy same-root applied plan", async () => {
   const store = makeTestStateStore();
   const prepared = identityPlan("renamed", "renamed");
   const result = await Effect.runPromise(
-    reconcileAppDataIdentity(identityTarget(prepared), { capabilities: "available" }).pipe(
+    reconcileAppDataIdentity(identityTarget(prepared), { capabilities: "available", purpose: "create" }).pipe(
       Effect.provide(store.layer),
       Effect.provideService(RuntimeProviderRegistry, identityRegistry([identityPlan("original")])),
       Effect.provideService(AppPlanner, identityPlanner(prepared)),
@@ -52,6 +52,7 @@ test.each([undefined, "renamed"])(
     const result = await Effect.runPromise(
       reconcileAppDataIdentity(identityTarget(identityPlan("renamed", stamped), false), {
         capabilities: "available",
+        purpose: "create",
       }).pipe(
         Effect.provide(store.layer),
         Effect.provideService(RuntimeProviderRegistry, identityRegistry([identityPlan("original")])),
@@ -76,12 +77,12 @@ test.each(["scratch", "global"] as const)(
       app: { ...identityTarget(identityPlan("current")).app, kind },
     };
     const result = await Effect.runPromise(
-      reconcileAppDataIdentity(target, { capabilities: "live" }).pipe(
+      reconcileAppDataIdentity(target, { capabilities: "live", purpose: "create" }).pipe(
         Effect.provide(store.layer),
         Effect.provideService(
           RuntimeProviderRegistry,
           makeTestRuntimeProviderRegistry({
-            ...identityRegistry(),
+            base: identityRegistry(),
             appliedPlansFor: () => Effect.die("must not read applied plans"),
           }),
         ),

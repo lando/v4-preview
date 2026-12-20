@@ -161,8 +161,7 @@ test("destroy of an app with no recorded resources never starts its idle runtime
   let preparations = 0;
   const harness = makeHarness({
     appliedPlans: [],
-    resolveAppliedPlan: () => Effect.succeed(undefined),
-    resolveTeardownEvidence: () => Effect.succeed({ kind: "absent" as const }),
+    appliedState: () => Effect.succeed({ kind: "absent" as const }),
     providerOverrides: {
       getStatus: Effect.succeed({ state: "idle" as const }),
       ensureReady: Effect.sync(() => {
@@ -229,7 +228,7 @@ test("destroy with an explicit provider reads only that provider's applied state
           Effect.provideService(
             RuntimeProviderRegistry,
             makeTestRuntimeProviderRegistry({
-              ...registry,
+              base: registry,
               // Only an unscoped read reaches the unreadable provider.
               appliedPlansFor: (root, options) =>
                 options?.providerId === "lando"

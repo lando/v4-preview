@@ -3,6 +3,7 @@ import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { Readable, Writable } from "node:stream";
+import { InteractionRequiredError } from "@lando/sdk/errors";
 import type { PromptBatchOptions, PromptSpec } from "@lando/sdk/schema";
 import type { ConfirmSpec, PromptAnswers, SelectSpec } from "@lando/sdk/services";
 import { Effect } from "effect";
@@ -186,6 +187,27 @@ describe("lando init — interactive recipe selection (US-031 AC1)", () => {
       expect(stdout.text()).toBe("");
     });
   });
+
+  test("service-backed prompter: input that ends at the recipe picker names the recipe choice once", async () => {
+    await withTempCwd(async (dir) => {
+      const stderr = capturingWritable();
+      const interaction = serviceBackedPrompter(scriptedStdin([]), capturingWritable().stream, stderr.stream);
+
+      const failure = await initApp({ cwd: dir, interaction }).then(
+        () => undefined,
+        (cause: unknown) => cause,
+      );
+
+      expect(failure).toBeInstanceOf(InteractionRequiredError);
+      expect(failure).toMatchObject({
+        message: "No recipe was chosen before input ended.",
+        promptName: "recipe",
+      });
+      expect(String((failure as InteractionRequiredError).remediation)).toContain("--recipe <id>");
+      expect(stderr.text().split("Pick a recipe").length - 1).toBe(1);
+      expect(await Bun.file(join(dir, ".lando.yml")).exists()).toBe(false);
+    });
+  }, 5_000);
 
   test("fake prompter: explicit --recipe bypasses the recipe-selection prompt", async () => {
     await withTempCwd(async (dir) => {

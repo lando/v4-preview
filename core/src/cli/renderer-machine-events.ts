@@ -42,6 +42,7 @@ const isBootstrapMarker = Schema.is(
 export const startMachineEventConsumer = Effect.fnUntraced(function* (
   encodeEventFrame: (event: LandoEvent, redactor: Redactor) => Effect.Effect<string>,
   redactor: Redactor,
+  deliver: (body: Effect.Effect<void>) => Effect.Effect<void>,
 ) {
   const events = yield* EventService;
   const subscription = yield* events.subscribeWithHistory({ capacity: 1024 });
@@ -49,7 +50,7 @@ export const startMachineEventConsumer = Effect.fnUntraced(function* (
   const emitQueuedEvent = Effect.fnUntraced(function* (event: LandoEvent) {
     if (isBootstrapMarker(event._tag)) return;
     const line = yield* encodeEventFrame(event, redactor);
-    yield* writeResultLine(line);
+    yield* deliver(writeResultLine(line));
   });
   for (const event of subscription.history) yield* emitQueuedEvent(event);
   let retiring = false;

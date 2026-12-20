@@ -14,7 +14,6 @@ import type { HomeGuideEntry } from "./home-guide-registry.ts";
  *   service guides do not check the listener, healthcheck, config or readiness.
  * - `lando run --help`: covers the command spec, not the operation or input parser.
  * - 1Password: the guide inspects config without accessing the store.
- * - `lando shell`: the guide runs `lando config`.
  * - The GitHub Actions scheduler, hashFiles, and action-source modules and
  *   `sqlite-recovery-failure.ts`: no guide scenario exercises them.
  *
@@ -109,7 +108,11 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
   {
     feature: "cli-exec",
     guide: "docs/guides/cli/exec.mdx",
-    sources: ["core/src/cli/commands/exec.ts"],
+    sources: [
+      "core/src/cli/commands/exec.ts",
+      "container-runtime/src/exec-launch.ts",
+      "container-runtime/src/podman/exec-transport.ts",
+    ],
   },
   {
     feature: "cli-init-source",
@@ -130,6 +133,18 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     feature: "cli-poweroff",
     guide: "docs/guides/cli/poweroff.mdx",
     sources: ["core/src/cli/command-specs/apps.ts"],
+  },
+  {
+    feature: "cli-shell-host-output",
+    guide: "docs/guides/tooling/lando-shell.mdx",
+    sources: [
+      "core/src/cli/host-shell-terminal.ts",
+      "engine/src/services/host-shell-line.ts",
+      "engine/src/services/host-shell-output.ts",
+      "engine/src/services/host-shell-redaction.ts",
+      "engine/src/services/host-shell-repl-protocol.ts",
+      "engine/src/services/host-shell-repl.ts",
+    ],
   },
   {
     feature: "cli-shellenv",
@@ -533,6 +548,8 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
       "core/src/cli/commands/plugin-build.ts",
       "core/src/cli/commands/plugin-publish.ts",
       "core/src/cli/commands/plugin-test.ts",
+      "core/src/cli/run-output-machine.ts",
+      "core/src/cli/run-output.ts",
       "core/src/plugins/authoring-kit/catalog.ts",
       "core/src/plugins/authoring-kit/closure.ts",
       "core/src/plugins/authoring-kit/dependencies.ts",
@@ -1000,6 +1017,20 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     ],
   },
   {
+    feature: "tooling-data-binding",
+    guide: "docs/guides/tooling/flags-and-args.mdx",
+    sources: [
+      "sdk/src/landofile/shell-context.ts",
+      "sdk/src/landofile/shell-insertion.ts",
+      "sdk/src/landofile/lowered-secret.ts",
+      "sdk/src/landofile/shell-dialect.ts",
+      "landofile/src/tooling-shell-binding.ts",
+      "landofile/src/tooling-raw-placement.ts",
+      "engine/src/tooling/task-shape.ts",
+      "engine/src/tooling/step-runner.ts",
+    ],
+  },
+  {
     feature: "unindexed-alias-routing",
     guide: "docs/guides/cli/cache-refresh.mdx",
     sources: [
@@ -1008,6 +1039,11 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
       "core/src/cli/routed-alias-policy.ts",
       "core/src/cli/unindexed-alias-route.ts",
     ],
+  },
+  {
+    feature: "user-app-destroy",
+    guide: "docs/guides/tutorial/app-lifecycle.mdx",
+    sources: ["core/src/cli/command-specs/app-destroy.ts"],
   },
   {
     feature: "user-app-info",

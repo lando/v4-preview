@@ -237,7 +237,7 @@ test.each([false, true])(
         Effect.provideService(
           RuntimeProviderRegistry,
           makeTestRuntimeProviderRegistry({
-            ...registry,
+            base: registry,
             list: Effect.succeed([providerId]),
             observeRuntime: Effect.succeed([
               {

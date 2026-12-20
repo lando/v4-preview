@@ -51,7 +51,7 @@ export const prepareMissingRootStartDisposal = Effect.fn("AppOperation.prepareMi
           sessionRef: record.appId,
           message: `Lando cannot remove this provider's file-sync copies of a deleted app yet (${record.providerId}). The copies are kept.`,
           remediation:
-            "Rerun without --volumes to remove everything else and keep the file-sync copies and their ownership journal.",
+            "To keep the file-sync copies and their ownership journal, retry `lando destroy --root` with --keep-data instead of --volumes or --purge, or retry `lando apps:gc --prune` without --volumes and --purge.",
         }),
       );
     const engine = yield* acquireFileSyncEngine(record.engineId).pipe(

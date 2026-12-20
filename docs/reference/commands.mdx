@@ -124,6 +124,7 @@ Flags:
 | `--editor` | Editor binary for edit. |
 | `--path` | Key selector with dots, [0] for indices, and ["key.with.dots"] for literal keys. |
 | `--source` | Inspect raw layers, authored composition, or resolved config. (one of `raw`, `merged`, `resolved`) |
+| `--summary` | Show only the full view's summary in table output. Use --path to inspect a section. |
 | `--type` | Value type for set; inferred from the config schema when omitted. (one of `string`, `number`, `boolean`, `json`, `yaml`) |
 
 ## `lando app:config:describe`
@@ -228,7 +229,7 @@ Validate the app's Landofile against the schema.
 
 ## `lando app:destroy`
 
-Destroy the current Lando app (preserves named volumes unless --purge or --volumes).
+Destroy the current Lando app and its data volumes, including databases.
 
 Aliases: `lando destroy`
 
@@ -236,11 +237,12 @@ Flags:
 
 | Flag | Description |
 | --- | --- |
+| `--keep-data` | Keep named data volumes. Cannot be combined with --volumes or --purge. |
 | `--provider` | Destroy only this provider's applied app and owned resources. |
-| `--purge` | Also remove app/service-scoped storage volumes and this folder's snapshots, including provider-stored data. |
+| `--purge` | Also delete this folder's snapshots, including provider-stored data. |
 | `--purge-caches` | Remove cache storage volumes and built images. |
 | `--root` | Clean up an app whose folder no longer exists, using the path lando doctor prints. |
-| `--volumes` | Also remove app/service-scoped storage volumes. |
+| `--volumes` | Explicitly remove app and service data volumes (already the default). |
 | `--yes, -y` | Skip the confirmation prompt. |
 
 ## `lando app:exec`
@@ -679,7 +681,7 @@ Arguments:
 
 | Argument | Description |
 | --- | --- |
-| `destination` | New or empty output directory. |
+| `destination` | New or empty output directory. An existing project can opt in with --checkpoint-for-export. |
 | `template` | Bundled template ID, local directory, or Git locator with optional ref and subdirectory. |
 
 Flags:
@@ -689,9 +691,15 @@ Flags:
 | `--add` | Reserved for existing projects. Currently unsupported. |
 | `--answer` | Supply a question answer as key=value. |
 | `--answers` | Read string answers from a JSON file. |
+| `--approve-export-empty-directory` | Approve one empty root directory and its mode. |
+| `--approve-export-file` | Approve one reviewed root documentation file for export. |
+| `--capture-export-checkpoint` | Save approved documentation from an existing project without running a template. |
+| `--checkpoint-for-export` | Save approved entries before applying a local template. |
 | `--describe` | Show the template questions without applying it. |
 | `--dry-run` | Plan the output files without writing them. |
+| `--export-checkpoint` | Export the verified checkpoint under a new folder name in managed local storage. |
 | `--index-url` | Select a reviewed index at a credential-free HTTPS URL. |
+| `--inspect-checkpoint` | Inspect the saved initial checkpoint for a destination without restoring files. |
 | `--interactive` | Prompt for missing answers. |
 | `--name` | Name the project instance. |
 | `--no-interactive` | Never prompt for missing answers. |

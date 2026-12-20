@@ -51,8 +51,48 @@ export type ProviderRuntimeSnapshotSource = Omit<ProviderRuntimeSnapshot, "appli
   readonly appliedPlans: ReadonlyArray<AppliedStateSource>;
 };
 
+type ResolvePlan = (
+  root: AbsolutePath,
+  app?: Pick<AppRef, "kind" | "id">,
+  lookup?: AppliedPlanLookup,
+) => Effect.Effect<AppliedStateSource | undefined, ResolveErrors>;
+
+type ResolveEvidence = (
+  root: AbsolutePath,
+  app?: Pick<AppRef, "kind" | "id">,
+) => Effect.Effect<AppliedTeardownSource, ResolveErrors>;
+
+export type AppliedStateFixture =
+  | {
+      readonly appliedState?: ResolveEvidence;
+      readonly resolveAppliedPlan?: never;
+      readonly resolveTeardownEvidence?: never;
+      readonly divergent?: never;
+    }
+  | {
+      readonly appliedState?: never;
+      readonly resolveAppliedPlan: ResolvePlan;
+      readonly resolveTeardownEvidence?: never;
+      readonly divergent?: never;
+    }
+  | {
+      readonly appliedState?: never;
+      readonly resolveAppliedPlan?: never;
+      readonly resolveTeardownEvidence: ResolveEvidence;
+      readonly divergent?: never;
+    }
+  | {
+      readonly appliedState?: never;
+      readonly resolveAppliedPlan?: never;
+      readonly resolveTeardownEvidence?: never;
+      readonly divergent: {
+        readonly resolveAppliedPlan: ResolvePlan;
+        readonly resolveTeardownEvidence: ResolveEvidence;
+      };
+    };
+
 /** Registry overrides whose applied state may be given as any plan shape a test holds. */
-export interface TestRuntimeProviderRegistryOverrides
+interface RegistryOverrides
   extends Omit<
     Partial<Registry>,
     | "appliedPlansFor"
@@ -62,6 +102,8 @@ export interface TestRuntimeProviderRegistryOverrides
     | "resolveTeardownEvidence"
     | "observeRuntime"
   > {
+  /** Inherit an existing registry. A new fixture replaces both of its resolution methods. */
+  readonly base?: Registry;
   readonly appliedPlansFor?: (
     root: AbsolutePath,
     options?: { readonly providerId?: ProviderId; readonly observe?: true; readonly appId?: AppId },
@@ -72,17 +114,10 @@ export interface TestRuntimeProviderRegistryOverrides
   readonly readAppliedPlanStrict?: (
     target: Pick<AppPlanBase, "id" | "provider">,
   ) => Effect.Effect<AppliedStateSource | undefined, ListErrors>;
-  readonly resolveAppliedPlan?: (
-    root: AbsolutePath,
-    app?: Pick<AppRef, "kind" | "id">,
-    lookup?: AppliedPlanLookup,
-  ) => Effect.Effect<AppliedStateSource | undefined, ResolveErrors>;
-  readonly resolveTeardownEvidence?: (
-    root: AbsolutePath,
-    app?: Pick<AppRef, "kind" | "id">,
-  ) => Effect.Effect<AppliedTeardownSource, ResolveErrors>;
   readonly observeRuntime?: Effect.Effect<ReadonlyArray<ProviderRuntimeSnapshotSource>, ResolveErrors>;
 }
+
+export type TestRuntimeProviderRegistryOverrides = RegistryOverrides & AppliedStateFixture;
 
 const appliedOnly = (plan: AppliedStateSource | undefined): AppliedAppPlan | undefined =>
   plan === undefined ? undefined : appliedPlanRecord(plan);
@@ -96,25 +131,28 @@ const appliedSnapshot = (snapshot: ProviderRuntimeSnapshotSource): ProviderRunti
 });
 
 /**
- * Models an empty host with a provider local to this registry. Override the registry members your test
- * exercises. When a test supplies only `appliedStateInventory`, the targeted strict read answers from
- * that inventory so the two views of applied state cannot disagree. When a test supplies only
- * `resolveTeardownEvidence`, `resolveAppliedPlan` answers from that evidence; when it supplies only
- * `resolveAppliedPlan`, `resolveTeardownEvidence` answers from that plan. Passing both overrides is
- * the caller asserting a divergence between the two views. Applied-state overrides may hand any plan a
- * test holds; the double records its applied view, as a provider does.
+ * Supply `appliedState(root, app)` once for both lookups. Only applied evidence yields a plan.
+ * A single resolver also supplies both answers (teardown uses an exact plan lookup). Use
+ * `divergent` only when the test deliberately models different answers.
+ * Strict reads default to the supplied inventory. Each registry owns its default provider.
  */
-export const makeTestRuntimeProviderRegistry = (
-  overrides: TestRuntimeProviderRegistryOverrides = {},
-): Registry => {
+export const makeTestRuntimeProviderRegistry = ({
+  base,
+  appliedState,
+  divergent,
+  resolveAppliedPlan,
+  resolveTeardownEvidence,
+  ...overrides
+}: TestRuntimeProviderRegistryOverrides = {}): Registry => {
+  const plan = divergent?.resolveAppliedPlan ?? resolveAppliedPlan;
+  const evidence = divergent?.resolveTeardownEvidence ?? appliedState ?? resolveTeardownEvidence;
   const inventory = overrides.appliedStateInventory;
   const appliedPlansFor = overrides.appliedPlansFor;
   const readAppliedPlanStrict = overrides.readAppliedPlanStrict;
-  const resolveAppliedPlan = overrides.resolveAppliedPlan;
-  const resolveTeardownEvidence = overrides.resolveTeardownEvidence;
   const observeRuntime = overrides.observeRuntime;
   const select =
     overrides.select ??
+    base?.select ??
     (() => {
       const provider = Effect.succeed(makeTestRuntimeProvider());
       return () => provider;
@@ -122,18 +160,8 @@ export const makeTestRuntimeProviderRegistry = (
   return RuntimeProviderRegistry.of({
     list: Effect.succeed([]),
     appliedPlansFor: () => Effect.succeed([]),
-    resolveAppliedPlan: () => Effect.succeed(undefined),
-    resolveTeardownEvidence: () => Effect.succeed({ kind: "absent" }),
     appliedStateInventory: () => Effect.succeed({ plans: [], unreadable: [] }),
-    readAppliedPlanStrict:
-      inventory === undefined
-        ? () => Effect.succeed(undefined)
-        : ({ id, provider }) =>
-            inventory(provider).pipe(
-              Effect.map(({ plans }) =>
-                appliedOnly(plans.find((plan) => plan.id === id && plan.provider === provider)),
-              ),
-            ),
+    ...base,
     ...overrides,
     ...(appliedPlansFor === undefined
       ? {}
@@ -149,47 +177,33 @@ export const makeTestRuntimeProviderRegistry = (
               Effect.map(({ plans, ...rest }) => ({ ...rest, plans: plans.map(appliedPlanRecord) })),
             ),
         }),
-    ...(readAppliedPlanStrict === undefined
-      ? {}
-      : {
-          readAppliedPlanStrict: (target: Pick<AppPlanBase, "id" | "provider">) =>
-            readAppliedPlanStrict(target).pipe(Effect.map(appliedOnly)),
-        }),
-    ...(resolveAppliedPlan === undefined
-      ? resolveTeardownEvidence === undefined
-        ? {}
-        : {
-            resolveAppliedPlan: (root: AbsolutePath, app?: Pick<AppRef, "kind" | "id">) =>
-              resolveTeardownEvidence(root, app).pipe(
-                Effect.map((evidence) =>
-                  evidence.kind === "applied" ? appliedOnly(evidence.plan) : undefined,
-                ),
-              ),
-          }
-      : {
-          resolveAppliedPlan: (
-            root: AbsolutePath,
-            app?: Pick<AppRef, "kind" | "id">,
-            lookup?: AppliedPlanLookup,
-          ) => resolveAppliedPlan(root, app, lookup).pipe(Effect.map(appliedOnly)),
-        }),
-    ...(resolveTeardownEvidence === undefined
-      ? resolveAppliedPlan === undefined
-        ? {}
-        : {
-            resolveTeardownEvidence: (root: AbsolutePath, app?: Pick<AppRef, "kind" | "id">) =>
-              resolveAppliedPlan(root, app, "exact").pipe(
-                Effect.map((plan) =>
-                  plan === undefined
-                    ? ({ kind: "absent" } as const)
-                    : { kind: "applied" as const, plan: appliedPlanRecord(plan) },
-                ),
-              ),
-          }
-      : {
-          resolveTeardownEvidence: (root: AbsolutePath, app?: Pick<AppRef, "kind" | "id">) =>
-            resolveTeardownEvidence(root, app).pipe(Effect.map(appliedTeardown)),
-        }),
+    readAppliedPlanStrict: (target) => {
+      if (readAppliedPlanStrict) return readAppliedPlanStrict(target).pipe(Effect.map(appliedOnly));
+      if (!inventory) return base?.readAppliedPlanStrict(target) ?? Effect.succeed(undefined);
+      return inventory(target.provider).pipe(
+        Effect.map(({ plans }) =>
+          appliedOnly(plans.find((plan) => plan.id === target.id && plan.provider === target.provider)),
+        ),
+      );
+    },
+    resolveAppliedPlan: (root, app, lookup) => {
+      if (plan) return plan(root, app, lookup).pipe(Effect.map(appliedOnly));
+      if (!evidence) return base?.resolveAppliedPlan(root, app, lookup) ?? Effect.succeed(undefined);
+      return evidence(root, app).pipe(
+        Effect.map((state) => (state.kind === "applied" ? appliedPlanRecord(state.plan) : undefined)),
+      );
+    },
+    resolveTeardownEvidence: (root, app) => {
+      if (evidence) return evidence(root, app).pipe(Effect.map(appliedTeardown));
+      if (!plan) return base?.resolveTeardownEvidence(root, app) ?? Effect.succeed({ kind: "absent" });
+      return plan(root, app, "exact").pipe(
+        Effect.map((value) =>
+          value === undefined
+            ? ({ kind: "absent" } as const)
+            : { kind: "applied" as const, plan: appliedPlanRecord(value) },
+        ),
+      );
+    },
     ...(observeRuntime === undefined
       ? {}
       : { observeRuntime: observeRuntime.pipe(Effect.map((rows) => rows.map(appliedSnapshot))) }),

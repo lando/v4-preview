@@ -111,7 +111,7 @@ export const runTransition = async (
         Effect.provideService(
           RuntimeProviderRegistry,
           makeTestRuntimeProviderRegistry({
-            ...harness.runtimeProviderRegistry,
+            base: harness.runtimeProviderRegistry,
             appliedPlansFor: () => Effect.succeed(previous === undefined ? [] : [previous]),
             resolveAppliedPlan: () =>
               Effect.sync(() => {

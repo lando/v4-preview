@@ -36,6 +36,7 @@ import { type RunToolingOptions, runTooling } from "../../src/operations/tooling
 import { attachEffectiveTooling } from "../../src/planner/effective-tooling.ts";
 import * as BunProcessRunner from "../../src/services/process-runner.ts";
 import * as ProviderExecToolingEngine from "../../src/services/tooling-engine.ts";
+import { expandBoundEnvironment } from "../_support/expand-bound-command.ts";
 import { approvedToolingFixture } from "../_support/project-tooling-approval.ts";
 
 const fixture = (
@@ -175,7 +176,10 @@ test("host dynamic vars run before commands without forwarding env or argv", asy
   );
   const result = await f.run({ input: { _tag: "RawArgv", argv: ["tail"] } });
   expect(result._tag).toBe("Success");
-  expect(f.calls.map((call) => call.command)).toEqual([["printf computed"], ['echo "computed"', "tail"]]);
+  expect(f.calls.map((call) => call.command.map((part) => expandBoundEnvironment(part, call.env)))).toEqual([
+    ["printf computed"],
+    ['echo "computed"', "tail"],
+  ]);
   expect(f.calls[0]?.env).not.toHaveProperty("RESULT");
   expect(f.calls[1]?.env).toHaveProperty("RESULT", "computed");
   expect(f.selections).toEqual([]);
@@ -214,7 +218,9 @@ test("container dynamic vars use task placement and share a lazy provider", asyn
   ]);
   expect(f.calls[0]?.env).not.toHaveProperty("TASK_ENV");
   expect(f.calls[1]?.env).not.toHaveProperty("TASK_ENV");
-  expect(f.calls[2]?.command[2]).toContain("echo 'value' 'value'");
+  expect(expandBoundEnvironment(f.calls[2]?.command[2] ?? "", f.calls[2]?.env)).toContain(
+    "echo 'value' 'value'",
+  );
   expect(f.selections).toHaveLength(2);
 });
 

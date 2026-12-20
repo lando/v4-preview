@@ -288,11 +288,7 @@ const appLayer = (
         Layer.succeed(
           RuntimeProviderRegistry,
           makeTestRuntimeProviderRegistry({
-            resolveAppliedPlan: (root) =>
-              (fixtureProvider.appliedPlans ?? Effect.succeed([])).pipe(
-                Effect.map((plans) => plans.find((candidate) => candidate.root === root)),
-              ),
-            resolveTeardownEvidence: (root) =>
+            appliedState: (root) =>
               (fixtureProvider.appliedPlans ?? Effect.succeed([])).pipe(
                 Effect.map((plans) => {
                   const applied = plans.find((candidate) => candidate.root === root);

@@ -263,12 +263,10 @@ export const finalizeServices = Effect.fn("AppPlanner.finalizeServices")(functio
       mounts: projectUserTmpfsMounts(planWithShadows.mounts, projectUserResolution.projectUser),
     };
     const extensionsForService = stampCommandSupervision({
-      appRoot: input.appRoot,
       draft,
       authoredCommand: entry.authoredCommand,
       extensions: { ...extensionsForPlan, ...projectUserMapping },
     });
-    if (extensionsForService instanceof LandofileValidationError) return yield* extensionsForService;
     const engine =
       appMount !== undefined &&
       input.providerCapabilities.bindMountPerformance === "slow" &&

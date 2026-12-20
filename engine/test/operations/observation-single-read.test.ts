@@ -44,7 +44,7 @@ test.each([
   let placements = 0;
   let strictReads = 0;
   const registry = makeTestRuntimeProviderRegistry({
-    ...harness.runtimeProviderRegistry,
+    base: harness.runtimeProviderRegistry,
     resolveAppliedPlan: (...args) =>
       Effect.sync(() => resolutions++).pipe(
         Effect.andThen(harness.runtimeProviderRegistry.resolveAppliedPlan(...args)),

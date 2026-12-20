@@ -3,6 +3,7 @@ import { chmod, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from "n
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Effect } from "effect";
+import { groupIsPrivateTo } from "../../src/host/private-group.ts";
 import { planGitGlobalIgnore } from "../../src/services/git-global-ignore.ts";
 
 let home = "";
@@ -240,4 +241,48 @@ describe.skipIf(!Bun.which("git"))("Git global ignore", () => {
     await symlink(home, join(home, ".config"));
     expect(await inspect()).toEqual({ status: "unsafe" });
   });
+
+  const privateGroup =
+    process.platform !== "win32" &&
+    process.getuid !== undefined &&
+    process.getgid !== undefined &&
+    groupIsPrivateTo(process.getuid(), process.getgid());
+
+  test.skipIf(!privateGroup)(
+    "installs when config, parents, and ignore file are writable only through the private group",
+    async () => {
+      // The Ubuntu/Debian umask 0002 shape: 0664 user:user files under 0775 user:user directories.
+      const env = { GIT_CONFIG_GLOBAL: join(home, "global") };
+      await writeFile(env.GIT_CONFIG_GLOBAL, "[core]\nexcludesFile = ~/custom\n");
+      await writeFile(join(home, "custom"), "*.log\n");
+      await chmod(home, 0o775);
+      for (const file of [env.GIT_CONFIG_GLOBAL, join(home, "custom")]) await chmod(file, 0o664);
+
+      const file = await install(env);
+
+      expect(await readFile(file, "utf8")).toContain(".lando.local.yml");
+      expect((await stat(file)).mode & 0o777).toBe(0o664);
+    },
+  );
+
+  test.skipIf(process.platform === "win32")(
+    "refuses a world-writable config, parent, or ignore file",
+    async () => {
+      const env = { GIT_CONFIG_GLOBAL: join(home, "global") };
+      await writeFile(env.GIT_CONFIG_GLOBAL, "[core]\nexcludesFile = ~/custom\n");
+      await writeFile(join(home, "custom"), "*.log\n");
+      await chmod(env.GIT_CONFIG_GLOBAL, 0o666);
+      expect(await inspect(env)).toEqual({ status: "unsafe" });
+      await chmod(env.GIT_CONFIG_GLOBAL, 0o644);
+      await chmod(join(home, "custom"), 0o666);
+      expect(await inspect(env)).toEqual({ status: "unsafe" });
+      await chmod(join(home, "custom"), 0o644);
+      await chmod(home, 0o777);
+      try {
+        expect(await inspect(env)).toEqual({ status: "unsafe" });
+      } finally {
+        await chmod(home, 0o700);
+      }
+    },
+  );
 });

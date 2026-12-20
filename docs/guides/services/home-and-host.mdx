@@ -115,7 +115,7 @@ On a provider that maps the nginx worker, the first `lando start` that applies t
 
 If the old service had a generated `/root` volume, the new plan no longer mounts it. Lando keeps the volume and its contents, and the start warning includes the complete volume name and a `storage:` entry with `target: /root`. `--user root` runs a command as root but doesn't bring back a detached mount.
 
-To recover the files, add the warning's `storage:` entry to the existing service in `.lando.yml`, keeping any other storage entries. Don't run `lando destroy --volumes` to make the change. From the app directory, run `lando start`, then check with `lando exec web --user root -- ls -la /root`, replacing `web` with your service name. You can keep the volume mounted without opting out of the `nginx` command default.
+To recover the files, add the warning's `storage:` entry to the existing service in `.lando.yml`, keeping any other storage entries. Don't run `lando destroy` to make the change. From the app directory, run `lando start`, then check with `lando exec web --user root -- ls -la /root`, replacing `web` with your service name. You can keep the volume mounted without opting out of the `nginx` command default.
 
 ## When Lando doesn't know where home is
 

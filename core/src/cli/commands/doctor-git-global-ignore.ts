@@ -24,7 +24,7 @@ export const gitGlobalIgnoreDoctor = Effect.fn("Doctor.gitGlobalIgnore")(functio
             {
               kind: "manual",
               description:
-                "Check your global Git configuration and access to its excludes file, then run `lando setup`.",
+                "Check your global Git configuration and that its excludes file, the config file naming it, and their parent directories are owned by you and not writable by a shared group or by others (chmod g-w,o-w), then run `lando setup`.",
             },
           ],
         }),

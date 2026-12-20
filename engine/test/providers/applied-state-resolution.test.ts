@@ -512,7 +512,7 @@ describe("resolveAppliedPlanEvidence without a matching plan", () => {
     expect(failure.message).toContain("inventory-only-web");
     expect(failure.remediation).toContain(root);
     expect(failure.remediation).toContain("`lando start`");
-    expect(failure.remediation).toContain("`lando destroy --provider=docker --yes`");
+    expect(failure.remediation).toContain("`lando destroy --provider=docker --keep-data --yes`");
   });
 
   test("a recorded container on a runtime Lando could not check refuses as unverified", async () => {

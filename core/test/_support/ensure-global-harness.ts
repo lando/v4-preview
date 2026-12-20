@@ -241,9 +241,7 @@ export const makeHarness = async (
           Effect.sync(() =>
             recordedPlan?.id === id && recordedPlan.provider === provider ? recordedPlan : undefined,
           ),
-        resolveAppliedPlan: (root) =>
-          Effect.sync(() => (recordedPlan?.root === root ? recordedPlan : undefined)),
-        resolveTeardownEvidence: (root) =>
+        appliedState: (root) =>
           Effect.sync(() =>
             recordedPlan?.root === root
               ? { kind: "applied" as const, plan: recordedPlan, provider }

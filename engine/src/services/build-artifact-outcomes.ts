@@ -56,14 +56,17 @@ export const cachedArtifactOutcome = (
   return startedServiceArtifact(artifact, builtHere ? "built" : "reused");
 };
 
-export const artifactProgressSummary = (service: string, { outcome }: StartedServiceArtifact): string => {
+export const artifactProgress = (
+  service: string,
+  { outcome }: StartedServiceArtifact,
+): { readonly summary: string; readonly disposition?: "cached" } => {
   switch (outcome) {
     case "built":
-      return `Built ${service}`;
+      return { summary: `Built ${service}` };
     case "reused":
-      return `${service} cached`;
+      return { summary: `${service} cached`, disposition: "cached" };
     case "referenced":
-      return `${service} image ready`;
+      return { summary: `${service} image ready` };
     default:
       return outcome satisfies never;
   }

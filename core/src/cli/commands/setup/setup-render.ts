@@ -67,7 +67,7 @@ export const renderSetupResult = (
     );
     for (const app of switched.remainingApps)
       notes.push(
-        `${app.id} remains on ${switched.fromProviderId}. In ${app.root}, run \`lando destroy --provider=${switched.fromProviderId} --yes\`, then \`lando start\`. A Landofile \`provider:\` still pins the app. Data volumes are not copied.`,
+        `${app.id} remains on ${switched.fromProviderId}. In ${app.root}, run \`lando destroy --provider=${switched.fromProviderId} --keep-data --yes\`, then \`lando start\`. A Landofile \`provider:\` still pins the app. Data volumes are kept on the old provider, not copied.`,
       );
   }
   if (process.platform === "win32") {

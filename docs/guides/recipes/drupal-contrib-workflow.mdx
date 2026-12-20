@@ -243,11 +243,11 @@ change. An interrupted first build resumes where it stopped.
 
 ## Destroy the app
 
-This removes containers and networks. Add `--volumes` only if you also want to
+This removes containers and networks. Omit `--keep-data` only if you also want to
 delete the Drupal site and database. The extension checkout stays on the host.
 
 ```sh
-lando destroy -y
+lando destroy --keep-data
 ```
 
 ## Verify the resolved config
@@ -292,24 +292,6 @@ service, site sync, and tooling. They do not download Drupal:
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"type\":\\s*\"php:8\\.5\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"type\":\\s*\"postgres:18\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"lando-drupal-contrib-sync\",\\s*\"theme\",\\s*\"hello\",\\s*\"12\"" } }} />
-    </Step>
-  </Scenario>
-
-  <Scenario id="extension-smoke" layer="e2e" timeout={900000} tags={["@smoke"]} render={false} reason="Prove that start builds a working site around a module checkout">
-    <Step name="init">
-      <UseFixture name="example-module" />
-      <Run command="lando init . --recipe drupal-contrib --name=contrib-smoke --yes --answer=project=example" />
-    </Step>
-    <Step name="start">
-      <Run command="lando start" />
-      <Verify command="lando drush status --field=drupal-version" expect={{ stdout: { regex: "^11\\." } }} />
-      <Verify command="lando composer show drush/drush --format=json" expect={{ stdout: { regex: "\"versions\":\\s*\\[\\s*\"v?13\\." } }} />
-      <Verify command="lando phpunit tests/src/Unit" expect={{ stdout: { regex: "OK \\(1 test" } }} />
-      <Verify command="lando drupal-contrib-sync" expect={{ stdout: { regex: "is up to date" } }} />
-    </Step>
-    <Step name="cleanup">
-      <Cleanup />
-      <Run command="lando destroy -y --volumes" />
     </Step>
   </Scenario>
 

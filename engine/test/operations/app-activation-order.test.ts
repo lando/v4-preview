@@ -113,7 +113,7 @@ const traced = async (
       Effect.provideService(
         RuntimeProviderRegistry,
         makeTestRuntimeProviderRegistry({
-          ...registry,
+          base: registry,
           appliedPlansFor: (root: AbsolutePath) =>
             Effect.sync(() => mark("applied state")).pipe(Effect.andThen(registry.appliedPlansFor(root))),
         }),

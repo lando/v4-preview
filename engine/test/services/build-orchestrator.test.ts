@@ -2417,6 +2417,11 @@ describe("BuildOrchestratorLayer.layer", () => {
       });
       expect(summary(observed.firstEvents, builtService)).toBe("Built web");
       expect(summary(observed.firstEvents, referencedService)).toBe("db image ready");
+      expect(
+        observed.secondEvents
+          .filter((event) => event._tag === "task.complete" && event.disposition === "cached")
+          .map((event) => event.taskId),
+      ).toEqual([String(builtService.name)]);
       expect(summary(observed.secondEvents, builtService)).toBe("web cached");
       expect(summary(observed.secondEvents, referencedService)).toBe("db image ready");
     });
@@ -3068,6 +3073,7 @@ describe("BuildOrchestratorLayer.layer", () => {
       // Then
       const start = result.find((event) => event._tag === "task.start");
       if (start?._tag !== "task.start") throw new TypeError("task start event is missing");
+      expect(result.find((event) => event._tag === "task.complete")).not.toHaveProperty("disposition");
       expect(start.transcriptPath).toBe(transcriptExists ? recorded : undefined);
       expect(result.find((event) => event._tag === "build-step-skip")).toMatchObject({ cached: true });
     });

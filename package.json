@@ -108,6 +108,7 @@
     "codegen:config-lint-rule-reference": "bun run scripts/build-config-lint-rule-reference.ts",
     "codegen:warning-code-reference": "bun run scripts/build-warning-code-reference.ts",
     "codegen:recipe-readmes": "bun run scripts/build-recipe-readmes.ts",
+    "codegen:recipe-fixtures": "bun run scripts/build-recipe-fixtures.ts",
     "codegen:bundled-recipes": "bun run scripts/build-bundled-recipes.ts",
     "codegen:schema-snapshot": "bun run scripts/build-schema-snapshot.ts",
     "codegen:docker-cli-versions": "bun run scripts/build-docker-cli-versions.ts",

@@ -110,7 +110,7 @@ On macOS and Windows, an absent API endpoint and a managed machine inspected as 
 
 On Linux and WSL, Lando's shutdown receipt establishes idle after a quiescent `lando poweroff`, or when the receipt comes from an earlier boot, provided the API is absent and no managed processes match. Each launch invalidates the receipt before starting the service. Doctor passes `selected-provider` for idle, and `lando list` reports apps as `stopped`. Without valid receipt evidence, runtime state remains unknown; process observations alone cannot prove workloads stopped. HTTP, protocol, permission, and timeout failures remain failures rather than becoming idle.
 
-To remove an app while runtime state is unknown, use `lando destroy`. It starts or repairs the managed runtime holding that app's resources, then checks the live inventory before cleanup. This also works after a crash, `wsl --terminate`, or the first poweroff after an upgrade without shutdown evidence. `lando destroy --root` and `lando apps:gc --prune` prepare owning runtimes the same way; if preparation fails, cleanup reports that failure. Doctor, other observation commands, and `lando stop` never launch the runtime.
+To remove an app while runtime state is unknown and keep its named data volumes, use `lando destroy --keep-data`. It starts or repairs the managed runtime holding that app's resources, then checks the live inventory before cleanup. This also works after a crash, `wsl --terminate`, or the first poweroff after an upgrade without shutdown evidence. `lando destroy --root` and `lando apps:gc --prune` prepare owning runtimes the same way; if preparation fails, cleanup reports that failure. Doctor, other observation commands, and `lando stop` never launch the runtime.
 
 JSON reports keep these entries in `result.skipped`, separate from
 `result.checks`. Each entry has a `section` and a `reason`, plus a `check` name
@@ -160,7 +160,7 @@ If doctor names a host prerequisite, fix it and rerun `lando setup`. If the mana
 
 Run `lando doctor --section lando-roots` from any directory. With Git on your `PATH`, the `git-global-ignore` check warns if your global ignore file no longer covers a [personal Landofile](../install/path-and-setup.mdx#keep-personal-landofiles-out-of-git). For example, a later `!.lando.local.*` rule makes both local overrides visible to Git again. Even with `--fix`, doctor leaves the file alone.
 
-Run `lando setup` again to restore missing rules. If doctor can't verify the file, check your global `core.excludesFile` setting and file permissions. If you edited the Lando block, review it and add any missing rules yourself.
+Run `lando setup` again to restore missing rules. If doctor can't verify the file, check your global `core.excludesFile` setting and permissions: Lando leaves the file alone when it, the config file naming it, or a parent directory is writable by a shared group or by others, so remove that write access (`chmod g-w,o-w`) and run `lando setup` again. A group that contains only you, as Ubuntu sets up by default, does not count as shared. If you edited the Lando block, review it and add any missing rules yourself.
 
 ## Fix Lando files owned by root
 
@@ -206,9 +206,17 @@ If Lando says a saved template run owns your destination, inspect it without sta
 lando doctor --section template-runs
 ```
 
-Doctor reports the saved phase and step counts. A `running` phase does not tell you whether the original process is still running. A cleanup warning means the run ended but its journal is still present. Keep the journal and its snapshot files. If you need another project now, create it in a different empty directory.
+Doctor reports the saved phase, step counts, and whether the journal records an initial checkpoint. A `running` phase does not tell you whether the original process is still running. A cleanup warning means the run ended but its journal is still present. Keep the journal and its snapshot files. If you need another project now, create it in a different empty directory.
 
-This section does not resume or undo a run, even with `--fix`. It reports unreadable run journals, unreadable saved template approval files, and warns if it stops before checking every candidate.
+If the journal lists paths that were not restored, Doctor reports the count as `recordedNotRestoredPaths`. The count comes from the journal. Doctor leaves the live files unexamined.
+
+A `template-run-publication-held` warning means Lando cannot verify safe recovery. Keep the destination, staging data, and journal together.
+
+If the run has a saved initial checkpoint, `lando create --inspect-checkpoint <destination>` verifies and lists its captured paths and modes without restoring or exporting files.
+
+A `template-run-export-checkpoint` finding identifies a retained checkpoint from a standalone capture or a completed export-opted-in create. Inspect it to see its recorded scope. Doctor reports approval and writer availability separately. A configured writer remains unverified until export admission. Doctor leaves the checkpoint in place.
+
+An `export-running` journal can remain after a create is interrupted. Inspect the saved initial checkpoint before requesting a managed export. Doctor preserves both the checkpoint and any pending publication data. This section does not resume or undo a run, even with `--fix`. It reports unreadable run journals, unreadable saved template approval files, and warns if it stops before checking every candidate.
 
 ## Inspect leftover snapshot images
 
@@ -394,7 +402,7 @@ lando info
 
 That finishes the attempt with its existing sync sessions and history. `lando restart` and `lando rebuild` finish it first too, then do their own work.
 
-`lando stop` and `lando destroy` work from any phase, as long as the attempt's sessions and sync targets still check out as this app's and nothing you wrote could be lost. Stop pauses the sessions and keeps the attempt for the next start. Destroy syncs each session's pending changes back to the project, then discards the attempt's sync sessions and sync targets. **`--volumes` still means your app's data volumes**; leave it off to keep that data.
+`lando stop` and `lando destroy` work from any phase, as long as Lando can verify the attempt's sessions and sync targets belong to this app and safely recover pending file changes. Stop pauses the sessions and keeps the attempt for the next start. Destroy syncs each session's pending changes back to the project, then discards the attempt's sync sessions and sync targets. **Destroy also deletes the app's named data volumes by default.** Use `lando destroy --keep-data` to keep them.
 
 Start refuses to finish an attempt in three cases:
 
@@ -461,8 +469,9 @@ folder. Without `--volumes`, file-sync targets and their owning journal stay
 and keep being reported. A target that cannot be verified, or an unavailable
 engine, leaves the targets and journal in place with a reported failure.
 
-To target only one missing root, `lando destroy --root <path> --volumes` remains
-available; replace `<path>` with that root and quote it if needed.
+To target only one missing root, use `lando destroy --root <path> --keep-data`;
+replace `<path>` with that root and quote it if needed. Unlike `apps:gc --prune`,
+`destroy --root` deletes data volumes by default.
 `lando doctor --fix` never cleans up these resources. Check again after cleanup:
 
 ```sh

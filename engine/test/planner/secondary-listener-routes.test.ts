@@ -22,7 +22,7 @@ const planService = async (service: Record<string, unknown>) => {
         );
         const registry = yield* PluginRegistry;
         return yield* planApp(
-          { landofile, providerCapabilities: TestRuntimeProvider.capabilities, appRoot },
+          { purpose: "create", landofile, providerCapabilities: TestRuntimeProvider.capabilities, appRoot },
           Layer.succeed(PluginRegistry, registry),
         );
       }).pipe(Effect.provide(PluginRegistryLayer.layer), Effect.provide(BunFileSystem.layer)),

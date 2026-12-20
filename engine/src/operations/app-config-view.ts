@@ -1,4 +1,6 @@
+import { basename } from "node:path";
 import { authoredSourceDocument } from "@lando/landofile/authored-literal";
+import { landofileLayerPaths } from "@lando/landofile/layers";
 import { provenanceOf } from "@lando/landofile/provenance";
 import {
   acquireLandofileRootLayers,
@@ -152,7 +154,13 @@ export const appConfigView = Effect.fn("AppOperation.configView")(function* (opt
       );
       const redactionTokens = yield* attachRedaction(...sourceValues);
       const landofile = yield* sourceValue(composed.merged.value);
-      if (selector === undefined) return { source, landofile, redactionTokens };
+      if (selector === undefined)
+        return {
+          source,
+          landofile,
+          redactionTokens,
+          layerFiles: composed.sources.map(({ source }) => basename(source.file)),
+        };
       const selected = yield* Effect.fromResult(selectConfigValue(landofile, selector, canonicalFile));
       return {
         source,
@@ -173,8 +181,16 @@ export const appConfigView = Effect.fn("AppOperation.configView")(function* (opt
         redactionTokens,
       };
       if (selector === undefined) {
+        // Provenance also contains includes and tooling fragments. Match only
+        // loaded root files, in precedence order, without rediscovering them.
+        const files = new Set(provenance?.documents.filter((doc) => !doc.include).map((doc) => doc.file));
+        const layerFiles = landofileLayerPaths(loadedLandofile.context.appRoot)
+          .flatMap(({ yamlPath, typescriptPath }) => [yamlPath, typescriptPath])
+          .filter((file) => files.has(file))
+          .map((file) => basename(file));
         return {
           source,
+          layerFiles,
           ...metadata,
           landofile,
           pendingPaths: loadedLandofile.pendingSites.map(({ path }) => path),

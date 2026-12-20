@@ -137,7 +137,7 @@
   },
   "serviceTags": {
     "AppPlanner": [
-      "plan:(landofile:LoadScopedLandofile,options?:AppPlanOptions) => Effect.Effect<CurrentExecutableAppPlan,AppPlannerError|ProviderSelectionError,RuntimeProviderRegistry>"
+      "plan:(landofile:LoadScopedLandofile,options:AppPlanOptions) => Effect.Effect<CurrentExecutableAppPlan,AppPlannerError|ProviderSelectionError,RuntimeProviderRegistry>"
     ],
     "AppPlanSanitizer": ["sanitizeForPersistence:(plan:AppPlanBase) => AppliedAppPlan"],
     "BuildOrchestrator": [
@@ -1336,6 +1336,7 @@
       "ExecutionSiteMatch",
       "INVOCATION_SCOPES",
       "ROUTE_URL_SITE_REMEDIATION",
+      "bindingInsertionAt",
       "commandShellAt",
       "decideAuthoredValue",
       "executableExpressionPath",
@@ -1347,18 +1348,21 @@
       "isServiceDotenvValuePath",
       "isServiceEnvironmentValuePath",
       "isServiceUrlInvocationPath",
-      "loweredSecretText",
+      "isShellWordBoundary",
+      "loweredBindingText",
       "nextShellSegment",
       "readsServiceUrl",
+      "resolvedToolingShellDialect",
       "routeReadRefusal",
       "scalarKindsAt",
-      "secretInsertionAt",
       "servicePortExpression",
       "servicePortRefusal",
       "serviceUrlReadPath",
       "serviceUrlReads",
       "shellContext",
+      "shellDialectForService",
       "staticServicePathName",
+      "toolingShellDialect",
       "unsupportedSecretReference"
     ],
     "./landofile/flow-mapping-remediation": ["GENERIC_FLOW_MAPPING_REMEDIATION", "flowMappingRemediation"],
@@ -2593,6 +2597,7 @@
       "collectExecStream",
       "createCollectingStreamFrameSink",
       "drainExecStream",
+      "execContainerEndedWarning",
       "makeDeprecationRecorder",
       "markDeprecated",
       "physicalVolumeLockKey",

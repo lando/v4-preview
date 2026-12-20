@@ -140,7 +140,7 @@ lando start
 
 Stopping pauses the app's sessions and retains their history under the user data root, where clearing Lando's cache doesn't reach it. Starting resumes them, including changes made while the app was stopped. Lando uses two-way safe sync: if both sides change the same file incompatibly, it reports a conflict instead of choosing one version silently.
 
-`lando destroy` removes the app's sync sessions and disposable sync caches after syncing pending changes in included paths back to the project. Resolve reported sync errors before retrying destroy. The normal destroy rules for application data volumes still apply.
+`lando destroy` removes the app's sync sessions and disposable sync caches after syncing pending changes in included paths back to the project. It also deletes the app's named data volumes. Use `lando destroy --keep-data` to keep those volumes, including databases. Resolve reported sync errors before retrying destroy.
 
 ## Finish an interrupted start
 

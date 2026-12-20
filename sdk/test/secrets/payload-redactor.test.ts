@@ -24,6 +24,18 @@ describe("payload byte redaction", () => {
     }
   });
 
+  test("a held prefix survives the caller reusing its Buffer before the next write", () => {
+    const redactor = createPayloadRedactor(() => ["split-secret"]);
+    const chunk = Buffer.from("split-");
+
+    const first = redactor.write(chunk);
+    chunk.fill(0x41);
+    const rest = [redactor.write(encoder.encode("secret")), redactor.flush()];
+
+    expect(decode(first)).toBe("");
+    expect(rest.map(decode).join("")).toBe(REDACTED);
+  });
+
   test.each(["x", "\u00a0", "/", "[redacted]"])(
     "raw left context survives empty writes and registrations: %s",
     (prefix) => {
@@ -223,5 +235,59 @@ describe("payload expiry for a live surface", () => {
     // Then nothing is emitted twice.
     expect(again.bytes.length).toBe(0);
     expect(again.heldNewline).toBe(false);
+  });
+});
+
+describe("payload boundary where another surface wrote", () => {
+  // "barrier" is what a surface does when other text is shown: commit a held prefix, then mark the boundary.
+  const run = (steps: ReadonlyArray<string>, values: TieredRedactionValues): string => {
+    const redactor = createPayloadRedactor(() => values);
+    const out: Uint8Array[] = [];
+    for (const step of steps) {
+      if (step === "boundary") redactor.boundary();
+      else if (step === "barrier") {
+        out.push(redactor.expire().bytes);
+        redactor.boundary();
+      } else out.push(redactor.write(encoder.encode(step)));
+    }
+    out.push(redactor.flush());
+    return decode(new Uint8Array(out.flatMap((chunk) => [...chunk])));
+  };
+
+  test("a whole-token value may start right after the boundary whatever byte came before", () => {
+    const values = { substring: [], wholeToken: ["wordpress"] };
+
+    expect(run(["prefix", "boundary", "wordpress\n"], values)).toBe(`prefix${REDACTED}\n`);
+    expect(run(["prefix", "wordpress\n"], values)).toBe("prefixwordpress\n");
+  });
+
+  test("the boundary applies only at its own byte, not later in the chunk", () => {
+    const values = { substring: [], wholeToken: ["wordpress"] };
+
+    expect(run(["prefix", "boundary", "xwordpress\n"], values)).toBe("prefixxwordpress\n");
+  });
+
+  test("a held substring prefix keeps matching across the boundary", () => {
+    const values = { substring: ["split-secret"], wholeToken: [] };
+
+    expect(run(["split-", "boundary", "secret\n"], values)).toBe(`${REDACTED}\n`);
+  });
+
+  test.each(["boundary", "barrier"])("every %s inside a held prefix stays in effect", (mark) => {
+    // "word" starts a match only because of the first mark; the second must not erase it.
+    const values = { substring: [], wholeToken: ["wordpress"] };
+
+    expect(run(["prefix", mark, "word", mark, "press\n"], values)).toBe(`prefix${REDACTED}\n`);
+  });
+
+  test.each([
+    { steps: ["x word", "boundary", "wordpress\n"] },
+    { steps: ["x word", "boundary", "wor", "dpress\n"] },
+  ])("the boundary stays at its byte while a prefix held before it is retained: $steps", ({ steps }) => {
+    // "word" is held as a possible start of "wordpress" when the boundary arrives. The
+    // continuation diverges and releases it, and "wordpress" then starts right at the boundary.
+    const values = { substring: [], wholeToken: ["wordpress"] };
+
+    expect(run(steps, values)).toBe(`x word${REDACTED}\n`);
   });
 });

@@ -305,8 +305,8 @@ test("ambiguous placement names provider-scoped confirmed destroy commands", asy
     );
     expect(error).toBeInstanceOf(AppResolveError);
     if (!(error instanceof AppResolveError)) throw error;
-    expect(error.remediation).toContain("lando destroy --provider=lando --yes");
-    expect(error.remediation).toContain("lando destroy --provider=docker --yes");
+    expect(error.remediation).toContain("lando destroy --provider=lando --keep-data --yes");
+    expect(error.remediation).toContain("lando destroy --provider=docker --keep-data --yes");
   } finally {
     rmSync(harness.userDataRoot, { recursive: true, force: true });
   }

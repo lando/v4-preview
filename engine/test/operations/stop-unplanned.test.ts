@@ -32,8 +32,7 @@ const observed = [
 
 const harnessFor = (stopped: string[]) =>
   makeHarness({
-    resolveAppliedPlan: () => Effect.succeed(plan),
-    resolveTeardownEvidence: () => Effect.succeed({ kind: "applied", plan }),
+    appliedState: () => Effect.succeed({ kind: "applied", plan }),
     providerOverrides: { list: () => Effect.succeed(observed) },
     onStop: (container) => stopped.push(String(container.service)),
   });

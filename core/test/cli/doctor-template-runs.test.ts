@@ -21,29 +21,47 @@ test("selected template-runs reports manual warnings with --fix and does not boo
     const data = join(root, token, "data");
     const runRoot = join(data, "template-runs");
     const pending = join(runRoot, appIdentityKey("owner", destination), "journal.json");
+    const restoredDestination = join(root, "restored-project");
+    const restoredJournal = join(runRoot, appIdentityKey("owner", restoredDestination), "journal.json");
     const corrupt = join(runRoot, "f".repeat(64), "journal.json");
-    const planned = JSON.stringify({
+    const plannedRun = {
+      runId: crypto.randomUUID(),
+      revision: 0,
+      destination,
+      inputs: {
+        templateDigest: "1".repeat(64),
+        planDigest: "2".repeat(64),
+        answerDigest: "3".repeat(64),
+        mode: "new",
+      },
+      steps: [{ id: "private-step-name" }],
+      state: { phase: "planned" },
+      completed: [],
+      ownedResources: [],
+      notRestored: [],
+    };
+    const planned = JSON.stringify({ version: 1, data: plannedRun });
+    const recordedPaths = ["private-skipped-path"];
+    const restored = JSON.stringify({
       version: 1,
       data: {
+        ...plannedRun,
         runId: crypto.randomUUID(),
-        revision: 0,
-        destination,
-        inputs: {
-          templateDigest: "1".repeat(64),
-          planDigest: "2".repeat(64),
-          answerDigest: "3".repeat(64),
-          mode: "new",
+        revision: 4,
+        destination: restoredDestination,
+        initial: { ref: "checkpoint", modes: {}, emptyDirectories: [] },
+        state: {
+          phase: "failed-restored",
+          failure: { stepIndex: 0, reason: "step" },
+          receipt: { notRestored: recordedPaths },
         },
-        steps: [{ id: "private-step-name" }],
-        state: { phase: "planned" },
-        completed: [],
-        ownedResources: [],
-        notRestored: [],
+        notRestored: recordedPaths,
       },
     });
     const bad = '{"version":1,"data":{"arbitrary":"private-corrupt-value"}}';
     for (const [file, content] of [
       [pending, planned],
+      [restoredJournal, restored],
       [corrupt, bad],
     ] as const) {
       await mkdir(join(file, ".."), { recursive: true });
@@ -70,9 +88,10 @@ test("selected template-runs reports manual warnings with --fix and does not boo
     );
     expect(attempts).toEqual([]);
     expect(report.skipped).toEqual([]);
-    expect(report.summary).toMatchObject({ passed: 1, warned: 2, failed: 0 });
+    expect(report.summary).toMatchObject({ passed: 1, warned: 3, failed: 0 });
     expect(report.checks.map((check) => check.section)).toEqual([
       "global-config",
+      "template-runs",
       "template-runs",
       "template-runs",
     ]);
@@ -87,12 +106,24 @@ test("selected template-runs reports manual warnings with --fix and does not boo
           journalPath: pending.replace(token, "[redacted]"),
           completedSteps: "0",
           totalSteps: "1",
+          initialCheckpoint: "absent",
         },
         solutions: [expect.objectContaining({ kind: "manual" })],
       }),
     );
     expect(report.checks).toContainEqual(
       expect.objectContaining({ name: "template-run-journal", status: "warn" }),
+    );
+    expect(report.checks).toContainEqual(
+      expect.objectContaining({
+        name: "template-run",
+        subject: restoredDestination,
+        context: expect.objectContaining({
+          phase: "failed-restored",
+          initialCheckpoint: "recorded",
+          recordedNotRestoredPaths: "1",
+        }),
+      }),
     );
     for (const output of [
       JSON.stringify(report),
@@ -101,6 +132,7 @@ test("selected template-runs reports manual warnings with --fix and does not boo
     ]) {
       expect(output).not.toContain(token);
       expect(output).not.toContain("private-step-name");
+      expect(output).not.toContain("private-skipped-path");
       expect(output).not.toContain("private-corrupt-value");
       expect(output).not.toContain("3".repeat(64));
       expect(output).not.toContain("--abort");
@@ -119,6 +151,7 @@ test("selected template-runs reports manual warnings with --fix and does not boo
     expect(invalid.skipped).toMatchObject([{ section: "template-runs" }]);
     expect(attempts).toEqual([]);
     expect(await readFile(pending, "utf8")).toBe(planned);
+    expect(await readFile(restoredJournal, "utf8")).toBe(restored);
     expect(await readFile(corrupt, "utf8")).toBe(bad);
     expect((await readdir(root, { recursive: true })).sort()).toEqual(before.sort());
   } finally {

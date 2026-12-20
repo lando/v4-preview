@@ -134,11 +134,11 @@ const multiselectChoices = [
   { value: "strawberry", label: "Strawberry" },
 ];
 
-const multiselectRequest = (defaultRaw?: string): Record<string, unknown> => ({
+const multiselectRequest = (selected?: ReadonlyArray<number>): Record<string, unknown> => ({
   prompt: { name: "flavors", type: "multiselect", message: "Choose flavors" },
   mode: "normal",
   choices: multiselectChoices,
-  ...(defaultRaw === undefined ? {} : { defaultRaw }),
+  ...(selected === undefined ? {} : { selected }),
 });
 
 interface PromptFixture {
@@ -155,7 +155,7 @@ export const PROMPT_FIXTURES: ReadonlyArray<PromptFixture> = [
   { id: "prompt.select", request: promptRequest("select") },
   { id: "prompt.confirm", request: promptRequest("confirm", { default: false }) },
   { id: "prompt.multiselect", request: multiselectRequest() },
-  { id: "prompt.multiselect-checked", request: multiselectRequest("1,3") },
+  { id: "prompt.multiselect-checked", request: multiselectRequest([0, 2]) },
   {
     id: "prompt.wizard-confirm",
     request: {

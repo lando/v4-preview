@@ -112,6 +112,7 @@ test("config lint plans the same certificate as app planning", async () => {
     // When: the lint path plans in validate mode
     const linted = await Effect.runPromise(
       planApp({
+        purpose: "create",
         landofile: literalTestLandofile(landofile, appRoot),
         placement: placedAs(TestRuntimeProvider.capabilities),
         appRoot: identity.appRoot,

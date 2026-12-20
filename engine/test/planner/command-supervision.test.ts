@@ -65,6 +65,7 @@ const planProgram = (services: Services, options: PlanOptions, appRoot: string) 
     const landofile = yield* compileTestLandofile({ name: "command-supervision", services }, appRoot);
     const result = yield* planApp(
       {
+        purpose: "create",
         landofile,
         appRoot,
         ...(options.kind === undefined ? {} : { kind: options.kind }),

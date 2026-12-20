@@ -84,7 +84,7 @@ test("records selected runtime metadata, carries unselected services, and keeps 
     Effect.provideService(
       RuntimeProviderRegistry,
       makeTestRuntimeProviderRegistry({
-        ...harness.runtimeProviderRegistry,
+        base: harness.runtimeProviderRegistry,
         select: () =>
           Effect.succeed({
             ...provider,

@@ -44,6 +44,7 @@ import { resolveInitDestination } from "../cli/commands/init-destination";
 import { flagDefinitionsByToken, specOwnerPolicy, splitCommandTokens } from "../cli/invocation-parse";
 import { formatFlagDefsForCommand } from "../cli/spec/format-capabilities";
 import { type GuideCommandSyntaxError, guideCommandArgv } from "../docs/guide-compiler/command-argv.ts";
+import { RECIPE_FIXTURE_FILE_NAME } from "../docs/guide-compiler/fixtures.ts";
 import { encodeVariantPair, encodeVariantString, variantFileSuffix } from "../docs/variant.ts";
 import { withInteractionServiceOverride } from "../interaction/testing-override";
 import type { AuthoringEvidence } from "../runtime/invocation-context";
@@ -417,6 +418,7 @@ const copyFixtureDirectory = Effect.fnUntraced(function* (
   name: string,
   source: string,
   target: string,
+  isRoot = true,
 ): Effect.fn.Return<void, GuideFixtureSymlinkError | FileSystemError, FileSystem> {
   const fileSystem = yield* FileSystem;
   const sourceStat = yield* fileSystem.lstat(source);
@@ -432,6 +434,7 @@ const copyFixtureDirectory = Effect.fnUntraced(function* (
   yield* fileSystem.mkdir(target);
   const entries = yield* fileSystem.readDir(source);
   for (const entry of entries) {
+    if (isRoot && entry === RECIPE_FIXTURE_FILE_NAME) continue;
     const childSource = join(source, entry);
     const childTarget = join(target, entry);
     const childStat = yield* fileSystem.lstat(childSource);
@@ -439,7 +442,7 @@ const copyFixtureDirectory = Effect.fnUntraced(function* (
       return yield* Effect.fail(fixtureSymlinkError(name, childSource));
     }
     if (childStat.isDirectory) {
-      yield* copyFixtureDirectory(name, childSource, childTarget);
+      yield* copyFixtureDirectory(name, childSource, childTarget, false);
       continue;
     }
     if (childStat.isFile) {

@@ -190,8 +190,14 @@ export const bunShellDialectIssues = (
       index += 2;
       continue;
     }
-    // Bun Shell starts a comment only at a `#` that begins the text or follows whitespace.
-    if (char === "#" && !frame.inWord && (index === 0 || /\s/u.test(source[index - 1] ?? ""))) {
+    // Bun Shell starts a comment at `#` when it begins the text or follows a space, tab, CR,
+    // or newline byte, even when that byte was escaped inside a word. NBSP, VT, and FF leave
+    // `#` literal.
+    const previous = source[index - 1];
+    if (
+      char === "#" &&
+      (index === 0 || previous === " " || previous === "\t" || previous === "\r" || previous === "\n")
+    ) {
       while (index < source.length && source[index] !== "\n") index += 1;
       continue;
     }

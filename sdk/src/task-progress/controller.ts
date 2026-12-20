@@ -1,6 +1,6 @@
 import { Cause, Effect, Exit } from "effect";
 
-import type { TaskTreeChild } from "../events/task.ts";
+import type { TaskCompleteEvent, TaskTreeChild } from "../events/task.ts";
 import type { AbsolutePath } from "../schema/primitives.ts";
 import {
   type ProgressEmitter,
@@ -36,14 +36,19 @@ export interface TaskTreeController {
   readonly childId: (localId: string) => string;
   readonly start: Effect.Effect<void>;
   readonly startTask: (localId: string, options?: TaskStartOptions) => Effect.Effect<void>;
-  readonly completeTask: (localId: string, summary?: string, durationMs?: number) => Effect.Effect<void>;
+  readonly completeTask: (
+    localId: string,
+    summary?: string,
+    durationMs?: number,
+    disposition?: TaskCompleteEvent["disposition"],
+  ) => Effect.Effect<void>;
   /** Settle a child as complete-with-warnings: counted as succeeded, painted as a warning. */
   readonly warnTask: (localId: string, summary?: string, durationMs?: number) => Effect.Effect<void>;
   /**
    * Settle a child with a neutral, reader-owned result (an app answered with an
    * error, for example): counted as succeeded, painted as neither success nor warning.
    */
-  readonly infoTask: (localId: string, summary?: string, durationMs?: number) => Effect.Effect<void>;
+  readonly infoTask: TaskTreeController["completeTask"];
   readonly failTask: (localId: string, summary?: string, options?: TaskFailOptions) => Effect.Effect<void>;
   readonly detail: (localId: string, stream: "stdout" | "stderr", line: string) => Effect.Effect<void>;
   readonly settleSuccess: (summary: string, durationMs?: number) => Effect.Effect<void>;
@@ -83,7 +88,10 @@ export const makeTaskTree = (
     localId: string,
     outcome: "complete" | "fail",
     summary?: string,
-    options?: TaskFailOptions & { readonly outcome?: TaskOutcome },
+    options?: TaskFailOptions & {
+      readonly outcome?: TaskOutcome;
+      readonly disposition?: TaskCompleteEvent["disposition"];
+    },
   ): Effect.Effect<void> => {
     if (succeeded.has(localId) || failed.has(localId)) return Effect.void;
     const taskId = childId(localId);
@@ -95,6 +103,7 @@ export const makeTaskTree = (
         return publishTaskComplete(events, {
           taskId,
           ...(summary === undefined ? {} : { summary }),
+          ...(options?.disposition === undefined ? {} : { disposition: options.disposition }),
           ...(options?.outcome === undefined ? {} : { outcome: options.outcome }),
           durationMs,
         });
@@ -184,16 +193,20 @@ export const makeTaskTree = (
       ),
     ),
     startTask: startDeclared,
-    completeTask: (localId, summary, durationMs) =>
-      settleChild(localId, "complete", summary, durationMs === undefined ? undefined : { durationMs }),
+    completeTask: (localId, summary, durationMs, disposition) =>
+      settleChild(localId, "complete", summary, {
+        ...(durationMs === undefined ? {} : { durationMs }),
+        disposition,
+      }),
     warnTask: (localId, summary, durationMs) =>
       settleChild(localId, "complete", summary, {
         outcome: "warn",
         ...(durationMs === undefined ? {} : { durationMs }),
       }),
-    infoTask: (localId, summary, durationMs) =>
+    infoTask: (localId, summary, durationMs, disposition) =>
       settleChild(localId, "complete", summary, {
         outcome: "info",
+        disposition,
         ...(durationMs === undefined ? {} : { durationMs }),
       }),
     failTask: (localId, summary, options) => settleChild(localId, "fail", summary, options),

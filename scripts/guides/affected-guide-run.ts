@@ -127,14 +127,14 @@ const planGuides = (selection: AffectedGuidesSelection, env: NodeJS.ProcessEnv):
     guideId: guide.guideId,
     reasons: guide.reasons,
     variants: guide.variants.map((variant) => {
-      const reason = deferred.get(variant.generatedFile);
+      const deferral = deferred.get(variant.generatedFile);
       return {
         scenarioId: variant.scenarioId,
         label: variant.label,
         layer: variant.layer,
         state: stateOf(variant, admitted),
         ...(variant.skip === undefined ? {} : { skip: variant.skip }),
-        ...(variant.layer === "e2e" ? { prCi: prCiDisposition(variant, reason) } : {}),
+        ...(variant.layer === "e2e" ? { prCi: prCiDisposition(variant, deferral?.reason) } : {}),
       };
     }),
   }));

@@ -264,6 +264,9 @@ const RAW_BUILT_IN_COMMAND_META = [
       path: Flags.string({
         description: 'Key selector with dots, [0] for indices, and ["key.with.dots"] for literal keys.',
       }),
+      summary: Flags.boolean({
+        description: "Show only the full view's summary in table output. Use --path to inspect a section.",
+      }),
       source: Flags.string({
         description: "Inspect raw layers, authored composition, or resolved config.",
         options: ["raw", "merged", "resolved"],
@@ -402,7 +405,7 @@ const RAW_BUILT_IN_COMMAND_META = [
   {
     id: "app:destroy",
     namespace: "app",
-    summary: "Destroy the current Lando app (preserves named volumes unless --purge or --volumes).",
+    summary: "Destroy the current Lando app and its data volumes, including databases.",
     bootstrap: "app",
     topLevelAlias: true,
     helpGroup: "common",
@@ -413,13 +416,16 @@ const RAW_BUILT_IN_COMMAND_META = [
       root: Flags.string({
         description: "Clean up an app whose folder no longer exists, using the path lando doctor prints.",
       }),
+      "keep-data": Flags.boolean({
+        description: "Keep named data volumes. Cannot be combined with --volumes or --purge.",
+        default: false,
+      }),
       volumes: Flags.boolean({
-        description: "Also remove app/service-scoped storage volumes.",
+        description: "Explicitly remove app and service data volumes (already the default).",
         default: false,
       }),
       purge: Flags.boolean({
-        description:
-          "Also remove app/service-scoped storage volumes and this folder's snapshots, including provider-stored data.",
+        description: "Also delete this folder's snapshots, including provider-stored data.",
         default: false,
       }),
       "purge-caches": Flags.boolean({
@@ -961,9 +967,33 @@ const RAW_BUILT_IN_COMMAND_META = [
           "Bundled template ID, local directory, or Git locator with optional ref and subdirectory.",
         ignoreStdin: true,
       }),
-      destination: Args.string({ description: "New or empty output directory.", ignoreStdin: true }),
+      destination: Args.string({
+        description:
+          "New or empty output directory. An existing project can opt in with --checkpoint-for-export.",
+        ignoreStdin: true,
+      }),
     },
     flags: {
+      "export-checkpoint": Flags.string({
+        description: "Export the verified checkpoint under a new folder name in managed local storage.",
+      }),
+      "capture-export-checkpoint": Flags.boolean({
+        description: "Save approved documentation from an existing project without running a template.",
+      }),
+      "checkpoint-for-export": Flags.boolean({
+        description: "Save approved entries before applying a local template.",
+      }),
+      "approve-export-empty-directory": Flags.string({
+        description: "Approve one empty root directory and its mode.",
+        multiple: true,
+      }),
+      "approve-export-file": Flags.string({
+        description: "Approve one reviewed root documentation file for export.",
+        multiple: true,
+      }),
+      "inspect-checkpoint": Flags.boolean({
+        description: "Inspect the saved initial checkpoint for a destination without restoring files.",
+      }),
       describe: Flags.boolean({ description: "Show the template questions without applying it." }),
       "dry-run": Flags.boolean({ description: "Plan the output files without writing them." }),
       ...TEMPLATE_FLAGS,

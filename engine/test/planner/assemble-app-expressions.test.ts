@@ -42,7 +42,7 @@ const serviceType: ServiceType = {
 const plan = Effect.fnUntraced(function* (landofile: LoadScopedLandofile) {
   const registry = yield* PluginRegistry;
   return yield* planApp(
-    { landofile, providerCapabilities: TestRuntimeProvider.capabilities },
+    { purpose: "create", landofile, providerCapabilities: TestRuntimeProvider.capabilities },
     Layer.succeed(PluginRegistry, {
       ...registry,
       loadServiceType: () => Effect.succeed(serviceType),

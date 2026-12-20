@@ -34,7 +34,7 @@ const fixture = () => {
       }),
     },
   });
-  const request: EngineHttpApi["request"] = (input) =>
+  const request: NonNullable<EngineHttpApi["request"]> = (input) =>
     Effect.succeed({
       status: 200,
       body: JSON.stringify(input.method === "POST" ? { Id: "exec-1" } : { Running: false, ExitCode: 0 }),
@@ -51,10 +51,12 @@ const attachFrame = (kind: 1 | 2, text: string) => {
   return frame;
 };
 
-test("preserves stdout and exit zero when the attach socket resets in the response tick", async () => {
-  // Given
-  const { ctx, plan, target, request } = fixture();
-  const frame = attachFrame(1, "1\n");
+// An attach whose socket resets right after delivering `frame`, as when the engine drops the stream.
+const resettingAttach = (
+  ctx: ReturnType<typeof fixture>["ctx"],
+  request: NonNullable<EngineHttpApi["request"]>,
+  frame: Uint8Array,
+): EngineHttpApi => {
   const client = makeSocketHttpClient({
     apiPrefix: "/v6.0.0",
     connect: async () => {
@@ -75,24 +77,151 @@ test("preserves stdout and exit zero when the attach socket resets in the respon
       };
     },
   });
-  const api: EngineHttpApi = {
+  return {
     request,
     stream: (input) =>
       Stream.fromAsyncIterable(client.stream(input), (cause) =>
         engineApiFailure(ctx, "podman-api", input, cause),
       ),
   };
-  const stdinStream = {
-    async *[Symbol.asyncIterator]() {
-      yield new Uint8Array([1]);
-    },
-  };
+};
+
+const oneStdinByte = () => ({
+  async *[Symbol.asyncIterator]() {
+    yield new Uint8Array([1]);
+  },
+});
+
+test("preserves stdout and exit zero when the attach socket resets in the response tick", async () => {
+  // Given
+  const { ctx, plan, target, request } = fixture();
+  const api = resettingAttach(ctx, request, attachFrame(1, "1\n"));
   // When
   const result = await Effect.runPromise(
-    exec(plan, target, { command: ["head", "-n", "1"], stdinStream }, { api, ctx }),
+    exec(plan, target, { command: ["head", "-n", "1"], stdinStream: oneStdinByte() }, { api, ctx }),
   );
   // Then
   expect(result).toEqual({ stdout: "1\n", stderr: "", exitCode: 0 });
+});
+
+test.each([
+  { ended: { state: "running" } as const, outcome: "containerEnded" },
+  { ended: undefined, outcome: "unavailable" },
+] as const)("an attach reset the engine cannot report on asks the container: $outcome", async ({ ended }) => {
+  // Given
+  const { ctx, plan, target, request } = fixture();
+  const api = resettingAttach(
+    ctx,
+    (input) =>
+      input.method === "GET" && input.path === "/exec/exec-1/json"
+        ? Effect.succeed({ status: 404, body: JSON.stringify({ message: "no such exec session" }) })
+        : request(input),
+    attachFrame(1, "partial\n"),
+  );
+  // When
+  const result = await Effect.runPromise(
+    execStream(
+      plan,
+      target,
+      { command: ["cat"], stdinStream: oneStdinByte() },
+      { api, ctx, instanceEnded: Effect.succeed(ended) },
+    ).pipe(Stream.runCollect, Effect.result, Effect.scoped),
+  );
+  // Then
+  if (ended === undefined) {
+    expect(result._tag).toBe("Failure");
+    if (result._tag === "Failure") expect(result.failure).toBeInstanceOf(ProviderUnavailableError);
+    return;
+  }
+  expect(result._tag).toBe("Success");
+  if (result._tag === "Success")
+    expect(result.success.at(-1)).toEqual({ exitCode: 137, containerEnded: { state: "running" } });
+});
+
+test("an engine-reported SIGKILL carries the observed state only when the container run ended", async () => {
+  const { ctx, plan, target, request } = fixture();
+  const execInspection =
+    (body: object): NonNullable<EngineHttpApi["request"]> =>
+    (input) =>
+      input.method === "GET" && input.path === "/exec/exec-1/json"
+        ? Effect.succeed({ status: 200, body: JSON.stringify(body) })
+        : request(input);
+  let asked = 0;
+  let ended: { readonly state: "running" } | undefined;
+  const instanceEnded = Effect.sync(() => {
+    asked += 1;
+    return ended;
+  });
+  const run = (exitCode: number) =>
+    Effect.runPromise(
+      Effect.scoped(
+        Stream.runCollect(
+          execStream(
+            plan,
+            target,
+            { command: ["example"], raw: true },
+            {
+              api: {
+                request: execInspection({ Running: false, ExitCode: exitCode }),
+                stream: () => Stream.empty,
+              },
+              ctx,
+              instanceEnded,
+            },
+          ),
+        ),
+      ),
+    );
+
+  // The container keeps running the same run: SIGKILL came from the command itself.
+  const normal = await run(137);
+  expect(normal).toEqual([{ exitCode: 137 }]);
+  expect(asked).toBe(1);
+
+  // The container started a new run: the provider observed the run end.
+  ended = { state: "running" };
+  const containerEnded = await run(137);
+  expect(containerEnded).toEqual([{ exitCode: 137, containerEnded: { state: "running" } }]);
+  expect(asked).toBe(2);
+
+  // Only SIGKILL asks the container whether its run ended.
+  await run(0);
+  expect(asked).toBe(2);
+});
+
+test("an unanswered completion inspection asks the container and attaches its observed state", async () => {
+  const { ctx, plan, target, request } = fixture();
+  let asked = 0;
+  const proved = await Effect.runPromise(
+    Effect.scoped(
+      Stream.runCollect(
+        execStream(
+          plan,
+          target,
+          { command: ["example"], raw: true },
+          {
+            api: {
+              request: (input) =>
+                input.method === "GET" && input.path === "/exec/exec-1/json"
+                  ? Effect.succeed({
+                      status: 404,
+                      body: JSON.stringify({ message: "no such exec session" }),
+                    })
+                  : request(input),
+              stream: () => Stream.empty,
+            },
+            ctx,
+            instanceEnded: Effect.sync(() => {
+              asked += 1;
+              return { state: "exited" as const };
+            }),
+          },
+        ),
+      ),
+    ),
+  );
+  expect(proved).toEqual([{ exitCode: 137, containerEnded: { state: "exited" } }]);
+  expect(asked).toBe(1);
 });
 
 test.each([

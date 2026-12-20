@@ -1,12 +1,12 @@
 import { expect, test } from "bun:test";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { compileToolingCommands } from "@lando/engine/cache/command-compiler";
 import { createBufferedRendererIO } from "@lando/renderer/io";
 import { ToolingCompileError } from "@lando/sdk/errors";
 import { LandofileShape } from "@lando/sdk/schema";
-import { createRedactor } from "@lando/sdk/secrets";
+import { createRedactor, isRedactionTokenBoundaryUnit } from "@lando/sdk/secrets";
 import { Effect, Schema } from "effect";
 import { resolveInvocationHead } from "../../src/cli/invocation-parse";
 import { refuseToolingInvocation } from "../../src/cli/tooling-refusal";
@@ -15,11 +15,21 @@ import { unavailableToolingError } from "../../src/cli/tooling-unavailable";
 
 const bytes = (value: unknown) => new TextEncoder().encode(JSON.stringify(value)).byteLength;
 
-test("cached refusal stays within disclosure bounds after supplied-value redaction", async () => {
+test("cached refusal stays within disclosure bounds after whole-token redaction", async () => {
   const root = await mkdtemp(join(tmpdir(), "lando-refusal-bounds-"));
   try {
-    const sourcePath = join(root, ".lando.yml");
-    const names = Array.from({ length: 10 }, (_, index) => `${"wxyz-".repeat(160)}${index}`);
+    const depth = 6;
+    const tokensPerDirectory = 32;
+    const app = join(root, ...Array<string>(depth).fill(`dir${" wxyz".repeat(tokensPerDirectory)} end`));
+    await mkdir(app, { recursive: true });
+    const sourcePath = join(app, ".lando.yml");
+    const redactedSourcePath = join(
+      root,
+      ...Array<string>(depth).fill(`dir${" [redacted]".repeat(tokensPerDirectory)} end`),
+      ".lando.yml",
+    );
+    const flagPrefix = "wxyz-".repeat(160);
+    const names = Array.from({ length: 10 }, (_, index) => `${flagPrefix}${index}`);
     const authored = {
       name: "refusal-bounds",
       tooling: {
@@ -59,7 +69,7 @@ test("cached refusal stays within disclosure bounds after supplied-value redacti
       rawArgv: argv,
       configGlobals: {},
       context: {
-        cwd: root,
+        cwd: app,
         env: {},
         io,
         setExitCode: (code) => {
@@ -77,22 +87,31 @@ test("cached refusal stays within disclosure bounds after supplied-value redacti
     expect(bytes(emitted.message)).toBeLessThanOrEqual(1024);
     expect(bytes(emitted.remediation)).toBeLessThanOrEqual(1024);
     expect(emitted.issues.length).toBeLessThanOrEqual(8);
+    expect(emitted.issues.length).toBeLessThan(refusal.issues.length);
     expect(emitted.issues.length + emitted.omittedIssueCount).toBe(9);
-    expect(emitted.source).toEqual({ path: sourcePath, task: "bad" });
-    expect(io.stdout() + io.stderr()).not.toContain("wxyz");
-    const redactedNames = names.map((name) => name.replaceAll("wxyz", "[redacted]"));
-    const firstName = `${"[redacted]-".repeat(160)}0`;
+    expect(emitted.source).toEqual({ path: redactedSourcePath, task: "bad" });
+    expect(emitted.source?.path.match(/\[redacted\]/gu)).toHaveLength(depth * tokensPerDirectory);
+    const output = io.stdout() + io.stderr();
+    const wholeCanary = [...output.matchAll(/wxyz/gu)].some(
+      ({ index, 0: token }) =>
+        isRedactionTokenBoundaryUnit(index === 0 ? undefined : output.charCodeAt(index - 1)) &&
+        isRedactionTokenBoundaryUnit(
+          index + token.length === output.length ? undefined : output.charCodeAt(index + token.length),
+        ),
+    );
+    expect(wholeCanary).toBe(false);
+    const firstName = `${flagPrefix}0`;
     expect(emitted.issues.length).toBeGreaterThan(0);
     for (const issue of emitted.issues) {
       expect(issue.reason).toBe("alias-collision");
-      expect(redactedNames).toContain(String(issue.path[3]));
-      expect(issue.source).toEqual({ layer: "canonical", file: sourcePath, path: issue.path });
+      expect(names).toContain(String(issue.path[3]));
+      expect(issue.source).toEqual({ layer: "canonical", file: redactedSourcePath, path: issue.path });
       expect(issue.related).toEqual([
         {
           path: ["tooling", "bad", "flags", firstName, "alias"],
           source: {
             layer: "canonical",
-            file: sourcePath,
+            file: redactedSourcePath,
             path: ["tooling", "bad", "flags", firstName, "alias"],
           },
         },

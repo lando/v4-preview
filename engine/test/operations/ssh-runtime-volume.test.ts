@@ -357,7 +357,7 @@ test("stopped sidecar starts once and forwards after delayed readiness with task
       Effect.provideService(
         RuntimeProviderRegistry,
         makeTestRuntimeProviderRegistry({
-          ...providerRegistry,
+          base: providerRegistry,
           select: (input) =>
             providerRegistry.select(input).pipe(
               Effect.map((provider) => ({
@@ -478,7 +478,7 @@ test.each([false, true])(
           Effect.provideService(
             RuntimeProviderRegistry,
             makeTestRuntimeProviderRegistry({
-              ...providerRegistry,
+              base: providerRegistry,
               select: (input) =>
                 providerRegistry.select(input).pipe(
                   Effect.map((provider) => ({

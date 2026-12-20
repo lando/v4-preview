@@ -3,13 +3,8 @@ import { createBufferedRendererIO } from "@lando/renderer/io";
 import { CommandResultEnvelope } from "@lando/sdk/schema";
 import { EventService } from "@lando/sdk/services";
 import { Effect, Layer, Schema } from "effect";
-import {
-  destroySpec,
-  rebuildSpec,
-  restartSpec,
-  startSpec,
-  stopSpec,
-} from "../../src/cli/command-specs/app-lifecycle.ts";
+import { destroySpec } from "../../src/cli/command-specs/app-destroy.ts";
+import { rebuildSpec, restartSpec, startSpec, stopSpec } from "../../src/cli/command-specs/app-lifecycle.ts";
 import { runWithRendererHandling } from "../../src/cli/renderer-boundary.ts";
 import { compiledCommandOptionsFromSpec } from "../../src/cli/run-built-in-command.ts";
 import type { LandoCommandSpec } from "../../src/cli/spec/command-spec.ts";
@@ -56,7 +51,7 @@ const CACHED_BUILD_EVENTS = [
     children: [{ id: "web", label: "Build web" }],
   },
   { _tag: "task.start", taskId: "web", parentId: "build-artifact-app", label: "Build web" },
-  { _tag: "task.complete", taskId: "web", summary: "web cached", durationMs: 1 },
+  { _tag: "task.complete", taskId: "web", summary: "web cached", disposition: "cached", durationMs: 1 },
   { _tag: "task.tree.complete", parentId: "build-artifact-app", succeeded: 1, failed: 0, durationMs: 40 },
 ] as const;
 

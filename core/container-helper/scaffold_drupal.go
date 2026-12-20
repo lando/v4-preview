@@ -39,15 +39,8 @@ func runDrupalScaffold(args []string, streams helperIO, crash func(string)) int 
 		if err := major.beforeComposer(streams); err != nil {
 			return err
 		}
-		if err := s.runCommand(
-			appRoot,
-			"composer",
-			"create-project",
-			"drupal/recommended-project:^"+intent.Major,
-			stage,
-			"--no-install", "--no-scripts", "--no-interaction",
-		); err != nil {
-			return fmt.Errorf("Drupal scaffold could not stage the project: %w", err)
+		if err := s.downloadDrupalProject("^" + intent.Major); err != nil {
+			return fmt.Errorf("Drupal scaffold could not stage the project with Composer create-project: %w", err)
 		}
 		constraint, err := intent.prepareComposer(stage)
 		if err != nil {

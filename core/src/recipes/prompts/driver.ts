@@ -99,6 +99,13 @@ export interface PromptDriverRequest {
    * selection coercion stays intact.
    */
   readonly choices?: ReadonlyArray<RecipePromptChoice>;
+  /**
+   * For a `normal`-mode select or multiselect: the 0-based indices into the
+   * effective choices that the previous answer or default names, resolved the
+   * way a typed answer is. A driver preselects these and never matches seed text
+   * against the labels it shows, which may be masked.
+   */
+  readonly selected?: ReadonlyArray<number>;
   /** Static helper shown under the control. TTY chrome only. */
   readonly help?: string;
   /** Live footer lines derived from the current raw value. TTY chrome only. */

@@ -97,7 +97,7 @@ lando doctor --provider=docker --format=json
 
 Without `DOCKER_CERT_PATH`, Lando looks for the three files in `DOCKER_CONFIG`, or in `.docker` in your home directory, as the Docker CLI does. The `docker-endpoint` check passes once it can read all three. It reads them before any connection, so a missing or unreadable file fails doctor and `lando start` with the file's path and nothing is sent to the engine. An empty, malformed, or mismatched file fails the same way, naming the file but never printing its contents. When the engine's certificate does not verify against `ca.pem`, or the engine answers your certificate with a refusal, the error says which side failed and names the directory the files came from. If the connection ends during the handshake without saying why, the error lists both certificate checks and the endpoint to recheck.
 
-Lando does not skip certificate checks for a `tcp://` `DOCKER_HOST` or a context. A context created with `skip-tls-verify=true`, or `DOCKER_TLS` set without `DOCKER_TLS_VERIFY`, fails with a remediation instead of connecting.
+Lando does not skip certificate checks for a `DOCKER_HOST` or a context, whatever scheme the host uses. If an `https://` engine with a private CA worked before only because verification was skipped, set `DOCKER_TLS_VERIFY=1` and `DOCKER_CERT_PATH` as above; the error names that step. `DOCKER_TLS_VERIFY` set to any nonempty value, including `0`, reads the three files for a `tcp://`, `http://`, or `https://` `DOCKER_HOST`; an `https://` host with no TLS variables is verified against your system CA roots. A context created with `skip-tls-verify=true`, or `DOCKER_TLS` set without `DOCKER_TLS_VERIFY`, fails with a remediation instead of connecting.
 
 The engine must share this machine's files and loopback. A daemon on this machine, or in a VM that mounts your home directory the way Docker Desktop and Colima do, works. Lando bind-mounts your project and its own helper files from paths on this machine, reports published ports on `localhost`, and has containers reach back to this machine for tooling. An engine on another computer accepts the connection and builds images, then containers fail to start, mount empty directories where your project should be, or show URLs that point at the wrong machine. The same holds for a plain TCP endpoint.
 
@@ -132,6 +132,11 @@ The engine must share this machine's files and loopback. A daemon on this machin
       <Verify command={`lando doctor --provider=docker --section provider --jq '.result.checks[] | select(.name == "docker-endpoint") | .status + " " + .context.reason + " " + .runtimeStatus'`} env={{ DOCKER_HOST: "tcp://203.0.113.10:2376", DOCKER_TLS_VERIFY: "1", DOCKER_TLS: "", DOCKER_CERT_PATH: "./docker-certs-malformed-cert", DOCKER_CONTEXT: "", LANDO_DOCKER_DESKTOP: "" }} expectExit={1} expect={{ stdout: { regex: "^fail tls-files .*cert\\.pem is not a valid PEM certificate" } }} />
       <Verify command="lando doctor --provider=docker --section provider" env={{ DOCKER_HOST: "tcp://203.0.113.10:2376", DOCKER_TLS_VERIFY: "1", DOCKER_TLS: "", DOCKER_CERT_PATH: "./docker-certs-malformed-cert", DOCKER_CONTEXT: "", LANDO_DOCKER_DESKTOP: "" }} expectExit={1} expect={{ stdout: { not: { regex: "pOJoMdOxonIwWWbn|PRIVATE KEY" } }, stderr: { not: { regex: "pOJoMdOxonIwWWbn|PRIVATE KEY" } } }} />
       <Verify command="lando doctor --provider=docker --section provider --format=json --debug --trace" env={{ DOCKER_HOST: "tcp://203.0.113.10:2376", DOCKER_TLS_VERIFY: "1", DOCKER_TLS: "", DOCKER_CERT_PATH: "./docker-certs-malformed-cert", DOCKER_CONTEXT: "", LANDO_DOCKER_DESKTOP: "" }} expectExit={1} expect={{ stdout: { regex: "^(?![\\s\\S]*(?:pOJoMdOxonIwWWbn|PRIVATE KEY))[\\s\\S]*cert\\.pem is not a valid PEM certificate" }, stderr: { not: { regex: "pOJoMdOxonIwWWbn|PRIVATE KEY" } } }} />
+    </Step>
+    <Step name="tls-https-missing-key">
+      <UseFixture name="docker-certs-missing-key" />
+      <Verify command={`lando doctor --provider=docker --section provider --jq '.result.checks[] | select(.name == "docker-endpoint") | .status + " " + .context.source + " " + .context.reason'`} env={{ DOCKER_HOST: "https://203.0.113.10:2376", DOCKER_TLS_VERIFY: "0", DOCKER_TLS: "", DOCKER_CERT_PATH: "./docker-certs-missing-key", DOCKER_CONTEXT: "", LANDO_DOCKER_DESKTOP: "" }} expectExit={1} expect={{ stdout: { regex: "^fail DOCKER_HOST tls-files\\s*$" } }} />
+      <Verify command={`lando doctor --provider=docker --section provider --jq '.result.checks[] | select(.name == "docker-endpoint") | .status + " " + .context.source + " " + .context.reason'`} env={{ DOCKER_HOST: "https://203.0.113.10:2376", DOCKER_TLS_VERIFY: "", DOCKER_TLS: "1", DOCKER_CONTEXT: "", LANDO_DOCKER_DESKTOP: "" }} expectExit={1} expect={{ stdout: { regex: "^fail DOCKER_HOST skip-tls-verify\\s*$" } }} />
     </Step>
     <Step name="tls-skip-verify">
       <UseFixture name="docker-context-skip-verify" />
@@ -228,7 +233,7 @@ Setup refuses with `AppPlacementError` and lists running apps, including scratch
 3. Read setup's list of user apps still applied on the old provider. From each app directory, retire the old realization and start on the new provider:
 
 ```sh
-lando destroy --provider=lando --yes
+lando destroy --provider=lando --keep-data
 lando start
 lando info --format=json
 ```
@@ -247,15 +252,15 @@ lando setup --provider=lando
 Changing the default never moves an applied app or copies its data. Export any data you need before retiring the old copy. When `lando start` fails with `AppPlacementError`, run the following from the app directory, replacing `lando` in `--provider=lando` with the old provider named by the error:
 
 ```sh
-lando destroy --provider=lando --yes
+lando destroy --provider=lando --keep-data
 lando start
 ```
 
-Data volumes stay on the old provider; they are not copied.
+`--keep-data` leaves data volumes on the old provider; it doesn't copy them. Without that flag, `lando destroy` deletes them.
 
-If older starts left copies on two providers, retire the unwanted copy with `lando destroy --provider=<id> --yes`. Without that explicit selection, ambiguous cleanup fails closed. The global app has the same escape hatch: `lando global:destroy --provider=<id> --yes`.
+If older starts left copies on two providers, retire the unwanted copy with `lando destroy --provider=<id> --keep-data`. Without that explicit selection, ambiguous cleanup fails closed. The global app has the same escape hatch: `lando global:destroy --provider=<id> --yes`.
 
-Two Docker contexts can also point to different engines. If Lando reports different engines, restore the original connection with `docker context use <name>` or `DOCKER_HOST` to keep using that copy. If the original engine is gone, run `lando destroy --provider=docker --yes` from the app directory, or `lando global:destroy --provider=docker --yes` for the global app. Explicit destroy cleans up the app on the **currently connected** engine and forgets every other engine's records for it, with a warning that names what may remain there. It does not connect to the old engine or remove anything left there. A plain `lando destroy` never forgets: it refuses while only another engine holds the app, and on a root both engines recorded it cleans the connected engine's leftovers and reports the rest as kept. Records an earlier engine holds stay attributed to it, so a sweep never reports them absent. `lando uninstall --purge` lists them and refuses until you reconnect or waive them; see [Uninstall and purge](./uninstall-and-purge.mdx#forget-an-engine-you-no-longer-have).
+Two Docker contexts can also point to different engines. If Lando reports different engines, restore the original connection with `docker context use <name>` or `DOCKER_HOST` to keep using that copy. If the original engine is gone, run `lando destroy --provider=docker --keep-data` from the app directory, or `lando global:destroy --provider=docker --yes` for the global app. Explicit destroy cleans up the app on the **currently connected** engine and forgets every other engine's records for it, with a warning that names what may remain there. It does not connect to the old engine or remove anything left there. A plain `lando destroy` never forgets: it refuses while only another engine holds the app, and on a root both engines recorded it cleans the connected engine's leftovers and reports the rest as kept. Records an earlier engine holds stay attributed to it, so a sweep never reports them absent. `lando uninstall --purge` lists them and refuses until you reconnect or waive them; see [Uninstall and purge](./uninstall-and-purge.mdx#forget-an-engine-you-no-longer-have).
 
 ## Know which commands refuse a different engine
 
@@ -269,7 +274,7 @@ Lando records the engine that holds an app's containers, so replacing the connec
 
 `lando poweroff` does not fail on that app. It skips it, reports why, and powers off the rest.
 
-Restore the original connection to keep using that copy. If the old engine is gone, run the explicit destroy the error names, such as `lando destroy --provider=docker --yes`, to drop Lando's record. Anything left on the old engine stays there.
+Restore the original connection to keep using that copy. If the old engine is gone, run the explicit destroy the error names, such as `lando destroy --provider=docker --keep-data`, to drop Lando's record. Anything left on the old engine stays there.
 
 ## Recover a recreated data volume
 

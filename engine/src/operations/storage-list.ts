@@ -145,9 +145,9 @@ const plannedStores = (plan: AppPlanBase): readonly Omit<Store, "presence">[] =>
 export const listAppStorage = Effect.fn("AppStorage.list")(function* (target?: ResolvedAppTarget) {
   const desired = yield* reconcileAppDataIdentity(
     yield* target === undefined
-      ? resolveDesiredAppTargetReadOnly
-      : reloadAppTarget(target, { readOnly: true, capabilities: "available" }),
-    { capabilities: "available", readOnly: true },
+      ? resolveDesiredAppTargetReadOnly("existing")
+      : reloadAppTarget(target, { readOnly: true, capabilities: "available", purpose: "existing" }),
+    { capabilities: "available", purpose: "existing", readOnly: true },
   );
   const owner = yield* resolveStorageOwner(desired);
   const { plan, provider } = owner;

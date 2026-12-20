@@ -237,7 +237,7 @@ test("only the optional workflow listens for edits and runs the shared shards wi
     env?: Record<string, string>;
     with?: Record<string, unknown>;
   };
-  type Job = { needs?: string; if?: string; steps: Step[] };
+  type Job = { needs?: string; if?: string; "timeout-minutes"?: number; steps: Step[] };
   const {
     on,
     jobs,
@@ -254,6 +254,7 @@ test("only the optional workflow listens for edits and runs the shared shards wi
   expect(Object.keys(jobs)).toEqual(["request", "prepare-guides", "optional-live-guides"]);
   expect(jobs["prepare-guides"]?.if).toBe("needs.request.outputs.live-guides == 'true'");
   expect(jobs["optional-live-guides"]?.needs).toBe("prepare-guides");
+  expect(jobs["optional-live-guides"]?.["timeout-minutes"]).toBe(90);
   expect(workflow.match(/persist-credentials: false/g)).toHaveLength(5);
   expect(jobs.request?.steps[0]?.with?.ref).toBe("${{ github.event.pull_request.base.sha }}");
   expect(jobs.request?.if).toContain("github.event.pull_request.draft");
@@ -288,7 +289,7 @@ test("only the optional workflow listens for edits and runs the shared shards wi
   expect(shards[history]?.run).toContain('git merge-base "$CI_BASE_SHA" "$CI_HEAD_SHA"');
   expect(shards[history]?.run).toContain("exit 1");
   expect(workflow).toContain("queue: max");
-  expect(workflow).toContain("--smoke-e2e --include-changed --shard=");
+  expect(workflow).toContain("--smoke-e2e --include-changed --include-deferred --shard=");
   expect(workflow).not.toMatch(
     /: write|secrets\.|pull_request_target|workflow_dispatch|run: .*github.event.pull_request.body/,
   );

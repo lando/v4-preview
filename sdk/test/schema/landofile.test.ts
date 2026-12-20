@@ -90,6 +90,26 @@ describe("LandofileShape — schema gate", () => {
     expect(Schema.decodeUnknownSync(LandofileShape)(encoded, options)).toEqual(decoded);
   });
 
+  test("collects an invalid user and each invalid port on one service", () => {
+    const result = Schema.decodeUnknownResult(LandofileShape)(
+      {
+        name: "demo",
+        services: { web: { type: "lando", user: "bad user", ports: ["invalid", "also invalid"] } },
+      },
+      { errors: "all", onExcessProperty: "error" },
+    );
+
+    expect(Result.isFailure(result)).toBe(true);
+    if (Result.isFailure(result)) {
+      const { issues } = SchemaIssue.makeFormatterStandardSchemaV1()(result.failure.issue);
+      expect(issues.map(({ path }) => path)).toEqual([
+        ["services", "web", "user"],
+        ["services", "web", "ports", 0],
+        ["services", "web", "ports", 1],
+      ]);
+    }
+  });
+
   test("include checksum is rejected with the usual unknown-key issue", () => {
     // Given
     const input = { includes: [{ source: "github:acme/shared", path: "web.yml", checksum: "ignored" }] };

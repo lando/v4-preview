@@ -993,7 +993,7 @@ test("cold ensure does not publish success when policy changes during readiness"
       ensureGlobalServicesRunning({ services: ["app"] }).pipe(
         Effect.provideService(
           RuntimeProviderRegistry,
-          makeTestRuntimeProviderRegistry({ ...registry, select: () => Effect.succeed(observed) }),
+          makeTestRuntimeProviderRegistry({ base: registry, select: () => Effect.succeed(observed) }),
         ),
         Effect.provide(f.layer),
         Effect.result,

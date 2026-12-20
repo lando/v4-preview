@@ -34,6 +34,8 @@ Craft's installer asks questions, so run this in an interactive terminal:
 lando create-project craftcms/craft "^5"
 ```
 
+If Composer blocks a dependency because of a security advisory, leave the checks enabled. If you can fix the dependencies in the staged project, do that and rerun `lando create-project` with the same arguments. If the fix requires a newer starter, preserve the incomplete project and start in a new empty directory.
+
 `lando create-project` puts the Craft starter in the app root without overwriting `.lando.yml`, installs `vendor/` in place, and runs the starter's Composer hooks. They swap in the project's `composer.json`, generate Craft's application ID and security key, and start Craft's installer, which asks for:
 
 | Prompt | Answer |
@@ -220,10 +222,10 @@ The recipe's init declares the Craft tooling, the dotenv block, and the site URL
 ## Destroy the app
 
 ```sh
-lando destroy -y
+lando destroy --keep-data
 ```
 
-That removes containers and networks. Volumes stay unless you pass `--volumes` or `--purge`.
+This removes containers and networks. Without `--keep-data`, Lando also deletes the app's named data volumes, including any databases stored there.
 
 ## Next
 

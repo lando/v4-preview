@@ -52,6 +52,10 @@ test.each([
   ["list entry with another equals", "    environment:\n      - A=$B=C"],
   ["command", "    command: echo $HOME"],
   ["command argv", "    command: [echo, $HOME]"],
+  ["shell inside argv", '    command: ["sh", "-c", "$SCRIPT"]'],
+  ["dotenv reader input", "    dotenv:\n      values:\n        APP_URL: $APP_URL"],
+  ["embedded build argument", "    build:\n      args:\n        TAG: pre-$TAG-post"],
+  ["embedded label", "    labels: [team=pre-$TEAM-post]"],
 ] as const)("ignores a bare parameter Lando or the service reads as intended: %s", (_label, body) => {
   expect(shellWarnings(fragment(body))).toEqual([]);
 });
@@ -61,30 +65,57 @@ test.each([
     "tooling env",
     "tooling:\n  deploy:\n    cmd: deploy\n    env:\n      TOKEN: $TOKEN",
     ["tooling", "deploy", "env", "TOKEN"],
+    "{{ env.TOKEN }}",
   ],
   [
     "event step env",
     "events:\n  post-start:\n    - cmd: deploy\n      env:\n        TOKEN: $TOKEN",
     ["events", "post-start", 0, "env", "TOKEN"],
+    "{{ env.TOKEN }}",
   ],
   [
     "service label",
     "services:\n  web:\n    type: compose\n    image: alpine\n    labels:\n      team: $TEAM",
     ["services", "web", "labels", "team"],
+    "{{ env.TEAM }}",
   ],
   [
     "build argument",
-    "services:\n  web:\n    type: compose\n    image: alpine\n    build:\n      args:\n        - NODE=$NODE",
+    "services:\n  web:\n    type: compose\n    build:\n      args:\n        - NODE=$NODE",
     ["services", "web", "build", "args", 0],
+    "NODE={{ env.NODE }}",
   ],
-] as const)("warns on a whole bare parameter in a %s value", (_label, body, path) => {
+  [
+    "label assignment",
+    "services:\n  web:\n    type: compose\n    image: alpine\n    labels: [org.example.team=$TEAM]",
+    ["services", "web", "labels", 0],
+    "org.example.team={{ env.TEAM }}",
+  ],
+  [
+    "build argument map",
+    "services:\n  web:\n    type: compose\n    build:\n      args:\n        TAG: $TAG",
+    ["services", "web", "build", "args", "TAG"],
+    "{{ env.TAG }}",
+  ],
+  [
+    "tooling default env key named creds",
+    "toolingDefaults:\n  env:\n    creds: $DEMO",
+    ["toolingDefaults", "env", "creds"],
+    "{{ env.DEMO }}",
+  ],
+] as const)("warns on a whole bare parameter in a %s value", (_label, body, path, rewrite) => {
   expect(shellWarnings(document(`name: demo\n${body}\n`))).toEqual([
     expect.objectContaining({
       path,
       severity: "warning",
       message: expect.stringContaining("is literal text here"),
+      suggestion: `If you meant your host's value, write "${rewrite}".`,
     }),
   ]);
+});
+
+test("leaves tooling argv to the invoked program", () => {
+  expect(shellWarnings(document("name: demo\ntooling:\n  show:\n    cmd: [echo, $HOME]\n"))).toEqual([]);
 });
 
 test.each([
@@ -190,6 +221,13 @@ test.each([
     ["image"],
     "$REGISTRY and $TAG",
     '"{{ env.REGISTRY }}/app:{{ env.TAG }}-{{ env.TAG }}"',
+  ],
+  [
+    "HTTP probe URL",
+    "    healthcheck:\n      kind: http\n      url: $PROBE",
+    ["healthcheck", "url"],
+    "$PROBE",
+    '"{{ env.PROBE }}"',
   ],
   ["published port", '    ports:\n      - "$PORT:80"', ["ports", 0], "$PORT", '"{{ env.PORT }}:80"'],
   ["user", '    user: "$UID:$GID"', ["user"], "$UID and $GID", '"{{ env.UID }}:{{ env.GID }}"'],

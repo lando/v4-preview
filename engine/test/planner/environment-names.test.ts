@@ -45,7 +45,12 @@ const planWithFeatureEnv = async (environment: Readonly<Record<string, string>>)
       Effect.gen(function* () {
         const registry = yield* PluginRegistry;
         return yield* planApp(
-          { landofile, providerCapabilities: TestRuntimeProvider.capabilities, appRoot: root },
+          {
+            purpose: "create",
+            landofile,
+            providerCapabilities: TestRuntimeProvider.capabilities,
+            appRoot: root,
+          },
           Layer.succeed(PluginRegistry, {
             ...registry,
             loadServiceType: () => Effect.succeed(serviceType),

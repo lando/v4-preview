@@ -1,4 +1,4 @@
-import { EnvironmentAssignment, eligibleBindingPath } from "@lando/sdk/landofile";
+import { EnvironmentAssignment, keyValueEntryPath } from "@lando/sdk/landofile";
 import type { ConfigLintViolation, ValidationIssue, ValidationIssuePath } from "@lando/sdk/schema";
 import { quoteYamlScalar } from "@lando/sdk/yaml";
 import { Schema } from "effect";
@@ -21,13 +21,12 @@ import { valueAtPath } from "./validation-suggestions.ts";
 const isEnvironmentAssignment = Schema.is(EnvironmentAssignment);
 
 /**
- * Free-form values Compose would interpolate. Only an entire bare `$NAME` warns here: values such
- * as passwords and htpasswd hashes hold `$` legitimately.
+ * Environment, label and build argument values may contain literal dollars. Check only a whole
+ * $NAME. Service credentials need secret references, while dotenv readers and commands can
+ * interpret the text themselves.
  */
-const environmentValuePath = (path: ValidationIssuePath): boolean =>
-  (path.length === 4 && path[0] === "services" && (path[2] === "environment" || path[2] === "labels")) ||
-  (path.length === 5 && path[0] === "services" && path[2] === "build" && path[3] === "args") ||
-  (eligibleBindingPath(path) && path[2] !== "creds");
+const freeFormValuePath = (path: ValidationIssuePath): boolean =>
+  !(path[0] === "services" && path[2] === "creds") && keyValueEntryPath(path);
 
 /** Compose service fields that hold a name, reference, or host path, where `$` is never meant literally. */
 const serviceTextField = (document: unknown, path: ValidationIssuePath): "text" | "host-path" | undefined => {
@@ -130,10 +129,7 @@ export const literalShellParameterWarnings = (
       return;
     findings.push(warning(source, path, names, repair && `If you meant ${intent}, write ${repair}.`));
   };
-  for (const { path, name: entryName, value } of authoredNamedLiterals(
-    source.document,
-    environmentValuePath,
-  )) {
+  for (const { path, name: entryName, value } of authoredNamedLiterals(source.document, freeFormValuePath)) {
     const name = bareShellParameterName(value);
     if (name === undefined) continue;
     const expression = hostEnvMember(name);

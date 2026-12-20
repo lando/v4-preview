@@ -53,7 +53,7 @@ import { makePluginStateStore } from "@lando/state-store/plugin";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { makeStateStore } from "@lando/state-store/service";
 import { DateTime, Effect, Layer, Predicate, Stream } from "effect";
-import { resolveAppliedPlanEvidence } from "../../src/providers/applied-state-resolution.ts";
+import { resolveTeardownEvidence } from "../../src/providers/applied-state-resolution.ts";
 import {
   EngineRecords,
   type ForgetEngineRecordsInput,
@@ -396,29 +396,27 @@ const makeFixture = async (root: string, options: DestroyFixtureOptions) => {
       appliedStateInventory: (provider) =>
         Effect.succeed({ plans: [], unreadable: provider === plan.provider ? unreadable : [] }),
       appliedPlansFor: () => Effect.sync(() => (applied === undefined ? [] : [applied])),
-      resolveAppliedPlan: (lookupRoot, app, lookup) =>
-        options.appliedRoute === undefined
-          ? Effect.sync(() => applied)
-          : resolveAppliedPlanEvidence(
-              lookupRoot,
-              [
-                {
-                  ...provider,
-                  id: plan.provider,
-                  appliedStateInventory: planStore.listAppliedPlans(planState, root),
-                },
-              ],
-              app,
-              lookup,
-            ),
-      resolveTeardownEvidence: (lookupRoot) =>
-        Effect.sync(() => {
+      appliedState: (lookupRoot, app) => {
+        if (options.appliedRoute !== undefined)
+          return resolveTeardownEvidence(
+            lookupRoot,
+            [
+              {
+                ...provider,
+                id: plan.provider,
+                appliedStateInventory: planStore.listAppliedPlans(planState, root),
+              },
+            ],
+            app,
+          );
+        return Effect.sync(() => {
           if (applied !== undefined) return { kind: "applied" as const, plan: applied };
           const owned = ownership.filter((hints) => hints.appRoot === lookupRoot);
           return owned.length === 0
             ? { kind: "absent" as const }
             : { kind: "owned" as const, ownership: owned };
-        }),
+        });
+      },
       listResourceOwnership: (provider) =>
         Effect.sync(() => ownership.filter((hints) => hints.providerId === provider)),
       list: Effect.succeed([ProviderId.make("docker"), ProviderId.make("lando"), ProviderId.make("podman")]),

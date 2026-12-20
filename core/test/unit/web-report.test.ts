@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { chmod, link, lstat, mkdir, readFile, readdir, rename, symlink, utimes } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { writeAccessIsPrivate } from "@lando/engine/host/private-group";
 import { makeLandoPaths } from "@lando/paths";
 import { PathsService } from "@lando/sdk/services";
 import { PrivateFileAccessError, PrivateFileAccessService } from "@lando/state-store/private-file-access";
@@ -163,6 +164,29 @@ test.skipIf(process.platform === "win32")(
     const report = await site.run(createWebReport("sensitive").pipe(cachedAt(site, join(shared, "sticky"))));
     expect(await readFile(report.path, "utf8")).toStartWith("sensitive");
     expect((await lstat(shared)).mode & 0o7777).toBe(0o1777);
+  },
+);
+
+const privateGroup =
+  process.platform !== "win32" &&
+  process.getuid !== undefined &&
+  process.getgid !== undefined &&
+  writeAccessIsPrivate(0o775, process.getuid(), process.getgid());
+
+test.skipIf(!privateGroup)(
+  "a cache under a directory writable only through the user's private group is accepted",
+  async () => {
+    await using site = await fixture();
+    const parent = join(site.root, "projects");
+    const cache = join(parent, "cache");
+    await mkdir(cache, { recursive: true, mode: 0o700 });
+    await chmod(parent, 0o775);
+    await chmod(cache, 0o775);
+    const report = await site.run(createWebReport("sensitive").pipe(cachedAt(site, cache)));
+    expect(await readFile(report.path, "utf8")).toStartWith("sensitive");
+    expect((await lstat(parent)).mode & 0o777).toBe(0o775);
+    expect((await lstat(cache)).mode & 0o777).toBe(0o775);
+    expect((await lstat(dirname(report.path))).mode & 0o777).toBe(0o700);
   },
 );
 

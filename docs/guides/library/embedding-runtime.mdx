@@ -67,6 +67,9 @@ shut down or remove the app. Use
 `app.start({ detached: true })` when you want the started resources to outlive the
 runtime scope, matching the CLI's detached semantics.
 
+The library's `app.destroy()` keeps named data volumes by default. The CLI's
+`lando destroy` deletes them unless you pass `--keep-data`.
+
 Service startup also honors each Landofile `depends_on` condition: `service_started`
 waits for the dependency to start, `service_healthy` requires enabled command readiness and waits for it, and
 `service_completed_successfully` waits for a zero exit code. An optional dependency

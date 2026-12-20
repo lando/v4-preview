@@ -34,6 +34,7 @@ export type AppStepOutcome =
   | { readonly _tag: "ran"; readonly attempt: AppBuildAttempt; readonly result: AppBuildStepResult };
 export interface AppStepDisposition {
   readonly outcome: ScheduleOutcome;
+  readonly taskDisposition?: "cached";
   readonly summary: string;
   readonly durationMs: number;
   readonly failure?: BuildStepFailedError;
@@ -93,7 +94,7 @@ export const appStepDisposition = (
       };
     }
     case "reused":
-      return { outcome: "succeeded", summary: `${subject} cached`, durationMs: 0 };
+      return { outcome: "succeeded", taskDisposition: "cached", summary: `${subject} cached`, durationMs: 0 };
     case "ran": {
       const { result, attempt } = outcome;
       const failure = result.providerFailure;
