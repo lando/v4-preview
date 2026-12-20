@@ -17,11 +17,15 @@ interface Candidate {
   readonly timeoutMs: number;
 }
 
+type ChangedE2eDeferral =
+  | { readonly kind: "cap"; readonly reason: string }
+  | { readonly kind: "nightly-only"; readonly reason: string };
+
 interface ChangedE2eAdmission {
   /** Individually eligible generated files must exist even when CI falls back to smoke only. */
   readonly eligible: readonly Candidate[];
   readonly run: readonly Candidate[];
-  readonly deferred: ReadonlyMap<string, string>;
+  readonly deferred: ReadonlyMap<string, ChangedE2eDeferral>;
 }
 
 export const planChangedE2eAdmission = (
@@ -29,6 +33,8 @@ export const planChangedE2eAdmission = (
   options?: {
     readonly smokeFiles?: ReadonlySet<string>;
     readonly maxChangedE2e?: number;
+    /** Admit scenarios PR CI deferred for the timeout or count cap; nightly-only setup stays deferred. */
+    readonly includeDeferred?: boolean;
   },
 ): ChangedE2eAdmission => {
   const candidates = new Map<string, number>();
@@ -43,27 +49,37 @@ export const planChangedE2eAdmission = (
     }
   }
 
+  const sorted = [...candidates].sort(([a], [b]) => a.localeCompare(b));
   const eligible: Candidate[] = [];
-  const deferred = new Map<string, string>();
-  for (const [file, timeoutMs] of [...candidates].sort(([a], [b]) => a.localeCompare(b))) {
+  const deferred = new Map<string, ChangedE2eDeferral>();
+  for (const [file, timeoutMs] of sorted) {
     const nightlyReason = CHANGED_E2E_NIGHTLY_ONLY_REASONS.get(file);
     if (nightlyReason !== undefined) {
-      deferred.set(file, nightlyReason);
+      deferred.set(file, { kind: "nightly-only", reason: nightlyReason });
     } else if (timeoutMs > MAX_CHANGED_E2E_SCENARIO_TIMEOUT_MS) {
-      deferred.set(
-        file,
-        `timeout ${timeoutMs}ms > ${MAX_CHANGED_E2E_SCENARIO_TIMEOUT_MS}ms PR cap; lower the timeout or tag @smoke`,
-      );
+      deferred.set(file, {
+        kind: "cap",
+        reason: `timeout ${timeoutMs}ms > ${MAX_CHANGED_E2E_SCENARIO_TIMEOUT_MS}ms PR cap; lower the timeout or tag @smoke`,
+      });
     } else {
       eligible.push({ file, timeoutMs });
     }
   }
 
   const maxChanged = options?.maxChangedE2e ?? MAX_CHANGED_E2E_SCENARIOS;
-  if (eligible.length > maxChanged) {
+  const overCountCap = eligible.length > maxChanged;
+  if (overCountCap) {
     const reason = `${eligible.length} eligible extra scenarios exceed the PR cap of ${maxChanged}; PR CI runs @smoke only`;
-    for (const { file } of eligible) deferred.set(file, reason);
-    return { eligible, run: [], deferred };
+    for (const { file } of eligible) deferred.set(file, { kind: "cap", reason });
   }
-  return { eligible, run: eligible, deferred };
+  if (options?.includeDeferred === true) {
+    for (const [file, entry] of [...deferred]) {
+      if (entry.kind === "cap") deferred.delete(file);
+    }
+    const run = sorted
+      .filter(([file]) => !deferred.has(file))
+      .map(([file, timeoutMs]) => ({ file, timeoutMs }));
+    return { eligible, run, deferred };
+  }
+  return { eligible, run: overCountCap ? [] : eligible, deferred };
 };

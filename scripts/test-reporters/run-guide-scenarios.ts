@@ -6,6 +6,7 @@ import { withRunnerOwnedTestRoots } from "../test-preload-roots.ts";
 import {
   type ExpandGuideSelectionOptions,
   INCLUDE_CHANGED_FLAG,
+  INCLUDE_DEFERRED_FLAG,
   collectChangedNonSmokeE2eFiles,
 } from "./changed-e2e-selection.ts";
 import { rewriteScenarioSourceMappedOutput } from "./scenario-source-mapper.ts";
@@ -86,8 +87,12 @@ export const expandGuideSelection = async (
   const nonLive = args.includes(NON_LIVE_FLAG);
   const smokeE2e = args.includes(SMOKE_E2E_FLAG);
   const includeChanged = args.includes(INCLUDE_CHANGED_FLAG);
+  const includeDeferred = args.includes(INCLUDE_DEFERRED_FLAG);
   if (includeChanged && (!smokeE2e || nonLive)) {
     throw new Error(`${INCLUDE_CHANGED_FLAG} can only be used with ${SMOKE_E2E_FLAG}.`);
+  }
+  if (includeDeferred && !includeChanged) {
+    throw new Error(`${INCLUDE_DEFERRED_FLAG} can only be used with ${INCLUDE_CHANGED_FLAG}.`);
   }
   if (!nonLive && !smokeE2e) return args;
   if (nonLive) {
@@ -113,7 +118,9 @@ export const expandGuideSelection = async (
     return [...asPathArgs(files), shard.flag];
   }
   const { shard, rest: bunArgs } = takeShard(
-    args.filter((arg) => arg !== SMOKE_E2E_FLAG && arg !== INCLUDE_CHANGED_FLAG),
+    args.filter(
+      (arg) => arg !== SMOKE_E2E_FLAG && arg !== INCLUDE_CHANGED_FLAG && arg !== INCLUDE_DEFERRED_FLAG,
+    ),
     SMOKE_E2E_FLAG,
   );
   const smokeFiles = await collectSmokeE2eFiles(root);
@@ -124,7 +131,13 @@ export const expandGuideSelection = async (
   }
   const changedExtra = includeChanged
     ? await collectChangedNonSmokeE2eFiles(
-        { root, smokeFiles, env, reportDeferrals: shard === undefined || shard.index === 1 },
+        {
+          root,
+          smokeFiles,
+          env,
+          reportDeferrals: shard === undefined || shard.index === 1,
+          includeDeferred,
+        },
         options,
       )
     : { files: [], weights: new Map<string, number>() };

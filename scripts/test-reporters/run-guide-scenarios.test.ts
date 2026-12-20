@@ -6,7 +6,11 @@ import * as Schema from "effect/Schema";
 import { buildGuideScenarioTests } from "../build-guide-scenarios.ts";
 import { selectAffectedGuides } from "../guides/affected-guides.ts";
 import { GUIDE_E2E_TIMINGS_FILE, parseTestTimings } from "../test-timing-data.ts";
-import { INCLUDE_CHANGED_FLAG } from "./changed-e2e-selection.ts";
+import {
+  INCLUDE_CHANGED_FLAG,
+  INCLUDE_DEFERRED_FLAG,
+  collectChangedNonSmokeE2eFiles,
+} from "./changed-e2e-selection.ts";
 import {
   LIVE_OUTPUT_ENV,
   drainStream,
@@ -577,6 +581,15 @@ test("--include-changed validates flag pairing and SHA env vars and includes aff
     await expect(expandGuideSelection(["--non-live", INCLUDE_CHANGED_FLAG], root, {})).rejects.toThrow(
       "can only be used with --smoke-e2e",
     );
+    await expect(expandGuideSelection([INCLUDE_DEFERRED_FLAG], root, {})).rejects.toThrow(
+      "can only be used with --include-changed",
+    );
+    await expect(expandGuideSelection(["--smoke-e2e", INCLUDE_DEFERRED_FLAG], root, {})).rejects.toThrow(
+      "can only be used with --include-changed",
+    );
+    await expect(expandGuideSelection(["--non-live", INCLUDE_DEFERRED_FLAG], root, {})).rejects.toThrow(
+      "can only be used with --include-changed",
+    );
     await expect(
       expandGuideSelection(["--smoke-e2e", INCLUDE_CHANGED_FLAG], root, { CI_BASE_SHA: base }),
     ).rejects.toThrow("requires both CI_BASE_SHA and CI_HEAD_SHA");
@@ -613,6 +626,8 @@ test("--include-changed validates flag pairing and SHA env vars and includes aff
     expect(warnings[0]).toContain(extraHeavy);
     expect(warnings[0]).toContain(bunShellCurl);
     expect(warnings[0]).not.toContain(extraLive);
+    expect(warnings[0]).toContain("bun run ci-defer <PR>");
+    expect(warnings[0]).toContain("docs/contributing/ci.md#request-live-guides-before-review");
 
     // Sharding places the extra file in exactly one shard, widening only that shard's pattern,
     // and reports global deferrals only on shard 1.
@@ -660,6 +675,9 @@ test("--include-changed validates flag pairing and SHA env vars and includes aff
       expect.stringMatching(/smoke-published-url\.test\.ts.*CURL_CA_BUNDLE/),
       expect.stringMatching(/heavy-check\.test\.ts.*900000ms\s*>\s*600000ms/),
     ]);
+    const summaryText = summaryLines.join("\n");
+    expect(summaryText).toContain("bun run ci-defer <PR>");
+    expect(summaryText).toContain("docs/contributing/ci.md#request-live-guides-before-review");
     expect([...shard1Notices, ...shard2Notices].filter((line) => line.includes("Including 1"))).toHaveLength(
       1,
     );
@@ -691,6 +709,7 @@ test("--include-changed validates flag pairing and SHA env vars and includes aff
     expect((await readFile(capSummary, "utf8")).split("\n").find((line) => line.includes(extraLive))).toMatch(
       /1\b.*0\b.*@smoke/,
     );
+    expect(await readFile(capSummary, "utf8")).toContain("bun run ci-defer <PR>");
     expect(capNoticesShard2).toEqual([]);
 
     // Unavailable commit history warns and falls back to @smoke only instead of failing shards.
@@ -737,6 +756,149 @@ test("--include-changed validates flag pairing and SHA env vars and includes aff
     await expect(
       expandGuideSelection(["--smoke-e2e", INCLUDE_CHANGED_FLAG, "--shard=1/2"], root, env, { entries }),
     ).rejects.toThrow(`Timed scenarios missing from the @smoke [e2e] inventory: ${smokeB}.`);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("--include-deferred admits cap-deferred scenarios into shards and keeps nightly-only deferred", async () => {
+  const root = await mkdtemp(join(tmpdir(), "guide-include-deferred-"));
+  const guides = "test/scenarios/generated/guides/";
+  const smokeA = `${guides}alpha/smoke.test.ts`;
+  const smokeB = `${guides}beta/smoke.test.ts`;
+  const timeout = `${guides}extra/heavy-check.test.ts`;
+  const eligible = `${guides}extra/live-check.test.ts`;
+  const nightly = `${guides}bun-shell-scripts/smoke-published-url.test.ts`;
+  const laravel = `${guides}laravel-testing/laravel-tests.test.ts`;
+  const statamic = `${guides}statamic-workflow/statamic-site.test.ts`;
+  const entries = [
+    {
+      feature: "bun-shell-scripts",
+      guide: "docs/guides/bun-shell-scripts.mdx",
+      sources: ["src/bun-shell.ts"],
+    },
+    {
+      feature: "extra-feature",
+      guide: "docs/guides/extra.mdx",
+      sources: ["src/extra.ts"],
+    },
+  ] as const;
+  try {
+    gitIn(root, "init");
+    await writeFiles(root, {
+      "src/extra.ts": "export const extra = 1;\n",
+      "src/bun-shell.ts": "export const shell = 1;\n",
+      "docs/guides/extra.mdx": sampleGuideMdx(
+        "extra",
+        `  <Scenario id="live-check" layer="e2e" timeout={300000}>
+    <Step name="run">
+      <Run command="lando version" />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
+    </Step>
+  </Scenario>
+  <Scenario id="heavy-check" layer="e2e" timeout={900000}>
+    <Step name="run">
+      <Run command="lando version" />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
+    </Step>
+  </Scenario>`,
+      ),
+      "docs/guides/bun-shell-scripts.mdx": sampleGuideMdx(
+        "bun-shell-scripts",
+        `  <Scenario id="smoke-published-url" layer="e2e">
+    <Step name="run">
+      <Run command="lando version" />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
+    </Step>
+  </Scenario>`,
+      ),
+      [smokeA]: header("docs,@smoke", "// @layer: e2e"),
+      [smokeB]: header("docs,@smoke", "// @layer: e2e"),
+      [laravel]: header("docs,@smoke", "// @layer: e2e"),
+      [statamic]: header("docs,@smoke", "// @layer: e2e"),
+      [timeout]: header("docs", "// @layer: e2e"),
+      [eligible]: header("docs", "// @layer: e2e"),
+      [nightly]: header("docs", "// @layer: e2e"),
+      ".guide-e2e-timings.json": timingsFile({
+        [smokeA]: 200_000,
+        [smokeB]: 100_000,
+        [laravel]: 60_000,
+        [statamic]: 50_000,
+      }),
+    });
+    gitIn(root, "add", ".");
+    gitIn(root, "commit", "-m", "base");
+    const base = gitIn(root, "rev-parse", "HEAD");
+    await writeFile(join(root, "src/extra.ts"), "export const extra = 2;\n");
+    await writeFile(join(root, "src/bun-shell.ts"), "export const shell = 2;\n");
+    gitIn(root, "add", "src/extra.ts", "src/bun-shell.ts");
+    gitIn(root, "commit", "-m", "change covered sources");
+    const head = gitIn(root, "rev-parse", "HEAD");
+    const env = { CI_BASE_SHA: base, CI_HEAD_SHA: head, LANDO_GUIDE_SCENARIO_PLATFORM: "linux" };
+    const smokeFiles = [smokeA, smokeB, laravel, statamic];
+
+    const prWeights = await collectChangedNonSmokeE2eFiles(
+      { root, smokeFiles, env, reportDeferrals: false, includeDeferred: false },
+      { entries },
+    );
+    expect(prWeights.files).toEqual([eligible]);
+    expect(prWeights.weights.get(eligible)).toBe(75_000);
+
+    const deferredWeights = await collectChangedNonSmokeE2eFiles(
+      { root, smokeFiles, env, reportDeferrals: false, includeDeferred: true },
+      { entries },
+    );
+    expect(deferredWeights.files).toEqual([timeout, eligible]);
+    expect(deferredWeights.weights.get(timeout)).toBe(900_000);
+    expect(deferredWeights.weights.get(eligible)).toBe(300_000);
+
+    const notices: string[] = [];
+    const selected = await expandGuideSelection(
+      ["--smoke-e2e", INCLUDE_CHANGED_FLAG, INCLUDE_DEFERRED_FLAG],
+      root,
+      env,
+      { entries, onNotice: (line) => notices.push(line) },
+    );
+    expect(selected).toEqual([
+      `./${smokeA}`,
+      `./${smokeB}`,
+      `./${timeout}`,
+      `./${eligible}`,
+      `./${laravel}`,
+      `./${statamic}`,
+      "--test-name-pattern=\\[e2e\\]",
+    ]);
+    const warnings = notices.filter((line) => line.startsWith("::warning title=guide-e2e-changed::"));
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toContain(nightly);
+    expect(warnings[0]).not.toContain(timeout);
+    expect(warnings[0]).not.toContain("bun run ci-defer");
+
+    const shardFiles = async (spec: string) =>
+      (
+        await expandGuideSelection(
+          ["--smoke-e2e", INCLUDE_CHANGED_FLAG, INCLUDE_DEFERRED_FLAG, spec],
+          root,
+          env,
+          { entries },
+        )
+      ).filter((arg) => arg.startsWith("./"));
+    const shard1 = await shardFiles("--shard=1/2");
+    const shard2 = await shardFiles("--shard=2/2");
+    expect([...shard1, ...shard2].sort()).toEqual(
+      [smokeA, smokeB, timeout, eligible, laravel, statamic].map((path) => `./${path}`).sort(),
+    );
+    expect(shard1.length).toBeGreaterThan(0);
+    expect(shard2.length).toBeGreaterThan(0);
   } finally {
     await rm(root, { recursive: true, force: true });
   }
