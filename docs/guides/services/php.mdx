@@ -258,8 +258,8 @@ PHP service `command:` use the `www-data` project user by default. Apache and
 PHP-FPM workers use the same account, so their writes to the app mount belong to
 your host user.
 
-The generated Apache and PHP-FPM launchers and the PHP CLI keep-alive keep their
-image identities. Set `user:` to choose a different main process user. The
+Apache, PHP-FPM, and the default PHP CLI command still start as the image's
+default user. Set `user:` to choose a different account. The
 project user's persisted home is `/var/www`, but the stock Apache master still
 runs as root with its image home. Without a mapped project user or a service
 `user:`, PHP's persisted home is `/root`. See [Who owns your app files](./file-ownership.mdx)
@@ -312,12 +312,11 @@ choose `1024` or above for portable non-root use.
 If logs show a bind permission error, check `port:` first. Omitting it keeps
 Apache on `80`; the logging setup does not grant permission to bind low ports.
 Before start hooks and builds, Lando warns with
-`LANDO_NONROOT_LOW_PORT_UNVERIFIED` when a service with a planned container port
-below `1024` runs as a user other than root/UID 0: a declared `user:`, or the
-project user your own `command:` runs as. For a named user, the
-warning is conditional on that name resolving to a non-root UID. It does not
-probe permissions, reject the app, or change the port. A provider name alone
-does not establish whether the bind will succeed.
+`LANDO_NONROOT_LOW_PORT_UNVERIFIED` when a container port is below `1024` and
+the service is set to start as a user other than `root` or UID `0`. This includes
+your `command:` when it uses the project user. Lando doesn't look up the UID
+for a named account, check bind permissions, or change the port. The warning
+doesn't stop the app from starting.
 
 If you set your own `command:` or `entrypoint:`, use a custom `image:`, or
 provide `build.context`, you own the serving and logging configuration instead.

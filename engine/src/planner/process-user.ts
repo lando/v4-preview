@@ -24,8 +24,8 @@ const composedNumericIds = (
  * 2. the composed `user:` when it is the numeric pair the project user was
  *    resolved from, replaced by the realized project user's ids;
  * 3. any other non-empty composed `user:`;
- * 4. an authored process (an authored `command:`, a `from:` worker, or a
- *    generated companion clone) with a realized project user -> the project user;
+ * 4. the mapped project user for a `command:` that still runs, a `from:` worker,
+ *    or a companion clone;
  * 5. otherwise the image's configured user.
  *
  * A clone without its own `user:` inherits the parent's composed identity, so it
@@ -61,20 +61,13 @@ export const resolveServiceProcessUser = (input: {
   return { source: "image" };
 };
 
-/** Whether the service runs a process the author or a clone asked for. */
 export const isAuthoredProcess = (
   draft: Pick<PlannedServiceDraft["draft"], "command" | "entrypoint">,
   authoredCommand: PlannedServiceDraft["authoredCommand"],
   derivedFrom: string | undefined,
   clonedFrom: string | undefined,
-): boolean => {
-  const command = authoredCommand;
-  return (
-    derivedFrom !== undefined ||
-    clonedFrom !== undefined ||
-    (command !== undefined &&
-      command.argv !== undefined &&
-      command.argv.length > 0 &&
-      sameServiceCommand(command.argv, draft[command.runsAs]))
-  );
-};
+): boolean =>
+  derivedFrom !== undefined ||
+  clonedFrom !== undefined ||
+  (!!authoredCommand?.argv?.length &&
+    sameServiceCommand(authoredCommand.argv, draft[authoredCommand.runsAs]));

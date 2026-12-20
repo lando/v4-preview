@@ -17,7 +17,6 @@ import {
   type SchedulerJob,
   argvBytes,
   scheduleServeArgv,
-  scheduleStateOwner,
   scheduleStatePath,
   schedulerJobJson,
 } from "./scheduler-argv.ts";
@@ -94,7 +93,7 @@ export const scheduleCompileFeature: AppFeatureDefinition = {
           state: scheduleStatePath(
             ctx.appRoot,
             group.name,
-            scheduleStateOwner(group.user, service.normalizedConfig.user),
+            group.user ?? service.normalizedConfig.user ?? "default",
           ),
           zone,
           jobs: entries,

@@ -133,12 +133,10 @@ What each part does:
   makes the default deletion explicit. Use `--purge` to remove snapshots too.
   The linter rejects `--keep-data` because retained volumes can block the next run.
 
-  On Linux, after cleanup and before removing the workspace, every e2e scenario
-  checks that the host user owns all paths in the workspace. This also runs
-  with `KEEP_SCENARIO_DIRS=1` and does not follow symlinks. A failure shows the
-  expected host UID and up to 20 relative paths with their actual `uid:gid`.
-  Run the service process that wrote those files as the project user or fix
-  its `user:` setting. See [Who owns your app files](../guides/services/file-ownership.mdx).
+  On Linux, the runner checks workspace ownership after cleanup, even with
+  `KEEP_SCENARIO_DIRS=1`. It doesn't follow symlinks. If the check reports paths
+  not owned by the host user, check the `user:` of the service that wrote them.
+  See [Who owns your app files](../guides/services/file-ownership.mdx).
 - Write `expect={{ ... }}` with literals, arrays, and plain objects only. The
   compiler evaluates the prop without running it, so a variable, a function
   call, or a template with `${}` fails the guide build. Either quote style works.
@@ -166,12 +164,11 @@ A scenario inherits the guide's timeout, platforms, and skip. Set a prop on
   a stop leaves no running container, refuse `list` while idle, and revive on
   `ensureReady` or a successful `apply`. `layer="e2e"` scenarios reject
   `faults`.
-- On a `render={false}` default-layer scenario, `projectUserMapping="userns-keep-id"`
-  makes the in-memory scenario provider realize a service's project user with
-  `keep-id` and `bindOwnership: "root-is-host-user"`. The default stays
-  unsupported, and `layer="e2e"` scenarios reject the prop. Use it for hidden
-  scenarios that inspect mapped project-user decisions without starting real
-  containers.
+- Use `projectUserMapping="userns-keep-id"` with `render={false}` to test
+  project-user mapping with the in-memory provider. It pairs `keep-id` with
+  `bindOwnership: "root-is-host-user"`. Without the prop, this provider doesn't
+  map project users. Real providers choose their own mapping, so `layer="e2e"`
+  rejects the prop.
 
 For `platforms` and `skip`, a value set on a frontmatter `variants` cell wins
 over the scenario prop. When neither sets one, the guide's top-level

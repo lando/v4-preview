@@ -205,7 +205,7 @@ tooling:
     wrapper: true
 ```
 
-The `sshd` service is the deploy target. It mirrors [Connect to a service over SSH](./ssh-server.mdx) at hostname `sshd` on the app's internal network, with `git` added because Deployer's `deploy:update_code` task runs `git` on the target. Its command needs root for `/run/sshd` and port `22`, so `user: root` keeps sshd privileged. The key step installs the public key into `www-data`'s home, `/var/www/.ssh`, so SSH logins and Deployer run as `www-data`. On a provider that maps one container account to your host user, add `projectUser: www-data` under `sshd` when you also want `lando exec` and tooling on that account. At startup, `appserver` generates a demo key in its own `~/.ssh`. Only the public key crosses the shared app directory to `sshd`.
+The deploy target is `sshd` on the app's internal network. It uses the [SSH service setup](./ssh-server.mdx) and adds `git` for Deployer's `deploy:update_code` task. The server starts as root, but Deployer logs in as `www-data`. At startup, `appserver` generates a demo key in its own `~/.ssh`. Only the public key crosses the shared app directory. The `post-start` step installs it in `/var/www/.ssh/authorized_keys` for `www-data`.
 
 Create `composer.json` and `public/index.php`:
 

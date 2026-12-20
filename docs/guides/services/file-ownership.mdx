@@ -13,7 +13,7 @@ Lando calls the container account mapped to your host user the **project user**.
 
 Rootless Podman uses a keep-id user namespace, which leaves the account's IDs unchanged in the container and makes its writes belong to you on the host. Rootful Podman and rootful Docker instead renumber the account to your host UID and GID in the image Lando builds. Neither case changes your host UID. This applies to user apps whose services mount the app source. Database services, services without that mount, scratch apps, and the global app do not gain a project user.
 
-Rootless Docker maps only container root to the host user, so it cannot map a non-root `www-data`. A Docker daemon with `userns-remap`, a remote endpoint, and macOS or Windows engines do not realize a project user either. [Run `lando info`](#see-the-services-project-user) to see which case applies to a service.
+Rootless Docker maps only container root to the host user, so it cannot map a non-root `www-data`. A Docker daemon with `userns-remap`, a remote endpoint, and macOS or Windows engines don't map a project user either. [Run `lando info`](#see-the-services-project-user) to see which case applies to a service.
 
 ## See the service's project user
 
@@ -25,9 +25,9 @@ lando info --format=json
 lando app:config:lint --format=json
 ```
 
-In the terminal view, `lando info` shows a `project user` row with the account name and its `uid:gid` when the plan realizes one. On a provider that cannot map it, the row gives the reason instead.
+In the terminal view, `lando info` shows the project user's name and `uid:gid`. If Lando didn't map an account, the row gives the reason instead.
 
-The same view shows the service's main process identity as a `process user` row, for example `www-data (project user)`, `root (user)`, or `image default`. The main process can run as a different account than the project user, such as root for a stock PHP Apache master.
+The `process user` row shows which account starts the service. It can differ from the project user: stock PHP starts the Apache master as root while its workers run as `www-data`.
 
 In JSON, each service has `projectUser` (`name`, `uid`, `gid`) when Lando maps an account. Otherwise, `projectUserExplanation` gives the reason: `opted-out`, `provider-unsupported`, `unresolved`, or `not-applicable`, with more context in `detail`.
 
@@ -62,15 +62,15 @@ An explicit identity takes precedence in this order: CLI `--user`, step `user`, 
 lando exec appserver --user root -- id
 ```
 
-When Lando maps a project user for a service, your `command:`, its [`from:` workers](./derived-services.mdx), and its [scheduled jobs without a job-level `user:`](./schedule.mdx#choose-the-user) run as that account by default. A process user set on the service takes precedence, whether you set `user:` or the service type or a feature sets it.
+Your `command:`, [`from:` workers](./derived-services.mdx), and [scheduled jobs](./schedule.mdx#choose-the-user) use the project user by default. A user set on the service takes precedence, and a scheduled job can set its own `user:`.
 
 The service type's launcher keeps its usual identity. The stock PHP Apache master still starts as root, and Apache and PHP-FPM workers run as `www-data`. Setting only `entrypoint:` also leaves the image's user in place unless the service sets a process user.
 
-If your command needs root, set `user: root` and name the project user explicitly, for example `projectUser: www-data`. That lets `sshd` start as root while `lando exec` and tooling still default to `www-data`. See [Connect to a service over SSH](../tooling/ssh-server.mdx).
+If your command needs root, set `user: root`. On a provider that supports project users, also set `projectUser: www-data` to keep `lando exec` and tooling on that account. See [Connect to a service over SSH](../tooling/ssh-server.mdx).
 
-When `lando start` changes an existing service from the image's default user to the project user, Lando records `LANDO_PROCESS_USER_CHANGED` before provider apply. The warning names the service and new user, keeps existing files' owners, and suggests the override for that process kind: `services.<name>.user: root` for an ordinary service, the job's `user:` for a scheduled job, or the source's `user:` for a derived worker (or a standalone service when only the worker should differ). It appears only when an applied baseline used the image default and the new plan uses the project user; first creates, explicit `user:` changes, and unchanged identities do not warn.
+`lando start` reports `LANDO_PROCESS_USER_CHANGED` when an existing service switches from the image's default user to the project user. Existing files keep their owners. If the command needs root, set `user: root` on the service or scheduled job. A `from:` worker uses its source's `user:`. If only the worker needs root, define it as a standalone service instead.
 
-Artifact build steps default to the planned service user or the image user. Native healthchecks use the container's process user, as do service readiness probes that don't name their own `user:`. Database processes keep their image identities by default. Generated administrative tooling such as the Xdebug toggle runs as root.
+Artifact build steps default to the service's `user:` or the image's user. Health checks and readiness probes use the account the container starts as, unless a readiness probe sets its own `user:`. Databases keep the image's user by default. Administrative tools such as the Xdebug toggle run as root.
 
 For stock PHP, the persisted home follows the project user to `/var/www` even while the Apache master remains root, and a main process that runs as the project user uses that home too. Lando doesn't persist nginx's worker cache directory as a home. Root processes keep the image's home. See [Keep a service home across rebuilds](./home-and-host.mdx) for home overrides and persistence.
 

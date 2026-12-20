@@ -66,7 +66,7 @@ lando artisan horizon:install
 
 `horizon:install` writes `config/horizon.php` and registers its service provider. Stock PHP includes Horizon's required `pcntl` and `posix` extensions, but not `phpredis`; use the Composer-installed Predis client.
 
-On Linux with the default managed provider, Composer, Artisan tooling, PHP web workers, and the Horizon worker's authored command use `www-data`, mapped to your host user. For a directory Laravel cannot write on another platform or provider, see [Who owns your app files](../services/file-ownership.mdx). A service's own keep-alive or server launcher keeps its image identity; your authored `command:` and derived workers run as the project user unless `user:` or a type-planned process user wins.
+On Linux with the default provider, Composer, Artisan, PHP web workers, and the Horizon worker run as `www-data`. Files they write to the app mount belong to you on the host. If Laravel can't write to a directory on another platform or provider, see [Who owns your app files](../services/file-ownership.mdx).
 
 ## Point Laravel at Redis
 

@@ -28,12 +28,6 @@ const remediation = (service: ServicePlan): string => {
   return `If this command needs root, set services.${name}.user: root.`;
 };
 
-/**
- * Warnings for services whose main-process identity the current plan realizes
- * as the project user while the applied baseline used the image default.
- * Only the slice being applied is compared; unchanged or explicit-user
- * identities, first creates, and other app kinds warn nothing.
- */
 export const selectProcessUserChangedWarnings = (
   plan: AppPlanBase,
   baseline: AppPlanBase | undefined,
@@ -48,10 +42,9 @@ export const selectProcessUserChangedWarnings = (
   const warnings: ProcessUserChangedWarning[] = [];
   for (const service of Object.values(plan.services)) {
     const previous = baseline.services[service.name];
-    const previousSource = previous?.processUser?.source;
-    if (previousSource !== "image") continue;
+    if (previous?.processUser.source !== "image") continue;
     const current = service.processUser;
-    if (current?.source !== "project-user") continue;
+    if (current.source !== "project-user") continue;
     warnings.push({
       code: "LANDO_PROCESS_USER_CHANGED",
       message: `Service \`${service.name}\` will start as \`${current.user}\` (project user) instead of using the image's default user. Existing files keep their owners.`,

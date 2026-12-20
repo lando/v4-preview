@@ -225,13 +225,13 @@ describe("schedule compile feature", () => {
   });
 });
 
-test("an existing scheduler gets fresh state for a new process owner after an upgrade", async () => {
-  const stateFor = async (user?: string) => {
+test("scheduler plans select owner-specific state directories instead of the pre-upgrade path", async () => {
+  const stateFor = async (user?: string, jobUser?: string) => {
     const [clone] = await apply([
       view("web", {
         image: "php:8.3",
         ...(user === undefined ? {} : { user }),
-        schedule: [job("tick", "@hourly", "true")],
+        schedule: [job("tick", "@hourly", "true", jobUser)],
       }),
     ]);
     return table(clone)?.state;
@@ -239,17 +239,15 @@ test("an existing scheduler gets fresh state for a new process owner after an up
   const inherited = await stateFor();
   const root = await stateFor("root");
   const numeric = await stateFor("1001");
-  const jobOwner = table(
-    (
-      await apply([
-        view("web", {
-          image: "php:8.3",
-          schedule: [job("tick", "@hourly", "true", "root")],
-        }),
-      ])
-    )[0],
-  )?.state;
+  const jobOwner = await stateFor("www-data", "root");
+  const expectedPath = (sidecar: string, owner: string) =>
+    `/tmp/lando-schedule-${sha256Hex(`${APP_ROOT}\0${sidecar}\0${owner}`).slice(0, 16)}`;
   const preUpgrade = `/tmp/lando-schedule-${sha256Hex(`${APP_ROOT}\0web-schedule`).slice(0, 16)}`;
-  expect(new Set([inherited, root, numeric, jobOwner]).size).toBe(4);
-  expect([inherited, root, numeric, jobOwner]).not.toContain(preUpgrade);
+  expect([inherited, root, numeric, jobOwner]).toEqual([
+    expectedPath("web-schedule", "default"),
+    expectedPath("web-schedule", "root"),
+    expectedPath("web-schedule", "1001"),
+    expectedPath("web-schedule-root", "root"),
+  ]);
+  expect(inherited).not.toBe(preUpgrade);
 });

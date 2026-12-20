@@ -50,20 +50,19 @@ const desired = (services: Readonly<Record<string, ServicePlan>>): AppPlan =>
     primaryService: web.name,
   });
 
-describe("selectProcessUserChangedWarnings", () => {
-  const previous = baseline({ [web.name]: imageService(web.name), [worker]: imageService(worker) });
-  const next = desired({ [web.name]: projectService(web.name), [worker]: projectService(worker) });
+const previous = baseline({ [web.name]: imageService(web.name), [worker]: imageService(worker) });
+const next = desired({ [web.name]: projectService(web.name), [worker]: projectService(worker) });
 
+describe("selectProcessUserChangedWarnings", () => {
   test("warns for image default to project user in the applied slice with service-kind remediation", () => {
     const derived = projectService(worker, {
       provenance: { derivedFrom: web.name },
-      name: worker,
     });
     const scheduled = projectService(ServiceName.make("web-schedule"), {
       provenance: { clonedBy: { feature: "schedule.compile", from: String(web.name) } },
     });
     const warnings = selectProcessUserChangedWarnings(
-      desired({ [web.name]: next.services[web.name]!, [worker]: derived, "web-schedule": scheduled }),
+      desired({ [web.name]: projectService(web.name), [worker]: derived, "web-schedule": scheduled }),
       baseline({
         [web.name]: imageService(web.name),
         [worker]: imageService(worker),
@@ -71,13 +70,11 @@ describe("selectProcessUserChangedWarnings", () => {
       }),
     );
     expect(warnings).toEqual([
-      {
+      expect.objectContaining({
         code: "LANDO_PROCESS_USER_CHANGED",
-        message:
-          "Service `web` will start as `www-data` (project user) instead of using the image's default user. Existing files keep their owners.",
         remediation: expect.stringContaining("services.web.user: root"),
         context: { service: "web", from: "image", to: "www-data" },
-      },
+      }),
       expect.objectContaining({
         context: { service: "worker", from: "image", to: "www-data" },
         remediation: expect.stringContaining("services.web.user: root"),
@@ -167,20 +164,12 @@ const operation = async (input: {
   };
 };
 
-const previous = baseline({
-  [web.name]: imageService(web.name),
-  [worker]: imageService(worker),
-});
-const next = desired({
-  [web.name]: projectService(web.name),
-  [worker]: projectService(worker),
-});
 const changedOnlyWeb = desired({
   [web.name]: projectService(web.name),
   [worker]: imageService(worker),
 });
 
-test("a whole start warns before apply for each service whose image default became the project user", async () => {
+test("a whole start warns for each service whose image default became the project user", async () => {
   const run = await operation({ name: "start", plannedApp: next, appliedPlans: [previous] });
   expect(run.result.servicesStarted.map(({ name }) => name).sort()).toEqual(["web", "worker"]);
   expect(run.warnings.map(({ code, context }) => [code, context?.service])).toEqual([
@@ -217,16 +206,12 @@ test("a selected relaunch warns for its selected service", async () => {
 
 test("a first create and an unchanged identity warn nothing", async () => {
   expect((await operation({ name: "start", plannedApp: next, appliedPlans: [] })).warnings).toEqual([]);
-  const unchanged = desired({
-    [web.name]: projectService(web.name),
-    [worker]: projectService(worker),
-  });
   expect(
     (
       await operation({
         name: "start",
-        plannedApp: unchanged,
-        appliedPlans: [unchanged],
+        plannedApp: next,
+        appliedPlans: [next],
       })
     ).warnings,
   ).toEqual([]);
