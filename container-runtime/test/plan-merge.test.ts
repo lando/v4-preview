@@ -164,3 +164,23 @@ test("keeps an untouched container's historical both route beside new per-scheme
   expect(merged.routes[2]).toEqual(bothRoute);
   expect(merged.services[ServiceName.make("web")]?.routes).toEqual([{ index: 0 }, { index: 1 }]);
 });
+
+test("selected apply keeps previous service order and appends new services (#3139)", () => {
+  const app = ServiceName.make("app");
+  const cache = ServiceName.make("cache");
+  const previous = {
+    ...plan,
+    services: {
+      web: { ...service, routes: [] },
+      [app]: { ...service, name: app, routes: [] },
+    },
+  };
+  const incoming = {
+    ...plan,
+    services: {
+      web: { ...service, routes: [] },
+      [cache]: { ...service, name: cache, routes: [] },
+    },
+  };
+  expect(Object.keys(mergeAppliedPlan(previous, incoming).services)).toEqual(["web", "app", "cache"]);
+});

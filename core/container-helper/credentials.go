@@ -10,16 +10,16 @@ import (
 const defaultCredentialsPath = "/run/lando/host-proxy/credentials"
 
 var (
-	errCredentialsRead = errors.New("Cannot read host-proxy credentials file. Restart the app with lando start.")
+	errCredentialsRead    = errors.New("Cannot read host-proxy credentials file. Restart the app with lando start.")
 	errCredentialsInvalid = errors.New("Invalid host-proxy credentials file. Restart the app with lando start.")
 	errCredentialsVersion = errors.New("Unsupported host-proxy credentials version. Restart the app with lando start.")
 )
 
 type proxyCredentials struct {
-	Version int `json:"version"`
-	App string `json:"app"`
+	Version int    `json:"version"`
+	App     string `json:"app"`
 	Session string `json:"session"`
-	Token string `json:"token"`
+	Token   string `json:"token"`
 }
 
 // LANDO_HOST_PROXY_CREDENTIALS_FILE overrides only the file path for isolated tests.
