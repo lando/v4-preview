@@ -23,9 +23,11 @@ test.each([
   { mode: "two strings", stdoutIsTTY: true, secondFd: "stdout", chunk: tail },
   { mode: "string and bytes", stdoutIsTTY: true, secondFd: "stdout", chunk: encode(tail) },
   { mode: "both terminal fds", stdoutIsTTY: true, secondFd: "stderr", chunk: tail },
+  { mode: "separate fds", stdoutIsTTY: false, secondFd: "stderr", chunk: encode(tail) },
   { mode: "redirected stdout", stdoutIsTTY: false, secondFd: "stdout", chunk: tail },
 ] as const)("plugin run masks a value split across $mode", async ({ stdoutIsTTY, secondFd, chunk }) => {
   const fixture = recordingRenderer({ stdoutIsTTY });
+  const interleaved = !stdoutIsTTY && secondFd === "stdout";
   const spec = {
     id: "fixture:run-output",
     resultSchema: Schema.Void,
@@ -34,7 +36,7 @@ test.each([
         yield* (yield* RedactionService).registerValues([secret]);
         const { output } = yield* Renderer;
         yield* output.stdout(prefix);
-        if (!stdoutIsTTY) yield* output.stderr("unrelated\n");
+        if (interleaved) yield* output.stderr("unrelated\n");
         yield* output[secondFd](chunk);
       }),
   };
@@ -44,7 +46,7 @@ test.each([
   );
 
   expect(fixture.transcript).toEqual([
-    ...(stdoutIsTTY ? [] : [{ channel: "stderr", chunk: "unrelated\n" } as const]),
+    ...(interleaved ? [{ channel: "stderr", chunk: "unrelated\n" } as const] : []),
     { channel: "stdout", chunk: REDACTED },
   ]);
 });

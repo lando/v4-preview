@@ -56,6 +56,10 @@ interface Channel {
 
 type Provenance = "native" | "run" | "document";
 
+// Keep the redaction state separate without adding provenance to the wire frames.
+const channelKey = (provenance: Provenance, { _tag, service, source }: FramedMetadata) =>
+  JSON.stringify([provenance, _tag, service, source]);
+
 const earliest = (left: number | undefined, right: number | undefined): number | undefined =>
   left === undefined ? right : right === undefined ? left : Math.min(left, right);
 
@@ -202,8 +206,7 @@ export const makeStreamFrameSink = Effect.fnUntraced(function* (format: CommandR
 
   const handleFrame = Effect.fnUntraced(function* (provenance: Provenance, frame: StreamFrameSinkFrame) {
     if (format === "yaml") return;
-    // Keep the redaction state separate without adding provenance to the wire frames.
-    const key = JSON.stringify([provenance, frame._tag, frame.service, frame.source]);
+    const key = channelKey(provenance, frame);
     const existing = channels.get(key);
     if (existing !== undefined && existing.live.kind !== frame.kind) {
       yield* endChannel(existing);
@@ -263,7 +266,22 @@ export const makeStreamFrameSink = Effect.fnUntraced(function* (format: CommandR
     StreamFrameSink.of({ emit: (frame) => emit(provenance, frame) });
   return {
     sink: sinkFor("native"),
-    runOutput: { payload: sinkFor("run"), document: sinkFor("document") },
+    runOutput: {
+      payload: {
+        ...sinkFor("run"),
+        barrier: (_tag: FramedMetadata["_tag"]) =>
+          serialized(
+            Effect.gen(function* () {
+              const channel = channels.get(channelKey("run", { _tag }));
+              if (channel?.live.kind !== "bytes") return;
+              yield* refreshNow;
+              yield* writeRaw(channel, channel.live.barrier());
+              yield* drain(channel);
+            }),
+          ),
+      },
+      document: sinkFor("document"),
+    },
     finish,
   };
 });

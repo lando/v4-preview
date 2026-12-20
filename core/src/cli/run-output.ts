@@ -36,10 +36,10 @@ const joinedBytes = (parts: readonly Uint8Array[]): Uint8Array => {
   return bytes;
 };
 
-const terminalDestination = (
-  output: Render["output"],
-  { redactor, values }: RunOutputMasking,
-  mergeTerminals: boolean,
+const withPayloadMasking = (
+  destination: RunOutputDestination,
+  values: RunOutputMasking["values"],
+  mode: "merged" | "per-fd",
 ): RunOutputDestination => {
   const runs: Run[] = [];
   const onRelease = (source: Source, bytes: Uint8Array) => {
@@ -48,33 +48,42 @@ const terminalDestination = (
     else runs.push({ source, parts: [bytes] });
   };
   const stdout = createAttributedPayload(values, onRelease);
-  const stderr = mergeTerminals ? stdout : createAttributedPayload(values, onRelease);
+  const stderr = mode === "merged" ? stdout : createAttributedPayload(values, onRelease);
   const streams = { stdout, stderr };
   const deliver = Effect.suspend(() =>
-    Effect.forEach(
-      runs.splice(0),
-      ({ source, parts }) => {
-        const bytes = joinedBytes(parts);
-        return output[source.channel](source.kind === "text" ? decoder.decode(bytes) : bytes);
-      },
-      { discard: true },
-    ),
+    Effect.forEach(runs.splice(0), ({ source, parts }) => destination.payload(source, joinedBytes(parts)), {
+      discard: true,
+    }),
   );
   return {
+    ...destination,
     payload: (source, bytes) =>
       Effect.sync(() => streams[source.channel].write(source, bytes)).pipe(Effect.andThen(deliver)),
-    barrier: (channel) => Effect.sync(() => streams[channel].barrier()).pipe(Effect.andThen(deliver)),
-    document: (doc, options) =>
-      output.document(
-        redactUiDocument(doc, redactor.redactString),
-        options?.plain === undefined ? options : { ...options, plain: redactor.redactString(options.plain) },
+    barrier: (channel) =>
+      Effect.sync(() => streams[channel].barrier()).pipe(
+        Effect.andThen(deliver),
+        Effect.andThen(destination.barrier(channel)),
       ),
     end: Effect.sync(() => {
       stdout.flush();
       if (stderr !== stdout) stderr.flush();
-    }).pipe(Effect.andThen(deliver)),
+    }).pipe(Effect.andThen(deliver), Effect.ensuring(destination.end)),
   };
 };
+
+const terminalDestination = (
+  output: Render["output"],
+  { redactString }: RunOutputMasking["redactor"],
+): RunOutputDestination => ({
+  payload: ({ channel, kind }, bytes) => output[channel](kind === "text" ? decoder.decode(bytes) : bytes),
+  barrier: () => Effect.void,
+  document: (doc, options) =>
+    output.document(
+      redactUiDocument(doc, redactString),
+      options?.plain === undefined ? options : { ...options, plain: redactString(options.plain) },
+    ),
+  end: Effect.void,
+});
 
 interface Owner {
   readonly renderer: Render;
@@ -94,14 +103,15 @@ const makeOwner = Effect.fnUntraced(function* (route: RunOutputRoute) {
   const values = yield* redaction.payloadValues(options);
   const redactor = yield* redaction.forProfile("secrets", options);
   const { redactString } = redactor;
-  const destination =
+  const terminal = terminalDestination(renderer.output, redactor);
+  const sameTerminal = host?.io.isTTY === true && host.io.stdoutIsTTY === true;
+  const downstream =
     route.kind === "human"
-      ? terminalDestination(
-          renderer.output,
-          { values, redactor },
-          host?.io.isTTY === true && host.io.stdoutIsTTY === true,
-        )
+      ? sameTerminal
+        ? terminal
+        : withPayloadMasking(terminal, values, "per-fd")
       : machineRunOutput(route, { values, redactor });
+  const destination = withPayloadMasking(downstream, values, "merged");
   // The consumer handles heterogeneous delivery results through each entry's own typed receipt.
   const queue = yield* Queue.unbounded<Effect.Effect<void>, Cause.Done>();
   const pending = new Set<Effect.Effect<boolean>>();

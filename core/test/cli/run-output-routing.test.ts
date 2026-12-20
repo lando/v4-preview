@@ -1,73 +1,20 @@
 import { expect, test } from "bun:test";
-import type { PluginContributionGraphShape } from "@lando/engine/plugins/contribution-graph";
 import { RedactionService } from "@lando/redaction/service";
-import { createBufferedRendererIO } from "@lando/renderer/io";
 import type { ExecutableCommandSpec } from "@lando/sdk/plugins";
 import { CommandOutput, CommandResultEnvelope, StreamFrame } from "@lando/sdk/schema";
 import { Renderer, StreamFrameSink } from "@lando/sdk/services";
 import { uiDocument } from "@lando/sdk/ui";
-import { Context, Effect, Schema } from "effect";
+import { Effect, Schema } from "effect";
 import { ChildOutput } from "../../src/cli/child-output";
-import { specOwnerPolicy, splitCommandTokens } from "../../src/cli/invocation-parse";
-import { type CliOutputSelection, DEFAULT_CLI_OUTPUT_SELECTION } from "../../src/cli/invocation-selections";
-import { createPluginCommandCatalog } from "../../src/cli/plugin-command-catalog";
-import { pluginFlagDefinitions, tryPluginOwnedCommand } from "../../src/cli/run-plugin-owned-command";
+import {
+  dispatchRunOutput as dispatch,
+  runOutputResult as result,
+  runOutputSpec as specFor,
+} from "./run-output-fixture";
 
 const assignmentLine = "progress password=hunter2xyz\n";
 const safeLine = "progress [redacted] done\n";
-const resultSchema = Schema.Struct({ done: Schema.Boolean, reads: Schema.Number });
-const result = { done: true, reads: 2 };
 const encode = (text: string) => new TextEncoder().encode(text);
-
-const specFor = <E, R>(write: Effect.Effect<void, E, R>) =>
-  ({
-    id: "fixture:run-output",
-    namespace: "fixture",
-    bootstrap: "minimal",
-    resultSchema,
-    run: () => write.pipe(Effect.as(result)),
-  }) satisfies ExecutableCommandSpec<typeof result, E, R>;
-
-const dispatch = async (
-  spec: ExecutableCommandSpec,
-  options: Partial<CliOutputSelection> = {},
-  argv: readonly string[] = [],
-) => {
-  const io = createBufferedRendererIO();
-  const exits: number[] = [];
-  const graph: PluginContributionGraphShape = {
-    commands: [
-      {
-        id: spec.id,
-        descriptor: { id: spec.id, summary: "" },
-        load: async () => spec,
-        pluginName: "@example/fixture",
-        source: "explicit",
-      },
-    ],
-    plugins: [],
-    globalPlugins: [],
-    certificateAuthorities: [],
-    hostContext: Context.empty(),
-  };
-  const catalog = createPluginCommandCatalog({
-    acquireGraph: () => Effect.succeed(graph),
-    context: { io, cwd: process.cwd(), env: { ...process.env }, setExitCode: (code) => exits.push(code) },
-  });
-  const row = await catalog.resolve(spec.id);
-  if (row === undefined || "unavailable" in row || row.spec === undefined)
-    throw new TypeError(`Command fixture ${spec.id} did not load.`);
-  const tokens = splitCommandTokens(argv, specOwnerPolicy(spec, pluginFlagDefinitions(spec)), "all").command;
-  expect(
-    await tryPluginOwnedCommand(spec.id, row, tokens, undefined, catalog, {
-      ...DEFAULT_CLI_OUTPUT_SELECTION,
-      rendererMode: "plain",
-      ...options,
-    }),
-  ).toBe(true);
-  expect(exits).toEqual([0]);
-  return io;
-};
 
 const splitLine = Effect.gen(function* () {
   yield* (yield* RedactionService).registerValues(["hunter2xyz"]);
@@ -80,6 +27,52 @@ const envelopeOutput = { chunks: [{ _tag: "stdout", chunk: safeLine }], truncate
 const parseEnvelope = Schema.decodeUnknownSync(Schema.fromJsonString(CommandResultEnvelope));
 const decodeFrame = Schema.decodeUnknownSync(Schema.fromJsonString(StreamFrame));
 const parseFrame = (line: string) => decodeFrame(line);
+
+test.each([
+  { resultFormat: "json", live: false },
+  { resultFormat: "yaml", live: false },
+  { resultFormat: "json", live: true },
+  { resultFormat: "ndjson", live: true },
+] as const)(
+  "$resultFormat (live=$live) hides both halves of a cross-fd value",
+  async ({ resultFormat, live }) => {
+    const left = "leftCanary4682";
+    const right = "rightCanary9165";
+    const write = Effect.gen(function* () {
+      yield* (yield* RedactionService).registerValues([left + right]);
+      const { output } = yield* Renderer;
+      yield* output.stdout(`begin ${left}`);
+      yield* output.stderr(encode(`${right} end\n`));
+    });
+    const spec = { ...specFor(write), ...(live ? { streamingMode: "live" as const } : {}) };
+    const io = await dispatch(spec, { resultFormat });
+    expect(io.stdout()).toContain("begin [redacted]");
+    expect(io.stdout()).toContain(" end");
+    expect(io.stdout()).not.toContain(left);
+    expect(io.stdout()).not.toContain(right);
+  },
+);
+
+test.each(["json", "ndjson"] as const)(
+  "%s documents mask a prefix held only by the per-fd layer",
+  async (resultFormat) => {
+    const prefix = "incompleteCanary64";
+    const write = Effect.gen(function* () {
+      yield* (yield* RedactionService).registerValues([`${prefix}tail`]);
+      const { output } = yield* Renderer;
+      yield* output.stdout(`before ${prefix}`);
+      yield* output.stderr("intervening stderr\n");
+      yield* output.document(uiDocument({ title: "document" }), { plain: "document\n" });
+    });
+    const spec = {
+      ...specFor(write),
+      ...(resultFormat === "ndjson" ? { streamingMode: "live" as const } : {}),
+    };
+    const io = await dispatch(spec, { resultFormat });
+    expect(io.stdout()).toContain("before [redacted]");
+    expect(io.stdout()).not.toContain(prefix);
+  },
+);
 
 test.each([
   ["plain", "json"],

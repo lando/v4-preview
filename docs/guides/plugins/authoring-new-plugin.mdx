@@ -626,8 +626,8 @@ run: Effect.fn("Export.run")(function* () {
 On a terminal, Lando preserves strings and bytes apart from masking registered
 secrets. It can combine adjacent writes of the same type to the same stream.
 Values from `sensitive: true` or secret-named flags and arguments are registered
-automatically. Lando masks them even across writes, including across stdout
-and stderr when both go to the same terminal. As with `lando exec`, payload
+automatically. Lando masks them even when a value spans writes to stdout
+and stderr, regardless of where those streams go. As with `lando exec`, payload
 such as `password=example` stays unchanged if the value isn't registered.
 Use `message.*` or `output.document` for text that needs full secret masking.
 On the terminal, those messages and documents keep their place between payload
@@ -923,6 +923,8 @@ yield* write(join(plugin, "index.ts"), [
   '    const { output, message } = yield* Renderer;',
   '    yield* output.stdout("sample " + flags.sample.slice(0, 8));',
   '    yield* output.stdout(new TextEncoder().encode(flags.sample.slice(8) + "\\n"));',
+  '    yield* output.stdout("cross " + flags.sample.slice(0, 8));',
+  '    yield* output.stderr(flags.sample.slice(8) + " done\\n");',
   '    yield* output.stdout("password=example-unregistered\\n");',
   '    yield* message.info("status password=example-message");',
   '    return "done";',
@@ -930,11 +932,13 @@ yield* write(join(plugin, "index.ts"), [
   '};',
   'export const commands = new Map([[spec.id, async () => spec]]);',
 ].join("\n"));
-const secret = "fixture-canary-8457";
+const left = "cross842";
+const right = "channelCanary5936";
+const secret = left + right;
 const command = "lando fixture:output --sample=" + secret;
 const plain = yield* context.runCli(command + " --renderer=plain");
 expect(plain.exitCode, plain.stderr).toBe(0);
-expect(plain.stdout).toContain("sample [redacted]\npassword=example-unregistered\n");
+expect(plain.stdout).toContain("sample [redacted]\ncross [redacted]password=example-unregistered\n");
 expect(plain.stdout).not.toContain(secret);
 const decode = Schema.decodeUnknownSync(CommandResultEnvelope);
 for (const format of ["json", "yaml"] as const) {
@@ -944,7 +948,10 @@ for (const format of ["json", "yaml"] as const) {
   expect(envelope).toMatchObject({ ok: true, result: "done", output: { truncated: false } });
   const stdout = envelope.output?.chunks.filter(({ _tag }) => _tag === "stdout").map(({ chunk }) => chunk).join("");
   expect(stdout).toContain("sample [redacted]\n");
+  expect(stdout).toContain("cross [redacted]");
   expect(run.stdout).not.toContain(secret);
+  expect(run.stdout).not.toContain(left);
+  expect(run.stdout).not.toContain(right);
   expect(run.stdout).not.toContain("status password=");
   expect(run.stderr).toContain("status password=[redacted]");
 }`} />

@@ -58,7 +58,7 @@ const generate = (seed: number, merged: boolean) => {
   const expected: Awaited<ReturnType<typeof run>> = [];
   for (let index = 0; index < 6 + draw(8); index++) {
     const first = selectFd(draw);
-    const second = merged ? selectFd(draw) : first;
+    const second = selectFd(draw);
     const write = (channel: Channel, text: string) => ({
       kind: "write" as const,
       channel,
@@ -84,13 +84,7 @@ const generate = (seed: number, merged: boolean) => {
         const text = `note ${index}\n`;
         steps.push({ kind: "message", text });
         const note = { channel: "message", chunk: text } as const;
-        if (!merged && first === "stdout") {
-          // Stderr does not intervene in a redirected stdout stream.
-          expected.splice(-1, 1, { channel: first, chunk: typeOf(lead, before) }, note, {
-            channel: first,
-            chunk: typeOf(lead, REDACTED),
-          });
-        } else expected.push(note);
+        expected.push(note);
         break;
       }
     }

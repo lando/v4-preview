@@ -1,6 +1,6 @@
 import { createLiveChannel } from "@lando/redaction/live-channel";
 import { formatPlainDocument } from "@lando/renderer/ui";
-import { type Redactor, type TieredRedactionValues, createPayloadRedactor } from "@lando/sdk/secrets";
+import type { Redactor, TieredRedactionValues } from "@lando/sdk/secrets";
 import type { Renderer, StreamFrameSinkShape } from "@lando/sdk/services";
 import type { UiDocument } from "@lando/sdk/ui";
 import { Effect } from "effect";
@@ -31,7 +31,7 @@ export type RunOutputRoute =
   | { readonly kind: "envelope"; readonly collect: ChildOutputPolicy["collect"] };
 
 interface RunFrameSinks {
-  readonly payload: StreamFrameSinkShape;
+  readonly payload: StreamFrameSinkShape & { readonly barrier: (channel: Channel) => Effect.Effect<void> };
   readonly document: StreamFrameSinkShape;
 }
 
@@ -48,22 +48,16 @@ const plainDocument = (redactor: Redactor, doc: UiDocument, plain?: string) =>
 const frameRoute = (sinks: RunFrameSinks, masking: RunOutputMasking): RunOutputDestination => {
   const emit = (sink: StreamFrameSinkShape, channel: Channel, chunk: Uint8Array | string) =>
     chunk.length === 0 ? Effect.void : sink.emit({ _tag: channel, kind: "bytes", chunk });
-  const stdout = createPayloadRedactor(masking.values);
-  const stderr = createPayloadRedactor(masking.values);
-  const streams = { stdout, stderr };
   return {
-    payload: ({ channel }, bytes) =>
-      Effect.suspend(() => emit(sinks.payload, channel, streams[channel].write(bytes))),
-    barrier: () => Effect.void,
+    payload: ({ channel }, bytes) => emit(sinks.payload, channel, bytes),
+    barrier: sinks.payload.barrier,
     document: (doc, options) =>
       emit(
         sinks.document,
         options?.channel ?? "stdout",
         plainDocument(masking.redactor, doc, options?.plain),
       ),
-    end: Effect.suspend(() => emit(sinks.payload, "stdout", stdout.flush())).pipe(
-      Effect.ensuring(Effect.suspend(() => emit(sinks.payload, "stderr", stderr.flush()))),
-    ),
+    end: Effect.void,
   };
 };
 
@@ -95,6 +89,10 @@ const collectRoute = (
         live.end();
         drain();
       },
+      barrier: () => {
+        live.barrier();
+        drain();
+      },
     };
   };
   const stdout = channel("stdout");
@@ -102,7 +100,7 @@ const collectRoute = (
   const streams = { stdout, stderr };
   return {
     payload: ({ channel }, bytes) => Effect.sync(() => streams[channel].write(bytes)),
-    barrier: () => Effect.void,
+    barrier: (channel) => Effect.sync(() => streams[channel].barrier()),
     document: (doc, options) =>
       Effect.sync(() => {
         collect(options?.channel ?? "stdout", plainDocument(masking.redactor, doc, options?.plain));
