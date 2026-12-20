@@ -213,7 +213,7 @@ A feature's home guide owns every test that drives Lando through its CLI or libr
 Keep declarative checks in MDX. For TypeScript checks, put `<stem>.cases.ts` beside the guide or use `README.cases.ts` in the recipe or template folder. Follow `docs/contributing/guide-authoring.md#write-a-test-only-case-in-typescript` for the typed `cases` array and rerun command.
 
 Fixtures: `docs/guides/<guide-id>/fixtures/<name>/`. Every dir must be referenced by `<UseFixture>`.
-If a guide starts from `lando init --recipe`, [derive its fixture from the recipe](../../../docs/contributing/guide-authoring.md#derive-a-fixture-from-a-recipe).
+When a guide starts from `lando init --recipe`, generate its fixture `.lando.yml` from a `recipe-fixture.yml` spec instead of copying init output: `docs/contributing/guide-authoring.md#derive-a-fixture-from-a-recipe`.
 When a fixture file mirrors a code block on the page, mark the fence with `fixture="<name>/<path-inside-fixture>"` so lint keeps them identical.
 Do not override the recipe or service configuration under test in a fixture, including disabling routes, unless the override is the subject of the scenario.
 New or edited fixture Landofile: record it in the golden corpus with `UPDATE_GOLDEN=1 bun test landofile/test/pipeline/golden-corpus.test.ts`, commit the digest change, and run `bun run test:selection guide-fixtures` (local guide gates do not run it, though CI runs it in `guide-scenarios-linux-x64-runner`). A deliberately invalid fixture also carries `# lando-lint: expect-invalid <reason>` on line 1; no test keeps a hand-edited list. Steps: `docs/contributing/guide-authoring.md#register-a-new-fixture`.

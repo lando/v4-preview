@@ -558,7 +558,10 @@ overlay:
       environment:
         APP_URL: "{{ services.appserver.url }}"
     worker:
-      command: !override php artisan queue:listen
+      command: php artisan queue:listen
+      depends_on: !override
+        database:
+          condition: service_healthy
 ```
 
 `recipe` names a bundled recipe, `name` is the app name for init, and

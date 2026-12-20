@@ -8,7 +8,7 @@ overlay:
       environment:
         APP_URL: "{{ services.appserver.url }}"
     worker:
-      command: !override php artisan queue:listen
+      command: php artisan queue:listen
       environment:
         APP_URL: "{{ services.appserver.url }}"
       depends_on: !override
