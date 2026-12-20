@@ -254,13 +254,32 @@ live(
       },
       Effect.fnUntraced(function* (app, provider, plan) {
         const result = yield* Effect.result(app.start().pipe(Effect.timeout("90 seconds")));
-        if (!Result.isFailure(result) || !(result.failure instanceof ServiceNotReadyError))
-          return yield* Effect.die(`Expected post-apply ServiceNotReadyError: ${JSON.stringify(result)}`);
-        expect(result.failure.exitCode).toBeGreaterThan(0);
-        expect(result.failure.logTail?.lines.join("\n")).toContain("AH00526");
+        if (!Result.isFailure(result))
+          return yield* Effect.die(`Expected startup failure: ${JSON.stringify(result)}`);
+        const failure = result.failure;
+        let exitCode: number | undefined;
+        if (failure instanceof ServiceStartError) {
+          const startFailure =
+            typeof failure.details === "object" && failure.details !== null
+              ? Reflect.get(failure.details, "startFailure")
+              : undefined;
+          expect(startFailure).toMatchObject({ status: "exited" });
+          if (typeof startFailure === "object" && startFailure !== null) {
+            const observedExitCode = Reflect.get(startFailure, "exitCode");
+            exitCode = typeof observedExitCode === "number" ? observedExitCode : undefined;
+          }
+        } else if (failure instanceof ServiceNotReadyError) {
+          exitCode = failure.exitCode;
+        } else {
+          return yield* Effect.die(
+            `Expected ServiceStartError or ServiceNotReadyError: ${JSON.stringify(result)}`,
+          );
+        }
+        expect(exitCode).toBeGreaterThan(0);
+        expect(failure.logTail?.lines.join("\n")).toContain("AH00526");
         const observed = yield* provider.inspect({ app: plan.id, service: web });
         expect(observed.containerId).toBeDefined();
-        expect(observed.exitCode).toBe(result.failure.exitCode);
+        expect(observed.exitCode).toBe(exitCode);
       }),
     ),
   150_000,

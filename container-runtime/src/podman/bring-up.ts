@@ -53,7 +53,19 @@ import type {
   ProviderError,
   RuntimeProviderShape,
 } from "@lando/sdk/services";
-import { Cause, Context, DateTime, Duration, Effect, Exit, Option, Result, Schema, Stream } from "effect";
+import {
+  Cause,
+  Clock,
+  Context,
+  DateTime,
+  Duration,
+  Effect,
+  Exit,
+  Option,
+  Result,
+  Schema,
+  Stream,
+} from "effect";
 import { serviceProcessIntent } from "../command-supervision.ts";
 import { prepareContainerHelperMounts, wantsServiceEnvironmentSnapshot } from "../container-helper-mount.ts";
 import { removeRuntimeContainer } from "../container-removal.ts";
@@ -1536,20 +1548,72 @@ const verifiedStartId = (deps: BringUpDeps, plan: AppPlanBase, service: ServiceP
     Effect.catchTag("ProviderUnavailableError", () => Effect.succeed(undefined)),
   );
 
+interface RestartProgress {
+  readonly restartCount?: number;
+  readonly startedAtMillis?: number;
+}
+
+const restartProgress = (incarnation: IncarnationSnapshot): RestartProgress => ({
+  ...(incarnation.restartCount === undefined ? {} : { restartCount: incarnation.restartCount }),
+  ...(incarnation.startedAtMillis === undefined ? {} : { startedAtMillis: incarnation.startedAtMillis }),
+});
+
+const mergeRestartProgress = (
+  progress: RestartProgress | undefined,
+  incarnation: IncarnationSnapshot,
+): RestartProgress => {
+  const next = restartProgress(incarnation);
+  return {
+    ...(next.restartCount !== undefined
+      ? { restartCount: next.restartCount }
+      : progress?.restartCount === undefined
+        ? {}
+        : { restartCount: progress.restartCount }),
+    ...(next.startedAtMillis !== undefined
+      ? { startedAtMillis: next.startedAtMillis }
+      : progress?.startedAtMillis === undefined
+        ? {}
+        : { startedAtMillis: progress.startedAtMillis }),
+  };
+};
+
+const progressChanged = (progress: RestartProgress | undefined, next: RestartProgress): boolean => {
+  if (progress === undefined) return true;
+  if (next.restartCount !== undefined && next.restartCount !== progress.restartCount) return true;
+  if (next.startedAtMillis !== undefined && next.startedAtMillis !== progress.startedAtMillis) return true;
+  return false;
+};
+
 const dependencyExitDetails = (service: string, gate: string, exit: DependencyExit) => {
   const restart = exit.restartCount === undefined ? {} : { restartCount: exit.restartCount };
+  const previous = exit.previousExitCode === undefined ? {} : { previousExitCode: exit.previousExitCode };
   return {
     dependencyExit:
       exit.status === "dead"
-        ? { service, gate, status: exit.status, ...restart }
+        ? { service, gate, status: exit.status, ...restart, ...previous }
         : {
             service,
             gate,
             status: exit.status,
             ...restart,
             ...(exit.exitCode === undefined ? {} : { exitCode: exit.exitCode }),
+            ...previous,
           },
   };
+};
+
+const dependencyExitMessage = (dependency: string, exit: DependencyExit): string => {
+  const description =
+    exit.status === "dead"
+      ? "is dead"
+      : `exited${exit.exitCode === undefined ? "" : ` with code ${exit.exitCode}`}`;
+  const history =
+    exit.restartCount !== undefined && exit.restartCount > 0
+      ? ` after ${exit.restartCount} restart${exit.restartCount === 1 ? "" : "s"}`
+      : "";
+  const previous =
+    exit.previousExitCode === undefined ? "" : ` Its previous exit code was ${exit.previousExitCode}.`;
+  return `Dependency ${dependency} ${description}${history}.${previous} `;
 };
 
 const inspectStartedContainer = Effect.fnUntraced(function* (
@@ -1645,10 +1709,8 @@ const terminalDependency = (
   return dependencyExitFromState(state, containerId);
 };
 
-const DEPENDENCY_RESTART_INSPECTION_INTERVAL_MS = 100;
-const DEPENDENCY_RESTART_INSPECTION_BOUND_MS = 5_000;
-const DEPENDENCY_RESTART_INSPECTION_ATTEMPTS =
-  Math.ceil(DEPENDENCY_RESTART_INSPECTION_BOUND_MS / DEPENDENCY_RESTART_INSPECTION_INTERVAL_MS) + 1;
+const DEPENDENCY_RESTART_INSPECTION_INTERVAL_MS = 250;
+const DEPENDENCY_RESTART_QUIET_MS = 5_000;
 
 const SERVICE_START_LOG_TAIL_TIMEOUT = Duration.seconds(4);
 
@@ -2103,7 +2165,7 @@ export const bringUp = Effect.fn("RuntimeProvider.bringUp")(function* (
           };
         const exit = terminalDependency(observed.state, nativeId);
         if (exit !== undefined) return { _tag: "Terminal", exit };
-        if (observed.state.status !== "running") return { _tag: "Disarmed" };
+        if (observed.state.status === "unknown") return { _tag: "Disarmed" };
         armed = observationIncarnation(nativeId, observed.state);
         startedIncarnations.set(service.name, armed);
       }
@@ -2111,26 +2173,8 @@ export const bringUp = Effect.fn("RuntimeProvider.bringUp")(function* (
         | { readonly _tag: "Terminal"; readonly exit: DependencyExit }
         | { readonly _tag: "Disarmed"; readonly reason: DependencyUnavailableReason }
         | { readonly _tag: "Rearm"; readonly incarnation: IncarnationSnapshot }
-        | {
-            readonly _tag: "Inconclusive";
-            readonly state?: ReturnType<typeof startObservation>;
-          };
-      const inspectOnce = () =>
-        inspectDependency(deps, { plan, service, nativeId }).pipe(
-          Effect.map((observed): WatchInspection => {
-            if (observed._tag === "Unavailable") return { _tag: "Disarmed", reason: observed.reason };
-            if (observed._tag === "TimedOut") return { _tag: "Inconclusive" };
-            const state = observed.state;
-            if (state.status === "running") {
-              const incarnation = observationIncarnation(nativeId, state);
-              if (armed !== undefined && compareIncarnations(armed, incarnation) === "restarted")
-                return { _tag: "Rearm", incarnation };
-              return { _tag: "Inconclusive", state };
-            }
-            const exit = terminalDependency(state, nativeId);
-            return exit !== undefined ? { _tag: "Terminal", exit } : { _tag: "Inconclusive", state };
-          }),
-        );
+        | { readonly _tag: "Inconclusive" };
+      let previousExitCode: number | undefined;
       while (true) {
         const waited = yield* waitNativeContainer(nativeId, {
           api,
@@ -2139,13 +2183,58 @@ export const bringUp = Effect.fn("RuntimeProvider.bringUp")(function* (
           ...(options.signal === undefined ? {} : { signal: options.signal }),
         });
         if (waited._tag === "Missing") return { _tag: "Disarmed", reason: "missing" };
+        const waitedExitCode = waited.exitCode;
+        let progress: RestartProgress | undefined;
+        let progressAt: number | undefined;
+        const withPreviousExit = (base: DependencyExit): DependencyExit =>
+          previousExitCode === undefined ? base : { ...base, previousExitCode };
+        const inspectOnce = () =>
+          inspectDependency(deps, { plan, service, nativeId }).pipe(
+            Effect.flatMap((observed): Effect.Effect<WatchInspection> => {
+              if (observed._tag === "Unavailable")
+                return Effect.succeed({ _tag: "Disarmed", reason: observed.reason });
+              if (observed._tag === "TimedOut") return Effect.succeed({ _tag: "Inconclusive" });
+              const state = observed.state;
+              const incarnation = observationIncarnation(nativeId, state);
+              if (state.status === "running") {
+                if (armed !== undefined && compareIncarnations(armed, incarnation) === "restarted")
+                  return Effect.succeed({ _tag: "Rearm", incarnation });
+                return Effect.succeed({ _tag: "Inconclusive" });
+              }
+              if (state.status === "restarting") {
+                // A restart backoff has no inspection deadline of its own; only the probe race ends it.
+                return Effect.map(Clock.currentTimeMillis, (now) => {
+                  progress = mergeRestartProgress(progress, incarnation);
+                  progressAt = now;
+                  return { _tag: "Inconclusive" } as WatchInspection;
+                });
+              }
+              const exit = terminalDependency(state, nativeId);
+              if (exit !== undefined)
+                return Effect.succeed({ _tag: "Terminal", exit: withPreviousExit(exit) });
+              return Effect.gen(function* (): Effect.fn.Return<WatchInspection> {
+                const now = yield* Clock.currentTimeMillis;
+                const next = restartProgress(incarnation);
+                if (progressChanged(progress, next)) {
+                  progress = mergeRestartProgress(progress, incarnation);
+                  progressAt = now;
+                }
+                if (progressAt === undefined || now - progressAt < DEPENDENCY_RESTART_QUIET_MS)
+                  return { _tag: "Inconclusive" };
+                const settled = dependencyExitFromState(state, nativeId);
+                if (settled === undefined) return { _tag: "Inconclusive" };
+                return { _tag: "Terminal", exit: withPreviousExit(settled) };
+              });
+            }),
+          );
+        // A restarting dependency or a crash loop can outlast any fixed window; the probe race
+        // owns the watch deadline and a quiet exited container settles the terminal exit.
         const inspected = yield* runProbeDetailed(
           {
             id: `dependency-exit:${String(service.name)}`,
             policy: {
-              maxAttempts: DEPENDENCY_RESTART_INSPECTION_ATTEMPTS,
+              maxAttempts: Number.MAX_SAFE_INTEGER,
               delay: Duration.millis(DEPENDENCY_RESTART_INSPECTION_INTERVAL_MS),
-              timeout: Duration.millis(DEPENDENCY_RESTART_INSPECTION_BOUND_MS),
               backoff: "fixed",
             },
             classify: (step: WatchInspection) => (step._tag === "Inconclusive" ? "red" : "green"),
@@ -2153,20 +2242,13 @@ export const bringUp = Effect.fn("RuntimeProvider.bringUp")(function* (
           inspectOnce(),
         );
         const step = inspected.last?.value;
-        if (step !== undefined && step._tag !== "Inconclusive") {
-          if (step._tag === "Terminal") return { _tag: "Terminal", exit: step.exit };
-          if (step._tag === "Disarmed") return { _tag: "Disarmed", reason: step.reason };
-          armed = step.incarnation;
-          startedIncarnations.set(service.name, step.incarnation);
-          continue;
-        }
-        if (step === undefined || (step._tag === "Inconclusive" && step.state === undefined))
+        if (step === undefined || step._tag === "Inconclusive")
           return { _tag: "Disarmed", reason: "unverified" };
-        if (step._tag === "Inconclusive" && step.state !== undefined) {
-          const exit = dependencyExitFromState(step.state, nativeId);
-          if (exit !== undefined) return { _tag: "Terminal", exit };
-        }
-        return { _tag: "Disarmed" };
+        if (step._tag === "Terminal") return { _tag: "Terminal", exit: step.exit };
+        if (step._tag === "Disarmed") return { _tag: "Disarmed", reason: step.reason };
+        previousExitCode = waitedExitCode;
+        armed = step.incarnation;
+        startedIncarnations.set(service.name, step.incarnation);
       }
     }),
     execHealthcheck: (service, probe) =>
@@ -2363,7 +2445,7 @@ export const bringUp = Effect.fn("RuntimeProvider.bringUp")(function* (
                 ? stoppedFinding
                 : ""
               : `Dependency ${blocked.dependency} was ${unavailable.reason}. `
-            : `Dependency ${blocked.dependency} ${exit.status === "dead" ? "is dead" : "exited"}${exit.exitCode === undefined ? "" : ` with code ${exit.exitCode}`}. `;
+            : dependencyExitMessage(blocked.dependency, exit);
         const evidence = Exit.isSuccess(captured) ? captured.value : undefined;
         const { dataVersion, logTail } = evidence ?? {};
         const details =

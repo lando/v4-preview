@@ -1687,7 +1687,10 @@ interface WatchDbState {
   readonly policy?: string;
 }
 
-const watchGatePlan = (restart: string | undefined): AppPlan => {
+const watchGatePlan = (
+  restart: string | undefined,
+  readiness: { readonly intervalSeconds?: number; readonly retries?: number } = {},
+): AppPlan => {
   const base = planWithDependency(dependentNames.web, true);
   const db = base.services[dbName];
   if (db === undefined) throw new TypeError("Expected database service");
@@ -1697,9 +1700,9 @@ const watchGatePlan = (restart: string | undefined): AppPlan => {
     readiness: {
       kind: "command",
       command: ["pg_isready"],
-      intervalSeconds: 10,
+      intervalSeconds: readiness.intervalSeconds ?? 10,
       timeoutSeconds: 5,
-      retries: 2,
+      retries: readiness.retries ?? 2,
     },
   });
   return makeAppPlanFixture({
@@ -1711,7 +1714,7 @@ const watchGatePlan = (restart: string | undefined): AppPlan => {
 
 const makeWatchGateApi = (
   dbStates: ReadonlyArray<WatchDbState>,
-  waitExitCode: number,
+  waitExitCode: number | ReadonlyArray<number>,
   waitDelayMs = 0,
 ): {
   readonly api: PodmanApiClient;
@@ -1722,6 +1725,7 @@ const makeWatchGateApi = (
   const request = fake.api.request;
   if (request === undefined) throw new TypeError("Expected request transport");
   const dbName = "lando-bring-up-order-app--db";
+  const waitExitCodes = typeof waitExitCode === "number" ? [waitExitCode] : waitExitCode;
   let started = false;
   let dbInspects = 0;
   let waits = 0;
@@ -1730,7 +1734,8 @@ const makeWatchGateApi = (
     request: (input) => {
       if (input.method === "POST" && input.path.endsWith("/wait")) {
         waits += 1;
-        const response = Effect.succeed({ status: 200, body: String(waitExitCode) });
+        const exitCode = waitExitCodes[Math.min(waits - 1, waitExitCodes.length - 1)] ?? 0;
+        const response = Effect.succeed({ status: 200, body: String(exitCode) });
         return waitDelayMs === 0
           ? response
           : Effect.sleep(Duration.millis(waitDelayMs)).pipe(Effect.andThen(response));
@@ -1801,7 +1806,7 @@ test("a dependency exit watcher re-arms after an expected restart and fails prom
         policy: "on-failure",
       },
     ],
-    7,
+    [3, 7],
   );
   // When apply probes the healthy gate while the dependency restarts and then stops.
   const result = await Effect.runPromise(
@@ -1828,9 +1833,19 @@ test("a dependency exit watcher re-arms after an expected restart and fails prom
       _tag: "ServiceStartError",
       service: "web",
       details: {
-        dependencyExit: { service: "db", gate: "db:healthy", status: "exited", exitCode: 7 },
+        dependencyExit: {
+          service: "db",
+          gate: "db:healthy",
+          status: "exited",
+          exitCode: 7,
+          restartCount: 1,
+          previousExitCode: 3,
+        },
       },
     });
+    expect(result.failure.message).toContain(
+      "Dependency db exited with code 7 after 1 restart. Its previous exit code was 3. ",
+    );
   }
 });
 
@@ -1872,6 +1887,233 @@ test("a manually stopped dependency with a restart policy ends instead of re-arm
         dependencyExit: { service: "db", gate: "db:healthy", status: "exited", exitCode: 0 },
       },
     });
+    expect(result.failure.message).toContain(
+      "Dependency db exited with code 0. Service web could not start because dependency gate db:healthy was not satisfied.",
+    );
+    expect(result.failure).not.toHaveProperty("details.dependencyExit.previousExitCode");
+  }
+});
+
+test("a long restarting backoff keeps watching past the quiet window and re-arms when the container runs again", async () => {
+  // Given a Docker-style dependency that reports restarting for longer than the 5 s quiet window,
+  // then runs a new incarnation and finally exits for good.
+  const plan = watchGatePlan("on-failure", { intervalSeconds: 5, retries: 40 });
+  const startedAt = "2026-11-23T21:00:10.500000000Z";
+  const restartedAt = "2026-11-23T21:00:11.000000000Z";
+  const terminalAt = "2026-11-23T21:00:18.000000000Z";
+  const restarting: WatchDbState = {
+    state: { Status: "restarting", Running: true, Restarting: true, StartedAt: restartedAt },
+    restartCount: 1,
+    policy: "on-failure",
+  };
+  const { api, counts } = makeWatchGateApi(
+    [
+      {
+        state: { Status: "running", Running: true, StartedAt: startedAt },
+        restartCount: 0,
+        policy: "on-failure",
+      },
+      ...Array.from({ length: 24 }, () => restarting),
+      {
+        state: { Status: "running", Running: true, StartedAt: terminalAt },
+        restartCount: 2,
+        policy: "on-failure",
+      },
+      {
+        state: { Status: "exited", Running: false, ExitCode: 0, StartedAt: terminalAt },
+        restartCount: 2,
+        policy: "on-failure",
+      },
+    ],
+    [3, 0],
+  );
+  // When apply probes the healthy gate across the long restart backoff.
+  const result = await Effect.runPromise(
+    Effect.gen(function* () {
+      const fiber = yield* Effect.forkChild(
+        Effect.result(
+          bringUp(plan, {
+            api,
+            ctx,
+            executeReadinessAttempt: () => Effect.succeed({ exitCode: 1, stdout: "", stderr: "" }),
+          }),
+        ),
+      );
+      yield* Effect.yieldNow;
+      yield* TestClock.adjust("15 seconds");
+      return yield* Fiber.join(fiber);
+    }).pipe(Effect.provide(TestClock.layer())),
+  );
+  // Then the restarting state never disarmed the watcher, the newer run re-armed it, and the
+  // terminal exit reports the restart history.
+  expect(counts().waits).toBe(2);
+  expect(Result.isFailure(result)).toBe(true);
+  if (Result.isFailure(result)) {
+    expect(result.failure).toMatchObject({
+      _tag: "ServiceStartError",
+      service: "web",
+      details: {
+        dependencyExit: {
+          service: "db",
+          gate: "db:healthy",
+          status: "exited",
+          exitCode: 0,
+          restartCount: 2,
+          previousExitCode: 3,
+        },
+      },
+    });
+    expect(result.failure.message).toContain(
+      "Dependency db exited with code 0 after 2 restarts. Its previous exit code was 3. ",
+    );
+  }
+});
+
+test("a crash loop that keeps advancing its restart count keeps watching until it stays quiet", async () => {
+  // Given a Podman-style crash loop that is only observed exited, with its restart count and
+  // start time advancing at the inspection cadence, and then stops advancing.
+  const plan = watchGatePlan("always", { intervalSeconds: 5, retries: 40 });
+  const base = Date.parse("2026-11-23T21:00:10.000000Z");
+  const startedAt = new Date(base).toISOString();
+  const states: ReadonlyArray<WatchDbState> = [
+    {
+      state: { Status: "running", Running: true, StartedAt: startedAt },
+      restartCount: 0,
+      policy: "always",
+    },
+    ...Array.from({ length: 20 }, (_, index) => ({
+      state: {
+        Status: "exited",
+        Running: false,
+        ExitCode: 5,
+        StartedAt: new Date(base + 1_000 * (index + 1)).toISOString(),
+      },
+      restartCount: index + 1,
+      policy: "always",
+    })),
+  ];
+  const { api, counts } = makeWatchGateApi(states, 5);
+  // When apply probes the healthy gate through the crash loop.
+  const outcome = await Effect.runPromise(
+    Effect.gen(function* () {
+      const fiber = yield* Effect.forkChild(
+        Effect.result(
+          bringUp(plan, {
+            api,
+            ctx,
+            executeReadinessAttempt: () => Effect.succeed({ exitCode: 1, stdout: "", stderr: "" }),
+          }),
+        ),
+      );
+      yield* Effect.yieldNow;
+      yield* TestClock.adjust("4 seconds");
+      yield* Effect.yieldNow;
+      const atFourSeconds = fiber.pollUnsafe();
+      yield* TestClock.adjust("1 second");
+      yield* Effect.yieldNow;
+      const atFiveSeconds = fiber.pollUnsafe();
+      const inspectsAtFiveSeconds = counts().dbInspects;
+      yield* TestClock.adjust("5 seconds");
+      return {
+        atFourSeconds,
+        atFiveSeconds,
+        inspectsAtFiveSeconds,
+        counts: counts(),
+        result: yield* Fiber.join(fiber),
+      };
+    }).pipe(Effect.provide(TestClock.layer())),
+  );
+  // Then it was still watching while the count advanced, at the 250 ms cadence, and only settled
+  // after the final progress stayed unchanged for 5 seconds.
+  expect(outcome.atFourSeconds).toBeUndefined();
+  expect(outcome.atFiveSeconds).toBeUndefined();
+  expect(outcome.inspectsAtFiveSeconds).toBeGreaterThanOrEqual(18);
+  expect(outcome.inspectsAtFiveSeconds).toBeLessThanOrEqual(30);
+  expect(outcome.counts.waits).toBe(1);
+  expect(Result.isFailure(outcome.result)).toBe(true);
+  if (Result.isFailure(outcome.result)) {
+    expect(outcome.result.failure).toMatchObject({
+      _tag: "ServiceStartError",
+      service: "web",
+      details: {
+        dependencyExit: {
+          service: "db",
+          gate: "db:healthy",
+          status: "exited",
+          exitCode: 5,
+          restartCount: 20,
+        },
+      },
+    });
+    expect(outcome.result.failure.message).toContain(
+      "Dependency db exited with code 5 after 20 restarts. Service web",
+    );
+  }
+});
+
+test("a retries-exhausted dependency whose wait returns at once settles as terminal after the quiet window", async () => {
+  // Given a dependency whose on-failure retries are exhausted, so wait returns immediately with
+  // the exited state already in place.
+  const plan = watchGatePlan("on-failure", { intervalSeconds: 5, retries: 40 });
+  const startedAt = "2026-11-23T21:00:10.500000000Z";
+  const exhausted: WatchDbState = {
+    state: { Status: "exited", Running: false, ExitCode: 7, StartedAt: startedAt },
+    restartCount: 1,
+    policy: "on-failure",
+  };
+  const { api, counts } = makeWatchGateApi([exhausted, exhausted, exhausted], 7);
+  // When apply probes the healthy gate while the stopped container stays unchanged.
+  const outcome = await Effect.runPromise(
+    Effect.gen(function* () {
+      const fiber = yield* Effect.forkChild(
+        Effect.result(
+          bringUp(plan, {
+            api,
+            ctx,
+            executeReadinessAttempt: () => Effect.succeed({ exitCode: 1, stdout: "", stderr: "" }),
+          }),
+        ),
+      );
+      yield* Effect.yieldNow;
+      yield* TestClock.adjust("4 seconds");
+      yield* Effect.yieldNow;
+      const beforeQuietWindow = fiber.pollUnsafe();
+      yield* TestClock.adjust("2 seconds");
+      return { beforeQuietWindow, counts: counts(), result: yield* Fiber.join(fiber) };
+    }).pipe(Effect.provide(TestClock.layer())),
+  );
+  // Then the immediate wait settled terminal only after the 5 s quiet window.
+  expect(outcome.beforeQuietWindow).toBeUndefined();
+  expect(outcome.counts.waits).toBe(1);
+  expect(Result.isFailure(outcome.result)).toBe(true);
+  if (Result.isFailure(outcome.result)) {
+    expect(outcome.result.failure).toMatchObject({
+      _tag: "ServiceStartError",
+      service: "web",
+      details: {
+        dependencyExit: {
+          service: "db",
+          gate: "db:healthy",
+          status: "exited",
+          exitCode: 7,
+          restartCount: 1,
+        },
+      },
+    });
+    if (outcome.result.failure._tag === "ServiceStartError") {
+      expect(outcome.result.failure.details).toMatchObject({
+        dependencyExit: {
+          service: "db",
+          gate: "db:healthy",
+          status: "exited",
+          exitCode: 7,
+          restartCount: 1,
+        },
+      });
+      expect(outcome.result.failure.message).toContain(
+        "Dependency db exited with code 7 after 1 restart. Service web",
+      );
+    }
   }
 });
 

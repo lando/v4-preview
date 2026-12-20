@@ -50,7 +50,7 @@ const warnRestarting = Effect.fn("ServiceReadiness.warnRestarting")(function* (
   const redactor = yield* redactorForReadiness;
   const remediation = readinessCommands(target).logs;
   const tail = readinessFailureNotice(error)?.lines.join("\n") ?? "";
-  const count = restartCount === undefined ? "" : `; restart count ${restartCount}`;
+  const count = restartCount === undefined || restartCount === 0 ? "" : `; restart count ${restartCount}`;
   const message = redactor.redactString(
     `Supervised service ${error.service} is restarting (${error.reason})${error.exitCode === undefined ? "" : `; exit code ${error.exitCode}`}${count}.${error.lastStatus === undefined ? "" : ` ${error.lastStatus}`}${tail.length === 0 ? "" : `\n${tail}`}`,
   );

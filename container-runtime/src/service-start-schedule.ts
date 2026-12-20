@@ -30,6 +30,8 @@ export type DependencyExit = {
   readonly containerId: string;
   readonly since?: string;
   readonly restartCount?: number;
+  /** Exit code of the previous observed run, when the watcher saw it before re-arming. */
+  readonly previousExitCode?: number;
 } & (
   | { readonly status: "exited"; readonly exitCode?: number }
   | { readonly status: "dead"; readonly exitCode?: never }
