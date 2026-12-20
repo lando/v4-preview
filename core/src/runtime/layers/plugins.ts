@@ -7,52 +7,54 @@ import { EventService } from "@lando/sdk/services";
 import { Context, Effect, Layer, Scope } from "effect";
 import { BuiltInCommandCatalog } from "../../cli/built-in-command-catalog-service.ts";
 import { builtInCommandEntries } from "../../cli/built-in-command-registry.ts";
-import { RefreshPluginGraph } from "../refresh-plugin-graph.ts";
+import { PluginGraphRefresh } from "../../cli/plugin-graph-refresh.ts";
 import { type MinimalBootstrapLayerInputs, minimalBootstrapLayerFor } from "./minimal.ts";
 
 export const makePluginsBootstrapBaseLayer = <R>(inputs: MinimalBootstrapLayerInputs<R>) => {
   const minimalRuntimeGraph = minimalBootstrapLayerFor(inputs);
   const minimalRuntimeLayer = Layer.suspend(() => minimalRuntimeGraph);
-  const contributionGraphLayer = PluginContributionGraphLayer.PluginContributionGraph.layer<R>(
-    {
-      layers: inputs.pluginLayers,
-      manifests: inputs.pluginManifests,
-      discovery: inputs.pluginDiscovery,
-      externalImports: inputs.externalImports,
-      cwd: inputs.cwd,
-    },
-    bundledPluginModules(),
-  ).pipe(Layer.provide(minimalRuntimeLayer));
-  const pluginRegistryLayer = PluginRegistryLayer.layerWith(
-    inputs.pluginDiscovery,
-    bundledPluginModules(),
-  ).pipe(Layer.provide(Layer.merge(minimalRuntimeLayer, contributionGraphLayer)));
+  const pluginGraphLayers = <ROut extends Layer.Success<typeof minimalRuntimeLayer> | R, E, RIn>(
+    runtime: Layer.Layer<ROut, E, RIn>,
+  ) => {
+    const contributionGraphLayer = PluginContributionGraphLayer.PluginContributionGraph.layer<R>(
+      {
+        layers: inputs.pluginLayers,
+        manifests: inputs.pluginManifests,
+        discovery: inputs.pluginDiscovery,
+        externalImports: inputs.externalImports,
+        cwd: inputs.cwd,
+      },
+      bundledPluginModules(),
+    ).pipe(Layer.provide(runtime));
+    const pluginRegistryLayer = PluginRegistryLayer.layerWith(
+      inputs.pluginDiscovery,
+      bundledPluginModules(),
+    ).pipe(Layer.provide(Layer.merge(runtime, contributionGraphLayer)));
+    const configTranslatorRegistryLayer = ConfigTranslatorRegistryLayer.layerWith(bundledPluginModules()).pipe(
+      Layer.provide(Layer.merge(runtime, contributionGraphLayer)),
+    );
+    return Layer.mergeAll(contributionGraphLayer, pluginRegistryLayer, configTranslatorRegistryLayer);
+  };
+  const pluginGraphLayer = pluginGraphLayers(minimalRuntimeLayer);
   const deprecationRegistryLayer = DeprecationPluginRegistry.layer.pipe(
-    Layer.provide(Layer.mergeAll(minimalRuntimeLayer, pluginRegistryLayer)),
+    Layer.provide(Layer.mergeAll(minimalRuntimeLayer, pluginGraphLayer)),
   );
-  const configTranslatorRegistryLayer = ConfigTranslatorRegistryLayer.layerWith(bundledPluginModules()).pipe(
-    Layer.provide(Layer.merge(minimalRuntimeLayer, contributionGraphLayer)),
-  );
-  const base = Layer.mergeAll(
-    minimalRuntimeLayer,
-    contributionGraphLayer,
-    pluginRegistryLayer,
-    deprecationRegistryLayer,
-    configTranslatorRegistryLayer,
-    Layer.suspend(() => BuiltInCommandCatalog.layerWith(builtInCommandEntries)),
-  );
-  return Layer.merge(
-    base,
-    Layer.effect(
-      RefreshPluginGraph,
-      Effect.map(Effect.context<Layer.Services<typeof base>>(), (dependencies) => ({
+  // A refresh rebuilds only the plugin graph and its registries over this invocation's runtime services.
+  const refreshLayer = Layer.effect(
+    PluginGraphRefresh,
+    Effect.map(Effect.context<Layer.Success<typeof minimalRuntimeLayer> | R>(), (runtime) =>
+      PluginGraphRefresh.of({
         refresh: Effect.flatMap(Scope.Scope, (scope) =>
-          Layer.buildWithScope(Layer.fresh(base), scope).pipe(
-            Effect.provide(dependencies),
-            Effect.map((context) => context as Context.Context<never>),
-          ),
+          Layer.buildWithScope(Layer.fresh(pluginGraphLayers(Layer.succeedContext(runtime))), scope),
         ),
-      })),
+      }),
     ),
+  ).pipe(Layer.provide(minimalRuntimeLayer));
+  return Layer.mergeAll(
+    minimalRuntimeLayer,
+    pluginGraphLayer,
+    deprecationRegistryLayer,
+    refreshLayer,
+    Layer.suspend(() => BuiltInCommandCatalog.layerWith(builtInCommandEntries)),
   ).pipe(Layer.tap((context) => inputs.lifecycle.complete("plugins", Context.get(context, EventService))));
 };

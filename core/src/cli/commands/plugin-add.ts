@@ -22,7 +22,6 @@ import { ensureTrust, globalTrustStore } from "./plugin-add-trust";
 import {
   acquirePluginPackage,
   ensurePluginsRoot,
-  packageDeclaresInstallLifecycle,
   packageDeclaresPostinstall,
 } from "./plugin-package-acquisition";
 import { failPluginNetworkPolicy, redactPluginPackageError } from "./plugin-package-error";
@@ -131,24 +130,6 @@ export const pluginAdd = Effect.fn("PluginAdd.add")(
       );
     }
 
-    if (
-      options.requiredPackage !== undefined &&
-      (yield* Effect.tryPromise({
-        try: () => packageDeclaresInstallLifecycle(packageDir),
-        catch: () =>
-          new PluginManifestError({
-            message: "Invalid required plugin lifecycle metadata.",
-            pluginName: manifest.name,
-            issues: [{ path: ["scripts"], message: "Expected a scripts mapping." }],
-            remediation: "Correct the plugin package metadata.",
-          }),
-      }))
-    )
-      return yield* new NotImplementedError({
-        commandId: "meta:plugin:add",
-        message: "A required template plugin declares an install lifecycle script.",
-        remediation: `Review and install the plugin separately with lando plugin:add ${options.spec}.`,
-      });
     const hasPostinstall = yield* Effect.promise(() => packageDeclaresPostinstall(packageDir));
     const persistentStoreOption = yield* Effect.serviceOption(PersistentPluginTrustStore);
     const persistentStore = persistentStoreOption._tag === "Some" ? persistentStoreOption.value : undefined;
@@ -162,7 +143,12 @@ export const pluginAdd = Effect.fn("PluginAdd.add")(
             options,
           );
         }
-        if (hasPostinstall && options.trust !== true && options.expectedActivation === undefined) {
+        if (
+          hasPostinstall &&
+          options.trust !== true &&
+          options.expectedActivation === undefined &&
+          options.requiredPackage === undefined
+        ) {
           if (trustStoreForRollback.has(trustName)) return "session";
           if (
             persistentStore !== undefined &&
@@ -177,7 +163,9 @@ export const pluginAdd = Effect.fn("PluginAdd.add")(
           {
             packageName: trustName,
             manifestName: manifest.name,
-            ...(options.requiredPackage === undefined ? {} : { requiredVersion: manifest.version }),
+            ...(options.requiredPackage === undefined
+              ? {}
+              : { requiredVersion: manifest.version, postinstall: hasPostinstall }),
           },
           options,
           persistentStore,

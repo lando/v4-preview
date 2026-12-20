@@ -31,18 +31,6 @@ export const packageDeclaresPostinstall = async (packageDir: string): Promise<bo
   if (typeof scripts !== "object" || scripts === null || !("postinstall" in scripts)) return false;
   return typeof scripts.postinstall === "string" && scripts.postinstall.trim() !== "";
 };
-export const packageDeclaresInstallLifecycle = async (packageDir: string): Promise<boolean> => {
-  const metadata: unknown = JSON.parse(await readFile(join(packageDir, "package.json"), "utf8"));
-  if (typeof metadata !== "object" || metadata === null || Array.isArray(metadata))
-    throw new Error("Expected package metadata to be an object.");
-  if (!("scripts" in metadata)) return false;
-  const { scripts } = metadata;
-  if (typeof scripts !== "object" || scripts === null || Array.isArray(scripts))
-    throw new Error("Expected package scripts to be an object.");
-  return ["preinstall", "install", "postinstall", "prepare", "prepublish", "prepublishOnly"].some((name) =>
-    Object.hasOwn(scripts, name),
-  );
-};
 const sourceOperation = (
   kind: SourceAcquisitionError["kind"],
   phase: "resolve" | "materialize",

@@ -1,28 +1,24 @@
-import { realpath } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, resolve } from "node:path";
 import { canonicalMissingAppRoot } from "@lando/engine/operations/app-mutation-lock";
-import { PluginContributionGraph } from "@lando/engine/plugins/contribution-graph";
 import { assertNoTemplateRun, withTemplateRunJournal } from "@lando/engine/template-run/journal";
 import { CORE_VERSION } from "@lando/engine/version";
 import { satisfiesRange } from "@lando/landofile/version-constraint";
 import { parseLocalSourceLocator } from "@lando/scaffold/local-source-locator";
 import { TemplateChecks, TemplateRequires, incompatibleLandoVersion } from "@lando/scaffold/template";
+import { mapFailures } from "@lando/sdk/command-result";
 import { sha256Hex } from "@lando/sdk/digest";
 import { CommandInputValidationError, InteractionRequiredError } from "@lando/sdk/errors";
 import { escapeDiagnosticText } from "@lando/sdk/renderer";
 import { PromptAnswer, TemplateSource } from "@lando/sdk/schema";
 import { InteractionService } from "@lando/sdk/services";
 import { uiCallout, uiDiff, uiDocument, uiKv, uiList, uiSection, uiTable } from "@lando/sdk/ui";
-import { Context, Effect, Option, Predicate, Schema } from "effect";
-import { makePromiseInteractionPrompter } from "../../interaction/prompter";
+import { Effect, Option, Predicate, Schema } from "effect";
 import { CliInvocation } from "../../runtime/invocation-context";
-import { RefreshPluginGraph } from "../../runtime/refresh-plugin-graph";
 import { builtInMeta } from "../built-in-command-meta";
 import { GitCreateResult, createGitProject, renderGitCreateResult } from "../commands/create";
-import { pluginAdd } from "../commands/plugin-add";
 import { isMachineResultFormat } from "../format-flags";
-import { resolveNonInteractive } from "../prompts/answer-flags";
+import { PluginGraphRefresh } from "../plugin-graph-refresh";
 import type { LandoCommandSpec } from "../spec/command-spec";
 import { commandResultFormat, specArgsOf, specFlagsOf, stringFlag } from "../spec/input-coercion";
 import {
@@ -49,7 +45,12 @@ import {
   templateArguments,
   templateUsageError,
 } from "../templates/questions";
-import { missingPlugin, missingTemplatePlugins } from "../templates/requirements";
+import {
+  type RecordedTemplatePlugin,
+  installTemplatePlugins,
+  missingPlugin,
+  missingTemplatePlugins,
+} from "../templates/requirements";
 import { loadReviewedIndex } from "../templates/reviewed-index";
 import { uiDocumentResult } from "../ui-render";
 
@@ -355,7 +356,7 @@ class TemplatePluginContinuationError extends Schema.TaggedError<TemplatePluginC
         status: Schema.Literals(["active", "inactive", "unverified"]),
       }),
     ),
-    failureCode: Schema.optionalKey(Schema.String),
+    failureCode: Schema.String,
   },
 ) {}
 
@@ -364,7 +365,7 @@ const runTemplate = Effect.fn("Template.create")(function* (
   operation: "create" | "describe" | "validate",
   picking: boolean,
 ) {
-  const { cwd, io, requiredPluginRegistry } = yield* CliInvocation;
+  const { cwd } = yield* CliInvocation;
   const mode = "new" as const;
   const template = yield* loadTemplate(ref, cwd, homedir());
   const { source } = template;
@@ -466,79 +467,27 @@ const runTemplate = Effect.fn("Template.create")(function* (
       ...(dryRun || flags["no-interactive"] === true || !nativePrompt ? {} : { editorCwd: cwd }),
     },
   );
-  const recordedPlugins = new Map<
-    string,
-    { version: string; status: "active" | "inactive" | "unverified" }
-  >();
+  const verifyOutput = recovering ? checkOutputPath : undefined;
+  const missing = yield* missingTemplatePlugins([root, ...children.values()], operation === "validate" || !dryRun);
+  const refresh = yield* Effect.serviceOption(PluginGraphRefresh);
+  const interaction = yield* InteractionService;
+  const [firstMissing] = missing;
+  if (
+    firstMissing !== undefined &&
+    (dryRun ||
+      !nativePrompt ||
+      flags.yes === true ||
+      flags.trust === true ||
+      Option.isNone(refresh) ||
+      !(yield* interaction.isInteractive))
+  )
+    return yield* missingPlugin(firstMissing);
+  const recordedPlugins = new Map<string, RecordedTemplatePlugin>();
   let publicationStarted = false;
-  return yield* Effect.gen(function* () {
-    const verifyOutput = recovering ? checkOutputPath : undefined;
-    const plan = planFiles(root, children, verifyOutput);
-    const canInstall =
-      !dryRun &&
-      operation === "create" &&
-      nativePrompt &&
-      flags.yes !== true &&
-      flags.trust !== true &&
-      flags["no-interactive"] !== true &&
-      !resolveNonInteractive({ isTTY: io.stdinIsTTY === true });
-    // Keep the existing plan-first diagnostics for invocations that cannot install.
-    const initialPlan = canInstall ? undefined : yield* plan;
-    const applications = [root, ...children.values()];
-    const requirements = missingTemplatePlugins(
-      applications,
-      operation === "validate" || flags["dry-run"] !== true,
-    );
-    const missing = yield* requirements;
-    const firstMissing = missing[0];
-    let refreshed = Context.empty();
-    if (firstMissing !== undefined) {
-      if (!canInstall) return yield* missingPlugin(firstMissing);
-      const refresh = yield* Effect.serviceOption(RefreshPluginGraph);
-      if (Option.isNone(refresh)) return yield* missingPlugin(firstMissing);
-      const interaction = yield* InteractionService;
-      if (!(yield* interaction.isInteractive)) return yield* missingPlugin(firstMissing);
-      let graph = yield* PluginContributionGraph;
-      const activated = new Map<string, { version: string; path: string }>();
-      for (const spec of missing) {
-        const installed = yield* pluginAdd({
-          spec,
-          requiredPackage: spec,
-          ...(requiredPluginRegistry === undefined ? {} : { npmRegistry: requiredPluginRegistry }),
-          interaction: makePromiseInteractionPrompter(interaction),
-        });
-        recordedPlugins.set(spec, { version: installed.pluginVersion, status: "unverified" });
-        if (installed.entry === undefined) return yield* missingPlugin(spec);
-        // pluginAdd returns the installed package directory in entry, including manifest-only packages.
-        const packageRoot = installed.entry;
-        const path = yield* Effect.tryPromise({
-          try: () => realpath(packageRoot),
-          catch: () => missingPlugin(spec),
-        });
-        activated.set(spec, { version: installed.pluginVersion, path });
-        refreshed = yield* refresh.value.refresh;
-        graph = Context.getUnsafe(refreshed, PluginContributionGraph);
-        for (const [name, identity] of activated) {
-          const active = graph.plugins.some(
-            (candidate) =>
-              candidate.manifest.name === name &&
-              candidate.manifest.version === identity.version &&
-              candidate.source === "user" &&
-              candidate.packageRoot?.canonical === identity.path &&
-              candidate.loadFailure === undefined,
-          );
-          recordedPlugins.set(name, { version: identity.version, status: active ? "active" : "inactive" });
-          if (!active) return yield* missingPlugin(name);
-        }
-      }
-      const unresolved = yield* requirements.pipe(Effect.provide(refreshed));
-      if (unresolved[0] !== undefined) return yield* missingPlugin(unresolved[0]);
-    }
-    const ordinary = initialPlan ?? (yield* plan.pipe(Effect.provide(refreshed)));
+  const apply = Effect.gen(function* () {
+    const ordinary = yield* planFiles(root, children, verifyOutput);
     const plugin = bundledPlugin
-      ? yield* planPluginFiles(root.scopes, ordinary.outputs, undefined, verifyOutput).pipe(
-          Effect.provide(refreshed),
-        )
+      ? yield* planPluginFiles(root.scopes, ordinary.outputs, undefined, verifyOutput)
       : undefined;
     const { steps } = ordinary;
     const messages =
@@ -607,7 +556,7 @@ const runTemplate = Effect.fn("Template.create")(function* (
           );
         }),
       );
-    }).pipe(Effect.provide(refreshed));
+    });
     return {
       ...identity,
       mode,
@@ -632,29 +581,25 @@ const runTemplate = Effect.fn("Template.create")(function* (
       backups,
       started: false as const,
     };
+  });
+  if (Option.isNone(refresh) || firstMissing === undefined) return yield* apply;
+  return yield* Effect.gen(function* () {
+    const refreshed = yield* installTemplatePlugins(missing, refresh.value, recordedPlugins);
+    return yield* apply.pipe(Effect.provide(refreshed));
   }).pipe(
-    Effect.catch((error) => {
-      if (recordedPlugins.size === 0) return Effect.fail<unknown>(error);
+    mapFailures((error) => {
+      if (recordedPlugins.size === 0) return error;
       const recorded = [...recordedPlugins].map(([name, detail]) => ({ name, ...detail }));
-      const tag =
-        Predicate.isObject(error) &&
-        "_tag" in error &&
-        typeof error._tag === "string" &&
-        /^[A-Za-z][A-Za-z0-9]{0,79}$/u.test(error._tag)
-          ? error._tag
-          : undefined;
-      const summary = recorded
-        .map(({ name, version, status }) => `${name}@${version} (${status})`)
-        .join(", ");
-      return Effect.fail(
-        new TemplatePluginContinuationError({
-          message: `${publicationStarted ? "Project publication did not complete." : "The project was not created."} Plugins recorded: ${summary}.`,
-          remediation:
-            "Inspect plugin diagnostics with lando doctor. Use lando plugin:remove to remove a recorded plugin before installing a repaired package.",
-          recordedPlugins: recorded,
-          ...(tag === undefined ? {} : { failureCode: tag }),
-        }),
-      );
+      const inactive = recorded.filter(({ status }) => status !== "active").map(({ name }) => name);
+      return new TemplatePluginContinuationError({
+        message: `${publicationStarted ? "Project publication did not complete" : "The project was not created"}: ${error.message} Plugins installed: ${recorded.map(({ name, version, status }) => `${name}@${version} (${status})`).join(", ")}.`,
+        remediation:
+          inactive.length === 0
+            ? `${Predicate.hasProperty(error, "remediation") && typeof error.remediation === "string" ? `${error.remediation} ` : ""}Installed plugins stay installed, so running lando create again does not reinstall them.`
+            : `Run lando doctor to see why ${inactive.join(", ")} did not load, then run lando plugin:remove ${inactive.join(" ")} and retry.`,
+        recordedPlugins: recorded,
+        failureCode: error._tag,
+      });
     }),
   );
 });

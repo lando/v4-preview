@@ -31,6 +31,7 @@ export const ensureTrust = async (
     readonly packageName: string;
     readonly manifestName: string;
     readonly requiredVersion?: string;
+    readonly postinstall?: boolean;
     readonly gitCommit?: string;
   },
   options: PluginAddOptions,
@@ -63,7 +64,7 @@ export const ensureTrust = async (
       ? await (options.interaction ?? makePromiseInteractionPrompter(makeInteractionService())).confirm({
           message:
             gitCommit === undefined
-              ? `Plugin ${identity.manifestName}${identity.requiredVersion === undefined ? "" : `@${identity.requiredVersion}`} will run as TRUSTED HOST CODE.\nTrust this plugin for the current Lando session?`
+              ? `Plugin ${identity.manifestName}${identity.requiredVersion === undefined ? "" : `@${identity.requiredVersion}`} will run as TRUSTED HOST CODE${identity.postinstall === true ? ", starting with its postinstall script" : ""}.\nTrust this plugin for the current Lando session?`
               : `Plugin ${identity.manifestName} from ${options.spec} at ${gitCommit} will run as TRUSTED HOST CODE.\nTrust this installation only?`,
           name: "trust",
           default: false,
