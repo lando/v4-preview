@@ -1714,6 +1714,21 @@ describe.skipIf(suppliedBinary === undefined)("Hugo template in the compiled CLI
 });
 
 describe.skipIf(suppliedBinary === undefined)("bundled template selection in the compiled CLI", () => {
+  test("shows a picker in a terminal and does not write on cancellation", async () => {
+    await using site = await fixture();
+    const cmd = [resolve(suppliedBinary ?? "")];
+    const output = await runPrompt(cmd, site.root, ["create", "--describe"], {
+      ...site.env,
+      LANDO_NO_OPENTUI_PROMPTS: "1",
+    });
+    expect(output).toContain("Pick a template");
+    expect(output).toContain("Drupal module");
+    expect(output).toContain("drupal-module");
+    expect(output).toContain("Hugo site (hugo)");
+    expect(output).not.toContain("Where should Lando create the project?");
+    await expect(readdir(site.destination)).rejects.toMatchObject({ code: "ENOENT" });
+  }, 30_000);
+
   test("previews and applies the bundled Rails SQLite starter from a relocated binary", async () => {
     await using site = await fixture();
     const binary = join(site.root, process.platform === "win32" ? "lando.exe" : "lando");
@@ -1750,21 +1765,6 @@ describe.skipIf(suppliedBinary === undefined)("bundled template selection in the
     expect(Bun.YAML.parse(landofile)).toMatchObject({
       recipe: { id: "rails", options: { database: "sqlite" } },
     });
-  }, 30_000);
-
-  test("shows a picker in a terminal and does not write on cancellation", async () => {
-    await using site = await fixture();
-    const cmd = [resolve(suppliedBinary ?? "")];
-    const output = await runPrompt(cmd, site.root, ["create", "--describe"], {
-      ...site.env,
-      LANDO_NO_OPENTUI_PROMPTS: "1",
-    });
-    expect(output).toContain("Pick a template");
-    expect(output).toContain("Drupal module");
-    expect(output).toContain("drupal-module");
-    expect(output).toContain("Hugo site (hugo)");
-    expect(output).not.toContain("Where should Lando create the project?");
-    await expect(readdir(site.destination)).rejects.toMatchObject({ code: "ENOENT" });
   }, 30_000);
 
   test.skipIf(process.platform === "win32")(
