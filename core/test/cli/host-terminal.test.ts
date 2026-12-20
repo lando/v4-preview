@@ -3,9 +3,13 @@ import { resolve } from "node:path";
 
 const probePath = resolve(import.meta.dirname, "fixtures/host-terminal-probe.ts");
 
+// Explicit env: inheriting the host's NO_COLOR/FORCE_COLOR/LANDO_COLOR would
+// make the probe's color facts depend on whoever runs the suite.
+const probeEnv = { PATH: Bun.env.PATH, HOME: Bun.env.HOME, TERM: "dumb", COLORTERM: "truecolor" };
+
 const runPipedProbe = async (): Promise<unknown> => {
   const child = Bun.spawn([process.execPath, probePath], {
-    env: { ...Bun.env, TERM: "dumb", COLORTERM: "truecolor" },
+    env: probeEnv,
     stdout: "pipe",
     stderr: "pipe",
   });
@@ -23,7 +27,7 @@ const runTerminalProbe = async (): Promise<unknown> => {
     resolveTerminalExit = resolve;
   });
   const child = Bun.spawn([process.execPath, probePath], {
-    env: { ...Bun.env, TERM: "dumb", COLORTERM: "truecolor" },
+    env: probeEnv,
     terminal: {
       name: "dumb",
       cols: 132,

@@ -169,7 +169,7 @@ test("disconnect interrupts promptly and holds the slot until the child is reape
   expect(() => process.kill(pid, 0)).toThrow();
 });
 
-test.each([-1, 0.5, 1e30, Number.NaN])("rejects invalid depth %s before spawning", async (depth) => {
+test.each([-1, 0.5, 1e30, Number.NaN])("rejects invalid depth %p before spawning", async (depth) => {
   const session = await sessionFor(`throw new Error("must not spawn");`);
   await expect(run(sendHostProxyRunLando(session, call, { depth }))).rejects.toMatchObject({
     _tag: "HostProxyRecursionError",

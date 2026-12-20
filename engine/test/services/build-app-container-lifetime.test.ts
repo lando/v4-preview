@@ -199,7 +199,7 @@ test("an inspect failure preserves the ordinary app command failure", async () =
 });
 
 test.each([undefined, 7])(
-  "a complete receipt with exit %s reruns while its zero-exit sibling stays cached",
+  "a complete receipt with exit %p reruns while its zero-exit sibling stays cached",
   async (exitCode) => {
     await withTempRoots(async () => {
       const calls: string[] = [];

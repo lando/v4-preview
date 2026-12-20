@@ -162,8 +162,11 @@ export class LiveRegionController<TRenderer extends LiveRegionRendererLike = Liv
   }
 
   resize(width: number, height: number): void {
-    this.liveFullTail()?.renderer.resize(width, height);
-    this.applyResize(width, height);
+    // A 0x0 resize means the PTY is not sized yet; keep the last known size.
+    const nextWidth = width > 0 ? width : this.width;
+    const nextHeight = height > 0 ? height : this.height;
+    this.liveFullTail()?.renderer.resize(nextWidth, nextHeight);
+    this.applyResize(nextWidth, nextHeight);
   }
 
   private applyResize(width: number, height: number): void {

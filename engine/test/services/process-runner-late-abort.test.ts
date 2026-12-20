@@ -121,7 +121,7 @@ for (const mode of ["captured request", "captured fiber", "ordinary request", "s
   );
 }
 
-test.each([0, 7])("keeps drained process exit %i on a late request abort", async (code) => {
+test.each([0, 7])("keeps drained process exit %d on a late request abort", async (code) => {
   const spawn = spyOn(Bun, "spawn");
   const controller = new AbortController();
   const source = `process.exit(${code});`;

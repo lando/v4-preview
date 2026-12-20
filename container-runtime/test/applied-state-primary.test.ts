@@ -75,7 +75,7 @@ for (const layout of ["per-app", "record"] as const) {
 }
 
 for (const layout of ["per-app", "record"] as const) {
-  test.each([17, 18])(`keeps a v%i plan-level primary service (${layout})`, async (version) => {
+  test.each([17, 18])(`keeps a v%d plan-level primary service (${layout})`, async (version) => {
     const root = await mkdtemp(join(tmpdir(), "lando-applied-primary-"));
     onTestFinished(() => rm(root, { recursive: true, force: true }));
     const perApp = layout === "per-app";

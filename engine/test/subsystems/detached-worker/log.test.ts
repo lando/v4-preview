@@ -30,7 +30,7 @@ test("delivers bounded worker diagnostics to the invocation writer", () => {
   });
 });
 
-test.each([33, 70 * 1024])("redacts a %s-character secret before clipping the log tail", async (length) => {
+test.each([33, 70 * 1024])("redacts a %p-character secret before clipping the log tail", async (length) => {
   // Given a secret spanning the final tail boundary, including one larger than a read window.
   const root = await mkdtemp(join(tmpdir(), "worker-redacted-tail-"));
   const logPath = join(root, "worker.log");
@@ -53,7 +53,7 @@ test.each([33, 70 * 1024])("redacts a %s-character secret before clipping the lo
 });
 
 test.each([5 * 1024, 80 * 1024])(
-  "suppresses a multiline secret crossing the tail or read boundary (%s characters)",
+  "suppresses a multiline secret crossing the tail or read boundary (%p characters)",
   async (length) => {
     // Given a registered multiline value whose suffix falls inside the tail.
     const root = await mkdtemp(join(tmpdir(), "worker-multiline-tail-"));

@@ -28,7 +28,7 @@ const serverXmlMount = (plan: Awaited<ReturnType<typeof planTomcat>>) =>
 
 describe("Tomcat authored HTTP port", () => {
   test.each([undefined, 8080, 9090, 65535])(
-    "delivers the owned configuration as an inline mount at port %s",
+    "delivers the owned configuration as an inline mount at port %p",
     async (port) => {
       // Given: an owned catalog image, including the omitted-port path.
       const selectedPort = port ?? 8080;

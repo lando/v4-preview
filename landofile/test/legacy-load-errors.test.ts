@@ -21,7 +21,7 @@ afterEach(async () => {
 });
 const load = () => loadLandofileLayers(root, join(root, ".lando.yml"));
 
-test.each([1, 2])("legacy canonical detection dominates %i missing includes", async (count) => {
+test.each([1, 2])("legacy canonical detection dominates %d missing includes", async (count) => {
   await writeFile(
     join(root, ".lando.yml"),
     `recipe: lamp\nconfig: {}\nincludes: [${Array.from({ length: count }, (_, index) => `./missing-${index}.yml`).join(", ")}]\n`,

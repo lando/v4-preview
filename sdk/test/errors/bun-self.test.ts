@@ -15,7 +15,7 @@ const execution = {
 } as const;
 
 test.each([0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY])(
-  "rejects unknown or invalid child exit status %s",
+  "rejects unknown or invalid child exit status %p",
   (exitCode) => {
     // Given / When
     const valid = Schema.is(PluginPackageOperationError)({
@@ -28,7 +28,7 @@ test.each([0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY])(
   },
 );
 
-test.each([1, 7, 42])("projects known package failure status %i with stage metadata", (exitCode) => {
+test.each([1, 7, 42])("projects known package failure status %d with stage metadata", (exitCode) => {
   // Given
   const error = new PluginPackageOperationError({ ...execution, exitCode });
   // When

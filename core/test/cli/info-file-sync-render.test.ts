@@ -79,7 +79,7 @@ test("explains unavailable desired policy while retaining the applied summary", 
   expect(renderInfoAppResult(input)).not.toContain("next start");
 });
 
-test.each([60, 100])("wraps policy details at %i columns and escapes controls", (columns) => {
+test.each([60, 100])("wraps policy details at %d columns and escapes controls", (columns) => {
   const input = info({
     planned: {
       ...accelerated,

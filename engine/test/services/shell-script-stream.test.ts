@@ -214,7 +214,7 @@ test.skipIf(process.platform === "win32").each([
   ["collected", 3],
   ["live", 3],
 ] as const)(
-  "isolates only lando and removes its launcher in %s mode after exit %i",
+  "isolates only lando and removes its launcher in %s mode after exit %d",
   async (mode, exitCode) => {
     // Given
     const root = await mkdtemp(join(tmpdir(), "lando-shell-env-'space "));

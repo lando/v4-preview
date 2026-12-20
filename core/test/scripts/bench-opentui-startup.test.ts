@@ -218,30 +218,43 @@ describe("bench-opentui-startup", () => {
     }
   });
 
-  test("a slow reference is diagnostic while the candidate remains the gate", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "lando-startup-reference-budget-"));
-    try {
-      const candidate = await writeFakeBinary(dir);
-      const reference = await writeScript(dir, "slow-reference", "sleep 0.200\nprintf 'reference\\n'");
-      const baseline = await writeBaseline(dir, { runs: 2, startupBudgetMs: 100, firstOutputBudgetMs: 100 });
-      const result = await runBench([
-        "--binary",
-        candidate,
-        "--compare-binary",
-        reference,
-        "--baseline",
-        baseline,
-        "--json",
-      ]);
-      expect(result.exitCode).toBe(0);
-      const summary = JSON.parse(result.stdout);
-      expect(summary.reference.startupWithinBudget).toBe(false);
-      expect(summary.reference.firstOutputWithinBudget).toBe(false);
-      expect(summary.candidateMinusReferenceP95Ms.startupMs).toBeLessThan(0);
-    } finally {
-      await rm(dir, { recursive: true, force: true });
-    }
-  });
+  test(
+    "a slow reference is diagnostic while the candidate remains the gate",
+    async () => {
+      const dir = await mkdtemp(join(tmpdir(), "lando-startup-reference-budget-"));
+      try {
+        const candidate = await writeFakeBinary(dir);
+        const reference = await writeScript(dir, "slow-reference", "sleep 2\nprintf 'reference\\n'");
+        // Budget and reference sleep are scaled together so a host where merely
+        // spawning the candidate's shell takes a few hundred milliseconds
+        // cannot gate the candidate; only the reference misses.
+        const baseline = await writeBaseline(dir, {
+          runs: 2,
+          startupBudgetMs: 1000,
+          firstOutputBudgetMs: 1000,
+        });
+        const result = await runBench([
+          "--binary",
+          candidate,
+          "--compare-binary",
+          reference,
+          "--baseline",
+          baseline,
+          "--json",
+        ]);
+        expect(result.exitCode).toBe(0);
+        const summary = JSON.parse(result.stdout);
+        expect(summary.reference.startupWithinBudget).toBe(false);
+        expect(summary.reference.firstOutputWithinBudget).toBe(false);
+        expect(summary.candidateMinusReferenceP95Ms.startupMs).toBeLessThan(0);
+      } finally {
+        await rm(dir, { recursive: true, force: true });
+      }
+      // Two 2s reference sleeps plus process startup exceed Bun's 5s default
+      // on the slow hosts this scaling accommodates.
+    },
+    { timeout: 15_000 },
+  );
 
   test("reports reference execution failure with role and path", async () => {
     const dir = await mkdtemp(join(tmpdir(), "lando-startup-reference-exit-"));

@@ -96,7 +96,7 @@ test.each([
   [200, "SHA-256 mismatch"],
   [404, "HTTP 404"],
 ] as const)(
-  "rejects an unverifiable current pin before release discovery (HTTP %s)",
+  "rejects an unverifiable current pin before release discovery (HTTP %p)",
   async (status, reason) => {
     const url = xdebugTarballUrl("3.6.0");
     const previous: XdebugPins = {

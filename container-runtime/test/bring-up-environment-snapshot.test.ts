@@ -214,7 +214,7 @@ test("starts a container without a profile when /etc is absent", async () => {
 });
 
 test.each([403, 500])(
-  "rejects unexpected archive HTTP %i before starting without leaking environment bytes",
+  "rejects unexpected archive HTTP %d before starting without leaking environment bytes",
   async (status) => {
     const { engine, apply } = fixture();
     engine.fail("archive.put", json(status, { message: secret }));

@@ -30,7 +30,7 @@ const run = (state: unknown, stopStatus = 204) =>
     }),
   );
 
-test.each([0, 143, 137])("reports daemon exit %i without a shutdown verdict", async (exitCode) => {
+test.each([0, 143, 137])("reports daemon exit %d without a shutdown verdict", async (exitCode) => {
   // Given / When
   const result = await run({ State: { Status: "exited", ExitCode: exitCode } });
   // Then

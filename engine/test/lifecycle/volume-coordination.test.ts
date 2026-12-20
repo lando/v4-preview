@@ -183,7 +183,7 @@ describe("physical volume lifecycle coordination", () => {
     expect([...new Set(refs.map((ref) => ref.app))]).toEqual([AppId.make("original")]);
     expect([...new Set(refs.map((ref) => ref.store))].sort()).toEqual(["alpha", "zeta"]);
   });
-  test.each([0, 1, 2])("preserves provider failure on observation %i", async (failureAt) => {
+  test.each([0, 1, 2])("preserves provider failure on observation %d", async (failureAt) => {
     // Given a provider that becomes unavailable during locate, lock verification, or body verification.
     const store = await liveStore();
     const failure = new ProviderUnavailableError({

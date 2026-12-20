@@ -1047,7 +1047,7 @@ test("lists each variant with the compiler's skip kind for this host", async () 
 });
 
 test.each([6, 7])(
-  "lists PR CI admission separately from local admission (%i extra candidates)",
+  "lists PR CI admission separately from local admission (%d extra candidates)",
   async (count) => {
     const root = await guideRepository();
     const guide = "docs/guides/live-demo.mdx";

@@ -138,7 +138,7 @@ describe("bounded scanner", () => {
   });
 
   test.each([0, 25])(
-    "keeps the last completed response when the deadline interrupts the next attempt (%ims cleanup)",
+    "keeps the last completed response when the deadline interrupts the next attempt (%dms cleanup)",
     async (cleanupMs) => {
       // Given: one rejected response followed by a request stuck before headers.
       let attempts = 0;

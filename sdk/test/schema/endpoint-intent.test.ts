@@ -121,7 +121,7 @@ describe("endpoint publication intent", () => {
     expect(canonicalBindAddress(bindAddress)).toBe(canonical);
   });
 
-  test.each([1, 65535])("accepts boundary port %i", (port) => {
+  test.each([1, 65535])("accepts boundary port %d", (port) => {
     expect(Result.isSuccess(Schema.decodeUnknownResult(PortNumber)(port))).toBe(true);
   });
 

@@ -206,7 +206,7 @@ describe("prepared init presentation", () => {
     expect(harness.io.stderr()).not.toContain("PASSWORD");
   });
 
-  test.each([80, 120])("preserves exact long CJK paths at %i columns", (columns) => {
+  test.each([80, 120])("preserves exact long CJK paths at %d columns", (columns) => {
     const review = { ...reviewWith(), appRoot: `/tmp/${"日本語  ".repeat(30)}` };
     const output = renderInitReview({
       review,
