@@ -12,6 +12,7 @@ import {
   type ProviderCapabilities,
   ServiceName,
   type ServicePlan,
+  type ServiceProcessUser,
   fileSyncOwner,
   landoServiceContainerName,
   serviceAppMount,
@@ -105,6 +106,8 @@ export const createBuildPrepareJobs = Effect.fn("AppPlanner.buildPrepareJobs")(f
     }
     const identity = identities[0] ?? { environment: {} };
     const user = identity.user ?? consumer.user;
+    const processUser: ServiceProcessUser =
+      user === undefined || user.length === 0 ? { source: "image" } : { source: "user", user };
     const command = ["sh", "-c", PREPARE_SCRIPT, "lando-prepare", ...steps.map((step) => step.run)];
     const name = ServiceName.make(`${entry.name}-prepare`);
     const claims = [name, `${name}.${input.appSlug}.internal`, landoServiceContainerName(slug, name)];
@@ -135,6 +138,7 @@ export const createBuildPrepareJobs = Effect.fn("AppPlanner.buildPrepareJobs")(f
       entrypoint: [],
       command,
       ...(user === undefined ? {} : { user }),
+      processUser,
       init: true,
       ...(consumer.projectUser === undefined ? {} : { projectUser: consumer.projectUser }),
       ...(workingDirectory === undefined ? {} : { workingDirectory }),

@@ -27,6 +27,15 @@ const connection: DatabaseConnection = {
     password: { _tag: "SecretRef", reference: "TOKEN" },
   },
 };
+const complete = (plan: Effect.Success<ReturnType<typeof composeService>>): ServicePlan =>
+  ({
+    ...plan,
+    processUser:
+      plan.user !== undefined && plan.user.length > 0
+        ? { source: "user", user: plan.user }
+        : { source: "image" },
+  }) as ServicePlan;
+
 const compose = () =>
   composeService({
     base: {
@@ -56,7 +65,7 @@ const compose = () =>
         },
       },
     ],
-  });
+  }).pipe(Effect.map(complete));
 
 test("carries typed connection through service and app feature views and finalization", async () => {
   // Given

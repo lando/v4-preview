@@ -46,6 +46,15 @@ const composeFeatureFor = (
   definition: featureDefinitionFor(featureRef.id, featureDefinitions),
 });
 
+const complete = (plan: Effect.Success<ReturnType<typeof composeService>>): ServicePlan =>
+  ({
+    ...plan,
+    processUser:
+      plan.user !== undefined && plan.user.length > 0
+        ? { source: "user", user: plan.user }
+        : { source: "image" },
+  }) as ServicePlan;
+
 export const composeServicePlan = async (args: ComposeServicePlanArgs): Promise<ServicePlan> => {
   const serviceName = args.serviceName ?? "web";
   const provider = args.provider ?? ProviderId.make("lando");
@@ -90,5 +99,5 @@ export const composeServicePlan = async (args: ComposeServicePlanArgs): Promise<
 
   const appMountError = validateAuthoredAppMount(args.service, args.appRoot, serviceName);
   if (appMountError !== undefined) throw appMountError;
-  return applyAuthoredHealthcheck(rawPlan, args.service);
+  return complete(applyAuthoredHealthcheck(rawPlan, args.service));
 };

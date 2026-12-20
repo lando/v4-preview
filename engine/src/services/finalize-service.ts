@@ -1,11 +1,8 @@
 import { ServiceFeatureError } from "@lando/sdk/errors";
-import {
-  type ServicePlan,
-  containerDestinationRefusalMessage,
-  parseContainerDestination,
-} from "@lando/sdk/schema";
+import { containerDestinationRefusalMessage, parseContainerDestination } from "@lando/sdk/schema";
 import {
   type DraftServicePlan,
+  type PreFinalizationServicePlan,
   deterministicMetadata,
   pickDraftOptionalServicePlanFields,
   sortRecord,
@@ -19,7 +16,7 @@ const destinationError = (target: string, reason: "not-absolute" | "root"): Serv
     remediation: "Correct the `destination` feature configuration in the Landofile, then re-run.",
   });
 
-export const finalizeDraft = (draft: DraftServicePlan): ServicePlan | ServiceFeatureError => {
+export const finalizeDraft = (draft: DraftServicePlan): PreFinalizationServicePlan | ServiceFeatureError => {
   const featureIds = draft.featureIds ?? [];
   const dataTrees = finalizeStorageOwnership(draft.storageOwnership);
   if (dataTrees instanceof ServiceFeatureError) return dataTrees;
@@ -36,7 +33,7 @@ export const finalizeDraft = (draft: DraftServicePlan): ServicePlan | ServiceFea
           },
         };
 
-  const mounts: Array<ServicePlan["mounts"][number]> = [];
+  const mounts: Array<PreFinalizationServicePlan["mounts"][number]> = [];
   if (draft.appMount !== undefined) {
     const parsed = parseContainerDestination(draft.appMount.target);
     if (!parsed.ok) return destinationError(draft.appMount.target, parsed.reason);

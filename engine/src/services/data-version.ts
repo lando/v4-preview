@@ -19,10 +19,12 @@ export const dataVersionProcessWithExtraArgs = (
     ? { ...captured, command: appended.command }
     : captured;
 
-export const finalizeDataVersion = (
-  service: ServicePlan,
+export const finalizeDataVersion = <
+  S extends Pick<ServicePlan, "dataVersion" | "artifact" | "command" | "entrypoint" | "environment">,
+>(
+  service: S,
   process: DataVersionProcess | undefined,
-): ServicePlan => {
+): S => {
   if (service.dataVersion?.series === undefined) return service;
   if (
     process?.artifactRef !== undefined &&
@@ -33,5 +35,5 @@ export const finalizeDataVersion = (
   )
     return service;
   const { series: _series, ...dataVersion } = service.dataVersion;
-  return { ...service, dataVersion };
+  return { ...service, dataVersion } as S;
 };

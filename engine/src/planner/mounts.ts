@@ -14,7 +14,7 @@ import {
 } from "@lando/sdk/schema";
 import type { FileSystem } from "@lando/sdk/services";
 import { type Context, Effect } from "effect";
-import type { StorageOwnership } from "../services/draft.ts";
+import type { PreFinalizationServicePlan, StorageOwnership } from "../services/draft.ts";
 import { readStorageOwnership } from "../services/storage-ownership.ts";
 import type { MountAuthoringContext } from "./authored-mount-entry.ts";
 import {
@@ -29,14 +29,14 @@ import { type ShadowHostCheck, checkShadowHosts } from "./shadow-host-checks.ts"
 import { plannedContainerDestination } from "./storage.ts";
 
 /** Authored declarations replace every feature tier before duplicate validation. */
-export const prepareServiceMounts = (input: {
+export const prepareServiceMounts = <S extends PreFinalizationServicePlan>(input: {
   readonly context: MountAuthoringContext;
-  readonly servicePlan: ServicePlan;
+  readonly servicePlan: S;
   readonly normalizedConfig: ServiceConfig;
   readonly storage: ServiceConfig["storage"];
 }):
   | {
-      readonly servicePlan: ServicePlan;
+      readonly servicePlan: S;
       readonly storageByTarget: CompiledAuthoredMounts["storageByTarget"];
       readonly storageOwnership: StorageOwnership[];
     }
@@ -90,7 +90,7 @@ export const prepareServiceMounts = (input: {
           : mount,
       ),
       extensions: { ...service.extensions, [SERVICE_FEATURES_EXTENSION_KEY]: { ...extension, dataTrees } },
-    },
+    } as S,
   };
 };
 

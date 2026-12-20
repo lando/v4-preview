@@ -64,11 +64,21 @@ const composeSecurity = (
     features: [{ id: "lando.security", config, definition: securityFeature() }],
   });
 
+const complete = (plan: Effect.Success<ReturnType<typeof composeService>>): ServicePlan =>
+  ({
+    ...plan,
+    processUser:
+      plan.user !== undefined && plan.user.length > 0
+        ? { source: "user", user: plan.user }
+        : { source: "image" },
+  }) as ServicePlan;
+
 const composeSecurityPlan = (
   config: Readonly<Record<string, unknown>> = {},
   serviceType = "node:22",
   environment: Readonly<Record<string, string>> = {},
-): Promise<ServicePlan> => Effect.runPromise(composeSecurity(config, serviceType, environment));
+): Promise<ServicePlan> =>
+  Effect.runPromise(composeSecurity(config, serviceType, environment).pipe(Effect.map(complete)));
 
 const buildStepsFor = (plan: ServicePlan) =>
   Schema.decodeUnknownSync(FeatureExtension)(plan.extensions["@lando/core/service-features"]).buildSteps ??

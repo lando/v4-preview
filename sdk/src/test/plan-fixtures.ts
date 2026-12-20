@@ -55,6 +55,11 @@ export type ServicePlanFixtureOverrides = {
  * command, mounts, or other realization intent is supplied by default.
  */
 export const makeServicePlanFixture = (overrides: ServicePlanFixtureOverrides = {}): ServicePlan => {
+  const processUser =
+    overrides.processUser ??
+    (overrides.user !== undefined && overrides.user.length > 0
+      ? ({ source: "user", user: overrides.user } as const)
+      : ({ source: "image" } as const));
   const plan = {
     name: ServiceName.make("web"),
     type: "fixture",
@@ -68,6 +73,7 @@ export const makeServicePlanFixture = (overrides: ServicePlanFixtureOverrides = 
     metadata: fixtureMetadata(),
     extensions: {},
     ...overrides,
+    ...(overrides.processUser === undefined ? { processUser } : {}),
   };
   return validFixture("service plan", checkServicePlan(plan));
 };

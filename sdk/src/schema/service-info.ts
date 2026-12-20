@@ -6,7 +6,12 @@ import { HealthcheckPlan } from "./healthcheck-plan.ts";
 import { ListenerAuthority } from "./listener.ts";
 import { LogSourceStream } from "./log-source.ts";
 import { BindMountPlan } from "./mounts.ts";
-import { PortablePath, ProjectUserExplanation, ServiceProjectUser } from "./primitives.ts";
+import {
+  PortablePath,
+  ProjectUserExplanation,
+  ServiceProcessUser,
+  ServiceProjectUser,
+} from "./primitives.ts";
 import { ServiceConnection, ServiceState } from "./service-connection.ts";
 import { ServiceCreateConfig } from "./service-create-config.ts";
 import { ServiceInfoMount } from "./service-mount.ts";
@@ -206,6 +211,10 @@ export const ServiceInfo = Schema.Struct({
     description: "Selected artifact identity without build context, arguments, or inline source.",
   }),
   user: Schema.optionalKey(Schema.String).annotate({ description: "Planned container user." }),
+  processUser: Schema.optionalKey(ServiceProcessUser).annotate({
+    description:
+      "Main process identity Lando plans for the service: `project-user` or `user` with the account, or `image` when creation defers to the image's configured user, which Lando does not read.",
+  }),
   projectUser: Schema.optionalKey(ServiceProjectUser).annotate({
     description: "Realized project-user identity whose files belong to the host user.",
   }),

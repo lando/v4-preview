@@ -1,4 +1,5 @@
 import type { HealthcheckInput, HealthcheckPlan, ServiceConfig, ServicePlan } from "@lando/sdk/schema";
+import type { PreFinalizationServicePlan } from "../services/draft.ts";
 
 const mergeProbe = (authored: HealthcheckInput, existing?: HealthcheckPlan): HealthcheckPlan => {
   const base = {
@@ -37,7 +38,15 @@ const mergeProbe = (authored: HealthcheckInput, existing?: HealthcheckPlan): Hea
   };
 };
 
-export const applyAuthoredHealthcheck = (servicePlan: ServicePlan, service: ServiceConfig): ServicePlan => {
+export function applyAuthoredHealthcheck(servicePlan: ServicePlan, service: ServiceConfig): ServicePlan;
+export function applyAuthoredHealthcheck(
+  servicePlan: PreFinalizationServicePlan,
+  service: ServiceConfig,
+): PreFinalizationServicePlan;
+export function applyAuthoredHealthcheck(
+  servicePlan: PreFinalizationServicePlan,
+  service: ServiceConfig,
+): PreFinalizationServicePlan {
   if (service.healthcheck === undefined && service.readiness === undefined) return servicePlan;
   const healthcheck =
     service.healthcheck === undefined
@@ -53,5 +62,5 @@ export const applyAuthoredHealthcheck = (servicePlan: ServicePlan, service: Serv
           readiness: mergeProbe(service.readiness, readinessBase),
           readinessSource: "authored" as const,
         }),
-  };
-};
+  } as PreFinalizationServicePlan;
+}

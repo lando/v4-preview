@@ -32,8 +32,17 @@ const composeCerts = (config: Readonly<Record<string, unknown>> = {}, serviceNam
     features: [{ id: LANDO_CERTS_FEATURE_ID, config, definition: certsFeature() }],
   });
 
+const complete = (plan: Effect.Success<ReturnType<typeof composeService>>): ServicePlan =>
+  ({
+    ...plan,
+    processUser:
+      plan.user !== undefined && plan.user.length > 0
+        ? { source: "user", user: plan.user }
+        : { source: "image" },
+  }) as ServicePlan;
+
 const composeCertsPlan = (config: Readonly<Record<string, unknown>> = {}): Promise<ServicePlan> =>
-  Effect.runPromise(composeCerts(config));
+  Effect.runPromise(composeCerts(config).pipe(Effect.map(complete)));
 
 describe("lando.certs feature", () => {
   test("registers lando.certs at priority 1000", () => {

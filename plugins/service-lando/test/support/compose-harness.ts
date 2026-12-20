@@ -61,6 +61,15 @@ const composeFeatureFor = (
   definition: featureDefinitionFor(featureRef.id, featureOverrides),
 });
 
+const complete = (plan: Effect.Success<ReturnType<typeof composeService>>): ServicePlan =>
+  ({
+    ...plan,
+    processUser:
+      plan.user !== undefined && plan.user.length > 0
+        ? { source: "user", user: plan.user }
+        : { source: "image" },
+  }) as ServicePlan;
+
 export const composeServicePlan = async (args: ComposeServicePlanArgs): Promise<ServicePlan> => {
   const serviceName = args.serviceName ?? "web";
   const provider = args.provider ?? ProviderId.make("lando");
@@ -125,7 +134,7 @@ export const composeServicePlan = async (args: ComposeServicePlanArgs): Promise<
 
   if (resolution.connection !== undefined)
     assertConnectionProjections(resolution.connection, rawPlan.environment);
-  if (args.applyAuthoredWrappers === false) return rawPlan;
+  if (args.applyAuthoredWrappers === false) return complete(rawPlan);
   const appMountError = validateAuthoredAppMount(args.service, args.appRoot, serviceName);
   if (appMountError !== undefined) throw appMountError;
   const planned = prepareServiceMounts({
@@ -135,8 +144,10 @@ export const composeServicePlan = async (args: ComposeServicePlanArgs): Promise<
     storage: args.service.storage,
   });
   if (planned instanceof Error) throw planned;
-  return applyAuthoredHealthcheck(
-    { ...planned.servicePlan, mounts: orderMounts(planned.servicePlan.mounts) },
-    args.service,
+  return complete(
+    applyAuthoredHealthcheck(
+      { ...planned.servicePlan, mounts: orderMounts(planned.servicePlan.mounts) },
+      args.service,
+    ),
   );
 };
