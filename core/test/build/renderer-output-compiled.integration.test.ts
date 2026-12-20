@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { copyFile, mkdir, mkdtemp, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { stripAnsi } from "@lando/renderer/console-layout";
 import { StreamFrame } from "@lando/sdk/schema";
 import * as Schema from "effect/Schema";
 import { withFifoChild } from "../cli/stdio-file-status-support.ts";
@@ -23,16 +24,16 @@ describe.skipIf(suppliedBinary === undefined)("supplied compiled renderer output
   let app = "";
   let env: NodeJS.ProcessEnv = {};
 
-  const runPty = async (args: readonly string[], overrides: NodeJS.ProcessEnv) => {
+  const runPty = async (args: readonly string[], overrides: NodeJS.ProcessEnv, cwd = app, cols = 160) => {
     let output = "";
     const decoder = new TextDecoder();
     const child = Bun.spawn({
       cmd: [binary, ...args],
-      cwd: app,
+      cwd,
       env: { ...env, ...overrides },
       timeout: 15_000,
       terminal: {
-        cols: 160,
+        cols,
         rows: 30,
         data: (terminal, bytes) => {
           output += decoder.decode(bytes, { stream: true });
@@ -96,6 +97,40 @@ describe.skipIf(suppliedBinary === undefined)("supplied compiled renderer output
   afterAll(async () => {
     if (root !== "") await removeAcceptanceRoot(root);
   });
+
+  test.skipIf(windows)(
+    "shows mixed Landofile layers and the summary hint in a narrow terminal",
+    async () => {
+      const cwd = join(root, "layers");
+      await mkdir(cwd);
+      await writeFile(join(cwd, ".lando.dist.yml"), "name: layers\n");
+      const services = Array.from({ length: 30 }, (_, i) => `  web${i}:\n    image: nginx\n`).join("");
+      await writeFile(join(cwd, ".lando.yml"), `services:\n${services}`);
+      await writeFile(
+        join(cwd, ".lando.local.ts"),
+        'export default { services: { web0: { image: "alpine" } } };',
+      );
+      const consent = await runCaptured([binary, "app:trust", "--format=json"], cwd, env);
+      expect(consent.exitCode, consent.stderr + consent.stdout).toBe(0);
+      const panel = async (...args: string[]) =>
+        stripAnsi(await runPty(["app:config", ...args], { NO_COLOR: "1" }, cwd, 40));
+      const full = await panel();
+      const summary = await panel("--summary");
+      for (const output of [full, summary]) {
+        expect(output).toMatch(
+          /Layers\s*:\s*\.lando\.dist\.yml,[\s│]*\.lando\.yml,[\s│]*\.lando\.local\.ts/u,
+        );
+        expect(output).not.toContain(cwd);
+      }
+      expect(full).toContain("image: alpine");
+      expect(full).toContain("web29:");
+      expect(full).toContain("--summary or --path services.web");
+      expect(summary).toContain("web0, web1, web2 (+27 more)");
+      expect(summary).not.toContain("image:");
+      expect(summary.split("\n").length).toBeLessThan(12);
+    },
+    60_000,
+  );
 
   // Bun terminal spawning is POSIX-only, matching the compiled host-execution harness.
   describe.skipIf(windows)("POSIX PTY color policy", () => {
