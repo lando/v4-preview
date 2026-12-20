@@ -2,7 +2,7 @@
 import { resolve } from "node:path";
 import { Effect } from "effect";
 import { loadRecipeEncoder } from "../core/src/cli/commands/init-preparation.ts";
-import { renderRecipeFixture } from "../core/src/recipes/recipe-fixture.ts";
+import { RecipeFixtureError, renderRecipeFixture } from "../core/src/recipes/recipe-fixture.ts";
 import { discoverRecipeFixtureSpecs, recipeFixtureLandofilePath } from "./recipe-fixture-specs.ts";
 
 const REPO_ROOT = resolve(import.meta.dirname, "..");
@@ -26,9 +26,13 @@ if (import.meta.main) {
   try {
     process.stdout.write(`${JSON.stringify(await buildRecipeFixtures(REPO_ROOT), null, 2)}\n`);
   } catch (error) {
-    process.stderr.write(
-      `${error instanceof Error ? (error.stack ?? error.message) : JSON.stringify(error, null, 2)}\n`,
-    );
+    if (error instanceof RecipeFixtureError) {
+      process.stderr.write(`${error._tag}: ${error.message}\n${error.remediation}\n`);
+    } else {
+      process.stderr.write(
+        `${error instanceof Error ? (error.stack ?? error.message) : JSON.stringify(error, null, 2)}\n`,
+      );
+    }
     process.exitCode = 1;
   }
 }

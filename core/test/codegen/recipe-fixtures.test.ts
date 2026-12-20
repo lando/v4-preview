@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, readFile, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { parseLandofile } from "@lando/sdk/landofile";
 import { Effect, Schema } from "effect";
 import { buildRecipeFixtures } from "../../../scripts/build-recipe-fixtures.ts";
@@ -91,6 +91,36 @@ overlay:
     await withTempRoot(async (root) => {
       expect(await discoverRecipeFixtureSpecs(root)).toEqual([]);
       expect(await buildRecipeFixtures(root)).toEqual([]);
+    });
+  });
+
+  test("prints the fix to stderr when a spec names an unknown recipe", async () => {
+    await withTempRoot(async (root) => {
+      const repositoryRoot = resolve(import.meta.dirname, "../../..");
+      const script = "scripts/build-recipe-fixtures.ts";
+      const spec = "docs/guides/demo/fixtures/demo/recipe-fixture.yml";
+      await writeSpec(root, spec, "recipe: missing\nname: demo\n");
+      await mkdir(join(root, "scripts"));
+      await Promise.all([
+        copyFile(join(repositoryRoot, script), join(root, script)),
+        copyFile(
+          join(repositoryRoot, "scripts/recipe-fixture-specs.ts"),
+          join(root, "scripts/recipe-fixture-specs.ts"),
+        ),
+        symlink(join(repositoryRoot, "core"), join(root, "core"), "dir"),
+        symlink(join(repositoryRoot, "node_modules"), join(root, "node_modules"), "dir"),
+      ]);
+
+      const { exitCode, stderr } = Bun.spawnSync([process.execPath, "run", script], {
+        cwd: root,
+        stdout: "ignore",
+        stderr: "pipe",
+      });
+
+      expect(exitCode).toBe(1);
+      const [diagnostic, ...remediation] = stderr.toString().split(/\r?\n/u);
+      expect(diagnostic).toContain(spec);
+      expect(remediation.join("\n")).toMatch(/\blaravel\b/u);
     });
   });
 });

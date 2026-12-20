@@ -558,27 +558,22 @@ overlay:
       environment:
         APP_URL: "{{ services.appserver.url }}"
     worker:
-      command: php artisan queue:listen
+      command: !override php artisan queue:listen
 ```
 
 `recipe` names a bundled recipe, `name` is the app name for init, and
 `answers` maps option names to typed YAML values like the recipe's `--answer`
 flags. Omit `answers` when it is empty. `overlay` is a partial Landofile
 holding only the edits the guide tells readers to make after init; omit it
-when the fixture needs no edits. Codegen renders the recipe through the real
-init pipeline, merges the overlay with Landofile layer semantics (maps merge,
-scalars replace, lists replace except schema keyed lists), and writes the
-sibling `.lando.yml`. Use `!override` where the guide replaces an inherited
-value and `!reset` where it deletes a key, so the fixture matches the reader's
-edit rather than a layer merge.
+when the fixture needs no edits. The overlay follows Landofile layer semantics:
+maps merge, scalars replace, and lists replace except schema-keyed lists. Use
+`!override` to replace an inherited value and `!reset` to delete an inherited key.
 
 Run `bun run codegen` after editing a spec or a bundled recipe, commit the
 regenerated `.lando.yml`, then update the golden corpus and run the fixture
-selection from [Register a new fixture](#register-a-new-fixture). Never edit
-the generated `.lando.yml` by hand. `codegen:check` watches the sibling
-`.lando.yml` of every discovered spec. `<UseFixture>` omits
-`recipe-fixture.yml` when it copies the fixture, so the scenario workspace
-holds only what readers get.
+selection from [Register a new fixture](#register-a-new-fixture).
+`codegen:check` catches edits to the generated `.lando.yml`. `<UseFixture>`
+copies the Landofile but skips `recipe-fixture.yml`.
 
 ## Keep a code block and its fixture file identical
 

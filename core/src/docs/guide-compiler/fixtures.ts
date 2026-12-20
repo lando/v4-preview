@@ -1,4 +1,3 @@
-/** Fixture-root spec that derives the sibling `.lando.yml` from a bundled recipe. */
 export const RECIPE_FIXTURE_FILE_NAME = "recipe-fixture.yml";
 
 /** Static fixture roots in lookup order; a local name shadows its shared counterpart. */

@@ -21,13 +21,9 @@ const failureFor = async (content: string): Promise<RecipeFixtureError> => {
   const exit = await Effect.runPromiseExit(
     renderRecipeFixture({ specPath, content, repositoryRoot, encoder }),
   );
-  expect(exit._tag).toBe("Failure");
   if (Exit.isSuccess(exit)) throw new Error("Expected recipe fixture rendering to fail");
   const found = Cause.findErrorOption(exit.cause);
-  expect(Option.isSome(found)).toBe(true);
-  if (Option.isNone(found)) throw new Error("Expected a tagged RecipeFixtureError");
-  expect(found.value).toBeInstanceOf(RecipeFixtureError);
-  if (!(found.value instanceof RecipeFixtureError)) {
+  if (Option.isNone(found) || !(found.value instanceof RecipeFixtureError)) {
     throw new TypeError("Expected a tagged RecipeFixtureError");
   }
   return found.value;

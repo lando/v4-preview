@@ -12,13 +12,13 @@ import { resolveBundledRecipeSource } from "./bundled-resolution.ts";
 import { compileResolvedRecipe } from "./compiled-source.ts";
 import { prepareRecipeInit } from "./prepared-init.ts";
 
-export const RecipeFixtureSpec = Schema.Struct({
+const RecipeFixtureSpec = Schema.Struct({
   recipe: RecipeId,
   name: Schema.String.pipe(Schema.check(Schema.isMinLength(1))),
   answers: Schema.optionalKey(Schema.Record(Schema.String, RecipeOptionValue)),
   overlay: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
 });
-export type RecipeFixtureSpec = typeof RecipeFixtureSpec.Type;
+type RecipeFixtureSpec = typeof RecipeFixtureSpec.Type;
 
 export class RecipeFixtureError extends Schema.TaggedError<RecipeFixtureError>()("RecipeFixtureError", {
   specPath: Schema.String,
@@ -27,7 +27,7 @@ export class RecipeFixtureError extends Schema.TaggedError<RecipeFixtureError>()
   remediation: Schema.NonEmptyString.check(Schema.isPattern(/\S/u)),
 }) {}
 
-export interface RecipeFixtureRequest {
+interface RecipeFixtureRequest {
   readonly specPath: string;
   readonly content: string;
   readonly repositoryRoot: string;
@@ -75,11 +75,7 @@ const parseSpec = (request: RecipeFixtureRequest) =>
     ),
   );
 
-const renderLandofile = Effect.fnUntraced(function* (
-  request: RecipeFixtureRequest,
-  spec: RecipeFixtureSpec,
-  encoder: ConfigTranslatorShape,
-) {
+const renderLandofile = Effect.fnUntraced(function* (request: RecipeFixtureRequest, spec: RecipeFixtureSpec) {
   const resolution = yield* resolveBundledRecipeSource(BUNDLED_RECIPE_SOURCES, spec.recipe).pipe(
     mapFailures((error) =>
       specError(
@@ -98,7 +94,7 @@ const renderLandofile = Effect.fnUntraced(function* (
     appRoot: join(tmpdir(), `lando-recipe-fixture-${randomUUID()}`, spec.name),
     appName: spec.name,
     answers: spec.answers ?? {},
-    encoder,
+    encoder: request.encoder,
   }).pipe(mapFailures((error) => specError(request.specPath, "render", error.message, error.remediation)));
   if (prepared.status === "requires-input") {
     return yield* Effect.fail(
@@ -128,7 +124,7 @@ export const renderRecipeFixture = Effect.fn("RecipeFixture.render")(function* (
   request: RecipeFixtureRequest,
 ): Effect.fn.Return<string, RecipeFixtureError> {
   const spec = yield* parseSpec(request);
-  const baseText = yield* renderLandofile(request, spec, request.encoder);
+  const baseText = yield* renderLandofile(request, spec);
   const base = yield* parseLandofile({
     file: join(dirname(request.specPath), LANDOFILE_NAME),
     cwd: request.repositoryRoot,
