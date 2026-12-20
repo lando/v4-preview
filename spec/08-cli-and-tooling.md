@@ -1275,6 +1275,7 @@ The core `InteractionService` implementation layer requirements:
 - Require no network, provider, or plugin at bootstrap `minimal`.
 - Never echo secrets or place them in transcripts, logs, or errors.
 - Fail fast for missing non-interactive answers.
+- For line input, treat an unterminated final line as an answer, and treat end of input as a blank line once: a prompt that a blank line satisfies (a default, an optional prompt, an unbounded multiselect) takes that answer, and one that would ask again fails with `InteractionRequiredError` naming the prompt, without re-asking.
 - Route prompt chrome through `Renderer` when present and use only the declared no-renderer fallback carve-out.
 
 Interruption returns `InteractionCancelledError` after restoring terminal state. Dynamic choices resolve through their declared source; failures return `ChoicesUnavailableError` with interactive fallback. Mid-build prompting and an `Interaction` lifecycle scope are non-goals.
@@ -1283,9 +1284,9 @@ Tagged errors are `InteractionRequiredError` (`RecipeMissingAnswerError` alias),
 
 | Interaction `_tag` | Contract |
 |---|---|
-| `InteractionRequiredError` | No explicit/default answer; includes prompt and remediation |
+| `InteractionRequiredError` | No explicit/default answer in non-interactive mode, or input ended where a blank line would not answer the prompt; includes prompt and remediation |
 | `PromptValidationError` | Value violates `PromptValidate`; includes name, type, issue, remediation |
-| `InteractionCancelledError` | Ctrl+C or EOF after terminal restoration |
+| `InteractionCancelledError` | Prompt cancellation (such as Ctrl+C) after terminal restoration |
 | `ChoicesUnavailableError` | `choicesFrom` failed or returned no choices |
 | `InteractionUnavailableError` | Active implementation cannot satisfy request |
 

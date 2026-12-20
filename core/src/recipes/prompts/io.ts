@@ -46,8 +46,8 @@ export interface PromptReadOptions {
 
 /** Pluggable prompt I/O surface. */
 export interface PromptIO {
-  /** Read a single line of input (newline-stripped). */
-  readonly readLine: (options?: PromptReadOptions) => Promise<string>;
+  /** Read a newline-stripped line, or `undefined` when no input remains. */
+  readonly readLine: (options?: PromptReadOptions) => Promise<string | undefined>;
   /** Write to the user-visible prompt transcript on stderr. */
   readonly write: (chunk: PromptIOWriteChunk) => void | Promise<void>;
   /** Write to the diagnostic surface (stderr-equivalent) — validation messages, banners. */
@@ -62,12 +62,12 @@ export interface PromptIO {
  * in order, whichever reader asks it.
  */
 export interface PromptLineReader {
-  readonly readLine: (signal?: AbortSignal) => Promise<string>;
+  readonly readLine: (signal?: AbortSignal) => Promise<string | undefined>;
   /**
    * Read a line typed with echo off: Enter arrives as `\r`, backspace (0x7f / 0x08)
    * edits, and Ctrl-C (0x03) cancels with `PromptCancelledError`.
    */
-  readonly readSecretLine: (signal?: AbortSignal) => Promise<string>;
+  readonly readSecretLine: (signal?: AbortSignal) => Promise<string | undefined>;
 }
 
 type ReadableEndedStream = NodeJS.ReadableStream & { readonly readableEnded: boolean };
@@ -134,18 +134,18 @@ export const createLineReader = (stream: NodeJS.ReadableStream): PromptLineReade
     take: (input: string) => Taken | undefined,
     tail: (input: string) => string,
     signal?: AbortSignal,
-  ): Promise<string> => {
+  ): Promise<string | undefined> => {
     if (hasReadableEnded(stream) && stream.readableEnded) done = true;
     if (done) {
       stream.pause();
-      return Promise.resolve(tail(""));
+      return Promise.resolve(undefined);
     }
     if (signal?.aborted === true) {
       stream.pause();
       return Promise.reject(new PromptCancelledError("Prompt aborted."));
     }
 
-    return new Promise<string>((resolve, reject) => {
+    return new Promise<string | undefined>((resolve, reject) => {
       let buffer = "";
       let settled = false;
       const cleanup = (): void => {
@@ -171,7 +171,7 @@ export const createLineReader = (stream: NodeJS.ReadableStream): PromptLineReade
       const onEnd = (): void => {
         done = true;
         cleanup();
-        resolve(tail(buffer));
+        resolve(buffer === "" ? undefined : tail(buffer));
       };
       const onError = (cause: unknown): void => {
         cleanup();
@@ -236,7 +236,7 @@ export const createStdioPromptIO = (options: StdioPromptIOOptions = {}): PromptI
   const reader = options.lineReader ?? createLineReader(stdin);
   const isTTY = "isTTY" in stdin && stdin.isTTY === true && "isTTY" in stderr && stderr.isTTY === true;
 
-  const readLine = async (readOptions?: PromptReadOptions): Promise<string> => {
+  const readLine = async (readOptions?: PromptReadOptions): Promise<string | undefined> => {
     const secret = readOptions?.secret === true;
     if (!secret) {
       return reader.readLine(signal);
