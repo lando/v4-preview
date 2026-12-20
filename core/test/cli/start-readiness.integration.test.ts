@@ -2,12 +2,17 @@ import { expect, test } from "bun:test";
 import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { type Socket, createConnection, createServer } from "node:net";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { serviceContainerName } from "@lando/container-runtime/plan";
 import { openLandoRuntime } from "@lando/core";
 import { HostProviderOverride } from "@lando/engine/providers/host-provider";
 import { layerUnavailable } from "@lando/engine/subsystems/ssh/api";
 import { resolveLiveProviderSocket } from "@lando/engine/testing/live-provider-socket";
+import {
+  markTempRootDirectory,
+  retireTempRoots,
+  tempPodmanRootEnv,
+} from "@lando/engine/testing/temp-root-retirement";
 import { makePodmanApiClient } from "@lando/provider-podman";
 import type { App } from "@lando/sdk/app";
 import { ServiceNotReadyError, ServiceStartError } from "@lando/sdk/errors";
@@ -32,6 +37,7 @@ const web = ServiceName.make("web");
 const ExitedStartFailure = Schema.Struct({
   startFailure: Schema.Struct({ status: Schema.Literal("exited"), exitCode: Schema.Number }),
 });
+const sourceCliPath = resolve(import.meta.dirname, "../../bin/lando.ts");
 
 /** True when the HTTP request line is a container wait (Docker or libpod). */
 const isWaitRequestLine = (line: string): boolean => {
@@ -164,18 +170,45 @@ const withReadinessApp = async <E>(
   await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
-        const directory = yield* Effect.acquireRelease(
-          Effect.promise(() => mkdtemp(join(tmpdir(), "lando-readiness-"))),
-          (path) => Effect.promise(() => rm(path, { recursive: true, force: true })),
+        const owned = yield* Effect.acquireRelease(
+          Effect.promise(async () => {
+            const directory = await mkdtemp(join(tmpdir(), "lando-readiness-"));
+            try {
+              await markTempRootDirectory(directory);
+            } catch (cause) {
+              await rm(directory, { recursive: true, force: true });
+              throw cause;
+            }
+            const roots = tempPodmanRootEnv(directory, socketPath);
+            const env = {
+              ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("LANDO_"))),
+              ...roots,
+            };
+            return { directory, roots, env };
+          }),
+          ({ directory, env }) =>
+            Effect.promise(async () => {
+              const retirement = await retireTempRoots({
+                directory,
+                endpoint: socketPath,
+                env,
+                command: [process.execPath, sourceCliPath],
+              });
+              expect(
+                [...retirement.retained, ...retirement.failed],
+                JSON.stringify({ directory, endpoint: socketPath, ...retirement }),
+              ).toEqual([]);
+            }),
         );
-        const root = AbsolutePath.make(yield* Effect.promise(() => realpath(directory)));
+        const root = AbsolutePath.make(yield* Effect.promise(() => realpath(owned.directory)));
         const runtime = yield* openLandoRuntime({
           cwd: root,
           config: {
             defaultProviderId: podman,
-            userDataRoot: AbsolutePath.make(join(root, "data")),
-            userCacheRoot: AbsolutePath.make(join(root, "cache")),
-            userConfRoot: AbsolutePath.make(join(root, "conf")),
+            userDataRoot: AbsolutePath.make(owned.roots.LANDO_USER_DATA_ROOT),
+            userCacheRoot: AbsolutePath.make(owned.roots.LANDO_USER_CACHE_ROOT),
+            userConfRoot: AbsolutePath.make(owned.roots.LANDO_USER_CONF_ROOT),
+            systemPluginRoot: AbsolutePath.make(owned.roots.LANDO_SYSTEM_PLUGIN_ROOT),
           },
           projectHostApproval: () => true,
           plugins: {
