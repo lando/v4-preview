@@ -29,6 +29,40 @@ const record = (values: ReadonlyArray<string>) => {
 };
 
 describe("createAttributedPayload", () => {
+  const barrierRows: ReadonlyArray<{
+    readonly continuation: string;
+    readonly expected: Array<[Source, string]>;
+  }> = [
+    {
+      continuation: "secret\n",
+      expected: [
+        ["stdout", "M[redacted]"],
+        ["stderr", "\n"],
+      ],
+    },
+    {
+      continuation: "other\n",
+      expected: [
+        ["stdout", "M[redacted]"],
+        ["stderr", "other\n"],
+      ],
+    },
+  ];
+
+  test.each(barrierRows)(
+    "a barrier masks a held prefix at the source where it began and never releases it ($continuation)",
+    ({ continuation, expected }) => {
+      const { payload, transcript } = record(["split-secret"]);
+
+      payload.write("stdout", encoder.encode("Msplit-"));
+      payload.barrier();
+      payload.write("stderr", encoder.encode(continuation));
+      payload.flush();
+
+      expect(transcript()).toEqual(expected);
+    },
+  );
+
   test("masks a value split between sources and emits the sentinel where the match began", () => {
     const { payload, transcript } = record(["split-secret"]);
 

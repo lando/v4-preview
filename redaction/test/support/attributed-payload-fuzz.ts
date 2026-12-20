@@ -2,7 +2,7 @@ import { REDACTED } from "@lando/sdk/secrets";
 
 export type Source = "stdout" | "stderr";
 export type Write = { readonly source: Source; readonly bytes: Buffer };
-type Step = Write & { readonly keep: boolean };
+type Step = Write & { readonly barrierAfter: boolean; readonly keep: boolean };
 
 export const sentinel = Buffer.from(REDACTED);
 
@@ -17,7 +17,7 @@ const mulberry32 = (seed: number) => {
   };
 };
 
-export const generate = (seed: number) => {
+export const generate = (seed: number, barriers: boolean) => {
   const draw = mulberry32(seed);
   const substring = `S${draw(173)}雪!?🦋`;
   const token = `W${draw(191)}:${draw(193)}Ж`;
@@ -30,26 +30,31 @@ export const generate = (seed: number) => {
     const value = index % 2 === 0 ? substring : token;
     const before: Write = {
       source: source(),
-      // A whole token follows a raw separator.
-      bytes: Buffer.from([0xff, 65 + index, 33]),
+      // A whole token follows either a raw separator or an actual barrier after a nonboundary.
+      bytes: Buffer.from([0xff, 65 + index, barriers ? 120 : 33]),
     };
     const after: Write = { source: source(), bytes: Buffer.from(`!${index};`) };
-    steps.push({ ...before, keep: true });
+    steps.push({ ...before, keep: true, barrierAfter: barriers && value === token });
 
     const bytes = Buffer.from(value);
     let writer = source();
     singleWriteOracle.push(before, { source: writer, bytes: sentinel }, after);
     for (let offset = 0; offset < bytes.length; ) {
       const end = Math.min(offset + 1 + draw(4), bytes.length);
-      steps.push({ source: writer, bytes: bytes.subarray(offset, end), keep: false });
+      steps.push({
+        source: writer,
+        bytes: bytes.subarray(offset, end),
+        keep: false,
+        barrierAfter: barriers && (draw(4) === 0 || (index === 0 && offset === 0)),
+      });
       offset = end;
       writer = writer === "stderr" ? "stdout" : "stderr";
     }
-    steps.push({ ...after, keep: true });
+    steps.push({ ...after, keep: true, barrierAfter: barriers && draw(3) === 0 });
   }
 
   const context = `seed=${seed} values=${JSON.stringify(values)} steps(hex)=${JSON.stringify(
-    steps.map(({ source, bytes }) => [source, bytes.toString("hex")]),
+    steps.map(({ source, bytes, barrierAfter }) => [source, bytes.toString("hex"), barrierAfter]),
   )}`;
   return { values, steps, singleWriteOracle, context };
 };
