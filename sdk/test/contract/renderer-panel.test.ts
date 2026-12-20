@@ -40,9 +40,12 @@ const runPanel = (
 
 describe("Renderer panel contract suite", () => {
   test("isolated worker returns the final view after two render requests", async () => {
-    const result = await runPanel("status-ok", { renderDeadlineMs, contexts: [context, context] });
+    const result = await runPanel("status-ok", {
+      renderDeadlineMs,
+      contexts: [context, { ...context, size: { ...context.size, columns: 100 } }],
+    });
     expect(result.dropped, result.dropReason).toBe(false);
-    expect(result.lastGood?.[0]?.[0]?.text).toBe("ok:80x1:message.info");
+    expect(result.lastGood?.[0]?.[0]?.text).toBe("ok:100x1:message.info");
     expect(result.lastGood?.[0]?.[0]?.tone).toBe("success");
   }, 30_000);
 

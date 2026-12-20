@@ -23,7 +23,7 @@ export type RendererPanelContractObservations = {
   readonly renderMs: number;
   readonly lastGood: PanelView | undefined;
   readonly dropped: boolean;
-  /** Why a sequential render stopped before producing a view. */
+  /** Reason the harness dropped a sequential render. */
   readonly dropReason?: string;
   readonly coalesced: boolean;
 };
@@ -33,7 +33,7 @@ export type RendererPanelContractInput = {
   readonly modulePath: string;
   /** Manifest id that must match the module's exported id. */
   readonly manifestId: string;
-  /** Contexts to render after ready (in order). */
+  /** Decoded or wire-format contexts to render in order after the ready handshake. */
   readonly contexts: ReadonlyArray<RendererPanelContext | typeof RendererPanelContext.Encoded>;
   /** Test-scoped worker ready deadline override; defaults to 1000ms. */
   readonly readyDeadlineMs?: number;
