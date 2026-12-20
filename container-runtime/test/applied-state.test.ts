@@ -21,7 +21,7 @@ import {
 } from "@lando/sdk/schema";
 import type { StateBucket, StateWrite } from "@lando/sdk/services";
 import { AppPlanSanitizer } from "@lando/sdk/services";
-import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { makeAppPlanFixture, makeAppliedAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { makePluginStateStore } from "@lando/state-store/plugin";
 import { makeTestStateStore } from "@lando/state-store/testing";
 import { DateTime, Effect, Schema } from "effect";
@@ -68,6 +68,7 @@ const currentService = {
   provider: ProviderId.make("docker"),
   artifact: { kind: "ref" as const, ref: "nginx:1.27-alpine" },
   environment: {},
+  processUser: { source: "image" as const },
   mounts: [],
   endpoints: [],
   routes: [],
@@ -645,7 +646,7 @@ describe("applied plan records", () => {
       layout === "per-app"
         ? Schema.decodeUnknownSync(AppliedPlan)(raw)
         : Schema.decodeUnknownSync(AppliedPlans)(raw)[plan.id];
-    expect(APPLIED_STATE_VERSION).toBe(21);
+    expect(APPLIED_STATE_VERSION).toBe(22);
     expect(decoded).toEqual(Schema.decodeUnknownSync(AppliedAppPlan)(historicalWriterValue));
     expect(decoded).toEqual(record);
   });
@@ -827,4 +828,64 @@ test("reads a historical both route and absent backend TLS intent", () => {
   expect(decoded.routes[0]).toMatchObject({ scheme: "both", backend: { port: 80 } });
   expect(decoded.routes[0]?.backend.tls).toBeUndefined();
   expect(decoded.services[ServiceName.make("web")]?.routes).toEqual([{ index: 0 }]);
+});
+
+describe("applied state v22 process user migration", () => {
+  const migratedProcessUsers = [
+    [
+      "numeric image-renumber project user",
+      {
+        user: "root",
+        projectUser: { name: "1000", uid: 1000, gid: 1000 },
+        extensions: { "@lando/core/project-user-mapping": "image-renumber" },
+      },
+      { source: "project-user", user: "1000:1000" },
+    ],
+    ["non-empty user", { user: "app" }, { source: "user", user: "app" }],
+    ["image default", {}, { source: "image" }],
+  ] as const;
+
+  test.each(migratedProcessUsers)(
+    "projects %s from the old record precedence in both layouts",
+    async (_label, fields, expected) => {
+      // Given a pre-v22 plan with no processUser field.
+      const source = makeAppliedAppPlanFixture({
+        id: AppId.make("legacy-process-user"),
+        name: "Legacy Process User",
+        slug: "legacy-process-user",
+        root: AbsolutePath.make("/tmp/legacy-process-user"),
+        provider: ProviderId.make("docker"),
+        services: {
+          [ServiceName.make("web")]: makeServicePlanFixture({
+            name: ServiceName.make("web"),
+            processUser: { source: "image" },
+            ...fields,
+          }),
+        },
+        primaryService: ServiceName.make("web"),
+      });
+      const encoded = Schema.encodeSync(AppliedAppPlan)(source) as Record<string, unknown>;
+      const rawServices = encoded.services as Record<string, Record<string, unknown>>;
+      const raw: Record<string, unknown> = {
+        ...encoded,
+        services: Object.fromEntries(
+          Object.entries(rawServices).map(([name, value]) => {
+            const { processUser: _processUser, ...rest } = value;
+            return [name, rest];
+          }),
+        ),
+      };
+      const before = JSON.stringify(raw);
+
+      // When each layout migrates its v21 record.
+      const perApp = migrateAppliedPlan(raw, 21);
+      const record = migrateAppliedPlansRecordWithCoordinate({ [source.id]: raw }, 21);
+
+      // Then the historical decision survives strict decode and the raw record is untouched.
+      expect(perApp?.services[ServiceName.make("web")]?.processUser).toEqual(expected);
+      if (typeof record === "string") throw new Error("record layout did not migrate");
+      expect(record[source.id]?.services[ServiceName.make("web")]?.processUser).toEqual(expected);
+      expect(JSON.stringify(raw)).toBe(before);
+    },
+  );
 });

@@ -77,6 +77,7 @@ const appPlanFixture: CurrentExecutableAppPlan = {
       type: "nginx",
       provider: ProviderId.make("lando"),
       environment: {},
+      processUser: { source: "image" },
       mounts: [],
       endpoints: [],
       plannedPort: PortNumber.make(80),
