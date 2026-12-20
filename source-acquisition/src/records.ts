@@ -95,7 +95,7 @@ export const sourceRecords = (state: StateStoreShape) => ({
       .open({
         root: "userCache",
         namespace: "sources",
-        key: `npm-${sha256Hex(`${registry}\0${name}@${version}`)}`,
+        key: `npm-${sha256Hex(`${registry}\0${name}\0${version}`)}`,
         schema: Schema.NullOr(NpmIndexRecord),
         default: null,
         version: 1,

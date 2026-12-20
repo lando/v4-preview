@@ -49,7 +49,8 @@ export const commentPrefix = (format: FileFormat): string | null => {
   }
 };
 
-const ensureTrailingNewline = (text: string): string => (text.endsWith("\n") ? text : `${text}\n`);
+const ensureTrailingNewline = (text: string): string =>
+  text.endsWith("\n") ? text : `${text}${text.includes("\r\n") ? "\r\n" : "\n"}`;
 
 const markerLineIndex = (format: FileFormat, lines: ReadonlyArray<string>): number => {
   if (format === "text" && lines[0] === "---") {
@@ -101,13 +102,32 @@ export const composeFileContent = (
     ...(meta?.owner === undefined ? {} : { owner: meta.owner }),
     ...(digest === undefined ? {} : { sha256: digest }),
   });
-  const lines = normalized.split(/\r?\n/u);
-  const index = markerLineIndex(format, lines);
-  if (index > 0) {
-    lines.splice(index, 0, header);
-    return lines.join("\n");
-  }
-  return `${header}\n${normalized}`;
+  // Insert the marker without rewriting the body's line endings, so adopting
+  // a CRLF file returns its exact original bytes (#3077).
+  const spans = lineSpans(normalized);
+  const index = markerLineIndex(
+    format,
+    spans.map((line) => line.text),
+  );
+  const target = spans[index];
+  const last = spans[spans.length - 1];
+  const endingSource = target ?? last;
+  const ending =
+    endingSource !== undefined && normalized.slice(endingSource.start, endingSource.end).endsWith("\r\n")
+      ? "\r\n"
+      : "\n";
+  // Index past the last span is frontmatter-only text: append after it.
+  // No non-blank line at all: prepend, after any BOM so it stays first.
+  const bom = normalized.startsWith("\uFEFF") ? 1 : 0;
+  const offset =
+    target === undefined
+      ? index >= spans.length
+        ? normalized.length
+        : bom
+      : target.start === 0
+        ? bom
+        : target.start;
+  return `${normalized.slice(0, offset)}${header}${ending}${normalized.slice(offset)}`;
 };
 
 export const canCarryFileMarker = (format: FileFormat, content: string): boolean =>

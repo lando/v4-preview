@@ -987,6 +987,7 @@ describe("update signed manifest", () => {
       platform: "windows-x64",
     });
 
+    let stagedBinaryPath = "";
     const failure = await failureValue(
       runUpdate({
         channel: "stable",
@@ -1000,8 +1001,10 @@ describe("update signed manifest", () => {
           platform: "win32",
           execve: () => Effect.void,
           arch: "x64",
-          replaceWindows: () =>
-            Effect.fail(new Error("CreateProcess failed for C:\\Users\\Alice\\lando.exe")),
+          replaceWindows: (input) => {
+            stagedBinaryPath = input.stagedBinaryPath;
+            return Effect.fail(new Error("CreateProcess failed for C:\\Users\\Alice\\lando.exe"));
+          },
         },
         updateStatePath: join(root, "state.json"),
         verifyChecksumSignature: checksumVerifierFor(),
@@ -1024,6 +1027,12 @@ describe("update signed manifest", () => {
       expect(report.remediation).toContain(executablePath);
     }
     expect(await readFile(executablePath, "utf8")).toBe("old-binary");
+    // The manual fallback names the staged binary, so it must still exist (#2096).
+    expect(stagedBinaryPath).not.toBe("");
+    expect(await readFile(stagedBinaryPath, "utf8")).toBe("new-windows-binary");
+    if (failure instanceof UpdatePermissionError) {
+      expect(failure.remediation).toContain(stagedBinaryPath);
+    }
   });
 
   test("Windows batch delegates every replacement to the locked helper and honors failure", () => {

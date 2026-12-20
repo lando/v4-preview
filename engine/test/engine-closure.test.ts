@@ -21,7 +21,6 @@ const runtimeBrainDirectories = [
   "lifecycle",
   "logging",
   "operations",
-  "platform",
   "plugins",
   "providers",
   "runtime",
@@ -165,11 +164,7 @@ describe("Engine closure", () => {
         files.map(async (file) => {
           const source = await Bun.file(file).text();
           const relativePath = relative(engineSourceRoot, file).replaceAll("\\", "/");
-          const patterns = [
-            ...hostShellOwnershipPatterns,
-            ...processEntryOwnershipPatterns,
-            ...(relativePath === "platform/tty.ts" ? [] : [/\.isTTY\b/u]),
-          ];
+          const patterns = [...hostShellOwnershipPatterns, ...processEntryOwnershipPatterns, /\.isTTY\b/u];
           return patterns.flatMap((pattern) =>
             pattern.test(source) ? [`${relativePath} -> ${pattern.source}`] : [],
           );
