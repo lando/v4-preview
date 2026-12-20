@@ -465,23 +465,22 @@ const runTemplate = Effect.fn("Template.create")(function* (
     [root, ...children.values()],
     operation === "validate" || flags["dry-run"] !== true,
   );
-  const refresh = yield* Effect.serviceOption(PluginGraphRefresh);
-  const [firstMissing] = missing;
-  if (
-    firstMissing !== undefined &&
-    (dryRun ||
+  const installedPlugins = yield* Effect.gen(function* () {
+    const [first] = missing;
+    if (first === undefined) return [];
+    const refresh = yield* Effect.serviceOption(PluginGraphRefresh);
+    if (
+      dryRun ||
       !nativePrompt ||
       options.mode === "non-interactive" ||
       options.yes ||
       flags.trust === true ||
       Option.isNone(refresh) ||
-      !(yield* (yield* InteractionService).isInteractive))
-  )
-    return yield* missingPlugin(firstMissing);
-  const installedPlugins =
-    firstMissing === undefined || Option.isNone(refresh)
-      ? []
-      : yield* installTemplatePlugins(missing, refresh.value);
+      !(yield* (yield* InteractionService).isInteractive)
+    )
+      return yield* missingPlugin(first);
+    return yield* installTemplatePlugins(missing, refresh.value);
+  });
   const backups = yield* Effect.gen(function* () {
     if (dryRun) return [];
     if (!withExportCheckpoint)
