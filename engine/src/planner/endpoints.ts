@@ -56,7 +56,7 @@ import { applyServiceHome, homeIntentForArtifact } from "./home.ts";
 import { withLocalCaTrust } from "./local-ca-trust.ts";
 import { deriveMountOverlays, prepareServiceMounts, realizeServiceMounts } from "./mounts.ts";
 import { encodeServicePlan } from "./plan-decode.ts";
-import { resolveServiceProcessUser } from "./process-user.ts";
+import { isAuthoredProcess, resolveServiceProcessUser } from "./process-user.ts";
 import {
   type ResolvedProjectUser,
   projectUserRenumberStep,
@@ -234,6 +234,7 @@ export const finalizeServices = Effect.fn("AppPlanner.finalizeServices")(functio
       composedUser: draft.user,
       numericCreateSubstitution: projectUserResolution.numericCreateSubstitution,
       projectUser: projectUserResolution.projectUser,
+      authoredProcess: isAuthoredProcess({ draft, authoredCommand: entry.authoredCommand, derivedFrom, clonedFrom }),
     });
     const projectUserFields = {
       processUser,
