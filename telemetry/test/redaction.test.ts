@@ -94,7 +94,7 @@ describe("redactTelemetryData", () => {
   test("allows only bounded template completion fields", () => {
     const out = redactTelemetryData("template-completion", {
       sourceKind: "git",
-      stepKinds: ["synthetic command", "/fixture/source"],
+      stepKinds: ["files", "lando", "synthetic command", "/fixture/source"],
       outcome: "failure",
       templateId: "drupal-module",
       locator: "file:///fixture/source",
@@ -109,11 +109,18 @@ describe("redactTelemetryData", () => {
     expect(
       redactTelemetryData("template-completion", {
         sourceKind: "bundled",
-        stepKinds: [],
+        stepKinds: ["lando", "files", "lando", "run", "/fixture/source", { kind: "files" }],
         outcome: "success",
         templateId: "external-fixture",
       }),
-    ).toEqual({ sourceKind: "bundled", stepKinds: [], outcome: "success" });
+    ).toEqual({ sourceKind: "bundled", stepKinds: ["files", "lando"], outcome: "success" });
+    expect(
+      redactTelemetryData("template-completion", {
+        sourceKind: "local",
+        stepKinds: "files",
+        outcome: "success",
+      }),
+    ).toEqual({ sourceKind: "local", outcome: "success" });
   });
 
   test("allowlists update-outcome to inventory fields and drops everything else", () => {

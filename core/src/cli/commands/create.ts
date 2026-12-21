@@ -363,6 +363,7 @@ export const createGitProject = Effect.fn("Template.createGit")(function* (input
   yield* observeTemplatePublication(
     { sourceKind },
     publish(target.root, prepared, verifyGitDestination(target)),
+    prepared.length === 0 ? [] : ["files"],
   );
   return { ...common, status: "created" as const, consent, files };
 });

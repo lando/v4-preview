@@ -7,6 +7,7 @@ import {
   TELEMETRY_EVENT_FIELD_NAMES,
   type TEMPLATE_COMPLETION_OUTCOMES,
   type TEMPLATE_COMPLETION_SOURCES,
+  type TEMPLATE_COMPLETION_STEP_KINDS,
 } from "./inventory.ts";
 
 export const UPDATE_OUTCOMES = [
@@ -90,10 +91,13 @@ export type TemplatePublicationSource =
   | { readonly sourceKind: "bundled"; readonly templateId: string }
   | { readonly sourceKind: Exclude<TemplateSourceKind, "bundled"> };
 
+export type TemplatePublicationStepKind = (typeof TEMPLATE_COMPLETION_STEP_KINDS)[number];
+
 export const recordTemplateCompletionTelemetry = (
   telemetry: typeof Telemetry.Service,
   source: TemplatePublicationSource,
   outcome: (typeof TEMPLATE_COMPLETION_OUTCOMES)[number],
+  stepKinds: readonly TemplatePublicationStepKind[],
 ): Effect.Effect<void, never> => {
   if (!telemetry.enabled) return Effect.void;
   const templateId =
@@ -102,7 +106,7 @@ export const recordTemplateCompletionTelemetry = (
       : undefined;
   return telemetry.record("template-completion", {
     sourceKind: source.sourceKind,
-    stepKinds: [],
+    stepKinds,
     outcome,
     ...(templateId === undefined ? {} : { templateId }),
   });

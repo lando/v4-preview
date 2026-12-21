@@ -36,15 +36,10 @@ test("native create sends only coarse completion data through the opted-in trans
     await mkdir(conf);
     await mkdir(join(root, "fixture", "files"), { recursive: true });
     // A local template can use a packaged ID, but that does not make it bundled.
-    await writeFile(
-      join(root, "fixture", "template.yml"),
-      [
-        "id: drupal-module",
-        "title: Synthetic local title",
-        "description: Synthetic local description",
-        "version: 1.0.0",
-      ].join("\n"),
-    );
+    const manifest = join(root, "fixture", "template.yml");
+    const metadata =
+      "id: drupal-module\ntitle: Synthetic local title\ndescription: Synthetic local description\nversion: 1.0.0\n";
+    await writeFile(manifest, metadata);
     await writeFile(join(root, "fixture", "files", "private-seed.txt"), "synthetic fixture content");
     const run = async (enabled: boolean, ...argv: string[]) => {
       await writeFile(join(conf, "config.yml"), `telemetry:\n  enabled: ${enabled}\n`);
@@ -79,13 +74,49 @@ test("native create sends only coarse completion data through the opted-in trans
       "synthetic fixture content",
     );
     await run(true, "create", "drupal-module", "bundled-result", "--answer", "project=synthetic_answer");
+    await writeFile(manifest, `${metadata}lando:\n  fragment:\n    agentEnv: false\n`);
+    await run(true, "create", "./fixture", "composed-result");
+    expect(await readFile(join(root, "composed-result", ".lando", "composed-result.yml"), "utf8")).toBe(
+      "agentEnv: false\n",
+    );
+    expect(await readFile(join(root, "composed-result", "private-seed.txt"), "utf8")).toBe(
+      "synthetic fixture content",
+    );
+    const skippedFiles = 'steps:\n  - files: {}\n    when: "{{ false }}"\n';
+    await writeFile(manifest, `${metadata}${skippedFiles}lando:\n  fragment:\n    agentEnv: false\n`);
+    await run(true, "create", "./fixture", "fragment-result");
+    expect(await readFile(join(root, "fragment-result", ".lando", "fragment-result.yml"), "utf8")).toBe(
+      "agentEnv: false\n",
+    );
+    expect(await Bun.file(join(root, "fragment-result", "private-seed.txt")).exists()).toBe(false);
+    await writeFile(manifest, `${metadata}${skippedFiles}`);
+    await run(true, "create", "./fixture", "no-op-result");
+    expect(await Bun.file(join(root, "no-op-result", "private-seed.txt")).exists()).toBe(false);
     expect(records).toEqual([
-      { event: "template-completion", data: { sourceKind: "local", stepKinds: [], outcome: "success" } },
       {
         event: "template-completion",
-        data: { sourceKind: "bundled", stepKinds: [], outcome: "success", templateId: "drupal-module" },
+        data: { sourceKind: "local", stepKinds: ["files"], outcome: "success" },
       },
+      {
+        event: "template-completion",
+        data: {
+          sourceKind: "bundled",
+          stepKinds: ["files"],
+          outcome: "success",
+          templateId: "drupal-module",
+        },
+      },
+      {
+        event: "template-completion",
+        data: { sourceKind: "local", stepKinds: ["files", "lando"], outcome: "success" },
+      },
+      {
+        event: "template-completion",
+        data: { sourceKind: "local", stepKinds: ["lando"], outcome: "success" },
+      },
+      { event: "template-completion", data: { sourceKind: "local", stepKinds: [], outcome: "success" } },
     ]);
+    await writeFile(manifest, metadata);
     records.length = 0;
     transport.mockClear();
     await run(false, "create", "./fixture", "disabled-result");
@@ -104,7 +135,7 @@ test("a failed publication retains its error and records only the coarse outcome
   const { records, sinks } = captureSink();
   const error = new Error("synthetic path and content details");
   const exit = await Effect.runPromise(
-    observeTemplatePublication({ sourceKind: "git" }, Effect.fail(error)).pipe(
+    observeTemplatePublication({ sourceKind: "git" }, Effect.fail(error), ["files"]).pipe(
       Effect.provide(TelemetryLayer.layer(true).pipe(Layer.provide(sinks))),
       Effect.exit,
     ),
@@ -121,7 +152,9 @@ test("an interrupted publication preserves interruption and reports one terminal
     Effect.gen(function* () {
       const entered = yield* Deferred.make<void>();
       const publish = Deferred.succeed(entered, undefined).pipe(Effect.andThen(Effect.never));
-      const fiber = yield* Effect.forkChild(observeTemplatePublication({ sourceKind: "index" }, publish));
+      const fiber = yield* Effect.forkChild(
+        observeTemplatePublication({ sourceKind: "index" }, publish, ["files"]),
+      );
       yield* Deferred.await(entered);
       yield* Fiber.interrupt(fiber);
       return yield* Fiber.await(fiber);
@@ -153,6 +186,7 @@ test("publication returns before a captured sink is released", async () => {
         const result = yield* observeTemplatePublication(
           { sourceKind: "local" },
           Effect.succeed(publication),
+          ["files"],
         );
         expect(result).toBe(publication);
         yield* Deferred.await(started);

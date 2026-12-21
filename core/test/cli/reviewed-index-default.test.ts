@@ -141,7 +141,7 @@ test("default reviewed index admits only pinned files and preserves source prece
     const directEnd = { ...acquired, sourceKind: "git" };
     await run(0, "create", input, "direct-approved", "--yes");
     assert.deepEqual(completionRecords, [
-      { event: "template-completion", data: { sourceKind: "git", stepKinds: [], outcome: "success" } },
+      { event: "template-completion", data: { sourceKind: "git", stepKinds: ["files"], outcome: "success" } },
     ]);
     assertLifecycle([directStart, directEnd]);
     for (const file of ["README.md", "index.html", "styles.css"]) {
@@ -246,7 +246,10 @@ test("default reviewed index admits only pinned files and preserves source prece
     assert.equal(described.result.source.kind, "index");
     const applied = await run(0, "create", "index:static-site", "online", "--yes");
     assert.deepEqual(completionRecords, [
-      { event: "template-completion", data: { sourceKind: "index", stepKinds: [], outcome: "success" } },
+      {
+        event: "template-completion",
+        data: { sourceKind: "index", stepKinds: ["files"], outcome: "success" },
+      },
     ]);
     assertLifecycle([acquisition, acquired]);
     assert.equal(applied.result.source.kind, "index");

@@ -30,8 +30,8 @@ describe("telemetry event inventory source of truth", () => {
         expect(field.name.length).toBeGreaterThan(0);
         expect(field.description.length).toBeGreaterThan(0);
         if (name === "template-completion" && field.name === "stepKinds") {
-          expect(field.type).toBe("[]");
-          expect(field.allowedValues).toEqual([]);
+          expect(field.type).toBe("string[]");
+          expect(field.allowedValues).toEqual(["files", "lando"]);
         } else {
           expect(field.type).toBe("string");
           if (field.allowedValues !== undefined) expect(field.allowedValues.length).toBeGreaterThan(0);

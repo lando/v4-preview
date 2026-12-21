@@ -544,6 +544,15 @@ const runTemplate = Effect.fn("Template.create")(function* (
         ? observeTemplatePublication(
             template.kind === "bundled" ? { sourceKind: "bundled", templateId: id } : { sourceKind: "local" },
             publication,
+            // Recovery and export checkpoints do not attest writes by this invocation.
+            plugin !== undefined || withExportCheckpoint
+              ? []
+              : [
+                  ...(ordinary.hasFileOutputs ? (["files"] as const) : []),
+                  ...(outputs.some(({ landoOrigin }) => landoOrigin === "fragment")
+                    ? (["lando"] as const)
+                    : []),
+                ],
           )
         : publication;
   return {

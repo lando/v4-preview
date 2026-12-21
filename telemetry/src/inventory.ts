@@ -10,7 +10,7 @@
  * `events.ts`, the gate script, and tests, but not by the first-byte CLI path.
  */
 
-export type TelemetryFieldType = "string" | "[]";
+export type TelemetryFieldType = "string" | "string[]";
 
 export const TEMPLATE_COMPLETION_SOURCES = [
   "bundled",
@@ -21,6 +21,7 @@ export const TEMPLATE_COMPLETION_SOURCES = [
   "plugin",
   "index",
 ] as const;
+export const TEMPLATE_COMPLETION_STEP_KINDS = ["files", "lando"] as const;
 export const TEMPLATE_COMPLETION_OUTCOMES = ["success", "failure", "interrupted"] as const;
 // Privacy allowlist for packaged templates, reviewed separately from external catalogs.
 export const BUNDLED_TELEMETRY_TEMPLATE_IDS = ["drupal-module", "hugo", "mean", "plugin"] as const;
@@ -182,9 +183,10 @@ export const TELEMETRY_EVENTS = {
       },
       {
         name: "stepKinds",
-        type: "[]",
-        allowedValues: [],
-        description: "Kinds of executed runtime steps. Empty for data-only publication.",
+        type: "string[]",
+        allowedValues: TEMPLATE_COMPLETION_STEP_KINDS,
+        description:
+          "Kinds of writes confirmed by this publication: files and Lando fragments. Empty when none are confirmed.",
       },
       {
         name: "outcome",
