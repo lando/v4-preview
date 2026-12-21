@@ -64,8 +64,10 @@ const GcEnvelope = Schema.fromJsonString(
               outcome: Schema.String,
             }),
           ),
+          reason: Schema.optionalKey(Schema.String),
         }),
       ),
+      unmatchedApprovals: Schema.optionalKey(Schema.Array(Schema.String)),
     }),
   }),
 );
@@ -120,8 +122,11 @@ const cliEnv = (roots: Roots): Record<string, string> => ({
   LANDO_PROVIDER: "lando",
 });
 
+const landoRun = async (roots: Roots, cwd: string, args: readonly string[], timeout = 120_000) =>
+  spawnText([binary, ...args, "--format=json"], cwd, cliEnv(roots), timeout);
+
 const lando = async (roots: Roots, cwd: string, args: readonly string[], timeout = 120_000) => {
-  const result = await spawnText([binary, ...args, "--format=json"], cwd, cliEnv(roots), timeout);
+  const result = await landoRun(roots, cwd, args, timeout);
   expect(result.exitCode, JSON.stringify({ args, ...result })).toBe(0);
   return result.stdout.trim().split("\n").at(-1) ?? "";
 };
@@ -199,22 +204,28 @@ test.skipIf(prerequisite !== undefined && process.env.LANDO_GUIDE_E2E !== "1")(
       const parentDir = join(buildDir, "parent");
       const leafDir = join(buildDir, "leaf");
       const memberDir = join(buildDir, "member");
+      const taggedDir = join(buildDir, "tagged");
       const parentTag = `chain-parent-${suffix}`;
       const leafTag = `chain-leaf-${suffix}`;
       const memberTag = `manifest-member-${suffix}`;
+      const taggedTag = `tagged-survivor-${suffix}`;
       const manifestName = `manifest-list-${suffix}`;
       await mkdir(parentDir, { recursive: true });
       await mkdir(leafDir, { recursive: true });
       await mkdir(memberDir, { recursive: true });
+      await mkdir(taggedDir, { recursive: true });
       await writeFile(join(parentDir, "payload"), "parent\n");
       await writeFile(join(parentDir, "Dockerfile"), "FROM scratch\nCOPY payload /parent\n");
       await writeFile(join(leafDir, "payload"), "leaf\n");
       await writeFile(join(leafDir, "Dockerfile"), `FROM ${parentTag}\nCOPY payload /leaf\n`);
       await writeFile(join(memberDir, "payload"), "member\n");
       await writeFile(join(memberDir, "Dockerfile"), "FROM scratch\nCOPY payload /member\n");
+      await writeFile(join(taggedDir, "payload"), "tagged\n");
+      await writeFile(join(taggedDir, "Dockerfile"), "FROM scratch\nCOPY payload /tagged\n");
       await podman(podmanBin, socket, scratch, ["build", "-t", parentTag, parentDir]);
       await podman(podmanBin, socket, scratch, ["build", "-t", leafTag, leafDir]);
       await podman(podmanBin, socket, scratch, ["build", "-t", memberTag, memberDir]);
+      await podman(podmanBin, socket, scratch, ["build", "-t", taggedTag, taggedDir]);
       const parentId = await podman(podmanBin, socket, scratch, [
         "image",
         "inspect",
@@ -235,6 +246,13 @@ test.skipIf(prerequisite !== undefined && process.env.LANDO_GUIDE_E2E !== "1")(
         "--format",
         "{{.Id}}",
         memberTag,
+      ]);
+      const taggedId = await podman(podmanBin, socket, scratch, [
+        "image",
+        "inspect",
+        "--format",
+        "{{.Id}}",
+        taggedTag,
       ]);
 
       await podman(podmanBin, socket, scratch, ["manifest", "create", manifestName, memberTag]);
@@ -287,19 +305,80 @@ test.skipIf(prerequisite !== undefined && process.env.LANDO_GUIDE_E2E !== "1")(
       expect(itemIds).toContain(`untagged-image:${bareId(parentId)}`);
       expect(itemIds).not.toContain(`anonymous-volume:${namedVolume}`);
       expect(itemIds).not.toContain(`untagged-image:${bareId(memberId)}`);
+      expect(itemIds).not.toContain(`untagged-image:${bareId(taggedId)}`);
       expect(row.reportOnlyVolumes).toContain(namedVolume);
       expect(row.approval).toMatch(/^v1:[0-9a-f]{32}$/u);
       const approval = row.approval;
       if (approval === undefined) throw new Error("Expected a private runtime storage approval token");
 
+      const missing = Schema.decodeUnknownSync(GcEnvelope)(
+        await lando(roots, scratch, ["apps:gc", "--prune", "--yes"], 300_000),
+      );
+      expect(missing.result.runtimeStorageOutcomes).toEqual([]);
+      expect((await runPodman(podmanBin, socket, scratch, ["image", "exists", leafId])).exitCode).toBe(0);
+      expect((await runPodman(podmanBin, socket, scratch, ["image", "exists", parentId])).exitCode).toBe(0);
+      expect(
+        (await runPodman(podmanBin, socket, scratch, ["volume", "exists", anonymousVolume])).exitCode,
+      ).toBe(0);
+
+      const staleHolder = `stale-holder-${suffix}`;
+      await podman(podmanBin, socket, scratch, [
+        "create",
+        "--name",
+        staleHolder,
+        "--volume",
+        `/stale-${suffix}`,
+        taggedId,
+      ]);
+      await podman(podmanBin, socket, scratch, ["rm", "--force", "--time", "0", staleHolder]);
+      const staleVolumes = await apiGet(
+        VolumeList,
+        socket,
+        scratch,
+        `/libpod/volumes/json?filters=${encodeURIComponent(JSON.stringify({ dangling: ["true"] }))}`,
+      );
+      const staleRows: readonly (typeof VolumeRow.Type)[] =
+        "Volumes" in staleVolumes ? (staleVolumes.Volumes ?? []) : staleVolumes;
+      const staleVolume = staleRows.find(
+        (candidate) => candidate.Anonymous === true && candidate.Name !== anonymousVolume,
+      )?.Name;
+      if (staleVolume === undefined) throw new Error("Expected a new dangling anonymous volume");
+
+      const staleRun = await landoRun(roots, scratch, ["apps:gc", "--prune", "--approve", approval], 300_000);
+      expect(staleRun.exitCode).not.toBe(0);
+      const stale = Schema.decodeUnknownSync(GcEnvelope)(staleRun.stdout.trim().split("\n").at(-1) ?? "");
+      expect(stale.result.runtimeStorageOutcomes).toEqual([]);
+      expect(stale.result.unmatchedApprovals).toContain(approval);
+      expect((await runPodman(podmanBin, socket, scratch, ["image", "exists", leafId])).exitCode).toBe(0);
+      expect((await runPodman(podmanBin, socket, scratch, ["image", "exists", parentId])).exitCode).toBe(0);
+      expect(
+        (await runPodman(podmanBin, socket, scratch, ["volume", "exists", anonymousVolume])).exitCode,
+      ).toBe(0);
+      expect((await runPodman(podmanBin, socket, scratch, ["volume", "exists", staleVolume])).exitCode).toBe(
+        0,
+      );
+
+      const refreshed = Schema.decodeUnknownSync(GcEnvelope)(await lando(roots, scratch, ["apps:gc"]));
+      const refreshedRow = refreshed.result.runtimeStorage.find(
+        (candidate) => candidate.provider === "lando",
+      );
+      const freshApproval = refreshedRow?.approval;
+      if (freshApproval === undefined || freshApproval === approval) {
+        throw new Error("Expected a refreshed private runtime storage approval token");
+      }
+      expect(refreshedRow?.items.map((item) => `${item.kind}:${item.id}`)).toContain(
+        `anonymous-volume:${staleVolume}`,
+      );
+
       const pruned = Schema.decodeUnknownSync(GcEnvelope)(
-        await lando(roots, scratch, ["apps:gc", "--prune", "--approve", approval], 300_000),
+        await lando(roots, scratch, ["apps:gc", "--prune", "--approve", freshApproval], 300_000),
       );
       expect(
-        pruned.result.runtimeStorageOutcomes.find((outcome) => outcome.approval === approval)?.outcomes,
+        pruned.result.runtimeStorageOutcomes.find((outcome) => outcome.approval === freshApproval)?.outcomes,
       ).toEqual(
         expect.arrayContaining([
           { kind: "anonymous-volume", id: anonymousVolume, outcome: "removed" },
+          { kind: "anonymous-volume", id: staleVolume, outcome: "removed" },
           { kind: "untagged-image", id: bareId(leafId), outcome: "removed" },
           { kind: "untagged-image", id: bareId(parentId), outcome: "removed" },
         ]),
@@ -312,7 +391,11 @@ test.skipIf(prerequisite !== undefined && process.env.LANDO_GUIDE_E2E !== "1")(
       expect(
         (await runPodman(podmanBin, socket, scratch, ["volume", "exists", anonymousVolume])).exitCode,
       ).not.toBe(0);
+      expect(
+        (await runPodman(podmanBin, socket, scratch, ["volume", "exists", staleVolume])).exitCode,
+      ).not.toBe(0);
       expect((await runPodman(podmanBin, socket, scratch, ["image", "exists", memberId])).exitCode).toBe(0);
+      expect((await runPodman(podmanBin, socket, scratch, ["image", "exists", taggedId])).exitCode).toBe(0);
       expect(
         (await runPodman(podmanBin, socket, scratch, ["manifest", "exists", manifestName])).exitCode,
       ).toBe(0);
@@ -324,7 +407,9 @@ test.skipIf(prerequisite !== undefined && process.env.LANDO_GUIDE_E2E !== "1")(
       const remaining = after.result.runtimeStorage.find((candidate) => candidate.provider === "lando");
       expect(remaining?.items.map((item) => item.id)).not.toContain(bareId(leafId));
       expect(remaining?.items.map((item) => item.id)).not.toContain(bareId(parentId));
+      expect(remaining?.items.map((item) => item.id)).not.toContain(bareId(taggedId));
       expect(remaining?.items.map((item) => item.id)).not.toContain(anonymousVolume);
+      expect(remaining?.items.map((item) => item.id)).not.toContain(staleVolume);
       expect(remaining?.reportOnlyVolumes).toContain(namedVolume);
     } finally {
       if (runtimeStarted) {
