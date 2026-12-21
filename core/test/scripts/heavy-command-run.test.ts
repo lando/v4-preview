@@ -1,445 +1,882 @@
 import { describe, expect, test } from "bun:test";
-import { type Budget, HEAVY_ENV } from "../../../scripts/heavy-command-plan.ts";
-import { type Exit, type HeavyHost, rerunSelf, runHeavyCommand } from "../../../scripts/heavy-command-run.ts";
-import type { Holder, Pool } from "../../../scripts/heavy-command-slots.ts";
+import { type Holder, holderDescription, parseUnits } from "../../../scripts/heavy-command-ledger.ts";
+import type { Exclusive, Pool } from "../../../scripts/heavy-command-lock.ts";
+import { HEAVY_ENV } from "../../../scripts/heavy-command-plan.ts";
+import {
+  type Exit,
+  type HeavyHost,
+  type Workload,
+  rerunSelf,
+  runHeavyCommand,
+} from "../../../scripts/heavy-command-run.ts";
+import type { CgroupState } from "../../../scripts/heavy-command-scope.ts";
 
 const GIB = 1024 ** 3;
-/** The fresh budget a 32 GiB host derives: one slot, 24 GiB, 1 GiB swap. */
-const DERIVED_MEMORY_MAX = `MemoryMax=${24 * GIB}`;
+/** A 32 GiB host shares 24 GiB; a typecheck reserves 15, a unit shard 6. */
+const MEM_TOTAL = 32 * GIB;
+const SLICE_CGROUP = "/user.slice/user-1000.slice/user@1000.service/app.slice";
 
 interface UnitState {
-  readonly active: string;
-  readonly result: string;
+  active: string;
+  result: string;
+  cgroup: CgroupState;
+  /** Empty once systemd forgets a cgroup it could not remove. */
+  controlGroup: string;
 }
-const ACTIVE: UnitState = { active: "active", result: "success" };
-const INACTIVE: UnitState = { active: "inactive", result: "success" };
 
-interface Scenario {
-  readonly env?: HeavyHost["env"];
-  /** Which systemd-run flags the user manager accepts. */
-  readonly scopes?: "literal" | "legacy" | "none";
-  readonly missing?: readonly string[];
-  /** The workload's scope once the workload's main process has exited. */
-  readonly afterExit?: UnitState;
-  /** The scope once `systemctl stop` returns. */
-  readonly afterStop?: UnitState;
+interface FakeUnit extends UnitState {
+  readonly id: string;
+  readonly description: string;
+  readonly memoryMax: string;
+  readonly path: string;
+  process: FakeProcess | undefined;
+}
+
+/** How a workload behaves. Its scope's state after the main process exits defaults to gone. */
+interface Behavior {
+  /** Exits on its own with this; otherwise it runs until killed or the test ends it. */
   readonly exit?: Exit;
-  /** Holds the workload's exit until the test resolves it. */
-  readonly manualExit?: boolean;
-  readonly showFails?: boolean;
-  readonly resetFails?: boolean;
-  readonly throwOnShow?: boolean;
-  readonly previous?: Holder;
-  readonly units?: Readonly<Record<string, UnitState>>;
-  readonly recorded?: Budget;
-  readonly active?: boolean;
-  readonly self?: HeavyHost["self"];
+  readonly afterExit?: "gone" | "daemon" | Omit<UnitState, "active" | "controlGroup">;
+  /** Ignores SIGINT, SIGTERM, and SIGHUP. */
+  readonly ignoresTerm?: boolean;
+  /** Survives even SIGKILL, like a process stuck in the kernel. */
+  readonly stuck?: boolean;
+}
+
+interface FakeProcess {
+  readonly pid: number;
+  readonly command: readonly string[];
+  readonly env: HeavyHost["env"];
+  alive: boolean;
+  readonly exit: (exit: Exit) => void;
+  readonly signal: (signal: NodeJS.Signals) => void;
 }
 
 /**
- * A host whose systemd and pool are small state machines. `events` is the order of everything
- * observable: spawns, systemctl actions, slot publication and release, forwarded signals.
+ * One fake machine shared by every wrapper in a test: a systemd user manager whose transient
+ * scopes are the ledger, the pool mutex and ready markers, processes, and a clock. Wrappers are
+ * real `runHeavyCommand` calls, so admission runs exactly as it does on a host.
  */
-const fakeHost = (scenario: Scenario = {}) => {
+const world = (
+  options: {
+    readonly version?: number;
+    readonly createFails?: "exit" | "hang";
+    readonly stopHangs?: boolean;
+    readonly resetFails?: boolean;
+    readonly ledgerFails?: number;
+    readonly unitShowFails?: boolean;
+    readonly unitShowThrows?: boolean;
+    readonly busyRounds?: number;
+  } = {},
+) => {
+  const units = new Map<string, FakeUnit>();
   const events: string[] = [];
-  const stderr: string[] = [];
-  const spawned: { readonly command: readonly string[]; readonly env: HeavyHost["env"] }[] = [];
-  const published: Holder[] = [];
-  const units = new Map<string, UnitState>(Object.entries(scenario.units ?? {}));
-  const listeners: ((signal: NodeJS.Signals) => void)[] = [];
-  const graceTimers: (() => void)[] = [];
-  let finish: (exit: Exit) => void = () => {};
+  const ready = new Set<string>();
+  const live = new Map<number, string>();
+  const heldSleeps: (() => void)[] = [];
   let now = 0;
-  let poolRequested = false;
+  let nextPid = 5000;
+  let ledgerFails = options.ledgerFails ?? 0;
+  let busyRounds = options.busyRounds ?? 0;
+  const pendingStops = new Set<string>();
+  let tail: Promise<void> = Promise.resolve();
+
+  const block = (unit: FakeUnit | undefined, id: string): string =>
+    unit === undefined
+      ? `Id=${id}\nLoadState=not-found\nActiveState=inactive\nResult=success\nDescription=${id}\nMemoryMax=infinity\nControlGroup=\nSlice=\n`
+      : [
+          `Id=${unit.id}`,
+          "LoadState=loaded",
+          `ActiveState=${unit.active}`,
+          `Result=${unit.result}`,
+          `Description=${unit.description}`,
+          `MemoryMax=${unit.memoryMax}`,
+          `ControlGroup=${unit.controlGroup}`,
+          "Slice=app.slice",
+          "",
+        ].join("\n");
+
+  const settle = (
+    unit: FakeUnit,
+    state: Omit<UnitState, "active" | "controlGroup"> & { active?: string },
+  ) => {
+    if (state.active === undefined && state.cgroup === "empty" && state.result === "success") {
+      units.delete(unit.id);
+      return;
+    }
+    Object.assign(unit, { active: state.active ?? "failed", controlGroup: "", ...state });
+  };
+
+  /** systemd stopping a scope: SIGTERM, then SIGKILL once TimeoutStopSec passes, which fails it. */
+  const stopUnit = (id: string): void => {
+    const unit = units.get(id);
+    if (unit === undefined) return;
+    unit.active = "deactivating";
+    const process = unit.process;
+    if (process?.alive) process.signal("SIGTERM");
+    if (process?.alive) {
+      process.signal("SIGKILL");
+      if (!process.alive) settle(unit, { result: "timeout", cgroup: "empty" });
+      return;
+    }
+    units.delete(id);
+  };
+
+  const spawnProcess = (
+    command: readonly string[],
+    env: HeavyHost["env"],
+    unit: string | undefined,
+    behavior: Behavior,
+  ): { readonly process: FakeProcess; readonly workload: Workload } => {
+    let resolve: (exit: Exit) => void = () => {};
+    const exited = new Promise<Exit>((done) => {
+      resolve = done;
+    });
+    const process: FakeProcess = {
+      pid: nextPid++,
+      command,
+      env,
+      alive: true,
+      exit: (exit: Exit) => {
+        if (!process.alive) return;
+        process.alive = false;
+        events.push(`exit ${process.pid}`);
+        const scope = unit === undefined ? undefined : units.get(unit);
+        // A scope being stopped settles as the stop leaves it.
+        if (scope !== undefined && scope.active === "active") {
+          scope.process = undefined;
+          const after = behavior.afterExit ?? "gone";
+          if (after === "gone") units.delete(scope.id);
+          else if (after !== "daemon") settle(scope, after);
+        }
+        resolve(exit);
+      },
+      signal: (signal: NodeJS.Signals) => {
+        events.push(`kill ${process.pid} ${signal}`);
+        if (!process.alive) return;
+        if (signal === "SIGKILL" ? behavior.stuck : behavior.ignoresTerm) return;
+        process.exit({ kind: "signal", signal });
+      },
+    };
+    if (behavior.exit !== undefined) {
+      const exit = behavior.exit;
+      setImmediate(() => process.exit(exit));
+    }
+    return { process, workload: { pid: process.pid, kill: process.signal, exited } };
+  };
+
+  const systemctl = (args: readonly string[]): { code: number; stdout: string } => {
+    const [, , verb, ...rest] = args;
+    if (verb === "show" && rest[0] === "lando-heavy-*.scope") {
+      for (const id of pendingStops) stopUnit(id);
+      pendingStops.clear();
+      if (ledgerFails > 0) {
+        ledgerFails--;
+        return { code: 1, stdout: "" };
+      }
+      return { code: 0, stdout: [...units.values()].map((unit) => block(unit, unit.id)).join("\n") };
+    }
+    if (verb === "show" && rest[0] === "app.slice") return { code: 0, stdout: `${SLICE_CGROUP}\n` };
+    if (verb === "show") {
+      if (options.unitShowThrows) throw new Error("spawn EACCES");
+      if (options.unitShowFails) return { code: 1, stdout: "" };
+      return { code: 0, stdout: block(units.get(rest[0] ?? ""), rest[0] ?? "") };
+    }
+    if (verb === "stop" && rest[0] === "--no-block") {
+      events.push(`stop --no-block ${rest[1]}`);
+      const unit = units.get(rest[1] ?? "");
+      if (unit !== undefined) unit.active = "deactivating";
+      pendingStops.add(rest[1] ?? "");
+      return { code: 0, stdout: "" };
+    }
+    if (verb === "stop") {
+      events.push(`stop ${rest[0]}`);
+      if (options.stopHangs) {
+        const unit = units.get(rest[0] ?? "");
+        if (unit !== undefined) unit.active = "deactivating";
+        return { code: -1, stdout: "" };
+      }
+      stopUnit(rest[0] ?? "");
+      return { code: 0, stdout: "" };
+    }
+    if (verb === "reset-failed") {
+      events.push(`reset-failed ${rest[0]}`);
+      if (options.resetFails) return { code: 1, stdout: "" };
+      if (units.get(rest[0] ?? "")?.active === "failed") units.delete(rest[0] ?? "");
+      return { code: 0, stdout: "" };
+    }
+    throw new Error(`unexpected systemctl ${args.join(" ")}`);
+  };
 
   const pool: Pool = {
-    exclusive: (round) => round(),
-    recorded: () => scenario.recorded,
-    record: () => {},
-    active: async () => scenario.active ?? false,
-    tryAcquire: async (slot) => {
-      events.push(`acquire ${slot}`);
-      return {
-        kind: "acquired",
-        held: {
-          slot,
-          previous: scenario.previous,
-          publish: (holder) => {
-            events.push("publish");
-            published.push(holder);
-          },
-          release: () => void events.push("release"),
-        },
-      };
+    exclusive: async <T>(round: () => Promise<T>): Promise<Exclusive<T>> => {
+      if (busyRounds > 0) {
+        busyRounds--;
+        return { kind: "busy" };
+      }
+      const previous = tail;
+      let release: () => void = () => {};
+      tail = new Promise((done) => {
+        release = done;
+      });
+      await previous;
+      try {
+        return { kind: "held", value: await round() };
+      } finally {
+        release();
+      }
+    },
+    readyPath: (unit) => `/pool/${unit}.ready`,
+    isReady: (unit) => ready.has(unit),
+    forget: (unit) => void ready.delete(unit),
+    sweep: (loaded) => {
+      for (const unit of ready) if (!loaded.has(unit)) ready.delete(unit);
     },
   };
 
-  const host: HeavyHost = {
-    platform: "linux",
-    env: scenario.env ?? { PATH: "/usr/bin" },
-    cwd: "/work/core4-feature",
-    pid: 77,
-    self: scenario.self ?? { execPath: "/usr/bin/bun", execArgv: [], argv: ["/usr/bin/bun", "script.ts"] },
-    which: (name) => (scenario.missing?.includes(name) ? null : `/usr/bin/${name}`),
-    memTotal: () => 32 * GIB,
-    pool: () => {
-      poolRequested = true;
-      return pool;
-    },
-    run: async (command) => {
-      const [, , verb, name = ""] = command;
-      if (command.includes("--collect")) {
-        const literal = command.includes("--expand-environment=no");
-        const accepted =
-          scenario.scopes === "legacy" ? !literal : (scenario.scopes ?? "literal") === "literal";
-        return { code: accepted ? 0 : 1, stdout: "" };
-      }
-      const unit = units.get(name) ?? INACTIVE;
-      switch (verb) {
-        case "show":
-          if (scenario.throwOnShow) throw new Error("spawn EACCES");
-          return scenario.showFails
-            ? { code: 1, stdout: "" }
-            : { code: 0, stdout: `ActiveState=${unit.active}\nResult=${unit.result}\n` };
-        case "stop":
-          events.push(`stop ${name}`);
-          units.set(name, scenario.afterStop ?? INACTIVE);
-          return { code: 0, stdout: "" };
-        case "reset-failed":
-          events.push(`reset-failed ${name}`);
-          if (scenario.resetFails) return { code: 1, stdout: "" };
-          units.set(name, INACTIVE);
-          return { code: 0, stdout: "" };
-        default:
-          throw new Error(`unexpected command ${command.join(" ")}`);
-      }
-    },
-    spawn: (command, env) => {
-      events.push("spawn");
-      spawned.push({ command, env });
-      const unit = command.find((arg) => arg.startsWith("--unit="))?.slice("--unit=".length);
-      if (unit !== undefined) units.set(`${unit}.scope`, ACTIVE);
-      const exited = new Promise<Exit>((resolve) => {
-        finish = (exit) => {
-          events.push("exit");
-          // A scope already stopped stays as the stop left it.
-          if (unit !== undefined && units.get(`${unit}.scope`) === ACTIVE)
-            units.set(`${unit}.scope`, scenario.afterExit ?? INACTIVE);
-          resolve(exit);
-        };
-      });
-      if (scenario.manualExit !== true)
-        queueMicrotask(() => finish(scenario.exit ?? { kind: "code", code: 0 }));
-      return { pid: 5150, kill: (signal) => void events.push(`kill ${signal}`), exited };
-    },
-    onSignal: (listener) => {
-      listeners.push(listener);
-      return () => void listeners.splice(listeners.indexOf(listener), 1);
-    },
-    clock: {
-      now: () => now,
-      // The signal grace waits for the test; every shorter sleep passes at once.
-      sleep: (ms) => {
-        if (ms < 5_000) {
-          now += ms;
-          return Promise.resolve();
-        }
-        return new Promise((resolve) => graceTimers.push(() => resolve()));
+  /** A wrapper process: a host whose `pid` is live while the test says so. */
+  const host = (input: {
+    readonly pid: number;
+    readonly env?: HeavyHost["env"];
+    readonly behavior?: Behavior;
+    readonly missing?: readonly string[];
+    readonly self?: HeavyHost["self"];
+  }) => {
+    live.set(input.pid, `s${input.pid}`);
+    const stderr: string[] = [];
+    const spawned: FakeProcess[] = [];
+    const listeners: ((signal: NodeJS.Signals) => void)[] = [];
+    const behavior = input.behavior ?? { exit: { kind: "code", code: 0 } };
+    const value: HeavyHost = {
+      platform: "linux",
+      env: input.env ?? { PATH: "/usr/bin" },
+      cwd: `/work/wt-${input.pid}`,
+      pid: input.pid,
+      pidStart: `s${input.pid}`,
+      self: input.self ?? { execPath: "/usr/bin/bun", execArgv: [], argv: ["/usr/bin/bun", "script.ts"] },
+      which: (name) => (input.missing?.includes(name) ? null : `/usr/bin/${name}`),
+      memTotal: () => MEM_TOTAL,
+      pool: () => pool,
+      run: async (command) => {
+        await Promise.resolve();
+        if (command[0] === "/usr/bin/systemd-run" && command[1] === "--version")
+          return { code: 0, stdout: `systemd ${options.version ?? 255} (255.4-1)\n` };
+        if (command[0] === "/usr/bin/systemctl") return systemctl(command);
+        throw new Error(`unexpected command ${command.join(" ")}`);
       },
-    },
-    stderr: (line) => void stderr.push(line),
+      spawn: (command, env) => {
+        if (command[0] !== "/usr/bin/systemd-run") {
+          events.push(`spawn ${input.pid} ${command.join(" ")}`);
+          const { process, workload } = spawnProcess(command, env, undefined, behavior);
+          spawned.push(process);
+          return workload;
+        }
+        const unit = command.find((arg) => arg.startsWith("--unit="))?.slice("--unit=".length) ?? "";
+        const description =
+          command.find((arg) => arg.startsWith("--description="))?.slice("--description=".length) ?? "";
+        const memoryMax =
+          command.find((arg) => arg.startsWith("MemoryMax="))?.slice("MemoryMax=".length) ?? "infinity";
+        const gate = command.indexOf("-c");
+        const workloadCommand = command.slice(gate + 4);
+        events.push(`scope ${input.pid} ${workloadCommand.join(" ")}`);
+        if (options.createFails === "exit" || units.has(`${unit}.scope`)) {
+          const { process, workload } = spawnProcess(command, env, undefined, {
+            exit: { kind: "code", code: 1 },
+          });
+          spawned.push(process);
+          return workload;
+        }
+        if (options.createFails === "hang") {
+          const { process, workload } = spawnProcess(command, env, undefined, {});
+          spawned.push(process);
+          return workload;
+        }
+        const id = `${unit}.scope`;
+        const path = `${SLICE_CGROUP}/${id}`;
+        const { process, workload } = spawnProcess(workloadCommand, env, id, behavior);
+        units.set(id, {
+          id,
+          active: "active",
+          result: "success",
+          description,
+          memoryMax,
+          cgroup: "populated",
+          controlGroup: path,
+          path,
+          process,
+        });
+        ready.add(unit);
+        spawned.push(process);
+        return workload;
+      },
+      processStart: (pid) => live.get(pid),
+      cgroup: (path) => [...units.values()].find((unit) => unit.path === path)?.cgroup ?? "empty",
+      onSignal: (listener) => {
+        listeners.push(listener);
+        return () => void listeners.splice(listeners.indexOf(listener), 1);
+      },
+      clock: {
+        now: () => now,
+        // Short sleeps pass at once; the signal grace and the SIGKILL wait wait for the test.
+        sleep: (ms) => {
+          if (ms >= 5_000) return new Promise((done) => heldSleeps.push(() => done()));
+          now += ms;
+          return new Promise((done) => setImmediate(done));
+        },
+      },
+      stderr: (line) => void stderr.push(line),
+    };
+    return {
+      host: value,
+      stderr,
+      spawned,
+      signal: (signal: NodeJS.Signals) => {
+        for (const listener of [...listeners]) listener(signal);
+      },
+      dies: () => void live.delete(input.pid),
+    };
   };
-  const unitOf = () => spawned[0]?.command.find((arg) => arg.startsWith("--unit="))?.slice("--unit=".length);
+
   return {
-    host,
+    units,
     events,
-    stderr,
-    spawned,
-    published,
-    unitOf,
-    poolRequested: () => poolRequested,
-    signal: (signal: NodeJS.Signals) => {
-      for (const listener of [...listeners]) listener(signal);
+    ready,
+    host,
+    /** Adds a loaded unit, as another wrapper or an older run left it. */
+    addUnit: (input: {
+      readonly id: string;
+      readonly holder?: Holder;
+      readonly memoryMax?: number | undefined;
+      readonly state?: Partial<UnitState>;
+    }) => {
+      const path = `${SLICE_CGROUP}/${input.id}`;
+      units.set(input.id, {
+        id: input.id,
+        active: "active",
+        result: "success",
+        cgroup: "populated",
+        controlGroup: path,
+        path,
+        description: input.holder === undefined ? "other" : holderDescription(input.holder),
+        memoryMax: input.memoryMax === undefined ? "infinity" : `${input.memoryMax}`,
+        process: undefined,
+        ...input.state,
+      });
     },
-    exit: (exit: Exit) => finish(exit),
-    elapseGrace: () => {
-      for (const timer of graceTimers.splice(0)) timer();
+    elapseHeld: () => {
+      for (const done of heldSleeps.splice(0)) done();
     },
+    ledger: () => parseUnits([...units.values()].map((unit) => block(unit, unit.id)).join("\n")),
   };
 };
 
-const typecheck = { label: "typecheck", command: ["tsc", "-b"] } as const;
-
 const settle = async (until: () => boolean): Promise<void> => {
-  for (let turn = 0; turn < 100 && !until(); turn++) await Bun.sleep(0);
+  for (let turn = 0; turn < 2_000 && !until(); turn++) await new Promise((done) => setImmediate(done));
   expect(until()).toBe(true);
 };
 
-describe("passing through", () => {
+const typecheck = { label: "typecheck", command: ["tsc", "-b"] } as const;
+const shard = { label: "test-unit-shard", command: ["bun", "test", "--shard"] } as const;
+const holder = (overrides: Partial<Holder>): Holder => ({
+  reserve: 15 * GIB,
+  pid: 41,
+  pidStart: "s41",
+  worktree: "wt-other",
+  label: "typecheck",
+  command: "tsc -b",
+  startedAt: 0,
+  ...overrides,
+});
+const unitOf = (process: FakeProcess | undefined) => process?.env[HEAVY_ENV.held];
+
+describe("passing through and running uncapped", () => {
   test.each([
     ["CI", { CI: "1" }],
-    ["a nested heavy command", { [HEAVY_ENV.held]: "0" }],
+    ["a nested heavy command", { [HEAVY_ENV.held]: "lando-heavy-gate-pr-1-a" }],
   ])(
-    "under %s runs the bare command with its environment untouched and takes no slot",
+    "under %s it runs the bare command with its environment untouched and no systemd",
     async (_name, env) => {
-      const fake = fakeHost({ env, exit: { kind: "code", code: 3 } });
-      expect(await runHeavyCommand(typecheck, fake.host)).toEqual({ kind: "code", code: 3 });
-      expect(fake.spawned).toEqual([{ command: ["tsc", "-b"], env }]);
-      expect({ pool: fake.poolRequested(), stderr: fake.stderr }).toEqual({ pool: false, stderr: [] });
+      const machine = world();
+      const wrapper = machine.host({ pid: 77, env, behavior: { exit: { kind: "code", code: 3 } } });
+      expect(await runHeavyCommand(typecheck, wrapper.host)).toEqual({ kind: "code", code: 3 });
+      expect(wrapper.spawned.map(({ command, env }) => ({ command, env }))).toEqual([
+        { command: ["tsc", "-b"], env },
+      ]);
+      expect({ events: machine.events, stderr: wrapper.stderr }).toEqual({
+        events: ["spawn 77 tsc -b", "exit 5000"],
+        stderr: [],
+      });
     },
   );
 
-  test("forwards a signal to the bare command", async () => {
-    const fake = fakeHost({ env: { CI: "1" }, manualExit: true });
-    const result = runHeavyCommand(typecheck, fake.host);
-    await settle(() => fake.events.includes("spawn"));
-    fake.signal("SIGINT");
-    fake.exit({ kind: "signal", signal: "SIGINT" });
-    expect(await result).toEqual({ kind: "signal", signal: "SIGINT" });
-    expect(fake.events).toEqual(["spawn", "kill SIGINT", "exit"]);
-  });
-});
-
-describe("a missing command", () => {
   test.each([
     ["passing through", { CI: "1" }],
     ["limited", { PATH: "/usr/bin" }],
-  ])("prints a shell-style line and exits 127 when %s, before taking a slot", async (_name, env) => {
-    const fake = fakeHost({ env, missing: ["tsc"] });
-    expect(await runHeavyCommand(typecheck, fake.host)).toEqual({ kind: "code", code: 127 });
-    expect(fake.stderr).toEqual(["heavy-command: tsc: command not found"]);
-    expect({ spawned: fake.spawned, pool: fake.poolRequested() }).toEqual({ spawned: [], pool: false });
+  ])("a missing command prints a shell-style line and exits 127 when %s", async (_name, env) => {
+    const machine = world();
+    const wrapper = machine.host({ pid: 77, env, missing: ["tsc"] });
+    expect(await runHeavyCommand(typecheck, wrapper.host)).toEqual({ kind: "code", code: 127 });
+    expect({ stderr: wrapper.stderr, events: machine.events }).toEqual({
+      stderr: ["heavy-command: tsc: command not found"],
+      events: [],
+    });
   });
+
+  test.each(["flock", "systemd-run", "systemctl"])(
+    "without %s it says so and runs uncapped, marked as held",
+    async (tool) => {
+      const machine = world();
+      const wrapper = machine.host({ pid: 77, missing: [tool] });
+      await runHeavyCommand(typecheck, wrapper.host);
+      expect(wrapper.stderr).toEqual([
+        `[heavy] typecheck: ${tool} is not installed, so it runs without the heavy-command pool or a memory cap`,
+      ]);
+      expect(wrapper.spawned.map((process) => [process.command, unitOf(process)])).toEqual([
+        [["tsc", "-b"], "uncapped"],
+      ]);
+    },
+  );
 });
 
 describe("a capped run", () => {
-  test("runs in a literal, capped scope with the nested marker and records the wrapper as holder", async () => {
-    const fake = fakeHost();
-    expect(await runHeavyCommand(typecheck, fake.host)).toEqual({ kind: "code", code: 0 });
-    const [workload] = fake.spawned;
-    const unit = fake.unitOf();
-    expect(unit).toMatch(/^lando-heavy-typecheck-77-[a-z0-9]+$/);
-    expect(workload?.command.slice(0, 5)).toEqual([
-      "/usr/bin/systemd-run",
-      "--user",
-      "--scope",
-      "--quiet",
-      "--expand-environment=no",
-    ]);
-    for (const property of [DERIVED_MEMORY_MAX, `MemorySwapMax=${GIB}`, "OOMPolicy=kill"])
-      expect(workload?.command).toContain(property);
-    expect(workload?.command.slice(-3)).toEqual(["--", "tsc", "-b"]);
-    expect(workload?.env[HEAVY_ENV.held]).toBe("0");
-    expect(fake.published).toEqual([
-      {
-        pid: 77,
-        unit: unit ?? "",
-        workloadPid: 5150,
-        worktree: "core4-feature",
-        label: "typecheck",
-        command: "tsc -b",
-        startedAt: 0,
+  test("runs in a literal, capped scope whose Description is its reservation, and leaves nothing loaded", async () => {
+    const machine = world();
+    const wrapper = machine.host({ pid: 77, behavior: {} });
+    const result = runHeavyCommand(typecheck, wrapper.host);
+    await settle(() => wrapper.spawned.length === 1);
+    const [unit] = machine.ledger();
+    expect(unit?.holder).toEqual({
+      reserve: 15 * GIB,
+      pid: 77,
+      pidStart: "s77",
+      worktree: "wt-77",
+      label: "typecheck",
+      command: "tsc -b",
+      startedAt: 0,
+    });
+    expect(unit?.memoryMax).toBe(Math.ceil(15 * GIB * 1.4));
+    wrapper.spawned[0]?.exit({ kind: "code", code: 4 });
+    expect(await result).toEqual({ kind: "code", code: 4 });
+    const [workload] = wrapper.spawned;
+    expect(unitOf(workload)).toBe(unit?.id.replace(/\.scope$/, ""));
+    expect({ units: machine.units.size, ready: machine.ready.size, stderr: wrapper.stderr }).toEqual({
+      units: 0,
+      ready: 0,
+      stderr: [],
+    });
+  });
+
+  test.each([
+    ["255", 255, true],
+    ["253", 253, false],
+  ])("on systemd %s, --expand-environment=no is passed: %p", async (_name, version, literal) => {
+    const machine = world({ version });
+    const spawned: (readonly string[])[] = [];
+    const wrapper = machine.host({ pid: 77 });
+    const spawn = wrapper.host.spawn;
+    await runHeavyCommand(typecheck, {
+      ...wrapper.host,
+      spawn: (command, env) => {
+        spawned.push(command);
+        return spawn(command, env);
       },
+    });
+    const [command = []] = spawned;
+    expect(command.includes("--expand-environment=no")).toBe(literal);
+    expect(command.slice(0, 4)).toEqual(["/usr/bin/systemd-run", "--user", "--scope", "--quiet"]);
+    const unit = command.find((arg) => arg.startsWith("--unit="))?.slice("--unit=".length);
+    expect(command.slice(command.indexOf("--"))).toEqual([
+      "--",
+      "sh",
+      "-c",
+      ': >"$1"; shift; exec "$@"',
+      "sh",
+      `/pool/${unit}.ready`,
+      "tsc",
+      "-b",
     ]);
-    expect(fake.stderr).toEqual([]);
   });
 
-  test("on systemd without --expand-environment it probes and runs without the flag", async () => {
-    const fake = fakeHost({ scopes: "legacy" });
-    await runHeavyCommand(typecheck, fake.host);
-    expect(fake.spawned[0]?.command).not.toContain("--expand-environment=no");
-    expect(fake.spawned[0]?.command.slice(0, 3)).toEqual(["/usr/bin/systemd-run", "--user", "--scope"]);
+  test("when systemd-run cannot start the scope, the command runs once, uncapped, with a note", async () => {
+    const machine = world({ createFails: "exit" });
+    const wrapper = machine.host({ pid: 77, behavior: { exit: { kind: "code", code: 6 } } });
+    expect(await runHeavyCommand(typecheck, wrapper.host)).toEqual({ kind: "code", code: 6 });
+    expect(wrapper.spawned.map((process) => process.command.at(-1))).toEqual(["-b", "-b"]);
+    expect(machine.events.filter((event) => event.startsWith("spawn"))).toEqual(["spawn 77 tsc -b"]);
+    expect(wrapper.stderr).toHaveLength(1);
+    expect(wrapper.stderr[0]).toMatch(
+      /^\[heavy\] typecheck: systemd-run could not start scope lando-heavy-typecheck-77-\w+ \(exit 1\), so it runs without/,
+    );
   });
 
-  test("a daemon the command left in its scope is stopped before the slot is released", async () => {
-    const fake = fakeHost({ afterExit: ACTIVE, exit: { kind: "code", code: 4 } });
-    expect(await runHeavyCommand(typecheck, fake.host)).toEqual({ kind: "code", code: 4 });
-    expect(fake.events).toEqual([
-      "acquire 0",
-      "spawn",
-      "publish",
-      "exit",
-      `stop ${fake.unitOf()}.scope`,
-      "release",
-    ]);
-    expect(fake.stderr).toEqual([]);
+  test("a scope that never proves its command started is killed after 30s, and the command runs uncapped", async () => {
+    const machine = world({ createFails: "hang" });
+    const wrapper = machine.host({ pid: 77 });
+    await runHeavyCommand(typecheck, wrapper.host);
+    expect(wrapper.stderr[0]).toMatch(/did not start within 30s; sending SIGKILL to pid 5000$/);
+    expect(wrapper.stderr[1]).toMatch(/could not start scope .* \(signal SIGKILL\), so it runs without/);
+    expect(machine.events.filter((event) => event.startsWith("spawn"))).toEqual(["spawn 77 tsc -b"]);
   });
 
-  test("without systemd user scopes it notes the missing cap once and still runs holding a slot", async () => {
-    const fake = fakeHost({ scopes: "none" });
-    await runHeavyCommand(typecheck, fake.host);
-    expect(fake.stderr).toEqual([
-      "[heavy] typecheck: systemd user scopes are unavailable, so it runs without a memory cap",
-    ]);
-    expect(fake.spawned.map(({ command, env }) => ({ command, held: env[HEAVY_ENV.held] }))).toEqual([
-      { command: ["tsc", "-b"], held: "0" },
-    ]);
-    expect(fake.events).toEqual(["acquire 0", "spawn", "publish", "exit", "release"]);
+  test("a signal while the scope is starting ends it without an uncapped run", async () => {
+    const machine = world({ createFails: "hang" });
+    const wrapper = machine.host({ pid: 77 });
+    const result = runHeavyCommand(typecheck, wrapper.host);
+    await settle(() => wrapper.spawned.length === 1);
+    wrapper.signal("SIGINT");
+    expect(await result).toEqual({ kind: "signal", signal: "SIGINT" });
+    expect(machine.events.filter((event) => event.startsWith("spawn"))).toEqual([]);
   });
 });
 
-describe("how a scope ended", () => {
-  test("an OOM kill is reported neutrally and its failed unit is reset", async () => {
-    const fake = fakeHost({
-      exit: { kind: "signal", signal: "SIGKILL" },
-      afterExit: { active: "failed", result: "oom-kill" },
-    });
-    expect(await runHeavyCommand(typecheck, fake.host)).toEqual({ kind: "signal", signal: "SIGKILL" });
-    const unit = fake.unitOf();
-    expect(fake.events).toEqual([
-      "acquire 0",
-      "spawn",
-      "publish",
-      "exit",
-      `reset-failed ${unit}.scope`,
-      "release",
+describe("admission by reserved memory", () => {
+  test("two typecheck reservations never overlap: the second waits, naming the first, then runs", async () => {
+    const machine = world();
+    const first = machine.host({ pid: 10, behavior: {} });
+    const firstRun = runHeavyCommand(typecheck, first.host);
+    await settle(() => first.spawned.length === 1);
+    const second = machine.host({ pid: 20 });
+    const secondRun = runHeavyCommand(typecheck, second.host);
+    await settle(() => second.stderr.length > 0);
+    expect(second.stderr[0]).toBe(
+      "[heavy] typecheck is waiting for 15.0G of 24.0G: 15.0G reserved by typecheck (pid 10 in wt-10: tsc -b, 0s)",
+    );
+    expect(second.spawned).toEqual([]);
+    first.spawned[0]?.exit({ kind: "code", code: 0 });
+    await Promise.all([firstRun, secondRun]);
+    expect(machine.events.filter((event) => !event.startsWith("kill"))).toEqual([
+      "scope 10 tsc -b",
+      "exit 5000",
+      "scope 20 tsc -b",
+      "exit 5001",
     ]);
-    expect(fake.stderr).toHaveLength(1);
-    for (const part of [
-      "MemoryMax=24.0G",
-      "systemd-oomd",
-      `journalctl --user -u ${unit}.scope`,
-      "journalctl -u systemd-oomd",
-    ])
-      expect(fake.stderr[0]).toContain(part);
   });
 
-  test("a failed unit that cannot be reset says how to clear it", async () => {
-    const fake = fakeHost({ afterExit: { active: "failed", result: "exit-code" }, resetFails: true });
-    await runHeavyCommand(typecheck, fake.host);
-    expect(fake.stderr).toEqual([
-      `[heavy] typecheck: run systemctl --user reset-failed ${fake.unitOf()}.scope to clear it`,
+  test("a unit shard and a typecheck fit together and run at once", async () => {
+    const machine = world();
+    const a = machine.host({ pid: 10, behavior: {} });
+    const b = machine.host({ pid: 20, behavior: {} });
+    const runs = [runHeavyCommand(typecheck, a.host), runHeavyCommand(shard, b.host)];
+    await settle(() => machine.units.size === 2);
+    expect([...a.stderr, ...b.stderr]).toEqual([]);
+    for (const process of [...a.spawned, ...b.spawned]) process.exit({ kind: "code", code: 0 });
+    await Promise.all(runs);
+  });
+
+  test("a cap override cannot push reservations past the budget: it raises the reservation and waits", async () => {
+    const machine = world();
+    const running = machine.host({ pid: 10, behavior: {} });
+    const runningShard = runHeavyCommand(shard, running.host);
+    await settle(() => running.spawned.length === 1);
+    const big = machine.host({
+      pid: 20,
+      env: { PATH: "/usr/bin", [HEAVY_ENV.memoryMax]: "18.5G" },
+      behavior: {},
+    });
+    const bigRun = runHeavyCommand(typecheck, big.host);
+    await settle(() => big.stderr.length > 0);
+    expect(big.stderr[0]).toStartWith(
+      "[heavy] typecheck is waiting for 18.5G of 24.0G: 6.0G reserved by test-unit-shard",
+    );
+    running.spawned[0]?.exit({ kind: "code", code: 0 });
+    await settle(() => big.spawned.length === 1);
+    const [unit] = machine.ledger();
+    expect({ reserve: unit?.holder?.reserve, memoryMax: unit?.memoryMax }).toEqual({
+      reserve: 18.5 * GIB,
+      memoryMax: 18.5 * GIB,
+    });
+    big.spawned[0]?.exit({ kind: "code", code: 0 });
+    await Promise.all([runningShard, bigRun]);
+  });
+
+  test("a label never measured reserves the whole budget, so it waits even for a unit shard", async () => {
+    const machine = world();
+    machine.addUnit({
+      id: "lando-heavy-test-unit-shard-10-a.scope",
+      holder: holder({ pid: 10, pidStart: "s10", reserve: 6 * GIB, label: "test-unit-shard" }),
+    });
+    machine.host({ pid: 10 });
+    const wrapper = machine.host({ pid: 20 });
+    const run = runHeavyCommand({ label: "test-unit", command: ["bun", "test"] }, wrapper.host);
+    await settle(() => wrapper.stderr.length > 0);
+    expect(wrapper.stderr[0]).toStartWith(
+      "[heavy] test-unit is waiting for 24.0G of 24.0G: 6.0G reserved by test-unit-shard",
+    );
+    machine.units.clear();
+    await run;
+  });
+
+  test.each([
+    [
+      "its MemoryMax when its holder is unreadable",
+      10 * GIB,
+      "10.0G reserved by lando-heavy-odd-1-a.scope (holder unknown)",
+    ],
+    [
+      "the whole budget when its cap is unreadable too",
+      undefined,
+      "24.0G reserved by lando-heavy-odd-1-a.scope (holder unknown)",
+    ],
+  ])("a foreign unit reserves %s", async (_name, memoryMax, reserved) => {
+    const machine = world();
+    machine.addUnit({ id: "lando-heavy-odd-1-a.scope", memoryMax });
+    const wrapper = machine.host({ pid: 20 });
+    const run = runHeavyCommand(typecheck, wrapper.host);
+    await settle(() => wrapper.stderr.length > 0);
+    expect(wrapper.stderr[0]).toBe(`[heavy] typecheck is waiting for 15.0G of 24.0G: ${reserved}`);
+    machine.units.clear();
+    await run;
+  });
+
+  test("a scope whose wrapper is gone is stopped once, with one line, and reserves until it is gone", async () => {
+    const machine = world();
+    const orphan = "lando-heavy-gate-pr-41-zzz.scope";
+    machine.addUnit({ id: orphan, holder: holder({ label: "gate-pr" }) });
+    const wrapper = machine.host({ pid: 20 });
+    await runHeavyCommand(typecheck, wrapper.host);
+    expect(machine.events.slice(0, 2)).toEqual([`stop --no-block ${orphan}`, "scope 20 tsc -b"]);
+    expect(wrapper.stderr).toEqual([
+      `[heavy] typecheck: stopping scope ${orphan} of gate-pr, whose wrapper (pid 41) is gone; its reservation lasts until the scope is gone`,
+      "[heavy] typecheck is waiting for 15.0G of 24.0G: 15.0G reserved by gate-pr (pid 41 in wt-other: tsc -b, 0s)",
     ]);
+  });
+
+  test("a reused pid is not mistaken for the wrapper that started a scope", async () => {
+    const machine = world();
+    const orphan = "lando-heavy-typecheck-41-zzz.scope";
+    machine.addUnit({ id: orphan, holder: holder({ pidStart: "an earlier process" }) });
+    machine.host({ pid: 41 });
+    const wrapper = machine.host({ pid: 20 });
+    await runHeavyCommand(typecheck, wrapper.host);
+    expect(machine.events[0]).toBe(`stop --no-block ${orphan}`);
+  });
+
+  test("a failed scope keeps its reservation while its cgroup holds processes, and is reset once it is empty", async () => {
+    const machine = world();
+    const failed = "lando-heavy-typecheck-41-zzz.scope";
+    machine.addUnit({
+      id: failed,
+      holder: holder({}),
+      state: { active: "failed", result: "timeout", cgroup: "populated" },
+    });
+    const wrapper = machine.host({ pid: 20 });
+    const run = runHeavyCommand(typecheck, wrapper.host);
+    await settle(() => wrapper.stderr.length > 0);
+    expect(wrapper.stderr[0]).toContain(
+      "15.0G reserved by typecheck (pid 41 in wt-other: tsc -b, 0s, failed)",
+    );
+    expect(machine.events).toEqual([]);
+    const unit = machine.units.get(failed);
+    if (unit !== undefined) unit.cgroup = "empty";
+    await run;
+    expect(machine.events[0]).toBe(`reset-failed ${failed}`);
+  });
+
+  test("a failed scope whose cgroup systemd forgot is found through its slice", async () => {
+    const machine = world();
+    const failed = "lando-heavy-typecheck-41-zzz.scope";
+    machine.addUnit({
+      id: failed,
+      holder: holder({}),
+      state: { active: "failed", result: "oom-kill", controlGroup: "", cgroup: "populated" },
+    });
+    const wrapper = machine.host({ pid: 20 });
+    const run = runHeavyCommand(typecheck, wrapper.host);
+    await settle(() => wrapper.stderr.length > 0);
+    expect(machine.events).toEqual([]);
+    const unit = machine.units.get(failed);
+    if (unit !== undefined) unit.cgroup = "empty";
+    await run;
+    expect(machine.events[0]).toBe(`reset-failed ${failed}`);
+  });
+
+  test("a failed scope whose wrapper is alive is left to that wrapper", async () => {
+    const machine = world();
+    const failed = "lando-heavy-typecheck-41-zzz.scope";
+    machine.addUnit({
+      id: failed,
+      holder: holder({}),
+      state: { active: "failed", result: "oom-kill", cgroup: "empty" },
+    });
+    machine.host({ pid: 41 });
+    const wrapper = machine.host({ pid: 20 });
+    const run = runHeavyCommand(typecheck, wrapper.host);
+    await settle(() => wrapper.stderr.length > 0);
+    expect(machine.events).toEqual([]);
+    machine.units.clear();
+    await run;
+  });
+
+  test("an unreadable ledger reserves everything until it can be read", async () => {
+    const machine = world({ ledgerFails: 2 });
+    const wrapper = machine.host({ pid: 20 });
+    await runHeavyCommand(typecheck, wrapper.host);
+    expect(wrapper.stderr).toEqual([
+      "[heavy] typecheck is waiting: cannot read the lando-heavy scopes (systemctl show exited 1)",
+    ]);
+  });
+
+  test("a busy pool lock is reported, then admission proceeds", async () => {
+    const machine = world({ busyRounds: 1 });
+    const wrapper = machine.host({ pid: 20 });
+    await runHeavyCommand(typecheck, wrapper.host);
+    expect(wrapper.stderr).toEqual(["[heavy] typecheck is waiting for the heavy-command pool lock"]);
+  });
+
+  test("ready markers of scopes no longer loaded are swept", async () => {
+    const machine = world();
+    machine.ready.add("lando-heavy-typecheck-41-zzz");
+    await runHeavyCommand(typecheck, machine.host({ pid: 20 }).host);
+    expect(machine.ready.size).toBe(0);
+  });
+});
+
+describe("ending a scope", () => {
+  test("a daemon the command left is stopped with its scope before the wrapper returns", async () => {
+    const machine = world();
+    const wrapper = machine.host({
+      pid: 77,
+      behavior: { exit: { kind: "code", code: 0 }, afterExit: "daemon" },
+    });
+    await runHeavyCommand(typecheck, wrapper.host);
+    expect(machine.events.filter((event) => event.startsWith("stop"))).toHaveLength(1);
+    expect({ units: machine.units.size, stderr: wrapper.stderr }).toEqual({ units: 0, stderr: [] });
+  });
+
+  test("an OOM kill names Result=oom-kill, the caps, every OOM killer, and both journals, then resets the unit", async () => {
+    const machine = world();
+    const wrapper = machine.host({
+      pid: 77,
+      behavior: {
+        exit: { kind: "signal", signal: "SIGKILL" },
+        afterExit: { result: "oom-kill", cgroup: "empty" },
+      },
+    });
+    expect(await runHeavyCommand(typecheck, wrapper.host)).toEqual({ kind: "signal", signal: "SIGKILL" });
+    const unit = unitOf(wrapper.spawned[0]);
+    expect(wrapper.stderr).toEqual([
+      `[heavy] typecheck: scope ${unit} ended with Result=oom-kill: an OOM killer (its MemoryMax=21.0G with ` +
+        "MemorySwapMax=1.0G, the kernel, or systemd-oomd) ended it. See journalctl --user -u " +
+        `${unit}.scope and journalctl -u systemd-oomd. The host owner can raise one command's cap with ${HEAVY_ENV.memoryMax}.`,
+    ]);
+    expect(machine.events.at(-1)).toBe(`reset-failed ${unit}.scope`);
+    expect(machine.units.size).toBe(0);
+  });
+
+  test("a failed scope with processes left keeps its reservation instead of being reset", async () => {
+    const machine = world();
+    const wrapper = machine.host({
+      pid: 77,
+      behavior: { exit: { kind: "code", code: 1 }, afterExit: { result: "exit-code", cgroup: "populated" } },
+    });
+    expect(await runHeavyCommand(typecheck, wrapper.host)).toEqual({ kind: "code", code: 1 });
+    expect(machine.events.some((event) => event.startsWith("reset-failed"))).toBe(false);
+    expect(wrapper.stderr).toEqual([
+      `[heavy] typecheck: scope ${unitOf(wrapper.spawned[0])} keeps its reservation because it is failed and its ` +
+        "cgroup is not proven empty; admission releases it once systemd lets it go",
+    ]);
+    expect(machine.units.size).toBe(1);
+  });
+
+  test("a failed reset keeps the reservation", async () => {
+    const machine = world({ resetFails: true });
+    const wrapper = machine.host({
+      pid: 77,
+      behavior: { exit: { kind: "code", code: 1 }, afterExit: { result: "exit-code", cgroup: "empty" } },
+    });
+    await runHeavyCommand(typecheck, wrapper.host);
+    expect(wrapper.stderr[0]).toContain("keeps its reservation");
+    expect(machine.units.size).toBe(1);
   });
 
   test("an unreadable scope is stopped anyway, never reset, and reported as unconfirmed", async () => {
-    const fake = fakeHost({ showFails: true, exit: { kind: "code", code: 2 } });
-    expect(await runHeavyCommand(typecheck, fake.host)).toEqual({ kind: "code", code: 2 });
-    const unit = fake.unitOf();
-    expect(fake.events).toEqual(["acquire 0", "spawn", "publish", "exit", `stop ${unit}.scope`, "release"]);
-    expect(fake.stderr).toEqual([
-      `[heavy] typecheck: could not confirm scope ${unit} stopped (systemctl show exited 1)`,
+    const machine = world({ unitShowFails: true });
+    const wrapper = machine.host({
+      pid: 77,
+      behavior: { exit: { kind: "code", code: 2 }, afterExit: "daemon" },
+    });
+    expect(await runHeavyCommand(typecheck, wrapper.host)).toEqual({ kind: "code", code: 2 });
+    const unit = unitOf(wrapper.spawned[0]);
+    expect(machine.events.filter((event) => !event.startsWith("exit") && !event.startsWith("scope"))).toEqual(
+      [`stop ${unit}.scope`],
+    );
+    expect(wrapper.stderr).toEqual([
+      `[heavy] typecheck: could not confirm scope ${unit} ended (systemctl show exited 1); it keeps its reservation while it is loaded`,
     ]);
   });
 
-  test("a cleanup that throws is reported and keeps the workload's exit and the release", async () => {
-    const fake = fakeHost({ throwOnShow: true, exit: { kind: "code", code: 5 } });
-    expect(await runHeavyCommand(typecheck, fake.host)).toEqual({ kind: "code", code: 5 });
-    expect(fake.stderr).toEqual(["[heavy] typecheck: scope cleanup failed: spawn EACCES"]);
-    expect(fake.events.at(-1)).toBe("release");
+  test("a cleanup that throws is reported and never replaces the workload's exit", async () => {
+    const machine = world({ unitShowThrows: true });
+    const wrapper = machine.host({ pid: 77, behavior: { exit: { kind: "code", code: 5 } } });
+    expect(await runHeavyCommand(typecheck, wrapper.host)).toEqual({ kind: "code", code: 5 });
+    expect(wrapper.stderr).toEqual(["[heavy] typecheck: scope cleanup failed: spawn EACCES"]);
   });
 });
 
 describe("signals", () => {
   test("a forwarded signal the command ignores stops its scope once the grace runs out", async () => {
-    const fake = fakeHost({ manualExit: true, afterExit: INACTIVE });
-    const result = runHeavyCommand(typecheck, fake.host);
-    await settle(() => fake.events.includes("publish"));
-    fake.signal("SIGTERM");
-    fake.elapseGrace();
-    await settle(() => fake.events.some((event) => event.startsWith("stop ")));
-    fake.exit({ kind: "signal", signal: "SIGKILL" });
+    const machine = world();
+    const wrapper = machine.host({ pid: 77, behavior: { ignoresTerm: true } });
+    const result = runHeavyCommand(typecheck, wrapper.host);
+    await settle(() => wrapper.spawned.length === 1);
+    wrapper.signal("SIGTERM");
+    machine.elapseHeld();
     expect(await result).toEqual({ kind: "signal", signal: "SIGKILL" });
-    expect(fake.events).toEqual([
-      "acquire 0",
-      "spawn",
-      "publish",
-      "kill SIGTERM",
-      `stop ${fake.unitOf()}.scope`,
-      "exit",
-      "release",
-    ]);
-  });
-
-  test("the scope a grace stop ended is not ended again when the command exits", async () => {
-    const fake = fakeHost({
-      manualExit: true,
-      afterStop: { active: "failed", result: "timeout" },
-      resetFails: true,
-    });
-    const result = runHeavyCommand(typecheck, fake.host);
-    await settle(() => fake.events.includes("publish"));
-    fake.signal("SIGTERM");
-    fake.elapseGrace();
-    await settle(() => fake.events.some((event) => event.startsWith("reset-failed ")));
-    fake.exit({ kind: "signal", signal: "SIGKILL" });
-    await result;
-    const unit = fake.unitOf();
-    expect(fake.events.slice(3)).toEqual([
-      "kill SIGTERM",
+    const unit = unitOf(wrapper.spawned[0]);
+    expect(machine.events.slice(1)).toEqual([
+      "kill 5000 SIGTERM",
       `stop ${unit}.scope`,
+      "kill 5000 SIGTERM",
+      "kill 5000 SIGKILL",
+      "exit 5000",
       `reset-failed ${unit}.scope`,
-      "exit",
-      "release",
     ]);
-    expect(fake.stderr).toEqual([
-      `[heavy] typecheck: run systemctl --user reset-failed ${unit}.scope to clear it`,
-    ]);
+    expect({ units: machine.units.size, stderr: wrapper.stderr }).toEqual({ units: 0, stderr: [] });
   });
 
-  test("a command that exits within the grace is not stopped twice", async () => {
-    const fake = fakeHost({ manualExit: true, afterExit: ACTIVE });
-    const result = runHeavyCommand(typecheck, fake.host);
-    await settle(() => fake.events.includes("publish"));
-    fake.signal("SIGINT");
-    fake.signal("SIGINT");
-    fake.exit({ kind: "signal", signal: "SIGINT" });
+  test("a command that outlives a stop that times out is SIGKILLed directly and its scope keeps its reservation", async () => {
+    const machine = world({ stopHangs: true });
+    const wrapper = machine.host({ pid: 77, behavior: { ignoresTerm: true } });
+    const result = runHeavyCommand(typecheck, wrapper.host);
+    await settle(() => wrapper.spawned.length === 1);
+    wrapper.signal("SIGTERM");
+    machine.elapseHeld();
+    expect(await result).toEqual({ kind: "signal", signal: "SIGKILL" });
+    const unit = unitOf(wrapper.spawned[0]);
+    expect(wrapper.stderr).toEqual([
+      `[heavy] typecheck: scope ${unit} keeps its reservation because it is still deactivating; admission releases it once systemd lets it go`,
+      `[heavy] typecheck: pid 5000 outlived the stop of scope ${unit}; sending SIGKILL to pid 5000`,
+    ]);
+    expect(machine.units.size).toBe(1);
+  });
+
+  test("a command that survives SIGKILL is left after a bounded wait", async () => {
+    const machine = world({ stopHangs: true });
+    const wrapper = machine.host({ pid: 77, behavior: { ignoresTerm: true, stuck: true } });
+    const result = runHeavyCommand(typecheck, wrapper.host);
+    await settle(() => wrapper.spawned.length === 1);
+    wrapper.signal("SIGTERM");
+    machine.elapseHeld();
+    await settle(() => wrapper.stderr.length === 2);
+    machine.elapseHeld();
+    expect(await result).toEqual({ kind: "signal", signal: "SIGKILL" });
+    expect(wrapper.stderr.at(-1)).toBe(
+      "[heavy] typecheck: pid 5000 did not exit after SIGKILL; leaving it to its scope",
+    );
+  });
+
+  test("a command that exits within the grace is stopped once, by the exit path", async () => {
+    const machine = world();
+    const wrapper = machine.host({ pid: 77, behavior: { ignoresTerm: true, afterExit: "daemon" } });
+    const result = runHeavyCommand(typecheck, wrapper.host);
+    await settle(() => wrapper.spawned.length === 1);
+    wrapper.signal("SIGINT");
+    wrapper.signal("SIGINT");
+    wrapper.spawned[0]?.exit({ kind: "signal", signal: "SIGINT" });
     await result;
-    fake.elapseGrace();
-    await Bun.sleep(0);
-    expect(fake.events).toEqual([
-      "acquire 0",
-      "spawn",
-      "publish",
-      "kill SIGINT",
-      "kill SIGINT",
-      "exit",
-      `stop ${fake.unitOf()}.scope`,
-      "release",
-    ]);
-  });
-});
-
-describe("admission", () => {
-  const orphan: Holder = {
-    pid: 41,
-    unit: "lando-heavy-gate-pr-41-zzz",
-    workloadPid: 42,
-    worktree: "core4-other",
-    label: "gate-pr",
-    command: "bun run gate:pr:steps",
-    startedAt: 0,
-  };
-
-  test("a scope left running by a dead wrapper is stopped, with one line, before the command starts", async () => {
-    const fake = fakeHost({ previous: orphan, units: { [`${orphan.unit}.scope`]: ACTIVE } });
-    await runHeavyCommand(typecheck, fake.host);
-    expect(fake.events.slice(0, 3)).toEqual(["acquire 0", `stop ${orphan.unit}.scope`, "spawn"]);
-    expect(fake.stderr).toEqual([
-      `[heavy] typecheck: stopped scope ${orphan.unit} of gate-pr, whose wrapper (pid 41) is gone`,
-    ]);
-  });
-
-  test("a previous holder whose scope already ended needs nothing", async () => {
-    const fake = fakeHost({ previous: orphan });
-    await runHeavyCommand(typecheck, fake.host);
-    expect(fake.events).toEqual(["acquire 0", "spawn", "publish", "exit", "release"]);
-    expect(fake.stderr).toEqual([]);
-  });
-
-  test("joining a running pool keeps its budget and names the overrides it ignored", async () => {
-    const running: Budget = { slots: 1, memoryMax: 20 * GIB, swapMax: 0 };
-    const fake = fakeHost({
-      env: { PATH: "/usr/bin", [HEAVY_ENV.memoryMax]: "28G" },
-      recorded: running,
-      active: true,
-    });
-    await runHeavyCommand(typecheck, fake.host);
-    expect(fake.spawned[0]?.command).toContain(`MemoryMax=${20 * GIB}`);
-    expect(fake.spawned[0]?.command).toContain("MemorySwapMax=0");
-    expect(fake.stderr).toHaveLength(1);
-    for (const part of [HEAVY_ENV.memoryMax, "ignored", "MemoryMax=20.0G", "until it is idle"])
-      expect(fake.stderr[0]).toContain(part);
+    machine.elapseHeld();
+    await new Promise((done) => setImmediate(done));
+    expect(machine.events.filter((event) => event.startsWith("stop"))).toHaveLength(1);
   });
 });
 
@@ -450,26 +887,27 @@ describe("rerunSelf", () => {
     argv: ["/usr/bin/bun", "/repo/scripts/test-affected.ts", "--run"],
   };
 
-  test("re-runs this process with its runtime flags inside a capped scope", async () => {
-    const fake = fakeHost({ self });
-    expect(await rerunSelf("test-affected", fake.host)).toEqual({ kind: "code", code: 0 });
-    const command = fake.spawned[0]?.command ?? [];
-    expect(command.slice(command.indexOf("--") + 1)).toEqual([
+  test("re-runs this process with its runtime flags inside a scope", async () => {
+    const machine = world();
+    const wrapper = machine.host({ pid: 77, self });
+    expect(await rerunSelf("test-affected", wrapper.host)).toEqual({ kind: "code", code: 0 });
+    expect(wrapper.spawned[0]?.command).toEqual([
       "/usr/bin/bun",
       "--smol",
       "--inspect=0",
       "/repo/scripts/test-affected.ts",
       "--run",
     ]);
-    expect(fake.spawned[0]?.env[HEAVY_ENV.held]).toBe("0");
+    expect(unitOf(wrapper.spawned[0])).toMatch(/^lando-heavy-test-affected-77-/);
   });
 
   test.each([
     ["CI", { CI: "1" }],
-    ["a held slot", { [HEAVY_ENV.held]: "0" }],
+    ["a held reservation", { [HEAVY_ENV.held]: "lando-heavy-gate-pr-1-a" }],
   ])("under %s it returns nothing and runs nothing, so the caller runs in place", (_name, env) => {
-    const fake = fakeHost({ self, env });
-    expect(rerunSelf("test-affected", fake.host)).toBeUndefined();
-    expect(fake.spawned).toEqual([]);
+    const machine = world();
+    const wrapper = machine.host({ pid: 77, self, env });
+    expect(rerunSelf("test-affected", wrapper.host)).toBeUndefined();
+    expect(machine.events).toEqual([]);
   });
 });

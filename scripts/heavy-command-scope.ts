@@ -1,155 +1,220 @@
 /**
- * Runs a heavy command in its own transient systemd user scope with a hard memory cap, and
- * stops that scope when the command is done. A leaf scope per command lets systemd-oomd, and
- * the cap itself, kill only that command instead of the long-lived session that started it.
+ * systemd effects of the heavy-command limiter: starting a command in its own transient user
+ * scope with a hard memory cap, reading the ledger of those scopes, and ending one. A leaf
+ * scope per command lets the cap, the kernel, or systemd-oomd kill only that command instead of
+ * the long-lived session that started it.
  *
  * MemoryHigh is deliberately unset: its throttling stalls the scope in reclaim, which raises
  * memory pressure on the user manager and can trigger systemd-oomd before MemoryMax does.
- * Every systemctl call is bounded; diagnosis is best effort and never replaces the exit.
+ * Scopes are not --collect: an OOM-killed scope stays loaded as failed, keeping its Result and
+ * its reservation until it is proven empty and reset. Every systemctl call is bounded.
  */
-import { type Budget, HEAVY_ENV, formatBytes } from "./heavy-command-plan.ts";
-import type { Clock } from "./heavy-command-slots.ts";
+
+import {
+  type LedgerUnit,
+  RUNNING_STATES,
+  SHOW_PROPERTIES,
+  UNIT_PATTERN,
+  parseUnits,
+} from "./heavy-command-ledger.ts";
+import { HEAVY_ENV, type Reservation, formatBytes } from "./heavy-command-plan.ts";
 
 export type RunCommand = (
   command: readonly string[],
   timeoutMs: number,
 ) => Promise<{ readonly code: number; readonly stdout: string }>;
 
-export interface ScopeTools {
-  readonly systemdRun: string;
-  readonly systemctl: string;
-  /** `--expand-environment=no` where systemd-run knows it (v254+); older ones never expand. */
-  readonly literal: readonly string[];
+export interface Clock {
+  readonly now: () => number;
+  readonly sleep: (ms: number) => Promise<void>;
 }
 
-const LITERAL = "--expand-environment=no";
-const QUERY_TIMEOUT_MS = 5_000;
+export type CgroupState = "populated" | "empty" | "unknown";
+
+export const parseCgroupEvents = (text: string): CgroupState =>
+  /^populated 0$/m.test(text) ? "empty" : /^populated 1$/m.test(text) ? "populated" : "unknown";
+
+export interface Systemd {
+  readonly systemdRun: string;
+  readonly systemctl: string;
+  /** `--expand-environment=no` where systemd-run knows it (v254+); older ones never expand a scope's argv. */
+  readonly literal: readonly string[];
+  readonly run: RunCommand;
+  /** What a cgroup v2 directory, given as systemd's ControlGroup path, holds. */
+  readonly cgroup: (controlGroup: string) => CgroupState;
+}
+
+export const QUERY_TIMEOUT_MS = 5_000;
 /** The scope escalates to SIGKILL after TimeoutStopSec, so a stop finishes well inside this. */
 const STOP_TIMEOUT_MS = 15_000;
+const POLL_MS = 100;
+const SETTLE_AFTER_STOP_MS = 10_000;
+const LITERAL = "--expand-environment=no";
+const LITERAL_SINCE = 254;
 
-const capProperties = (budget: Budget): readonly string[] => [
+export const literalArgs = async (systemdRun: string, run: RunCommand): Promise<readonly string[]> => {
+  const { code, stdout } = await run([systemdRun, "--version"], QUERY_TIMEOUT_MS);
+  const version = code === 0 ? Number(/^systemd (\d+)/.exec(stdout)?.[1] ?? 0) : 0;
+  return version >= LITERAL_SINCE ? [LITERAL] : [];
+};
+
+export const scopeUnit = (label: string, pid: number, nonce: string): string =>
+  `lando-heavy-${label.replace(/[^A-Za-z0-9_-]/g, "-")}-${pid}-${nonce}`;
+
+/** Creates `$1` from inside the scope, proving the command started there, then becomes it (same pid). */
+const GATE = ': >"$1"; shift; exec "$@"';
+
+/** `systemd-run --scope` execs its command in place: same pid, same process group. */
+export const scopeCommand = (input: {
+  readonly systemd: Systemd;
+  readonly unit: string;
+  readonly description: string;
+  readonly caps: Reservation;
+  readonly ready: string;
+  readonly command: readonly string[];
+}): readonly string[] => [
+  input.systemd.systemdRun,
+  "--user",
+  "--scope",
+  "--quiet",
+  ...input.systemd.literal,
+  `--unit=${input.unit}`,
+  `--description=${input.description}`,
   "--property",
-  `MemoryMax=${budget.memoryMax}`,
+  `MemoryMax=${input.caps.memoryMax}`,
   "--property",
-  `MemorySwapMax=${budget.swapMax}`,
+  `MemorySwapMax=${input.caps.swapMax}`,
   // memory.oom.group: an OOM kill takes the whole scope, not one worker of it.
   "--property",
   "OOMPolicy=kill",
   "--property",
   "TimeoutStopSec=5s",
-];
-
-export const scopeUnit = (label: string, pid: number, nonce: string): string =>
-  `lando-heavy-${label.replace(/[^A-Za-z0-9_-]/g, "-")}-${pid}-${nonce}`;
-
-/** `systemd-run --scope` execs the command in place: same pid, same process group. */
-export const scopeCommand = (input: {
-  readonly tools: ScopeTools;
-  readonly unit: string;
-  readonly budget: Budget;
-  readonly command: readonly string[];
-}): readonly string[] => [
-  input.tools.systemdRun,
-  "--user",
-  "--scope",
-  "--quiet",
-  ...input.tools.literal,
-  `--unit=${input.unit}`,
-  ...capProperties(input.budget),
   "--",
+  "sh",
+  "-c",
+  GATE,
+  "sh",
+  input.ready,
   ...input.command,
 ];
 
-/** Proves the user manager accepts a capped scope; undefined means run uncapped. */
-export const probeScopes = async (
-  tools: Omit<ScopeTools, "literal">,
-  budget: Budget,
-  run: RunCommand,
-): Promise<ScopeTools | undefined> => {
-  for (const literal of [[LITERAL], []]) {
-    const probe = [tools.systemdRun, "--user", "--scope", "--quiet", "--collect", ...literal];
-    if ((await run([...probe, ...capProperties(budget), "--", "true"], QUERY_TIMEOUT_MS)).code === 0)
-      return { ...tools, literal };
-  }
-  return undefined;
-};
+const SHOW_ARGS = SHOW_PROPERTIES.map((property) => `--property=${property}`);
 
-const SETTLING = new Set(["active", "activating", "deactivating", "reloading", "refreshing"]);
-const POLL_MS = 100;
-const SETTLE_LIMIT_MS = 30_000;
-
-type ScopeState =
-  | { readonly kind: "known"; readonly active: string; readonly result: string }
+type Ledger =
+  | { readonly kind: "known"; readonly units: readonly LedgerUnit[] }
   | { readonly kind: "unknown"; readonly detail: string };
 
-const showScope = async (tools: ScopeTools, name: string, run: RunCommand): Promise<ScopeState> => {
-  const query = [tools.systemctl, "--user", "show", name, "--property=ActiveState", "--property=Result"];
-  const { code, stdout } = await run(query, QUERY_TIMEOUT_MS);
-  const values = new Map(
-    stdout.split("\n").flatMap((line) => {
-      const separator = line.indexOf("=");
-      return separator < 0 ? [] : [[line.slice(0, separator), line.slice(separator + 1)] as const];
-    }),
+/** Every loaded lando-heavy scope: the whole ledger. */
+export const readLedger = async (systemd: Systemd): Promise<Ledger> => {
+  const { code, stdout } = await systemd.run(
+    [systemd.systemctl, "--user", "show", UNIT_PATTERN, ...SHOW_ARGS],
+    QUERY_TIMEOUT_MS,
   );
-  const active = values.get("ActiveState");
-  const result = values.get("Result");
-  return code === 0 && active !== undefined && result !== undefined
-    ? { kind: "known", active, result }
+  if (code !== 0) return { kind: "unknown", detail: `systemctl show exited ${code}` };
+  const units = parseUnits(stdout).filter(
+    (unit) => unit.loaded && unit.id.startsWith("lando-heavy-") && unit.id.endsWith(".scope"),
+  );
+  return { kind: "known", units };
+};
+
+type UnitState =
+  | { readonly kind: "known"; readonly unit: LedgerUnit }
+  | { readonly kind: "unknown"; readonly detail: string };
+
+const readUnit = async (systemd: Systemd, name: string): Promise<UnitState> => {
+  const { code, stdout } = await systemd.run(
+    [systemd.systemctl, "--user", "show", name, ...SHOW_ARGS],
+    QUERY_TIMEOUT_MS,
+  );
+  const [unit] = parseUnits(stdout);
+  return code === 0 && unit !== undefined && unit.active !== ""
+    ? { kind: "known", unit }
     : { kind: "unknown", detail: `systemctl show exited ${code}` };
 };
 
+/** Whether a settled unit's cgroup is proven empty: cgroup.events says populated 0, or it is gone. */
+const provenEmpty = async (systemd: Systemd, unit: LedgerUnit): Promise<boolean> => {
+  let path = unit.controlGroup;
+  if (path === "") {
+    // systemd forgets a cgroup it failed to remove, so the path comes from the unit's slice.
+    if (unit.slice === "") return false;
+    const query = [systemd.systemctl, "--user", "show", unit.slice, "--property=ControlGroup", "--value"];
+    const { code, stdout } = await systemd.run(query, QUERY_TIMEOUT_MS);
+    const slice = stdout.trim();
+    if (code !== 0 || !slice.startsWith("/")) return false;
+    path = `${slice}/${unit.id}`;
+  }
+  return systemd.cgroup(path) === "empty";
+};
+
+/**
+ * Releases a settled unit's reservation: proves its cgroup empty, then resets it if it failed.
+ * Returns why it could not, or undefined once nothing of it holds memory.
+ */
+export const releaseSettled = async (systemd: Systemd, unit: LedgerUnit): Promise<string | undefined> => {
+  if (!(await provenEmpty(systemd, unit))) return `it is ${unit.active} and its cgroup is not proven empty`;
+  if (unit.active !== "failed") return undefined;
+  const { code } = await systemd.run(
+    [systemd.systemctl, "--user", "reset-failed", unit.id],
+    QUERY_TIMEOUT_MS,
+  );
+  return code === 0 ? undefined : `systemctl reset-failed exited ${code}`;
+};
+
 export type ScopeEnding =
-  /** `stopped` says whether this call had to stop it; `cleared` whether a failed unit was reset. */
-  | { readonly kind: "ended"; readonly result: string; readonly stopped: boolean; readonly cleared: boolean }
-  | { readonly kind: "running" }
+  /** The unit is gone, or settled with an empty cgroup: its reservation is released. */
+  | { readonly kind: "released"; readonly result: string }
+  /** The unit is still loaded and keeps its reservation. */
+  | { readonly kind: "held"; readonly result: string; readonly why: string }
   | { readonly kind: "unknown"; readonly detail: string };
 
 /**
  * Ends a scope and reports how it ended. It first waits up to `selfSettleMs` for the scope to
  * end on its own (an OOM kill takes the whole scope down and records Result=oom-kill), then
- * stops whatever is left, such as a daemon the command started, and resets a failed unit so no
- * `lando-heavy-*` unit lingers in `systemctl --user list-units --failed`.
+ * stops whatever is left, such as a daemon the command started, and resets a failed unit once
+ * its cgroup is proven empty. Anything it cannot prove leaves the unit loaded: fail closed.
  */
 export const endScope = async (input: {
-  readonly tools: ScopeTools;
+  readonly systemd: Systemd;
   readonly unit: string;
-  readonly run: RunCommand;
   readonly clock: Clock;
   readonly selfSettleMs: number;
 }): Promise<ScopeEnding> => {
   const name = `${input.unit}.scope`;
-  const settled = async (limitMs: number): Promise<ScopeState> => {
+  let result = "";
+  const settled = async (limitMs: number): Promise<UnitState> => {
     const started = input.clock.now();
-    let state = await showScope(input.tools, name, input.run);
-    while (state.kind === "known" && SETTLING.has(state.active) && input.clock.now() - started < limitMs) {
+    while (true) {
+      const state = await readUnit(input.systemd, name);
+      if (state.kind === "known" && state.unit.loaded) result = state.unit.result;
+      if (state.kind === "unknown" || !state.unit.loaded || !RUNNING_STATES.has(state.unit.active))
+        return state;
+      if (input.clock.now() - started >= limitMs) return state;
       await input.clock.sleep(POLL_MS);
-      state = await showScope(input.tools, name, input.run);
     }
-    return state;
   };
   let state = await settled(input.selfSettleMs);
-  const stopped = state.kind === "unknown" || SETTLING.has(state.active);
-  if (stopped) {
-    await input.run([input.tools.systemctl, "--user", "stop", name], STOP_TIMEOUT_MS);
-    state = await settled(SETTLE_LIMIT_MS);
+  if (state.kind === "unknown" || (state.unit.loaded && RUNNING_STATES.has(state.unit.active))) {
+    await input.systemd.run([input.systemd.systemctl, "--user", "stop", name], STOP_TIMEOUT_MS);
+    state = await settled(SETTLE_AFTER_STOP_MS);
   }
   if (state.kind === "unknown") return state;
-  if (SETTLING.has(state.active)) return { kind: "running" };
-  const cleared =
-    state.active !== "failed" ||
-    (await input.run([input.tools.systemctl, "--user", "reset-failed", name], QUERY_TIMEOUT_MS)).code === 0;
-  return { kind: "ended", result: state.result, stopped, cleared };
+  const { unit } = state;
+  if (!unit.loaded) return { kind: "released", result };
+  if (RUNNING_STATES.has(unit.active)) return { kind: "held", result, why: `it is still ${unit.active}` };
+  const why = await releaseSettled(input.systemd, unit);
+  return why === undefined ? { kind: "released", result } : { kind: "held", result, why };
 };
 
 export const oomMessage = (input: {
   readonly label: string;
   readonly unit: string;
-  readonly budget: Budget;
+  readonly caps: Reservation;
 }) =>
-  `[heavy] ${input.label}: systemd ended scope ${input.unit} with Result=oom-kill: it hit ` +
-  `MemoryMax=${formatBytes(input.budget.memoryMax)} (+${formatBytes(input.budget.swapMax)} swap), or ` +
-  `systemd-oomd killed it for host memory pressure. See journalctl --user -u ${input.unit}.scope and ` +
-  `journalctl -u systemd-oomd. The host owner can raise the cap with ${HEAVY_ENV.memoryMax}.`;
+  `[heavy] ${input.label}: scope ${input.unit} ended with Result=oom-kill: an OOM killer (its ` +
+  `MemoryMax=${formatBytes(input.caps.memoryMax)} with MemorySwapMax=${formatBytes(input.caps.swapMax)}, ` +
+  `the kernel, or systemd-oomd) ended it. See journalctl --user -u ${input.unit}.scope and ` +
+  `journalctl -u systemd-oomd. The host owner can raise one command's cap with ${HEAVY_ENV.memoryMax}.`;
 
-export const uncappedNote = (label: string): string =>
-  `[heavy] ${label}: systemd user scopes are unavailable, so it runs without a memory cap`;
+export const uncappedNote = (label: string, why: string): string =>
+  `[heavy] ${label}: ${why}, so it runs without the heavy-command pool or a memory cap`;

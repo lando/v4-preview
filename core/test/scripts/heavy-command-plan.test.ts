@@ -1,113 +1,118 @@
 import { describe, expect, test } from "bun:test";
 import {
-  HEAVIEST_PEAK_BYTES,
   HEAVY_ENV,
   HeavyConfigError,
-  budget,
   engagement,
-  ignoredOverrides,
-  parseBudget,
-  reserveBytes,
+  reservation,
+  sharedBytes,
 } from "../../../scripts/heavy-command-plan.ts";
 
 const GIB = 1024 ** 3;
+const allTools = (name: string) => `/usr/bin/${name}`;
 
 describe("engagement", () => {
   test.each([
-    ["CI is set", "linux", { CI: "true" }, "/usr/bin/flock", { kind: "pass-through", reason: "ci" }],
-    ["off Linux", "darwin", {}, "/usr/bin/flock", { kind: "pass-through", reason: "platform" }],
+    ["CI is set", "linux", { CI: "true" }, { kind: "pass-through", reason: "ci" }],
+    ["off Linux", "darwin", {}, { kind: "pass-through", reason: "platform" }],
     [
-      "inside a held slot",
+      "inside another heavy command",
       "linux",
-      { [HEAVY_ENV.held]: "0" },
-      "/usr/bin/flock",
+      { [HEAVY_ENV.held]: "x" },
       { kind: "pass-through", reason: "nested" },
     ],
-    ["without flock(1)", "linux", {}, null, { kind: "pass-through", reason: "no-flock" }],
     [
-      "CI=false on Linux with flock",
+      "CI=false on Linux",
       "linux",
       { CI: "false" },
-      "/usr/bin/flock",
-      { kind: "limited", flock: "/usr/bin/flock" },
+      {
+        kind: "limited",
+        flock: "/usr/bin/flock",
+        systemdRun: "/usr/bin/systemd-run",
+        systemctl: "/usr/bin/systemctl",
+      },
     ],
-  ] as const)("%s", (_name, platform, env, flock, expected) => {
-    expect(engagement({ platform, env, flock })).toEqual(expected);
+  ] as const)("%s", (_name, platform, env, expected) => {
+    expect(engagement({ platform, env, which: allTools })).toEqual(expected);
+  });
+
+  test.each(["flock", "systemd-run", "systemctl"] as const)(
+    "without %s it runs uncapped, naming it",
+    (missing) => {
+      const which = (name: string) => (name === missing ? null : allTools(name));
+      expect(engagement({ platform: "linux", env: {}, which })).toEqual({ kind: "uncapped", missing });
+    },
+  );
+});
+
+describe("the shared budget", () => {
+  test.each([
+    ["16", 16, 12],
+    ["32", 32, 24],
+    ["64", 64, 48],
+  ])("a %s GiB host shares all but max(4 GiB, a quarter)", (_name, total, shared) => {
+    expect(sharedBytes(total * GIB)).toBe(shared * GIB);
   });
 });
 
-describe("budget", () => {
-  test("a 32 GiB host gets one slot capped at everything beside the 8 GiB reserve", () => {
-    expect(budget(32 * GIB, {})).toEqual({ slots: 1, memoryMax: 24 * GIB, swapMax: GIB });
+describe("reservation", () => {
+  test.each([
+    ["typecheck", 15],
+    ["gate-pr", 15],
+    ["test-unit-shard", 6],
+    ["unused-exports", 1],
+  ])("on a 32 GiB host %s reserves its measured peak and is capped 40%% above it", (label, reserve) => {
+    expect(reservation(label, 32 * GIB, {})).toEqual({
+      reserve: reserve * GIB,
+      memoryMax: Math.ceil(reserve * GIB * 1.4),
+      swapMax: GIB,
+    });
   });
 
-  test("a 64 GiB host fits three of the heaviest command beside its 16 GiB reserve", () => {
-    expect(budget(64 * GIB, {})).toEqual({ slots: 3, memoryMax: 16 * GIB, swapMax: GIB });
-  });
-
-  test.each([16, 32, 64, 128, 256])(
-    "%d GiB: default slots never overcommit the memory beside the reserve",
-    (gib) => {
-      const memTotal = gib * GIB;
-      const { slots, memoryMax } = budget(memTotal, {});
-      expect(slots * memoryMax).toBeLessThanOrEqual(memTotal - reserveBytes(memTotal));
-      if (slots > 1) expect(memoryMax).toBeGreaterThanOrEqual(HEAVIEST_PEAK_BYTES);
+  test.each(["test-unit", "test-affected", "something-new"])(
+    "%s has not been measured, so it reserves and is capped at the whole budget",
+    (label) => {
+      expect(reservation(label, 32 * GIB, {})).toEqual({
+        reserve: 24 * GIB,
+        memoryMax: 24 * GIB,
+        swapMax: GIB,
+      });
     },
   );
 
-  test("overriding the slot count splits the same memory between them", () => {
-    expect(budget(32 * GIB, { [HEAVY_ENV.slots]: "2" })).toEqual({
-      slots: 2,
+  test("a host too small for a measured peak reserves and caps the whole budget", () => {
+    expect(reservation("typecheck", 16 * GIB, {})).toEqual({
+      reserve: 12 * GIB,
       memoryMax: 12 * GIB,
       swapMax: GIB,
     });
   });
 
-  test("explicit caps win over the derived ones", () => {
-    const env = { [HEAVY_ENV.memoryMax]: "20G", [HEAVY_ENV.swapMax]: "0" };
-    expect(budget(32 * GIB, env)).toEqual({ slots: 1, memoryMax: 20 * GIB, swapMax: 0 });
+  test.each([
+    ["raises cap and reservation", "20G", { reserve: 20 * GIB, memoryMax: 20 * GIB }],
+    ["cannot reserve past the budget", "40G", { reserve: 24 * GIB, memoryMax: 40 * GIB }],
+    ["lowers only the cap", "8G", { reserve: 15 * GIB, memoryMax: 8 * GIB }],
+  ])("a MemoryMax override %s", (_name, value, expected) => {
+    expect(reservation("typecheck", 32 * GIB, { [HEAVY_ENV.memoryMax]: value })).toEqual({
+      ...expected,
+      swapMax: GIB,
+    });
+  });
+
+  test("a swap override sets MemorySwapMax only", () => {
+    expect(reservation("typecheck", 32 * GIB, { [HEAVY_ENV.swapMax]: "0" })).toEqual({
+      reserve: 15 * GIB,
+      memoryMax: Math.ceil(15 * GIB * 1.4),
+      swapMax: 0,
+    });
   });
 
   test.each([
-    [HEAVY_ENV.slots, "0"],
-    [HEAVY_ENV.slots, "two"],
     [HEAVY_ENV.memoryMax, "lots"],
     [HEAVY_ENV.memoryMax, "1M"],
     [HEAVY_ENV.swapMax, "-1G"],
   ])("%s=%s is refused, naming the variable", (name, value) => {
-    const refuse = () => budget(32 * GIB, { [name]: value });
+    const refuse = () => reservation("typecheck", 32 * GIB, { [name]: value });
     expect(refuse).toThrow(HeavyConfigError);
     expect(refuse).toThrow(`${name}=${value}`);
-  });
-});
-
-describe("the running pool's budget", () => {
-  const running = { slots: 1, memoryMax: 24 * GIB, swapMax: GIB };
-
-  test.each([
-    ["no overrides", {}, []],
-    ["overrides equal to the running pool", { [HEAVY_ENV.slots]: "1", [HEAVY_ENV.memoryMax]: "24G" }, []],
-    ["a different slot count", { [HEAVY_ENV.slots]: "4" }, [HEAVY_ENV.slots]],
-    [
-      "different caps",
-      { [HEAVY_ENV.memoryMax]: "30G", [HEAVY_ENV.swapMax]: "0" },
-      [HEAVY_ENV.memoryMax, HEAVY_ENV.swapMax],
-    ],
-  ] as const)("with %s, the ignored overrides are %p", (_name, env, ignored) => {
-    expect(ignoredOverrides(env, running)).toEqual(ignored);
-  });
-
-  test("a recorded budget round-trips through JSON", () => {
-    expect(parseBudget(JSON.parse(JSON.stringify(running)))).toEqual(running);
-  });
-
-  test.each([
-    ["not an object", "pool"],
-    ["zero slots", { slots: 0, memoryMax: GIB, swapMax: 0 }],
-    ["a fractional cap", { slots: 1, memoryMax: 1.5, swapMax: 0 }],
-    ["negative swap", { slots: 1, memoryMax: GIB, swapMax: -1 }],
-    ["a missing field", { slots: 1, memoryMax: GIB }],
-  ])("a record with %s reads as no record", (_name, value) => {
-    expect(parseBudget(value)).toBeUndefined();
   });
 });

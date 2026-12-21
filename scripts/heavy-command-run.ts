@@ -1,29 +1,32 @@
 /**
- * Supervises one heavy command: engagement, admission to the pool, its scope, and cleanup.
- * Every host effect arrives through `HeavyHost`, so the flow is testable without real slots
- * or systemd.
+ * Supervises one heavy command: engagement, admission, its scope, and cleanup. Every host
+ * effect arrives through `HeavyHost`, so the flow is testable without systemd.
  */
 import { basename } from "node:path";
+import { admit } from "./heavy-command-admission.ts";
+import { holderDescription } from "./heavy-command-ledger.ts";
+import type { Pool } from "./heavy-command-lock.ts";
 import {
-  type Budget,
+  type Engagement,
   HEAVY_ENV,
-  budget,
+  type Reservation,
   engagement,
-  formatBytes,
-  ignoredOverrides,
+  reservation,
+  sharedBytes,
 } from "./heavy-command-plan.ts";
 import {
+  type CgroupState,
+  type Clock,
   type RunCommand,
   type ScopeEnding,
-  type ScopeTools,
+  type Systemd,
   endScope,
+  literalArgs,
   oomMessage,
-  probeScopes,
   scopeCommand,
   scopeUnit,
   uncappedNote,
 } from "./heavy-command-scope.ts";
-import { type Clock, type HeldSlot, type Pool, admit, waitingLine } from "./heavy-command-slots.ts";
 
 type Env = Readonly<Record<string, string | undefined>>;
 
@@ -42,7 +45,9 @@ export interface HeavyHost {
   readonly env: Env;
   readonly cwd: string;
   readonly pid: number;
-  /** This process's own invocation, for re-running it under a slot. */
+  /** This process's start time (field 22 of /proc/self/stat). */
+  readonly pidStart: string;
+  /** This process's own invocation, for re-running it in a scope. */
   readonly self: {
     readonly execPath: string;
     readonly execArgv: readonly string[];
@@ -55,24 +60,32 @@ export interface HeavyHost {
   readonly run: RunCommand;
   /** Starts the workload with inherited stdio and no other descriptors. */
   readonly spawn: (command: readonly string[], env: Env) => Workload;
+  /** Start time of a live process, or undefined when no process has that pid. */
+  readonly processStart: (pid: number) => string | undefined;
+  readonly cgroup: (controlGroup: string) => CgroupState;
   /** Subscribes to SIGINT, SIGTERM, and SIGHUP; returns the unsubscribe. */
   readonly onSignal: (listener: (signal: NodeJS.Signals) => void) => () => void;
   readonly clock: Clock;
   readonly stderr: (line: string) => void;
 }
 
-export interface HeavyRequest {
+interface HeavyRequest {
   readonly label: string;
   readonly command: readonly string[];
 }
 
+/** How long a started scope gets to prove its command runs. */
+const READY_TIMEOUT_MS = 30_000;
+const READY_POLL_MS = 20;
 /** How long a forwarded signal gets before the whole scope is stopped. */
 const SIGNAL_GRACE_MS = 5_000;
-/** How long an OOM kill gets to finish on its own before the scope is stopped. */
+/** How long an OOM kill gets to settle the scope on its own before it is stopped. */
 const OOM_SETTLE_MS = 2_000;
+/** After a direct SIGKILL, how long before the wrapper stops waiting on a process stuck in the kernel. */
+const KILL_WAIT_MS = 10_000;
 
-const passThrough = async (host: HeavyHost, command: readonly string[]): Promise<Exit> => {
-  const workload = host.spawn(command, host.env);
+const passThrough = async (host: HeavyHost, command: readonly string[], env: Env): Promise<Exit> => {
+  const workload = host.spawn(command, env);
   const unsubscribe = host.onSignal((signal) => workload.kill(signal));
   try {
     return await workload.exited;
@@ -81,34 +94,7 @@ const passThrough = async (host: HeavyHost, command: readonly string[]): Promise
   }
 };
 
-const scopeTools = async (host: HeavyHost, label: string, caps: Budget): Promise<ScopeTools | undefined> => {
-  const systemdRun = host.which("systemd-run");
-  const systemctl = host.which("systemctl");
-  const tools =
-    systemdRun === null || systemctl === null
-      ? undefined
-      : await probeScopes({ systemdRun, systemctl }, caps, host.run);
-  if (tools === undefined) host.stderr(uncappedNote(label));
-  return tools;
-};
-
-/** What is left to say about a scope after it ended, beyond an OOM kill. */
-const cleanupNote = (label: string, unit: string, ending: ScopeEnding): string | undefined => {
-  switch (ending.kind) {
-    case "ended":
-      return ending.cleared
-        ? undefined
-        : `[heavy] ${label}: run systemctl --user reset-failed ${unit}.scope to clear it`;
-    case "running":
-      return `[heavy] ${label}: scope ${unit} is still stopping`;
-    case "unknown":
-      return `[heavy] ${label}: could not confirm scope ${unit} stopped (${ending.detail})`;
-    default:
-      return ending satisfies never;
-  }
-};
-
-/** Scope cleanup and slot records are advisory: a failure is reported, never replaces the exit. */
+/** Scope cleanup is advisory: a failure is reported and never replaces the workload's exit. */
 const bestEffort = async (
   host: HeavyHost,
   what: { readonly label: string; readonly task: string },
@@ -122,86 +108,205 @@ const bestEffort = async (
   }
 };
 
-/** A slot whose last holder's wrapper died may still have that holder's scope running. */
-const stopOrphan = async (
-  host: HeavyHost,
-  label: string,
-  tools: ScopeTools,
-  held: HeldSlot,
-): Promise<void> => {
-  const unit = held.previous?.unit;
-  if (unit === undefined || unit === null) return;
-  const ending = await endScope({ tools, unit, run: host.run, clock: host.clock, selfSettleMs: 0 });
-  if (ending.kind === "ended" && ending.stopped)
-    host.stderr(
-      `[heavy] ${label}: stopped scope ${unit} of ${held.previous?.label}, whose wrapper (pid ${held.previous?.pid}) is gone`,
-    );
-  const note = cleanupNote(label, unit, ending);
+interface Scope {
+  readonly systemd: Systemd;
+  readonly unit: string;
+  readonly label: string;
+  readonly caps: Reservation;
+}
+
+/** What is left to say about a scope after it ended, beyond an OOM kill. */
+const endingNote = (scope: Scope, ending: ScopeEnding): string | undefined => {
+  switch (ending.kind) {
+    case "released":
+      return undefined;
+    case "held":
+      return (
+        `[heavy] ${scope.label}: scope ${scope.unit} keeps its reservation because ${ending.why}; ` +
+        "admission releases it once systemd lets it go"
+      );
+    case "unknown":
+      return (
+        `[heavy] ${scope.label}: could not confirm scope ${scope.unit} ended (${ending.detail}); ` +
+        "it keeps its reservation while it is loaded"
+      );
+    default:
+      return ending satisfies never;
+  }
+};
+
+const report = (host: HeavyHost, scope: Scope, ending: ScopeEnding): void => {
+  if (ending.kind !== "unknown" && ending.result === "oom-kill") host.stderr(oomMessage(scope));
+  const note = endingNote(scope, ending);
   if (note !== undefined) host.stderr(note);
 };
 
-const supervise = async (
-  host: HeavyHost,
-  request: HeavyRequest,
-  admission: { readonly held: HeldSlot; readonly budget: Budget; readonly tools: ScopeTools | undefined },
-): Promise<Exit> => {
-  const { held, tools } = admission;
-  const nonce = Math.random().toString(36).slice(2, 8);
-  const scope = tools === undefined ? undefined : { tools, unit: scopeUnit(request.label, host.pid, nonce) };
-  const command =
-    scope === undefined
-      ? request.command
-      : scopeCommand({ ...scope, budget: admission.budget, command: request.command });
-  const workload = host.spawn(command, { ...host.env, [HEAVY_ENV.held]: `${held.slot}` });
+interface Supervision {
+  readonly running: () => boolean;
+  readonly signalled: () => boolean;
+  /** SIGKILLs the workload directly and bounds the wait for its exit. */
+  readonly kill: (why: string) => void;
+  /** Waits for the workload, ends its scope, and returns how the workload ended. */
+  readonly finish: () => Promise<Exit>;
+}
+
+/**
+ * Watches a workload from the moment it is spawned. A signal is forwarded at once; if the
+ * workload outlasts the grace, its scope is stopped, and if it outlasts that stop, it is
+ * SIGKILLed directly. Nothing here waits without a bound once a signal has arrived.
+ */
+const supervise = (host: HeavyHost, workload: Workload, scope: Scope): Supervision => {
   let running = true;
-  const stop = (selfSettleMs: number) =>
-    scope === undefined
-      ? Promise.resolve()
-      : bestEffort(host, { label: request.label, task: "scope cleanup" }, async () => {
-          const ending = await endScope({ ...scope, run: host.run, clock: host.clock, selfSettleMs });
-          if (ending.kind === "ended" && ending.result === "oom-kill")
-            host.stderr(oomMessage({ label: request.label, unit: scope.unit, budget: admission.budget }));
-          const note = cleanupNote(request.label, scope.unit, ending);
-          if (note !== undefined) host.stderr(note);
-        });
-  let stopping: Promise<void> | undefined;
-  const stopOnce = (selfSettleMs: number) => {
-    stopping ??= stop(selfSettleMs);
-    return stopping;
+  let signalled = false;
+  let killing = false;
+  const exited = workload.exited.then((exit) => {
+    running = false;
+    return exit;
+  });
+  let giveUp: () => void = () => {};
+  const gaveUp = new Promise<undefined>((resolve) => {
+    giveUp = () => resolve(undefined);
+  });
+  let ending: Promise<void> | undefined;
+  const end = (selfSettleMs: number): Promise<void> => {
+    ending ??= bestEffort(host, { label: scope.label, task: "scope cleanup" }, async () =>
+      report(host, scope, await endScope({ ...scope, clock: host.clock, selfSettleMs })),
+    );
+    return ending;
+  };
+  const kill = (why: string): void => {
+    if (!running || killing) return;
+    killing = true;
+    host.stderr(`[heavy] ${scope.label}: ${why}; sending SIGKILL to pid ${workload.pid}`);
+    workload.kill("SIGKILL");
+    host.clock.sleep(KILL_WAIT_MS).then(giveUp);
   };
   let graceArmed = false;
   const unsubscribe = host.onSignal((signal) => {
+    signalled = true;
     workload.kill(signal);
     if (graceArmed) return;
     graceArmed = true;
-    // Not awaited here: the exit path below awaits a stop this timer started.
-    host.clock.sleep(SIGNAL_GRACE_MS).then(() => (running ? stopOnce(0) : undefined));
+    // Not awaited here: the exit path awaits the same stop through `end`.
+    host.clock.sleep(SIGNAL_GRACE_MS).then(async () => {
+      if (!running) return;
+      await end(0);
+      kill(`pid ${workload.pid} outlived the stop of scope ${scope.unit}`);
+    });
   });
-  await bestEffort(host, { label: request.label, task: "publishing the slot record" }, () =>
-    held.publish({
-      pid: host.pid,
-      unit: scope?.unit ?? null,
-      workloadPid: workload.pid,
-      worktree: basename(host.cwd),
-      label: request.label,
-      command: request.command.join(" "),
-      startedAt: host.clock.now(),
-    }),
+  return {
+    running: () => running,
+    signalled: () => signalled,
+    kill,
+    finish: async () => {
+      const exit = await Promise.race([exited, gaveUp]);
+      unsubscribe();
+      if (exit === undefined) {
+        host.stderr(
+          `[heavy] ${scope.label}: pid ${workload.pid} did not exit after SIGKILL; leaving it to its scope`,
+        );
+        await end(0);
+        return { kind: "signal", signal: "SIGKILL" };
+      }
+      // Stray children die and their memory is freed before the reservation is released.
+      await end(
+        exit.kind === "signal" && (exit.signal === "SIGKILL" || exit.signal === 9) ? OOM_SETTLE_MS : 0,
+      );
+      return exit;
+    },
+  };
+};
+
+/** Runs holding the pool mutex: starts the scope and waits, bounded, for its command to run. */
+const startScope = async (
+  host: HeavyHost,
+  request: HeavyRequest,
+  input: { readonly scope: Scope; readonly pool: Pool },
+): Promise<{ readonly supervision: Supervision; readonly ready: boolean }> => {
+  const { scope, pool } = input;
+  const description = holderDescription({
+    reserve: scope.caps.reserve,
+    pid: host.pid,
+    pidStart: host.pidStart,
+    worktree: basename(host.cwd),
+    label: request.label,
+    command: request.command.join(" "),
+    startedAt: host.clock.now(),
+  });
+  const command = scopeCommand({
+    ...scope,
+    description,
+    ready: pool.readyPath(scope.unit),
+    command: request.command,
+  });
+  const supervision = supervise(
+    host,
+    host.spawn(command, { ...host.env, [HEAVY_ENV.held]: scope.unit }),
+    scope,
   );
-  const exit = await workload.exited;
-  running = false;
-  unsubscribe();
-  // Stray children die and their memory is freed before the slot is released.
-  await stopOnce(
-    exit.kind === "signal" && (exit.signal === "SIGKILL" || exit.signal === 9) ? OOM_SETTLE_MS : 0,
+  const deadline = host.clock.now() + READY_TIMEOUT_MS;
+  while (!pool.isReady(scope.unit)) {
+    if (!supervision.running()) return { supervision, ready: pool.isReady(scope.unit) };
+    if (host.clock.now() >= deadline) return { supervision, ready: false };
+    await host.clock.sleep(READY_POLL_MS);
+  }
+  return { supervision, ready: true };
+};
+
+const exitText = (exit: Exit): string =>
+  exit.kind === "code" ? `exit ${exit.code}` : `signal ${exit.signal}`;
+
+const runLimited = async (
+  host: HeavyHost,
+  request: HeavyRequest,
+  mode: Extract<Engagement, { readonly kind: "limited" }>,
+): Promise<Exit> => {
+  const memTotal = host.memTotal();
+  const caps = reservation(request.label, memTotal, host.env);
+  const systemd: Systemd = {
+    systemdRun: mode.systemdRun,
+    systemctl: mode.systemctl,
+    literal: await literalArgs(mode.systemdRun, host.run),
+    run: host.run,
+    cgroup: host.cgroup,
+  };
+  const pool = host.pool(mode.flock);
+  const scope: Scope = {
+    systemd,
+    unit: scopeUnit(request.label, host.pid, Math.random().toString(36).slice(2, 8)),
+    label: request.label,
+    caps,
+  };
+  const started = await admit({
+    systemd,
+    clock: host.clock,
+    stderr: host.stderr,
+    processStart: host.processStart,
+    pool,
+    label: request.label,
+    wanted: caps.reserve,
+    shared: sharedBytes(memTotal),
+    start: () => startScope(host, request, { scope, pool }),
+  });
+  if (!started.ready)
+    started.supervision.kill(`scope ${scope.unit} did not start within ${READY_TIMEOUT_MS / 1000}s`);
+  const exit = await started.supervision.finish();
+  const ran = started.ready || pool.isReady(scope.unit);
+  await bestEffort(host, { label: request.label, task: "removing the ready marker" }, () =>
+    pool.forget(scope.unit),
   );
-  return exit;
+  if (ran || started.supervision.signalled()) return exit;
+  // The gate never ran, so neither did the command: running it uncapped cannot run it twice.
+  host.stderr(
+    uncappedNote(request.label, `systemd-run could not start scope ${scope.unit} (${exitText(exit)})`),
+  );
+  return passThrough(host, request.command, { ...host.env, [HEAVY_ENV.held]: "uncapped" });
 };
 
 /**
- * Runs `command` holding one slot of the host-wide pool, inside its own memory-capped scope
- * when systemd user scopes work. Passes straight through in CI, off Linux, without flock(1),
- * and when an enclosing heavy command already holds a slot.
+ * Runs `command` inside its own memory-capped systemd scope once its reservation fits in the
+ * host's shared budget. Passes straight through in CI, off Linux, and inside another heavy
+ * command; runs uncapped, with a note, when flock(1) or systemd's tools are missing.
  */
 export const runHeavyCommand = async (request: HeavyRequest, host: HeavyHost): Promise<Exit> => {
   const [name] = request.command;
@@ -209,39 +314,23 @@ export const runHeavyCommand = async (request: HeavyRequest, host: HeavyHost): P
     host.stderr(`heavy-command: ${name ?? ""}: command not found`);
     return { kind: "code", code: 127 };
   }
-  const mode = engagement({ platform: host.platform, env: host.env, flock: host.which("flock") });
-  if (mode.kind === "pass-through") return passThrough(host, request.command);
-  const fresh = budget(host.memTotal(), host.env);
-  const tools = await scopeTools(host, request.label, fresh);
-  const { held, budget: pool } = await admit({
-    pool: host.pool(mode.flock),
-    fresh,
-    clock: host.clock,
-    report: (busy, running) =>
-      host.stderr(waitingLine({ label: request.label, slots: running.slots, busy, now: host.clock.now() })),
-    joined: (running) => {
-      const ignored = ignoredOverrides(host.env, running);
-      if (ignored.length > 0)
-        host.stderr(
-          `[heavy] ${request.label}: ${ignored.join(", ")} ignored; the running pool keeps ${running.slots} slot(s), ` +
-            `MemoryMax=${formatBytes(running.memoryMax)}, MemorySwapMax=${formatBytes(running.swapMax)} until it is idle`,
-        );
-    },
-  });
-  try {
-    if (tools !== undefined)
-      await bestEffort(host, { label: request.label, task: "stopping an orphaned scope" }, () =>
-        stopOrphan(host, request.label, tools, held),
-      );
-    return await supervise(host, request, { held, budget: pool, tools });
-  } finally {
-    await bestEffort(host, { label: request.label, task: "releasing the slot" }, held.release);
+  const mode = engagement({ platform: host.platform, env: host.env, which: host.which });
+  switch (mode.kind) {
+    case "pass-through":
+      return passThrough(host, request.command, host.env);
+    case "uncapped":
+      host.stderr(uncappedNote(request.label, `${mode.missing} is not installed`));
+      return passThrough(host, request.command, { ...host.env, [HEAVY_ENV.held]: "uncapped" });
+    case "limited":
+      return runLimited(host, request, mode);
+    default:
+      return mode satisfies never;
   }
 };
 
-/** Re-runs this process under a slot, or returns undefined when the limiter would pass through. */
+/** Re-runs this process in a scope, or returns undefined when the limiter would pass through. */
 export const rerunSelf = (label: string, host: HeavyHost): Promise<Exit> | undefined =>
-  engagement({ platform: host.platform, env: host.env, flock: host.which("flock") }).kind === "pass-through"
+  engagement({ platform: host.platform, env: host.env, which: host.which }).kind === "pass-through"
     ? undefined
     : runHeavyCommand(
         { label, command: [host.self.execPath, ...host.self.execArgv, ...host.self.argv.slice(1)] },

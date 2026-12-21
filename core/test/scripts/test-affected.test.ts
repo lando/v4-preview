@@ -1275,8 +1275,8 @@ test(
   "the CLI succeeds after the unit pass but reports the e2e variants it did not run",
   async () => {
     const root = resolve(import.meta.dirname, "../../..");
-    // The marker says an enclosing heavy command holds the slot, so a focused run of this
-    // file never takes a real host-wide slot or starts a systemd scope.
+    // The marker says an enclosing heavy command holds a reservation, so a focused run of this
+    // file never reserves from the real host-wide budget or starts a systemd scope.
     const env = {
       ...Object.fromEntries(Object.entries(process.env).filter(([name]) => name !== "LANDO_GUIDE_E2E")),
       [HEAVY_ENV.held]: "test",
