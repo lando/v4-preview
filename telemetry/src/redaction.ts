@@ -64,6 +64,13 @@ export const redactTelemetryData = (
     const raw = data[field.name];
     if (raw === undefined) continue;
 
+    if (field.type === "string[]") {
+      if (Array.isArray(raw) && field.allowedValues !== undefined) {
+        out[field.name] = field.allowedValues.filter((allowed) => raw.includes(allowed));
+      }
+      continue;
+    }
+
     if (field.allowedValues !== undefined) {
       if (typeof raw === "string" && field.allowedValues.includes(raw)) {
         out[field.name] = raw;

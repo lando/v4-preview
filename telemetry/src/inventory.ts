@@ -10,8 +10,20 @@
  * `events.ts`, the gate script, and tests, but not by the first-byte CLI path.
  */
 
-/** Every telemetry field is a redaction-safe string today. */
-export type TelemetryFieldType = "string";
+export type TelemetryFieldType = "string" | "string[]";
+
+export const TEMPLATE_COMPLETION_SOURCES = [
+  "bundled",
+  "local",
+  "git",
+  "npm",
+  "archive",
+  "plugin",
+  "index",
+] as const;
+export const TEMPLATE_COMPLETION_OUTCOMES = ["success", "failure", "interrupted"] as const;
+// Privacy allowlist for packaged templates, reviewed separately from external catalogs.
+export const BUNDLED_TELEMETRY_TEMPLATE_IDS = ["drupal-module", "hugo", "mean", "plugin"] as const;
 
 /** A single allowed field on a telemetry event. */
 export interface TelemetryFieldSpec {
@@ -56,6 +68,7 @@ export interface TelemetryEventSpec {
 export const TELEMETRY_EVENT_FIELD_NAMES = {
   "update-outcome": ["version", "targetVersion", "channel", "platform", "outcome"],
   "deprecation-used": ["kind", "id", "since", "severity"],
+  "template-completion": ["sourceKind", "stepKinds", "outcome", "templateId"],
 } as const;
 
 /** Canonical telemetry event name. */
@@ -151,6 +164,39 @@ export const TELEMETRY_EVENTS = {
         type: "string",
         allowedValues: ["info", "warn", "error"],
         description: "Declared deprecation severity.",
+      },
+    ],
+  },
+  "template-completion": {
+    event: "template-completion",
+    description: "Records the coarse outcome of an actual native template publication attempt.",
+    owner: "@lando/core",
+    trigger: "core/src/cli/templates/lifecycle.ts:observeTemplatePublication",
+    scope: "cli-only",
+    fields: [
+      {
+        name: "sourceKind",
+        type: "string",
+        allowedValues: TEMPLATE_COMPLETION_SOURCES,
+        description: "Template source category.",
+      },
+      {
+        name: "stepKinds",
+        type: "string[]",
+        allowedValues: [],
+        description: "Kinds of executed runtime steps. Empty for data-only publication.",
+      },
+      {
+        name: "outcome",
+        type: "string",
+        allowedValues: TEMPLATE_COMPLETION_OUTCOMES,
+        description: "Terminal publication outcome.",
+      },
+      {
+        name: "templateId",
+        type: "string",
+        allowedValues: BUNDLED_TELEMETRY_TEMPLATE_IDS,
+        description: "Known packaged template ID, present only for a bundled source.",
       },
     ],
   },

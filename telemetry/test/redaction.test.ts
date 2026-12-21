@@ -91,6 +91,23 @@ describe("scrubTelemetryValue", () => {
 });
 
 describe("redactTelemetryData", () => {
+  test("allows only bounded template completion fields", () => {
+    const out = redactTelemetryData("template-completion", {
+      sourceKind: "git",
+      stepKinds: ["synthetic command", "/fixture/source"],
+      outcome: "failure",
+      templateId: "external-fixture",
+      locator: "file:///fixture/source",
+      path: "/fixture/destination",
+      answers: { name: "synthetic answer" },
+      content: "synthetic content",
+      digest: "synthetic digest",
+      error: "synthetic error text",
+      env: { SAMPLE: "synthetic environment" },
+    });
+    expect(out).toEqual({ sourceKind: "git", stepKinds: [], outcome: "failure" });
+  });
+
   test("allowlists update-outcome to inventory fields and drops everything else", () => {
     const out = redactTelemetryData("update-outcome", {
       version: "4.0.0",

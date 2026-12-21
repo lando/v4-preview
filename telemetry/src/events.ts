@@ -2,7 +2,12 @@ import type { DeprecationUse } from "@lando/sdk/schema";
 import type { Telemetry } from "@lando/sdk/services";
 import { Effect } from "effect";
 
-import { TELEMETRY_EVENT_FIELD_NAMES } from "./inventory.ts";
+import {
+  BUNDLED_TELEMETRY_TEMPLATE_IDS,
+  TELEMETRY_EVENT_FIELD_NAMES,
+  type TEMPLATE_COMPLETION_OUTCOMES,
+  type TEMPLATE_COMPLETION_SOURCES,
+} from "./inventory.ts";
 
 export const UPDATE_OUTCOMES = [
   "success",
@@ -77,4 +82,28 @@ export const recordUpdateOutcomeTelemetry = (
 ): Effect.Effect<void, never> => {
   if (!telemetry.enabled) return Effect.void;
   return telemetry.record("update-outcome", updateOutcomeTelemetryData(input));
+};
+
+type TemplateSourceKind = (typeof TEMPLATE_COMPLETION_SOURCES)[number];
+
+export type TemplatePublicationSource =
+  | { readonly sourceKind: "bundled"; readonly templateId: string }
+  | { readonly sourceKind: Exclude<TemplateSourceKind, "bundled"> };
+
+export const recordTemplateCompletionTelemetry = (
+  telemetry: typeof Telemetry.Service,
+  source: TemplatePublicationSource,
+  outcome: (typeof TEMPLATE_COMPLETION_OUTCOMES)[number],
+): Effect.Effect<void, never> => {
+  if (!telemetry.enabled) return Effect.void;
+  const templateId =
+    source.sourceKind === "bundled"
+      ? BUNDLED_TELEMETRY_TEMPLATE_IDS.find((id) => id === source.templateId)
+      : undefined;
+  return telemetry.record("template-completion", {
+    sourceKind: source.sourceKind,
+    stepKinds: [],
+    outcome,
+    ...(templateId === undefined ? {} : { templateId }),
+  });
 };

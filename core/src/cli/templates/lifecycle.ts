@@ -1,5 +1,7 @@
 import type { TemplateEvent } from "@lando/sdk/events";
-import { Cause, DateTime, Effect } from "effect";
+import { Telemetry } from "@lando/sdk/services";
+import { type TemplatePublicationSource, recordTemplateCompletionTelemetry } from "@lando/telemetry/events";
+import { Cause, DateTime, Effect, Option } from "effect";
 import { publishOptionalEvent } from "../commands/optional-event-publish";
 
 export const observeTemplateAcquire = Effect.fnUntraced(function* <A, E, R>(
@@ -33,3 +35,24 @@ export const observeTemplateAcquire = Effect.fnUntraced(function* <A, E, R>(
     ),
   );
 });
+
+// The batch publisher observes settlement, but has no runtime step executor.
+export const observeTemplatePublication = <A, E, R>(
+  source: TemplatePublicationSource,
+  publish: Effect.Effect<A, E, R>,
+): Effect.Effect<A, E, R> =>
+  publish.pipe(
+    Effect.onExit((exit) =>
+      Effect.gen(function* () {
+        const telemetry = yield* Effect.serviceOption(Telemetry);
+        if (Option.isNone(telemetry)) return;
+        const outcome =
+          exit._tag === "Success"
+            ? "success"
+            : Cause.hasInterruptsOnly(exit.cause)
+              ? "interrupted"
+              : "failure";
+        yield* recordTemplateCompletionTelemetry(telemetry.value, source, outcome);
+      }).pipe(Effect.catchCause(() => Effect.void)),
+    ),
+  );
