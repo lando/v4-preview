@@ -292,10 +292,8 @@ export const executeDbCommand = Effect.fn("Sql.executeDbCommand")(function* (
             stdout: "discard",
           }).pipe(
             Effect.as(false),
-            Effect.catchIf(
-              (error) => error._tag === "SqlCommandFailedError" && error.reason === "exit",
-              () => Effect.succeed(true),
-            ),
+            // Dropping the line never breaks an import, so a client the probe can't vouch for loses it.
+            Effect.catch(() => Effect.succeed(true)),
           );
     // The whole dump is read (stdin, decompression, completeness, digest) after confirmation and
     // before the recovery snapshot, so a bad dump fails without touching the database.
