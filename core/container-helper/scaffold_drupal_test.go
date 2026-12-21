@@ -150,7 +150,7 @@ func TestDrupalCmsScaffoldRunsThePinnedSequence(t *testing.T) {
 	}
 	var project struct {
 		Require map[string]string `json:"require"`
-		Config struct {
+		Config  struct {
 			AllowPlugins map[string]bool `json:"allow-plugins"`
 		} `json:"config"`
 	}
