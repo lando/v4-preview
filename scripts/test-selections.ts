@@ -273,6 +273,7 @@ export const TEST_SELECTIONS = [
     paths: coreLiveSecondPart,
     jobs: live,
     needs: "Live provider socket and compiled CLI",
+    liveProvider: true,
   },
   {
     id: "providers-core-live-3",
@@ -325,6 +326,7 @@ export const TEST_SELECTIONS = [
     ignore: [...servicePackageInstalls, ...servicesSecondCell],
     jobs: live,
     needs: "LANDO_TEST_PODMAN_SOCKET; architecture and opt-in prerequisites",
+    liveProvider: true,
   },
   {
     id: "services-lando-2",
