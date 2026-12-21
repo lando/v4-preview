@@ -161,7 +161,7 @@ The registry is authoritative for ids, aliases, bootstrap levels, flags, and res
 | `meta:recipes:validate` | none | `plugins` (app plugin discovery off) | Validate `recipe.yml` and lint the Landofile its default answers generate |
 | `meta:templates:describe` | `templates:describe` | `plugins` | Print a template's questions, steps, environments, and consent items (§23.2) |
 | `meta:templates:list` | `templates`, `templates:list` | `plugins` | List bundled, plugin, and reviewed-index templates |
-| `meta:templates:trust` | `templates:trust` | `minimal` | List and revoke (`--revoke <id-or-prefix>`, `--revoke-all`) stored template consents; native CLI only (§23.11) |
+| `meta:templates:trust` | `templates:trust` | `minimal` | List and revoke (`--revoke <id-or-prefix>`, `--revoke-all`) saved files-only source-trust receipts; native CLI only (§23.11) |
 | `meta:templates:validate` | `templates:validate` | `plugins` | Resolve, compile, and plan a template read-only |
 | `meta:setup` | `setup` | `provider` | Configure provider, CA, router, shell integration and per-user Git excludes; `--dry-run` reports the planned host changes and needed credentials without changing anything (§10.8) |
 | `meta:shellenv` | `shellenv` | `none` | Print embedded shell snippets |

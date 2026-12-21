@@ -371,7 +371,7 @@ expect(clean.exitCode).toBe(0);
 expect(JSON.parse(clean.stdout).result.checks.at(-1)).toMatchObject({ section: "template-runs", name: "template-runs", status: "pass" });
 const unreadable = "{private-template-data";
 yield* Effect.promise(() => Bun.write(file, unreadable));
-yield* Effect.promise(() => Bun.write(consents, '{"version":1,"data":"private-consent-data"}'));
+yield* Effect.promise(() => Bun.write(consents, '{"version":2,"data":"private-consent-data"}'));
 const check = yield* context.runCli([...args, "--fix"], options);
 expect(check.exitCode).toBe(0);
 const checks = JSON.parse(check.stdout).result.checks;
@@ -380,7 +380,14 @@ expect(checks).toContainEqual(expect.objectContaining({ section: "template-runs"
 expect(check.stdout).not.toContain("private-template-data");
 expect(check.stdout).not.toContain("private-consent-data");
 expect(yield* Effect.promise(() => Bun.file(file).text())).toBe(unreadable);
-expect(yield* Effect.promise(() => Bun.file(consents).text())).toBe('{"version":1,"data":"private-consent-data"}');`} />
+expect(yield* Effect.promise(() => Bun.file(consents).text())).toBe('{"version":2,"data":"private-consent-data"}');
+const legacy = '{"version":1,"writtenBy":"0.0.0","data":[]}';
+yield* Effect.promise(() => Bun.write(consents, legacy));
+const ignored = yield* context.runCli(args, options);
+expect(ignored.exitCode).toBe(0);
+const ignoredChecks = JSON.parse(ignored.stdout).result.checks;
+expect(ignoredChecks.some((check: { readonly name: string }) => check.name === "template-consents")).toBe(false);
+expect(yield* Effect.promise(() => Bun.file(consents).text())).toBe(legacy);`} />
     </Step>
   </Scenario>
   <Scenario id="listeners-no-plan" render={false} reason="The test provider cannot observe real container listeners; verify the no-applied-plan skip instead.">
