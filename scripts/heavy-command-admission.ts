@@ -25,13 +25,16 @@ interface AdmissionInput<T> {
   readonly pool: Pool;
   readonly clock: Clock;
   readonly stderr: (line: string) => void;
-  /** Start time of a live process, or undefined when no process has that pid. */
+  /** Start time of a live process; undefined when no process has that pid or it is a zombie. */
   readonly processStart: (pid: number) => string | undefined;
   readonly label: string;
   readonly wanted: number;
   readonly shared: number;
-  /** Runs holding the mutex once the reservation fits: starts the scope and proves it running. */
-  readonly start: () => Promise<T>;
+  /**
+   * Runs holding the mutex once the reservation fits, given the units it was admitted beside:
+   * starts the scope and proves it running, or kills its launcher, before the mutex is released.
+   */
+  readonly start: (units: readonly LedgerUnit[]) => Promise<T>;
 }
 
 const POLL_MS = 1_000;
@@ -48,16 +51,17 @@ type Round<T> =
 export const admit = async <T>(input: AdmissionInput<T>): Promise<T> => {
   const stopRequested = new Set<string>();
   const noted = new Set<string>();
-  const wrapperGone = (unit: LedgerUnit): boolean =>
-    unit.holder !== undefined && input.processStart(unit.holder.pid) !== unit.holder.pidStart;
+  /** Only a unit whose name records its owner can be proven orphaned. */
+  const ownerGone = (unit: LedgerUnit): boolean =>
+    unit.owner !== undefined && input.processStart(unit.owner.pid) !== unit.owner.start;
 
   const stopOrphan = async (unit: LedgerUnit): Promise<void> => {
     const stop = [input.systemd.systemctl, "--user", "stop", "--no-block", unit.id];
     if ((await input.systemd.run(stop, QUERY_TIMEOUT_MS)).code !== 0) return;
     stopRequested.add(unit.id);
     input.stderr(
-      `[heavy] ${input.label}: stopping scope ${unit.id} of ${unit.holder?.label}, whose wrapper ` +
-        `(pid ${unit.holder?.pid}) is gone; its reservation lasts until the scope is gone`,
+      `[heavy] ${input.label}: stopping scope ${unit.id}${unit.holder === undefined ? "" : ` of ${unit.holder.label}`}, ` +
+        `whose wrapper (pid ${unit.owner?.pid}) is gone; its reservation lasts until the scope is gone`,
     );
   };
 
@@ -65,12 +69,12 @@ export const admit = async <T>(input: AdmissionInput<T>): Promise<T> => {
     const reserve = unitReservation(unit, input.shared);
     try {
       if (RUNNING_STATES.has(unit.active)) {
-        if (unit.active === "active" && !stopRequested.has(unit.id) && wrapperGone(unit))
+        if (unit.active === "active" && !stopRequested.has(unit.id) && ownerGone(unit))
           await stopOrphan(unit);
         return reserve;
       }
       // A live wrapper is still ending its own scope and reading its Result; leave the scope to it.
-      if (unit.holder !== undefined && !wrapperGone(unit)) return reserve;
+      if (unit.owner !== undefined && !ownerGone(unit)) return reserve;
       return (await releaseSettled(input.systemd, unit)) === undefined ? 0 : reserve;
     } catch (error) {
       if (!(error instanceof Error)) throw error;
@@ -96,7 +100,8 @@ export const admit = async <T>(input: AdmissionInput<T>): Promise<T> => {
       if (reserve > 0) reserved.push({ unit, reserve });
     }
     const used = reserved.reduce((sum, entry) => sum + entry.reserve, 0);
-    if (used + input.wanted <= input.shared) return { kind: "started", value: await input.start() };
+    if (used + input.wanted <= input.shared)
+      return { kind: "started", value: await input.start(ledger.units) };
     return {
       kind: "waiting",
       key: reserved.map(({ unit, reserve }) => `${unit.id}:${unit.active}:${reserve}`).join(","),

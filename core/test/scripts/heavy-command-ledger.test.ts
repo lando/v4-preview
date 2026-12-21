@@ -4,6 +4,7 @@ import {
   type LedgerUnit,
   holderDescription,
   parseUnits,
+  scopeUnit,
   unitReservation,
   waitingLine,
 } from "../../../scripts/heavy-command-ledger.ts";
@@ -13,8 +14,6 @@ const GIB = 1024 ** 3;
 
 const holder: Holder = {
   reserve: 15 * GIB,
-  pid: 4242,
-  pidStart: "34884906",
   worktree: "core4 feature",
   label: "typecheck",
   command: 'tsc -b --x="a b" $HOME %n',
@@ -25,15 +24,19 @@ const holder: Holder = {
 const show = (blocks: readonly (readonly string[])[]) =>
   blocks.map((lines) => `${lines.join("\n")}\n`).join("\n");
 
+const owned = `${scopeUnit("typecheck", { pid: 4242, start: "34884906" }, "a1b2")}.scope`;
+const CGROUP = "/user.slice/user-1000.slice/user@1000.service/lando.slice/lando-heavy.slice";
+
 describe("parseUnits", () => {
-  test("reads each unit's state, holder, cap, and cgroup", () => {
+  test("reads each unit's owner, state, holder, caps, and cgroup", () => {
     const stdout = show([
       [
         "Result=success",
-        "Slice=app.slice",
-        "ControlGroup=/user.slice/user-1000.slice/user@1000.service/app.slice/lando-heavy-typecheck-4242-a.scope",
+        "Slice=lando-heavy.slice",
+        `ControlGroup=${CGROUP}/${owned}`,
         "MemoryMax=22548578304",
-        "Id=lando-heavy-typecheck-4242-a.scope",
+        "MemorySwapMax=0",
+        `Id=${owned}`,
         `Description=${holderDescription(holder)}`,
         "LoadState=loaded",
         "ActiveState=active",
@@ -45,33 +48,45 @@ describe("parseUnits", () => {
         "Result=oom-kill",
         "Description=written by something else",
         "MemoryMax=infinity",
+        "MemorySwapMax=infinity",
         "ControlGroup=",
-        "Slice=app.slice",
+        "Slice=lando-heavy.slice",
       ],
     ]);
     expect(parseUnits(stdout)).toEqual([
       {
-        id: "lando-heavy-typecheck-4242-a.scope",
+        id: owned,
         loaded: true,
         active: "active",
         result: "success",
+        owner: { pid: 4242, start: "34884906" },
         holder,
         memoryMax: 22548578304,
-        controlGroup:
-          "/user.slice/user-1000.slice/user@1000.service/app.slice/lando-heavy-typecheck-4242-a.scope",
-        slice: "app.slice",
+        swapMax: 0,
+        controlGroup: `${CGROUP}/${owned}`,
+        slice: "lando-heavy.slice",
       },
       {
         id: "lando-heavy-gate-pr-7-b.scope",
         loaded: true,
         active: "failed",
         result: "oom-kill",
+        owner: undefined,
         holder: undefined,
         memoryMax: undefined,
+        swapMax: undefined,
         controlGroup: "",
-        slice: "app.slice",
+        slice: "lando-heavy.slice",
       },
     ]);
+  });
+
+  test.each([
+    ["a label with digits and dashes", "test-1-2", { pid: 77, start: "123" }],
+    ["a label of odd characters", "a b/c", { pid: 9, start: "45" }],
+  ])("the owner is read back from the unit name for %s", (_name, label, owner) => {
+    const [unit] = parseUnits(show([[`Id=${scopeUnit(label, owner, "f00d")}.scope`, "LoadState=loaded"]]));
+    expect(unit?.owner).toEqual(owner);
   });
 
   test("no units is an empty ledger", () => {
@@ -80,7 +95,7 @@ describe("parseUnits", () => {
 
   test.each([
     ["not JSON", "lando-heavy {"],
-    ["a missing field", `lando-heavy ${JSON.stringify({ ...holder, pidStart: undefined })}`],
+    ["a missing field", `lando-heavy ${JSON.stringify({ ...holder, worktree: undefined })}`],
     ["a zero reservation", `lando-heavy ${JSON.stringify({ ...holder, reserve: 0 })}`],
   ])("a Description with %s names no holder", (_name, description) => {
     const [unit] = parseUnits(
@@ -104,10 +119,12 @@ describe("unitReservation fails closed", () => {
     loaded: true,
     active: "active",
     result: "success",
+    owner: undefined,
     holder: undefined,
     memoryMax: undefined,
+    swapMax: undefined,
     controlGroup: "",
-    slice: "app.slice",
+    slice: "lando-heavy.slice",
     ...overrides,
   });
 
@@ -123,12 +140,7 @@ describe("unitReservation fails closed", () => {
 test("the waiting line names what is wanted, the budget, and each holder with its reservation", () => {
   const [held, unknown] = parseUnits(
     show([
-      [
-        "Id=lando-heavy-typecheck-4242-a.scope",
-        "LoadState=loaded",
-        "ActiveState=active",
-        `Description=${holderDescription(holder)}`,
-      ],
+      [`Id=${owned}`, "LoadState=loaded", "ActiveState=active", `Description=${holderDescription(holder)}`],
       ["Id=lando-heavy-odd-1-b.scope", "LoadState=loaded", "ActiveState=deactivating", "Description=odd"],
     ]),
   );

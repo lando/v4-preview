@@ -4,6 +4,10 @@
  * scope per command lets the cap, the kernel, or systemd-oomd kill only that command instead of
  * the long-lived session that started it.
  *
+ * Every scope runs in one slice whose MemoryMax is the shared budget, so heavy commands that
+ * outgrow their reservations together are capped together: the kernel then kills one of them
+ * inside the slice, never anything outside it.
+ *
  * MemoryHigh is deliberately unset: its throttling stalls the scope in reclaim, which raises
  * memory pressure on the user manager and can trigger systemd-oomd before MemoryMax does.
  * Scopes are not --collect: an OOM-killed scope stays loaded as failed, keeping its Result and
@@ -12,6 +16,7 @@
 
 import {
   type LedgerUnit,
+  type Owner,
   RUNNING_STATES,
   SHOW_PROPERTIES,
   UNIT_PATTERN,
@@ -45,6 +50,8 @@ export interface Systemd {
 }
 
 export const QUERY_TIMEOUT_MS = 5_000;
+/** The parent of every heavy-command scope; its MemoryMax caps all of them together. */
+export const SLICE = "lando-heavy.slice";
 /** The scope escalates to SIGKILL after TimeoutStopSec, so a stop finishes well inside this. */
 const STOP_TIMEOUT_MS = 15_000;
 const POLL_MS = 100;
@@ -58,16 +65,57 @@ export const literalArgs = async (systemdRun: string, run: RunCommand): Promise<
   return version >= LITERAL_SINCE ? [LITERAL] : [];
 };
 
-export const scopeUnit = (label: string, pid: number, nonce: string): string =>
-  `lando-heavy-${label.replace(/[^A-Za-z0-9_-]/g, "-")}-${pid}-${nonce}`;
+/** Whether `systemctl --user` reaches a user manager at all. */
+export const managerReachable = async (systemd: Systemd): Promise<boolean> =>
+  (await systemd.run([systemd.systemctl, "--user", "show", "--property=Version"], QUERY_TIMEOUT_MS)).code ===
+  0;
 
-/** Creates `$1` from inside the scope, proving the command started there, then becomes it (same pid). */
-const GATE = ': >"$1"; shift; exec "$@"';
+/**
+ * Sets the slice's aggregate cap. Runtime only: it lasts until reboot, and every launch sets it
+ * again, so it always matches the budget this host computes.
+ */
+export const capSlice = async (
+  systemd: Systemd,
+  caps: { readonly memoryMax: number; readonly swapMax: number },
+): Promise<string | undefined> => {
+  const { code } = await systemd.run(
+    [
+      systemd.systemctl,
+      "--user",
+      "set-property",
+      "--runtime",
+      SLICE,
+      `MemoryMax=${caps.memoryMax}`,
+      `MemorySwapMax=${caps.swapMax}`,
+    ],
+    QUERY_TIMEOUT_MS,
+  );
+  return code === 0 ? undefined : `systemctl set-property ${SLICE} exited ${code}`;
+};
+
+/** Exit status of a gate that refused, and of a wrapper whose scope could not start. */
+export const LAUNCH_FAILED = 125;
+
+/**
+ * Runs inside the scope, so only after systemd registered it. It refuses unless the owning
+ * wrapper is still alive (not a zombie, same start time): a wrapper that died before
+ * registration may already have been replaced by another admission, which must not be joined
+ * by a late command. Otherwise it creates the ready file and becomes the command (same pid).
+ * Fields after the last ") " of /proc/<pid>/stat start at field 3 (state); field 22 is ${20}.
+ */
+const GATE = [
+  'alive() { case $1 in Z|X|x) return 1;; esac; [ "${20}" = "$start" ]; }',
+  "ready=$1 pid=$2 start=$3; shift 3",
+  '{ read -r stat <"/proc/$pid/stat"; } 2>/dev/null && alive ${stat##*) } || {',
+  `  echo "[heavy] the wrapper of this scope (pid $pid) is gone; not running $1" >&2; exit ${LAUNCH_FAILED}; }`,
+  ': >"$ready"; exec "$@"',
+].join("\n");
 
 /** `systemd-run --scope` execs its command in place: same pid, same process group. */
 export const scopeCommand = (input: {
   readonly systemd: Systemd;
   readonly unit: string;
+  readonly owner: Owner;
   readonly description: string;
   readonly caps: Reservation;
   readonly ready: string;
@@ -79,6 +127,7 @@ export const scopeCommand = (input: {
   "--quiet",
   ...input.systemd.literal,
   `--unit=${input.unit}`,
+  `--slice=${SLICE}`,
   `--description=${input.description}`,
   "--property",
   `MemoryMax=${input.caps.memoryMax}`,
@@ -95,10 +144,13 @@ export const scopeCommand = (input: {
   GATE,
   "sh",
   input.ready,
+  `${input.owner.pid}`,
+  input.owner.start,
   ...input.command,
 ];
 
-const SHOW_ARGS = SHOW_PROPERTIES.map((property) => `--property=${property}`);
+/** --all: a wildcard otherwise leaves out loaded units that are inactive. */
+const SHOW_ARGS = ["--all", ...SHOW_PROPERTIES.map((property) => `--property=${property}`)];
 
 type Ledger =
   | { readonly kind: "known"; readonly units: readonly LedgerUnit[] }
@@ -210,11 +262,13 @@ export const oomMessage = (input: {
   readonly label: string;
   readonly unit: string;
   readonly caps: Reservation;
+  readonly shared: number;
 }) =>
   `[heavy] ${input.label}: scope ${input.unit} ended with Result=oom-kill: an OOM killer (its ` +
   `MemoryMax=${formatBytes(input.caps.memoryMax)} with MemorySwapMax=${formatBytes(input.caps.swapMax)}, ` +
-  `the kernel, or systemd-oomd) ended it. See journalctl --user -u ${input.unit}.scope and ` +
-  `journalctl -u systemd-oomd. The host owner can raise one command's cap with ${HEAVY_ENV.memoryMax}.`;
+  `${SLICE}'s MemoryMax=${formatBytes(input.shared)} shared by every heavy command, the kernel, or ` +
+  `systemd-oomd) ended it. See journalctl --user -u ${input.unit}.scope and journalctl -u ` +
+  `systemd-oomd. The host owner can raise one command's cap with ${HEAVY_ENV.memoryMax}.`;
 
 export const uncappedNote = (label: string, why: string): string =>
   `[heavy] ${label}: ${why}, so it runs without the heavy-command pool or a memory cap`;

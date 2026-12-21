@@ -1,30 +1,58 @@
 /**
  * The heavy-command limiter against real flock(1) and a real systemd user manager, whose
  * lando-heavy scopes are the ledger every worktree of this user shares. Run these only while no
- * heavy command runs anywhere; they refuse to start otherwise. Each test stops and resets only
- * the scopes its own wrappers created, found by exact unit-name prefix, and removes their ready
- * markers. Opt in with LANDO_TEST_HEAVY_SCOPES=1 on Linux.
+ * heavy command runs anywhere; they refuse to start otherwise. Every wrapper runs in its own
+ * process group, and teardown kills only those groups, stops only the scopes whose names carry
+ * those wrappers' pids, resets a failed one only once its cgroup is proven empty, and removes
+ * their ready markers. Opt in with LANDO_TEST_HEAVY_SCOPES=1 on Linux.
  */
 import { afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  lstatSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir, userInfo } from "node:os";
 import { basename, join, resolve } from "node:path";
 import type { Subprocess } from "bun";
 import { realHost } from "../../../scripts/heavy-command.ts";
 import { poolDirectory } from "../../../scripts/heavy-command-lock.ts";
-import { HEAVY_ENV, formatBytes, reservation, sharedBytes } from "../../../scripts/heavy-command-plan.ts";
-import { scopeUnit } from "../../../scripts/heavy-command-scope.ts";
+import {
+  HEAVY_ENV,
+  type Reservation,
+  formatBytes,
+  reservation,
+  sharedBytes,
+} from "../../../scripts/heavy-command-plan.ts";
 
 const enabled = process.env.LANDO_TEST_HEAVY_SCOPES === "1" && process.platform === "linux";
 const repoRoot = resolve(import.meta.dirname, "../../..");
 const worktree = basename(repoRoot);
-const poolDir = poolDirectory(userInfo().uid, (path) => (existsSync(path) ? statSync(path).uid : undefined));
 const GIB = 1024 ** 3;
 const TIMEOUT_MS = 60_000;
-let scratch = "";
+/** Every workload loop gives up after this, so nothing a test starts can outlive it for long. */
+const LOOP_LIMIT = "1200"; // turns of 0.05 s
+const SLICE = "lando-heavy.slice";
+const SHARD_SHAPE = "1/4";
 
-/** Every wrapper a test started, so teardown can find exactly the scopes it created. */
-const started: { readonly label: string; readonly child: Subprocess }[] = [];
+let scratch = "";
+let poolDir = "";
+let memTotal = 0;
+let shared = 0;
+let typecheck: Reservation;
+let shard: Reservation;
+/** Set while a test holds the slice below the budget; teardown restores it. */
+let sliceLowered = false;
+
+/** Every process a test started; each leads its own process group. */
+const started: Subprocess[] = [];
+/** Every wrapper a test started, by the label and pid its scopes are named for. */
+const owners: { readonly label: string; readonly pid: number }[] = [];
 
 const environment = (extra: Readonly<Record<string, string>>): Record<string, string | undefined> => {
   const {
@@ -48,23 +76,27 @@ const capture = (stream: ReadableStream<Uint8Array>) => {
   return { now: () => text, done };
 };
 
+/** The name prefix of every scope the wrapper with this pid creates for this label. */
+const prefixOf = (label: string, pid: number) => `lando-heavy-${label}-${pid}-`;
+
 const track = (
   label: string,
   command: readonly string[],
-  options: { readonly detached?: boolean; readonly env?: Readonly<Record<string, string>> } = {},
+  options: { readonly env?: Readonly<Record<string, string>> } = {},
 ) => {
   const child = Bun.spawn([...command], {
     cwd: repoRoot,
     env: environment(options.env ?? {}),
     stdout: "pipe",
     stderr: "pipe",
-    detached: options.detached ?? false,
+    detached: true,
   });
-  started.push({ label, child });
+  started.push(child);
+  owners.push({ label, pid: child.pid });
   return {
     child,
     pid: child.pid,
-    prefix: scopeUnit(label, child.pid, ""),
+    prefix: prefixOf(label, child.pid),
     stdout: capture(child.stdout),
     stderr: capture(child.stderr),
   };
@@ -73,8 +105,49 @@ const track = (
 const heavy = (
   label: string,
   command: readonly string[],
-  options: { readonly env?: Readonly<Record<string, string>>; readonly detached?: boolean } = {},
+  options: { readonly env?: Readonly<Record<string, string>> } = {},
 ) => track(label, [process.execPath, "scripts/heavy-command.ts", label, "--", ...command], options);
+
+/**
+ * A wrapper whose parent never reaps it, so once killed it lingers as a zombie with its pid and
+ * start time intact, which must still count as gone.
+ */
+const unreaped = async (
+  label: string,
+  command: readonly string[],
+  options: { readonly env?: Readonly<Record<string, string>> } = {},
+) => {
+  const pidFile = join(scratch, `${label}.wrapper`);
+  const parent = track(
+    `${label}-parent`,
+    [
+      "sh",
+      "-c",
+      `"$@" & echo $! > "${pidFile}"; exec sleep 60`,
+      "sh",
+      process.execPath,
+      "scripts/heavy-command.ts",
+      label,
+      "--",
+      ...command,
+    ],
+    options,
+  );
+  await until(() => existsSync(pidFile), "the wrapper to start");
+  const pid = Number(readFileSync(pidFile, "utf8").trim());
+  owners.push({ label, pid });
+  const state = () => readFileSync(`/proc/${pid}/stat`, "utf8").split(") ")[1]?.split(" ")[0];
+  return {
+    pid,
+    prefix: prefixOf(label, pid),
+    stderr: parent.stderr,
+    /** SIGKILLs only the wrapper and waits until it is a zombie. */
+    kill: async () => {
+      process.kill(pid, "SIGKILL");
+      await until(() => state() === "Z", "the wrapper to become a zombie");
+    },
+  };
+};
 
 const until = async (
   condition: () => boolean | Promise<boolean>,
@@ -139,7 +212,30 @@ const scopeOf = async (wrapper: { readonly prefix: string }): Promise<string> =>
 
 const alive = (pid: number): boolean => existsSync(`/proc/${pid}`);
 
-/** A workload that writes its pid to a file and runs until released. */
+/** Whether a unit's cgroup holds nothing: `populated 0`, or its directory confirmed gone. */
+const cgroupEmpty = async (unit: string): Promise<boolean> => {
+  const own = await property(unit, "ControlGroup");
+  const path = own === "" ? `${await property(await property(unit, "Slice"), "ControlGroup")}/${unit}` : own;
+  try {
+    lstatSync(`/sys/fs/cgroup${path}`);
+  } catch (error) {
+    return error instanceof Error && "code" in error && error.code === "ENOENT";
+  }
+  return /^populated 0$/m.test(readFileSync(`/sys/fs/cgroup${path}/cgroup.events`, "utf8"));
+};
+
+const memoryEvents = (cgroupPath: string): Readonly<Record<string, number>> =>
+  Object.fromEntries(
+    readFileSync(`/sys/fs/cgroup${cgroupPath}/memory.events`, "utf8")
+      .trim()
+      .split("\n")
+      .map((line) => {
+        const [key = "", value = "0"] = line.split(" ");
+        return [key, Number(value)];
+      }),
+  );
+
+/** A workload that writes its pid to a file and runs until released, or until the loop limit. */
 const handshake = (name: string) => {
   const ready = join(scratch, `${name}.ready`);
   const release = join(scratch, `${name}.release`);
@@ -147,7 +243,8 @@ const handshake = (name: string) => {
     command: [
       "sh",
       "-c",
-      `echo $$ > "${ready}.tmp" && mv "${ready}.tmp" "${ready}"; while [ ! -e "${release}" ]; do sleep 0.05; done`,
+      `echo $$ > "${ready}.tmp" && mv "${ready}.tmp" "${ready}"; i=0; ` +
+        `while [ ! -e "${release}" ] && [ $i -lt ${LOOP_LIMIT} ]; do sleep 0.05; i=$((i+1)); done`,
     ],
     pid: async (): Promise<number> => {
       await until(() => existsSync(ready), `workload ${name} to start`);
@@ -157,10 +254,15 @@ const handshake = (name: string) => {
   };
 };
 
-const memTotal = realHost().memTotal();
-const shared = sharedBytes(memTotal);
-const typecheck = reservation("typecheck", memTotal, {});
-const shard = reservation("test-unit-shard", memTotal, {});
+/** Kills a wrapper's process group if any member is left; only groups this file started. */
+const killGroup = (pid: number): void => {
+  try {
+    process.kill(-pid, 0);
+  } catch {
+    return;
+  }
+  process.kill(-pid, "SIGKILL");
+};
 
 beforeEach(() => {
   scratch = mkdtempSync(join(tmpdir(), "lando-heavy-test-"));
@@ -168,25 +270,32 @@ beforeEach(() => {
 
 afterEach(async () => {
   const problems: string[] = [];
-  const prefixes = started.map(({ label, child }) => scopeUnit(label, child.pid, ""));
+  const prefixes = owners.map(({ label, pid }) => prefixOf(label, pid));
   try {
-    for (const { child } of started)
-      if (child.exitCode === null && child.signalCode === null) {
-        child.kill("SIGKILL");
-        await child.exited;
-      }
+    for (const child of started) {
+      killGroup(child.pid);
+      await Promise.race([child.exited, Bun.sleep(10_000)]);
+    }
     for (const unit of (await loadedScopes()).filter((id) =>
       prefixes.some((prefix) => id.startsWith(prefix)),
     )) {
       problems.push(`${unit} was still loaded`);
       const stop = await systemctl("stop", unit);
-      if (stop.code !== 0 && (await loadedScopes()).includes(unit))
-        problems.push(`systemctl stop ${unit} exited ${stop.code}: ${stop.stderr}`);
-      if ((await loadedScopes()).includes(unit)) {
-        const reset = await systemctl("reset-failed", unit);
-        if (reset.code !== 0)
-          problems.push(`systemctl reset-failed ${unit} exited ${reset.code}: ${reset.stderr}`);
+      if (!(await loadedScopes()).includes(unit)) continue;
+      if (stop.code !== 0) problems.push(`systemctl stop ${unit} exited ${stop.code}: ${stop.stderr}`);
+      const state = await property(unit, "ActiveState");
+      if (state !== "failed" || !(await cgroupEmpty(unit))) {
+        problems.push(`${unit} is ${state} and not proven empty; left loaded`);
+        continue;
       }
+      const reset = await systemctl("reset-failed", unit);
+      if (reset.code !== 0)
+        problems.push(`systemctl reset-failed ${unit} exited ${reset.code}: ${reset.stderr}`);
+    }
+    if (sliceLowered) {
+      const restore = await systemctl("set-property", "--runtime", SLICE, `MemoryMax=${shared}`);
+      if (restore.code !== 0) problems.push(`restoring ${SLICE} exited ${restore.code}: ${restore.stderr}`);
+      sliceLowered = false;
     }
   } finally {
     if (existsSync(poolDir))
@@ -195,15 +304,21 @@ afterEach(async () => {
           rmSync(join(poolDir, name), { force: true });
     rmSync(scratch, { recursive: true, force: true });
     started.length = 0;
+    owners.length = 0;
   }
   if (problems.length > 0) throw new Error(`teardown: ${problems.join("; ")}`);
-});
+}, TIMEOUT_MS);
 
 describe.skipIf(!enabled)("heavy-command on a real host", () => {
   beforeAll(async () => {
     const loaded = await loadedScopes();
     if (loaded.length > 0)
       throw new Error(`heavy commands are running (${loaded.join(", ")}); rerun when none is loaded`);
+    poolDir = poolDirectory(userInfo().uid, (path) => (existsSync(path) ? statSync(path).uid : undefined));
+    memTotal = realHost().memTotal();
+    shared = sharedBytes(memTotal);
+    typecheck = reservation({ label: "typecheck", command: ["tsc", "-b"] }, memTotal, {});
+    shard = reservation({ label: "test-unit-shard", command: [SHARD_SHAPE] }, memTotal, {});
   });
 
   test(
@@ -215,7 +330,12 @@ describe.skipIf(!enabled)("heavy-command on a real host", () => {
       const first = heavy("typecheck", work.command);
       const firstPid = await work.pid();
 
-      const beside = heavy("test-unit-shard", ["sh", "-c", `kill -0 ${firstPid} && echo together`]);
+      const beside = heavy("test-unit-shard", [
+        "sh",
+        "-c",
+        `kill -0 ${firstPid} && echo together`,
+        SHARD_SHAPE,
+      ]);
       expect(await beside.child.exited).toBe(0);
       expect({ stdout: await beside.stdout.done, stderr: await beside.stderr.done }).toEqual({
         stdout: "together\n",
@@ -237,6 +357,57 @@ describe.skipIf(!enabled)("heavy-command on a real host", () => {
         `[heavy] typecheck is waiting for ${formatBytes(typecheck.reserve)} of ${formatBytes(shared)}: ` +
           `${formatBytes(typecheck.reserve)} reserved by typecheck (pid ${first.pid} in ${worktree}: sh -c echo $$`,
       );
+      expect(await scopesWith("lando-heavy-")).toEqual([]);
+    },
+    TIMEOUT_MS,
+  );
+
+  test(
+    "a launcher whose wrapper died (a zombie) before its scope registered never runs the command, and does not block the next",
+    async () => {
+      const shimDir = join(scratch, "shim");
+      const shimPid = join(scratch, "shim.pid");
+      const go = join(scratch, "shim.go");
+      const marker = join(scratch, "late.ran");
+      const real = Bun.which("systemd-run");
+      if (real === null) throw new Error("systemd-run is not on PATH");
+      Bun.spawnSync(["mkdir", "-p", shimDir]);
+      writeFileSync(
+        join(shimDir, "systemd-run"),
+        [
+          "#!/bin/sh",
+          `[ "$1" = --version ] && exec ${real} "$@"`,
+          `echo $$ > "${shimPid}"`,
+          `i=0; while [ ! -e "${go}" ] && [ $i -lt ${LOOP_LIMIT} ]; do sleep 0.05; i=$((i+1)); done`,
+          `exec ${real} "$@"`,
+          "",
+        ].join("\n"),
+        { mode: 0o755 },
+      );
+      const late = await unreaped("typecheck", ["sh", "-c", `echo ran > "${marker}"`], {
+        env: { PATH: `${shimDir}:${process.env.PATH ?? ""}` },
+      });
+      await until(() => existsSync(shimPid), "the launcher to be spawned");
+      const launcher = Number(readFileSync(shimPid, "utf8").trim());
+      expect(await scopesWith(late.prefix)).toEqual([]);
+      // Only the wrapper: its launcher, parked before registering, lives on.
+      await late.kill();
+
+      const work = handshake("next");
+      const next = heavy("typecheck", work.command);
+      await work.pid();
+      expect(next.stderr.now()).toBe("");
+
+      writeFileSync(go, "");
+      await until(() => !alive(launcher), "the late launcher to end");
+      expect(existsSync(marker)).toBe(false);
+      await until(() => late.stderr.now().endsWith("\n"), "the gate's refusal");
+      expect(late.stderr.now()).toBe(
+        `[heavy] the wrapper of this scope (pid ${late.pid}) is gone; not running sh\n`,
+      );
+      await until(async () => (await scopesWith(late.prefix)).length === 0, "the late scope to go");
+      work.release();
+      expect(await next.child.exited).toBe(0);
       expect(await scopesWith("lando-heavy-")).toEqual([]);
     },
     TIMEOUT_MS,
@@ -269,7 +440,7 @@ describe.skipIf(!enabled)("heavy-command on a real host", () => {
       const workload = [
         "sh",
         "-c",
-        `trap "" TERM INT HUP; sleep 300 >/dev/null 2>&1 & echo "$! $${HEAVY_ENV.held}" > "${ready}"; exit 0`,
+        `trap "" TERM INT HUP; sleep 120 >/dev/null 2>&1 & echo "$! $${HEAVY_ENV.held}" > "${ready}"; exit 0`,
       ];
       const wrapper = track("typecheck", [process.execPath, script, JSON.stringify(workload)]);
       expect(await wrapper.child.exited).toBe(0);
@@ -302,17 +473,19 @@ describe.skipIf(!enabled)("heavy-command on a real host", () => {
   );
 
   test(
-    "a wrapper killed right after its scope appears leaves a visible reservation the next waiter recovers",
+    "a wrapper killed (a zombie) while its command runs leaves a visible reservation the next waiter recovers",
     async () => {
-      const orphaned = heavy("typecheck", ["sleep", "300"]);
+      const work = handshake("orphaned");
+      const orphaned = await unreaped("typecheck", work.command);
+      const pid = await work.pid();
       const unit = await scopeOf(orphaned);
-      orphaned.child.kill("SIGKILL");
-      await orphaned.child.exited;
+      // Only the wrapper, so its command lives on in the scope.
+      await orphaned.kill();
+      expect(alive(pid)).toBe(true);
       expect(await property(unit, "ActiveState")).toBe("active");
       const description = await property(unit, "Description");
       expect(description).toStartWith("lando-heavy {");
       expect(JSON.parse(description.slice("lando-heavy ".length))).toMatchObject({
-        pid: orphaned.pid,
         label: "typecheck",
         reserve: typecheck.reserve,
       });
@@ -320,11 +493,11 @@ describe.skipIf(!enabled)("heavy-command on a real host", () => {
       const waiter = heavy("typecheck", ["echo", "ran"]);
       expect(await waiter.child.exited).toBe(0);
       expect(await waiter.stdout.done).toBe("ran\n");
-      const stderr = await waiter.stderr.done;
-      expect(stderr).toStartWith(
+      expect(await waiter.stderr.done).toStartWith(
         `[heavy] typecheck: stopping scope ${unit} of typecheck, whose wrapper (pid ${orphaned.pid}) is gone; ` +
           "its reservation lasts until the scope is gone\n",
       );
+      expect(alive(pid)).toBe(false);
       expect(await scopesWith("lando-heavy-")).toEqual([]);
       expect(existsSync(join(poolDir, `${unit.replace(/\.scope$/, "")}.ready`))).toBe(false);
     },
@@ -335,11 +508,13 @@ describe.skipIf(!enabled)("heavy-command on a real host", () => {
     "a cap override raises the reservation with it, so it waits instead of overcommitting",
     async () => {
       const override = Math.ceil((shared - shard.reserve + GIB) / 4096) * 4096;
-      const raised = reservation("typecheck", memTotal, { [HEAVY_ENV.memoryMax]: `${override}` });
+      const raised = reservation({ label: "typecheck", command: [] }, memTotal, {
+        [HEAVY_ENV.memoryMax]: `${override}`,
+      });
       expect(typecheck.reserve + shard.reserve).toBeLessThanOrEqual(shared);
       expect(raised.reserve + shard.reserve).toBeGreaterThan(shared);
       const work = handshake("shard");
-      const holder = heavy("test-unit-shard", work.command);
+      const holder = heavy("test-unit-shard", [...work.command, SHARD_SHAPE]);
       await work.pid();
 
       const show = `systemctl --user show "$${HEAVY_ENV.held}.scope"`;
@@ -365,13 +540,108 @@ describe.skipIf(!enabled)("heavy-command on a real host", () => {
   );
 
   test(
+    "commands that together outgrow the slice are capped together: one is killed inside it",
+    async () => {
+      const toy = join(scratch, "toy.ts");
+      const go = join(scratch, "toys.go");
+      writeFileSync(
+        toy,
+        [
+          "const [, , started, go] = process.argv;",
+          "await Bun.write(started, `${process.pid}`);",
+          "for (let turn = 0; !(await Bun.file(go).exists()); turn++) {",
+          "  if (turn > 400) process.exit(3);",
+          "  await Bun.sleep(50);",
+          "}",
+          "const kept: Buffer[] = [];",
+          "for (let i = 0; i < 10; i++) kept.push(Buffer.alloc(16 * 1024 * 1024, 1));",
+          "for (let turn = 0; turn < 40; turn++) {",
+          "  for (const buffer of kept) buffer[turn] = turn;",
+          "  await Bun.sleep(50);",
+          "}",
+          "console.log(`kept ${kept.length}`);",
+        ].join("\n"),
+      );
+      const noSwap = { [HEAVY_ENV.swapMax]: "0" };
+      const toys = [
+        heavy("typecheck", [process.execPath, toy, join(scratch, "a.started"), go], { env: noSwap }),
+        heavy("test-unit-shard", [process.execPath, toy, join(scratch, "b.started"), go, SHARD_SHAPE], {
+          env: noSwap,
+        }),
+      ];
+      await until(
+        () => existsSync(join(scratch, "a.started")) && existsSync(join(scratch, "b.started")),
+        "both toys to run",
+      );
+      const sliceGroup = await property(SLICE, "ControlGroup");
+      const self = readFileSync("/proc/self/cgroup", "utf8").trim().replace(/^0::/, "");
+      const before = { slice: memoryEvents(sliceGroup), self: memoryEvents(self) };
+      sliceLowered = true;
+      const lower = await systemctl("set-property", "--runtime", SLICE, "MemoryMax=256M");
+      expect(lower.code).toBe(0);
+      writeFileSync(go, "");
+
+      const ends = await Promise.all(
+        toys.map(async (run) => ({
+          code: await run.child.exited,
+          signal: run.child.signalCode,
+          stdout: await run.stdout.done,
+          stderr: await run.stderr.done,
+        })),
+      );
+      const killed = ends.filter((end) => end.signal === "SIGKILL");
+      const survived = ends.filter((end) => end.code === 0);
+      expect({ killed: killed.length, survived: survived.length }).toEqual({ killed: 1, survived: 1 });
+      expect(survived[0]?.stdout).toBe("kept 10\n");
+      expect(killed[0]?.stderr).toContain("ended with Result=oom-kill: an OOM killer (its MemoryMax=");
+      expect(killed[0]?.stderr).toContain(
+        `${SLICE}'s MemoryMax=${formatBytes(shared)} shared by every heavy command`,
+      );
+      const after = { slice: memoryEvents(sliceGroup), self: memoryEvents(self) };
+      expect((after.slice.oom_kill ?? 0) - (before.slice.oom_kill ?? 0)).toBeGreaterThan(0);
+      expect(after.self.oom_kill).toBe(before.self.oom_kill);
+
+      // The next launch caps the slice at the budget again, before its command runs.
+      const restore = heavy("it-restore", ["systemctl", "--user", "show", SLICE, "-P", "MemoryMax"]);
+      expect(await restore.child.exited).toBe(0);
+      expect(await restore.stdout.done).toBe(`${shared}\n`);
+      sliceLowered = false;
+      expect(await scopesWith("lando-heavy-")).toEqual([]);
+    },
+    TIMEOUT_MS,
+  );
+
+  test(
+    "gate:pr holds one reservation; the heavy package scripts it runs pass through inside its scope",
+    async () => {
+      const gate = heavy("gate-pr", [
+        "sh",
+        "-c",
+        `bun run typecheck --help >/dev/null && bun run check:unused-exports --version && echo "$${HEAVY_ENV.held}"`,
+      ]);
+      const seen = new Set<string>();
+      while (gate.child.exitCode === null && gate.child.signalCode === null) {
+        for (const unit of await loadedScopes()) seen.add(unit);
+        await Bun.sleep(10);
+      }
+      expect(await gate.child.exited).toBe(0);
+      const [knip = "", held = ""] = (await gate.stdout.done).trim().split("\n");
+      expect(knip).toMatch(/^\d+\.\d+\.\d+$/);
+      expect(held).toStartWith(gate.prefix);
+      expect([...seen]).toEqual([`${held}.scope`]);
+      expect(await gate.stderr.done).not.toContain("[heavy]");
+    },
+    TIMEOUT_MS,
+  );
+
+  test(
     "a daemon the command leaves behind is stopped with its scope",
     async () => {
       const daemon = join(scratch, "daemon");
       const run = heavy("it-daemon", [
         "sh",
         "-c",
-        `sleep 300 >/dev/null 2>&1 & echo $! > "${daemon}"; exit 0`,
+        `sleep 120 >/dev/null 2>&1 & echo $! > "${daemon}"; exit 0`,
       ]);
       expect(await run.child.exited).toBe(0);
       expect(await run.stderr.done).toBe("");
@@ -385,7 +655,7 @@ describe.skipIf(!enabled)("heavy-command on a real host", () => {
     "killing the wrapper's whole process group leaves no scope running, and the next command runs",
     async () => {
       const work = handshake("group");
-      const group = heavy("it-group", work.command, { detached: true });
+      const group = heavy("it-group", work.command);
       const pid = await work.pid();
       const unit = await scopeOf(group);
       process.kill(-group.pid, "SIGKILL");
@@ -447,7 +717,8 @@ describe.skipIf(!enabled)("heavy-command on a real host", () => {
       const run = heavy("it-stubborn", [
         "sh",
         "-c",
-        `trap "" TERM; echo $$ > "${ready}.tmp" && mv "${ready}.tmp" "${ready}"; while :; do sleep 0.05; done`,
+        `trap "" TERM; echo $$ > "${ready}.tmp" && mv "${ready}.tmp" "${ready}"; i=0; ` +
+          `while [ $i -lt ${LOOP_LIMIT} ]; do sleep 0.05; i=$((i+1)); done`,
       ]);
       await until(() => existsSync(ready), "the workload to start");
       const pid = Number(readFileSync(ready, "utf8").trim());
@@ -479,7 +750,8 @@ describe.skipIf(!enabled)("heavy-command on a real host", () => {
       const unit = /scope (lando-heavy-it-oom-[\w-]+) ended with Result=oom-kill/.exec(stderr)?.[1];
       expect(unit).toStartWith(toy.prefix);
       for (const part of [
-        "an OOM killer (its MemoryMax=64M with MemorySwapMax=0M, the kernel, or systemd-oomd)",
+        "an OOM killer (its MemoryMax=64M with MemorySwapMax=0M, ",
+        "the kernel, or systemd-oomd)",
         `journalctl --user -u ${unit}.scope`,
         "journalctl -u systemd-oomd",
       ])

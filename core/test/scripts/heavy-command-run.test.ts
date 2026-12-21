@@ -1,5 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import { type Holder, holderDescription, parseUnits } from "../../../scripts/heavy-command-ledger.ts";
+import {
+  type Holder,
+  holderDescription,
+  parseUnits,
+  scopeUnit,
+} from "../../../scripts/heavy-command-ledger.ts";
 import type { Exclusive, Pool } from "../../../scripts/heavy-command-lock.ts";
 import { HEAVY_ENV } from "../../../scripts/heavy-command-plan.ts";
 import {
@@ -14,7 +19,7 @@ import type { CgroupState } from "../../../scripts/heavy-command-scope.ts";
 const GIB = 1024 ** 3;
 /** A 32 GiB host shares 24 GiB; a typecheck reserves 15, a unit shard 6. */
 const MEM_TOTAL = 32 * GIB;
-const SLICE_CGROUP = "/user.slice/user-1000.slice/user@1000.service/app.slice";
+const SLICE_CGROUP = "/user.slice/user-1000.slice/user@1000.service/lando.slice/lando-heavy.slice";
 
 interface UnitState {
   active: string;
@@ -28,6 +33,7 @@ interface FakeUnit extends UnitState {
   readonly id: string;
   readonly description: string;
   readonly memoryMax: string;
+  readonly swapMax: string;
   readonly path: string;
   process: FakeProcess | undefined;
 }
@@ -41,6 +47,8 @@ interface Behavior {
   readonly ignoresTerm?: boolean;
   /** Survives even SIGKILL, like a process stuck in the kernel. */
   readonly stuck?: boolean;
+  /** Takes a few turns of the event loop to die once signalled, as a real process does. */
+  readonly slowDeath?: boolean;
 }
 
 interface FakeProcess {
@@ -60,7 +68,10 @@ interface FakeProcess {
 const world = (
   options: {
     readonly version?: number;
-    readonly createFails?: "exit" | "hang";
+    readonly managerDown?: boolean;
+    readonly sliceFails?: boolean;
+    /** systemd-run exits with an error, hangs, or hangs even through SIGKILL. */
+    readonly createFails?: "exit" | "hang" | "stuck";
     readonly stopHangs?: boolean;
     readonly resetFails?: boolean;
     readonly ledgerFails?: number;
@@ -79,11 +90,13 @@ const world = (
   let ledgerFails = options.ledgerFails ?? 0;
   let busyRounds = options.busyRounds ?? 0;
   const pendingStops = new Set<string>();
+  /** Each slice cap set, with how many events had happened by then. */
+  const sliceCaps: { readonly args: string; readonly after: number }[] = [];
   let tail: Promise<void> = Promise.resolve();
 
   const block = (unit: FakeUnit | undefined, id: string): string =>
     unit === undefined
-      ? `Id=${id}\nLoadState=not-found\nActiveState=inactive\nResult=success\nDescription=${id}\nMemoryMax=infinity\nControlGroup=\nSlice=\n`
+      ? `Id=${id}\nLoadState=not-found\nActiveState=inactive\nResult=success\nDescription=${id}\nMemoryMax=infinity\nMemorySwapMax=infinity\nControlGroup=\nSlice=\n`
       : [
           `Id=${unit.id}`,
           "LoadState=loaded",
@@ -91,8 +104,9 @@ const world = (
           `Result=${unit.result}`,
           `Description=${unit.description}`,
           `MemoryMax=${unit.memoryMax}`,
+          `MemorySwapMax=${unit.swapMax}`,
           `ControlGroup=${unit.controlGroup}`,
-          "Slice=app.slice",
+          "Slice=lando-heavy.slice",
           "",
         ].join("\n");
 
@@ -155,7 +169,12 @@ const world = (
         events.push(`kill ${process.pid} ${signal}`);
         if (!process.alive) return;
         if (signal === "SIGKILL" ? behavior.stuck : behavior.ignoresTerm) return;
-        process.exit({ kind: "signal", signal });
+        if (!behavior.slowDeath) return process.exit({ kind: "signal", signal });
+        const turns = async () => {
+          for (let turn = 0; turn < 5; turn++) await new Promise((done) => setImmediate(done));
+          process.exit({ kind: "signal", signal });
+        };
+        void turns();
       },
     };
     if (behavior.exit !== undefined) {
@@ -167,6 +186,12 @@ const world = (
 
   const systemctl = (args: readonly string[]): { code: number; stdout: string } => {
     const [, , verb, ...rest] = args;
+    if (verb === "show" && rest[0] === "--property=Version")
+      return options.managerDown ? { code: 1, stdout: "" } : { code: 0, stdout: "Version=255.4-1\n" };
+    if (verb === "set-property") {
+      sliceCaps.push({ args: rest.join(" "), after: events.length });
+      return { code: options.sliceFails ? 1 : 0, stdout: "" };
+    }
     if (verb === "show" && rest[0] === "lando-heavy-*.scope") {
       for (const id of pendingStops) stopUnit(id);
       pendingStops.clear();
@@ -176,7 +201,7 @@ const world = (
       }
       return { code: 0, stdout: [...units.values()].map((unit) => block(unit, unit.id)).join("\n") };
     }
-    if (verb === "show" && rest[0] === "app.slice") return { code: 0, stdout: `${SLICE_CGROUP}\n` };
+    if (verb === "show" && rest[0] === "lando-heavy.slice") return { code: 0, stdout: `${SLICE_CGROUP}\n` };
     if (verb === "show") {
       if (options.unitShowThrows) throw new Error("spawn EACCES");
       if (options.unitShowFails) return { code: 1, stdout: "" };
@@ -242,7 +267,7 @@ const world = (
     readonly missing?: readonly string[];
     readonly self?: HeavyHost["self"];
   }) => {
-    live.set(input.pid, `s${input.pid}`);
+    live.set(input.pid, `${input.pid}00`);
     const stderr: string[] = [];
     const spawned: FakeProcess[] = [];
     const listeners: ((signal: NodeJS.Signals) => void)[] = [];
@@ -252,7 +277,7 @@ const world = (
       env: input.env ?? { PATH: "/usr/bin" },
       cwd: `/work/wt-${input.pid}`,
       pid: input.pid,
-      pidStart: `s${input.pid}`,
+      pidStart: `${input.pid}00`,
       self: input.self ?? { execPath: "/usr/bin/bun", execArgv: [], argv: ["/usr/bin/bun", "script.ts"] },
       which: (name) => (input.missing?.includes(name) ? null : `/usr/bin/${name}`),
       memTotal: () => MEM_TOTAL,
@@ -274,10 +299,10 @@ const world = (
         const unit = command.find((arg) => arg.startsWith("--unit="))?.slice("--unit=".length) ?? "";
         const description =
           command.find((arg) => arg.startsWith("--description="))?.slice("--description=".length) ?? "";
-        const memoryMax =
-          command.find((arg) => arg.startsWith("MemoryMax="))?.slice("MemoryMax=".length) ?? "infinity";
-        const gate = command.indexOf("-c");
-        const workloadCommand = command.slice(gate + 4);
+        const property = (name: string) =>
+          command.find((arg) => arg.startsWith(`${name}=`))?.slice(name.length + 1) ?? "infinity";
+        // After the gate's ready file, owner pid, and owner start time.
+        const workloadCommand = command.slice(command.indexOf("--") + 8);
         events.push(`scope ${input.pid} ${workloadCommand.join(" ")}`);
         if (options.createFails === "exit" || units.has(`${unit}.scope`)) {
           const { process, workload } = spawnProcess(command, env, undefined, {
@@ -286,8 +311,9 @@ const world = (
           spawned.push(process);
           return workload;
         }
-        if (options.createFails === "hang") {
-          const { process, workload } = spawnProcess(command, env, undefined, {});
+        if (options.createFails === "hang" || options.createFails === "stuck") {
+          const stuck = options.createFails === "stuck";
+          const { process, workload } = spawnProcess(command, env, undefined, { stuck, slowDeath: true });
           spawned.push(process);
           return workload;
         }
@@ -299,7 +325,8 @@ const world = (
           active: "active",
           result: "success",
           description,
-          memoryMax,
+          memoryMax: property("MemoryMax"),
+          swapMax: property("MemorySwapMax"),
           cgroup: "populated",
           controlGroup: path,
           path,
@@ -341,12 +368,14 @@ const world = (
     units,
     events,
     ready,
+    sliceCaps,
     host,
     /** Adds a loaded unit, as another wrapper or an older run left it. */
     addUnit: (input: {
       readonly id: string;
       readonly holder?: Holder;
       readonly memoryMax?: number | undefined;
+      readonly swapMax?: number;
       readonly state?: Partial<UnitState>;
     }) => {
       const path = `${SLICE_CGROUP}/${input.id}`;
@@ -359,6 +388,7 @@ const world = (
         path,
         description: input.holder === undefined ? "other" : holderDescription(input.holder),
         memoryMax: input.memoryMax === undefined ? "infinity" : `${input.memoryMax}`,
+        swapMax: `${input.swapMax ?? GIB}`,
         process: undefined,
         ...input.state,
       });
@@ -376,11 +406,14 @@ const settle = async (until: () => boolean): Promise<void> => {
 };
 
 const typecheck = { label: "typecheck", command: ["tsc", "-b"] } as const;
-const shard = { label: "test-unit-shard", command: ["bun", "test", "--shard"] } as const;
+const shard = {
+  label: "test-unit-shard",
+  command: ["bun", "scripts/test-shards.ts", "--run", "1/4"],
+} as const;
+/** A unit another wrapper owns: pid 41, started at 4100 unless a test says otherwise. */
+const owned = (label: string, start = "4100") => `${scopeUnit(label, { pid: 41, start }, "zzz")}.scope`;
 const holder = (overrides: Partial<Holder>): Holder => ({
   reserve: 15 * GIB,
-  pid: 41,
-  pidStart: "s41",
   worktree: "wt-other",
   label: "typecheck",
   command: "tsc -b",
@@ -439,16 +472,15 @@ describe("passing through and running uncapped", () => {
 });
 
 describe("a capped run", () => {
-  test("runs in a literal, capped scope whose Description is its reservation, and leaves nothing loaded", async () => {
+  test("runs in a capped scope named for its wrapper, whose Description is its reservation, and leaves nothing loaded", async () => {
     const machine = world();
     const wrapper = machine.host({ pid: 77, behavior: {} });
     const result = runHeavyCommand(typecheck, wrapper.host);
     await settle(() => wrapper.spawned.length === 1);
     const [unit] = machine.ledger();
+    expect(unit?.owner).toEqual({ pid: 77, start: "7700" });
     expect(unit?.holder).toEqual({
       reserve: 15 * GIB,
-      pid: 77,
-      pidStart: "s77",
       worktree: "wt-77",
       label: "typecheck",
       command: "tsc -b",
@@ -466,6 +498,19 @@ describe("a capped run", () => {
     });
   });
 
+  test("caps the slice at the shared budget before each launch, never below a loaded scope's swap", async () => {
+    const machine = world();
+    machine.addUnit({ id: owned("test-unit-shard"), holder: holder({ reserve: 6 * GIB }), swapMax: 3 * GIB });
+    machine.host({ pid: 41 });
+    await runHeavyCommand(typecheck, machine.host({ pid: 77 }).host);
+    expect(machine.sliceCaps).toEqual([
+      {
+        args: `--runtime lando-heavy.slice MemoryMax=${24 * GIB} MemorySwapMax=${3 * GIB}`,
+        after: machine.events.indexOf("scope 77 tsc -b"),
+      },
+    ]);
+  });
+
   test.each([
     ["255", 255, true],
     ["253", 253, false],
@@ -481,44 +526,76 @@ describe("a capped run", () => {
         return spawn(command, env);
       },
     });
-    const [command = []] = spawned;
-    expect(command.includes("--expand-environment=no")).toBe(literal);
-    expect(command.slice(0, 4)).toEqual(["/usr/bin/systemd-run", "--user", "--scope", "--quiet"]);
-    const unit = command.find((arg) => arg.startsWith("--unit="))?.slice("--unit=".length);
-    expect(command.slice(command.indexOf("--"))).toEqual([
-      "--",
-      "sh",
-      "-c",
-      ': >"$1"; shift; exec "$@"',
-      "sh",
-      `/pool/${unit}.ready`,
-      "tsc",
-      "-b",
+    expect(spawned[0]?.includes("--expand-environment=no")).toBe(literal);
+  });
+
+  test("without a reachable user manager it says so and runs uncapped, holding nothing", async () => {
+    const machine = world({ managerDown: true });
+    const wrapper = machine.host({ pid: 77 });
+    expect(await runHeavyCommand(typecheck, wrapper.host)).toEqual({ kind: "code", code: 0 });
+    expect(wrapper.stderr).toEqual([
+      "[heavy] typecheck: systemctl --user cannot reach a user manager, so it runs without the heavy-command pool or a memory cap",
+    ]);
+    expect(wrapper.spawned.map((process) => [process.command, unitOf(process)])).toEqual([
+      [["tsc", "-b"], "uncapped"],
     ]);
   });
 
-  test("when systemd-run cannot start the scope, the command runs once, uncapped, with a note", async () => {
+  test("when systemd-run cannot start the scope, it exits 125 and never runs the command", async () => {
     const machine = world({ createFails: "exit" });
     const wrapper = machine.host({ pid: 77, behavior: { exit: { kind: "code", code: 6 } } });
-    expect(await runHeavyCommand(typecheck, wrapper.host)).toEqual({ kind: "code", code: 6 });
-    expect(wrapper.spawned.map((process) => process.command.at(-1))).toEqual(["-b", "-b"]);
-    expect(machine.events.filter((event) => event.startsWith("spawn"))).toEqual(["spawn 77 tsc -b"]);
+    expect(await runHeavyCommand(typecheck, wrapper.host)).toEqual({ kind: "code", code: 125 });
+    expect(machine.events.filter((event) => event.startsWith("spawn"))).toEqual([]);
     expect(wrapper.stderr).toHaveLength(1);
     expect(wrapper.stderr[0]).toMatch(
-      /^\[heavy\] typecheck: systemd-run could not start scope lando-heavy-typecheck-77-\w+ \(exit 1\), so it runs without/,
+      /^\[heavy\] typecheck: could not start scope lando-heavy-typecheck-77-7700-\w+: systemd-run ended \(exit 1\) before the command started\. The command did not run; any error systemd-run printed is above\.$/,
     );
   });
 
-  test("a scope that never proves its command started is killed after 30s, and the command runs uncapped", async () => {
-    const machine = world({ createFails: "hang" });
+  test("when the slice cannot be capped, it exits 125 without launching anything", async () => {
+    const machine = world({ sliceFails: true });
     const wrapper = machine.host({ pid: 77 });
-    await runHeavyCommand(typecheck, wrapper.host);
-    expect(wrapper.stderr[0]).toMatch(/did not start within 30s; sending SIGKILL to pid 5000$/);
-    expect(wrapper.stderr[1]).toMatch(/could not start scope .* \(signal SIGKILL\), so it runs without/);
-    expect(machine.events.filter((event) => event.startsWith("spawn"))).toEqual(["spawn 77 tsc -b"]);
+    expect(await runHeavyCommand(typecheck, wrapper.host)).toEqual({ kind: "code", code: 125 });
+    expect(machine.events.filter((event) => event.startsWith("scope") || event.startsWith("spawn"))).toEqual(
+      [],
+    );
+    expect(wrapper.stderr[0]).toContain(
+      ": systemctl set-property lando-heavy.slice exited 1. The command did not run",
+    );
   });
 
-  test("a signal while the scope is starting ends it without an uncapped run", async () => {
+  test("a launcher that never proves its scope running is killed and gone before the next admission, then it exits 125", async () => {
+    const machine = world({ createFails: "hang" });
+    const first = machine.host({ pid: 10 });
+    const firstRun = runHeavyCommand(typecheck, first.host);
+    await settle(() => first.spawned.length === 1);
+    const second = machine.host({ pid: 20, behavior: {} });
+    const secondRun = runHeavyCommand(shard, second.host);
+    expect(await firstRun).toEqual({ kind: "code", code: 125 });
+    expect(first.stderr).toEqual([
+      expect.stringMatching(/did not start within 30s; sending SIGKILL to pid 5000$/),
+      expect.stringMatching(/: systemd-run did not start it within 30s\. The command did not run/),
+    ]);
+    const killed = machine.events.indexOf("exit 5000");
+    const next = machine.events.findIndex((event) => event.startsWith("scope 20"));
+    expect({ killed: killed >= 0, beforeNext: killed < next }).toEqual({ killed: true, beforeNext: true });
+    second.spawned.at(-1)?.exit({ kind: "code", code: 0 });
+    await secondRun;
+  });
+
+  test("a launcher that survives SIGKILL is waited on only for a bounded time", async () => {
+    const machine = world({ createFails: "stuck" });
+    const wrapper = machine.host({ pid: 77 });
+    const result = runHeavyCommand(typecheck, wrapper.host);
+    await settle(() => wrapper.stderr.length === 1);
+    machine.elapseHeld();
+    expect(await result).toEqual({ kind: "code", code: 125 });
+    expect(wrapper.stderr.at(-1)).toContain(
+      "systemd-run did not start it within 30s and outlived SIGKILL. The command did not run",
+    );
+  });
+
+  test("a signal while the scope is starting ends it without running the command", async () => {
     const machine = world({ createFails: "hang" });
     const wrapper = machine.host({ pid: 77 });
     const result = runHeavyCommand(typecheck, wrapper.host);
@@ -592,10 +669,10 @@ describe("admission by reserved memory", () => {
   test("a label never measured reserves the whole budget, so it waits even for a unit shard", async () => {
     const machine = world();
     machine.addUnit({
-      id: "lando-heavy-test-unit-shard-10-a.scope",
-      holder: holder({ pid: 10, pidStart: "s10", reserve: 6 * GIB, label: "test-unit-shard" }),
+      id: owned("test-unit-shard"),
+      holder: holder({ reserve: 6 * GIB, label: "test-unit-shard" }),
     });
-    machine.host({ pid: 10 });
+    machine.host({ pid: 41 });
     const wrapper = machine.host({ pid: 20 });
     const run = runHeavyCommand({ label: "test-unit", command: ["bun", "test"] }, wrapper.host);
     await settle(() => wrapper.stderr.length > 0);
@@ -630,7 +707,7 @@ describe("admission by reserved memory", () => {
 
   test("a scope whose wrapper is gone is stopped once, with one line, and reserves until it is gone", async () => {
     const machine = world();
-    const orphan = "lando-heavy-gate-pr-41-zzz.scope";
+    const orphan = owned("gate-pr");
     machine.addUnit({ id: orphan, holder: holder({ label: "gate-pr" }) });
     const wrapper = machine.host({ pid: 20 });
     await runHeavyCommand(typecheck, wrapper.host);
@@ -643,8 +720,8 @@ describe("admission by reserved memory", () => {
 
   test("a reused pid is not mistaken for the wrapper that started a scope", async () => {
     const machine = world();
-    const orphan = "lando-heavy-typecheck-41-zzz.scope";
-    machine.addUnit({ id: orphan, holder: holder({ pidStart: "an earlier process" }) });
+    const orphan = owned("typecheck", "999");
+    machine.addUnit({ id: orphan, holder: holder({}) });
     machine.host({ pid: 41 });
     const wrapper = machine.host({ pid: 20 });
     await runHeavyCommand(typecheck, wrapper.host);
@@ -653,7 +730,7 @@ describe("admission by reserved memory", () => {
 
   test("a failed scope keeps its reservation while its cgroup holds processes, and is reset once it is empty", async () => {
     const machine = world();
-    const failed = "lando-heavy-typecheck-41-zzz.scope";
+    const failed = owned("typecheck");
     machine.addUnit({
       id: failed,
       holder: holder({}),
@@ -674,7 +751,7 @@ describe("admission by reserved memory", () => {
 
   test("a failed scope whose cgroup systemd forgot is found through its slice", async () => {
     const machine = world();
-    const failed = "lando-heavy-typecheck-41-zzz.scope";
+    const failed = owned("typecheck");
     machine.addUnit({
       id: failed,
       holder: holder({}),
@@ -692,7 +769,7 @@ describe("admission by reserved memory", () => {
 
   test("a failed scope whose wrapper is alive is left to that wrapper", async () => {
     const machine = world();
-    const failed = "lando-heavy-typecheck-41-zzz.scope";
+    const failed = owned("typecheck");
     machine.addUnit({
       id: failed,
       holder: holder({}),
@@ -756,7 +833,8 @@ describe("ending a scope", () => {
     const unit = unitOf(wrapper.spawned[0]);
     expect(wrapper.stderr).toEqual([
       `[heavy] typecheck: scope ${unit} ended with Result=oom-kill: an OOM killer (its MemoryMax=21.0G with ` +
-        "MemorySwapMax=1.0G, the kernel, or systemd-oomd) ended it. See journalctl --user -u " +
+        "MemorySwapMax=1.0G, lando-heavy.slice's MemoryMax=24.0G shared by every heavy command, the kernel, " +
+        "or systemd-oomd) ended it. See journalctl --user -u " +
         `${unit}.scope and journalctl -u systemd-oomd. The host owner can raise one command's cap with ${HEAVY_ENV.memoryMax}.`,
     ]);
     expect(machine.events.at(-1)).toBe(`reset-failed ${unit}.scope`);
@@ -823,7 +901,8 @@ describe("signals", () => {
     machine.elapseHeld();
     expect(await result).toEqual({ kind: "signal", signal: "SIGKILL" });
     const unit = unitOf(wrapper.spawned[0]);
-    expect(machine.events.slice(1)).toEqual([
+    expect(machine.events).toEqual([
+      "scope 77 tsc -b",
       "kill 5000 SIGTERM",
       `stop ${unit}.scope`,
       "kill 5000 SIGTERM",

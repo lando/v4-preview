@@ -3,19 +3,12 @@
  * Host-wide limiter for heavy repository commands: `bun run scripts/heavy-command.ts <label> -- <command...>`.
  * See `HELP`.
  */
-import { existsSync, lstatSync, readFileSync } from "node:fs";
+import { type Stats, existsSync, lstatSync, readFileSync } from "node:fs";
 import { constants, userInfo } from "node:os";
 import { PoolError, flockPool, poolDirectory, preparePoolDirectory } from "./heavy-command-lock.ts";
-import {
-  HEAVY_ENV,
-  HeavyConfigError,
-  MEASURED_LABELS,
-  formatBytes,
-  reservation,
-  sharedBytes,
-} from "./heavy-command-plan.ts";
+import { HEAVY_ENV, HeavyConfigError, budgetTable, formatBytes, sharedBytes } from "./heavy-command-plan.ts";
 import { type Exit, type HeavyHost, type Workload, rerunSelf, runHeavyCommand } from "./heavy-command-run.ts";
-import { type CgroupState, parseCgroupEvents } from "./heavy-command-scope.ts";
+import { type CgroupState, LAUNCH_FAILED, SLICE, parseCgroupEvents } from "./heavy-command-scope.ts";
 
 const HELP = `Usage: bun run scripts/heavy-command.ts <label> -- <command> [args...]
 
@@ -23,17 +16,21 @@ Runs a heavy command (full typecheck, unit shards, test:affected --run, knip, ga
 its own systemd user scope with a hard memory cap. The scope is the command's reservation
 against a memory budget shared by every worktree and shell of this user: a command starts
 only when the reservations of all loaded lando-heavy scopes plus its own fit, and its
-reservation lasts exactly while its scope is loaded. While it waits it prints who holds the
-budget, at least once a minute. When the command ends, or a forwarded Ctrl-C or SIGTERM
-outlasts a short grace, its scope is stopped; a scope whose wrapper is gone is stopped by
-the next command that waits.
+reservation lasts exactly while its scope is loaded. Every scope runs in ${SLICE}, whose
+MemoryMax is that budget, so commands that outgrow their reservations together are capped
+together. While it waits it prints who holds the budget, at least once a minute. When the
+command ends, or a forwarded Ctrl-C or SIGTERM outlasts a short grace, its scope is stopped;
+a scope whose wrapper is gone is stopped by the next command that waits.
 
 It passes the command straight through when CI is set, off Linux, and inside another heavy
-command (${HEAVY_ENV.held} is set). Without flock(1) or systemd's tools it runs uncapped,
-holding nothing, and says so.
+command (${HEAVY_ENV.held} is set). Without flock(1) or systemd's tools, or when
+systemctl --user reaches no user manager, it runs uncapped, holding nothing, and says so.
+Once the pool is engaged it never runs a command outside a scope: if systemd cannot start the
+scope, it exits ${LAUNCH_FAILED} without running the command.
 
-Each label reserves its measured peak and is capped above it. A label that has not been
-measured (test-unit and test-affected so far) reserves the whole budget, so it runs alone.
+Each measured command reserves its measured peak and is capped above it. Anything else (so
+far test-unit, test-affected, and unit shards not split four ways) reserves the whole
+budget, so it runs alone.
 
 Host-owner tuning (never a way past a wait):
   ${HEAVY_ENV.memoryMax}  this command's MemoryMax, e.g. 20G; its reservation rises
@@ -70,28 +67,42 @@ const readIfPresent = (path: string): string | undefined => {
   }
 };
 
-/** Field 22 of /proc/<pid>/stat, counted after the parenthesized command name. */
+/**
+ * Field 22 of /proc/<pid>/stat, counted after the parenthesized command name, for a process
+ * that is still running: a zombie keeps its start time but is already gone.
+ */
 const processStart = (pid: number | "self"): string | undefined => {
   const stat = readIfPresent(`/proc/${pid}/stat`);
-  return stat?.slice(stat.lastIndexOf(")") + 2).split(" ")[19];
+  const fields = stat?.slice(stat.lastIndexOf(")") + 2).split(" ");
+  return fields === undefined || ["Z", "X", "x"].includes(fields[0] ?? "") ? undefined : fields[19];
 };
 
+/** lstat that tells a confirmed absence apart from anything it could not read. */
+const lstatOrMissing = (path: string): Stats | "missing" | "unreadable" => {
+  try {
+    return lstatSync(path);
+  } catch (error) {
+    return errorCode(error) === "ENOENT" ? "missing" : "unreadable";
+  }
+};
+
+/** Empty only on `populated 0` or a directory confirmed gone; anything unreadable is unknown. */
 const cgroup = (controlGroup: string): CgroupState => {
   // Only the unified (v2) hierarchy says whether a cgroup is populated.
   if (!existsSync("/sys/fs/cgroup/cgroup.controllers")) return "unknown";
   const directory = `/sys/fs/cgroup${controlGroup}`;
-  if (!existsSync(directory)) return "empty";
-  return parseCgroupEvents(readIfPresent(`${directory}/cgroup.events`) ?? "");
+  try {
+    return parseCgroupEvents(readFileSync(`${directory}/cgroup.events`, "utf8"));
+  } catch (error) {
+    if (errorCode(error) !== "ENOENT") return "unknown";
+  }
+  return lstatOrMissing(directory) === "missing" ? "empty" : "unknown";
 };
 
 const ownerOf = (path: string): number | undefined => {
-  try {
-    const stat = lstatSync(path);
-    return stat.isDirectory() ? stat.uid : undefined;
-  } catch (error) {
-    if (errorCode(error) === "ENOENT") return undefined;
-    throw error;
-  }
+  const stat = lstatOrMissing(path);
+  if (stat === "unreadable") throw new HeavyConfigError(`cannot inspect ${path}`);
+  return stat !== "missing" && stat.isDirectory() ? stat.uid : undefined;
 };
 
 const memTotal = (): number => {
@@ -170,15 +181,12 @@ export const rerunInScope = (label: string): Promise<void> =>
 
 const hostBudget = (): string => {
   const total = memTotal();
-  const shared = sharedBytes(total);
-  const row = (label: string, name = label) => {
-    const caps = reservation(label, total, process.env);
-    return `  ${name.padEnd(16)} reserves ${formatBytes(caps.reserve).padStart(6)}, capped at ${formatBytes(caps.memoryMax)}`;
-  };
   return [
-    `\nOn this host the shared budget is ${formatBytes(shared)} of ${formatBytes(total)}:`,
-    ...MEASURED_LABELS.map((label) => row(label)),
-    row("", "any other label"),
+    `\nOn this host the shared budget is ${formatBytes(sharedBytes(total))} of ${formatBytes(total)}:`,
+    ...budgetTable(total, process.env).map(
+      (row) =>
+        `  ${row.name.padEnd(22)} reserves ${formatBytes(row.reserve).padStart(6)}, capped at ${formatBytes(row.memoryMax)}`,
+    ),
     "",
   ].join("\n");
 };

@@ -4,11 +4,12 @@
  */
 import { basename } from "node:path";
 import { admit } from "./heavy-command-admission.ts";
-import { holderDescription } from "./heavy-command-ledger.ts";
+import { type LedgerUnit, type Owner, holderDescription, scopeUnit } from "./heavy-command-ledger.ts";
 import type { Pool } from "./heavy-command-lock.ts";
 import {
   type Engagement,
   HEAVY_ENV,
+  type HeavyRequest,
   type Reservation,
   engagement,
   reservation,
@@ -17,14 +18,16 @@ import {
 import {
   type CgroupState,
   type Clock,
+  LAUNCH_FAILED,
   type RunCommand,
   type ScopeEnding,
   type Systemd,
+  capSlice,
   endScope,
   literalArgs,
+  managerReachable,
   oomMessage,
   scopeCommand,
-  scopeUnit,
   uncappedNote,
 } from "./heavy-command-scope.ts";
 
@@ -60,18 +63,13 @@ export interface HeavyHost {
   readonly run: RunCommand;
   /** Starts the workload with inherited stdio and no other descriptors. */
   readonly spawn: (command: readonly string[], env: Env) => Workload;
-  /** Start time of a live process, or undefined when no process has that pid. */
+  /** Start time of a live process; undefined when no process has that pid or it is a zombie. */
   readonly processStart: (pid: number) => string | undefined;
   readonly cgroup: (controlGroup: string) => CgroupState;
   /** Subscribes to SIGINT, SIGTERM, and SIGHUP; returns the unsubscribe. */
   readonly onSignal: (listener: (signal: NodeJS.Signals) => void) => () => void;
   readonly clock: Clock;
   readonly stderr: (line: string) => void;
-}
-
-interface HeavyRequest {
-  readonly label: string;
-  readonly command: readonly string[];
 }
 
 /** How long a started scope gets to prove its command runs. */
@@ -111,8 +109,10 @@ const bestEffort = async (
 interface Scope {
   readonly systemd: Systemd;
   readonly unit: string;
+  readonly owner: Owner;
   readonly label: string;
   readonly caps: Reservation;
+  readonly shared: number;
 }
 
 /** What is left to say about a scope after it ended, beyond an OOM kill. */
@@ -146,6 +146,8 @@ interface Supervision {
   readonly signalled: () => boolean;
   /** SIGKILLs the workload directly and bounds the wait for its exit. */
   readonly kill: (why: string) => void;
+  /** The workload's exit, or undefined once the wait after a SIGKILL runs out. */
+  readonly settled: Promise<Exit | undefined>;
   /** Waits for the workload, ends its scope, and returns how the workload ended. */
   readonly finish: () => Promise<Exit>;
 }
@@ -167,6 +169,7 @@ const supervise = (host: HeavyHost, workload: Workload, scope: Scope): Supervisi
   const gaveUp = new Promise<undefined>((resolve) => {
     giveUp = () => resolve(undefined);
   });
+  const settled = Promise.race([exited, gaveUp]);
   let ending: Promise<void> | undefined;
   const end = (selfSettleMs: number): Promise<void> => {
     ending ??= bestEffort(host, { label: scope.label, task: "scope cleanup" }, async () =>
@@ -198,8 +201,9 @@ const supervise = (host: HeavyHost, workload: Workload, scope: Scope): Supervisi
     running: () => running,
     signalled: () => signalled,
     kill,
+    settled,
     finish: async () => {
-      const exit = await Promise.race([exited, gaveUp]);
+      const exit = await settled;
       unsubscribe();
       if (exit === undefined) {
         host.stderr(
@@ -217,17 +221,33 @@ const supervise = (host: HeavyHost, workload: Workload, scope: Scope): Supervisi
   };
 };
 
-/** Runs holding the pool mutex: starts the scope and waits, bounded, for its command to run. */
+type Launch =
+  | { readonly kind: "ready"; readonly supervision: Supervision }
+  | { readonly kind: "failed"; readonly supervision: Supervision | undefined; readonly why: string };
+
+const exitText = (exit: Exit): string =>
+  exit.kind === "code" ? `exit ${exit.code}` : `signal ${exit.signal}`;
+
+/**
+ * Runs holding the pool mutex: caps the slice, starts the scope, and waits, bounded, for its
+ * command to run. A launcher that has not proven its scope running by the deadline is killed,
+ * and its exit awaited, before the mutex is released, so it cannot register after a later
+ * admission read the ledger.
+ */
 const startScope = async (
   host: HeavyHost,
   request: HeavyRequest,
-  input: { readonly scope: Scope; readonly pool: Pool },
-): Promise<{ readonly supervision: Supervision; readonly ready: boolean }> => {
+  input: { readonly scope: Scope; readonly pool: Pool; readonly units: readonly LedgerUnit[] },
+): Promise<Launch> => {
   const { scope, pool } = input;
+  const sliceFailure = await capSlice(scope.systemd, {
+    memoryMax: scope.shared,
+    // Never below what a loaded scope may already swap, so no running command is squeezed.
+    swapMax: Math.max(scope.caps.swapMax, ...input.units.map((unit) => unit.swapMax ?? 0)),
+  });
+  if (sliceFailure !== undefined) return { kind: "failed", supervision: undefined, why: sliceFailure };
   const description = holderDescription({
     reserve: scope.caps.reserve,
-    pid: host.pid,
-    pidStart: host.pidStart,
     worktree: basename(host.cwd),
     label: request.label,
     command: request.command.join(" "),
@@ -246,15 +266,24 @@ const startScope = async (
   );
   const deadline = host.clock.now() + READY_TIMEOUT_MS;
   while (!pool.isReady(scope.unit)) {
-    if (!supervision.running()) return { supervision, ready: pool.isReady(scope.unit) };
-    if (host.clock.now() >= deadline) return { supervision, ready: false };
+    if (!supervision.running()) {
+      if (pool.isReady(scope.unit)) break;
+      const exit = await supervision.settled;
+      const ended = exit === undefined ? "" : ` (${exitText(exit)})`;
+      return { kind: "failed", supervision, why: `systemd-run ended${ended} before the command started` };
+    }
+    if (host.clock.now() >= deadline) {
+      const limit = `${READY_TIMEOUT_MS / 1000}s`;
+      supervision.kill(`scope ${scope.unit} did not start within ${limit}`);
+      const exit = await supervision.settled;
+      if (pool.isReady(scope.unit)) break;
+      const why = `systemd-run did not start it within ${limit}${exit === undefined ? " and outlived SIGKILL" : ""}`;
+      return { kind: "failed", supervision, why };
+    }
     await host.clock.sleep(READY_POLL_MS);
   }
-  return { supervision, ready: true };
+  return { kind: "ready", supervision };
 };
-
-const exitText = (exit: Exit): string =>
-  exit.kind === "code" ? `exit ${exit.code}` : `signal ${exit.signal}`;
 
 const runLimited = async (
   host: HeavyHost,
@@ -262,45 +291,59 @@ const runLimited = async (
   mode: Extract<Engagement, { readonly kind: "limited" }>,
 ): Promise<Exit> => {
   const memTotal = host.memTotal();
-  const caps = reservation(request.label, memTotal, host.env);
-  const systemd: Systemd = {
+  const caps = reservation(request, memTotal, host.env);
+  const probe: Systemd = {
     systemdRun: mode.systemdRun,
     systemctl: mode.systemctl,
-    literal: await literalArgs(mode.systemdRun, host.run),
+    literal: [],
     run: host.run,
     cgroup: host.cgroup,
   };
+  if (!(await managerReachable(probe))) {
+    host.stderr(uncappedNote(request.label, "systemctl --user cannot reach a user manager"));
+    return passThrough(host, request.command, { ...host.env, [HEAVY_ENV.held]: "uncapped" });
+  }
   const pool = host.pool(mode.flock);
+  const owner: Owner = { pid: host.pid, start: host.pidStart };
   const scope: Scope = {
-    systemd,
-    unit: scopeUnit(request.label, host.pid, Math.random().toString(36).slice(2, 8)),
+    systemd: { ...probe, literal: await literalArgs(mode.systemdRun, host.run) },
+    unit: scopeUnit(request.label, owner, crypto.randomUUID().slice(0, 8)),
+    owner,
     label: request.label,
     caps,
+    shared: sharedBytes(memTotal),
   };
-  const started = await admit({
-    systemd,
+  const launch = await admit({
+    systemd: scope.systemd,
     clock: host.clock,
     stderr: host.stderr,
     processStart: host.processStart,
     pool,
     label: request.label,
     wanted: caps.reserve,
-    shared: sharedBytes(memTotal),
-    start: () => startScope(host, request, { scope, pool }),
+    shared: scope.shared,
+    start: (units) => startScope(host, request, { scope, pool, units }),
   });
-  if (!started.ready)
-    started.supervision.kill(`scope ${scope.unit} did not start within ${READY_TIMEOUT_MS / 1000}s`);
-  const exit = await started.supervision.finish();
-  const ran = started.ready || pool.isReady(scope.unit);
-  await bestEffort(host, { label: request.label, task: "removing the ready marker" }, () =>
-    pool.forget(scope.unit),
-  );
-  if (ran || started.supervision.signalled()) return exit;
-  // The gate never ran, so neither did the command: running it uncapped cannot run it twice.
+  const forget = () =>
+    bestEffort(host, { label: request.label, task: "removing the ready marker" }, () =>
+      pool.forget(scope.unit),
+    );
+  if (launch.kind === "ready") {
+    const exit = await launch.supervision.finish();
+    await forget();
+    return exit;
+  }
+  const exit = await launch.supervision?.finish();
+  const ran = pool.isReady(scope.unit);
+  await forget();
+  if (exit !== undefined && (ran || launch.supervision?.signalled())) return exit;
+  // Once the pool is engaged, a command never runs outside a scope: that would put it in the
+  // caller's cgroup, outside every reservation and cap.
   host.stderr(
-    uncappedNote(request.label, `systemd-run could not start scope ${scope.unit} (${exitText(exit)})`),
+    `[heavy] ${request.label}: could not start scope ${scope.unit}: ${launch.why}. The command did ` +
+      "not run; any error systemd-run printed is above.",
   );
-  return passThrough(host, request.command, { ...host.env, [HEAVY_ENV.held]: "uncapped" });
+  return { kind: "code", code: LAUNCH_FAILED };
 };
 
 /**

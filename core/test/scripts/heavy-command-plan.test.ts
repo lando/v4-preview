@@ -8,6 +8,7 @@ import {
 } from "../../../scripts/heavy-command-plan.ts";
 
 const GIB = 1024 ** 3;
+const typecheck = { label: "typecheck", command: ["tsc", "-b"] };
 const allTools = (name: string) => `/usr/bin/${name}`;
 
 describe("engagement", () => {
@@ -56,31 +57,37 @@ describe("the shared budget", () => {
 
 describe("reservation", () => {
   test.each([
-    ["typecheck", 15],
-    ["gate-pr", 15],
-    ["test-unit-shard", 6],
-    ["unused-exports", 1],
-  ])("on a 32 GiB host %s reserves its measured peak and is capped 40%% above it", (label, reserve) => {
-    expect(reservation(label, 32 * GIB, {})).toEqual({
-      reserve: reserve * GIB,
-      memoryMax: Math.ceil(reserve * GIB * 1.4),
-      swapMax: GIB,
-    });
-  });
-
-  test.each(["test-unit", "test-affected", "something-new"])(
-    "%s has not been measured, so it reserves and is capped at the whole budget",
-    (label) => {
-      expect(reservation(label, 32 * GIB, {})).toEqual({
-        reserve: 24 * GIB,
-        memoryMax: 24 * GIB,
+    ["typecheck", ["tsc", "-b"], 15],
+    ["gate-pr", ["bun", "run", "gate:pr:steps"], 15],
+    ["test-unit-shard", ["bun", "run", "scripts/test-shards.ts", "--run", "3/4"], 6],
+    ["unused-exports", ["knip-bun"], 1],
+  ])(
+    "on a 32 GiB host %s reserves its measured peak and is capped 40%% above it",
+    (label, command, reserve) => {
+      expect(reservation({ label, command }, 32 * GIB, {})).toEqual({
+        reserve: reserve * GIB,
+        memoryMax: Math.ceil(reserve * GIB * 1.4),
         swapMax: GIB,
       });
     },
   );
 
+  test.each([
+    ["test-unit", ["bun", "run", "scripts/test-shards.ts", "--local"]],
+    ["test-affected", ["bun", "scripts/test-affected.ts", "--run"]],
+    ["something-new", ["true"]],
+    ["test-unit-shard", ["bun", "run", "scripts/test-shards.ts", "--run", "1/1"]],
+    ["test-unit-shard", ["bun", "run", "scripts/test-shards.ts", "--run", "2/8"]],
+  ])("%s %p has not been measured, so it reserves and is capped at the whole budget", (label, command) => {
+    expect(reservation({ label, command }, 32 * GIB, {})).toEqual({
+      reserve: 24 * GIB,
+      memoryMax: 24 * GIB,
+      swapMax: GIB,
+    });
+  });
+
   test("a host too small for a measured peak reserves and caps the whole budget", () => {
-    expect(reservation("typecheck", 16 * GIB, {})).toEqual({
+    expect(reservation(typecheck, 16 * GIB, {})).toEqual({
       reserve: 12 * GIB,
       memoryMax: 12 * GIB,
       swapMax: GIB,
@@ -92,14 +99,14 @@ describe("reservation", () => {
     ["cannot reserve past the budget", "40G", { reserve: 24 * GIB, memoryMax: 40 * GIB }],
     ["lowers only the cap", "8G", { reserve: 15 * GIB, memoryMax: 8 * GIB }],
   ])("a MemoryMax override %s", (_name, value, expected) => {
-    expect(reservation("typecheck", 32 * GIB, { [HEAVY_ENV.memoryMax]: value })).toEqual({
+    expect(reservation(typecheck, 32 * GIB, { [HEAVY_ENV.memoryMax]: value })).toEqual({
       ...expected,
       swapMax: GIB,
     });
   });
 
   test("a swap override sets MemorySwapMax only", () => {
-    expect(reservation("typecheck", 32 * GIB, { [HEAVY_ENV.swapMax]: "0" })).toEqual({
+    expect(reservation(typecheck, 32 * GIB, { [HEAVY_ENV.swapMax]: "0" })).toEqual({
       reserve: 15 * GIB,
       memoryMax: Math.ceil(15 * GIB * 1.4),
       swapMax: 0,
@@ -111,7 +118,7 @@ describe("reservation", () => {
     [HEAVY_ENV.memoryMax, "1M"],
     [HEAVY_ENV.swapMax, "-1G"],
   ])("%s=%s is refused, naming the variable", (name, value) => {
-    const refuse = () => reservation("typecheck", 32 * GIB, { [name]: value });
+    const refuse = () => reservation(typecheck, 32 * GIB, { [name]: value });
     expect(refuse).toThrow(HeavyConfigError);
     expect(refuse).toThrow(`${name}=${value}`);
   });

@@ -1,8 +1,9 @@
 /**
  * The heavy-command ledger is systemd itself. Every heavy command runs in a transient
  * `lando-heavy-*.scope`, and its memory reservation exists exactly while that unit is loaded,
- * so no record can drift from what systemd runs. A unit's Description names its holder and
- * the reservation it holds.
+ * so no record can drift from what systemd runs. A unit's name carries the identity of the
+ * wrapper that owns it, so orphan recovery never depends on anything else; its Description
+ * carries the reservation and what to show while others wait.
  */
 import { formatBytes } from "./heavy-command-plan.ts";
 
@@ -15,6 +16,7 @@ export const SHOW_PROPERTIES = [
   "Result",
   "Description",
   "MemoryMax",
+  "MemorySwapMax",
   "ControlGroup",
   "Slice",
 ] as const;
@@ -28,12 +30,29 @@ export const RUNNING_STATES: ReadonlySet<string> = new Set([
   "refreshing",
 ]);
 
+/** The wrapper that supervises a scope: its pid and start time (field 22 of /proc/<pid>/stat). */
+export interface Owner {
+  readonly pid: number;
+  /** Tells a reused pid apart from the wrapper. */
+  readonly start: string;
+}
+
+/** `lando-heavy-<label>-<pid>-<start>-<nonce>`: the owner is parsed from the end, so any label works. */
+export const scopeUnit = (label: string, owner: Owner, nonce: string): string =>
+  `lando-heavy-${label.replace(/[^A-Za-z0-9_-]/g, "-")}-${owner.pid}-${owner.start}-${nonce}`;
+
+const OWNED = /-(\d+)-(\d+)-[A-Za-z0-9]+\.scope$/;
+
+const ownerOf = (id: string): Owner | undefined => {
+  const match = OWNED.exec(id);
+  const pid = Number(match?.[1]);
+  return match?.[2] !== undefined && Number.isSafeInteger(pid) && pid > 0
+    ? { pid, start: match[2] }
+    : undefined;
+};
+
 export interface Holder {
   readonly reserve: number;
-  /** The supervising wrapper. */
-  readonly pid: number;
-  /** Its start time (field 22 of /proc/<pid>/stat), so a reused pid is not mistaken for it. */
-  readonly pidStart: string;
   readonly worktree: string;
   readonly label: string;
   readonly command: string;
@@ -67,10 +86,6 @@ const parseHolder = (description: string): Holder | undefined => {
     value !== null &&
     "reserve" in value &&
     positiveInteger(value.reserve) &&
-    "pid" in value &&
-    positiveInteger(value.pid) &&
-    "pidStart" in value &&
-    typeof value.pidStart === "string" &&
     "worktree" in value &&
     typeof value.worktree === "string" &&
     "label" in value &&
@@ -81,8 +96,6 @@ const parseHolder = (description: string): Holder | undefined => {
     typeof value.startedAt === "number"
     ? {
         reserve: value.reserve,
-        pid: value.pid,
-        pidStart: value.pidStart,
         worktree: value.worktree,
         label: value.label,
         command: value.command,
@@ -96,10 +109,14 @@ export interface LedgerUnit {
   readonly loaded: boolean;
   readonly active: string;
   readonly result: string;
+  /** Undefined when the name is not one this limiter gave. */
+  readonly owner: Owner | undefined;
   /** Undefined when the Description is not one this limiter wrote. */
   readonly holder: Holder | undefined;
   /** Undefined when MemoryMax is unset (infinity) or unreadable. */
   readonly memoryMax: number | undefined;
+  /** Undefined when MemorySwapMax is unset (infinity) or unreadable. */
+  readonly swapMax: number | undefined;
   /** Empty once systemd has released the cgroup, which may still hold processes. */
   readonly controlGroup: string;
   readonly slice: string;
@@ -117,14 +134,17 @@ export const parseUnits = (stdout: string): readonly LedgerUnit[] =>
     const id = values.get("Id");
     if (id === undefined || id === "") return [];
     const memoryMax = Number(values.get("MemoryMax"));
+    const swapText = values.get("MemorySwapMax") ?? "";
     return [
       {
         id,
         loaded: values.get("LoadState") === "loaded",
         active: values.get("ActiveState") ?? "",
         result: values.get("Result") ?? "",
+        owner: ownerOf(id),
         holder: parseHolder(values.get("Description") ?? ""),
         memoryMax: positiveInteger(memoryMax) ? memoryMax : undefined,
+        swapMax: /^\d+$/.test(swapText) ? Number(swapText) : undefined,
         controlGroup: values.get("ControlGroup") ?? "",
         slice: values.get("Slice") ?? "",
       },
@@ -149,10 +169,11 @@ const elapsed = (ms: number): string => {
 
 const reservedBy = ({ unit, reserve }: Reserved, now: number): string => {
   const state = unit.active === "active" ? "" : `, ${unit.active}`;
+  const pid = unit.owner === undefined ? "" : `pid ${unit.owner.pid} `;
   const who =
     unit.holder === undefined
       ? `${unit.id} (holder unknown${state})`
-      : `${unit.holder.label} (pid ${unit.holder.pid} in ${unit.holder.worktree}: ` +
+      : `${unit.holder.label} (${pid}in ${unit.holder.worktree}: ` +
         `${shorten(unit.holder.command, 100)}, ${elapsed(now - unit.holder.startedAt)}${state})`;
   return `${formatBytes(reserve)} reserved by ${who}`;
 };
