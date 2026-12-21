@@ -23,6 +23,8 @@ export interface McpCommandSpec {
   readonly summary: string;
   readonly description?: string;
   readonly mcpAllowed?: boolean;
+  /** Declared on the command spec; drives the destructive annotation and confirmation. */
+  readonly destructive?: true;
   /** Runs on host services, never in an app's generation: its result never depends on app plugins. */
   readonly appIndependent?: true;
   readonly bindInput?: (input: McpRunInput) => Effect.Effect<McpRunInput, unknown>;

@@ -152,9 +152,9 @@ test("external replacement cannot inherit the bundled db:snapshots default", asy
   ).toEqual([]);
 });
 
-test("a yes declaration conflicts with self-allow but stays explicitly allowable", async () => {
+test("a destructive declaration conflicts with self-allow but stays explicitly allowable", async () => {
   const registry = await Effect.runPromise(
-    registryFor({ ...spec, flags: { yes: { type: "boolean" } } }, { source: "bundled" }),
+    registryFor({ ...spec, destructive: true, flags: { yes: { type: "boolean" } } }, { source: "bundled" }),
   );
   const result = buildMcpListResult({
     builtInCommands: MCP_BUILT_IN_COMMAND_FACTS,

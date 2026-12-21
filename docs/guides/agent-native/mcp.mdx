@@ -393,11 +393,13 @@ don't need to kill leftover processes yourself.
 `app:rebuild` asks before it recreates containers. It is not in the default
 allowlist; expose it with `--allow app:rebuild` or `mcp.allow`. `app:destroy`
 stays forbidden unless you allowlist it explicitly the same way. Plugin commands
-follow the same rule: Lando treats a command as destructive when its id ends in
-`destroy`, `remove`, `uninstall`, `prune`, `gc`, `reset`, `restore`, `rebuild`,
-or `poweroff`, or when the command declares a `yes` flag, so `db:reset` and
-`db:import` are never on by default. Once exposed, any of these commands
-proceeds without a question when the call sends `flags.yes: true`.
+follow the same rule. A command is destructive when its spec declares
+`destructive: true`, which it must do when it can destroy or overwrite durable
+state, even conditionally: `db:reset`, `db:import` into a non-empty database,
+and `db:export` over an existing file all declare it, so none of them is on by
+default. The command id and a `yes` flag say nothing by themselves, since `yes`
+also accepts prompt defaults and consent. Once exposed, any destructive
+command proceeds without a question when the call sends `flags.yes: true`.
 
 Without `yes`, what happens depends on the client. A client that advertised the
 `elicitation` capability in `initialize` gets an `elicitation/create` request
@@ -458,8 +460,9 @@ commands are never on by default and ask for confirmation as described above.
 lando mcp --list --allow db:export --format=json
 ```
 
-Each plugin tool in that list carries `plugin.name`, `plugin.source` (`bundled`
-or `external`), and `destructive`. The `diagnostics` array names plugin commands
+Each tool in that list carries `destructive`; plugin tools also carry
+`plugin.name` and `plugin.source` (`bundled` or `external`). The
+`diagnostics` array names plugin commands
 the catalog left out and why: a module that failed to load, a descriptor or
 alias conflict, or a destructive command that tried to self-allow. A connected
 client reads the same records from `lando://diagnostics`. An unknown id

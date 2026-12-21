@@ -3,11 +3,11 @@ import { PluginContributionGraph } from "@lando/engine/plugins/contribution-grap
 import { McpRuntimeConfig, McpService } from "@lando/mcp/service";
 import { startStdioClient, testAppGenerations } from "@lando/mcp/testing";
 import { RedactionService } from "@lando/redaction/service";
+import { CommandConfirmationError } from "@lando/sdk/errors";
 import type { ExecutableCommandSpec } from "@lando/sdk/plugins";
 import { Effect, Layer, Schema } from "effect";
 import { mcpRegistryWithPlugins } from "../../src/cli/commands/meta/mcp-plugins";
 import { MCP_BUILT_IN_COMMAND_FACTS } from "../../src/cli/commands/meta/mcp-registry";
-import { CommandConfirmationError } from "../../src/cli/require-confirmation";
 import { serviceLayer } from "../../src/mcp-command-executor";
 import { pluginFixtureGraph } from "./plugin-fixture";
 
@@ -16,8 +16,10 @@ const fixture = () => {
   // Like the SQL plugin, the command refuses without `yes` because its own prompt is non-interactive.
   const spec: ExecutableCommandSpec = {
     id: "fixture:reset",
+    summary: "Destroy the fixture data.",
     namespace: "fixture",
     bootstrap: "app",
+    destructive: true,
     flags: { yes: { type: "boolean" } },
     resultSchema: Schema.Struct({ executions: Schema.Number }),
     run: (input) =>
@@ -67,6 +69,10 @@ test.each([true, false])("plugin confirmation follows MCP elicitation (accepted=
         const call = yield* client.sendRequest("tools/call", { name: host.spec.id });
         let reverse = yield* client.next;
         while (reverse.method !== "elicitation/create") reverse = yield* client.next;
+        // The elicitation names the consequence from the spec summary.
+        expect(reverse.params).toMatchObject({
+          message: expect.stringContaining("Destroy the fixture data. Run fixture:reset?"),
+        });
         if (typeof reverse.id !== "string" && typeof reverse.id !== "number")
           throw new Error("Expected reverse request id");
         yield* client.send({

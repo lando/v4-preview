@@ -77,9 +77,7 @@ describe("MCP allowlist forbidden-id guard", () => {
       expect(isMcpNeverAllowed(id)).toBe(true);
       expect(MCP_NEVER_ALLOWED_IDS.has(id)).toBe(true);
       expect(MCP_DEFAULT_ALLOWLIST).not.toContain(id);
-      expect(
-        computeMcpDefaultAllowlist([{ id, mcpAllowed: true, flags: { yes: { type: "boolean" } } }]),
-      ).toEqual([]);
+      expect(computeMcpDefaultAllowlist([{ id, mcpAllowed: true, destructive: true }])).toEqual([]);
       const catalog = buildCatalog({
         builtInCommands: MCP_BUILT_IN_COMMAND_FACTS,
         commandEntries: [],
@@ -100,14 +98,21 @@ describe("assertMcpAllowlistSafe", () => {
   const makeSpec = (
     id: string,
     mcpAllowed: boolean | undefined,
+    destructive?: true,
   ): Pick<LandoCommandSpec, "id"> & {
     readonly mcpAllowed?: boolean;
-  } => {
-    if (mcpAllowed === undefined) return { id };
-    return { id, mcpAllowed };
-  };
+    readonly destructive?: true;
+  } => ({
+    id,
+    ...(mcpAllowed === undefined ? {} : { mcpAllowed }),
+    ...(destructive === undefined ? {} : { destructive }),
+  });
 
   test("rejects a destructive built-in that self-allows", () => {
+    expect(() => assertMcpAllowlistSafe(makeSpec("app:destroy", true, true))).toThrow(
+      McpAllowlistConflictError,
+    );
+    // The forbidden-id policy layer refuses self-allowance even without a declaration.
     expect(() => assertMcpAllowlistSafe(makeSpec("app:destroy", true))).toThrow(McpAllowlistConflictError);
     expect(() => assertMcpAllowlistSafe(makeSpec("meta:plugin:add", true))).toThrow(
       McpAllowlistConflictError,
@@ -135,8 +140,8 @@ describe("assertMcpAllowlistSafe", () => {
   });
 
   test("allows a destructive command that does not self-allow", () => {
-    expect(() => assertMcpAllowlistSafe(makeSpec("app:destroy", false))).not.toThrow();
-    expect(() => assertMcpAllowlistSafe(makeSpec("app:destroy", undefined))).not.toThrow();
+    expect(() => assertMcpAllowlistSafe(makeSpec("app:destroy", false, true))).not.toThrow();
+    expect(() => assertMcpAllowlistSafe(makeSpec("app:destroy", undefined, true))).not.toThrow();
   });
 
   test("allows a safe command that self-allows", () => {

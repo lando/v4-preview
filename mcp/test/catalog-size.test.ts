@@ -124,9 +124,10 @@ test("keeps the real default tools/list within discovery budgets and accepts doc
   // add about 9.3 KB together, and app:config:get/view share the app:config result union whose
   // set/unset branches carry affectedPaths (about 844 bytes together). meta:recipes:validate's
   // lint union, whose branches show which fields come with which status, and the readiness and
-  // valid descriptions add about 1.1 KB (measured 112,978 bytes). #2937 tracks the structural fix:
+  // valid descriptions add about 1.1 KB, and each tool's destructive-hint annotations add
+  // about 105 bytes (measured 112,978 bytes before annotations). #2937 tracks the structural fix:
   // stop repeating the shared result envelope in every tool.
-  expect(Buffer.byteLength(JSON.stringify({ jsonrpc: "2.0", id: 2, result: catalog }))).toBeLessThan(113_250);
+  expect(Buffer.byteLength(JSON.stringify({ jsonrpc: "2.0", id: 2, result: catalog }))).toBeLessThan(115_700);
   for (const tool of tools) {
     expect(Buffer.byteLength(JSON.stringify(tool.outputSchema)), tool.name).toBeLessThan(9_000);
   }

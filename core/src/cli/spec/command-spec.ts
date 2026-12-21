@@ -255,6 +255,7 @@ export const validateCommandSpec = (spec: {
   readonly id: string;
   readonly resultSchema?: unknown;
   readonly mcpAllowed?: boolean;
+  readonly destructive?: true;
   readonly hostProxyAllowed?: boolean;
   readonly topLevelAlias?: LandoTopLevelAlias;
   readonly aliases?: ReadonlyArray<LandoAliasSpec>;

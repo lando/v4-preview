@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { encodeCommandResult, identityRedactor } from "@lando/sdk/command-result";
-import { SqlConfirmRequiredError, SqlServiceAmbiguousError } from "@lando/sdk/errors";
+import { CommandConfirmationError, SqlServiceAmbiguousError } from "@lando/sdk/errors";
 import { AbsolutePath, AppId, CommandResultEnvelope, ServiceName, SnapshotInfo } from "@lando/sdk/schema";
 import { createRedactor } from "@lando/sdk/secrets";
 import { Cause, DateTime, Effect, Exit, Option, Schema } from "effect";
@@ -200,7 +200,7 @@ describe("db command machine output", () => {
     expect(Exit.isFailure(denied)).toBe(true);
     if (!Exit.isFailure(denied)) throw new Error("expected tagged reset confirmation failure");
     const deniedError = Option.getOrUndefined(Cause.findErrorOption(denied.cause));
-    expect(deniedError).toBeInstanceOf(SqlConfirmRequiredError);
+    expect(deniedError).toBeInstanceOf(CommandConfirmationError);
     if (deniedError === undefined) throw new Error("expected tagged reset confirmation failure");
     const confirm = await Effect.runPromise(
       encodeCommandResult({
@@ -217,13 +217,14 @@ describe("db command machine output", () => {
     expect(confirmEnvelope.ok).toBe(false);
     expect(ambiguousEnvelope.error?._tag).toBe("SqlServiceAmbiguousError");
     expect(confirmEnvelope.error).toMatchObject({
-      _tag: "SqlConfirmRequiredError",
-      service: "database",
-      steps: [expect.objectContaining({ id: "reset", target: "database", destructive: true })],
+      _tag: "CommandConfirmationError",
+      reason: "declined",
     });
+    expect(confirmEnvelope.error?.message).toContain("Reset will destroy data in database.");
+    expect(confirmEnvelope.error?.message).toContain("reset database (destructive)");
   });
 
-  test("redacts structured confirmation steps in the machine error", async () => {
+  test("redacts confirmation step text in the machine error", async () => {
     const secret = "private-target";
     const encoded = await Effect.runPromise(
       encodeCommandResult({
@@ -232,10 +233,9 @@ describe("db command machine output", () => {
         outcome: {
           _tag: "failure",
           additionalErrors: [],
-          error: new SqlConfirmRequiredError({
-            message: "Reset requires confirmation.",
-            service: "database",
-            steps: [{ id: "reset", label: "reset database", target: secret, destructive: true }],
+          error: new CommandConfirmationError({
+            reason: "declined",
+            message: `Reset will destroy data in ${secret}. Steps: reset ${secret} (destructive).`,
             remediation: "Review the listed steps before using --yes.",
           }),
         },
@@ -244,7 +244,7 @@ describe("db command machine output", () => {
     );
     const envelope = decodeEnvelope(encoded);
     expect(encoded).not.toContain(secret);
-    expect(envelope.error?.steps?.[0]?.target).toBe("[redacted]");
+    expect(envelope.error?.message).toContain("[redacted]");
   });
 
   test("preserves snapshot recovery metadata in machine output", async () => {

@@ -105,11 +105,11 @@ describe("resolveEventCommandTarget", () => {
     if (error instanceof PluginLoadError) expect(error.remediation).toContain("positional arg");
   });
 
-  test.each(["destroy", "remove", "uninstall", "prune", "gc", "reset", "restore", "rebuild", "poweroff"])(
-    "rejects destructive plugin %s without confirmation",
-    async (verb) => {
+  test.each(["db:destroy", "db:import", "fixture:inspect"])(
+    "rejects declared-destructive plugin %s without a yes flag, whatever its verb",
+    async (id) => {
       // Given
-      const spec = makePluginSpec(`db:${verb}`);
+      const spec = { ...makePluginSpec(id, id.split(":")[0]), destructive: true as const };
       // When
       const result = await Effect.runPromise(
         Effect.result(loadPluginSpec(spec.id, "fixture", async () => spec)),
@@ -120,6 +120,33 @@ describe("resolveEventCommandTarget", () => {
       );
     },
   );
+
+  test("loads an undeclared destructive-verb plugin and a declared one with yes", async () => {
+    // Given: classification comes from the declaration, never the verb
+    const undeclared = makePluginSpec("db:destroy");
+    const declared = {
+      ...makePluginSpec("db:import"),
+      destructive: true as const,
+      flags: { yes: { type: "boolean" as const, default: false } },
+    };
+    // When / Then
+    await Effect.runPromise(loadPluginSpec(undeclared.id, "fixture", async () => undeclared));
+    const loaded = await Effect.runPromise(loadPluginSpec(declared.id, "fixture", async () => declared));
+    expect(loaded.destructive).toBe(true);
+  });
+
+  test("rejects a destructive value other than true", async () => {
+    // Given
+    const spec = Object.assign(makePluginSpec(), { destructive: false });
+    // When
+    const result = await Effect.runPromise(
+      Effect.result(loadPluginSpec(spec.id, "fixture", async () => spec)),
+    );
+    // Then
+    expect(Result.isFailure(result) ? result.failure : undefined).toBeInstanceOf(
+      PluginDescriptorMismatchError,
+    );
+  });
 
   test("rejects a matching but noncanonical id at load time", async () => {
     // Given
@@ -392,6 +419,7 @@ describe("resolveEventCommandTarget", () => {
         "resultSchema=schema",
         "streamingMode=absent-or-live",
         "flags.yes=absent-or-optional-boolean-default-false",
+        "destructive=absent-or-true-with-yes-flag",
       ]);
       expect(error.provided).toEqual([
         "id=db:ship",
@@ -400,6 +428,7 @@ describe("resolveEventCommandTarget", () => {
         "resultSchema=non-schema",
         "streamingMode=absent",
         "flags.yes=absent",
+        "destructive=absent",
       ]);
     }
   });

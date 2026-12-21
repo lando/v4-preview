@@ -3,6 +3,7 @@ import {
   assertMcpAllowlistSafe,
   filterMcpDefaultAllowlist,
   isAppConfigMcpUnsafeId,
+  isMcpDestructiveCommand,
   isMcpNeverAllowed,
 } from "@lando/mcp/allowlist";
 import type { McpAppGeneration } from "@lando/mcp/apps";
@@ -17,7 +18,9 @@ import { BUILT_IN_COMMAND_FACTS } from "../../built-in-command-facts";
 import { builtInMeta } from "../../built-in-command-meta";
 import { appConfigMcpSpecs } from "../../command-specs/app-config";
 import type { PluginCommandDiagnostic } from "../../plugin-command-diagnostic";
+import { requireConfirmation } from "../../require-confirmation";
 import type { LandoCommandSpec } from "../../spec/command-spec";
+import { nonPromptingYesFlag } from "../../spec/confirmation-flag";
 import { toolingCatalogFromCache } from "./mcp-tooling-catalog";
 
 /**
@@ -59,6 +62,29 @@ const mcpDoctorCommand = (spec: McpCommandSpec): McpCommandSpec => {
   };
 };
 
+/**
+ * A destructive built-in whose `yes` is the non-prompting acknowledgement
+ * never asks on the direct CLI, so MCP asks here instead: `flags.yes` or an
+ * elicitation answer confirms, then `yes` is injected for the command body.
+ * Prompting built-ins keep their own (sometimes conditional) prompt, and the
+ * `allow-disruption` policy commands declare no `yes`, so neither is wrapped.
+ * The flag object is shared from the built-in metadata into the spec, so
+ * identity is the non-prompting marker.
+ */
+const confirmNonPromptingDestructive = (spec: McpCommandSpec): McpCommandSpec =>
+  isMcpDestructiveCommand(spec) && spec.flags?.yes === nonPromptingYesFlag
+    ? {
+        ...spec,
+        run: Effect.fn("Mcp.runBuiltInCommand")(function* (input) {
+          yield* requireConfirmation({
+            yes: input.flags.yes === true,
+            message: `${spec.summary} Run ${spec.id}?`,
+          });
+          return yield* spec.run({ ...input, flags: { ...input.flags, yes: true } });
+        }),
+      }
+    : spec;
+
 export const mcpRegistryFromBuiltIns = (
   entries: ReadonlyArray<{ readonly spec: McpCommandSpec }>,
 ): McpCommandRegistry => ({
@@ -70,13 +96,18 @@ export const mcpRegistryFromBuiltIns = (
       return appConfigMcpSpecs.map((spec: LandoCommandSpec) => ({ spec, kind: "command" as const }));
     if ((spec.id === "app:start" || spec.id === "app:info") && spec.flags !== undefined) {
       const { web: _web, ...flags } = spec.flags;
-      return [{ spec: { ...spec, flags }, kind: "command" }];
+      return [{ spec: confirmNonPromptingDestructive({ ...spec, flags }), kind: "command" }];
     }
     if (spec.id === "meta:templates:list") {
       const { "index-url": _indexUrl, ...flags } = spec.flags ?? {};
-      return [{ spec: { ...spec, flags }, kind: "command" }];
+      return [{ spec: confirmNonPromptingDestructive({ ...spec, flags }), kind: "command" }];
     }
-    return [{ spec: spec.id === "meta:doctor" ? mcpDoctorCommand(spec) : spec, kind: "command" }];
+    return [
+      {
+        spec: confirmNonPromptingDestructive(spec.id === "meta:doctor" ? mcpDoctorCommand(spec) : spec),
+        kind: "command",
+      },
+    ];
   }),
 });
 

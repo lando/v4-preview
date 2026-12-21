@@ -569,8 +569,8 @@ describe("mcpListResult", () => {
       mcpListResult(registry, { allow: ["app:config:get"] }).pipe(Effect.provide(configLayer(undefined))),
     );
     expect(result.tools).toEqual([
-      { id: "app:config:get", summary: "App config", source: "default+allow" },
-      { id: "app:info", summary: "Show app info", source: "default" },
+      { id: "app:config:get", summary: "App config", source: "default+allow", destructive: false },
+      { id: "app:info", summary: "Show app info", source: "default", destructive: false },
     ]);
   });
 
@@ -618,7 +618,12 @@ describe("mcpListResult", () => {
       ).pipe(Effect.provide(configLayer({ tooling: true }))),
     );
 
-    expect(result.tools).toContainEqual({ id: "app:composer", summary: "Run Composer", source: "tooling" });
+    expect(result.tools).toContainEqual({
+      id: "app:composer",
+      summary: "Run Composer",
+      source: "tooling",
+      destructive: false,
+    });
   });
 
   test("reports an unresolved allowance as a pending diagnostic instead of a tool", async () => {
