@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { databaseAdminSeedPath, makeLandoPaths } from "@lando/paths";
@@ -1652,6 +1652,46 @@ test.skipIf(process.platform === "win32")(
       ]);
     } finally {
       await rm(root, { recursive: true, force: true });
+    }
+  },
+);
+
+test.skipIf(process.platform === "win32")(
+  "warns with the seed refusal reason, redacted path, and remedy and still converges with the desired administrator",
+  async () => {
+    const parent = await mkdtemp(join(tmpdir(), "lando-activation-seed-"));
+    const token = "seed-path-secret-token";
+    const root = join(parent, token);
+    try {
+      await mkdir(root, { mode: 0o700 });
+      await chmod(root, 0o777);
+      const redaction = makeRedactionService();
+      await Effect.runPromise(redaction.registerValues([token]));
+      const { run, warnings } = activation("mssql", {
+        userDataRoot: root,
+        privateFileAccess: true,
+        redaction,
+      });
+      const state = { databaseExists: false };
+      const changes = await run("created", mssqlExec(state));
+
+      expect(state.databaseExists).toBe(true);
+      expect(changes).toEqual([{ service: "web", family: "mssql", changedMembers: ["database"] }]);
+      const notices = await Effect.runPromise(warnings.list);
+      expect(notices).toMatchObject([
+        {
+          code: "LANDO_DATABASE_ADMIN_SEED_UNAVAILABLE",
+          context: { reason: "world-writable" },
+        },
+        { code: "LANDO_DATABASE_CREATED_ON_EXISTING_STORAGE" },
+      ]);
+      expect(notices[0]?.context?.path).toContain("[redacted]");
+      expect(JSON.stringify(notices[0])).not.toContain(token);
+      expect(notices[0]?.remediation).toContain("chmod o-w");
+      expect(notices[0]?.remediation).not.toContain("Do not replace an existing seed.");
+      expect(await readdir(root)).toEqual([]);
+    } finally {
+      await rm(parent, { recursive: true, force: true });
     }
   },
 );

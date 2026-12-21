@@ -6,10 +6,13 @@ export const hostGitRunner = (host: NodeJS.ProcessEnv = process.env): ProcessRun
   run: (request) =>
     Effect.tryPromise({
       try: async (signal) => {
+        const filtered = Object.fromEntries(
+          Object.entries(host).filter(([key]) => !request.unsetEnv?.includes(key)),
+        );
         const child = Bun.spawn([request.cmd, ...request.args], {
           ...(request.cwd === undefined ? {} : { cwd: request.cwd }),
           env: {
-            ...Object.fromEntries(Object.entries(host).filter(([key]) => !request.unsetEnv?.includes(key))),
+            ...(request.replaceEnv === true ? {} : filtered),
             ...request.env,
           },
           stdin:

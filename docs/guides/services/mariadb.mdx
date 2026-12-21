@@ -182,7 +182,7 @@ After editing `creds`, run `lando start`. Lando applies the settings to the cata
 
 If start warns that it couldn't update the credentials, follow [Keep database credentials in sync](../tooling/db-creds-apply.mdx) to preview and apply a repair with `lando db:creds:apply`. If Lando needs a fallback password, supply the current root password, not the new one.
 
-`LANDO_DATABASE_ADMIN_SEED_UNAVAILABLE` means Lando skipped adopting `lando_admin` and tried the previous or desired root password instead. See [how to restore access to the seed](../tooling/db-creds-apply.mdx).
+`LANDO_DATABASE_ADMIN_SEED_UNAVAILABLE` means Lando skipped adopting `lando_admin` and tried the previous or desired root password instead. The warning names the path Lando refused and the fix. See [how to restore access to the seed](../tooling/db-creds-apply.mdx#preview-and-apply-a-repair-if-start-cant-authenticate).
 
 ## Pin a version
 
@@ -204,7 +204,7 @@ services:
     image: mariadb:10.3
 ```
 
-Official images older than 10.4, such as `mariadb:10.3`, ship their tools only under the MySQL names: `mysqld`, `mysql`, `mysqladmin`, and `mysqldump`. Lando looks inside the container and uses the MariaDB name when the image has it and the MySQL name when it doesn't, so the healthcheck, `lando mariadb`, `lando db:export`, and `lando db:import` work on those images. The task is still called `lando mariadb`.
+Official images older than 10.4, such as `mariadb:10.3`, ship their tools only under the MySQL names: `mysqld`, `mysql`, `mysqladmin`, and `mysqldump`. Lando looks inside the container and uses the MariaDB name when the image has it and the MySQL name when it doesn't, so the healthcheck, `lando mariadb`, `lando db:export`, and `lando db:import` work on those images. The task is still called `lando mariadb`. Clients that old don't know sandbox mode, so they [import dumps from current `mariadb-dump` releases](../tooling/db-import-export.mdx#import-a-dump-from-another-mysql-or-mariadb-server) without its restrictions on client commands.
 
 ## Change versions
 

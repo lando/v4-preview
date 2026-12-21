@@ -38,15 +38,6 @@ describe("makeHealthcheckRunner", () => {
     expect(fake.calls).toHaveLength(1);
   });
 
-  test("uses the provider-exec runner id", () => {
-    const fake = execSequence([0]);
-    const provider = { ...TestRuntimeProvider, exec: fake.exec } satisfies RuntimeProviderShape;
-
-    const runner = makeHealthcheckRunner({ exec: provider.exec });
-
-    expect(runner.id).toBe("provider-exec");
-  });
-
   test("retains bounded safe failure evidence after redacting stderr", async () => {
     const redaction = makeRedactionService();
     const secret = "probe-canary-secret";

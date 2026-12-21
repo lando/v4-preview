@@ -309,3 +309,50 @@ test.each<{ name: string; files: string; existing?: true; findings: ConfigLintVi
     ).toEqual(findings);
   },
 );
+
+test("a nondefault child variant invalidates a clean default and names its declaration", async () => {
+  await recipe("parent", web(""));
+  const path = await recipe("child", childWithVariant(false, "docs"));
+  const result = await validate(path, join(root, "app"));
+  expect(result).toMatchObject({
+    valid: false,
+    readiness: "ready",
+    lint: { status: "checked", answers: { docroot: false }, result: { valid: true } },
+    variants: [
+      {
+        status: "partial",
+        answers: { docroot: true },
+        result: {
+          valid: false,
+          violations: expect.arrayContaining([
+            expect.objectContaining({
+              source: expect.objectContaining({
+                layer: "recipe",
+                file: join(path, "recipe.yml"),
+                path: ["variants", 0, "config", "services", "web", "webroot"],
+              }),
+              line: 19,
+            }),
+          ]),
+        },
+      },
+    ],
+  });
+});
+
+test("missing finite answers allow lint without implying readiness or inventing a default", async () => {
+  await recipe("parent", web(""));
+  const path = await recipe("child", childWithVariant(false, "docs").replace("    default: false\n", ""));
+  const result = await validate(path, root);
+  expect(result).toMatchObject({
+    valid: false,
+    readiness: "requires-input",
+    missingAnswers: ["docroot"],
+    lint: { status: "not-checked" },
+    variants: [
+      { status: "checked", answers: { docroot: false }, result: { valid: true } },
+      { status: "partial", answers: { docroot: true }, result: { valid: false } },
+    ],
+  });
+  expect(result.preview).toBeUndefined();
+});

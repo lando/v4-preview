@@ -260,7 +260,7 @@ const plan = await Effect.runPromise(planGitGlobalIgnore({
   env: process.env, userDataRoot: process.env.LANDO_USER_DATA_ROOT,
 }));
 console.log(JSON.stringify(plan.status === "inspected" && plan.install
-  ? await Effect.runPromise(plan.install) : false));`;
+  ? (await Effect.runPromise(plan.install)).status === "published" : false));`;
 
   test.skipIf(Bun.which("git") === null)(
     "ordinary setup cannot change runner-shared Git ignores",

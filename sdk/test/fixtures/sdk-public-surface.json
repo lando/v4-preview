@@ -280,10 +280,6 @@
       "restartRunningService?:(service:ServiceName) => Effect.Effect<boolean,GlobalAppError>",
       "root:Effect.Effect<AbsolutePath,GlobalAppError>"
     ],
-    "HealthcheckRunner": [
-      "id:string",
-      "run:(plan:HealthcheckPlan,appId:AppId,service:ServiceName,appPlan?:AppPlanBase) => Effect.Effect<HealthcheckResult,HealthcheckRunError>"
-    ],
     "InteractionService": [
       "confirm:(spec:ConfirmSpec) => Effect.Effect<boolean,InteractionError,Scope.Scope>",
       "id:string",
@@ -869,6 +865,8 @@
       "HostProxyRecursionError",
       "HostProxySocketStaleError",
       "HostProxyTransportUnavailableError",
+      "HttpTimeoutError",
+      "HttpTimeoutPhase",
       "HttpTrustError",
       "HttpTrustErrorKind",
       "InitTargetExistsError",
@@ -2550,8 +2548,8 @@
       "FileSyncEngine",
       "FileSystem",
       "GlobalAppService",
-      "HealthcheckRunner",
       "HostEnvironment",
+      "HttpRequestTimeout",
       "InteractionService",
       "LandofileService",
       "Logger",
@@ -2640,7 +2638,6 @@
       "TEST_CERTIFICATES",
       "TestCertificateAuthority",
       "TestFileSyncEngine",
-      "TestHealthcheckRunner",
       "TestPluginManifest",
       "TestRouterService",
       "TestRuntimeProvider",
@@ -2680,7 +2677,6 @@
       "makeSecretStoreContractSuite",
       "makeServicePlanFixture",
       "makeTestCertificateAuthority",
-      "makeTestHealthcheckRunner",
       "makeTestPrivilegeService",
       "makeTestRouterService",
       "makeTestRuntimeProvider",
@@ -2700,7 +2696,6 @@
       "runFileSyncAppLifecycleContract",
       "runFileSyncEngineContract",
       "runFileSyncEngineContractMatrix",
-      "runHealthcheckContract",
       "runHttpClientContract",
       "runInteractionContract",
       "runManagedFileContract",

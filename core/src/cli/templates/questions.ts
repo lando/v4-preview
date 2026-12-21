@@ -370,7 +370,7 @@ const resolvePrompts = Effect.fnUntraced(function* (
       input.mode !== "non-interactive" &&
       input.editorCwd !== undefined &&
       process.stdin.isTTY === true &&
-      process.stdout.isTTY === true &&
+      process.stderr.isTTY === true &&
       (yield* interaction.isInteractive);
     const editorLabel =
       question.type === "editor"

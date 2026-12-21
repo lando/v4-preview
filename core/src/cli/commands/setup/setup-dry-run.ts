@@ -30,6 +30,7 @@ export interface SetupDryRunInput {
   readonly privilege: Context.Service.Shape<typeof PrivilegeService> | undefined;
   readonly recorder: SetupReadinessRecorder;
   readonly rootRepair: HostChangeProposal | undefined;
+  readonly rootPrivacy: HostChangeProposal | undefined;
   /** The run's terminal questions, so the preview decides as a real run in this terminal would. */
   readonly interaction: InteractionServiceShape | undefined;
 }
@@ -45,6 +46,7 @@ export const planSetupDryRun = Effect.fn("SetupCommand.dryRun")(function* (dryRu
     privilege: dryRun.privilege,
     recorder: dryRun.recorder,
     rootRepair: dryRun.rootRepair,
+    rootPrivacy: dryRun.rootPrivacy,
   }).pipe(Effect.provideService(HostProviderOverride, dryRun.selectedProvider));
   return {
     dryRun: true,

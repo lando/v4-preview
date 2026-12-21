@@ -1,0 +1,14 @@
+id: mean
+title: MEAN starter
+description: Create an Express API for the MEAN stack.
+version: 0.1.0
+lando:
+  recipe: mean
+rules:
+  - match: package.json.tmpl
+    replace: true
+  - match: server.js
+    replace: true
+steps:
+  - lando: true
+  - files: {}

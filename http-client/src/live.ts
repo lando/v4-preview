@@ -2,8 +2,8 @@ import { RedactionService, createStandaloneRedactor } from "@lando/redaction/ser
 import { mapFailures } from "@lando/sdk/command-result";
 import { PostHttpCallEvent, PreHttpCallEvent } from "@lando/sdk/events";
 import { REDACTED } from "@lando/sdk/secrets";
-import { EventService } from "@lando/sdk/services";
-import { Clock, Context, DateTime, Effect, Exit, Layer, Option, Scope } from "effect";
+import { EventService, HttpRequestTimeout } from "@lando/sdk/services";
+import { Clock, Context, DateTime, Duration, Effect, Exit, Layer, Option, Scope } from "effect";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientError from "effect/http/HttpClientError";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
@@ -19,12 +19,22 @@ import {
   resolveTrust,
   withWindowsHostTrust,
 } from "./network-trust.ts";
-import { RequestPolicy, type RequestPolicyShape } from "./policy.ts";
+import {
+  RequestPolicy,
+  type RequestPolicyShape,
+  httpTimeoutError,
+  resolveRequestTimeouts,
+} from "./policy.ts";
 import { requestBody } from "./request-body.ts";
 import { failureDetail, observeResponse } from "./response-events.ts";
 import { trustFailure } from "./trust-failure.ts";
 
-export { RequestPolicy, type RequestPolicyShape } from "./policy.ts";
+export {
+  RequestPolicy,
+  type RequestPolicyShape,
+  httpTimeoutError,
+  resolveRequestTimeouts,
+} from "./policy.ts";
 
 export interface ClientOptions {
   readonly env?: Readonly<Record<string, string | undefined>>;
@@ -71,6 +81,8 @@ export const layerWith = (options: ClientOptions = {}): Layer.Layer<HttpClient.H
       const layerEvents = yield* Effect.serviceOption(EventService);
       const client = HttpClient.make((request, url, signal, fiber) => {
         const policy = fiber.getRef(RequestPolicy);
+        const timeouts = resolveRequestTimeouts(policy, fiber.getRef(HttpRequestTimeout));
+        const network = url.protocol === "http:" || url.protocol === "https:";
         const safeUrl = redactedUrl(url, policy);
         const safeRequest = HttpClientRequest.setUrlParams(HttpClientRequest.setUrl(request, safeUrl), []);
         const redact = createStandaloneRedactor("secrets", {
@@ -136,6 +148,19 @@ export const layerWith = (options: ClientOptions = {}): Layer.Layer<HttpClient.H
                 complete(exit),
               ),
             );
+          // Stall deadlines: headers covers connect plus the whole redirect
+          // chain until final headers arrive; body is an idle bound reset by
+          // each chunk. Firing aborts the fetch so the socket reaps. The
+          // origin is scheme+host only, so no credential or query can leak.
+          const stallError = (phase: "headers" | "body", timeoutMs: number, buffered = false) => {
+            controller.abort();
+            return transportError(
+              safeRequest,
+              httpTimeoutError({ urlOrigin: redact(url.origin), phase, timeoutMs, buffered }),
+            );
+          };
+          const headersTimeoutMs = network ? timeouts.headersTimeoutMs : undefined;
+          const bodyIdleTimeoutMs = network ? timeouts.bodyIdleTimeoutMs : undefined;
           const response = yield* Effect.gen(function* () {
             if (policy.offline === true)
               return yield* Effect.fail(
@@ -196,9 +221,26 @@ export const layerWith = (options: ClientOptions = {}): Layer.Layer<HttpClient.H
               catch: (cause) => transportError(safeRequest, trustFailure(url, cause, redact)),
             });
             return HttpClientResponse.fromWeb(safeRequest, web);
-          }).pipe(Effect.onExit((exit) => (Exit.isFailure(exit) ? complete(exit) : Effect.void)));
+          }).pipe(
+            headersTimeoutMs === undefined
+              ? (effect) => effect
+              : Effect.timeoutOrElse({
+                  duration: Duration.millis(headersTimeoutMs),
+                  orElse: () => Effect.fail(stallError("headers", headersTimeoutMs)),
+                }),
+            Effect.onExit((exit) => (Exit.isFailure(exit) ? complete(exit) : Effect.void)),
+          );
           status = response.status;
-          return observeResponse(response, complete);
+          return observeResponse(
+            response,
+            complete,
+            bodyIdleTimeoutMs === undefined
+              ? undefined
+              : {
+                  timeoutMs: bodyIdleTimeoutMs,
+                  makeError: (buffered) => stallError("body", bodyIdleTimeoutMs, buffered),
+                },
+          );
         });
         return execute();
       });

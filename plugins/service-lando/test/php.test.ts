@@ -192,8 +192,7 @@ describe("php:8.2 ServiceType", () => {
     ]);
 
     expect(plan.healthcheck).toEqual({
-      kind: "command",
-      command: tcpProbe(80, 10).command,
+      kind: "tcp",
       target: { port: 80, transport: "tcp", names: [], primary: false },
       intervalSeconds: 10,
       timeoutSeconds: 5,
@@ -312,7 +311,7 @@ describe("php:8.2 ServiceType", () => {
     expect(plan.endpoints).toEqual([
       { kind: "internal", port: 8080, protocol: "http", name: "web", primary: true },
     ]);
-    expect(plan.healthcheck?.kind).toBe("command");
+    expect(plan.healthcheck?.kind).toBe("tcp");
     expect(plan.healthcheck).toEqual(tcpProbe(8080, 10));
   });
 });

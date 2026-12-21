@@ -164,9 +164,9 @@ const ensureRealpathContainedInstallParent = (
 ): Effect.Effect<void, ToolInstallPathError> =>
   Effect.tryPromise({
     try: async () => {
-      await mkdir(input.binDir, { recursive: true });
+      await mkdir(input.binDir, { recursive: true, mode: 0o755 });
       const installDir = dirname(installPath);
-      await mkdir(installDir, { recursive: true });
+      await mkdir(installDir, { recursive: true, mode: 0o755 });
       const [rootRealpath, installDirRealpath] = await Promise.all([
         realpath(input.binDir),
         realpath(installDir),
@@ -470,7 +470,7 @@ const installBytes = (
   Effect.tryPromise({
     try: async () => {
       const dir = dirname(installPath);
-      await mkdir(dir, { recursive: true });
+      await mkdir(dir, { recursive: true, mode: 0o755 });
       const tmpPath = join(dir, `.${basename(installPath)}.tmp-${process.pid}-${crypto.randomUUID()}`);
       try {
         await writeFile(tmpPath, bytes, { flag: "wx" });
@@ -620,7 +620,7 @@ export const provisionTool = Effect.fn("ToolProvisioning.provision")(function* (
   yield* installBytes(input, installPath, binaryBytes, mode);
   yield* Effect.tryPromise({
     try: async () => {
-      await mkdir(input.binDir, { recursive: true });
+      await mkdir(input.binDir, { recursive: true, mode: 0o755 });
       await writeFile(
         toolVersionMarkerPath(input.binDir, input.toolId),
         `${input.manifest.toolVersion}\n`,

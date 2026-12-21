@@ -1,7 +1,7 @@
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { quoteShellPath } from "./shell-quote.ts";
+import { quoteShellPath } from "@lando/paths/shell-quote";
 
 export interface BunCommandRuntime {
   readonly platform: NodeJS.Platform;

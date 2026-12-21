@@ -55,11 +55,24 @@ export const removeGitIgnoreBlock = Effect.fnUntraced(function* (
       outcome: "manual",
       detail: "Git configuration or block ownership changed. Review it manually.",
     };
-  return (yield* plan.remove)
-    ? { ...step, outcome: "completed" }
-    : {
+  const outcome = yield* plan.remove;
+  switch (outcome.status) {
+    case "published":
+      return { ...step, outcome: "completed" };
+    case "sync-failed":
+      return {
+        ...step,
+        outcome: "completed",
+        detail:
+          "Removed the Lando Git ignore block; the change is already in place, but its directory could not be flushed to disk.",
+      };
+    case "failed":
+      return {
         ...step,
         outcome: "failed",
         error: "Could not safely update the Git ignore file. Check access and retry purge.",
       };
+    default:
+      return outcome satisfies never;
+  }
 });

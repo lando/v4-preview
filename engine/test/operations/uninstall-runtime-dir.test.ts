@@ -1,8 +1,25 @@
 import { expect, test } from "bun:test";
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { privateRuntimeDirName } from "@lando/container-runtime/podman/managed-invocation";
+import type {
+  ManagedRuntimeDirFsSeam,
+  ManagedRuntimeDirStat,
+} from "@lando/container-runtime/podman/managed-runtime-base";
+import { resolveManagedRuntimeBase } from "@lando/container-runtime/podman/managed-runtime-base";
+import type { PrivateGroupHost } from "@lando/paths/private-group";
 import { ProviderUnavailableError } from "@lando/sdk/errors";
+import { Effect } from "effect";
 import { defaultRemoveRuntimeDir } from "../../src/operations/uninstall-runtime-dir.ts";
 import { UninstallRuntimeDirError } from "../../src/operations/uninstall-runtime-error.ts";
 
@@ -31,6 +48,202 @@ const fixture = (options: { readonly populateStorage?: boolean } = {}) => {
     [Symbol.dispose]: () => rmSync(root, { recursive: true, force: true }),
   };
 };
+
+interface TeardownBaseNode {
+  readonly present: boolean;
+  readonly gid: number;
+  readonly mode: number;
+}
+
+const makeMutableTeardownFs = (input: {
+  readonly uid: number;
+  readonly runtimeDir: string;
+  readonly runUser: string;
+  readonly xdg: string;
+  readonly initial: { readonly runUser: TeardownBaseNode; readonly xdg: TeardownBaseNode };
+  readonly next: { readonly runUser: TeardownBaseNode; readonly xdg: TeardownBaseNode };
+  readonly armAfterStats: number;
+}) => {
+  const canonicalRuntimeDir = realpathSync(input.runtimeDir);
+  let armed = false;
+  let stats = 0;
+  const nodes = new Map<string, { uid: number; gid: number; mode: number }>();
+  const mkdirCalls: string[] = [];
+  const missing = () => Object.assign(new Error("ENOENT"), { code: "ENOENT" });
+  const fs: ManagedRuntimeDirFsSeam = {
+    realpath: (path) => Effect.succeed(path === input.runtimeDir ? canonicalRuntimeDir : path),
+    stat: (path) =>
+      Effect.try({
+        try: (): ManagedRuntimeDirStat => {
+          const state = armed ? input.next : input.initial;
+          const node = path === input.runUser ? state.runUser : path === input.xdg ? state.xdg : undefined;
+          if (node === undefined) throw missing();
+          if (path === input.runUser || path === input.xdg) {
+            stats += 1;
+            if (!armed && stats >= input.armAfterStats) armed = true;
+          }
+          if (!node.present) throw missing();
+          return {
+            isDirectory: true,
+            isSymbolicLink: false,
+            uid: input.uid,
+            gid: node.gid,
+            mode: node.mode,
+          };
+        },
+        catch: (cause) => cause,
+      }),
+    lstat: (path) =>
+      Effect.try({
+        try: (): ManagedRuntimeDirStat => {
+          const node = nodes.get(path);
+          if (node === undefined) throw missing();
+          return { isDirectory: true, isSymbolicLink: false, uid: node.uid, gid: node.gid, mode: node.mode };
+        },
+        catch: (cause) => cause,
+      }),
+    mkdir: (path, options) =>
+      Effect.sync(() => {
+        mkdirCalls.push(path);
+        nodes.set(path, { uid: input.uid, gid: input.uid, mode: options.mode });
+      }),
+    chmod: (path, mode) =>
+      Effect.sync(() => {
+        const node = nodes.get(path);
+        if (node !== undefined) nodes.set(path, { ...node, mode });
+      }),
+  };
+  return { fs, canonicalRuntimeDir, mkdirCalls, stats: () => stats };
+};
+
+const teardownGroupAccount = (uid: number): PrivateGroupHost => {
+  const passwd = ["root:x:0:0:root:/root:/bin/bash", `ada:x:${uid}:${uid}:Ada:/home/ada:/bin/bash`].join(
+    "\n",
+  );
+  const group = ["root:x:0:", `ada:x:${uid}:`, "users:x:100:"].join("\n");
+  return {
+    exists: () => false,
+    run: () => undefined,
+    readPasswd: () => passwd,
+    readGroup: () => group,
+  };
+};
+
+test("defaultRemoveRuntimeDir keeps the selected fallback dir when another candidate becomes usable", async () => {
+  using f = fixture();
+  const uid = 1000;
+  const runUser = `/run/user/${uid}`;
+  const xdg = "/xdg-teardown";
+  const accountHost = teardownGroupAccount(uid);
+  const base = makeMutableTeardownFs({
+    uid,
+    runtimeDir: f.runtimeDir,
+    runUser,
+    xdg,
+    armAfterStats: 2,
+    initial: {
+      runUser: { present: false, gid: uid, mode: 0o40775 },
+      xdg: { present: true, gid: uid, mode: 0o40700 },
+    },
+    next: {
+      runUser: { present: true, gid: uid, mode: 0o40775 },
+      xdg: { present: true, gid: uid, mode: 0o40700 },
+    },
+  });
+  const firstPrivate = join(xdg, privateRuntimeDirName(base.canonicalRuntimeDir));
+  const preferredPrivate = join(runUser, privateRuntimeDirName(base.canonicalRuntimeDir));
+  const unshareXdg: Array<string | undefined> = [];
+  const paused: string[] = [];
+  const removed: string[] = [];
+
+  await defaultRemoveRuntimeDir(f.runtimeDir, {
+    hostEnv: { XDG_RUNTIME_DIR: xdg, HOME: "/home/fixture" },
+    runtimeDirSeams: { fs: base.fs, getuid: () => uid, accountHost },
+    terminate: async () => undefined,
+    unshareRm: async (_command, _args, env) => {
+      unshareXdg.push(env?.XDG_RUNTIME_DIR);
+    },
+    terminatePause: async (dir) => {
+      paused.push(dir);
+    },
+    removePrivateRuntimeDir: async (dir) => {
+      removed.push(dir);
+    },
+  });
+
+  // Selection (2 candidate stats), each preparation's base revalidation (2), and cleanup (1).
+  expect(base.stats()).toBe(5);
+  expect(base.mkdirCalls).toEqual([firstPrivate]);
+  expect(unshareXdg).toEqual([firstPrivate, firstPrivate]);
+  expect(paused).toEqual([firstPrivate]);
+  expect(removed).toEqual([firstPrivate]);
+  // The candidates did change: a fresh resolution would now choose /run/user/<uid>.
+  expect(
+    await Effect.runPromise(
+      resolveManagedRuntimeBase(f.runtimeDir, {
+        fs: base.fs,
+        getuid: () => uid,
+        env: { XDG_RUNTIME_DIR: xdg },
+        accountHost,
+      }),
+    ),
+  ).toMatchObject({ privateRuntimeDir: preferredPrivate });
+});
+
+test("defaultRemoveRuntimeDir fails closed when the selected base turns shared-group-writable", async () => {
+  using f = fixture();
+  const uid = 1000;
+  const runUser = `/run/user/${uid}`;
+  const xdg = "/xdg-teardown";
+  const accountHost = teardownGroupAccount(uid);
+  const base = makeMutableTeardownFs({
+    uid,
+    runtimeDir: f.runtimeDir,
+    runUser,
+    xdg,
+    armAfterStats: 1,
+    initial: {
+      runUser: { present: true, gid: uid, mode: 0o40775 },
+      xdg: { present: false, gid: uid, mode: 0o40700 },
+    },
+    next: {
+      runUser: { present: true, gid: 100, mode: 0o40775 },
+      xdg: { present: true, gid: uid, mode: 0o40700 },
+    },
+  });
+  const unshareCalls: string[] = [];
+  const paused: string[] = [];
+  const removed: string[] = [];
+
+  const error = await defaultRemoveRuntimeDir(f.runtimeDir, {
+    hostEnv: { XDG_RUNTIME_DIR: xdg, HOME: "/home/fixture" },
+    runtimeDirSeams: { fs: base.fs, getuid: () => uid, accountHost },
+    terminate: async () => undefined,
+    unshareRm: async () => {
+      unshareCalls.push("unshare");
+    },
+    terminatePause: async (dir) => {
+      paused.push(dir);
+    },
+    removePrivateRuntimeDir: async (dir) => {
+      removed.push(dir);
+    },
+  }).catch((cause: unknown) => cause);
+
+  expect(error).toMatchObject({
+    _tag: "ProviderUnavailableError",
+    details: {
+      prerequisite: "xdg-runtime-dir",
+      candidates: [{ path: runUser, reason: "shared-group-writable", mode: "0775" }],
+    },
+  });
+  expect(base.stats()).toBe(2);
+  expect(base.mkdirCalls).toEqual([]);
+  expect(unshareCalls).toEqual([]);
+  expect(paused).toEqual([]);
+  expect(removed).toEqual([]);
+  expect(existsSync(f.runtimeDir)).toBe(true);
+});
 
 test("purge prepares private XDG for each unshare and removes only that session directory after the runtime", async () => {
   using f = fixture();

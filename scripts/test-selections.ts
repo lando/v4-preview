@@ -179,6 +179,7 @@ export const TEST_SELECTIONS = [
       "core/test/build/template-rendering-compiled.integration.test.ts",
       "core/test/build/template-create-compiled.integration.test.ts",
       "core/test/build/recipe-support-files-compiled.integration.test.ts",
+      "core/test/recipes/prompts/editor-command.test.ts",
     ],
     jobs: builds,
     needs: "LANDO_TEST_COMPILED_CLI",

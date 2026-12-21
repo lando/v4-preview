@@ -13,7 +13,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { captureCheckpointTree } from "@lando/git/checkpoint";
 import { BATCH_JOURNAL_KEY } from "@lando/managed-file/batch-journal";
 import { managedStateDirForRoot } from "@lando/managed-file/publish";
@@ -1713,6 +1713,54 @@ describe.skipIf(suppliedBinary === undefined)("Hugo template in the compiled CLI
 });
 
 describe.skipIf(suppliedBinary === undefined)("bundled template selection in the compiled CLI", () => {
+  test("previews and applies bundled MEAN defaults and Node 22 with Redis", async () => {
+    for (const redis of [false, true]) {
+      await using site = await fixture({ LANDO_PROVIDER: "disabled" });
+      const args = [site.destination, "--yes", ...(redis ? ["--answer=node=22", "--answer=redis=true"] : [])];
+      const preview = await site.runFor(0, "create", "mean", ...args, "--dry-run");
+      expect(preview).toMatchObject({
+        ok: true,
+        result: { source: "bundled", dryRun: true, started: false },
+      });
+      await expect(lstat(site.destination)).rejects.toMatchObject({ code: "ENOENT" });
+
+      const applied = await site.runFor(0, "create", "mean", ...args);
+      expect(applied).toMatchObject({
+        ok: true,
+        result: { source: "bundled", dryRun: false, started: false },
+      });
+      expect(applied.result.files).toEqual(preview.result.files);
+      const paths = [".lando.yml", "package.json", "server.js", "welcome.html"];
+      expect((await readdir(site.destination)).sort()).toEqual(paths);
+      expect(applied.result.files.map(({ path }: { path: string }) => path).sort()).toEqual(paths);
+      for (const { path, digest } of applied.result.files) {
+        expect(sha256Hex(await readFile(join(site.destination, path)))).toBe(digest);
+      }
+
+      const config = await runCaptured([...cli, "app:config", "--format=json"], site.destination, site.env);
+      expect(config.exitCode, config.stdout + config.stderr).toBe(0);
+      const landofile = JSON.parse(config.stdout).result.landofile;
+      expect(landofile).toMatchObject({
+        recipe: { id: "mean", options: { node: redis ? "22" : "lts", redis } },
+        services: {
+          api: {
+            type: redis ? "node:22" : "node:lts",
+            depends_on: redis ? ["database", "cache"] : ["database"],
+          },
+          database: { type: "mongodb" },
+        },
+      });
+      if (redis) {
+        expect(landofile).toMatchObject({
+          services: { cache: { type: "redis" }, api: { environment: { REDIS_URL: "redis://cache:6379" } } },
+        });
+      } else {
+        expect(landofile).not.toHaveProperty("services.cache");
+        expect(landofile).not.toHaveProperty("services.api.environment.REDIS_URL");
+      }
+    }
+  }, 30_000);
+
   test("shows a picker in a terminal and does not write on cancellation", async () => {
     await using site = await fixture();
     const cmd = [resolve(suppliedBinary ?? "")];
@@ -1797,12 +1845,26 @@ describe.skipIf(suppliedBinary === undefined)("bundled template selection in the
 
 test
   .skipIf(process.platform === "win32")
-  .each(["accept", "editor failure", "default no", "no with --yes", "yaml", "json"] as const)(
+  .each([
+    "accept",
+    "editor failure",
+    "default no",
+    "no with --yes",
+    "yaml",
+    "json",
+    "redirected accept",
+    "redirected default no",
+    "plain pipes",
+    "redirected stderr",
+  ] as const)(
   "local editor questions require consent and clean up their buffer (%s)",
   async (mode) => {
     const failed = mode === "editor failure";
+    const stderrRedirected = mode === "redirected stderr";
     const machine = mode === "yaml" || mode === "json";
-    const decline = mode === "default no" || mode === "no with --yes";
+    const defaultNo = mode === "default no" || mode === "redirected default no";
+    const decline = defaultNo || mode === "no with --yes";
+    const redirected = mode === "redirected accept" || mode === "redirected default no";
     await using site = await fixture();
     await site.manifest(`questions:
   - name: notes
@@ -1813,10 +1875,11 @@ test
     await site.file("README.md.tmpl", "{{ answers.notes }}");
     const editor = join(site.root, "test-editor");
     const receipt = join(site.root, "editor-buffer-path");
+    const resultFile = join(site.root, "create-result");
     await writeFile(
       editor,
       '#!/bin/sh\nset -eu\ntest "$PWD" = "$EXPECTED_CWD"\ntest ! -e site-news\n' +
-        'printf "%s" "$1" > "$EDITOR_RECEIPT"\nif [ "$EDITOR_FAIL" = 1 ]; then exit 7; fi\nprintf "first line\\nsecond line\\n" > "$1"\n',
+        'printf "%s" "$1" > "$EDITOR_RECEIPT"\nprintf "inert editor chrome\\n"\nif [ "$EDITOR_FAIL" = 1 ]; then exit 7; fi\nprintf "first line\\nsecond line\\n" > "$1"\n',
     );
     await chmod(editor, 0o700);
     const env = {
@@ -1824,24 +1887,51 @@ test
       LANDO_NO_OPENTUI_PROMPTS: "1",
       VISUAL: editor,
       EDITOR_RECEIPT: receipt,
+      EDITOR_RESULT: resultFile,
       EXPECTED_CWD: site.root,
       EDITOR_FAIL: failed ? "1" : "0",
     };
     const args = ["create", "./starter", "site-news"];
-    const preview = await runCaptured(
-      [...cli, ...args, "--dry-run", "--format=json", "--notes=explicit"],
-      site.root,
-      env,
-    );
-    expect(preview.exitCode, preview.stderr).toBe(0);
-    await expect(lstat(receipt)).rejects.toMatchObject({ code: "ENOENT" });
-    await expect(lstat(site.destination)).rejects.toMatchObject({ code: "ENOENT" });
+    if (mode === "accept") {
+      const preview = await runCaptured(
+        [...cli, ...args, "--dry-run", "--format=json", "--notes=explicit"],
+        site.root,
+        env,
+      );
+      expect(preview.exitCode, preview.stderr).toBe(0);
+      await expect(lstat(receipt)).rejects.toMatchObject({ code: "ENOENT" });
+      await expect(lstat(site.destination)).rejects.toMatchObject({ code: "ENOENT" });
+    }
+    if (mode === "plain pipes") {
+      const result = await runCaptured([...cli, ...args, "--yes"], site.root, env);
+      expect(result.exitCode, result.stderr).toBe(0);
+      expect(result.stdout + result.stderr).not.toContain("Open your configured editor");
+      await expect(lstat(receipt)).rejects.toMatchObject({ code: "ENOENT" });
+      expect(await readFile(join(site.destination, "README.md"), "utf8")).toBe("machine-default");
+      return;
+    }
     let output = "";
     let confirmed = false;
     let fellBack = false;
     const outputFlags = mode === "yaml" ? ["--format=yaml"] : mode === "json" ? ["--format=json"] : [];
+    const command = [
+      ...cli,
+      ...args,
+      ...(machine || mode === "no with --yes" ? ["--yes"] : []),
+      ...(stderrRedirected ? ["--interactive"] : []),
+      ...outputFlags,
+    ];
     const proc = Bun.spawn({
-      cmd: [...cli, ...args, ...(machine || mode === "no with --yes" ? ["--yes"] : []), ...outputFlags],
+      cmd:
+        redirected || stderrRedirected
+          ? [
+              "sh",
+              "-c",
+              stderrRedirected ? 'exec "$@" 2> "$EDITOR_RESULT"' : 'exec "$@" > "$EDITOR_RESULT"',
+              "redirect-stream",
+              ...command,
+            ]
+          : command,
       cwd: site.root,
       env,
       terminal: {
@@ -1851,7 +1941,7 @@ test
           output += new TextDecoder().decode(data);
           if (!confirmed && output.includes("Open your configured editor")) {
             confirmed = true;
-            terminal.write(mode === "default no" ? "\n" : decline || machine ? "n\n" : "y\n");
+            terminal.write(defaultNo ? "\n" : decline || machine ? "n\n" : "y\n");
           }
           if (
             !fellBack &&
@@ -1866,21 +1956,53 @@ test
     });
     const deadline = setTimeout(() => proc.kill(), 15_000);
     try {
+      if (stderrRedirected) {
+        while (proc.exitCode === null && proc.signalCode === null) {
+          const prompts = await readFile(resultFile, "utf8").catch((error: NodeJS.ErrnoException) => {
+            if (error.code === "ENOENT") return "";
+            throw error;
+          });
+          if (prompts.includes("Release notes")) {
+            proc.terminal?.write("fallback\r");
+            fellBack = true;
+            break;
+          }
+          await Bun.sleep(20);
+        }
+      }
       expect(await proc.exited, output).toBe(0);
     } finally {
       clearTimeout(deadline);
       proc.terminal?.close();
     }
-    expect(confirmed, output).toBe(!machine);
+    expect(confirmed, output).toBe(!machine && !stderrRedirected);
+    if (stderrRedirected) {
+      const prompts = await readFile(resultFile, "utf8");
+      expect(prompts).toContain("Release notes");
+      expect(prompts).not.toContain("Open your configured editor");
+      expect(output).toContain("Applied");
+    }
+    if (redirected) {
+      const result = await readFile(resultFile, "utf8");
+      expect(result).toContain("Applied");
+      expect(result).not.toContain("inert editor chrome");
+      expect(result).not.toContain("Open your configured editor");
+      expect(output.includes("inert editor chrome")).toBe(!decline);
+    }
     expect(await Bun.file(join(site.destination, "README.md")).exists(), output).toBe(true);
-    expect(fellBack).toBe(failed || decline);
-    if (decline || machine) await expect(lstat(receipt)).rejects.toMatchObject({ code: "ENOENT" });
+    expect(fellBack).toBe(failed || decline || stderrRedirected);
+    if (decline || machine || stderrRedirected)
+      await expect(lstat(receipt)).rejects.toMatchObject({ code: "ENOENT" });
     else {
       const buffer = await readFile(receipt, "utf8");
-      await expect(lstat(buffer)).rejects.toMatchObject({ code: "ENOENT" });
+      await expect(lstat(dirname(buffer))).rejects.toMatchObject({ code: "ENOENT" });
     }
     expect(await readFile(join(site.destination, "README.md"), "utf8")).toBe(
-      machine ? "machine-default" : failed || decline ? "fallback" : "first line\nsecond line\n",
+      machine
+        ? "machine-default"
+        : failed || decline || stderrRedirected
+          ? "fallback"
+          : "first line\nsecond line\n",
     );
   },
   30_000,

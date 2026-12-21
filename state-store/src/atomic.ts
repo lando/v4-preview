@@ -79,7 +79,7 @@ export const writeFileAtomic = async (
   content: string | Uint8Array,
   options: WriteFileAtomicOptions = {},
 ): Promise<void> => {
-  await mkdir(dirname(path), { recursive: true });
+  await mkdir(dirname(path), { recursive: true, mode: 0o755 });
   const tempPath = `${path}.tmp-${options.randomId?.() ?? randomUUID()}`;
   let identity: CreatedFileIdentity | undefined;
   let committed = false;

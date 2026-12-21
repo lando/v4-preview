@@ -53,6 +53,10 @@ export const observeLiveRoutes = Effect.fn("TraefikRouter.observeLiveRoutes")(
       const response = http.execute(HttpClientRequest.get(url.href)).pipe(
         Effect.provideService(RequestPolicy, {
           ...requestPolicy,
+          // Caller deadlines (5s observe, 30s acceptance probe) govern; an
+          // ambient stall override must not preempt or extend them.
+          headersTimeoutMs: false,
+          bodyIdleTimeoutMs: false,
           redirect: "manual",
           connectionTarget: { address: host, origin: url.origin },
         }),

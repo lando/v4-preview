@@ -139,7 +139,7 @@ export const applyPluginLink = async (
       (commit) =>
         Effect.promise(async () => {
           const prepared = await prepareRegistryEntry(pluginName, registryEntry);
-          await mkdir(dirname(registryEntry), { recursive: true });
+          await mkdir(dirname(registryEntry), { recursive: true, mode: 0o755 });
           await replaceRegistrySymlink(registryEntry, linkedPath);
           try {
             await commit();

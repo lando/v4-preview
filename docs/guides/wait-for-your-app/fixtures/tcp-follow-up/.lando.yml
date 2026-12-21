@@ -1,0 +1,21 @@
+name: wait-tcp-follow-up
+router:
+  enabled: false
+services:
+  cache:
+    type: memcached
+    healthcheck:
+      kind: tcp
+      command: [/bin/true]
+    readiness:
+      kind: tcp
+      command: [/bin/true]
+  timed:
+    type: rabbitmq
+    readiness:
+      timeoutSeconds: 9
+  bare:
+    type: rabbitmq
+    readiness:
+      kind: tcp
+      timeoutSeconds: 8

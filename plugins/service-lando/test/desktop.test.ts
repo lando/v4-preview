@@ -70,12 +70,12 @@ describe("desktop ServiceType", () => {
       },
     ]);
     expect(plan.healthcheck).toMatchObject({
-      kind: "command",
+      kind: "tcp",
       target: { port: 6080, transport: "tcp" },
       startPeriodSeconds: 20,
     });
     expect(plan.readiness).toMatchObject({
-      kind: "command",
+      kind: "tcp",
       target: { port: 6080, transport: "tcp" },
       startPeriodSeconds: 20,
     });
