@@ -66,6 +66,10 @@ const schedulerJob = (service: string, jobs: ReadonlyArray<ScheduleJob>, job: Sc
       );
 };
 
+// A sidecar with no authored user runs as the realized project user. Releases that
+// ran it as the image user keyed that state "default", so this must not reuse that key.
+const IMPLICIT_STATE_OWNER = "project-user";
+
 export const scheduleCompileFeature: AppFeatureDefinition = {
   id: SCHEDULE_FEATURE_ID,
   priority: 200,
@@ -93,7 +97,7 @@ export const scheduleCompileFeature: AppFeatureDefinition = {
           state: scheduleStatePath(
             ctx.appRoot,
             group.name,
-            group.user ?? service.normalizedConfig.user ?? "default",
+            group.user ?? service.normalizedConfig.user ?? IMPLICIT_STATE_OWNER,
           ),
           zone,
           jobs: entries,

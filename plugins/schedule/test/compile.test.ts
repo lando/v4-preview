@@ -244,10 +244,11 @@ test("scheduler plans select owner-specific state directories instead of the pre
     `/tmp/lando-schedule-${sha256Hex(`${APP_ROOT}\0${sidecar}\0${owner}`).slice(0, 16)}`;
   const preUpgrade = `/tmp/lando-schedule-${sha256Hex(`${APP_ROOT}\0web-schedule`).slice(0, 16)}`;
   expect([inherited, root, numeric, jobOwner]).toEqual([
-    expectedPath("web-schedule", "default"),
+    expectedPath("web-schedule", "project-user"),
     expectedPath("web-schedule", "root"),
     expectedPath("web-schedule", "1001"),
     expectedPath("web-schedule-root", "root"),
   ]);
   expect(inherited).not.toBe(preUpgrade);
+  expect(inherited).not.toBe(expectedPath("web-schedule", "default"));
 });
