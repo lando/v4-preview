@@ -108,8 +108,10 @@ test("keeps the real default tools/list within discovery budgets and accepts doc
   const tools = Schema.decodeUnknownSync(
     Schema.Array(Schema.Struct({ name: Schema.String, outputSchema: Schema.JsonObject })),
   )(catalog?.tools);
-  expect(tools).toHaveLength(23);
+  expect(tools).toHaveLength(24);
   expect(tools.map((tool) => tool.name)).toContain("meta:templates:list");
+  expect(tools.map((tool) => tool.name)).toContain("meta:templates:validate");
+  expect(tools.map((tool) => tool.name)).not.toContain("meta:templates:describe");
   expect(tools.map((tool) => tool.name)).toContain("app:check");
   expect(tools.map((tool) => tool.name)).toContain("db:snapshots");
   expect(tools.map((tool) => tool.name)).toContain("schedule:list");
@@ -124,9 +126,11 @@ test("keeps the real default tools/list within discovery budgets and accepts doc
   // add about 9.3 KB together, and app:config:get/view share the app:config result union whose
   // set/unset branches carry affectedPaths (about 844 bytes together). meta:recipes:validate's
   // lint union, whose branches show which fields come with which status, and the readiness and
-  // valid descriptions add about 1.1 KB (measured 112,978 bytes). #2937 tracks the structural fix:
-  // stop repeating the shared result envelope in every tool.
-  expect(Buffer.byteLength(JSON.stringify({ jsonrpc: "2.0", id: 2, result: catalog }))).toBeLessThan(113_250);
+  // valid descriptions add about 1.1 KB; the default meta:templates:validate preview adds about
+  // 7.4 KB (its output schema is 6,152 bytes), while meta:templates:describe measures 9,831
+  // bytes and stays explicit-only past the 9,000-byte per-tool pin (measured 115,031 bytes).
+  // #2937 tracks the structural fix: stop repeating the shared result envelope in every tool.
+  expect(Buffer.byteLength(JSON.stringify({ jsonrpc: "2.0", id: 2, result: catalog }))).toBeLessThan(115_250);
   for (const tool of tools) {
     expect(Buffer.byteLength(JSON.stringify(tool.outputSchema)), tool.name).toBeLessThan(9_000);
   }

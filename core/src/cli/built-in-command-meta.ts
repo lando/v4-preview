@@ -2227,3 +2227,35 @@ export const APP_CONFIG_MCP_META: ReadonlyArray<BuiltInCommandMeta> = Object.fre
     },
   },
 ]);
+
+/** Read-only MCP template metadata that replaces the write-capable CLI validate flags. */
+export const TEMPLATE_MCP_META = Object.freeze([
+  {
+    id: "meta:templates:validate",
+    namespace: "meta",
+    summary: "Check a bundled or Git template and its planned files.",
+    bootstrap: "plugins",
+    mcpAllowed: true,
+    args: {
+      template: Args.string({
+        description:
+          "Bundled template ID, reviewed index name, or HTTPS Git locator with optional ref and subdirectory.",
+        required: true,
+        ignoreStdin: true,
+      }),
+      destination: Args.string({
+        description: "Relative destination directory inside the MCP session directory.",
+        required: true,
+        ignoreStdin: true,
+      }),
+    },
+    flags: {
+      name: { type: "string", description: "Name the project instance." },
+      answers: {
+        type: "record",
+        description:
+          "Typed answers by question address; values are strings, numbers, booleans, or arrays of those.",
+      },
+    },
+  },
+] as const);
