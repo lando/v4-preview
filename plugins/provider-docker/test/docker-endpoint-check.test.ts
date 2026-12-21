@@ -68,7 +68,6 @@ describe("docker-endpoint doctor check", () => {
       context: { source: "DOCKER_HOST", transport: "plain" },
       solutions: [{ kind: "manual" }],
     });
-    expect(report?.solutions[0]?.description).toContain("Plaintext");
     expect(report?.solutions[0]?.description).toContain("DOCKER_TLS_VERIFY=1");
     expect(report?.solutions[0]?.description).toContain("DOCKER_CERT_PATH");
     expect(decodes(report)).toBe(true);

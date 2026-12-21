@@ -39,6 +39,7 @@ const plaintextAdvice = (source: DockerEndpointSource): string => {
 const endpointReport = (input: Parameters<PluginDoctorCheckContribution["run"]>[0]): PluginDoctorReport =>
   Result.match(resolveDockerHost({ platform: input.platform, env: input.env }), {
     onSuccess: ({ host, source, transport }) => {
+      // The endpoint can carry credentials or a secret proxy prefix; report its redacted spelling.
       const endpoint = engineEndpointDisplay(host);
       const warn = transport.kind === "plain" && isRemoteHttp(host);
       return {

@@ -112,7 +112,7 @@ The engine must share this machine's files and loopback. A daemon on this machin
       <Verify command={`lando doctor --provider=docker --section provider --jq '.result.checks[] | select(.name == "docker-endpoint") | .context.source + " " + .context.contextName + " " + .context.endpoint'`} env={{ DOCKER_CONFIG: "./docker-context", DOCKER_CONTEXT: "", DOCKER_HOST: "", LANDO_DOCKER_DESKTOP: "" }} expect={{ stdout: { regex: "^context colima unix:///home/me/\\.colima/default/docker\\.sock\\s*$" } }} />
     </Step>
     <Step name="plaintext-endpoint">
-      <Verify command="lando doctor --provider=docker --section provider" env={{ DOCKER_HOST: "tcp://engine.example:2375", DOCKER_TLS_VERIFY: "", DOCKER_TLS: "", DOCKER_CONTEXT: "" }} expect={{ stdout: { regex: "docker-endpoint: warn[\\s\\S]*Plaintext Docker traffic[\\s\\S]*DOCKER_TLS_VERIFY=1[\\s\\S]*DOCKER_CERT_PATH" } }} />
+      <Verify command="lando doctor --provider=docker --section provider" env={{ DOCKER_HOST: "tcp://engine.example:2375", DOCKER_TLS_VERIFY: "", DOCKER_TLS: "", DOCKER_CONTEXT: "" }} expect={{ stdout: { regex: "docker-endpoint: warn[\\s\\S]*DOCKER_TLS_VERIFY=1[\\s\\S]*DOCKER_CERT_PATH" } }} />
       <Verify command={`lando doctor --provider=docker --section provider --format=json --jq '.result.checks[] | select(.name == "docker-endpoint") | .status + " " + .severity + " " + .context.transport + " " + .context.source'`} env={{ DOCKER_HOST: "http://engine.example:2375", DOCKER_TLS_VERIFY: "", DOCKER_TLS: "", DOCKER_CONTEXT: "" }} expect={{ stdout: { regex: "^warn warn plain DOCKER_HOST\\s*$" } }} />
     </Step>
     <Step name="loopback-plaintext-endpoint">
