@@ -843,9 +843,16 @@ const checkPrivateStorageReclaim = Effect.fnUntraced(function* (
   );
   const engine = inventory.engine;
   const items = inventory.items ?? [];
-  const approved = items[0];
+  const [approved, ...others] = items;
+  if (approved === undefined || others.length === 0) {
+    return yield* requireContract(
+      false,
+      "a verified reclaim fixture lists at least two reclaimable items",
+      inventory,
+    );
+  }
   const mismatch = yield* Effect.result(
-    removeReclaimableStorage(approved === undefined ? [] : [approved], {
+    removeReclaimableStorage([approved], {
       ...engine,
       fingerprint: `${engine.fingerprint}-contract-mismatch`,
     }),
@@ -891,7 +898,6 @@ const checkPrivateStorageReclaim = Effect.fnUntraced(function* (
     "matching-fingerprint removal with no approved items reports no outcomes",
     matched,
   );
-  if (approved === undefined) return;
 
   const removed = yield* removeReclaimableStorage([approved], engine).pipe(
     providerContractStep("removeReclaimableStorage removes an approved item"),
@@ -920,7 +926,7 @@ const checkPrivateStorageReclaim = Effect.fnUntraced(function* (
     "a removed reclaimable item is no longer listed",
     after,
   );
-  for (const other of items.slice(1)) {
+  for (const other of others) {
     yield* requireContract(
       remaining.has(`${other.kind}:${other.id}`),
       "a non-approved reclaimable item survives approved removal",

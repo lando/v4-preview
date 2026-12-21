@@ -1241,6 +1241,18 @@ describe("RuntimeProvider private storage reclaim contract", () => {
       details: { other: { id: "retained-volume" }, after: { items: [] } },
     },
     {
+      name: "lists no reclaimable items",
+      fixture: { placement: "verified", seededItems: [] },
+      expectedPlacement: "verified",
+      details: { placement: "verified", items: [] },
+    },
+    {
+      name: "lists only one reclaimable item",
+      fixture: { placement: "verified", seededItems: ["approved-volume"] },
+      expectedPlacement: "verified",
+      details: { placement: "verified", items: [{ id: "approved-volume" }] },
+    },
+    {
       name: "reports the wrong placement",
       fixture: { placement: "unverified" },
       expectedPlacement: "verified",
