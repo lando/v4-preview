@@ -18,6 +18,8 @@ import {
   CommandInputValidationError,
   InteractionRequiredError,
   PromptValidationError,
+  TemplateConflictError,
+  TemplateTargetError,
 } from "@lando/sdk/errors";
 import { PromptAnswer, PromptChoice, TemplateQuestion } from "@lando/sdk/schema";
 import { InteractionService } from "@lando/sdk/services";
@@ -28,7 +30,7 @@ import { InvalidCliInvocationError } from "../command-input";
 import { LANDO_FLAGS } from "../lando-flags";
 import { parseAnswerFlags, readAnswersFile, resolveInteractivityGate } from "../prompts/answer-flags";
 import { stringArrayFlag, stringFlag } from "../spec/input-coercion";
-import { type LoadedTemplate, TemplateConflictError, TemplateTargetError, bundledTemplate } from "./files";
+import { type LoadedTemplate, bundledTemplate } from "./files";
 import { portableTemplateInstancePattern } from "./instance-name";
 
 const reserved = new Set([
