@@ -21,7 +21,7 @@ Doctor should name the provider you selected and report its health. Setup saves 
 
 If a saved provider or environment override already selects a runtime, setup keeps it instead of showing the provider menu. See [Switch providers](#switch-providers) to change an existing setup. On Linux, working system Docker is the supported fallback if managed setup fails.
 
-On macOS and Windows, Lando installations with different data directories can share the same managed Podman machine. A data directory holds Lando's local records, and the shared machine can hold containers from several of those directories. Even when doctor can reach the managed runtime, `lando apps:gc` skips its cross-directory scan for resources left by missing data directories because Lando cannot verify the engine's identity.
+On macOS and Windows, changing Lando’s data directory can leave it connected to the same managed Podman machine. If you remove the old data directory, its containers and networks can remain on that machine. `lando apps:gc` skips the scan for resources left by missing data directories on this connection, even when `lando doctor` can reach the runtime.
 
 ## Run setup with Docker or Podman
 
