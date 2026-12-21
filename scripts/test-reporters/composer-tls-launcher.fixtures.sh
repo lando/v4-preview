@@ -7,6 +7,7 @@ trap 'rm -rf -- "$root"' EXIT
 export CI=true LANDO_CI_COMPOSER_PROBE="$here/composer-tls-probe.sh"
 export LANDO_CI_REAL_BINARY="$root/lando" LANDO_CI_COMPOSER_REPORT="$root/report"
 export FIXTURE_LOG="$root/calls" FIXTURE_CLOCK="$root/clock" FIXTURE_STDOUT="$root/stdout"
+export FIXTURE_HOSTS_ROOT="$root" FIXTURE_AWK="$(command -v awk)"
 export FIXTURE_TLS_MODE=success FIXTURE_SCOPE=host SSLKEYLOGFILE="$root/keylog"
 unset HTTPS_PROXY https_proxy HTTP_PROXY http_proxy ALL_PROXY all_proxy
 mkdir "$root/bin" "$root/minimal"
@@ -48,6 +49,26 @@ if [[ "$FIXTURE_TLS_MODE" == mismatch ]]; then
 fi
 printf 'Connecting to 192.0.2.1\n' >&2
 SH
+ln -s "$(command -v sha256sum)" "$root/bin/sha256sum"
+cat > "$root/bin/stat" <<'SH'
+#!/bin/bash
+set -eu
+[[ "$*" == '-Lc %d:%i /proc/self/ns/net' ]]
+printf 'provenance %s\n' "$FIXTURE_SCOPE" >> "$FIXTURE_HOSTS_ROOT/provenance-calls"
+if [[ "$FIXTURE_SCOPE" == host || ${FIXTURE_NAMESPACE_SAME:-} == yes ]]; then
+  printf '1:987654321\n'
+else
+  printf '1:123456789\n'
+fi
+SH
+cat > "$root/bin/awk" <<'SH'
+#!/bin/bash
+set -eu
+[[ $# == 2 && "$2" == /etc/hosts ]]
+exec "$FIXTURE_AWK" "$1" "$FIXTURE_HOSTS_ROOT/hosts-$FIXTURE_SCOPE"
+SH
+: > "$root/hosts-host"
+: > "$root/hosts-appserver"
 cat > "$root/lando" <<'SH'
 #!/bin/bash
 set -eu
@@ -57,7 +78,14 @@ case "$1" in
     printf 'raw auth: fake-sensitive-token\n'
     [[ ${FIXTURE_APP_UNAVAILABLE:-} != yes ]] || exit 127
     shift 3
-    FIXTURE_SCOPE=appserver exec "$@"
+    end=${FIXTURE_APP_END:-complete}
+    if [[ "$end" == complete || "$end" == missing-hosts ]]; then FIXTURE_SCOPE=appserver exec "$@"; fi
+    FIXTURE_SCOPE=appserver "$@"
+    case "$end" in
+      failed) exit 1 ;;
+      timed-out) exit 124 ;;
+      truncated) printf '%5000s' x ;;
+    esac
     ;;
   *)
     # An unrelated command must inherit the caller's stdout, not a temp file.
@@ -68,7 +96,7 @@ case "$1" in
     ;;
 esac
 SH
-chmod +x "$root/bin/"{date,curl,openssl} "$root/lando"
+chmod +x "$root/bin/"{date,curl,openssl,stat,awk} "$root/lando"
 ln -s "$root/bin/date" "$root/minimal/date"
 export PATH="$root/bin"
 printf '1234567890\n' > "$FIXTURE_CLOCK"
@@ -91,6 +119,7 @@ for scenario in drupal-production-copy-other drupal-production-copy-copy-and-san
 done
 cd "$root/lando-scenario-drupal-production-copy-copy-and-sanitize-abc123"
 FIXTURE_PASSTHROUGH=yes run 1 "$signature" stop
+CI=false FIXTURE_PASSTHROUGH=yes run 17 "$signature"
 run 1 'different failure'
 run 1 'curl error 60 while downloading https://other.example/repos/fixture'
 [[ ! -e "$LANDO_CI_COMPOSER_REPORT" ]]
@@ -106,7 +135,9 @@ scope() {
     unavailable) printf 'probe=unavailable\n';;
     no-tools) printf 'proxy-present=no\ncurl=unavailable\nopenssl=unavailable\n';;
   esac
+  if [[ $# == 4 ]]; then printf 'hosts-mapping=%s\n' "$4"; fi
 }
+relation() { printf 'network-namespace=%s\n' "$1"; }
 check_report() { cmp "$LANDO_CI_COMPOSER_REPORT" "$root/expected"; }
 observe() { bash "$here/composer-tls-observe.sh" "$1"; }
 for name in before-provider-setup after-provider-setup-before-guides; do
@@ -115,6 +146,9 @@ for name in before-provider-setup after-provider-setup-before-guides; do
 done
 run 0 "$signature"
 run 0 ''
+[[ ! -e "$root/provenance-calls" ]]
+printf '192.0.2.9 api.github.com.invalid # api.github.com\n127.0.0.2 alias API.GITHUB.COM\n' > "$root/hosts-host"
+printf '192.0.2.10 api.github.com\n' > "$root/hosts-appserver"
 export FIXTURE_TLS_MODE=mismatch
 run 17 "$signature"
 FIXTURE_PASSTHROUGH=yes run 34 "$signature"
@@ -122,19 +156,23 @@ FIXTURE_PASSTHROUGH=yes run 34 "$signature"
   phase before-provider-setup; scope runner-host 1234567890 success
   phase after-provider-setup-before-guides; scope runner-host 1234567891 success
   phase after-first-successful-start; scope runner-host 1234567892 success; scope appserver 1234567893 success
-  phase first-composer-tls-failure; scope runner-host 1234567894 mismatch; scope appserver 1234567895 mismatch
+  phase first-composer-tls-failure; scope runner-host 1234567894 mismatch loopback; scope appserver 1234567895 mismatch other; relation different
 } > "$root/expected"
 check_report
+[[ "$(cat "$root/provenance-calls")" == $'provenance host\nprovenance appserver' ]]
+printf '2001:db8::1 api.github.com.invalid # api.github.com\n' > "$root/hosts-host"
+printf '192.0.2.10 api.github.com\n0:0:0:0:0:0:0:0001 alias api.github.com # inert\n' > "$root/hosts-appserver"
 [[ "$(cat "$FIXTURE_LOG")" == $'curl host success\nopenssl host success\ncurl host success\nopenssl host success\ncurl host success\nopenssl host success\ncurl appserver success\nopenssl appserver success\ncurl host mismatch\nopenssl host mismatch\ncurl appserver mismatch\nopenssl appserver mismatch' ]]
 
 # Each original reader path still triggers probes; a proxy skips ALL traffic.
 calls=$(cat "$FIXTURE_LOG")
 for scenario in drupal-cms-reader-path drupal-reader-path; do
+  if [[ "$scenario" == drupal-reader-path ]]; then printf '::1 api.github.com\n' > "$root/hosts-appserver"; fi
   cd "$root/lando-scenario-$scenario-abc123"
   export LANDO_CI_COMPOSER_REPORT="$root/$scenario"
   printf '1234567890\n' > "$FIXTURE_CLOCK"
-  HTTPS_PROXY='https://user:fake-sensitive-token@example.invalid' run 17 "$signature"
-  { phase first-composer-tls-failure; scope runner-host 1234567890 proxy; scope appserver 1234567891 proxy; } > "$root/expected"
+  FIXTURE_NAMESPACE_SAME=yes HTTPS_PROXY='https://user:fake-sensitive-token@example.invalid' run 17 "$signature"
+  { phase first-composer-tls-failure; scope runner-host 1234567890 proxy absent; scope appserver 1234567891 proxy loopback; relation same; } > "$root/expected"
   check_report
 done
 [[ "$(cat "$FIXTURE_LOG")" == "$calls" ]]
@@ -144,17 +182,33 @@ done
 export PATH="$root/minimal" LANDO_CI_COMPOSER_REPORT="$root/no-timeout"
 printf '1234567890\n' > "$FIXTURE_CLOCK"
 run 17 "$signature"
-{ phase first-composer-tls-failure; scope runner-host 1234567890 unavailable; scope appserver 1234567891 unavailable; } > "$root/expected"
+{ phase first-composer-tls-failure; scope runner-host 1234567890 unavailable unavailable; scope appserver 1234567891 unavailable unavailable; relation unavailable; } > "$root/expected"
 check_report
 ln -s "$timeout_path" "$root/minimal/timeout"
 export LANDO_CI_COMPOSER_REPORT="$root/no-tls-tools"
 run 17 "$signature"
-{ phase first-composer-tls-failure; scope runner-host 1234567892 no-tools; scope appserver 1234567893 no-tools; } > "$root/expected"
+{ phase first-composer-tls-failure; scope runner-host 1234567892 no-tools unavailable; scope appserver 1234567893 no-tools unavailable; relation unavailable; } > "$root/expected"
 check_report
 export PATH="$root/bin" LANDO_CI_COMPOSER_REPORT="$root/no-appserver"
 FIXTURE_APP_UNAVAILABLE=yes run 17 "$signature"
-{ phase first-composer-tls-failure; scope runner-host 1234567894 mismatch; scope appserver 1234567895 unavailable; } > "$root/expected"
+{ phase first-composer-tls-failure; scope runner-host 1234567894 mismatch absent; scope appserver 1234567895 unavailable unavailable; relation unavailable; } > "$root/expected"
 check_report
+
+# A valid-looking observation followed by failure, timeout, or truncation
+# still leaves provenance unavailable. The prior TLS lines survive.
+{
+  phase first-composer-tls-failure
+  scope runner-host 1234567890 mismatch absent
+  scope appserver 1234567891 mismatch unavailable
+  relation unavailable
+} > "$root/expected"
+for end in failed timed-out truncated missing-hosts; do
+  if [[ "$end" == missing-hosts ]]; then rm "$root/hosts-appserver"; fi
+  export LANDO_CI_COMPOSER_REPORT="$root/$end"
+  printf '1234567890\n' > "$FIXTURE_CLOCK"
+  FIXTURE_APP_END=$end run 17 "$signature"
+  check_report
+done
 
 calls=$(cat "$FIXTURE_LOG")
 export LANDO_CI_COMPOSER_REPORT="$root/missing-parent/report"

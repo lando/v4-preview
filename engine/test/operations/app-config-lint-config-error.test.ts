@@ -8,7 +8,7 @@ import { Effect } from "effect";
 import { appConfigLint } from "../../src/operations/app-config-lint";
 import * as ConfigLayer from "../../src/services/config";
 
-test.each([99999, -1])("fails bootstrap before app lint for invalid port %i", async (httpPort) => {
+test.each([99999, -1])("fails bootstrap before app lint for invalid port %d", async (httpPort) => {
   // Given valid app syntax and a global-config failure on either lint pass.
   const root = await mkdtemp(join(tmpdir(), "lando-lint-config-error-"));
   let entered = false;

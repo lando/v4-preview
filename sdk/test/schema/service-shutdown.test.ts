@@ -23,7 +23,7 @@ const roundTrip = <A, I>(schema: Schema.Codec<A, I>, value: unknown): A => {
 };
 
 describe("ServiceShutdownObservation", () => {
-  test.each([0, 143, 137, undefined])("round-trips reported exit code %s without inference", (exitCode) => {
+  test.each([0, 143, 137, undefined])("round-trips reported exit code %p without inference", (exitCode) => {
     const value = { ...identity, status: "exited", ...(exitCode === undefined ? {} : { exitCode }) };
     const result = roundTrip(ServiceShutdownObservation, value);
     expect<unknown>(result).toStrictEqual(value);

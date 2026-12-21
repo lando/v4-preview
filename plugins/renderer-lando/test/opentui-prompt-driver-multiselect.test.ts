@@ -68,14 +68,14 @@ describe("OpenTUI prompt driver — multiselect", () => {
     await expect(answer).resolves.toBe("");
   });
 
-  test("pre-checks defaultRaw indices and submits them when unchanged", async () => {
+  test("pre-checks the selected choices and submits them when unchanged", async () => {
     const testSetup = await makeSetup();
     const driver = await makeDriver(testSetup);
     const answer = driver.readRaw({
       prompt: { ...basePrompt, type: "multiselect", choices: flavors },
       mode: "normal",
       choices: flavors,
-      defaultRaw: "1,3",
+      selected: [0, 2],
     });
     await waitForBuild(testSetup);
 
@@ -102,27 +102,6 @@ describe("OpenTUI prompt driver — multiselect", () => {
     await flushInput(testSetup);
 
     await expect(answer).rejects.toMatchObject({ name: "PromptCancelledError" });
-  });
-
-  test("pre-checks value and label defaultRaw tokens, mirroring runtime matching", async () => {
-    const testSetup = await makeSetup();
-    const driver = await makeDriver(testSetup);
-    const answer = driver.readRaw({
-      prompt: { ...basePrompt, type: "multiselect", choices: flavors },
-      mode: "normal",
-      choices: flavors,
-      defaultRaw: "vanilla,Strawberry",
-    });
-    await waitForBuild(testSetup);
-
-    const frame = testSetup.captureCharFrame();
-    expect(frame).toContain("[x] Vanilla");
-    expect(frame).toContain("[ ] Chocolate");
-    expect(frame).toContain("[x] Strawberry");
-
-    testSetup.mockInput.pressEnter();
-    await flushInput(testSetup);
-    await expect(answer).resolves.toBe("1,3");
   });
 
   test("restores the keypress listener count to baseline after Enter settlement", async () => {

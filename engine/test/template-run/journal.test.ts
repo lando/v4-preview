@@ -20,6 +20,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { makeLandoPaths } from "@lando/paths";
 import { sha256Hex } from "@lando/sdk/digest";
+import { TemplateRunStateError } from "@lando/sdk/errors";
 import { AbsolutePath, appIdentityKey } from "@lando/sdk/schema";
 import { PathsService } from "@lando/sdk/services";
 import { layerAt } from "@lando/state-store";
@@ -36,10 +37,11 @@ import {
   type RunInputs,
   type RunRequest,
   type TemplateRunJournal,
-  TemplateRunStateError,
   planNext,
   planReceipt,
 } from "../../src/template-run/journal-state.ts";
+
+import { ManagedCheckpointWriter } from "../../src/template-run/managed-export.ts";
 
 const roots: string[] = [];
 afterEach(async () => {
@@ -151,6 +153,49 @@ const failedCapturedRun = Effect.fnUntraced(function* (journal: Handle) {
   yield* journal.start({ inputs, steps: [{ id: "only" }] });
   const step = yield* claimCapturedStep(journal, "only");
   yield* journal.settle(step.token, { kind: "step-failed" });
+});
+
+test("a held publication cannot issue a restore action or settle a receipt", () => {
+  const destination = AbsolutePath.make(join(tmpdir(), "synthetic"));
+  const checkpoint = { ref: "empty", modes: {}, emptyDirectories: [] };
+  const identity = { device: "1", inode: "2", birth: "3" };
+  const record: TemplateRunJournal = {
+    destination,
+    runId: crypto.randomUUID(),
+    revision: 4,
+    inputs,
+    steps: [{ id: "files" }],
+    state: { phase: "running", checkpoint, keepFailed: false },
+    initial: checkpoint,
+    ownedResources: [],
+    completed: [],
+    notRestored: [],
+    publication: {
+      parent: identity,
+      root: { ...identity, inode: "4" },
+      staging: { ...identity, inode: "5" },
+      snapshot: { root: { ...identity, inode: "6" }, entries: [] },
+      files: [{ path: "README", identity: { ...identity, inode: "7" } }],
+    },
+  };
+  for (const decision of [
+    planNext(record, { kind: "resume", inputs }),
+    planNext(
+      record,
+      { kind: "abort" },
+      {
+        observed: { runId: record.runId, revision: record.revision },
+        action: "restore-run",
+        drift: "unchanged",
+      },
+    ),
+    planReceipt(record, { kind: "step-completed", createdPaths: ["README"] }),
+  ]) {
+    expect(decision).toBeInstanceOf(TemplateRunStateError);
+    expect(decision).toMatchObject({
+      message: "This template publication is held for safety. No files were restored.",
+    });
+  }
 });
 
 test("canonical aliases compete for one owner-only journal before a destination exists", async () => {
@@ -614,6 +659,62 @@ test("refuses a redirected destination and invalidates the earlier capture", asy
   expect(await readFile(join(outside, "untouched.txt"), "utf8")).toBe("independent data");
 });
 
+test.skipIf(process.platform === "win32")(
+  "managed export refuses overlapping claims and unconfirmed receipts",
+  async () => {
+    const { root, destination, path, run } = await fixture();
+    await mkdir(destination);
+    const readme = join(destination, "README.md");
+    await writeFile(readme, "synthetic approved text");
+    await chmod(readme, 0o644);
+    await run((journal) => journal.captureApprovedCheckpoint(["README.md"]));
+    const retained = await readFile(path);
+    const folder = "review-copy";
+    const location = AbsolutePath.make(join(root, folder));
+    const overlapping = AbsolutePath.make(join(destination, folder));
+
+    // These injected capabilities only exercise contract errors. They never write.
+    for (const claimedLocation of [overlapping, location]) {
+      let sent = 0;
+      const exportEffect = run((journal) =>
+        journal.exportInitialCheckpoint(folder).pipe(
+          Effect.provideService(ManagedCheckpointWriter, {
+            admit: (request) =>
+              Effect.succeed({
+                location: claimedLocation,
+                publish: (entries) =>
+                  Effect.sync(() => {
+                    sent += 1;
+                    expect(entries.map(({ kind, path, mode }) => ({ kind, path, mode }))).toEqual([
+                      { kind: "file", path: "README.md", mode: 0o644 },
+                    ]);
+                    return {
+                      kind: "published" as const,
+                      location,
+                      runId: request.runId,
+                      revision: request.revision + 1,
+                      tree: request.tree,
+                    };
+                  }),
+              }),
+          }),
+        ),
+      );
+      const wasOverlapping = claimedLocation === overlapping;
+      await expect(exportEffect).rejects.toMatchObject({
+        _tag: "TemplateRunStateError",
+        message: wasOverlapping
+          ? "The managed writer did not admit a distinct export location."
+          : "The managed export outcome could not be confirmed.",
+      });
+      expect(sent).toBe(wasOverlapping ? 0 : 1);
+    }
+    expect(await readFile(path)).toEqual(retained);
+    expect(await readFile(readme, "utf8")).toBe("synthetic approved text");
+    await expect(lstat(location)).rejects.toMatchObject({ code: "ENOENT" });
+  },
+);
+
 test("captures the requested checkpoint under the journal lock before claiming the step", async () => {
   const { destination, path, layer } = await fixture();
   await mkdir(destination);
@@ -642,6 +743,11 @@ test("captures the requested checkpoint under the journal lock before claiming t
         expect(claimed.checkpoint.ref).toMatch(/^[a-f0-9]{40}$/u);
         expect(claimed.checkpoint.modes["managed.generated"]).toBeDefined();
         expect(claimed.checkpoint.modes["user.generated"]).toBeUndefined();
+        expect((yield* journal.read)?.initial?.exportScope).toEqual({
+          allowed: 0,
+          excluded: 1,
+          protected: 2,
+        });
         expect((yield* journal.read)?.state).toMatchObject({ checkpoint: claimed.checkpoint });
         expect((yield* Effect.result(journal.captureCheckpoint(request.observed, [])))._tag).toBe("Failure");
       }),
@@ -1061,7 +1167,14 @@ test("inspection rejects a stale journal revision and invalid retained metadata 
       });
       expect(yield* Effect.promise(() => treeFingerprint(path))).toEqual(wrongOwner);
 
-      const invalid = { ...state.checkpoint, modes: { ...state.checkpoint.modes, "extra.txt": 0o644 } };
+      const modes = { ...state.checkpoint.modes, "extra.txt": 0o644 };
+      const invalid = {
+        ...state.checkpoint,
+        modes,
+        ...(state.checkpoint.exportScope === undefined
+          ? {}
+          : { exportScope: { ...state.checkpoint.exportScope, protected: Object.keys(modes).length } }),
+      };
       for (const request of [resume, abort]) {
         const bad = JSON.stringify({
           ...changed,

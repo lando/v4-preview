@@ -110,7 +110,7 @@ test.each([
   ["a: &b 1\nc: &b 2", "anchor", 2, 4],
   ["a: *b", "alias", 1, 4],
   ["<<: 1", "merge", 1, 4],
-] as const)("%s reports %s at %i:%i", (text, code, line, column) => {
+] as const)("%s reports %s at %d:%d", (text, code, line, column) => {
   expect(problem(text)).toMatchObject({ code, at: { line, column } });
 });
 test.each([

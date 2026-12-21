@@ -22,6 +22,7 @@ for (const providerId of ["lando", "docker", "custom-runtime"]) {
               ...web,
               provider,
               user: "www-data",
+              processUser: { source: "user", user: "www-data" },
               endpoints: [
                 { kind: "internal" as const, protocol: "http" as const, port: 80 },
                 { kind: "published" as const, protocol: "http" as const, port: 80, publication: {} },

@@ -1,6 +1,8 @@
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
+import { isPathWithin } from "@lando/paths";
 import { mapFailures } from "@lando/sdk/command-result";
-import { StateStoreError } from "@lando/sdk/errors";
+import { sha256Hex } from "@lando/sdk/digest";
+import { StateStoreError, TemplateRunStateError } from "@lando/sdk/errors";
 import { AbsolutePath, appIdentityKey } from "@lando/sdk/schema";
 import { FileSystem, PathsService, StateStore, type StateWrite } from "@lando/sdk/services";
 import { resolveStatePath } from "@lando/state-store/paths";
@@ -11,18 +13,26 @@ import {
   canonicalMissingAppRoot,
   withAppMutationLock,
 } from "../operations/app-mutation-lock.ts";
-import { captureLockedTemplateCheckpoint, readLockedTemplateCheckpoint } from "./checkpoint.ts";
+import {
+  captureLockedTemplateCheckpoint,
+  listLockedTemplateCheckpoint,
+  readLockedExportCheckpoint,
+  readLockedTemplateCheckpoint,
+} from "./checkpoint.ts";
 import {
   type Change,
   type Checkpoint,
   type EffectAction,
   type EffectReceipt,
+  type RunInputs,
   type RunRequest,
   type RunStart,
   type RunVersion,
   TEMPLATE_RUN_JOURNAL_VERSION,
   TemplateRunJournal,
-  TemplateRunStateError,
+  heldPublicationError,
+  isExportDocument,
+  isExportEmptyDirectory,
   newRun,
   planNext,
   planReceipt,
@@ -30,6 +40,8 @@ import {
   sameVersion,
   templateRunTransitions,
 } from "./journal-state.ts";
+import { linuxManagedExportWriter } from "./linux-managed-export.ts";
+import { ManagedCheckpointWriter } from "./managed-export.ts";
 
 const journalNamespace = "template-runs";
 const journalFile = "journal.json";
@@ -78,6 +90,10 @@ type InventoryEntry =
       readonly phase: TemplateRunJournal["state"]["phase"];
       readonly completedSteps: number;
       readonly totalSteps: number;
+      readonly recordedNotRestoredPaths?: number;
+      readonly publicationHeld?: true;
+      readonly hasInitialCheckpoint?: true;
+      readonly exportEligible?: true;
     }
   | { readonly kind: "unreadable"; readonly path: string; readonly reason: string };
 
@@ -105,13 +121,18 @@ const inspectJournal = Effect.fnUntraced(function* (root: string, key: string) {
   if (appIdentityKey("owner", record.destination) !== key)
     return { kind: "unreadable", path, reason: "The journal belongs to another destination." } as const;
 
+  const recordedNotRestoredPaths = new Set(record.notRestored).size;
   return {
     kind: "run",
     path,
     destination: record.destination,
     phase: record.state.phase,
-    completedSteps: record.completed.length,
+    completedSteps: record.state.phase === "export-completed" ? record.steps.length : record.completed.length,
     totalSteps: record.steps.length,
+    ...(recordedNotRestoredPaths === 0 ? {} : { recordedNotRestoredPaths }),
+    ...(record.initial === undefined ? {} : { hasInitialCheckpoint: true as const }),
+    ...(record.initial?.exportScope?.approvedFiles === undefined ? {} : { exportEligible: true as const }),
+    ...(record.publication === undefined ? {} : { publicationHeld: true as const }),
   } as const;
 });
 
@@ -134,11 +155,16 @@ const inventoryDirectory = Effect.fnUntraced(function* () {
 
 /** Report only the journal at each owner key: no snapshots, target probes, locks, or repairs. */
 export const readTemplateRunInventory = Effect.fn("TemplateRun.readInventory")(function* () {
+  const exportWriter =
+    ((yield* ManagedCheckpointWriter) ?? (yield* linuxManagedExportWriter())) === undefined
+      ? ("unavailable" as const)
+      : ("unverified" as const);
   const paths = yield* PathsService;
   const directory = yield* inventoryDirectory().pipe(Effect.result);
   if (Result.isFailure(directory) || directory.success === null)
     return {
       entries: [],
+      exportWriter,
       unreadableRoot: join(paths.roots.userDataRoot, journalNamespace),
       truncated: false,
       limit: inventoryLimit,
@@ -159,14 +185,22 @@ export const readTemplateRunInventory = Effect.fn("TemplateRun.readInventory")(f
       entries.push({ kind: "unreadable", path: join(root, key, journalFile), reason });
     } else if (entry.success !== null) entries.push(entry.success);
   }
-  return { entries, unreadableRoot: null, truncated: keys.length > inventoryLimit, limit: inventoryLimit };
+  return {
+    entries,
+    exportWriter,
+    unreadableRoot: null,
+    truncated: keys.length > inventoryLimit,
+    limit: inventoryLimit,
+  };
 });
 
 /** Check a planned destination without creating it or acquiring a mutation lock. */
 export const assertNoTemplateRun = Effect.fn("TemplateRun.assertNoRun")(function* (destination: string) {
   const canonical = AbsolutePath.make(yield* canonicalMissingAppRoot(destination));
   const bucket = yield* openJournal(appIdentityKey("owner", canonical));
-  if ((yield* bucket.get.pipe(mapFailures(journalFailure))) !== null)
+  const run = yield* bucket.get.pipe(mapFailures(journalFailure));
+  if (run?.publication !== undefined) return yield* heldPublicationError(canonical);
+  if (run !== null && run.state.phase !== "captured" && run.state.phase !== "export-completed")
     return yield* new TemplateRunStateError({
       destination: canonical,
       message: "An unfinished template run owns this destination.",
@@ -384,6 +418,94 @@ class LockedTemplateRun {
     );
   }
 
+  captureApprovedCheckpoint(files: readonly string[]) {
+    return this.recordApprovedCheckpoint(files, []).pipe(Effect.asVoid);
+  }
+
+  private recordApprovedCheckpoint(
+    approvedFiles: readonly string[],
+    approvedEmptyDirectories: readonly string[],
+    inputs?: RunInputs,
+  ) {
+    const files = [...approvedFiles].sort();
+    const directories = [...approvedEmptyDirectories].sort();
+    return SynchronizedRef.modifyEffect(this.session, (session) =>
+      Effect.gen({ self: this }, function* () {
+        if (
+          session.kind !== "open" ||
+          files.length + directories.length === 0 ||
+          new Set([...files, ...directories]).size !== files.length + directories.length ||
+          files.some((path) => !isExportDocument(path)) ||
+          directories.some((path) => !isExportEmptyDirectory(path))
+        )
+          return yield* new TemplateRunStateError({
+            destination: this.destination,
+            message:
+              "A fresh capture requires explicit approval of eligible root documentation or empty directories.",
+            remediation: "Review each entry and supply each approval only once.",
+          });
+        if ((yield* this.read) !== null)
+          return yield* new TemplateRunStateError({
+            destination: this.destination,
+            message: "This destination already has a retained template journal.",
+            remediation: "Use --inspect-checkpoint and preserve the current journal and snapshot.",
+          });
+        const { checkpoint } = yield* captureLockedTemplateCheckpoint(
+          this.destination,
+          this.bucket.path,
+          [],
+          files,
+          directories,
+        );
+        yield* listLockedTemplateCheckpoint(this.destination, this.bucket.path, checkpoint);
+        const next = newRun(this.destination, crypto.randomUUID(), {
+          inputs: inputs ?? {
+            mode: "add",
+            templateDigest: sha256Hex("standalone-export-checkpoint"),
+            planDigest: sha256Hex(JSON.stringify([this.destination, files])),
+            answerDigest: sha256Hex("[]"),
+          },
+          steps: inputs === undefined ? [] : [{ id: "files" }],
+        });
+        const record: TemplateRunJournal = {
+          ...next,
+          state: { phase: inputs === undefined ? "captured" : "export-running" },
+          initial: {
+            ...checkpoint,
+            exportScope: {
+              allowed: files.length + directories.length,
+              excluded: checkpoint.exportScope.excluded,
+              protected: 0,
+              approvedFiles: files,
+              ...(directories.length === 0 ? {} : { approvedEmptyDirectories: directories }),
+            },
+          },
+        };
+        yield* this.write(null, {
+          operation: inputs === undefined ? "capture-export" : "begin-export-run",
+          next: record,
+        });
+        return [record, session] as const;
+      }),
+    );
+  }
+
+  readonly runWithExportCheckpoint = Effect.fn("TemplateRun.runWithExportCheckpoint")(function* <A, E, R>(
+    this: LockedTemplateRun,
+    files: readonly string[],
+    directories: readonly string[],
+    inputs: RunInputs,
+    publish: Effect.Effect<A, E, R>,
+  ) {
+    const record = yield* this.recordApprovedCheckpoint(files, directories, inputs);
+    const result = yield* publish;
+    yield* this.write(record, {
+      operation: "finish-export-run",
+      next: { ...record, revision: record.revision + 1, state: { phase: "export-completed" } },
+    });
+    return result;
+  });
+
   /** A verified checkpoint manifest is not worktree evidence or restore authority. */
   inspectRecoveryCheckpoint(observed: RunVersion) {
     return SynchronizedRef.modifyEffect(this.session, (session) =>
@@ -437,6 +559,120 @@ class LockedTemplateRun {
     );
   }
 
+  readonly inspectInitialCheckpoint = Effect.fnUntraced(function* (this: LockedTemplateRun) {
+    const current = yield* this.read;
+    if ((yield* SynchronizedRef.get(this.session)).kind !== "open" || current?.initial === undefined)
+      return yield* new TemplateRunStateError({
+        destination: this.destination,
+        message: "This destination has no retained initial template checkpoint to inspect.",
+        remediation: "Check the destination and keep any existing journal and snapshot in place.",
+      });
+    const entries = yield* listLockedTemplateCheckpoint(this.destination, this.bucket.path, current.initial);
+    const scope = current.initial.exportScope;
+    return {
+      inspection: "verified" as const,
+      destination: this.destination,
+      phase: current.state.phase,
+      entries,
+      emptyDirectories: current.initial.emptyDirectories,
+      exportScope:
+        scope === undefined
+          ? { status: "unrecorded" as const }
+          : {
+              status:
+                scope.approvedFiles === undefined ? ("inspection-only" as const) : ("authorized" as const),
+              allowed: scope.allowed,
+              excluded: scope.excluded,
+              protected: scope.protected,
+            },
+    };
+  });
+
+  readonly exportInitialCheckpoint = Effect.fn("TemplateRun.exportInitialCheckpoint")(function* (
+    this: LockedTemplateRun,
+    folder: string,
+  ) {
+    const error = (message: string, remediation: string) =>
+      new TemplateRunStateError({ destination: this.destination, message, remediation });
+    if (!/^[a-z0-9][a-z0-9-]{0,62}$/u.test(folder) || folder.trim() !== folder)
+      return yield* error(
+        "Choose a managed export folder name.",
+        "Use a name of up to 63 lowercase letters, digits, or hyphens, beginning with a letter or digit.",
+      );
+    const current = yield* this.read;
+    const checkpoint = current?.initial;
+    if (
+      (yield* SynchronizedRef.get(this.session)).kind !== "open" ||
+      (current?.state.phase !== "captured" &&
+        current?.state.phase !== "export-running" &&
+        current?.state.phase !== "export-completed") ||
+      checkpoint?.exportScope?.approvedFiles === undefined
+    )
+      return yield* error(
+        "This destination has no export-authorized checkpoint.",
+        "Use --inspect-checkpoint to inspect the retained record.",
+      );
+    const writer = (yield* ManagedCheckpointWriter) ?? (yield* linuxManagedExportWriter());
+    if (writer === undefined)
+      return yield* error(
+        "A managed checkpoint export writer is unavailable.",
+        "Use --inspect-checkpoint to verify the saved checkpoint.",
+      );
+    return yield* Effect.acquireUseRelease(
+      writer.admit({
+        folder,
+        runId: current.runId,
+        revision: current.revision,
+        tree: checkpoint.ref,
+        source: this.destination,
+        journal: this.bucket.path,
+      }),
+      (claim) =>
+        Effect.gen({ self: this }, function* () {
+          const runRoot = dirname(this.bucket.path);
+          if (
+            basename(claim.location) !== folder ||
+            isPathWithin(this.destination, claim.location) ||
+            isPathWithin(claim.location, this.destination) ||
+            isPathWithin(runRoot, claim.location) ||
+            isPathWithin(claim.location, runRoot)
+          )
+            return yield* error(
+              "The managed writer did not admit a distinct export location.",
+              "Preserve the destination and checkpoint. Check managed export availability.",
+            );
+          const receipt =
+            claim.outcome ??
+            (yield* readLockedExportCheckpoint(this.destination, this.bucket.path, checkpoint).pipe(
+              Effect.flatMap(claim.publish),
+            ));
+          if (receipt.kind === "occupied")
+            return yield* error(
+              "The managed export folder is already occupied.",
+              "Choose a new managed folder name. Keep the existing folder in place.",
+            );
+          if (receipt.kind === "refused")
+            return yield* error(
+              "The managed writer refused to publish the checkpoint.",
+              "Preserve the checkpoint and ask the managed writer operator to check export policy.",
+            );
+          if (
+            receipt.kind !== "published" ||
+            receipt.location !== claim.location ||
+            receipt.runId !== current.runId ||
+            receipt.revision !== current.revision ||
+            receipt.tree !== checkpoint.ref
+          )
+            return yield* error(
+              "The managed export outcome could not be confirmed.",
+              "Preserve the managed folder and retained checkpoint. Check the same folder name for a confirmed receipt.",
+            );
+          return { export: "published" as const, folder: receipt.location };
+        }),
+      (claim) => claim.release ?? Effect.void,
+    );
+  });
+
   settle(token: ReceiptToken, receipt: EffectReceipt) {
     return SynchronizedRef.modifyEffect(this.session, (session) =>
       Effect.gen({ self: this }, function* () {
@@ -474,6 +710,15 @@ export const withTemplateRunJournal = Effect.fnUntraced(function* <A, E, R>(
       }),
     );
   }
+  const paths = yield* PathsService;
+  const canonicalDestination = AbsolutePath.make(yield* canonicalMissingAppRoot(destination));
+  const dataRoot = yield* canonicalMissingAppRoot(paths.roots.userDataRoot);
+  if (isPathWithin(canonicalDestination, dataRoot) || isPathWithin(dataRoot, canonicalDestination))
+    return yield* new TemplateRunStateError({
+      destination: canonicalDestination,
+      message: "The destination overlaps Lando’s private state.",
+      remediation: "Use a project outside of Lando’s private state paths.",
+    });
   return yield* withAppMutationLock(
     { id: "template-run", kind: "user", root: destination },
     Effect.gen(function* () {
@@ -483,6 +728,3 @@ export const withTemplateRunJournal = Effect.fnUntraced(function* <A, E, R>(
     }),
   );
 });
-
-/** @public Names the journal error in inferred declarations emitted by Core's template commands. */
-export { TemplateRunStateError } from "./journal-state.ts";

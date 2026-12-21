@@ -14,7 +14,7 @@ import {
 
 describe("encodeAppCommandIndex / decodeAppCommandIndex", () => {
   test.each([2n, 3n, 4n, 5n, 6n, 16n])(
-    "returns a cache miss for an old payload with header %s",
+    "returns a cache miss for an old payload with header %p",
     (headerVersion) => {
       // Given
       const bytes = encodeAppCommandIndex({

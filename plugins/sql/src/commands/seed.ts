@@ -2,6 +2,7 @@ import type { ExecutableCommandSpec } from "@lando/sdk/plugins";
 
 import { dbCommandRedactionTokens, dbInputFromCommand, runDbCommand } from "../run.ts";
 import { type DbCommandResult, DbCommandResult as DbCommandResultSchema } from "../schemas.ts";
+import { render } from "./recovery-hint.ts";
 
 export const spec = {
   id: "db:seed",
@@ -21,4 +22,5 @@ export const spec = {
   resultSchema: DbCommandResultSchema,
   redactionTokens: dbCommandRedactionTokens,
   run: (input) => runDbCommand(dbInputFromCommand("seed", input)),
+  render,
 } as const satisfies ExecutableCommandSpec<DbCommandResult>;

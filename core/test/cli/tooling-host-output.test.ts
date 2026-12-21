@@ -12,7 +12,7 @@ test.each([
   ["json", "shell", 0],
   ["yaml", "argv", 0],
 ] as const)(
-  "prints host %s/%s output with exit %i",
+  "prints host %s/%s output with exit %d",
   async (format, kind, exitCode) => {
     // Given an isolated app with no provider and a real shell or argv host task.
     const root = await mkdtemp(join(tmpdir(), "lando-host-output-"));

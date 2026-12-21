@@ -1,0 +1,245 @@
+import { expect, test } from "bun:test";
+import { PassThrough, Readable } from "node:stream";
+import { RedactionService, makeRedactionService } from "@lando/redaction/service";
+import { createBufferedRendererIO } from "@lando/renderer/io";
+import { Renderer } from "@lando/sdk/services";
+import { Effect, Fiber, type Scope } from "effect";
+import { withRunOutput } from "../../src/cli/run-output";
+import { type InteractionServiceDeps, makeInteractionService } from "../../src/interaction/service";
+import { PromptCancelledError } from "../../src/recipes/prompts/driver";
+import { CliInvocation } from "../../src/runtime/invocation-context";
+import { recordingRenderer } from "../cli/run-output-fixture";
+
+const question = { name: "name", type: "text", message: "Name" } as const;
+const interactive = { interactive: true } as const;
+const ttyInput = () => Object.assign(new PassThrough(), { isTTY: true });
+const ttyOutput = () => Object.assign(new PassThrough(), { isTTY: true });
+const invocation = {
+  cwd: "/tmp",
+  env: {},
+  io: createBufferedRendererIO(),
+  setExitCode: () => undefined,
+};
+type Reader = "driver" | "session" | "editor";
+
+const readerDeps = (
+  reader: Reader,
+  read: (signal?: AbortSignal) => Promise<void>,
+  close: () => Promise<void> = async () => {},
+): InteractionServiceDeps => ({
+  stdin: ttyInput(),
+  stderr: ttyOutput(),
+  ...(reader === "editor"
+    ? {
+        editorRunner: async ({ signal }) => {
+          await read(signal);
+          return { kind: "edited", content: "typed" };
+        },
+      }
+    : {
+        resolveDriver: async () => ({
+          readRaw: async (_, signal) => {
+            if (reader === "session") throw new Error("Expected the session to read the answer.");
+            await read(signal);
+            return "typed";
+          },
+          ...(reader === "session"
+            ? {
+                openSession: async (signal) => ({
+                  readRaw: async () => {
+                    await read(signal);
+                    return "typed";
+                  },
+                  close,
+                }),
+              }
+            : {}),
+        }),
+      }),
+});
+
+const fixture = (recording = recordingRenderer()) => {
+  const renderer = Renderer.of({ ...recording.renderer, id: "lando" });
+  const redaction = makeRedactionService();
+  return {
+    redaction,
+    text: () => recording.transcript.map(({ chunk }) => String(chunk)).join(""),
+    run: <A, E>(body: Effect.Effect<A, E, Renderer | Scope.Scope>) =>
+      Effect.runPromise(
+        withRunOutput(body).pipe(
+          Effect.provideService(Renderer, renderer),
+          Effect.provideService(RedactionService, redaction),
+          Effect.provideService(CliInvocation, invocation),
+        ),
+      ),
+  };
+};
+
+const canary = "prompt-boundary-token-value";
+test.each(["line", "driver", "session", "editor"] as const)(
+  "a whole-token value after a %s prompt is masked despite the preceding partial word",
+  async (mode) => {
+    const view = fixture();
+    const service = makeInteractionService(
+      mode === "line" ? { stdin: Readable.from(["typed\n"]) } : readerDeps(mode, async () => {}),
+    );
+    await view.run(
+      Effect.gen(function* () {
+        yield* view.redaction.registerValues([canary], { match: "whole-token" });
+        const { output } = yield* Renderer;
+        yield* output.stderr("prefix");
+        yield* service.promptAll([{ ...question, type: mode === "editor" ? "editor" : "text" }], interactive);
+        yield* output.stderr(canary);
+      }),
+    );
+    expect(view.text()).toBe(mode === "line" ? "prefixName: [redacted]" : "prefix[redacted]");
+  },
+);
+
+test("a batch resolved from answers makes no mark in the payload stream", async () => {
+  const view = fixture();
+  const service = makeInteractionService({ stdin: ttyInput() });
+  await view.run(
+    Effect.gen(function* () {
+      yield* view.redaction.registerValues([canary, "incomplete-secret"], { match: "whole-token" });
+      const { output } = yield* Renderer;
+      yield* output.stderr("incomplete");
+      yield* service.promptAll([question], { ...interactive, answers: { name: "supplied" } });
+      yield* output.stderr(canary);
+    }),
+  );
+  expect(view.text()).toBe(`incomplete${canary}`);
+});
+
+test("a sibling can submit output as a question appears, but paints only after the answer", async () => {
+  const shown = Promise.withResolvers<void>();
+  const recording = recordingRenderer({
+    waitForWrite: (chunk) =>
+      Effect.sync(() => {
+        if (chunk === "Name: ") shown.resolve();
+      }),
+  });
+  const view = fixture(recording);
+  const stdin = ttyInput();
+  const service = makeInteractionService({ stdin, stderr: ttyOutput() });
+  const during = await view.run(
+    Effect.gen(function* () {
+      yield* view.redaction.registerValues([canary], { match: "whole-token" });
+      const { output } = yield* Renderer;
+      yield* output.stderr("prefix");
+      const prompt = yield* Effect.forkChild(service.promptAll([question], interactive));
+      yield* Effect.promise(() => shown.promise);
+      yield* output.stderr(`${canary} `);
+      yield* output.stderr("second\n");
+      yield* Effect.yieldNow;
+      const visible = view.text();
+      stdin.write("typed\n");
+      yield* Fiber.join(prompt);
+      return visible;
+    }),
+  );
+  expect(during).toBe("prefixName: ");
+  expect(view.text()).toBe("prefixName: [redacted] second\n");
+});
+
+test.each(["driver", "session", "editor"] as const)(
+  "an awaited run write and message from a %s callback do not block or paint during the read",
+  async (reader) => {
+    const view = fixture();
+    const seen: string[] = [];
+    await view.run(
+      Effect.gen(function* () {
+        const renderer = yield* Renderer;
+        const service = makeInteractionService(
+          readerDeps(reader, async () => {
+            await Effect.runPromise(renderer.output.stderr("inside\n"));
+            await Effect.runPromise(renderer.message.info("note"));
+            seen.push(view.text());
+          }),
+        );
+        yield* service.promptAll(
+          [{ ...question, type: reader === "editor" ? "editor" : "text" }],
+          interactive,
+        );
+      }),
+    );
+    expect(seen).toEqual([""]);
+    expect(view.text()).toBe("inside\nnote");
+  },
+);
+
+test("chrome bypasses a run matcher holding the end of the question", async () => {
+  const stdin = ttyInput();
+  const view = fixture(
+    recordingRenderer({
+      waitForWrite: (chunk) =>
+        Effect.sync(() => {
+          if (chunk === "Name: ") stdin.write("typed\n");
+        }),
+    }),
+  );
+  await Effect.runPromise(view.redaction.registerValues([": held-chrome-secret"]));
+  const answers = await view.run(
+    Effect.gen(function* () {
+      const answers = yield* makeInteractionService({ stdin }).promptAll([question], interactive);
+      yield* (yield* Renderer).output.stderr("held-chrome-secret");
+      return answers;
+    }).pipe(Effect.timeout("2 seconds")),
+  );
+  expect(answers).toEqual({ name: "typed" });
+  expect(view.text()).toBe("Name: held-chrome-secret");
+});
+
+test.each(["driver", "session", "editor"] as const)(
+  "cancellation joins a %s reader before delivering deferred run output",
+  async (reader) => {
+    const started = Promise.withResolvers<void>();
+    const aborted = Promise.withResolvers<void>();
+    const settle = Promise.withResolvers<void>();
+    const events: string[] = [];
+    const view = fixture(
+      recordingRenderer({
+        waitForWrite: () =>
+          Effect.sync(() => {
+            events.push("paint");
+          }),
+      }),
+    );
+    const service = makeInteractionService(
+      readerDeps(
+        reader,
+        async (signal) => {
+          signal?.addEventListener("abort", () => aborted.resolve(), { once: true });
+          started.resolve();
+          await settle.promise;
+          events.push(signal?.aborted === true ? "reader aborted" : "reader not aborted");
+          throw new PromptCancelledError("Reader cancelled.");
+        },
+        async () => {
+          events.push("session closed");
+        },
+      ),
+    );
+
+    await view.run(
+      Effect.gen(function* () {
+        const { output } = yield* Renderer;
+        const prompt = yield* Effect.forkChild(
+          service.promptAll([{ ...question, type: reader === "editor" ? "editor" : "text" }], interactive),
+        );
+        yield* Effect.promise(() => started.promise);
+        yield* output.stderr("deferred\n");
+        const cancel = yield* Effect.forkChild(Fiber.interrupt(prompt));
+        try {
+          yield* Effect.promise(() => aborted.promise).pipe(Effect.timeout("1 second"));
+        } finally {
+          settle.resolve();
+        }
+        yield* Fiber.join(cancel);
+      }),
+    );
+    expect(events).toEqual(
+      reader === "session" ? ["reader aborted", "session closed", "paint"] : ["reader aborted", "paint"],
+    );
+  },
+);

@@ -5,7 +5,7 @@ description: The canonical, in-repo inventory of every telemetry event Lando rec
 
 # Telemetry Event Inventory
 
-Lando records the update outcomes and deprecated-surface use listed below. Use this inventory to check each event's allowed fields, types, values, source trigger, and recording scope. CLI-only events are recorded by CLI runs; library-eligible events can also be recorded when an embedding host enables telemetry.
+Lando records the update outcomes, use of deprecated features, and template publication attempts listed below. Use this inventory to check each event's allowed fields, types, values, source trigger, and recording scope. CLI-only events are recorded by CLI runs; library-eligible events can also be recorded when an embedding host enables telemetry.
 
 The machine-readable source of truth lives in [`telemetry/src/inventory.ts`](../../telemetry/src/inventory.ts). The `check:telemetry-inventory` gate fails when code records an event that is not declared there, and a consistency test fails when this document drifts from it. Adding a telemetry event therefore requires editing the inventory module **and** this document in the same change.
 
@@ -53,3 +53,18 @@ Records use of a deprecated public surface. Consumed from the runtime event bus 
 | `id` | string | (any) | Stable identifier of the deprecated surface (not user data). |
 | `since` | string | (any) | Version the surface was deprecated in (semver). |
 | `severity` | string | `info`, `warn`, `error` | Declared deprecation severity. |
+
+### `template-completion`
+
+- **Owner:** `@lando/core`
+- **Trigger:** `core/src/cli/templates/lifecycle.ts:observeTemplatePublication`
+- **Scope:** CLI-only
+
+Records the outcome of a native CLI attempt to write template files. Previewing, describing, or validating a template does not record this event. Neither does declining consent before writing begins. It lists file or Lando fragment writes only when the publication confirms them. Failed and interrupted attempts do not list step kinds. The payload excludes paths, answers, file contents, and error text.
+
+| Field | Type | Allowed values | Description |
+| --- | --- | --- | --- |
+| `sourceKind` | string | `bundled`, `local`, `git`, `npm`, `archive`, `plugin`, `index` | Template source category. |
+| `stepKinds` | string[] | `files`, `lando` | Kinds of writes confirmed by this publication: files and Lando fragments. Empty when none are confirmed. |
+| `outcome` | string | `success`, `failure`, `interrupted` | Terminal publication outcome. |
+| `templateId` | string | `drupal-module`, `hugo`, `mean`, `plugin` | Known packaged template ID, present only for a bundled source. |

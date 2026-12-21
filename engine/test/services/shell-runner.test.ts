@@ -77,7 +77,7 @@ describe("BunShellRunner.layer", () => {
             io: {
               input: replInput({ _tag: "line", line: 'pwd; printf "%s\\n" "$PWD"' }, { _tag: "eof" }),
               writeStdout: (chunk) => {
-                stdout += chunk;
+                stdout += typeof chunk === "string" ? chunk : new TextDecoder().decode(chunk);
               },
               writeStderr: () => {},
             },
@@ -329,7 +329,7 @@ describe("BunShellRunner.layer", () => {
               { _tag: "eof" },
             ),
             writeStdout: (chunk) => {
-              stdout += chunk;
+              stdout += typeof chunk === "string" ? chunk : new TextDecoder().decode(chunk);
             },
             writeStderr: () => {},
           },
@@ -363,7 +363,7 @@ describe("BunShellRunner.layer", () => {
                 { _tag: "eof" },
               ),
               writeStdout: (chunk) => {
-                stdout += chunk;
+                stdout += typeof chunk === "string" ? chunk : new TextDecoder().decode(chunk);
               },
               writeStderr: () => {},
             },

@@ -85,14 +85,14 @@ test("preserves native and structured input error tags for invalid tail", async 
   });
 });
 test.each([1.5, "7", Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY])(
-  "rejects invalid tail %s with its own input tag and path",
+  "rejects invalid tail %p with its own input tag and path",
   (tail) => {
     expect(() => validateToolInput(logsSpec, { flags: { tail } })).toThrow(
       expect.objectContaining({ _tag: "McpToolInputError", path: "flags.tail" }),
     );
   },
 );
-test.each([7, 1.5, "7"])("validates real logsSpec tail %s through JSON-RPC transport", async (tail) => {
+test.each([7, 1.5, "7"])("validates real logsSpec tail %p through JSON-RPC transport", async (tail) => {
   const executed: unknown[] = [];
   const spec = {
     ...logsSpec,

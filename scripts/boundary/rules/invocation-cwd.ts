@@ -33,6 +33,7 @@ export const invocationCwdRule = {
     roots: [
       "core/src/cli/commands",
       "core/src/cli/command-specs",
+      "core/src/cli/templates",
       "core/src/app",
       "engine/src/operations",
       "engine/src/services",

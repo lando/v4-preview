@@ -39,3 +39,61 @@ test.each([true, false])("TCP probes use managed service DNS (private bridge: %s
     ),
   ).toEqual([executable, "probe-tcp", "--host", host, "--port", "8080", "--timeout", "0.75"]);
 });
+
+test("TCP probes compile a literal follow-up command after the dial", () => {
+  const plan = {
+    slug: "demo",
+    networking: landoNetworkingPlan({
+      slug: "demo",
+      serviceNames: ["web"],
+      sharedCrossAppNetwork: false,
+      perAppBridge: true,
+    }),
+  };
+  expect(
+    Result.getOrThrow(
+      compileServiceProbe(
+        {
+          ...timing,
+          kind: "tcp",
+          target: { port: 27017, transport: "tcp", names: [], primary: false },
+          command: ["mongosh", "--quiet", "--eval", "quit(db.ping().ok === 1 ? 0 : 1)"],
+        },
+        plan,
+        service,
+      ),
+    ),
+  ).toEqual([
+    executable,
+    "probe-tcp",
+    "--host",
+    "web",
+    "--port",
+    "27017",
+    "--timeout",
+    "0.75",
+    "--",
+    "mongosh",
+    "--quiet",
+    "--eval",
+    "quit(db.ping().ok === 1 ? 0 : 1)",
+  ]);
+  expect(
+    Result.getOrThrow(
+      compileServiceProbe({ ...timing, kind: "tcp", port: 8080, command: "test -f /ready" }, plan, service),
+    ),
+  ).toEqual([
+    executable,
+    "probe-tcp",
+    "--host",
+    "web",
+    "--port",
+    "8080",
+    "--timeout",
+    "0.75",
+    "--",
+    "sh",
+    "-c",
+    "test -f /ready",
+  ]);
+});

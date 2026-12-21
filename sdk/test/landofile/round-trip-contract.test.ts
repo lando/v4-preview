@@ -344,7 +344,7 @@ describe("@lando/sdk/landofile — native merge directive round-trip", () => {
 });
 
 test.each([1e-7, 1e-6, 1e20, 1e21, Number.MAX_VALUE, Number.MIN_VALUE, -0, 0.1 + 0.2])(
-  "round-trips decimal %s",
+  "round-trips decimal %p",
   async (number) => {
     expect(await roundTrip({ number })).toEqual({ number });
   },

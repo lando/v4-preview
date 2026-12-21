@@ -143,7 +143,7 @@ test("the starting report authorizes its exact inline script without granting ar
 });
 
 test.each([Number.NaN, Number.POSITIVE_INFINITY, -1, 0, 1.5, Number.MAX_SAFE_INTEGER + 1])(
-  "an invalid deadline (%s) cannot initiate an automatic reload",
+  "an invalid deadline (%p) cannot initiate an automatic reload",
   (deadlineMs) => {
     const html = renderAppStatusPage({ kind: "starting", deadlineMs });
     expect(html).not.toMatch(/<script\b|http-equiv="refresh"/iu);

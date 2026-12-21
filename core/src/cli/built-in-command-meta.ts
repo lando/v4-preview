@@ -171,6 +171,18 @@ export const SETUP_COMMAND_FLAGS: FlagDefinitions = Object.freeze({
 const indexUrlFlag = () =>
   Flags.string({ description: "Select a reviewed index at a credential-free HTTPS URL." });
 
+const templateArg = () =>
+  Args.string({
+    description: "Bundled template ID, local directory, or Git locator with optional ref and subdirectory.",
+    ignoreStdin: true,
+  });
+
+const templateDestinationArg = () =>
+  Args.string({
+    description: "New or empty output directory. Defaults to a folder named by --name or the template ID.",
+    ignoreStdin: true,
+  });
+
 const TEMPLATE_FLAGS = {
   "index-url": indexUrlFlag(),
   add: Flags.boolean({ description: "Reserved for existing projects. Currently unsupported." }),
@@ -962,18 +974,40 @@ const RAW_BUILT_IN_COMMAND_META = [
       remediation: "Run `lando create` through the native CLI.",
     },
     args: {
-      template: Args.string({
-        description:
-          "Bundled template ID, local directory, or Git locator with optional ref and subdirectory.",
-        ignoreStdin: true,
-      }),
-      destination: Args.string({ description: "New or empty output directory.", ignoreStdin: true }),
+      template: templateArg(),
+      destination: templateDestinationArg(),
     },
     flags: {
-      describe: Flags.boolean({ description: "Show the template questions without applying it." }),
+      "export-checkpoint": Flags.string({
+        description: "Export the verified checkpoint under a new folder name in managed local storage.",
+      }),
+      "capture-export-checkpoint": Flags.boolean({
+        description: "Save approved documentation from an existing project without running a template.",
+      }),
+      "checkpoint-for-export": Flags.boolean({
+        description: "Save approved entries before applying a local template.",
+      }),
+      "approve-export-empty-directory": Flags.string({
+        description: "Approve one empty root directory and its mode.",
+        multiple: true,
+      }),
+      "approve-export-file": Flags.string({
+        description: "Approve one reviewed root documentation file for export.",
+        multiple: true,
+      }),
+      "inspect-checkpoint": Flags.boolean({
+        description: "Inspect the saved initial checkpoint for a destination without restoring files.",
+      }),
+      describe: Flags.boolean({
+        description: "Show the template's questions, steps, and required approval without planning files.",
+      }),
       "dry-run": Flags.boolean({ description: "Plan the output files without writing them." }),
       ...TEMPLATE_FLAGS,
       yes: yesFlag("Use default answers and approve a Git template for this run only."),
+      approve: Flags.string({
+        description:
+          "Apply the exact plan produced by --dry-run or templates:validate, identified by its approval.planDigest. Conflicts with --trust, --describe, --dry-run, and checkpoint flags.",
+      }),
       trust: Flags.boolean({
         description:
           "Approve a Git template without selecting defaults and save approval for this exact source revision, destination, and file plan.",
@@ -1884,17 +1918,12 @@ const RAW_BUILT_IN_COMMAND_META = [
   {
     id: "meta:templates:describe",
     namespace: "meta",
-    summary: "Describe a bundled, local, or reviewed template and its questions.",
+    summary: "Describe a bundled, local, or Git template: its questions, steps, and required approval.",
     flags: { "index-url": indexUrlFlag() },
     bootstrap: "plugins",
     topLevelAlias: true,
     aliases: ["templates:describe"],
-    args: {
-      template: Args.string({
-        description: "Bundled template ID or local template directory.",
-        ignoreStdin: true,
-      }),
-    },
+    args: { template: templateArg() },
   },
   {
     id: "meta:templates:trust",
@@ -1920,19 +1949,13 @@ const RAW_BUILT_IN_COMMAND_META = [
   {
     id: "meta:templates:validate",
     namespace: "meta",
-    summary: "Check a bundled or local template and its planned files.",
+    summary: "Check a bundled, local, or Git template and its planned files.",
     bootstrap: "plugins",
     topLevelAlias: true,
     aliases: ["templates:validate"],
     strict: false,
     tail: "none",
-    args: {
-      template: Args.string({
-        description: "Bundled template ID or local template directory.",
-        ignoreStdin: true,
-      }),
-      destination: Args.string({ description: "Output directory.", ignoreStdin: true }),
-    },
+    args: { template: templateArg(), destination: templateDestinationArg() },
     flags: TEMPLATE_FLAGS,
   },
   {
@@ -1948,7 +1971,7 @@ const RAW_BUILT_IN_COMMAND_META = [
   {
     id: "meta:recipes:validate",
     namespace: "meta",
-    summary: "Validate a recipe and lint the Landofile its default answers generate.",
+    summary: "Validate a recipe and lint generated Landofiles across answer variants.",
     bootstrap: "plugins",
     appIndependent: true,
     topLevelAlias: "recipes:validate",

@@ -50,9 +50,16 @@ export const labeledOutputLine = (label: FramedMetadata, line: string, timestamp
 };
 
 interface Channel {
+  readonly provenance: Provenance;
   readonly frame: FramedMetadata;
   readonly live: LiveChannel;
 }
+
+type Provenance = "native" | "run" | "document";
+
+// Keep the redaction state separate without adding provenance to the wire frames.
+const channelKey = (provenance: Provenance, { _tag, service, source }: FramedMetadata) =>
+  JSON.stringify([provenance, _tag, service, source]);
 
 const earliest = (left: number | undefined, right: number | undefined): number | undefined =>
   left === undefined ? right : right === undefined ? left : Math.min(left, right);
@@ -62,7 +69,10 @@ const earliest = (left: number | undefined, right: number | undefined): number |
  * `finish`; every path that produces output must run it so held construction
  * is released and the timer scope is closed.
  */
-export const makeStreamFrameSink = Effect.fnUntraced(function* (format: CommandResultFormat) {
+export const makeStreamFrameSink = Effect.fnUntraced(function* (
+  format: CommandResultFormat,
+  deliver: (body: Effect.Effect<void>) => Effect.Effect<void> = (body) => body,
+) {
   const renderer = yield* Renderer;
   const redaction = yield* RedactionService;
   const sourceEnv = (yield* RendererHost)?.env ?? process.env;
@@ -94,7 +104,7 @@ export const makeStreamFrameSink = Effect.fnUntraced(function* (format: CommandR
     ...(frame.source === undefined ? {} : { source: redactor.redactString(frame.source) }),
   });
 
-  const newChannel = (frame: StreamFrameSinkFrame): Channel => {
+  const newChannel = (provenance: Provenance, frame: StreamFrameSinkFrame): Channel => {
     const common = { payloadValues: values, timeBound };
     let live: LiveChannel;
     if (frame.kind === "record") {
@@ -111,7 +121,7 @@ export const makeStreamFrameSink = Effect.fnUntraced(function* (format: CommandR
       // Interactive text output stays a raw value-only passthrough.
       live = createLiveChannel({ kind: "bytes", redactor: bodyRedactor, raw: true, ...common });
     }
-    return { frame: metadataFor(frame), live };
+    return { provenance, frame: metadataFor(frame), live };
   };
 
   const encodeFrame = (channel: Channel, chunk: string) => {
@@ -170,7 +180,8 @@ export const makeStreamFrameSink = Effect.fnUntraced(function* (format: CommandR
   });
 
   const delay = makeLiveHoldTimer({
-    lock,
+    // Wait for the terminal before locking channel state: prompt barriers use the same channel lock.
+    lock: { withPermits: (permits) => (body) => deliver(lock.withPermits(permits)(body)) },
     scope: timerScope,
     refreshNow,
     now: () => nowMs,
@@ -198,9 +209,9 @@ export const makeStreamFrameSink = Effect.fnUntraced(function* (format: CommandR
     return effect.pipe(Effect.ensuring(Effect.suspend(() => delay.interrupt(state.stale))));
   };
 
-  const handleFrame = Effect.fnUntraced(function* (frame: StreamFrameSinkFrame) {
+  const handleFrame = Effect.fnUntraced(function* (provenance: Provenance, frame: StreamFrameSinkFrame) {
     if (format === "yaml") return;
-    const key = JSON.stringify([frame._tag, frame.service, frame.source]);
+    const key = channelKey(provenance, frame);
     const existing = channels.get(key);
     if (existing !== undefined && existing.live.kind !== frame.kind) {
       yield* endChannel(existing);
@@ -208,7 +219,7 @@ export const makeStreamFrameSink = Effect.fnUntraced(function* (format: CommandR
     }
     let channel = channels.get(key);
     if (channel === undefined) {
-      channel = newChannel(frame);
+      channel = newChannel(provenance, frame);
       channels.set(key, channel);
     }
     if (frame.kind === "record") {
@@ -223,12 +234,15 @@ export const makeStreamFrameSink = Effect.fnUntraced(function* (format: CommandR
     yield* drain(channel);
   });
 
-  const emit = Effect.fnUntraced(function* (frame: StreamFrameSinkFrame): Effect.fn.Return<void> {
+  const emit = Effect.fnUntraced(function* (
+    provenance: Provenance,
+    frame: StreamFrameSinkFrame,
+  ): Effect.fn.Return<void> {
     yield* serialized(
       Effect.gen(function* () {
         yield* refreshNow;
         if (finished) return yield* Effect.die(new Error("Command output is already finished."));
-        yield* handleFrame(frame);
+        yield* handleFrame(provenance, frame);
       }),
     );
   });
@@ -253,7 +267,34 @@ export const makeStreamFrameSink = Effect.fnUntraced(function* (format: CommandR
       );
   });
 
-  return { sink: StreamFrameSink.of({ emit }), finish };
+  const sinkFor = (provenance: Provenance) =>
+    StreamFrameSink.of({ emit: (frame) => emit(provenance, frame) });
+  return {
+    sink: sinkFor("native"),
+    discardNativeTail: serialized(
+      Effect.sync(() => {
+        // The missing suffix may have completed a held value. Do not flush it at finish.
+        for (const [key, channel] of channels) if (channel.provenance === "native") channels.delete(key);
+      }),
+    ),
+    runOutput: {
+      payload: {
+        ...sinkFor("run"),
+        barrier: (_tag: FramedMetadata["_tag"]) =>
+          serialized(
+            Effect.gen(function* () {
+              const channel = channels.get(channelKey("run", { _tag }));
+              if (channel?.live.kind !== "bytes") return;
+              yield* refreshNow;
+              yield* writeRaw(channel, channel.live.barrier());
+              yield* drain(channel);
+            }),
+          ),
+      },
+      document: sinkFor("document"),
+    },
+    finish: () => deliver(finish()),
+  };
 });
 
 export const layerStreamFrameSink = (format: CommandResultFormat) =>

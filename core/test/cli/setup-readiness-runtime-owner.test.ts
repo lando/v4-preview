@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { RedactionService, makeRedactionOwner } from "@lando/redaction/service";
@@ -77,3 +77,24 @@ test("readiness read applies late runtime registrations to previously persisted 
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test.skipIf(process.platform === "win32")(
+  "writing readiness creates a fresh root without group or other write under a permissive umask",
+  async () => {
+    const scratch = await mkdtemp(join(tmpdir(), "lando-readiness-mode-"));
+    const dataParent = join(scratch, "data");
+    const root = join(dataParent, "fresh");
+    const previousUmask = process.umask(0o002);
+    try {
+      await Effect.runPromise(writeSetupReadiness(root, "podman", { status: "ready", steps: [] }));
+      for (const directory of [dataParent, root, join(root, "setup")]) {
+        const info = await stat(directory);
+        expect(info.isDirectory()).toBe(true);
+        expect(info.mode & 0o022).toBe(0);
+      }
+    } finally {
+      process.umask(previousUmask);
+      await rm(scratch, { recursive: true, force: true });
+    }
+  },
+);

@@ -179,12 +179,11 @@ test("resolve preserves the returned object", () => {
 });
 
 test.each([10, 20, 30])(
-  "TCP healthcheck preserves the target and timing at %i seconds",
+  "TCP healthcheck preserves the target and timing at %d seconds",
   (startPeriodSeconds) => {
     // Given
     const expected = {
-      kind: "command" as const,
-      command: ["sh", "-c", expect.any(String), "lando-probe"],
+      kind: "tcp" as const,
       target: { port: 8080, transport: "tcp" as const, names: [], primary: false },
       intervalSeconds: 10,
       timeoutSeconds: 5,

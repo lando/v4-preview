@@ -30,7 +30,7 @@ describe("export compression level input", () => {
     ["-", 10, "gzip --compression-level must be between 0 and 9.", "gzip"],
     ["-", 0, "zstd --compression-level must be between 1 and 22.", "zstd"],
   ] as const)(
-    "rejects %s level %s before any execution",
+    "rejects %s level %p before any execution",
     async (file, compressionLevel, message, compression) => {
       // Given
       const harness = makeSqlTestDeps({ password: "secret" });
@@ -71,7 +71,7 @@ describe("export compression level input", () => {
     ["dump.sql.zst", 1, undefined],
     ["dump.sql.zst", 22, undefined],
     [undefined, 0, undefined],
-  ] as const)("accepts %s level %s at the input boundary", async (file, compressionLevel) => {
+  ] as const)("accepts %s level %p at the input boundary", async (file, compressionLevel) => {
     // Given
     const input = {
       action: "export",

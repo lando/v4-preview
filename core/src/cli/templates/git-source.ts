@@ -1,23 +1,20 @@
 import { lstat, readdir } from "node:fs/promises";
 import { join } from "node:path";
+import { templateRunnableDigest } from "@lando/engine/templates/consent-policy";
 import { LANDOFILE_BASENAMES } from "@lando/landofile/traversal-policy";
-import {
-  TemplateManifestError,
-  compileTemplateDeclarations,
-  parseTemplateSource,
-} from "@lando/scaffold/template";
+import { compileTemplateDeclarations, parseTemplateSource } from "@lando/scaffold/template";
 import { mapFailures } from "@lando/sdk/command-result";
-import { TemplateQuestion, type TemplateRenderContext } from "@lando/sdk/schema";
-import { landoTemplateEngine } from "@lando/sdk/template";
-import { type SourceSession, displaySource } from "@lando/source-acquisition";
+import { TemplateManifestError, TemplateSourceError } from "@lando/sdk/errors";
+import { TemplateQuestion, type ValidationIssue, formatValidationIssueLine } from "@lando/sdk/schema";
+import { type SourceAcquisitionError, type SourceSession, displaySource } from "@lando/source-acquisition";
 import { parseGitLocator } from "@lando/source-acquisition/locator";
 import { Effect, Result, Schema } from "effect";
 import { readAuxiliaryScaffoldContent } from "../../recipes/init-pipeline/files";
-import { TemplateSourceError, policy } from "./files";
-import { checkDistinctOutputs, planFileOutput } from "./plan";
+import { type AdmittedFile, type RemoteTemplate, policy } from "./files";
+import { checkDistinctOutputs } from "./plan";
 
 const label = Schema.NonEmptyString.check(Schema.isPattern(/^[^\p{Cc}\p{Cf}]+$/u));
-export const GitTemplateQuestion = Schema.Struct({
+const GitTemplateQuestion = Schema.Struct({
   name: Schema.String.check(
     Schema.isPattern(/^(?!__proto__$|prototype$|constructor$)[a-zA-Z][a-zA-Z0-9_]*$/u),
   ),
@@ -26,10 +23,10 @@ export const GitTemplateQuestion = Schema.Struct({
   default: Schema.optionalKey(label.check(Schema.isPattern(/^(?!.*\{\{)/u))),
   flag: TemplateQuestion.fields.flag,
 });
-const manifestError = (issue: string, others: readonly string[] = []) =>
+const manifestError = (issue: string, issues: readonly ValidationIssue[] = [{ path: [], message: issue }]) =>
   new TemplateManifestError({
     message: `Invalid Git template: ${issue}`,
-    issues: [issue, ...others],
+    issues,
     remediation:
       "Use template.yml, a nonempty files/ directory, and only text questions and a files: {} step.",
   });
@@ -41,8 +38,10 @@ const compileGitManifest = Effect.fnUntraced(function* (bytes: Uint8Array) {
   });
   const parsed = parseTemplateSource(text);
   if (Result.isFailure(parsed)) {
-    const [first, ...others] = parsed.failure.issues;
-    return yield* manifestError(first ?? "Expected valid template declarations.", others);
+    const [first] = parsed.failure.issues;
+    return yield* first === undefined
+      ? manifestError("Expected valid template declarations.")
+      : manifestError(formatValidationIssueLine(first), parsed.failure.issues);
   }
   const { id, title, description, version, target, questions = [], steps = [], ...other } = parsed.success;
   if (Object.keys(other).length !== 0 || target === "existing" || !Schema.is(label)(title))
@@ -65,10 +64,13 @@ const compileGitManifest = Effect.fnUntraced(function* (bytes: Uint8Array) {
     return yield* manifestError("Expected at most one unadorned files: {} step.");
   const compiled = compileTemplateDeclarations(parsed.success, true);
   if (Result.isFailure(compiled)) {
-    const [first, ...others] = compiled.failure.issues;
-    return yield* manifestError(first ?? "Expected supported template declarations.", others);
+    const [first] = compiled.failure.issues;
+    return yield* first === undefined
+      ? manifestError("Expected supported template declarations.")
+      : manifestError(formatValidationIssueLine(first), compiled.failure.issues);
   }
-  return {
+  // Stored approvals and reviewed-index pins hash this projection; never hash the compile result.
+  const projection = {
     id,
     title,
     description,
@@ -77,6 +79,7 @@ const compileGitManifest = Effect.fnUntraced(function* (bytes: Uint8Array) {
     questions,
     steps: compiled.success.steps,
   };
+  return { source: compiled.success, runnableDigest: templateRunnableDigest(projection) };
 });
 
 const portable = (segment: string) =>
@@ -107,12 +110,6 @@ const readFile = (root: string, src: string) =>
     Effect.map((content) => (typeof content === "string" ? new TextEncoder().encode(content) : content)),
   );
 
-interface TemplateFile {
-  readonly path: string;
-  readonly rendered: boolean;
-  readonly source: string;
-}
-
 /** Walk only real directories. Every subsequent open rechecks containment from the acquisition root. */
 export const inspectTemplate = Effect.fn("Template.inspect")(function* (root: string, subdir?: string) {
   const segments = subdir?.split("/") ?? [];
@@ -126,7 +123,7 @@ export const inspectTemplate = Effect.fn("Template.inspect")(function* (root: st
     });
     if (!stat.isDirectory()) return yield* policy("Git template subdirectory");
   }
-  const inventory: TemplateFile[] = [];
+  const inventory: AdmittedFile[] = [];
   const pending = [""];
   let manifest: string | undefined;
   while (pending.length) {
@@ -149,21 +146,58 @@ export const inspectTemplate = Effect.fn("Template.inspect")(function* (root: st
       const rendered = name.endsWith(".tmpl");
       const path = rendered ? name.slice(0, -".tmpl".length) : name;
       if (!outputPath(path) || name.endsWith(".mustache")) return yield* policy("Git template output");
-      inventory.push({ source, path, rendered });
+      inventory.push({ path, rendered, read: readFile(root, source) });
     }
   }
   if (manifest === undefined) return yield* manifestError("Missing template.yml.");
-  const template = yield* compileGitManifest(yield* readFile(root, manifest));
+  const { source, runnableDigest } = yield* compileGitManifest(yield* readFile(root, manifest));
   if (!inventory.length) return yield* manifestError("Expected at least one file in files/.");
   inventory.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
   yield* checkDistinctOutputs(inventory.map(({ path }) => path));
-  return { template, inventory };
+  return {
+    source,
+    files: inventory,
+    renderError: (error: TemplateManifestError) =>
+      manifestError(error.issues.map((issue) => issue.message).join(" "), error.issues),
+    runnableDigest,
+  };
 });
 
-export const acquireTemplate = Effect.fn("Template.acquire")(function* (
+export const templateSourceFailure = (error: SourceAcquisitionError): TemplateSourceError => {
+  let kind: TemplateSourceError["kind"];
+  switch (error.kind) {
+    case "invalid-locator":
+    case "missing-executable":
+    case "not-found":
+    case "version-not-found":
+    case "auth":
+    case "fetch-failed":
+    case "integrity-mismatch":
+    case "offline-miss":
+    case "cache":
+      kind = error.kind;
+      break;
+    case "integrity-missing":
+    case "checksum-mismatch":
+      kind = "integrity-mismatch";
+      break;
+    case "extract-failed":
+      kind = "fetch-failed";
+      break;
+    default:
+      kind = error.kind satisfies never;
+  }
+  return new TemplateSourceError({
+    kind,
+    message: "Could not acquire the Git template.",
+    remediation: displaySource(error.remediation),
+  });
+};
+
+export const acquireGitTemplate = Effect.fn("Template.acquireGit")(function* (
   session: SourceSession,
   locator: string,
-) {
+): Effect.fn.Return<RemoteTemplate, Effect.Error<ReturnType<typeof inspectTemplate>> | TemplateSourceError> {
   const git = parseGitLocator(locator);
   if (!git) {
     return yield* new TemplateSourceError({
@@ -173,41 +207,17 @@ export const acquireTemplate = Effect.fn("Template.acquire")(function* (
     });
   }
   const { url, ref, subdir } = git;
-  const snapshot = yield* session.acquireGit({ url, ...(ref === undefined ? {} : { ref }) }).pipe(
-    mapFailures(
-      (error) =>
-        new TemplateSourceError({
-          kind: error.kind,
-          message: "Could not acquire the Git template.",
-          remediation: "Check the repository URL, Git access, and ref, then retry.",
-        }),
-    ),
-  );
-  const source = {
-    kind: "git" as const,
-    url: displaySource(url),
-    commit: snapshot.pin.commit,
-    ...(subdir === undefined ? {} : { subdir }),
+  const snapshot = yield* session
+    .acquireGit({ url, ...(ref === undefined ? {} : { ref }) })
+    .pipe(mapFailures(templateSourceFailure));
+  return {
+    kind: "remote",
+    provenance: {
+      kind: "git",
+      url: displaySource(url),
+      commit: snapshot.pin.commit,
+      ...(subdir === undefined ? {} : { subdir }),
+    },
+    ...(yield* inspectTemplate(snapshot.root, subdir)),
   };
-  return { source, root: snapshot.root, ...(yield* inspectTemplate(snapshot.root, subdir)) };
-});
-
-export const prepareTemplateFiles = Effect.fn("Template.prepareFiles")(function* (
-  root: string,
-  inventory: readonly TemplateFile[],
-  vars: NonNullable<TemplateRenderContext["vars"]>,
-) {
-  return yield* Effect.forEach(
-    inventory,
-    Effect.fnUntraced(function* ({ source, path, rendered }: TemplateFile) {
-      const bytes = yield* readFile(root, source);
-      return yield* planFileOutput(
-        path,
-        { path, bytes },
-        vars,
-        rendered ? landoTemplateEngine : undefined,
-        (error) => manifestError(error.issues.join(" ")),
-      );
-    }),
-  );
 });

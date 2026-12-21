@@ -16,7 +16,6 @@ import {
   resolveProviderSelection,
 } from "@lando/engine/providers/precedence";
 import { GlobalConfigSources } from "@lando/engine/services/config";
-import { planGitGlobalIgnore } from "@lando/engine/services/git-global-ignore";
 import { RedactionService } from "@lando/redaction/service";
 import { mapFailures } from "@lando/sdk/command-result";
 import { AppPlacementError } from "@lando/sdk/errors";
@@ -36,6 +35,7 @@ import { CliInvocation } from "../../../runtime/invocation-context";
 import { validateSetupNetworkTrust } from "../setup-network-trust";
 import { runCaSetupStep } from "./setup-ca-step";
 import { planSetupDryRun } from "./setup-dry-run";
+import { runGitIgnoreSetupStep } from "./setup-git-ignore-step";
 import { approveSetupHostChanges, planSetupHostChanges } from "./setup-host-changes";
 import {
   type SetupResult,
@@ -45,7 +45,12 @@ import {
   inputProviderFlag,
   sourceInstallDir,
 } from "./setup-inputs";
-import { applyLandoRootsRepair, planLandoRootsRepair } from "./setup-lando-roots";
+import {
+  applyLandoRootsPrivacy,
+  applyLandoRootsRepair,
+  planLandoRootsPrivacy,
+  planLandoRootsRepair,
+} from "./setup-lando-roots";
 import { makeRunPrivilege } from "./setup-privilege";
 import {
   SYSTEM_RUNTIME_PROVIDERS,
@@ -99,6 +104,7 @@ export const runSetupOperation: (
   // A dry run writes nothing, not even the readiness record.
   const dryRun = inputBooleanFlag(input, "dry-run");
   const rootRepair = yield* planLandoRootsRepair();
+  const rootPrivacy = yield* planLandoRootsPrivacy(rootRepair);
   const redaction = yield* Effect.serviceOption(RedactionService);
   const recorder = makeSetupReadinessRecorder(
     dryRun ? undefined : userDataRoot,
@@ -161,6 +167,7 @@ export const runSetupOperation: (
       privilege: Option.getOrUndefined(hostPrivilege),
       recorder,
       rootRepair: rootRepair?.proposal,
+      rootPrivacy: rootPrivacy?.proposal,
       interaction,
     });
   }
@@ -187,11 +194,15 @@ export const runSetupOperation: (
     privilege,
     recorder,
     rootRepair: rootRepair?.proposal,
+    rootPrivacy: rootPrivacy?.proposal,
   }).pipe(withHostProvider);
   const hostChanges = yield* approveSetupHostChanges({ plan, input, interaction, privilege, recorder });
   if (rootRepair !== undefined) {
     yield* applyLandoRootsRepair(hostChanges.applier, rootRepair);
     yield* startRecorder;
+  }
+  if (rootPrivacy !== undefined) {
+    yield* applyLandoRootsPrivacy(hostChanges.applier, rootPrivacy, recorder);
   }
 
   yield* runProviderSetupStep({
@@ -229,8 +240,7 @@ export const runSetupOperation: (
 
   if (userDataRoot !== undefined) {
     yield* runShellProfileSetupStep(input, userDataRoot, recorder);
-    const git = yield* planGitGlobalIgnore({ env: (yield* CliInvocation).env, userDataRoot });
-    if (git.status === "inspected" && git.install) yield* git.install;
+    yield* runGitIgnoreSetupStep((yield* CliInvocation).env, userDataRoot);
   }
 
   const fileSyncStatus = yield* runFileSyncSetupStep({

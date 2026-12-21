@@ -225,7 +225,9 @@ elevationSuite("lando root-ownership repair", scenarios, (_variant, runs) => {
 
   test("doctor --fix in a terminal reports the root-owned entries recovered", () => {
     const report = decodeDoctorReport(runs.printedEnvelope("doctor-fix").result);
-    const checks = report.checks.filter(({ section }) => section === "lando-roots");
+    const checks = report.checks.filter(
+      ({ section, name }) => section === "lando-roots" && name === "root-owned-entries",
+    );
     expect(checks.map(({ status, context }) => ({ status, fixOutcome: context.fixOutcome }))).toEqual([
       { status: "pass", fixOutcome: "recovered" },
     ]);
@@ -234,7 +236,9 @@ elevationSuite("lando root-ownership repair", scenarios, (_variant, runs) => {
   test("doctor --fix without a terminal changes nothing and reports skipped-manual with the command to run", () => {
     const { run, envelope } = runs.detached("doctor-no-terminal");
     const { file } = layout("doctor-no-terminal");
-    const check = decodeDoctorReport(envelope.result).checks.find(({ section }) => section === "lando-roots");
+    const check = decodeDoctorReport(envelope.result).checks.find(
+      ({ section, name }) => section === "lando-roots" && name === "root-owned-entries",
+    );
     expect(check?.status, run.stdout).toBe("fail");
     expect(check?.context.fixOutcome).toBe("skipped-manual");
     expect(check?.solutions.some(({ command }) => command?.includes(file) === true)).toBe(true);

@@ -16,7 +16,7 @@ import { GuideFrontmatter } from "../../src/docs/guide-frontmatter.ts";
 
 describe("authoring JSON Schema publication", () => {
   test.each([Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY])(
-    "preserves non-JSON runtime numbers in non-environment maps: %s",
+    "preserves non-JSON runtime numbers in non-environment maps: %p",
     (value) => {
       // Given values accepted by the runtime number schema but not representable as JSON numbers.
       const input = { sysctls: { key: value }, labels: { key: value } };
@@ -28,7 +28,7 @@ describe("authoring JSON Schema publication", () => {
     },
   );
   test.each([Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY])(
-    "rejects non-finite environment scalars: %s",
+    "rejects non-finite environment scalars: %p",
     (value) => {
       // Given a numeric environment value outside the finite scalar contract.
       const input = { environment: { KEY: value } };

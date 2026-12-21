@@ -1,15 +1,6 @@
 import { canonicalJson, sha256Hex } from "@lando/sdk/digest";
+import type { TemplateConsentVia } from "@lando/sdk/schema";
 import { Schema } from "effect";
-
-export const TemplateConsentVia = Schema.Literals([
-  "exempt",
-  "stored",
-  "yes",
-  "trust",
-  "trust-once",
-  "review",
-]);
-export type TemplateConsentVia = typeof TemplateConsentVia.Type;
 
 export const templateRunnableDigest = (template: unknown): string => sha256Hex(canonicalJson(template));
 

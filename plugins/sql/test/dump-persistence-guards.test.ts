@@ -57,7 +57,7 @@ test("compression preserves a non-regular destination diagnosis and the director
 
 for (const flow of ["compression", "import"] as const) {
   test.each([0, -1, Number.NaN, Number.MAX_SAFE_INTEGER])(
-    `${flow} preserves an invalid write count %s and cleans temporary files`,
+    `${flow} preserves an invalid write count %p and cleans temporary files`,
     async (bytesWritten) => {
       const source = join(root, "source.sql");
       const destination = join(root, "destination");

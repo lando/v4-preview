@@ -32,6 +32,7 @@ const servicePlanFixture: typeof ServicePlan.Encoded = {
   type: "node",
   provider: "lando",
   environment: { NODE_ENV: "development" },
+  processUser: { source: "image" },
   mounts: [
     {
       type: "bind",
@@ -59,6 +60,19 @@ const servicePlanFixture: typeof ServicePlan.Encoded = {
   },
   extensions: {},
 };
+
+test.each([
+  { source: "project-user", user: "1000:1000" },
+  { source: "user", user: "root" },
+  { source: "image" },
+] as const)("ServicePlan requires and round trips processUser %j", (processUser) => {
+  const plan = { ...servicePlanFixture, processUser };
+  expect(Schema.encodeSync(ServicePlan)(Schema.decodeUnknownSync(ServicePlan)(plan)).processUser).toEqual(
+    processUser,
+  );
+  const { processUser: _processUser, ...withoutProcessUser } = plan;
+  expect(Result.isFailure(Schema.decodeUnknownResult(ServicePlan)(withoutProcessUser))).toBe(true);
+});
 
 const appPlanFixture: typeof AppPlan.Encoded = {
   id: "myapp",

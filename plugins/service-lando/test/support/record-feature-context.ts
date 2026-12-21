@@ -39,6 +39,7 @@ export const recordFeatureContext = (
     setArtifact: record("setArtifact"),
     setUser: record("setUser"),
     setWorkingDirectory: record("setWorkingDirectory"),
+    setDocumentRoot: record("setDocumentRoot"),
   };
   return { ctx, calls };
 };

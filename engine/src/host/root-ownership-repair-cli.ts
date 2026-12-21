@@ -7,8 +7,9 @@
  */
 import * as fs from "node:fs";
 
+import { writeAccessVerdict } from "@lando/paths/private-write";
+
 import { homeOfUid } from "./account-home.ts";
-import { writeAccessIsPrivate } from "./private-group.ts";
 import {
   type Refusal,
   type RepairHost,
@@ -28,7 +29,7 @@ const systemRepairHost = (): RepairHost => ({
   now: () => performance.now(),
   // The account database the planner asked too; never a user-controlled HOME or sudo environment.
   homeOf: (uid) => homeOfUid(uid),
-  writeAccessIsPrivate,
+  writeAccessVerdict,
   lstatSync: (path) => fs.lstatSync(path, { bigint: true }),
   fstatSync: (fd) => fs.fstatSync(fd, { bigint: true }),
   statfsSync: fs.statfsSync,

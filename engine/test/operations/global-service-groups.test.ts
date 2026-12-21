@@ -445,6 +445,7 @@ describe("global service groups", () => {
       makeServicePlanFixture({
         ...service(name),
         user: "nobody",
+        processUser: { source: "user", user: "nobody" },
         endpoints: [{ kind: "internal", protocol: "http", port: 80 }],
       });
     const plan = planWith([lowPort("first"), lowPort("second")]);

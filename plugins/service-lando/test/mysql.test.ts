@@ -11,13 +11,14 @@ import {
 } from "../src/services/mysql.ts";
 import { composeServicePlan } from "./support/compose-harness.ts";
 import { nativeListenPortSuite } from "./support/listen-port.ts";
+import { planMysqlApp } from "./support/mysql-planner.ts";
 
 nativeListenPortSuite({
   serviceType: mysqlServiceType,
   variable: "MYSQL_TCP_PORT",
   defaultPort: 3306,
   serverCommand: "mysqld",
-  idleCommand: ["mysqld", `--socket=${MYSQL_CATALOG_SOCKET}`],
+  idleCommand: ["mysqld", `--socket=${MYSQL_CATALOG_SOCKET}`, "--skip-log-bin"],
   reservedPorts: [33060],
 });
 
@@ -182,7 +183,7 @@ describe("mysql ServiceType", () => {
     });
   });
 
-  test("mounts config.server read-only and pins the default port without changing entrypoint", async () => {
+  test("mounts config.server read-only and leaves its server flags, including binary logging, to the file", async () => {
     const baseline = await planMysqlService({ type: "mysql" });
     const plan = await planMysqlService({
       type: "mysql",
@@ -209,8 +210,29 @@ describe("mysql ServiceType", () => {
     const plan = await planMysqlService({ type: "mysql" });
 
     expect(plan.mounts.filter((mount) => mount.type !== "volume")).toEqual([]);
-    expect(plan.command).toEqual(["mysqld", "--socket=/var/run/mysqld/mysqld.sock"]);
+    expect(plan.command).toEqual(["mysqld", "--socket=/var/run/mysqld/mysqld.sock", "--skip-log-bin"]);
     expect(plan.entrypoint).toBeUndefined();
+  });
+
+  test("leaves binary logging flags to config.server and lets later extraArgs override the default", async () => {
+    const db = ServiceName.make("db");
+    const defaultPlan = await planMysqlApp({ [db]: { type: "mysql:8.4" } });
+    expect(defaultPlan.services[db]?.command).toEqual([
+      "mysqld",
+      `--socket=${MYSQL_CATALOG_SOCKET}`,
+      "--skip-log-bin",
+    ]);
+
+    const extraArgsPlan = await planMysqlApp({
+      [db]: { type: "mysql", extraArgs: ["--log-bin"] },
+    });
+    expect(extraArgsPlan.services[db]?.command).toEqual([
+      "mysqld",
+      "--port=3306",
+      `--socket=${MYSQL_CATALOG_SOCKET}`,
+      "--skip-log-bin",
+      "--log-bin",
+    ]);
   });
 
   test("a password-only creds block keeps the default user and database", async () => {

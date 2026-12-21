@@ -605,7 +605,7 @@ describe("meta:plugin:build command", () => {
     },
   );
 
-  test.each([0, 7])("reports cleanup failure after declaration exit %i", async (exitCode) => {
+  test.each([0, 7])("reports cleanup failure after declaration exit %d", async (exitCode) => {
     await writePlugin(root);
     let configPath = "";
     const exit = await Effect.runPromiseExit(

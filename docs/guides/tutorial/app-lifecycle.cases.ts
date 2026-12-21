@@ -1,6 +1,6 @@
 import { expect } from "bun:test";
 import { ok } from "node:assert/strict";
-import { mkdtemp, readdir, stat } from "node:fs/promises";
+import { chmod, mkdtemp, readdir, realpath, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { Duration, Effect, Schema } from "effect";
 import type { GuideCase } from "../../../scripts/guides/guide-case.ts";
@@ -87,6 +87,29 @@ export const cases: readonly GuideCase[] = [
         const stopped = yield* report("lando info --web", 0);
         expect(stopped.html).not.toContain("status.lndo.site");
         expect(stopped.html).toContain("lando start --web");
+      }),
+  },
+  {
+    id: "web-refused-storage",
+    reason: "A cache other users can write keeps the terminal output and names the directory and the fix.",
+    tags: ["cli", "lifecycle"],
+    layer: "scenario",
+    platforms: ["darwin", "linux"],
+    run: (context) =>
+      Effect.gen(function* () {
+        yield* context.fixtures.use("app-lifecycle-demo");
+        const cache = yield* Effect.promise(() => mkdtemp(join(context.testDir, "cache-")));
+        const env = { LANDO_USER_CACHE_ROOT: cache };
+        const plain = yield* context.runCli("lando info", { env });
+        expect(plain.exitCode, plain.stderr).toBe(0);
+        yield* Effect.promise(() => chmod(cache, 0o777));
+        const refused = yield* context.runCli("lando info --web", { env });
+        expect(refused.exitCode, refused.stderr).toBe(0);
+        expect(refused.stdout).toBe(plain.stdout);
+        const canonical = yield* Effect.promise(() => realpath(cache));
+        expect(refused.stderr).toContain(`chmod o-w '${canonical}'`);
+        expect(refused.stderr).not.toContain("Could not save the web report.");
+        expect(yield* reports(cache)).toEqual([]);
       }),
   },
   {

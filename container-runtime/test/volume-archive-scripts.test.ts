@@ -160,7 +160,7 @@ describe("volume archive publication", () => {
 });
 
 test.each([0, 1, 2])(
-  "resumes publication after %i evacuated entries without moving installed data",
+  "resumes publication after %d evacuated entries without moving installed data",
   async (evacuated) => {
     await withRoot(async (root) => {
       const oldNames = ["old-1.txt", "old-2.txt", "old-3.txt"];
@@ -190,7 +190,7 @@ test.each([0, 1, 2])(
 );
 
 test.each([1, 2])(
-  "resumes installation after %i installed entries without evacuating them again",
+  "resumes installation after %d installed entries without evacuating them again",
   async (installed) => {
     await withRoot(async (root) => {
       await mkdir(join(root, replacedName));

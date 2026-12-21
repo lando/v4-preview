@@ -10,7 +10,7 @@ import type { ServiceBuildStepIntent, ServiceMountIntent, ServiceTypeResolution 
 import { Predicate } from "effect";
 
 import type { AppFeatureServiceDraft } from "../services/app-feature.ts";
-import type { DraftServicePlan } from "../services/draft.ts";
+import type { DraftServicePlan, PreFinalizationServicePlan } from "../services/draft.ts";
 import { pickDraftOptionalServicePlanFields, sortRecord } from "../services/draft.ts";
 import { readStorageOwnership } from "../services/storage-ownership.ts";
 
@@ -108,7 +108,7 @@ export const toAppFeatureDraft = ({
   primary,
 }: {
   readonly name: string;
-  readonly servicePlan: ServicePlan;
+  readonly servicePlan: PreFinalizationServicePlan;
   readonly serviceResolution: ServiceTypeResolution;
   readonly featureIds: ReadonlyArray<string>;
   readonly primary: boolean;
@@ -184,7 +184,7 @@ export const servicePlanFromDraft = (
   routes: ServicePlan["routes"],
   metadata: ServicePlan["metadata"],
   extensions: ServicePlan["extensions"],
-): ServicePlan => ({
+): PreFinalizationServicePlan => ({
   name: draft.name,
   type: draft.type,
   provider: draft.provider,

@@ -8,13 +8,17 @@ import {
   managedPodmanScopeArgv,
   managedPodmanScopeLauncherEnv,
 } from "@lando/container-runtime/podman/managed-invocation";
-import { prepareManagedRuntimeDir } from "@lando/container-runtime/podman/managed-runtime-dir";
+import {
+  type ManagedRuntimeDirPreparation,
+  prepareManagedRuntimeDir,
+} from "@lando/container-runtime/podman/managed-runtime-dir";
 import { readProcessDescendant } from "@lando/container-runtime/podman/managed-status-io";
 import { redactDetails, standaloneSecretsRedactor } from "@lando/container-runtime/redact";
 import { mapFailures } from "@lando/sdk/command-result";
 import { ProviderUnavailableError } from "@lando/sdk/errors";
 import { Effect } from "effect";
 import type { PodmanServiceSpec } from "./podman-service-args.ts";
+import { isXdgRuntimeDirFailure } from "./rootless-preflight.ts";
 
 const hostSecretsRedactor = () => standaloneSecretsRedactor({ ...process.env });
 
@@ -61,13 +65,22 @@ const stderrFromCause = (cause: unknown): string | undefined => {
 
 export class RuntimeLaunchError extends ProviderUnavailableError {
   constructor(message: string, cause?: unknown, stderr?: string) {
+    const runtimeDirFailure = isXdgRuntimeDirFailure(cause) ? cause : undefined;
+    const failureDetails = runtimeDirFailure?.details;
+    const launchStderr = stderr ?? stderrFromCause(cause);
     super({
       providerId: "lando",
       operation: "setup",
       message,
-      remediation: launchRemediation,
+      remediation: runtimeDirFailure?.remediation ?? launchRemediation,
       cause,
-      details: redactDetails({ stderr: stderr ?? stderrFromCause(cause) }, hostSecretsRedactor()),
+      details: redactDetails(
+        {
+          ...(failureDetails ?? {}),
+          ...(launchStderr === undefined ? {} : { stderr: launchStderr }),
+        },
+        hostSecretsRedactor(),
+      ),
     });
   }
 
@@ -97,6 +110,8 @@ export interface PodmanServiceRunner {
   readonly launch: (
     spec: PodmanServiceSpec,
     scope?: PodmanServiceScope,
+    /** The base resolution ensure already chose; preparation must not resolve another base. */
+    resolvedPrivateRuntimeDir?: ManagedRuntimeDirPreparation,
   ) => Effect.Effect<number, RuntimeLaunchError>;
   readonly isAlive: (pid: number) => Effect.Effect<boolean>;
   readonly isServiceProcess?: (pid: number, spec: PodmanServiceSpec) => Effect.Effect<boolean>;
@@ -228,28 +243,36 @@ export const makeSystemPodmanServiceRunner = (
   spawn: PodmanServiceSpawn = defaultPodmanServiceSpawn,
   prepare: (
     runtimeDir: string,
-    resolved: { readonly privateRuntimeDir: string | undefined },
+    resolved: ManagedRuntimeDirPreparation,
   ) => Effect.Effect<string, ProviderUnavailableError> = (runtimeDir, resolved) =>
     prepareManagedRuntimeDir(runtimeDir, {}, resolved),
   systemdVersion: SystemdVersionReader = defaultSystemdVersion,
+  hostEnv: Readonly<Record<string, string | undefined>> = process.env,
 ): PodmanServiceRunner => {
   const exits = new Map<number, Promise<number>>();
   return {
     launch: Effect.fn("ProviderLando.launchPodmanService")(function* (
       spec: PodmanServiceSpec,
       scope?: PodmanServiceScope,
+      resolvedPrivateRuntimeDir?: ManagedRuntimeDirPreparation,
     ) {
       const runRoot = argvFlagValue(spec.args, "--runroot");
+      const preparation = resolvedPrivateRuntimeDir ?? {
+        privateRuntimeDir: spec.env?.XDG_RUNTIME_DIR,
+      };
       const privateRuntimeDir =
         runRoot === undefined
           ? undefined
-          : yield* prepare(dirname(runRoot), { privateRuntimeDir: spec.env?.XDG_RUNTIME_DIR }).pipe(
+          : yield* prepare(dirname(runRoot), preparation).pipe(
               mapFailures((cause) => new RuntimeLaunchError(cause.message, cause)),
             );
-      const childEnv = managedPodmanChildEnv({
-        ...spec.env,
-        ...(privateRuntimeDir === undefined ? {} : { XDG_RUNTIME_DIR: privateRuntimeDir }),
-      });
+      const childEnv = managedPodmanChildEnv(
+        {
+          ...spec.env,
+          ...(privateRuntimeDir === undefined ? {} : { XDG_RUNTIME_DIR: privateRuntimeDir }),
+        },
+        hostEnv,
+      );
       const podmanArgv = [spec.command, ...spec.args];
       const launch =
         scope === undefined

@@ -69,6 +69,17 @@ export const pluginAdd = Effect.fn("PluginAdd.add")(
     }
     const git = parseGitLocator(options.spec);
     if (
+      options.requiredPackage !== undefined &&
+      (git !== undefined ||
+        options.spec !== options.requiredPackage ||
+        !/^(@[a-z0-9._-]+\/)?[a-z0-9][a-z0-9._-]*$/u.test(options.spec))
+    )
+      return yield* new NotImplementedError({
+        commandId: "meta:plugin:add",
+        message: "A template requirement must name one registry package.",
+        remediation: "Use the standalone plugin command for other sources.",
+      });
+    if (
       git === undefined &&
       (!REGISTRY_NAME_RE.test(options.spec) || options.expectedGitCommit !== undefined)
     ) {
@@ -132,7 +143,12 @@ export const pluginAdd = Effect.fn("PluginAdd.add")(
             options,
           );
         }
-        if (hasPostinstall && options.trust !== true && options.expectedActivation === undefined) {
+        if (
+          hasPostinstall &&
+          options.trust !== true &&
+          options.expectedActivation === undefined &&
+          options.requiredPackage === undefined
+        ) {
           if (trustStoreForRollback.has(trustName)) return "session";
           if (
             persistentStore !== undefined &&
@@ -143,7 +159,17 @@ export const pluginAdd = Effect.fn("PluginAdd.add")(
           }
           return "untrusted";
         }
-        return ensureTrust({ packageName: trustName, manifestName: manifest.name }, options, persistentStore);
+        return ensureTrust(
+          {
+            packageName: trustName,
+            manifestName: manifest.name,
+            ...(options.requiredPackage === undefined
+              ? {}
+              : { requiredVersion: manifest.version, postinstall: hasPostinstall }),
+          },
+          options,
+          persistentStore,
+        );
       },
       catch: (cause) => cause,
     }).pipe(Effect.catch((cause) => (isTrustFailure(cause) ? Effect.fail(cause) : Effect.die(cause))));

@@ -171,7 +171,7 @@ test.each([
 });
 
 test.each([1, 9, 10, 9999, 10000, 59999, 60000, 64999, 65000, 65499, 65500, 65529, 65530, 65535] as const)(
-  "shorthand port %i agrees with PortNumber and the codec",
+  "shorthand port %d agrees with PortNumber and the codec",
   (port) => {
     const wire = `http:${port}`;
     const decoded = roundTripInput(wire);
@@ -180,7 +180,7 @@ test.each([1, 9, 10, 9999, 10000, 59999, 60000, 64999, 65000, 65499, 65500, 6552
   },
 );
 
-test.each([0, 65536] as const)("rejects port boundary %i in both PortNumber and shorthand", (port) => {
+test.each([0, 65536] as const)("rejects port boundary %d in both PortNumber and shorthand", (port) => {
   expect(() => Schema.decodeUnknownSync(sdk.PortNumber)(port)).toThrow();
   expect(() => decodeInput(`http:${port}`)).toThrow();
 });

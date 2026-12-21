@@ -40,7 +40,7 @@ describe("UrlScanner onAttempt", () => {
     [503, "upstream-unreachable", [], "lando-error", 3],
     [503, "upstream-unreachable", [503], "lando-error", 3],
   ] as const)(
-    "classifies status %i marker %s before stopping or retrying",
+    "classifies status %d marker %s before stopping or retrying",
     async (status, routerMarker, okCodes, verdict, count) => {
       const http = requestSequence([
         httpStatus(status, routerMarker === undefined ? {} : { "X-Lando-Router": routerMarker }),

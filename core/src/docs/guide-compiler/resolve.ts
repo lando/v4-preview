@@ -269,6 +269,17 @@ export const resolveGuide = (guide: ParsedGuide): GuideScenarioAst => {
         prop: "faults",
         name: "e2e",
       });
+    if (
+      scenario.projectUserMapping !== undefined &&
+      (scenario.layer ?? guide.frontmatter.defaultLayer) === "e2e"
+    )
+      semanticError(guide, scenario, {
+        code: "guide.scenario.project-user-mapping-e2e",
+        line: scenario.line,
+        component: "Scenario",
+        prop: "projectUserMapping",
+        name: "e2e",
+      });
     validateStepEnv(guide, scenario);
     if ((scenario.layer ?? guide.frontmatter.defaultLayer) !== "e2e") {
       const fetch = scenarioBodySteps(scenario)

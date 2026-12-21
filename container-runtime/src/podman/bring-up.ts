@@ -19,6 +19,7 @@ import {
   type ServiceStartLogTail,
 } from "@lando/sdk/errors";
 import { PostServiceStartEvent, PreServiceStartEvent } from "@lando/sdk/events";
+import { runProbeDetailed } from "@lando/sdk/probe";
 import {
   type AppPlanBase,
   type AppRef,
@@ -52,7 +53,19 @@ import type {
   ProviderError,
   RuntimeProviderShape,
 } from "@lando/sdk/services";
-import { Cause, Context, DateTime, Duration, Effect, Exit, Option, Result, Schema, Stream } from "effect";
+import {
+  Cause,
+  Clock,
+  Context,
+  DateTime,
+  Duration,
+  Effect,
+  Exit,
+  Option,
+  Result,
+  Schema,
+  Stream,
+} from "effect";
 import { serviceProcessIntent } from "../command-supervision.ts";
 import { prepareContainerHelperMounts, wantsServiceEnvironmentSnapshot } from "../container-helper-mount.ts";
 import { removeRuntimeContainer } from "../container-removal.ts";
@@ -88,6 +101,12 @@ import {
 import { validateDockerfileUser } from "../image-build-user.ts";
 import { type ImageConfig, inspectImageConfig } from "../image-config.ts";
 import { isProducedArtifact, producedImageMissing } from "../image-ensure.ts";
+import {
+  type IncarnationSnapshot,
+  compareIncarnations,
+  confirmSameIncarnation,
+  startedAtIsoMillis,
+} from "../incarnation.ts";
 import { PARKED_LABEL, PROVIDER_LABEL, VOLUME_INSTANCE_LABEL } from "../labels.ts";
 import { listenerAuthorityAction, listenerDiagnostic } from "../listener-diagnostic.ts";
 import { observeTcpListener } from "../listener-observation.ts";
@@ -244,6 +263,7 @@ type StartFailure = {
   readonly status: "exited" | "dead" | "not-running";
   readonly exitCode?: number;
   readonly since?: string;
+  readonly restartCount?: number;
 };
 
 /**
@@ -255,6 +275,7 @@ interface StartResult {
   readonly changed: boolean;
   readonly gateBlocked?: true;
   readonly startedIdentity?: string;
+  readonly startedIncarnation?: IncarnationSnapshot;
   readonly dependencyUnavailable?: { readonly reason: DependencyUnavailableReason };
   readonly continuationFailure?: {
     readonly dependency: ServiceName;
@@ -268,11 +289,18 @@ const startFailureOf = (observed: ReturnType<typeof startObservation>): StartFai
   status: observed.status === "exited" || observed.status === "dead" ? observed.status : "not-running",
   ...("exitCode" in observed && observed.exitCode !== undefined ? { exitCode: observed.exitCode } : {}),
   ...("since" in observed && observed.since !== undefined ? { since: observed.since } : {}),
+  ...("restartCount" in observed && observed.restartCount !== undefined
+    ? { restartCount: observed.restartCount }
+    : {}),
 });
 
 /** The incarnation a failed start left behind, when the container exited or died. */
 const startFailureExit = (failure: StartFailure, containerId: string): DependencyExit | undefined => {
-  const incarnation = { containerId, ...(failure.since === undefined ? {} : { since: failure.since }) };
+  const incarnation = {
+    containerId,
+    ...(failure.since === undefined ? {} : { since: failure.since }),
+    ...(failure.restartCount === undefined ? {} : { restartCount: failure.restartCount }),
+  };
   switch (failure.status) {
     case "not-running":
       return undefined;
@@ -1506,7 +1534,12 @@ const startService = Effect.fnUntraced(function* (
 
   return {
     changed,
-    ...(needsIdentity && startedIdentity !== undefined ? { startedIdentity } : {}),
+    ...(needsIdentity && startedIdentity !== undefined
+      ? {
+          startedIdentity,
+          startedIncarnation: observationIncarnation(startedIdentity, observed),
+        }
+      : {}),
   };
 });
 
@@ -1515,17 +1548,56 @@ const verifiedStartId = (deps: BringUpDeps, plan: AppPlanBase, service: ServiceP
     Effect.catchTag("ProviderUnavailableError", () => Effect.succeed(undefined)),
   );
 
-const dependencyExitDetails = (service: string, gate: string, exit: DependencyExit) => ({
-  dependencyExit:
+type RestartProgress = Pick<IncarnationSnapshot, "restartCount" | "startedAtMillis">;
+
+const mergeRestartProgress = (
+  progress: RestartProgress | undefined,
+  next: IncarnationSnapshot,
+): RestartProgress => {
+  const restartCount = next.restartCount ?? progress?.restartCount;
+  const startedAtMillis = next.startedAtMillis ?? progress?.startedAtMillis;
+  return {
+    ...(restartCount === undefined ? {} : { restartCount }),
+    ...(startedAtMillis === undefined ? {} : { startedAtMillis }),
+  };
+};
+
+const progressChanged = (progress: RestartProgress | undefined, next: IncarnationSnapshot): boolean =>
+  progress === undefined ||
+  (next.restartCount !== undefined && next.restartCount !== progress.restartCount) ||
+  (next.startedAtMillis !== undefined && next.startedAtMillis !== progress.startedAtMillis);
+
+const dependencyExitDetails = (service: string, gate: string, exit: DependencyExit) => {
+  const restart = exit.restartCount === undefined ? {} : { restartCount: exit.restartCount };
+  const previous = exit.previousExitCode === undefined ? {} : { previousExitCode: exit.previousExitCode };
+  return {
+    dependencyExit:
+      exit.status === "dead"
+        ? { service, gate, status: exit.status, ...restart, ...previous }
+        : {
+            service,
+            gate,
+            status: exit.status,
+            ...restart,
+            ...(exit.exitCode === undefined ? {} : { exitCode: exit.exitCode }),
+            ...previous,
+          },
+  };
+};
+
+const dependencyExitMessage = (dependency: string, exit: DependencyExit): string => {
+  const description =
     exit.status === "dead"
-      ? { service, gate, status: exit.status }
-      : {
-          service,
-          gate,
-          status: exit.status,
-          ...(exit.exitCode === undefined ? {} : { exitCode: exit.exitCode }),
-        },
-});
+      ? "is dead"
+      : `exited${exit.exitCode === undefined ? "" : ` with code ${exit.exitCode}`}`;
+  const history =
+    exit.restartCount !== undefined && exit.restartCount > 0
+      ? ` after ${exit.restartCount} restart${exit.restartCount === 1 ? "" : "s"}`
+      : "";
+  const previous =
+    exit.previousExitCode === undefined ? "" : ` Its previous exit code was ${exit.previousExitCode}.`;
+  return `Dependency ${dependency} ${description}${history}.${previous} `;
+};
 
 const inspectStartedContainer = Effect.fnUntraced(function* (
   deps: BringUpDeps,
@@ -1566,6 +1638,43 @@ const inspectDependency = (
     ),
   );
 
+const observationIncarnation = (
+  containerId: string,
+  state: ReturnType<typeof startObservation>,
+): IncarnationSnapshot => ({
+  containerId,
+  ...("restartCount" in state && state.restartCount !== undefined
+    ? { restartCount: state.restartCount }
+    : {}),
+  ...("since" in state && typeof state.since === "string"
+    ? (() => {
+        const millis = startedAtIsoMillis(state.since);
+        return millis === undefined ? {} : { startedAtMillis: millis };
+      })()
+    : {}),
+});
+
+const dependencyExitFromState = (
+  state: ReturnType<typeof startObservation>,
+  containerId: string,
+): DependencyExit | undefined => {
+  if (state.status !== "exited" && state.status !== "dead") return undefined;
+  const incarnation = {
+    containerId,
+    ...(state.since === undefined ? {} : { since: state.since }),
+    ...("restartCount" in state && state.restartCount !== undefined
+      ? { restartCount: state.restartCount }
+      : {}),
+  };
+  return state.status === "dead"
+    ? { status: "dead", ...incarnation }
+    : {
+        status: "exited",
+        ...incarnation,
+        ...(state.exitCode === undefined ? {} : { exitCode: state.exitCode }),
+      };
+};
+
 const terminalDependency = (
   state: ReturnType<typeof startObservation>,
   containerId: string,
@@ -1580,15 +1689,11 @@ const terminalDependency = (
     }) !== "not-expected"
   )
     return undefined;
-  const incarnation = { containerId, ...(state.since === undefined ? {} : { since: state.since }) };
-  return state.status === "dead"
-    ? { status: "dead", ...incarnation }
-    : {
-        status: "exited",
-        ...incarnation,
-        ...(state.exitCode === undefined ? {} : { exitCode: state.exitCode }),
-      };
+  return dependencyExitFromState(state, containerId);
 };
+
+const DEPENDENCY_RESTART_INSPECTION_INTERVAL_MS = 250;
+const DEPENDENCY_RESTART_QUIET_MS = 5_000;
 
 const SERVICE_START_LOG_TAIL_TIMEOUT = Duration.seconds(4);
 
@@ -1613,6 +1718,7 @@ const captureServiceLogTail = Effect.fnUntraced(
     const exit = extras?.exit;
     const since = exit?.since;
     const startedAt = since === undefined ? undefined : DateTime.toEpochMillis(DateTime.makeUnsafe(since));
+    const startedAtMillis = startedAtIsoMillis(since);
     const contract = service.dataVersion;
     const tail = startupFailureLogLookback(since === undefined ? "newest" : "incarnation");
     const collected = yield* Stream.runCollect(
@@ -1647,10 +1753,20 @@ const captureServiceLogTail = Effect.fnUntraced(
         : yield* inspectStartedContainer(deps, { plan, service, nativeId: exit.containerId }).pipe(
             Effect.catch(() => Effect.succeed(undefined)),
           );
+    const exitIncarnation: IncarnationSnapshot | undefined =
+      exit === undefined
+        ? undefined
+        : {
+            containerId: exit.containerId,
+            ...(exit.restartCount === undefined ? {} : { restartCount: exit.restartCount }),
+            ...(startedAtMillis === undefined ? {} : { startedAtMillis }),
+          };
     const sameIncarnation =
       current?._tag === "Observed" &&
-      current.state.status === exit?.status &&
-      current.state.since === since &&
+      exit !== undefined &&
+      exitIncarnation !== undefined &&
+      confirmSameIncarnation(exitIncarnation, observationIncarnation(exit.containerId, current.state)) &&
+      current.state.status === exit.status &&
       current.state.exitCode === exit.exitCode;
     const { lines, truncated } = redactedLogTail(shown, redactor, SERVICE_LOG_TAIL_REPORT);
     return {
@@ -1839,6 +1955,12 @@ export const bringUp = Effect.fn("RuntimeProvider.bringUp")(function* (
     ...(options.signal === undefined ? {} : { signal: options.signal }),
   });
   const startedIds = new Map<ServiceName, string>();
+  const startedIncarnations = new Map<ServiceName, IncarnationSnapshot>();
+  const previousDependencyExitCodes = new Map<ServiceName, number>();
+  const withPreviousExit = (service: ServiceName, exit: DependencyExit): DependencyExit => {
+    const previousExitCode = previousDependencyExitCodes.get(service);
+    return previousExitCode === undefined ? exit : { ...exit, previousExitCode };
+  };
   const inspectedConsumers = new Map<ServiceName, InspectResult>();
   const idleJobs = new Set<ServiceName>();
   const inspectConsumer = Effect.fnUntraced(function* (consumer: ServicePlan) {
@@ -1958,7 +2080,11 @@ export const bringUp = Effect.fn("RuntimeProvider.bringUp")(function* (
       }).pipe(
         Effect.catch((error) => (options.signal?.aborted === true ? Effect.interrupt : Effect.fail(error))),
       );
-      if (started.startedIdentity !== undefined) startedIds.set(service.name, started.startedIdentity);
+      if (started.startedIdentity !== undefined) {
+        startedIds.set(service.name, started.startedIdentity);
+        if (started.startedIncarnation !== undefined)
+          startedIncarnations.set(service.name, started.startedIncarnation);
+      }
       if (started.gateBlocked === true) return { changed: started.changed, gateBlocked: true };
       if (started.continuationCause !== undefined)
         return { changed: started.changed, continuationCause: started.continuationCause };
@@ -1991,6 +2117,10 @@ export const bringUp = Effect.fn("RuntimeProvider.bringUp")(function* (
       );
       // The exit watch and host probe follow this incarnation, as they do a started one.
       startedIds.set(service.name, nativeId);
+      startedIncarnations.set(
+        service.name,
+        observationIncarnation(nativeId, startObservation(inspected.body)),
+      );
       return inspected.labels?.[PARKED_LABEL] === "true" ? { _tag: "Parked" } : { _tag: "Running", service };
     }),
     checkHostProbeGreen: Effect.fnUntraced(function* (service): Effect.fn.Return<
@@ -2005,7 +2135,9 @@ export const bringUp = Effect.fn("RuntimeProvider.bringUp")(function* (
       if (observed._tag === "TimedOut") return { _tag: "Retry", timedOut: true };
       if (observed.state.status === "running") return { _tag: "Running" };
       const exit = terminalDependency(observed.state, nativeId);
-      return exit === undefined ? { _tag: "Retry" } : { _tag: "Terminal", exit };
+      return exit === undefined
+        ? { _tag: "Retry" }
+        : { _tag: "Terminal", exit: withPreviousExit(service.name, exit) };
     }),
     watchDependencyExit: Effect.fnUntraced(function* (service): Effect.fn.Return<
       DependencyWatchResult,
@@ -2013,18 +2145,98 @@ export const bringUp = Effect.fn("RuntimeProvider.bringUp")(function* (
     > {
       const nativeId = startedIds.get(service.name);
       if (nativeId === undefined) return { _tag: "Disarmed", reason: "unverified" };
-      const waited = yield* waitNativeContainer(nativeId, {
-        api,
-        ctx: options.ctx,
-        dialect: (options.dialect ?? libpodLifecycleDialect).wait,
-        ...(options.signal === undefined ? {} : { signal: options.signal }),
-      });
-      if (waited._tag === "Missing") return { _tag: "Disarmed", reason: "missing" };
-      const observed = yield* inspectDependency(deps, { plan, service, nativeId });
-      if (observed._tag !== "Observed")
-        return { _tag: "Disarmed", reason: observed._tag === "Unavailable" ? observed.reason : "unverified" };
-      const exit = terminalDependency(observed.state, nativeId);
-      return exit === undefined ? { _tag: "Disarmed" } : { _tag: "Terminal", exit };
+      let armed = startedIncarnations.get(service.name);
+      if (armed === undefined) {
+        const observed = yield* inspectDependency(deps, { plan, service, nativeId });
+        if (observed._tag !== "Observed")
+          return {
+            _tag: "Disarmed",
+            reason: observed._tag === "Unavailable" ? observed.reason : "unverified",
+          };
+        const exit = terminalDependency(observed.state, nativeId);
+        if (exit !== undefined) return { _tag: "Terminal", exit };
+        if (observed.state.status === "unknown") return { _tag: "Disarmed" };
+        armed = observationIncarnation(nativeId, observed.state);
+        startedIncarnations.set(service.name, armed);
+      }
+      type WatchInspection =
+        | { readonly _tag: "Terminal"; readonly exit: DependencyExit }
+        | { readonly _tag: "Disarmed"; readonly reason: DependencyUnavailableReason }
+        | { readonly _tag: "Rearm"; readonly incarnation: IncarnationSnapshot }
+        | { readonly _tag: "Inconclusive" };
+      while (true) {
+        const waited = yield* waitNativeContainer(nativeId, {
+          api,
+          ctx: options.ctx,
+          dialect: (options.dialect ?? libpodLifecycleDialect).wait,
+          ...(options.signal === undefined ? {} : { signal: options.signal }),
+        });
+        if (waited._tag === "Missing") return { _tag: "Disarmed", reason: "missing" };
+        const waitedExitCode = waited.exitCode;
+        let progress: RestartProgress | undefined;
+        let progressAt: number | undefined;
+        const inspectOnce = inspectDependency(deps, { plan, service, nativeId }).pipe(
+          Effect.flatMap((observed) =>
+            Effect.gen(function* (): Effect.fn.Return<WatchInspection> {
+              if (observed._tag === "Unavailable") return { _tag: "Disarmed", reason: observed.reason };
+              if (observed._tag === "TimedOut") return { _tag: "Inconclusive" };
+              const state = observed.state;
+              const incarnation = observationIncarnation(nativeId, state);
+              if (state.status === "running") {
+                const verdict = armed === undefined ? "different" : compareIncarnations(armed, incarnation);
+                if (verdict === "restarted") return { _tag: "Rearm", incarnation };
+                // A running observation is not continuous exit evidence; an unprovable identity disarms.
+                progressAt = undefined;
+                return verdict === "different"
+                  ? { _tag: "Disarmed", reason: "unverified" }
+                  : { _tag: "Inconclusive" };
+              }
+              if (state.status !== "exited" && state.status !== "dead") {
+                // Restarting, created, and other non-exit observations break the quiet window.
+                progressAt = undefined;
+                return { _tag: "Inconclusive" };
+              }
+              const exit = terminalDependency(state, nativeId);
+              if (exit !== undefined) return { _tag: "Terminal", exit: withPreviousExit(service.name, exit) };
+              const now = yield* Clock.currentTimeMillis;
+              if (progressChanged(progress, incarnation)) {
+                progress = mergeRestartProgress(progress, incarnation);
+                progressAt = now;
+              } else if (progressAt === undefined) {
+                progressAt = now;
+              }
+              if (now - progressAt < DEPENDENCY_RESTART_QUIET_MS) return { _tag: "Inconclusive" };
+              const settled = dependencyExitFromState(state, nativeId);
+              return settled === undefined
+                ? { _tag: "Inconclusive" }
+                : { _tag: "Terminal", exit: withPreviousExit(service.name, settled) };
+            }),
+          ),
+        );
+        // The probe race owns the watch deadline: a restarting dependency or a crash loop can
+        // outlast any fixed window. Terminal settlement of an expected or indeterminate exit needs
+        // 5 s of continuous exited/dead observations with no restart count or start-time progress.
+        const inspected = yield* runProbeDetailed(
+          {
+            id: `dependency-exit:${String(service.name)}`,
+            policy: {
+              maxAttempts: Number.MAX_SAFE_INTEGER,
+              delay: Duration.millis(DEPENDENCY_RESTART_INSPECTION_INTERVAL_MS),
+              backoff: "fixed",
+            },
+            classify: (step: WatchInspection) => (step._tag === "Inconclusive" ? "red" : "green"),
+          },
+          inspectOnce,
+        );
+        const step = inspected.last?.value;
+        if (step === undefined || step._tag === "Inconclusive")
+          return { _tag: "Disarmed", reason: "unverified" };
+        if (step._tag === "Terminal") return { _tag: "Terminal", exit: step.exit };
+        if (step._tag === "Disarmed") return { _tag: "Disarmed", reason: step.reason };
+        previousDependencyExitCodes.set(service.name, waitedExitCode);
+        armed = step.incarnation;
+        startedIncarnations.set(service.name, step.incarnation);
+      }
     }),
     execHealthcheck: (service, probe) =>
       interruptOnAbort(
@@ -2103,8 +2315,14 @@ export const bringUp = Effect.fn("RuntimeProvider.bringUp")(function* (
       if (inspected._tag === "Unavailable") return { dependencyUnavailable: { reason: inspected.reason } };
       const observed = inspected.state;
       const since = "since" in observed && observed.since !== undefined ? { since: observed.since } : {};
+      const restartCount =
+        "restartCount" in observed && observed.restartCount !== undefined
+          ? { restartCount: observed.restartCount }
+          : {};
       if (observed.status === "dead") {
-        return { dependencyExit: { status: "dead", containerId: nativeId, ...since } };
+        return {
+          dependencyExit: { status: "dead", containerId: nativeId, ...since, ...restartCount },
+        };
       }
       if (observed.status === "exited") {
         const exitCode = observed.exitCode;
@@ -2117,6 +2335,7 @@ export const bringUp = Effect.fn("RuntimeProvider.bringUp")(function* (
             status: "exited",
             containerId: nativeId,
             ...since,
+            ...restartCount,
             ...(exitCode === undefined ? {} : { exitCode }),
           },
         };
@@ -2213,7 +2432,7 @@ export const bringUp = Effect.fn("RuntimeProvider.bringUp")(function* (
                 ? stoppedFinding
                 : ""
               : `Dependency ${blocked.dependency} was ${unavailable.reason}. `
-            : `Dependency ${blocked.dependency} ${exit.status === "dead" ? "is dead" : "exited"}${exit.exitCode === undefined ? "" : ` with code ${exit.exitCode}`}. `;
+            : dependencyExitMessage(blocked.dependency, exit);
         const evidence = Exit.isSuccess(captured) ? captured.value : undefined;
         const { dataVersion, logTail } = evidence ?? {};
         const details =

@@ -2,10 +2,16 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdir, mkdtemp, realpath, rename, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { makeLandoPaths } from "@lando/paths";
+import { PathsService, StateStore } from "@lando/sdk/services";
+import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
+import { makeStateStore } from "@lando/state-store/service";
 import { Effect } from "effect";
-import { inspectDestination, verifyGitDestination } from "../../src/cli/templates/git-destination";
-import { inspectTemplate, prepareTemplateFiles } from "../../src/cli/templates/git-source";
+import { admitDestination, resolveDestination, verifyDestination } from "../../src/cli/templates/destination";
+import { inspectTemplate } from "../../src/cli/templates/git-source";
 import { describeQuestions } from "../../src/cli/templates/questions";
+import { makeTestInteractionService } from "../../src/testing/interaction";
+import { admitRemote, planRemote } from "./fixtures/remote-plan";
 
 const roots: string[] = [];
 afterEach(async () => {
@@ -65,17 +71,39 @@ test("blocks traversal and links in the subdir, template tree, and destination",
     });
   }
   for (const path of [
-    root,
     join(root, "alias", "project"),
     join(root, "alias", "child", "project"),
     join(root, ".git", "hooks"),
     join(root, ".lando", "scripts"),
   ]) {
-    expect(await Effect.runPromise(Effect.result(inspectDestination(path)))).toMatchObject({
+    expect(await Effect.runPromise(Effect.result(admitDestination(path, "strict")))).toMatchObject({
       _tag: "Failure",
       failure: { _tag: "TemplateTargetError" },
     });
   }
+  expect(await Effect.runPromise(admitDestination(root, "strict"))).toMatchObject({
+    occupancy: "occupied",
+    root,
+  });
+  const paths = makeLandoPaths({ userDataRoot: join(root, "data") });
+  const resolved = Effect.gen(function* () {
+    const access = yield* PrivateFileAccessService;
+    return yield* Effect.result(
+      resolveDestination(root, root, {
+        fallback: "site",
+        picking: false,
+        policy: "strict",
+        onOccupied: "refuse",
+      }),
+    ).pipe(
+      Effect.provideService(PathsService, paths),
+      Effect.provideService(StateStore, makeStateStore({ privateFileAccess: access, roots: paths.roots })),
+    );
+  }).pipe(Effect.provide(PrivateFileAccessService.layer), Effect.provide(makeTestInteractionService().layer));
+  expect(await Effect.runPromise(Effect.scoped(resolved))).toMatchObject({
+    _tag: "Failure",
+    failure: { _tag: "TemplateTargetError", destination: root },
+  });
 });
 
 test.each([
@@ -88,12 +116,36 @@ test.each([
   const anchor = join(root, "site");
   const moved = join(root, "moved");
   await mkdir(anchor);
-  const target = await Effect.runPromise(inspectDestination(join(anchor, suffix)));
+  const target = await Effect.runPromise(admitDestination(join(anchor, suffix), "strict"));
   await rename(anchor, moved);
   if (replacement === "link") await symlink(moved, anchor, process.platform === "win32" ? "junction" : "dir");
   else await mkdir(anchor);
 
-  expect(await Effect.runPromise(Effect.result(verifyGitDestination(target)))).toMatchObject({
+  expect(await Effect.runPromise(Effect.result(verifyDestination(target)))).toMatchObject({
+    _tag: "Failure",
+    failure: { _tag: "TemplateTargetError" },
+  });
+});
+
+test("rejects a canonical destination rebound after inspection", async () => {
+  const { root } = await fixture();
+  const anchor = join(root, "site");
+  await mkdir(anchor);
+  const target = await Effect.runPromise(admitDestination(join(anchor, "nested"), "canonical"));
+  await rename(anchor, join(root, "moved"));
+  await mkdir(anchor);
+  expect(await Effect.runPromise(Effect.result(verifyDestination(target)))).toMatchObject({
+    _tag: "Failure",
+    failure: { _tag: "TemplateTargetError" },
+  });
+});
+
+test("rejects a canonical destination that was missing at inspection and is now empty", async () => {
+  const { root } = await fixture();
+  const destination = join(root, "site");
+  const target = await Effect.runPromise(admitDestination(destination, "canonical"));
+  await mkdir(destination);
+  expect(await Effect.runPromise(Effect.result(verifyDestination(target)))).toMatchObject({
     _tag: "Failure",
     failure: { _tag: "TemplateTargetError" },
   });
@@ -103,10 +155,10 @@ test("rechecks sources after inventory instead of reading through a replaced fil
   const { root, files } = await fixture();
   const path = join(files, "readme");
   await Bun.write(path, "about");
-  const { inventory } = await Effect.runPromise(inspectTemplate(root, "starter"));
+  const template = await Effect.runPromise(admitRemote(root, "starter"));
   await rm(path);
   await symlink(join(root, "starter", "template.yml"), path);
-  expect(await Effect.runPromise(Effect.result(prepareTemplateFiles(root, inventory, {})))).toMatchObject({
+  expect(await Effect.runPromise(Effect.result(planRemote(template, join(root, "site"))))).toMatchObject({
     _tag: "Failure",
     failure: { _tag: "TemplatePolicyError" },
   });
@@ -121,13 +173,16 @@ test.each(["", "steps:\n  - files: {}\n"])(
       `questions:\n  - name: title\n    type: text\n    message: Title\n    default: Welcome\n    flag: page-title\n${steps}`,
     );
     await Bun.write(join(files, "readme.tmpl"), "# {{ answers.title }}");
-    const { template, inventory } = await Effect.runPromise(inspectTemplate(root, "starter"));
-    expect(template.steps).toEqual([{ files: { directory: "files" } }]);
-    expect(template.questions[0]?.flag).toBe("page-title");
-    const output = await Effect.runPromise(
-      prepareTemplateFiles(root, inventory, { answers: { title: template.questions[0]?.default } }),
-    );
-    expect(output).toEqual([{ path: "readme", action: "render", content: encode("# Welcome") }]);
+    const template = await Effect.runPromise(admitRemote(root, "starter"));
+    expect(template.source.steps).toEqual([{ files: { directory: "files" } }]);
+    expect(template.source.questions).toEqual([
+      { name: "title", type: "text", message: "Title", default: "Welcome", flag: "page-title" },
+    ]);
+    expect(template.source.rules).toEqual([]);
+    expect(template.source.merges).toEqual([]);
+    expect(template.source.values).toEqual({});
+    const { outputs } = await Effect.runPromise(planRemote(template, join(root, "site")));
+    expect(outputs).toEqual([{ path: "readme", action: "render", content: encode("# Welcome") }]);
   },
 );
 
@@ -161,6 +216,15 @@ test.each([
   });
 });
 
+test("keeps the location of a Git manifest schema issue", async () => {
+  const { root, files } = await fixture("questions:\n  - name: title\n    type: bogus\n    message: Title\n");
+  await Bun.write(join(files, "readme"), "starter");
+  const result = await Effect.runPromise(Effect.result(inspectTemplate(root, "starter")));
+  expect(result).toMatchObject({ _tag: "Failure", failure: { _tag: "TemplateManifestError" } });
+  if (result._tag !== "Failure" || result.failure._tag !== "TemplateManifestError") return;
+  expect(result.failure.issues.map(({ path }) => path)).toEqual([["questions", 0, "type"]]);
+});
+
 test("rejects aliases that compete for the same template flag", async () => {
   const { root, files } = await fixture(`questions:
   - name: title
@@ -172,10 +236,13 @@ test("rejects aliases that compete for the same template flag", async () => {
     flag: title
 `);
   await Bun.write(join(files, "readme"), "starter");
-  const { template } = await Effect.runPromise(inspectTemplate(root, "starter"));
-  expect(await Effect.runPromise(Effect.result(describeQuestions(template.questions)))).toMatchObject({
+  const { source } = await Effect.runPromise(inspectTemplate(root, "starter"));
+  expect(await Effect.runPromise(Effect.result(describeQuestions(source.questions)))).toMatchObject({
     _tag: "Failure",
-    failure: { _tag: "TemplateManifestError", issues: ["Duplicate question flag --title."] },
+    failure: {
+      _tag: "TemplateManifestError",
+      issues: [{ path: [], message: "Duplicate question flag --title." }],
+    },
   });
 });
 
@@ -189,8 +256,8 @@ test.each([
   async (input) => {
     const { root, files } = await fixture();
     await Bun.write(join(files, "readme.tmpl"), input);
-    const { inventory } = await Effect.runPromise(inspectTemplate(root, "starter"));
-    const result = await Effect.runPromise(Effect.result(prepareTemplateFiles(root, inventory, {})));
+    const template = await Effect.runPromise(admitRemote(root, "starter"));
+    const result = await Effect.runPromise(Effect.result(planRemote(template, join(root, "site"))));
     expect(result).toMatchObject({ _tag: "Failure", failure: { _tag: "TemplateManifestError" } });
   },
 );

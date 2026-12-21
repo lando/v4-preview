@@ -133,7 +133,7 @@ test.each([
   ["after-recovery-mutation", 2],
   ["after-recovery-mutation", 3],
   ["recovered", -1],
-] as const)("resumes interrupted recovery at %s/%i", (point, index) =>
+] as const)("resumes interrupted recovery at %s/%d", (point, index) =>
   withFixture(async ({ root, run, journalRoot }) => {
     // Given
     const preview = await Effect.runPromise(run());

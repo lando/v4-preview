@@ -1,3 +1,4 @@
+import { quoteShellPath } from "@lando/paths/shell-quote";
 import { RedactionService } from "@lando/redaction/service";
 import { mapFailures } from "@lando/sdk/command-result";
 import { ToolingExecError } from "@lando/sdk/errors";
@@ -19,7 +20,6 @@ import {
 import type { ProcessRedactionCarrier } from "./process-runner.ts";
 import * as BunProcessRunner from "./process-runner.ts";
 import { runnerEnvRedaction } from "./runner-redaction.ts";
-import { quoteShellPath } from "./shell-quote.ts";
 
 export const streamArgvCommand = Effect.fnUntraced(function* (
   argv: readonly string[],

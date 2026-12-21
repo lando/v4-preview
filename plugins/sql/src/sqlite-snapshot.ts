@@ -131,7 +131,7 @@ export const persistSqliteSnapshot = Effect.fn("Sql.persistSqliteSnapshot")(func
   );
   const directory = resolved.store;
   yield* Effect.tryPromise({
-    try: () => mkdir(directory, { recursive: true }),
+    try: () => mkdir(directory, { recursive: true, mode: 0o755 }),
     catch: (cause) =>
       sqliteSnapshotCatalogFailure(
         target.name,

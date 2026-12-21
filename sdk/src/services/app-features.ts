@@ -90,6 +90,7 @@ export interface AppFeatureServiceMutators {
   setArtifact(artifact: Parameters<ServiceFeatureContext["setArtifact"]>[0]): void;
   setUser(user: string): void;
   setWorkingDirectory(path: Parameters<ServiceFeatureContext["setWorkingDirectory"]>[0]): void;
+  setDocumentRoot(path: Parameters<ServiceFeatureContext["setDocumentRoot"]>[0]): void;
 }
 
 /**
