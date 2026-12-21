@@ -187,11 +187,6 @@ export const inspectManagedProviderMachine = async (
   return { name, state };
 };
 
-export const verifyManagedProviderMachine = async (
-  classification: ManagedProviderMachineClassification,
-  spawn: NonNullable<MachineTeardownSeams["spawn"]>,
-): Promise<string | undefined> => (await inspectManagedProviderMachine(classification, spawn))?.name;
-
 export const teardownManagedProviderMachine = async (
   userDataRoot: string,
   seams: MachineTeardownSeams = {},
@@ -199,7 +194,7 @@ export const teardownManagedProviderMachine = async (
   const classification =
     seams.classify?.(userDataRoot) ?? classifyManagedProviderMachine(userDataRoot, undefined, seams.platform);
   const spawn = seams.spawn ?? ((args: ReadonlyArray<string>) => defaultSpawn(userDataRoot, args));
-  const name = await verifyManagedProviderMachine(classification, spawn);
+  const name = (await inspectManagedProviderMachine(classification, spawn))?.name;
   if (!name)
     return classification.ownership === "owned" && classification.name !== undefined
       ? { removed: false, name: classification.name }

@@ -23,6 +23,51 @@ import { Effect } from "effect";
 
 const absentRuntime = () => Object.assign(new Error("runtime unavailable"), { code: "ENOENT" });
 
+const servePodmanCounts = (
+  socketPath: string,
+  counts: {
+    readonly container: number;
+    readonly pod: number;
+    readonly volume: number;
+    readonly network: number;
+    readonly image: number;
+  },
+) => {
+  const rows = (count: number, key: string) =>
+    JSON.stringify(Array.from({ length: count }, (_, i) => ({ [key]: `${i}` })));
+  const pending = new WeakMap<object, string>();
+  return Bun.listen({
+    unix: socketPath,
+    socket: {
+      data(socket, bytes) {
+        const text = (pending.get(socket) ?? "") + new TextDecoder().decode(bytes);
+        if (!text.includes("\r\n\r\n")) {
+          pending.set(socket, text);
+          return;
+        }
+        const path = text.split(" ")[1] ?? "/";
+        const body = path.includes("/_ping")
+          ? "OK"
+          : path.includes("/containers/json")
+            ? rows(counts.container, "Id")
+            : path.includes("/pods/json")
+              ? rows(counts.pod, "Id")
+              : path.includes("/volumes/json")
+                ? rows(counts.volume, "Name")
+                : path.includes("/networks/json")
+                  ? rows(counts.network, "Name")
+                  : path.includes("/images/json")
+                    ? rows(counts.image, "Id")
+                    : "[]";
+        socket.write(
+          `HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: ${Buffer.byteLength(body)}\r\nConnection: close\r\n\r\n${body}`,
+        );
+        socket.end();
+      },
+    },
+  });
+};
+
 type Scenario =
   | "stopped-helper"
   | "running-helper"
@@ -349,7 +394,7 @@ describe("uninstall purge sync guard", () => {
             }),
         });
       const prepared = await makePrepareUninstallCleanup(
-        [{ providerId: "lando", purge }],
+        [{ providerId: "docker", purge }],
         fixture.exec,
         "win32",
       )(fixture.data, join(fixture.root, "cache"));
@@ -386,6 +431,14 @@ describe("uninstall purge sync guard", () => {
     writeFileSync(join(fixture.data, "runtime", "bin", "podman"), "fixture");
     mkdirSync(join(fixture.data, "runtime", "storage"), { recursive: true });
     writeFileSync(join(fixture.data, "runtime", "storage", "storage.lock"), "");
+    mkdirSync(join(fixture.data, "runtime", "run"), { recursive: true });
+    const server = servePodmanCounts(join(fixture.data, "runtime", "run", "podman.sock"), {
+      container: 3,
+      pod: 2,
+      volume: 1,
+      network: 2,
+      image: 1,
+    });
     try {
       const command = join(fixture.data, "runtime", "bin", "podman");
       const calls: string[][] = [];
@@ -432,6 +485,7 @@ describe("uninstall purge sync guard", () => {
       expect(removals[0]?.slice(-6)).toEqual(["pod", "rm", "--all", "--force", "--time", "0"]);
       expect(removals[1]?.slice(-5)).toEqual(["rm", "--all", "--force", "--time", "0"]);
     } finally {
+      server.stop(true);
       rmSync(fixture.root, { recursive: true, force: true });
     }
   });

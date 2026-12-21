@@ -1,8 +1,12 @@
 import { dirname } from "node:path";
-import { makeLandoPaths } from "@lando/paths";
+import { isSuccessStatus } from "@lando/container-runtime/engine-api";
+import { makePodmanApiClient } from "@lando/container-runtime/podman/api-client";
 import { createStandaloneRedactor } from "@lando/redaction";
-import { Schema } from "effect";
-import { assertManagedStorageDirectories } from "./relocated-storage-refusal.ts";
+import { Effect, Result, Schema } from "effect";
+import {
+  UninstallRelocatedStorageError,
+  assertManagedStorageDirectories,
+} from "./relocated-storage-refusal.ts";
 import {
   UNINSTALL_CLEANUP_REMEDIATION,
   UninstallResourceCleanupError,
@@ -41,6 +45,8 @@ export type PrivateEngineScope = typeof PrivateEngineScope.Type;
 const MAX_REASON_LENGTH = 300;
 const LIST_TIMEOUT_MS = 60_000;
 const REMOVAL_TIMEOUT_MS = 120_000;
+const API_TIMEOUT = "10 seconds";
+const PING_TIMEOUT = "2 seconds";
 const redactor = createStandaloneRedactor("secrets");
 
 export const boundedInspectionReason = (cause: unknown, timeoutMs = LIST_TIMEOUT_MS): string => {
@@ -62,12 +68,15 @@ const LIST_CALLS = {
   image: ["images", "--all", "--quiet"],
 } as const;
 
-const endpointForRuntime = (runtime: UninstallRuntime): string => {
-  if (runtime.endpoint !== undefined) return runtime.endpoint;
-  if (runtime.runtimeDir !== undefined)
-    return makeLandoPaths({ userDataRoot: dirname(runtime.runtimeDir) }).providerSocketPath;
-  return runtime.argsPrefix.join(" ");
-};
+const API_LISTS = {
+  container: "/libpod/containers/json?all=true",
+  pod: "/libpod/pods/json",
+  volume: "/libpod/volumes/json",
+  network: "/libpod/networks/json",
+  image: "/libpod/images/json?all=true",
+} as const;
+
+const JsonArray = Schema.fromJsonString(Schema.Array(Schema.Unknown));
 
 const listCounts = async (
   exec: RuntimeExec,
@@ -89,6 +98,55 @@ const listCounts = async (
   };
 };
 
+type LinuxInspection =
+  | { readonly status: "inspected"; readonly counts: PrivateStorageCounts }
+  | { readonly status: "failed"; readonly cause: unknown }
+  | { readonly status: "not-running" };
+
+const inspectLinuxViaApi = async (
+  runtime: UninstallRuntime,
+  seams: UninstallRuntimeSeams,
+): Promise<LinuxInspection> => {
+  const api = makePodmanApiClient(runtime.endpoint, {
+    providerId: "lando",
+    remediation: "Start the managed runtime with `lando start`, then retry.",
+    env: { ...(seams.hostEnv ?? process.env) },
+  });
+  const ping = await Effect.runPromise(Effect.result(api.ping.pipe(Effect.timeout(PING_TIMEOUT))));
+  if (Result.isFailure(ping)) return { status: "not-running" };
+  const request = api.request;
+  if (request === undefined) {
+    return { status: "failed", cause: new Error("read-only Podman API client has no request") };
+  }
+  const listCount = async (path: `/${string}`): Promise<number> => {
+    const response = await Effect.runPromise(
+      Effect.result(request({ method: "GET", path }).pipe(Effect.timeout(API_TIMEOUT))),
+    );
+    if (Result.isFailure(response)) throw response.failure;
+    if (!isSuccessStatus(response.success.status))
+      throw new Error(`managed runtime list ${path} returned HTTP ${response.success.status}`);
+    const decoded = Schema.decodeUnknownResult(JsonArray)(response.success.body);
+    if (Result.isFailure(decoded)) throw new Error(`managed runtime list ${path} returned invalid JSON`);
+    return decoded.success.length;
+  };
+  try {
+    const keys = ["container", "pod", "volume", "network", "image"] as const;
+    const counts = await Promise.all(keys.map(async (key) => listCount(API_LISTS[key])));
+    return {
+      status: "inspected",
+      counts: {
+        container: counts[0] ?? 0,
+        pod: counts[1] ?? 0,
+        volume: counts[2] ?? 0,
+        network: counts[3] ?? 0,
+        image: counts[4] ?? 0,
+      },
+    };
+  } catch (cause) {
+    return { status: "failed", cause };
+  }
+};
+
 export const inspectPrivateEngine = async (input: {
   readonly exec: RuntimeExec;
   readonly runtime: UninstallRuntime;
@@ -101,7 +159,7 @@ export const inspectPrivateEngine = async (input: {
   const base = {
     provider: "lando" as const,
     placement,
-    endpoint: endpointForRuntime(runtime),
+    endpoint: runtime.endpoint,
   };
   if (placement === "linux-runtime") {
     if (runtime.runtimeDir === undefined)
@@ -110,8 +168,26 @@ export const inspectPrivateEngine = async (input: {
       runtimeDir: runtime.runtimeDir,
       userDataRoot: dirname(runtime.runtimeDir),
     });
+    const inspected = await inspectLinuxViaApi(runtime, seams);
+    if (inspected.status === "not-running")
+      return {
+        ...base,
+        inspection: {
+          status: "uninspected",
+          reason: "the managed runtime is not running, so its resources were not counted",
+        },
+      };
+    if (inspected.status === "failed")
+      return {
+        ...base,
+        inspection: {
+          status: "uninspected",
+          reason: `the managed runtime did not list its resources (${boundedInspectionReason(inspected.cause)})`,
+        },
+      };
+    return { ...base, inspection: { status: "inspected", counts: inspected.counts } };
   }
-  if (placement === "created-machine" && runtime.machineState === "stopped")
+  if (runtime.machineState === "stopped")
     return {
       ...base,
       inspection: {
@@ -134,14 +210,21 @@ export const resetLinuxRuntime = async (
   runtime: UninstallRuntime,
   seams: UninstallRuntimeSeams = {},
 ): Promise<{ readonly removed: readonly string[] }> => {
-  if (runtime.managedSpawn !== "linux" || runtime.runtimeDir === undefined)
+  const runtimeDir = runtime.runtimeDir;
+  if (runtime.managedSpawn !== "linux" || runtimeDir === undefined)
     throw new Error("resetLinuxRuntime requires the managed Linux runtime");
-  await assertManagedStorageDirectories({
-    runtimeDir: runtime.runtimeDir,
-    userDataRoot: dirname(runtime.runtimeDir),
-  });
-  const run = (args: readonly string[], timeout = LIST_TIMEOUT_MS) =>
-    runUninstallRuntime(exec, runtime, { args, timeout }, seams);
+  const userDataRoot = dirname(runtimeDir);
+  const placementGuard = async (): Promise<void> => {
+    await assertManagedStorageDirectories({ runtimeDir, userDataRoot });
+  };
+  await placementGuard();
+  const run = (args: readonly string[], timeout = LIST_TIMEOUT_MS, beforeExec?: () => Promise<void>) =>
+    runUninstallRuntime(
+      exec,
+      runtime,
+      { args, timeout, ...(beforeExec === undefined ? {} : { beforeExec }) },
+      seams,
+    );
   const listContainers = () => run(["ps", "--all", "--quiet", "--no-trunc"]);
   const listPods = () => run(["pod", "ps", "--quiet", "--no-trunc"]);
 
@@ -157,8 +240,10 @@ export const resetLinuxRuntime = async (
     ["rm", "--all", "--force", "--time", "0"],
   ] as const) {
     try {
-      await run(args, REMOVAL_TIMEOUT_MS);
+      await run(args, REMOVAL_TIMEOUT_MS, placementGuard);
     } catch (cause) {
+      if (cause instanceof UninstallRelocatedStorageError || cause instanceof UninstallResourceCleanupError)
+        throw cause;
       causes.push(cause);
     }
   }
@@ -197,7 +282,7 @@ export const resetLinuxRuntime = async (
 export const describePrivateEngineInspection = (scope: PrivateEngineScope): string => {
   const noun = scope.placement === "linux-runtime" ? "storage" : "machine";
   if (scope.inspection.status === "uninspected")
-    return `Lando's private managed runtime at ${scope.endpoint} could not be counted (${scope.inspection.reason}); purge still removes its containers, pods, volumes, networks, and images with its ${noun}.`;
+    return `Lando's private managed runtime at ${scope.endpoint} could not be counted (${scope.inspection.reason}).`;
   const { container, pod, volume, network, image } = scope.inspection.counts;
   return `Lando's private managed runtime at ${scope.endpoint} has ${plural(container, "container")}, ${plural(pod, "pod")}, ${plural(volume, "volume")}, ${plural(network, "network")} as the engine lists them, and ${plural(image, "image")}; purge removes them with its ${noun}.`;
 };

@@ -343,7 +343,7 @@ export const defaultRemoveRuntimeDir = async (
   const hostEnv = deps.hostEnv ?? process.env;
   if (process.platform === "linux") {
     const userDataRoot = deps.userDataRoot ?? dirname(path);
-    const placement = await managedStoragePlacement({ runtimeDir: path, userDataRoot });
+    const placement = await managedStoragePlacement({ runtimeDir: path });
     const relocated = relocatedStorageErrorForPlacement({ runtimeDir: path, userDataRoot, placement });
     if (relocated !== undefined) throw relocated;
   }

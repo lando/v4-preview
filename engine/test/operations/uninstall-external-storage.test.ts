@@ -2,6 +2,8 @@ import { expect, test } from "bun:test";
 import { existsSync, lstatSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { makeLandoPaths } from "@lando/paths";
+import { ProviderUnavailableError } from "@lando/sdk/errors";
+import type { ProviderPurgeHook } from "@lando/sdk/plugins";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect } from "effect";
 import { UninstallRelocatedStorageError } from "../../src/install/relocated-storage-refusal.ts";
@@ -133,6 +135,8 @@ test.each(["relocated-runtime", "relocated-storage"] as const)(
       expect(failure.link).toBe(kind === "relocated-runtime" ? f.runtimeDir : f.storageDir);
       expect(failure.target).toBe(f.relocatedTarget);
       expect(failure.dataRoot).toBe(f.roots.userDataRoot);
+      expect(failure.remediation).toContain("lando uninstall --purge --dry-run");
+      expect(failure.remediation).toContain("lando uninstall --purge --yes");
       expect(f.calls).toEqual([]);
       expect(f.deletes).toEqual([]);
       expect(f.teardownCalls).toEqual([]);
@@ -209,6 +213,90 @@ test("a regular file at runtime/storage keeps the managed-storage rejection", ()
     expect(f.deletes).toEqual([]);
     expect(f.teardownCalls).toEqual([]);
     expect(existsSync(join(f.roots.userDataRoot, "runtime", "storage"))).toBe(true);
+  }));
+
+test("a verified created machine skips its lando hook failure and purge removes the machine", async () => {
+  const roots = makeUninstallRoots("lando-uninstall-created-hook-skip-");
+  const stateDir = join(roots.userDataRoot, "providers", "provider-lando");
+  mkdirSync(stateDir, { recursive: true });
+  writeFileSync(
+    join(stateDir, "setup-state.json"),
+    JSON.stringify({ machine: { name: "lando", createdByLando: true, createdAt: "recorded" } }),
+  );
+  let hookCalls = 0;
+  let machineRemoved = false;
+  const purge: ProviderPurgeHook = () => {
+    hookCalls += 1;
+    return Effect.fail(
+      new ProviderUnavailableError({
+        providerId: "lando",
+        operation: "purge",
+        message: "ping answered but list failed",
+        remediation: "Retry",
+      }),
+    );
+  };
+  const exec = async (_file: string, args: readonly string[]) => {
+    if (args[0] === "machine") return { stdout: JSON.stringify([{ Created: "recorded", State: "running" }]) };
+    if (args.includes("--version")) return { stdout: "podman" };
+    return { stdout: "" };
+  };
+  const prepareResourceCleanup = makePrepareUninstallCleanup(
+    [{ providerId: "lando", purge }],
+    exec,
+    "win32",
+    { hostEnv: { ...process.env, CONTAINER_HOST: "unix:///hostile.sock" } },
+  );
+  try {
+    const result = await runUninstall(
+      sandboxUninstallOptions(roots, {
+        purge: true,
+        yes: true,
+        prepareResourceCleanup,
+        readManagedProviderMachine: () => ({ ownership: "owned", name: "lando", createdAt: "recorded" }),
+        teardownProviderMachines: async (root) => {
+          machineRemoved = root === roots.userDataRoot;
+          return { removed: true, name: "lando" };
+        },
+        exists: () => false,
+        remove: async () => {},
+        terminateRuntimeBinProcesses: async () => {},
+        teardownRuntimeService: async () => ({ terminated: true }),
+      }),
+    );
+    expect(result.failed).toBe(false);
+    expect(hookCalls).toBe(0);
+    expect(machineRemoved).toBe(true);
+    expect(result.steps.find((step) => step.id === "managed-provider-machines")).toMatchObject({
+      outcome: "completed",
+    });
+  } finally {
+    rmSync(roots.root, { recursive: true, force: true });
+  }
+});
+
+test("a purge dry run with the managed service down spawns no runtime and prepares no private dir", () =>
+  withManagedRoots("clean", async (f) => {
+    let prepared = 0;
+    const result = await runUninstall(
+      sandboxUninstallOptions(f.roots, {
+        purge: true,
+        dryRun: true,
+        prepareResourceCleanup: makePrepareUninstallCleanup([], f.exec, "linux", {
+          prepareRuntimeDir: () => {
+            prepared += 1;
+            return Effect.succeed(join(f.roots.root, "xdg"));
+          },
+        }),
+      }),
+    );
+    expect(result.dryRun).toBe(true);
+    expect(result.failed).toBe(false);
+    const detail = result.steps.find((step) => step.id === "running-apps")?.detail ?? "";
+    expect(detail).toContain("could not be counted");
+    expect(detail).toContain("managed runtime is not running");
+    expect(f.calls).toEqual([]);
+    expect(prepared).toBe(0);
   }));
 
 test("a storage swap after discovery refuses before reset spawns or provider teardown", () =>

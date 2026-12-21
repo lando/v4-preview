@@ -45,7 +45,6 @@ const judgeEntry = async (entryPath: string): Promise<ManagedEntryPlacement> => 
  */
 export const managedStoragePlacement = async (input: {
   readonly runtimeDir: string;
-  readonly userDataRoot: string;
 }): Promise<ManagedStoragePlacement> => {
   const runtime = await judgeEntry(input.runtimeDir);
   const storage =

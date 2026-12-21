@@ -62,6 +62,7 @@ const fixture = (script: string) => {
     providerId: "lando",
     managedSpawn: "linux",
     runtimeDir,
+    endpoint: privateRuntimeDir,
     argsPrefix: ["--eval", script, "--", "prefix marker"],
     env: overlay,
   };
@@ -168,6 +169,7 @@ test("connection spawn strips redirects and never applies Linux config overlay",
     cmd: process.execPath,
     providerId: "lando",
     managedSpawn: "connection",
+    endpoint: "fixture-vm",
     argsPrefix: ["--eval", inspectScript, "--", "conn"],
   };
   const prepareCalls: string[] = [];
@@ -255,6 +257,7 @@ test.skipIf(process.platform !== "linux")(
           providerId: "lando",
           managedSpawn: "linux",
           runtimeDir,
+          endpoint: join(runtimeDir, "run", "podman.sock"),
           argsPrefix: [],
         },
         { args: ["--version"] },
@@ -608,6 +611,7 @@ test("runUninstallRuntime on a partial Linux runtime without podman fails ENOENT
       providerId: "lando",
       managedSpawn: "linux",
       runtimeDir,
+      endpoint: join(runtimeDir, "run", "podman.sock"),
       argsPrefix: [],
     };
     await expect(

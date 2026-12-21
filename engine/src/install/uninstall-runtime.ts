@@ -17,6 +17,8 @@ import { ProviderUnavailableError, isErrnoCode } from "@lando/sdk/errors";
 import { Effect, Result } from "effect";
 
 import {
+  type ManagedProviderMachineClassification,
+  type ManagedProviderMachineInspection,
   classifyManagedProviderMachine,
   inspectManagedProviderMachine,
 } from "../runtime/managed-provider-machine.ts";
@@ -47,7 +49,7 @@ export type UninstallRuntime = {
   readonly runtimeDir?: string;
   readonly managedSpawn: ManagedUninstallSpawn;
   /** Credential-free endpoint name reported for this managed runtime. */
-  readonly endpoint?: string;
+  readonly endpoint: string;
   /** Last observed managed machine state; absent for the Linux runtime. */
   readonly machineState?: "running" | "stopped" | "unknown";
 };
@@ -198,7 +200,12 @@ const prepareManagedLinuxRuntime = async (
 export const runUninstallRuntime = async (
   exec: RuntimeExec,
   runtime: UninstallRuntime,
-  request: { readonly args: readonly string[]; readonly timeout?: number },
+  request: {
+    readonly args: readonly string[];
+    readonly timeout?: number;
+    /** Last async step after runtime preparation and immediately before each exec. */
+    readonly beforeExec?: () => Promise<void>;
+  },
   seams: UninstallRuntimeSeams = {},
 ): Promise<{ readonly stdout: string }> => {
   const run = (ready: UninstallRuntime): Promise<{ readonly stdout: string }> => {
@@ -211,9 +218,37 @@ export const runUninstallRuntime = async (
   if (runtime.managedSpawn === "linux" && runtime.runtimeDir !== undefined) {
     await access(runtime.runtimeDir);
     await access(runtime.cmd);
-    return run(await prepareManagedLinuxRuntime(runtime, seams));
+    const ready = await prepareManagedLinuxRuntime(runtime, seams);
+    if (request.beforeExec !== undefined) await request.beforeExec();
+    return run(ready);
   }
+  if (request.beforeExec !== undefined) await request.beforeExec();
   return run(runtime);
+};
+
+export const probeManagedProviderMachine = async (input: {
+  readonly runtime: UninstallRuntime;
+  readonly machine: ManagedProviderMachineClassification;
+  readonly exec: RuntimeExec;
+  readonly hostEnv: Readonly<Record<string, string | undefined>>;
+  readonly timeoutMs?: number;
+}): Promise<ManagedProviderMachineInspection | undefined> => {
+  const probeTimeoutMs = input.timeoutMs ?? 5_000;
+  return inspectManagedProviderMachine(input.machine, async (args) => {
+    try {
+      const { stdout } = await input.exec(input.runtime.cmd, args, {
+        timeout: probeTimeoutMs,
+        env: { ...withoutPodmanRedirectsDefined(input.hostEnv) },
+      });
+      return { exitCode: 0, stdout, stderr: "" };
+    } catch (cause) {
+      if (cause instanceof Error && "code" in cause && typeof cause.code === "number") {
+        const stderr = "stderr" in cause && typeof cause.stderr === "string" ? cause.stderr : cause.message;
+        return { exitCode: cause.code, stderr };
+      }
+      throw cause;
+    }
+  });
 };
 
 export const uninstallRuntimes = (
@@ -270,21 +305,12 @@ export const availableUninstallRuntimes = async (input: {
       );
       let probeTimeoutMs = 5_000;
       try {
-        const inspected = await inspectManagedProviderMachine(machine, async (args) => {
-          try {
-            const { stdout } = await input.exec(runtime.cmd, args, {
-              timeout: probeTimeoutMs,
-              env: { ...withoutPodmanRedirectsDefined(hostEnv) },
-            });
-            return { exitCode: 0, stdout, stderr: "" };
-          } catch (cause) {
-            if (cause instanceof Error && "code" in cause && typeof cause.code === "number") {
-              const stderr =
-                "stderr" in cause && typeof cause.stderr === "string" ? cause.stderr : cause.message;
-              return { exitCode: cause.code, stderr };
-            }
-            throw cause;
-          }
+        const inspected = await probeManagedProviderMachine({
+          runtime,
+          machine,
+          exec: input.exec,
+          hostEnv,
+          timeoutMs: probeTimeoutMs,
         });
         if (inspected === undefined) continue;
         probeTimeoutMs = MANAGED_VERSION_PROBE_TIMEOUT_MS;
@@ -315,10 +341,7 @@ export const availableUninstallRuntimes = async (input: {
     }
 
     const runtimeDir = runtime.runtimeDir ?? paths.runtimeDir;
-    const placement = await managedStoragePlacement({
-      runtimeDir,
-      userDataRoot: input.userDataRoot,
-    });
+    const placement = await managedStoragePlacement({ runtimeDir });
     const relocated = relocatedStorageErrorForPlacement({
       runtimeDir,
       userDataRoot: input.userDataRoot,

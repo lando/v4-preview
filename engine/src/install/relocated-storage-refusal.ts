@@ -32,7 +32,7 @@ const relocatedStorageError = (input: {
   const target = input.target === undefined ? "" : ` to ${input.target}`;
   return new UninstallRelocatedStorageError({
     message: `Lando's ${subject} at ${input.link} is a symbolic link${target}; Lando does not purge through links.`,
-    remediation: `Back up what you need, then move the storage back to a real directory at ${place} or delete the link target yourself, and rerun \`lando uninstall --purge\`.`,
+    remediation: `Back up what you need, then move the storage back to a real directory at ${place} or delete the link target yourself; run \`lando uninstall --purge --dry-run\` to review, then rerun \`lando uninstall --purge --yes\`.`,
     entry: input.entry,
     link: input.link,
     ...(input.target === undefined ? {} : { target: input.target }),
@@ -66,10 +66,7 @@ export const relocatedStorageErrorForPlacement = (input: {
 export const relocatedManagedStorageError = async (
   paths: LandoPaths,
 ): Promise<UninstallRelocatedStorageError | undefined> => {
-  const placement = await managedStoragePlacement({
-    runtimeDir: paths.runtimeDir,
-    userDataRoot: paths.roots.userDataRoot,
-  });
+  const placement = await managedStoragePlacement({ runtimeDir: paths.runtimeDir });
   return relocatedStorageErrorForPlacement({
     runtimeDir: paths.runtimeDir,
     userDataRoot: paths.roots.userDataRoot,
@@ -89,7 +86,7 @@ export const assertManagedStorageDirectories = async (input: {
   readonly runtimeDir: string;
   readonly userDataRoot: string;
 }): Promise<void> => {
-  const placement = await managedStoragePlacement(input);
+  const placement = await managedStoragePlacement({ runtimeDir: input.runtimeDir });
   const linked = relocatedStorageErrorForPlacement({ ...input, placement });
   if (linked !== undefined) throw linked;
   if (placement.runtime.kind !== "directory") {

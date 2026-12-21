@@ -1,5 +1,6 @@
+import { managedStoragePlacement } from "@lando/container-runtime/podman/managed-storage-placement";
 import { describeEngineClaim, groupClaimsByEngine } from "@lando/container-runtime/purge-placement";
-import { normalizeHostPlatform } from "@lando/paths";
+import { makeLandoPaths, normalizeHostPlatform } from "@lando/paths";
 import type { ProviderUnavailableError } from "@lando/sdk/errors";
 import { causeMessage } from "@lando/sdk/errors";
 import type {
@@ -16,6 +17,7 @@ import type {
   PreparedUninstallCleanup,
   UnattributableRecord,
 } from "../operations/uninstall.ts";
+import { classifyManagedProviderMachine } from "../runtime/managed-provider-machine.ts";
 import { artifactBuildStoreKey } from "../services/build-artifact-name.ts";
 import {
   boundedInspectionReason,
@@ -23,7 +25,10 @@ import {
   inspectPrivateEngine,
   resetLinuxRuntime,
 } from "./private-engine.ts";
-import { UninstallRelocatedStorageError } from "./relocated-storage-refusal.ts";
+import {
+  UninstallRelocatedStorageError,
+  relocatedStorageErrorForPlacement,
+} from "./relocated-storage-refusal.ts";
 import {
   UNINSTALL_CLEANUP_REMEDIATION,
   UninstallResourceCleanupError,
@@ -36,6 +41,9 @@ import {
   type UninstallRuntimeSeams,
   availableUninstallRuntimes,
   defaultRuntimeExec,
+  inspectManagedDirState,
+  probeManagedProviderMachine,
+  uninstallRuntimes,
 } from "./uninstall-runtime.ts";
 import { assertUninstallSyncSafe } from "./uninstall-sync-preflight.ts";
 
@@ -93,6 +101,31 @@ const inspectPrivateEngines = async (input: {
   readonly seams: UninstallRuntimeSeams;
 }): Promise<{ readonly details: readonly string[]; readonly hasPrivateRuntime: boolean }> => {
   try {
+    if (input.platform === "linux") {
+      const paths = makeLandoPaths({ userDataRoot: input.userDataRoot });
+      const placement = await managedStoragePlacement({ runtimeDir: paths.runtimeDir });
+      const relocated = relocatedStorageErrorForPlacement({
+        runtimeDir: paths.runtimeDir,
+        userDataRoot: input.userDataRoot,
+        placement,
+      });
+      if (relocated !== undefined) throw relocated;
+      if (placement.runtime.kind !== "directory" || placement.storage.kind !== "directory")
+        return { details: [], hasPrivateRuntime: false };
+      const storageState = await inspectManagedDirState(paths.runtimeStorageDir);
+      if (storageState.kind === "absent" || storageState.kind === "empty")
+        return { details: [], hasPrivateRuntime: false };
+      const runtime = uninstallRuntimes(input.userDataRoot, "linux", input.seams.hostEnv ?? process.env)[0];
+      if (runtime === undefined) return { details: [], hasPrivateRuntime: false };
+      return {
+        hasPrivateRuntime: true,
+        details: [
+          describePrivateEngineInspection(
+            await inspectPrivateEngine({ exec: input.exec, runtime, seams: input.seams }),
+          ),
+        ],
+      };
+    }
     const runtimes = await availableUninstallRuntimes({
       userDataRoot: input.userDataRoot,
       platform: input.platform,
@@ -115,9 +148,38 @@ const inspectPrivateEngines = async (input: {
     return {
       hasPrivateRuntime: true,
       details: [
-        `Lando's private managed runtime storage could not be counted (${boundedInspectionReason(cause)}); purge still removes its containers, pods, volumes, networks, and images with its storage.`,
+        `Lando's private managed runtime storage could not be counted (${boundedInspectionReason(cause)}).`,
       ],
     };
+  }
+};
+
+const verifiedCreatedMachine = async (input: {
+  readonly exec: RuntimeExec;
+  readonly platform: NodeJS.Platform;
+  readonly userDataRoot: string;
+  readonly seams: UninstallRuntimeSeams;
+}): Promise<boolean> => {
+  const hostEnv = input.seams.hostEnv ?? process.env;
+  const platform = normalizeHostPlatform({ platform: input.platform, env: { ...hostEnv } });
+  if (platform !== "darwin" && platform !== "win32") return false;
+  const machine = classifyManagedProviderMachine(input.userDataRoot, undefined, platform);
+  if (machine.ownership !== "owned") return false;
+  const runtime = uninstallRuntimes(input.userDataRoot, input.platform, hostEnv).find(
+    ({ managedSpawn }) => managedSpawn === "connection",
+  );
+  if (runtime === undefined) return false;
+  try {
+    return (
+      (await probeManagedProviderMachine({
+        runtime,
+        machine,
+        exec: input.exec,
+        hostEnv,
+      })) !== undefined
+    );
+  } catch {
+    return false;
   }
 };
 
@@ -146,8 +208,19 @@ export const makePrepareUninstallCleanup =
       buildStore,
       ...(forgetEngines === undefined ? {} : { forgetEngines }),
     };
+    // In-VM resources of a verified Lando-created VM go with the VM, so its provider hook
+    // neither runs an inventory that could block the plan nor sweeps in-VM resources.
+    const skipCreatedMachineHook = await verifiedCreatedMachine({
+      exec,
+      platform,
+      userDataRoot,
+      seams,
+    });
+    const activeHooks = skipCreatedMachineHook
+      ? hooks.filter(({ providerId }) => providerId !== "lando")
+      : hooks;
     const observed = await Effect.runPromise(
-      Effect.forEach(hooks, ({ providerId, purge }) =>
+      Effect.forEach(activeHooks, ({ providerId, purge }) =>
         Effect.map(Effect.result(purge(input)), (result) => ({ providerId, result })),
       ),
     );

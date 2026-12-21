@@ -22,9 +22,9 @@ const layout = (root: string) => {
 describe("managedStoragePlacement", () => {
   test("reports real runtime and storage directories with their real paths", () =>
     withRoot(async (root) => {
-      const { dataRoot, runtimeDir, storageDir } = layout(root);
+      const { runtimeDir, storageDir } = layout(root);
       mkdirSync(storageDir, { recursive: true });
-      const placement = await managedStoragePlacement({ runtimeDir, userDataRoot: dataRoot });
+      const placement = await managedStoragePlacement({ runtimeDir });
       expect(placement).toEqual({
         runtime: { kind: "directory", path: runtimeDir, real: realpathSync(runtimeDir) },
         storage: { kind: "directory", path: storageDir, real: realpathSync(storageDir) },
@@ -50,7 +50,7 @@ describe("managedStoragePlacement", () => {
           mkdirSync(runtimeDir, { recursive: true });
           symlinkSync(target, storageDir);
         }
-        const placement = await managedStoragePlacement({ runtimeDir, userDataRoot: dataRoot });
+        const placement = await managedStoragePlacement({ runtimeDir });
         if (entry === "runtime") {
           expect(placement.runtime).toEqual({
             kind: "symlink",
@@ -83,7 +83,7 @@ describe("managedStoragePlacement", () => {
         mkdirSync(runtimeDir, { recursive: true });
         symlinkSync(join(root, "missing-storage"), storageDir);
       }
-      const placement = await managedStoragePlacement({ runtimeDir, userDataRoot: dataRoot });
+      const placement = await managedStoragePlacement({ runtimeDir });
       if (entry === "runtime") {
         expect(placement.runtime).toEqual({ kind: "dangling", link: runtimeDir });
         expect(placement.storage).toEqual({ kind: "absent" });
@@ -104,7 +104,7 @@ describe("managedStoragePlacement", () => {
         mkdirSync(runtimeDir, { recursive: true });
         writeFileSync(storageDir, "not a directory");
       }
-      const placement = await managedStoragePlacement({ runtimeDir, userDataRoot: dataRoot });
+      const placement = await managedStoragePlacement({ runtimeDir });
       if (entry === "runtime") {
         expect(placement.runtime).toEqual({ kind: "unresolved", path: runtimeDir });
         expect(placement.storage).toEqual({ kind: "absent" });
@@ -116,11 +116,11 @@ describe("managedStoragePlacement", () => {
 
   test.skipIf(process.getuid?.() === 0)("reports an unreadable storage entry as unresolved", () =>
     withRoot(async (root) => {
-      const { dataRoot, runtimeDir, storageDir } = layout(root);
+      const { runtimeDir, storageDir } = layout(root);
       mkdirSync(storageDir, { recursive: true });
       chmodSync(runtimeDir, 0o000);
       try {
-        const placement = await managedStoragePlacement({ runtimeDir, userDataRoot: dataRoot });
+        const placement = await managedStoragePlacement({ runtimeDir });
         expect(placement.storage.kind).toBe("unresolved");
         if (placement.storage.kind === "unresolved") expect(placement.storage.path).toBe(storageDir);
       } finally {
@@ -136,10 +136,7 @@ describe("managedStoragePlacement", () => {
       const linkedRoot = join(root, "data-link");
       symlinkSync(dataRoot, linkedRoot);
       const linkedRuntime = join(linkedRoot, "runtime");
-      const placement = await managedStoragePlacement({
-        runtimeDir: linkedRuntime,
-        userDataRoot: linkedRoot,
-      });
+      const placement = await managedStoragePlacement({ runtimeDir: linkedRuntime });
       expect(placement.runtime).toEqual({
         kind: "directory",
         path: linkedRuntime,
@@ -156,7 +153,7 @@ describe("managedStoragePlacement", () => {
     withRoot(async (root) => {
       const { dataRoot, runtimeDir } = layout(root);
       mkdirSync(dataRoot, { recursive: true });
-      const placement = await managedStoragePlacement({ runtimeDir, userDataRoot: dataRoot });
+      const placement = await managedStoragePlacement({ runtimeDir });
       expect(placement).toEqual({ runtime: { kind: "absent" }, storage: { kind: "absent" } });
     }));
 });

@@ -200,7 +200,7 @@ test("a verified created VM skips the provider sweep and reports private storage
   }
 });
 
-test("a created VM preflight with unverifiedClaims still sweeps and reports forgotten engines", async () => {
+test("another provider hook still reports unverifiedClaims and forgotten engines on a created VM", async () => {
   const root = await mkdtemp(join(tmpdir(), "lando-uninstall-credited-vm-"));
   try {
     const data = join(root, "data");
@@ -243,7 +243,7 @@ test("a created VM preflight with unverifiedClaims still sweeps and reports forg
           }),
       });
     const prepared = await makePrepareUninstallCleanup(
-      [{ providerId: "lando", purge }],
+      [{ providerId: "docker", purge }],
       vmExec(calls, "stopped"),
       "darwin",
       { hostEnv: {} },
@@ -358,7 +358,9 @@ test("plan-time inventory failure reports uninspected and cleanup resets then fa
       prepareRuntimeDir: () => Effect.succeed(join(root, "private-xdg")),
     })(data, join(root, "cache"));
     expect(prepared.detail).toContain("could not be counted");
-    expect(prepared.detail).toContain("runtime inspection failed");
+    expect(prepared.detail).toContain("managed runtime is not running");
+    expect(prepared.detail).not.toContain("purge still removes");
+    expect(calls).toEqual([]);
     const failure = await prepared.cleanup().then(
       () => new Error("expected cleanup to fail"),
       (cause: unknown) => cause,
@@ -369,6 +371,40 @@ test("plan-time inventory failure reports uninspected and cleanup resets then fa
     expect(failure.message).toContain("runtime inspection failed");
     expect(calls.some((args) => args.includes("pod") && args.includes("rm"))).toBe(true);
     expect(calls.some((args) => args.includes("rm") && !args.includes("pod"))).toBe(true);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("dry-run plan building with the service down makes zero direct-mode spawns and zero runtime-dir preparations", async () => {
+  const root = await mkdtemp(join(tmpdir(), "lando-uninstall-service-down-"));
+  try {
+    const data = join(root, "data");
+    const runtimeDir = makeLandoPaths({ userDataRoot: data }).runtimeDir;
+    await mkdir(join(runtimeDir, "bin"), { recursive: true });
+    await mkdir(join(runtimeDir, "storage"), { recursive: true });
+    await writeFile(join(runtimeDir, "bin", "podman"), "fixture");
+    await writeFile(join(runtimeDir, "storage", "storage.lock"), "");
+    const execCalls: string[][] = [];
+    const prepareCalls: string[] = [];
+    const prepared = await makePrepareUninstallCleanup(
+      [],
+      async (_file, args) => {
+        execCalls.push([...args]);
+        throw new Error("dry-run plan must not spawn the managed runtime");
+      },
+      "linux",
+      {
+        prepareRuntimeDir: (dir) => {
+          prepareCalls.push(dir);
+          return Effect.succeed(join(root, "private-xdg"));
+        },
+      },
+    )(data, join(root, "cache"));
+    expect(prepared.detail).toContain("private managed runtime at");
+    expect(prepared.detail).toContain("managed runtime is not running, so its resources were not counted");
+    expect(execCalls).toEqual([]);
+    expect(prepareCalls).toEqual([]);
   } finally {
     await rm(root, { recursive: true, force: true });
   }

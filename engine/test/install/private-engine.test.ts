@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { Effect } from "effect";
 import {
   type PrivateEngineScope,
+  describePrivateEngineInspection,
   inspectPrivateEngine,
   resetLinuxRuntime,
 } from "../../src/install/private-engine.ts";
@@ -16,8 +17,9 @@ const makeFixture = () => {
   const root = mkdtempSync(join(tmpdir(), "lando-private-engine-"));
   const userDataRoot = join(root, "data");
   const runtimeDir = join(userDataRoot, "runtime");
+  const storageDir = join(runtimeDir, "storage");
   mkdirSync(join(runtimeDir, "bin"), { recursive: true });
-  mkdirSync(join(runtimeDir, "storage"), { recursive: true });
+  mkdirSync(storageDir, { recursive: true });
   const cmd = join(runtimeDir, "bin", "podman");
   writeFileSync(cmd, "fixture");
   const calls: string[][] = [];
@@ -43,6 +45,7 @@ const makeFixture = () => {
     root,
     userDataRoot,
     runtimeDir,
+    storageDir,
     runtime,
     seams,
     calls,
@@ -54,57 +57,139 @@ const makeFixture = () => {
   };
 };
 
+const startPodmanApi = (
+  socketPath: string,
+  responder: (path: string) => { readonly status?: number; readonly body: string },
+): { readonly stop: () => void; readonly paths: string[] } => {
+  const paths: string[] = [];
+  const pending = new WeakMap<object, string>();
+  const server = Bun.listen({
+    unix: socketPath,
+    socket: {
+      data(socket, bytes) {
+        const text = (pending.get(socket) ?? "") + new TextDecoder().decode(bytes);
+        if (!text.includes("\r\n\r\n")) {
+          pending.set(socket, text);
+          return;
+        }
+        const path = text.split(" ")[1] ?? "/";
+        paths.push(path);
+        const reply = responder(path);
+        const status = reply.status ?? 200;
+        const head = `HTTP/1.1 ${status} ${status === 200 ? "OK" : "Error"}\r\nContent-Type: application/json\r\nContent-Length: ${Buffer.byteLength(reply.body)}\r\nConnection: close\r\n\r\n`;
+        socket.write(head + reply.body);
+        socket.end();
+      },
+    },
+  });
+  return { paths, stop: () => server.stop(true) };
+};
+
 const ids = (prefix: string, count: number): string =>
   Array.from({ length: count }, (_, index) => `${prefix}-${index + 1}`).join("\n");
 
-test("inspectPrivateEngine counts all five resource kinds in one parallel batch", async () => {
+test("inspectPrivateEngine counts all five resource kinds through the running API socket only", async () => {
   using f = makeFixture();
-  f.setRespond((args) => {
-    if (args[0] === "ps") return { stdout: `${ids("c", 3)}\n` };
-    if (args[0] === "pod" && args[1] === "ps") return { stdout: `${ids("p", 2)}\n` };
-    if (args[0] === "volume") return { stdout: `${ids("v", 4)}\n` };
-    if (args[0] === "network") return { stdout: `${ids("n", 5)}\n` };
-    if (args[0] === "images") return { stdout: `${ids("i", 6)}\n` };
-    throw new Error(`unexpected ${args.join(" ")}`);
+  mkdirSync(join(f.runtimeDir, "run"), { recursive: true });
+  const bodies: Record<string, readonly unknown[]> = {
+    containers: Array.from({ length: 3 }, (_, index) => ({ Id: `c-${index + 1}` })),
+    pods: Array.from({ length: 2 }, (_, index) => ({ Id: `p-${index + 1}` })),
+    volumes: Array.from({ length: 4 }, (_, index) => ({ Name: `v-${index + 1}` })),
+    networks: Array.from({ length: 5 }, (_, index) => ({ Name: `n-${index + 1}` })),
+    images: Array.from({ length: 6 }, (_, index) => ({ Id: `i-${index + 1}` })),
+  };
+  const server = startPodmanApi(join(f.runtimeDir, "run", "podman.sock"), (path) => {
+    if (path.includes("/_ping")) return { body: "OK" };
+    if (path.includes("/containers/json")) return { body: JSON.stringify(bodies.containers) };
+    if (path.includes("/pods/json")) return { body: JSON.stringify(bodies.pods) };
+    if (path.includes("/volumes/json")) return { body: JSON.stringify(bodies.volumes) };
+    if (path.includes("/networks/json")) return { body: JSON.stringify(bodies.networks) };
+    if (path.includes("/images/json")) return { body: JSON.stringify(bodies.images) };
+    return { status: 404, body: "{}" };
   });
-  const scope: PrivateEngineScope = await inspectPrivateEngine({
+  try {
+    const scope: PrivateEngineScope = await inspectPrivateEngine({
+      exec: f.exec,
+      runtime: f.runtime,
+      seams: f.seams,
+    });
+    expect(scope).toEqual({
+      provider: "lando",
+      placement: "linux-runtime",
+      endpoint: join(f.runtimeDir, "run", "podman.sock"),
+      inspection: {
+        status: "inspected",
+        counts: { container: 3, pod: 2, volume: 4, network: 5, image: 6 },
+      },
+    });
+    expect(f.calls).toEqual([]);
+    expect(server.paths.filter((path) => path.includes("/_ping"))).toHaveLength(1);
+    expect(
+      server.paths
+        .filter((path) => !path.includes("/_ping"))
+        .map((path) => path.replace(/^.*\/libpod\//u, "").replace(/\?.*$/u, ""))
+        .sort(),
+    ).toEqual(["containers/json", "images/json", "networks/json", "pods/json", "volumes/json"].sort());
+  } finally {
+    server.stop();
+  }
+});
+
+test("inspectPrivateEngine reports the service down as uninspected without direct spawns or prepare", async () => {
+  using f = makeFixture();
+  let prepared = 0;
+  const scope = await inspectPrivateEngine({
     exec: f.exec,
     runtime: f.runtime,
-    seams: f.seams,
-  });
-  expect(scope).toEqual({
-    provider: "lando",
-    placement: "linux-runtime",
-    endpoint: join(f.runtimeDir, "run", "podman.sock"),
-    inspection: {
-      status: "inspected",
-      counts: { container: 3, pod: 2, volume: 4, network: 5, image: 6 },
+    seams: {
+      prepareRuntimeDir: () => {
+        prepared += 1;
+        return Effect.succeed(join(f.root, "private-xdg"));
+      },
     },
   });
-  expect(f.calls).toHaveLength(5);
-  expect(f.calls.map((args) => args.join(" ")).sort()).toEqual(
-    [
-      "images --all --quiet",
-      "network ls --quiet",
-      "pod ps --quiet --no-trunc",
-      "ps --all --quiet --no-trunc",
-      "volume ls --quiet",
-    ].sort(),
-  );
+  expect(scope.inspection).toEqual({
+    status: "uninspected",
+    reason: "the managed runtime is not running, so its resources were not counted",
+  });
+  expect(f.calls).toEqual([]);
+  expect(prepared).toBe(0);
 });
 
 test("inspectPrivateEngine reports an uninspected reason that is bounded and redacted", async () => {
-  using f = makeFixture();
+  const runtime: UninstallRuntime = {
+    cmd: "/fixture/podman",
+    providerId: "lando",
+    managedSpawn: "connection",
+    endpoint: "fixture-vm",
+    argsPrefix: [],
+    machineState: "running",
+  };
   const long = `PASSWORD=topsecret ${"x".repeat(400)}`;
-  f.setRespond((args) => {
-    if (args[0] === "ps") throw new Error(long);
-    return { stdout: "" };
+  const scope = await inspectPrivateEngine({
+    exec: async (_file, args) => {
+      if (args.includes("ps")) throw new Error(long);
+      return { stdout: "" };
+    },
+    runtime,
   });
-  const scope = await inspectPrivateEngine({ exec: f.exec, runtime: f.runtime, seams: f.seams });
   expect(scope.inspection.status).toBe("uninspected");
   if (scope.inspection.status !== "uninspected") throw new Error("expected uninspected");
   expect(scope.inspection.reason.length).toBeLessThanOrEqual(300);
   expect(scope.inspection.reason).not.toContain("topsecret");
+});
+
+test("uninspected private engine detail states only that it could not be counted and why", () => {
+  expect(
+    describePrivateEngineInspection({
+      provider: "lando",
+      placement: "linux-runtime",
+      endpoint: "unix:///runtime.sock",
+      inspection: { status: "uninspected", reason: "the managed runtime is not running" },
+    }),
+  ).toBe(
+    "Lando's private managed runtime at unix:///runtime.sock could not be counted (the managed runtime is not running).",
+  );
 });
 
 test("inspectPrivateEngine makes zero in-VM calls for a stopped created machine", async () => {
@@ -242,6 +327,28 @@ test("resetLinuxRuntime includes one bounded cause line when removal and verific
   const causeLine = failure.message.split("Cause: ")[1] ?? "";
   expect(causeLine.length).toBeLessThanOrEqual(301);
   expect(failure.message).not.toContain("z".repeat(350));
+});
+
+test("resetLinuxRuntime rechecks placement before the second destructive exec and skips it after a flip", async () => {
+  using f = makeFixture();
+  f.setRespond((args) => {
+    if (args[0] === "pod" && args[1] === "rm") {
+      rmSync(f.storageDir, { recursive: true, force: true });
+      const relocated = join(f.root, "relocated");
+      mkdirSync(relocated, { recursive: true });
+      symlinkSync(relocated, f.storageDir);
+    }
+    return { stdout: "" };
+  });
+  const failure = await resetLinuxRuntime(f.exec, f.runtime, f.seams).then(
+    () => new Error("expected placement flip to refuse"),
+    (cause: unknown) => cause,
+  );
+  expect(failure).toBeInstanceOf(UninstallRelocatedStorageError);
+  expect(f.calls.map((args) => args.join(" ")).filter((call) => call.includes("rm"))).toEqual([
+    "pod rm --all --force --time 0",
+  ]);
+  expect(f.calls.some((args) => args[0] === "rm" && !args.includes("pod"))).toBe(false);
 });
 
 test("resetLinuxRuntime fails closed and spawns nothing when storage becomes a symlink", async () => {
