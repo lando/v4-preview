@@ -287,6 +287,32 @@ makes the command exit nonzero. If the fresh listing no longer matches the row's
 approval token, Lando removes nothing for that row and reports it retained so you
 can review the new evidence with `lando apps:gc`.
 
+When Lando manages its own Podman runtime on Linux, `lando apps:gc` also reports
+the dangling anonymous volumes and untagged images that runtime reports as
+dangling in its private runtime storage. It lists them under
+`result.runtimeStorage`, with `provider`, `engine`, `items`, the reported
+`totalBytes` (or `sizesPartial`), `reportOnlyVolumes`, and an `approval` token
+with its `approveCommand`. `result.runtimeStorageScans` records each provider's
+scan, including skipped shared engines and explicitly supplied sockets
+(`unsupported`), and private runtimes whose placement or engine graph root
+cannot be verified (`unverified`). Those runtimes are never inspected or
+changed. Named volumes without Lando's owner label are reported only and kept,
+and they do not change the approval token.
+
+Each approved item is removed by its native id after Lando rechecks placement
+and the engine identity; an engine that changed removes nothing. Anonymous
+volumes are removed by name unless the engine reports them in use. Untagged
+images are removed without implicit parent pruning, only while the engine still
+reports each one as dangling, so an image whose child was kept or that a
+manifest list still references is kept as changed. Lando never calls a prune
+endpoint and never starts the runtime. Interactive `lando apps:gc --prune`
+includes the counts and bytes in the same confirmation; `--yes` alone approves
+neither these items nor orphaned data roots, so a non-interactive run passes
+`--approve <token>` from the report. A token that matches no row appears in
+`unmatchedApprovals` and makes the command exit nonzero. `lando doctor` reports
+the same reclaimable private runtime storage as `reclaimable-runtime-storage`
+without starting the runtime.
+
 ```sh
 lando apps:gc
 lando apps:gc --prune --volumes

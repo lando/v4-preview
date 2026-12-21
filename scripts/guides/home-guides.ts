@@ -25,7 +25,7 @@ import type { HomeGuideEntry } from "./home-guide-registry.ts";
  *
  * Shared sources without a single home:
  * consolidated domain command-spec modules (app-config, app-exec, app-lifecycle,
- * app-storage, apps-scratch, meta-basic); core/src/cli/commands/scratch.ts;
+ * app-storage, apps, apps-scratch, meta-basic); core/src/cli/commands/scratch.ts;
  * engine/src/scratch-app/owned-cleanup.ts, destroy.ts, identity.ts, landofile.ts,
  * lifecycle-lock.ts, plan.ts, registry.ts, scanner.ts, service.ts, and
  * teardown-evidence.ts; the remaining plugins/service-lando/src/services/php-*.ts files;
@@ -148,7 +148,7 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
   {
     feature: "cli-poweroff",
     guide: "docs/guides/cli/poweroff.mdx",
-    sources: ["core/src/cli/command-specs/apps.ts"],
+    sources: ["core/src/cli/commands/poweroff.ts", "engine/src/operations/poweroff.ts"],
   },
   {
     feature: "cli-shell-host-output",
