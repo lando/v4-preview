@@ -204,7 +204,7 @@ services:
     image: mariadb:10.3
 ```
 
-Official images older than 10.4, such as `mariadb:10.3`, ship their tools only under the MySQL names: `mysqld`, `mysql`, `mysqladmin`, and `mysqldump`. Lando looks inside the container and uses the MariaDB name when the image has it and the MySQL name when it doesn't, so the healthcheck, `lando mariadb`, `lando db:export`, and `lando db:import` work on those images. The task is still called `lando mariadb`. Clients that old can't read the sandbox line current `mariadb-dump` releases write first, so `lando db:import` [leaves it out](../tooling/db-import-export.mdx#import-a-mariadb-dump-into-mysql-or-an-older-mariadb) for them.
+Official images older than 10.4, such as `mariadb:10.3`, ship their tools only under the MySQL names: `mysqld`, `mysql`, `mysqladmin`, and `mysqldump`. Lando looks inside the container and uses the MariaDB name when the image has it and the MySQL name when it doesn't, so the healthcheck, `lando mariadb`, `lando db:export`, and `lando db:import` work on those images. The task is still called `lando mariadb`. Clients that old don't know sandbox mode, so they [import dumps from current `mariadb-dump` releases](../tooling/db-import-export.mdx#import-a-dump-from-another-mysql-or-mariadb-server) without its restrictions on client commands.
 
 ## Change versions
 

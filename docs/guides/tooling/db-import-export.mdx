@@ -62,11 +62,17 @@ then copies the backup to your host. Import uploads the backup before running
 file. Export never creates a missing database; the
 [catalog service startup](../services/mssql.mdx) owns default database creation.
 
-### Import a MariaDB dump into MySQL or an older MariaDB
+### Import a dump from another MySQL or MariaDB server
 
-Import it with `lando db:import` like any other dump. Since MariaDB 10.5.25, 10.6.18, 10.11.8, 11.0.6, 11.1.5, 11.2.4, and 11.4.2, `mariadb-dump` starts every dump with a sandbox line. Those releases write `/*!999999\- enable the sandbox mode */`, and later ones write `/*M!999999\- enable the sandbox mode */`. The line turns on the MariaDB client's sandbox mode, which refuses client commands that run a shell or reach the file system, such as `\!`, for the rest of the dump. Only MariaDB clients from those releases on understand it. A MySQL client stops at the `/*!` form with `ERROR at line 1: Unknown command '\-'`, and an older MariaDB client, such as the one in a `mariadb:10.4` image, stops at either form.
+Import it with `lando db:import`, or seed with `lando db:seed`, like any other dump. The client in the service connects as the app's database user (`lando` unless you changed `creds.user`), not as root, and a dump taken from a production server often holds statements only an administrator may run. Lando changes three kinds of lines on the way to the client:
 
-When you import or seed into a `mysql` service, Lando leaves the sandbox line out of what it feeds the client. For a `mariadb` service, Lando first checks whether the service's client supports sandbox mode. If it does, the client gets the line and sandbox mode stays on. If the client rejects the option, Lando leaves the line out. If the check itself can't run, the dump goes through as written. This works the same for a dump file or stdin, plain or compressed, and your dump file stays unchanged. An uncompressed dump file that loses its sandbox line is staged in Lando's cache directory, like a compressed import. Piping the dump straight into the client, as in `lando mysql < dump.sql`, hands it over byte for byte, so the client still sees the line.
+- **`DEFINER=` clauses.** mysqldump and mariadb-dump record the account that owns each view, trigger, stored procedure, function, and event, such as ``DEFINER=`produser`@`%` ``. Creating an object for another account needs `SUPER` or `SET_ANY_DEFINER`, and that account rarely exists on your machine anyway. Lando removes the clause, so the app's database user owns the object.
+- **Replication statements.** A dump from a server that uses GTIDs starts with `SET @@SESSION.SQL_LOG_BIN= 0;` and `SET @@GLOBAL.GTID_PURGED=...;`. Both need administrator rights, MariaDB has no `GTID_PURGED`, and a local database doesn't replicate, so Lando removes them.
+- **The MariaDB sandbox line.** Since MariaDB 10.5.25, 10.6.18, 10.11.8, 11.0.6, 11.1.5, 11.2.4, and 11.4.2, `mariadb-dump` starts every dump with `/*!999999\- enable the sandbox mode */`, and later releases write `/*M!999999\- enable the sandbox mode */`. A MySQL client stops at the first form with `ERROR at line 1: Unknown command '\-'`, and a MariaDB client older than those releases, such as the one in a `mariadb:10.4` image, stops at either. Lando removes the line and restricts the client itself, as described below.
+
+Lando only looks at the start of each line, where the dump tools write these statements, so the same text inside your data or a view's query stays as it is. Your dump file never changes. A plain `.sql` file that needs none of these changes is read in place; one that does is staged in Lando's cache directory, like a compressed import. The result says what changed: `lando db:import` prints a note for each kind, and `--format=json` lists them under `dumpAdjustments` with a count for each.
+
+The import client also refuses client commands, the instructions such as `\!` (run a shell command) and `source` (read a file) that the client carries out itself instead of sending them to the server. A dump that contains one stops with an error before Lando runs anything it asks for. MariaDB clients run with `--sandbox`, and MySQL clients with `--commands=OFF` and `--system-command=OFF`. A client too old for one of these options prints an unknown-option warning and runs the dump without that restriction. Piping a dump straight into the client, as in `lando mysql < dump.sql`, hands it over byte for byte and skips all of this.
 
 ## Stream a dump through stdout or stdin
 
@@ -468,22 +474,30 @@ expect(envelope).toMatchObject({ ok: false, error: { _tag: "SqlDumpNotFoundError
     </Step>
   </Scenario>
 
-  <Scenario id="mariadb-sandbox-line" layer="e2e" timeout={600000} render={false} reason="A MariaDB dump's sandbox line imports into MySQL and into a MariaDB client older than sandbox mode">
+  <Scenario id="dump-from-another-server" layer="e2e" timeout={600000} render={false} reason="Dumps from another server import as the app user into MySQL and into a MariaDB client older than sandbox mode">
     <Step name="start">
       <UseFixture name="sandbox-dumps" />
       <Verify command="lando start --format=json" expect={{ stdout: { regex: "\"ok\":true" } }} />
     </Step>
     <Step name="mysql-client">
-      <Verify command="lando db:import classic.sql --service database --yes --format=json" expect={{ stdout: { regex: "\"ok\":true" } }} />
+      <Verify command="lando db:import classic.sql --service database --yes --format=json" expect={{ stdout: { regex: "\"dumpAdjustments\":\\[\\{\"kind\":\"sandbox-line\",\"count\":1\\}\\]" } }} />
       <Verify command="lando mysql -N -e 'SELECT COUNT(*) FROM sandboxed'" expect={{ stdout: { regex: "^2\\s*$" } }} />
+      <Verify command="lando db:import production.sql --service database --yes --format=json" expect={{ stdout: { regex: "\"dumpAdjustments\":\\[\\{\"kind\":\"definer\",\"count\":2\\},\\{\"kind\":\"replication\",\"count\":3\\}\\]" } }} />
+      <Verify command="lando mysql -N -e 'SELECT total FROM order_totals'" expect={{ stdout: { regex: "^42\\s*$" } }} />
+      <Verify command="lando mysql -N -e 'CALL order_count()'" expect={{ stdout: { regex: "^2\\s*$" } }} />
+      <Verify command="lando db:import shell-command.sql --service database --yes --format=json" expectExit={1} expect={{ stdout: { regex: "Unknown command" } }} />
+      <Verify command="lando exec database -- sh -c 'test ! -e /tmp/lando-dump-shell-command'" />
     </Step>
     <Step name="older-mariadb-client">
       <Verify command="lando db:import current.sql --service legacy --yes --format=json" expect={{ stdout: { regex: "\"ok\":true" } }} />
       <Verify command="lando mariadb -N -e 'SELECT COUNT(*) FROM sandboxed'" expect={{ stdout: { regex: "^2\\s*$" } }} />
+      <Verify command="lando db:import production.sql --service legacy --yes --format=json" expect={{ stdout: { regex: "\"ok\":true" } }} />
+      <Verify command="lando mariadb -N -e 'SELECT total FROM order_totals'" expect={{ stdout: { regex: "^42\\s*$" } }} />
     </Step>
     <Step name="dump-files-unchanged">
       <Verify file="sandbox-dumps/classic.sql" expect={{ regex: "^/\\*!999999" }} />
       <Verify file="sandbox-dumps/current.sql" expect={{ regex: "^/\\*M!999999" }} />
+      <Verify file="sandbox-dumps/production.sql" expect={{ regex: "DEFINER=`produser`" }} />
     </Step>
     <Step name="cleanup">
       <Cleanup />
