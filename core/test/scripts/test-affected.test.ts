@@ -10,6 +10,7 @@ import {
 } from "../../../scripts/guides/affected-guide-run.ts";
 import { selectAffectedGuides } from "../../../scripts/guides/affected-guides.ts";
 import type { HomeGuideEntry } from "../../../scripts/guides/home-guide-registry.ts";
+import { HEAVY_ENV } from "../../../scripts/heavy-command-plan.ts";
 import {
   formatSourceOwnershipReport,
   printGuides,
@@ -1274,9 +1275,12 @@ test(
   "the CLI succeeds after the unit pass but reports the e2e variants it did not run",
   async () => {
     const root = resolve(import.meta.dirname, "../../..");
-    const env = Object.fromEntries(
-      Object.entries(process.env).filter(([name]) => name !== "LANDO_GUIDE_E2E"),
-    );
+    // The marker says an enclosing heavy command holds a reservation, so a focused run of this
+    // file never reserves from the real host-wide budget or starts a systemd scope.
+    const env = {
+      ...Object.fromEntries(Object.entries(process.env).filter(([name]) => name !== "LANDO_GUIDE_E2E")),
+      [HEAVY_ENV.held]: "test",
+    };
     // Built at run time: a literal guide path would make the CLI's own selection
     // include this test file, whose child would then spawn the CLI again.
     const guidePath = ["docs", "guides", "recipes", "drupal-production-copy.mdx"].join("/");
