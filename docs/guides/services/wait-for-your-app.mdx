@@ -340,7 +340,13 @@ lando start
 
 An exhausted readiness probe stays fatal even if the service has a restart policy. To skip the readiness gate and keep process supervision, set `readiness: false`.
 
-When the service's own command exits during start, for example because it needs dependencies you haven't installed yet, the remediation also suggests `lando start -s <service> --park`. That starts the container without the command so you can install or debug inside it; see [Park a service](./park-a-service.mdx). Lando doesn't suggest it for a database or a run-to-completion job, which can't be parked.
+When a service's own command exits during start and its restart policy doesn't allow that, start fails and Lando keeps the stopped container. The error includes the command's last log lines, if it wrote any. Its type depends on when the command exits: `ServiceStartError` before Lando sees the container running, `ServiceNotReadyError` after. The same service can report either one from run to run, and each keeps the exit code in its own field. This prints the code for both:
+
+```sh
+lando start --jq '.error.details.startFailure.exitCode // .error.exitCode'
+```
+
+The remediation also suggests `lando start -s <service> --park`. That starts the container without the command so you can install or debug inside it, for example when the command needs dependencies you haven't installed yet; see [Park a service](./park-a-service.mdx). Lando doesn't suggest it for a database or a run-to-completion job, which can't be parked.
 
 ## Inspect configuration without claiming readiness
 
@@ -361,6 +367,17 @@ Info never executes probes or reports a durable last-readiness proof. `not-obser
       <Verify command="lando start --format=json" expectExit={1} expect={{ stdout: { regex: "\"_tag\":\\s*\"ServiceStartError\"[^\\n]*\"dependencyExit\":\\s*\\{[^}]*\"exitCode\":\\s*7" } }} />
     </Step>
     <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
+    </Step>
+  </Scenario>
+  <Scenario id="command-exits" layer="e2e" render={false} reason="Check that a service whose own command exits reports its exit code from either start error and keeps its container">
+    <Step name="observe-command-exit">
+      <UseFixture name="command-exits" />
+      <Verify command={`lando start --jq '.error.details.startFailure.exitCode // .error.exitCode'`} expectExit={1} expect={{ stdout: "4\n" }} />
+      <Verify command="lando logs -s web" expect={{ stdout: { regex: "command-exits-fixture" } }} />
+    </Step>
+    <Step name="cleanup-command-exits">
       <Cleanup />
       <Run command="lando destroy -y --volumes" />
     </Step>

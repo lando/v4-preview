@@ -2307,6 +2307,10 @@
       "digest": "e15d891c1699750eda94a57c9f5297346d2c441f9a02d82bfa5c867ec535145d"
     },
     {
+      "fixture": "docs/guides/wait-for-your-app/fixtures/command-exits",
+      "digest": "07547c0c99343ba3bf0b6f67f1f625fde0d50b3badc91b6eb4418f04b6537839"
+    },
+    {
       "fixture": "docs/guides/wait-for-your-app/fixtures/command-form",
       "digest": "ca7c997582afe3aaa2167d678a0180a92416b321273167c8e0ad62b5380f3da4"
     },
