@@ -129,7 +129,7 @@ func TestDrupalCmsScaffoldRunsThePinnedSequence(t *testing.T) {
 		"config --no-plugins allow-plugins.dealerdirect/phpcodesniffer-composer-installer true",
 		"config --no-plugins allow-plugins.phpstan/extension-installer true",
 		"config",
-		"require --no-update drupal/svg_image:3.x-dev enshrined/svg-sanitize:^1.0 drupal/drupal_cms_starter:^2",
+		"require --no-update drupal/svg_image:3.x-dev enshrined/svg-sanitize:^1.0 drupal/drupal_cms_starter:^2 drupal/gin_toolbar:^3",
 		"require --dev --no-update " + lintPackageArguments,
 		"update",
 		"audit",
@@ -149,12 +149,16 @@ func TestDrupalCmsScaffoldRunsThePinnedSequence(t *testing.T) {
 		t.Fatal(err)
 	}
 	var project struct {
+		Require map[string]string `json:"require"`
 		Config struct {
 			AllowPlugins map[string]bool `json:"allow-plugins"`
 		} `json:"config"`
 	}
 	if err := json.Unmarshal(data, &project); err != nil {
 		t.Fatal(err)
+	}
+	if got := project.Require["drupal/gin_toolbar"]; got != "^3" {
+		t.Fatalf("promoted gin_toolbar requirement = %q, want ^3", got)
 	}
 	wantPlugins := map[string]bool{
 		"composer/installers":                            true,
