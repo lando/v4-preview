@@ -530,181 +530,7 @@ export const runProviderContract = Effect.fnUntraced(function* (
   }
 
   if (provider.capabilities.privateStorageReclaim === true) {
-    const inspectReclaimableStorage = provider.inspectReclaimableStorage;
-    const removeReclaimableStorage = provider.removeReclaimableStorage;
-    if (inspectReclaimableStorage === undefined || removeReclaimableStorage === undefined) {
-      yield* requireContract(false, "privateStorageReclaim declares both members", provider.capabilities);
-    } else {
-      const expectedPlacement = options.privateStorageReclaim;
-      if (expectedPlacement === undefined) {
-        yield* requireContract(
-          false,
-          "provider contract declares the expected private storage reclaim placement",
-          options,
-        );
-      } else {
-        const inspectFull = () =>
-          inspectReclaimableStorage({ detail: "full", sizes: false }).pipe(
-            providerContractStep("inspectReclaimableStorage resolves for the contract fixture"),
-          );
-        const inventory = yield* inspectFull();
-        if (expectedPlacement === "unverified") {
-          yield* requireContract(
-            inventory.placement === "unverified",
-            "inspectReclaimableStorage reports the declared unverified placement",
-            inventory,
-          );
-          if (inventory.placement === "unverified") {
-            const syntheticEngine: EngineIdentity = {
-              fingerprint: "contract-unverified-engine",
-              endpoint: "/contract/unverified.sock",
-            };
-            const syntheticItem: ReclaimableStorageItem = {
-              kind: "anonymous-volume",
-              id: "contract-unverified-volume",
-              name: "contract-unverified-volume",
-            };
-            const removal = yield* Effect.result(
-              removeReclaimableStorage([syntheticItem], syntheticEngine),
-            ).pipe(
-              providerContractStep("removeReclaimableStorage settles for the unverified contract fixture"),
-            );
-            if (Result.isSuccess(removal)) {
-              yield* requireContract(
-                Schema.is(ReclaimableStorageRemoval)(removal.success),
-                "removeReclaimableStorage returns a schema-valid result for an unverified fixture",
-                removal.success,
-              );
-              if (removal.success.placement === "verified") {
-                yield* requireContract(
-                  removal.success.outcomes.every((outcome) => outcome.outcome !== "removed"),
-                  "removeReclaimableStorage refuses or removes nothing for an unverified fixture",
-                  removal.success,
-                );
-              }
-            } else {
-              yield* requireContract(
-                isNonEmptyString((removal.failure as { readonly _tag?: unknown })._tag),
-                "removeReclaimableStorage fails with a tagged error for an unverified fixture",
-                removal.failure,
-              );
-            }
-          }
-        } else {
-          yield* requireContract(
-            inventory.placement === "verified",
-            "inspectReclaimableStorage reports the declared verified placement",
-            inventory,
-          );
-          if (inventory.placement === "verified") {
-            yield* requireContract(
-              inventory.counts.anonymousVolume >= 0 &&
-                inventory.counts.danglingImage >= 0 &&
-                Array.isArray(inventory.reportOnlyVolumes),
-              "reclaimable storage inventory reports counts and report-only volumes",
-              inventory,
-            );
-            const engine = inventory.engine;
-            const items = inventory.items ?? [];
-            const first = items[0];
-            const mismatchedEngine: EngineIdentity = {
-              ...engine,
-              fingerprint: `${engine.fingerprint}-contract-mismatch`,
-            };
-            const mismatchItems = first === undefined ? [] : [first];
-            const mismatch = yield* Effect.result(
-              removeReclaimableStorage(mismatchItems, mismatchedEngine),
-            ).pipe(
-              providerContractStep("removeReclaimableStorage settles for a mismatched engine fingerprint"),
-            );
-            if (Result.isSuccess(mismatch)) {
-              yield* requireContract(
-                Schema.is(ReclaimableStorageRemoval)(mismatch.success),
-                "mismatched-fingerprint removal returns a schema-valid result",
-                mismatch.success,
-              );
-              yield* requireContract(
-                mismatch.success.placement === "unverified" && mismatch.success.reason === "engine-changed",
-                "removeReclaimableStorage refuses a different engine fingerprint",
-                mismatch.success,
-              );
-            } else {
-              yield* requireContract(
-                isNonEmptyString((mismatch.failure as { readonly _tag?: unknown })._tag),
-                "mismatched-fingerprint removal fails with a tagged error",
-                mismatch.failure,
-              );
-            }
-            const afterMismatch = yield* inspectFull();
-            yield* requireContract(
-              JSON.stringify(afterMismatch) === JSON.stringify(inventory),
-              "removeReclaimableStorage deletes nothing for a different engine fingerprint",
-              { before: inventory, after: afterMismatch },
-            );
-            const matched = yield* removeReclaimableStorage([], engine).pipe(
-              providerContractStep("removeReclaimableStorage resolves for the matching engine"),
-            );
-            yield* requireContract(
-              Schema.is(ReclaimableStorageRemoval)(matched),
-              "matching-fingerprint removal returns a schema-valid result",
-              matched,
-            );
-            yield* requireContract(
-              matched.placement === "verified",
-              "matching-fingerprint removal returns verified placement",
-              matched,
-            );
-            if (matched.placement === "verified") {
-              yield* requireContract(
-                matched.outcomes.length === 0,
-                "matching-fingerprint removal with no approved items reports no outcomes",
-                matched,
-              );
-            }
-            if (first !== undefined) {
-              const removed = yield* removeReclaimableStorage([first], engine).pipe(
-                providerContractStep("removeReclaimableStorage removes an approved item"),
-              );
-              yield* requireContract(
-                Schema.is(ReclaimableStorageRemoval)(removed),
-                "approved item removal returns a schema-valid result",
-                removed,
-              );
-              yield* requireContract(
-                removed.placement === "verified" &&
-                  removed.outcomes.some(
-                    (outcome) =>
-                      outcome.kind === first.kind && outcome.id === first.id && outcome.outcome === "removed",
-                  ),
-                "removeReclaimableStorage removes an approved reclaimable item",
-                { approved: first, removed },
-              );
-              const after = yield* inspectFull();
-              yield* requireContract(
-                after.placement === "verified",
-                "inspection remains verified after approved item removal",
-                after,
-              );
-              if (after.placement === "verified") {
-                const remaining = new Set((after.items ?? []).map((item) => `${item.kind}:${item.id}`));
-                yield* requireContract(
-                  !remaining.has(`${first.kind}:${first.id}`),
-                  "a removed reclaimable item is no longer listed",
-                  after,
-                );
-                for (const other of items.slice(1)) {
-                  yield* requireContract(
-                    remaining.has(`${other.kind}:${other.id}`),
-                    "a non-approved reclaimable item survives approved removal",
-                    { other, after },
-                  );
-                }
-              }
-            }
-          }
-        }
-      }
-    }
+    yield* checkPrivateStorageReclaim(provider, options);
   }
 
   yield* checkBringDownDispositions(
@@ -935,6 +761,172 @@ export const runProviderContractMatrix = Effect.fnUntraced(function* (
   }
 
   return { providerName: options.providerName, results };
+});
+
+const checkPrivateStorageReclaim = Effect.fnUntraced(function* (
+  provider: RuntimeProviderShape,
+  options: { readonly privateStorageReclaim?: "verified" | "unverified" },
+): Effect.fn.Return<void, ContractFailure> {
+  const { inspectReclaimableStorage, removeReclaimableStorage } = provider;
+  if (inspectReclaimableStorage === undefined || removeReclaimableStorage === undefined) {
+    return yield* requireContract(
+      false,
+      "privateStorageReclaim declares both members",
+      provider.capabilities,
+    );
+  }
+  const expectedPlacement = options.privateStorageReclaim;
+  if (expectedPlacement === undefined) {
+    return yield* requireContract(
+      false,
+      "provider contract declares the expected private storage reclaim placement",
+      options,
+    );
+  }
+
+  const inspectFull = () =>
+    inspectReclaimableStorage({ detail: "full", sizes: false }).pipe(
+      providerContractStep("inspectReclaimableStorage resolves for the contract fixture"),
+    );
+  const inventory = yield* inspectFull();
+  if (expectedPlacement === "unverified") {
+    yield* requireContract(
+      inventory.placement === "unverified",
+      "inspectReclaimableStorage reports the declared unverified placement",
+      inventory,
+    );
+    const syntheticEngine: EngineIdentity = {
+      fingerprint: "contract-unverified-engine",
+      endpoint: "/contract/unverified.sock",
+    };
+    const syntheticItem: ReclaimableStorageItem = {
+      kind: "anonymous-volume",
+      id: "contract-unverified-volume",
+      name: "contract-unverified-volume",
+    };
+    const removal = yield* Effect.result(removeReclaimableStorage([syntheticItem], syntheticEngine)).pipe(
+      providerContractStep("removeReclaimableStorage settles for the unverified contract fixture"),
+    );
+    if (Result.isFailure(removal)) {
+      return yield* requireContract(
+        isNonEmptyString(removal.failure._tag),
+        "removeReclaimableStorage fails with a tagged error for an unverified fixture",
+        removal.failure,
+      );
+    }
+    yield* requireContract(
+      Schema.is(ReclaimableStorageRemoval)(removal.success),
+      "removeReclaimableStorage returns a schema-valid result for an unverified fixture",
+      removal.success,
+    );
+    return yield* requireContract(
+      removal.success.placement !== "verified" ||
+        removal.success.outcomes.every((outcome) => outcome.outcome !== "removed"),
+      "removeReclaimableStorage refuses or removes nothing for an unverified fixture",
+      removal.success,
+    );
+  }
+
+  if (inventory.placement !== "verified") {
+    return yield* requireContract(
+      false,
+      "inspectReclaimableStorage reports the declared verified placement",
+      inventory,
+    );
+  }
+  yield* requireContract(
+    inventory.counts.anonymousVolume >= 0 &&
+      inventory.counts.danglingImage >= 0 &&
+      Array.isArray(inventory.reportOnlyVolumes),
+    "reclaimable storage inventory reports counts and report-only volumes",
+    inventory,
+  );
+  const engine = inventory.engine;
+  const items = inventory.items ?? [];
+  const approved = items[0];
+  const mismatch = yield* Effect.result(
+    removeReclaimableStorage(approved === undefined ? [] : [approved], {
+      ...engine,
+      fingerprint: `${engine.fingerprint}-contract-mismatch`,
+    }),
+  ).pipe(providerContractStep("removeReclaimableStorage settles for a mismatched engine fingerprint"));
+  if (Result.isSuccess(mismatch)) {
+    yield* requireContract(
+      Schema.is(ReclaimableStorageRemoval)(mismatch.success),
+      "mismatched-fingerprint removal returns a schema-valid result",
+      mismatch.success,
+    );
+    yield* requireContract(
+      mismatch.success.placement === "unverified" && mismatch.success.reason === "engine-changed",
+      "removeReclaimableStorage refuses a different engine fingerprint",
+      mismatch.success,
+    );
+  } else {
+    yield* requireContract(
+      isNonEmptyString(mismatch.failure._tag),
+      "mismatched-fingerprint removal fails with a tagged error",
+      mismatch.failure,
+    );
+  }
+  const afterMismatch = yield* inspectFull();
+  yield* requireContract(
+    JSON.stringify(afterMismatch) === JSON.stringify(inventory),
+    "removeReclaimableStorage deletes nothing for a different engine fingerprint",
+    { before: inventory, after: afterMismatch },
+  );
+
+  const matched = yield* removeReclaimableStorage([], engine).pipe(
+    providerContractStep("removeReclaimableStorage resolves for the matching engine"),
+  );
+  yield* requireContract(
+    Schema.is(ReclaimableStorageRemoval)(matched),
+    "matching-fingerprint removal returns a schema-valid result",
+    matched,
+  );
+  if (matched.placement !== "verified") {
+    return yield* requireContract(false, "matching-fingerprint removal returns verified placement", matched);
+  }
+  yield* requireContract(
+    matched.outcomes.length === 0,
+    "matching-fingerprint removal with no approved items reports no outcomes",
+    matched,
+  );
+  if (approved === undefined) return;
+
+  const removed = yield* removeReclaimableStorage([approved], engine).pipe(
+    providerContractStep("removeReclaimableStorage removes an approved item"),
+  );
+  yield* requireContract(
+    Schema.is(ReclaimableStorageRemoval)(removed),
+    "approved item removal returns a schema-valid result",
+    removed,
+  );
+  yield* requireContract(
+    removed.placement === "verified" &&
+      removed.outcomes.some(
+        (outcome) =>
+          outcome.kind === approved.kind && outcome.id === approved.id && outcome.outcome === "removed",
+      ),
+    "removeReclaimableStorage removes an approved reclaimable item",
+    { approved, removed },
+  );
+  const after = yield* inspectFull();
+  if (after.placement !== "verified") {
+    return yield* requireContract(false, "inspection remains verified after approved item removal", after);
+  }
+  const remaining = new Set((after.items ?? []).map((item) => `${item.kind}:${item.id}`));
+  yield* requireContract(
+    !remaining.has(`${approved.kind}:${approved.id}`),
+    "a removed reclaimable item is no longer listed",
+    after,
+  );
+  for (const other of items.slice(1)) {
+    yield* requireContract(
+      remaining.has(`${other.kind}:${other.id}`),
+      "a non-approved reclaimable item survives approved removal",
+      { other, after },
+    );
+  }
 });
 
 /** Exact generation removal reports absent, changed (keeping the volume), and removed outcomes. */

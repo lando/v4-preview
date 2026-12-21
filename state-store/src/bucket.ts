@@ -47,14 +47,13 @@ export const buildStateBucket = <A, I>(
   // The caller has already resolved and containment-checked this absolute path.
   const path = file as AbsolutePath;
   const strict = spec.root === "userCache" && spec.strict === true;
-  const onCorrupt: "discard" | "quarantine" | "fail" = strict ? "fail" : (spec.onCorrupt ?? "quarantine");
+  const onCorrupt = strict ? "fail" : (spec.onCorrupt ?? "quarantine");
+  const onVersionMismatch = strict ? "fail" : spec.onVersionMismatch;
+  const discardNewer = spec.root === "userCache" ? !strict : spec.onNewerVersion === "discard";
   const lockMode = spec.lock ?? "none";
   const fallback: A | null = spec.default ?? null;
   const schema = makeSchemaCodec(spec.schema);
   const codec = spec.codec;
-  const discardNewer =
-    !strict &&
-    (spec.onNewerVersion === "discard" || (spec.root === "userCache" && spec.onNewerVersion !== "fail"));
   const newerError = (operation: string, storedVersion: number, writtenBy: string | undefined) =>
     newerStateVersionError({
       operation,
@@ -86,8 +85,7 @@ export const buildStateBucket = <A, I>(
     payload: unknown,
     fromVersion: number,
   ): Effect.Effect<A | null, StateStoreError> => {
-    const migrate = strict ? "fail" : spec.onVersionMismatch;
-    if (migrate === "fail") {
+    if (onVersionMismatch === "fail") {
       return Effect.fail(
         new StateStoreError({
           reason: "version",
@@ -99,11 +97,11 @@ export const buildStateBucket = <A, I>(
         }),
       );
     }
-    if (migrate === undefined || migrate === "discard") {
+    if (onVersionMismatch === undefined || onVersionMismatch === "discard") {
       return Effect.succeed(fallback);
     }
     return Effect.try({
-      try: () => migrate(payload, fromVersion),
+      try: () => onVersionMismatch(payload, fromVersion),
       catch: (cause) =>
         new StateStoreError({
           reason: "version",

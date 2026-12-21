@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, expectTypeOf, test } from "bun:test";
 import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -7,7 +7,6 @@ import { AbsolutePath } from "@lando/sdk/schema";
 import type { CacheStateBucketSpec } from "@lando/sdk/services";
 import { Effect, Schema } from "effect";
 
-import { encodeFrame } from "../../src/codec.ts";
 import { ADVISORY_LOCK_SUFFIX } from "../../src/lock.ts";
 import { makeStateStore } from "../../src/service.ts";
 import { makeTestStateStore } from "../../src/testing.ts";
@@ -30,13 +29,6 @@ const snapshotDirectory = async (directory: string): Promise<Record<string, stri
   }
   return snapshot;
 };
-
-const snapshotMemory = (memory: ReturnType<typeof makeTestStateStore>) =>
-  Object.fromEntries(
-    [...memory.snapshot().entries()]
-      .sort(([left], [right]) => left.localeCompare(right))
-      .map(([key, bytes]) => [key, Buffer.from(bytes).toString("base64")]),
-  );
 
 for (const backend of ["disk", "memory"] as const) {
   for (const violation of ["default", "onCorrupt", "onVersionMismatch", "onNewerVersion"] as const) {
@@ -106,10 +98,13 @@ const strictSpec = {
   strict: true,
 } as const satisfies CacheStateBucketSpec<number, number>;
 
+const olderFrame = '{"version":1,"data":7}';
+const newerFrame = '{"version":3,"data":7}';
+
 for (const [name, raw, reason] of [
   ["corrupt", "not a valid state frame", "decode"],
-  ["older", encodeFrame("json", 1, 7, 7), "version"],
-  ["newer", encodeFrame("json", 3, 7, 7), "newer-version"],
+  ["older", olderFrame, "version"],
+  ["newer", newerFrame, "newer-version"],
 ] as const) {
   test(`disk strict cache bucket fails on ${name} frames and leaves the directory byte-identical`, async () => {
     const root = await mkdtemp(join(tmpdir(), "lando-cache-spec-"));
@@ -142,9 +137,9 @@ for (const [name, raw, reason] of [
       Effect.gen(function* () {
         const bucket = yield* memory.service.open(strictSpec);
         yield* memory.writeRaw(bucket.path, raw);
-        const before = snapshotMemory(memory);
+        const before = memory.snapshot();
         const result = yield* Effect.result(bucket.get);
-        const after = snapshotMemory(memory);
+        const after = memory.snapshot();
         return { result, before, after };
       }),
     );
@@ -204,24 +199,20 @@ test("non-strict cache buckets keep discard and quarantine defaults", async () =
         const afterCorrupt = yield* Effect.promise(() => snapshotDirectory(root));
 
         const older = yield* store.open({ ...base, key: "older.json" });
-        const olderRaw = encodeFrame("json", 1, 7, 7) as string;
-        yield* Effect.promise(() => writeFile(older.path, olderRaw));
+        yield* Effect.promise(() => writeFile(older.path, olderFrame));
         const olderValue = yield* older.get;
         const olderBytes = yield* Effect.promise(() => readFile(older.path, "utf8"));
 
         const newer = yield* store.open({ ...base, key: "newer.json" });
-        const newerRaw = encodeFrame("json", 3, 7, 7) as string;
-        yield* Effect.promise(() => writeFile(newer.path, newerRaw));
+        yield* Effect.promise(() => writeFile(newer.path, newerFrame));
         const newerValue = yield* newer.get;
         const newerBytes = yield* Effect.promise(() => readFile(newer.path, "utf8"));
         return {
           corruptValue,
           afterCorrupt,
           olderValue,
-          olderRaw,
           olderBytes,
           newerValue,
-          newerRaw,
           newerBytes,
         };
       }),
@@ -231,9 +222,9 @@ test("non-strict cache buckets keep discard and quarantine defaults", async () =
       true,
     );
     expect(outcome.olderValue).toBe(9);
-    expect(outcome.olderBytes).toBe(outcome.olderRaw);
+    expect(outcome.olderBytes).toBe(olderFrame);
     expect(outcome.newerValue).toBe(9);
-    expect(outcome.newerBytes).toBe(outcome.newerRaw);
+    expect(outcome.newerBytes).toBe(newerFrame);
   } finally {
     await rm(root, { recursive: true, force: true });
   }
@@ -264,19 +255,9 @@ test("strict cache specs reject explicit read policies", async () => {
 });
 
 test("strict cache spec type rejects explicit read policies", () => {
-  const rejected: CacheStateBucketSpec<number, number> = {
-    root: "userCache",
-    key: "rejected-type.json",
-    schema: Schema.Number,
-    version: 1,
-    default: 0,
-    strict: true,
-    // @ts-expect-error strict specs cannot set onCorrupt
-    onCorrupt: "fail",
-    // @ts-expect-error strict specs cannot set onVersionMismatch
-    onVersionMismatch: () => 0,
-    // @ts-expect-error strict specs cannot set onNewerVersion
-    onNewerVersion: "fail",
-  };
-  expect(rejected.strict).toBe(true);
+  type StrictSpec = typeof strictSpec;
+  type CacheSpec = CacheStateBucketSpec<number, number>;
+  expectTypeOf<StrictSpec & { readonly onCorrupt: "fail" }>().not.toExtend<CacheSpec>();
+  expectTypeOf<StrictSpec & { readonly onVersionMismatch: () => number }>().not.toExtend<CacheSpec>();
+  expectTypeOf<StrictSpec & { readonly onNewerVersion: "fail" }>().not.toExtend<CacheSpec>();
 });

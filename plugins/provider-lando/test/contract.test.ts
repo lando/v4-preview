@@ -411,7 +411,7 @@ const makeFakeApi = (
   };
 
   installSupervisedExecFixture(api);
-  return { api, calls };
+  return { api, calls, reclaimableVolumes };
 };
 
 const makeFakeApiWithHooks = () => {
@@ -957,36 +957,10 @@ describe("provider-lando RuntimeProvider contract", () => {
       expect(provider.capabilities.privateStorageReclaim).toBe(true);
       expect(provider.inspectReclaimableStorage).toBeDefined();
       expect(provider.removeReclaimableStorage).toBeDefined();
-      const inspect = provider.inspectReclaimableStorage;
-      const remove = provider.removeReclaimableStorage;
-      if (inspect === undefined || remove === undefined) {
-        throw new Error("Expected private storage reclaim members");
-      }
-      let inspections = 0;
-      let removals = 0;
-      const wrapped: typeof provider = {
-        ...provider,
-        inspectReclaimableStorage: (options) =>
-          inspect(options).pipe(
-            Effect.tap(() =>
-              Effect.sync(() => {
-                inspections += 1;
-              }),
-            ),
-          ),
-        removeReclaimableStorage: (items, expected) =>
-          remove(items, expected).pipe(
-            Effect.tap(() =>
-              Effect.sync(() => {
-                removals += 1;
-              }),
-            ),
-          ),
-      };
-      await Effect.runPromise(runProviderContract(wrapped, undefined, { privateStorageReclaim: "verified" }));
-      expect(inspections).toBe(3);
-      expect(removals).toBe(3);
-      expect(fake.calls.some((call) => call.path.startsWith("/libpod/volumes/json?"))).toBe(true);
+      await Effect.runPromise(
+        runProviderContract(provider, undefined, { privateStorageReclaim: "verified" }),
+      );
+      expect([...fake.reclaimableVolumes.keys()]).toEqual(["contract-reclaim-retained"]);
     } finally {
       await rm(base, { recursive: true, force: true });
     }
