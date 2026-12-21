@@ -43,7 +43,7 @@ const GcRow = Schema.Struct({
 });
 const GcEnvelope = Schema.fromJsonString(
   Schema.Struct({
-    ok: Schema.Literal(true),
+    ok: Schema.Boolean,
     result: Schema.Struct({
       runtimeStorage: Schema.Array(GcRow),
       runtimeStorageScans: Schema.Array(
