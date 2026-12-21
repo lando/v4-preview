@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { appliedPlanPath, makeAppliedPlanStore } from "@lando/container-runtime/applied-state";
@@ -8,8 +8,9 @@ import type { EngineHttpApi } from "@lando/container-runtime/engine-api";
 import { dockerEngineIdentity } from "@lando/container-runtime/engine-identity";
 import { preflightRecordedPurge } from "@lando/container-runtime/purge-placement";
 import { makeLandoPaths } from "@lando/paths";
+import { plugin as providerLando } from "@lando/provider-lando";
 import type { LandoPluginModule, ProviderPurgeHook } from "@lando/sdk/plugins";
-import { AbsolutePath, AppId, ProviderId } from "@lando/sdk/schema";
+import { AbsolutePath, AppId, ProviderId, appIdentityKey } from "@lando/sdk/schema";
 import { Effect } from "effect";
 import { UninstallResourceCleanupError } from "../../src/install/uninstall-cleanup-error.ts";
 import { makePrepareUninstallCleanup, providerPurgeHooks } from "../../src/install/uninstall-discovery.ts";
@@ -163,8 +164,10 @@ test("a verified created VM skips the provider sweep and reports private storage
     await writeOwnedMachine(data);
     const calls: string[][] = [];
     let swept = false;
-    const purge: ProviderPurgeHook = () =>
-      Effect.succeed({
+    let skipLiveResources: boolean | undefined;
+    const purge: ProviderPurgeHook = (input) => {
+      skipLiveResources = input.skipLiveResources;
+      return Effect.succeed({
         kind: "reachable" as const,
         endpoint: "fixture-vm",
         counts: { container: 1, network: 1, volume: 1, image: 0 },
@@ -182,12 +185,14 @@ test("a verified created VM skips the provider sweep and reports private storage
             };
           }),
       });
+    };
     const prepared = await makePrepareUninstallCleanup(
       [{ providerId: "lando", purge }],
       vmExec(calls, "running"),
       "darwin",
       { hostEnv: {} },
     )(data, join(root, "cache"));
+    expect(skipLiveResources).toBe(true);
     for (const count of ["0 containers", "0 pods", "0 volumes", "0 networks", "2 images"])
       expect(prepared.detail).toContain(count);
     await prepared.cleanup();
@@ -195,6 +200,97 @@ test("a verified created VM skips the provider sweep and reports private storage
     expect(calls.some((args) => args[0] === "machine" && args[1] === "inspect")).toBe(true);
     expect(calls.some((args) => args.includes("images") && args.includes("--quiet"))).toBe(true);
     expect(calls.some((args) => args.includes("df"))).toBe(false);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+const readableOwnershipRoot = AbsolutePath.make("/projects/readable");
+const writeReadableOwnershipRecord = async (data: string): Promise<void> => {
+  const dir = join(
+    makeLandoPaths({ userDataRoot: data }).pluginStateDir("@lando/provider-lando"),
+    "resource-ownership",
+  );
+  await mkdir(dir, { recursive: true });
+  await writeFile(
+    join(dir, `${appIdentityKey("owner", readableOwnershipRoot)}.json`),
+    JSON.stringify({
+      version: 4,
+      data: {
+        appRoot: readableOwnershipRoot,
+        ownerKey: appIdentityKey("owner", readableOwnershipRoot),
+        providerId: "lando",
+        appIds: [],
+        groups: [],
+      },
+    }),
+  );
+};
+
+test.each(["undecodable record", "unreadable record"] as const)(
+  "a verified created machine still fails on %s before live inventory",
+  async (problem) => {
+    const root = await mkdtemp(join(tmpdir(), "lando-uninstall-created-records-"));
+    try {
+      const data = join(root, "data");
+      await writeOwnedMachine(data);
+      const ownershipDir = join(
+        makeLandoPaths({ userDataRoot: data }).pluginStateDir("@lando/provider-lando"),
+        "resource-ownership",
+      );
+      await mkdir(ownershipDir, { recursive: true });
+      const record = join(ownershipDir, `${appIdentityKey("owner", readableOwnershipRoot)}.json`);
+      await writeFile(record, problem === "undecodable record" ? "not an inventory" : "{}");
+      if (problem === "unreadable record") await chmod(record, 0o000);
+      const calls: string[][] = [];
+      const failure = await makePrepareUninstallCleanup(
+        providerPurgeHooks([providerLando]),
+        vmExec(calls, "running"),
+        "darwin",
+        { hostEnv: {} },
+      )(data, join(root, "cache")).then(
+        () => new Error("expected unreadable ownership records to fail the plan"),
+        (cause: unknown) => cause,
+      );
+      expect(failure).toBeInstanceOf(UninstallResourceCleanupError);
+      if (!(failure instanceof UninstallResourceCleanupError)) throw failure;
+      expect(failure.message).toContain(
+        "Cannot inspect lando resources: Resource ownership inventory could not be verified or persisted.",
+      );
+      expect(failure.message).toContain(
+        "Repair the provider plugin state and retry cleanup before starting this app",
+      );
+      expect(
+        calls.some((args) => args.some((arg) => ["ps", "images", "volume", "network"].includes(arg))),
+      ).toBe(false);
+      if (problem === "unreadable record") await chmod(record, 0o600);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+);
+
+test("a verified created machine with readable records proceeds when in-VM listing fails", async () => {
+  const root = await mkdtemp(join(tmpdir(), "lando-uninstall-created-list-failure-"));
+  try {
+    const data = join(root, "data");
+    await writeOwnedMachine(data);
+    await writeReadableOwnershipRecord(data);
+    const calls: string[][] = [];
+    const exec = async (_file: string, args: readonly string[]) => {
+      calls.push([...args]);
+      if (args[0] === "machine")
+        return { stdout: JSON.stringify([{ Created: "recorded", State: "running" }]) };
+      if (args.includes("--version")) return { stdout: "podman" };
+      throw new Error("in-VM list failed");
+    };
+    const prepared = await makePrepareUninstallCleanup(providerPurgeHooks([providerLando]), exec, "darwin", {
+      hostEnv: {},
+    })(data, join(root, "cache"));
+    expect(prepared.detail).toContain("could not be counted");
+    expect(prepared.detail).toContain("in-VM list failed");
+    expect(await prepared.cleanup()).toContain("in-VM list failed");
+    expect(calls.some((args) => args[0] === "machine" && args[1] === "inspect")).toBe(true);
   } finally {
     await rm(root, { recursive: true, force: true });
   }
@@ -410,6 +506,34 @@ test("dry-run plan building with the service down makes zero direct-mode spawns 
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test.each(["regular file", "unreadable directory"] as const)(
+  "an unresolved Linux managed storage placement (%s) reports why it could not be inspected",
+  async (problem) => {
+    const root = await mkdtemp(join(tmpdir(), "lando-uninstall-unresolved-placement-"));
+    const data = join(root, "data");
+    const runtimeDir = makeLandoPaths({ userDataRoot: data }).runtimeDir;
+    const storageDir = join(runtimeDir, "storage");
+    try {
+      await mkdir(runtimeDir, { recursive: true });
+      if (problem === "regular file") await writeFile(storageDir, "not a directory");
+      else await chmod(runtimeDir, 0o000);
+      const prepared = await makePrepareUninstallCleanup(
+        [],
+        missingRuntime,
+        "linux",
+      )(data, join(root, "cache"));
+      expect(prepared.detail).toMatch(
+        problem === "regular file"
+          ? /Lando could not inspect its runtime storage at .+ \(not a directory\)\./u
+          : /Lando could not inspect its runtime storage at .+ \((?:permission denied|EACCES)/u,
+      );
+    } finally {
+      if (problem === "unreadable directory") await chmod(runtimeDir, 0o700).catch(() => undefined);
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+);
 
 test("a data root with no runtime tree makes no runtime calls and skips the private scope", async () => {
   const root = await mkdtemp(join(tmpdir(), "lando-uninstall-no-runtime-"));

@@ -215,7 +215,7 @@ test("a regular file at runtime/storage keeps the managed-storage rejection", ()
     expect(existsSync(join(f.roots.userDataRoot, "runtime", "storage"))).toBe(true);
   }));
 
-test("a verified created machine skips its lando hook failure and purge removes the machine", async () => {
+test("a verified created machine tells its lando hook to skip live resources and purge removes the machine", async () => {
   const roots = makeUninstallRoots("lando-uninstall-created-hook-skip-");
   const stateDir = join(roots.userDataRoot, "providers", "provider-lando");
   mkdirSync(stateDir, { recursive: true });
@@ -224,17 +224,25 @@ test("a verified created machine skips its lando hook failure and purge removes 
     JSON.stringify({ machine: { name: "lando", createdByLando: true, createdAt: "recorded" } }),
   );
   let hookCalls = 0;
+  let skippedLiveResources = false;
   let machineRemoved = false;
-  const purge: ProviderPurgeHook = () => {
+  const purge: ProviderPurgeHook = (hookInput) => {
     hookCalls += 1;
-    return Effect.fail(
-      new ProviderUnavailableError({
-        providerId: "lando",
-        operation: "purge",
-        message: "ping answered but list failed",
-        remediation: "Retry",
-      }),
-    );
+    skippedLiveResources = hookInput.skipLiveResources === true;
+    if (!skippedLiveResources)
+      return Effect.fail(
+        new ProviderUnavailableError({
+          providerId: "lando",
+          operation: "purge",
+          message: "ping answered but list failed",
+          remediation: "Retry",
+        }),
+      );
+    return Effect.succeed({
+      kind: "skipped" as const,
+      endpoint: "fixture-vm",
+      reason: "the verified Lando-created machine is removed whole",
+    });
   };
   const exec = async (_file: string, args: readonly string[]) => {
     if (args[0] === "machine") return { stdout: JSON.stringify([{ Created: "recorded", State: "running" }]) };
@@ -265,7 +273,8 @@ test("a verified created machine skips its lando hook failure and purge removes 
       }),
     );
     expect(result.failed).toBe(false);
-    expect(hookCalls).toBe(0);
+    expect(hookCalls).toBe(1);
+    expect(skippedLiveResources).toBe(true);
     expect(machineRemoved).toBe(true);
     expect(result.steps.find((step) => step.id === "managed-provider-machines")).toMatchObject({
       outcome: "completed",

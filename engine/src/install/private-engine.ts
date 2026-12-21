@@ -2,6 +2,7 @@ import { dirname } from "node:path";
 import { isSuccessStatus } from "@lando/container-runtime/engine-api";
 import { makePodmanApiClient } from "@lando/container-runtime/podman/api-client";
 import { createStandaloneRedactor } from "@lando/redaction";
+import { isErrnoCode } from "@lando/sdk/errors";
 import { Effect, Result, Schema } from "effect";
 import {
   UninstallRelocatedStorageError,
@@ -76,6 +77,19 @@ const API_LISTS = {
 
 const JsonArray = Schema.fromJsonString(Schema.Array(Schema.Unknown));
 
+const causeMatchesErrno = (cause: unknown, codes: ReadonlyArray<string>): boolean => {
+  const seen = new Set<unknown>();
+  let current: unknown = cause;
+  while (typeof current === "object" && current !== null && !seen.has(current)) {
+    seen.add(current);
+    if (codes.some((code) => isErrnoCode(current, code))) return true;
+    current = "cause" in current ? (current as { readonly cause?: unknown }).cause : undefined;
+  }
+  return false;
+};
+
+const runtimeNotRunning = (cause: unknown): boolean => causeMatchesErrno(cause, ["ENOENT", "ECONNREFUSED"]);
+
 const countResources = async (
   count: (kind: keyof PrivateStorageCounts) => Promise<number>,
 ): Promise<PrivateStorageCounts> => {
@@ -102,7 +116,9 @@ const inspectLinuxViaApi = async (
   if (Result.isFailure(ping))
     return {
       status: "uninspected",
-      reason: "the managed runtime is not running, so its resources were not counted",
+      reason: runtimeNotRunning(ping.failure)
+        ? "the managed runtime is not running, so its resources were not counted"
+        : `the managed runtime did not answer (${boundedInspectionReason(ping.failure)})`,
     };
   try {
     const request = api.request;

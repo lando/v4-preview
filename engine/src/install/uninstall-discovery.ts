@@ -104,6 +104,21 @@ const inspectPrivateEngines = async (input: {
         userDataRoot: input.userDataRoot,
       });
       if (placement instanceof UninstallRelocatedStorageError) throw placement;
+      const unresolved =
+        placement.runtime.kind === "unresolved"
+          ? placement.runtime
+          : placement.storage.kind === "unresolved"
+            ? placement.storage
+            : undefined;
+      if (unresolved !== undefined)
+        return {
+          hasPrivateRuntime: true,
+          details: [
+            `Lando could not inspect its runtime storage at ${unresolved.path} (${
+              unresolved.cause === undefined ? "not a directory" : boundedInspectionReason(unresolved.cause)
+            }).`,
+          ],
+        };
       if (placement.runtime.kind !== "directory" || placement.storage.kind !== "directory")
         return { details: [], hasPrivateRuntime: false };
       const storageState = await inspectManagedDirState(paths.runtimeStorageDir);
@@ -202,20 +217,18 @@ export const makePrepareUninstallCleanup =
       buildStore,
       ...(forgetEngines === undefined ? {} : { forgetEngines }),
     };
-    // In-VM resources of a verified Lando-created VM go with the VM, so its provider hook
-    // neither runs an inventory that could block the plan nor sweeps in-VM resources.
+    // In-VM resources of a verified Lando-created VM go with the VM. Its provider hook still
+    // reads and validates ownership records and reports claims, but skips live inventory and sweep.
     const skipCreatedMachineHook = await verifiedCreatedMachine({
       exec,
       platform,
       userDataRoot,
       seams,
     });
-    const activeHooks = skipCreatedMachineHook
-      ? hooks.filter(({ providerId }) => providerId !== "lando")
-      : hooks;
+    const hookInput = skipCreatedMachineHook ? { ...input, skipLiveResources: true } : input;
     const observed = await Effect.runPromise(
-      Effect.forEach(activeHooks, ({ providerId, purge }) =>
-        Effect.map(Effect.result(purge(input)), (result) => ({ providerId, result })),
+      Effect.forEach(hooks, ({ providerId, purge }) =>
+        Effect.map(Effect.result(purge(hookInput)), (result) => ({ providerId, result })),
       ),
     );
     const apps: DiscoveredApp[] = [];
@@ -249,6 +262,8 @@ export const makePrepareUninstallCleanup =
         details.push(
           `${providerId}: unreadable applied state at ${path}; resources without independent ownership evidence are retained.`,
         );
+      // A verified Lando-created VM is removed whole; its hook only validated records and claims.
+      if (skipCreatedMachineHook && providerId === "lando") return [];
       switch (found.kind) {
         case "skipped":
           details.push(

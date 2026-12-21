@@ -143,10 +143,65 @@ test("inspectPrivateEngine reports the service down as uninspected without direc
       },
     },
   });
-  expect(scope.inspection.status).toBe("uninspected");
+  expect(scope.inspection).toEqual({
+    status: "uninspected",
+    reason: "the managed runtime is not running, so its resources were not counted",
+  });
   expect(f.calls).toEqual([]);
   expect(prepared).toBe(0);
 });
+
+test("inspectPrivateEngine treats a refused socket connection as not running", async () => {
+  using f = makeFixture();
+  mkdirSync(join(f.runtimeDir, "run"), { recursive: true });
+  writeFileSync(join(f.runtimeDir, "run", "podman.sock"), "");
+  const scope = await inspectPrivateEngine({ exec: f.exec, runtime: f.runtime, seams: f.seams });
+  expect(scope.inspection).toEqual({
+    status: "uninspected",
+    reason: "the managed runtime is not running, so its resources were not counted",
+  });
+  expect(f.calls).toEqual([]);
+});
+
+test("inspectPrivateEngine reports a ping HTTP error as an unanswered runtime", async () => {
+  using f = makeFixture();
+  mkdirSync(join(f.runtimeDir, "run"), { recursive: true });
+  const server = startPodmanApi(join(f.runtimeDir, "run", "podman.sock"), () => ({
+    status: 503,
+    body: "PASSWORD=topsecret",
+  }));
+  try {
+    const scope = await inspectPrivateEngine({ exec: f.exec, runtime: f.runtime, seams: f.seams });
+    expect(scope.inspection.status).toBe("uninspected");
+    if (scope.inspection.status !== "uninspected") throw new Error("expected uninspected");
+    expect(scope.inspection.reason).toContain("the managed runtime did not answer");
+    expect(scope.inspection.reason).toContain("HTTP 503");
+    expect(scope.inspection.reason).not.toContain("topsecret");
+    expect(scope.inspection.reason.length).toBeLessThanOrEqual(300);
+  } finally {
+    server.stop();
+  }
+});
+
+test("inspectPrivateEngine reports a ping timeout as an unanswered runtime", async () => {
+  using f = makeFixture();
+  mkdirSync(join(f.runtimeDir, "run"), { recursive: true });
+  const server = Bun.listen({
+    unix: join(f.runtimeDir, "run", "podman.sock"),
+    socket: {
+      data() {},
+    },
+  });
+  try {
+    const scope = await inspectPrivateEngine({ exec: f.exec, runtime: f.runtime, seams: f.seams });
+    expect(scope.inspection.status).toBe("uninspected");
+    if (scope.inspection.status !== "uninspected") throw new Error("expected uninspected");
+    expect(scope.inspection.reason).toContain("the managed runtime did not answer");
+    expect(scope.inspection.reason.length).toBeLessThanOrEqual(300);
+  } finally {
+    server.stop(true);
+  }
+}, 10_000);
 
 test("inspectPrivateEngine reports an uninspected reason that is bounded and redacted", async () => {
   const runtime: UninstallRuntime = {
