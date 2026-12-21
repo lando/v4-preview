@@ -22,6 +22,14 @@ import type { HomeGuideEntry } from "./home-guide-registry.ts";
  *   which the in-process scenario runner cannot do.
  * - `paths/src/account-database.ts`: the private-group proof needs a group-writable
  *   directory, and scenarios never create one.
+ * - `plugins/provider-lando/src/private-placement.ts` and
+ *   `container-runtime/src/podman/reclaimable-storage*.ts`: covered by
+ *   `core/test/live/reclaimable-storage-live.integration.test.ts`, which needs a
+ *   managed Linux runtime no guide scenario selects.
+ * - `core/src/cli/commands/doctor-missing-app-roots.ts`: its
+ *   `reclaimable-runtime-storage` finding needs a verified managed Linux runtime
+ *   that the doctor-walkthrough guide cannot select; its unit test covers the
+ *   branch with socket fakes.
  *
  * Shared sources without a single home:
  * consolidated domain command-spec modules (app-config, app-exec, app-lifecycle,
@@ -525,6 +533,9 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     guide: "docs/guides/cli/everyday-commands.mdx",
     sources: [
       "engine/src/operations/orphaned-data-roots.ts",
+      "engine/src/operations/reclaimable-storage.ts",
+      "engine/src/operations/reclaimable-storage-schema.ts",
+      "engine/src/operations/reclaimable-storage-protection.ts",
       "container-runtime/src/data-root-resources.ts",
       "container-runtime/src/data-root-state.ts",
     ],

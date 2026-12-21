@@ -50,6 +50,11 @@ import { CheckResult } from "./networking.ts";
 import { PluginManifest } from "./plugin.ts";
 import { RecipeManifest } from "./recipe.ts";
 import { RecipeSource } from "./recipe-source.ts";
+import {
+  ReclaimableStorageInventory,
+  ReclaimableStorageItem,
+  ReclaimableStorageRemoval,
+} from "./reclaimable-storage.ts";
 import { ScheduleJob } from "./schedule.ts";
 import { ServiceInfo, StartedService } from "./service-info.ts";
 import {
@@ -168,6 +173,9 @@ const rawPublicSchemaRegistry = schemaRegistry({
   CheckResult,
   DataRootResource,
   DataRootResourceRemoval,
+  ReclaimableStorageItem,
+  ReclaimableStorageInventory,
+  ReclaimableStorageRemoval,
   InfoAppResult,
   ExecAppResult,
   ShareStopAppResult,
