@@ -31,6 +31,14 @@ interface Measured {
   readonly shape?: { readonly text: string; readonly matches: (command: readonly string[]) => boolean };
 }
 
+const isTscBuild = ([name, flag]: readonly string[]): boolean =>
+  name === "tsc" && (flag === "-b" || flag === "--build");
+
+const buildersValue = (command: readonly string[]): string | undefined => {
+  const index = command.lastIndexOf(SINGLE_BUILDER[0]);
+  return index < 0 ? undefined : command[index + 1];
+};
+
 /**
  * Cold `tsc -b` on a 24-CPU, 31 GiB Linux host (single runs, load ~4): default 15.86 GB / 79 s;
  * `--builders 1` 10.05 GB / 63 s; `--checkers 1` 10.12 GB / 74 s; `--singleThreaded`
@@ -43,8 +51,7 @@ const MEASURED: readonly Measured[] = [
     bytes: 10 * GIB,
     shape: {
       text: SINGLE_BUILDER.join(" "),
-      matches: (command) =>
-        command.every((arg, i) => arg !== SINGLE_BUILDER[0] || command[i + 1] === SINGLE_BUILDER[1]),
+      matches: (command) => isTscBuild(command) && buildersValue(command) === SINGLE_BUILDER[1],
     },
   },
   { label: "gate-pr", bytes: 10 * GIB },
@@ -139,11 +146,7 @@ export interface HeavyRequest {
 /** One builder cuts the measured cold typecheck peak from 15.86 to 10.05 GB. CI runs unchanged. */
 export const localCommand = ({ label, command }: HeavyRequest, mode: Engagement): readonly string[] => {
   if (mode.kind === "pass-through" && mode.reason === "ci") return command;
-  const [name, flag] = command;
-  return label === "typecheck" &&
-    name === "tsc" &&
-    (flag === "-b" || flag === "--build") &&
-    !command.includes(SINGLE_BUILDER[0])
+  return label === "typecheck" && isTscBuild(command) && buildersValue(command) === undefined
     ? [...command, ...SINGLE_BUILDER]
     : command;
 };
