@@ -1,7 +1,7 @@
 import { expect } from "bun:test";
 import { chmod, mkdir, readFile, readdir, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import type { ScenarioContext } from "@lando/core/testing";
+import type { ScenarioCliProcess, ScenarioContext } from "@lando/core/testing";
 import { layer as eventLayer } from "@lando/engine/services/event-service";
 import { withTemplateRunJournal } from "@lando/engine/template-run/journal";
 import { makeLandoPaths } from "@lando/paths";
@@ -1564,7 +1564,7 @@ questions:
         ).toBe("CommandInputValidationError");
         expect((yield* invoke(0, ["templates:trust"])).result.receipts).toEqual([receipt]);
 
-        // MCP refuses explicit --allow for meta:templates:trust and omits both apps:create and meta:templates:trust over stdio.
+        // MCP refuses explicit --allow for meta:templates:trust and keeps apps:create, describe, and trust out of the default catalog.
         const mcpRefused = yield* invoke(1, ["mcp", "--list", "--allow", "meta:templates:trust"]);
         expect(mcpRefused.error._tag).toBe("McpToolInputError");
         yield* Effect.promise(() => rm(join(root, "saved-site"), { recursive: true }));
@@ -1595,6 +1595,8 @@ questions:
           }),
         )(discovery).result.tools.map(({ name }) => name);
         expect(toolNames).toContain("meta:templates:list");
+        expect(toolNames).toContain("meta:templates:validate");
+        expect(toolNames).not.toContain("meta:templates:describe");
         expect(toolNames).not.toContain("apps:create");
         expect(toolNames).not.toContain("meta:templates:trust");
         let nextId = 3;
@@ -2284,6 +2286,173 @@ questions:
         expect(
           yield* Effect.promise(() => readFile(join(root, "terminal-stored", "README.md"), "utf8")),
         ).toBe("# Changed\n");
+      }),
+  },
+  {
+    id: "mcp-template-tools",
+    reason:
+      "Preview and apply bundled templates over MCP with explicit allowances, bounded destinations, and no CLI-only inputs.",
+    tags: ["cli", "template", "mcp"],
+    layer: "scenario",
+    timeout: 120_000,
+    run: (context) =>
+      Effect.gen(function* () {
+        const decodeFrame = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.JsonObject));
+        const decodeTools = Schema.decodeUnknownSync(
+          Schema.Struct({
+            result: Schema.Struct({
+              tools: Schema.Array(Schema.Struct({ name: Schema.String, inputSchema: Schema.JsonObject })),
+            }),
+          }),
+        );
+        const open = (flags: readonly string[]) =>
+          context.startCli(["lando", "mcp", ...flags], { stdin: "pipe" });
+        const send = (child: ScenarioCliProcess, frame: Schema.JsonObject) =>
+          child.write(`${JSON.stringify({ jsonrpc: "2.0", ...frame })}\n`);
+        const receive = (child: ScenarioCliProcess, id: number) =>
+          child
+            .stdoutLine((line) => decodeFrame(line).id === id, { timeoutMs: 60_000 })
+            .pipe(Effect.map(decodeFrame));
+        const initialize = (child: ScenarioCliProcess) =>
+          Effect.gen(function* () {
+            yield* send(child, {
+              id: 1,
+              method: "initialize",
+              params: {
+                protocolVersion: "2025-06-18",
+                capabilities: {},
+                clientInfo: { name: "guide", version: "1" },
+              },
+            });
+            expect((yield* receive(child, 1)).result).toBeDefined();
+            yield* send(child, { method: "notifications/initialized" });
+          });
+        const call = (child: ScenarioCliProcess, id: number, name: string, args: Schema.JsonObject) =>
+          Effect.gen(function* () {
+            yield* send(child, { id, method: "tools/call", params: { name, arguments: args } });
+            return yield* receive(child, id);
+          });
+
+        const defaults = yield* open([]);
+        yield* initialize(defaults);
+        yield* send(defaults, { id: 2, method: "tools/list", params: {} });
+        const names = decodeTools(yield* receive(defaults, 2)).result.tools.map(({ name }) => name);
+        expect(names).toContain("meta:templates:list");
+        expect(names).toContain("meta:templates:validate");
+        expect(names).not.toContain("meta:templates:describe");
+        expect(names).not.toContain("apps:create");
+
+        const preview = yield* call(defaults, 3, "meta:templates:validate", {
+          args: { template: "hugo", destination: "hugo-site" },
+        });
+        const previewContent = Schema.decodeUnknownSync(
+          Schema.Struct({ result: Schema.Struct({ structuredContent: Schema.JsonObject }) }),
+        )(preview).result.structuredContent;
+        const planned = Schema.decodeUnknownSync(
+          Schema.Struct({
+            ok: Schema.Literal(true),
+            result: Schema.Struct({
+              status: Schema.Literal("planned"),
+              approval: Schema.Struct({
+                requirement: Schema.Literal("exempt"),
+                planDigest: Schema.optionalKey(Schema.String),
+              }),
+            }),
+          }),
+        )(previewContent);
+        expect(planned.result.approval.planDigest).toBeUndefined();
+
+        for (const [id, input, tag] of [
+          [4, { args: { template: "hugo", destination: "../escape" } }, "TemplateTargetError"],
+          [5, { args: { template: "./starter", destination: "local-site" } }, "TemplateSourceError"],
+        ] as const) {
+          const refused = yield* call(defaults, id, "meta:templates:validate", input);
+          const content = Schema.decodeUnknownSync(
+            Schema.Struct({
+              result: Schema.Struct({ isError: Schema.Boolean, structuredContent: Schema.JsonObject }),
+            }),
+          )(refused).result;
+          expect(content.isError).toBe(true);
+          expect(content.structuredContent).toMatchObject({ ok: false, error: { _tag: tag } });
+        }
+        const rejectedInput = yield* call(defaults, 6, "meta:templates:validate", {
+          args: { template: "hugo", destination: "hugo-site" },
+          flags: { yes: true },
+        });
+        const rejectedContent = Schema.decodeUnknownSync(
+          Schema.Struct({
+            result: Schema.Struct({ structuredContent: Schema.JsonObject }),
+          }),
+        )(rejectedInput).result.structuredContent;
+        expect(
+          Schema.decodeUnknownSync(
+            Schema.Struct({
+              ok: Schema.Literal(false),
+              error: Schema.Struct({
+                _tag: Schema.Literal("McpToolInputError"),
+                path: Schema.Literal("flags.yes"),
+              }),
+            }),
+          )(rejectedContent),
+        ).toMatchObject({ ok: false });
+        yield* defaults.closeInput;
+        expect((yield* defaults.result).exitCode).toBe(0);
+
+        const allowed = yield* open(["--allow", "apps:create", "--allow", "meta:templates:describe"]);
+        yield* initialize(allowed);
+        yield* send(allowed, { id: 2, method: "tools/list", params: {} });
+        const tools = decodeTools(yield* receive(allowed, 2)).result.tools;
+        const apply = tools.find(({ name }) => name === "apps:create");
+        expect(apply?.inputSchema).toMatchObject({
+          properties: {
+            flags: {
+              properties: {
+                answers: { type: "object" },
+                approve: { type: "string" },
+                name: { type: "string" },
+              },
+            },
+          },
+        });
+        expect(apply?.inputSchema).not.toHaveProperty("properties.flags.properties.yes");
+        expect(apply?.inputSchema).not.toHaveProperty("properties.flags.properties.trust");
+        expect(apply?.inputSchema).not.toHaveProperty("properties.flags.properties.describe");
+        expect(tools.map(({ name }) => name)).toContain("meta:templates:describe");
+
+        const described = yield* call(allowed, 3, "meta:templates:describe", {
+          args: { template: "hugo" },
+        });
+        const describedContent = Schema.decodeUnknownSync(
+          Schema.Struct({ result: Schema.Struct({ structuredContent: Schema.JsonObject }) }),
+        )(described).result.structuredContent;
+        expect(
+          Schema.decodeUnknownSync(
+            Schema.Struct({
+              ok: Schema.Literal(true),
+              result: Schema.Struct({ status: Schema.Literal("described") }),
+            }),
+          )(describedContent),
+        ).toMatchObject({ result: { status: "described" } });
+        const bundledApply = yield* call(allowed, 4, "apps:create", {
+          args: { template: "hugo", destination: "hugo-site" },
+        });
+        const bundledContent = Schema.decodeUnknownSync(
+          Schema.Struct({ result: Schema.Struct({ structuredContent: Schema.JsonObject }) }),
+        )(bundledApply).result.structuredContent;
+        expect(
+          Schema.decodeUnknownSync(
+            Schema.Struct({
+              ok: Schema.Literal(false),
+              error: Schema.Struct({
+                _tag: Schema.Literal("TemplateConsentRequiredError"),
+                reason: Schema.Literal("caller-not-authorized"),
+              }),
+            }),
+          )(bundledContent),
+        ).toMatchObject({ ok: false });
+        yield* allowed.closeInput;
+        expect((yield* allowed.result).exitCode).toBe(0);
+        yield* expectMissing(join(context.testDir, "hugo-site"), join(context.testDir, "local-site"));
       }),
   },
 ];

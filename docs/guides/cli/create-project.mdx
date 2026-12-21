@@ -655,6 +655,21 @@ Every `lando create --format=json` result that describes, plans or creates files
 
 `result.source.kind` is `bundled`, `local`, `git` or `index`. A Git or index source adds `url`, `commit` and an optional `subdir`. When the plan writes a Landofile, `result.lando` names the app, the root Landofile and its fragments. Template errors such as `TemplateTargetError` and `TemplateConsentRequiredError` are importable from `@lando/sdk/errors`.
 
+## Create from an MCP client
+
+`meta:templates:validate` is allowed in the default MCP catalog. `meta:templates:describe` and `apps:create` stay out of the default catalog, so start `lando mcp` with `--allow meta:templates:describe --allow apps:create` or add both ids to `mcp.allow` when a client needs them.
+
+MCP template calls accept a bundled template ID, a reviewed index name (`index:<name>` or a bare name), or an HTTPS Git locator. Local paths are refused. Remote acquisition never uses host Git credentials, so SSH sources and credential-challenged HTTPS origins fail with `TemplateSourceError` kind `auth`. Pass `args.destination` as a path relative to the session directory; Lando refuses absolute paths and paths that resolve outside it. `args.template` and `args.destination` are required for validation and apply, while describe takes only `args.template`.
+
+`flags.answers` is an object keyed by question address whose values are strings, numbers, booleans, or arrays of those. Validate a plan first, then apply the exact `result.approval.planDigest`:
+
+```json
+{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"meta:templates:validate","arguments":{"args":{"template":"index:static-site","destination":"my-site"}}}}
+{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"apps:create","arguments":{"args":{"template":"index:static-site","destination":"my-site"},"flags":{"approve":"<plan-digest>"}}}}
+```
+
+Replace `<plan-digest>` with the `v1:` digest from `result.approval.planDigest`. MCP has no `yes`, `trust`, `add`, answer file, or per-question flag input. A plan that needs consent without `flags.approve` fails `TemplateConsentRequiredError` with reason `consent-required`, and a mismatched digest fails with `plan-changed`. Bundled templates issue no digest, so MCP can preview them but not apply them; apply fails with `TemplateConsentRequiredError` reason `caller-not-authorized`. A template with a Lando part previews, but apply refuses it because MCP apply accepts only files and message steps. An unanswered required question fails without prompting, and an elicitation never stands in for template approval.
+
 ## Check a Git template's layout
 
 A Git template needs a `template.yml` and a nonempty `files/` directory. For example:
