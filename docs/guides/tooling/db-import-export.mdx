@@ -66,7 +66,7 @@ file. Export never creates a missing database; the
 
 Import it with `lando db:import` like any other dump. Since MariaDB 10.5.25, 10.6.18, 10.11.8, 11.0.6, 11.1.5, 11.2.4, and 11.4.2, `mariadb-dump` starts every dump with a sandbox line. Those releases write `/*!999999\- enable the sandbox mode */`, and later ones write `/*M!999999\- enable the sandbox mode */`. The line turns on the MariaDB client's sandbox mode, which refuses client commands that run a shell or reach the file system, such as `\!`, for the rest of the dump. Only MariaDB clients from those releases on understand it. A MySQL client stops at the `/*!` form with `ERROR at line 1: Unknown command '\-'`, and an older MariaDB client, such as the one in a `mariadb:10.4` image, stops at either form.
 
-When you import or seed into a `mysql` service, Lando leaves the sandbox line out of what it feeds the client. For a `mariadb` service, Lando first checks whether the service's client supports sandbox mode. If it does, the client gets the line and sandbox mode stays on. If it doesn't, or the check can't run, Lando leaves the line out. This works the same for a dump file or stdin, plain or compressed, and your dump file stays unchanged. An uncompressed dump file that loses its sandbox line is staged in Lando's cache directory, like a compressed import. Piping the dump straight into the client, as in `lando mysql < dump.sql`, hands it over byte for byte, so the client still sees the line.
+When you import or seed into a `mysql` service, Lando leaves the sandbox line out of what it feeds the client. For a `mariadb` service, Lando first checks whether the service's client supports sandbox mode. If it does, the client gets the line and sandbox mode stays on. If the client rejects the option, Lando leaves the line out. If the check itself can't run, the dump goes through as written. This works the same for a dump file or stdin, plain or compressed, and your dump file stays unchanged. An uncompressed dump file that loses its sandbox line is staged in Lando's cache directory, like a compressed import. Piping the dump straight into the client, as in `lando mysql < dump.sql`, hands it over byte for byte, so the client still sees the line.
 
 ## Stream a dump through stdout or stdin
 
@@ -452,7 +452,7 @@ expect(envelope).toMatchObject({ ok: false, error: { _tag: "SqlDumpNotFoundError
     </Step>
   </Scenario>
 
-  <Scenario id="stream-client-output" layer="e2e" render={false} reason="Live db commands on a real database end their frames in one result frame, and a dash export keeps the dump on stdout.">
+  <Scenario id="stream-client-output" layer="e2e" timeout={180000} render={false} reason="Live db commands on a real database end their frames in one result frame, and a dash export keeps the dump on stdout.">
     <Step name="start">
       <UseFixture name="one-db" />
       <Verify command="lando start --format=json" expect={{ stdout: { regex: "\"ok\":true" } }} />

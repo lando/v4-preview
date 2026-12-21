@@ -252,10 +252,10 @@ describe("sandbox line stripping", () => {
       expect(result.imported).toEqual(encode(MARIADB_BODY));
     });
 
-    test("a probe that cannot run leaves the line out instead of failing the import", async () => {
+    test("a probe that cannot run keeps the line and still imports", async () => {
       const result = await importDump({ type: "mariadb", probe: "provider-failure" });
       if (!Exit.isSuccess(result.exit)) throw new Error(Cause.pretty(result.exit.cause));
-      expect(result.imported).toEqual(encode(MARIADB_BODY));
+      expect(result.imported).toEqual(encode(result.original));
     });
   });
 });

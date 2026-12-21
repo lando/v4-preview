@@ -292,8 +292,11 @@ export const executeDbCommand = Effect.fn("Sql.executeDbCommand")(function* (
             stdout: "discard",
           }).pipe(
             Effect.as(false),
-            // Dropping the line never breaks an import, so a client the probe can't vouch for loses it.
-            Effect.catch(() => Effect.succeed(true)),
+            // Only a client that rejects `--sandbox` loses the line. A probe that can't run leaves the
+            // dump as written, so a passing glitch never turns sandbox mode off.
+            Effect.catch((error) =>
+              Effect.succeed(error._tag === "SqlCommandFailedError" && error.reason === "exit"),
+            ),
           );
     // The whole dump is read (stdin, decompression, completeness, digest) after confirmation and
     // before the recovery snapshot, so a bad dump fails without touching the database.
