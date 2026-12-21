@@ -229,7 +229,8 @@ export const diagnoseHostProxyWorker = Effect.fnUntraced(function* (
 
   const controlProbe = yield* probeWorker(record);
   const gateway = doctor.provider.tcpHostGateway;
-  const gatewayContext = bridgedGuestSocket || gateway === undefined ? {} : { containerGateway: gateway };
+  const gatewayContext: Record<string, string> =
+    bridgedGuestSocket || gateway === undefined ? {} : { containerGateway: gateway };
   if (controlProbe !== "live") {
     return baseCheck(
       { ...privacyContext, reachability: "unreachable", failure: "control-probe-failed" },
