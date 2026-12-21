@@ -98,6 +98,28 @@ describe.skipIf(suppliedBinary === undefined)("supplied compiled renderer output
     if (root !== "") await removeAcceptanceRoot(root);
   });
 
+  test.each([
+    ["root help", ["--help"]],
+    ["version help", ["version", "--help"]],
+    ["all help", ["help", "--all"]],
+  ] as const)("preserves supplied compiled %s text with forced color", async (label, args) => {
+    const plain = await runCaptured([binary, ...args, "--color=never"], root, env);
+    const styled = await runCaptured([binary, ...args, "--color=always"], root, env);
+    expect(plain.exitCode, `--color=never: ${plain.stderr}`).toBe(0);
+    expect(styled.exitCode, `--color=always: ${styled.stderr}`).toBe(0);
+    expect(plain.stdout).not.toContain("\x1b");
+    expect(styled.stdout).toContain("\x1b[2mUSAGE");
+    expect(styled.stdout).toContain("\x1b[36mlando ");
+    expect(stripAnsi(styled.stdout), "forced color changes only styling").toBe(plain.stdout);
+    if (label === "root help") {
+      const row = styled.stdout
+        .split("\n")
+        .find((line) => stripAnsi(line).trimStart().startsWith("lando help --all"));
+      expect(row, "cyan command and flag in the help index").toContain("\x1b[36mlando help --all");
+      expect(row, "dim description in the same help row").toContain("\x1b[2mEvery command and alias");
+    }
+  });
+
   test.skipIf(windows)(
     "shows mixed Landofile layers and the summary hint in a narrow terminal",
     async () => {
