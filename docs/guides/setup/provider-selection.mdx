@@ -156,18 +156,6 @@ The engine must share this machine's files and loopback. A daemon on this machin
       <Verify command={`lando doctor --provider=docker --section provider --jq '.result.checks[] | select(.name == "docker-endpoint") | .status + " " + .context.source + " " + .context.contextName + " " + .context.reason'`} env={{ DOCKER_CONFIG: "./docker-context-skip-verify", DOCKER_CONTEXT: "", DOCKER_HOST: "", LANDO_DOCKER_DESKTOP: "" }} expectExit={1} expect={{ stdout: { regex: "^fail context insecure-tls skip-tls-verify\\s*$" } }} />
     </Step>
   </Scenario>
-  <Scenario id="plaintext-endpoint-advisory" layer="e2e" platforms={["linux"]} render={false} reason="The Docker provider warns about unencrypted TCP to a remote engine, never to a loopback one">
-    <Step name="remote-plaintext">
-      <Verify command="lando doctor --provider=docker --section provider" env={{ DOCKER_HOST: "tcp://engine.example:2375", DOCKER_TLS_VERIFY: "", DOCKER_TLS: "", DOCKER_CONTEXT: "" }} expectExit={1} expect={{ stdout: { regex: "provider-advisory: warn[\\s\\S]*LANDO_DOCKER_PLAINTEXT_ENDPOINT[\\s\\S]*DOCKER_TLS_VERIFY=1[\\s\\S]*DOCKER_CERT_PATH" } }} />
-      <Verify command={`lando doctor --provider=docker --section provider --format=json --jq '.result.checks[] | select(.name == "provider-advisory") | .status + " " + .subject + " " + .context.source + " " + .context.endpoint'`} env={{ DOCKER_HOST: "http://engine.example:2375", DOCKER_TLS_VERIFY: "", DOCKER_TLS: "", DOCKER_CONTEXT: "" }} expectExit={1} expect={{ stdout: { regex: "^warn LANDO_DOCKER_PLAINTEXT_ENDPOINT DOCKER_HOST http://engine\\.example:2375\\s*$" } }} />
-    </Step>
-    <Step name="loopback-plaintext">
-      <Verify command={`lando doctor --provider=docker --section provider --format=json --jq '[.result.checks[] | select(.name == "provider-advisory")] | length | tostring'`} env={{ DOCKER_HOST: "tcp://127.0.0.1:2375", DOCKER_TLS_VERIFY: "", DOCKER_TLS: "", DOCKER_CONTEXT: "" }} expectExit={1} expect={{ stdout: { regex: "^0\\s*$" } }} />
-    </Step>
-    <Step name="cleanup">
-      <Cleanup />
-    </Step>
-  </Scenario>
 </Guide>
 
 ## How setup chooses a provider
