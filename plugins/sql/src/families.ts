@@ -38,16 +38,25 @@ export const dumpCompleteness = (family: SqlFamily): DumpCompletenessRule | unde
   }
 };
 
-/** True only for mysql: MariaDB's sandbox line must stay in place for a mariadb target. */
-export const stripsMariadbSandboxDirective = (family: SqlFamily): boolean => {
+/**
+ * Whether an import drops the sandbox line `mariadb-dump` writes first (see `dump-sandbox.ts`). No
+ * MySQL client reads it. MariaDB clients gained `--sandbox` in the release that added the line's `\-`
+ * command, so the probe exits 0 only for a client that reads the line.
+ */
+export const sandboxLineCheck = (
+  family: SqlFamily,
+):
+  | { readonly _tag: "known"; readonly strip: boolean }
+  | { readonly _tag: "probe"; readonly command: ReadonlyArray<string> } => {
   switch (family) {
     case "mysql":
-      return true;
+      return { _tag: "known", strip: true };
     case "mariadb":
+      return { _tag: "probe", command: mysqlFamilyToolArgv(family, "client", ["--sandbox", "--version"]) };
     case "postgres":
     case "mongodb":
     case "mssql":
-      return false;
+      return { _tag: "known", strip: false };
     default:
       return assertNever(family);
   }

@@ -1,0 +1,7 @@
+name: mariadb-sandbox-dumps
+services:
+  database:
+    type: mysql
+  legacy:
+    type: mariadb
+    image: mariadb:10.3

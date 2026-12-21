@@ -38,15 +38,6 @@ describe("dump compression helpers", () => {
     expect(detectDumpCompression(second)).toBe("zstd");
   });
 
-  test("collectDumpPrefix can peek 40 bytes without keeping the rest of a large chunk", () => {
-    const chunk = Uint8Array.from({ length: 80 }, (_, index) => index);
-    const prefix = collectDumpPrefix(chunk, new Uint8Array(), 40);
-    expect(prefix.byteLength).toBe(40);
-    expect(prefix).toEqual(chunk.subarray(0, 40));
-    const next = collectDumpPrefix(Uint8Array.from([0xff]), prefix, 40);
-    expect(next).toBe(prefix);
-  });
-
   test("export suffix stays gzip for the default dump name", () => {
     expect(compressionFromExportPath("database.sql.gz")).toBe("gzip");
   });

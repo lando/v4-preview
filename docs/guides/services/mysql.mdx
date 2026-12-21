@@ -94,6 +94,8 @@ Import a dump with `lando db:import`. See [Import and export app databases](../t
 lando mysql < dump.sql
 ```
 
+Piping hands the file to the client byte for byte. A dump made by `mariadb-dump` can start with a sandbox line that the MySQL client rejects, so import it with `lando db:import`, which [leaves that line out](../tooling/db-import-export.mdx#import-a-mariadb-dump-into-mysql-or-an-older-mariadb).
+
 ## Add server config
 
 Set `config.server` to an app-relative file when you need to tune the server:

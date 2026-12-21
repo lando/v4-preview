@@ -15,11 +15,7 @@ import { Effect, type Scope, Stream } from "effect";
 
 import { type DumpCompression, releaseStagedDump } from "./compression.ts";
 import { type DumpCompletenessRule, trackDumpCompleteness } from "./dump-completeness.ts";
-import {
-  MARIADB_SANDBOX_PREFIX_BYTES,
-  mariadbSandboxDirectiveDecision,
-  stripMariadbSandboxDirectiveTransform,
-} from "./dump-sandbox.ts";
+import { SANDBOX_LINE_PEEK_BYTES, matchSandboxLine, stripSandboxLine } from "./dump-sandbox.ts";
 import { openDumpSource } from "./dump-source.ts";
 import { dumpTransferError } from "./dump-transfer-error.ts";
 
@@ -79,8 +75,8 @@ export type PreparedDump = {
  * Reads an import or seed dump once: detects gzip or zstd from its bytes, decompresses and stages
  * stdin or compressed input in an owner-only file under `stagingDir` that lives until the
  * surrounding scope closes, hashes the plaintext, and rejects an empty or truncated dump. An uncompressed file is
- * hashed in place, never copied, unless a mysql target must strip MariaDB's sandbox directive, in which
- * case a staged copy is used and the original file is left unchanged.
+ * hashed in place, never copied, unless its leading sandbox line must be dropped; the file itself is
+ * never changed.
  */
 export const prepareImportDump = Effect.fn("Sql.prepareImportDump")(function* (input: {
   readonly file: string;
@@ -91,8 +87,8 @@ export const prepareImportDump = Effect.fn("Sql.prepareImportDump")(function* (i
   readonly privateFileAccess: PrivateFileAccess;
   readonly completeness: DumpCompletenessRule | undefined;
   readonly stdin?: Stream.Stream<Uint8Array, CommandStdioError>;
-  /** Strip MariaDB's leading sandbox directive. True only for a mysql target. */
-  readonly stripMariadbSandboxDirective?: boolean;
+  /** Drop a leading `mariadb-dump` sandbox line, for a client that stops at it. */
+  readonly stripSandboxLine?: boolean;
 }): Effect.fn.Return<
   PreparedDump,
   CommandStdioError | DataTransferError | SqlDumpCompressionError | SqlDumpIncompleteError,
@@ -114,17 +110,17 @@ export const prepareImportDump = Effect.fn("Sql.prepareImportDump")(function* (i
   };
   const fromStdin = input.stdin !== undefined;
   const label = fromStdin ? "stdin" : input.file;
-  const stripSandbox = input.stripMariadbSandboxDirective === true;
+  const stripSandbox = input.stripSandboxLine === true;
   // The scope owns the source reader: interruption at any point, even mid-peek, waits for the
   // source to cancel (closing the file or releasing stdin) before the import moves on.
   const opened = yield* openDumpSource({
     ...input,
-    ...(stripSandbox ? { minPrefixBytes: MARIADB_SANDBOX_PREFIX_BYTES } : {}),
+    ...(stripSandbox ? { peekBytes: SANDBOX_LINE_PEEK_BYTES } : {}),
   });
   const tracker = trackDumpCompleteness(input.completeness);
-  const needsSandboxStrip = stripSandbox && mariadbSandboxDirectiveDecision(opened.prefix).kind === "strip";
+  const hasSandboxLine = stripSandbox && matchSandboxLine(opened.prefix).kind === "present";
 
-  if (opened.compression === "none" && !fromStdin && !needsSandboxStrip) {
+  if (opened.compression === "none" && !fromStdin && !hasSandboxLine) {
     const hash = new Bun.CryptoHasher("sha256");
     yield* Stream.runForEach(opened.stream(opened.body, opened.readFailure), (chunk) =>
       Effect.sync(() => {
@@ -164,10 +160,10 @@ export const prepareImportDump = Effect.fn("Sql.prepareImportDump")(function* (i
           try: () => opened.body.pipeThrough(new DecompressionStream(compression)),
           catch: (cause) => decompressError(label, compression, cause),
         });
-  const toTrack = stripSandbox ? plaintext.pipeThrough(stripMariadbSandboxDirectiveTransform()) : plaintext;
+  const body = stripSandbox ? plaintext.pipeThrough(stripSandboxLine()) : plaintext;
   const staged = yield* persistVerifiedStream({
     body: opened.stream(
-      toTrack.pipeThrough(
+      body.pipeThrough(
         new TransformStream<Uint8Array, Uint8Array>({
           transform: (chunk, controller) => {
             tracker.push(chunk);

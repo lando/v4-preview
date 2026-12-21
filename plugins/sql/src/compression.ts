@@ -43,10 +43,8 @@ const appendBytes = (left: Uint8Array, right: Uint8Array): Uint8Array => {
   return output;
 };
 
-export const collectDumpPrefix = (chunk: Uint8Array, prefix: Uint8Array, minPrefixBytes = 4): Uint8Array => {
-  if (prefix.byteLength >= minPrefixBytes) return prefix;
-  return appendBytes(prefix, chunk.subarray(0, minPrefixBytes - prefix.byteLength));
-};
+export const collectDumpPrefix = (chunk: Uint8Array, prefix: Uint8Array, limit = 4): Uint8Array =>
+  prefix.byteLength >= limit ? prefix : appendBytes(prefix, chunk.subarray(0, limit - prefix.byteLength));
 
 const streamThrough = (
   source: ReadableStream<Uint8Array>,

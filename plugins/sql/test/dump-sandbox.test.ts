@@ -1,12 +1,16 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { ProviderUnavailableError } from "@lando/sdk/errors";
 import { Cause, Effect, Exit, Stream } from "effect";
 
 import { prepareImportDump } from "../src/dump-file.ts";
-import { MARIADB_SANDBOX_PREFIX_BYTES, stripMariadbSandboxDirectiveTransform } from "../src/dump-sandbox.ts";
-import { dumpCompleteness, stripsMariadbSandboxDirective } from "../src/families.ts";
+import { stripSandboxLine } from "../src/dump-sandbox.ts";
+import { executeDbCommand } from "../src/execute.ts";
+import { dumpCompleteness } from "../src/families.ts";
+import { cleanupSqlTestDeps, makeSqlTestDeps, sqlResult } from "./support/fakes.ts";
 
 const sha256 = (bytes: Uint8Array | string) => new Bun.CryptoHasher("sha256").update(bytes).digest("hex");
 const encode = (text: string) => new TextEncoder().encode(text);
@@ -17,15 +21,11 @@ const concatBytes = (left: Uint8Array, right: Uint8Array): Uint8Array => {
   return output;
 };
 
-const SANDBOX_LF = "/*!999999\\- enable the sandbox mode */\n";
-const SANDBOX_CRLF = "/*!999999\\- enable the sandbox mode */\r\n";
-const SANDBOX_SPACE_LF = "/*!999999\\- enable the sandbox mode */ \n";
-const SANDBOX_SPACE_CRLF = "/*!999999\\- enable the sandbox mode */ \r\n";
-const SANDBOX_MARIADB_COMPAT = "/*M!999999\\- enable the sandbox mode */ \n";
-const MYSQL_BODY =
-  "-- MySQL dump 10.13  Distrib 8.4.3\n--\nCREATE TABLE t (id int);\n-- Dump completed on 2026-11-04 10:00:00\n";
+// MariaDB 10.5.25, 10.6.18, 10.11.8, 11.0.6, 11.1.5, 11.2.4, and 11.4.2 write `/*!`; later releases `/*M!`.
+const SANDBOX = "/*!999999\\- enable the sandbox mode */";
+const SANDBOX_M = "/*M!999999\\- enable the sandbox mode */";
 const MARIADB_BODY =
-  "-- MariaDB dump 10.19-11.4.5-MariaDB\nCREATE TABLE t (id int);\n-- Dump completed on 2026-11-04 10:00:00\n";
+  "-- MariaDB dump 10.19-11.4.2-MariaDB\nCREATE TABLE t (id int);\n-- Dump completed on 2026-11-04 10:00:00\n";
 
 const noPrivateAccess = { enforce: async () => undefined, verify: async () => undefined };
 
@@ -35,88 +35,51 @@ const applyStrip = async (chunks: ReadonlyArray<Uint8Array>): Promise<Uint8Array
       for (const chunk of chunks) controller.enqueue(chunk);
       controller.close();
     },
-  }).pipeThrough(stripMariadbSandboxDirectiveTransform());
+  }).pipeThrough(stripSandboxLine());
   return new Uint8Array(await new Response(stream).arrayBuffer());
 };
 
-describe("MariaDB sandbox directive stripping", () => {
-  test("the space-plus-CRLF form is 41 bytes", () => {
-    expect(encode(SANDBOX_SPACE_CRLF).byteLength).toBe(MARIADB_SANDBOX_PREFIX_BYTES);
-    expect(encode(SANDBOX_SPACE_LF).byteLength).toBe(MARIADB_SANDBOX_PREFIX_BYTES - 1);
-    expect(encode(SANDBOX_CRLF).byteLength).toBe(MARIADB_SANDBOX_PREFIX_BYTES - 1);
-    expect(encode(SANDBOX_LF).byteLength).toBe(MARIADB_SANDBOX_PREFIX_BYTES - 2);
-  });
-
+describe("sandbox line stripping", () => {
   describe("byte transform", () => {
-    test("strips the LF directive from a single chunk", async () => {
-      const input = encode(`${SANDBOX_LF}${MYSQL_BODY}`);
-      expect(await applyStrip([input])).toEqual(encode(MYSQL_BODY));
+    test.each([
+      ["the /*! form as mariadb-dump writes it", `${SANDBOX} \n`],
+      ["the /*M! form as mariadb-dump writes it", `${SANDBOX_M} \n`],
+      ["a line without the trailing space", `${SANDBOX}\n`],
+      ["a CRLF line", `${SANDBOX}\r\n`],
+      ["a CRLF line with the trailing space", `${SANDBOX_M} \r\n`],
+    ])("strips %s", async (_label, line) => {
+      expect(await applyStrip([encode(`${line}${MARIADB_BODY}`)])).toEqual(encode(MARIADB_BODY));
     });
 
-    test("strips the CRLF directive from a single chunk", async () => {
-      const input = encode(`${SANDBOX_CRLF}${MYSQL_BODY}`);
-      expect(await applyStrip([input])).toEqual(encode(MYSQL_BODY));
+    test("strips the line from 1-byte chunks", async () => {
+      const input = encode(`${SANDBOX_M} \r\n${MARIADB_BODY}`);
+      expect(await applyStrip(Array.from(input, (byte) => Uint8Array.of(byte)))).toEqual(
+        encode(MARIADB_BODY),
+      );
     });
 
-    test("strips the mariadb-dump space-before-newline form", async () => {
-      const input = encode(`${SANDBOX_SPACE_LF}${MYSQL_BODY}`);
-      expect(await applyStrip([input])).toEqual(encode(MYSQL_BODY));
+    test.each([17, SANDBOX.length, SANDBOX.length + 1, SANDBOX.length + 2])(
+      "strips the line when a chunk ends after byte %i",
+      async (split) => {
+        const input = encode(`${SANDBOX} \r\n${MARIADB_BODY}`);
+        expect(await applyStrip([input.subarray(0, split), input.subarray(split)])).toEqual(
+          encode(MARIADB_BODY),
+        );
+      },
+    );
+
+    test.each([
+      ["a dump without the line", MARIADB_BODY],
+      ["the line after the first line", `-- header\n${SANDBOX} \n${MARIADB_BODY}`],
+      ["a longer comment that shares the prefix", `${SANDBOX}; SELECT 1;\n${MARIADB_BODY}`],
+      ["short input with no newline", "select 1;"],
+      ["a partial line at the end of the input", SANDBOX.slice(0, 20)],
+    ])("leaves %s unchanged", async (_label, text) => {
+      expect(await applyStrip([encode(text)])).toEqual(encode(text));
     });
 
-    test("strips the space-plus-CRLF form", async () => {
-      const input = encode(`${SANDBOX_SPACE_CRLF}${MYSQL_BODY}`);
-      expect(await applyStrip([input])).toEqual(encode(MYSQL_BODY));
-    });
-
-    test("does not strip MariaDB's /*M! compatibility comment", async () => {
-      const input = encode(`${SANDBOX_MARIADB_COMPAT}${MYSQL_BODY}`);
-      expect(await applyStrip([input])).toEqual(input);
-    });
-
-    test("passes through a dump that does not start with the directive", async () => {
-      const input = encode(MYSQL_BODY);
-      expect(await applyStrip([input])).toEqual(input);
-    });
-
-    test("handles 1-byte chunks across the directive", async () => {
-      const input = encode(`${SANDBOX_LF}${MYSQL_BODY}`);
-      const chunks = Array.from(input, (byte) => Uint8Array.of(byte));
-      expect(await applyStrip(chunks)).toEqual(encode(MYSQL_BODY));
-    });
-
-    test("handles a split in the middle of the directive", async () => {
-      const input = encode(`${SANDBOX_LF}${MYSQL_BODY}`);
-      expect(await applyStrip([input.subarray(0, 17), input.subarray(17)])).toEqual(encode(MYSQL_BODY));
-    });
-
-    test("handles a split between CR and LF", async () => {
-      const input = encode(`${SANDBOX_CRLF}${MYSQL_BODY}`);
-      const cr = encode(SANDBOX_CRLF).byteLength - 1;
-      expect(await applyStrip([input.subarray(0, cr), input.subarray(cr)])).toEqual(encode(MYSQL_BODY));
-    });
-
-    test("handles a split between the trailing space and LF", async () => {
-      const input = encode(`${SANDBOX_SPACE_LF}${MYSQL_BODY}`);
-      const space = encode(SANDBOX_SPACE_LF).byteLength - 1;
-      expect(await applyStrip([input.subarray(0, space), input.subarray(space)])).toEqual(encode(MYSQL_BODY));
-    });
-
-    test("flushes a short non-matching input with no newline", async () => {
-      const input = encode("select 1;");
-      expect(input.byteLength).toBeLessThan(MARIADB_SANDBOX_PREFIX_BYTES);
-      expect(input.includes(0x0a)).toBe(false);
-      expect(await applyStrip([input])).toEqual(input);
-    });
-
-    test("flushes a short directive prefix with no newline instead of dropping it", async () => {
-      const input = encode(SANDBOX_LF.slice(0, 20));
-      expect(input.byteLength).toBeLessThan(MARIADB_SANDBOX_PREFIX_BYTES);
-      expect(await applyStrip([input])).toEqual(input);
-    });
-
-    test("passes latin1 bytes on line 1 through without corruption", async () => {
-      const latin1Line = Uint8Array.of(0xc0, 0xe9, 0xf1, 0x0a);
-      const input = concatBytes(latin1Line, encode(MYSQL_BODY));
+    test("passes latin1 bytes on line 1 through unchanged", async () => {
+      const input = concatBytes(Uint8Array.of(0xc0, 0xe9, 0xf1, 0x0a), encode(MARIADB_BODY));
       expect(await applyStrip([input])).toEqual(input);
     });
   });
@@ -130,19 +93,19 @@ describe("MariaDB sandbox directive stripping", () => {
       await rm(root, { recursive: true, force: true });
     });
 
-    const prepare = (input: {
+    const prepare = async (input: {
       readonly file: string;
-      readonly family: "mysql" | "mariadb";
+      readonly stripSandboxLine: boolean;
       readonly stdin?: Stream.Stream<Uint8Array>;
-    }) =>
-      Effect.runPromiseExit(
+    }) => {
+      const exit = await Effect.runPromiseExit(
         Effect.scoped(
           prepareImportDump({
             appRoot: root,
             stagingDir: join(root, "staging"),
             privateFileAccess: noPrivateAccess,
-            completeness: dumpCompleteness(input.family),
-            stripMariadbSandboxDirective: stripsMariadbSandboxDirective(input.family),
+            completeness: dumpCompleteness("mysql"),
+            stripSandboxLine: input.stripSandboxLine,
             file: input.file,
             ...(input.stdin === undefined ? {} : { stdin: input.stdin }),
           }).pipe(
@@ -155,107 +118,144 @@ describe("MariaDB sandbox directive stripping", () => {
           ),
         ),
       );
-
-    test("strips the mariadb-dump space-before-newline line from an uncompressed mysql import", async () => {
-      const path = join(root, "dump.sql");
-      const original = `${SANDBOX_SPACE_LF}${MYSQL_BODY}`;
-      await writeFile(path, original);
-      const exit = await prepare({ file: path, family: "mysql" });
       if (!Exit.isSuccess(exit)) throw new Error(Cause.pretty(exit.cause));
-      expect(exit.value.path).not.toBe(path);
-      expect(exit.value.bytes).toEqual(encode(MYSQL_BODY));
+      return exit.value;
+    };
+
+    test("stages an uncompressed file without its sandbox line and leaves the file unchanged", async () => {
+      const path = join(root, "dump.sql");
+      const original = `${SANDBOX} \n${MARIADB_BODY}`;
+      await writeFile(path, original);
+      const prepared = await prepare({ file: path, stripSandboxLine: true });
+      expect(prepared.path.startsWith(join(root, "staging"))).toBe(true);
+      expect(prepared.bytes).toEqual(encode(MARIADB_BODY));
+      expect(prepared.digest).toBe(sha256(MARIADB_BODY));
       expect(await readFile(path, "utf8")).toBe(original);
     });
 
-    test("strips line 1 from an uncompressed mysql import without modifying the source file", async () => {
-      const path = join(root, "dump.sql");
-      const original = `${SANDBOX_LF}${MYSQL_BODY}`;
-      await writeFile(path, original);
-      const exit = await prepare({ file: path, family: "mysql" });
-      if (!Exit.isSuccess(exit)) throw new Error(Cause.pretty(exit.cause));
-      expect(exit.value.path).not.toBe(path);
-      expect(exit.value.path.startsWith(join(root, "staging"))).toBe(true);
-      expect(exit.value.bytes).toEqual(encode(MYSQL_BODY));
-      expect(exit.value.digest).toBe(sha256(MYSQL_BODY));
-      expect(await readFile(path, "utf8")).toBe(original);
-    });
-
-    test("keeps the uncompressed mysql fast path when the directive is absent", async () => {
+    test("reads an uncompressed file without the line in place", async () => {
       const path = join(root, "plain.sql");
-      await writeFile(path, MYSQL_BODY);
-      const exit = await prepare({ file: path, family: "mysql" });
-      if (!Exit.isSuccess(exit)) throw new Error(Cause.pretty(exit.cause));
-      expect(exit.value.path).toBe(path);
-      expect(exit.value.bytes).toEqual(encode(MYSQL_BODY));
-      expect(exit.value.digest).toBe(sha256(MYSQL_BODY));
+      await writeFile(path, MARIADB_BODY);
+      const prepared = await prepare({ file: path, stripSandboxLine: true });
+      expect(prepared.path).toBe(path);
+      expect(prepared.digest).toBe(sha256(MARIADB_BODY));
     });
 
-    test("strips the directive from mysql stdin", async () => {
-      const exit = await prepare({
+    test("strips the line from gzip and zstd files", async () => {
+      for (const [name, compress] of [
+        ["dump.sql.gz", Bun.gzipSync],
+        ["dump.sql.zst", Bun.zstdCompressSync],
+      ] as const) {
+        const path = join(root, name);
+        const compressed = compress(encode(`${SANDBOX_M} \n${MARIADB_BODY}`));
+        await writeFile(path, compressed);
+        const prepared = await prepare({ file: path, stripSandboxLine: true });
+        expect(prepared.bytes).toEqual(encode(MARIADB_BODY));
+        expect(prepared.digest).toBe(sha256(MARIADB_BODY));
+        expect(new Uint8Array(await readFile(path))).toEqual(new Uint8Array(compressed));
+      }
+    });
+
+    test("strips the line from stdin split across 1-byte chunks", async () => {
+      const input = encode(`${SANDBOX}\r\n${MARIADB_BODY}`);
+      const prepared = await prepare({
         file: "-",
-        family: "mysql",
-        stdin: Stream.make(encode(`${SANDBOX_LF}${MYSQL_BODY}`)),
-      });
-      if (!Exit.isSuccess(exit)) throw new Error(Cause.pretty(exit.cause));
-      expect(exit.value.bytes).toEqual(encode(MYSQL_BODY));
-      expect(exit.value.digest).toBe(sha256(MYSQL_BODY));
-    });
-
-    test("strips the directive from a gzip mysql import", async () => {
-      const path = join(root, "dump.sql.gz");
-      const original = `${SANDBOX_LF}${MYSQL_BODY}`;
-      const compressed = Bun.gzipSync(original);
-      await writeFile(path, compressed);
-      const exit = await prepare({ file: path, family: "mysql" });
-      if (!Exit.isSuccess(exit)) throw new Error(Cause.pretty(exit.cause));
-      expect(exit.value.path).not.toBe(path);
-      expect(exit.value.bytes).toEqual(encode(MYSQL_BODY));
-      expect(exit.value.digest).toBe(sha256(MYSQL_BODY));
-      expect(new Uint8Array(await readFile(path))).toEqual(new Uint8Array(compressed));
-    });
-
-    test("strips the directive from mysql stdin split across 1-byte chunks", async () => {
-      const input = encode(`${SANDBOX_CRLF}${MYSQL_BODY}`);
-      const exit = await prepare({
-        file: "-",
-        family: "mysql",
+        stripSandboxLine: true,
         stdin: Stream.make(...Array.from(input, (byte) => Uint8Array.of(byte))),
       });
-      if (!Exit.isSuccess(exit)) throw new Error(Cause.pretty(exit.cause));
-      expect(exit.value.bytes).toEqual(encode(MYSQL_BODY));
+      expect(prepared.bytes).toEqual(encode(MARIADB_BODY));
     });
 
-    test("leaves a mariadb target dump untouched, including the sandbox line", async () => {
-      const path = join(root, "mariadb.sql");
-      const original = `${SANDBOX_LF}${MARIADB_BODY}`;
+    test("keeps the line in place when the client reads it", async () => {
+      const path = join(root, "dump.sql");
+      const original = `${SANDBOX_M} \n${MARIADB_BODY}`;
       await writeFile(path, original);
-      const exit = await prepare({ file: path, family: "mariadb" });
-      if (!Exit.isSuccess(exit)) throw new Error(Cause.pretty(exit.cause));
-      expect(exit.value.path).toBe(path);
-      expect(exit.value.bytes).toEqual(encode(original));
-      expect(exit.value.digest).toBe(sha256(original));
+      const prepared = await prepare({ file: path, stripSandboxLine: false });
+      expect(prepared.path).toBe(path);
+      expect(prepared.digest).toBe(sha256(original));
     });
+  });
 
-    test("flushes short non-matching mysql stdin with no newline", async () => {
-      const input = encode("select 1;");
-      const exit = await prepare({
-        file: "-",
-        family: "mysql",
-        stdin: Stream.make(input),
+  describe("db:import", () => {
+    afterEach(cleanupSqlTestDeps);
+
+    const PROBE_FLAG = "--sandbox";
+
+    /** Imports a `/*M!` dump and returns the bytes handed to the client and the commands run. */
+    const importDump = async (input: {
+      readonly type: string;
+      readonly probe?: { readonly exitCode: number } | "provider-failure";
+    }) => {
+      const harness = makeSqlTestDeps({
+        type: input.type,
+        observedVersion: input.type.startsWith("mariadb") ? "11.4.2-MariaDB" : "8.4.3",
+        password: "secret",
+        countStdout: "0",
       });
-      if (!Exit.isSuccess(exit)) throw new Error(Cause.pretty(exit.cause));
-      expect(exit.value.bytes).toEqual(input);
+      const original = `${SANDBOX_M} \n${MARIADB_BODY}`;
+      await writeFile(join(harness.root, "dump.sql"), original);
+      let imported: Uint8Array | undefined;
+      const commands: Array<ReadonlyArray<string>> = [];
+      const exit = await Effect.runPromiseExit(
+        Effect.scoped(
+          executeDbCommand(
+            {
+              ...harness.deps,
+              exec: (service, command, env) => {
+                commands.push(command);
+                if (!command.includes(PROBE_FLAG)) return harness.deps.exec(service, command, env);
+                if (input.probe === "provider-failure")
+                  return Stream.fail(
+                    new ProviderUnavailableError({
+                      providerId: "test",
+                      operation: "exec",
+                      message: "The runtime provider is unavailable.",
+                      remediation: "Retry when the provider answers.",
+                    }),
+                  );
+                return sqlResult({ exitCode: input.probe?.exitCode ?? 0, stdout: "", stderr: "" });
+              },
+              transfer: (spec) =>
+                Effect.gen(function* () {
+                  if (spec.from._tag === "hostPath") imported = new Uint8Array(readFileSync(spec.from.path));
+                  return yield* harness.deps.transfer(spec);
+                }),
+            },
+            { action: "import", yes: true, file: "dump.sql" },
+          ),
+        ),
+      );
+      return {
+        exit,
+        imported,
+        probed: commands.some((command) => command.includes(PROBE_FLAG)),
+        original,
+      };
+    };
+
+    test("a mysql target gets the dump without the line and runs no probe", async () => {
+      const result = await importDump({ type: "mysql:8.4" });
+      if (!Exit.isSuccess(result.exit)) throw new Error(Cause.pretty(result.exit.cause));
+      expect(result.imported).toEqual(encode(MARIADB_BODY));
+      expect(result.probed).toBe(false);
     });
 
-    test("passes latin1 bytes on line 1 through a mysql import without corruption", async () => {
-      const latin1Line = Uint8Array.of(0xc0, 0xe9, 0xf1, 0x0a);
-      const input = concatBytes(latin1Line, encode(MYSQL_BODY));
-      const path = join(root, "latin1.sql");
-      await writeFile(path, input);
-      const exit = await prepare({ file: path, family: "mysql" });
-      if (!Exit.isSuccess(exit)) throw new Error(Cause.pretty(exit.cause));
-      expect(exit.value.path).toBe(path);
-      expect(exit.value.bytes).toEqual(Uint8Array.from(input));
+    test("a mariadb target whose client accepts --sandbox keeps the line", async () => {
+      const result = await importDump({ type: "mariadb:11.4", probe: { exitCode: 0 } });
+      if (!Exit.isSuccess(result.exit)) throw new Error(Cause.pretty(result.exit.cause));
+      expect(result.imported).toEqual(encode(result.original));
+    });
+
+    test("a mariadb target whose client rejects --sandbox gets the dump without the line", async () => {
+      const result = await importDump({ type: "mariadb", probe: { exitCode: 2 } });
+      if (!Exit.isSuccess(result.exit)) throw new Error(Cause.pretty(result.exit.cause));
+      expect(result.imported).toEqual(encode(MARIADB_BODY));
+    });
+
+    test("a probe that cannot run fails the import before it reads the dump", async () => {
+      const result = await importDump({ type: "mariadb", probe: "provider-failure" });
+      expect(Exit.isFailure(result.exit)).toBe(true);
+      expect(result.imported).toBeUndefined();
     });
   });
 });

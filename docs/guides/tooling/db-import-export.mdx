@@ -39,8 +39,6 @@ Before an import or seed changes anything, Lando reads the whole dump. An empty 
 
 This check catches a dump tool that stopped early. It can't prove the dump is valid: a dump edited by hand, or one whose ending was faked, gets past it, and the database client still reports errors in the statements themselves.
 
-MariaDB 10.11.8+ and 11.4.2+ dumps begin with `/*!999999\- enable the sandbox mode */`. The MySQL client rejects that line (`ERROR at line 1: Unknown command '\-'`). Importing or seeding into a `mysql` service strips that first line from the bytes Lando feeds the client, from a file or stdin, gzip, zstd, or plain. Your original dump file is not modified. A `mariadb` service keeps the line so MariaDB's sandbox protection stays on.
-
 MySQL, MariaDB, and Postgres execute the dump through the client without automatically resetting the database first; what changes depends on the dump statements. MongoDB restores its archive without automatically dropping collections. SQL Server uses `sqlcmd` backup and restore files, and its restore replaces the target database.
 
 Postgres exports include `DROP IF EXISTS` statements for the objects in the dump,
@@ -63,6 +61,12 @@ then copies the backup to your host. Import uploads the backup before running
 `RESTORE DATABASE` from `master`. A failed backup stops before copying a stale
 file. Export never creates a missing database; the
 [catalog service startup](../services/mssql.mdx) owns default database creation.
+
+### Import a MariaDB dump into MySQL or an older MariaDB
+
+Import it with `lando db:import` like any other dump. Since MariaDB 10.5.25, 10.6.18, 10.11.8, 11.0.6, 11.1.5, 11.2.4, and 11.4.2, `mariadb-dump` starts every dump with a sandbox line. Those releases write `/*!999999\- enable the sandbox mode */`, and later ones write `/*M!999999\- enable the sandbox mode */`. The line turns on the MariaDB client's sandbox mode, which refuses client commands that run a shell or reach the file system, such as `\!`, for the rest of the dump. Only MariaDB clients from those releases on understand it. A MySQL client stops at the `/*!` form with `ERROR at line 1: Unknown command '\-'`, and an older MariaDB client, such as the one in a `mariadb:10.4` image, stops at either form.
+
+When you import or seed into a `mysql` service, Lando leaves the sandbox line out of what it feeds the client. For a `mariadb` service, Lando first checks whether the service's client supports sandbox mode. If it does, the client gets the line and sandbox mode stays on. If it doesn't, Lando leaves the line out. This works the same for a dump file or stdin, plain or compressed, and your dump file stays unchanged. An uncompressed dump file that loses its sandbox line is staged in Lando's cache directory, like a compressed import.
 
 ## Stream a dump through stdout or stdin
 
@@ -457,6 +461,29 @@ expect(envelope).toMatchObject({ ok: false, error: { _tag: "SqlDumpNotFoundError
       <Verify command="lando db:export backups/app.sql.gz --service database --format=ndjson" expect={{ stdout: { regex: "(^|\\n)[{]\"_tag\":\"result\",\"envelope\":[{]\"apiVersion\":\"v4\",\"command\":\"db:export\",\"ok\":true[^\\n]*\\n?$" } }} />
       <Verify command="lando db:import backups/app.sql.gz --service database --yes --format=ndjson" expect={{ stdout: { regex: "(^|\\n)[{]\"_tag\":\"result\",\"envelope\":[{]\"apiVersion\":\"v4\",\"command\":\"db:import\",\"ok\":true[^\\n]*\\n?$" } }} />
       <Verify command="lando db:export - --format=ndjson" expect={{ stdout: { regex: "^-- MySQL dump" }, stderr: { regex: "(^|\\n)[{]\"_tag\":\"result\",\"envelope\":[{]\"apiVersion\":\"v4\",\"command\":\"db:export\",\"ok\":true" } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
+    </Step>
+  </Scenario>
+
+  <Scenario id="mariadb-sandbox-line" layer="e2e" timeout={600000} render={false} reason="A MariaDB dump's sandbox line imports into MySQL and into a MariaDB client older than sandbox mode">
+    <Step name="start">
+      <UseFixture name="sandbox-dumps" />
+      <Verify command="lando start --format=json" expect={{ stdout: { regex: "\"ok\":true" } }} />
+    </Step>
+    <Step name="mysql-client">
+      <Verify command="lando db:import classic.sql --service database --yes --format=json" expect={{ stdout: { regex: "\"ok\":true" } }} />
+      <Verify command="lando mysql -N -e 'SELECT COUNT(*) FROM sandboxed'" expect={{ stdout: { regex: "^2\\s*$" } }} />
+    </Step>
+    <Step name="older-mariadb-client">
+      <Verify command="lando db:import current.sql --service legacy --yes --format=json" expect={{ stdout: { regex: "\"ok\":true" } }} />
+      <Verify command="lando mariadb -N -e 'SELECT COUNT(*) FROM sandboxed'" expect={{ stdout: { regex: "^2\\s*$" } }} />
+    </Step>
+    <Step name="dump-files-unchanged">
+      <Verify file="sandbox-dumps/classic.sql" expect={{ regex: "^/\\*!999999" }} />
+      <Verify file="sandbox-dumps/current.sql" expect={{ regex: "^/\\*M!999999" }} />
     </Step>
     <Step name="cleanup">
       <Cleanup />
