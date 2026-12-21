@@ -2,7 +2,6 @@ import { versionConstraintsFor } from "@lando/landofile/provenance";
 import { hasSkippedUnsatisfiedVersionConstraint } from "@lando/landofile/version-constraint";
 import { makeLandoPaths } from "@lando/paths";
 import { mapFailures } from "@lando/sdk/command-result";
-import { sha256Hex } from "@lando/sdk/digest";
 import {
   AbsolutePath,
   AppId,
@@ -71,7 +70,7 @@ import {
 import { verifyComposedExtraArgs } from "./extra-args.ts";
 import { attributePlanningFailure } from "./failure-attribution.ts";
 import { fileSyncCacheInput } from "./file-sync-cache-input.ts";
-import { planGlobalNetworkTrust } from "./global-network-trust.ts";
+import { networkTrustCacheInput, planGlobalNetworkTrust } from "./global-network-trust.ts";
 import { checkHostEventsShell } from "./host-shell-issues.ts";
 import { type PlanningInputUnavailableError, PlanningInputs } from "./input-availability.ts";
 import { attachCompiledInvocationPlan, compilePlanInvocationSites } from "./invocation-authority.ts";
@@ -365,14 +364,7 @@ function* assemblePlan(
       fileSyncPolicy: fileSyncCacheInput(fileSyncPolicy, providerCapabilities, policyOwner.candidates),
       pendingSites: authoredLandofile.pendingSites,
       environment: environmentCacheInput(authoredLandofile),
-      networkTrust: {
-        proxyHttp: networkPlan.proxy.http === undefined ? null : sha256Hex(networkPlan.proxy.http),
-        proxyHttps: networkPlan.proxy.https === undefined ? null : sha256Hex(networkPlan.proxy.https),
-        noProxy: networkPlan.proxy.noProxy,
-        caDigests: globalCas.map((ca) => ca.digest),
-        proxyInjectIntoServices: globalConfig?.network?.proxy?.injectIntoServices ?? false,
-        caInjectIntoServices: globalConfig?.network?.ca?.injectIntoServices ?? true,
-      },
+      networkTrust: networkTrustCacheInput(networkPlan, globalCas, globalConfig?.network),
       invocationSites: executableSites,
       landofile: landofile.services ?? {},
       composition: {
