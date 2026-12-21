@@ -102,6 +102,8 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
       "core/src/cli/command-specs/templates.ts",
       "core/src/cli/commands/create.ts",
       "core/src/cli/templates/consent.ts",
+      "core/src/cli/templates/consent-evidence.ts",
+      "core/src/cli/templates/consent-review.ts",
       "core/src/cli/templates/files.ts",
       "core/src/cli/templates/questions.ts",
       "core/src/cli/templates/plan.ts",

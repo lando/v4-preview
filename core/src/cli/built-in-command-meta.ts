@@ -1010,7 +1010,7 @@ const RAW_BUILT_IN_COMMAND_META = [
       }),
       trust: Flags.boolean({
         description:
-          "Approve a Git template without selecting defaults and save approval for this exact source revision, destination, and file plan.",
+          "Approve a Git template without selecting defaults and trust this exact source revision for new projects at any destination.",
       }),
     },
   },
@@ -1928,7 +1928,7 @@ const RAW_BUILT_IN_COMMAND_META = [
   {
     id: "meta:templates:trust",
     namespace: "meta",
-    summary: "List or revoke saved template approvals.",
+    summary: "List or revoke saved template source approvals.",
     bootstrap: "minimal",
     topLevelAlias: true,
     aliases: ["templates:trust"],
@@ -1942,7 +1942,7 @@ const RAW_BUILT_IN_COMMAND_META = [
       }),
       "revoke-all": Flags.boolean({
         default: false,
-        description: "Revoke all saved template approvals.",
+        description: "Revoke all saved template source approvals.",
       }),
     },
   },

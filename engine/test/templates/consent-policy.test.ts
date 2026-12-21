@@ -166,21 +166,33 @@ describe("template consent decisions", () => {
     expect(decideTemplateConsent(base)).toMatchObject({ kind: "deny", reason: "consent-required" });
   });
 
-  test("accepted review creates a reusable scoped grant, while decline stops the run", () => {
+  test("approve once reviews without a grant, approve and trust persists, and decline stops the run", () => {
     const prompt = decideTemplateConsent(base, { canPrompt: true });
     if (prompt.kind !== "prompt") throw new Error("expected prompt");
-    const accepted = decideTemplateConsent(base, {
-      request: { kind: "review", binding: prompt.binding, accepted: true },
+    const once = decideTemplateConsent(base, {
+      request: { kind: "review", binding: prompt.binding, accepted: true, remember: false },
     });
-    expect(accepted).toEqual({ kind: "allow", via: "review", grant: bindingFor(base), trustReasons: [] });
-    if (accepted.kind !== "allow" || accepted.via !== "review") throw new Error("expected grant");
-    expect(decideTemplateConsent(base, { stored: [accepted.grant] })).toEqual({
+    expect(once).toEqual({ kind: "allow", via: "review", trustReasons: [] });
+    expect("grant" in once).toBe(false);
+    const saved = decideTemplateConsent(base, {
+      request: { kind: "review", binding: prompt.binding, accepted: true, remember: true },
+    });
+    expect(saved).toEqual({
+      kind: "allow",
+      via: "trust",
+      grant: bindingFor(base),
+      trustReasons: [],
+    });
+    if (saved.kind !== "allow" || saved.via !== "trust") throw new Error("expected grant");
+    expect(decideTemplateConsent(base, { stored: [saved.grant] })).toEqual({
       kind: "allow",
       via: "stored",
       trustReasons: [],
     });
     expect(
-      decideTemplateConsent(base, { request: { kind: "review", binding: prompt.binding, accepted: false } }),
+      decideTemplateConsent(base, {
+        request: { kind: "review", binding: prompt.binding, accepted: false, remember: false },
+      }),
     ).toEqual({
       kind: "deny",
       reason: "declined",
@@ -196,9 +208,15 @@ describe("template consent decisions", () => {
     const prompt = decideTemplateConsent(scope, { canPrompt: true, request: { kind: "yes" } });
     if (prompt.kind !== "prompt") throw new Error("expected prompt");
     const approved = decideTemplateConsent(scope, {
-      request: { kind: "review", binding: prompt.binding, accepted: true },
+      request: { kind: "review", binding: prompt.binding, accepted: true, remember: true },
     });
-    if (approved.kind !== "allow" || approved.via !== "review") throw new Error("expected grant");
+    expect(approved).toEqual({
+      kind: "allow",
+      via: "trust",
+      grant: bindingFor(scope),
+      trustReasons: ["host-exposure"],
+    });
+    if (approved.kind !== "allow" || approved.via !== "trust") throw new Error("expected grant");
     expect(decideTemplateConsent(scope, { stored: [approved.grant] })).toEqual({
       kind: "allow",
       via: "stored",
@@ -219,7 +237,7 @@ describe("template consent decisions", () => {
     expect(decideTemplateConsent(changed, { stored: [bindingFor(base)] }).kind).toBe("deny");
     expect(
       decideTemplateConsent(changed, {
-        request: { kind: "review", binding: bindingFor(base), accepted: true },
+        request: { kind: "review", binding: bindingFor(base), accepted: true, remember: false },
       }),
     ).toMatchObject({
       kind: "deny",
@@ -278,7 +296,9 @@ describe("template consent decisions", () => {
     const binding = bindingFor(base);
     expect(decideTemplateConsent(displayChanged, { stored: [binding] })).toMatchObject({ via: "stored" });
     expect(
-      decideTemplateConsent(displayChanged, { request: { kind: "review", binding, accepted: true } }),
+      decideTemplateConsent(displayChanged, {
+        request: { kind: "review", binding, accepted: true, remember: false },
+      }),
     ).toMatchObject({ via: "review" });
   });
 
@@ -312,7 +332,9 @@ describe("template consent decisions", () => {
         actions: scope.actions,
       });
       expect(
-        decideTemplateConsent(changed, { request: { kind: "review", binding, accepted: true } }),
+        decideTemplateConsent(changed, {
+          request: { kind: "review", binding, accepted: true, remember: false },
+        }),
       ).toMatchObject({ kind: "deny", reason: "review-changed" });
     },
   );
@@ -329,9 +351,11 @@ describe("template consent decisions", () => {
       const denied = { kind: "deny", reason: "authority-unresolved", trustReasons: [] } as const;
       expect(decideTemplateConsent(scope, { canPrompt: true, stored: [binding] })).toEqual(denied);
       expect(decideTemplateConsent(scope, { request: { kind: "yes" } })).toEqual(denied);
-      expect(decideTemplateConsent(scope, { request: { kind: "review", binding, accepted: true } })).toEqual(
-        denied,
-      );
+      expect(
+        decideTemplateConsent(scope, {
+          request: { kind: "review", binding, accepted: true, remember: false },
+        }),
+      ).toEqual(denied);
       expect(decideTemplateConsent(scope, { request: { kind: "trust" } })).toEqual({
         kind: "allow",
         via: "trust-once",
@@ -355,20 +379,26 @@ describe("template consent decisions", () => {
   });
 });
 
-test("files-only stored approval does not confer project host authority", () => {
+test("files-only source trust does not confer project host authority", () => {
   const files: TemplateConsentScope = {
     ...base,
     actions: { steps: [{ kind: "files" }], environments: [], hostExposures: [] },
   };
-  const decision = decideTemplateConsent(files, { hasFilesOnlyReceipt: () => true });
+  const decision = decideTemplateConsent(files, { hasFilesOnlyReceipt: true });
   expect(decision).toMatchObject({ kind: "allow", via: "stored" });
   expect(templateConsentCovers(decision, files)).toBe(false);
   const withExposure: TemplateConsentScope = {
     ...files,
     actions: { ...files.actions, hostExposures: ["fixture-exposure"] },
   };
-  expect(decideTemplateConsent(withExposure, { hasFilesOnlyReceipt: () => true })).toMatchObject({
+  expect(decideTemplateConsent(withExposure, { hasFilesOnlyReceipt: true })).toMatchObject({
     kind: "deny",
   });
-  expect(decideTemplateConsent(base, { hasFilesOnlyReceipt: () => true })).toMatchObject({ kind: "deny" });
+  expect(decideTemplateConsent(base, { hasFilesOnlyReceipt: true })).toMatchObject({ kind: "deny" });
+  expect(
+    decideTemplateConsent(
+      { ...files, target: { ...files.target, occupancy: "populated" } },
+      { hasFilesOnlyReceipt: true },
+    ),
+  ).toMatchObject({ kind: "deny", trustReasons: ["existing-project"] });
 });

@@ -10,6 +10,7 @@ import {
   templateStepId,
 } from "@lando/scaffold/template";
 import { mapFailures } from "@lando/sdk/command-result";
+import { sha256Hex } from "@lando/sdk/digest";
 import type { TemplateManifestError } from "@lando/sdk/errors";
 import type { TemplateRenderContext } from "@lando/sdk/schema";
 import { type TemplateEngine, landoTemplateEngine } from "@lando/sdk/template";
@@ -117,6 +118,12 @@ interface PlannedStep {
   readonly active: boolean;
 }
 
+export type TemplateSourceFileDigest = Readonly<
+  Pick<Effect.Success<ReturnType<typeof planFileOutput>>, "path" | "action">
+> & {
+  readonly digest: string;
+};
+
 export const planFiles = Effect.fn("Template.planFiles")(function* (
   root: ResolvedTemplateApplication,
   children: ReadonlyMap<string, ResolvedTemplateApplication>,
@@ -125,6 +132,7 @@ export const planFiles = Effect.fn("Template.planFiles")(function* (
   const engines = buildTemplateEngineRegistry(landofileRuntimeInputs().templates.modules);
   const outputs = new Map<string, Output>();
   const fileOutputs = new Set<string>();
+  const sourceFiles: TemplateSourceFileDigest[] = [];
   const steps: PlannedStep[] = [];
   const messages: string[] = [];
   const fragments: NonNullable<Effect.Success<ReturnType<typeof planLandoPart>>["fragment"]>[] = [];
@@ -197,6 +205,11 @@ export const planFiles = Effect.fn("Template.planFiles")(function* (
         if (outputs.has(file.path)) return yield* conflict(file.path);
         yield* verifyOutput(writeRoot, file.path);
         const bytes = yield* file.read;
+        sourceFiles.push({
+          path: file.path,
+          action: file.rendered ? "render" : "copy",
+          digest: sha256Hex(bytes),
+        });
         const output = yield* planFileOutput(
           file.path,
           { path: file.path, bytes },
@@ -336,6 +349,7 @@ export const planFiles = Effect.fn("Template.planFiles")(function* (
   return {
     outputs: [...outputs.values()],
     hasFileOutputs: fileOutputs.size > 0,
+    sourceFiles,
     steps,
     messages,
     fragments,

@@ -58,7 +58,7 @@ Rootless Podman before 6.2.1 cannot run commands inside containers when its OCI 
 Error: crun: write to `/proc/self/oom_score_adj`: Permission denied: OCI permission denied
 ```
 
-Lando then fails the command with a `ServiceExecError` that names the fix below. When Lando finds that Podman and crun pair, `lando start`, `lando restart`, and `lando rebuild` warn once and keep going, and `lando doctor` reports a `provider-advisory` warning. Both carry code `LANDO_CRUN_EXEC_DENIED` with the Podman and crun versions it found, so `--format=json` output names the problem without parsing the message.
+Lando then fails the command with a `ServiceExecError` that names the fix below. When Lando finds that Podman and crun pair, `lando setup`, `lando start`, `lando restart`, and `lando rebuild` warn once and keep going, and `lando doctor` reports a `provider-advisory` warning. Both carry code `LANDO_CRUN_EXEC_DENIED` with the Podman and crun versions it found, so `--format=json` output names the problem without parsing the message.
 
 Upgrade Podman to 6.2.1 or later with your package manager, then confirm the warning is gone:
 

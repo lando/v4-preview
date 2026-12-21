@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { sha256Hex } from "@lando/sdk/digest";
 import { Effect } from "effect";
-import { templateActionFingerprint } from "../../src/cli/templates/consent.ts";
+import { templateActionFingerprint } from "../../src/cli/templates/consent-evidence.ts";
 import { inspectTemplate } from "../../src/cli/templates/git-source.ts";
 import { admitRemote, planRemote } from "./fixtures/remote-plan.ts";
 
