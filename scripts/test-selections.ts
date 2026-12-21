@@ -30,6 +30,12 @@ const providers = CI_PLATFORMS.map(({ id }) => ({
 }));
 const live = [{ workflow: "ci.yml", job: "provider-integration-linux-x64-runner" }] as const;
 const servicePackageInstalls = ["plugins/service-lando/test/package-installs.integration.test.ts"] as const;
+// CI runs service-lando integration in two matrix cells. These files share the second cell with
+// the package installs; every other service-lando file, including a new one, runs in the first.
+const servicesSecondCell = [
+  "plugins/service-lando/test/http-error-pages-live.integration.test.ts",
+  "plugins/service-lando/test/php-prerequisites.integration.test.ts",
+];
 const mssqlActivation = "core/test/live/mssql-activation-live.integration.test.ts";
 const setupElevationTerminal = [
   "core/test/live/setup-elevation-pty-live.integration.test.ts",
@@ -277,7 +283,13 @@ export const TEST_SELECTIONS = [
   {
     id: "services-lando",
     paths: ["plugins/service-lando/test/*.integration.test.ts"],
-    ignore: servicePackageInstalls,
+    ignore: [...servicePackageInstalls, ...servicesSecondCell],
+    jobs: live,
+    needs: "LANDO_TEST_PODMAN_SOCKET; architecture and opt-in prerequisites",
+  },
+  {
+    id: "services-lando-2",
+    paths: servicesSecondCell,
     jobs: live,
     needs: "LANDO_TEST_PODMAN_SOCKET; architecture and opt-in prerequisites",
   },

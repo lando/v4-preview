@@ -837,7 +837,7 @@ Provider integration tests intentionally stay serial because they share Docker/P
 
 `provider-integration-linux-x64-runner` prepares the default Lando provider through `lando setup`, never a manually started `podman system service`.
 
-The job's `suite` matrix splits the live suites across four cells whose test steps take similar time. `providers` runs the fake-engine parity suite, the first half of `core/test/live` (`providers-core-live-1`), and the SQL Server activation checks. `core-live` runs the rest of `core/test/live` (`providers-core-live-2`) and checks the private nginx route evidence. `engine` runs the provider, readiness, router, file-sync, SQLite, schedule, setup-elevation, and package-install suites. `services` runs `services-lando`. The first half is a fixed file list in `scripts/test-selections.ts`, ordered as the runner's directory walk orders it, because some live suites still depend on file order. A new `core/test/live` file joins the second half automatically.
+The job's `suite` matrix splits the live suites across six cells whose test steps take similar time. `providers` runs the fake-engine parity suite, the first half of `core/test/live` (`providers-core-live-1`), and the SQL Server activation checks. `core-live` runs the rest of `core/test/live` (`providers-core-live-2`) and checks the private nginx route evidence. `engine` runs the provider, router, file-sync, and SQLite suites. `engine-2` runs the readiness, schedule, and setup-elevation suites. Both engine cells run setup with `--enable-linger --smoke` and require delegated cgroups. `services` runs `services-lando`, and `services-2` runs `services-lando-2` and the package installs. The first half of `core/test/live` is a fixed file list in `scripts/test-selections.ts`, ordered as the runner's directory walk orders it, because some live suites still depend on file order. A new `core/test/live` file joins the second half automatically, and a new `plugins/service-lando` integration file joins `services-lando`. Each cell's extra pre-pulled images are listed per suite in `scripts/ci-prepull-images.ts`, which rejects a suite it does not list.
 
 The managed runtime runs containers with the bundle's own `crun` and `conmon`, which its private `containers.conf` names, so a runner's older preinstalled `crun` does not affect container start.
 
@@ -862,6 +862,7 @@ bun run test:selection providers-core-live-1
 bun run test:selection providers-core-live-2
 bun run test:selection providers-lando
 bun run test:selection services-lando
+bun run test:selection services-lando-2
 bun run test:selection services-lando-package-installs
 ```
 
@@ -1001,7 +1002,7 @@ bun run scripts/test-reporters/run-guide-scenarios.ts \
 
 Expect two passing tests in the first run and one passing scenario in the second. The nightly guide sweep still includes this scenario on the managed provider; it does not rerun the separate activation selection.
 
-Provider integration also runs as platform-specific jobs (`provider-integration-<platform>`). Every provider job runs the provider contract layer. `provider-integration-linux-x64-runner` also runs the live setup-driven Podman/Docker integration path above, including contract cases that need the managed socket. Linux arm64, macOS, and Windows targets stop after contract coverage. Each provider job emits a `::notice title=ci-timing::...` line. Linux x64 splits live coverage into three required lanes, each with a 50-minute timeout: `providers` runs the compiled-CLI suites under `core/test/live`; `engine` runs provider plugins, readiness, data helpers, SQLite, and service package installs; `services` runs the remaining `plugins/service-lando` integration. Linux arm64 has a 25-minute cap; macOS and Windows contract-only targets have 20-minute caps. If a provider job fails, look for its `provider-integration-diagnostics-<platform>` artifact on the run page. Linux x64 artifacts include the runner and suite in the name: `provider-integration-diagnostics-linux-x64-<runner>-<suite>`.
+Provider integration also runs as platform-specific jobs (`provider-integration-<platform>`). Every provider job runs the provider contract layer. `provider-integration-linux-x64-runner` also runs the live setup-driven Podman/Docker integration path above, including contract cases that need the managed socket. Linux arm64, macOS, and Windows targets stop after contract coverage. Each provider job emits a `::notice title=ci-timing::...` line. Linux x64 splits live coverage across the required `suite` matrix cells described in [Provider integration](#provider-integration), each with a 50-minute timeout. Linux arm64 has a 25-minute cap; macOS and Windows contract-only targets have 20-minute caps. If a provider job fails, look for its `provider-integration-diagnostics-<platform>` artifact on the run page. Linux x64 artifacts include the runner and suite in the name: `provider-integration-diagnostics-linux-x64-<runner>-<suite>`.
 
 ## Lint guide YAML and negative fixtures
 
