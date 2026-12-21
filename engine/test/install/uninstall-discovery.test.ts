@@ -157,7 +157,7 @@ const vmExec = (calls: string[][], state: string) => async (_file: string, args:
   return { stdout: "" };
 };
 
-test("a verified created VM skips the provider sweep and reports private storage counts", async () => {
+test("a verified created VM skips only the lando sweep and reports private storage counts", async () => {
   const root = await mkdtemp(join(tmpdir(), "lando-uninstall-verified-vm-"));
   try {
     const data = join(root, "data");
@@ -186,17 +186,39 @@ test("a verified created VM skips the provider sweep and reports private storage
           }),
       });
     };
+    let sharedSkipLiveResources: boolean | undefined;
+    let sharedSwept = false;
+    const sharedPurge: ProviderPurgeHook = (input) => {
+      sharedSkipLiveResources = input.skipLiveResources;
+      return Effect.succeed({
+        kind: "reachable" as const,
+        endpoint: "fixture-docker",
+        counts: { container: 0, network: 0, volume: 0, image: 0 },
+        apps: [],
+        syncPresent: false,
+        sweep: () =>
+          Effect.sync(() => {
+            sharedSwept = true;
+            return { endpoint: "fixture-docker", removed: [], retained: [], failed: [], outsideScope: 0 };
+          }),
+      });
+    };
     const prepared = await makePrepareUninstallCleanup(
-      [{ providerId: "lando", purge }],
+      [
+        { providerId: "lando", purge },
+        { providerId: "docker", purge: sharedPurge },
+      ],
       vmExec(calls, "running"),
       "darwin",
       { hostEnv: {} },
     )(data, join(root, "cache"));
     expect(skipLiveResources).toBe(true);
+    expect(sharedSkipLiveResources).toBeUndefined();
     for (const count of ["0 containers", "0 pods", "0 volumes", "0 networks", "2 images"])
       expect(prepared.detail).toContain(count);
     await prepared.cleanup();
     expect(swept).toBe(false);
+    expect(sharedSwept).toBe(true);
     expect(calls.some((args) => args[0] === "machine" && args[1] === "inspect")).toBe(true);
     expect(calls.some((args) => args.includes("images") && args.includes("--quiet"))).toBe(true);
     expect(calls.some((args) => args.includes("df"))).toBe(false);

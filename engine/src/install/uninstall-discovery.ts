@@ -225,10 +225,15 @@ export const makePrepareUninstallCleanup =
       userDataRoot,
       seams,
     });
-    const hookInput = skipCreatedMachineHook ? { ...input, skipLiveResources: true } : input;
+    const createdMachineInput = { ...input, skipLiveResources: true };
     const observed = await Effect.runPromise(
       Effect.forEach(hooks, ({ providerId, purge }) =>
-        Effect.map(Effect.result(purge(hookInput)), (result) => ({ providerId, result })),
+        Effect.map(
+          Effect.result(
+            purge(skipCreatedMachineHook && providerId === "lando" ? createdMachineInput : input),
+          ),
+          (result) => ({ providerId, result }),
+        ),
       ),
     );
     const apps: DiscoveredApp[] = [];
