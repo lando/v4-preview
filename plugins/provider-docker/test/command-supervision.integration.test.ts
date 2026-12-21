@@ -5,7 +5,7 @@ import { serviceContainerName } from "@lando/container-runtime/plan";
 import { resolveBuiltContainerHelperForTest } from "@lando/container-runtime/testing/exec-supervision";
 import { makePluginStateStore } from "@lando/engine/plugins/context-state";
 import { makeTestStateStore } from "@lando/engine/testing/state-store";
-import { PLAIN_DOCKER_TRANSPORT, makeDockerApiClient, layer as providerLayer } from "@lando/provider-docker";
+import { makeDockerApiClient, layer as providerLayer } from "@lando/provider-docker";
 import {
   AbsolutePath,
   AppId,
@@ -18,6 +18,7 @@ import { RuntimeProvider } from "@lando/sdk/services";
 import { makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { Effect, Schema } from "effect";
 import { ownerOnlyFileAccess } from "./private-file-access.ts";
+import { liveDockerEndpoint } from "./support/live-endpoint.ts";
 
 const dockerHost = process.env.LANDO_TEST_DOCKER_SOCKET ?? process.env.DOCKER_HOST;
 const cliHost = dockerHost?.startsWith("/") ? `unix://${dockerHost}` : dockerHost;
@@ -54,7 +55,7 @@ const makeProviderLayer = () =>
     platform: "linux",
     env: {},
     resolveContainerHelper: resolveBuiltContainerHelperForTest,
-    dockerApi: makeDockerApiClient({ host: dockerHost ?? "", transport: PLAIN_DOCKER_TRANSPORT }),
+    dockerApi: makeDockerApiClient(liveDockerEndpoint(dockerHost ?? "")),
     appliedPlanState: makePluginStateStore(
       makeTestStateStore().service,
       AbsolutePath.make(join(tmpdir(), `docker-command-supervision-${crypto.randomUUID()}`)),

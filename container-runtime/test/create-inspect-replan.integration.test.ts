@@ -369,7 +369,7 @@ for (const target of [
       const api =
         target.kind === "lando"
           ? makePodmanApiClient(target.socket, ctx)
-          : makeDockerApiClient(target.socket, ctx);
+          : makeDockerApiClient({ host: target.socket, transport: { kind: "socket" } }, ctx);
       const { request, stream } = api;
       if (request === undefined || stream === undefined) throw new TypeError("Missing engine API");
       const dialect = target.kind === "lando" ? libpodLifecycleDialect : dockerLifecycleDialect;

@@ -27,6 +27,7 @@ afterEach(removeDockerConfigs);
 const COLIMA = "unix:///Users/alice/.colima/default/docker.sock";
 
 const PLAIN = { kind: "plain" } as const;
+const SOCKET = { kind: "socket" } as const;
 
 // A recognisable private-key body that is not a key.
 const MALFORMED_KEY_BODY = "U0VDUkVULUtFWS1CWVRFUy1NVVNULU5PVC1MRUFL";
@@ -90,7 +91,7 @@ describe("Docker endpoint precedence", () => {
     expect(resolved({ platform: "win32", env })).toEqual({
       host: "npipe://./pipe/win-test",
       source: { kind: "LANDO_TEST_WINDOWS_DOCKER_SOCKET" },
-      transport: PLAIN,
+      transport: SOCKET,
     });
     const generic = {
       host: "tcp://generic.example:2375",
@@ -123,7 +124,7 @@ describe("Docker endpoint precedence", () => {
     expect(resolved({ platform: "darwin", env: { DOCKER_CONFIG: config.dir, DOCKER_HOST: "" } })).toEqual({
       host: COLIMA,
       source: { kind: "context", name: "colima" },
-      transport: PLAIN,
+      transport: SOCKET,
     });
   });
 
@@ -138,7 +139,7 @@ describe("Docker endpoint precedence", () => {
     ).toEqual({
       host: `unix://${home}/.docker/desktop/docker.sock`,
       source: { kind: "LANDO_DOCKER_DESKTOP" },
-      transport: PLAIN,
+      transport: SOCKET,
     });
   });
 
@@ -148,13 +149,13 @@ describe("Docker endpoint precedence", () => {
       expect(resolved({ platform, env: { DOCKER_CONFIG: empty } })).toEqual({
         host: "unix:///var/run/docker.sock",
         source: { kind: "default" },
-        transport: PLAIN,
+        transport: SOCKET,
       });
     }
     expect(resolved({ platform: "win32", env: { DOCKER_CONFIG: empty } })).toEqual({
       host: "npipe://./pipe/docker_engine",
       source: { kind: "default" },
-      transport: PLAIN,
+      transport: SOCKET,
     });
   });
 });
@@ -167,7 +168,7 @@ describe("Docker CLI context", () => {
     expect(resolved({ platform: "darwin", env: { DOCKER_CONFIG: config.dir } })).toEqual({
       host: "unix:///Users/alice/.orbstack/run/docker.sock",
       source: { kind: "context", name: "orbstack" },
-      transport: PLAIN,
+      transport: SOCKET,
     });
   });
 
@@ -178,7 +179,7 @@ describe("Docker CLI context", () => {
       .current("orbstack");
     expect(
       resolved({ platform: "darwin", env: { DOCKER_CONFIG: config.dir, DOCKER_CONTEXT: "colima" } }),
-    ).toEqual({ host: COLIMA, source: { kind: "context", name: "colima" }, transport: PLAIN });
+    ).toEqual({ host: COLIMA, source: { kind: "context", name: "colima" }, transport: SOCKET });
   });
 
   test("finds the config under HOME on Unix and USERPROFILE on Windows", () => {
@@ -197,11 +198,11 @@ describe("Docker CLI context", () => {
     expect(resolved({ platform: "win32", env: { DOCKER_CONFIG: config.dir } })).toEqual({
       host: "npipe://./pipe/docker_engine",
       source: { kind: "default" },
-      transport: PLAIN,
+      transport: SOCKET,
     });
     expect(
       resolved({ platform: "linux", env: { DOCKER_CONFIG: config.dir, DOCKER_CONTEXT: "default" } }),
-    ).toEqual({ host: "unix:///var/run/docker.sock", source: { kind: "default" }, transport: PLAIN });
+    ).toEqual({ host: "unix:///var/run/docker.sock", source: { kind: "default" }, transport: SOCKET });
   });
 
   test("an unreadable config.json selects no context, as in the Docker CLI", () => {
@@ -219,7 +220,7 @@ describe("Docker CLI context", () => {
     expect(resolved({ platform: "win32", env: { DOCKER_CONFIG: config.dir } })).toEqual({
       host: "npipe://./pipe/dockerDesktopLinuxEngine",
       source: { kind: "context", name: "desktop-linux" },
-      transport: PLAIN,
+      transport: SOCKET,
     });
   });
 
@@ -524,6 +525,20 @@ describe("DOCKER_HOST and TLS", () => {
     },
   );
 
+  test("a DOCKER_HOST that is neither a URL nor a socket path is refused before any connection", () => {
+    const error = rejected({ platform: "linux", env: { DOCKER_HOST: "engine.example:2375" } });
+    expect(error).toMatchObject({ source: { kind: "DOCKER_HOST" }, reason: "unsupported-endpoint" });
+    expect(error.message).toBe("DOCKER_HOST has an endpoint the docker provider cannot parse.");
+    expect(resolved({ platform: "linux", env: { DOCKER_HOST: "/run/docker.sock" } })).toEqual({
+      host: "unix:///run/docker.sock",
+      source: { kind: "DOCKER_HOST" },
+      transport: SOCKET,
+    });
+    expect(
+      resolved({ platform: "win32", env: { DOCKER_HOST: "\\\\.\\pipe\\docker_engine" } }).transport,
+    ).toEqual(SOCKET);
+  });
+
   test("an unsupported DOCKER_HOST scheme is refused, naming only the scheme", () => {
     const error = rejected({ platform: "linux", env: { DOCKER_HOST: "ssh://alice@build.example" } });
     expect(error).toMatchObject({ source: { kind: "DOCKER_HOST" }, reason: "unsupported-endpoint" });
@@ -550,7 +565,7 @@ describe("DOCKER_HOST and TLS", () => {
         platform: "linux",
         env: { DOCKER_HOST: "unix:///tmp/docker.sock", DOCKER_TLS_VERIFY: "1" },
       }),
-    ).toEqual({ host: "unix:///tmp/docker.sock", source: { kind: "DOCKER_HOST" }, transport: PLAIN });
+    ).toEqual({ host: "unix:///tmp/docker.sock", source: { kind: "DOCKER_HOST" }, transport: SOCKET });
   });
 
   test("the resolved endpoint never renders the client key", () => {
