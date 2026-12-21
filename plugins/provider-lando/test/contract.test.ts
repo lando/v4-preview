@@ -201,8 +201,13 @@ const pulledImageInspect = (
   };
 };
 
-const makeFakeApi = (options: { readonly info?: unknown } = {}) => {
+const makeFakeApi = (
+  options: { readonly info?: unknown; readonly reclaimableVolumes?: ReadonlyArray<string> } = {},
+) => {
   const networks = new Map<string, object>();
+  const reclaimableVolumes = new Map(
+    (options.reclaimableVolumes ?? []).map((name) => [name, { Name: name, Anonymous: true, Labels: {} }]),
+  );
   const configs = new Map<string, unknown>();
   const containerIds = new Map<string, string>();
   let createGeneration = 0;
@@ -222,7 +227,20 @@ const makeFakeApi = (options: { readonly info?: unknown } = {}) => {
         calls.push(request);
 
         if (request.method === "GET" && request.path.startsWith("/libpod/volumes/json?")) {
-          return { status: 200, body: "[]" };
+          return { status: 200, body: JSON.stringify([...reclaimableVolumes.values()]) };
+        }
+        if (
+          request.method === "GET" &&
+          request.path.startsWith("/libpod/volumes/") &&
+          request.path.endsWith("/json")
+        ) {
+          const name = decodeURIComponent(request.path.slice("/libpod/volumes/".length, -"/json".length));
+          const volume = reclaimableVolumes.get(name);
+          return { status: volume === undefined ? 404 : 200, body: JSON.stringify(volume ?? {}) };
+        }
+        if (request.method === "DELETE" && request.path.startsWith("/libpod/volumes/")) {
+          const name = decodeURIComponent(request.path.slice("/libpod/volumes/".length));
+          return { status: reclaimableVolumes.delete(name) ? 204 : 404, body: "" };
         }
         const image = pulledImageInspect(pulledImages, request);
         if (image !== undefined) return image;
@@ -921,6 +939,7 @@ describe("provider-lando RuntimeProvider contract", () => {
       const graphRoot = await realpath(storageDir);
       const fake = makeFakeApi({
         info: { host: { hostname: "linux-host" }, store: { graphRoot } },
+        reclaimableVolumes: ["contract-reclaim-approved", "contract-reclaim-retained"],
       });
       const provider = await Effect.runPromise(
         RuntimeProvider.pipe(
@@ -964,9 +983,9 @@ describe("provider-lando RuntimeProvider contract", () => {
             ),
           ),
       };
-      await Effect.runPromise(runProviderContract(wrapped));
-      expect(inspections).toBe(1);
-      expect(removals).toBe(1);
+      await Effect.runPromise(runProviderContract(wrapped, undefined, { privateStorageReclaim: "verified" }));
+      expect(inspections).toBe(3);
+      expect(removals).toBe(3);
       expect(fake.calls.some((call) => call.path.startsWith("/libpod/volumes/json?"))).toBe(true);
     } finally {
       await rm(base, { recursive: true, force: true });
