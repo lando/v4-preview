@@ -92,16 +92,44 @@ const slotOverride = (env: Env): number | undefined => {
   return Number(text);
 };
 
+const MIN_MEMORY_MAX = 64 * 1024 ** 2;
+
 /**
- * Slots default to how many of the heaviest command fit beside the reserve, and each slot's
- * MemoryMax to an equal share of that memory, so the slots together never exceed it.
+ * The budget the first holder of an idle pool records for everyone. Slots default to how many
+ * of the heaviest command fit beside the reserve, and each slot's MemoryMax to an equal share
+ * of that memory, so the slots together never exceed it.
  */
 export const budget = (memTotal: number, env: Env): Budget => {
   const shared = memTotal - reserveBytes(memTotal);
   const slots = slotOverride(env) ?? Math.max(1, Math.floor(shared / HEAVIEST_PEAK_BYTES));
   return {
     slots,
-    memoryMax: sizeOverride(env, HEAVY_ENV.memoryMax, 64 * 1024 ** 2) ?? Math.floor(shared / slots),
+    memoryMax: sizeOverride(env, HEAVY_ENV.memoryMax, MIN_MEMORY_MAX) ?? Math.floor(shared / slots),
     swapMax: sizeOverride(env, HEAVY_ENV.swapMax, 0) ?? DEFAULT_SWAP_MAX_BYTES,
   };
 };
+
+/** The override variables whose explicit values the running pool does not use. */
+export const ignoredOverrides = (env: Env, pool: Budget): readonly string[] => [
+  ...((slotOverride(env) ?? pool.slots) === pool.slots ? [] : [HEAVY_ENV.slots]),
+  ...((sizeOverride(env, HEAVY_ENV.memoryMax, MIN_MEMORY_MAX) ?? pool.memoryMax) === pool.memoryMax
+    ? []
+    : [HEAVY_ENV.memoryMax]),
+  ...((sizeOverride(env, HEAVY_ENV.swapMax, 0) ?? pool.swapMax) === pool.swapMax ? [] : [HEAVY_ENV.swapMax]),
+];
+
+const positiveInteger = (value: unknown): value is number => Number.isSafeInteger(value) && Number(value) > 0;
+
+/** Parses a recorded pool budget; anything else is treated as no record. */
+export const parseBudget = (value: unknown): Budget | undefined =>
+  typeof value === "object" &&
+  value !== null &&
+  "slots" in value &&
+  positiveInteger(value.slots) &&
+  "memoryMax" in value &&
+  positiveInteger(value.memoryMax) &&
+  "swapMax" in value &&
+  Number.isSafeInteger(value.swapMax) &&
+  Number(value.swapMax) >= 0
+    ? { slots: value.slots, memoryMax: value.memoryMax, swapMax: Number(value.swapMax) }
+    : undefined;

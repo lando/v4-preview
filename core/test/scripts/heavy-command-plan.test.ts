@@ -5,6 +5,8 @@ import {
   HeavyConfigError,
   budget,
   engagement,
+  ignoredOverrides,
+  parseBudget,
   reserveBytes,
 } from "../../../scripts/heavy-command-plan.ts";
 
@@ -76,5 +78,36 @@ describe("budget", () => {
     const refuse = () => budget(32 * GIB, { [name]: value });
     expect(refuse).toThrow(HeavyConfigError);
     expect(refuse).toThrow(`${name}=${value}`);
+  });
+});
+
+describe("the running pool's budget", () => {
+  const running = { slots: 1, memoryMax: 24 * GIB, swapMax: GIB };
+
+  test.each([
+    ["no overrides", {}, []],
+    ["overrides equal to the running pool", { [HEAVY_ENV.slots]: "1", [HEAVY_ENV.memoryMax]: "24G" }, []],
+    ["a different slot count", { [HEAVY_ENV.slots]: "4" }, [HEAVY_ENV.slots]],
+    [
+      "different caps",
+      { [HEAVY_ENV.memoryMax]: "30G", [HEAVY_ENV.swapMax]: "0" },
+      [HEAVY_ENV.memoryMax, HEAVY_ENV.swapMax],
+    ],
+  ] as const)("with %s, the ignored overrides are %p", (_name, env, ignored) => {
+    expect(ignoredOverrides(env, running)).toEqual(ignored);
+  });
+
+  test("a recorded budget round-trips through JSON", () => {
+    expect(parseBudget(JSON.parse(JSON.stringify(running)))).toEqual(running);
+  });
+
+  test.each([
+    ["not an object", "pool"],
+    ["zero slots", { slots: 0, memoryMax: GIB, swapMax: 0 }],
+    ["a fractional cap", { slots: 1, memoryMax: 1.5, swapMax: 0 }],
+    ["negative swap", { slots: 1, memoryMax: GIB, swapMax: -1 }],
+    ["a missing field", { slots: 1, memoryMax: GIB }],
+  ])("a record with %s reads as no record", (_name, value) => {
+    expect(parseBudget(value)).toBeUndefined();
   });
 });

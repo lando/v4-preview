@@ -24,7 +24,7 @@ import {
 export const MANUAL_TESTS: Readonly<Record<string, string>> = {
   "core/test/cli/shell-tty.integration.test.ts": "LANDO_TEST_SHELL_TTY=1 and a real terminal",
   "core/test/scripts/heavy-command.integration.test.ts":
-    "LANDO_TEST_HEAVY_SCOPES=1 on Linux with flock(1) and a systemd user manager",
+    "LANDO_TEST_HEAVY_SCOPES=1 on Linux with flock(1), a systemd user manager, and an idle heavy-command pool",
   "docs/test/rendered-guide.integration.test.ts": "Astro build and generated transcript mutation",
   "engine/test/runtime/managed-provider-machine.integration.test.ts":
     "LANDO_TEST_PODMAN_MACHINE_TEARDOWN=1; destructive machine teardown",

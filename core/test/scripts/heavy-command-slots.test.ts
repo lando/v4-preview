@@ -1,31 +1,56 @@
 import { describe, expect, test } from "bun:test";
-import { HEAVY_ENV } from "../../../scripts/heavy-command-plan.ts";
+import type { Budget } from "../../../scripts/heavy-command-plan.ts";
 import {
-  type BusySlot,
   type HeldSlot,
   type Holder,
+  type Pool,
   type SlotAttempt,
-  waitForSlot,
+  admit,
   waitingLine,
 } from "../../../scripts/heavy-command-slots.ts";
 
+const GIB = 1024 ** 3;
+const oneSlot: Budget = { slots: 1, memoryMax: 24 * GIB, swapMax: GIB };
+
 const holder = (pid: number, startedAt: number): Holder => ({
   pid,
+  unit: `lando-heavy-typecheck-${pid}-abc`,
+  workloadPid: pid + 1,
   worktree: `wt-${pid}`,
   label: "typecheck",
   command: "tsc -b",
   startedAt,
 });
 
-const held = (slot: number): HeldSlot => ({ slot, fd: 40 + slot, publish: () => {}, release: () => {} });
+const held = (slot: number): HeldSlot => ({
+  slot,
+  previous: undefined,
+  publish: () => {},
+  release: () => {},
+});
 
-/** Slot states per poll round; each round answers every slot once. */
-const scriptedLocks = (rounds: readonly (readonly (Holder | undefined | "free")[])[]) => {
+type SlotState = Holder | undefined | "free";
+
+/** A pool whose slots answer per poll round; each round asks every slot of the budget once. */
+const scriptedPool = (input: {
+  readonly rounds: readonly (readonly SlotState[])[];
+  readonly recorded?: Budget;
+  readonly active?: boolean;
+}) => {
+  const records: Budget[] = [];
+  let recorded = input.recorded;
   let attempts = 0;
-  return {
-    tryAcquire: async (slot: number): Promise<SlotAttempt> => {
-      const width = rounds[0]?.length ?? 1;
-      const round = rounds[Math.min(Math.floor(attempts / width), rounds.length - 1)];
+  const width = input.rounds[0]?.length ?? 1;
+  const pool: Pool = {
+    exclusive: (round) => round(),
+    recorded: () => recorded,
+    record: (budget) => {
+      records.push(budget);
+      recorded = budget;
+    },
+    active: async () => input.active ?? false,
+    tryAcquire: async (slot): Promise<SlotAttempt> => {
+      const round = input.rounds[Math.min(Math.floor(attempts / width), input.rounds.length - 1)];
       attempts++;
       const state = round?.[slot];
       return state === "free"
@@ -33,6 +58,7 @@ const scriptedLocks = (rounds: readonly (readonly (Holder | undefined | "free")[
         : { kind: "busy", slot, holder: state };
     },
   };
+  return { pool, records };
 };
 
 const fakeClock = () => {
@@ -45,31 +71,60 @@ const fakeClock = () => {
   };
 };
 
-describe("waitForSlot", () => {
-  test("takes the first free slot without printing a waiting line", async () => {
-    const reports: (readonly BusySlot[])[] = [];
-    const slot = await waitForSlot({
-      slots: 2,
-      locks: scriptedLocks([[holder(1, 0), "free"]]),
-      clock: fakeClock(),
-      report: (busy) => reports.push(busy),
-    });
-    expect(slot.slot).toBe(1);
-    expect(reports).toEqual([]);
+const waitOn = async (rounds: readonly (readonly SlotState[])[]) => {
+  const reports: { readonly at: number; readonly pids: readonly (number | undefined)[] }[] = [];
+  const clock = fakeClock();
+  const admitted = await admit({
+    pool: scriptedPool({ rounds: [...rounds, ["free"]] }).pool,
+    fresh: oneSlot,
+    clock,
+    report: (busy) => reports.push({ at: clock.now(), pids: busy.map((entry) => entry.holder?.pid) }),
+    joined: () => {},
+  });
+  return { slot: admitted.held.slot, reports };
+};
+const repeat = (count: number, state: Holder | undefined) => Array.from({ length: count }, () => [state]);
+
+describe("admission to the pool", () => {
+  test("the first holder of an idle pool records its own budget and runs under it", async () => {
+    const fresh: Budget = { slots: 2, memoryMax: 12 * GIB, swapMax: GIB };
+    const { pool, records } = scriptedPool({ rounds: [[holder(1, 0), "free"]], recorded: oneSlot });
+    const admitted = await admit({ pool, fresh, clock: fakeClock(), report: () => {}, joined: () => {} });
+    expect(records).toEqual([fresh]);
+    expect({ slot: admitted.held.slot, budget: admitted.budget }).toEqual({ slot: 1, budget: fresh });
   });
 
-  const waitOn = async (rounds: readonly (readonly (Holder | undefined | "free")[])[]) => {
-    const reports: { readonly at: number; readonly pids: readonly (number | undefined)[] }[] = [];
-    const clock = fakeClock();
-    const slot = await waitForSlot({
-      slots: 1,
-      locks: scriptedLocks([...rounds, ["free"]]),
-      clock,
-      report: (busy) => reports.push({ at: clock.now(), pids: busy.map((entry) => entry.holder?.pid) }),
-    });
-    return { slot: slot.slot, reports };
-  };
-  const repeat = (count: number, state: Holder | undefined) => Array.from({ length: count }, () => [state]);
+  test.each([
+    [
+      "after waiting",
+      [
+        [holder(1, 0), holder(2, 0)],
+        [holder(1, 0), "free"],
+      ],
+    ],
+    ["with a slot free at once", [[holder(1, 0), "free"]]],
+  ] as const)(
+    "a caller joining a running pool %s uses its recorded budget, whatever it asked for",
+    async (_name, rounds) => {
+      const running: Budget = { slots: 2, memoryMax: 12 * GIB, swapMax: GIB };
+      const joined: Budget[] = [];
+      const { pool, records } = scriptedPool({ rounds, recorded: running, active: true });
+      const admitted = await admit({
+        pool,
+        fresh: oneSlot,
+        clock: fakeClock(),
+        report: () => {},
+        joined: (budget) => joined.push(budget),
+      });
+      expect(records).toEqual([]);
+      expect(joined).toEqual([running]);
+      expect({ slot: admitted.held.slot, budget: admitted.budget }).toEqual({ slot: 1, budget: running });
+    },
+  );
+
+  test("takes a free slot without printing a waiting line", async () => {
+    expect(await waitOn([])).toEqual({ slot: 0, reports: [] });
+  });
 
   test("reports holders when they change and at least once a minute, then runs when a slot frees", async () => {
     expect(await waitOn([...repeat(30, holder(101, 0)), ...repeat(70, holder(202, 30_000))])).toEqual({
@@ -82,7 +137,7 @@ describe("waitForSlot", () => {
     });
   });
 
-  test("a holder still publishing its sidecar is named once it appears, never first as unknown", async () => {
+  test("a holder still publishing its record is named once it appears, never first as unknown", async () => {
     expect(await waitOn([[undefined], ...repeat(5, holder(101, 0))])).toEqual({
       slot: 0,
       reports: [{ at: 1_000, pids: [101] }],
@@ -101,6 +156,7 @@ test("the waiting line names the slot count and each holder's pid, worktree, com
     busy: [{ kind: "busy", slot: 0, holder: holder(4242, 1_000) }],
     now: 186_000,
   });
-  for (const part of ["gate-pr", HEAVY_ENV.slots, "4242", "wt-4242", "tsc -b", "3m05s"])
+  for (const part of ["gate-pr", "1 heavy-command slot", "4242", "wt-4242", "tsc -b", "3m05s"])
     expect(line).toContain(part);
+  expect(line).not.toContain("LANDO_HEAVY");
 });
