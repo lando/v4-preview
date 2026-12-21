@@ -8,7 +8,7 @@ import {
   type ResolvedPluginManifests,
   resolvePluginManifests,
 } from "@lando/engine/plugins/manifest-resolution";
-import { cliRuntimeOptions } from "@lando/engine/runtime/cli-options";
+import { cliRuntimeOptions, disablePluginsFromSources } from "@lando/engine/runtime/cli-options";
 import { discoveryCwd } from "@lando/landofile/operation-discovery";
 import { makeLandoPaths } from "@lando/paths";
 import { type ConfigError, PluginDescriptorMismatchError } from "@lando/sdk/errors";
@@ -60,6 +60,7 @@ export const acquirePluginCommandMetadata = Effect.fnUntraced(function* (): Effe
       { source: "user", path: paths.pluginsDir },
     ],
     cwd,
+    disable: disablePluginsFromSources({ env: invocation.env, coldConfig: invocation.coldConfig }),
   });
   let graph: Promise<PluginContributionGraphShape> | undefined;
   return {

@@ -44,7 +44,7 @@ const OWNER_EXCLUDING_RULES: ReadonlyMap<string, string> = new Map([
 
 const CORE_AND_PLUGIN_RULE_IDS = ["effect-idioms", "machine-output", "probe"] as const;
 
-const ALL_PACKAGE_RULE_IDS = ["import-cycle", "generated-output"] as const;
+const ALL_PACKAGE_RULE_IDS = ["import-cycle", "generated-output", "plan-weakmap"] as const;
 
 const rootCoversPath = (root: string, path: string): boolean => {
   const rootSegments = root.split("/");

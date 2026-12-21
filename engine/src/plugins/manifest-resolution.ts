@@ -24,11 +24,12 @@ export const resolvePluginManifests = Effect.fnUntraced(function* (input: Manife
   const directories = [...input.directories];
   const appRoot = input.cwd === undefined ? undefined : yield* findAppRoot(input.cwd);
   if (appRoot !== undefined) directories.push({ source: "app", path: join(appRoot, ".lando", "plugins") });
+  const disabled = new Set(input.disable ?? []);
   const sources: PluginManifestEntry[][] = [[...input.bundled]];
   const diagnostics: ManifestDiagnostic[] = [];
   for (const directory of directories) {
     const inspection = yield* Effect.promise(() => inspectInstalledPluginRegistry(directory.path));
-    for (const failure of inspection.failures)
+    for (const failure of inspection.failures.filter((entry) => !disabled.has(entry.pluginId)))
       diagnostics.push({
         _tag: "PluginManifestError",
         message: `Invalid plugin registry metadata for ${failure.pluginId}: ${String(failure.cause)}`,
@@ -37,6 +38,7 @@ export const resolvePluginManifests = Effect.fnUntraced(function* (input: Manife
       });
     const plugins: PluginManifestEntry[] = [];
     for (const entry of Object.values(inspection.registry)) {
+      if (disabled.has(entry.name)) continue;
       const result = yield* Effect.result(
         Effect.tryPromise({
           try: async () => {

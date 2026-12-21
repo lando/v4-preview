@@ -903,6 +903,7 @@ const createRunCli = (
         stderr: result.stderr,
         exit: result.exitCode,
         durationMs,
+        ...(result.events.length === 0 ? {} : { events: [...result.events] }),
       });
     });
     return result;

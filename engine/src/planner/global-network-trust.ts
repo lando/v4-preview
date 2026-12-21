@@ -10,11 +10,13 @@ import { loadGlobalSecurityCas } from "../services/network-inject.ts";
  */
 export const planGlobalNetworkTrust = Effect.fnUntraced(function* (input: {
   readonly network: Parameters<typeof resolveNetworkTrustPlan>[0]["network"];
+  /** Captured invocation environment; proxy/CA env vars resolve from here, never ambient process.env. */
+  readonly env: Readonly<Record<string, string | undefined>>;
   readonly appRoot: string;
   readonly landofilePath: string;
 }) {
   const networkPlan = yield* Effect.try({
-    try: () => resolveNetworkTrustPlan({ network: input.network }, process.env),
+    try: () => resolveNetworkTrustPlan({ network: input.network }, input.env),
     catch: (cause) =>
       new LandofileValidationError({
         message: `Global network trust configuration is invalid: ${causeMessage(cause)}`,

@@ -29,6 +29,8 @@ interface ResolveSecurityFeatureInput {
   readonly serviceName: string;
   readonly security?: ServiceConfig["security"] | undefined;
   readonly network?: NetworkConfig | undefined;
+  /** Captured invocation environment; never ambient process.env. */
+  readonly env: Readonly<Record<string, string | undefined>>;
   readonly networkPlan: NetworkTrustPlan;
   readonly globalCas: ReadonlyArray<LoadedCaPem>;
   readonly fileSystem?: Context.Service.Shape<typeof FileSystem> | undefined;
@@ -179,7 +181,7 @@ export const resolveSecurityFeature = Effect.fnUntraced(function* (
 > {
   const resolved = resolveServiceNetworkInject({
     network: input.network,
-    env: process.env,
+    env: input.env,
     security: input.security,
     plan: input.networkPlan,
   });

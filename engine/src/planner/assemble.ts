@@ -2,6 +2,7 @@ import { versionConstraintsFor } from "@lando/landofile/provenance";
 import { hasSkippedUnsatisfiedVersionConstraint } from "@lando/landofile/version-constraint";
 import { makeLandoPaths } from "@lando/paths";
 import { mapFailures } from "@lando/sdk/command-result";
+import { sha256Hex } from "@lando/sdk/digest";
 import {
   AbsolutePath,
   AppId,
@@ -175,6 +176,7 @@ function* assemblePlan(
   });
   const { networkPlan, globalCas } = yield* planGlobalNetworkTrust({
     network: globalConfig?.network,
+    env: authoredLandofile.context.env,
     appRoot,
     landofilePath,
   });
@@ -259,6 +261,7 @@ function* assemblePlan(
             serviceName: name,
             security: pinnedService.security,
             network: globalConfig?.network,
+            env: authoredLandofile.context.env,
             networkPlan,
             globalCas,
             fileSystem,
@@ -362,6 +365,14 @@ function* assemblePlan(
       fileSyncPolicy: fileSyncCacheInput(fileSyncPolicy, providerCapabilities, policyOwner.candidates),
       pendingSites: authoredLandofile.pendingSites,
       environment: environmentCacheInput(authoredLandofile),
+      networkTrust: {
+        proxyHttp: networkPlan.proxy.http === undefined ? null : sha256Hex(networkPlan.proxy.http),
+        proxyHttps: networkPlan.proxy.https === undefined ? null : sha256Hex(networkPlan.proxy.https),
+        noProxy: networkPlan.proxy.noProxy,
+        caDigests: globalCas.map((ca) => ca.digest),
+        proxyInjectIntoServices: globalConfig?.network?.proxy?.injectIntoServices ?? false,
+        caInjectIntoServices: globalConfig?.network?.ca?.injectIntoServices ?? true,
+      },
       invocationSites: executableSites,
       landofile: landofile.services ?? {},
       composition: {

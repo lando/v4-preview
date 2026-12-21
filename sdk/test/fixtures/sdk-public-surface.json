@@ -192,7 +192,7 @@
       "restore:(handle:SnapshotHandle,target:VolumeRef,opts?:SnapshotRestoreOptions) => Effect.Effect<void,DataMoverError,Scope.Scope>",
       "snapshot:(store:VolumeRef,opts?:SnapshotOptions,onCommit?:(handle:SnapshotHandle) => void) => Effect.Effect<SnapshotHandle,DataMoverError,Scope.Scope>",
       "transfer:(spec:DataTransferSpec) => Effect.Effect<DataTransferResult,DataMoverError,Scope.Scope>",
-      "transferStream:(spec:DataTransferSpec) => Stream.Stream<DataTransferProgress,DataMoverError,Scope.Scope>",
+      "transferWithProgress:(spec:DataTransferSpec) => Stream.Stream<DataTransferProgress,DataMoverError,Scope.Scope>",
       "volumeInitialization?:(identity:VolumeIdentity) => Effect.Effect<VolumeInitialization,StateStoreError>"
     ],
     "Dataset": [

@@ -6,6 +6,7 @@ import {
   type BootstrapLifecycleTracker,
   makeBootstrapLifecycleTracker,
 } from "@lando/engine/runtime/bootstrap-lifecycle";
+import { disablePluginsFromSources } from "@lando/engine/runtime/cli-options";
 import { installSignalHandlers } from "@lando/engine/runtime/interrupt";
 import type { RuntimeLayer } from "@lando/engine/runtime/runtime-layer-factory";
 import {
@@ -131,7 +132,23 @@ export const prepareRuntime = (
     return Result.fail(bootstrapError("Invalid Lando runtime options.", decoded.failure));
   }
 
-  const pluginPolicy = normalizePluginPolicy(decoded.success.plugins);
+  const requested = runtimeConfigInputs(decoded.success, { ...invocation.env }, invocation.coldConfig);
+  const configInputs =
+    snapshot === undefined
+      ? requested
+      : {
+          ...snapshot.inputs,
+          ...requested,
+          host: requested.host ?? snapshot.inputs.host,
+          sources: decoded.success.configSources === undefined ? snapshot.inputs.sources : requested.sources,
+          ...(requested.host === undefined ? {} : { rootOverrides: {} }),
+          coldConfig: snapshot.coldConfig,
+          snapshot,
+        };
+  const pluginPolicy = normalizePluginPolicy(
+    decoded.success.plugins,
+    disablePluginsFromSources(configInputs),
+  );
   if (pluginPolicy.discovery.bundled && bundledPluginModules().length === 0) {
     return Result.fail(
       new LandoRuntimeBootstrapError({
@@ -161,7 +178,6 @@ export const prepareRuntime = (
     return Result.fail(hostLayersResult.failure);
   }
   const logging = resolveRuntimeLogging(decoded.success);
-  const requested = runtimeConfigInputs(decoded.success, { ...invocation.env }, invocation.coldConfig);
   return Result.succeed({
     options: decoded.success,
     bootstrap: decoded.success.bootstrap ?? "app",
@@ -206,19 +222,7 @@ export const prepareRuntime = (
       ...(invocation.observeProjectApprovalWrite === undefined
         ? {}
         : { observeProjectApprovalWrite: invocation.observeProjectApprovalWrite }),
-      configInputs:
-        snapshot === undefined
-          ? requested
-          : {
-              ...snapshot.inputs,
-              ...requested,
-              host: requested.host ?? snapshot.inputs.host,
-              sources:
-                decoded.success.configSources === undefined ? snapshot.inputs.sources : requested.sources,
-              ...(requested.host === undefined ? {} : { rootOverrides: {} }),
-              coldConfig: snapshot.coldConfig,
-              snapshot,
-            },
+      configInputs,
     },
   });
 };

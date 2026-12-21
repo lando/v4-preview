@@ -3023,7 +3023,7 @@ describe("BunDataMover.layer", () => {
             to: { _tag: "stream" },
           });
           const progress = yield* handle.service
-            .transferStream({ from: { _tag: "stream" }, to: { _tag: "stream" } })
+            .transferWithProgress({ from: { _tag: "stream" }, to: { _tag: "stream" } })
             .pipe(Stream.runCollect);
           return { result, progress };
         }),

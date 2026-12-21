@@ -12,12 +12,13 @@ export const literalTestLandofile = (
   document: LandofileShape,
   root = process.cwd(),
   provenance?: LandofileProvenance,
+  env: Readonly<Record<string, string | undefined>> = {},
 ) =>
   LoadScopedLandofile.make({
     stage: "load-scoped",
     document,
     pendingSites: [],
-    context: { appRoot: AbsolutePath.make(root), env: {} },
+    context: { appRoot: AbsolutePath.make(root), env },
     ...(provenance === undefined ? {} : { provenance }),
   });
 

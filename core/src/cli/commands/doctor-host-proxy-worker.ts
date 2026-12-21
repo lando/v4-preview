@@ -116,11 +116,6 @@ export const diagnoseHostProxyWorker = Effect.fnUntraced(function* (
   // through its host loopback URL. The guest path must be probed in a service,
   // never stat'ed on the Windows host.
   const bridgedGuestSocket = record.transport === "unix-socket" && record.url !== undefined;
-  if (bridgedGuestSocket && record.socketPath === undefined) {
-    return baseCheck({ ...context, reachability: "unreachable", failure: "guest-socket-missing" }, "warn", [
-      HOST_PROXY_REMEDIATION,
-    ]);
-  }
   if (record.transport === "unix-socket" && !bridgedGuestSocket) {
     const { socketPath } = record;
     const layout = options.current ? "container" : "run-directory";
@@ -179,8 +174,36 @@ export const diagnoseHostProxyWorker = Effect.fnUntraced(function* (
     );
   }
 
+  // Bridged guest-socket and TCP workers keep records and credentials in the
+  // host run directory too, so its privacy is inspected even when the
+  // runtime is idle. The guest socket path itself is never stat'ed here.
+  const hostDirectoryPrivate = yield* fileSystem.socketDirectoryPrivate(
+    join(
+      options.current ? hostProxyContainerDirectory(options.runDir) : options.runDir,
+      HOST_PROXY_SOCKET_NAME,
+    ),
+    options.current ? "container" : "run-directory",
+  );
+  const privacyContext = { ...context, privateRunDirectory: String(hostDirectoryPrivate) };
+  const privacySolution = options.current ? PRIVATE_DIRECTORY_REQUIRED : LEGACY_PRIVATE_DIRECTORY_REQUIRED;
+  const withPrivacy = (solutions: ReadonlyArray<DoctorSolution>): ReadonlyArray<DoctorSolution> =>
+    hostDirectoryPrivate ? solutions : [...solutions, privacySolution];
+  if (bridgedGuestSocket && record.socketPath === undefined) {
+    return baseCheck(
+      { ...privacyContext, reachability: "unreachable", failure: "guest-socket-missing" },
+      "warn",
+      withPrivacy([HOST_PROXY_REMEDIATION]),
+    );
+  }
   if (doctor.runtimeIdle === true)
-    return skipped(`Provider ${doctor.provider.id} is idle; host-proxy reachability was not probed.`);
+    return {
+      ...baseCheck(
+        { ...privacyContext, reachability: "skipped" },
+        hostDirectoryPrivate ? "pass" : "warn",
+        hostDirectoryPrivate ? [] : [privacySolution],
+      ),
+      name: "host-proxy-privacy",
+    };
 
   const containerTarget = bridgedGuestSocket
     ? record.socketPath === undefined
@@ -194,22 +217,31 @@ export const diagnoseHostProxyWorker = Effect.fnUntraced(function* (
     containerTarget === undefined ||
     rawProbeServices === undefined
   ) {
-    return skipped("pre-upgrade-record");
+    return {
+      ...baseCheck(
+        { ...privacyContext, reachability: "unknown", failure: "pre-upgrade-record" },
+        hostDirectoryPrivate ? "pass" : "warn",
+        hostDirectoryPrivate ? [] : [privacySolution],
+      ),
+      name: "host-proxy-privacy",
+    };
   }
 
   const controlProbe = yield* probeWorker(record);
   const gateway = doctor.provider.tcpHostGateway;
   const gatewayContext = bridgedGuestSocket || gateway === undefined ? {} : { containerGateway: gateway };
   if (controlProbe !== "live") {
-    return baseCheck({ ...context, reachability: "unreachable", failure: "control-probe-failed" }, "warn", [
-      WORKER_STOPPED,
-    ]);
+    return baseCheck(
+      { ...privacyContext, reachability: "unreachable", failure: "control-probe-failed" },
+      "warn",
+      withPrivacy([WORKER_STOPPED]),
+    );
   }
   if (!bridgedGuestSocket && gateway === undefined) {
     return baseCheck(
-      { ...context, reachability: "unreachable", failure: "container-gateway-unavailable" },
+      { ...privacyContext, reachability: "unreachable", failure: "container-gateway-unavailable" },
       "warn",
-      [HOST_PROXY_REMEDIATION],
+      withPrivacy([HOST_PROXY_REMEDIATION]),
     );
   }
   if (
@@ -219,13 +251,13 @@ export const diagnoseHostProxyWorker = Effect.fnUntraced(function* (
   ) {
     return baseCheck(
       {
-        ...context,
+        ...privacyContext,
         reachability: "unreachable",
         ...gatewayContext,
         failure: "container-gateway-mismatch",
       },
       "warn",
-      [HOST_PROXY_REMEDIATION],
+      withPrivacy([HOST_PROXY_REMEDIATION]),
     );
   }
 
@@ -238,22 +270,36 @@ export const diagnoseHostProxyWorker = Effect.fnUntraced(function* (
   });
   switch (containerProbe) {
     case "reachable":
-      return baseCheck({ ...context, reachability: "reachable", ...gatewayContext }, "pass", []);
+      return baseCheck(
+        { ...privacyContext, reachability: "reachable", ...gatewayContext },
+        hostDirectoryPrivate ? "pass" : "warn",
+        hostDirectoryPrivate ? [] : [privacySolution],
+      );
     case "cap-exhausted":
-      return skipped("probe-service-cap-exhausted");
+      return hostDirectoryPrivate
+        ? skipped("probe-service-cap-exhausted")
+        : {
+            ...baseCheck({ ...privacyContext, reachability: "unknown" }, "warn", [privacySolution]),
+            name: "host-proxy-privacy",
+          };
     case "failed":
       return baseCheck(
         {
-          ...context,
+          ...privacyContext,
           reachability: "unreachable",
           ...gatewayContext,
           failure: "container-probe-failed",
         },
         "warn",
-        [HOST_PROXY_REMEDIATION],
+        withPrivacy([HOST_PROXY_REMEDIATION]),
       );
     case "inconclusive":
-      return skipped("probe-services-inconclusive");
+      return hostDirectoryPrivate
+        ? skipped("probe-services-inconclusive")
+        : {
+            ...baseCheck({ ...privacyContext, reachability: "unknown" }, "warn", [privacySolution]),
+            name: "host-proxy-privacy",
+          };
     default: {
       const exhaustive: never = containerProbe;
       return exhaustive;

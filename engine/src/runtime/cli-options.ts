@@ -147,6 +147,28 @@ const telemetryFromSources = (flagEnabled: boolean | undefined, inputs: ConfigRe
   }
 };
 
+/**
+ * Plugin names the global config disables (`disablePlugins`), read cold so
+ * discovery, help, routing, and execution agree before bootstrap. An
+ * unreadable or malformed value disables nothing here; the full global
+ * config decode reports the error.
+ */
+export const disablePluginsFromSources = (inputs: ConfigRequest): readonly string[] => {
+  try {
+    const setting = acquireColdConfig(inputs).setting(["disablePlugins"]);
+    if (setting._tag !== "known" || !Array.isArray(setting.value)) return [];
+    return [
+      ...new Set(
+        setting.value.flatMap((name) =>
+          typeof name === "string" && name.trim() !== "" ? [name.trim()] : [],
+        ),
+      ),
+    ];
+  } catch {
+    return [];
+  }
+};
+
 export const resolveCliTelemetryState = (
   flagEnabled?: boolean,
   env: Readonly<Record<string, string | undefined>> = process.env,
