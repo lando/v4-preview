@@ -4291,6 +4291,25 @@ describe("meta:global command effects", () => {
     });
   });
 
+  test("logs reads a requested service whose first global start failed", async () => {
+    await withHarness(
+      async (harness) => {
+        await Effect.runPromise(globalStart({ services: ["proxy"] }).pipe(Effect.provide(harness.layer)));
+        const failed = await Effect.runPromiseExit(
+          globalStart({ services: ["mail"] }).pipe(Effect.provide(harness.layer)),
+        );
+        expect(failureOf(failed)).toMatchObject({ _tag: "ServiceStartError", service: "mail" });
+
+        const result = await Effect.runPromise(
+          globalLogs({ services: [ServiceName.make("mail")] }).pipe(Effect.provide(harness.layer)),
+        );
+
+        expect(result.lines).toEqual([{ service: "mail", stream: "stdout", line: "ready" }]);
+      },
+      { failApply: ["mail"] },
+    );
+  });
+
   test("logs returns an empty success when the global app is not installed", async () => {
     await withHarness(async (harness) => {
       const result = await Effect.runPromise(globalLogs().pipe(Effect.provide(harness.layer)));

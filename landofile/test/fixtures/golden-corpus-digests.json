@@ -2081,6 +2081,10 @@
       "digest": "7574562ea800781a5296f60028c9969dd1019e87084feec9eb6df3eab52e534f"
     },
     {
+      "fixture": "docs/guides/service-logs/fixtures/added-service-fails",
+      "digest": "954e3ba220ad05466124f2ad3688189c769db5bc1c726a7429bbefee4454ede9"
+    },
+    {
       "fixture": "docs/guides/service-logs/fixtures/declared-source",
       "digest": "802eac09e8bb6b718e699734419905d47507fe5acc480fde50bb684fd6ba090a"
     },

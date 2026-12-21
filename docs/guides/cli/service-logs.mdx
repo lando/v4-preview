@@ -194,7 +194,7 @@ With `--format=json`, each line's `source` is `build` or `build:<step id>`. To r
 
 ## Read a start-failure log tail
 
-When the provider cannot apply a service, Lando tries to capture its console logs for the failure report, including in non-interactive runs. Containers stay in place so you can inspect any available logs afterward with `lando logs -s <service>`. A container that was created but never started may have no logs.
+When the provider cannot apply a service, Lando tries to capture its console logs for the failure report, including in non-interactive runs. Containers stay in place so you can inspect any available logs afterward with `lando logs -s <service>`, including for a service you just added to an app that started before. Name that service: plain `lando logs` leaves it out until a start succeeds. A container that was created but never started may have no logs.
 
 The snapshot holds at most 50 lines and 4,000 characters, so it isn't always the whole log. Lando keeps lines marked as errors first, then fills the rest with the newest lines, and prints them in the order the service wrote them. That way a fatal line followed by dozens of shutdown messages still shows up when it is within the lines Lando captured. When the service's container exited, Lando draws the snapshot from up to 200 lines of that last run. Otherwise it uses the newest 50 lines, which can include output from earlier restarts. A line counts as an error when its structured level says so, such as MongoDB's `"s":"F"`, a JSON `level` of `error` or `50`, or logfmt `level=error`, or when it carries a level word such as `ERROR`, `FATAL`, `PANIC`, `CRITICAL`, `SEVERE`, or a bracketed `[error]` or `[core:emerg]`. Error lines use at most half of the snapshot, so the newest lines always get room.
 
@@ -211,7 +211,7 @@ When a healthy dependency exits without a restart, or a completion job exits non
 
 Fix the service and run `lando start` again. For a readiness failure, correct its command or timing; set `readiness: false` only when you want process supervision without a lifecycle command gate. Native `healthcheck: false` does not disable authored or contributed readiness. A `service_healthy` dependency still requires enabled command readiness. Post-start steps run only after readiness succeeds. URL-scan warnings do not fail start.
 
-With authored `restart: always` or `unless-stopped`, an exit or observed restart delegates recovery to the container engine. `on-failure` does that only for a non-zero exit; exit 0 remains a readiness failure. Start warns with the reason, available exit code, a short redacted log tail (at most 5 lines and 600 characters, picked the same way as the start-failure snapshot), and app-specific logs remediation, then reports `restarting`. Exhausted readiness still fails, and completion jobs must exit 0 regardless of restart policy. Pressing Ctrl-C during user-app readiness leaves the applied app running while the command exits as interrupted.
+With authored `restart: always` or `unless-stopped`, an exit or observed restart delegates recovery to the container engine. `on-failure` does that for a non-zero exit, and for a container the runtime reports as restarting or restarted. A container found stopped with exit 0 is still a readiness failure. Start warns with the reason, available exit code, a short redacted log tail (at most 5 lines and 600 characters, picked the same way as the start-failure snapshot), and app-specific logs remediation, then reports `restarting`. Exhausted readiness still fails, and completion jobs must exit 0 regardless of restart policy. Pressing Ctrl-C during user-app readiness leaves the applied app running while the command exits as interrupted.
 
 An inspection failure uses reason `inspect-failed`, not a stopped-container verdict. Run `lando doctor` to diagnose the provider. For global services, use `lando global:logs -s <service>` and retry `lando global:start`. Scratch acquisition also waits for readiness, but failure or interruption cleans up unless `--keep-on-failure` was passed. Inspect a retained scratch by its id, not with user-app `lando start`.
 
@@ -243,6 +243,24 @@ Known secrets and credential patterns are redacted before Lando picks and cuts l
       <Verify command="lando start --format=json" expectExit={1} expect={{ stdout: { regex: '(?=.*"logTail")(?=.*migration refused)(?=.*lando omitted \\d+ lines)' } }} />
     </Step>
     <Step name="cleanup-exited-tail">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
+    </Step>
+  </Scenario>
+
+  <Scenario id="added-service-fails" layer="e2e" timeout={180000} render={false} reason="Check that logs reads a service whose first start failed after an earlier start of the same app succeeded">
+    <Step name="add-failing-job">
+      <UseFixture name="added-service-fails" />
+      <Run command="lando start --format=json" />
+      <Run command={`lando app:config:set services.job '{type: compose, image: "docker.io/library/busybox:1.37", appMount: false, command: [sh, -c, "echo added-job-output; exit 7"]}' --type yaml`} />
+      <Run command={`lando app:config:set services.web '{type: compose, image: "docker.io/library/busybox:1.37", appMount: false, command: [sleep, "600"], depends_on: {job: {condition: service_completed_successfully}}}' --type yaml`} />
+      <Verify command="lando start --format=json" expectExit={1} expect={{ stdout: { regex: "(?=.*\"_tag\":\"ServiceStartError\")(?=.*lando logs -s job)" } }} />
+    </Step>
+    <Step name="read-added-job">
+      <Verify command="lando logs -s job" expect={{ stdout: { regex: "added-job-output" } }} />
+      <Verify command="lando logs" expect={{ stdout: { not: { regex: "added-job-output" } } }} />
+    </Step>
+    <Step name="cleanup-added-service">
       <Cleanup />
       <Run command="lando destroy -y --volumes" />
     </Step>

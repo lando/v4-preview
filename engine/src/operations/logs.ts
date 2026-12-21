@@ -8,10 +8,6 @@ import {
 } from "@lando/sdk/errors";
 import {
   type AppPlanBase,
-  BUILD_PREPARE_JOB_EXTENSION_KEY,
-  BuildPrepareJob,
-  DEPENDENCY_ENVIRONMENT_EXTENSION_KEY,
-  DependencyEnvironmentJob,
   LogSourceId,
   RESERVED_LOG_SOURCE_ID,
   type ServiceName,
@@ -256,30 +252,28 @@ const servicesForPlan = Effect.fnUntraced(function* (
 });
 
 /**
- * A generated dependency-environment job can run before any apply that includes it is recorded.
- * For a requested service the applied plan lacks, the desired plan of the same app supplies it
- * when it is such a job; every other service keeps its applied plan.
+ * Only a successful apply is recorded, so a service that a failed start added keeps its container
+ * but is missing from the applied plan. For a requested service the applied plan lacks, the desired
+ * plan of the same app supplies it; every recorded service keeps its applied plan.
  */
-const withUnappliedJobs = Effect.fnUntraced(function* (
+export const withUnappliedServices = Effect.fnUntraced(function* <R>(
   plan: AppPlanBase,
   requested: ReadonlyArray<ServiceName>,
-  desired: Effect.Effect<AppPlanBase | undefined, never, LogsAppServices>,
-): Effect.fn.Return<AppPlanBase, never, LogsAppServices> {
+  desired: Effect.Effect<AppPlanBase | undefined, never, R>,
+): Effect.fn.Return<AppPlanBase, never, R> {
   const unapplied = requested.filter((name) => !Object.hasOwn(plan.services, name));
   if (unapplied.length === 0) return plan;
   const candidate = yield* desired;
   if (candidate?.id !== plan.id || candidate.root !== plan.root || candidate.provider !== plan.provider) {
     return plan;
   }
-  const jobs = unapplied.flatMap((name) => {
+  const added = unapplied.flatMap((name) => {
     const service = candidate.services[name];
-    return service !== undefined &&
-      (Schema.is(DependencyEnvironmentJob)(service.extensions[DEPENDENCY_ENVIRONMENT_EXTENSION_KEY]) ||
-        Schema.is(BuildPrepareJob)(service.extensions[BUILD_PREPARE_JOB_EXTENSION_KEY]))
-      ? [[name, service] as const]
-      : [];
+    return service === undefined ? [] : [[name, service] as const];
   });
-  return jobs.length === 0 ? plan : { ...plan, services: { ...plan.services, ...Object.fromEntries(jobs) } };
+  return added.length === 0
+    ? plan
+    : { ...plan, services: { ...plan.services, ...Object.fromEntries(added) } };
 });
 
 const resolvePlanServices = Effect.fnUntraced(function* (
@@ -308,8 +302,7 @@ const resolvePlanServices = Effect.fnUntraced(function* (
           Effect.map((target) => target.plan),
           Effect.catch(() => Effect.succeed(undefined)),
         );
-  const plan =
-    target === undefined ? yield* withUnappliedJobs(recorded, options.services ?? [], desired) : recorded;
+  const plan = yield* withUnappliedServices(recorded, options.services ?? [], desired);
   const { services, provider } = yield* servicesForPlan(plan, options, recorded);
   return { plan, services, provider };
 });
@@ -494,7 +487,8 @@ export const logsAppForTarget = Effect.fn("AppOperation.logsForTarget")(function
   target: ResolvedAppTarget,
 ): Effect.fn.Return<CollectedLogsAppResult, SdkLogsAppError, RuntimeProviderRegistry> {
   // The handle carries the desired plan, which names no engine; judge the record it resolves to.
-  const plan = yield* observedAppPlan(target.plan);
+  const recorded = yield* observedAppPlan(target.plan);
+  const plan = yield* withUnappliedServices(recorded, options?.services ?? [], Effect.succeed(target.plan));
   return yield* collectLogsForPlan(plan, options ?? {}, options?.follow ?? false);
 });
 

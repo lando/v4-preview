@@ -12,10 +12,11 @@ import type { LogTarget } from "@lando/sdk/services";
 import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { Cause, Effect, Option, Stream } from "effect";
 import { withResolvedCwd } from "../../src/landofile/app-resolution.ts";
-import { logsApp } from "../../src/operations/logs.ts";
+import { logsApp, logsAppForTarget } from "../../src/operations/logs.ts";
 import { plan as applied, makeHarness, web } from "./start-progress-topology-support.ts";
 
-// The Landofile now also plans a dependency-environment job and a worker; neither apply is recorded.
+// The Landofile now also plans a dependency-environment job and a worker. The start that added them
+// failed, so the applied plan has neither.
 const job: ServicePlan = makeServicePlanFixture({
   ...web,
   name: ServiceName.make("python-env"),
@@ -38,20 +39,30 @@ afterAll(() => {
   for (const root of dataRoots) rmSync(root, { recursive: true, force: true });
 });
 
-const readLogs = (services: ReadonlyArray<ServiceName>) => {
+const readFromCli: typeof logsApp = (options) => withResolvedCwd(applied.root, logsApp(options));
+const readFromHandle: typeof logsApp = (options) =>
+  logsAppForTarget(options, {
+    plan: desired,
+    root: desired.root,
+    app: { kind: "user", id: desired.id, root: desired.root },
+  });
+
+const readLogs = (services: ReadonlyArray<ServiceName>, read = readFromCli) => {
   const targets: LogTarget[] = [];
   const harness = makeHarness({
     plannedApp: desired,
     resolveAppliedPlan: () => Effect.succeed(appliedPlanRecord(applied)),
+    appliedPlans: [appliedPlanRecord(applied)],
     logs: (target) => {
       targets.push(target);
       return Stream.make({ service: target.service, stream: "stdout" as const, line: "ready" });
     },
   });
   dataRoots.push(harness.userDataRoot);
-  return Effect.runPromiseExit(
-    withResolvedCwd(applied.root, logsApp({ services })).pipe(Effect.provide(harness.layer)),
-  ).then((exit) => ({ exit, targets }));
+  return Effect.runPromiseExit(read({ services }).pipe(Effect.provide(harness.layer))).then((exit) => ({
+    exit,
+    targets,
+  }));
 };
 
 describe("logs for a service the applied plan lacks", () => {
@@ -68,8 +79,21 @@ describe("logs for a service the applied plan lacks", () => {
     ]);
   });
 
-  test("refuses an unapplied service that is not such a job, even next to one that is", async () => {
-    const { exit, targets } = await readLogs([job.name, worker.name]);
+  test.each([
+    { caller: "the CLI", read: readFromCli },
+    { caller: "a library handle", read: readFromHandle },
+  ])("reads a service whose first start failed for $caller", async ({ read }) => {
+    const { exit, targets } = await readLogs([worker.name], read);
+
+    expect(exit).toMatchObject({
+      _tag: "Success",
+      value: { lines: [{ service: "worker", line: "ready" }] },
+    });
+    expect(targets.map((target) => Object.keys(target.plan?.services ?? {}))).toEqual([["web", "worker"]]);
+  });
+
+  test("refuses a service neither plan has, even next to one the Landofile adds", async () => {
+    const { exit, targets } = await readLogs([worker.name, ServiceName.make("nope")]);
 
     expect(targets).toEqual([]);
     expect(exit._tag).toBe("Failure");
@@ -77,7 +101,7 @@ describe("logs for a service the applied plan lacks", () => {
     const error = Option.getOrThrow(Cause.findErrorOption(exit.cause));
     expect(error).toBeInstanceOf(ToolingExecError);
     expect(error).toMatchObject({
-      message: "logs: service worker is not in the app plan (available: python-env, web).",
+      message: "logs: service nope is not in the app plan (available: web, worker).",
     });
   });
 });
