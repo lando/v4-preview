@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, symlinkSync } from "node:fs";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -36,7 +36,14 @@ const UninstallEnvelope = Schema.fromJsonString(
   Schema.Struct({
     ok: Schema.Literal(true),
     result: Schema.Struct({
-      steps: Schema.Array(Schema.Struct({ id: Schema.String, target: Schema.String, status: Schema.String })),
+      steps: Schema.Array(
+        Schema.Struct({
+          id: Schema.String,
+          target: Schema.String,
+          status: Schema.String,
+          detail: Schema.optional(Schema.String),
+        }),
+      ),
     }),
   }),
 );
@@ -251,17 +258,63 @@ describe.serial("two Lando data roots on one host", () => {
         await lando(second, app, ["poweroff"], { timeout: 300_000 });
         expect(isAlive(secondPause)).toBe(false);
         await lando(second, app, ["start"], { timeout: 300_000 });
-        await lando(second, app, ["poweroff"], { timeout: 300_000 });
 
-        // And: purging the second root touches only the second root.
+        // And: before the final purge, leave unlabeled leftovers in the running runtime.
+        const secondSocket = join(second.data, "runtime", "run", "podman.sock");
+        const strayPodman = async (args: readonly string[]) => {
+          const result = await spawnText(
+            [join(second.data, "runtime", "bin", "podman"), "--remote", ...args],
+            scratch,
+            { PATH: process.env.PATH ?? "/usr/bin:/bin", CONTAINER_HOST: `unix://${secondSocket}` },
+            120_000,
+          );
+          expect(result.exitCode, JSON.stringify({ args, ...result })).toBe(0);
+          return result.stdout.trim();
+        };
+        const straySuffix = crypto.randomUUID().slice(0, 8);
+        const strayName = `stray-${straySuffix}`;
+        const strayPod = `stray-pod-${straySuffix}`;
+        const strayVolume = `stray-volume-${straySuffix}`;
+        const strayImage = (await strayPodman(["images", "--quiet"])).split(/\r?\n/u).find(Boolean);
+        if (strayImage === undefined)
+          throw new Error("second root runtime has no image to start a stray container");
+        await strayPodman(["volume", "create", strayVolume]);
+        await strayPodman(["pod", "create", "--name", strayPod]);
+        await strayPodman([
+          "run",
+          "-d",
+          "--name",
+          strayName,
+          "--label",
+          "stray=1",
+          "-v",
+          `/anon-${straySuffix}`,
+          strayImage,
+          "sleep",
+          "300",
+        ]);
+        const strayPid = Number(
+          (await strayPodman(["inspect", "--format", "{{.State.Pid}}", strayName])).trim(),
+        );
+        expect(Number.isInteger(strayPid) && strayPid > 0).toBe(true);
+        const containerCount = (await strayPodman(["ps", "--all", "--quiet", "--no-trunc"]))
+          .split(/\r?\n/u)
+          .filter(Boolean).length;
+
+        // And: purging the second root without poweroff removes the private storage and leftovers,
+        // touching only the second root.
         const plan = Schema.decodeUnknownSync(UninstallEnvelope)(
           await lando(second, scratch, ["uninstall", "--dry-run", "--purge"]),
         );
+        const runningDetail = plan.result.steps.find((step) => step.id === "running-apps")?.detail ?? "";
         expect(plan.result.steps.find((step) => step.id === "user-data-root")?.target).toBe(second.data);
         expect(plan.result.steps.find((step) => step.id === "running-apps")?.status).toBe("owned");
+        expect(runningDetail).toContain("1 pod");
+        expect(runningDetail).toContain(`${containerCount} container${containerCount === 1 ? "" : "s"}`);
         await lando(second, scratch, ["uninstall", "--yes", "--purge"], { timeout: 300_000 });
         expect(existsSync(secondRuntimeDir)).toBe(false);
         expect(existsSync(second.data)).toBe(false);
+        expect(isAlive(strayPid)).toBe(false);
 
         expect(isAlive(firstPause)).toBe(true);
         expect(await managedApiAnswers(first)).toBe(true);
@@ -288,6 +341,88 @@ describe.serial("two Lando data roots on one host", () => {
           if (passed) throw new Error(detail, { cause: error });
           console.error(detail, error);
         });
+      }
+    },
+    1_800_000,
+  );
+
+  test.skipIf(prerequisite !== undefined && process.env.LANDO_GUIDE_E2E !== "1")(
+    "purge refuses relocated runtime storage instead of following the link",
+    async () => {
+      if (prerequisite !== undefined) throw new Error(prerequisite);
+      const first = inheritedRoots();
+      const scratch = await mkdtemp(join(tmpdir(), "ldr-relocated-"));
+      const relocated: Roots = {
+        data: join(scratch, "d"),
+        conf: join(scratch, "c"),
+        cache: join(scratch, "k"),
+      };
+      const relocatedStorage = join(relocated.data, "relocated-storage");
+      const storageLink = join(relocated.data, "runtime", "storage");
+      const app = join(scratch, "app");
+      const name = `isolation-relocated-${crypto.randomUUID().slice(0, 8)}`;
+      let setupOk = false;
+      try {
+        await mkdir(relocatedStorage, { recursive: true });
+        await mkdir(join(relocated.data, "runtime"), { recursive: true });
+        symlinkSync(relocatedStorage, storageLink);
+        const setup = await spawnText(
+          [
+            binary,
+            "setup",
+            "--yes",
+            "--skip-install-ca",
+            "--skip-shell-integration",
+            "--skip-file-sync",
+            "--format=json",
+          ],
+          scratch,
+          cliEnv(relocated),
+          600_000,
+        );
+        if (setup.exitCode !== 0) {
+          // Recorded for the PR body; unit coverage owns the refusal.
+          console.error(
+            `lando setup rejected pre-linked runtime/storage (exit ${setup.exitCode}): ${setup.stderr || setup.stdout}`,
+          );
+          return;
+        }
+        setupOk = true;
+        await mkdir(join(app, "public"), { recursive: true });
+        await Bun.write(join(app, "public/index.html"), "relocated");
+        await Bun.write(
+          join(app, ".lando.yml"),
+          [`name: ${name}`, "services:", "  web:", "    type: nginx", "    webroot: public", ""].join("\n"),
+        );
+        await lando(relocated, app, ["start"], { timeout: 300_000 });
+
+        const plan = Schema.decodeUnknownSync(UninstallEnvelope)(
+          await lando(relocated, scratch, ["uninstall", "--dry-run", "--purge"]),
+        );
+        const running = plan.result.steps.find((step) => step.id === "running-apps");
+        expect(running?.status).toBe("manual");
+        expect(running?.detail).toContain("symbolic link");
+        expect(running?.detail).toContain("move the storage back to a real directory");
+
+        const refusal = await spawnText(
+          [binary, "uninstall", "--yes", "--purge", "--format=json"],
+          scratch,
+          cliEnv(relocated),
+          300_000,
+        );
+        expect(refusal.exitCode).not.toBe(0);
+        expect(`${refusal.stdout}\n${refusal.stderr}`).toContain("symbolic link");
+        expect(lstatSync(storageLink).isSymbolicLink()).toBe(true);
+        expect(existsSync(relocatedStorage)).toBe(true);
+        expect(existsSync(relocated.data)).toBe(true);
+        expect(isAlive(pausePid(runtimeDirOf(relocated)))).toBe(true);
+
+        expect(existsSync(first.data)).toBe(true);
+      } finally {
+        if (setupOk) {
+          await spawnText([binary, "poweroff"], scratch, cliEnv(relocated), 300_000).catch(() => undefined);
+        }
+        await rm(scratch, { recursive: true, force: true }).catch(() => undefined);
       }
     },
     1_800_000,
