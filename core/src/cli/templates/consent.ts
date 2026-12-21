@@ -7,7 +7,7 @@ import {
 import { canonicalJson, sha256Hex } from "@lando/sdk/digest";
 import { TemplateConsentRequiredError, TemplatePolicyError } from "@lando/sdk/errors";
 import { escapeDiagnosticText } from "@lando/sdk/renderer";
-import type { TemplatePlanResult } from "@lando/sdk/schema";
+import type { TemplateDescription } from "@lando/sdk/schema";
 import { InteractionService } from "@lando/sdk/services";
 import { Effect } from "effect";
 import { confirmThroughInteraction } from "../require-confirmation";
@@ -129,7 +129,7 @@ export const consentRequirement = (
   }
 };
 
-type TemplateApproval = typeof TemplatePlanResult.Type.approval;
+type TemplateApproval = TemplateDescription["approval"];
 
 /** What approval a run needs, computed without reading saved approvals or prompting. */
 export const approvalSummary = (
@@ -153,6 +153,8 @@ interface ConsentOptions {
   readonly yes: boolean;
   readonly trust: boolean;
   readonly noPrompt: boolean;
+  readonly approve?: string;
+  readonly planDigest?: string;
 }
 
 interface ConsentPromptContext {
@@ -191,6 +193,8 @@ const formatConsentPrompt = (
 // Never echo answers, answer files or URLs: a text answer can carry private input.
 const consentRemediation = (reason: string, trustReasons: readonly string[]): string => {
   if (reason === "caller-not-authorized") return "Run `lando create` from the native CLI.";
+  if (reason === "plan-changed")
+    return "Rerun the same command with --dry-run to review the plan, then pass the plan digest it reports to --approve.";
   if (reason === "trust-required" || trustReasons.length > 0)
     return "Rerun the same command with --dry-run to review the plan, then run it with --trust to approve.";
   return "Rerun the same command with --dry-run to review the plan, then run it with --yes (one time) or --trust (save approval).";
@@ -210,6 +214,10 @@ export const authorize = Effect.fnUntraced(function* (
   options: ConsentOptions,
   context: ConsentPromptContext,
 ) {
+  if (options.approve !== undefined) {
+    if (options.approve === options.planDigest) return "approved" as const;
+    return yield* consentRequired("plan-changed");
+  }
   if (requirement.kind === "exempt") return "exempt" as const;
   const { scope } = requirement;
   if (options.yes && !options.trust) {

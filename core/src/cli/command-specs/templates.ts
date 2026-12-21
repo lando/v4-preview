@@ -22,6 +22,7 @@ import {
   plan,
   templateTargetError,
 } from "../templates/pipeline";
+import { isPlanDigest } from "../templates/plan-digest";
 import {
   type TemplateCommandId,
   bindTemplateTokens,
@@ -133,6 +134,43 @@ export const listSpec: LandoCommandSpec<typeof List.Type> = {
 
 const approvedPaths = (input: unknown) => (Schema.is(Schema.Array(Schema.String))(input) ? input : []);
 
+const hasCheckpointFlag = (flags: Readonly<Record<string, unknown>>): boolean =>
+  flags["checkpoint-for-export"] === true ||
+  flags["capture-export-checkpoint"] === true ||
+  flags["inspect-checkpoint"] === true ||
+  flags["export-checkpoint"] !== undefined ||
+  flags["approve-export-file"] !== undefined ||
+  flags["approve-export-empty-directory"] !== undefined;
+
+/** Validate `--approve` before acquisition, including every flag it conflicts with. */
+const validateApprove = Effect.fnUntraced(function* (flags: Readonly<Record<string, unknown>>) {
+  const value = stringFlag(flags, "approve");
+  if (value === undefined) return;
+  if (
+    flags.trust === true ||
+    flags.describe === true ||
+    flags["dry-run"] === true ||
+    hasCheckpointFlag(flags)
+  )
+    return yield* new CommandInputValidationError({
+      target: "apps:create",
+      kind: "flag",
+      field: "approve",
+      reason: "conflict",
+      message: "--approve cannot be combined with --trust, --describe, --dry-run, or a checkpoint flag.",
+      remediation: "Use --approve alone to apply a reviewed plan, or drop --approve to use this flag.",
+    });
+  if (!isPlanDigest(value))
+    return yield* new CommandInputValidationError({
+      target: "apps:create",
+      kind: "flag",
+      field: "approve",
+      reason: "invalid",
+      message: "Invalid plan digest.",
+      remediation: "Rerun with --dry-run and pass the approval.planDigest value it reports to --approve.",
+    });
+});
+
 const request = (input: unknown) => {
   const args = specArgsOf(input);
   const tokens =
@@ -191,6 +229,7 @@ const prepareCommand = Effect.fnUntraced(function* (input: unknown, operation: T
   const noPrompt =
     isMachineResultFormat(commandResultFormat(input)) ||
     flags["no-interactive"] === true ||
+    flags.approve !== undefined ||
     (yield* Renderer).id === "json" ||
     (!terminal && flags.interactive !== true);
   const picking = options.ref === undefined;
@@ -216,6 +255,7 @@ const prepareCommand = Effect.fnUntraced(function* (input: unknown, operation: T
   const acquired = yield* acquire(located, { cwd, home: homedir(), describing });
   const { destination, named } = yield* bindTemplateTokens(acquired.questions.known, tokens, commandId);
   const dryRun = operation === "validate" || flags["dry-run"] === true;
+  const approve = stringFlag(flags, "approve");
   const exportCheckpoint =
     flags["checkpoint-for-export"] === true
       ? {
@@ -234,7 +274,11 @@ const prepareCommand = Effect.fnUntraced(function* (input: unknown, operation: T
       yes: flags.yes === true,
       ...(dryRun || noPrompt || caller !== "native-cli" ? {} : { editorCwd: cwd }),
     },
-    approval: { yes: flags.yes === true, trust: flags.trust === true },
+    approval: {
+      yes: flags.yes === true,
+      trust: flags.trust === true,
+      ...(approve === undefined ? {} : { approve }),
+    },
     dryRun,
     ...(exportCheckpoint === undefined ? {} : { exportCheckpoint }),
   };
@@ -255,6 +299,7 @@ export const createSpec: LandoCommandSpec<typeof CreateCommandResult.Type> = {
   run: Effect.fn("CreateCommand.run")(function* (input: unknown) {
     const options = request(input);
     const { flags } = options;
+    yield* validateApprove(flags);
     const capture = flags["capture-export-checkpoint"] === true;
     const inspect = flags["inspect-checkpoint"] === true;
     const approvals = approvedPaths(flags["approve-export-file"]);

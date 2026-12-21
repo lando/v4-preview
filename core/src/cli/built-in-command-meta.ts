@@ -1004,6 +1004,10 @@ const RAW_BUILT_IN_COMMAND_META = [
       "dry-run": Flags.boolean({ description: "Plan the output files without writing them." }),
       ...TEMPLATE_FLAGS,
       yes: yesFlag("Use default answers and approve a Git template for this run only."),
+      approve: Flags.string({
+        description:
+          "Apply the exact plan produced by --dry-run or templates:validate, identified by its approval.planDigest. Conflicts with --trust, --describe, --dry-run, and checkpoint flags.",
+      }),
       trust: Flags.boolean({
         description:
           "Approve a Git template without selecting defaults and save approval for this exact source revision, destination, and file plan.",

@@ -112,6 +112,7 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
       "core/src/cli/templates/capabilities.ts",
       "core/src/cli/templates/source.ts",
       "core/src/cli/templates/pipeline.ts",
+      "core/src/cli/templates/plan-digest.ts",
       "engine/src/templates/consent-receipts.ts",
       "core/src/cli/templates/lando-part.ts",
       "core/src/cli/templates/lando-candidate.ts",

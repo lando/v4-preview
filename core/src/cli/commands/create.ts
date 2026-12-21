@@ -4,12 +4,14 @@ import type { CreateResult, PromptAnswer, TemplateDescription, TemplateProvenanc
 import {
   type UiKvItem,
   uiCallout,
+  uiCode,
   uiDiff,
   uiDocument,
   uiKv,
   uiList,
   uiSection,
   uiTable,
+  uiText,
 } from "@lando/sdk/ui";
 import { uiDocumentResult } from "../ui-render";
 
@@ -187,6 +189,8 @@ export const renderCreateResult = (result: TemplateRunResult) => {
   const heading = `${planned ? "Planned" : "Applied"} ${result.template.id}`;
   const remote = result.source.kind === "git" || result.source.kind === "index";
   const approval = planned ? result.approval.requirement : result.consent;
+  const planDigest =
+    planned && result.approval.requirement === "consent" ? result.approval.planDigest : undefined;
   const kv: UiKvItem[] = [
     ...(remote ? [{ label: "source", value: escapeDiagnosticText(provenanceText(result.source)) }] : []),
     ...(approval === "exempt" ? [] : [{ label: planned ? "approval" : "consent", value: approval }]),
@@ -197,6 +201,9 @@ export const renderCreateResult = (result: TemplateRunResult) => {
       ...kv.map(({ label, value }) => `${label[0]?.toUpperCase()}${label.slice(1)}: ${value}`),
       ...result.files.map((f) => `${f.action}  ${f.path}`),
       ...result.messages,
+      ...(planDigest === undefined
+        ? []
+        : [`--approve ${planDigest}`, "Rerun the same command with this flag to write these files."]),
     ]
       .map((line) => escapeDiagnosticText(line))
       .join("\n");
@@ -230,6 +237,14 @@ export const renderCreateResult = (result: TemplateRunResult) => {
                   result.messages.map((message) => escapeDiagnosticText(message)),
                   { style: "bullet" },
                 ),
+              ]),
+            ]),
+        ...(planDigest === undefined
+          ? []
+          : [
+              uiSection("apply this plan", [
+                uiCode(`--approve ${planDigest}`),
+                uiText("Rerun the same command with this flag to write these files."),
               ]),
             ]),
       ],
