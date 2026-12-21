@@ -51,7 +51,8 @@ export const buildStateBucket = <A, I>(
   const fallback: A | null = spec.default ?? null;
   const schema = makeSchemaCodec(spec.schema);
   const codec = spec.codec;
-  const discardNewer = spec.root === "userCache" || spec.onNewerVersion === "discard";
+  const discardNewer =
+    spec.onNewerVersion === "discard" || (spec.root === "userCache" && spec.onNewerVersion !== "fail");
   const newerError = (operation: string, storedVersion: number, writtenBy: string | undefined) =>
     newerStateVersionError({
       operation,
@@ -84,6 +85,18 @@ export const buildStateBucket = <A, I>(
     fromVersion: number,
   ): Effect.Effect<A | null, StateStoreError> => {
     const migrate = spec.onVersionMismatch;
+    if (migrate === "fail") {
+      return Effect.fail(
+        new StateStoreError({
+          reason: "version",
+          operation: "get",
+          path: file,
+          storedVersion: fromVersion,
+          supportedVersion: spec.version,
+          remediation: `State envelope version ${fromVersion} is not supported at version ${spec.version}; leave the file in place and use a compatible Lando version.`,
+        }),
+      );
+    }
     if (migrate === undefined || migrate === "discard") {
       return Effect.succeed(fallback);
     }

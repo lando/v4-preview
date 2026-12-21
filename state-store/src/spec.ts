@@ -10,6 +10,7 @@ export const validateBucketSpec = (spec: {
   readonly onCorrupt?: unknown;
   readonly onVersionMismatch?: unknown;
   readonly onNewerVersion?: unknown;
+  readonly strict?: unknown;
 }): Effect.Effect<void, StateStoreError> => {
   if (!Number.isInteger(spec.version) || spec.version < 1 || spec.version > 0xffffffff) {
     return Effect.fail(
@@ -20,12 +21,20 @@ export const validateBucketSpec = (spec: {
       }),
     );
   }
+  const strict = spec.strict === true;
   if (
     spec.root === "userCache" &&
     (!Object.hasOwn(spec, "default") ||
-      (spec.onCorrupt !== undefined && spec.onCorrupt !== "discard" && spec.onCorrupt !== "quarantine") ||
-      (spec.onVersionMismatch !== undefined && spec.onVersionMismatch !== "discard") ||
-      (spec.onNewerVersion !== undefined && spec.onNewerVersion !== "discard"))
+      (spec.onCorrupt !== undefined &&
+        spec.onCorrupt !== "discard" &&
+        spec.onCorrupt !== "quarantine" &&
+        !(strict && spec.onCorrupt === "fail")) ||
+      (spec.onVersionMismatch !== undefined &&
+        spec.onVersionMismatch !== "discard" &&
+        !(strict && spec.onVersionMismatch === "fail")) ||
+      (spec.onNewerVersion !== undefined &&
+        spec.onNewerVersion !== "discard" &&
+        !(strict && spec.onNewerVersion === "fail")))
   ) {
     return Effect.fail(
       new StateStoreError({
