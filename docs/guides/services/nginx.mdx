@@ -167,7 +167,7 @@ The nginx service needs a non-empty `backend` and Lando's generated launcher, wi
 
 ## Serve a subdirectory
 
-Set `webroot:` to a path relative to the app mount at `/app`. For example, `public` serves `/app/public`. Omit it or use `.` to serve the app root. An absolute container path is allowed when you need a very specific location outside the usual app layout. Inside the container, `LANDO_WEBROOT` is always the resolved absolute path. The webroot doesn't move the working directory, which defaults to the app mount (`/app` unless you set `appMount`). Set `port:` to move nginx's listener, endpoint, and healthcheck together:
+Set `webroot:` to a path relative to the app mount at `/app`. For example, `public` serves `/app/public`. Omit it or use `.` to serve the app root. An absolute container path is allowed when you need a very specific location outside the usual app layout. Inside the container, `LANDO_WEBROOT` is always the resolved absolute path. The webroot doesn't move the working directory, which defaults to the app mount (`/app` unless you set `appMount`). If a webroot below the app mount doesn't exist yet, Lando creates it before the service starts, owned by you. Set `port:` to move nginx's listener, endpoint, and healthcheck together:
 
 ```yaml
 services:

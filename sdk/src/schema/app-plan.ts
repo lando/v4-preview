@@ -136,6 +136,10 @@ const ServicePlanFields = {
     description: "Resolved home status, always set by the planner; optional for hand-built plans.",
   }),
   workingDirectory: Schema.optionalKey(PortablePath),
+  documentRoot: Schema.optionalKey(PortablePath).annotate({
+    description:
+      "Resolved directory the service serves files from; host mount preparation creates a missing document root below the app mount.",
+  }),
   mounts: Schema.Array(MountPlan).annotate({
     description:
       "Every container mount, sorted shallow to deep with unique targets; the app-source bind has role app.",

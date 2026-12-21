@@ -505,6 +505,7 @@ describe("nginx PHP FPM app-feature wire", () => {
     setInit: () => undefined,
     setUser: () => undefined,
     setWorkingDirectory: () => undefined,
+    setDocumentRoot: () => undefined,
   } satisfies Omit<AppFeatureServiceMutators, "service" | "setCommand">;
 
   const viewOf = (input: {

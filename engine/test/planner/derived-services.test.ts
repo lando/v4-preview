@@ -100,6 +100,7 @@ test("a worker derived from PHP with a public webroot runs from the app mount", 
     }),
   );
   expect(String(app.services[worker]?.workingDirectory)).toBe("/app");
+  expect(String(app.services[worker]?.documentRoot)).toBe("/app/public");
 });
 
 test("reuses finalized ownership, log-redirect and config build inputs without following source logs", async () => {

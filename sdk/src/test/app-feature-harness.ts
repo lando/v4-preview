@@ -204,6 +204,13 @@ export const makeRecordingAppFeatureContext = (input: {
         args: [path],
         write: { field: "workingDirectory", value: path },
       }),
+    setDocumentRoot: (path) =>
+      record({
+        service: view,
+        mutator: "setDocumentRoot",
+        args: [path],
+        write: { field: "documentRoot", value: path },
+      }),
   });
 
   const selectedSet = new Set(input.selectedNames);

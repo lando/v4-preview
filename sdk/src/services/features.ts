@@ -287,6 +287,8 @@ export interface ServiceFeatureContext {
   setUser(user: string): void;
   /** Set the working directory. */
   setWorkingDirectory(path: PortablePath): void;
+  /** Set the directory the service serves files from. */
+  setDocumentRoot(path: PortablePath): void;
 }
 
 export interface LauncherCommandOptions {

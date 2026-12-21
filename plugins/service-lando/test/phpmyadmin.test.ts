@@ -87,6 +87,7 @@ const unusedMutators = {
   setArtifact: () => undefined,
   setUser: () => undefined,
   setWorkingDirectory: () => undefined,
+  setDocumentRoot: () => undefined,
 } satisfies Omit<AppFeatureServiceMutators, "service" | "addEnv" | "addDependency">;
 
 type WireCapture = {

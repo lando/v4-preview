@@ -136,7 +136,13 @@ const makeTomcatServiceType = (id: string, major: (typeof VERSIONS)[number]): Se
             config: tomcatConfig,
           },
           { id: "lando.env", config: webroot === undefined ? {} : { webroot } },
-          { id: "lando.app-mount", config: { target: APP_MOUNT_TARGET } },
+          {
+            id: "lando.app-mount",
+            config: {
+              target: APP_MOUNT_TARGET,
+              ...(webroot === undefined ? {} : { documentRoot: webroot }),
+            },
+          },
         ],
       };
     });
