@@ -3,11 +3,11 @@ import { RequestPolicy } from "@lando/http-client/live";
 import { acquireColdConfig } from "@lando/paths";
 import { coldSettings } from "@lando/paths/config-sources";
 import { sha256Hex } from "@lando/sdk/digest";
+import { TemplateSourceError } from "@lando/sdk/errors";
 import { StateStore } from "@lando/sdk/services";
 import { Clock, Effect, Result, Schema, Stream } from "effect";
 import * as HttpClient from "effect/http/HttpClient";
 import { CliInvocation } from "../../runtime/invocation-context";
-import { TemplateSourceError } from "./files";
 
 const DEFAULT_SOURCE_INDEX_URL = "https://raw.githubusercontent.com/lando/v4-preview/main/source-index.json";
 
@@ -15,7 +15,7 @@ const IndexCache = Schema.NullOr(
   Schema.Struct({ urlHash: Schema.String, fetchedAt: Schema.Number, document: Schema.String }),
 );
 
-const indexFailure = (kind: string, message: string) =>
+const indexFailure = (kind: TemplateSourceError["kind"], message: string) =>
   new TemplateSourceError({
     kind,
     message,

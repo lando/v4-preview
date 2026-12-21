@@ -20,6 +20,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { makeLandoPaths } from "@lando/paths";
 import { sha256Hex } from "@lando/sdk/digest";
+import { TemplateRunStateError } from "@lando/sdk/errors";
 import { AbsolutePath, appIdentityKey } from "@lando/sdk/schema";
 import { PathsService } from "@lando/sdk/services";
 import { layerAt } from "@lando/state-store";
@@ -36,7 +37,6 @@ import {
   type RunInputs,
   type RunRequest,
   type TemplateRunJournal,
-  TemplateRunStateError,
   planNext,
   planReceipt,
 } from "../../src/template-run/journal-state.ts";

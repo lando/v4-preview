@@ -1,19 +1,21 @@
 import { lstat, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { LANDOFILE_BASENAMES } from "@lando/landofile/traversal-policy";
-import {
-  TemplateManifestError,
-  compileTemplateDeclarations,
-  parseTemplateSource,
-} from "@lando/scaffold/template";
+import { compileTemplateDeclarations, parseTemplateSource } from "@lando/scaffold/template";
 import { mapFailures } from "@lando/sdk/command-result";
-import { TemplateQuestion, type TemplateRenderContext } from "@lando/sdk/schema";
+import { TemplateManifestError, TemplateSourceError } from "@lando/sdk/errors";
+import {
+  TemplateQuestion,
+  type TemplateRenderContext,
+  type ValidationIssue,
+  formatValidationIssueLine,
+} from "@lando/sdk/schema";
 import { landoTemplateEngine } from "@lando/sdk/template";
-import { type SourceSession, displaySource } from "@lando/source-acquisition";
+import { type SourceAcquisitionError, type SourceSession, displaySource } from "@lando/source-acquisition";
 import { parseGitLocator } from "@lando/source-acquisition/locator";
 import { Effect, Result, Schema } from "effect";
 import { readAuxiliaryScaffoldContent } from "../../recipes/init-pipeline/files";
-import { TemplateSourceError, policy } from "./files";
+import { policy } from "./files";
 import { checkDistinctOutputs, planFileOutput } from "./plan";
 
 const label = Schema.NonEmptyString.check(Schema.isPattern(/^[^\p{Cc}\p{Cf}]+$/u));
@@ -26,10 +28,10 @@ export const GitTemplateQuestion = Schema.Struct({
   default: Schema.optionalKey(label.check(Schema.isPattern(/^(?!.*\{\{)/u))),
   flag: TemplateQuestion.fields.flag,
 });
-const manifestError = (issue: string, others: readonly string[] = []) =>
+const manifestError = (issue: string, issues: readonly ValidationIssue[] = [{ path: [], message: issue }]) =>
   new TemplateManifestError({
     message: `Invalid Git template: ${issue}`,
-    issues: [issue, ...others],
+    issues,
     remediation:
       "Use template.yml, a nonempty files/ directory, and only text questions and a files: {} step.",
   });
@@ -41,8 +43,10 @@ const compileGitManifest = Effect.fnUntraced(function* (bytes: Uint8Array) {
   });
   const parsed = parseTemplateSource(text);
   if (Result.isFailure(parsed)) {
-    const [first, ...others] = parsed.failure.issues;
-    return yield* manifestError(first ?? "Expected valid template declarations.", others);
+    const [first] = parsed.failure.issues;
+    return yield* first === undefined
+      ? manifestError("Expected valid template declarations.")
+      : manifestError(formatValidationIssueLine(first), parsed.failure.issues);
   }
   const { id, title, description, version, target, questions = [], steps = [], ...other } = parsed.success;
   if (Object.keys(other).length !== 0 || target === "existing" || !Schema.is(label)(title))
@@ -65,8 +69,10 @@ const compileGitManifest = Effect.fnUntraced(function* (bytes: Uint8Array) {
     return yield* manifestError("Expected at most one unadorned files: {} step.");
   const compiled = compileTemplateDeclarations(parsed.success, true);
   if (Result.isFailure(compiled)) {
-    const [first, ...others] = compiled.failure.issues;
-    return yield* manifestError(first ?? "Expected supported template declarations.", others);
+    const [first] = compiled.failure.issues;
+    return yield* first === undefined
+      ? manifestError("Expected supported template declarations.")
+      : manifestError(formatValidationIssueLine(first), compiled.failure.issues);
   }
   return {
     id,
@@ -160,6 +166,37 @@ export const inspectTemplate = Effect.fn("Template.inspect")(function* (root: st
   return { template, inventory };
 });
 
+export const templateSourceFailure = (error: SourceAcquisitionError): TemplateSourceError => {
+  let kind: TemplateSourceError["kind"];
+  switch (error.kind) {
+    case "invalid-locator":
+    case "missing-executable":
+    case "not-found":
+    case "version-not-found":
+    case "auth":
+    case "fetch-failed":
+    case "integrity-mismatch":
+    case "offline-miss":
+    case "cache":
+      kind = error.kind;
+      break;
+    case "integrity-missing":
+    case "checksum-mismatch":
+      kind = "integrity-mismatch";
+      break;
+    case "extract-failed":
+      kind = "fetch-failed";
+      break;
+    default:
+      kind = error.kind satisfies never;
+  }
+  return new TemplateSourceError({
+    kind,
+    message: "Could not acquire the Git template.",
+    remediation: displaySource(error.remediation),
+  });
+};
+
 export const acquireTemplate = Effect.fn("Template.acquire")(function* (
   session: SourceSession,
   locator: string,
@@ -173,16 +210,9 @@ export const acquireTemplate = Effect.fn("Template.acquire")(function* (
     });
   }
   const { url, ref, subdir } = git;
-  const snapshot = yield* session.acquireGit({ url, ...(ref === undefined ? {} : { ref }) }).pipe(
-    mapFailures(
-      (error) =>
-        new TemplateSourceError({
-          kind: error.kind,
-          message: "Could not acquire the Git template.",
-          remediation: "Check the repository URL, Git access, and ref, then retry.",
-        }),
-    ),
-  );
+  const snapshot = yield* session
+    .acquireGit({ url, ...(ref === undefined ? {} : { ref }) })
+    .pipe(mapFailures(templateSourceFailure));
   const source = {
     kind: "git" as const,
     url: displaySource(url),
@@ -206,7 +236,7 @@ export const prepareTemplateFiles = Effect.fn("Template.prepareFiles")(function*
         { path, bytes },
         vars,
         rendered ? landoTemplateEngine : undefined,
-        (error) => manifestError(error.issues.join(" ")),
+        (error) => manifestError(error.issues.map((issue) => issue.message).join(" "), error.issues),
       );
     }),
   );

@@ -143,6 +143,7 @@ If `lando create ./starter my-site` reports that Lando recorded a pending file u
       <UseFixture name="invalid-merge-path" />
       <Verify command="lando create ./starter --describe --format=json" expectExit={1} expect={{ stdout: { regex: "Merge 1 path" } }} />
       <Verify command="lando templates:validate ./starter my-site --yes --format=json" expectExit={1} expect={{ stdout: { regex: "Merge 1 path" } }} />
+      <Verify command="lando templates:validate ./starter my-site --yes --format=json" expectExit={1} expect={{ stdout: { regex: "\"issues\":\\[\\{\"path\":\\[\"merges\",0,\"path\"\\]" } }} />
       <Verify command="lando create ./starter my-site --yes --format=json" expectExit={1} expect={{ stdout: { regex: "Merge 1 path" } }} />
     </Step>
   </Scenario>
