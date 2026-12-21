@@ -59,6 +59,7 @@ describe("docker-endpoint doctor check", () => {
     "http://0.0.0.0",
     "tcp://[::]",
     "http://engine.localhost",
+    "http://localhost.",
   ])("warns without refusing plaintext Docker access to %s", async (host) => {
     const [report] = await run({ DOCKER_HOST: host });
     expect(report).toMatchObject({
@@ -75,7 +76,6 @@ describe("docker-endpoint doctor check", () => {
 
   test.each([
     "tcp://LOCALHOST:2375",
-    "http://localhost.",
     "http://127.3.2.1",
     "tcp://[::1]",
     "tcp://[::ffff:127.0.0.1]",

@@ -14,15 +14,14 @@ const sourceContext = (source: DockerEndpointSource): Record<string, string> =>
 const sourceLabel = (source: DockerEndpointSource): string =>
   source.kind === "context" ? `Docker context ${source.name}` : source.kind;
 
-// Reads `tcp://` as the client dials it, and never resolves DNS. Unspecified addresses and names
-// under `.localhost` still warn: neither proves the engine listens only on loopback.
+// Reads `tcp://` as the client dials it, and never resolves DNS. Unspecified addresses, `localhost.`,
+// and names under `.localhost` still warn: none proves the engine listens only on loopback.
 const isRemoteHttp = (host: string): boolean => {
   const url = URL.parse(dockerHttpBaseUrl(host));
   if (url?.protocol !== "http:") return false;
   const name = url.hostname;
   return !(
     name === "localhost" ||
-    name === "localhost." ||
     name === "[::1]" ||
     /^127(?:\.\d+){3}$/u.test(name) ||
     /^\[::ffff:7f[0-9a-f]{2}:[0-9a-f]{1,4}\]$/u.test(name)
