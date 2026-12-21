@@ -11,10 +11,13 @@ const STORE_WIRE_FIXTURES: Readonly<Record<string, unknown>> = {
   "template-consents": [
     {
       id: SHA256_HEX,
+      kind: "files-only-source",
+      provenance: "git",
       locator: "https://github.com/lando/v4-preview.git#starters/static-site",
       revision: "1".repeat(40),
-      destination: "/tmp/site",
       runnableDigest: "b".repeat(64),
+      sourceFilesDigest: "c".repeat(64),
+      mode: "new",
     },
   ],
   "host-approvals": [{ canonicalRoot: "/tmp/app", scope: "runtime", digest: SHA256_HEX }],
