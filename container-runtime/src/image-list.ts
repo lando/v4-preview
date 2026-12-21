@@ -14,20 +14,23 @@ const Images = Schema.Array(
     Id: Schema.String,
     ParentId: Schema.optionalKey(Schema.NullOr(Schema.String)),
     RepoTags: Schema.optionalKey(Schema.NullOr(Schema.Array(Schema.String))),
+    Dangling: Schema.optionalKey(Schema.Boolean),
   }),
 );
+export type ImageSummary = (typeof Images.Type)[number];
 
 export const listImageSummaries = Effect.fn("RuntimeProvider.listArtifacts")(function* (
   api: EngineHttpApi,
   selector: ArtifactSelector | undefined,
   ctx: ProviderErrorContext,
-  options: { readonly all?: true } = {},
+  options: { readonly all?: true; readonly dangling?: true } = {},
 ) {
   const request = api.request;
   if (request === undefined) return yield* Effect.fail(missingApi(ctx, "listArtifacts"));
   const redactor = redactorFor(ctx);
   const filters = JSON.stringify({
     label: Object.entries(selector?.labels ?? {}).map(([key, value]) => `${key}=${value}`),
+    ...(options.dangling === true ? { dangling: ["true"] } : {}),
   });
   const response = yield* request({
     method: "GET",
