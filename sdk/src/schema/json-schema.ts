@@ -53,6 +53,7 @@ import { RecipeSource } from "./recipe-source.ts";
 import {
   ReclaimableStorageInventory,
   ReclaimableStorageItem,
+  ReclaimableStorageItemOutcome,
   ReclaimableStorageRemoval,
 } from "./reclaimable-storage.ts";
 import { ScheduleJob } from "./schedule.ts";
@@ -174,6 +175,7 @@ const rawPublicSchemaRegistry = schemaRegistry({
   DataRootResource,
   DataRootResourceRemoval,
   ReclaimableStorageItem,
+  ReclaimableStorageItemOutcome,
   ReclaimableStorageInventory,
   ReclaimableStorageRemoval,
   InfoAppResult,

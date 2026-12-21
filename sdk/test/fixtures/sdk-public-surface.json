@@ -2051,6 +2051,7 @@
       "RecipeVersion",
       "ReclaimableStorageInventory",
       "ReclaimableStorageItem",
+      "ReclaimableStorageItemOutcome",
       "ReclaimableStorageRemoval",
       "RegisteredCommand",
       "RemoteCapabilities",

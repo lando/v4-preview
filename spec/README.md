@@ -164,6 +164,7 @@ If you are looking for a public surface or policy:
 | Private runtime storage reclaim (`apps:gc` `runtimeStorage` / `--approve`, `privateStorageReclaim`, `inspectReclaimableStorage` / `removeReclaimableStorage`, doctor `reclaimable-runtime-storage`) | 05 + 08 + 11 | §5.3 + §5.4 + §8.2 + §10.9 |
 | `ReclaimableStorageItem` provider schema for one dangling private runtime item | 05 | §5.3 + §5.4 |
 | `ReclaimableStorageInventory` provider private runtime storage inventory schema | 05 | §5.3 + §5.4 |
+| `ReclaimableStorageItemOutcome` provider schema for one runtime storage item removal outcome | 05 | §5.3 + §5.4 |
 | `ReclaimableStorageRemoval` provider private runtime storage removal outcome schema | 05 | §5.3 + §5.4 |
 | `ReclaimableStorageScan` `apps:gc` runtime storage scan status schema | 08 | §8.2 |
 | `RuntimeStorageRow` `apps:gc` runtime storage row schema | 08 | §8.2 |

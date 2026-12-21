@@ -17,6 +17,7 @@ import {
   PortablePath,
   ProviderCapabilities,
   ProviderId,
+  ReclaimableStorageRemoval,
   type VolumeIdentity,
   type VolumeRef,
   planDataId,
@@ -549,10 +550,17 @@ export const runProviderContract = Effect.fnUntraced(function* (
           providerContractStep("removeReclaimableStorage resolves for the contract fixture"),
         );
         yield* requireContract(
-          removal.placement === "verified" || removal.placement === "unverified",
-          "removeReclaimableStorage returns a placement verdict",
+          Schema.is(ReclaimableStorageRemoval)(removal),
+          "removeReclaimableStorage returns a schema-valid result",
           removal,
         );
+        if (removal.placement === "verified") {
+          yield* requireContract(
+            Array.isArray(removal.outcomes),
+            "verified removal reports per-item outcomes",
+            removal,
+          );
+        }
       }
     }
   }

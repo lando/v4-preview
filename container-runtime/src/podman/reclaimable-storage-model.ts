@@ -25,7 +25,7 @@ export interface PodmanReclaimableInventory {
 export interface PodmanReclaimableOutcome {
   readonly kind: ReclaimableStorageItem["kind"];
   readonly id: string;
-  readonly outcome: "removed" | "absent" | "changed" | "in-use";
+  readonly outcome: "removed" | "absent" | "changed" | "in-use" | "failed";
   readonly reason?: string;
 }
 

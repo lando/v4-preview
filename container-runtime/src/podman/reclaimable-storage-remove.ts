@@ -1,6 +1,6 @@
 import type { ProviderInternalError, ProviderUnavailableError } from "@lando/sdk/errors";
 import { ProviderId, type ReclaimableStorageItem } from "@lando/sdk/schema";
-import { Effect } from "effect";
+import { Effect, Result } from "effect";
 import { type EngineHttpApi, type ProviderErrorContext, isSuccessStatus } from "../engine-api.ts";
 import { apiResponseFailure, missingApi } from "../engine-errors.ts";
 import { listImageSummaries } from "../image-list.ts";
@@ -17,6 +17,18 @@ import {
   realTags,
   sendRequest,
 } from "./reclaimable-storage-model.ts";
+
+const failedOutcome = (
+  ctx: ProviderErrorContext,
+  kind: ReclaimableStorageItem["kind"],
+  id: string,
+  error: { readonly message: string },
+): PodmanReclaimableOutcome => ({
+  kind,
+  id,
+  outcome: "failed",
+  reason: redactorFor(ctx).redactString(error.message),
+});
 
 const inspectImageTags = Effect.fnUntraced(function* (
   api: EngineHttpApi,
@@ -113,15 +125,20 @@ const removeImages = Effect.fnUntraced(function* (
   api: EngineHttpApi,
   ctx: ProviderErrorContext,
   ids: ReadonlyArray<string>,
-): Effect.fn.Return<
-  ReadonlyMap<string, PodmanReclaimableOutcome>,
-  ProviderUnavailableError | ProviderInternalError
-> {
+): Effect.fn.Return<ReadonlyMap<string, PodmanReclaimableOutcome>> {
   const outcomes = new Map<string, PodmanReclaimableOutcome>();
   const pending = new Set(ids);
   const maxRounds = ids.length + 1;
   for (let round = 0; round < maxRounds && pending.size > 0; round += 1) {
-    const rows = yield* listImageSummaries(api, undefined, ctx, { dangling: true });
+    const listed = yield* Effect.result(listImageSummaries(api, undefined, ctx, { dangling: true }));
+    if (Result.isFailure(listed)) {
+      for (const id of pending) {
+        outcomes.set(id, failedOutcome(ctx, "untagged-image", id, listed.failure));
+      }
+      pending.clear();
+      break;
+    }
+    const rows = listed.success;
     const protectedImages = new Set(
       rows.filter((row) => isSnapshotImage(row)).map((row) => bareImageId(row.Id)),
     );
@@ -139,13 +156,18 @@ const removeImages = Effect.fnUntraced(function* (
         continue;
       }
       if (!dangling.has(id)) continue;
-      const inspected = yield* inspectImageTags(api, ctx, id);
-      if (inspected === "absent") {
+      const inspected = yield* Effect.result(inspectImageTags(api, ctx, id));
+      if (Result.isFailure(inspected)) {
+        outcomes.set(id, failedOutcome(ctx, "untagged-image", id, inspected.failure));
+        pending.delete(id);
+        continue;
+      }
+      if (inspected.success === "absent") {
         outcomes.set(id, { kind: "untagged-image", id, outcome: "absent" });
         pending.delete(id);
         continue;
       }
-      if (inspected === "tagged") {
+      if (inspected.success === "tagged") {
         outcomes.set(id, {
           kind: "untagged-image",
           id,
@@ -155,11 +177,19 @@ const removeImages = Effect.fnUntraced(function* (
         pending.delete(id);
         continue;
       }
-      const removal = yield* removeContainerArtifact(
-        api,
-        { providerId: ProviderId.make(ctx.providerId), ref: id, pruneParents: false },
-        ctx,
+      const attempted = yield* Effect.result(
+        removeContainerArtifact(
+          api,
+          { providerId: ProviderId.make(ctx.providerId), ref: id, pruneParents: false },
+          ctx,
+        ),
       );
+      if (Result.isFailure(attempted)) {
+        outcomes.set(id, failedOutcome(ctx, "untagged-image", id, attempted.failure));
+        pending.delete(id);
+        continue;
+      }
+      const removal = attempted.success;
       switch (removal.kind) {
         case "removed":
           outcomes.set(id, { kind: "untagged-image", id, outcome: "removed" });
@@ -211,12 +241,20 @@ export const removePodmanReclaimableStorage = Effect.fn("PodmanReclaimableStorag
     ...new Set(items.filter((item) => item.kind === "anonymous-volume").map((item) => item.id)),
   ];
   const images = [...new Set(items.filter((item) => item.kind === "untagged-image").map((item) => item.id))];
-  const volumeOutcomes = yield* Effect.forEach(volumes, (id) => removeVolume(api, ctx, id), {
-    concurrency: 4,
-  });
+  const volumeOutcomes = yield* Effect.forEach(
+    volumes,
+    (id) => removeVolume(api, ctx, id).pipe(Effect.result),
+    { concurrency: 4 },
+  );
   const imageOutcomes = yield* removeImages(api, ctx, images);
   const byKey = new Map<string, PodmanReclaimableOutcome>();
-  for (const outcome of volumeOutcomes) byKey.set(`${outcome.kind}:${outcome.id}`, outcome);
+  for (const [index, result] of volumeOutcomes.entries()) {
+    const id = volumes[index] ?? "";
+    const outcome = Result.isSuccess(result)
+      ? result.success
+      : failedOutcome(ctx, "anonymous-volume", id, result.failure);
+    byKey.set(`${outcome.kind}:${outcome.id}`, outcome);
+  }
   for (const [id, outcome] of imageOutcomes) byKey.set(`${outcome.kind}:${id}`, outcome);
   return items.map((item) => {
     const key = `${item.kind}:${item.id}`;

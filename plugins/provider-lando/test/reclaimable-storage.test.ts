@@ -17,9 +17,13 @@ import { makeRuntimeProvider as factory } from "./provider-fixture.ts";
 const makeRuntimeProvider = (options: Omit<Parameters<typeof factory>[0], "sanitizeAppliedPlan">) =>
   factory({ sanitizeAppliedPlan: (plan) => plan, ...options });
 
-const makeFakeApi = (info: unknown) => {
+const makeFakeApi = (info: unknown, options: { readonly failImageDelete?: boolean } = {}) => {
   const requests: EngineHttpRequest[] = [];
   const images = [{ Id: "sha256:leaf", ParentId: "", RepoTags: [], Dangling: true }];
+  const volumes = new Map<string, string>([
+    ["anon", JSON.stringify({ Name: "anon", Anonymous: true, Labels: {} })],
+    ["legacy", JSON.stringify({ Name: "legacy", Anonymous: false, Labels: {} })],
+  ]);
   const api: PodmanApiClient = {
     info: Effect.succeed(info),
     ping: Effect.void,
@@ -27,6 +31,24 @@ const makeFakeApi = (info: unknown) => {
       Effect.sync((): EngineHttpResponse => {
         requests.push(input);
         const url = new URL(input.path, "http://fake-engine");
+        if (
+          input.method === "GET" &&
+          url.pathname !== "/libpod/volumes/json" &&
+          url.pathname.startsWith("/libpod/volumes/") &&
+          url.pathname.endsWith("/json")
+        ) {
+          const name = decodeURIComponent(url.pathname.slice("/libpod/volumes/".length, -"/json".length));
+          const volume = volumes.get(name);
+          return volume === undefined
+            ? { status: 404, body: JSON.stringify({ message: "no such volume" }) }
+            : { status: 200, body: volume };
+        }
+        if (input.method === "DELETE" && url.pathname.startsWith("/libpod/volumes/")) {
+          const name = decodeURIComponent(url.pathname.slice("/libpod/volumes/".length));
+          return volumes.delete(name)
+            ? { status: 204, body: "" }
+            : { status: 404, body: JSON.stringify({ message: "no such volume" }) };
+        }
         if (input.method === "GET" && url.pathname === "/libpod/volumes/json") {
           return {
             status: 200,
@@ -58,7 +80,9 @@ const makeFakeApi = (info: unknown) => {
           return { status: 200, body: JSON.stringify({ RepoTags: [] }) };
         }
         if (input.method === "DELETE" && url.pathname.startsWith("/images/")) {
-          return { status: 200, body: "[]" };
+          return options.failImageDelete === true
+            ? { status: 500, body: JSON.stringify({ message: "forced image deletion failure" }) }
+            : { status: 200, body: "[]" };
         }
         return { status: 500, body: JSON.stringify({ message: `unhandled ${input.method} ${input.path}` }) };
       }),
@@ -309,5 +333,46 @@ test("removal requires the approved engine fingerprint and fails closed without 
     );
     expect(result).toMatchObject({ placement: "unverified", reason: "engine-changed" });
     expect(fake.requests).toHaveLength(before);
+  });
+});
+
+test("a direct batch removal returns the completed volume outcome and failed image outcome", async () => {
+  await withRuntimeLayout(async ({ runtimeDir, storageDir, socketPath }) => {
+    const info = engineInfo(await realpath(storageDir));
+    const fake = makeFakeApi(info, { failImageDelete: true });
+    const provider = await Effect.runPromise(
+      makeRuntimeProvider({
+        platform: "linux",
+        providerSocketPath: socketPath,
+        runtimeStorageDir: storageDir,
+        runtimeRunDir: join(runtimeDir, "run"),
+        runtimeConfigDir: join(runtimeDir, "config"),
+        providerPidPath: join(runtimeDir, "run", "podman.pid"),
+        podmanApi: fake.api,
+      }),
+    );
+    const expectedEngine = podmanEngineIdentity(info, socketPath);
+    if (expectedEngine === undefined) throw new Error("Expected engine identity");
+    const result = await Effect.runPromise(
+      provider.removeReclaimableStorage?.(
+        [
+          { kind: "anonymous-volume", id: "anon", name: "anon" },
+          { kind: "untagged-image", id: "leaf", name: "leaf" },
+        ],
+        expectedEngine,
+      ) ?? Effect.die("missing member"),
+    );
+    expect(result).toMatchObject({
+      placement: "verified",
+      outcomes: [
+        { kind: "anonymous-volume", id: "anon", outcome: "removed" },
+        {
+          kind: "untagged-image",
+          id: "leaf",
+          outcome: "failed",
+          reason: expect.stringContaining("HTTP 500"),
+        },
+      ],
+    });
   });
 });

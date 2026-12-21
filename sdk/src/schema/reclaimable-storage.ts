@@ -82,25 +82,28 @@ export const ReclaimableStorageInventory = Schema.Union([
 });
 export type ReclaimableStorageInventory = typeof ReclaimableStorageInventory.Type;
 
+export const ReclaimableStorageItemOutcome = Schema.Struct({
+  kind: ReclaimableStorageItem.fields.kind,
+  id: Schema.String.annotate({
+    description: "Volume name, or bare image id.",
+  }),
+  outcome: Schema.Literals(["removed", "absent", "changed", "in-use", "failed"]).annotate({
+    description: "What the engine request did to this exact item.",
+  }),
+  reason: Schema.optionalKey(Schema.String).annotate({
+    description: "Redacted engine explanation when the item was retained or failed.",
+  }),
+}).annotate({
+  description: "One outcome for a requested reclaimable storage item.",
+});
+export type ReclaimableStorageItemOutcome = typeof ReclaimableStorageItemOutcome.Type;
+
 export const ReclaimableStorageRemoval = Schema.Union([
   Schema.Struct({
     placement: Schema.Literal("verified").annotate({
       description: "The private runtime was verified again before removal.",
     }),
-    outcomes: Schema.Array(
-      Schema.Struct({
-        kind: ReclaimableStorageItem.fields.kind,
-        id: Schema.String.annotate({
-          description: "Volume name, or bare image id.",
-        }),
-        outcome: Schema.Literals(["removed", "absent", "changed", "in-use"]).annotate({
-          description: "What the engine request did to this exact item.",
-        }),
-        reason: Schema.optionalKey(Schema.String).annotate({
-          description: "Engine explanation when the item was retained.",
-        }),
-      }),
-    ).annotate({
+    outcomes: Schema.Array(ReclaimableStorageItemOutcome).annotate({
       description: "One outcome for each requested item.",
     }),
   }).annotate({

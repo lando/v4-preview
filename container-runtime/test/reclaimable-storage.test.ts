@@ -36,6 +36,7 @@ const makeEngine = (
     };
     readonly inspectTags?: Readonly<Record<string, readonly string[]>>;
     readonly inUseImages?: ReadonlySet<string>;
+    readonly failImageDeletes?: ReadonlySet<string>;
   } = {},
 ) => {
   const images = new Map((options.images ?? []).map((image) => [image.Id.replace(/^sha256:/u, ""), image]));
@@ -121,6 +122,9 @@ const makeEngine = (
       if (input.method === "DELETE" && url.pathname.startsWith("/images/")) {
         const id = decodeURIComponent(url.pathname.slice("/images/".length));
         if (!images.has(bare(id))) return Effect.succeed(json(404, { message: "no such image" }));
+        if (options.failImageDeletes?.has(bare(id)) === true) {
+          return Effect.succeed(json(500, { message: `forced image delete failure for ${id}` }));
+        }
         if (inUseImages.has(bare(id))) {
           return Effect.succeed(json(409, { message: `image ${id} is in use by container app-web` }));
         }
@@ -379,4 +383,29 @@ test("snapshot-labeled images are excluded from inventory and refused at removal
       (request) => request.method === "DELETE" && request.path.includes("/images/snapshot"),
     ),
   ).toBe(false);
+});
+
+test("a batch removal returns the volume outcome and the failed image outcome", async () => {
+  const engine = makeEngine({
+    volumes: [{ Name: "anon", Anonymous: true }],
+    images: [{ Id: "sha256:leaf", RepoTags: null }],
+    failImageDeletes: new Set(["leaf"]),
+  });
+  const outcomes = await Effect.runPromise(
+    removePodmanReclaimableStorage(engine.api, ctx, [
+      { kind: "anonymous-volume", id: "anon", name: "anon" },
+      { kind: "untagged-image", id: "leaf", name: "leaf" },
+    ]),
+  );
+  expect(outcomes).toEqual([
+    { kind: "anonymous-volume", id: "anon", outcome: "removed" },
+    {
+      kind: "untagged-image",
+      id: "leaf",
+      outcome: "failed",
+      reason: expect.stringContaining("HTTP 500"),
+    },
+  ]);
+  expect(engine.volumes.has("anon")).toBe(false);
+  expect(engine.images.has("leaf")).toBe(true);
 });
