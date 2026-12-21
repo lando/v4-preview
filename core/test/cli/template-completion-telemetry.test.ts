@@ -1,34 +1,39 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createBufferedRendererIO } from "@lando/renderer/io";
-import { type TelemetryRecord, TelemetrySinks, layer } from "@lando/telemetry/service";
-import { Effect, Layer } from "effect";
+import * as TelemetryLayer from "@lando/telemetry/service";
+import { type TelemetryRecord, TelemetrySinks } from "@lando/telemetry/service";
+import { Cause, Deferred, Effect, Exit, Fiber, Layer } from "effect";
 import { runCli } from "../../src/cli/index";
 import { observeTemplatePublication } from "../../src/cli/templates/lifecycle";
 
-const captureTelemetry = (enabled: boolean) => {
+const captureSink = () => {
   const records: TelemetryRecord[] = [];
-  const transport = layer(enabled).pipe(
-    Layer.provide(
-      Layer.succeed(TelemetrySinks, [
-        {
-          id: "capture",
-          record: (event, data) =>
-            Effect.sync(() => {
-              records.push({ event, data });
-            }),
-        },
-      ]),
-    ),
-  );
-  return { records, transport };
+  const sinks = Layer.succeed(TelemetrySinks, [
+    {
+      id: "capture",
+      record: (event, data) =>
+        Effect.sync(() => {
+          records.push({ event, data });
+        }),
+    },
+  ]);
+  return { records, sinks };
 };
 
 test("native create sends only coarse completion data through the opted-in transport", async () => {
   const root = await mkdtemp(join(tmpdir(), "lando-template-telemetry-"));
+  const conf = join(root, "conf");
+  const { records, sinks } = captureSink();
+  const makeTransport = TelemetryLayer.layer;
+  // Supply only the sink dependency. CLI bootstrap still chooses the effective policy.
+  const transport = spyOn(TelemetryLayer, "layer").mockImplementation((enabled, options) =>
+    makeTransport(enabled, options).pipe(Layer.provide(sinks)),
+  );
   try {
+    await mkdir(conf);
     await mkdir(join(root, "fixture", "files"), { recursive: true });
     // A local template can use a packaged ID, but that does not make it bundled.
     await writeFile(
@@ -41,9 +46,8 @@ test("native create sends only coarse completion data through the opted-in trans
       ].join("\n"),
     );
     await writeFile(join(root, "fixture", "files", "private-seed.txt"), "synthetic fixture content");
-    const enabled = captureTelemetry(true);
-    const disabled = captureTelemetry(false);
-    const run = async ({ transport }: ReturnType<typeof captureTelemetry>, ...argv: string[]) => {
+    const run = async (enabled: boolean, ...argv: string[]) => {
+      await writeFile(join(conf, "config.yml"), `telemetry:\n  enabled: ${enabled}\n`);
       const io = createBufferedRendererIO({ stdin: "" });
       let exit = 0;
       await runCli({
@@ -54,13 +58,12 @@ test("native create sends only coarse completion data through the opted-in trans
           env: {
             PATH: process.env.PATH,
             LANDO_PROVIDER: "no-such-provider",
-            LANDO_USER_CONF_ROOT: join(root, "conf"),
+            LANDO_USER_CONF_ROOT: conf,
             LANDO_USER_CACHE_ROOT: join(root, "cache"),
             LANDO_USER_DATA_ROOT: join(root, "data"),
             LANDO_SYSTEM_PLUGIN_ROOT: join(root, "system"),
           },
           io,
-          serviceLayers: [transport],
           setExitCode: (code) => {
             exit = code;
           },
@@ -69,41 +72,93 @@ test("native create sends only coarse completion data through the opted-in trans
       expect(exit, io.stdout() + io.stderr()).toBe(0);
     };
 
-    await run(enabled, "create", "./fixture", "preview", "--dry-run");
-    expect(enabled.records).toEqual([]);
-    await run(enabled, "create", "./fixture", "local-result");
+    await run(true, "create", "./fixture", "preview", "--dry-run");
+    expect(records).toEqual([]);
+    await run(true, "create", "./fixture", "local-result");
     expect(await readFile(join(root, "local-result", "private-seed.txt"), "utf8")).toBe(
       "synthetic fixture content",
     );
-    await run(enabled, "create", "drupal-module", "bundled-result", "--answer", "project=synthetic_answer");
-    expect(enabled.records).toEqual([
+    await run(true, "create", "drupal-module", "bundled-result", "--answer", "project=synthetic_answer");
+    expect(records).toEqual([
       { event: "template-completion", data: { sourceKind: "local", stepKinds: [], outcome: "success" } },
       {
         event: "template-completion",
         data: { sourceKind: "bundled", stepKinds: [], outcome: "success", templateId: "drupal-module" },
       },
     ]);
-    await run(disabled, "create", "./fixture", "disabled-result");
+    records.length = 0;
+    transport.mockClear();
+    await run(false, "create", "./fixture", "disabled-result");
+    expect(transport.mock.calls).toContainEqual([false]);
     expect(await readFile(join(root, "disabled-result", "private-seed.txt"), "utf8")).toBe(
       "synthetic fixture content",
     );
-    expect(disabled.records).toEqual([]);
+    expect(records).toEqual([]);
   } finally {
+    transport.mockRestore();
     await rm(root, { recursive: true, force: true });
   }
 });
 
 test("a failed publication retains its error and records only the coarse outcome", async () => {
-  const { records, transport } = captureTelemetry(true);
+  const { records, sinks } = captureSink();
   const error = new Error("synthetic path and content details");
   const exit = await Effect.runPromise(
     observeTemplatePublication({ sourceKind: "git" }, Effect.fail(error)).pipe(
-      Effect.provide(transport),
+      Effect.provide(TelemetryLayer.layer(true).pipe(Layer.provide(sinks))),
       Effect.exit,
     ),
   );
-  expect(exit._tag).toBe("Failure");
+  expect(Exit.isFailure(exit) ? Cause.squash(exit.cause) : undefined).toBe(error);
   expect(records).toEqual([
     { event: "template-completion", data: { sourceKind: "git", stepKinds: [], outcome: "failure" } },
   ]);
+});
+
+test("an interrupted publication preserves interruption and reports one terminal outcome", async () => {
+  const { records, sinks } = captureSink();
+  const exit = await Effect.runPromise(
+    Effect.gen(function* () {
+      const entered = yield* Deferred.make<void>();
+      const publish = Deferred.succeed(entered, undefined).pipe(Effect.andThen(Effect.never));
+      const fiber = yield* Effect.forkChild(observeTemplatePublication({ sourceKind: "index" }, publish));
+      yield* Deferred.await(entered);
+      yield* Fiber.interrupt(fiber);
+      return yield* Fiber.await(fiber);
+    }).pipe(
+      Effect.timeout("2 seconds"),
+      Effect.provide(TelemetryLayer.layer(true).pipe(Layer.provide(sinks))),
+    ),
+  );
+  expect(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)).toBe(true);
+  expect(records).toEqual([
+    { event: "template-completion", data: { sourceKind: "index", stepKinds: [], outcome: "interrupted" } },
+  ]);
+});
+
+test("publication returns before a captured sink is released", async () => {
+  const publication = { committed: true };
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      const started = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      const sinks = Layer.succeed(TelemetrySinks, [
+        {
+          id: "blocked-capture",
+          record: () => Deferred.succeed(started, undefined).pipe(Effect.andThen(Deferred.await(release))),
+        },
+      ]);
+      const transport = TelemetryLayer.layer(true).pipe(Layer.provide(sinks));
+      yield* Effect.gen(function* () {
+        const result = yield* observeTemplatePublication(
+          { sourceKind: "local" },
+          Effect.succeed(publication),
+        );
+        expect(result).toBe(publication);
+        yield* Deferred.await(started);
+        expect(yield* Deferred.isDone(release)).toBe(false);
+        yield* Deferred.succeed(release, undefined);
+      }).pipe(Effect.timeout("1 second"), Effect.provide(transport));
+    }),
+  );
 });

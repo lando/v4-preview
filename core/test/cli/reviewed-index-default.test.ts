@@ -14,6 +14,7 @@ import {
   StateStore,
   type StateWrite,
 } from "@lando/sdk/services";
+import { type TelemetryRecord, TelemetrySinks, layer as telemetryLayer } from "@lando/telemetry/service";
 import { Effect, Layer, Schema } from "effect";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientError from "effect/http/HttpClientError";
@@ -87,6 +88,20 @@ test("default reviewed index admits only pinned files and preserves source prece
     });
 
     const events: LandoEvent[] = [];
+    const completionRecords: TelemetryRecord[] = [];
+    const telemetry = telemetryLayer(true).pipe(
+      Layer.provide(
+        Layer.succeed(TelemetrySinks, [
+          {
+            id: "capture",
+            record: (event, data) =>
+              Effect.sync(() => {
+                if (event === "template-completion") completionRecords.push({ event, data });
+              }),
+          },
+        ]),
+      ),
+    );
     const assertLifecycle = (expected: readonly object[]) =>
       assert.deepEqual(
         events
@@ -98,6 +113,7 @@ test("default reviewed index admits only pinned files and preserves source prece
     const acquired = { ...acquisition, _tag: "post-template-acquire", outcome: "success" };
     const run = async (code: number, ...argv: string[]) => {
       events.length = 0;
+      completionRecords.length = 0;
       const io = createBufferedRendererIO({ stdin: "" });
       let exit = 0;
       await runCli({
@@ -110,6 +126,7 @@ test("default reviewed index admits only pinned files and preserves source prece
           serviceLayers: [
             Layer.succeed(HttpClient.HttpClient, client),
             Layer.succeed(EventService, makeTestEventService(events)),
+            telemetry,
           ],
           setExitCode: (value) => {
             exit = value;
@@ -123,6 +140,9 @@ test("default reviewed index admits only pinned files and preserves source prece
     const directStart = { ...acquisition, sourceKind: "git" };
     const directEnd = { ...acquired, sourceKind: "git" };
     await run(0, "create", input, "direct-approved", "--yes");
+    assert.deepEqual(completionRecords, [
+      { event: "template-completion", data: { sourceKind: "git", stepKinds: [], outcome: "success" } },
+    ]);
     assertLifecycle([directStart, directEnd]);
     for (const file of ["README.md", "index.html", "styles.css"]) {
       assert.deepEqual(
@@ -141,6 +161,7 @@ test("default reviewed index admits only pinned files and preserves source prece
       Schema.decodeUnknownSync(TemplateConsentRequiredError)(error);
     };
     const directDenied = await run(1, "create", input, "direct-denied");
+    assert.deepEqual(completionRecords, []);
     assertConsentRefusal(directDenied.error, input, "direct-denied");
     assertLifecycle([directStart, directEnd]);
     await assert.rejects(access(join(root, "direct-denied")), { code: "ENOENT" });
@@ -209,6 +230,7 @@ test("default reviewed index admits only pinned files and preserves source prece
     assert.equal(bundled.result.id, "hugo");
     assert.equal(indexRequests, 7);
     const denied = await run(1, "create", "index:static-site", "denied");
+    assert.deepEqual(completionRecords, []);
     assertLifecycle([acquisition, acquired]);
     assertConsentRefusal(denied.error, "index:static-site", "denied");
     await assert.rejects(access(join(root, "denied")), { code: "ENOENT" });
@@ -223,6 +245,9 @@ test("default reviewed index admits only pinned files and preserves source prece
     const described = await run(0, "templates:describe", "static-site");
     assert.equal(described.result.source.kind, "index");
     const applied = await run(0, "create", "index:static-site", "online", "--yes");
+    assert.deepEqual(completionRecords, [
+      { event: "template-completion", data: { sourceKind: "index", stepKinds: [], outcome: "success" } },
+    ]);
     assertLifecycle([acquisition, acquired]);
     assert.equal(applied.result.source.kind, "index");
     responseText = "{";
