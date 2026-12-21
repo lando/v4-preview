@@ -802,6 +802,7 @@ test("a failed sweep records a failed engine result and keeps another engine's s
             operation: "uninstall.purge",
             message: "engine went away",
             remediation: "Start the engine and retry.",
+            details: { endpoint: "unix:///user:secret@host.sock" },
           }),
         ),
     });
