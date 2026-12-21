@@ -46,6 +46,8 @@ let memTotal = 0;
 let shared = 0;
 let typecheck: Reservation;
 let shard: Reservation;
+let large: Reservation;
+let largeEnv: Readonly<Record<string, string>>;
 
 /** Every process a test started; each leads its own process group. */
 const started: Subprocess[] = [];
@@ -312,15 +314,17 @@ describe.skipIf(!enabled)("heavy-command on a real host", () => {
     shared = sharedBytes(memTotal);
     typecheck = reservation({ label: "typecheck", command: ["tsc", "-b"] }, memTotal, {});
     shard = reservation({ label: "test-unit-shard", command: [SHARD_SHAPE] }, memTotal, {});
+    largeEnv = { [HEAVY_ENV.memoryMax]: `${Math.floor(shared / 2) + 1}` };
+    large = reservation({ label: "typecheck", command: ["tsc", "-b"] }, memTotal, largeEnv);
   });
 
   test(
-    "two typecheck reservations never overlap, while a unit shard runs beside one",
+    "two reservations over half the budget never overlap, while a unit shard runs beside one",
     async () => {
-      expect(typecheck.reserve + shard.reserve).toBeLessThanOrEqual(shared);
-      expect(2 * typecheck.reserve).toBeGreaterThan(shared);
+      expect(large.reserve + shard.reserve).toBeLessThanOrEqual(shared);
+      expect(2 * large.reserve).toBeGreaterThan(shared);
       const work = handshake("first");
-      const first = heavy("typecheck", work.command);
+      const first = heavy("typecheck", work.command, { env: largeEnv });
       const firstPid = await work.pid();
 
       const beside = heavy("test-unit-shard", [
@@ -335,11 +339,11 @@ describe.skipIf(!enabled)("heavy-command on a real host", () => {
         stderr: "",
       });
 
-      const second = heavy("typecheck", [
-        "sh",
-        "-c",
-        `kill -0 ${firstPid} 2>/dev/null && echo overlap || echo alone`,
-      ]);
+      const second = heavy(
+        "typecheck",
+        ["sh", "-c", `kill -0 ${firstPid} 2>/dev/null && echo overlap || echo alone`],
+        { env: largeEnv },
+      );
       await until(() => second.stderr.now().includes("is waiting"), "the waiting line");
       expect(second.stdout.now()).toBe("");
       work.release();
@@ -347,8 +351,8 @@ describe.skipIf(!enabled)("heavy-command on a real host", () => {
       expect(await second.child.exited).toBe(0);
       expect(await second.stdout.done).toBe("alone\n");
       expect(await second.stderr.done).toStartWith(
-        `[heavy] typecheck is waiting for ${formatBytes(typecheck.reserve)} of ${formatBytes(shared)}: ` +
-          `${formatBytes(typecheck.reserve)} reserved by typecheck (pid ${first.pid} in ${worktree}: sh -c echo $$`,
+        `[heavy] typecheck is waiting for ${formatBytes(large.reserve)} of ${formatBytes(shared)}: ` +
+          `${formatBytes(large.reserve)} reserved by typecheck (pid ${first.pid} in ${worktree}: sh -c echo $$`,
       );
       expect(await scopesWith("lando-heavy-")).toEqual([]);
     },
@@ -435,7 +439,9 @@ describe.skipIf(!enabled)("heavy-command on a real host", () => {
         "-c",
         `trap "" TERM INT HUP; sleep 120 >/dev/null 2>&1 & echo "$! $${HEAVY_ENV.held}" > "${ready}"; exit 0`,
       ];
-      const wrapper = track("typecheck", [process.execPath, script, JSON.stringify(workload)]);
+      const wrapper = track("typecheck", [process.execPath, script, JSON.stringify(workload)], {
+        env: largeEnv,
+      });
       expect(await wrapper.child.exited).toBe(0);
       expect(await wrapper.stdout.done).toBe('{"kind":"code","code":0}\n');
       const [sleepPid = "", unit = ""] = readFileSync(ready, "utf8").trim().split(" ");
@@ -446,17 +452,17 @@ describe.skipIf(!enabled)("heavy-command on a real host", () => {
       expect(await property(`${unit}.scope`, "ActiveState")).toBe("deactivating");
       expect(alive(Number(sleepPid))).toBe(true);
 
-      const waiter = heavy("typecheck", [
-        "sh",
-        "-c",
-        `kill -0 ${sleepPid} 2>/dev/null && echo overlap || echo alone`,
-      ]);
+      const waiter = heavy(
+        "typecheck",
+        ["sh", "-c", `kill -0 ${sleepPid} 2>/dev/null && echo overlap || echo alone`],
+        { env: largeEnv },
+      );
       expect(await waiter.child.exited).toBe(0);
       expect(await waiter.stdout.done).toBe("alone\n");
       const stderr = await waiter.stderr.done;
       expect(stderr).toStartWith(
-        `[heavy] typecheck is waiting for ${formatBytes(typecheck.reserve)} of ${formatBytes(shared)}: ` +
-          `${formatBytes(typecheck.reserve)} reserved by typecheck (pid ${wrapper.pid} in ${worktree}: sh -c trap`,
+        `[heavy] typecheck is waiting for ${formatBytes(large.reserve)} of ${formatBytes(shared)}: ` +
+          `${formatBytes(large.reserve)} reserved by typecheck (pid ${wrapper.pid} in ${worktree}: sh -c trap`,
       );
       expect(stderr).toContain(", deactivating)");
       expect(alive(Number(sleepPid))).toBe(false);
@@ -469,7 +475,7 @@ describe.skipIf(!enabled)("heavy-command on a real host", () => {
     "a wrapper killed (a zombie) while its command runs leaves a visible reservation the next waiter recovers",
     async () => {
       const work = handshake("orphaned");
-      const orphaned = await unreaped("typecheck", work.command);
+      const orphaned = await unreaped("typecheck", work.command, { env: largeEnv });
       const pid = await work.pid();
       const unit = await scopeOf(orphaned);
       // Only the wrapper, so its command lives on in the scope.
@@ -480,10 +486,10 @@ describe.skipIf(!enabled)("heavy-command on a real host", () => {
       expect(description).toStartWith("lando-heavy {");
       expect(JSON.parse(description.slice("lando-heavy ".length))).toMatchObject({
         label: "typecheck",
-        reserve: typecheck.reserve,
+        reserve: large.reserve,
       });
 
-      const waiter = heavy("typecheck", ["echo", "ran"]);
+      const waiter = heavy("typecheck", ["echo", "ran"], { env: largeEnv });
       expect(await waiter.child.exited).toBe(0);
       expect(await waiter.stdout.done).toBe("ran\n");
       expect(await waiter.stderr.done).toStartWith(
@@ -556,9 +562,11 @@ describe.skipIf(!enabled)("heavy-command on a real host", () => {
         ].join("\n"),
       );
       const noSwap = { [HEAVY_ENV.swapMax]: "0" };
+      // On hosts with room for two default typechecks, exercise their concurrent admission too.
+      const beside = shared >= 20 * GIB ? "typecheck" : "test-unit-shard";
       const toys = [
         heavy("typecheck", [process.execPath, toy, join(scratch, "a.started"), go], { env: noSwap }),
-        heavy("test-unit-shard", [process.execPath, toy, join(scratch, "b.started"), go, SHARD_SHAPE], {
+        heavy(beside, [process.execPath, toy, join(scratch, "b.started"), go, SHARD_SHAPE], {
           env: noSwap,
         }),
       ];

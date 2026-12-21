@@ -12,6 +12,7 @@ import {
   type HeavyRequest,
   type Reservation,
   engagement,
+  localCommand,
   reservation,
   sharedBytes,
 } from "./heavy-command-plan.ts";
@@ -353,16 +354,17 @@ const runLimited = async (
 
 /**
  * Runs `command` inside its own memory-capped systemd scope once its reservation fits in the
- * host's shared budget. Passes straight through in CI, off Linux, and inside another heavy
- * command; runs uncapped, with a note, when flock(1) or systemd's tools are missing.
+ * host's shared budget. Skips the pool in CI, off Linux, and inside another heavy command;
+ * runs uncapped, with a note, when flock(1) or systemd's tools are missing.
  */
-export const runHeavyCommand = async (request: HeavyRequest, host: HeavyHost): Promise<Exit> => {
-  const [name] = request.command;
+export const runHeavyCommand = async (input: HeavyRequest, host: HeavyHost): Promise<Exit> => {
+  const [name] = input.command;
   if (name === undefined || host.which(name) === null) {
     host.stderr(`heavy-command: ${name ?? ""}: command not found`);
     return { kind: "code", code: 127 };
   }
   const mode = engagement({ platform: host.platform, env: host.env, which: host.which });
+  const request = { ...input, command: localCommand(input, mode) };
   switch (mode.kind) {
     case "pass-through":
       return passThrough(host, request.command, host.env);

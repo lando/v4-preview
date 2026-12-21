@@ -22,7 +22,7 @@ together. While it waits it prints who holds the budget, at least once a minute.
 command ends, or a forwarded Ctrl-C or SIGTERM outlasts a short grace, its scope is stopped;
 a scope whose wrapper is gone is stopped by the next command that waits.
 
-It passes the command straight through when CI is set, off Linux, and inside another heavy
+It bypasses the pool when CI is set, off Linux, and inside another heavy
 command (${HEAVY_ENV.held} is set). Without flock(1) or systemd's tools, or when
 systemctl --user reaches no user manager, it runs uncapped, holding nothing, and says so.
 Once the pool is engaged it never runs a command outside a scope: if systemd cannot start the
@@ -31,6 +31,7 @@ scope, it exits ${LAUNCH_FAILED} without running the command.
 Each measured command reserves its measured peak and is capped above it. Anything else (so
 far test-unit, test-affected, and unit shards not split four ways) reserves the whole
 budget, so it runs alone.
+Outside CI, a typecheck (tsc -b) with no --builders uses --builders 1, its measured shape.
 
 Host-owner tuning (never a way past a wait):
   ${HEAVY_ENV.memoryMax}  this command's MemoryMax, e.g. 20G; its reservation rises

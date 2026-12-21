@@ -1,8 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import {
+  type Engagement,
   HEAVY_ENV,
   HeavyConfigError,
   engagement,
+  localCommand,
   reservation,
   sharedBytes,
 } from "../../../scripts/heavy-command-plan.ts";
@@ -45,6 +47,47 @@ describe("engagement", () => {
   );
 });
 
+describe("the local typecheck command", () => {
+  const limited = {
+    kind: "limited",
+    flock: allTools("flock"),
+    systemdRun: allTools("systemd-run"),
+    systemctl: allTools("systemctl"),
+  } as const satisfies Engagement;
+
+  test.each([
+    ["limited", limited],
+    ["nested", { kind: "pass-through", reason: "nested" }],
+    ["uncapped", { kind: "uncapped", missing: "flock" }],
+    ["off Linux", { kind: "pass-through", reason: "platform" }],
+  ] as const)("uses one builder when %s", (_name, mode) => {
+    expect(localCommand(typecheck, mode)).toEqual(["tsc", "-b", "--builders", "1"]);
+  });
+
+  test("leaves the CI command unchanged", () => {
+    expect(localCommand(typecheck, { kind: "pass-through", reason: "ci" })).toEqual(["tsc", "-b"]);
+  });
+
+  test("also defaults builders for the long build flag", () => {
+    expect(localCommand({ ...typecheck, command: ["tsc", "--build", "scripts"] }, limited)).toEqual([
+      "tsc",
+      "--build",
+      "scripts",
+      "--builders",
+      "1",
+    ]);
+  });
+
+  test.each([
+    ["typecheck", ["tsc", "-b", "--builders", "4"]],
+    ["typecheck", ["tsc", "--noEmit"]],
+    ["typecheck", ["sh", "-c", "tsc -b"]],
+    ["something-new", ["tsc", "-b"]],
+  ])("leaves %s %p unchanged", (label, command) => {
+    expect(localCommand({ label, command }, limited)).toEqual(command);
+  });
+});
+
 describe("the shared budget", () => {
   test.each([
     ["16", 16, 12],
@@ -57,8 +100,9 @@ describe("the shared budget", () => {
 
 describe("reservation", () => {
   test.each([
-    ["typecheck", ["tsc", "-b"], 15],
-    ["gate-pr", ["bun", "run", "gate:pr:steps"], 15],
+    ["typecheck", ["tsc", "-b"], 10],
+    ["typecheck", ["tsc", "-b", "--builders", "1"], 10],
+    ["gate-pr", ["bun", "run", "gate:pr:steps"], 10],
     ["test-unit-shard", ["bun", "run", "scripts/test-shards.ts", "--run", "3/4"], 6],
     ["unused-exports", ["knip-bun"], 1],
   ])(
@@ -73,6 +117,7 @@ describe("reservation", () => {
   );
 
   test.each([
+    ["typecheck", ["tsc", "-b", "--builders", "4"]],
     ["test-unit", ["bun", "run", "scripts/test-shards.ts", "--local"]],
     ["test-affected", ["bun", "scripts/test-affected.ts", "--run"]],
     ["something-new", ["true"]],
@@ -87,9 +132,9 @@ describe("reservation", () => {
   });
 
   test("a host too small for a measured peak reserves and caps the whole budget", () => {
-    expect(reservation(typecheck, 16 * GIB, {})).toEqual({
-      reserve: 12 * GIB,
-      memoryMax: 12 * GIB,
+    expect(reservation(typecheck, 12 * GIB, {})).toEqual({
+      reserve: 8 * GIB,
+      memoryMax: 8 * GIB,
       swapMax: GIB,
     });
   });
@@ -97,7 +142,7 @@ describe("reservation", () => {
   test.each([
     ["raises cap and reservation", "20G", { reserve: 20 * GIB, memoryMax: 20 * GIB }],
     ["cannot reserve past the budget", "40G", { reserve: 24 * GIB, memoryMax: 40 * GIB }],
-    ["lowers only the cap", "8G", { reserve: 15 * GIB, memoryMax: 8 * GIB }],
+    ["lowers only the cap", "8G", { reserve: 10 * GIB, memoryMax: 8 * GIB }],
   ])("a MemoryMax override %s", (_name, value, expected) => {
     expect(reservation(typecheck, 32 * GIB, { [HEAVY_ENV.memoryMax]: value })).toEqual({
       ...expected,
@@ -107,8 +152,8 @@ describe("reservation", () => {
 
   test("a swap override sets MemorySwapMax only", () => {
     expect(reservation(typecheck, 32 * GIB, { [HEAVY_ENV.swapMax]: "0" })).toEqual({
-      reserve: 15 * GIB,
-      memoryMax: Math.ceil(15 * GIB * 1.4),
+      reserve: 10 * GIB,
+      memoryMax: 14 * GIB,
       swapMax: 0,
     });
   });
