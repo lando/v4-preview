@@ -173,7 +173,7 @@ const apiGet = async <A, I>(
     40_000,
   );
   expect(result.exitCode, JSON.stringify({ path, ...result })).toBe(0);
-  return Schema.decodeUnknownSync(schema)(result.stdout);
+  return Schema.decodeUnknownSync(schema)(JSON.parse(result.stdout) as unknown);
 };
 
 test.skipIf(prerequisite !== undefined && process.env.LANDO_GUIDE_E2E !== "1")(
