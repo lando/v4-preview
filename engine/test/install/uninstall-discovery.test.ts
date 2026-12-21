@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { appliedPlanPath, makeAppliedPlanStore } from "@lando/container-runtime/applied-state";
@@ -9,8 +9,9 @@ import { dockerEngineIdentity } from "@lando/container-runtime/engine-identity";
 import { preflightRecordedPurge } from "@lando/container-runtime/purge-placement";
 import { makeLandoPaths } from "@lando/paths";
 import type { LandoPluginModule, ProviderPurgeHook } from "@lando/sdk/plugins";
-import { AppId, ProviderId } from "@lando/sdk/schema";
+import { AbsolutePath, AppId, ProviderId } from "@lando/sdk/schema";
 import { Effect } from "effect";
+import { UninstallResourceCleanupError } from "../../src/install/uninstall-cleanup-error.ts";
 import { makePrepareUninstallCleanup, providerPurgeHooks } from "../../src/install/uninstall-discovery.ts";
 
 const missingRuntime = async () => {
@@ -134,4 +135,264 @@ test("skips an unreachable endpoint and still completes cleanup", async () => {
   expect(await prepared.cleanup()).toContain(
     "docker: no engine answered at /test/unreachable.sock; cleanup was skipped (HTTP 503).",
   );
+});
+
+const writeOwnedMachine = async (data: string, createdByLando = true): Promise<void> => {
+  const state = join(data, "providers", "provider-lando");
+  await mkdir(state, { recursive: true });
+  await writeFile(
+    join(state, "setup-state.json"),
+    JSON.stringify({
+      machine: { name: "lando", createdByLando, createdAt: "recorded" },
+    }),
+  );
+};
+
+const vmExec = (calls: string[][], state: string) => async (_file: string, args: readonly string[]) => {
+  calls.push([...args]);
+  if (args[0] === "machine") return { stdout: JSON.stringify([{ Created: "recorded", State: state }]) };
+  if (args.includes("--version")) return { stdout: "podman" };
+  return { stdout: "" };
+};
+
+test("a verified created VM skips the provider sweep and reports private storage counts", async () => {
+  const root = await mkdtemp(join(tmpdir(), "lando-uninstall-verified-vm-"));
+  try {
+    const data = join(root, "data");
+    await writeOwnedMachine(data);
+    const calls: string[][] = [];
+    let swept = false;
+    const purge: ProviderPurgeHook = () =>
+      Effect.succeed({
+        kind: "reachable" as const,
+        endpoint: "fixture-vm",
+        counts: { container: 1, network: 1, volume: 1, image: 0 },
+        apps: [],
+        syncPresent: false,
+        sweep: () =>
+          Effect.sync(() => {
+            swept = true;
+            return {
+              endpoint: "fixture-vm",
+              removed: [],
+              retained: ["volume legacy: structural ownership unverified"],
+              failed: [],
+              outsideScope: 0,
+            };
+          }),
+      });
+    const prepared = await makePrepareUninstallCleanup(
+      [{ providerId: "lando", purge }],
+      vmExec(calls, "running"),
+      "darwin",
+      { hostEnv: {} },
+    )(data, join(root, "cache"));
+    expect(prepared.detail).toContain("0 containers, 0 pods, 0 volumes, 0 networks");
+    expect(prepared.detail).toContain("0 images");
+    const detail = await prepared.cleanup();
+    expect(swept).toBe(false);
+    expect(detail).not.toContain("Kept:");
+    expect(calls.some((args) => args[0] === "machine" && args[1] === "inspect")).toBe(true);
+    expect(calls.some((args) => args.includes("images") && args.includes("--quiet"))).toBe(true);
+    expect(calls.some((args) => args.includes("df"))).toBe(false);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("a created VM preflight with unverifiedClaims still sweeps and reports forgotten engines", async () => {
+  const root = await mkdtemp(join(tmpdir(), "lando-uninstall-credited-vm-"));
+  try {
+    const data = join(root, "data");
+    await writeOwnedMachine(data);
+    const calls: string[][] = [];
+    let swept = false;
+    const claim = {
+      id: "9f1c0b7e2a41",
+      engine: "9f1c0b7e2a41ffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+      endpoint: "unix:///old.sock",
+      kind: "inventory" as const,
+      appRoots: [AbsolutePath.make("/apps/one")],
+      resources: 3,
+    };
+    const forgotten = {
+      engine: claim.engine,
+      endpoint: claim.endpoint,
+      appRoots: claim.appRoots,
+      resources: ["lando-one--web"],
+    };
+    const purge: ProviderPurgeHook = () =>
+      Effect.succeed({
+        kind: "reachable" as const,
+        endpoint: "fixture-vm",
+        counts: { container: 0, network: 0, volume: 0, image: 0 },
+        apps: [],
+        syncPresent: false,
+        unverifiedClaims: [claim],
+        sweep: () =>
+          Effect.sync(() => {
+            swept = true;
+            return {
+              endpoint: "fixture-vm",
+              removed: [],
+              retained: [],
+              failed: [],
+              outsideScope: 0,
+              forgotten: [forgotten],
+            };
+          }),
+      });
+    const prepared = await makePrepareUninstallCleanup(
+      [{ providerId: "lando", purge }],
+      vmExec(calls, "stopped"),
+      "darwin",
+      { hostEnv: {} },
+    )(data, join(root, "cache"));
+    await prepared.cleanup();
+    expect(swept).toBe(true);
+    expect(prepared.forgotten?.()).toEqual([forgotten]);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("a reused VM still blocks on retained provider resources", async () => {
+  const root = await mkdtemp(join(tmpdir(), "lando-uninstall-reused-vm-"));
+  try {
+    const data = join(root, "data");
+    await writeOwnedMachine(data, false);
+    const purge: ProviderPurgeHook = () =>
+      Effect.succeed({
+        kind: "reachable" as const,
+        endpoint: "fixture-vm",
+        counts: { container: 1, network: 1, volume: 1, image: 0 },
+        apps: [],
+        syncPresent: false,
+        sweep: () =>
+          Effect.succeed({
+            endpoint: "fixture-vm",
+            removed: [],
+            retained: ["volume legacy: structural ownership unverified"],
+            failed: [],
+            outsideScope: 0,
+          }),
+      });
+    const prepared = await makePrepareUninstallCleanup(
+      [{ providerId: "lando", purge }],
+      missingRuntime,
+      "darwin",
+      {
+        hostEnv: {},
+      },
+    )(data, join(root, "cache"));
+    const failure = await prepared.cleanup().then(
+      () => new Error("expected retained resources to block"),
+      (cause: unknown) => cause,
+    );
+    expect(failure).toBeInstanceOf(UninstallResourceCleanupError);
+    if (!(failure instanceof UninstallResourceCleanupError)) throw failure;
+    expect(failure.message).toContain("Kept: volume legacy: structural ownership unverified");
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("provider cleanup summary bounds kept and failed lists", async () => {
+  const retained = Array.from({ length: 7 }, (_, index) => `volume vol-${index + 1}: ownership unverified`);
+  const failed = Array.from({ length: 7 }, (_, index) => `container c-${index + 1}: removal failed`);
+  const purge: ProviderPurgeHook = () =>
+    Effect.succeed({
+      kind: "reachable" as const,
+      endpoint: "fixture.sock",
+      counts: { container: 0, network: 0, volume: 0, image: 0 },
+      apps: [],
+      syncPresent: false,
+      sweep: () =>
+        Effect.succeed({
+          endpoint: "fixture.sock",
+          removed: [],
+          retained,
+          failed,
+          outsideScope: 0,
+        }),
+    });
+  const prepared = await makePrepareUninstallCleanup(
+    [{ providerId: "docker", purge }],
+    missingRuntime,
+    "linux",
+  )("/uninstall-test-data", "/uninstall-test-cache");
+  const failure = await prepared.cleanup().then(
+    () => new Error("expected provider cleanup to fail"),
+    (cause: unknown) => cause,
+  );
+  expect(failure).toBeInstanceOf(UninstallResourceCleanupError);
+  if (!(failure instanceof UninstallResourceCleanupError)) throw failure;
+  expect(failure.retained).toHaveLength(7);
+  expect(failure.failed).toHaveLength(7);
+  expect(failure.message).toContain("Kept: volume vol-1: ownership unverified;");
+  expect(failure.message).toContain("volume vol-5: ownership unverified; and 2 more.");
+  expect(failure.message).not.toContain("vol-6");
+  expect(failure.message).toContain("Failed: container c-1: removal failed;");
+  expect(failure.message).toContain("container c-5: removal failed; and 2 more.");
+  expect(failure.message).not.toContain("c-6");
+  expect(failure.remediation).toContain("Lando kept the managed runtime and its state");
+});
+
+test("plan-time inventory failure reports uninspected and cleanup resets then fails closed", async () => {
+  const root = await mkdtemp(join(tmpdir(), "lando-uninstall-inspect-failure-"));
+  try {
+    const data = join(root, "data");
+    const runtimeDir = makeLandoPaths({ userDataRoot: data }).runtimeDir;
+    await mkdir(join(runtimeDir, "bin"), { recursive: true });
+    await mkdir(join(runtimeDir, "storage"), { recursive: true });
+    await writeFile(join(runtimeDir, "bin", "podman"), "fixture");
+    await writeFile(join(runtimeDir, "storage", "storage.lock"), "");
+    const calls: string[][] = [];
+    const exec = async (_file: string, args: readonly string[]) => {
+      calls.push([...args]);
+      if (args.includes("--version")) return { stdout: "podman" };
+      if (args.includes("ps") && !args.includes("pod")) throw new Error("runtime inspection failed");
+      return { stdout: "" };
+    };
+    const prepared = await makePrepareUninstallCleanup([], exec, "linux", {
+      prepareRuntimeDir: () => Effect.succeed(join(root, "private-xdg")),
+    })(data, join(root, "cache"));
+    expect(prepared.detail).toContain("could not be counted");
+    expect(prepared.detail).toContain("runtime inspection failed");
+    const failure = await prepared.cleanup().then(
+      () => new Error("expected cleanup to fail"),
+      (cause: unknown) => cause,
+    );
+    expect(failure).toBeInstanceOf(UninstallResourceCleanupError);
+    if (!(failure instanceof UninstallResourceCleanupError)) throw failure;
+    expect(failure.message).toContain("Could not empty Lando's managed runtime storage.");
+    expect(failure.message).toContain("runtime inspection failed");
+    expect(calls.some((args) => args.includes("pod") && args.includes("rm"))).toBe(true);
+    expect(calls.some((args) => args.includes("rm") && !args.includes("pod"))).toBe(true);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("a data root with no runtime tree makes no runtime calls and skips the private scope", async () => {
+  const root = await mkdtemp(join(tmpdir(), "lando-uninstall-no-runtime-"));
+  try {
+    const data = join(root, "data");
+    await mkdir(data, { recursive: true });
+    const calls: string[][] = [];
+    const prepared = await makePrepareUninstallCleanup(
+      [],
+      async (_file, args) => {
+        calls.push([...args]);
+        throw new Error("no runtime tree must not be spawned");
+      },
+      "linux",
+    )(data, join(root, "cache"));
+    expect(prepared.detail).not.toContain("private managed runtime");
+    expect(prepared.detail).toContain("Resources from other Lando installations stay in place.");
+    expect(await prepared.cleanup()).not.toContain("private managed runtime");
+    expect(calls).toEqual([]);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });
