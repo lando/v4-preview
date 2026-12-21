@@ -2,8 +2,12 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { makeLandoRuntime } from "@lando/core";
+import { makeNestedExecute } from "@lando/mcp/execute";
+import { resolveCommandCompletion } from "@lando/sdk/command-result";
 import { makeMintingCertificateAuthority } from "@lando/sdk/test";
-import { Effect, Redacted, Schema } from "effect";
+import { Context, Effect, Layer, Redacted, Schema } from "effect";
+import { templateMcpSpecs } from "../../src/cli/command-specs/templates";
 import { openStdioSession } from "./stdio-session";
 
 const cli = resolve(import.meta.dir, "../../bin/lando.ts");
@@ -200,6 +204,42 @@ const sessionFor = (f: Awaited<ReturnType<typeof fixture>>, flags: readonly stri
     cwd: f.workdir,
     env: { ...f.env, PATH: "/no-such-path" },
   });
+
+test.each(["meta:templates:validate", "apps:create"])(
+  "%s refuses a relative destination without a session directory",
+  async (id) => {
+    const spec = templateMcpSpecs.find((candidate) => candidate.id === id);
+    if (spec === undefined) throw new TypeError(`Missing tool ${id}`);
+    const cwd = await mkdtemp(join(tmpdir(), "lando-mcp-no-session-"));
+    roots.push(cwd);
+    const outcome = await Effect.runPromise(
+      Effect.gen(function* () {
+        const context = yield* Layer.build(
+          makeLandoRuntime({ bootstrap: "plugins", cwd, plugins: { policy: "bundled-only" } }),
+        );
+        const execute = makeNestedExecute(
+          Context.makeUnsafe<unknown>(context.mapUnsafe),
+          { sink: { emit: () => Effect.void }, finish: () => Effect.void },
+          {
+            execute: (command) =>
+              Effect.exit(Effect.map(command, (value) => resolveCommandCompletion(id, value))),
+          },
+        );
+        return yield* execute(
+          { kind: "command", spec },
+          {
+            appPath: cwd,
+            args: { template: "hugo", destination: "site" },
+            flags: {},
+            argv: [],
+            interaction: "non-interactive",
+          },
+        );
+      }).pipe(Effect.scoped),
+    );
+    expect(outcome).toMatchObject({ _tag: "failure", error: { _tag: "TemplateTargetError" } });
+  },
+);
 
 test("lists default preview tools, omits explicit-only tools, and exposes no yes or trust inputs", async () => {
   // Given a default MCP session over a closed Git template

@@ -489,14 +489,13 @@ const prepareMcpTemplate = Effect.fnUntraced(function* (
   const name = yield* projectName(flags);
   const answers = yield* mcpAnswers(flags, commandId);
   const callCwd = yield* RuntimeCwd;
-  const sessionCwd = input.sessionCwd ?? callCwd;
   const located = yield* locate({
     operation,
     commandId,
     caller: "mcp",
     ref,
     indexUrl: undefined,
-    sessionCwd,
+    sessionCwd: input.sessionCwd,
     exportCheckpoint: false,
   });
   const acquired = yield* acquire(located, {
