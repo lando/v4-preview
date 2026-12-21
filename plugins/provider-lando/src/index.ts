@@ -106,6 +106,7 @@ import { makeManagedSetupOperations } from "./managed-setup-bridge.ts";
 import { makePluginArtifactDownload, makePluginRuntimeState } from "./plugin-runtime.ts";
 import { type PodmanServiceRunner, makeSystemPodmanServiceRunner } from "./podman-service-runner.ts";
 import type { LinuxHostRelease } from "./prerequisite-provision.ts";
+import { makePrivateStorageMembers } from "./private-placement.ts";
 import { LANDO_CTX, LANDO_CTX_BASE, providerContextForEnv } from "./provider-context.ts";
 import { providerStatus } from "./provider-status.ts";
 import { type RootlessProbes, makeSystemRootlessProbes } from "./rootless-preflight.ts";
@@ -577,7 +578,7 @@ const makeRuntimeProviderWithContext = (options: ProviderLayerOptions, LANDO_CTX
 
   return Effect.gen(function* () {
     const {
-      capabilities: baseCapabilities,
+      capabilities: resolvedBaseCapabilities,
       engineIdentity,
       managedCapabilities,
     } = yield* resolveManagedProviderCapabilities({
@@ -585,6 +586,12 @@ const makeRuntimeProviderWithContext = (options: ProviderLayerOptions, LANDO_CTX
       canEnsure: managedEnsure.canEnsure,
       hasExplicitPodmanApi: options.podmanApi !== undefined,
     });
+    const privateStorageReclaim =
+      shouldManageRuntime && family === "linux" && socketPath !== undefined && podmanApi !== undefined;
+    const baseCapabilities = {
+      ...resolvedBaseCapabilities,
+      ...(privateStorageReclaim ? { privateStorageReclaim: true as const } : {}),
+    };
     const managedControls = yield* resolveManagedRuntimeControls({
       platform,
       shouldManageRuntime,
@@ -800,6 +807,17 @@ const makeRuntimeProviderWithContext = (options: ProviderLayerOptions, LANDO_CTX
       resolvedCapabilities: assembled.capabilities,
     });
 
+    const privateStorageMembers = privateStorageReclaim
+      ? makePrivateStorageMembers({
+          api: podmanApi,
+          ctx: LANDO_CTX,
+          platform,
+          runtimeStorageDir: options.runtimeStorageDir,
+          socketPath,
+          ...(options.userDataRoot === undefined ? {} : { userDataRoot: options.userDataRoot }),
+        })
+      : {};
+
     const provider: RuntimeProviderWithContainerEvents = {
       ...RuntimeProvider.of({
         id: "lando",
@@ -849,6 +867,7 @@ const makeRuntimeProviderWithContext = (options: ProviderLayerOptions, LANDO_CTX
             }
           : {}),
         ...setupOps,
+        ...privateStorageMembers,
         getStatus: rejectIntelMacHost(platform, arch).pipe(
           Effect.andThen(
             providerStatus({
