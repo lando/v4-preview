@@ -1,6 +1,6 @@
 import { mapFailures } from "@lando/sdk/command-result";
 import type { ProviderInternalError, ProviderUnavailableError } from "@lando/sdk/errors";
-import type { ReclaimableStorageItem } from "@lando/sdk/schema";
+import type { ReclaimableStorageItem, ReclaimableStorageItemOutcome } from "@lando/sdk/schema";
 import { Effect, Schema } from "effect";
 import type {
   EngineHttpApi,
@@ -22,12 +22,7 @@ export interface PodmanReclaimableInventory {
   readonly sizesPartial?: boolean;
 }
 
-export interface PodmanReclaimableOutcome {
-  readonly kind: ReclaimableStorageItem["kind"];
-  readonly id: string;
-  readonly outcome: "removed" | "absent" | "changed" | "in-use" | "failed";
-  readonly reason?: string;
-}
+export type PodmanReclaimableOutcome = ReclaimableStorageItemOutcome;
 
 export const INSPECT_OPERATION = "inspectReclaimableStorage";
 export const REMOVE_OPERATION = "removeReclaimableStorage";

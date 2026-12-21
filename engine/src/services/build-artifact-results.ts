@@ -44,12 +44,17 @@ export const ArtifactBuildIndex = Schema.Struct({
 });
 export type ArtifactBuildIndex = typeof ArtifactBuildIndex.Type;
 export type ArtifactResultsBucket = StateBucket<ArtifactBuildIndex>;
+const buildIndexReadPolicies = {
+  manage: { onCorrupt: "quarantine", onVersionMismatch: "discard" },
+  observe: { onCorrupt: "discard" },
+  strict: { strict: true, onCorrupt: "fail", onVersionMismatch: "fail", onNewerVersion: "fail" },
+} as const;
+
 export const openArtifactBuildResults = (
   store: StateStoreShape,
-  mode: "manage" | "observe" | "strict" = "manage",
-) => {
-  const strict = mode === "strict";
-  return store.open({
+  mode: keyof typeof buildIndexReadPolicies = "manage",
+) =>
+  store.open({
     root: "userCache",
     key: "artifact-build-results.bin",
     schema: ArtifactBuildIndex,
@@ -57,19 +62,8 @@ export const openArtifactBuildResults = (
     codec: "binary",
     lock: "advisory",
     default: { results: [], claims: [] },
-    ...(strict
-      ? {
-          strict: true as const,
-          onCorrupt: "fail" as const,
-          onVersionMismatch: "fail" as const,
-          onNewerVersion: "fail" as const,
-        }
-      : {
-          onCorrupt: mode === "observe" ? ("discard" as const) : ("quarantine" as const),
-          ...(mode === "observe" ? {} : { onVersionMismatch: "discard" as const }),
-        }),
+    ...buildIndexReadPolicies[mode],
   });
-};
 
 /** A reused pid conservatively retains a claim; only an absent process releases it. */
 export const artifactClaimIsAlive = (claim: ArtifactBuildClaim): boolean => {

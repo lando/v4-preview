@@ -21,6 +21,7 @@ import {
   StateStore,
 } from "@lando/sdk/services";
 import { TestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import { encodeFrame } from "@lando/state-store/codec";
 import { DateTime, Effect, Layer } from "effect";
 import { prepareAppsGc } from "../../src/operations/apps-gc.ts";
 import {
@@ -49,13 +50,9 @@ const makeFixture = (
     readonly onAfterRemoval?: (item: ReclaimableStorageItem) => Effect.Effect<void>;
   } = {},
 ) => {
-  const harness = makeHarness({
-    ...(options.noDataMover === true
-      ? { dataMoverLayer: null }
-      : options.dataMoverLayer === undefined
-        ? {}
-        : { dataMoverLayer: options.dataMoverLayer }),
-  });
+  const harness = makeHarness(
+    options.dataMoverLayer === undefined ? {} : { dataMoverLayer: options.dataMoverLayer },
+  );
   const paths = makeLandoPaths({
     userDataRoot: harness.userDataRoot,
     userCacheRoot: `${harness.userDataRoot}/cache`,
@@ -178,7 +175,7 @@ const makeFixture = (
     ]),
   });
   const layer = Layer.mergeAll(
-    harness.layer,
+    options.noDataMover === true ? harness.baseLayer : harness.layer,
     Layer.succeed(PathsService, paths),
     BunFileSystem.layer,
     Layer.succeed(RuntimeProviderRegistry, registry),
@@ -672,15 +669,6 @@ test("an unobserved provider declaring private storage capability is runtime-not
   ]);
 });
 
-const binaryStateFrame = (version: number, payload: unknown = { results: [], claims: [] }) => {
-  const body = new TextEncoder().encode(JSON.stringify(payload));
-  const bytes = new Uint8Array(8 + body.length);
-  bytes.set([0x4c, 0x53, 0x42, 0x31], 0);
-  new DataView(bytes.buffer).setUint32(4, version, false);
-  bytes.set(body, 8);
-  return bytes;
-};
-
 const pruneWithApproval = async (fixture: ReturnType<typeof makeFixture>, approval: string) => {
   const prepared = await run(
     prepareAppsGc({}, { prune: true, approved: [approval], orphansConfirmed: false }),
@@ -689,10 +677,11 @@ const pruneWithApproval = async (fixture: ReturnType<typeof makeFixture>, approv
   return run(prepared.prune, fixture.layer);
 };
 
+const emptyBuildIndex = { results: [], claims: [] };
 test.each([
   ["corrupt", "not a valid state frame", /decode|corrupt|State store/i],
-  ["newer version", binaryStateFrame(3), /newer-version|version|unsupported/i],
-  ["older version", binaryStateFrame(1), /version|unsupported/i],
+  ["newer version", encodeFrame("binary", 3, emptyBuildIndex, emptyBuildIndex), /newer-version/i],
+  ["older version", encodeFrame("binary", 1, emptyBuildIndex, emptyBuildIndex), /\(version\)/i],
 ] as const)(
   "a %s build index offers volumes only, keeps images, and reports the reason on the row",
   async (_name, bytes, expected) => {
@@ -707,9 +696,6 @@ test.each([
     const message = row?.message;
     expect(row?.items).toEqual([{ kind: "anonymous-volume", id: "anon", name: "anon", sizeBytes: 1024 }]);
     expect(row?.approval).toBe(baselineApproval);
-    expect(message).toMatch(
-      /^Untagged images were not offered because Lando could not read its build or snapshot records:/u,
-    );
     expect(message).toMatch(expected);
     expect(listed.report.runtimeStorageScans[0]).toMatchObject({
       provider: providerId,
@@ -739,9 +725,6 @@ test("an absent DataMover offers volumes only, keeps images, and reports the rea
   const message = row?.message;
   expect(row?.items).toEqual([{ kind: "anonymous-volume", id: "anon", name: "anon", sizeBytes: 1024 }]);
   expect(row?.approval).toBe(baseline.report.runtimeStorage[0]?.approval);
-  expect(message).toMatch(
-    /^Untagged images were not offered because Lando could not read its build or snapshot records:/u,
-  );
   expect(message).toContain("DataMover");
   expect(listed.report.runtimeStorageScans[0]).toMatchObject({
     provider: providerId,

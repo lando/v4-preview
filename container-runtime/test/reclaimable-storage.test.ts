@@ -37,6 +37,7 @@ const makeEngine = (
     readonly inspectTags?: Readonly<Record<string, readonly string[]>>;
     readonly inUseImages?: ReadonlySet<string>;
     readonly failImageDeletes?: ReadonlySet<string>;
+    readonly failVolumeDelete?: string;
   } = {},
 ) => {
   const images = new Map((options.images ?? []).map((image) => [image.Id.replace(/^sha256:/u, ""), image]));
@@ -94,6 +95,9 @@ const makeEngine = (
         const name = decodeURIComponent(url.pathname.slice("/libpod/volumes/".length));
         const volume = volumes.get(name);
         if (volume === undefined) return Effect.succeed(json(404, { message: "no such volume" }));
+        if (name === options.failVolumeDelete) {
+          return Effect.succeed(json(500, { message: `forced volume delete failure for ${name}` }));
+        }
         if (volume.inUse === true) {
           return Effect.succeed(json(409, { message: `volume ${name} is being used` }));
         }
@@ -408,4 +412,25 @@ test("a batch removal returns the volume outcome and the failed image outcome", 
   ]);
   expect(engine.volumes.has("anon")).toBe(false);
   expect(engine.images.has("leaf")).toBe(true);
+});
+
+test("a failed volume removal reports its exact id without withholding other volume removals", async () => {
+  const engine = makeEngine({
+    volumes: [
+      { Name: "kept", Anonymous: true },
+      { Name: "removed", Anonymous: true },
+    ],
+    failVolumeDelete: "kept",
+  });
+  const outcomes = await Effect.runPromise(
+    removePodmanReclaimableStorage(engine.api, ctx, [
+      { kind: "anonymous-volume", id: "kept", name: "kept" },
+      { kind: "anonymous-volume", id: "removed", name: "removed" },
+    ]),
+  );
+  expect(outcomes).toEqual([
+    { kind: "anonymous-volume", id: "kept", outcome: "failed", reason: expect.stringContaining("HTTP 500") },
+    { kind: "anonymous-volume", id: "removed", outcome: "removed" },
+  ]);
+  expect([...engine.volumes.keys()]).toEqual(["kept"]);
 });

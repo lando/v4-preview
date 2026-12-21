@@ -124,7 +124,7 @@ export const startOwnedParentIds = (events: ReadonlyArray<LandoEvent>): Readonly
 export const makeHarness = (
   options: AppliedStateFixture & {
     readonly plannedApp?: AppPlan;
-    readonly dataMoverLayer?: Layer.Layer<DataMover> | null;
+    readonly dataMoverLayer?: Layer.Layer<DataMover>;
     readonly globalServiceIds?: ReadonlyArray<string>;
     /**
      * When omitted, placement uses `resolveAppliedPlan`. Pass `[]` to model no applied user app.
@@ -425,11 +425,7 @@ export const makeHarness = (
       resolveTeardownEvidence: userRegistry.resolveTeardownEvidence,
     },
   });
-  const dataMoverLayer = (
-    options.dataMoverLayer === null ? Layer.empty : (options.dataMoverLayer ?? emptySnapshotsLayer)
-  ) as Layer.Layer<DataMover>;
-  const layer = Layer.mergeAll(
-    dataMoverLayer,
+  const baseLayer = Layer.mergeAll(
     BunFileSystem.layer,
     PrivateFileAccessService.layer,
     Layer.succeed(StateStore, fixtureStore),
@@ -550,7 +546,8 @@ export const makeHarness = (
     globalAdmission.layer,
   );
   return {
-    layer,
+    baseLayer,
+    layer: Layer.mergeAll(options.dataMoverLayer ?? emptySnapshotsLayer, baseLayer),
     events,
     applyTreeStarted,
     stateStore,

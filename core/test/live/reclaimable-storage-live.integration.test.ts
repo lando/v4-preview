@@ -122,12 +122,14 @@ const cliEnv = (roots: Roots): Record<string, string> => ({
   LANDO_PROVIDER: "lando",
 });
 
-const landoRun = async (roots: Roots, cwd: string, args: readonly string[], timeout = 120_000) =>
-  spawnText([binary, ...args, "--format=json"], cwd, cliEnv(roots), timeout);
-
-const lando = async (roots: Roots, cwd: string, args: readonly string[], timeout = 120_000) => {
-  const result = await landoRun(roots, cwd, args, timeout);
-  expect(result.exitCode, JSON.stringify({ args, ...result })).toBe(0);
+const lando = async (
+  roots: Roots,
+  cwd: string,
+  args: readonly string[],
+  { timeout = 120_000, exitCode = 0 } = {},
+) => {
+  const result = await spawnText([binary, ...args, "--format=json"], cwd, cliEnv(roots), timeout);
+  expect(result.exitCode, JSON.stringify({ args, ...result })).toBe(exitCode);
   return result.stdout.trim().split("\n").at(-1) ?? "";
 };
 
@@ -173,7 +175,7 @@ const apiGet = async <A, I>(
     40_000,
   );
   expect(result.exitCode, JSON.stringify({ path, ...result })).toBe(0);
-  return Schema.decodeUnknownSync(schema)(JSON.parse(result.stdout) as unknown);
+  return Schema.decodeUnknownSync(Schema.fromJsonString(schema))(result.stdout);
 };
 
 test.skipIf(prerequisite !== undefined && process.env.LANDO_GUIDE_E2E !== "1")(
@@ -194,7 +196,7 @@ test.skipIf(prerequisite !== undefined && process.env.LANDO_GUIDE_E2E !== "1")(
         roots,
         scratch,
         ["setup", "--yes", "--skip-install-ca", "--skip-shell-integration", "--skip-file-sync"],
-        600_000,
+        { timeout: 600_000 },
       );
       runtimeStarted = true;
       const podmanBin = join(roots.data, "runtime", "bin", "podman");
@@ -282,12 +284,8 @@ test.skipIf(prerequisite !== undefined && process.env.LANDO_GUIDE_E2E !== "1")(
         );
       }
 
-      const listedVolumes = await apiGet(
-        VolumeList,
-        socket,
-        scratch,
-        `/libpod/volumes/json?filters=${encodeURIComponent(JSON.stringify({ dangling: ["true"] }))}`,
-      );
+      const danglingVolumePath = `/libpod/volumes/json?filters=${encodeURIComponent(JSON.stringify({ dangling: ["true"] }))}`;
+      const listedVolumes = await apiGet(VolumeList, socket, scratch, danglingVolumePath);
       const danglingVolumes: readonly (typeof VolumeRow.Type)[] =
         "Volumes" in listedVolumes ? listedVolumes.Volumes : listedVolumes;
       const anonymousRows = danglingVolumes.filter((row) => row.Anonymous === true);
@@ -312,7 +310,7 @@ test.skipIf(prerequisite !== undefined && process.env.LANDO_GUIDE_E2E !== "1")(
       if (approval === undefined) throw new Error("Expected a private runtime storage approval token");
 
       const missing = Schema.decodeUnknownSync(GcEnvelope)(
-        await lando(roots, scratch, ["apps:gc", "--prune", "--yes"], 300_000),
+        await lando(roots, scratch, ["apps:gc", "--prune", "--yes"], { timeout: 300_000 }),
       );
       expect(missing.result.runtimeStorageOutcomes).toEqual([]);
       expect((await runPodman(podmanBin, socket, scratch, ["image", "exists", leafId])).exitCode).toBe(0);
@@ -331,22 +329,19 @@ test.skipIf(prerequisite !== undefined && process.env.LANDO_GUIDE_E2E !== "1")(
         taggedId,
       ]);
       await podman(podmanBin, socket, scratch, ["rm", "--force", "--time", "0", staleHolder]);
-      const staleVolumes = await apiGet(
-        VolumeList,
-        socket,
-        scratch,
-        `/libpod/volumes/json?filters=${encodeURIComponent(JSON.stringify({ dangling: ["true"] }))}`,
-      );
-      const staleRows: readonly (typeof VolumeRow.Type)[] =
-        "Volumes" in staleVolumes ? (staleVolumes.Volumes ?? []) : staleVolumes;
+      const staleVolumes = await apiGet(VolumeList, socket, scratch, danglingVolumePath);
+      const staleRows = "Volumes" in staleVolumes ? staleVolumes.Volumes : staleVolumes;
       const staleVolume = staleRows.find(
         (candidate) => candidate.Anonymous === true && candidate.Name !== anonymousVolume,
       )?.Name;
       if (staleVolume === undefined) throw new Error("Expected a new dangling anonymous volume");
 
-      const staleRun = await landoRun(roots, scratch, ["apps:gc", "--prune", "--approve", approval], 300_000);
-      expect(staleRun.exitCode).not.toBe(0);
-      const stale = Schema.decodeUnknownSync(GcEnvelope)(staleRun.stdout.trim().split("\n").at(-1) ?? "");
+      const stale = Schema.decodeUnknownSync(GcEnvelope)(
+        await lando(roots, scratch, ["apps:gc", "--prune", "--approve", approval], {
+          timeout: 300_000,
+          exitCode: 1,
+        }),
+      );
       expect(stale.result.runtimeStorageOutcomes).toEqual([]);
       expect(stale.result.unmatchedApprovals).toContain(approval);
       expect((await runPodman(podmanBin, socket, scratch, ["image", "exists", leafId])).exitCode).toBe(0);
@@ -371,7 +366,7 @@ test.skipIf(prerequisite !== undefined && process.env.LANDO_GUIDE_E2E !== "1")(
       );
 
       const pruned = Schema.decodeUnknownSync(GcEnvelope)(
-        await lando(roots, scratch, ["apps:gc", "--prune", "--approve", freshApproval], 300_000),
+        await lando(roots, scratch, ["apps:gc", "--prune", "--approve", freshApproval], { timeout: 300_000 }),
       );
       expect(
         pruned.result.runtimeStorageOutcomes.find((outcome) => outcome.approval === freshApproval)?.outcomes,

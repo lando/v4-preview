@@ -243,18 +243,20 @@ export const removePodmanReclaimableStorage = Effect.fn("PodmanReclaimableStorag
   const images = [...new Set(items.filter((item) => item.kind === "untagged-image").map((item) => item.id))];
   const volumeOutcomes = yield* Effect.forEach(
     volumes,
-    (id) => removeVolume(api, ctx, id).pipe(Effect.result),
+    (id) =>
+      removeVolume(api, ctx, id).pipe(
+        Effect.result,
+        Effect.map((result) =>
+          Result.isSuccess(result)
+            ? result.success
+            : failedOutcome(ctx, "anonymous-volume", id, result.failure),
+        ),
+      ),
     { concurrency: 4 },
   );
   const imageOutcomes = yield* removeImages(api, ctx, images);
   const byKey = new Map<string, PodmanReclaimableOutcome>();
-  for (const [index, result] of volumeOutcomes.entries()) {
-    const id = volumes[index] ?? "";
-    const outcome = Result.isSuccess(result)
-      ? result.success
-      : failedOutcome(ctx, "anonymous-volume", id, result.failure);
-    byKey.set(`${outcome.kind}:${outcome.id}`, outcome);
-  }
+  for (const outcome of volumeOutcomes) byKey.set(`${outcome.kind}:${outcome.id}`, outcome);
   for (const [id, outcome] of imageOutcomes) byKey.set(`${outcome.kind}:${id}`, outcome);
   return items.map((item) => {
     const key = `${item.kind}:${item.id}`;

@@ -388,6 +388,7 @@ test("GC lists orphaned data roots with their approve command and skipped orphan
 
 test("GC confirmation and report list private runtime storage counts, bytes, and approvals", () => {
   const approval = `v1:${"c".repeat(32)}`;
+  const message = "Protection diagnostic from the inventory.";
   const withRuntime: AppsGcReport = {
     ...report,
     candidates: [],
@@ -402,8 +403,7 @@ test("GC confirmation and report list private runtime storage counts, bytes, and
         totalBytes: 2048,
         sizesPartial: true,
         reportOnlyVolumes: ["legacy"],
-        message:
-          "Untagged images were not offered because Lando could not read its build or snapshot records: broken.",
+        message,
         approval,
         approveCommand: `lando apps:gc --prune --approve ${approval}`,
       },
@@ -416,9 +416,9 @@ test("GC confirmation and report list private runtime storage counts, bytes, and
   expect(confirmation).toContain("at least 2.0 KiB");
   expect(confirmation).toContain("/run/podman.sock");
   expect(confirmation).toMatch(/kept[^\n]*\blegacy\b/u);
-  expect(confirmation).toContain("Untagged images were not offered");
+  expect(confirmation).toContain(message);
   const output = renderAppsGcReport(withRuntime);
-  expect(output).toContain("Untagged images were not offered");
+  expect(output).toContain(message);
   expect(output).toContain("/run/podman.sock");
   expect(output).toContain("1 dangling anonymous volume");
   expect(output).toContain("1 untagged image");

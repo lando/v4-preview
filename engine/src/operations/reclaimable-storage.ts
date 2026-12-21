@@ -55,18 +55,6 @@ const runtimeApprovalOf = (input: {
   return `v1:${sha256Hex(key).slice(0, 32)}`;
 };
 
-const withoutUntaggedImages = (inventory: VerifiedInventory): VerifiedInventory => {
-  const items = inventory.items;
-  return {
-    ...inventory,
-    counts: { ...inventory.counts, danglingImage: 0 },
-    ...(items === undefined ? {} : { items: items.filter((item) => item.kind === "anonymous-volume") }),
-  };
-};
-
-const unreadableProtectionsMessage = (reason: string): string =>
-  `Untagged images were not offered because Lando could not read its build or snapshot records: ${reason}`;
-
 const filterProtectedInventory = (
   inventory: VerifiedInventory,
   protections: ReclaimableImageProtections,
@@ -110,17 +98,27 @@ const inspectProviderStorage = Effect.fnUntraced(function* (
         }
         const protections = yield* Effect.result(readReclaimableImageProtections());
         if (Result.isFailure(protections)) {
-          const failure = failureFields(protections.failure);
+          const inventory = inspected.success;
+          const { items } = inventory;
           return {
             kind: "verified" as const,
-            inventory: withoutUntaggedImages(inspected.success),
-            failure: { ...failure, message: unreadableProtectionsMessage(failure.message) },
-            message: unreadableProtectionsMessage(failure.message),
+            inventory: {
+              ...inventory,
+              counts: { ...inventory.counts, danglingImage: 0 },
+              ...(items === undefined
+                ? {}
+                : { items: items.filter((item) => item.kind === "anonymous-volume") }),
+            },
+            protectionFailure: {
+              errorTag: protections.failure._tag,
+              message: `Untagged images were not offered because Lando could not read its build or snapshot records: ${protections.failure.message}`,
+            },
           };
         }
         return {
           kind: "verified" as const,
           inventory: filterProtectedInventory(inspected.success, protections.success),
+          protectionFailure: undefined,
         };
       }),
     ),
@@ -192,21 +190,18 @@ const observeReclaimableStorage = Effect.fnUntraced(function* (
       });
       continue;
     }
+    const { inventory, protectionFailure } = result;
+    const { engine } = inventory;
     rows.push({
       provider,
-      engine: result.inventory.engine,
-      inventory: result.inventory,
-      ...("message" in result && result.message !== undefined ? { message: result.message } : {}),
+      engine,
+      inventory,
+      ...(protectionFailure === undefined ? {} : { message: protectionFailure.message }),
     });
     scans.push(
-      "failure" in result && result.failure !== undefined
-        ? {
-            provider,
-            status: "failed",
-            endpoint: result.inventory.engine.endpoint,
-            ...result.failure,
-          }
-        : { provider, status: "scanned", endpoint: result.inventory.engine.endpoint },
+      protectionFailure === undefined
+        ? { provider, status: "scanned", endpoint: engine.endpoint }
+        : { provider, status: "failed", endpoint: engine.endpoint, ...protectionFailure },
     );
   }
   return { rows, scans };

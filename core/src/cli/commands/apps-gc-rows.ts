@@ -30,6 +30,9 @@ const runtimeStorageHoldings = (row: AppsGcReport["runtimeStorage"][number]): st
   return `${parts.join(", ") || "no reclaimable items"}${size}`;
 };
 
+const reportableRuntimeStorage = (row: AppsGcReport["runtimeStorage"][number]): boolean =>
+  row.items.length > 0 || row.reportOnlyVolumes.length > 0 || row.message !== undefined;
+
 const runtimeStorageDetail = (row: AppsGcReport["runtimeStorage"][number]): string | undefined => {
   const parts = row.items.map((item) => `${item.kind} ${item.name}`);
   if (row.reportOnlyVolumes.length > 0) {
@@ -92,21 +95,16 @@ export const runtimeStorageSections = (report: AppsGcReport) => {
       : [
           uiSection("private runtime storage", [
             uiRows(
-              report.runtimeStorage
-                .filter(
-                  (row) =>
-                    row.items.length > 0 || row.reportOnlyVolumes.length > 0 || row.message !== undefined,
-                )
-                .map((row) => {
-                  const detail = runtimeStorageDetail(row);
-                  return {
-                    label: `${row.provider} (${row.engine.endpoint})`,
-                    tone: "warn" as const,
-                    value: runtimeStorageHoldings(row),
-                    ...(detail === undefined ? {} : { detail }),
-                    ...(row.approveCommand === undefined ? {} : { remedy: row.approveCommand }),
-                  };
-                }),
+              report.runtimeStorage.filter(reportableRuntimeStorage).map((row) => {
+                const detail = runtimeStorageDetail(row);
+                return {
+                  label: `${row.provider} (${row.engine.endpoint})`,
+                  tone: "warn" as const,
+                  value: runtimeStorageHoldings(row),
+                  ...(detail === undefined ? {} : { detail }),
+                  ...(row.approveCommand === undefined ? {} : { remedy: row.approveCommand }),
+                };
+              }),
               { empty: "No reclaimable private runtime storage." },
             ),
           ]),
@@ -172,12 +170,10 @@ export const appsGcNextSteps = (report: AppsGcReport): readonly string[] | undef
 export const runtimeStoragePlainLines = (report: AppsGcReport): readonly string[] => {
   const scans = report.runtimeStorageScans.filter((scan) => scan.status !== "scanned");
   return [
-    ...report.runtimeStorage
-      .filter((row) => row.items.length > 0 || row.reportOnlyVolumes.length > 0 || row.message !== undefined)
-      .map((row) => {
-        const detail = runtimeStorageDetail(row);
-        return `Private runtime storage ${row.provider} (${row.engine.endpoint}): ${runtimeStorageHoldings(row)}${detail === undefined ? "" : `. ${detail}`}.${row.approveCommand === undefined ? "" : ` ${row.approveCommand}`}`;
-      }),
+    ...report.runtimeStorage.filter(reportableRuntimeStorage).map((row) => {
+      const detail = runtimeStorageDetail(row);
+      return `Private runtime storage ${row.provider} (${row.engine.endpoint}): ${runtimeStorageHoldings(row)}${detail === undefined ? "" : `. ${detail}`}.${row.approveCommand === undefined ? "" : ` ${row.approveCommand}`}`;
+    }),
     ...report.runtimeStorageOutcomes.map(
       (row) =>
         `Private runtime storage ${row.provider} (${row.approval}): ${row.outcomes.length === 0 ? "not removed" : `${row.outcomes.filter((outcome) => outcome.outcome === "removed").length} removed`}: ${runtimeOutcomeDetail(row)}`,

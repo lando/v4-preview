@@ -554,13 +554,6 @@ export const runProviderContract = Effect.fnUntraced(function* (
           "removeReclaimableStorage returns a schema-valid result",
           removal,
         );
-        if (removal.placement === "verified") {
-          yield* requireContract(
-            Array.isArray(removal.outcomes),
-            "verified removal reports per-item outcomes",
-            removal,
-          );
-        }
       }
     }
   }
