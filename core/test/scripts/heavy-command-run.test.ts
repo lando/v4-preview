@@ -17,7 +17,7 @@ import {
 import type { CgroupState } from "../../../scripts/heavy-command-scope.ts";
 
 const GIB = 1024 ** 3;
-/** A 32 GiB host shares 24 GiB; a typecheck reserves 15, a unit shard 6. */
+/** A 32 GiB host shares 24 GiB; a default typecheck reserves 10, a unit shard 6. */
 const MEM_TOTAL = 32 * GIB;
 const SLICE_CGROUP = "/user.slice/user-1000.slice/user@1000.service/lando.slice/lando-heavy.slice";
 
@@ -422,6 +422,7 @@ const shard = {
 } as const;
 /** A unit another wrapper owns: pid 41, started at 4100 unless a test says otherwise. */
 const owned = (label: string, start = "4100") => `${scopeUnit(label, { pid: 41, start }, "zzz")}.scope`;
+/** A synthetic holder that fills more than half the pool unless a test says otherwise. */
 const holder = (overrides: Partial<Holder>): Holder => ({
   reserve: 15 * GIB,
   worktree: "wt-other",
@@ -434,19 +435,21 @@ const unitOf = (process: FakeProcess | undefined) => process?.env[HEAVY_ENV.held
 
 describe("passing through and running uncapped", () => {
   test.each([
-    ["CI", { CI: "1" }],
-    ["a nested heavy command", { [HEAVY_ENV.held]: "lando-heavy-gate-pr-1-a" }],
-  ])(
-    "under %s it runs the bare command with its environment untouched and no systemd",
-    async (_name, env) => {
+    ["CI", { CI: "1" }, ["tsc", "-b"]],
+    [
+      "a nested heavy command",
+      { [HEAVY_ENV.held]: "lando-heavy-gate-pr-1-a" },
+      ["tsc", "-b", "--builders", "1"],
+    ],
+  ] as const)(
+    "under %s it runs without systemd and preserves the environment",
+    async (_name, env, command) => {
       const machine = world();
       const wrapper = machine.host({ pid: 77, env, behavior: { exit: { kind: "code", code: 3 } } });
       expect(await runHeavyCommand(typecheck, wrapper.host)).toEqual({ kind: "code", code: 3 });
-      expect(wrapper.spawned.map(({ command, env }) => ({ command, env }))).toEqual([
-        { command: ["tsc", "-b"], env },
-      ]);
+      expect(wrapper.spawned.map(({ command, env }) => ({ command, env }))).toEqual([{ command, env }]);
       expect({ events: machine.events, stderr: wrapper.stderr }).toEqual({
-        events: ["spawn 77 tsc -b", "exit 5000"],
+        events: [`spawn 77 ${command.join(" ")}`, "exit 5000"],
         stderr: [],
       });
     },
@@ -475,7 +478,7 @@ describe("passing through and running uncapped", () => {
         `[heavy] typecheck: ${tool} is not installed, so it runs without the heavy-command pool or a memory cap`,
       ]);
       expect(wrapper.spawned.map((process) => [process.command, unitOf(process)])).toEqual([
-        [["tsc", "-b"], "uncapped"],
+        [["tsc", "-b", "--builders", "1"], "uncapped"],
       ]);
     },
   );
@@ -490,16 +493,17 @@ describe("a capped run", () => {
     const [unit] = machine.ledger();
     expect(unit?.owner).toEqual({ pid: 77, start: "7700" });
     expect(unit?.holder).toEqual({
-      reserve: 15 * GIB,
+      reserve: 10 * GIB,
       worktree: "wt-77",
       label: "typecheck",
-      command: "tsc -b",
+      command: "tsc -b --builders 1",
       startedAt: 0,
     });
-    expect(unit?.memoryMax).toBe(Math.ceil(15 * GIB * 1.4));
+    expect(unit?.memoryMax).toBe(14 * GIB);
     wrapper.spawned[0]?.exit({ kind: "code", code: 4 });
     expect(await result).toEqual({ kind: "code", code: 4 });
     const [workload] = wrapper.spawned;
+    expect(workload?.command).toEqual(["tsc", "-b", "--builders", "1"]);
     expect(unitOf(workload)).toBe(unit?.id.replace(/\.scope$/, ""));
     expect({ units: machine.units.size, ready: machine.ready.size, stderr: wrapper.stderr }).toEqual({
       units: 0,
@@ -522,7 +526,7 @@ describe("a capped run", () => {
       }),
     );
     expect(properties).toEqual({ MemoryMax: `${24 * GIB}`, MemorySwapMax: "infinity" });
-    expect(cap?.after).toBe(machine.events.indexOf("scope 77 tsc -b"));
+    expect(cap?.after).toBe(machine.events.indexOf("scope 77 tsc -b --builders 1"));
   });
 
   test.each([
@@ -551,7 +555,7 @@ describe("a capped run", () => {
       "[heavy] typecheck: systemctl --user cannot reach a user manager, so it runs without the heavy-command pool or a memory cap",
     ]);
     expect(wrapper.spawned.map((process) => [process.command, unitOf(process)])).toEqual([
-      [["tsc", "-b"], "uncapped"],
+      [["tsc", "-b", "--builders", "1"], "uncapped"],
     ]);
   });
 
@@ -592,7 +596,7 @@ describe("a capped run", () => {
       kind: "code",
       code: 0,
     });
-    expect(machine.events).toEqual(["scope 78 tsc -b", "exit 5000"]);
+    expect(machine.events).toEqual(["scope 78 tsc -b --builders 1", "exit 5000"]);
   });
 
   test("a user-manager probe that never returns reads as unreachable at its deadline, so it runs uncapped", async () => {
@@ -606,7 +610,7 @@ describe("a capped run", () => {
       "[heavy] typecheck: systemctl --user cannot reach a user manager, so it runs without the heavy-command pool or a memory cap",
     ]);
     expect(wrapper.spawned.map((process) => [process.command, unitOf(process)])).toEqual([
-      [["tsc", "-b"], "uncapped"],
+      [["tsc", "-b", "--builders", "1"], "uncapped"],
     ]);
   });
 
@@ -676,33 +680,37 @@ describe("a capped run", () => {
 });
 
 describe("admission by reserved memory", () => {
-  test("two typecheck reservations never overlap: the second waits, naming the first, then runs", async () => {
+  test("two reservations over half the budget serialize: the second waits, naming the first, then runs", async () => {
     const machine = world();
-    const first = machine.host({ pid: 10, behavior: {} });
+    const env = { [HEAVY_ENV.memoryMax]: "15G" };
+    const first = machine.host({ pid: 10, env, behavior: {} });
     const firstRun = runHeavyCommand(typecheck, first.host);
     await settle(() => first.spawned.length === 1);
-    const second = machine.host({ pid: 20 });
+    const second = machine.host({ pid: 20, env });
     const secondRun = runHeavyCommand(typecheck, second.host);
     await settle(() => second.stderr.length > 0);
     expect(second.stderr[0]).toBe(
-      "[heavy] typecheck is waiting for 15.0G of 24.0G: 15.0G reserved by typecheck (pid 10 in wt-10: tsc -b, 0s)",
+      "[heavy] typecheck is waiting for 15.0G of 24.0G: 15.0G reserved by typecheck (pid 10 in wt-10: tsc -b --builders 1, 0s)",
     );
     expect(second.spawned).toEqual([]);
     first.spawned[0]?.exit({ kind: "code", code: 0 });
     await Promise.all([firstRun, secondRun]);
     expect(machine.events.filter((event) => !event.startsWith("kill"))).toEqual([
-      "scope 10 tsc -b",
+      "scope 10 tsc -b --builders 1",
       "exit 5000",
-      "scope 20 tsc -b",
+      "scope 20 tsc -b --builders 1",
       "exit 5001",
     ]);
   });
 
-  test("a unit shard and a typecheck fit together and run at once", async () => {
+  test.each([
+    ["a unit shard", shard],
+    ["another default typecheck", typecheck],
+  ] as const)("%s fits beside a default typecheck and runs at the same time", async (_name, beside) => {
     const machine = world();
     const a = machine.host({ pid: 10, behavior: {} });
     const b = machine.host({ pid: 20, behavior: {} });
-    const runs = [runHeavyCommand(typecheck, a.host), runHeavyCommand(shard, b.host)];
+    const runs = [runHeavyCommand(typecheck, a.host), runHeavyCommand(beside, b.host)];
     await settle(() => machine.units.size === 2);
     expect([...a.stderr, ...b.stderr]).toEqual([]);
     for (const process of [...a.spawned, ...b.spawned]) process.exit({ kind: "code", code: 0 });
@@ -755,8 +763,8 @@ describe("admission by reserved memory", () => {
   test.each([
     [
       "its MemoryMax when its holder is unreadable",
-      10 * GIB,
-      "10.0G reserved by lando-heavy-odd-1-a.scope (holder unknown)",
+      15 * GIB,
+      "15.0G reserved by lando-heavy-odd-1-a.scope (holder unknown)",
     ],
     [
       "the whole budget when its cap is unreadable too",
@@ -769,7 +777,7 @@ describe("admission by reserved memory", () => {
     const wrapper = machine.host({ pid: 20 });
     const run = runHeavyCommand(typecheck, wrapper.host);
     await settle(() => wrapper.stderr.length > 0);
-    expect(wrapper.stderr[0]).toBe(`[heavy] typecheck is waiting for 15.0G of 24.0G: ${reserved}`);
+    expect(wrapper.stderr[0]).toBe(`[heavy] typecheck is waiting for 10.0G of 24.0G: ${reserved}`);
     machine.units.clear();
     await run;
   });
@@ -780,10 +788,10 @@ describe("admission by reserved memory", () => {
     machine.addUnit({ id: orphan, holder: holder({ label: "gate-pr" }) });
     const wrapper = machine.host({ pid: 20 });
     await runHeavyCommand(typecheck, wrapper.host);
-    expect(machine.events.slice(0, 2)).toEqual([`stop --no-block ${orphan}`, "scope 20 tsc -b"]);
+    expect(machine.events.slice(0, 2)).toEqual([`stop --no-block ${orphan}`, "scope 20 tsc -b --builders 1"]);
     expect(wrapper.stderr).toEqual([
       `[heavy] typecheck: stopping scope ${orphan} of gate-pr, whose wrapper (pid 41) is gone; its reservation lasts until the scope is gone`,
-      "[heavy] typecheck is waiting for 15.0G of 24.0G: 15.0G reserved by gate-pr (pid 41 in wt-other: tsc -b, 0s)",
+      "[heavy] typecheck is waiting for 10.0G of 24.0G: 15.0G reserved by gate-pr (pid 41 in wt-other: tsc -b, 0s)",
     ]);
   });
 
@@ -901,7 +909,7 @@ describe("ending a scope", () => {
     expect(await runHeavyCommand(typecheck, wrapper.host)).toEqual({ kind: "signal", signal: "SIGKILL" });
     const unit = unitOf(wrapper.spawned[0]);
     expect(wrapper.stderr).toEqual([
-      `[heavy] typecheck: scope ${unit} ended with Result=oom-kill: an OOM killer (its MemoryMax=21.0G with ` +
+      `[heavy] typecheck: scope ${unit} ended with Result=oom-kill: an OOM killer (its MemoryMax=14.0G with ` +
         "MemorySwapMax=1.0G, lando-heavy.slice's MemoryMax=24.0G shared by every heavy command, the kernel, " +
         "or systemd-oomd) ended it. See journalctl --user -u " +
         `${unit}.scope and journalctl -u systemd-oomd. The host owner can raise one command's cap with ${HEAVY_ENV.memoryMax}.`,
@@ -971,7 +979,7 @@ describe("signals", () => {
     expect(await result).toEqual({ kind: "signal", signal: "SIGKILL" });
     const unit = unitOf(wrapper.spawned[0]);
     expect(machine.events).toEqual([
-      "scope 77 tsc -b",
+      "scope 77 tsc -b --builders 1",
       "kill 5000 SIGTERM",
       `stop ${unit}.scope`,
       "kill 5000 SIGTERM",
