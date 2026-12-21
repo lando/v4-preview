@@ -126,7 +126,8 @@
     "setInit(init: boolean): void",
     "setArtifact(artifact: ArtifactRef | ArtifactBuildSpec): void",
     "setUser(user: string): void",
-    "setWorkingDirectory(path: PortablePath): void"
+    "setWorkingDirectory(path: PortablePath): void",
+    "setDocumentRoot(path: PortablePath): void"
   ],
   "appFeatureSetCommand": "setCommand(command: CommandSpec, options?: Pick<LauncherCommandOptions, \"projectUser\">): void",
   "featureEffectiveValidation": "readonly validateEffective?: (ctx: ServiceEndpointContext) => Effect.Effect<ServiceFeatureValidationResult, ServiceFeatureError>",

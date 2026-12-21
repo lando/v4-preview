@@ -1719,6 +1719,10 @@
       "digest": "62b5f0d410938e4008f156d5225e55230cd20db5b7de808ee86d1a9a29f66c59"
     },
     {
+      "fixture": "docs/guides/php-ffmpeg-worker/fixtures/ffmpeg-demo",
+      "digest": "bd5aee926b99fe7c902bc589597394d2936128b13b02aad95250ebc2f3def003"
+    },
+    {
       "fixture": "docs/guides/php-security-updates/fixtures/php-patch-demo",
       "digest": "27fd3145b19886abc463f9f6ab2c842262a0e679bae6f5eefabe703e973a07a8"
     },

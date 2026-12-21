@@ -63,6 +63,7 @@ export const DRAFT_OPTIONAL_PASS_THROUGH_KEYS = [
   "init",
   "user",
   "workingDirectory",
+  "documentRoot",
   "healthcheck",
   "readiness",
   "readinessSource",
@@ -151,6 +152,7 @@ export interface DraftServicePlan {
   sqlite?: ServicePlan["sqlite"];
   user?: string;
   workingDirectory?: ServicePlan["workingDirectory"];
+  documentRoot?: ServicePlan["documentRoot"];
   appMount?: ServiceAppMountIntent;
   mounts: ServiceMountIntent[];
   featureIds?: ReadonlyArray<string>;

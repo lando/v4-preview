@@ -177,6 +177,7 @@ export const clonePlannedDraft = (
     sqlite: "drop",
     user: request.user === undefined ? "inherit" : { replace: request.user },
     workingDirectory: "inherit",
+    documentRoot: "inherit",
     appMount: parentDraft.appMount === undefined ? "drop" : { replace: { ...parentDraft.appMount } },
     mounts: {
       replace: parentDraft.mounts
