@@ -275,6 +275,7 @@ export const clonePlannedDraft = (
         derived === undefined ? extensions : mergeComposeKnobs({ extensions }, derived.config).extensions,
     },
     storeOwner: { replace: parent.name },
+    cloneLocalUser: request.user === undefined ? "drop" : { replace: request.user },
   } satisfies CloneFieldRules<PlannedServiceDraft>;
   return cloneClassifiedFields(parent, plannedRules);
 };

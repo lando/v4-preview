@@ -2149,6 +2149,7 @@
       "ServiceNetworkAttachment",
       "ServicePlan",
       "ServiceProbeHttpUrl",
+      "ServiceProcessUser",
       "ServiceProjectUser",
       "ServicePullPolicy",
       "ServiceRoute",

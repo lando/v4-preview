@@ -25,9 +25,21 @@ lando info --format=json
 lando app:config:lint --format=json
 ```
 
-In the terminal view, `lando info` shows a `project user` row with the account name and its `uid:gid` when the plan realizes one. On a provider that cannot map it, the row gives the reason instead.
+In the terminal, `lando info` shows the `project user` with its account name and `uid:gid`. If the provider can't map the user, the row tells you why.
 
-In JSON, each service has `projectUser` (`name`, `uid`, `gid`) when realized. It has `projectUserExplanation` with a `state` of `opted-out`, `provider-unsupported`, `unresolved`, or `not-applicable` and a `detail` sentence when no project user is realized. For a service Lando has already applied, `lando info` reports the applied identity, even if you have edited the Landofile since then. For an unapplied service, it reports the planned identity. `lando app:config:lint` checks the desired plan and warns for `opted-out` and `provider-unsupported`.
+The `process user` row shows who runs the service itself. That can differ from the `project user` that `lando exec` uses by default. For example, stock PHP with Apache starts Apache as root, even though `lando exec` can run as `www-data`. If the row says `image default`, Lando leaves the choice to the image.
+
+In JSON, `projectUser` contains `name`, `uid`, and `gid` when Lando maps a user. Otherwise, `projectUserExplanation` gives a `state` (`opted-out`, `provider-unsupported`, `unresolved`, or `not-applicable`) and a `detail` explaining why. `lando app:config:lint` checks your current configuration and warns for `opted-out` and `provider-unsupported`.
+
+The JSON `processUser` field shows where the choice came from:
+
+| `source` | What the service uses |
+| --- | --- |
+| `project-user` | The mapped project user, given in `user`. |
+| `user` | The configured account or numeric IDs, given in `user`. |
+| `image` | The image's default account. No `user` field is reported. |
+
+A scheduled job with its own `user:` keeps that user even when its parent service's numeric user is mapped to your host IDs. For a service Lando has already started, `lando info` shows the user from the last time Lando applied the configuration, even if you've edited the Landofile since then. Otherwise it shows what the current Landofile would use.
 
 After upgrading Lando, run `lando start` to apply the new plan. In a running stock PHP service named `appserver`, check the command identity and home with:
 
@@ -116,6 +128,7 @@ Existing files from an older container or an imported site can retain their prev
       <Run command="lando app:cache:refresh" />
       <Run command="lando info --format=json" />
       <Verify command="lando info --format=json" expect={{ stdout: { regex: "\"projectUser(?:Explanation)?\":\\s*\\{" } }} />
+      <Verify command="lando info --format=json" expect={{ stdout: { regex: "\"service\":\\s*\"appserver\"(?:(?!\"service\")[\\s\\S])*?\"processUser\":\\s*\\{\\s*\"source\":\\s*\"image\"\\s*\\}" } }} />
     </Step>
     <Step name="cleanup"><Cleanup /></Step>
   </Scenario>

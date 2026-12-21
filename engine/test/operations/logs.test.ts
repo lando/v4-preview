@@ -31,6 +31,7 @@ const makeService = (name: ServiceName) => ({
   artifact: { kind: "ref" as const, ref: "node:22-alpine" },
   command: ["node", "-e", "console.log('ready')"],
   environment: {},
+  processUser: { source: "image" as const },
   mounts: [],
   endpoints: [],
   routes: [],

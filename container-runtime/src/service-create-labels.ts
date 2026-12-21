@@ -1,10 +1,10 @@
 import type { AppPlanBase, ServicePlan } from "@lando/sdk/schema";
 import { containerHelperBindSource } from "./container-helper.ts";
-import { CREATE_CONFIG_LABEL } from "./create-fingerprint.ts";
 import { dataRootLabels } from "./data-root-labels.ts";
 import {
   APP_LABEL,
   APP_ROOT_LABEL,
+  CREATE_CONFIG_LABEL,
   HELPER_SOURCE_LABEL,
   PARKED_LABEL,
   SERVICE_LABEL,

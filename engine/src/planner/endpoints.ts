@@ -56,6 +56,7 @@ import { applyServiceHome, homeIntentForArtifact } from "./home.ts";
 import { withLocalCaTrust } from "./local-ca-trust.ts";
 import { deriveMountOverlays, prepareServiceMounts, realizeServiceMounts } from "./mounts.ts";
 import { encodeServicePlan } from "./plan-decode.ts";
+import { resolveServiceProcessUser } from "./process-user.ts";
 import {
   type ResolvedProjectUser,
   projectUserRenumberStep,
@@ -228,7 +229,14 @@ export const finalizeServices = Effect.fn("AppPlanner.finalizeServices")(functio
     )
       return yield* Effect.fail(projectUserResolution);
     projectUsers.set(name, projectUserResolution);
+    const processUser = resolveServiceProcessUser({
+      cloneLocalUser: entry.cloneLocalUser,
+      composedUser: draft.user,
+      numericCreateSubstitution: projectUserResolution.numericCreateSubstitution,
+      projectUser: projectUserResolution.projectUser,
+    });
     const projectUserFields = {
+      processUser,
       ...(projectUserResolution.projectUser === undefined
         ? {}
         : { projectUser: projectUserResolution.projectUser }),

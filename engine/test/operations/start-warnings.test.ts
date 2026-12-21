@@ -32,6 +32,7 @@ import { byTag, makeHarness, plan, web } from "./start-progress-topology-support
 const lowPortWeb: ServicePlan = makeServicePlanFixture({
   ...web,
   user: "www-data",
+  processUser: { source: "user", user: "www-data" },
   endpoints: [{ kind: "internal", protocol: "http", port: 80 }],
 });
 const worker: ServicePlan = makeServicePlanFixture({

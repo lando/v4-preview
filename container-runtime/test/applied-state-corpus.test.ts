@@ -526,7 +526,10 @@ for (const fixture of additiveCases) {
         ...plan,
         primaryService: "web",
         services: Object.fromEntries(
-          Object.entries(plan.services).map(([name, { primary: _primary, ...rest }]) => [name, rest]),
+          Object.entries(plan.services).map(([name, { primary: _primary, ...rest }]) => [
+            name,
+            { ...rest, processUser: { source: "image" } },
+          ]),
         ),
       });
       expect(envelope.data).toEqual(

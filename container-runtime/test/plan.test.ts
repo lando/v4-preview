@@ -42,6 +42,7 @@ const plan = {
 const service = {
   name: "web",
   environment: { FOO: "bar", BAZ: "qux" },
+  processUser: { source: "image" },
   artifact: { kind: "ref", ref: "nginx:latest" },
   command: "echo hi",
   entrypoint: "docker-entrypoint.sh",
@@ -720,12 +721,24 @@ describe("container plan helpers", () => {
   });
 
   test("passes the planned runtime user through to the create body", () => {
-    expect(Result.getOrThrow(containerCreateBodyFragment(plan, { ...service, user: "root" }))).toMatchObject({
-      User: "root",
-    });
-    expect(Result.getOrThrow(containerCreateBodyFragment(plan, { ...service, user: "" }))).not.toHaveProperty(
-      "User",
-    );
+    expect(
+      Result.getOrThrow(
+        containerCreateBodyFragment(plan, {
+          ...service,
+          user: "root",
+          processUser: { source: "user", user: "root" },
+        }),
+      ),
+    ).toMatchObject({ User: "root" });
+    expect(
+      Result.getOrThrow(
+        containerCreateBodyFragment(plan, {
+          ...service,
+          user: "",
+          processUser: { source: "image" },
+        }),
+      ),
+    ).not.toHaveProperty("User");
     expect(Result.getOrThrow(containerCreateBodyFragment(plan, service))).not.toHaveProperty("User");
   });
 

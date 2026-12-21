@@ -20,6 +20,7 @@ const plan: Pick<AppPlan, "services"> = {
         type: "generic",
         provider: ProviderId.make("test"),
         environment: {},
+        processUser: { source: "image" as const },
         mounts: [],
         endpoints: [{ kind: "internal", protocol: "http", port: 80 }],
         routes: [],
