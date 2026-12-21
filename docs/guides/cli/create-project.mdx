@@ -106,6 +106,8 @@ When creating files in a terminal, Lando asks whether to open your configured ed
 
 The steps below list the questions, preview the files and write them. The last command lists every `lando create` option, including the ones the Git sections use.
 
+When telemetry is enabled, Lando records the source category and outcome of an attempt to write template files. The event can include the ID of a known bundled template, but never the template location, destination, answers, or file contents. Previewing, describing, or validating a template does not record an attempt. See the [telemetry inventory](../../telemetry/events.md#template-completion) for the fields and how to opt out.
+
 If `lando create ./starter my-site` reports that Lando recorded a pending file update for the path, the update may have written files. The same check runs with `--dry-run`. Leave the destination and Lando's private state in place and choose another empty directory to continue.
 
 <Guide>
