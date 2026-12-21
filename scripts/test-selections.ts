@@ -458,7 +458,10 @@ export const TEST_SELECTIONS = [
     id: "nightly-provider-e2e",
     paths: ["core/test/live/", "plugins/service-lando/test/service-identity.live.integration.test.ts"],
     ignore: separatelySelectedLiveTests,
-    jobs: [{ workflow: "nightly.yml", job: "provider-lando-e2e-linux-x64" }],
+    jobs: ["linux-x64", "linux-arm64"].map((platform) => ({
+      workflow: "nightly.yml",
+      job: `provider-lando-e2e-${platform}`,
+    })),
     needs: "Live managed Podman and compiled CLI",
   },
   {

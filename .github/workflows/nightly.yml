@@ -627,6 +627,100 @@ jobs:
         with:
           job-index: ${{ strategy.job-index }}
 
+  provider-lando-e2e-linux-arm64:
+    if: ${{ github.repository == 'lando/v4-preview' && github.event_name == 'schedule' && github.ref == 'refs/heads/main' && github.ref_protected && vars.LANDO_NIGHTLY_LINUX_ARM64_E2E == '1' }}
+    needs: [container-helper, runtime-bundle-linux-arm64]
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 45
+    env:
+      LANDO_CONFIG__default_provider_id: lando
+      LANDO_SCENARIO_E2E_BINARY: ${{ github.workspace }}/dist/lando
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup-ci
+        with:
+          isolate-roots: 'true'
+          codegen: 'true'
+          container-helper: 'true'
+          compile-target: bun-linux-arm64
+          compile-outfile: dist/lando
+      - name: Verify native Linux arm64 runner
+        run: test "$(uname -s)/$(uname -m)" = Linux/aarch64
+      - uses: ./.github/actions/setup-linux-provider
+        with:
+          bundle-mode: artifact
+          bundle-platform: linux-arm64
+          setup-lando: 'true'
+          verify-socket: 'true'
+          run-doctor: 'true'
+      - name: Run live integration suites
+        env:
+          NO_COLOR: "1"
+        run: |
+          set -o pipefail
+          bun run test:selection nightly-provider-e2e 2>&1 | tee "$RUNNER_TEMP/nightly-provider-e2e.log"
+          grep -E '^[[:space:]]*[1-9][0-9]* pass[[:space:]]*$' "$RUNNER_TEMP/nightly-provider-e2e.log"
+      - name: Stop the managed runtime
+        if: always()
+        run: |
+          if test -x dist/lando; then dist/lando poweroff; fi
+      - name: Upload test results
+        if: ${{ !cancelled() }}
+        uses: ./.github/actions/upload-test-results
+        with:
+          job-index: ${{ strategy.job-index }}
+
+  remaining-guide-e2e-linux-arm64:
+    if: ${{ github.repository == 'lando/v4-preview' && github.event_name == 'schedule' && github.ref == 'refs/heads/main' && github.ref_protected && vars.LANDO_NIGHTLY_LINUX_ARM64_E2E == '1' }}
+    needs: [container-helper, runtime-bundle-linux-arm64]
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        shard: [1, 2, 3, 4]
+    env:
+      LANDO_CONFIG__default_provider_id: lando
+      LANDO_SCENARIO_E2E_BINARY: ${{ github.workspace }}/dist/lando
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup-ci
+        with:
+          isolate-roots: 'true'
+          codegen: 'true'
+          container-helper: 'true'
+          compile-target: bun-linux-arm64
+          compile-outfile: dist/lando
+      - name: Verify native Linux arm64 runner
+        run: test "$(uname -s)/$(uname -m)" = Linux/aarch64
+      - uses: ./.github/actions/setup-linux-provider
+        with:
+          bundle-mode: artifact
+          bundle-platform: linux-arm64
+          setup-lando: 'true'
+          verify-socket: 'true'
+          run-doctor: 'true'
+      - name: Run generated guide e2e
+        env:
+          GUIDE_SHARD: ${{ matrix.shard }}
+          LANDO_GUIDE_E2E: "1"
+          LANDO_GUIDE_SCENARIO_LIVE_OUTPUT: "1"
+        run: |
+          ca_root="$("$LANDO_USER_DATA_ROOT/bin/mkcert" -CAROOT)"
+          test -n "$ca_root"
+          test -s "$ca_root/rootCA.pem"
+          LANDO_SCHEDULED_GUIDE_SMOKE_CA="$ca_root/rootCA.pem" bun run scripts/test-reporters/run-guide-scenarios.ts --scheduled-e2e --exclude-browser-e2e --shard="$GUIDE_SHARD/4"
+      - name: Stop the managed runtime
+        if: always()
+        run: |
+          if test -x dist/lando; then dist/lando poweroff; fi
+      - name: Upload test results
+        if: ${{ !cancelled() }}
+        uses: ./.github/actions/upload-test-results
+        with:
+          job-index: ${{ strategy.job-index }}
+
   source-store-acceptance-linux-x64:
     needs: [container-helper]
     runs-on: ubuntu-26.04
@@ -780,7 +874,7 @@ jobs:
           retention-days: 14
 
   report-failure:
-    needs: [container-helper, runtime-bundle-linux-x64, runtime-bundle-linux-arm64, runtime-bundle-reproducibility-linux-x64, runtime-bundle-reproducibility-linux-arm64, file-sync-contract-linux-x64, file-sync-contract-darwin-arm64, file-sync-contract-darwin-x64, file-sync-contract-windows-x64, provider-lando-e2e-linux-x64, service-listeners-linux-x64, service-listener-matrix-linux-x64, published-manifest-setup-linux-x64, mysql-arm-client-linux-arm64, browser-guides-e2e-linux-arm64, source-store-acceptance-linux-x64, source-store-acceptance-darwin-arm64, source-store-acceptance-windows-x64, nightly-tier-unit-tests-linux-x64, runtime-bundle-manifest-live, distribution-rehearsal-linux-x64]
+    needs: [container-helper, runtime-bundle-linux-x64, runtime-bundle-linux-arm64, runtime-bundle-reproducibility-linux-x64, runtime-bundle-reproducibility-linux-arm64, file-sync-contract-linux-x64, file-sync-contract-darwin-arm64, file-sync-contract-darwin-x64, file-sync-contract-windows-x64, provider-lando-e2e-linux-x64, service-listeners-linux-x64, service-listener-matrix-linux-x64, published-manifest-setup-linux-x64, mysql-arm-client-linux-arm64, browser-guides-e2e-linux-arm64, provider-lando-e2e-linux-arm64, remaining-guide-e2e-linux-arm64, source-store-acceptance-linux-x64, source-store-acceptance-darwin-arm64, source-store-acceptance-windows-x64, nightly-tier-unit-tests-linux-x64, runtime-bundle-manifest-live, distribution-rehearsal-linux-x64]
     if: ${{ !cancelled() && github.event_name == 'schedule' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -797,6 +891,13 @@ jobs:
       HEAD_SHA: ${{ github.sha }}
       NEEDS_JSON: ${{ toJSON(needs) }}
     steps:
+      - name: Record disabled arm64 coverage
+        env:
+          LINUX_ARM64_E2E: ${{ vars.LANDO_NIGHTLY_LINUX_ARM64_E2E }}
+        run: |
+          if test "$LINUX_ARM64_E2E" != 1; then
+            echo 'Additional Linux arm64 e2e coverage was not run (opt-in disabled).' >> "$GITHUB_STEP_SUMMARY"
+          fi
       - name: Report automation failure
         run: |
           set -euo pipefail

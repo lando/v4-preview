@@ -18,7 +18,128 @@ import {
   guideScenarioTestArgs,
   isSmokeE2eScenario,
   liveOutputEnabled,
+  verifyScheduledGuideReport,
 } from "./run-guide-scenarios.ts";
+
+test("scheduled e2e shards cover the generated inventory once while reusing the arm64 browser job", async () => {
+  const root = await mkdtemp(join(tmpdir(), "lando-scheduled-e2e-"));
+  const directory = "test/scenarios/generated/guides";
+  const browsers = ["node-cypress", "node-playwright", "desktop"];
+  const rest = ["bun-shell-scripts", "node-cypress-extra", "php", "python"];
+  const env = { LANDO_GUIDE_E2E: "1" };
+  try {
+    await writeFile(join(root, GUIDE_E2E_TIMINGS_FILE), JSON.stringify({ version: 1, files: {} }));
+    for (const id of [...browsers, ...rest]) {
+      const guide = join(root, directory, id);
+      await mkdir(guide, { recursive: true });
+      await writeFile(join(guide, "live.test.ts"), "// @generated\n// @layer: e2e\n\n");
+      await writeFile(join(guide, "scenario.test.ts"), "// @generated\n// @guide: test\n\n");
+    }
+    const all = await expandGuideSelection(["--scheduled-e2e"], root, env);
+    expect(all.filter((arg) => arg.startsWith("./")).sort()).toEqual(
+      [...browsers, ...rest].map((id) => `./${directory}/${id}/live.test.ts`).sort(),
+    );
+    const shards = await Promise.all(
+      [1, 2, 3, 4].map((index) =>
+        expandGuideSelection(["--scheduled-e2e", "--exclude-browser-e2e", `--shard=${index}/4`], root, env),
+      ),
+    );
+    expect(
+      shards
+        .flat()
+        .filter((arg) => arg.startsWith("./"))
+        .sort(),
+    ).toEqual(rest.sort().map((id) => `./${directory}/${id}/live.test.ts`));
+    await expect(expandGuideSelection(["--scheduled-e2e"], root, {})).rejects.toThrow("LANDO_GUIDE_E2E=1");
+    await expect(
+      expandGuideSelection(["--scheduled-e2e", "--exclude-browser-e2e", "--shard=1/5"], root, env),
+    ).rejects.toThrow("found 4 files for 5 shards");
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("nightly arm64 shards and the actual browser job partition the generated e2e inventory", async () => {
+  const root = join(import.meta.dir, "../..");
+  const workflow = Schema.decodeUnknownSync(
+    Schema.Struct({
+      jobs: Schema.Struct({
+        "browser-guides-e2e-linux-arm64": Schema.Struct({
+          steps: Schema.Array(Schema.Struct({ run: Schema.optional(Schema.String) })),
+        }),
+        "remaining-guide-e2e-linux-arm64": Schema.Struct({
+          strategy: Schema.Struct({ matrix: Schema.Struct({ shard: Schema.Array(Schema.Number) }) }),
+        }),
+      }),
+    }),
+  )(Bun.YAML.parse(await Bun.file(join(root, ".github/workflows/nightly.yml")).text()));
+  const job = workflow.jobs["browser-guides-e2e-linux-arm64"];
+  const command = job.steps.find(({ run }) => run?.includes("run-guide-scenarios.ts"))?.run ?? "";
+  expect(command).toContain('--test-name-pattern="\\[e2e\\]"');
+  const browserDirs = command.match(/test\/scenarios\/generated\/guides\/[a-z0-9-]+/gu) ?? [];
+  expect(browserDirs).toHaveLength(3);
+  const env = { LANDO_GUIDE_E2E: "1" };
+  const files = (args: readonly string[]) =>
+    args.filter((arg) => arg.startsWith("./")).map((arg) => arg.slice(2));
+  const inventory = files(await expandGuideSelection(["--scheduled-e2e"], root, env));
+  const browser = inventory.filter((file) =>
+    browserDirs.some((directory) => file.startsWith(`${directory}/`)),
+  );
+  expect(browserDirs.every((directory) => browser.some((file) => file.startsWith(`${directory}/`)))).toBe(
+    true,
+  );
+  const indices = workflow.jobs["remaining-guide-e2e-linux-arm64"].strategy.matrix.shard;
+  const legs = await Promise.all(
+    indices.map(async (index) =>
+      files(
+        await expandGuideSelection(
+          ["--scheduled-e2e", "--exclude-browser-e2e", `--shard=${index}/${indices.length}`],
+          root,
+          env,
+        ),
+      ),
+    ),
+  );
+  expect(legs.every((leg) => leg.length > 0)).toBe(true);
+  expect([...legs.flat(), ...browser].sort()).toEqual([...inventory].sort());
+});
+
+test("scheduled guide JUnit distinguishes pass, authored skip, platform skip, and missing evidence", async () => {
+  const root = await mkdtemp(join(tmpdir(), "lando-scheduled-guide-proof-"));
+  const files = [
+    "pass.test.ts",
+    "authored.test.ts",
+    "platform.test.ts",
+    "unexpected.test.ts",
+    "missing.test.ts",
+  ];
+  try {
+    await Promise.all(
+      files.map((file) =>
+        writeFile(
+          join(root, file),
+          file.startsWith("authored")
+            ? "// @variant-skip: authored fixture\n\n"
+            : file.startsWith("platform")
+              ? "// @platforms: darwin\n\n"
+              : "// @layer: e2e\n\n",
+        ),
+      ),
+    );
+    const report = `<testsuites>
+      <testcase file="pass.test.ts" name="pass [e2e]"/>
+      <testcase file="authored.test.ts" name="authored [e2e]"><skipped/></testcase>
+      <testcase file="platform.test.ts" name="platform [e2e]"><skipped/></testcase>
+      <testcase file="unexpected.test.ts" name="unexpected [e2e]"><skipped/></testcase>
+    </testsuites>`;
+    expect(await verifyScheduledGuideReport(files, report, root, "linux")).toEqual({
+      passed: 1,
+      incomplete: ["unexpected.test.ts", "missing.test.ts"],
+    });
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
 
 test("guide scenarios use CPU-sized isolated workers and preserve a caller's test concurrency", () => {
   expect(guideScenarioTestArgs(["generated.test.ts"], {}, 4)).toEqual([

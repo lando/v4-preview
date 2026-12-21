@@ -1,8 +1,12 @@
 #!/usr/bin/env bun
+import { rm } from "node:fs/promises";
 import { availableParallelism } from "node:os";
-import { join } from "node:path";
+import { isAbsolute, join, relative } from "node:path";
+import { resolveHostGuidePlatform } from "../build-guide-scenarios.ts";
 import { MissingLiveTestBinaryError, type TrackTestChild, runWithLiveTestRoots } from "../live-test-roots.ts";
 import { withRunnerOwnedTestRoots } from "../test-preload-roots.ts";
+import { TEST_RESULTS_DIR_ENV, parseJUnitReport, testResultsFlags } from "../test-results.ts";
+import { GUIDE_E2E_TIMINGS_FILE, parseTestTimings, planTimedShards } from "../test-timing-data.ts";
 import {
   type ExpandGuideSelectionOptions,
   INCLUDE_CHANGED_FLAG,
@@ -23,6 +27,10 @@ export const liveOutputEnabled = (env: Readonly<Record<string, string | undefine
 
 export const SMOKE_E2E_FLAG = "--smoke-e2e";
 const NON_LIVE_FLAG = "--non-live";
+const SCHEDULED_E2E_FLAG = "--scheduled-e2e";
+const EXCLUDE_BROWSER_E2E_FLAG = "--exclude-browser-e2e";
+const separatelyScheduledBrowserGuides = new Set(["node-cypress", "node-playwright", "desktop"]);
+const scheduledCaSmoke = `${GENERATED_GUIDES}/bun-shell-scripts/smoke-published-url.test.ts`;
 const SMOKE_E2E_TEST_NAME_PATTERN = "--test-name-pattern=@smoke.*\\[e2e\\]";
 const E2E_TEST_NAME_PATTERN = "--test-name-pattern=\\[e2e\\]";
 
@@ -84,6 +92,40 @@ export const expandGuideSelection = async (
   env: Readonly<Record<string, string | undefined>> = process.env,
   options: ExpandGuideSelectionOptions = {},
 ): Promise<ReadonlyArray<string>> => {
+  const scheduledE2e = args.includes(SCHEDULED_E2E_FLAG);
+  const excludeBrowserE2e = args.includes(EXCLUDE_BROWSER_E2E_FLAG);
+  if (excludeBrowserE2e && !scheduledE2e) {
+    throw new Error(`${EXCLUDE_BROWSER_E2E_FLAG} requires ${SCHEDULED_E2E_FLAG}.`);
+  }
+  if (scheduledE2e) {
+    const { shard, rest } = takeShard(args, SCHEDULED_E2E_FLAG);
+    const expectedArgs = excludeBrowserE2e ? 2 : 1;
+    if (rest.length !== expectedArgs || env.LANDO_GUIDE_E2E !== "1") {
+      throw new Error(
+        `${SCHEDULED_E2E_FLAG} requires LANDO_GUIDE_E2E=1 and accepts only --shard and ${EXCLUDE_BROWSER_E2E_FLAG}.`,
+      );
+    }
+    const allFiles = await collectScenarioFiles(root, hasExplicitE2eLayer);
+    const files = excludeBrowserE2e
+      ? allFiles.filter(
+          (file) =>
+            !separatelyScheduledBrowserGuides.has(
+              file.slice(GENERATED_GUIDES.length + 1).split("/")[0] ?? "",
+            ),
+        )
+      : allFiles;
+    if (files.length < (shard?.count ?? 1)) {
+      throw new Error(
+        `${SCHEDULED_E2E_FLAG} found ${files.length} files for ${shard?.count ?? 1} shards; regenerate guides or lower the shard count.`,
+      );
+    }
+    if (shard === undefined) return [...asPathArgs(files), E2E_TEST_NAME_PATTERN];
+    const timingPath = join(root, GUIDE_E2E_TIMINGS_FILE);
+    const timings = parseTestTimings(await Bun.file(timingPath).json(), timingPath);
+    const selected = planTimedShards(files, shard.count, timings)[shard.index - 1];
+    if (selected === undefined) throw new Error(`Missing scheduled shard ${shard.index}/${shard.count}.`);
+    return [...asPathArgs(selected.files), E2E_TEST_NAME_PATTERN];
+  }
   const nonLive = args.includes(NON_LIVE_FLAG);
   const smokeE2e = args.includes(SMOKE_E2E_FLAG);
   const includeChanged = args.includes(INCLUDE_CHANGED_FLAG);
@@ -221,10 +263,16 @@ const runTests = async (
   args: readonly string[],
   env: Readonly<Record<string, string | undefined>>,
   track: TrackTestChild,
+  resultsOwner?: string,
 ): Promise<number> => {
   const live = liveOutputEnabled(env);
   const proc = Bun.spawn({
-    cmd: [process.execPath, "test", ...guideScenarioTestArgs(args, env)],
+    cmd: [
+      process.execPath,
+      "test",
+      ...(resultsOwner === undefined ? [] : testResultsFlags(resultsOwner, env)),
+      ...guideScenarioTestArgs(args, env),
+    ],
     cwd: process.cwd(),
     env,
     stdout: "pipe",
@@ -263,9 +311,97 @@ const runTests = async (
   }
 };
 
+const runScheduledGuideE2e = async (
+  args: readonly string[],
+  env: Readonly<Record<string, string | undefined>>,
+  track: TrackTestChild,
+): Promise<number> => {
+  const resultsDir = env[TEST_RESULTS_DIR_ENV];
+  if (!resultsDir)
+    throw new Error(`${SCHEDULED_E2E_FLAG} requires ${TEST_RESULTS_DIR_ENV} for per-file evidence.`);
+  const files = args.filter((arg) => arg.startsWith("./")).map((arg) => arg.slice(2));
+  const hasSmoke = files.includes(scheduledCaSmoke);
+  const batches = [
+    { owner: "scheduled-guide-e2e", files: files.filter((file) => file !== scheduledCaSmoke), env },
+    { owner: "scheduled-guide-e2e-ca-smoke", files: hasSmoke ? [scheduledCaSmoke] : [], env },
+  ];
+  let passed = 0;
+  let failed = false;
+  for (const batch of batches) {
+    if (batch.files.length === 0) continue;
+    const ca = env.LANDO_SCHEDULED_GUIDE_SMOKE_CA;
+    const smoke = batch.owner === "scheduled-guide-e2e-ca-smoke";
+    if (smoke && (!ca || !(await Bun.file(ca).exists()))) {
+      console.error("Bun Shell smoke needs LANDO_SCHEDULED_GUIDE_SMOKE_CA pointing to the run's CA PEM.");
+      failed = true;
+      continue;
+    }
+    const reportPath = join(resultsDir, `${batch.owner}.xml`);
+    await rm(reportPath, { force: true });
+    const { LANDO_SCHEDULED_GUIDE_SMOKE_CA: _smokeCa, ...childBaseEnv } = env;
+    const childEnv = smoke ? { ...childBaseEnv, CURL_CA_BUNDLE: ca } : childBaseEnv;
+    const code = await runTests(
+      [...asPathArgs(batch.files), E2E_TEST_NAME_PATTERN],
+      childEnv,
+      track,
+      batch.owner,
+    );
+    const report = Bun.file(reportPath);
+    if (!(await report.exists())) {
+      console.error(`Missing scheduled guide JUnit report ${reportPath}`);
+      failed = true;
+      continue;
+    }
+    const evidence = await verifyScheduledGuideReport(batch.files, await report.text());
+    passed += evidence.passed;
+    failed ||= code !== 0 || evidence.incomplete.length > 0;
+  }
+  if (passed === 0) console.error("Scheduled guide e2e did not report a passing file.");
+  return failed || passed === 0 ? 1 : 0;
+};
+
+export const verifyScheduledGuideReport = async (
+  files: readonly string[],
+  report: string,
+  root = process.cwd(),
+  platform = resolveHostGuidePlatform(),
+): Promise<{ readonly passed: number; readonly incomplete: readonly string[] }> => {
+  const byFile = Map.groupBy(parseJUnitReport(report), ({ file }) =>
+    isAbsolute(file) ? relative(root, file).replaceAll("\\", "/") : file,
+  );
+  const incomplete = [...byFile.keys()].filter((file) => !files.includes(file));
+  let passed = 0;
+  for (const file of files) {
+    const entries = byFile.get(file) ?? [];
+    if (entries.length === 1 && entries[0]?.status === "pass" && entries[0].name.includes(" [e2e]")) {
+      passed++;
+      continue;
+    }
+    const prefix = await Bun.file(join(root, file)).slice(0, 2048).text();
+    const header = prefix.split(/\r?\n\r?\n/u, 1)[0] ?? "";
+    const platforms = /^\/\/ @platforms: (.+)$/mu.exec(header)?.[1]?.trim().split(",") ?? [];
+    const authoredSkip = /^\/\/ @(?:skip|variant-skip): .+$/mu.test(header);
+    const platformSkip = platforms.length > 0 && !platforms.includes(platform);
+    if (
+      entries.length === 1 &&
+      entries[0]?.status === "skip" &&
+      entries[0].name.includes(" [e2e]") &&
+      (authoredSkip || platformSkip)
+    ) {
+      console.log(`Scheduled guide skip (${authoredSkip ? "authored" : platform}): ${file}`);
+    } else {
+      incomplete.push(file);
+    }
+  }
+  for (const file of incomplete) console.error(`Incomplete scheduled guide evidence: ${file}`);
+  return { passed, incomplete };
+};
+
 const main = async (): Promise<never> => {
   const cwd = process.cwd();
-  const args = await expandGuideSelection(Bun.argv.slice(2), cwd, process.env, {
+  const requested = Bun.argv.slice(2);
+  const scheduled = requested.includes(SCHEDULED_E2E_FLAG);
+  const args = await expandGuideSelection(requested, cwd, process.env, {
     onNotice: (line) => {
       process.stdout.write(`${line}\n`);
     },
@@ -274,7 +410,9 @@ const main = async (): Promise<never> => {
   let exitCode = 1;
   try {
     exitCode = await withRunnerOwnedTestRoots({ env: process.env, live }, (env) =>
-      runWithLiveTestRoots({ live, cwd, env }, (childEnv, track) => runTests(args, childEnv, track)),
+      runWithLiveTestRoots({ live, cwd, env }, (childEnv, track) =>
+        scheduled ? runScheduledGuideE2e(args, childEnv, track) : runTests(args, childEnv, track),
+      ),
     );
   } catch (error) {
     if (!(error instanceof MissingLiveTestBinaryError)) throw error;

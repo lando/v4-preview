@@ -1142,6 +1142,10 @@ The `browser-guides-e2e-linux-arm64` job runs the `[e2e]` scenarios of the `node
 LANDO_GUIDE_E2E=1 LANDO_SCENARIO_E2E_BINARY="$PWD/core/dist/lando" bun run scripts/test-reporters/run-guide-scenarios.ts test/scenarios/generated/guides/node-cypress test/scenarios/generated/guides/node-playwright test/scenarios/generated/guides/desktop --max-concurrency=1 --test-name-pattern="\[e2e\]"
 ```
 
+Nightly Linux arm64 has two extra jobs behind `LANDO_NIGHTLY_LINUX_ARM64_E2E=1`. They run only on scheduled runs from protected upstream `main`. One job runs the managed CLI suite; the other runs four guide shards and excludes the three guides already covered by the browser job above. The five jobs have 45-minute timeouts, for a combined maximum of 225 hosted runner-minutes per enabled night. This is a limit, not a measured runtime.
+
+The additional coverage is off by default. It has not yet been verified on a hosted arm64 run. Nightly macOS arm64 and weekly Podman Desktop coverage are unchanged.
+
 On scheduled runs on `main`, the `report-failure` job in `nightly.yml` waits for every other job and reports any result other than `success` or `skipped`, even when other dependencies were skipped. It lists a timeout as `(timed out or cancelled)` and a lost runner as `(abandoned)`. It files nothing if no job failed, the whole run was cancelled, the run was dispatched manually, or it ran on another branch.
 
 The reporter searches open issues for the exact title `nightly automation failure`, comments on the oldest match, and creates an issue assigned to `AaronFeledy` only when none is open. A scheduled run where every job passes closes the open issue, unless a newer scheduled run has already failed. The issue or comment names the failed jobs, links the workflow run, and quotes the failing step's last log lines for up to five failed jobs. Only the reporter receives `issues: write` (with `actions: read` to read those logs); the workflow keeps `contents: read`.

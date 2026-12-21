@@ -163,6 +163,16 @@ describe("workflow job-level env contexts", () => {
     ]);
   });
 
+  test.each([
+    ["nightly.yml", "provider-lando-e2e-linux-arm64", "LANDO_NIGHTLY_LINUX_ARM64_E2E"],
+    ["nightly.yml", "remaining-guide-e2e-linux-arm64", "LANDO_NIGHTLY_LINUX_ARM64_E2E"],
+  ])("%s %s only selects an opted-in scheduled main run", async (file, job, variable) => {
+    const workflow = Bun.YAML.parse(await Bun.file(resolve(workflowsDir, file)).text()) as Workflow;
+    expect(workflow.jobs?.[job]?.if).toBe(
+      `\${{ github.repository == 'lando/v4-preview' && github.event_name == 'schedule' && github.ref == 'refs/heads/main' && github.ref_protected && vars.${variable} == '1' }}`,
+    );
+  });
+
   test("pins every third-party action to a commit SHA and resolves every local action/workflow reference", async () => {
     const files: string[] = [];
     for (const pattern of [".github/workflows/*.yml", ".github/actions/*/action.yml"]) {

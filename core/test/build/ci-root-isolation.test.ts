@@ -45,6 +45,8 @@ test.each([
   { workflow: "nightly.yml", job: "published-manifest-setup-linux-x64" },
   { workflow: "nightly.yml", job: "mysql-arm-client-linux-arm64" },
   { workflow: "nightly.yml", job: "browser-guides-e2e-linux-arm64" },
+  { workflow: "nightly.yml", job: "remaining-guide-e2e-linux-arm64" },
+  { workflow: "nightly.yml", job: "provider-lando-e2e-linux-arm64" },
   { workflow: "nightly.yml", job: "file-sync-contract-linux-x64" },
   { workflow: "provider-matrix.yml", job: "provider-contracts" },
 ])(
