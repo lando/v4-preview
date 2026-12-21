@@ -6,6 +6,7 @@ import {
   quoteMysqlIdentifier,
   quotePostgresIdentifier,
 } from "@lando/sdk/database-creds";
+import { type DumpAdjuster, makeMysqlDumpAdjuster } from "./dump-adjustments.ts";
 // allow: SIZE_OK — Declarative family switches keep client commands and dump policies together; streaming mechanics live in separate modules.
 import {
   type DumpCompletenessRule,
@@ -38,29 +39,29 @@ export const dumpCompleteness = (family: SqlFamily): DumpCompletenessRule | unde
   }
 };
 
-/**
- * Whether an import drops the sandbox line `mariadb-dump` writes first (see `dump-sandbox.ts`). No
- * MySQL client reads it. MariaDB clients gained `--sandbox` in the release that added the line's `\-`
- * command, so the probe exits 0 only for a client that reads the line.
- */
-export const sandboxLineCheck = (
-  family: SqlFamily,
-):
-  | { readonly _tag: "known"; readonly strip: boolean }
-  | { readonly _tag: "probe"; readonly command: ReadonlyArray<string> } => {
+/** What an import changes in the target family's dumps; see `dump-adjustments.ts`. */
+export const dumpAdjuster = (family: SqlFamily): (() => DumpAdjuster) | undefined => {
   switch (family) {
     case "mysql":
-      return { _tag: "known", strip: true };
     case "mariadb":
-      return { _tag: "probe", command: mysqlFamilyToolArgv(family, "client", ["--sandbox", "--version"]) };
+      return makeMysqlDumpAdjuster;
     case "postgres":
     case "mongodb":
     case "mssql":
-      return { _tag: "known", strip: false };
+      return undefined;
     default:
       return assertNever(family);
   }
 };
+
+/**
+ * Import clients refuse the client commands a dump could use to reach the container (`\!`,
+ * `source`, `tee`, `pager`). `--loose-` makes a client too old for an option warn and go on.
+ */
+const IMPORT_CLIENT_RESTRICTIONS = {
+  mysql: ["--loose-system-command=OFF", "--loose-commands=OFF"],
+  mariadb: ["--loose-sandbox"],
+} as const satisfies Record<MysqlFamily, ReadonlyArray<string>>;
 
 export type SqlCommandCreds = {
   readonly user: string;
@@ -202,7 +203,7 @@ export const loadCommand = (
   switch (family) {
     case "mysql":
     case "mariadb":
-      return mysqlClient(family, creds, ["--", creds.database]);
+      return mysqlClient(family, creds, [...IMPORT_CLIENT_RESTRICTIONS[family], "--", creds.database]);
     case "postgres":
       return postgresClient(creds, []);
     case "mongodb":

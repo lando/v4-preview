@@ -9,14 +9,32 @@ import {
 } from "@lando/sdk/ui";
 import { Effect } from "effect";
 
-import type { DbCommandResult } from "../schemas.ts";
+import type { DbCommandResult, DumpAdjustment } from "../schemas.ts";
 
-/** Names the snapshot a restore used and the undo point an import, reset, or restore saved. */
+const counted = (count: number, one: string, many: string): string => `${count} ${count === 1 ? one : many}`;
+
+const adjustmentNote = ({ kind, count }: DumpAdjustment): string => {
+  switch (kind) {
+    case "sandbox-line":
+      return "Removed the MariaDB sandbox line; the client refuses client commands through its own option instead.";
+    case "definer":
+      return `Removed ${counted(count, "DEFINER clause", "DEFINER clauses")}; the affected objects belong to the database user Lando imports as.`;
+    case "replication":
+      return `Removed ${counted(count, "replication statement", "replication statements")} (SQL_LOG_BIN, GTID_PURGED) that need administrator rights.`;
+  }
+};
+
+/**
+ * Names the snapshot a restore used, the undo point an import, reset, or restore saved, and what
+ * Lando changed in an imported or seeded dump.
+ */
 export const buildRecoveryHintDocument = (result: DbCommandResult): UiDocument | undefined => {
+  const adjustments = result.dumpAdjustments ?? [];
   if (
     result.snapshotId === undefined &&
     result.recoverySnapshotId === undefined &&
-    result.nextStep === undefined
+    result.nextStep === undefined &&
+    adjustments.length === 0
   ) {
     return undefined;
   }
@@ -34,6 +52,7 @@ export const buildRecoveryHintDocument = (result: DbCommandResult): UiDocument |
       tone: "warn",
     });
   }
+  for (const adjustment of adjustments) notes.push(adjustmentNote(adjustment));
   if (result.nextStep !== undefined) {
     notes.push(result.nextStep);
   }
@@ -46,7 +65,9 @@ export const buildRecoveryHintDocument = (result: DbCommandResult): UiDocument |
       ? `Restored snapshot ${result.snapshotId}`
       : result.recoverySnapshotId !== undefined
         ? `Saved recovery snapshot ${result.recoverySnapshotId}`
-        : `Database updated · ${result.service}`;
+        : result.seedStatus === "seeded"
+          ? `Seeded ${result.service}`
+          : `Database updated · ${result.service}`;
   return uiVerdict({
     title,
     tone: result.undoPrerequisite !== undefined || result.databaseLeftStopped === true ? "warn" : "ok",

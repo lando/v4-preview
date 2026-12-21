@@ -29,7 +29,7 @@ import {
   registerSqlLiteralCredentials,
 } from "./environment.ts";
 import { ensureExportDestination } from "./export-destination.ts";
-import { countCommand, dumpCompleteness, sandboxLineCheck } from "./families.ts";
+import { countCommand, dumpAdjuster, dumpCompleteness } from "./families.ts";
 import { confirmOrFail, publishTree } from "./progress.ts";
 import { waitForSqlDatabase } from "./readiness.ts";
 import { runPhysicalOperation, withPhysicalVolumeLock } from "./recovery.ts";
@@ -281,23 +281,6 @@ export const executeDbCommand = Effect.fn("Sql.executeDbCommand")(function* (
 
     const progress = yield* publishTree(deps.publish, `db:${action}`, steps);
 
-    // A client that can't read the sandbox line stops at line 1 with `Unknown command '\-'`.
-    const sandboxCheck = sandboxLineCheck(target.family);
-    const stripSandboxLine =
-      sandboxCheck._tag === "known"
-        ? Effect.succeed(sandboxCheck.strip)
-        : checkedSqlExecution(deps.exec(target.name, sandboxCheck.command), {
-            service: target.name,
-            command: sandboxCheck.command,
-            stdout: "discard",
-          }).pipe(
-            Effect.as(false),
-            // Only a client that rejects `--sandbox` loses the line. A probe that can't run leaves the
-            // dump as written, so a passing glitch never turns sandbox mode off.
-            Effect.catch((error) =>
-              Effect.succeed(error._tag === "SqlCommandFailedError" && error.reason === "exit"),
-            ),
-          );
     // The whole dump is read (stdin, decompression, completeness, digest) after confirmation and
     // before the recovery snapshot, so a bad dump fails without touching the database.
     const prepared = readsDump
@@ -307,7 +290,7 @@ export const executeDbCommand = Effect.fn("Sql.executeDbCommand")(function* (
           stagingDir: deps.stagingDir,
           privateFileAccess: deps.privateFileAccess,
           completeness: dumpCompleteness(target.family),
-          stripSandboxLine: yield* stripSandboxLine,
+          adjuster: dumpAdjuster(target.family),
           ...(dump.stdio?._tag === "stdin" ? { stdin: dump.stdio.stream } : {}),
         })
       : undefined;
@@ -559,6 +542,9 @@ export const executeDbCommand = Effect.fn("Sql.executeDbCommand")(function* (
       ...(seedStatus === undefined ? {} : { seedStatus }),
       ...(transfer?.accelerated === undefined ? {} : { accelerated: transfer.accelerated }),
       ...(transfer?.sizeBytes === undefined ? {} : { sizeBytes: transfer.sizeBytes }),
+      ...(prepared === undefined || prepared.adjustments.length === 0
+        ? {}
+        : { dumpAdjustments: prepared.adjustments }),
     };
   }).pipe(Effect.provideService(SqlEnvironmentSession, session));
 }, withSqlRedaction);

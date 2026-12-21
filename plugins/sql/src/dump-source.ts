@@ -17,8 +17,6 @@ class DumpSourceFailure extends Error {
 export const openDumpSource = Effect.fn("Sql.openDumpSource")(function* (input: {
   readonly file: string;
   readonly stdin?: Stream.Stream<Uint8Array, CommandStdioError>;
-  /** Leading bytes to return as `prefix`; compression detection reads the first 4. */
-  readonly peekBytes?: number;
 }) {
   let producerCause: Cause.Cause<CommandStdioError> | undefined;
   let sourceFailure: DumpReadError | DumpSourceFailure | undefined;
@@ -54,16 +52,15 @@ export const openDumpSource = Effect.fn("Sql.openDumpSource")(function* (input: 
       throw error;
     }
   };
-  const peekBytes = Math.max(4, input.peekBytes ?? 4);
   const opened = yield* Effect.tryPromise({
     try: async () => {
       const pending: Uint8Array[] = [];
       let prefix: Uint8Array = new Uint8Array();
-      while (prefix.byteLength < peekBytes) {
+      while (prefix.byteLength < 4) {
         const next = await read();
         if (next.done) break;
         pending.push(next.value);
-        prefix = collectDumpPrefix(next.value, prefix, peekBytes);
+        prefix = collectDumpPrefix(next.value, prefix);
       }
       const body = new ReadableStream<Uint8Array>({
         pull: async (controller) => {
@@ -78,7 +75,7 @@ export const openDumpSource = Effect.fn("Sql.openDumpSource")(function* (input: 
         },
         cancel: (reason) => reader.cancel(reason),
       });
-      return { compression: detectDumpCompression(prefix), body, prefix };
+      return { compression: detectDumpCompression(prefix), body };
     },
     catch: bridgeFailure,
   }).pipe(
