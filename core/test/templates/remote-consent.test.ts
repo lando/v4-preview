@@ -2,15 +2,20 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { grantTemplateConsent } from "@lando/engine/templates/consent-receipts";
 import { compileTemplateSource } from "@lando/scaffold/template";
 import { sha256Hex } from "@lando/sdk/digest";
+import { InteractionService, StateStore } from "@lando/sdk/services";
+import { makeTestStateStore } from "@lando/state-store/testing";
 import { Effect, Result } from "effect";
 import {
   approvalSummary,
+  authorize,
   remoteConsentScope,
   templateActionFingerprint,
 } from "../../src/cli/templates/consent.ts";
 import type { LoadedTemplate } from "../../src/cli/templates/files.ts";
+import { makeInteractionService } from "../../src/interaction/service.ts";
 import { admitRemote, planRemote } from "./fixtures/remote-plan.ts";
 
 const roots: string[] = [];
@@ -121,4 +126,136 @@ test("summarizes approval without reading saved approvals", async () => {
   expect(approvalSummary(template, undefined)).toEqual(consent);
   const scope = await Effect.runPromise(remoteConsentScope(template, destination, plan));
   expect(approvalSummary(template, scope)).toEqual(consent);
+});
+
+const dyingStateStore = (opened: string[]) =>
+  StateStore.of({
+    open: (spec) =>
+      Effect.sync(() => {
+        opened.push(spec.key);
+      }).pipe(Effect.andThen(Effect.die(new Error("The receipt store must not be opened.")))),
+    withLock: () => Effect.die(new Error("The receipt store must not be opened.")),
+  });
+
+const contextFor = (plan: Plan) => ({
+  template: { id: "demo", version: "1.0.0", title: "Demo" },
+  files: plan.outputs.map(({ path, action }) => ({ path, action })),
+});
+
+test("an exact plan digest approves without opening the receipt store or prompting", async () => {
+  const { template, destination, plan } = await remote();
+  const scope = await Effect.runPromise(remoteConsentScope(template, destination, plan));
+  const digest = `v1:${"a".repeat(64)}`;
+  const opened: string[] = [];
+  const result = await Effect.runPromise(
+    Effect.result(
+      authorize(
+        { kind: "required", scope },
+        { yes: false, trust: false, noPrompt: true, approve: digest, planDigest: digest },
+        contextFor(plan),
+      ).pipe(
+        Effect.provideService(StateStore, dyingStateStore(opened)),
+        Effect.provideService(InteractionService, makeInteractionService()),
+      ),
+    ),
+  );
+  expect(Result.getOrThrow(result)).toBe("approved");
+  expect(opened).toEqual([]);
+});
+
+test("a mismatched plan digest fails plan-changed even with --yes and a matching receipt", async () => {
+  const { template, destination, plan } = await remote();
+  const scope = await Effect.runPromise(remoteConsentScope(template, destination, plan));
+  if (scope.authority.kind !== "resolved") throw new Error("Expected a resolved remote consent scope.");
+  const { service } = makeTestStateStore();
+  await Effect.runPromise(
+    grantTemplateConsent({
+      source: scope.source,
+      target: scope.target,
+      actionFingerprint: scope.authority.fingerprint,
+      hostExposures: scope.actions.hostExposures,
+    }).pipe(Effect.provideService(StateStore, service)),
+  );
+  let opened = 0;
+  const watched = {
+    ...service,
+    open: (spec: Parameters<typeof service.open>[0]) => {
+      opened += 1;
+      return service.open(spec);
+    },
+  };
+  const expected = `v1:${"a".repeat(64)}`;
+  const supplied = `v1:${"b".repeat(64)}`;
+  const result = await Effect.runPromise(
+    Effect.result(
+      authorize(
+        { kind: "required", scope },
+        { yes: true, trust: false, noPrompt: false, approve: supplied, planDigest: expected },
+        contextFor(plan),
+      ).pipe(
+        Effect.provideService(StateStore, watched),
+        Effect.provideService(InteractionService, makeInteractionService()),
+      ),
+    ),
+  );
+  const failure = Result.getOrThrow(Result.flip(result));
+  expect(failure).toMatchObject({
+    _tag: "TemplateConsentRequiredError",
+    reason: "plan-changed",
+    trustReasons: [],
+  });
+  expect(JSON.stringify(failure)).not.toContain(expected);
+  expect(JSON.stringify(failure)).not.toContain(supplied);
+  expect(opened).toBe(0);
+});
+
+test("--approve on an exempt plan says no approval is needed instead of pointing at a digest", async () => {
+  const digest = `v1:${"c".repeat(64)}`;
+  const opened: string[] = [];
+  const result = await Effect.runPromise(
+    Effect.result(
+      authorize(
+        { kind: "exempt" },
+        { yes: true, trust: false, noPrompt: true, approve: digest },
+        { template: { id: "demo", version: "1.0.0", title: "Demo" }, files: [] },
+      ).pipe(
+        Effect.provideService(StateStore, dyingStateStore(opened)),
+        Effect.provideService(InteractionService, makeInteractionService()),
+      ),
+    ),
+  );
+  expect(Result.getOrThrow(Result.flip(result))).toMatchObject({
+    _tag: "TemplateConsentRequiredError",
+    reason: "approve-not-needed",
+    trustReasons: [],
+  });
+  expect(opened).toEqual([]);
+});
+
+test("--approve on a trust-required plan reports trust-required with its reasons", async () => {
+  const { template, destination, plan } = await remote();
+  const scope = await Effect.runPromise(remoteConsentScope(template, destination, plan));
+  const existing = {
+    ...scope,
+    target: { ...scope.target, mode: "add" as const, occupancy: "populated" as const },
+  };
+  const opened: string[] = [];
+  const result = await Effect.runPromise(
+    Effect.result(
+      authorize(
+        { kind: "required", scope: existing },
+        { yes: true, trust: false, noPrompt: true, approve: `v1:${"d".repeat(64)}` },
+        contextFor(plan),
+      ).pipe(
+        Effect.provideService(StateStore, dyingStateStore(opened)),
+        Effect.provideService(InteractionService, makeInteractionService()),
+      ),
+    ),
+  );
+  expect(Result.getOrThrow(Result.flip(result))).toMatchObject({
+    _tag: "TemplateConsentRequiredError",
+    reason: "trust-required",
+    trustReasons: ["existing-project"],
+  });
+  expect(opened).toEqual([]);
 });

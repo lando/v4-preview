@@ -2,7 +2,14 @@ import { describe, expect, test } from "bun:test";
 import { displayWidth, stripAnsi } from "@lando/renderer/console-layout";
 import { createBufferedRendererIO } from "@lando/renderer/io";
 import { renderer as landoRenderer } from "@lando/renderer-lando";
-import { AbsolutePath, AppId, PortNumber, ServiceName, type TemplateDescription } from "@lando/sdk/schema";
+import {
+  AbsolutePath,
+  AppId,
+  PortNumber,
+  ServiceName,
+  type TemplateDescription,
+  type TemplatePlanResult,
+} from "@lando/sdk/schema";
 import { Renderer } from "@lando/sdk/services";
 import { uiCallout, uiDiff, uiDocument, uiKv, uiRows, uiText } from "@lando/sdk/ui";
 import { Effect, Layer, Schema } from "effect";
@@ -31,6 +38,7 @@ import { renderConfigResult } from "../../src/cli/commands/config.ts";
 import { renderConfigKeyDescription } from "../../src/cli/commands/config-key-render.ts";
 import { renderConfigWriteResult } from "../../src/cli/commands/config-write-render.ts";
 import { formatConfigValueYaml } from "../../src/cli/commands/config-yaml.ts";
+import { renderCreateResult } from "../../src/cli/commands/create.ts";
 import { renderDestroyAppResult } from "../../src/cli/commands/destroy.ts";
 import { renderInfoAppResult } from "../../src/cli/commands/info-render.ts";
 import { renderAppsListResult } from "../../src/cli/commands/list.ts";
@@ -1074,6 +1082,62 @@ const surfaces: ReadonlyArray<{
       ) ?? "",
   },
 ];
+
+describe("planned create result approval", () => {
+  const digest = `v1:${"d".repeat(64)}`;
+  const planned = {
+    status: "planned",
+    template: { id: "site", version: "1.0.0", title: "Site", description: "A starter page" },
+    source: {
+      kind: "git",
+      url: "https://example.test/starters.git",
+      commit: "a".repeat(40),
+      subdir: "site",
+    },
+    mode: "new",
+    destination: "/tmp/site",
+    instance: "site",
+    answers: {},
+    files: [
+      {
+        path: "README.md",
+        action: "render",
+        digest: "b".repeat(64),
+        byteLength: 12,
+        mode: "0644",
+        replaced: false,
+      },
+    ],
+    messages: [],
+    steps: [{ id: "files", kind: "files", status: "planned" }],
+    approval: { requirement: "consent", trustReasons: [], items: [{ kind: "files" }], planDigest: digest },
+  } as const satisfies TemplatePlanResult;
+
+  test("shows the exact ready --approve flag on its own unwrapped line at 40 columns", () => {
+    const ctx = ttyCtx(40);
+    const visible = stripAnsi(renderedText(renderCreateResult(planned), ctx) ?? "");
+    expect(visible).toContain(`--approve ${digest}`);
+    expect(visible).not.toContain("[redacted]");
+    expect(visible.split("\n").some((line) => line.trim() === `│ --approve ${digest}`)).toBe(true);
+
+    const plain = renderedText(renderCreateResult(planned), plainNonTtyCtx) ?? "";
+    expect(plain).toContain(`\n--approve ${digest}\n`);
+    expect(plain).not.toContain("[redacted]");
+  });
+
+  test("labels an approved creation with consent approved", () => {
+    const created = {
+      ...planned,
+      status: "created",
+      steps: [{ id: "files", kind: "files", status: "completed" }],
+      consent: "approved",
+      started: false,
+    } as const;
+    const plain = renderedText(renderCreateResult(created), plainNonTtyCtx) ?? "";
+    expect(plain).toContain("Consent: approved");
+    expect(plain).not.toContain("--approve");
+  });
+});
 
 describe("unified open-right pink rail across built-in commands", () => {
   test.each(surfaces)(

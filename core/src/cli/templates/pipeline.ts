@@ -33,6 +33,7 @@ import {
 import { TEMPLATE_LANDOFILE } from "./lando-part";
 import { observeTemplateAcquire, observeTemplatePublication } from "./lifecycle";
 import { planFiles } from "./plan";
+import { templatePlanDigest } from "./plan-digest";
 import { planPluginFiles, publishPluginFiles } from "./plugin";
 import { templateProjectContext } from "./project";
 import {
@@ -209,7 +210,7 @@ export interface TemplatePlanInput {
   readonly picked: boolean;
   readonly answers: Readonly<Record<string, string>>;
   readonly interaction: TemplatePlanInteraction;
-  readonly approval: { readonly yes: boolean; readonly trust: boolean };
+  readonly approval: { readonly yes: boolean; readonly trust: boolean; readonly approve?: string };
   readonly dryRun: boolean;
   readonly exportCheckpoint?: { readonly files: readonly string[]; readonly directories: readonly string[] };
 }
@@ -410,6 +411,7 @@ export const plan = Effect.fn("Template.plan")(function* (acquired: Acquired, in
     ...ordinary,
     children,
   });
+  const approval = approvalSummary(template, requirement.kind === "required" ? requirement.scope : undefined);
   const landofile = outputs.find(({ path }) => path === TEMPLATE_LANDOFILE);
   const landoRoot = fragments[0]?.root ?? (landofile?.landoOrigin === undefined ? undefined : landofile.path);
   const planResult = {
@@ -437,18 +439,36 @@ export const plan = Effect.fn("Template.plan")(function* (acquired: Acquired, in
           },
         }),
   };
+  const planDigest =
+    template.kind === "remote" && requirement.kind === "required" && approval.requirement === "consent"
+      ? templatePlanDigest({
+          provenance: template.provenance.kind,
+          source: requirement.scope.source,
+          target: requirement.scope.target,
+          actions: requirement.scope.actions,
+          files: planResult.files,
+        })
+      : undefined;
   const stepStatus = <S extends string>(active: S) =>
     steps.map(({ id: stepId, kind, active: isActive }) => ({
       id: stepId,
       kind,
       status: isActive ? active : ("skipped" as const),
     }));
+  const plannedApproval: TemplatePlanResult["approval"] =
+    approval.requirement === "consent"
+      ? {
+          ...approval,
+          requirement: "consent",
+          ...(planDigest === undefined ? {} : { planDigest }),
+        }
+      : { ...approval, requirement: approval.requirement };
   const planned: TemplatePlanResult = {
     status: "planned",
     ...planResult,
     messages: messages(false),
     steps: stepStatus("planned" as const),
-    approval: approvalSummary(template, requirement.kind === "required" ? requirement.scope : undefined),
+    approval: plannedApproval,
   };
   const publishAll = Effect.gen(function* () {
     switch (publication.kind) {
@@ -501,6 +521,8 @@ export const plan = Effect.fn("Template.plan")(function* (acquired: Acquired, in
         yes: input.approval.yes,
         trust: input.approval.trust,
         noPrompt: input.interaction.noPrompt,
+        ...(input.approval.approve === undefined ? {} : { approve: input.approval.approve }),
+        ...(planDigest === undefined ? {} : { planDigest }),
       },
       {
         template: { id, version, title },

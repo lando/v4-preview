@@ -6,12 +6,13 @@ export const TemplateConsentVia = Schema.Literals([
   "exempt",
   "stored",
   "yes",
+  "approved",
   "trust",
   "trust-once",
   "review",
 ]).annotate({
   description:
-    "How template approval was satisfied: exempt (bundled or local source), stored receipt, one-time --yes, saved --trust, one-time trust, or interactive review.",
+    "How template approval was satisfied: exempt (bundled or local source), stored receipt, one-time --yes, exact --approve plan digest, saved --trust, one-time trust, or interactive review.",
 });
 export type TemplateConsentVia = typeof TemplateConsentVia.Type;
 
@@ -48,11 +49,7 @@ export const TemplateProvenance = Schema.Union([
 });
 export type TemplateProvenance = typeof TemplateProvenance.Type;
 
-const TemplateApproval = Schema.Struct({
-  requirement: Schema.Literals(["exempt", "consent", "trust"]).annotate({
-    description:
-      "Approval a run needs, computed without reading saved approvals or prompting: exempt (none); consent (--yes, --trust, a matching saved approval, or an accepted terminal review); or trust (an explicit trust decision such as --trust, a matching saved approval, or an accepted terminal review; --yes is not enough).",
-  }),
+const approvalFields = {
   trustReasons: Schema.Array(Schema.String).annotate({
     description: "Why the run needs an explicit trust decision instead of one-time --yes.",
   }),
@@ -61,7 +58,40 @@ const TemplateApproval = Schema.Struct({
       kind: Schema.Literal("files").annotate({ description: "The template writes files." }),
     }).annotate({ description: "One kind of action that approval covers." }),
   ).annotate({ description: "Actions that approval covers. Empty when the template is exempt." }),
+};
+
+const TemplateApproval = Schema.Struct({
+  requirement: Schema.Literals(["exempt", "consent", "trust"]).annotate({
+    description:
+      "Approval a run needs, computed without reading saved approvals or prompting: exempt (none); consent (--yes, --trust, --approve with the plan digest, a matching saved approval, or an accepted terminal review); or trust (an explicit trust decision such as --trust, a matching saved approval, or an accepted terminal review; --yes is not enough).",
+  }),
+  ...approvalFields,
 }).annotate({ description: "What approval a run of this template requires." });
+
+const PlanDigest = Schema.String.check(Schema.isPattern(/^v1:[a-f0-9]{64}$/u)).annotate({
+  description:
+    "Plan digest that identifies this exact plan for --approve. Present only when requirement is consent.",
+});
+
+const PlannedTemplateApproval = Schema.Union([
+  Schema.Struct({
+    requirement: Schema.Literal("consent").annotate({
+      description:
+        "Approval this plan needs: consent (--yes, --trust, --approve with this plan digest, a matching saved approval, or an accepted terminal review).",
+    }),
+    ...approvalFields,
+    planDigest: Schema.optionalKey(PlanDigest),
+  }).annotate({ description: "A planned run that needs consent, with its plan digest." }),
+  Schema.Struct({
+    requirement: Schema.Literals(["exempt", "trust"]).annotate({
+      description:
+        "Approval this plan needs: exempt (none); or trust (an explicit trust decision such as --trust, a matching saved approval, or an accepted terminal review; --yes is not enough). A trust-required plan issues no plan digest.",
+    }),
+    ...approvalFields,
+  }).annotate({ description: "A planned run that needs no consent or an explicit trust decision." }),
+]).annotate({
+  description: "What approval a planned run requires, with its plan digest when consent is required.",
+});
 
 const DescribedTemplateQuestion = TemplateQuestion.mapFields(
   (fields) => ({
@@ -182,7 +212,7 @@ export const TemplatePlanResult = Schema.Struct({
   status: Schema.Literal("planned").annotate({ description: "The run was planned; no files were written." }),
   ...planFields,
   steps: Schema.Array(stepEntry(["planned", "skipped"])).annotate({ description: "Steps in run order." }),
-  approval: TemplateApproval,
+  approval: PlannedTemplateApproval,
 }).annotate({ description: "The files a template run would write." });
 export type TemplatePlanResult = typeof TemplatePlanResult.Type;
 
