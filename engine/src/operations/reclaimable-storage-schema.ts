@@ -20,6 +20,7 @@ export const RuntimeStorageRow = Schema.Struct({
   totalBytes: Schema.optionalKey(Schema.Number),
   sizesPartial: Schema.optionalKey(Schema.Boolean),
   reportOnlyVolumes: Schema.Array(Schema.String),
+  message: Schema.optionalKey(Schema.String),
   approval: Schema.optionalKey(Schema.String),
   approveCommand: Schema.optionalKey(Schema.String),
 });

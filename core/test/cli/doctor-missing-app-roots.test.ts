@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { makeTestDataMover } from "@lando/data-mover/testing";
+import { openArtifactBuildResults } from "@lando/engine/services/build-artifact-results";
 import * as BunFileSystem from "@lando/engine/services/file-system";
 import { makeTestStateStore } from "@lando/engine/testing/state-store";
 import { makeLandoPaths } from "@lando/paths";
@@ -440,13 +441,19 @@ test("reports no orphan findings when the scan finds no labeled resources", asyn
   ).toEqual([]);
 });
 
-const reclaimableRun = (
+const reclaimableRun = async (
   options: {
     readonly runtimeObserved?: boolean;
     readonly inventory?: ReclaimableStorageInventory;
     readonly onInspect?: () => void;
+    readonly corruptBuildIndex?: boolean;
   } = {},
 ) => {
+  const store = makeTestStateStore();
+  if (options.corruptBuildIndex === true) {
+    const bucket = await Effect.runPromise(openArtifactBuildResults(store.service));
+    await Effect.runPromise(store.writeRaw(bucket.path, "not a valid state frame"));
+  }
   const base = makeTestRuntimeProvider();
   const engineIdentity = { fingerprint: "fp", endpoint: "/run/podman.sock" };
   const selected: RuntimeProviderShape = {
@@ -487,7 +494,15 @@ const reclaimableRun = (
   });
   return Effect.runPromise(
     missingAppRootsDoctor((text) => text).pipe(
-      Effect.provide(Layer.mergeAll(baseLayer, Layer.succeed(RuntimeProviderRegistry, reclaimRegistry))),
+      Effect.provide(
+        Layer.mergeAll(
+          fsLayer,
+          pathsLayer,
+          dataMoverLayer,
+          Layer.succeed(StateStore, store.service),
+          Layer.succeed(RuntimeProviderRegistry, reclaimRegistry),
+        ),
+      ),
     ),
   );
 };
@@ -516,6 +531,34 @@ test("reports one reclaimable-runtime-storage warning from a summary inventory",
     command: "lando apps:gc",
   });
   expect(inspections).toBe(1);
+});
+
+test("does not count untagged images when build protections cannot be read", async () => {
+  const checks = await reclaimableRun({
+    corruptBuildIndex: true,
+    inventory: {
+      placement: "verified",
+      engine: { fingerprint: "fp", endpoint: "/run/podman.sock" },
+      counts: { anonymousVolume: 2, danglingImage: 3 },
+      reportOnlyVolumes: ["legacy"],
+      items: [
+        { kind: "anonymous-volume", id: "anon", name: "anon", sizeBytes: 10 },
+        { kind: "untagged-image", id: "leaf", name: "leaf", sizeBytes: 20 },
+      ],
+    },
+  });
+  const reclaimable = checks.filter((check) => check.name === "reclaimable-runtime-storage");
+  expect(reclaimable).toHaveLength(1);
+  expect(reclaimable[0]).toMatchObject({
+    context: {
+      anonymousVolumes: "2",
+      danglingImages: "0",
+      message: expect.stringContaining("Untagged images were not offered"),
+    },
+  });
+  const description = reclaimable[0]?.solutions[0]?.description ?? "";
+  expect(description).toContain("Untagged images were not offered");
+  expect(description).not.toContain("3 untagged images");
 });
 
 test("does not inspect private runtime storage when the runtime was not observed", async () => {

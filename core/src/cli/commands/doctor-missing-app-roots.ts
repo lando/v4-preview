@@ -115,6 +115,7 @@ export const missingAppRootsDoctor = Effect.fnUntraced(function* (redact: (text:
         row.reportOnlyVolumes.length === 0
           ? ""
           : ` Named volumes without Lando's owner label are reported only and kept: ${row.reportOnlyVolumes.join(", ")}.`;
+      const message = row.message === undefined ? "" : ` ${row.message}.`;
       return warnCheck({
         name: "reclaimable-runtime-storage",
         recovery: "manual",
@@ -127,13 +128,14 @@ export const missingAppRootsDoctor = Effect.fnUntraced(function* (redact: (text:
           ...(row.reportOnlyVolumes.length === 0
             ? {}
             : { reportOnlyVolumes: row.reportOnlyVolumes.map(redact) }),
+          ...(row.message === undefined ? {} : { message: redact(row.message) }),
         },
         solutions: [
           {
             kind: "manual",
             command: redact("lando apps:gc"),
             description: redact(
-              `Lando's private managed runtime holds ${parts.join(" and ")} that it can reclaim. Run lando apps:gc to review the items and get an approval command, then run lando apps:gc --prune --approve <token> to remove them.${reportOnly}`,
+              `Lando's private managed runtime holds ${parts.join(" and ")} that it can reclaim. Run lando apps:gc to review the items and get an approval command, then run lando apps:gc --prune --approve <token> to remove them.${reportOnly}${message}`,
             ),
           },
         ],

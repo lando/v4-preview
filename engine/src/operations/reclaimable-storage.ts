@@ -29,6 +29,7 @@ interface ObservedReclaimableStorage {
   readonly provider: ProviderId;
   readonly engine: EngineIdentity;
   readonly inventory: VerifiedInventory;
+  readonly message?: string;
 }
 
 interface FailureFields {
@@ -53,6 +54,18 @@ const runtimeApprovalOf = (input: {
   ]);
   return `v1:${sha256Hex(key).slice(0, 32)}`;
 };
+
+const withoutUntaggedImages = (inventory: VerifiedInventory): VerifiedInventory => {
+  const items = inventory.items;
+  return {
+    ...inventory,
+    counts: { ...inventory.counts, danglingImage: 0 },
+    ...(items === undefined ? {} : { items: items.filter((item) => item.kind === "anonymous-volume") }),
+  };
+};
+
+const unreadableProtectionsMessage = (reason: string): string =>
+  `Untagged images were not offered because Lando could not read its build or snapshot records: ${reason}`;
 
 const filterProtectedInventory = (
   inventory: VerifiedInventory,
@@ -97,10 +110,12 @@ const inspectProviderStorage = Effect.fnUntraced(function* (
         }
         const protections = yield* Effect.result(readReclaimableImageProtections());
         if (Result.isFailure(protections)) {
+          const failure = failureFields(protections.failure);
           return {
             kind: "verified" as const,
-            inventory: inspected.success,
-            failure: failureFields(protections.failure),
+            inventory: withoutUntaggedImages(inspected.success),
+            failure: { ...failure, message: unreadableProtectionsMessage(failure.message) },
+            message: unreadableProtectionsMessage(failure.message),
           };
         }
         return {
@@ -177,7 +192,12 @@ const observeReclaimableStorage = Effect.fnUntraced(function* (
       });
       continue;
     }
-    rows.push({ provider, engine: result.inventory.engine, inventory: result.inventory });
+    rows.push({
+      provider,
+      engine: result.inventory.engine,
+      inventory: result.inventory,
+      ...("message" in result && result.message !== undefined ? { message: result.message } : {}),
+    });
     scans.push(
       "failure" in result && result.failure !== undefined
         ? {
@@ -196,7 +216,7 @@ export const scanReclaimableRuntimeStorage = Effect.fn("ReclaimableRuntimeStorag
   observed: ReadonlyArray<ObservedProviderScan>,
 ) {
   const { rows: observedRows, scans } = yield* observeReclaimableStorage(observed, { sizes: true });
-  const rows: RuntimeStorageRow[] = observedRows.map(({ provider, engine, inventory }) => {
+  const rows: RuntimeStorageRow[] = observedRows.map(({ provider, engine, inventory, message }) => {
     const items = inventory.items ?? [];
     const totalBytes =
       items.length === 0 || !items.some((item) => item.sizeBytes !== undefined)
@@ -210,6 +230,7 @@ export const scanReclaimableRuntimeStorage = Effect.fn("ReclaimableRuntimeStorag
       ...(totalBytes === undefined ? {} : { totalBytes }),
       ...(inventory.sizesPartial === true ? { sizesPartial: true } : {}),
       reportOnlyVolumes: inventory.reportOnlyVolumes,
+      ...(message === undefined ? {} : { message }),
       ...(approval === undefined
         ? {}
         : { approval, approveCommand: `lando apps:gc --prune --approve ${approval}` }),
@@ -223,11 +244,12 @@ export const inspectReclaimableRuntimeStorage = Effect.fn("ReclaimableRuntimeSto
 ) {
   const { rows: observedRows, scans } = yield* observeReclaimableStorage(observed, { sizes: false });
   return {
-    rows: observedRows.map(({ provider, engine, inventory }) => ({
+    rows: observedRows.map(({ provider, engine, inventory, message }) => ({
       provider,
       engine,
       counts: inventory.counts,
       reportOnlyVolumes: inventory.reportOnlyVolumes,
+      ...(message === undefined ? {} : { message }),
     })),
     scans,
   };

@@ -402,6 +402,8 @@ test("GC confirmation and report list private runtime storage counts, bytes, and
         totalBytes: 2048,
         sizesPartial: true,
         reportOnlyVolumes: ["legacy"],
+        message:
+          "Untagged images were not offered because Lando could not read its build or snapshot records: broken.",
         approval,
         approveCommand: `lando apps:gc --prune --approve ${approval}`,
       },
@@ -414,7 +416,9 @@ test("GC confirmation and report list private runtime storage counts, bytes, and
   expect(confirmation).toContain("at least 2.0 KiB");
   expect(confirmation).toContain("/run/podman.sock");
   expect(confirmation).toMatch(/kept[^\n]*\blegacy\b/u);
+  expect(confirmation).toContain("Untagged images were not offered");
   const output = renderAppsGcReport(withRuntime);
+  expect(output).toContain("Untagged images were not offered");
   expect(output).toContain("/run/podman.sock");
   expect(output).toContain("1 dangling anonymous volume");
   expect(output).toContain("1 untagged image");

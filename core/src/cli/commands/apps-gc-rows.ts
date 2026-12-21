@@ -35,6 +35,7 @@ const runtimeStorageDetail = (row: AppsGcReport["runtimeStorage"][number]): stri
   if (row.reportOnlyVolumes.length > 0) {
     parts.push(`reported only and kept: ${row.reportOnlyVolumes.join(", ")}`);
   }
+  if (row.message !== undefined) parts.unshift(row.message);
   return parts.length === 0 ? undefined : parts.join("; ");
 };
 
@@ -92,7 +93,10 @@ export const runtimeStorageSections = (report: AppsGcReport) => {
           uiSection("private runtime storage", [
             uiRows(
               report.runtimeStorage
-                .filter((row) => row.items.length > 0 || row.reportOnlyVolumes.length > 0)
+                .filter(
+                  (row) =>
+                    row.items.length > 0 || row.reportOnlyVolumes.length > 0 || row.message !== undefined,
+                )
                 .map((row) => {
                   const detail = runtimeStorageDetail(row);
                   return {
@@ -169,7 +173,7 @@ export const runtimeStoragePlainLines = (report: AppsGcReport): readonly string[
   const scans = report.runtimeStorageScans.filter((scan) => scan.status !== "scanned");
   return [
     ...report.runtimeStorage
-      .filter((row) => row.items.length > 0 || row.reportOnlyVolumes.length > 0)
+      .filter((row) => row.items.length > 0 || row.reportOnlyVolumes.length > 0 || row.message !== undefined)
       .map((row) => {
         const detail = runtimeStorageDetail(row);
         return `Private runtime storage ${row.provider} (${row.engine.endpoint}): ${runtimeStorageHoldings(row)}${detail === undefined ? "" : `. ${detail}`}.${row.approveCommand === undefined ? "" : ` ${row.approveCommand}`}`;

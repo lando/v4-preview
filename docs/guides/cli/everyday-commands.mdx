@@ -300,7 +300,10 @@ changed. Named volumes without Lando's owner label are reported only and kept,
 and they do not change the approval token.
 
 Images protected by a live build claim, a saved build result, or a snapshot
-catalog or snapshot label are excluded from the list and kept on removal.
+catalog or snapshot label are excluded from the list and kept on removal. When
+Lando cannot read its build or snapshot records, untagged images are not offered
+at all: the row and the scan report why, and its approval token covers only the
+dangling anonymous volumes.
 Before any other prune cleanup, Lando validates the approval token against a
 full inventory; after the other cleanups it removes only those approved items,
 rechecking each one's placement, engine identity, dangling state, and build and

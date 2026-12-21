@@ -30,7 +30,12 @@ import { booleanFlag, specFlagsOf, stringArrayFlag, stringFlag } from "../spec/i
 
 const runtimeStorageConfirmationLines = (report: AppsGcReport): readonly string[] =>
   report.runtimeStorage.flatMap((row) => {
-    if (row.items.length === 0) return [];
+    const message = row.message === undefined ? "" : ` ${row.message}`;
+    if (row.items.length === 0) {
+      return row.message === undefined
+        ? []
+        : [`${row.provider}'s private runtime (${row.engine.endpoint}):${message}`];
+    }
     const anonymous = row.items.filter((item) => item.kind === "anonymous-volume").length;
     const images = row.items.filter((item) => item.kind === "untagged-image").length;
     const size =
@@ -42,7 +47,7 @@ const runtimeStorageConfirmationLines = (report: AppsGcReport): readonly string[
         ? ""
         : ` Named volumes reported only are kept: ${row.reportOnlyVolumes.join(", ")}.`;
     return [
-      `Also removes ${anonymous} dangling anonymous volume${anonymous === 1 ? "" : "s"} and ${images} untagged image${images === 1 ? "" : "s"}${size} from ${row.provider}'s private runtime (${row.engine.endpoint}).${reportOnly}`,
+      `Also removes ${anonymous} dangling anonymous volume${anonymous === 1 ? "" : "s"} and ${images} untagged image${images === 1 ? "" : "s"}${size} from ${row.provider}'s private runtime (${row.engine.endpoint}).${reportOnly}${message}`,
     ];
   });
 

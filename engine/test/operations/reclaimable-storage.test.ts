@@ -694,16 +694,29 @@ test.each([
   ["newer version", binaryStateFrame(3), /newer-version|version|unsupported/i],
   ["older version", binaryStateFrame(1), /version|unsupported/i],
 ] as const)(
-  "a %s build index keeps images, removes volumes, and reports the reason on the row",
+  "a %s build index offers volumes only, keeps images, and reports the reason on the row",
   async (_name, bytes, expected) => {
+    const volumeOnly = makeFixture();
+    volumeOnly.setItems([{ kind: "anonymous-volume", id: "anon", name: "anon", sizeBytes: 1024 }]);
+    const baseline = await run(prepareAppsGc(), volumeOnly.layer);
+    const baselineApproval = baseline.report.runtimeStorage[0]?.approval;
     const fixture = makeFixture();
     await fixture.corruptBuildIndex(bytes);
     const listed = await run(prepareAppsGc(), fixture.layer);
+    const row = listed.report.runtimeStorage[0];
+    const message = row?.message;
+    expect(row?.items).toEqual([{ kind: "anonymous-volume", id: "anon", name: "anon", sizeBytes: 1024 }]);
+    expect(row?.approval).toBe(baselineApproval);
+    expect(message).toMatch(
+      /^Untagged images were not offered because Lando could not read its build or snapshot records:/u,
+    );
+    expect(message).toMatch(expected);
     expect(listed.report.runtimeStorageScans[0]).toMatchObject({
       provider: providerId,
       status: "failed",
     });
-    const approval = listed.report.runtimeStorage[0]?.approval;
+    expect(listed.report.runtimeStorageScans[0]?.message).toBe(message);
+    const approval = row?.approval;
     if (approval === undefined) throw new Error("Expected runtime storage approval");
     const result = await pruneWithApproval(fixture, approval);
     expect(fixture.items().map((item) => item.id)).toEqual(["leaf"]);
@@ -712,24 +725,35 @@ test.each([
     expect(result.runtimeStorageOutcomes[0]?.outcomes).toEqual([
       { kind: "anonymous-volume", id: "anon", outcome: "removed" },
     ]);
-    expect(result.runtimeStorageOutcomes[0]?.reason).toMatch(expected);
+    expect(result.runtimeStorageOutcomes[0]?.reason).toBeUndefined();
   },
 );
 
-test("an absent DataMover keeps images and reports the reason on the row", async () => {
+test("an absent DataMover offers volumes only, keeps images, and reports the reason on the row", async () => {
+  const volumeOnly = makeFixture();
+  volumeOnly.setItems([{ kind: "anonymous-volume", id: "anon", name: "anon", sizeBytes: 1024 }]);
+  const baseline = await run(prepareAppsGc(), volumeOnly.layer);
   const fixture = makeFixture({ noDataMover: true });
   const listed = await run(prepareAppsGc(), fixture.layer);
+  const row = listed.report.runtimeStorage[0];
+  const message = row?.message;
+  expect(row?.items).toEqual([{ kind: "anonymous-volume", id: "anon", name: "anon", sizeBytes: 1024 }]);
+  expect(row?.approval).toBe(baseline.report.runtimeStorage[0]?.approval);
+  expect(message).toMatch(
+    /^Untagged images were not offered because Lando could not read its build or snapshot records:/u,
+  );
+  expect(message).toContain("DataMover");
   expect(listed.report.runtimeStorageScans[0]).toMatchObject({
     provider: providerId,
     status: "failed",
-    message: expect.stringContaining("DataMover"),
   });
-  const approval = listed.report.runtimeStorage[0]?.approval;
+  expect(listed.report.runtimeStorageScans[0]?.message).toBe(message);
+  const approval = row?.approval;
   if (approval === undefined) throw new Error("Expected runtime storage approval");
   const result = await pruneWithApproval(fixture, approval);
   expect(fixture.items().map((item) => item.id)).toEqual(["leaf"]);
   expect(fixture.removals.flatMap((removal) => removal.items).map((item) => item.id)).toEqual(["anon"]);
-  expect(result.runtimeStorageOutcomes[0]?.reason).toContain("DataMover");
+  expect(result.runtimeStorageOutcomes[0]?.reason).toBeUndefined();
 });
 
 test("a protection that appears between two image deletes keeps the second image", async () => {
