@@ -52,7 +52,9 @@ const UninstallEnvelope = Schema.fromJsonString(
             placement: Schema.optional(Schema.String),
             inspection: Schema.Struct({
               status: Schema.String,
-              counts: Schema.optional(Schema.Struct({ container: Schema.Number, pod: Schema.Number })),
+              counts: Schema.optional(
+                Schema.Struct({ container: Schema.Number, pod: Schema.optional(Schema.Number) }),
+              ),
             }),
           }),
         ),
