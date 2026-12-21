@@ -471,6 +471,8 @@ describe.serial("two Lando data roots on one host", () => {
         await spawnText([binary, "uninstall", "--yes", "--purge"], scratch, cliEnv(relocated), 300_000).catch(
           () => undefined,
         );
+        // Only the app source remains once purge removed the data root and its Podman storage.
+        if (!existsSync(relocated.data)) await rm(scratch, { recursive: true, force: true });
       }
     },
     1_800_000,
