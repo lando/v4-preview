@@ -524,7 +524,7 @@ test("human engine rows show failed cleanup actions with error tone", () => {
   const text = formatUninstallResult(result);
   expect(text).toContain("Sweep failed: engine went away.");
   expect(text).toContain("Reset failed: reset refused.");
-  expect(text).toContain("Machine-removal failed: podman machine rm failed.");
+  expect(text).toContain("Machine removal failed: podman machine rm failed.");
   expect(text).toContain("Start the engine and retry.");
   const summary = buildUninstallSummary(result);
   const rowsFor = (title: string) =>
@@ -536,6 +536,26 @@ test("human engine rows show failed cleanup actions with error tone", () => {
   expect(engineRows.map((row) => row.tone)).toEqual(["error", "error", "error"]);
   expect(engineRows[0]?.detail).toContain("Sweep failed: engine went away.");
   expect(engineRows[1]?.detail).toContain("Reset failed: reset refused.");
-  expect(engineRows[2]?.detail).toContain("Machine-removal failed: podman machine rm failed.");
+  expect(engineRows[2]?.detail).toContain("Machine removal failed: podman machine rm failed.");
   expect(engineRows[0]?.detail).not.toContain("Start the engine and retry.");
+});
+
+test("human engine rows tone partial cleanup by its worst item", () => {
+  const swept = (retained: string[], failed: string[]) => ({
+    ...sharedEngine,
+    result: { action: "swept" as const, removed: ["container a"], retained, failed },
+  });
+  const result: UninstallResult = {
+    dryRun: false,
+    refused: false,
+    mode: "purge",
+    failed: true,
+    steps: [],
+    engines: [swept([], ["volume v"]), swept(["network n"], []), swept([], [])],
+  };
+  const engineRows =
+    buildUninstallSummary(result)
+      .sections?.find((candidate) => candidate.title === "engines")
+      ?.blocks.flatMap((block) => (block._tag === "rows" ? block.rows : [])) ?? [];
+  expect(engineRows.map((row) => row.tone)).toEqual(["error", "warn", "ok"]);
 });

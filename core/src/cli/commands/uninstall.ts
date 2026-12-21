@@ -90,7 +90,7 @@ const describeEngineResult = (engine: PurgeEngine): string | undefined => {
   if (result === undefined) return undefined;
   switch (result.action) {
     case "failed":
-      return `${result.attempted} failed: ${result.error.replace(/\.$/u, "")}`;
+      return `${result.attempted.replace("-", " ")} failed: ${result.error.replace(/\.$/u, "")}`;
     case "none":
       return "already absent; nothing was removed";
     case "swept":
@@ -139,9 +139,9 @@ const purgeEngineLabel = (engine: PurgeEngine): string => {
 
 const purgeEngineTone = (engine: PurgeEngine): UiTone => {
   const result = engine.result;
-  if (result?.action === "failed") return "error";
+  if (result !== undefined && (result.action === "failed" || result.failed.length > 0)) return "error";
   if (engine.inspection.status === "skipped" || engine.inspection.status === "uninspected") return "warn";
-  if (result !== undefined && result.action !== "none" && result.retained.length > 0) return "warn";
+  if (result !== undefined && result.retained.length > 0) return "warn";
   return "ok";
 };
 
