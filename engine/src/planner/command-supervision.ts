@@ -10,7 +10,7 @@ import { LandofileValidationError } from "@lando/sdk/errors";
 import { type ServicePlan, validationIssue } from "@lando/sdk/schema";
 import { Effect } from "effect";
 import type { AppFeatureServiceDraft } from "../services/app-feature-types.ts";
-import { derivedServiceSource } from "./derived-source.ts";
+import { derivedStopFieldOwner } from "./derived-source.ts";
 import type { PlannedServiceDraft } from "./service-types.ts";
 
 interface StampCommandSupervisionInput {
@@ -50,8 +50,7 @@ export const assertSupervisedStopSettings = (
       if (commandSupervisionMode(service) === undefined) return Effect.void;
       const issue = commandSupervisionStopIssue(service);
       if (issue === undefined) return Effect.void;
-      // A derived service inherits its stop settings, so the source owns the field to correct.
-      const owner = derivedServiceSource(service) ?? service.name;
+      const owner = derivedStopFieldOwner(service, issue.field);
       const path = ["services", owner, issue.field];
       return Effect.fail(
         new LandofileValidationError({
