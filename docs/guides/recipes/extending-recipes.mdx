@@ -170,6 +170,14 @@ expect(JSON.parse(result.stdout).error).toMatchObject({ _tag: "RecipeSourceError
     </Step>
   </Scenario>
 
+  <Scenario id="lint-other-answers" render={false} reason="A clean default must not hide a finding in another variant.">
+    <Step name="lint-nondefault-webroot">
+      <UseFixture name="variant-lint" />
+      <Run command="lando meta recipes validate ./ --format=json" expectExit={1} />
+      <Verify command={`lando meta recipes validate ./ --format=json --jq '[.result.valid, .result.lint.result.valid, .result.variants[0].answers.docs, .result.variants[0].result.violations[0].source.path]'`} expectExit={1} expect={{ stdout: "[false,true,true,[\"variants\",0,\"config\",\"services\",\"web\",\"webroot\"]]\n" }} />
+    </Step>
+  </Scenario>
+
   <Scenario id="lint-names-local-parent" render={false} reason="A candidate finding on an inherited value names the local parent that declares it.">
     <Step name="validate-child-of-parent-with-webroot">
       <UseFixture name="local-parent-webroot" />
@@ -178,7 +186,7 @@ expect(JSON.parse(result.stdout).error).toMatchObject({ _tag: "RecipeSourceError
     </Step>
   </Scenario>
 
-  <Scenario id="lint-not-checked-without-defaults" render={false} reason="An option with no default leaves the candidate not checked, which is not a failure.">
+  <Scenario id="lint-not-checked-without-defaults" render={false} reason="A required free-form answer prevents preparation until the user supplies it.">
     <Step name="validate-recipe-that-asks">
       <UseFixture name="recipe-asks-docroot" />
       <Run command="lando meta recipes validate ./ --format=json" />
@@ -285,13 +293,15 @@ lando meta recipes validate ./ --format=json
 
 The command exits `1` with `valid: false`. The source compiles and `readiness` is still `ready`, because readiness only says that init could prepare its files. The finding is under `lint.result.violations`, the same shape `lando app:config:lint` reports: rule `landofile.service` at `services.docs.webroot`. Its `source` names the recipe that declares the value: `source.recipe` is `lamp-docs-webroot`, `source.path` is `config.services.docs.webroot` in that recipe's own source, and `line` and `column` point at the key in its `recipe.yml`. A value an inherited parent declares names the parent, and a value from a variant the default answers select names that variant. When the generated Landofile doesn't hold the value as a recipe declared it, the finding keeps the location in the generated `.lando.yml`. Remove the `webroot` line and validation passes. `lando meta recipes describe` doesn't lint; its `readiness` is the preparation result alone.
 
-`lint.status` says how much was checked:
+`lint.status` says how much was checked for the default answers:
 
 - `checked`: every lint check ran on the generated files.
 - `partial`: some checks couldn't run; `lint.result.skipped` lists them with reason `unavailable`. A remote include is read only when your include cache already holds it, pinned by a `.lando.lock.yml` the recipe ships if it ships one. Validate never fetches it, so an uncached include is skipped, not reported as a mistake. A file the recipe points at outside the files it generates, such as a `user:` include or an `env_file` with an absolute path, isn't read either; it's skipped the same way.
-- `not-checked`: an option has no default, so there are no files to lint. `readiness` is `requires-input` and `missingAnswers` names the options. `valid` is still `true` because the recipe source compiled, not because the Landofile passed lint.
+- `not-checked`: an option has no default. `readiness` is `requires-input` and `missingAnswers` names the options. Validate can still check alternatives such as both values of a Boolean option. If it cannot prepare any candidate, `valid: true` means the recipe source compiled.
 
-Validate lints only the default answers. A variant the defaults don't select isn't checked.
+`lando meta recipes validate` checks the default and other reachable answers it can enumerate within the existing 256-candidate limit. It reports when coverage is incomplete. Free-form and secret answers aren’t generated for testing. Use `lando meta recipes describe` for a quick look at the default. Describe does not run the variant checks.
+
+The default result stays in `lint`. Each entry in `variants` shows its `answers` and lint status, or `blocked` and the stage where preparation stopped. `fixedOptions` lists options the command couldn't vary. When `truncated` is true, more answer combinations exist than the limit allows. An error in any candidate makes `valid` false.
 
 The lint reads only the files the recipe generates, as if the destination were empty. A Landofile, `.env`, script, plugin, or other file already in the current directory isn't read, and nothing is written. If the current directory already holds a `.lando.yml`, `readiness` is `conflict` and the recipe's own files are still linted. Validate uses the bundled plugins and the ones installed for your user or system, never plugins the app in the current directory registers, whether you run it from your terminal, an MCP tool call (where `appPath` is the destination), or a Landofile event step (where the step's directory is). The lint contacts no provider and fetches nothing.
 

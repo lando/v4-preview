@@ -16,6 +16,12 @@ import type { HomeGuideEntry } from "./home-guide-registry.ts";
  * - 1Password: the guide inspects config without accessing the store.
  * - The GitHub Actions scheduler, hashFiles, and action-source modules and
  *   `sqlite-recovery-failure.ts`: no guide scenario exercises them.
+ * - `plugins/provider-lando/src/managed-runtime-dir-check.ts`: the check runs only on a
+ *   managed Linux runtime, which no doctor scenario selects.
+ * - `engine/src/host/root-privacy-repair.ts`: setup re-invokes the CLI to apply the repair,
+ *   which the in-process scenario runner cannot do.
+ * - `paths/src/account-database.ts`: the private-group proof needs a group-writable
+ *   directory, and scenarios never create one.
  *
  * Shared sources without a single home:
  * consolidated domain command-spec modules (app-config, app-exec, app-lifecycle,
@@ -52,6 +58,11 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     feature: "bun-shell-front-matter",
     guide: "docs/guides/tooling/bun-shell-scripts.mdx",
     sources: ["engine/src/operations/app-config-lint-scripts.ts", "landofile/src/bun-sh-frontmatter.ts"],
+  },
+  {
+    feature: "catalog-tcp-probes",
+    guide: "docs/guides/services/memcached.mdx",
+    sources: ["plugins/service-lando/src/services/_tcp-probe.ts"],
   },
   {
     feature: "cli-cache-refresh",
@@ -173,6 +184,7 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
       "core/src/cli/command-specs/app-lifecycle-input.ts",
       "core/src/cli/commands/web-status.ts",
       "core/src/cli/web-report.ts",
+      "core/src/cli/web-report-storage.ts",
       "core/src/cli/web-reporting.ts",
     ],
   },
@@ -203,15 +215,23 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
       "plugins/sql/src/command-paths.ts",
       "plugins/sql/src/command-runtime.ts",
       "plugins/sql/src/command-types.ts",
+      "plugins/sql/src/compression.ts",
+      "plugins/sql/src/dump-adjustments.ts",
+      "plugins/sql/src/dump-completeness.ts",
+      "plugins/sql/src/dump-file.ts",
+      "plugins/sql/src/dump-source.ts",
       "plugins/sql/src/execute.ts",
+      "plugins/sql/src/families.ts",
       "plugins/sql/src/seed-source.ts",
       "plugins/sql/src/seed.ts",
       "plugins/sql/src/snapshot-source.ts",
       "plugins/sql/src/commands/export.ts",
       "plugins/sql/src/commands/import.ts",
       "plugins/sql/src/commands/prune.ts",
+      "plugins/sql/src/commands/recovery-hint.ts",
       "plugins/sql/src/commands/reset.ts",
       "plugins/sql/src/commands/restore.ts",
+      "plugins/sql/src/commands/seed.ts",
       "plugins/sql/src/commands/snapshot.ts",
       "plugins/sql/src/commands/snapshots.ts",
       "core/src/cli/commands/snapshots-gc.ts",
@@ -280,6 +300,18 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     sources: ["core/src/cli/commands/doctor-git-global-ignore.ts"],
   },
   {
+    feature: "doctor-private-storage",
+    guide: "docs/guides/subsystems/doctor-walkthrough.mdx",
+    sources: [
+      "core/src/cli/commands/doctor-database-admin-seed.ts",
+      "core/src/cli/commands/doctor-web-report-storage.ts",
+      "core/src/cli/host-changes/root-privacy-change.ts",
+      "core/src/cli/host-changes/root-privacy-doctor.ts",
+      "paths/src/private-group.ts",
+      "paths/src/private-write.ts",
+    ],
+  },
+  {
     feature: "doctor-template-runs",
     guide: "docs/guides/subsystems/doctor-walkthrough.mdx",
     sources: ["core/src/cli/commands/doctor-template-runs.ts"],
@@ -319,7 +351,12 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
   {
     feature: "git-global-ignore",
     guide: "docs/guides/install/path-and-setup.mdx",
-    sources: ["engine/src/services/git-global-ignore.ts", "engine/src/services/git-global-ignore-file.ts"],
+    sources: [
+      "core/src/cli/commands/setup/setup-git-ignore-step.ts",
+      "engine/src/services/git-global-ignore.ts",
+      "engine/src/services/git-global-ignore-file.ts",
+      "engine/src/services/git-global-ignore-refusal.ts",
+    ],
   },
   {
     feature: "git-include-locator",
@@ -415,6 +452,11 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
       "engine/src/config/global-config-warnings.ts",
       "engine/src/operations/config.ts",
     ],
+  },
+  {
+    feature: "healthy-dependency-exit-watch",
+    guide: "docs/guides/services/wait-for-your-app.mdx",
+    sources: ["container-runtime/src/podman/bring-up.ts"],
   },
   {
     feature: "landofile-author-packages",
@@ -957,6 +999,11 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     sources: ["engine/src/operations/start-warnings.ts"],
   },
   {
+    feature: "startup-readiness-supervision",
+    guide: "docs/guides/services/wait-for-your-app.mdx",
+    sources: ["engine/src/operations/service-readiness-supervision.ts"],
+  },
+  {
     feature: "storage-list",
     guide: "docs/guides/cli/storage.mdx",
     sources: [
@@ -1006,6 +1053,11 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     feature: "template-hugo",
     guide: "templates/hugo/README.mdx",
     sources: ["templates/hugo/template.yml", "templates/hugo/files/**"],
+  },
+  {
+    feature: "template-mean",
+    guide: "templates/mean/README.mdx",
+    sources: ["templates/mean/template.yml", "templates/mean/files/**"],
   },
   {
     feature: "template-plugin",

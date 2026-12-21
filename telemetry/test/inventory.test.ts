@@ -8,8 +8,12 @@ import {
 } from "@lando/telemetry/inventory";
 
 describe("telemetry event inventory source of truth", () => {
-  test("declares exactly the two recorded events", () => {
-    expect(Object.keys(TELEMETRY_EVENTS).sort()).toEqual(["deprecation-used", "update-outcome"]);
+  test("declares exactly the recorded events", () => {
+    expect(Object.keys(TELEMETRY_EVENTS).sort()).toEqual([
+      "deprecation-used",
+      "template-completion",
+      "update-outcome",
+    ]);
   });
 
   test("every event carries owner, trigger, scope, and field metadata", () => {
@@ -24,10 +28,13 @@ describe("telemetry event inventory source of truth", () => {
       expect(spec.fields.length).toBeGreaterThan(0);
       for (const field of spec.fields) {
         expect(field.name.length).toBeGreaterThan(0);
-        expect(field.type).toBe("string");
         expect(field.description.length).toBeGreaterThan(0);
-        if (field.allowedValues !== undefined) {
-          expect(field.allowedValues.length).toBeGreaterThan(0);
+        if (name === "template-completion" && field.name === "stepKinds") {
+          expect(field.type).toBe("string[]");
+          expect(field.allowedValues).toEqual(["files", "lando"]);
+        } else {
+          expect(field.type).toBe("string");
+          if (field.allowedValues !== undefined) expect(field.allowedValues.length).toBeGreaterThan(0);
         }
       }
     }

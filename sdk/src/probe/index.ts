@@ -2,7 +2,7 @@
  * `@lando/sdk/probe` — the pure retry/backoff/timeout probe primitive.
  *
  * A declarative {@link RetryPolicy} plus a pure runner ({@link runProbe} /
- * {@link toSchedule}) that the `HealthcheckRunner`, `UrlScanner`,
+ * {@link toSchedule}) that the engine healthcheck runner, `UrlScanner`,
  * `DoctorService`, `Downloader`, and `lando setup` readiness paths all consume
  * to share one deterministic retry/backoff/timeout vocabulary and one
  * green/yellow/red verdict shape.

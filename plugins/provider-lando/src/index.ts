@@ -1,4 +1,5 @@
 import { existsSync } from "node:fs";
+import { dirname } from "node:path";
 import {
   type CachedPlanResolver,
   assembleContainerRuntimeProvider,
@@ -26,6 +27,7 @@ import { composeKnobsForDialect } from "@lando/container-runtime/podman/compose-
 import { parseContainerEventPayloads } from "@lando/container-runtime/podman/container-events";
 import type { MachineSshBridgeHost } from "@lando/container-runtime/podman/machine-ssh-bridge";
 import { makeMachineSshBridge } from "@lando/container-runtime/podman/machine-ssh-bridge";
+import { prepareManagedRuntimeDir } from "@lando/container-runtime/podman/managed-runtime-dir";
 import {
   MINIMUM_PODMAN_VERSION,
   podmanVersionMeetsFloor,
@@ -94,6 +96,7 @@ import {
 } from "./managed-capabilities.ts";
 import { makeManagedRuntimeCgroupCheck } from "./managed-runtime-cgroup-check.ts";
 import { makeManagedRuntimeCurrentCheck } from "./managed-runtime-current-check.ts";
+import { makeManagedRuntimeDirCheck } from "./managed-runtime-dir-check.ts";
 import { managedRuntimePodmanArgv0 } from "./managed-runtime-service.ts";
 import { makeManagedRuntimeSocketPathCheck } from "./managed-runtime-socket-path.ts";
 import { makeManagedSetupOperations } from "./managed-setup-bridge.ts";
@@ -489,7 +492,14 @@ const makeRuntimeProviderWithContext = (options: ProviderLayerOptions, LANDO_CTX
   const arch = options.arch ?? process.arch;
   const podmanBin =
     runtimeBinDir === undefined ? "podman" : managedRuntimePodmanArgv0(runtimeBinDir, platform);
-  const serviceRunner = options.podmanService ?? makeSystemPodmanServiceRunner();
+  const serviceRunner =
+    options.podmanService ??
+    makeSystemPodmanServiceRunner(
+      undefined,
+      (runtimeDir, resolved) => prepareManagedRuntimeDir(runtimeDir, { env: effectiveEnv }, resolved),
+      undefined,
+      effectiveEnv,
+    );
   const skipSetupSocketProbe =
     externalSocketPath === undefined && managedSocketPath !== undefined && options.podmanApi === undefined;
   const machineRunner =
@@ -513,11 +523,17 @@ const makeRuntimeProviderWithContext = (options: ProviderLayerOptions, LANDO_CTX
           "Construct the provider through the core runtime provider registry so the shared artifact downloader can be injected.",
       }),
     );
-  const rootlessProbes = options.rootlessProbes ?? makeSystemRootlessProbes(effectiveEnv);
+  const rootlessProbes =
+    options.rootlessProbes ??
+    makeSystemRootlessProbes(
+      effectiveEnv,
+      options.runtimeRunDir === undefined ? {} : { runtimeDirForProbe: dirname(options.runtimeRunDir) },
+    );
   const managedDeps = {
     platform,
     arch,
     shouldManageRuntime,
+    env: effectiveEnv,
     ...(externalSocketPath === undefined ? {} : { externalSocketPath }),
     ...(socketPath === undefined ? {} : { socketPath }),
     ...(ensureSocketPath === undefined ? {} : { ensureSocketPath }),
@@ -570,6 +586,7 @@ const makeRuntimeProviderWithContext = (options: ProviderLayerOptions, LANDO_CTX
       platform,
       shouldManageRuntime,
       canEnsure: managedEnsure.canEnsure,
+      env: effectiveEnv,
       ...(podmanApi === undefined ? {} : { podmanApi }),
       podmanBin,
       serviceRunner,
@@ -940,6 +957,7 @@ export const plugin = definePlugin({
   doctorChecks: [
     makeWslMountPropagationCheck(),
     makeManagedRuntimeSocketPathCheck(),
+    makeManagedRuntimeDirCheck(),
     makeManagedRuntimeCgroupCheck(),
     makeManagedRuntimeCurrentCheck(),
   ],

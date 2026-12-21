@@ -125,6 +125,7 @@ export const planFiles = Effect.fn("Template.planFiles")(function* (
 ) {
   const engines = buildTemplateEngineRegistry(landofileRuntimeInputs().templates.modules);
   const outputs = new Map<string, Output>();
+  const fileOutputs = new Set<string>();
   const steps: PlannedStep[] = [];
   const messages: string[] = [];
   const fragments: NonNullable<Effect.Success<ReturnType<typeof planLandoPart>>["fragment"]>[] = [];
@@ -169,7 +170,10 @@ export const planFiles = Effect.fn("Template.planFiles")(function* (
         planned: outputs,
         verifyOutput,
       });
-      for (const [path, output] of lando.outputs) outputs.set(path, output);
+      for (const [path, output] of lando.outputs) {
+        fileOutputs.delete(path);
+        outputs.set(path, output);
+      }
       messages.push(...lando.messages);
       if (lando.fragment !== undefined) fragments.push(lando.fragment);
       return;
@@ -238,6 +242,7 @@ export const planFiles = Effect.fn("Template.planFiles")(function* (
         (error) => manifestAt(location, error),
         rendersWithProject ? projectHelpers : undefined,
       );
+      fileOutputs.add(path);
       outputs.set(path, {
         ...output,
         replaced: previous !== undefined,
@@ -262,6 +267,7 @@ export const planFiles = Effect.fn("Template.planFiles")(function* (
         text,
         `${template.source.id}:${scopes.instance}`,
       );
+      fileOutputs.add(path);
       outputs.set(path, {
         path,
         content: new TextEncoder().encode(result),
@@ -320,6 +326,7 @@ export const planFiles = Effect.fn("Template.planFiles")(function* (
   }
   return {
     outputs: [...outputs.values()],
+    hasFileOutputs: fileOutputs.size > 0,
     steps,
     messages,
     fragments,

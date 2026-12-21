@@ -102,5 +102,9 @@ export const probeRuntimeServiceStatus = Effect.fn("ProviderLando.probeRuntimeSe
 
 export const teardownRuntimeService = (params: {
   readonly paths: ManagedRuntimeServicePaths;
+  readonly env?: Readonly<Record<string, string | undefined>>;
 }): Effect.Effect<{ readonly terminated: boolean; readonly pid?: number }> =>
-  terminateOwnedRuntimeService(buildManagedRuntimeServiceSpec(params.paths));
+  terminateOwnedRuntimeService(
+    buildManagedRuntimeServiceSpec(params.paths),
+    params.env === undefined ? {} : { env: params.env },
+  );

@@ -233,7 +233,13 @@ export const defaultSetupNetworkTrustProbe: SetupNetworkTrustProbe = Effect.fn("
 
     const http = yield* HttpClient.HttpClient;
     const response = yield* http.head(SETUP_NETWORK_PROBE_URL).pipe(
-      Effect.provideService(RequestPolicy, { redirect: "manual" }),
+      // Pin the stall deadline: an ambient HttpRequestTimeout must not shrink
+      // or disable the probe's bound (it has no overall deadline of its own).
+      Effect.provideService(RequestPolicy, {
+        redirect: "manual",
+        headersTimeoutMs: 30_000,
+        bodyIdleTimeoutMs: false,
+      }),
       Effect.provideService(NetworkTrust, networkTrustFromResolved(network)),
       Effect.catch((error) => Effect.fail(classifySetupNetworkFailure(error))),
     );

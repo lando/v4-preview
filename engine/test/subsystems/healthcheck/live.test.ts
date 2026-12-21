@@ -1,7 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { HealthcheckError, HealthcheckTimeoutError } from "@lando/sdk/errors";
 import type { HealthcheckPlan } from "@lando/sdk/schema";
-import { runHealthcheckContract } from "@lando/sdk/test";
 import { Effect, Exit, Fiber } from "effect";
 import { TestClock } from "effect/testing";
 
@@ -270,14 +269,6 @@ describe("makeHealthcheckRunner", () => {
     });
     await expectHealthcheckError({ kind: "command", intervalSeconds: 1, timeoutSeconds: 5, retries: 1 });
   });
-
-  test("satisfies the SDK healthcheck runner contract", async () => {
-    const runner = makeHealthcheckRunner({ exec: execSequence([0]).exec });
-    const exit = await driveExit(runHealthcheckContract(runner));
-
-    expect(Exit.isSuccess(exit)).toBe(true);
-    if (Exit.isFailure(exit)) throw new Error(`Contract failure: ${JSON.stringify(failureOf(exit))}`);
-  });
 });
 
 describe("selected provider healthcheck runner", () => {
@@ -287,8 +278,5 @@ describe("selected provider healthcheck runner", () => {
     const result = await drive(runner.run(commandPlan(["true"]), appId, service));
     expect(result.healthy).toBe(true);
     expect(fakeExecOk.calls).toHaveLength(1);
-
-    expect(runner.id).toBe("provider-exec");
-    expect(["unavailable", "disabled"]).not.toContain(runner.id);
   });
 });

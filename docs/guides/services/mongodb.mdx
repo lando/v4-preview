@@ -267,7 +267,7 @@ After editing `creds`, run `lando start`. Lando applies the settings to the cata
 
 If start warns that it couldn't update the credentials, follow [Keep database credentials in sync](../tooling/db-creds-apply.mdx) to preview and apply a repair with `lando db:creds:apply`. Use `--admin-user` if you need to supply a different existing administrator login.
 
-`LANDO_DATABASE_ADMIN_SEED_UNAVAILABLE` means Lando skipped adopting `lando_admin` and tried the previous or desired root credentials instead. See [how to restore access to the seed](../tooling/db-creds-apply.mdx).
+`LANDO_DATABASE_ADMIN_SEED_UNAVAILABLE` means Lando skipped adopting `lando_admin` and tried the previous or desired root credentials instead. The warning names the path Lando refused and the fix. See [how to restore access to the seed](../tooling/db-creds-apply.mdx#preview-and-apply-a-repair-if-start-cant-authenticate).
 
 ## Pin a version
 

@@ -51,6 +51,7 @@ export class TemplateRequirementError extends Schema.TaggedError<TemplateRequire
   {
     message: Schema.String,
     remediation: Schema.NonEmptyString.check(Schema.isPattern(/\S/u)),
+    cause: Schema.optionalKey(Schema.Unknown),
   },
 ) {}
 

@@ -99,7 +99,13 @@ const execute = (
             context,
           ),
         })),
-        Effect.provideService(RequestPolicy, { ...policy, redactionTokens }),
+        // Own 120s/60s stall deadlines above; plain-client defaults must not preempt them.
+        Effect.provideService(RequestPolicy, {
+          ...policy,
+          redactionTokens,
+          headersTimeoutMs: false,
+          bodyIdleTimeoutMs: false,
+        }),
         Effect.provide(context),
       ),
     { signal },

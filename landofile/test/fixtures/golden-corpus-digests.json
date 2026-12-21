@@ -667,6 +667,10 @@
       "digest": "5e950dcb15d5873532fb2c02197ca467c762bb6406bf6fe5c4b95e2f6c9101db"
     },
     {
+      "fixture": "docs/guides/db-import-export/fixtures/sandbox-dumps",
+      "digest": "821107f8d794e08cb99d6cef58184aecc5e2ba79f09f664ce0e42ffc92e1e3de"
+    },
+    {
       "fixture": "docs/guides/db-import-export/fixtures/two-db",
       "digest": "6db0deec81cc31573d452ac3d9fa36ee0625e40d0b59793e82eb77aabca4405c"
     },
@@ -1316,6 +1320,10 @@
       "digest": "8da476be455b53ca3518fc6d259ebf22b2618cd634904ec7556bd51fbf178be9"
     },
     {
+      "fixture": "docs/guides/memcached/fixtures/memcached-minimal-image",
+      "digest": "d047854dba341a360fabfc14ca114dfed2654d8131ea7fb5a0d9474f4850f4de"
+    },
+    {
       "fixture": "docs/guides/memcached/fixtures/memcached-port",
       "digest": "4f3cbf8669c5a6bcb5638abaf9a858f2525d75215d3d1c772542fd8fb9fce074"
     },
@@ -1392,6 +1400,10 @@
     {
       "fixture": "docs/guides/mysql/fixtures/mysql-demo",
       "digest": "7a9fb91ab0023bac0648956ec7bd5c08d1694319d34e3f417038362492b516c2"
+    },
+    {
+      "fixture": "docs/guides/mysql/fixtures/mysql-triggers",
+      "digest": "c882011e17b4271c51fbe3e902f58aacc8eddb183f662878ae9d6e2ba55cebd2"
     },
     {
       "fixture": "docs/guides/networks/fixtures/networks-demo",
@@ -2337,6 +2349,18 @@
     {
       "fixture": "docs/guides/wait-for-your-app/fixtures/object-form",
       "digest": "ab62b9f480ab3fd73128f399c3d421666e60a01ba47d846b648d35dd48bcb5f9"
+    },
+    {
+      "fixture": "docs/guides/wait-for-your-app/fixtures/restart-terminal-dependency",
+      "digest": "23cf751b69409c3e065f7ff5d69950f5ba83c8d34cc692fe585044bb21550255"
+    },
+    {
+      "fixture": "docs/guides/wait-for-your-app/fixtures/restart-warning",
+      "digest": "9cf568254395e08863bf5e5b057d78d5a628cf4bab3c0795f5f9767119a77132"
+    },
+    {
+      "fixture": "docs/guides/wait-for-your-app/fixtures/tcp-follow-up",
+      "digest": "e522c8fdd7f4838b640833910c0ab07de455e03c5cad54db183d6f9568237e40"
     },
     {
       "fixture": "docs/guides/wait-for-your-app/fixtures/terminal-dependency",

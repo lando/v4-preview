@@ -140,7 +140,8 @@ export const planPrerequisiteHostChanges = Effect.fnUntraced(function* (
   // directory the runtime cannot start at all, so lingering (and the drop-in it needs) is
   // required, and a run that does not approve it stops here, before any download.
   const account = input.userManager?.account();
-  const lingerRequirement = probeResults.hasXdgRuntimeDir ? "recommended" : "required";
+  const xdgRuntimeDir = probeResults.xdgRuntimeDir;
+  const lingerRequirement = xdgRuntimeDir.privateRuntimeDir !== undefined ? "recommended" : "required";
   if (
     input.userManager !== undefined &&
     account !== undefined &&
@@ -162,7 +163,15 @@ export const planPrerequisiteHostChanges = Effect.fnUntraced(function* (
       }
       proposals.push(delegationChange(false, pathExists, lingerRequirement));
     }
-    proposals.push(lingerChange(account, input.userManager, input.managerWaitPolicy, lingerRequirement));
+    proposals.push(
+      lingerChange(account, input.userManager, {
+        requirement: lingerRequirement,
+        ...(input.managerWaitPolicy === undefined ? {} : { managerWaitPolicy: input.managerWaitPolicy }),
+        ...(lingerRequirement === "required" && xdgRuntimeDir.rejected.length > 0
+          ? { runtimeDirRejected: xdgRuntimeDir.rejected }
+          : {}),
+      }),
+    );
   } else if (!probeResults.cgroupsV2Delegated) {
     if (!hasSystemd) {
       return yield* Effect.fail(

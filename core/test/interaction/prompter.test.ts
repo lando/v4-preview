@@ -1,9 +1,13 @@
 import { describe, expect, test } from "bun:test";
 import { Readable, Writable } from "node:stream";
-import { InteractionService, Renderer } from "@lando/sdk/services";
-import { type Context, Effect, Layer } from "effect";
+import { InteractionService, type InteractionServiceShape, Renderer } from "@lando/sdk/services";
+import { Context, Effect, Exit, Layer, Option, Scope } from "effect";
 
-import { makeInteractionPrompter, makePromiseInteractionPrompter } from "../../src/interaction/prompter.ts";
+import {
+  makeInteractionPrompter,
+  makePromiseInteractionPrompter,
+  makeScopedInteractionPrompter,
+} from "../../src/interaction/prompter.ts";
 import { makeInteractionService } from "../../src/interaction/service.ts";
 
 type RendererService = Context.Service.Shape<typeof Renderer>;
@@ -138,5 +142,59 @@ describe("makeInteractionPrompter — Promise adapter over InteractionService", 
     await expect(
       prompter.promptAll([{ name: "app", type: "text", message: "Name?" }], { interactive: false }),
     ).rejects.toMatchObject({ _tag: "InteractionRequiredError" });
+  });
+});
+
+class CallerMarker extends Context.Service<CallerMarker, string>()("test/CallerMarker") {}
+
+describe("makeScopedInteractionPrompter", () => {
+  const scopedPrompter = (scope: Scope.Scope, confirm: InteractionServiceShape["confirm"]) =>
+    Effect.runPromise(
+      makeScopedInteractionPrompter().pipe(
+        Effect.provideService(
+          InteractionService,
+          InteractionService.of({ ...makeInteractionService(), confirm }),
+        ),
+        Effect.provideService(CallerMarker, "invocation"),
+        Effect.provideService(Scope.Scope, scope),
+      ),
+    );
+
+  test("prompts run with the caller's services", async () => {
+    const scope = Effect.runSync(Scope.make());
+    const prompter = await scopedPrompter(scope, () =>
+      Effect.map(
+        Effect.serviceOption(CallerMarker),
+        (marker) => Option.getOrUndefined(marker) === "invocation",
+      ),
+    );
+    expect(await prompter.confirm({ name: "go", message: "Continue?", interactive: true })).toBe(true);
+    await Effect.runPromise(Scope.close(scope, Exit.void));
+  });
+
+  test("closing the scope cancels a pending prompt and waits for its cleanup", async () => {
+    const waitingForInput = Promise.withResolvers<void>();
+    let released = false;
+    const scope = Effect.runSync(Scope.make());
+    const prompter = await scopedPrompter(scope, () =>
+      Effect.sync(() => waitingForInput.resolve()).pipe(
+        Effect.andThen(Effect.never),
+        Effect.ensuring(
+          Effect.promise(() => Bun.sleep(20)).pipe(
+            Effect.andThen(
+              Effect.sync(() => {
+                released = true;
+              }),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    const confirmation = prompter.confirm({ name: "create", message: "Create files?", interactive: true });
+    await waitingForInput.promise;
+    await Effect.runPromise(Scope.close(scope, Exit.void));
+    expect(released).toBe(true);
+    await expect(confirmation).rejects.toMatchObject({ _tag: "InteractionCancelledError" });
   });
 });

@@ -1,11 +1,12 @@
 import { expect, test } from "bun:test";
 import { ServiceName } from "@lando/sdk/schema";
-import { HealthcheckRunner, type RuntimeProviderShape, type ServiceRuntimeInfo } from "@lando/sdk/services";
+import type { RuntimeProviderShape, ServiceRuntimeInfo } from "@lando/sdk/services";
 import { makeTestRuntimeProvider } from "@lando/sdk/test";
 import { DateTime, Effect, Fiber, Stream } from "effect";
 import { TestClock } from "effect/testing";
 import { waitForServiceReadiness } from "../../src/operations/service-readiness.ts";
 import { startReadinessTreeId } from "../../src/operations/start-progress.ts";
+import type { HealthcheckRunner } from "../../src/subsystems/healthcheck/runner-factory.ts";
 import { byTag, makeHarness, plan, web } from "./start-progress-topology-support.ts";
 
 const check = {
@@ -58,13 +59,12 @@ test("delayed readiness keeps failed credentials unhealthy despite a green liven
   };
   const harness = makeHarness();
   const parentId = startReadinessTreeId(String(plan.id));
-  const runner = HealthcheckRunner.of({
-    id: "timed",
+  const runner: HealthcheckRunner = {
     run: (_check, _app, service) =>
       Effect.sleep(service === slow ? "2 seconds" : "1 second").pipe(
         Effect.as({ healthy: true, service, attempts: 1 }),
       ),
-  });
+  };
   await Effect.runPromise(
     Effect.gen(function* () {
       const fiber = yield* Effect.forkChild(
@@ -154,11 +154,10 @@ test("delayed readiness narrates a parked service as parked and never calls the 
   };
   const harness = makeHarness();
   const parentId = startReadinessTreeId(String(plan.id));
-  const runner = HealthcheckRunner.of({
-    id: "timed",
+  const runner: HealthcheckRunner = {
     run: (_check, _app, service) =>
       Effect.sleep("1 second").pipe(Effect.as({ healthy: true, service, attempts: 1 })),
-  });
+  };
   const provider = {
     ...makeTestRuntimeProvider(),
     inspect: (target) =>
