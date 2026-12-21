@@ -814,7 +814,6 @@ const makeRuntimeProviderWithContext = (options: ProviderLayerOptions, LANDO_CTX
           platform,
           runtimeStorageDir: options.runtimeStorageDir,
           socketPath,
-          ...(options.userDataRoot === undefined ? {} : { userDataRoot: options.userDataRoot }),
         })
       : {};
 

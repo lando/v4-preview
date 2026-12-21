@@ -43,7 +43,6 @@ const verifyPrivateRuntime = Effect.fnUntraced(function* (input: {
   readonly platform: HostPlatform;
   readonly runtimeStorageDir: string | undefined;
   readonly socketPath: string | undefined;
-  readonly userDataRoot?: string;
 }): Effect.fn.Return<PrivateRuntimeVerification> {
   const unverified = (reason: UnverifiedPrivateRuntimeReason, detail: string) => ({
     placement: "unverified" as const,
@@ -62,12 +61,8 @@ const verifyPrivateRuntime = Effect.fnUntraced(function* (input: {
     return unverified("identity-unreadable", "The managed runtime socket endpoint is not configured.");
   }
   const runtimeDir = dirname(runtimeStorageDir);
-  const placementRequest = {
-    runtimeDir,
-    userDataRoot: input.userDataRoot ?? runtimeDir,
-  };
   const placementResult = yield* Effect.tryPromise({
-    try: () => managedStoragePlacement(placementRequest),
+    try: () => managedStoragePlacement({ runtimeDir }),
     catch: () => undefined,
   }).pipe(Effect.result);
   if (Result.isFailure(placementResult)) {
@@ -145,7 +140,6 @@ export const makePrivateStorageMembers = (input: {
   readonly platform: HostPlatform;
   readonly runtimeStorageDir: string | undefined;
   readonly socketPath: string | undefined;
-  readonly userDataRoot?: string;
 }): Pick<RuntimeProviderShape, "inspectReclaimableStorage" | "removeReclaimableStorage"> => {
   return {
     inspectReclaimableStorage: Effect.fn("RuntimeProvider.inspectReclaimableStorage")(function* (request: {
