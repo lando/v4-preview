@@ -6,7 +6,7 @@ import { makeLandoRuntime } from "@lando/core";
 import { makeNestedExecute } from "@lando/mcp/execute";
 import { resolveCommandCompletion } from "@lando/sdk/command-result";
 import { makeMintingCertificateAuthority } from "@lando/sdk/test";
-import { Context, Effect, Layer, Redacted, Schema } from "effect";
+import { Context, Effect, Layer, Predicate, Redacted, Schema } from "effect";
 import { templateMcpSpecs } from "../../src/cli/command-specs/templates";
 import { openStdioSession } from "./stdio-session";
 
@@ -205,41 +205,68 @@ const sessionFor = (f: Awaited<ReturnType<typeof fixture>>, flags: readonly stri
     env: { ...f.env, PATH: "/no-such-path" },
   });
 
+const executeBundledTemplateTool = async (
+  id: string,
+  options: { readonly flags?: Record<string, unknown>; readonly withSession?: true } = {},
+) => {
+  const spec = templateMcpSpecs.find((candidate) => candidate.id === id);
+  if (spec === undefined) throw new TypeError(`Missing tool ${id}`);
+  const cwd = await mkdtemp(join(tmpdir(), "lando-mcp-bundled-template-"));
+  roots.push(cwd);
+  return Effect.runPromise(
+    Effect.gen(function* () {
+      const context = yield* Layer.build(
+        makeLandoRuntime({ bootstrap: "plugins", cwd, plugins: { policy: "bundled-only" } }),
+      );
+      const execute = makeNestedExecute(
+        Context.makeUnsafe<unknown>(context.mapUnsafe),
+        {
+          sink: { emit: () => Effect.void },
+          finish: () => Effect.void,
+          ...(options.withSession ? { sessionCwd: cwd } : {}),
+        },
+        {
+          execute: (command) =>
+            Effect.exit(Effect.map(command, (value) => resolveCommandCompletion(id, value))),
+        },
+      );
+      return yield* execute(
+        { kind: "command", spec },
+        {
+          appPath: cwd,
+          args: { template: "hugo", destination: "site" },
+          flags: options.flags ?? {},
+          argv: [],
+          interaction: "non-interactive",
+        },
+      );
+    }).pipe(Effect.scoped),
+  );
+};
+
 test.each(["meta:templates:validate", "apps:create"])(
   "%s refuses a relative destination without a session directory",
   async (id) => {
-    const spec = templateMcpSpecs.find((candidate) => candidate.id === id);
-    if (spec === undefined) throw new TypeError(`Missing tool ${id}`);
-    const cwd = await mkdtemp(join(tmpdir(), "lando-mcp-no-session-"));
-    roots.push(cwd);
-    const outcome = await Effect.runPromise(
-      Effect.gen(function* () {
-        const context = yield* Layer.build(
-          makeLandoRuntime({ bootstrap: "plugins", cwd, plugins: { policy: "bundled-only" } }),
-        );
-        const execute = makeNestedExecute(
-          Context.makeUnsafe<unknown>(context.mapUnsafe),
-          { sink: { emit: () => Effect.void }, finish: () => Effect.void },
-          {
-            execute: (command) =>
-              Effect.exit(Effect.map(command, (value) => resolveCommandCompletion(id, value))),
-          },
-        );
-        return yield* execute(
-          { kind: "command", spec },
-          {
-            appPath: cwd,
-            args: { template: "hugo", destination: "site" },
-            flags: {},
-            argv: [],
-            interaction: "non-interactive",
-          },
-        );
-      }).pipe(Effect.scoped),
-    );
+    const outcome = await executeBundledTemplateTool(id);
     expect(outcome).toMatchObject({ _tag: "failure", error: { _tag: "TemplateTargetError" } });
   },
 );
+
+test("rejects an own __proto__ answer as an unknown question without mutating the input", async () => {
+  const answers: unknown = JSON.parse('{"__proto__": "x"}');
+  if (!Predicate.isObject(answers) || !Object.hasOwn(answers, "__proto__"))
+    throw new TypeError("Expected an own answer key");
+  const prototype: unknown = Object.getPrototypeOf(answers);
+  const outcome = await executeBundledTemplateTool("meta:templates:validate", {
+    withSession: true,
+    flags: { answers },
+  });
+  expect(outcome).toMatchObject({
+    _tag: "failure",
+    error: { _tag: "InvalidCliInvocationError", message: expect.stringContaining("__proto__") },
+  });
+  expect(Object.getPrototypeOf(answers)).toBe(prototype);
+});
 
 test("lists default preview tools, omits explicit-only tools, and exposes no yes or trust inputs", async () => {
   // Given a default MCP session over a closed Git template

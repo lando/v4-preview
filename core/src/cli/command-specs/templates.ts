@@ -461,7 +461,7 @@ const mcpAnswers = (
         remediation: "Provide flags.answers as an object of typed answers by question address.",
       }),
     );
-  const answers: Record<string, PromptAnswer> = {};
+  const entries: [string, PromptAnswer][] = [];
   for (const [address, value] of Object.entries(raw)) {
     if (!Schema.is(PromptAnswer)(value) || (typeof value === "number" && !Number.isFinite(value)))
       return Effect.fail(
@@ -472,9 +472,9 @@ const mcpAnswers = (
           remediation: "Provide a string, finite number, boolean, or array of those as the answer value.",
         }),
       );
-    answers[address] = value;
+    entries.push([address, value]);
   }
-  return Effect.succeed(answers);
+  return Effect.succeed(Object.fromEntries(entries));
 };
 
 const prepareMcpTemplate = Effect.fnUntraced(function* (
