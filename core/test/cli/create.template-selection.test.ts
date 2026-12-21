@@ -11,12 +11,13 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import { compiledCommandInputFromArgv } from "../../src/cli/command-input.ts";
 import { createSpec } from "../../src/cli/command-specs/templates.ts";
+import { PluginGraphRefresh } from "../../src/cli/plugin-graph-refresh.ts";
 import * as templateFiles from "../../src/cli/templates/files.ts";
 import { makeInteractionService } from "../../src/interaction/service.ts";
 import { CliInvocation } from "../../src/runtime/invocation-context.ts";
 import { makeLandoRuntime } from "../../src/runtime/layer.ts";
 
-const fixture = async () => {
+const fixture = async (beforePluginHandoff?: () => never) => {
   const root = await realpath(await mkdtemp(join(tmpdir(), "lando-template-picker-")));
   const cwd = join(root, "projects");
   await mkdir(join(cwd, "drupal-module"), { recursive: true });
@@ -27,6 +28,7 @@ const fixture = async () => {
 
   return {
     cwd,
+    root,
     contents: () => readdir(cwd).then((entries) => entries.sort()),
     parent: () => readFile(parentFile, "utf8"),
     run: async (
@@ -58,6 +60,7 @@ const fixture = async () => {
         createSpec.run(compiledCommandInputFromArgv("apps:create", args)).pipe(
           Effect.provideService(InteractionService, {
             ...service,
+            ...(beforePluginHandoff === undefined ? {} : { isInteractive: Effect.sync(beforePluginHandoff) }),
             select: <A extends string | number | boolean>(spec: SelectSpec<A>) => {
               selections.push(spec);
               return cancelAt === "template" ? cancelled : service.select(spec);
@@ -73,6 +76,9 @@ const fixture = async () => {
               Effect.succeed(HttpClientResponse.fromWeb(request, new Response(null, { status: 404 }))),
             ),
           ),
+          Effect.provideService(PluginGraphRefresh, {
+            refresh: Effect.die("unexpected plugin graph refresh"),
+          }),
           Effect.provide(makeLandoRuntime({ bootstrap: "minimal" }) as Layer.Layer<unknown, unknown>),
           Effect.provideService(CliInvocation, {
             cwd,
@@ -290,3 +296,44 @@ test("picks the bundled plugin and collects its ordinary questions interactively
   });
   expect(await site.contents()).not.toContain("my-plugin");
 });
+
+test.skipIf(process.platform === "win32")(
+  "an eligible export checkpoint refuses a missing plugin before the interactive install handoff",
+  async () => {
+    const beforePluginHandoff = mock(() => {
+      throw new Error("checkpoint attempted to enter the interactive plugin handoff");
+    });
+    await using site = await fixture(beforePluginHandoff);
+    const starter = join(site.cwd, "starter");
+    const destination = join(site.cwd, "destination");
+    await mkdir(join(starter, "files"), { recursive: true });
+    await mkdir(destination);
+    await writeFile(
+      join(starter, "template.yml"),
+      "id: starter\ntitle: Starter\ndescription: Checkpoint fixture\nversion: 1.0.0\nrequires:\n  plugins: ['@fixture/checkpoint-required']\n",
+    );
+    await writeFile(join(starter, "files", "created.txt"), "new static file", { mode: 0o644 });
+    await writeFile(join(destination, "README.md"), "keep", { mode: 0o644 });
+
+    const { result, destinationPrompts, selections } = await site.run([
+      "./starter",
+      "destination",
+      "--checkpoint-for-export",
+      "--approve-export-file",
+      "README.md",
+    ]);
+    expect(result).toMatchObject({
+      _tag: "Failure",
+      failure: {
+        _tag: "TemplateRequirementError",
+        message: "This template requires plugin @fixture/checkpoint-required.",
+      },
+    });
+    expect(beforePluginHandoff).not.toHaveBeenCalled();
+    expect(destinationPrompts).toBe(0);
+    expect(selections).toEqual([]);
+    expect(await readdir(destination)).toEqual(["README.md"]);
+    expect(await readFile(join(destination, "README.md"), "utf8")).toBe("keep");
+    expect(await readdir(site.root, { recursive: true })).not.toContain("data/template-runs");
+  },
+);

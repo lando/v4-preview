@@ -46,7 +46,7 @@ export const extractArchive = async (
       throw cause;
     }
   }
-  await mkdir(destDir, { recursive: true });
+  await mkdir(destDir, { recursive: true, mode: 0o755 });
   let pos = 0;
   let longName: string | undefined;
   while (pos + 512 <= tar.length) {
@@ -87,9 +87,9 @@ export const extractArchive = async (
     if (rel === "") continue;
     const target = join(destDir, rel);
     if (type === 53 || fullName.endsWith("/")) {
-      await mkdir(target, { recursive: true });
+      await mkdir(target, { recursive: true, mode: 0o755 });
     } else if (type === 0 || type === 48) {
-      await mkdir(dirname(target), { recursive: true });
+      await mkdir(dirname(target), { recursive: true, mode: 0o755 });
       await writeFile(target, tar.subarray(start, start + size));
     }
   }

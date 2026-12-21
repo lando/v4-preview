@@ -190,7 +190,7 @@ export const makeBundledGitTransport = (httpClient: GitHttpClient) => ({
         const exact = /^[a-f\d]{40}$/iu.test(ref);
         const selected = exact ? ref.toLowerCase() : ref;
         input.signal?.throwIfAborted();
-        await mkdir(input.dest, { recursive: true });
+        await mkdir(input.dest, { recursive: true, mode: 0o755 });
         try {
           await lstat(join(input.dest, ".git"));
           throw new Error("Destination already contains Git metadata");

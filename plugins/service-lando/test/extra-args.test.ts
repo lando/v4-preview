@@ -239,9 +239,11 @@ describe("database extraArgs launchers", () => {
       "mysqld",
       "--port=3306",
       "--socket=/var/run/mysqld/mysqld.sock",
+      "--skip-log-bin",
     ]);
     const extraArgs = setCommandOptions(calls);
     expect(extraArgs(["--max-connections=77"])).toBeUndefined();
+    expect(extraArgs(["--log-bin"])).toBeUndefined();
     expect(extraArgs(["--defaults-file=/tmp/x"])).toMatchObject({ index: 0 });
     expect(extraArgs(["-P", "1"])).toMatchObject({ index: 0 });
   });

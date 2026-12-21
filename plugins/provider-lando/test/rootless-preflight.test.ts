@@ -2,7 +2,9 @@ import { describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { ManagedRuntimeDirFsSeam } from "@lando/container-runtime/podman/managed-runtime-dir";
+import { privateRuntimeDirName } from "@lando/container-runtime/podman/managed-invocation";
+import type { ManagedRuntimeDirFsSeam } from "@lando/container-runtime/podman/managed-runtime-base";
+import type { PrivateGroupHost } from "@lando/paths/private-group";
 import { Effect } from "effect";
 
 import {
@@ -11,9 +13,22 @@ import {
   type RootlessProbeResults,
   classifyRootlessFailure,
   hasCgroupsV2Delegation,
-  hasPrivateRuntimeBase,
   makeSystemRootlessProbes,
+  resolveRootlessRuntimeBase,
 } from "../src/rootless-preflight.ts";
+
+const probeCanonical = "/data/runtime";
+const probePrivateName = privateRuntimeDirName(probeCanonical);
+const readyRuntimeDir: RootlessProbeResults["xdgRuntimeDir"] = {
+  privateRuntimeDir: `/run/user/1000/${probePrivateName}`,
+  base: "/run/user/1000",
+  rejected: [],
+};
+const missingRuntimeDir: RootlessProbeResults["xdgRuntimeDir"] = {
+  privateRuntimeDir: undefined,
+  base: undefined,
+  rejected: [],
+};
 
 const allSatisfied: RootlessProbeResults = {
   subidConfigured: true,
@@ -21,7 +36,7 @@ const allSatisfied: RootlessProbeResults = {
   subidRangesDisjoint: true,
   hasUidmapTools: true,
   cgroupsV2Delegated: true,
-  hasXdgRuntimeDir: true,
+  xdgRuntimeDir: readyRuntimeDir,
 };
 
 const classify = (overrides: Partial<RootlessProbeResults>, host?: { readonly hasSystemd?: boolean }) =>
@@ -84,7 +99,7 @@ describe("rootless preflight", () => {
   });
 
   test("flags missing private runtime dir base with reworded xdg-runtime-dir tag", () => {
-    const error = classify({ hasXdgRuntimeDir: false });
+    const error = classify({ xdgRuntimeDir: missingRuntimeDir });
 
     expect(error).toBeInstanceOf(RootlessPrerequisiteError);
     expect(error?.prerequisite).toBe("xdg-runtime-dir");
@@ -92,6 +107,22 @@ describe("rootless preflight", () => {
     expect(error?.remediation).toContain("/run/user/");
     expect(error?.remediation).toContain("XDG_RUNTIME_DIR");
     expect(error?.remediation).toContain("0700");
+  });
+
+  test("carries rejected runtime base candidates into the prerequisite error", () => {
+    const rejected = [{ path: "/run/user/1000", reason: "shared-group-writable", mode: "0775" }] as const;
+    const error = classify({
+      xdgRuntimeDir: { privateRuntimeDir: undefined, base: undefined, rejected },
+    });
+
+    expect(error).toBeInstanceOf(RootlessPrerequisiteError);
+    expect(error?.prerequisite).toBe("xdg-runtime-dir");
+    expect(error?.details).toMatchObject({
+      prerequisite: "xdg-runtime-dir",
+      candidates: rejected,
+    });
+    expect(error?.remediation).toContain("chmod g-w '/run/user/1000'");
+    expect(error?.remediation).not.toContain("mode 0700");
   });
 
   test("returns undefined when all prerequisites satisfied", () => {
@@ -160,17 +191,26 @@ describe("rootless preflight", () => {
   });
 });
 
-const seamStat = (
-  path: string,
-  table: Record<string, { isDirectory: boolean; uid: number; mode: number }>,
-) => {
+interface StatNode {
+  readonly isDirectory: boolean;
+  readonly uid: number;
+  readonly gid?: number;
+  readonly mode: number;
+}
+
+const seamStat = (path: string, table: Record<string, StatNode>) => {
   const info = table[path];
-  if (info === undefined) return Effect.fail(new Error(`missing:${path}`));
-  return Effect.succeed(info);
+  if (info === undefined) return Effect.fail(Object.assign(new Error(`missing:${path}`), { code: "ENOENT" }));
+  return Effect.succeed({
+    isDirectory: info.isDirectory,
+    uid: info.uid,
+    gid: info.gid ?? info.uid,
+    mode: info.mode,
+  });
 };
 
 const fsSeam = (
-  table: Record<string, { isDirectory: boolean; uid: number; mode: number }>,
+  table: Record<string, StatNode>,
   realpath: (path: string) => string = (path) => path,
 ): ManagedRuntimeDirFsSeam => ({
   realpath: (path) =>
@@ -183,9 +223,22 @@ const fsSeam = (
   chmod: () => Effect.void,
 });
 
+const groupPasswd = [
+  "root:x:0:0:root:/root:/bin/bash",
+  "ada:x:1000:1000:Ada:/home/ada:/bin/bash",
+  "grace:x:1001:1001:Grace:/home/grace:/bin/bash",
+].join("\n");
+const groupDatabase = ["root:x:0:", "ada:x:1000:", "users:x:100:"].join("\n");
+const privateGroupHost: PrivateGroupHost = {
+  exists: () => false,
+  run: () => undefined,
+  readPasswd: () => groupPasswd,
+  readGroup: () => groupDatabase,
+};
+
 describe("private runtime base", () => {
   test("prefers owner-only /run/user/<uid> over env XDG_RUNTIME_DIR", () => {
-    const available = hasPrivateRuntimeBase(
+    const available = resolveRootlessRuntimeBase(
       { XDG_RUNTIME_DIR: "/tmp/xdg-fallback" },
       {
         getuid: () => 1000,
@@ -196,11 +249,32 @@ describe("private runtime base", () => {
         }),
       },
     );
-    expect(available).toBe(true);
+    expect(available).toMatchObject({ base: "/run/user/1000", rejected: [] });
+  });
+
+  test("accepts a 0775 /run/user/<uid> base owned by the user's proven private group", () => {
+    const available = resolveRootlessRuntimeBase(
+      { XDG_RUNTIME_DIR: "/tmp/xdg-fallback" },
+      {
+        getuid: () => 1000,
+        runtimeDirForProbe: "/data/runtime",
+        accountHost: privateGroupHost,
+        fs: fsSeam({
+          "/run/user/1000": { isDirectory: true, uid: 1000, gid: 1000, mode: 0o40775 },
+          "/tmp/xdg-fallback": { isDirectory: true, uid: 1000, mode: 0o40700 },
+        }),
+      },
+    );
+
+    expect(available).toMatchObject({
+      base: "/run/user/1000",
+      privateRuntimeDir: `/run/user/1000/${probePrivateName}`,
+      rejected: [],
+    });
   });
 
   test("falls back to owner-only env XDG_RUNTIME_DIR when /run/user/<uid> is missing", () => {
-    const available = hasPrivateRuntimeBase(
+    const available = resolveRootlessRuntimeBase(
       { XDG_RUNTIME_DIR: "/tmp/xdg-ok" },
       {
         getuid: () => 1000,
@@ -210,40 +284,77 @@ describe("private runtime base", () => {
         }),
       },
     );
-    expect(available).toBe(true);
+    expect(available).toMatchObject({
+      base: "/tmp/xdg-ok",
+      rejected: [{ path: "/run/user/1000", reason: "missing" }],
+    });
   });
 
-  test("rejects group-writable or foreign-owned bases", () => {
-    expect(
-      hasPrivateRuntimeBase(
-        { XDG_RUNTIME_DIR: "/tmp/xdg-group" },
-        {
-          getuid: () => 1000,
-          runtimeDirForProbe: "/data/runtime",
-          fs: fsSeam({
-            "/run/user/1000": { isDirectory: true, uid: 1000, mode: 0o40770 },
-            "/tmp/xdg-group": { isDirectory: true, uid: 1000, mode: 0o40770 },
-          }),
-        },
-      ),
-    ).toBe(false);
+  test("rejects shared-group-writable or foreign-owned bases with their reasons", () => {
+    const shared = resolveRootlessRuntimeBase(
+      { XDG_RUNTIME_DIR: "/tmp/xdg-group" },
+      {
+        getuid: () => 1000,
+        runtimeDirForProbe: "/data/runtime",
+        accountHost: privateGroupHost,
+        fs: fsSeam({
+          "/run/user/1000": { isDirectory: true, uid: 1000, gid: 100, mode: 0o40770 },
+          "/tmp/xdg-group": { isDirectory: true, uid: 1000, gid: 100, mode: 0o40770 },
+        }),
+      },
+    );
+    expect(shared).toEqual({
+      base: undefined,
+      privateRuntimeDir: undefined,
+      rejected: [
+        { path: "/run/user/1000", reason: "shared-group-writable", mode: "0770" },
+        { path: "/tmp/xdg-group", reason: "shared-group-writable", mode: "0770" },
+      ],
+    });
 
-    expect(
-      hasPrivateRuntimeBase(
-        { XDG_RUNTIME_DIR: "/tmp/xdg-foreign" },
-        {
-          getuid: () => 1000,
-          runtimeDirForProbe: "/data/runtime",
-          fs: fsSeam({
-            "/run/user/1000": { isDirectory: true, uid: 0, mode: 0o40700 },
-            "/tmp/xdg-foreign": { isDirectory: true, uid: 0, mode: 0o40700 },
-          }),
-        },
-      ),
-    ).toBe(false);
+    const foreign = resolveRootlessRuntimeBase(
+      { XDG_RUNTIME_DIR: "/tmp/xdg-foreign" },
+      {
+        getuid: () => 1000,
+        runtimeDirForProbe: "/data/runtime",
+        fs: fsSeam({
+          "/run/user/1000": { isDirectory: true, uid: 0, mode: 0o40700 },
+          "/tmp/xdg-foreign": { isDirectory: true, uid: 0, mode: 0o40700 },
+        }),
+      },
+    );
+    expect(foreign).toEqual({
+      base: undefined,
+      privateRuntimeDir: undefined,
+      rejected: [
+        { path: "/run/user/1000", reason: "foreign-owner", mode: "0700" },
+        { path: "/tmp/xdg-foreign", reason: "foreign-owner", mode: "0700" },
+      ],
+    });
   });
 
-  test("makeSystemRootlessProbes reports hasXdgRuntimeDir from base availability", () => {
+  test("rejects a configured base whose ancestry has a shared-group-writable ancestor, naming it", () => {
+    const sharedAncestor = "/run";
+    const rejected = resolveRootlessRuntimeBase(
+      {},
+      {
+        getuid: () => 1000,
+        runtimeDirForProbe: "/data/runtime",
+        accountHost: privateGroupHost,
+        fs: fsSeam({
+          "/": { isDirectory: true, uid: 0, gid: 0, mode: 0o40755 },
+          [sharedAncestor]: { isDirectory: true, uid: 0, gid: 100, mode: 0o40775 },
+        }),
+      },
+    );
+    expect(rejected).toEqual({
+      base: undefined,
+      privateRuntimeDir: undefined,
+      rejected: [{ path: sharedAncestor, reason: "shared-group-writable", mode: "0775" }],
+    });
+  });
+
+  test("makeSystemRootlessProbes reports the resolved runtime base from base availability", () => {
     const missing = makeSystemRootlessProbes(
       { USER: "nobody", PATH: "" },
       {
@@ -252,7 +363,8 @@ describe("private runtime base", () => {
         fs: fsSeam({}),
       },
     ).probe();
-    expect(missing.hasXdgRuntimeDir).toBe(false);
+    expect(missing.xdgRuntimeDir.privateRuntimeDir).toBeUndefined();
+    expect(missing.xdgRuntimeDir.rejected).toEqual([{ path: "/run/user/1000", reason: "missing" }]);
 
     const present = makeSystemRootlessProbes(
       { USER: "nobody", PATH: "", XDG_RUNTIME_DIR: "/tmp/xdg-ok" },
@@ -264,6 +376,9 @@ describe("private runtime base", () => {
         }),
       },
     ).probe();
-    expect(present.hasXdgRuntimeDir).toBe(true);
+    expect(present.xdgRuntimeDir).toMatchObject({
+      base: "/tmp/xdg-ok",
+      privateRuntimeDir: `/tmp/xdg-ok/${probePrivateName}`,
+    });
   });
 });

@@ -78,7 +78,7 @@ export const makeGitIgnoreProbe = Effect.fnUntraced(function* ({
     });
 });
 
-type GlobalConfigEnvironment = {
+export type GlobalConfigEnvironment = {
   readonly PATH: string;
   readonly HOME: string;
   readonly XDG_CONFIG_HOME: string;
@@ -87,52 +87,157 @@ type GlobalConfigEnvironment = {
   readonly SystemRoot?: string;
 };
 
+const gitEnvironment = ({
+  PATH,
+  HOME,
+  XDG_CONFIG_HOME,
+  GIT_CONFIG_GLOBAL,
+  GIT_CONFIG_NOSYSTEM,
+  SystemRoot,
+}: GlobalConfigEnvironment): Record<string, string> => ({
+  PATH,
+  HOME,
+  XDG_CONFIG_HOME,
+  ...(GIT_CONFIG_GLOBAL === undefined ? {} : { GIT_CONFIG_GLOBAL }),
+  ...(GIT_CONFIG_NOSYSTEM === undefined ? {} : { GIT_CONFIG_NOSYSTEM }),
+  ...(SystemRoot === undefined ? {} : { SystemRoot }),
+});
+
+const runSanitizedGit = (
+  runner: ProcessRunner["Service"],
+  cmd: string,
+  cwd: string,
+  args: readonly string[],
+  environment: GlobalConfigEnvironment,
+  timeoutMs: number,
+) => {
+  const request = gitRepositoryRequest(cwd, args, { timeoutMs });
+  return runner
+    .run({
+      ...request,
+      cmd,
+      replaceEnv: true,
+      env: { ...request.env, ...gitEnvironment(environment) },
+    })
+    .pipe(Effect.result);
+};
+
+export type GitWorkTreeProbe =
+  | { readonly status: "outside" }
+  | { readonly status: "inside"; readonly root: string }
+  | { readonly status: "git-directory" }
+  | { readonly status: "unknown" };
+
+/** Whether Git resolves `directory` inside a work tree, without allowing environment redirects. */
+export const gitWorkTreeAt = Effect.fnUntraced(function* (
+  runner: ProcessRunner["Service"],
+  directory: string,
+  environment: GlobalConfigEnvironment,
+): Effect.fn.Return<GitWorkTreeProbe> {
+  const cmd = Bun.which("git", { PATH: environment.PATH, cwd: directory });
+  if (!cmd) return { status: "unknown" } as const;
+  const inside = yield* runSanitizedGit(
+    runner,
+    cmd,
+    directory,
+    ["rev-parse", "--is-inside-work-tree"],
+    environment,
+    5_000,
+  );
+  if (Result.isFailure(inside)) return { status: "unknown" } as const;
+  const { exitCode, stdout, stderr } = inside.success;
+  if (exitCode === 0 && stderr === "" && stdout.trim() === "true") {
+    const top = yield* runSanitizedGit(
+      runner,
+      cmd,
+      directory,
+      ["rev-parse", "--show-toplevel"],
+      environment,
+      5_000,
+    );
+    if (Result.isFailure(top) || top.success.exitCode !== 0 || top.success.stderr !== "")
+      return { status: "unknown" } as const;
+    const root = top.success.stdout.trim();
+    return root === "" ? ({ status: "unknown" } as const) : ({ status: "inside", root } as const);
+  }
+  if (exitCode === 0 && stderr === "" && stdout.trim() === "false")
+    return { status: "git-directory" } as const;
+  if (exitCode !== 0 && stderr.includes("not a git repository")) return { status: "outside" } as const;
+  return { status: "unknown" } as const;
+});
+
+const parseGlobalConfigOrigins = (stdout: string): readonly string[] | undefined => {
+  if (stdout === "") return [];
+  const fields = stdout.split("\0");
+  if (fields[fields.length - 1] === "") fields.pop();
+  if (fields.length % 3 !== 0) return undefined;
+  const origins = new Set<string>();
+  for (let index = 0; index < fields.length; index += 3) {
+    const scope = fields[index];
+    const origin = fields[index + 1];
+    if (scope !== "global") continue;
+    if (origin === undefined || !origin.startsWith("file:")) return undefined;
+    const path = origin.slice("file:".length);
+    if (path === "") return undefined;
+    origins.add(path);
+  }
+  return [...origins];
+};
+
 /** Read both global files and their includes from a neutral cwd. Accept global-scope values only. */
 export const readGlobalExcludesConfig = Effect.fnUntraced(function* (
   runner: ProcessRunner["Service"],
-  {
-    PATH,
-    HOME,
-    XDG_CONFIG_HOME,
-    GIT_CONFIG_GLOBAL,
-    GIT_CONFIG_NOSYSTEM,
-    SystemRoot,
-  }: GlobalConfigEnvironment,
+  environment: GlobalConfigEnvironment,
 ) {
+  const { HOME, PATH } = environment;
   const cwd = parse(HOME).root;
   const cmd = Bun.which("git", { PATH, cwd });
   if (!cmd) return { status: "unavailable" } as const;
-  const result = yield* runner
-    .run({
-      cmd,
-      args: [
-        "config",
-        "--null",
-        "--show-scope",
-        "--show-origin",
-        "--includes",
-        "--path",
-        "--get",
-        "core.excludesFile",
-      ],
-      cwd,
-      capture: true,
-      timeoutMs: 2_000,
-      replaceEnv: true,
-      env: {
-        PATH,
-        HOME,
-        XDG_CONFIG_HOME,
-        ...(GIT_CONFIG_GLOBAL === undefined ? {} : { GIT_CONFIG_GLOBAL }),
-        ...(GIT_CONFIG_NOSYSTEM === undefined ? {} : { GIT_CONFIG_NOSYSTEM }),
-        ...(SystemRoot === undefined ? {} : { SystemRoot }),
-      },
-    })
-    .pipe(Effect.result);
+  const configEnv = gitEnvironment(environment);
+  const runConfig = (args: readonly string[]) =>
+    runner
+      .run({
+        cmd,
+        args,
+        cwd,
+        capture: true,
+        timeoutMs: 2_000,
+        replaceEnv: true,
+        env: configEnv,
+      })
+      .pipe(Effect.result);
+  const listed = yield* runConfig([
+    "config",
+    "--null",
+    "--show-scope",
+    "--show-origin",
+    "--includes",
+    "--name-only",
+    "--list",
+  ]);
+  if (Result.isFailure(listed) || listed.success.stderr !== "" || listed.success.exitCode !== 0)
+    return { status: "unsafe" } as const;
+  const origins = parseGlobalConfigOrigins(listed.success.stdout);
+  if (origins === undefined) return { status: "unsafe" } as const;
+  const result = yield* runConfig([
+    "config",
+    "--null",
+    "--show-scope",
+    "--show-origin",
+    "--includes",
+    "--path",
+    "--get",
+    "core.excludesFile",
+  ]);
   if (Result.isFailure(result) || result.success.stderr !== "") return { status: "unsafe" } as const;
   const { exitCode, stdout } = result.success;
-  if (exitCode === 1 && stdout === "") return { status: "absent" } as const;
+  if (exitCode === 1 && stdout === "") return { status: "absent", origins } as const;
   const [, origin, file] = /^global\0file:([^\0]+)\0([^\0]*)\0$/u.exec(stdout) ?? [];
   if (exitCode !== 0 || origin === undefined || file === undefined) return { status: "unsafe" } as const;
-  return { status: "configured", origin, file } as const;
+  return {
+    status: "configured",
+    origin,
+    file,
+    origins: origins.includes(origin) ? origins : [...origins, origin],
+  } as const;
 });

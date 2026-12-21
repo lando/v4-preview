@@ -26,7 +26,14 @@ const fetchIndex = Effect.fnUntraced(function* (url: string) {
   const client = HttpClient.withScope(yield* HttpClient.HttpClient);
   const response = yield* client
     .get(url, { headers: { accept: "application/json" } })
-    .pipe(Effect.provideService(RequestPolicy, { redirect: "manual" }));
+    // The 15s overall deadline in loadReviewedIndex governs; no ambient stall override.
+    .pipe(
+      Effect.provideService(RequestPolicy, {
+        redirect: "manual",
+        headersTimeoutMs: false,
+        bodyIdleTimeoutMs: false,
+      }),
+    );
   if (response.status !== 200)
     return yield* indexFailure(
       response.status === 404 ? "index-unavailable" : "index-response",

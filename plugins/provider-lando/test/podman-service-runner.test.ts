@@ -3,10 +3,14 @@ import { chmod, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { managedPodmanSocketUrl } from "@lando/container-runtime/podman/managed-invocation";
+import type { ManagedRuntimeDirFsSeam } from "@lando/container-runtime/podman/managed-runtime-base";
+import { prepareManagedRuntimeDir } from "@lando/container-runtime/podman/managed-runtime-dir";
+import { ProviderUnavailableError } from "@lando/sdk/errors";
 import { Effect } from "effect";
 
 import {
   type PodmanServiceRunner,
+  RuntimeLaunchError,
   buildPodmanServiceArgs,
   isManagedPodmanServiceArgv,
   makeSystemPodmanServiceRunner,
@@ -168,6 +172,106 @@ describe("PodmanServiceRunner", () => {
     } finally {
       if (previousHost === undefined) Reflect.deleteProperty(process.env, "CONTAINER_HOST");
       else process.env.CONTAINER_HOST = previousHost;
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("buildPodmanServiceArgs uses the invocation env PATH rather than process.env", () => {
+    const spec = buildPodmanServiceArgs({
+      podmanBin: "/data/runtime/bin/podman",
+      storageDir: "/data/runtime/storage",
+      runRoot: "/data/runtime/run",
+      configDir: "/data/runtime/config",
+      socketPath: "/data/runtime/run/podman.sock",
+      privateRuntimeDir: "/private/runtime",
+      env: { PATH: "/invocation/bin" },
+    });
+
+    expect(spec.env?.PATH).toBe("/data/runtime/bin:/invocation/bin");
+  });
+
+  test("system runner launches with the invocation host env, not process.env", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "lando-podman-service-hostenv-"));
+    try {
+      let launchedEnv: Readonly<Record<string, string | undefined>> | undefined;
+      const invocationEnv = {
+        HOME: "/invocation/home",
+        LANG: "cy_GB.UTF-8",
+        PATH: "/invocation/bin",
+        CONTAINER_HOST: "unix:///hostile.sock",
+      };
+      const runner = makeSystemPodmanServiceRunner(
+        (_argv, options) => {
+          launchedEnv = options.env;
+          return { pid: 4321 };
+        },
+        (_runtimeDir, resolved) => Effect.succeed(resolved.privateRuntimeDir ?? "/wrong/runtime"),
+        undefined,
+        invocationEnv,
+      );
+      const spec = {
+        command: "/bin/true",
+        args: ["--runroot", join(dir, "run")],
+        env: { XDG_RUNTIME_DIR: "/private/runtime" },
+        socketPath: join(dir, "podman.sock"),
+      };
+
+      await Effect.runPromise(runner.launch(spec));
+
+      expect(launchedEnv?.HOME).toBe("/invocation/home");
+      expect(launchedEnv?.LANG).toBe("cy_GB.UTF-8");
+      expect(launchedEnv?.CONTAINER_HOST).toBeUndefined();
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("an explicitly absent carried resolution fails with its candidates and never re-resolves", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "lando-podman-service-absent-"));
+    try {
+      const rejected = [{ path: "/run/user/1000", reason: "shared-group-writable", mode: "0775" }] as const;
+      const dyingFs: ManagedRuntimeDirFsSeam = {
+        realpath: () => Effect.die("must not re-resolve a base"),
+        stat: () => Effect.die("must not re-resolve a base"),
+        lstat: () => Effect.die("must not inspect a private dir"),
+        mkdir: () => Effect.die("must not create a private dir"),
+        chmod: () => Effect.die("must not chmod a private dir"),
+      };
+      const spawnCalls: string[] = [];
+      const runner = makeSystemPodmanServiceRunner(
+        (argv) => {
+          spawnCalls.push(...argv);
+          return { pid: 1 };
+        },
+        (runtimeDir, resolved) =>
+          prepareManagedRuntimeDir(runtimeDir, { fs: dyingFs, getuid: () => 1000 }, resolved),
+      );
+      const spec = {
+        command: "/bin/true",
+        args: ["--runroot", join(dir, "run")],
+        socketPath: join(dir, "podman.sock"),
+      };
+
+      const failure = await Effect.runPromise(
+        runner.launch(spec, undefined, { privateRuntimeDir: undefined, rejected }).pipe(Effect.flip),
+      );
+
+      expect(spawnCalls).toEqual([]);
+      expect(failure).toBeInstanceOf(RuntimeLaunchError);
+      expect(failure).toMatchObject({
+        details: {
+          prerequisite: "xdg-runtime-dir",
+          candidates: rejected,
+        },
+      });
+      expect(failure.cause).toBeInstanceOf(ProviderUnavailableError);
+      expect(failure.cause).toMatchObject({
+        details: {
+          prerequisite: "xdg-runtime-dir",
+          candidates: rejected,
+        },
+      });
+    } finally {
       await rm(dir, { recursive: true, force: true });
     }
   });

@@ -12,6 +12,7 @@ import { acceleratedStartsDoctor } from "./doctor-accelerated-starts";
 import { appConfigForReport, appConfigSection } from "./doctor-app-config";
 import { certsDoctorStatus, certsSubsystemCheck } from "./doctor-certs-status";
 import type { DoctorSectionId, DoctorSectionResult } from "./doctor-contract";
+import { databaseAdminSeedRootDoctor } from "./doctor-database-admin-seed";
 import { databaseCredentialsDoctorChecks } from "./doctor-database-credentials";
 import { debuggerHostDoctor } from "./doctor-debugger";
 import { deprecationFindings, doctorDeprecations } from "./doctor-deprecations";
@@ -32,6 +33,7 @@ import { subsystemDoctor } from "./doctor-subsystems";
 import { templateRunsDoctor } from "./doctor-template-runs";
 import { unusedVolumesDoctorChecks } from "./doctor-unused-volumes";
 import { appVersionConstraintsForReport } from "./doctor-version-constraint";
+import { webReportStorageDoctor } from "./doctor-web-report-storage";
 
 export type DoctorConfigServices = ConfigService | PathsService | StateStore | HostDnsResolver;
 export type DoctorRuntimeServices = DoctorConfigServices | RuntimeProviderRegistry | PluginRegistry;
@@ -143,9 +145,22 @@ export const doctorSections = (input: {
       run: rootOwnershipDoctor(redact, { fix: options.fix === true }).pipe(
         Effect.provide(BunFileSystem.layer),
         Effect.flatMap((roots) =>
-          gitGlobalIgnoreDoctor(sourceEnv, redact).pipe(
-            Effect.map((git) => ({ ...roots, checks: [...roots.checks, ...git] })),
-          ),
+          Effect.gen(function* () {
+            const git = yield* gitGlobalIgnoreDoctor(sourceEnv, redact);
+            const seed = yield* databaseAdminSeedRootDoctor(redact, {
+              fix: options.fix === true,
+              env: sourceEnv,
+            });
+            const web = yield* webReportStorageDoctor(redact, {
+              fix: options.fix === true,
+              env: sourceEnv,
+            });
+            const fixes = [...(roots.fixes ?? []), ...(seed.fixes ?? []), ...(web.fixes ?? [])];
+            return {
+              checks: [...roots.checks, ...git, ...seed.checks, ...web.checks],
+              ...(fixes.length === 0 ? {} : { fixes }),
+            };
+          }),
         ),
       ),
     }),

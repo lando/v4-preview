@@ -94,7 +94,7 @@ const ensurePrivateConfigDir = Effect.fn("MutagenDockerCli.ensurePrivateConfigDi
   yield* Effect.tryPromise({
     try: async () => {
       const parent = dirname(path);
-      await mkdir(binDir, { recursive: true });
+      await mkdir(binDir, { recursive: true, mode: 0o755 });
       await mkdir(parent, { recursive: true, mode: 0o700 });
       const parentInfo = await lstat(parent);
       if (!parentInfo.isDirectory() || parentInfo.isSymbolicLink()) {

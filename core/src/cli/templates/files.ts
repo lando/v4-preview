@@ -31,6 +31,7 @@ import { Effect, Exit, Result, Schema } from "effect";
 import { isSafePathSegment } from "../../plugins/authoring-kit/path-segment";
 import { CliInvocation } from "../../runtime/invocation-context";
 import { recipeQuestions, resolveTemplateRecipe } from "./lando-recipe";
+import { observeTemplateAcquire } from "./lifecycle";
 
 export class TemplateSourceError extends Schema.TaggedError<TemplateSourceError>()("TemplateSourceError", {
   message: Schema.String,
@@ -422,14 +423,20 @@ function* applicationStepIds(template: LoadedTemplate, prefix?: string): Generat
   }
 }
 
-export const loadTemplate = Effect.fn("Template.load")(function* (ref: string, cwd: string, home: string) {
-  const loaded = yield* loadTemplateSource(ref, cwd, home);
-  if (loaded.kind === "bundled") return loaded;
-  const composed = yield* bindTemplateApplications(loaded, home, loaded.root, []);
-  const unique = validateStepIds([...applicationStepIds(composed)]);
-  if (Result.isFailure(unique)) return yield* unique.failure;
-  return composed;
-});
+export const loadTemplate = Effect.fn("Template.load")(
+  function* (ref: string, cwd: string, home: string) {
+    const loaded = yield* loadTemplateSource(ref, cwd, home);
+    if (loaded.kind === "bundled") return loaded;
+    const composed = yield* bindTemplateApplications(loaded, home, loaded.root, []);
+    const unique = validateStepIds([...applicationStepIds(composed)]);
+    if (Result.isFailure(unique)) return yield* unique.failure;
+    return composed;
+  },
+  (load, ref) => {
+    const locator = parseLocalSourceLocator(ref);
+    return locator ? observeTemplateAcquire(locator.kind === "bare" ? "bundled" : "local", load) : load;
+  },
+);
 
 export const inventory = Effect.fn("Template.inventory")(function* (
   root: string,

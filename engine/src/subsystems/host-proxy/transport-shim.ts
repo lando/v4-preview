@@ -18,7 +18,7 @@ export const installHostProxyShim = (
 ): Effect.Effect<void, HostProxyTransportUnavailableError> =>
   Effect.tryPromise({
     try: async () => {
-      await mkdir(dirname(output), { recursive: true });
+      await mkdir(dirname(output), { recursive: true, mode: 0o700 });
       const staging = `${output}.lando-stage.${process.pid}`;
       try {
         await copyFile(artifact, staging, constants.COPYFILE_FICLONE);

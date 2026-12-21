@@ -37,7 +37,7 @@ const ComposeHealthcheckAccepted = Schema.Struct({
   }),
   command: Schema.optionalKey(CommandSpec).annotateKey({
     description:
-      "Shell string or argv for a command probe. Empty commands are rejected; use false or kind none to disable.",
+      "Shell string or argv for a command probe, or an optional follow-up for kind: tcp run after the dial succeeds. Empty commands are rejected; use false or kind none to disable.",
   }),
   url: ProbeUrl,
   port: ProbePort,
@@ -98,7 +98,8 @@ const HealthcheckCanonicalBase = Schema.Struct({
     description: "Probe kind: command, http, tcp, or none. Omitted with command implies command.",
   }),
   command: Schema.optionalKey(CommandSpec).annotateKey({
-    description: "Shell string or argv for a command probe.",
+    description:
+      "Shell string or argv for a command probe, or a TCP probe's follow-up run after the dial succeeds.",
   }),
   url: ProbeUrl,
   port: ProbePort,

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
-import { quoteShellPath, shellArg } from "../../src/services/shell-quote.ts";
+import { quoteShellPath, shellArg } from "../src/shell-quote.ts";
 
 describe("shellArg", () => {
   test.each([

@@ -19,10 +19,15 @@
   "types": "./src/paths.ts",
   "exports": {
     ".": "./src/paths.ts",
+    "./account-database": "./src/account-database.ts",
     "./exclusion-matcher": "./src/exclusion-matcher.ts",
     "./host-directory": "./src/host-directory.ts",
     "./overlay": "./src/overlay.ts",
     "./config-sources": "./src/config-sources.ts",
+    "./private-group": "./src/private-group.ts",
+    "./private-write": "./src/private-write.ts",
+    "./shell-quote": "./src/shell-quote.ts",
+    "./testing": "./src/testing.ts",
     "./yaml-min": "./src/yaml-min.ts"
   },
   "files": ["./src", "./dist", "!./dist/**/*.tsbuildinfo"],

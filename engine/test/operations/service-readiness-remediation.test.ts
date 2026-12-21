@@ -278,7 +278,7 @@ test("global supervised warnings use global logs", async () => {
   ]);
 });
 
-test.each(["current", "stale", "replaced"] as const)(
+test.each(["current", "stale", "replaced", "count-missing-current", "count-missing-terminal"] as const)(
   "uses only the failed incarnation's database refusal (%s)",
   async (incarnation) => {
     const plannedApp = {
@@ -317,6 +317,8 @@ test.each(["current", "stale", "replaced"] as const)(
           exitCode: 62,
           containerId: logged && incarnation === "replaced" ? "replacement" : "failed-container",
           lastStartedAt: startedAt,
+          ...(incarnation === "count-missing-current" && !logged ? { restartCount: 1 } : {}),
+          ...(incarnation === "count-missing-terminal" && logged ? { restartCount: 1 } : {}),
         }),
       logs: (
         target: Parameters<typeof TestRuntimeProvider.logs>[0],

@@ -26,7 +26,7 @@ import {
   Renderer,
   type SelectSpec,
 } from "@lando/sdk/services";
-import { Cause, Effect, Exit, Layer, Option, type Scope } from "effect";
+import { Cause, Effect, Exit, Fiber, Layer, Option, type Scope } from "effect";
 
 /** Promise-shaped prompting surface for plain-async call sites. */
 export interface InteractionPrompter {
@@ -58,8 +58,10 @@ export const makePromiseInteractionPrompter = (
 const runPromiseUnwrapped = <A>(
   effect: Effect.Effect<A, InteractionError, never>,
   signal?: AbortSignal,
-): Promise<A> =>
-  Effect.runPromiseExit(effect, signal === undefined ? undefined : { signal }).then((exit) => {
+): Promise<A> => unwrapExit(Effect.runPromiseExit(effect, signal === undefined ? undefined : { signal }));
+
+const unwrapExit = <A>(exit: Promise<Exit.Exit<A, InteractionError>>): Promise<A> =>
+  exit.then((exit) => {
     if (Exit.isSuccess(exit)) return exit.value;
     const failure = Cause.findErrorOption(exit.cause);
     if (Option.isSome(failure)) return Promise.reject(failure.value);
@@ -102,5 +104,27 @@ export const makeInteractionPrompter = Effect.fnUntraced(function* (
     promptAll: (specs, options) => run(withRenderer(interaction.promptAll(specs, options))),
     confirm: (spec) => run(withRenderer(interaction.confirm(spec))),
     select: (spec) => run(withRenderer(interaction.select(spec))),
+  };
+});
+
+/**
+ * Promise-shaped prompter whose prompts run as fibers of the calling scope with all of the caller's
+ * services, so they share the invocation's renderer, output barrier, and redaction. Closing the scope
+ * interrupts a pending prompt and waits for it to restore the terminal.
+ */
+export const makeScopedInteractionPrompter = Effect.fnUntraced(function* (): Effect.fn.Return<
+  InteractionPrompter,
+  never,
+  InteractionService | Scope.Scope
+> {
+  const interaction = yield* InteractionService;
+  const scope = yield* Effect.scope;
+  const runExit = Effect.runPromiseExitWith(yield* Effect.context<never>());
+  const run = <A>(effect: Effect.Effect<A, InteractionError, Scope.Scope>): Promise<A> =>
+    unwrapExit(runExit(Effect.forkIn(Effect.scoped(effect), scope).pipe(Effect.flatMap(Fiber.join))));
+  return {
+    promptAll: (specs, options) => run(interaction.promptAll(specs, options)),
+    confirm: (spec) => run(interaction.confirm(spec)),
+    select: (spec) => run(interaction.select(spec)),
   };
 });

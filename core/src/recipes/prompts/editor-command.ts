@@ -31,18 +31,17 @@ export interface EditorSpawner {
 const EDITOR_TERMINATION_GRACE_MS = 1_000;
 
 /**
- * Default editor spawner: inherits the parent stdio so an interactive
- * editor (vim, nano, …) drives the terminal directly. Mirrors the
- * `ProcessRunner` spawn seam but keeps stdio attached to the TTY.
+ * Spawn the editor on inherited stdio, optionally using the prompt terminal
+ * for its stdout so the invoking command can keep stdout for its result.
  */
-export const defaultEditorSpawner: EditorSpawner = {
+const makeEditorSpawner = (stdoutToStderr: boolean): EditorSpawner => ({
   spawn: async ({ cmd, args, cwd, signal }) => {
     signal?.throwIfAborted();
     const proc = Bun.spawn({
       cmd: [cmd, ...args],
       cwd,
       stdin: "inherit",
-      stdout: "inherit",
+      stdout: stdoutToStderr ? 2 : "inherit",
       stderr: "inherit",
     });
     const running = () => proc.exitCode === null && proc.signalCode === null;
@@ -63,7 +62,7 @@ export const defaultEditorSpawner: EditorSpawner = {
       clearTimeout(escalation);
     }
   },
-};
+});
 
 /**
  * Resolve the editor command argv-precisely from `$VISUAL` then
@@ -147,6 +146,7 @@ export interface DefaultEditorRunnerOptions {
   readonly spawner?: EditorSpawner;
   readonly env?: Readonly<Record<string, string | undefined>>;
   readonly beforeSpawn?: () => Promise<void>;
+  readonly stdoutToStderr?: boolean;
   /** Override the temp-directory root (tests). */
   readonly tmpRoot?: string;
 }
@@ -158,7 +158,7 @@ export interface DefaultEditorRunnerOptions {
  * file. Reports `no-editor` when no editor is configured.
  */
 export const createDefaultEditorRunner = (options: DefaultEditorRunnerOptions = {}): EditorRunner => {
-  const spawner = options.spawner ?? defaultEditorSpawner;
+  const spawner = options.spawner ?? makeEditorSpawner(options.stdoutToStderr ?? false);
   const env = options.env ?? process.env;
   return async ({ name, content, cwd, signal }) => {
     const editor = resolveEditorCommand(env);
