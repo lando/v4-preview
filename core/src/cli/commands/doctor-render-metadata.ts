@@ -35,7 +35,7 @@ export const providerHeader = (report: DoctorReport): ReadonlyArray<string> => {
 export const capabilitiesSection = (provider: DoctorProvider | undefined): UiSection | undefined => {
   const capabilities = provider?.capabilities;
   if (capabilities === undefined || Object.keys(capabilities).length === 0) return undefined;
-  return uiSection("capabilities", [
+  return uiSection("Capabilities", [
     uiRows(
       Object.entries(capabilities).map(([label, value]) => ({
         label,
@@ -48,7 +48,7 @@ export const capabilitiesSection = (provider: DoctorProvider | undefined): UiSec
 export const skippedSection = (report: DoctorReport): UiSection | undefined =>
   report.skipped.length === 0
     ? undefined
-    : uiSection("skipped", [
+    : uiSection("Skipped", [
         uiRows(
           report.skipped.map((entry) => ({
             label: entry.check ?? entry.section,

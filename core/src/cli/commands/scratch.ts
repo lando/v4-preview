@@ -416,8 +416,8 @@ export const buildScratchListSummary = (result: ScratchListResult): UiDocument =
   return {
     title: "Scratch apps",
     subtitle: `${result.length} ${result.length === 1 ? "app" : "apps"}`,
-    tone: result.length === 0 ? "info" : worstUiTone(rows.map((row) => row.tone)),
-    sections: [uiSection("instances", [uiRows(rows, { empty: "No scratch apps found." })])],
+    ...(result.length === 0 ? {} : { tone: worstUiTone(rows.map((row) => row.tone)) }),
+    sections: [uiSection("Instances", [uiRows(rows, { empty: "No scratch apps found." })])],
     footer: `${result.length} scratch apps`,
   };
 };
@@ -464,11 +464,11 @@ export const renderScratchGcReport = (report: ScratchGcReport, ctx?: RenderConte
       sections: [
         ...(report.candidates.length === 0
           ? []
-          : [uiSection("candidates", [uiList(report.candidates, { style: "bullet" })])]),
+          : [uiSection("Candidates", [uiList(report.candidates, { style: "bullet" })])]),
         ...(skipped.length === 0
           ? []
           : [
-              uiSection("skipped", [
+              uiSection("Skipped", [
                 uiList(
                   skipped.map((entry) => `${entry.appId} ${entry.resource}: ${entry.reason}`),
                   { style: "bullet" },
@@ -574,7 +574,7 @@ export const renderScratchInfoResult = (
         ]),
       ],
       sections: [
-        uiSection("mounts", [
+        uiSection("Mounts", [
           uiTable(
             ["SERVICE", "TARGET", "SOURCE", "FLAGS"],
             result.mounts.map((mount) => [
@@ -586,11 +586,11 @@ export const renderScratchInfoResult = (
             { empty: "(none)" },
           ),
         ]),
-        uiSection("endpoints", [uiTable(["SERVICE", "ENDPOINT", "NAME"], endpointRows, { empty: "(none)" })]),
+        uiSection("Endpoints", [uiTable(["SERVICE", "ENDPOINT", "NAME"], endpointRows, { empty: "(none)" })]),
         ...(result.routes === undefined
           ? []
           : [
-              uiSection("routes", [
+              uiSection("Routes", [
                 uiRows(
                   result.routes.map((route) => ({
                     label: route.service,

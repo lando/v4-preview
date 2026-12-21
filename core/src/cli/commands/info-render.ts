@@ -172,7 +172,7 @@ export const buildInfoSummary = (result: InfoAppResult, showOpenHint = true): Ui
     result.agentEnv === undefined
       ? []
       : [
-          uiSection("agent env", [
+          uiSection("Agent env", [
             uiRows([
               {
                 label: "forwarding",
@@ -198,9 +198,9 @@ export const buildInfoSummary = (result: InfoAppResult, showOpenHint = true): Ui
       result.dataName === undefined
         ? result.app
         : `${result.app}\nData name: ${escapeDiagnosticText(result.dataName)}`,
-    tone: result.services.length === 0 ? "info" : worstUiTone(rows.map((row) => row.tone ?? "info")),
+    ...(result.services.length === 0 ? {} : { tone: worstUiTone(rows.map((row) => row.tone ?? "info")) }),
     sections: [
-      uiSection("services", [
+      uiSection("Services", [
         uiRows(rows),
         ...(serviceNotes.length === 0 ? [] : [uiList(serviceNotes, { style: "bullet" })]),
       ]),
@@ -208,7 +208,7 @@ export const buildInfoSummary = (result: InfoAppResult, showOpenHint = true): Ui
       ...(hostProxy?.runLando.availability !== "unavailable"
         ? []
         : [
-            uiSection("host-proxy", [
+            uiSection("Host proxy", [
               uiRows([
                 {
                   label: "runLando",

@@ -118,7 +118,7 @@ export const buildUninstallSummary = (result: UninstallResult): UiDocument => ({
         }
       : {}),
   sections: [
-    uiSection("targets", [
+    uiSection("Targets", [
       uiRows(
         result.steps.map((step) => {
           const outcome = step.outcome === undefined ? "" : ` [${step.outcome}]`;
@@ -140,7 +140,7 @@ export const buildUninstallSummary = (result: UninstallResult): UiDocument => ({
     ...(result.unverifiedEngines === undefined || result.unverifiedEngines.length === 0
       ? []
       : [
-          uiSection("unverified engines", [
+          uiSection("Unverified engines", [
             uiRows(
               groupClaimsByEngine(result.unverifiedEngines).map((group) => ({
                 label: group.id,
@@ -154,7 +154,7 @@ export const buildUninstallSummary = (result: UninstallResult): UiDocument => ({
     ...(result.unattributableRecords === undefined || result.unattributableRecords.length === 0
       ? []
       : [
-          uiSection("records with no engine", [
+          uiSection("Records with no engine", [
             uiRows(
               result.unattributableRecords.map((record) => ({
                 label: record.providerId,

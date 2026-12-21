@@ -134,6 +134,12 @@ chrome budget so it does not displace the minimum list or preview.
 When validation leaves too few rows, remove the panel's blank gaps before
 reducing the space for choices. Count wrapped validation lines at the current width.
 
+### Help and interactive frames
+
+Decorated help keeps the Lando identity bold. Use cyan for commands, arguments and flags, and dim for headings and descriptions. Help uses the cold path’s dependency-free SGR helpers. Plain output keeps the same text and spacing.
+
+An OpenTUI question uses a closed frame to mark the area that currently owns keyboard input. This separates the active choices, validation and key hints from completed output. Static summaries and task trees keep the open-right rail. Standalone decisions stay inline.
+
 ### Questionnaire boolean prompts and multi-step wizards
 
 Boolean questionnaire options (`confirm` prompts inside a prompt batch, such as recipe options or tooling switches) render as a horizontal `Yes` / `No` tab-select with a `▬` underline under the active tab so selection remains legible under `NO_COLOR`. Left/Right, Up/Down, and Tab toggle; `y` and `n` submit immediately; Enter submits the highlighted tab. Optional boolean and select prompts prepend a `Skip` choice (`s` hotkey on confirm) that omits the answer instead of downgrading the batch to line input. Standalone decision confirmations (`InteractionService.confirm`) stay inline beside their preceding terminal context.
@@ -189,6 +195,7 @@ and `[OK]`/`[WARN]`/`[FAIL]` status chips are retired.
   - **Panel (`variant: "panel"`, default)**: open-right pink rail (`╭─` / `│` / `├─ next` / `╰─ {footer}`). Counts and summaries belong in `footer` so `╰─` carries the bottom verdict.
   - **Compact (`variant: "compact"`)**: lightweight 1–2 line glyph-led verdict (`✓ {title}  {subtitle}`) with 2-space indented concise body and `↳ {step}` hints — used for quick single-action confirmations (`share:stop`, `plugin:remove`, `plugin:unlink`, `plugin:trust`, `config:set`, `remote:add`, `remote:remove`, `app:trust --revoke`, `scratch:stop`/`destroy`, no-op `stop`/`destroy`) so trivial actions do not open a multi-line frame. Documents with `sections` always render as `panel`.
 - **Frame (`panel`)**:
+  - Use sentence case for authored section labels. Preserve exact names, identifiers and acronyms. The renderer’s `next` divider is a navigation cue. Omit the document tone for informational panels such as lists and configuration views so the title stays bold in the default foreground. Keep verdict tones for outcomes and status summaries, and local tones on rows and callouts.
   - Header: `╭─ {title}` — pink `╭─`, bold default title (or tone-bold when the document carries a verdict `tone`). Optional dim subtitle directly beneath under `│ `.
   - Body: optional top-level `blocks`, followed by zero or more titled `sections` (separated by a blank `│` rail line and a `├─ {title}` branch with pink `├─`, dim section title, and optional tone glyph).
   - Next steps: `├─ next` divider (pink `├─`, dim `next`), followed by cyan command lines (`│ {step}`).

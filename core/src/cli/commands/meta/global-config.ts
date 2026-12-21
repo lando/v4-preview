@@ -237,7 +237,6 @@ export const presentGlobalConfigResult = (
   return uiDocumentResult(
     uiDocument({
       title: "Global config",
-      tone: "info",
       subtitle: `${result.app} · ${sourceLabel}`,
       blocks: [uiKv(kv)],
       ...(sections.length === 0 ? {} : { sections }),

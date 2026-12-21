@@ -57,7 +57,7 @@ describe("renderInfoAppResult URL hyperlinks", () => {
         ...service,
         routes: service.routes.filter((route) => hasPattern || route.hostMatch === "exact"),
       }));
-      const section = findSection(buildInfoSummary({ ...result, services }), "services");
+      const section = findSection(buildInfoSummary({ ...result, services }), "Services");
       expect(sectionNotes(section).some((note) => note.includes("lando open <hostname>"))).toBe(hasPattern);
     },
   );

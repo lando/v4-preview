@@ -70,14 +70,14 @@ export const buildSetupSummary = (input: SetupSummaryInput): UiDocument => {
   const status = input.fileSyncStatus;
   const trustStores = input.trustStores ?? [];
   const trustSection: ReadonlyArray<UiSection> =
-    trustStores.length === 0 ? [] : [uiSection("trust", [uiRows(trustStores.map(trustRow))])];
+    trustStores.length === 0 ? [] : [uiSection("Trust", [uiRows(trustStores.map(trustRow))])];
   const degraded = status === "unavailable" || trustStores.some(({ state }) => state !== "trusted");
   return {
     title: "Setup",
     subtitle: "complete",
     tone: degraded ? "warn" : "ok",
     sections: [
-      uiSection("runtime", [
+      uiSection("Runtime", [
         uiRows([
           { label: "provider", tone: "ok", value: input.providerId },
           {

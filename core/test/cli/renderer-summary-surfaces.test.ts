@@ -236,7 +236,10 @@ describe("scratch list summary", () => {
   });
 
   test("renders an explicit empty state", () => {
-    const out = stripAnsi(formatRailDocument(buildScratchListSummary([]), { columns: 50 }));
+    const summary = buildScratchListSummary([]);
+    expect(summary.tone).toBeUndefined();
+    const out = stripAnsi(formatRailDocument(summary, { columns: 50 }));
+    expect(out).toContain("├─ Instances");
     expect(out).toContain("No scratch apps found.");
   });
 });
@@ -626,7 +629,7 @@ describe("doctor summary", () => {
   test("omits the skipped section when nothing was skipped", () => {
     const clean = state([check()]);
     expect(buildDoctorReportSummary(clean).sections?.map((section) => section.title)).not.toContain(
-      "skipped",
+      "Skipped",
     );
     expect(renderDoctorReport(clean)).not.toContain("No checks were skipped.");
 
@@ -635,7 +638,7 @@ describe("doctor summary", () => {
       checks: [],
       skipped: [{ section: "app-listeners", reason: "Runtime idle" }],
     });
-    expect(buildDoctorReportSummary(withSkip).sections?.map((section) => section.title)).toContain("skipped");
+    expect(buildDoctorReportSummary(withSkip).sections?.map((section) => section.title)).toContain("Skipped");
     expect(renderDoctorReport(withSkip)).toContain("Runtime idle");
   });
 

@@ -14,13 +14,7 @@ import {
   BUNDLED_COMMAND_DESCRIPTORS,
   BUNDLED_PLUGIN_MANIFESTS,
 } from "./generated/bundled-command-descriptors";
-import {
-  helpColorMode,
-  shouldStyleHelp,
-  bold as wrapBold,
-  cyan as wrapCyan,
-  dim as wrapDim,
-} from "./help-style";
+import { type HelpStyle, helpColorMode, helpStyle, shouldStyleHelp } from "./help-style";
 
 export type TypeableName = {
   readonly primary: string;
@@ -289,15 +283,7 @@ export type ColdHelpStyle = {
   readonly pluginTopics?: readonly { readonly token: string; readonly summary: string }[];
 };
 
-type StyleFns = {
-  readonly bold: (text: string) => string;
-  readonly cyan: (text: string) => string;
-  readonly dim: (text: string) => string;
-};
-
-const passthrough = (text: string): string => text;
-
-const resolveStyle = (options?: ColdHelpStyle): StyleFns => {
+const resolveStyle = (options?: ColdHelpStyle): HelpStyle => {
   const styled =
     options?.style ??
     shouldStyleHelp({
@@ -305,30 +291,28 @@ const resolveStyle = (options?: ColdHelpStyle): StyleFns => {
       colorMode: helpColorMode(process.env),
       rendererMode: undefined,
     });
-  return styled
-    ? { bold: wrapBold, cyan: wrapCyan, dim: wrapDim }
-    : { bold: passthrough, cyan: passthrough, dim: passthrough };
+  return helpStyle(styled);
 };
 
 /** The name column, one wider than the longest name, so a summary starts at least two spaces after it. */
 const padWidth = (names: readonly string[]): number => Math.max(14, ...names.map((name) => name.length + 1));
 
-const formatExtras = (extras: ReadonlyArray<string>, style: StyleFns): string =>
+const formatExtras = (extras: ReadonlyArray<string>, style: HelpStyle): string =>
   extras.length === 0 ? "" : ` ${style.dim(`(${extras.join(", ")})`)}`;
 
-const formatRow = (row: ThisAppHelpRow, width: number, style: StyleFns): string =>
-  `  ${style.cyan(row.primary.padEnd(width))} ${row.summary}${formatExtras(row.extras, style)}`;
+const formatRow = (row: ThisAppHelpRow, width: number, style: HelpStyle): string =>
+  `  ${style.cyan(row.primary.padEnd(width))} ${style.dim(row.summary)}${formatExtras(row.extras, style)}`;
 
-const formatSection = (rows: readonly ThisAppHelpRow[], style: StyleFns): readonly string[] => {
+const formatSection = (rows: readonly ThisAppHelpRow[], style: HelpStyle): readonly string[] => {
   const width = padWidth(rows.map((row) => row.primary));
   return rows.map((row) => formatRow(row, width, style));
 };
 
-const titleLine = (style: StyleFns): string =>
+const titleLine = (style: HelpStyle): string =>
   style.bold(`Lando  ${displayVersion()}  ${process.platform}-${process.arch}`);
 
-const usageBlock = (usage: string, style: StyleFns): readonly string[] => [
-  style.bold("USAGE"),
+const usageBlock = (usage: string, style: HelpStyle): readonly string[] => [
+  style.dim("USAGE"),
   `  ${style.cyan(usage)}`,
 ];
 
@@ -363,23 +347,23 @@ export const renderColdRootHelp = (
   const moreWidth = padWidth(rows.map((row) => row.token));
   const moreLines = rows.map((row) => {
     const token = `  ${style.cyan(row.token.padEnd(moreWidth))}`;
-    return row.summary.length === 0 ? token : `${token} ${row.summary}`;
+    return row.summary.length === 0 ? token : `${token} ${style.dim(row.summary)}`;
   });
   const thisAppRows = options?.thisAppRows ?? [];
   const thisAppBlock =
     thisAppRows.length === 0
       ? []
-      : ["", style.bold("THIS APP"), ...formatSection(thisAppRows.map(thisAppDisplayRow), style)];
+      : ["", style.dim("THIS APP"), ...formatSection(thisAppRows.map(thisAppDisplayRow), style)];
   return [
     titleLine(style),
     "",
     ...usageBlock("lando <command> [flags]", style),
     "",
-    style.bold("COMMON"),
+    style.dim("COMMON"),
     ...formatSection(commonRows(options?.aliasPolicy), style),
     ...thisAppBlock,
     "",
-    style.bold("MORE"),
+    style.dim("MORE"),
     ...moreLines,
   ].join("\n");
 };
@@ -388,14 +372,14 @@ const topicPageLines = (
   topic: string,
   description: string,
   rows: readonly ThisAppHelpRow[],
-  style: StyleFns,
+  style: HelpStyle,
 ): string[] => [
   titleLine(style),
   "",
   ...usageBlock(`lando help ${topic}`, style),
   "",
-  style.bold(topic.toUpperCase()),
-  description,
+  style.dim(topic.toUpperCase()),
+  style.dim(description),
   ...formatSection(rows.toSorted(byPrimary), style),
 ];
 
@@ -412,7 +396,7 @@ export const renderColdTopicHelp = (topic: string, options?: ColdHelpStyle): str
   const rows = topicRows(topic, options?.aliasPolicy);
   const lines = topicPageLines(topic, topics[topic]?.description ?? "", rows, style);
   if (topic === "plugin") {
-    lines.push("", style.bold("AUTHORING"), ...formatSection(authoringRows(options?.aliasPolicy), style));
+    lines.push("", style.dim("AUTHORING"), ...formatSection(authoringRows(options?.aliasPolicy), style));
   }
   return lines.join("\n");
 };
@@ -426,11 +410,11 @@ export const renderColdAllHelp = (options?: ColdHelpStyle): string => {
     "",
     ...usageBlock("lando help --all", style),
     "",
-    style.bold("ALL"),
+    style.dim("ALL"),
     ...formatSection(rows, style),
     ...(thisAppRows.length === 0
       ? []
-      : ["", style.bold("THIS APP"), ...formatSection(thisAppRows.map(thisAppDisplayRow), style)]),
+      : ["", style.dim("THIS APP"), ...formatSection(thisAppRows.map(thisAppDisplayRow), style)]),
     ...(options?.pluginNotice === undefined ? [] : [options.pluginNotice]),
   ].join("\n");
 };

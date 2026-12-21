@@ -65,7 +65,6 @@ const presentConfigView = (
   return uiDocumentResult(
     uiDocument({
       title,
-      tone: "info",
       subtitle: sourceLabel,
       blocks: [
         count === 0
@@ -121,7 +120,6 @@ export const presentConfigResult = (result: ConfigResult): UiDocumentResult | st
     return uiDocumentResult(
       uiDocument({
         title: "Telemetry config",
-        tone: "info",
         blocks: [uiKv(kv)],
         footer: result.telemetry.enabled ? "telemetry enabled" : "telemetry disabled",
       }),

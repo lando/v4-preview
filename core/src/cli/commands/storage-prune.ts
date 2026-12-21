@@ -131,7 +131,7 @@ export const renderStoragePruneResult = (
         ? {}
         : {
             sections: [
-              uiSection("unmatched approvals", [
+              uiSection("Unmatched approvals", [
                 uiList(
                   unmatchedApprovals.map((token) => ({
                     text: escapeDiagnosticText(`Approval ${token} matched no volume.`),

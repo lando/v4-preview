@@ -27,9 +27,8 @@ const buildGlobalListSummary = (result: GlobalListResult): UiDocument => {
   ];
   return {
     title: "Global services",
-    tone: "info",
     sections: [
-      uiSection("services", [
+      uiSection("Services", [
         uiRows(rows),
         ...(notes.length === 0 ? [] : [uiList(notes, { style: "bullet" })]),
       ]),

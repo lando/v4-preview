@@ -134,7 +134,7 @@ const agentSkillsTone = (result: AgentSkillsResult): UiTone =>
     : worstUiTone(result.entries.map((entry) => ACTION_TONE[entry.action]));
 
 export const buildAgentSkillsSection = (result: AgentSkillsResult): UiSection =>
-  uiSection("agent skills", [buildAgentSkillsDiffBlock(result)], { tone: agentSkillsTone(result) });
+  uiSection("Agent skills", [buildAgentSkillsDiffBlock(result)], { tone: agentSkillsTone(result) });
 
 export const renderAgentSkillsResult = (result: AgentSkillsResult, ctx?: RenderContext): string =>
   renderUiResult(

@@ -10,7 +10,7 @@ import {
 import { Schema } from "effect";
 import type { TypeableName } from "./cold-help";
 import { argStdioDescription } from "./command-input";
-import { bold, cyan, dim } from "./help-style";
+import { type HelpStyle, helpStyle } from "./help-style";
 import { commandOwnedLandoFlags, specOwnerPolicy } from "./invocation-parse";
 import { LANDO_FLAGS, type LandoFlag, type LandoFlagMatch, landoFlagFooterLabels } from "./lando-flags";
 import { PluginCommandDiagnostic } from "./plugin-command-diagnostic";
@@ -326,21 +326,6 @@ export type ToolingHelpEntry = {
   readonly source?: "bun-script";
 };
 
-type HelpStyle = {
-  readonly heading: (text: string) => string;
-  readonly command: (text: string) => string;
-  readonly extra: (text: string) => string;
-};
-
-const styledHelp: HelpStyle = { heading: bold, command: cyan, extra: dim };
-const plainHelp: HelpStyle = {
-  heading: (text) => text,
-  command: (text) => text,
-  extra: (text) => text,
-};
-
-const helpStyle = (styled: boolean): HelpStyle => (styled ? styledHelp : plainHelp);
-
 const landoFlag = (spelling: string) => LANDO_FLAGS.find((flag) => flag.spelling === spelling);
 
 const landoFlagUsage = (flag: Pick<LandoFlag, "spelling" | "arity">): string =>
@@ -416,27 +401,30 @@ export const renderCommandUsage = (
   return args.length === 0 ? name : `${name} ${args.join(" ")}`;
 };
 
-export const renderCommandHelpFlags = (command: {
-  readonly flags?: CommandHelpSpec["flags"];
-  readonly rendersTable?: true;
-  readonly rendersNdjson?: true;
-  readonly advertisedFormats?: ReadonlyArray<OptInResultFormat>;
-}): ReadonlyArray<string> => {
+const renderCommandHelpFlags = (
+  command: {
+    readonly flags?: CommandHelpSpec["flags"];
+    readonly rendersTable?: true;
+    readonly rendersNdjson?: true;
+    readonly advertisedFormats?: ReadonlyArray<OptInResultFormat>;
+  },
+  style: HelpStyle,
+): ReadonlyArray<string> => {
   const entries = Object.entries(formatFlagDefsForCommand(command))
     .filter(([name]) => !UNIVERSAL_FORMAT_FLAG_NAMES.has(name))
     .sort(([left], [right]) => left.localeCompare(right));
   if (entries.length === 0) return [];
-  const lines = ["", "FLAGS"];
+  const lines = ["", style.dim("FLAGS")];
   for (const [name, definition] of entries) {
     const options = definition.options === undefined ? "" : ` (${definition.options.join(", ")})`;
     const description = definition.description === undefined ? "" : ` ${definition.description}`;
-    lines.push(`  ${helpFlagToken(name, definition)}${description}${options}`);
+    lines.push(`  ${style.cyan(helpFlagToken(name, definition))}${style.dim(description + options)}`);
   }
   return lines;
 };
 
 const aliasLines = (extras: ReadonlyArray<string>, style: HelpStyle): ReadonlyArray<string> =>
-  extras.length === 0 ? [] : ["", style.heading("ALIASES"), `  ${style.extra(extras.join(", "))}`];
+  extras.length === 0 ? [] : ["", style.dim("ALIASES"), `  ${style.cyan(extras.join(", "))}`];
 
 const exampleLines = (
   examples: ReadonlyArray<string> | undefined,
@@ -444,7 +432,7 @@ const exampleLines = (
 ): ReadonlyArray<string> =>
   examples === undefined || examples.length === 0
     ? []
-    : ["", style.heading("EXAMPLES"), ...examples.map((example) => `  ${example}`)];
+    : ["", style.dim("EXAMPLES"), ...examples.map((example) => `  ${style.cyan(example)}`)];
 
 type HelpItemMeta = {
   readonly description?: string;
@@ -464,7 +452,7 @@ const helpItemMeta = (item: HelpItemMeta): string => {
 };
 
 const helpSection = (title: string, rows: readonly string[], style: HelpStyle): readonly string[] =>
-  rows.length === 0 ? [] : ["", style.heading(title), ...rows];
+  rows.length === 0 ? [] : ["", style.dim(title), ...rows];
 
 /** Render a command's help; `names` are the spellings that reach it, from the command namespace. */
 export const renderCommandHelp = (
@@ -476,30 +464,28 @@ export const renderCommandHelp = (
   const policy = specOwnerPolicy(spec, formatFlagDefsForCommand(spec));
   const owned = commandOwnedLandoFlags(policy);
   const usage = renderCommandUsage(names.primary, spec);
-  const flagLines = renderCommandHelpFlags(spec).map((line) =>
-    line === "FLAGS" ? style.heading(line) : line,
-  );
   const sharedLine = sharedFlagLine(owned, names.primary);
   const argRows = Object.entries(spec.args ?? {}).map(([name, arg]) => {
     const description = argStdioDescription(arg);
-    return `  ${name}${helpItemMeta({
+    const meta = helpItemMeta({
       ...(description === undefined ? {} : { description }),
       ...(arg.options === undefined ? {} : { choices: arg.options }),
       required: arg.required === true,
       sensitive: false,
-    })}`;
+    });
+    return `  ${style.cyan(name)}${style.dim(meta)}`;
   });
   const statusLines =
-    spec.unavailable === undefined ? [] : ["", style.heading("STATUS"), `  ${spec.unavailable.summary}`];
+    spec.unavailable === undefined ? [] : ["", style.dim("STATUS"), `  ${spec.unavailable.summary}`];
   return [
-    spec.summary,
+    style.dim(spec.summary),
     "",
     ...resolutionLines(options),
-    style.heading("USAGE"),
-    `  ${style.command(`lando ${usage}`)}`,
+    style.dim("USAGE"),
+    `  ${style.cyan(`lando ${usage}`)}`,
     ...aliasLines(names.extras, style),
     ...statusLines,
-    ...flagLines,
+    ...renderCommandHelpFlags(spec, style),
     ...helpSection("ARGUMENTS", argRows, style),
     ...exampleLines(spec.examples, style),
     "",
@@ -538,15 +524,16 @@ export const renderToolingHelp = (
       }`;
   const flagRows = input.flags.map((flag) => {
     const alias = flag.alias === undefined ? "" : `, -${flag.alias}`;
-    return `  --${flag.name}${flag.boolean ? "[=true|false]" : "=<value>"}${alias}${helpItemMeta(flag)}`;
+    const token = `--${flag.name}${flag.boolean ? "[=true|false]" : "=<value>"}${alias}`;
+    return `  ${style.cyan(token)}${style.dim(helpItemMeta(flag))}`;
   });
-  const argRows = input.args.map((arg) => `  ${arg.name}${helpItemMeta(arg)}`);
+  const argRows = input.args.map((arg) => `  ${style.cyan(arg.name)}${style.dim(helpItemMeta(arg))}`);
   const lines = [
-    entry.summary,
+    style.dim(entry.summary),
     "",
     ...resolutionLines(options),
-    style.heading("USAGE"),
-    `  ${style.command(usage)}`,
+    style.dim("USAGE"),
+    `  ${style.cyan(usage)}`,
     ...aliasLines(names.extras, style),
     ...helpSection("FLAGS", flagRows, style),
     ...helpSection("ARGUMENTS", argRows, style),

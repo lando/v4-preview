@@ -296,7 +296,7 @@ describe("doctor provider-bootstrap failure", () => {
         .flatMap((frame) => (frame._tag === "event" ? [frame.payload] : []));
       for (const entry of report.skipped) {
         expect(text).toContain(`${entry.check ?? entry.section}: SKIPPED`);
-        expect(sectionRows(findSection(summary, "skipped"))).toContainEqual(
+        expect(sectionRows(findSection(summary, "Skipped"))).toContainEqual(
           expect.objectContaining({ label: entry.check ?? entry.section, value: "SKIPPED" }),
         );
         expect(events).toContainEqual(expect.objectContaining(entry));

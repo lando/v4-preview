@@ -16,6 +16,8 @@ lando app:cache:refresh
 
 There is no top-level `lando cache:refresh` alias. Use the `app:` form.
 
+With the default renderer, **Services** lists what the plan includes. Check **Unavailable tooling** if a declared task can’t run.
+
 You do not need this command to make your commands show up or update. Lando keeps the command index current on its own; see [Commands update themselves](#commands-update-themselves).
 
 To check a plan, run `lando app:cache:refresh --format=json`. A successful result has `ok: true` and reports the app and the number of compiled commands, including unavailable tasks and scripts. `result.unavailableTasks` lists each unavailable tooling task with its message, remediation, bounded `issues`, and `omittedIssueCount`, sorted by task name. `result.services` lists every planned service. A registry image has `artifact.kind` `ref` and `artifact.ref`, the tag a later start or rebuild uses. A service Lando builds has `artifact.kind` `build`, and `contentHash` when the plan has one. The result omits build context, arguments, and inline source. After the app is running, `lando info --format=json` reports that same identity under `services[].artifact`. Refresh does not pull the image or start the service.

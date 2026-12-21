@@ -126,13 +126,12 @@ const buildMcpListSummary = (result: McpListResult): UiDocument => {
   }));
   return {
     title: "MCP tools",
-    tone: "info",
     sections: [
-      uiSection("tools", [uiRows(rows, { empty: "No MCP tools are allowed." })]),
+      uiSection("Tools", [uiRows(rows, { empty: "No MCP tools are allowed." })]),
       ...(result.diagnostics.length === 0
         ? []
         : [
-            uiSection("diagnostics", [
+            uiSection("Diagnostics", [
               uiList(
                 result.diagnostics.map((diagnostic) => `${diagnostic._tag}: ${diagnostic.message}`),
                 { style: "bullet" },

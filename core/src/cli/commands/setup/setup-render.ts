@@ -25,14 +25,13 @@ export const renderSetupResult = (
     return renderUiResult(
       uiDocument({
         title: "Setup plan (dry-run)",
-        tone: "info",
         subtitle: `provider ${result.providerId} (${result.selectionSource})`,
         blocks: [uiCallout("Dry run — nothing was changed.", { tone: "warn", title: "Preview" })],
         sections: [
-          uiSection("planned changes", [uiList(planLines, { empty: "No host changes required." })]),
+          uiSection("Planned changes", [uiList(planLines, { empty: "No host changes required." })]),
           ...(result.notices.length === 0
             ? []
-            : [uiSection("notices", [uiList(result.notices, { style: "bullet" })])]),
+            : [uiSection("Notices", [uiList(result.notices, { style: "bullet" })])]),
         ],
         footer: "dry-run · no changes applied",
       }),

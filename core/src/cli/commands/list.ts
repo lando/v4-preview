@@ -76,7 +76,7 @@ export const buildAppsListDocument = (
     ...(result.appliedStateIssues === undefined || result.appliedStateIssues.length === 0
       ? []
       : [
-          uiSection("warnings", [
+          uiSection("Warnings", [
             uiRows(
               result.appliedStateIssues.map((issue) => ({
                 label: issue.message,
@@ -89,7 +89,7 @@ export const buildAppsListDocument = (
     ...(result.inventoryFailures === undefined || result.inventoryFailures.length === 0
       ? []
       : [
-          uiSection("inventory errors", [
+          uiSection("Inventory errors", [
             uiRows(
               result.inventoryFailures.map((failure) => ({
                 label: `${failure.providerId}${failure.path === undefined ? "" : ` (${failure.path})`}`,
@@ -103,7 +103,7 @@ export const buildAppsListDocument = (
     ...(result.pruned === undefined
       ? []
       : [
-          uiSection("pruned", [
+          uiSection("Pruned", [
             uiList(
               result.pruned.map((entry) => `${entry.appId} (${entry.providerId}) ${entry.appRoot}`),
               { style: "bullet", empty: "Pruned 0 stale inventory entries." },
@@ -113,7 +113,7 @@ export const buildAppsListDocument = (
     ...(result.pruneFailures === undefined || result.pruneFailures.length === 0
       ? []
       : [
-          uiSection("protected records", [
+          uiSection("Protected records", [
             uiRows(
               result.pruneFailures.map((failure) => ({
                 label: `${failure.path}${failure.appId === undefined ? "" : ` (${failure.appId})`}`,

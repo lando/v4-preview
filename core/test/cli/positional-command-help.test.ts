@@ -6,7 +6,7 @@ import { Effect, Schema } from "effect";
 import { resolveBuiltInCommand } from "../../src/cli/built-in-command-registry.ts";
 import { type CommandHelpOptions, type CommandHelpSpec, renderCommandHelp } from "../../src/cli/cli-help.ts";
 import { builtInCommandNames } from "../../src/cli/cold-help.ts";
-import { bold } from "../../src/cli/help-style.ts";
+import { cyan, dim } from "../../src/cli/help-style.ts";
 import { renderPluginOwnedCommandHelp } from "../../src/cli/plugin-owned-command-input.ts";
 
 /** Built-in help as dispatch renders it, with the names the command namespace gives the command. */
@@ -83,7 +83,7 @@ test("styles the ARGUMENTS heading like other command sections", () => {
 
   const help = renderHelp(spec, { styled: true });
 
-  expect(help).toContain(`\n${bold("ARGUMENTS")}\n`);
+  expect(help).toContain(`\n${dim("ARGUMENTS")}\n  ${cyan("file")}`);
 });
 
 test.each([false, true])("#2040 plugin argument help preserves descriptions with required=%s", (required) => {

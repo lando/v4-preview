@@ -18,7 +18,6 @@ export const renderRemoteListResult = (
   renderUiResult(
     uiDocument({
       title: "Remotes",
-      tone: "info",
       blocks: [
         uiTable(
           ["Remote", "Source"],
@@ -82,7 +81,6 @@ export const renderRemoteEnvListResult = (
   renderUiResult(
     uiDocument({
       title: "Remote environments",
-      tone: "info",
       blocks: [
         uiTable(
           ["Environment", "Role"],

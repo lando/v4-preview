@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { resolve } from "node:path";
+import { renderCommandHelp } from "../../src/cli/cli-help.ts";
 import {
   isHelpTopic,
   renderColdAllHelp,
@@ -166,8 +167,27 @@ describe("cold-path topic and all help", () => {
 
     // Then
     expect(styled).toContain("\x1b[");
-    expect(styled).toContain("COMMON");
+    expect(styled).toContain("\x1b[2mCOMMON\x1b[0m");
+    expect(styled).toContain("\x1b[36mstart");
+    expect(styled).toContain("\x1b[2mStart the current Lando app.");
+    expect(Bun.stripANSI(styled)).toBe(plain);
     expect(plain).not.toContain("\x1b[");
     expect(plain).toContain("COMMON");
   });
+});
+
+test("command help distinguishes flag tokens from their descriptions without changing plain text", () => {
+  // Given
+  const spec = {
+    id: "demo",
+    summary: "Show a preview.",
+    flags: { brief: { type: "boolean", char: "b", description: "Use one line." } },
+  } as const;
+  const names = { primary: "demo", extras: [] };
+  // When
+  const styled = renderCommandHelp(spec, names, { styled: true });
+  // Then
+  expect(styled).toContain("\x1b[2mFLAGS\x1b[0m");
+  expect(styled).toContain("\x1b[36m--brief, -b\x1b[0m\x1b[2m Use one line.\x1b[0m");
+  expect(Bun.stripANSI(styled)).toBe(renderCommandHelp(spec, names));
 });

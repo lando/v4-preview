@@ -57,7 +57,7 @@ export const buildAppsGcDocument = (report: AppsGcReport): UiDocument => {
   const sections = [
     ...(report.prune
       ? [
-          uiSection("results", [
+          uiSection("Results", [
             uiRows(
               [
                 ...report.roots.map((root) => ({
@@ -79,7 +79,7 @@ export const buildAppsGcDocument = (report: AppsGcReport): UiDocument => {
           ]),
         ]
       : [
-          uiSection("candidates", [
+          uiSection("Candidates", [
             uiRows(
               report.candidates.map((root) => ({
                 label: root.root,
@@ -109,7 +109,7 @@ export const buildAppsGcDocument = (report: AppsGcReport): UiDocument => {
     ...(orphanScans.length === 0
       ? []
       : [
-          uiSection("orphan scans", [
+          uiSection("Orphan scans", [
             uiRows(
               orphanScans.map((scan) => ({
                 label: scan.provider,
@@ -125,7 +125,7 @@ export const buildAppsGcDocument = (report: AppsGcReport): UiDocument => {
     ...(report.unreadableJournals.length === 0
       ? []
       : [
-          uiSection("unreadable journals", [
+          uiSection("Unreadable journals", [
             uiRows(
               report.unreadableJournals.map((journal) => ({
                 label: journal.path,
@@ -140,7 +140,7 @@ export const buildAppsGcDocument = (report: AppsGcReport): UiDocument => {
     ...(explained.length === 0 && unobserved.length === 0
       ? []
       : [
-          uiSection("provider scans", [
+          uiSection("Provider scans", [
             ...(explained.length === 0
               ? []
               : [
@@ -161,10 +161,10 @@ export const buildAppsGcDocument = (report: AppsGcReport): UiDocument => {
                 ]),
           ]),
         ]),
-    ...(fileSyncWarnings.length === 0 ? [] : [uiSection("file-sync", [uiRows(fileSyncWarnings)])]),
+    ...(fileSyncWarnings.length === 0 ? [] : [uiSection("File sync", [uiRows(fileSyncWarnings)])]),
     ...(imageNotes.length === 0
       ? []
-      : [uiSection("built images", [uiList(imageNotes, { style: "bullet" })])]),
+      : [uiSection("Built images", [uiList(imageNotes, { style: "bullet" })])]),
   ];
   const hasFailed =
     report.unreadableJournals.length > 0 ||
