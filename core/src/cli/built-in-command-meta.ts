@@ -173,7 +173,8 @@ const indexUrlFlag = () =>
 
 const templateArg = () =>
   Args.string({
-    description: "Bundled template ID, local directory, or Git locator with optional ref and subdirectory.",
+    description:
+      "Bundled or reviewed template ID, local directory, or Git locator with optional ref and subdirectory.",
     ignoreStdin: true,
   });
 

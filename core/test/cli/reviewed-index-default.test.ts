@@ -619,6 +619,8 @@ test("default reviewed index admits only pinned files and preserves source prece
     assert.equal(picked._tag, "Success");
     assert.ok("status" in picked.success && picked.success.status === "created");
     assert.equal(picked.success.source.kind, "index");
+    // The receipt saved above is for the direct Git source, so the index claim still asks.
+    assert.equal(picked.success.consent, "review");
 
     responseText = document;
     await Bun.write(join(root, ".lando.yml"), `sources:\n  indexUrl: ${customUrl}\n`);
