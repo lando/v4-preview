@@ -1,5 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
+import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type {
   EngineHttpRequest,
   EngineHttpResponse,
@@ -198,7 +201,7 @@ const pulledImageInspect = (
   };
 };
 
-const makeFakeApi = () => {
+const makeFakeApi = (options: { readonly info?: unknown } = {}) => {
   const networks = new Map<string, object>();
   const configs = new Map<string, unknown>();
   const containerIds = new Map<string, string>();
@@ -212,12 +215,15 @@ const makeFakeApi = () => {
   const pulledImages = new Set<string>();
 
   const api: PodmanApiClient = {
-    info: Effect.succeed({}),
+    info: Effect.succeed(options.info ?? {}),
     ping: Effect.succeed(undefined),
     request: (request) =>
       Effect.sync((): EngineHttpResponse => {
         calls.push(request);
 
+        if (request.method === "GET" && request.path.startsWith("/libpod/volumes/json?")) {
+          return { status: 200, body: "[]" };
+        }
         const image = pulledImageInspect(pulledImages, request);
         if (image !== undefined) return image;
         if (request.path === "/info" && request.method === "GET") return engineInfoResponse();
@@ -905,6 +911,66 @@ describe("provider-lando RuntimeProvider contract", () => {
     );
     expect(fake.calls.some((call) => call.path === "/networks/create")).toBe(true);
     expect(fake.calls.some((call) => call.path === "/networks/lando-myapp")).toBe(true);
+  });
+
+  test("passes the SDK provider contract on a verified managed Linux socket", async () => {
+    const base = await mkdtemp(join(tmpdir(), "lando-contract-managed-"));
+    try {
+      const storageDir = join(base, "runtime", "storage");
+      await mkdir(storageDir, { recursive: true });
+      const graphRoot = await realpath(storageDir);
+      const fake = makeFakeApi({
+        info: { host: { hostname: "linux-host" }, store: { graphRoot } },
+      });
+      const provider = await Effect.runPromise(
+        RuntimeProvider.pipe(
+          Effect.provide(
+            makeProviderLayer({
+              sanitizeAppliedPlan: stripHostProxyRunLando,
+              platform: "linux",
+              providerSocketPath: join(base, "runtime", "run", "podman.sock"),
+              runtimeStorageDir: storageDir,
+              podmanApi: fake.api,
+            }),
+          ),
+        ),
+      );
+      expect(provider.capabilities.privateStorageReclaim).toBe(true);
+      expect(provider.inspectReclaimableStorage).toBeDefined();
+      expect(provider.removeReclaimableStorage).toBeDefined();
+      const inspect = provider.inspectReclaimableStorage;
+      const remove = provider.removeReclaimableStorage;
+      if (inspect === undefined || remove === undefined) {
+        throw new Error("Expected private storage reclaim members");
+      }
+      let inspections = 0;
+      let removals = 0;
+      const wrapped: typeof provider = {
+        ...provider,
+        inspectReclaimableStorage: (options) =>
+          inspect(options).pipe(
+            Effect.tap(() =>
+              Effect.sync(() => {
+                inspections += 1;
+              }),
+            ),
+          ),
+        removeReclaimableStorage: (items, expected) =>
+          remove(items, expected).pipe(
+            Effect.tap(() =>
+              Effect.sync(() => {
+                removals += 1;
+              }),
+            ),
+          ),
+      };
+      await Effect.runPromise(runProviderContract(wrapped));
+      expect(inspections).toBe(1);
+      expect(removals).toBe(1);
+      expect(fake.calls.some((call) => call.path.startsWith("/libpod/volumes/json?"))).toBe(true);
+    } finally {
+      await rm(base, { recursive: true, force: true });
+    }
   });
 
   test("runs the provider start-retention contract through the managed Podman API", async () => {
