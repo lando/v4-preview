@@ -189,7 +189,6 @@ test.skipIf(prerequisite !== undefined && process.env.LANDO_GUIDE_E2E !== "1")(
       cache: join(scratch, "cache"),
     };
     const suffix = crypto.randomUUID().slice(0, 8);
-    let runtimeStarted = false;
     try {
       await mkdir(scratch, { recursive: true });
       await lando(
@@ -198,7 +197,6 @@ test.skipIf(prerequisite !== undefined && process.env.LANDO_GUIDE_E2E !== "1")(
         ["setup", "--yes", "--skip-install-ca", "--skip-shell-integration", "--skip-file-sync"],
         { timeout: 600_000 },
       );
-      runtimeStarted = true;
       const podmanBin = join(roots.data, "runtime", "bin", "podman");
       const socket = join(roots.data, "runtime", "run", "podman.sock");
 
@@ -407,19 +405,37 @@ test.skipIf(prerequisite !== undefined && process.env.LANDO_GUIDE_E2E !== "1")(
       expect(remaining?.items.map((item) => item.id)).not.toContain(staleVolume);
       expect(remaining?.reportOnlyVolumes).toContain(namedVolume);
     } finally {
-      if (runtimeStarted) {
-        await spawnText([binary, "poweroff", "--format=json"], scratch, cliEnv(roots), 300_000).catch(
-          () => undefined,
+      let purgeFailed = false;
+      if (existsSync(roots.data)) {
+        const poweroff = await spawnText(
+          [binary, "poweroff", "--format=json"],
+          scratch,
+          cliEnv(roots),
+          300_000,
         );
-        await spawnText(
+        if (poweroff.exitCode !== 0)
+          console.error(
+            `reclaimable-storage cleanup poweroff failed (exit ${poweroff.exitCode});`,
+            poweroff.stderr || poweroff.stdout,
+          );
+        const purge = await spawnText(
           [binary, "uninstall", "--yes", "--purge", "--format=json"],
           scratch,
           cliEnv(roots),
           300_000,
-        ).catch(() => undefined);
+        );
+        if (purge.exitCode !== 0) {
+          purgeFailed = true;
+          console.error(
+            `reclaimable-storage cleanup purge failed (exit ${purge.exitCode}); ${scratch} kept:`,
+            purge.stderr || purge.stdout,
+          );
+        }
       }
-      await rm(scratch, { recursive: true, force: true }).catch(() => undefined);
-      expect(existsSync(scratch)).toBe(false);
+      if (!purgeFailed && !existsSync(roots.data)) {
+        await rm(scratch, { recursive: true, force: true });
+        expect(existsSync(scratch)).toBe(false);
+      }
     }
   },
   1_800_000,
