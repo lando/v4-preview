@@ -33,7 +33,6 @@ interface FakeUnit extends UnitState {
   readonly id: string;
   readonly description: string;
   readonly memoryMax: string;
-  readonly swapMax: string;
   readonly path: string;
   process: FakeProcess | undefined;
 }
@@ -102,7 +101,7 @@ const world = (
 
   const block = (unit: FakeUnit | undefined, id: string): string =>
     unit === undefined
-      ? `Id=${id}\nLoadState=not-found\nActiveState=inactive\nResult=success\nDescription=${id}\nMemoryMax=infinity\nMemorySwapMax=infinity\nControlGroup=\nSlice=\n`
+      ? `Id=${id}\nLoadState=not-found\nActiveState=inactive\nResult=success\nDescription=${id}\nMemoryMax=infinity\nControlGroup=\nSlice=\n`
       : [
           `Id=${unit.id}`,
           "LoadState=loaded",
@@ -110,7 +109,6 @@ const world = (
           `Result=${unit.result}`,
           `Description=${unit.description}`,
           `MemoryMax=${unit.memoryMax}`,
-          `MemorySwapMax=${unit.swapMax}`,
           `ControlGroup=${unit.controlGroup}`,
           "Slice=lando-heavy.slice",
           "",
@@ -341,7 +339,6 @@ const world = (
           result: "success",
           description,
           memoryMax: property("MemoryMax"),
-          swapMax: property("MemorySwapMax"),
           cgroup: "populated",
           controlGroup: path,
           path,
@@ -390,7 +387,6 @@ const world = (
       readonly id: string;
       readonly holder?: Holder;
       readonly memoryMax?: number | undefined;
-      readonly swapMax?: number;
       readonly state?: Partial<UnitState>;
     }) => {
       const path = `${SLICE_CGROUP}/${input.id}`;
@@ -403,7 +399,6 @@ const world = (
         path,
         description: input.holder === undefined ? "other" : holderDescription(input.holder),
         memoryMax: input.memoryMax === undefined ? "infinity" : `${input.memoryMax}`,
-        swapMax: `${input.swapMax ?? GIB}`,
         process: undefined,
         ...input.state,
       });
@@ -513,17 +508,21 @@ describe("a capped run", () => {
     });
   });
 
-  test("caps the slice at the shared budget before each launch, never below a loaded scope's swap", async () => {
+  test("caps the slice's memory at the shared budget before each launch and never caps its swap below a running scope's", async () => {
     const machine = world();
-    machine.addUnit({ id: owned("test-unit-shard"), holder: holder({ reserve: 6 * GIB }), swapMax: 3 * GIB });
+    machine.addUnit({ id: owned("test-unit-shard"), holder: holder({ reserve: 6 * GIB }) });
     machine.host({ pid: 41 });
     await runHeavyCommand(typecheck, machine.host({ pid: 77 }).host);
-    expect(machine.sliceCaps).toEqual([
-      {
-        args: `--runtime lando-heavy.slice MemoryMax=${24 * GIB} MemorySwapMax=${3 * GIB}`,
-        after: machine.events.indexOf("scope 77 tsc -b"),
-      },
-    ]);
+    const [cap, ...more] = machine.sliceCaps;
+    expect(more).toEqual([]);
+    const properties = Object.fromEntries(
+      (cap?.args.split(" ") ?? []).flatMap((arg) => {
+        const [key, value] = arg.split("=");
+        return value === undefined ? [] : [[key, value]];
+      }),
+    );
+    expect(properties).toEqual({ MemoryMax: `${24 * GIB}`, MemorySwapMax: "infinity" });
+    expect(cap?.after).toBe(machine.events.indexOf("scope 77 tsc -b"));
   });
 
   test.each([

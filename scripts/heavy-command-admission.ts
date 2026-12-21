@@ -31,10 +31,10 @@ interface AdmissionInput<T> {
   readonly wanted: number;
   readonly shared: number;
   /**
-   * Runs holding the mutex once the reservation fits, given the units it was admitted beside:
-   * starts the scope and proves it running, or kills its launcher, before the mutex is released.
+   * Runs holding the mutex once the reservation fits: starts the scope and proves it running, or
+   * kills its launcher, before the mutex is released.
    */
-  readonly start: (units: readonly LedgerUnit[]) => Promise<T>;
+  readonly start: () => Promise<T>;
 }
 
 const POLL_MS = 1_000;
@@ -100,8 +100,7 @@ export const admit = async <T>(input: AdmissionInput<T>): Promise<T> => {
       if (reserve > 0) reserved.push({ unit, reserve });
     }
     const used = reserved.reduce((sum, entry) => sum + entry.reserve, 0);
-    if (used + input.wanted <= input.shared)
-      return { kind: "started", value: await input.start(ledger.units) };
+    if (used + input.wanted <= input.shared) return { kind: "started", value: await input.start() };
     return {
       kind: "waiting",
       key: reserved.map(({ unit, reserve }) => `${unit.id}:${unit.active}:${reserve}`).join(","),

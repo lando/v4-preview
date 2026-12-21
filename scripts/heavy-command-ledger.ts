@@ -16,7 +16,6 @@ export const SHOW_PROPERTIES = [
   "Result",
   "Description",
   "MemoryMax",
-  "MemorySwapMax",
   "ControlGroup",
   "Slice",
 ] as const;
@@ -115,8 +114,6 @@ export interface LedgerUnit {
   readonly holder: Holder | undefined;
   /** Undefined when MemoryMax is unset (infinity) or unreadable. */
   readonly memoryMax: number | undefined;
-  /** Undefined when MemorySwapMax is unset (infinity) or unreadable. */
-  readonly swapMax: number | undefined;
   /** Empty once systemd has released the cgroup, which may still hold processes. */
   readonly controlGroup: string;
   readonly slice: string;
@@ -134,7 +131,6 @@ export const parseUnits = (stdout: string): readonly LedgerUnit[] =>
     const id = values.get("Id");
     if (id === undefined || id === "") return [];
     const memoryMax = Number(values.get("MemoryMax"));
-    const swapText = values.get("MemorySwapMax") ?? "";
     return [
       {
         id,
@@ -144,7 +140,6 @@ export const parseUnits = (stdout: string): readonly LedgerUnit[] =>
         owner: ownerOf(id),
         holder: parseHolder(values.get("Description") ?? ""),
         memoryMax: positiveInteger(memoryMax) ? memoryMax : undefined,
-        swapMax: /^\d+$/.test(swapText) ? Number(swapText) : undefined,
         controlGroup: values.get("ControlGroup") ?? "",
         slice: values.get("Slice") ?? "",
       },

@@ -82,13 +82,12 @@ export const managerReachable = async (systemd: Systemd): Promise<boolean> =>
   0;
 
 /**
- * Sets the slice's aggregate cap. Runtime only: it lasts until reboot, and every launch sets it
- * again, so it always matches the budget this host computes.
+ * Sets the slice's aggregate memory cap. Runtime only: it lasts until reboot, and every launch
+ * sets it again, so it always matches the budget this host computes. Swap stays uncapped at the
+ * slice: each scope's own MemorySwapMax bounds it, and a slice cap lower than a running scope's
+ * could squeeze that scope below its own.
  */
-export const capSlice = async (
-  systemd: Systemd,
-  caps: { readonly memoryMax: number; readonly swapMax: number },
-): Promise<string | undefined> => {
+export const capSlice = async (systemd: Systemd, memoryMax: number): Promise<string | undefined> => {
   const { code } = await systemd.run(
     [
       systemd.systemctl,
@@ -96,8 +95,8 @@ export const capSlice = async (
       "set-property",
       "--runtime",
       SLICE,
-      `MemoryMax=${caps.memoryMax}`,
-      `MemorySwapMax=${caps.swapMax}`,
+      `MemoryMax=${memoryMax}`,
+      "MemorySwapMax=infinity",
     ],
     QUERY_TIMEOUT_MS,
   );

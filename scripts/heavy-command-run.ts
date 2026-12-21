@@ -4,7 +4,7 @@
  */
 import { basename } from "node:path";
 import { admit } from "./heavy-command-admission.ts";
-import { type LedgerUnit, type Owner, holderDescription, scopeUnit } from "./heavy-command-ledger.ts";
+import { type Owner, holderDescription, scopeUnit } from "./heavy-command-ledger.ts";
 import type { Pool } from "./heavy-command-lock.ts";
 import {
   type Engagement,
@@ -238,14 +238,10 @@ const exitText = (exit: Exit): string =>
 const startScope = async (
   host: HeavyHost,
   request: HeavyRequest,
-  input: { readonly scope: Scope; readonly pool: Pool; readonly units: readonly LedgerUnit[] },
+  input: { readonly scope: Scope; readonly pool: Pool },
 ): Promise<Launch> => {
   const { scope, pool } = input;
-  const sliceFailure = await capSlice(scope.systemd, {
-    memoryMax: scope.shared,
-    // Never below what a loaded scope may already swap, so no running command is squeezed.
-    swapMax: Math.max(scope.caps.swapMax, ...input.units.map((unit) => unit.swapMax ?? 0)),
-  });
+  const sliceFailure = await capSlice(scope.systemd, scope.shared);
   if (sliceFailure !== undefined) return { kind: "failed", supervision: undefined, why: sliceFailure };
   const description = holderDescription({
     reserve: scope.caps.reserve,
@@ -331,7 +327,7 @@ const runLimited = async (
     label: request.label,
     wanted: caps.reserve,
     shared: scope.shared,
-    start: (units) => startScope(host, request, { scope, pool, units }),
+    start: () => startScope(host, request, { scope, pool }),
   });
   const forget = () =>
     bestEffort(host, { label: request.label, task: "removing the ready marker" }, () =>
