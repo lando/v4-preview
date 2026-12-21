@@ -78,6 +78,7 @@ import {
 } from "./docker-endpoint.ts";
 import { dockerEndpointCheck } from "./docker-endpoint-check.ts";
 import { makeIptablesForwardCheck } from "./iptables-forward-check.ts";
+import { plaintextEndpointWarning } from "./plaintext-endpoint.ts";
 import { dockerRuntimeForEndpoint, unreachableDockerRemediation } from "./runtime-hint.ts";
 
 export type {
@@ -384,6 +385,7 @@ const makeRuntimeProviderWithContext = (
   });
   if (Result.isFailure(endpoint)) return Effect.fail(unsupportedEndpointUnavailable(endpoint.failure));
   const resolvedDockerHost = endpoint.success.host;
+  const plaintextAdvisory = plaintextEndpointWarning(endpoint.success);
   const DOCKER_CTX: ProviderErrorContext = {
     ...diagnosticCtx,
     unreachableRemediation: unreachableDockerRemediation(resolvedDockerHost, platform),
@@ -452,6 +454,7 @@ const makeRuntimeProviderWithContext = (
       platform,
       runtimeIdentity: resolvedDockerHost,
       ...(engineIdentity === undefined ? {} : { engineIdentity }),
+      ...(plaintextAdvisory === undefined ? {} : { advisories: [plaintextAdvisory] }),
       capabilities: assembled.capabilities,
       ...(agentSocketDelivery(platform, resolvedDockerHost) === "volume-relay"
         ? {

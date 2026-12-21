@@ -38,7 +38,7 @@ describe("docker-endpoint doctor check", () => {
     const [report] = await run({ DOCKER_HOST: "unix:///tmp/docker.sock" });
     expect(report).toMatchObject({
       status: "pass",
-      context: { endpoint: "unix:///tmp/docker.sock", source: "DOCKER_HOST", transport: "plain" },
+      context: { endpoint: "unix:///tmp/docker.sock", source: "DOCKER_HOST", transport: "socket" },
     });
     expect(decodes(report)).toBe(true);
   });
@@ -52,54 +52,26 @@ describe("docker-endpoint doctor check", () => {
   });
 
   test.each([
-    "tcp://engine.example",
-    "HTTP://192.0.2.5",
-    "tcp://[2001:db8::1]",
-    "tcp://127.0.0.1.example",
-    "http://0.0.0.0",
-    "tcp://[::]",
-    "http://engine.localhost",
-    "http://localhost.",
-  ])("warns without refusing plaintext Docker access to %s", async (host) => {
+    ["unix:///tmp/docker.sock", "socket"],
+    ["npipe://./pipe/docker_engine", "socket"],
+    ["tcp://engine.example:2375", "plain"],
+    ["http://127.0.0.1:2375", "plain"],
+    ["https://engine.example:2376", "system-ca"],
+  ] as const)("reports %s as %s transport and passes", async (host, transport) => {
     const [report] = await run({ DOCKER_HOST: host });
-    expect(report).toMatchObject({
-      status: "warn",
-      severity: "warn",
-      context: { source: "DOCKER_HOST", transport: "plain" },
-      solutions: [{ kind: "manual" }],
-    });
-    expect(report?.solutions[0]?.description).toContain("DOCKER_TLS_VERIFY=1");
-    expect(report?.solutions[0]?.description).toContain("DOCKER_CERT_PATH");
+    expect(report).toMatchObject({ status: "pass", severity: "info", context: { transport }, solutions: [] });
     expect(decodes(report)).toBe(true);
   });
 
-  test.each([
-    "tcp://LOCALHOST:2375",
-    "http://127.3.2.1",
-    "tcp://[::1]",
-    "tcp://[::ffff:127.0.0.1]",
-    "npipe://./pipe/docker_engine",
-  ])("passes for local endpoint %s", async (host) => {
-    const [report] = await run({ DOCKER_HOST: host });
-    expect(report).toMatchObject({
-      status: "pass",
-      severity: "info",
-      context: { transport: "plain" },
-      solutions: [],
-    });
-  });
-
-  test("redacts a plaintext context endpoint in the warning", async () => {
+  test("redacts a context endpoint's credentials and proxy prefix", async () => {
     const config = dockerConfig()
       .context("remote", { Host: "tcp://alice:secret@engine.example:2375/proxy-prefix" })
       .current("remote");
     const [report] = await run({ DOCKER_CONFIG: config.dir });
     expect(report).toMatchObject({
-      status: "warn",
+      status: "pass",
       context: { source: "context", contextName: "remote", transport: "plain" },
     });
-    expect(report?.solutions[0]?.description).toContain("Docker context with verified TLS");
-    expect(report?.solutions[0]?.description).not.toContain("DOCKER_TLS_VERIFY");
     expect(report?.runtimeStatus).toContain("engine.example");
     expect(JSON.stringify(report)).not.toMatch(/alice|secret|proxy-prefix/u);
   });
@@ -116,6 +88,7 @@ describe("docker-endpoint doctor check", () => {
         endpoint: "unix:///home/alice/.colima/default/docker.sock",
         source: "context",
         contextName: "colima",
+        transport: "socket",
       },
     });
     expect(decodes(report)).toBe(true);

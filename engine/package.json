@@ -220,6 +220,7 @@
     "./providers/engine-records": "./src/providers/engine-records.ts",
     "./providers/host-provider": "./src/providers/host-provider.ts",
     "./providers/precedence": "./src/providers/precedence.ts",
+    "./providers/provider-advisories": "./src/providers/provider-advisories.ts",
     "./providers/registry": "./src/providers/registry.ts",
     "./runtime/app-generations": "./src/runtime/app-generations.ts",
     "./runtime/bootstrap": "./src/runtime/bootstrap.ts",
