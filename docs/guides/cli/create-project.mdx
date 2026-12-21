@@ -657,7 +657,7 @@ Every `lando create --format=json` result that describes, plans or creates files
 
 ## Create from an MCP client
 
-`meta:templates:validate` is allowed in the default MCP catalog. `meta:templates:describe` and `apps:create` stay out of the default catalog, so start `lando mcp` with `--allow meta:templates:describe --allow apps:create` or add both ids to `mcp.allow` when a client needs them.
+`meta:templates:validate` is allowed in the default MCP catalog. To apply plans, start `lando mcp` with `--allow apps:create` or add `apps:create` to `mcp.allow`. Allow `meta:templates:describe` the same way when a client should list a template's questions before validating.
 
 MCP template calls accept a bundled template ID, a reviewed index name (`index:<name>` or a bare name), or an HTTPS Git locator. Local paths are refused. Remote acquisition never uses host Git credentials, so SSH sources and credential-challenged HTTPS origins fail with `TemplateSourceError` kind `auth`. Pass `args.destination` as a path relative to the session directory; Lando refuses absolute paths and paths that resolve outside it. `args.template` and `args.destination` are required for validation and apply, while describe takes only `args.template`.
 
