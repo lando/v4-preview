@@ -12,24 +12,31 @@ import {
   manifestAt,
   qualifyTemplateName,
   requiredTemplateStepId,
+  templateRequirement,
 } from "@lando/scaffold/template";
 import { mapFailures } from "@lando/sdk/command-result";
 import {
   CommandInputValidationError,
   InteractionRequiredError,
   PromptValidationError,
-  TemplateConflictError,
   TemplateTargetError,
 } from "@lando/sdk/errors";
-import { PromptAnswer, PromptChoice, TemplateQuestion } from "@lando/sdk/schema";
+import {
+  PromptAnswer,
+  PromptChoice,
+  type PromptMode,
+  type PromptSpec,
+  type TemplateQuestion,
+} from "@lando/sdk/schema";
 import { InteractionService } from "@lando/sdk/services";
 import { Effect, Schema, Struct } from "effect";
 import { isSafePathSegment } from "../../plugins/authoring-kit/path-segment";
 import { builtInMeta } from "../built-in-command-meta";
 import { InvalidCliInvocationError } from "../command-input";
 import { LANDO_FLAGS } from "../lando-flags";
-import { parseAnswerFlags, readAnswersFile, resolveInteractivityGate } from "../prompts/answer-flags";
+import { parseAnswerFlags, readAnswersFile } from "../prompts/answer-flags";
 import { stringArrayFlag, stringFlag } from "../spec/input-coercion";
+import { TEMPLATE_CAPABILITIES } from "./capabilities";
 import { type LoadedTemplate, bundledTemplate } from "./files";
 import { portableTemplateInstancePattern } from "./instance-name";
 
@@ -54,11 +61,6 @@ const describedKeys = [
   "when",
   "choicesFrom",
 ] as const;
-export const DescribedQuestion = TemplateQuestion.mapFields(
-  (fields) => ({ ...Struct.pick(fields, describedKeys), flag: fields.flag, address: Schema.String }),
-  // The choices check applies unchanged to the projected choice fields.
-  { unsafePreserveChecks: true },
-);
 const questionFlag = (question: TemplateQuestion) => {
   const key = question.flag ?? question.name;
   return reserved.has(question.name) || reserved.has(key) ? undefined : key;
@@ -107,31 +109,21 @@ export const describeTemplateQuestions = Effect.fnUntraced(function* (template: 
   return { questions, known, mapped };
 });
 
-type TemplateOperation = "validate" | "create" | "create-git";
+export type TemplateCommandId = "apps:create" | "meta:templates:describe" | "meta:templates:validate";
 
-export const templateUsageError = (operation: TemplateOperation, message: string, remediation?: string) =>
+export const templateUsageError = (commandId: TemplateCommandId, message: string, remediation?: string) =>
   new InvalidCliInvocationError({
-    commandId: operation === "validate" ? "meta:templates:validate" : "apps:create",
+    commandId,
     message,
-    remediation:
-      remediation ??
-      (operation === "create-git"
-        ? "Run lando create <git-locator> --describe to check question names and flags."
-        : "Run lando create ./template --describe to check question names and flags."),
+    remediation: remediation ?? "Run lando create <template> --describe to check question names and flags.",
   });
-
-interface TemplateArgumentInput {
-  readonly flags: Readonly<Record<string, unknown>>;
-  readonly tokens: readonly string[];
-  readonly cwd: string;
-  readonly operation: TemplateOperation;
-}
 
 export const bindTemplateTokens = Effect.fnUntraced(function* (
   known: ReadonlyMap<string, NamedQuestion>,
-  { tokens, operation }: Pick<TemplateArgumentInput, "tokens" | "operation">,
+  tokens: readonly string[],
+  commandId: TemplateCommandId,
 ) {
-  const usage = (message: string) => templateUsageError(operation, message);
+  const usage = (message: string) => templateUsageError(commandId, message);
   const named = new Map<string, string>();
   let destination: string | undefined;
   for (let i = 0; i < tokens.length; i++) {
@@ -160,49 +152,39 @@ export const bindTemplateTokens = Effect.fnUntraced(function* (
   return { destination, named: Object.fromEntries(named) };
 });
 
-export const readTemplateAnswers = Effect.fnUntraced(function* ({
-  flags,
-  cwd,
-  operation,
-}: Omit<TemplateArgumentInput, "tokens">) {
-  const usage = (message: string) => templateUsageError(operation, message);
-  const file = stringFlag(flags, "answers");
-  const fromFile =
-    file === undefined
-      ? {}
-      : yield* Effect.tryPromise({
-          try: () => readAnswersFile(resolve(cwd, file)),
-          catch: () => usage("Expected a JSON file of string answers."),
-        });
+/** Parse repeated `--answer key=value` flags. Malformed or duplicated answers are refused. */
+export const inlineTemplateAnswers = (
+  flags: Readonly<Record<string, unknown>>,
+  commandId: TemplateCommandId,
+) => {
   const pairs = stringArrayFlag(flags, "answer");
   const supplied = parseAnswerFlags(pairs);
-  if (operation === "create-git" && Object.keys(supplied).length !== pairs.length)
-    return yield* new CommandInputValidationError({
-      target: "apps:create",
-      kind: "flag",
-      field: "answer",
-      reason: "invalid",
-      message: "Invalid or duplicate template answer.",
-      remediation: "Pass each answer once as --answer key=value.",
-    });
-  if (pairs.some((pair) => pair.indexOf("=") < 1)) return yield* usage("Use --answer key=value.");
-  return {
-    explicit: { ...fromFile, ...supplied },
-    ...resolveInteractivityGate({
-      yes: flags.yes === true,
-      interactive: flags.interactive === true,
-      noInteractive: flags["no-interactive"] === true || flags.format === "json",
-    }),
-  };
-});
+  if (Object.keys(supplied).length !== pairs.length)
+    return Effect.fail(
+      new CommandInputValidationError({
+        target: commandId,
+        kind: "flag",
+        field: "answer",
+        reason: "invalid",
+        message: "Invalid or duplicate template answer.",
+        remediation: "Pass each answer once as --answer key=value.",
+      }),
+    );
+  return Effect.succeed(supplied);
+};
 
-export const templateArguments = Effect.fnUntraced(function* (
-  known: ReadonlyMap<string, NamedQuestion>,
-  input: TemplateArgumentInput,
+/** Read the `--answers <file>` JSON object of string answers. */
+export const templateAnswersFile = Effect.fnUntraced(function* (
+  flags: Readonly<Record<string, unknown>>,
+  cwd: string,
+  commandId: TemplateCommandId,
 ) {
-  const { destination, named } = yield* bindTemplateTokens(known, input);
-  const { explicit, ...interaction } = yield* readTemplateAnswers(input);
-  return { destination, explicit: { ...explicit, ...named }, ...interaction };
+  const file = stringFlag(flags, "answers");
+  if (file === undefined) return {};
+  return yield* Effect.tryPromise({
+    try: () => readAnswersFile(resolve(cwd, file)),
+    catch: () => templateUsageError(commandId, "Expected a JSON file of string answers."),
+  });
 });
 
 const templateProjectNamePattern = /^[a-zA-Z0-9][a-zA-Z0-9_-]*$/u;
@@ -297,12 +279,28 @@ const mappingValidation = (question: TemplateQuestion) => {
   return valueType === undefined ? question.validate : { ...question.validate, valueType };
 };
 
-type TemplatePromptInput = Effect.Success<ReturnType<typeof templateArguments>> & {
+/** Answers and interaction settings shared by every question in one run. */
+export interface TemplatePromptInput {
+  readonly explicit: Readonly<Record<string, string>>;
+  readonly mode: PromptMode;
+  readonly yes: boolean;
   readonly editorCwd?: string;
-};
+}
+
+interface PromptSource {
+  readonly source: CompiledTemplateSource;
+  readonly defaults: "expression" | "literal";
+}
+
+interface PendingPrompt {
+  readonly spec: PromptSpec;
+  readonly declaration: TemplateQuestion;
+  readonly value: unknown;
+  readonly origin: "mapped" | "skipped" | "input";
+}
 
 const resolvePrompts = Effect.fnUntraced(function* (
-  source: CompiledTemplateSource,
+  { source, defaults }: PromptSource,
   base: Omit<TemplateScopes, "answers" | "values">,
   input: TemplatePromptInput,
   prefix?: string,
@@ -312,16 +310,87 @@ const resolvePrompts = Effect.fnUntraced(function* (
   const answers: Record<string, PromptAnswer> = {};
   const values: Record<string, unknown> = {};
   const scopes = { ...base, answers, values };
-  for (const [index, batch] of source.valueBatches.entries()) {
-    for (const [name, expression] of batch)
+  const promptFailure = (pending: readonly PendingPrompt[]) =>
+    mapFailures((error: Effect.Error<ReturnType<typeof interaction.promptAll>>) => {
+      const failed =
+        "promptName" in error ? pending.find(({ spec }) => spec.name === error.promptName) : undefined;
+      if (failed === undefined) return error;
+      if (error._tag === "PromptValidationError")
+        return invalidAnswer(
+          error,
+          failed.declaration,
+          failed.value,
+          base.destination.name,
+          failed.spec.name,
+          failed.origin,
+        );
+      if (error._tag === "InteractionRequiredError")
+        return new InteractionRequiredError({
+          message: `Missing required answer for prompt "${failed.spec.name}".`,
+          promptName: failed.spec.name,
+          remediation: `Supply a template answer with --answer ${failed.spec.name}=<value> or run interactively.`,
+        });
+      return error;
+    });
+  const record = (pending: readonly PendingPrompt[], result: Readonly<Record<string, PromptAnswer>>) => {
+    for (const { spec, declaration } of pending) {
+      const answer = Object.hasOwn(result, spec.name) ? result[spec.name] : undefined;
+      if (answer !== undefined) answers[declaration.name] = answer;
+    }
+  };
+  // Consecutive questions that read no earlier answer share one prompt call, so back navigation spans them.
+  let batch: PendingPrompt[] = [];
+  const flush = Effect.fnUntraced(function* () {
+    const pending = batch;
+    batch = [];
+    if (pending.length === 0) return;
+    const result = yield* interaction
+      .promptAll(
+        pending.map(({ spec }) => spec),
+        { mode: input.mode, yes: input.yes, answers: input.explicit, cwd: base.destination.path },
+      )
+      .pipe(promptFailure(pending));
+    record(pending, result);
+  });
+  const evaluateDefault = (initial: TemplateQuestion["default"], address: string) =>
+    typeof initial === "string" && defaults === "expression"
+      ? evaluateAt(initial, scopes, `Question ${address} default`)
+      : Effect.succeed(initial);
+  for (const [index, batchValues] of source.valueBatches.entries()) {
+    if (batchValues.size > 0) yield* flush();
+    for (const [name, expression] of batchValues)
       values[name] = yield* evaluateAt(expression, scopes, `Value ${qualifyTemplateName(name, prefix)}`);
     const declaration = source.questions[index];
     if (declaration === undefined) break;
     const { when, choicesFrom, default: initial, flag: _, ...question } = declaration;
     const address = qualifyTemplateName(question.name, prefix);
-    const ask = yield* enabled(when, scopes, `Question ${address}`);
     const mapping =
       mapped && Object.hasOwn(mapped.answers, question.name) ? mapped.answers[question.name] : undefined;
+    const independent =
+      when === undefined &&
+      choicesFrom === undefined &&
+      question.type !== "editor" &&
+      mapping === undefined &&
+      (typeof initial !== "string" || defaults === "literal" || !initial.includes("{{"));
+    if (independent) {
+      const value = yield* evaluateDefault(initial, address);
+      if (value !== undefined && !Schema.is(PromptAnswer)(value))
+        return yield* Effect.fail(invalidManifest(`Invalid default or choices for ${address}.`));
+      batch.push({
+        spec: {
+          ...question,
+          name: address,
+          message: prefix === undefined ? question.message : `${question.message} (${address})`,
+          ...(value === undefined ? {} : { default: value }),
+        },
+        declaration,
+        value,
+        origin: "input",
+      });
+      continue;
+    }
+    yield* flush();
+    const ask = yield* enabled(when, scopes, `Question ${address}`);
     const usingMapping = ask && mapping !== undefined;
     const acceptingInput = ask && !usingMapping;
     if (!ask && (Object.hasOwn(input.explicit, address) || mapping !== undefined))
@@ -334,10 +403,7 @@ const resolvePrompts = Effect.fnUntraced(function* (
           ? yield* evaluateAt(mapping, mapped.parentScopes, `Mapped answer ${address}`)
           : mapping;
     } else if (!(acceptingInput && Object.hasOwn(input.explicit, address))) {
-      value =
-        typeof initial === "string"
-          ? yield* evaluateAt(initial, scopes, `Question ${address} default`)
-          : initial;
+      value = yield* evaluateDefault(initial, address);
     }
     const choices =
       choicesFrom === undefined
@@ -393,49 +459,31 @@ const resolvePrompts = Effect.fnUntraced(function* (
         default: false,
         yes: false,
       }));
+    const pending: PendingPrompt = {
+      spec: {
+        ...question,
+        type: question.type === "editor" && !useEditor ? "text" : question.type,
+        name: address,
+        message: prefix === undefined ? message : `${message} (${address})`,
+        ...(validation === undefined ? {} : { validate: validation }),
+        ...(value === undefined ? {} : { default: value }),
+        ...(choices === undefined ? {} : { choices }),
+      },
+      declaration,
+      value,
+      origin: usingMapping ? "mapped" : ask ? "input" : "skipped",
+    };
     const result = yield* interaction
-      .promptAll(
-        [
-          {
-            ...question,
-            type: question.type === "editor" && !useEditor ? "text" : question.type,
-            name: address,
-            message: prefix === undefined ? message : `${message} (${address})`,
-            ...(validation === undefined ? {} : { validate: validation }),
-            ...(value === undefined ? {} : { default: value }),
-            ...(choices === undefined ? {} : { choices }),
-          },
-        ],
-        {
-          mode: acceptingInput ? input.mode : "non-interactive",
-          yes: canOfferEditor ? false : input.yes,
-          answers: acceptingInput ? input.explicit : {},
-          cwd: useEditor ? (input.editorCwd ?? base.destination.path) : base.destination.path,
-        },
-      )
-      .pipe(
-        mapFailures((error) => {
-          if (error._tag === "PromptValidationError")
-            return invalidAnswer(
-              error,
-              declaration,
-              value,
-              base.destination.name,
-              address,
-              usingMapping ? "mapped" : ask ? "input" : "skipped",
-            );
-          if (error._tag === "InteractionRequiredError")
-            return new InteractionRequiredError({
-              message: `Missing required answer for prompt "${address}".`,
-              promptName: address,
-              remediation: `Supply a template answer with --answer ${address}=<value> or run interactively.`,
-            });
-          return error;
-        }),
-      );
-    const answer = Object.hasOwn(result, address) ? result[address] : undefined;
-    if (answer !== undefined) answers[question.name] = answer;
+      .promptAll([pending.spec], {
+        mode: acceptingInput ? input.mode : "non-interactive",
+        yes: canOfferEditor ? false : input.yes,
+        answers: acceptingInput ? input.explicit : {},
+        cwd: useEditor ? (input.editorCwd ?? base.destination.path) : base.destination.path,
+      })
+      .pipe(promptFailure([pending]));
+    record([pending], result);
   }
+  yield* flush();
   return scopes;
 });
 
@@ -452,7 +500,11 @@ export const resolveTemplatePrompts = Effect.fnUntraced(function* (
   base: Omit<TemplateScopes, "answers" | "values">,
   input: TemplatePromptInput,
 ) {
-  const scopes = yield* resolvePrompts(template.source, base, input);
+  const scopes = yield* resolvePrompts(
+    { source: template.source, defaults: TEMPLATE_CAPABILITIES[template.kind].defaults },
+    base,
+    input,
+  );
   const answers = { ...scopes.answers };
   const children = new Map<string, ResolvedTemplateApplication>();
   const pending: ResolvedTemplateApplication[] = [{ template, scopes }];
@@ -523,7 +575,7 @@ export const resolveTemplatePrompts = Effect.fnUntraced(function* (
       if (typeof instance !== "string")
         return yield* invalidManifest(`Step ${address}: expected a template instance name.`);
       const local = yield* resolvePrompts(
-        source,
+        { source, defaults: TEMPLATE_CAPABILITIES[child.template.kind].defaults },
         {
           ...base,
           instance,
@@ -565,11 +617,10 @@ export const resolveTemplatePrompts = Effect.fnUntraced(function* (
       );
       const detection = conflictSource.source.detect;
       if (found || (detection !== undefined && (yield* enabled(detection, scopes, `detect ${incompatible}`))))
-        return yield* new TemplateConflictError({
-          path: base.destination.path,
-          message: `Template ${application.source.id} conflicts with ${incompatible}.`,
-          remediation: "Choose templates that can be applied to the same project.",
-        });
+        return yield* templateRequirement(
+          `Template ${application.source.id} conflicts with ${incompatible}.`,
+          "Choose templates that can be applied to the same project.",
+        );
     }
   }
   return { root: { template, scopes }, children, answers };

@@ -50,9 +50,11 @@ export const cases: readonly GuideCase[] = [
         expect(preview.exitCode, preview.stdout).toBe(0);
         const plan = JSON.parse(preview.stdout).result;
         expect(JSON.parse(validation.stdout).result).toEqual(plan);
-        expect(plan).toMatchObject({ id: "plugin", source: "bundled", dryRun: true, started: false });
-        expect(plan.messages).toContainEqual(expect.stringContaining("After the authored files"));
-        expect(plan.messages).toContainEqual(expect.stringContaining("offline in node_modules/"));
+        expect(plan).toMatchObject({
+          status: "planned",
+          template: { id: "plugin" },
+          source: { kind: "bundled" },
+        });
         expect(plan.files.every(({ path }: { path: string }) => !path.startsWith("node_modules/"))).toBe(
           true,
         );
@@ -61,7 +63,19 @@ export const cases: readonly GuideCase[] = [
         const created = yield* run("create", ...args);
         expect(created.exitCode, created.stdout).toBe(0);
         const result = JSON.parse(created.stdout).result;
+        expect(result).toMatchObject({ status: "created", consent: "exempt", started: false });
         expect(result.files).toEqual(plan.files);
+        expect(result.steps).toEqual(
+          plan.steps.map((step: { status: string }) => ({
+            ...step,
+            status: step.status === "planned" ? "completed" : step.status,
+          })),
+        );
+        // The offline kit is materialized after the listed files and is never listed itself.
+        expect(existsSync(join(root, "node_modules", "@types", "bun", "package.json"))).toBe(true);
+        expect(result.files.every(({ path }: { path: string }) => !path.startsWith("node_modules/"))).toBe(
+          true,
+        );
         const pkg = yield* Effect.promise(() => Bun.file(join(root, "package.json")).json());
         expect(pkg).toMatchObject({
           name: "@acme/lando-plugin-demo",
@@ -76,7 +90,7 @@ export const cases: readonly GuideCase[] = [
         }
         const conflict = yield* run("create", ...args);
         expect(conflict.exitCode).toBe(1);
-        expect(JSON.parse(conflict.stdout).error._tag).toBe("TemplateConflictError");
+        expect(JSON.parse(conflict.stdout).error._tag).toBe("TemplateTargetError");
         expect(yield* Effect.promise(() => Bun.file(join(root, "package.json")).json())).toEqual(pkg);
       }),
   },

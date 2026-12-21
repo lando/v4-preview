@@ -43,7 +43,7 @@ The private `@lando/scaffold` package owns the pure parts shared by recipes and 
 | `meta:templates:validate` | `templates:validate` | Resolve, compile, and plan a template read-only and report issues |
 | `meta:templates:trust` | `templates:trust` | List and revoke (`--revoke <id-or-prefix>`, `--revoke-all`) stored template consents; native CLI only (§23.11) |
 
-`apps:create` creates a new project by default. `--add` applies the template to the project that contains the current directory: the nearest ancestor holding a Landofile, else the current directory. In `--add` mode `<destination>` is a path inside that project.
+`apps:create` creates a new project by default. With a `<template>` and no `<destination>`, the destination is `./<id>`, named by the template id, for every source; with `--name <name>` it is `./<name>`; `.` names the current directory. With no `<template>`, an interactive invocation picks the template and then asks for the destination. `--checkpoint-for-export` requires an explicit `<destination>`. `--add` applies the template to the project that contains the current directory: the nearest ancestor holding a Landofile, else the current directory. In `--add` mode `<destination>` is a path inside that project.
 
 `apps:create` flags: `--add`, `--name`, repeated `--answer key=value`, `--answers <file>`, one flag per question (§23.5), `--yes`/`-y`, `--trust`, `--no-interactive`, `--interactive`, `--describe`, `--dry-run`, `--no-start`, `--abort`, `--keep-failed`, `--checksum`, and `--index-url`.
 
@@ -270,15 +270,15 @@ Trust reasons mark what reaches past a throwaway container holding a new directo
 
 ### 23.12 Run lifecycle
 
-`apps:create` runs these phases in order. Phases one through seven are read-only and provider-free.
+`apps:create` runs these phases in order. Phases one through seven are read-only and provider-free. `--describe` stops after phase two and reports the `requires` result without enforcing it. It reads no answers file and resolves no destination.
 
 1. Resolve the locator and acquire the source in one source session.
 2. Compile the manifest with its parent and required templates.
 3. Check `requires.lando`.
 4. Resolve the mode, destination, and instance and inspect unfinished-run state. Mutating runs recheck the journal and inputs under the canonical app mutation lock before changing the destination.
-5. Resolve answers and values.
+5. Resolve answers and values, and select the templates that apply: a required template whose `detect` is true is skipped, and a `conflicts` entry that is selected or detected fails with `TemplateRequirementError`. Selection decides which questions and steps exist, so it precedes planning and also applies to `--dry-run`.
 6. Build the `TemplatePlan`: the resolved step list, file inventory with digests, merges, the Lando part preview, environments, and consent items. Output that only an upstream generator can produce is reported as unknown. `--dry-run` stops after this phase, failing first when a `requires.plugins` entry is missing (phase 7). `--describe` reports the compiled declarations after phase 2 and plans nothing (§23.2).
-7. Evaluate `detect`, `conflicts`, and `checks`, detect missing `requires.plugins`, validate policy, and report statically known conflicts.
+7. Evaluate `checks`, detect missing `requires.plugins`, validate policy, and report statically known conflicts. `meta:templates:validate` continues through this phase and returns the same planned result as `--dry-run`.
 8. Obtain consent.
 9. Install missing required plugins after their trust prompts (§23.10).
 10. Verify the runtime when a step needs one.
@@ -313,7 +313,15 @@ One run at a time is allowed per destination, serialized by the app mutation loc
 
 ### 23.13 Results, events, and machine use
 
-`CreateResult` reports the template identity and source kind, mode, destination, instance, app name, nonsecret answers, files created, replaced, and merged, the Lando root and fragments with their `included` state, each step's `id`, `kind`, and status (`completed`, `skipped`, `failed`, or `rolled-back`) with an exit code where one was observed, whether the app started and its URLs, messages, how consent was satisfied, and `notRestored`. It never contains secrets or file contents.
+`CreateResult` (`@lando/sdk/schema`) is one union for every template source, discriminated by `status`:
+
+- `described` (`--describe`, `meta:templates:describe`): template identity, source provenance, target, the parent template it extends, questions with their addresses and effective flags, values, steps, checks, requirements, Lando compatibility, and the approval the source needs. A Git or index description always lists its declared output paths and actions; a bundled or local description never does, because its files depend on the answers. It carries no destination, mode, digests, or consent outcome.
+- `planned` (`--dry-run`, `meta:templates:validate`): template identity and source provenance, mode, destination, instance, nonsecret answers, each file's path, action (`copy`, `render`, or `merge`), digest, byte length, effective mode, and whether it replaced an earlier output of the same run, messages, the Lando block (app name, root, and fragments with their `included` state), each step's `id`, `kind`, and status (`planned` or `skipped`), and `approval`.
+- `created`: the planned fields with step status `completed` or `skipped`, `consent` (how approval was satisfied: `exempt`, `stored`, `yes`, `trust`, `trust-once`, or `review`), and whether the app started.
+
+`approval` states what a run would need (`exempt`, `consent`, or `trust`, with trust reasons and items). `trust` means one-time `--yes` is not enough: an explicit trust decision (`--trust`, a matching saved approval, or an accepted terminal review) is required. It is computed without reading saved approvals or prompting. `consent` records how a completed run was actually authorized. Source provenance is `bundled`, `local`, or a `git` or `index` source with its credential-free URL, resolved commit, and optional subdirectory.
+
+The result never contains secrets or file contents. Failed and rolled-back step statuses, exit codes, app URLs, a started app, and `notRestored` join the union, additively, when general step execution, starting the app, and managed restoration ship. Template errors (`TemplateSourceError`, `TemplateTargetError`, `TemplateConsentRequiredError`, `TemplateManifestError`, `TemplatePolicyError`, and the others) are published from `@lando/sdk/errors`.
 
 The Template lifecycle scope (§3.5) publishes `pre-template-acquire`, `post-template-acquire`, `pre-template-run`, `post-template-run`, `template-step-start`, `template-step-complete`, `template-step-fail`, `template-step-rollback`, `pre-template-rollback`, and `post-template-rollback`. Step output streams through the unified sink with canonical redaction (§3.7, §8.2), on stderr in human formats.
 
@@ -356,7 +364,7 @@ The snapshot integration must stage ignored paths in Lando’s own write and mer
 
 | `_tag` | Boundary |
 |---|---|
-| `TemplateSourceError` | Locator invalid, source acquisition failed, nested reference unpinned, or `index-mismatch`; `kind` names the cause |
+| `TemplateSourceError` | Locator invalid, source acquisition failed (including opening the source-store session), reviewed index unavailable or missing the name, nested reference unpinned, or `index-mismatch`; `kind` names the cause |
 | `TemplateManifestError` | Manifest missing, unparseable, or invalid, including inheritance and step-order violations; carries `issues` |
 | `TemplateRequirementError` | `requires`, `conflicts`, or `checks` not satisfied |
 | `TemplateTargetError` | Destination or mode does not match `target` |
@@ -366,7 +374,7 @@ The snapshot integration must stage ignored paths in Lando’s own write and mer
 | `TemplateStepError` | A step failed; carries step `id`, `kind`, observed exit code, and `rolledBack` |
 | `TemplateRunStateError` | An unfinished run blocks this invocation, or the run lock is held |
 
-Interaction (§8.10), source-store (§12.8), recipe (§8.8), execution (§22.11), provider (§5.7), host-approval (§7.9), and plugin install and trust (§9.6) errors pass through unchanged. Cancellation is Effect interruption and follows the failure rule in §23.12.
+A failure to acquire a template source never passes through: every source-store (§12.8) acquisition failure, including session setup, becomes `TemplateSourceError` with a public `kind`. A reviewed-index document that cannot be decoded is `SourceIndexDecodeError` (`kind` `invalid-json`, `invalid-index`, or `duplicate-name`, with `issues`). Interaction (§8.10), state-store, recipe (§8.8), execution (§22.11), provider (§5.7), host-approval (§7.9), and plugin install and trust (§9.6) errors pass through unchanged. Cancellation is Effect interruption and follows the failure rule in §23.12.
 
 ### 23.17 Non-goals
 

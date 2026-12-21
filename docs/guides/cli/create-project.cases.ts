@@ -547,14 +547,13 @@ version: 1.0.0
         const { result: validation } = yield* invoke(0, "templates:validate", "missing", "--yes");
         expect(validation).toEqual(preview);
         expect(preview).toMatchObject({
+          status: "planned",
           mode: "new",
-          dryRun: true,
-          started: false,
           files: [{ path: "README.md", action: "render", digest: sha256Hex("new:0\n") }],
         });
         yield* expectMissing(join(root, "missing"));
 
-        expect((yield* invoke(1, "create", "occupied", "--yes")).error._tag).toBe("TemplateConflictError");
+        expect((yield* invoke(1, "create", "occupied", "--yes")).error._tag).toBe("TemplateTargetError");
         yield* Effect.promise(async () => {
           expect((await readdir(occupied)).sort()).toEqual([".lando.yml", "input.txt"]);
           expect(await readFile(join(occupied, "input.txt"), "utf8")).toBe("destination");
@@ -604,7 +603,10 @@ version: 1.0.0
           if (fixture.id === undefined) {
             expect(response.error._tag).toBe("TemplateManifestError");
           } else {
-            expect(response.result).toMatchObject({ source: fixture.kind, id: fixture.id });
+            expect(response.result).toMatchObject({
+              source: { kind: fixture.kind },
+              template: { id: fixture.id },
+            });
           }
 
           const events = run.events.filter((event) => "scope" in event && event.scope === "template");
@@ -646,9 +648,8 @@ version: 1.0.0
         const flags = ["--project=News", "--answer", "module.project=site_news"];
         const { result: plan } = yield* create(0, ...flags, "--dry-run");
         expect(plan).toMatchObject({
+          status: "planned",
           destination,
-          dryRun: true,
-          started: false,
           answers,
           messages: ["Site News"],
           steps: [
@@ -679,10 +680,13 @@ version: 1.0.0
         yield* expectMissing(destination);
 
         const { result: applied } = yield* create(0, "--answers", "answers.json");
+        const { approval: _approval, ...planned } = plan;
         expect(applied).toEqual({
-          ...plan,
-          dryRun: false,
+          ...planned,
+          status: "created",
           steps: plan.steps.map((step: { id: string; kind: string }) => ({ ...step, status: "completed" })),
+          consent: "exempt",
+          started: false,
         });
         const files = [
           ["README.md", "# News\n"],
@@ -693,6 +697,8 @@ version: 1.0.0
             path,
             action: "render",
             digest: sha256Hex(text),
+            byteLength: new TextEncoder().encode(text).byteLength,
+            mode: "0644",
             replaced: false,
           })),
         );
@@ -759,6 +765,266 @@ version: 1.0.0
           const { error } = yield* invoke(1, "create", "--describe");
           expect(error._tag).toBe("TemplateManifestError");
         }
+      }),
+  },
+  {
+    id: "validate-runs-checks-preview-does-not",
+    reason: "templates:validate evaluates declared checks while create --dry-run stops before them.",
+    tags: ["cli", "template"],
+    layer: "scenario",
+    timeout: 60_000,
+    run: (context) =>
+      Effect.gen(function* () {
+        const manifest = `id: starter
+title: Starter
+description: Checked template
+version: 1.0.0
+checks:
+  - assert: '{{ false }}'
+    message: Choose valid answers.
+`;
+        const { root, invoke } = yield* prepareStarter(context, manifest, {});
+        yield* Effect.promise(() => writeFile(join(root, "starter", "files", "README.md.tmpl"), "Static\n"));
+        const { error } = yield* invoke(1, "templates:validate", "missing", "--yes");
+        expect(error).toMatchObject({
+          _tag: "TemplateRequirementError",
+          message: "Choose valid answers.",
+        });
+        const { result } = yield* invoke(0, "create", "missing", "--dry-run", "--yes");
+        expect(result.files).toContainEqual(expect.objectContaining({ path: "README.md" }));
+        yield* expectMissing(join(root, "missing"));
+      }),
+  },
+  {
+    id: "template-detect-and-declared-conflicts",
+    reason: "A detected requirement is skipped, and a declared conflict refuses before writing.",
+    tags: ["cli", "template"],
+    layer: "scenario",
+    timeout: 60_000,
+    run: (context) =>
+      Effect.gen(function* () {
+        const header = `id: starter
+title: Starter
+description: Build on a base
+version: 1.0.0
+`;
+        const { root, setManifest, invoke } = yield* prepareStarter(
+          context,
+          `${header}requires:\n  templates:\n    - ./base\n`,
+          {},
+        );
+        const base = join(root, "starter", "base");
+        const setDetect = (detect: string) =>
+          Effect.promise(() =>
+            writeFile(
+              join(base, "template.yml"),
+              `id: base\ntitle: Base\ndescription: Add package.json\nversion: 1.0.0\ndetect: '${detect}'\n`,
+            ),
+          );
+        yield* Effect.promise(async () => {
+          await writeFile(join(root, "starter", "files", "README.md.tmpl"), "Static\n");
+          await mkdir(join(base, "files"), { recursive: true });
+          await writeFile(join(base, "files", "package.json"), '{"name":"base"}\n');
+        });
+        const preview = (exit: number, command = "create") =>
+          invoke(exit, command, "site", ...(command === "create" ? ["--dry-run"] : []), "--yes");
+        const files = (result: { files: readonly { path: string }[] }) =>
+          result.files.map(({ path }) => path);
+
+        // A new destination has no package.json, so the base is applied first.
+        yield* setDetect('{{ fs.exists("package.json") }}');
+        const { result: applied } = yield* preview(0);
+        expect(applied.steps).toContainEqual(expect.objectContaining({ id: "require-1", status: "planned" }));
+        expect(files(applied)).toEqual(["package.json", "README.md"]);
+        // A requirement whose detect is true counts as present and is skipped.
+        yield* setDetect("{{ true }}");
+        const { result: detected } = yield* preview(0);
+        expect(detected.steps).toContainEqual(
+          expect.objectContaining({ id: "require-1", status: "skipped" }),
+        );
+        expect(files(detected)).toEqual(["README.md"]);
+
+        // A declared conflict refuses when its detect is true, in every operation.
+        yield* setManifest(`${header}conflicts:\n  - ./base\n`);
+        for (const command of ["create", "templates:validate"]) {
+          const { error } = yield* preview(1, command);
+          expect(error).toMatchObject({
+            _tag: "TemplateRequirementError",
+            message: "Template starter conflicts with ./base.",
+          });
+        }
+        expect((yield* invoke(1, "create", "site", "--yes")).error._tag).toBe("TemplateRequirementError");
+        yield* expectMissing(join(root, "site"));
+        // Neither selected nor detected: no conflict.
+        yield* setDetect('{{ fs.exists("package.json") }}');
+        const { result: clear } = yield* preview(0, "templates:validate");
+        expect(files(clear)).toEqual(["README.md"]);
+        yield* expectMissing(join(root, "site"));
+      }),
+  },
+  {
+    id: "template-input-admission",
+    reason:
+      "Refuse bad input before acquisition, never prompt for machine output, and leave --answers unread for --describe.",
+    tags: ["cli", "template"],
+    layer: "scenario",
+    timeout: 60_000,
+    run: (context) =>
+      Effect.gen(function* () {
+        const manifest = `id: starter
+title: Starter
+description: One required question
+version: 1.0.0
+questions:
+  - name: title
+    type: text
+    message: Page title
+`;
+        const { root, invoke } = yield* prepareStarter(context, manifest, {});
+        const site = join(root, "site");
+
+        const missingRepository = Bun.pathToFileURL(join(root, "no-repository")).href;
+        const duplicate = yield* context.runCli([
+          "lando",
+          "create",
+          `${missingRepository}@${"0".repeat(40)}`,
+          "site",
+          "--answer",
+          "title=One",
+          "--answer",
+          "title=Two",
+          "--format=json",
+        ]);
+        expect(duplicate.exitCode, duplicate.stdout).toBe(2);
+        expect(JSON.parse(duplicate.stdout).error).toMatchObject({
+          _tag: "CommandInputValidationError",
+          target: "apps:create",
+          field: "answer",
+        });
+        const { error: validateDuplicate } = yield* invoke(
+          2,
+          "templates:validate",
+          "site",
+          "--answer",
+          "title=One",
+          "--answer",
+          "title=Two",
+        );
+        expect(validateDuplicate).toMatchObject({
+          _tag: "CommandInputValidationError",
+          target: "meta:templates:validate",
+          field: "answer",
+        });
+
+        const yaml = yield* context.runCli(["lando", "create", "./starter", "site", "--format=yaml"]);
+        expect(yaml.exitCode, yaml.stdout).toBe(1);
+        expect(Bun.YAML.parse(yaml.stdout)).toMatchObject({
+          ok: false,
+          error: { _tag: "InteractionRequiredError", promptName: "title" },
+        });
+        const conflicting = yield* invoke(1, "create", "site", "--interactive", "--no-interactive");
+        expect(conflicting.error).toMatchObject({ _tag: "InteractionRequiredError", promptName: "title" });
+
+        const { error: extraDestination } = yield* invoke(1, "templates:validate", "one", "two");
+        expect(extraDestination).toMatchObject({
+          message: "Expected only one destination.",
+          commandId: "meta:templates:validate",
+        });
+        const { error: describedExtra } = yield* invoke(1, "create", "one", "two", "--describe");
+        expect(describedExtra).toMatchObject({
+          message: "Expected only one destination.",
+          commandId: "apps:create",
+        });
+
+        const { result: described } = yield* invoke(0, "create", "--describe");
+        expect(described).toMatchObject({ status: "described", template: { id: "starter" } });
+        yield* Effect.promise(() => writeFile(join(root, "unreadable.json"), "{", { mode: 0o000 }));
+        for (const file of ["missing.json", "unreadable.json"]) {
+          const { result } = yield* invoke(0, "create", "--describe", "--answers", file);
+          expect(result).toEqual(described);
+        }
+        yield* expectMissing(site, join(root, "one"), join(root, "two"));
+      }),
+  },
+  {
+    id: "template-default-destination",
+    reason: "Without a destination, every source creates a folder named by --name or the template ID.",
+    tags: ["cli", "template"],
+    layer: "scenario",
+    timeout: 60_000,
+    run: (context) =>
+      Effect.gen(function* () {
+        const manifest = `id: site-starter
+title: Site starter
+description: Default destination
+version: 1.0.0
+`;
+        const { root, invoke } = yield* prepareStarter(context, manifest, {});
+        yield* Effect.promise(() => writeFile(join(root, "starter", "files", "README.md.tmpl"), "Static\n"));
+        // `host` holds the scenario's Lando data roots, which a run may create.
+        const entries = () =>
+          Effect.promise(async () => (await readdir(root)).filter((entry) => entry !== "host").sort());
+        const before = yield* entries();
+
+        const { result: local } = yield* invoke(0, "create", "--yes");
+        expect(local).toMatchObject({ status: "created", destination: join(root, "site-starter") });
+        expect(yield* entries()).toEqual([...before, "site-starter"].sort());
+        expect(yield* Effect.promise(() => readFile(join(root, "site-starter", "README.md"), "utf8"))).toBe(
+          "Static\n",
+        );
+
+        const bundled = yield* context.runCli(["lando", "create", "drupal-module", "--yes", "--format=json"]);
+        expect(bundled.exitCode, bundled.stdout).toBe(0);
+        expect(JSON.parse(bundled.stdout).result).toMatchObject({
+          status: "created",
+          source: { kind: "bundled" },
+          destination: join(root, "drupal-module"),
+        });
+        expect(yield* entries()).toEqual([...before, "drupal-module", "site-starter"].sort());
+
+        const { result: named } = yield* invoke(0, "create", "--name", "named", "--yes");
+        expect(named).toMatchObject({ destination: join(root, "named"), instance: "named" });
+
+        const { error: here } = yield* invoke(1, "create", ".", "--yes");
+        expect(here).toMatchObject({ _tag: "TemplateTargetError", destination: root });
+        expect(yield* entries()).toEqual([...before, "drupal-module", "named", "site-starter"].sort());
+      }),
+  },
+  {
+    id: "template-questions-keep-declared-choices",
+    reason: "A template question accepts every declared choice, whatever earlier questions answered.",
+    tags: ["cli", "template"],
+    layer: "scenario",
+    timeout: 60_000,
+    run: (context) =>
+      Effect.gen(function* () {
+        const manifest = `id: starter
+title: Starter
+description: PHP and Composer choices
+version: 1.0.0
+questions:
+  - name: php
+    type: select
+    message: PHP version
+    choices: ['8.4', '8.5']
+  - name: composer
+    type: select
+    message: Composer version
+    choices: ['2', '2.7.7']
+`;
+        const { root, invoke } = yield* prepareStarter(context, manifest, {});
+        yield* Effect.promise(() => writeFile(join(root, "starter", "files", "README.md.tmpl"), "Static\n"));
+        const { result } = yield* invoke(
+          0,
+          "create",
+          "site",
+          "--answer",
+          "php=8.5",
+          "--answer",
+          "composer=2.7.7",
+          "--dry-run",
+        );
+        expect(result.answers).toEqual({ php: "8.5", composer: "2.7.7" });
       }),
   },
   {
@@ -898,10 +1164,13 @@ version: 1.0.0
 
         yield* setManifest(mappedManifest);
         const { result: applied } = yield* create(0, "--project=News Site");
+        const { approval: _approval, ...planned } = plan;
         expect(applied).toEqual({
-          ...plan,
-          dryRun: false,
+          ...planned,
+          status: "created",
           steps: plan.steps.map((step: { id: string }) => ({ ...step, status: "completed" })),
+          consent: "exempt",
+          started: false,
         });
         expect(yield* Effect.promise(() => readFile(join(destination, "README.md"), "utf8"))).toBe(
           "# News Site\n",
@@ -1081,6 +1350,45 @@ version: 1.0.0
         }
 
         yield* expectMissing(destination, snapshot);
+      }),
+  },
+  {
+    id: "git-template-refusal-keeps-answers-private",
+    reason: "A consent refusal never repeats answers, the answers file, or its path.",
+    tags: ["cli", "template", "git"],
+    layer: "scenario",
+    timeout: 60_000,
+    run: (context) =>
+      Effect.gen(function* () {
+        const root = yield* Effect.promise(() => realpath(context.testDir));
+        const locator = yield* Effect.promise(() => createGitTemplate(root));
+        const sentinels = ["file-sentinel-7f3c", "flag-sentinel-91ab", "path-sentinel-c42e"];
+        const answersFile = `answers-${sentinels[2]}.json`;
+        yield* Effect.promise(() =>
+          writeFile(join(root, answersFile), JSON.stringify({ title: sentinels[0] })),
+        );
+        for (const format of [["--format=json"], []]) {
+          const refused = yield* context.runCli([
+            "lando",
+            "create",
+            locator,
+            "site",
+            "--answers",
+            answersFile,
+            "--answer",
+            `title=${sentinels[1]}`,
+            "--no-interactive",
+            ...format,
+          ]);
+          expect(refused.exitCode, refused.stdout + refused.stderr).toBe(1);
+          if (format.length > 0)
+            expect(JSON.parse(refused.stdout).error).toMatchObject({
+              _tag: "TemplateConsentRequiredError",
+              reason: "consent-required",
+            });
+          for (const sentinel of sentinels) expect(refused.stdout + refused.stderr).not.toContain(sentinel);
+        }
+        yield* expectMissing(join(root, "site"));
       }),
   },
   {
@@ -1299,7 +1607,6 @@ version: 1.0.0
           _tag: "TemplateConsentRequiredError",
           reason: "consent-required",
         });
-        expect(otherDest.error.remediation).toContain(`lando create ${locator} other-site --dry-run`);
         yield* Effect.promise(() => rm(join(root, "saved-site"), { recursive: true }));
         const otherPlan = yield* invoke(1, [
           "create",

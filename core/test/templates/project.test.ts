@@ -74,9 +74,6 @@ async function fixture() {
             explicit: {},
             mode: "non-interactive",
             yes: true,
-            interactive: false,
-            nonInteractive: true,
-            destination,
           },
         );
         const result = yield* planFiles(application, children);

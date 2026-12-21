@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { displayWidth, stripAnsi } from "@lando/renderer/console-layout";
 import { createBufferedRendererIO } from "@lando/renderer/io";
 import { renderer as landoRenderer } from "@lando/renderer-lando";
-import { AbsolutePath, AppId, PortNumber, ServiceName } from "@lando/sdk/schema";
+import { AbsolutePath, AppId, PortNumber, ServiceName, type TemplateDescription } from "@lando/sdk/schema";
 import { Renderer } from "@lando/sdk/services";
 import { uiCallout, uiDiff, uiDocument, uiKv, uiRows, uiText } from "@lando/sdk/ui";
 import { Effect, Layer, Schema } from "effect";
@@ -13,7 +13,10 @@ import { appTrustSpec } from "../../src/cli/command-specs/app-trust.ts";
 import { metaConfigSpec, renderUpdateResult } from "../../src/cli/command-specs/meta-basic.ts";
 import { metaGlobalConfigSpec } from "../../src/cli/command-specs/meta-global.ts";
 import { templateTrustSpec } from "../../src/cli/command-specs/template-trust.ts";
-import { listSpec as templatesListSpec } from "../../src/cli/command-specs/templates.ts";
+import {
+  describeSpec as templatesDescribeSpec,
+  listSpec as templatesListSpec,
+} from "../../src/cli/command-specs/templates.ts";
 import { renderAgentSkillsResult } from "../../src/cli/commands/agent-skills.ts";
 import { renderAppCacheRefreshResult } from "../../src/cli/commands/app-cache-refresh.ts";
 import { presentAppConfigResult, renderAppConfigResult } from "../../src/cli/commands/app-config.ts";
@@ -122,6 +125,22 @@ const assertUnifiedRail = (rendered: string, width: number, compact = false): vo
     expect(displayWidth(line)).toBeLessThanOrEqual(width);
   }
 };
+
+const describedGitTemplate = {
+  status: "described",
+  template: { id: "site", version: "1.0.0", title: "Site", description: "A starter page" },
+  source: { kind: "git", url: "https://example.test/starters.git", commit: "a".repeat(40), subdir: "site" },
+  target: "new",
+  questions: [{ name: "title", type: "text", message: "Page title", flag: "title", address: "title" }],
+  values: { slug: "{{ lower(answers.title) }}" },
+  steps: [{ id: "site-files", files: { directory: "files" } }, { message: "Site ready" }],
+  files: [
+    { path: "README.md", action: "render" },
+    { path: "icon.png", action: "copy" },
+  ],
+  approval: { requirement: "trust", trustReasons: ["host-exposure"], items: [{ kind: "files" }] },
+  requires: { lando: ">=4", plugins: ["@acme/lando-plugin-search"] },
+} as const satisfies TemplateDescription;
 
 const surfaces: ReadonlyArray<{
   readonly name: string;
@@ -944,6 +963,11 @@ const surfaces: ReadonlyArray<{
       ),
   },
   {
+    name: "meta:templates:describe",
+    render: (ctx) =>
+      renderedText(templatesDescribeSpec.render?.(describedGitTemplate, undefined, ctx), ctx) ?? "",
+  },
+  {
     name: "meta:templates:list",
     render: (ctx) =>
       renderedText(templatesListSpec.render?.({ templates: [], shadowed: [] }, undefined, ctx), ctx) ?? "",
@@ -1241,7 +1265,8 @@ const UI_DOCUMENT_EXEMPT_COMMANDS: Readonly<Record<string, string>> = {
   "app:restart": "covered by restart-result.test.ts",
   "app:start": "covered by start-result.test.ts",
   "app:storage:reset": "uses renderStorageResetResult extending start-result",
-  "apps:create": "covered by create/template render suites",
+  "apps:create":
+    "renderTemplateDescription and renderCreateResult (covered by create/template render suites)",
   "apps:init": "covered by init-output / init-review suites",
   "apps:scratch:destroy": "shared scratch UI module (covered by apps:scratch:list)",
   "apps:scratch:gc": "shared scratch UI module (covered by apps:scratch:list)",
@@ -1259,10 +1284,35 @@ const UI_DOCUMENT_EXEMPT_COMMANDS: Readonly<Record<string, string>> = {
   "meta:global:reconcile": "shared renderGlobalPolicyChangeResult (covered by meta:global:enable)",
   "meta:recipes:validate": "DiagnosticReport UI in recipes.ts (covered by recipes tests)",
   "meta:setup": "covered by renderer-summary-surfaces / setup-render suites",
-  "meta:templates:describe": "shared template renderer (covered by apps:create / templates suites)",
-  "meta:templates:validate": "shared template renderer (covered by apps:create / templates suites)",
+  "meta:templates:validate": "shared renderCreateResult (covered by apps:create / templates suites)",
   "meta:uninstall": "covered by renderer-uninstall-boundary / visual-qa suites",
 };
+
+describe("template description disclosure", () => {
+  test("shows steps, values, requirements, approval and declared files in both renderings", () => {
+    for (const ctx of [ttyCtx(120, "never"), plainNonTtyCtx]) {
+      const text = stripAnsi(
+        renderedText(templatesDescribeSpec.render?.(describedGitTemplate, undefined, ctx), ctx) ?? "",
+      );
+      for (const expected of [
+        "site-files",
+        "files",
+        "slug",
+        "{{ lower(answers.title) }}",
+        ">=4",
+        "@acme/lando-plugin-search",
+        "trust",
+        "host-exposure",
+        "README.md",
+        "icon.png",
+      ])
+        expect(text, `${ctx.isTTY ? "tty" : "plain"}: ${expected}`).toContain(expected);
+      // An unnamed step shows the positional ID a planned result gives it.
+      expect(text).toMatch(/^\W*(Step )?2\W+message\b/mu);
+      expect(text).not.toMatch(/^\W*(Step )?-\W+message\b/mu);
+    }
+  });
+});
 
 describe("built-in command UI registry completeness guardrail", () => {
   test("accounts for every registered built-in command in surfaces or UI_DOCUMENT_EXEMPT_COMMANDS", () => {

@@ -54,9 +54,6 @@ const invalidManifestIssues = (first: ValidationIssue, others: readonly Validati
     remediation: manifestRemediation,
   });
 
-export const TemplateChecks = TemplateSource.fields.checks;
-export const TemplateRequires = TemplateSource.fields.requires;
-
 export const incompatibleLandoVersion = (range: string, running: string) =>
   new TemplateRequirementError({
     message: `This template requires Lando ${range}; you are running ${running}.`,
