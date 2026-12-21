@@ -157,6 +157,7 @@ test.each(["relocated-runtime", "relocated-storage"] as const)(
         const result = await runUninstall(optionsFor(f, { purge: true, ...flags }));
         expect(result.failed).toBe(false);
         expect(result.refused).toBe(!flags.dryRun);
+        expect(result.engines).toBeUndefined();
         const step = result.steps.find((candidate) => candidate.id === "running-apps");
         expect(step).toMatchObject({ status: "manual" });
         expect(step?.detail).toContain("symbolic link");

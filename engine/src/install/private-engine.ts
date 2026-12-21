@@ -1,3 +1,4 @@
+// allow: SIZE_OK — one private managed engine probe, inspection, and reset module.
 import { dirname } from "node:path";
 import { isSuccessStatus } from "@lando/container-runtime/engine-api";
 import { makePodmanApiClient } from "@lando/container-runtime/podman/api-client";
@@ -22,24 +23,28 @@ import {
   runUninstallRuntime,
 } from "./uninstall-runtime.ts";
 
-type PrivateStorageCounts = {
-  readonly container: number;
-  readonly pod: number;
-  readonly volume: number;
-  readonly network: number;
-  readonly image: number;
-};
+const PrivateStorageCounts = Schema.Struct({
+  container: Schema.Number,
+  pod: Schema.Number,
+  volume: Schema.Number,
+  network: Schema.Number,
+  image: Schema.Number,
+});
+type PrivateStorageCounts = typeof PrivateStorageCounts.Type;
 
-type PrivateEngineInspection =
-  | { readonly status: "inspected"; readonly counts: PrivateStorageCounts }
-  | { readonly status: "uninspected"; readonly reason: string };
+const PrivateEngineInspection = Schema.Union([
+  Schema.Struct({ status: Schema.Literal("inspected"), counts: PrivateStorageCounts }),
+  Schema.Struct({ status: Schema.Literal("uninspected"), reason: Schema.String }),
+]);
+type PrivateEngineInspection = typeof PrivateEngineInspection.Type;
 
-type PrivateEngineScope = {
-  readonly provider: "lando";
-  readonly placement: "linux-runtime" | "created-machine";
-  readonly endpoint: string;
-  readonly inspection: PrivateEngineInspection;
-};
+export const PrivateEngineScope = Schema.Struct({
+  provider: Schema.Literal("lando"),
+  placement: Schema.Literals(["linux-runtime", "created-machine"]),
+  endpoint: Schema.String,
+  inspection: PrivateEngineInspection,
+});
+export type PrivateEngineScope = typeof PrivateEngineScope.Type;
 
 const MAX_REASON_LENGTH = 300;
 const LIST_TIMEOUT_MS = 60_000;
