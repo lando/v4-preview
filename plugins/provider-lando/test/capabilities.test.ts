@@ -305,28 +305,76 @@ describe("provider-lando capabilities", () => {
     expect(runtimeProvider.capabilities.hostProxy).toBeUndefined();
   });
 
-  test("uses injected architecture without probing a cold managed runtime during registry construction", async () => {
+  test("managed capability resolution leaves identity unknown before and after status observes the socket", async () => {
     const calls: string[] = [];
-    const runtimeProvider = await resolveRuntimeProvider({
+    let hostname = "first-engine";
+    const options = {
       platform: "linux",
       arch: "arm64",
       providerSocketPath: "/tmp/lando-managed-podman.sock",
-      podmanApiFactory: (socketPath) => {
+      podmanApiFactory: (socketPath: string) => {
         expect(socketPath).toBe("/tmp/lando-managed-podman.sock");
         return {
           info: Effect.sync(() => {
-            calls.push("info");
-            return { host: { arch: "x86_64" } };
+            calls.push(hostname);
+            return { host: { arch: "x86_64", hostname }, store: { graphRoot: "/storage" } };
           }),
-          ping: Effect.succeed(undefined),
+          ping: Effect.sync(() => {
+            calls.push("ping");
+          }),
         };
       },
-    });
+    } as const;
+    const runtimeProvider = await resolveRuntimeProvider(options);
 
     expect(runtimeProvider.capabilities.hostProxy?.containerTargets).toEqual([
       { os: "linux", arch: "arm64" },
     ]);
+    expect(runtimeProvider.capabilities.dataRootResources).toBe(true);
+    expect(runtimeProvider.engineIdentity).toBeUndefined();
     expect(calls).toEqual([]);
+
+    expect(await Effect.runPromise(runtimeProvider.getStatus)).toMatchObject({ state: "running" });
+    expect(runtimeProvider.engineIdentity).toBeUndefined();
+    expect(calls).toEqual(["first-engine"]);
+
+    hostname = "replacement-engine";
+    const reselected = await resolveRuntimeProvider(options);
+    expect(calls).toEqual(["first-engine"]);
+    expect(reselected.engineIdentity).toBeUndefined();
+    expect(await Effect.runPromise(reselected.getStatus)).toMatchObject({ state: "running" });
+    expect(reselected.engineIdentity).toBeUndefined();
+    expect(calls).toEqual(["first-engine", "replacement-engine"]);
+  });
+
+  test("uses the existing capability observation for an explicit external endpoint's identity", async () => {
+    const socketPath = "/tmp/lando-external-podman.sock";
+    let hostname = "first-engine";
+    const calls: string[] = [];
+    const options = {
+      platform: "linux",
+      socketPath,
+      podmanApiFactory: (endpoint: string) => {
+        expect(endpoint).toBe(socketPath);
+        return {
+          info: Effect.sync(() => {
+            calls.push(hostname);
+            return { host: { arch: "x86_64", hostname }, store: { graphRoot: "/storage" } };
+          }),
+          ping: Effect.void,
+        };
+      },
+    } as const;
+
+    const first = await resolveRuntimeProvider(options);
+    expect(first.engineIdentity).toMatchObject({ endpoint: socketPath });
+    expect(calls).toEqual(["first-engine"]);
+
+    hostname = "replacement-engine";
+    const replacement = await resolveRuntimeProvider(options);
+    expect(replacement.engineIdentity).toMatchObject({ endpoint: socketPath });
+    expect(replacement.engineIdentity?.fingerprint).not.toBe(first.engineIdentity?.fingerprint);
+    expect(calls).toEqual(["first-engine", "replacement-engine"]);
   });
 
   test("does not launch a managed runtime while resolving provider capabilities", async () => {
