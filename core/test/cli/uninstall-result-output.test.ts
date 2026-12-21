@@ -6,6 +6,7 @@ import { makePrepareUninstallCleanup } from "@lando/engine/install/uninstall-dis
 import { type UninstallResult, UninstallResultSchema, uninstall } from "@lando/engine/operations/uninstall";
 import { HostMaintenanceRegistry } from "@lando/engine/runtime/host-maintenance";
 import { createBufferedRendererIO } from "@lando/renderer/io";
+import { ProviderUnavailableError } from "@lando/sdk/errors";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect, Layer, Schema } from "effect";
 import { metaUninstallSpec } from "../../src/cli/command-specs/meta-basic.ts";
@@ -381,4 +382,160 @@ test.each([
   expect(engineRows).toHaveLength(2);
   expect(engineRows[0]?.detail).toContain("1 container");
   expect(engineRows[0]?.detail).toContain("2 images");
+});
+
+test("a failed sweep records a failed engine result in JSON and report.json", async () => {
+  const root = mkdtempSync(join(tmpdir(), "lando-uninstall-engine-sweep-fail-"));
+  const data = join(root, "data");
+  mkdirSync(data);
+  const io = createBufferedRendererIO();
+  let exitCode = 0;
+  try {
+    const failing = () =>
+      Effect.succeed({
+        kind: "reachable" as const,
+        endpoint: "unix:///fixture/docker.sock",
+        counts: { container: 1, network: 0, volume: 0, image: 0 },
+        apps: [],
+        syncPresent: false,
+        sweep: () =>
+          Effect.fail(
+            new ProviderUnavailableError({
+              providerId: "docker",
+              operation: "uninstall.purge",
+              message: "engine went away",
+              remediation: "Start the engine and retry.",
+            }),
+          ),
+      });
+    const succeeding = () =>
+      Effect.succeed({
+        kind: "reachable" as const,
+        endpoint: "unix:///fixture/podman.sock",
+        counts: { container: 1, network: 0, volume: 0, image: 0 },
+        apps: [],
+        syncPresent: false,
+        sweep: () =>
+          Effect.succeed({
+            endpoint: "unix:///fixture/podman.sock",
+            removed: ["container p1"],
+            retained: [],
+            failed: [],
+            outsideScope: 0,
+          }),
+      });
+    const prepareResourceCleanup = makePrepareUninstallCleanup(
+      [
+        { providerId: "docker", purge: failing },
+        { providerId: "podman", purge: succeeding },
+      ],
+      async () => {
+        throw Object.assign(new Error("not installed"), { code: "ENOENT" });
+      },
+      "linux",
+      { hostEnv: {} },
+    );
+    await runWithRendererHandling(
+      uninstall({
+        yes: true,
+        purge: true,
+        userDataRoot: data,
+        userCacheRoot: join(root, "cache"),
+        userConfRoot: join(root, "config"),
+        shellProfilePath: join(root, ".profile"),
+        env: {},
+        exists: () => false,
+        remove: async () => {},
+        prepareResourceCleanup,
+        teardownProviderMachines: async () => ({ removed: false }),
+        teardownRuntimeService: async () => ({ terminated: true }),
+        teardownHostProxySessions: async () => {},
+        terminateRuntimeBinProcesses: async () => {},
+      }),
+      jsonOptions(io, (code) => {
+        exitCode = code;
+      }),
+    );
+    const envelope = Schema.decodeUnknownSync(envelopeSchema)(io.stdout());
+    expect(envelope.ok).toBe(false);
+    expect(exitCode).toBe(1);
+    expect(envelope.result.failed).toBe(true);
+    expect(envelope.result.engines).toEqual([
+      {
+        provider: "docker",
+        endpoint: "unix:///fixture/docker.sock",
+        scope: "data-root",
+        inspection: { status: "reachable", counts: { container: 1, network: 0, volume: 0, image: 0 } },
+        result: { action: "failed", attempted: "sweep", error: "engine went away" },
+      },
+      {
+        provider: "podman",
+        endpoint: "unix:///fixture/podman.sock",
+        scope: "data-root",
+        inspection: { status: "reachable", counts: { container: 1, network: 0, volume: 0, image: 0 } },
+        result: { action: "swept", removed: ["container p1"], retained: [], failed: [] },
+      },
+    ]);
+    const reportPath = envelope.result.reportPath;
+    if (reportPath === undefined) throw new Error("expected a failure report path");
+    expect(JSON.parse(readFileSync(reportPath, "utf8")).engines).toEqual(envelope.result.engines);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("human engine rows show failed cleanup actions with error tone", () => {
+  const result: UninstallResult = {
+    dryRun: false,
+    refused: false,
+    mode: "purge",
+    failed: true,
+    steps: [
+      {
+        id: "running-apps",
+        label: "running Lando apps and provider resources",
+        target: "Lando apps",
+        destructive: true,
+        status: "owned",
+        outcome: "failed",
+        detail: "notes",
+        error: "Incomplete provider cleanup. engine went away Start the engine and retry.",
+      },
+    ],
+    engines: [
+      {
+        ...sharedEngine,
+        result: { action: "failed", attempted: "sweep", error: "engine went away" },
+      },
+      {
+        ...privateRuntimeEngine,
+        result: { action: "failed", attempted: "reset", error: "reset refused" },
+      },
+      {
+        provider: "lando",
+        placement: "created-machine",
+        endpoint: "\\\\.\\pipe\\podman-lando",
+        inspection: { status: "uninspected", reason: "the managed machine is stopped" },
+        scope: "private-storage",
+        result: { action: "failed", attempted: "machine-removal", error: "podman machine rm failed" },
+      },
+    ],
+  };
+  const text = formatUninstallResult(result);
+  expect(text).toContain("Sweep failed: engine went away.");
+  expect(text).toContain("Reset failed: reset refused.");
+  expect(text).toContain("Machine-removal failed: podman machine rm failed.");
+  expect(text).toContain("Start the engine and retry.");
+  const summary = buildUninstallSummary(result);
+  const rowsFor = (title: string) =>
+    summary.sections
+      ?.find((candidate) => candidate.title === title)
+      ?.blocks.flatMap((block) => (block._tag === "rows" ? block.rows : [])) ?? [];
+  const engineRows = rowsFor("engines");
+  expect(engineRows).toHaveLength(3);
+  expect(engineRows.map((row) => row.tone)).toEqual(["error", "error", "error"]);
+  expect(engineRows[0]?.detail).toContain("Sweep failed: engine went away.");
+  expect(engineRows[1]?.detail).toContain("Reset failed: reset refused.");
+  expect(engineRows[2]?.detail).toContain("Machine-removal failed: podman machine rm failed.");
+  expect(engineRows[0]?.detail).not.toContain("Start the engine and retry.");
 });

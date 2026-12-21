@@ -1567,13 +1567,22 @@ const executeUninstall = async (
       if (step.id === "managed-provider-machines") {
         // The target is a machine NAME, not a filesystem path: tear it down via the
         // provider-machine seam and never fall through to remove(step.target).
-        const { removed, name } = await teardownProviderMachines(userDataRoot);
-        machineResult = {
-          action: removed ? "removed-with-machine" : "none",
-          removed: removed ? [`machine ${name ?? "lando"}`] : [],
-          retained: [],
-          failed: [],
-        };
+        try {
+          const { removed, name } = await teardownProviderMachines(userDataRoot);
+          machineResult = {
+            action: removed ? "removed-with-machine" : "none",
+            removed: removed ? [`machine ${name ?? "lando"}`] : [],
+            retained: [],
+            failed: [],
+          };
+        } catch (cause) {
+          machineResult = {
+            action: "failed",
+            attempted: "machine-removal",
+            error: causeMessage(cause),
+          };
+          throw cause;
+        }
         executed.push({ ...step, outcome: "completed" });
         continue;
       }

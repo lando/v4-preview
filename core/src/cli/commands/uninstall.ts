@@ -88,26 +88,29 @@ const describeEngineInspection = (engine: PurgeEngine): string => {
 const describeEngineResult = (engine: PurgeEngine): string | undefined => {
   const result = engine.result;
   if (result === undefined) return undefined;
-  const parts = [
-    ...(result.removed.length === 0 ? [] : [`removed ${engineList(result.removed)}`]),
-    ...(result.retained.length === 0 ? [] : [`kept ${engineList(result.retained)}`]),
-    ...(result.failed.length === 0 ? [] : [`failed ${engineList(result.failed)}`]),
-    ...(engine.scope === "data-root" && engine.outsideScope !== undefined && engine.outsideScope > 0
-      ? [`${plural(engine.outsideScope, "resource")} outside scope`]
-      : []),
-  ];
   switch (result.action) {
-    case "removed-with-machine":
-      return `removed with machine: ${parts.join("; ")}`;
+    case "failed":
+      return `${result.attempted} failed: ${result.error.replace(/\.$/u, "")}`;
     case "none":
       return "already absent; nothing was removed";
     case "swept":
     case "reset":
+    case "removed-with-machine": {
+      const parts = [
+        ...(result.removed.length === 0 ? [] : [`removed ${engineList(result.removed)}`]),
+        ...(result.retained.length === 0 ? [] : [`kept ${engineList(result.retained)}`]),
+        ...(result.failed.length === 0 ? [] : [`failed ${engineList(result.failed)}`]),
+        ...(engine.scope === "data-root" && engine.outsideScope !== undefined && engine.outsideScope > 0
+          ? [`${plural(engine.outsideScope, "resource")} outside scope`]
+          : []),
+      ];
+      if (result.action === "removed-with-machine") return `removed with machine: ${parts.join("; ")}`;
       return parts.length === 0
         ? `${result.action}; nothing was removed`
         : `${result.action}: ${parts.join("; ")}`;
+    }
     default: {
-      const exhaustive: never = result.action;
+      const exhaustive: never = result;
       return exhaustive;
     }
   }
@@ -135,9 +138,10 @@ const purgeEngineLabel = (engine: PurgeEngine): string => {
 };
 
 const purgeEngineTone = (engine: PurgeEngine): UiTone => {
-  if (engine.result?.failed.length) return "error";
+  const result = engine.result;
+  if (result?.action === "failed") return "error";
   if (engine.inspection.status === "skipped" || engine.inspection.status === "uninspected") return "warn";
-  if (engine.result?.retained.length) return "warn";
+  if (result !== undefined && result.action !== "none" && result.retained.length > 0) return "warn";
   return "ok";
 };
 

@@ -89,3 +89,43 @@ test.each([
   });
   expect(decoded.engines).toEqual(engines);
 });
+
+test("uninstall result decodes failed engine cleanup actions", () => {
+  const failedEngines: ReadonlyArray<PurgeEngineReport> = [
+    {
+      provider: "docker",
+      endpoint: "unix:///var/run/docker.sock",
+      scope: "data-root",
+      inspection: {
+        status: "reachable",
+        counts: { container: 1, network: 0, volume: 0, image: 0 },
+      },
+      result: { action: "failed", attempted: "sweep", error: "engine went away" },
+    },
+    {
+      provider: "lando",
+      placement: "linux-runtime",
+      endpoint: "unix:///run/user/1000/lando-runtime/podman.sock",
+      inspection: {
+        status: "inspected",
+        counts: { container: 0, pod: 0, volume: 0, network: 0, image: 0 },
+      },
+      scope: "private-storage",
+      result: { action: "failed", attempted: "reset", error: "reset refused" },
+    },
+    {
+      provider: "lando",
+      placement: "created-machine",
+      endpoint: "\\\\.\\pipe\\podman-lando",
+      inspection: { status: "uninspected", reason: "the managed machine is stopped" },
+      scope: "private-storage",
+      result: { action: "failed", attempted: "machine-removal", error: "machine removal failed" },
+    },
+  ];
+  const decoded = Schema.decodeUnknownSync(UninstallResultSchema)({
+    ...result,
+    steps: [{ ...step, status: "owned", outcome: "completed" }],
+    engines: failedEngines,
+  });
+  expect(decoded.engines).toEqual(failedEngines);
+});

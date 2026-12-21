@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -269,6 +269,8 @@ describe("uninstall managed provider machines", () => {
   test("machine teardown failure is recorded with remediation", async () => {
     const { root, userDataRoot, userCacheRoot } = makeRoots();
     try {
+      const reportFallbackDir = join(root, "fallback");
+      mkdirSync(reportFallbackDir);
       const result = await Effect.runPromise(
         uninstall({
           yes: true,
@@ -280,6 +282,7 @@ describe("uninstall managed provider machines", () => {
           shellProfilePath: join(root, ".profile"),
           exists: () => false,
           readManagedProviderMachine: classifyingAs({ ownership: "owned", name: "lando" }),
+          reportFallbackDir,
           teardownProviderMachines: async () => {
             throw new Error("Run 'podman machine rm --force lando' manually. (exit 1: boom)");
           },
@@ -291,7 +294,19 @@ describe("uninstall managed provider machines", () => {
       const step = result.steps.find((s) => s.id === "managed-provider-machines");
       expect(step).toMatchObject({ outcome: "failed" });
       expect(step?.error).toContain("podman machine rm");
-      expect(result.engines).toEqual([machineEngine]);
+      expect(result.engines).toEqual([
+        {
+          ...machineEngine,
+          result: {
+            action: "failed",
+            attempted: "machine-removal",
+            error: "Run 'podman machine rm --force lando' manually. (exit 1: boom)",
+          },
+        },
+      ]);
+      const reportPath = result.reportPath;
+      if (reportPath === undefined) throw new Error("expected a failure report");
+      expect(JSON.parse(readFileSync(reportPath, "utf8")).engines).toEqual(result.engines);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

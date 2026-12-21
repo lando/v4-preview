@@ -378,6 +378,14 @@ export const makePrepareUninstallCleanup =
         for (const { engine, result } of results) {
           if (Result.isFailure(result)) {
             blocked ??= result.failure;
+            engine.report = {
+              ...engine.report,
+              result: {
+                action: "failed",
+                attempted: "sweep",
+                error: causeMessage(result.failure),
+              },
+            };
             continue;
           }
           const receipt = result.success;
@@ -421,15 +429,22 @@ export const makePrepareUninstallCleanup =
                 result: { action: "reset", removed: [...reset.removed], retained: [], failed: [] },
               };
           } catch (cause) {
-            if (record !== undefined && cause instanceof UninstallResourceCleanupError)
+            if (record !== undefined)
               record.report = {
                 ...record.report,
-                result: {
-                  action: "reset",
-                  removed: [...cause.removed],
-                  retained: [...cause.retained],
-                  failed: [...cause.failed],
-                },
+                result:
+                  cause instanceof UninstallResourceCleanupError
+                    ? {
+                        action: "reset",
+                        removed: [...cause.removed],
+                        retained: [...cause.retained],
+                        failed: [...cause.failed],
+                      }
+                    : {
+                        action: "failed",
+                        attempted: "reset",
+                        error: causeMessage(cause),
+                      },
               };
             throw cause;
           }
