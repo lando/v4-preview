@@ -5,6 +5,7 @@ import { SnapshotInfo } from "@lando/sdk/schema";
 import { Schema } from "effect";
 import { decodeInfoCliEnvelope, decodeResultFrameEnvelope } from "./convergence-cli.ts";
 import {
+  coldStartMssql,
   databaseJourneyTimeout,
   databaseTransferFixture,
   mssqlTransferLandofile,
@@ -32,7 +33,7 @@ for (const version of ["2019", "2022"] as const) {
       try {
         // Given a real backup and a full automatic-recovery retention budget.
         await Bun.write(join(root, ".lando.yml"), mssqlTransferLandofile(fixture, version));
-        await expectMssqlTransferPhaseSuccess("start", () => lando(["start", "--format=json"]));
+        await expectMssqlTransferPhaseSuccess("start", () => coldStartMssql(fixture, version));
         for (let index = 0; index < 3; index++) {
           const reset = await lando(["db:reset", "--service=database", "--yes", "--format=json"]);
           expect(reset.exitCode, reset.artifact).toBe(0);

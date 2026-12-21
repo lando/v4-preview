@@ -22,6 +22,7 @@ export const runFixtureCli = (
   command: readonly string[],
   cwd: string,
   env: Record<string, string | undefined> = process.env,
+  timeout = FIXTURE_CLI_TIMEOUT_MS,
 ) =>
   Effect.acquireUseRelease(
     Effect.sync(() =>
@@ -31,7 +32,7 @@ export const runFixtureCli = (
         stdin: "ignore",
         stdout: "pipe",
         stderr: "pipe",
-        timeout: FIXTURE_CLI_TIMEOUT_MS,
+        timeout,
       }),
     ),
     (proc) =>

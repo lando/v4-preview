@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { DestroyAppResult } from "@lando/sdk/schema";
 import { Effect, Schema } from "effect";
-import { decodeInfoCliEnvelope, runFixtureCli } from "./convergence-cli.ts";
+import { FIXTURE_CLI_TIMEOUT_MS, decodeInfoCliEnvelope, runFixtureCli } from "./convergence-cli.ts";
 
 export const databaseJourneyTimeout = 30 * 120_000 + 60_000;
 const cliEntry = resolve(import.meta.dir, "../../bin/lando.ts");
@@ -26,7 +26,11 @@ export interface DatabaseTransferFixture {
   readonly wrongPassword: string;
   readonly marker: string;
   readonly invalidBackup: string;
-  readonly lando: (args: readonly string[], credential?: string) => Promise<DatabaseTransferCliResult>;
+  readonly lando: (
+    args: readonly string[],
+    credential?: string,
+    timeoutMs?: number,
+  ) => Promise<DatabaseTransferCliResult>;
   readonly cleanup: () => Promise<void>;
 }
 
@@ -59,18 +63,17 @@ export const databaseTransferFixture = async (
   const lando = async (
     args: readonly string[],
     credential = password,
+    timeoutMs = FIXTURE_CLI_TIMEOUT_MS,
   ): Promise<DatabaseTransferCliResult> => {
     const binary = process.env.LANDO_SCENARIO_E2E_BINARY;
     const { BUN_BE_BUN: _bunBeBun, ...inherited } = process.env;
-    const result = await Effect.runPromise(
-      runFixtureCli([...(binary === undefined ? [process.execPath, cliEntry] : [binary]), ...args], root, {
-        ...inherited,
-        ...options.env,
-        [`LANDO_SECRET_${secretId}`]: credential,
-      }),
-    );
+    const command = [...(binary === undefined ? [process.execPath, cliEntry] : [binary]), ...args];
+    const env = { ...inherited, ...options.env, [`LANDO_SECRET_${secretId}`]: credential };
+    const started = performance.now();
+    const result = await Effect.runPromise(runFixtureCli(command, root, env, timeoutMs));
+    const elapsedMs = Math.round(performance.now() - started);
     const artifact = join(artifactRoot, `${name}-cli-${++invocation}.json`);
-    await Bun.write(artifact, redact(JSON.stringify({ args, ...result })));
+    await Bun.write(artifact, redact(JSON.stringify({ args, timeoutMs, elapsedMs, ...result })));
     for (const secret of [password, wrongPassword]) {
       expect((result.stdout + result.stderr).includes(secret), `Credential disclosed; ${artifact}`).toBe(
         false,
@@ -108,6 +111,10 @@ export const databaseTransferFixture = async (
     },
   };
 };
+
+// Hosted runners can exceed two minutes pulling and initializing SQL Server 2022.
+export const coldStartMssql = (fixture: DatabaseTransferFixture, version: "2019" | "2022") =>
+  fixture.lando(["start", "--format=json"], fixture.password, version === "2022" ? 300_000 : undefined);
 
 export const mssqlTransferLandofile = (fixture: DatabaseTransferFixture, version: "2019" | "2022") =>
   [
