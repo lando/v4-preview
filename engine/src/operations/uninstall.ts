@@ -51,6 +51,12 @@ import {
 import { inspectOwnedExecutable } from "../install/owned-executable";
 import { decodeInstallRecord, withInstallRecordLock } from "../install/record";
 import {
+  UninstallRelocatedStorageError,
+  inspectUninstallStorage,
+  refuseRelocatedManagedStorage,
+  relocatedStorageRefusalDetail,
+} from "../install/relocated-storage-refusal";
+import {
   HostMaintenanceRegistry,
   type HostMaintenanceRegistryShape,
   teardownHostMaintainers,
@@ -820,8 +826,16 @@ const buildUninstallPlanWithContributions = async (
     );
     return step;
   };
+  const placement =
+    mode === "purge" && process.platform === "linux"
+      ? await inspectUninstallStorage({ runtimeDir, userDataRoot })
+      : undefined;
+  const relocated = placement instanceof UninstallRelocatedStorageError ? placement : undefined;
   const privateRuntimeResolution =
-    checkProtectedPaths !== undefined && process.platform === "linux" && exists(runtimeDir)
+    relocated === undefined &&
+    checkProtectedPaths !== undefined &&
+    process.platform === "linux" &&
+    exists(runtimeDir)
       ? await Effect.runPromise(resolveManagedRuntimeTeardown(runtimeDir, runtimeBaseSeams(options)))
       : undefined;
   const privateRuntimeTarget =
@@ -844,13 +858,25 @@ const buildUninstallPlanWithContributions = async (
           );
           return resourceCleanup.apps;
         };
-  const discoveredStep = await buildRunningAppsStep(
-    userDataRoot,
-    userCacheRoot,
-    mode === "keep-data" ? undefined : reportApps,
-  );
-  const runningAppsStep =
-    resourceCleanup === undefined ? discoveredStep : { ...discoveredStep, detail: resourceCleanup.detail };
+  const runningAppsStep: UninstallPlanStep =
+    relocated !== undefined
+      ? {
+          id: "running-apps",
+          label: "running Lando apps and provider resources",
+          target: "Lando apps",
+          destructive: true,
+          status: "manual",
+          detail: relocatedStorageRefusalDetail(relocated),
+        }
+      : await buildRunningAppsStep(
+          userDataRoot,
+          userCacheRoot,
+          mode === "keep-data" ? undefined : reportApps,
+        ).then((discoveredStep) =>
+          resourceCleanup === undefined
+            ? discoveredStep
+            : { ...discoveredStep, detail: resourceCleanup.detail },
+        );
 
   const steps: UninstallPlanStep[] = [
     runningAppsStep,
@@ -1133,6 +1159,10 @@ const executeUninstall = async (
     (() => defaultTeardownRuntimeService(hostMaintenanceRegistry, paths, options.env ?? process.env));
   const teardownProviderMachines =
     options.teardownProviderMachines ?? ((root: string) => teardownManagedProviderMachine(root));
+  const failureText = (cause: unknown): string =>
+    cause instanceof UninstallRelocatedStorageError
+      ? relocatedStorageRefusalDetail(cause)
+      : causeMessage(cause);
 
   let planBuild: UninstallPlanBuild;
   try {
@@ -1317,7 +1347,7 @@ const executeUninstall = async (
         executed.push(
           cause instanceof UninstallProtectedPathError
             ? protectedFailure(step, cause)
-            : { ...step, outcome: "failed", error: causeMessage(cause) },
+            : { ...step, outcome: "failed", error: failureText(cause) },
         );
         // If cleanup fails, abort to prevent orphaning resources
         break;
@@ -1508,6 +1538,10 @@ const executeUninstall = async (
         continue;
       }
       if (step.id === "runtime-service") {
+        if (mode === "purge" && process.platform === "linux") {
+          const placement = await inspectUninstallStorage({ runtimeDir: paths.runtimeDir, userDataRoot });
+          if (placement instanceof UninstallRelocatedStorageError) throw placement;
+        }
         const result = await teardownRuntimeService(userDataRoot);
         if (!result.terminated && result.pid !== undefined) {
           throw new Error("managed runtime service was not terminated");
@@ -1559,6 +1593,7 @@ const executeUninstall = async (
         }
         if (options.remove === undefined) {
           await defaultRemoveRuntimeDir(step.target, {
+            userDataRoot,
             hostEnv: options.env ?? process.env,
             ...(options.runtimeDirSeams === undefined ? {} : { runtimeDirSeams: options.runtimeDirSeams }),
             ...(teardownResolution === undefined ? {} : { teardownResolution }),
@@ -1634,9 +1669,11 @@ const executeUninstall = async (
       const error =
         cause instanceof UninstallRuntimeDirError
           ? formatUninstallRuntimeDirStepError(cause)
-          : cause instanceof Error
-            ? cause.message
-            : String(cause);
+          : cause instanceof UninstallRelocatedStorageError
+            ? relocatedStorageRefusalDetail(cause)
+            : cause instanceof Error
+              ? cause.message
+              : String(cause);
       executed.push({ ...step, outcome: "failed", error });
       if (step.id === "managed-provider-machines" || step.id === "runtime-service") break;
     }
@@ -1746,6 +1783,7 @@ export const uninstall = Effect.fn("AppOperation.uninstall")(function* (
   | UninstallForgetEngineUnknownError
   | UninstallUnverifiedEnginesError
   | UninstallUnattributableRecordsError
+  | UninstallRelocatedStorageError
   | PrivilegeError
   | HostChangeFailedError,
   PrivateFileAccessService
@@ -1804,6 +1842,8 @@ export const uninstall = Effect.fn("AppOperation.uninstall")(function* (
     // The engine list is unknown until the plan is built, but `--forget-engine` without `--purge`
     // can never be valid, so refuse before reading anything.
     yield* validateForgetEngines([], forgetEngines, mode);
+  if (!dryRun && yes && mode === "purge" && process.platform === "linux")
+    yield* refuseRelocatedManagedStorage(paths);
 
   if (!dryRun && yes) {
     return yield* Effect.scoped(
@@ -1821,6 +1861,7 @@ export const uninstall = Effect.fn("AppOperation.uninstall")(function* (
             throw cause;
           }),
         );
+        if (mode === "purge" && process.platform === "linux") yield* refuseRelocatedManagedStorage(paths);
         yield* validateForgetEngines(
           planBuild?.resourceCleanup?.claims ?? [],
           forgetEngines,

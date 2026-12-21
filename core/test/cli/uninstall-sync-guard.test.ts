@@ -2,15 +2,71 @@ import { describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { APPLIED_STATE_VERSION } from "@lando/container-runtime/applied-state";
-
+import { APPLIED_STATE_VERSION, makeAppliedPlanStore } from "@lando/container-runtime/applied-state";
 import { preflightDataRootPurge } from "@lando/container-runtime/data-root-purge";
 import type { EngineHttpApi } from "@lando/container-runtime/engine-api";
 import { makePrepareUninstallCleanup } from "@lando/engine/install/uninstall-discovery";
+import { makeLandoPaths } from "@lando/paths";
 import type { ProviderPurgeHook } from "@lando/sdk/plugins";
+import {
+  AbsolutePath,
+  AppId,
+  type AppliedAppPlan,
+  PortablePath,
+  ProviderId,
+  ServiceName,
+} from "@lando/sdk/schema";
+import { makeAppliedAppPlanFixture } from "@lando/sdk/test";
+import { makePluginStateStore } from "@lando/state-store/plugin";
+import { makeStateStore } from "@lando/state-store/service";
 import { Effect } from "effect";
 
 const absentRuntime = () => Object.assign(new Error("runtime unavailable"), { code: "ENOENT" });
+
+const servePodmanCounts = (
+  socketPath: string,
+  counts: {
+    readonly container: number;
+    readonly pod: number;
+    readonly volume: number;
+    readonly network: number;
+    readonly image: number;
+  },
+) => {
+  const rows = (count: number, key: string) =>
+    JSON.stringify(Array.from({ length: count }, (_, i) => ({ [key]: `${i}` })));
+  const pending = new WeakMap<object, string>();
+  return Bun.listen({
+    unix: socketPath,
+    socket: {
+      data(socket, bytes) {
+        const text = (pending.get(socket) ?? "") + new TextDecoder().decode(bytes);
+        if (!text.includes("\r\n\r\n")) {
+          pending.set(socket, text);
+          return;
+        }
+        const path = text.split(" ")[1] ?? "/";
+        const body = path.includes("/_ping")
+          ? "OK"
+          : path.includes("/containers/json")
+            ? rows(counts.container, "Id")
+            : path.includes("/pods/json")
+              ? rows(counts.pod, "Id")
+              : path.includes("/volumes/json")
+                ? rows(counts.volume, "Name")
+                : path.includes("/networks/json")
+                  ? rows(counts.network, "Name")
+                  : path.includes("/images/json")
+                    ? rows(counts.image, "Id")
+                    : "[]";
+        socket.write(
+          `HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: ${Buffer.byteLength(body)}\r\nConnection: close\r\n\r\n${body}`,
+        );
+        socket.end();
+      },
+    },
+  });
+};
 
 type Scenario =
   | "stopped-helper"
@@ -20,7 +76,7 @@ type Scenario =
   | "unlabeled-volume"
   | "query-failure"
   | "ordinary";
-const withRuntime = async (scenario: Scenario) => {
+const withRuntime = async (scenario: Scenario, machineState: string | undefined = "running") => {
   const root = mkdtempSync(join(tmpdir(), "lando-uninstall-sync-"));
   const data = join(root, "data");
   const state = join(data, "providers", "provider-lando");
@@ -41,7 +97,12 @@ const withRuntime = async (scenario: Scenario) => {
     calls.push(call);
     probes.push({ file, ...(options.env === undefined ? {} : { env: options.env }) });
     if (!file.startsWith(data)) throw absentRuntime();
-    if (args[0] === "machine") return { stdout: JSON.stringify([{ Created: createdAt }]) };
+    if (args[0] === "machine")
+      return {
+        stdout: JSON.stringify([
+          { Created: createdAt, ...(machineState === undefined ? {} : { State: machineState }) },
+        ]),
+      };
     if (args.includes("--version")) return { stdout: "podman" };
     if (args.includes("df"))
       return {
@@ -64,9 +125,9 @@ const withRuntime = async (scenario: Scenario) => {
       return { stdout: scenario === "unlabeled-volume" ? "cms-app-app-mount" : "" };
     return { stdout: "" };
   };
-  const run = async () =>
-    (await makePrepareUninstallCleanup([], exec, "win32")(data, join(root, "cache"))).cleanup();
-  return { root, data, calls, probes, run };
+  const prepare = async () => makePrepareUninstallCleanup([], exec, "win32")(data, join(root, "cache"));
+  const run = async () => (await prepare()).cleanup();
+  return { root, data, calls, probes, run, prepare, exec };
 };
 
 const destructive = (call: string[]): boolean =>
@@ -204,12 +265,25 @@ describe("uninstall purge sync guard", () => {
     });
   }
 
-  test("sweeps ordinary Lando resources after a clean preflight", async () => {
+  test("a created VM runs the sync guard then runs no network sweep, rm, or prune", async () => {
     const fixture = await withRuntime("ordinary");
     try {
-      await fixture.run();
+      const prepared = await fixture.prepare();
+      fixture.calls.length = 0;
+      await prepared.cleanup();
       expect(fixture.calls.some((call) => call.includes("prune"))).toBe(false);
-      expect(fixture.calls.some((call) => call.includes("network") && call.includes("ls"))).toBe(true);
+      expect(fixture.calls.some((call) => call.includes("network") && call.includes("ls"))).toBe(false);
+      expect(fixture.calls.some((call) => call.includes("rm"))).toBe(false);
+      expect(
+        fixture.calls.some(
+          (call) => call.includes("ps") && call.includes("label=dev.lando.sync.kind=helper"),
+        ),
+      ).toBe(true);
+      expect(
+        fixture.calls.some(
+          (call) => call.includes("ls") && call.includes("label=dev.lando.sync.kind=volume"),
+        ),
+      ).toBe(true);
       expect(fixture.calls.some((call) => call.includes("--connection") && call.includes("lando-root"))).toBe(
         true,
       );
@@ -223,76 +297,195 @@ describe("uninstall purge sync guard", () => {
       expect(
         fixture.probes.find((probe) => probe.file.endsWith("podman.exe"))?.env?.XDG_CONFIG_HOME,
       ).not.toBe(join(fixture.data, "runtime", "config"));
-      const firstSweep = fixture.calls.findIndex((call) => call.includes("label=dev.lando.app"));
-      expect(firstSweep).toBeGreaterThan(
-        fixture.calls.findIndex(
-          (call) => call.includes("ls") && call.includes("label=dev.lando.sync.kind=volume"),
-        ),
-      );
     } finally {
       rmSync(fixture.root, { recursive: true, force: true });
     }
   });
 
-  test("removes anonymous volumes with scoped Linux cleanup on managed", async () => {
-    // Given: only the managed runtime is available, with containers under both Lando labels.
+  test("a stopped created VM skips in-VM sync queries and cleanup resolves", async () => {
+    const fixture = await withRuntime("ordinary", "stopped");
+    try {
+      const prepared = await fixture.prepare();
+      fixture.calls.length = 0;
+      await prepared.cleanup();
+      expect(
+        fixture.calls.some(
+          (call) =>
+            call.includes("--connection") &&
+            (call.includes("ps") || call.includes("ls") || call.includes("volume")),
+        ),
+      ).toBe(false);
+      expect(fixture.calls.some((call) => call.includes("rm"))).toBe(false);
+    } finally {
+      rmSync(fixture.root, { recursive: true, force: true });
+    }
+  });
+
+  test("a stopped created VM still rejects a saved accelerated sync plan", async () => {
+    const fixture = await withRuntime("ordinary", "stopped");
+    try {
+      const access = { enforce: async () => undefined, verify: async () => undefined };
+      const pluginRoot = makeLandoPaths({ userDataRoot: fixture.data }).pluginStateDir(
+        "@lando/provider-lando",
+      );
+      const state = makePluginStateStore(
+        makeStateStore({ privateFileAccess: access }),
+        AbsolutePath.make(pluginRoot),
+        access,
+      );
+      const appRoot = AbsolutePath.make(join(fixture.root, "app"));
+      const plan: AppliedAppPlan = makeAppliedAppPlanFixture({
+        id: AppId.make("app"),
+        name: "app",
+        slug: "app",
+        root: appRoot,
+        provider: ProviderId.make("lando"),
+        services: {},
+        primaryService: undefined,
+        fileSync: [
+          {
+            engineId: "mutagen",
+            session: {
+              app: { kind: "user", id: "app", root: appRoot },
+              service: ServiceName.make("web"),
+              mountKey: "data",
+              source: appRoot,
+              target: {
+                _tag: "volume",
+                name: "sync-data",
+                path: PortablePath.make("/data"),
+              },
+              mode: "two-way-safe",
+              excludes: [],
+            },
+          },
+        ],
+      });
+      await Effect.runPromise(
+        makeAppliedPlanStore({ providerId: "lando", layout: "per-app" }).persistAppliedPlan(state, plan),
+      );
+      const failure = await fixture.run().then(
+        () => new Error("expected saved sync plan to reject"),
+        (cause: unknown) => cause,
+      );
+      expect(String(failure)).toContain("accelerated sync");
+    } finally {
+      rmSync(fixture.root, { recursive: true, force: true });
+    }
+  });
+
+  test("a stopped created VM still rejects when a sync helper is reported on the host", async () => {
+    const fixture = await withRuntime("ordinary", "stopped");
+    try {
+      const purge: ProviderPurgeHook = () =>
+        Effect.succeed({
+          kind: "reachable" as const,
+          endpoint: "fixture-vm",
+          counts: { container: 0, network: 0, volume: 0, image: 0 },
+          apps: [],
+          syncPresent: true,
+          sweep: () =>
+            Effect.succeed({
+              endpoint: "fixture-vm",
+              removed: [],
+              retained: [],
+              failed: [],
+              outsideScope: 0,
+            }),
+        });
+      const prepared = await makePrepareUninstallCleanup(
+        [{ providerId: "docker", purge }],
+        fixture.exec,
+        "win32",
+      )(fixture.data, join(fixture.root, "cache"));
+      const failure = await prepared.cleanup().then(
+        () => new Error("expected host sync to reject"),
+        (cause: unknown) => cause,
+      );
+      expect(String(failure)).toContain("Accelerated sync helper or volume exists");
+    } finally {
+      rmSync(fixture.root, { recursive: true, force: true });
+    }
+  });
+
+  test.each([undefined, "starting"] as const)(
+    "a created VM with state %s fails closed when the sync queries fail",
+    async (machineState) => {
+      const fixture = await withRuntime("query-failure", machineState);
+      try {
+        const failure = await fixture.run().then(
+          () => new Error("expected failing sync query to reject"),
+          (cause: unknown) => cause,
+        );
+        expect(String(failure)).toContain("Cannot safely purge");
+        expect(fixture.calls.some(destructive)).toBe(false);
+      } finally {
+        rmSync(fixture.root, { recursive: true, force: true });
+      }
+    },
+  );
+
+  test("managed Linux storage reset uses pods and containers only and never networks or volumes", async () => {
     const fixture = await withRuntime("ordinary");
     mkdirSync(join(fixture.data, "runtime", "bin"), { recursive: true });
     writeFileSync(join(fixture.data, "runtime", "bin", "podman"), "fixture");
     mkdirSync(join(fixture.data, "runtime", "storage"), { recursive: true });
     writeFileSync(join(fixture.data, "runtime", "storage", "storage.lock"), "");
+    mkdirSync(join(fixture.data, "runtime", "run"), { recursive: true });
+    const server = servePodmanCounts(join(fixture.data, "runtime", "run", "podman.sock"), {
+      container: 3,
+      pod: 2,
+      volume: 1,
+      network: 2,
+      image: 1,
+    });
     try {
       const command = join(fixture.data, "runtime", "bin", "podman");
-      const prefix = [
-        "--root",
-        join(fixture.data, "runtime", "storage"),
-        "--runroot",
-        join(fixture.data, "runtime", "run"),
-        "--config",
-        join(fixture.data, "runtime", "config"),
-        "--storage-opt",
-        `overlay.mount_program=${join(fixture.data, "runtime", "bin", "fuse-overlayfs")}`,
-      ];
       const calls: string[][] = [];
+      let cleared = false;
       const exec = async (file: string, args: ReadonlyArray<string>) => {
         if (file !== command) throw absentRuntime();
         if (args.includes("--version")) return { stdout: "podman" };
         calls.push([...args]);
-        if (args.includes("ps"))
-          return { stdout: args.includes("label=dev.lando.app") ? "current-id\nsecond-id\n" : "legacy-id\n" };
-        if (args.includes("inspect")) {
-          const id = args.at(-1) ?? "";
-          return {
-            stdout: JSON.stringify([
-              { Id: `exact-${id}`, Config: { Labels: { "com.lando.app": "legacy" } } },
-            ]),
-          };
+        if (args.includes("pod") && args.includes("rm")) {
+          cleared = true;
+          return { stdout: "" };
         }
-        if (args.includes("df"))
-          return {
-            stdout: JSON.stringify([
-              { Type: "Containers", Total: 0 },
-              { Type: "Local Volumes", Total: 0 },
-            ]),
-          };
+        if (args.includes("rm") && !args.includes("pod")) {
+          cleared = true;
+          return { stdout: "" };
+        }
+        if (args.includes("pod") && args.includes("ps")) return { stdout: cleared ? "" : "pod-1\npod-2\n" };
+        if (args.includes("ps")) return { stdout: cleared ? "" : "container-1\ncontainer-2\ncontainer-3\n" };
+        if (args.includes("volume") && args.includes("ls")) return { stdout: cleared ? "" : "vol-1\n" };
+        if (args.includes("network") && args.includes("ls"))
+          return { stdout: cleared ? "" : "podman\napp-net\n" };
+        if (args.includes("images")) return { stdout: cleared ? "" : "img-1\n" };
         return { stdout: "" };
       };
-      // When: purge sweeps the runtime through injected execution only.
-      await (
-        await makePrepareUninstallCleanup([], exec, "linux", {
-          prepareRuntimeDir: () => Effect.succeed(join(fixture.root, "xdg")),
-        })(fixture.data, join(fixture.root, "cache"))
-      ).cleanup();
-      // Then: candidate labels discover only; inspected exact IDs authorize removal.
-      expect(calls.filter((call) => call.includes("inspect") || call.includes("rm"))).toEqual([
-        [...prefix, "container", "inspect", "current-id"],
-        [...prefix, "rm", "-f", "--volumes", "exact-current-id"],
-        [...prefix, "container", "inspect", "second-id"],
-        [...prefix, "rm", "-f", "--volumes", "exact-second-id"],
-        [...prefix, "container", "inspect", "legacy-id"],
-        [...prefix, "rm", "-f", "--volumes", "exact-legacy-id"],
-      ]);
+      const prepared = await makePrepareUninstallCleanup([], exec, "linux", {
+        prepareRuntimeDir: () => Effect.succeed(join(fixture.root, "xdg")),
+      })(fixture.data, join(fixture.root, "cache"));
+      expect(prepared.detail).toContain("3 containers");
+      expect(prepared.detail).toContain("2 pods");
+      expect(prepared.detail).toContain("1 volume");
+      expect(prepared.detail).toContain("2 networks");
+      expect(prepared.detail).toContain("1 image");
+      await prepared.cleanup();
+      expect(calls.some((call) => call.includes("inspect"))).toBe(false);
+      expect(
+        calls.some((call) => (call.includes("network") || call.includes("volume")) && call.includes("rm")),
+      ).toBe(false);
+      expect(calls.some((call) => call.includes("--volumes"))).toBe(false);
+      const removals = calls.filter(
+        (call) =>
+          (call.includes("pod") && call.includes("rm")) || (call.includes("rm") && !call.includes("pod")),
+      );
+      expect(removals).toHaveLength(2);
+      expect(removals[0]?.slice(-6)).toEqual(["pod", "rm", "--all", "--force", "--time", "0"]);
+      expect(removals[1]?.slice(-5)).toEqual(["rm", "--all", "--force", "--time", "0"]);
     } finally {
+      server.stop(true);
       rmSync(fixture.root, { recursive: true, force: true });
     }
   });

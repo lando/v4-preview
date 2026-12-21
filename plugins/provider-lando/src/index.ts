@@ -5,7 +5,10 @@ import {
   assembleContainerRuntimeProvider,
   makeAppliedPlanServiceList,
 } from "@lando/container-runtime/container-provider";
-import { preflightDataRootPurge } from "@lando/container-runtime/data-root-purge";
+import {
+  preflightDataRootPurge,
+  preflightDataRootPurgeRecords,
+} from "@lando/container-runtime/data-root-purge";
 import { libpodPullDialect, libpodWaitDialect } from "@lando/container-runtime/dialect";
 import type {
   EngineHttpRequest,
@@ -980,6 +983,14 @@ export const plugin = definePlugin({
               ? WINDOWS_MANAGED_MACHINE_PIPE
               : runtimeLayoutPaths(input.dataRoot, input.platform).providerSocketPath;
           const ctx = providerContextForEnv(input.env);
+          if (input.skipLiveResources === true)
+            return yield* preflightDataRootPurgeRecords(ctx, {
+              ...input,
+              endpoint,
+              pluginId: PLUGIN_NAME,
+              reason:
+                "the verified Lando-created machine is removed whole, so its resources are not listed or swept",
+            });
           return yield* preflightDataRootPurge(makeRuntimePodmanApiClient(endpoint, ctx), ctx, {
             ...input,
             endpoint,

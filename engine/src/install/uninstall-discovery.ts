@@ -1,5 +1,5 @@
 import { describeEngineClaim, groupClaimsByEngine } from "@lando/container-runtime/purge-placement";
-import { normalizeHostPlatform } from "@lando/paths";
+import { makeLandoPaths, normalizeHostPlatform } from "@lando/paths";
 import type { ProviderUnavailableError } from "@lando/sdk/errors";
 import { causeMessage } from "@lando/sdk/errors";
 import type {
@@ -16,19 +16,41 @@ import type {
   PreparedUninstallCleanup,
   UnattributableRecord,
 } from "../operations/uninstall.ts";
+import { classifyManagedProviderMachine } from "../runtime/managed-provider-machine.ts";
 import { artifactBuildStoreKey } from "../services/build-artifact-name.ts";
-import { UninstallResourceCleanupError, uninstallCleanupFailure } from "./uninstall-cleanup-error.ts";
-import { assertManagedStorageResolved } from "./uninstall-managed-storage.ts";
-import { cleanupUninstallResources } from "./uninstall-resource-cleanup.ts";
+import {
+  boundedInspectionReason,
+  describePrivateEngineInspection,
+  inspectPrivateEngine,
+  resetLinuxRuntime,
+} from "./private-engine.ts";
+import { UninstallRelocatedStorageError, inspectUninstallStorage } from "./relocated-storage-refusal.ts";
+import {
+  UNINSTALL_CLEANUP_REMEDIATION,
+  UninstallResourceCleanupError,
+  boundedCleanupList,
+  plural,
+  uninstallCleanupFailure,
+} from "./uninstall-cleanup-error.ts";
 import {
   type RuntimeExec,
   type UninstallRuntimeSeams,
   availableUninstallRuntimes,
   defaultRuntimeExec,
+  inspectManagedDirState,
+  probeManagedProviderMachine,
+  uninstallRuntimes,
 } from "./uninstall-runtime.ts";
 import { assertUninstallSyncSafe } from "./uninstall-sync-preflight.ts";
 
 export type UninstallProviderHook = { readonly providerId: string; readonly purge: ProviderPurgeHook };
+
+type PurgeSweep = {
+  readonly providerId: string;
+  /** No unverified claims or unattributable records: safe to skip for a created private VM. */
+  readonly skippable: boolean;
+  readonly sweep: () => Effect.Effect<ProviderPurgeResult, ProviderUnavailableError>;
+};
 
 /** A recorded resource that names no engine, so no waiver can cover it. */
 const unattributableLine = (input: {
@@ -48,16 +70,11 @@ export const providerPurgeHooks = (
     ),
   );
 
-const plural = (count: number, noun: string): string => `${count} ${noun}${count === 1 ? "" : "s"}`;
-
-const sentence = (parts: ReadonlyArray<string>): string =>
-  parts.map((part) => part.replace(/[.;\s]+$/u, "")).join("; ");
-
 const summary = (result: ProviderPurgeResult): string =>
   [
     `${result.endpoint}: removed ${plural(result.removed.length, "resource")}.`,
-    ...(result.retained.length === 0 ? [] : [`Kept: ${sentence(result.retained)}.`]),
-    ...(result.failed.length === 0 ? [] : [`Failed: ${sentence(result.failed)}.`]),
+    ...(result.retained.length === 0 ? [] : [`Kept: ${boundedCleanupList(result.retained)}.`]),
+    ...(result.failed.length === 0 ? [] : [`Failed: ${boundedCleanupList(result.failed)}.`]),
     ...(result.outsideScope === 0
       ? []
       : [`Left ${plural(result.outsideScope, "resource")} from other installations in place.`]),
@@ -72,6 +89,108 @@ const claimDetail = (claims: ReadonlyArray<ProviderPurgeClaim>, providerId: stri
   groupClaimsByEngine(claims).map(
     (group) => `${providerId}: ${describeEngineClaim(group)}; Lando leaves those records untouched.`,
   );
+
+const inspectPrivateEngines = async (input: {
+  readonly exec: RuntimeExec;
+  readonly platform: NodeJS.Platform;
+  readonly userDataRoot: string;
+  readonly seams: UninstallRuntimeSeams;
+}): Promise<{ readonly details: readonly string[]; readonly hasPrivateRuntime: boolean }> => {
+  try {
+    if (input.platform === "linux") {
+      const paths = makeLandoPaths({ userDataRoot: input.userDataRoot });
+      const placement = await inspectUninstallStorage({
+        runtimeDir: paths.runtimeDir,
+        userDataRoot: input.userDataRoot,
+      });
+      if (placement instanceof UninstallRelocatedStorageError) throw placement;
+      const unresolved =
+        placement.runtime.kind === "unresolved"
+          ? placement.runtime
+          : placement.storage.kind === "unresolved"
+            ? placement.storage
+            : undefined;
+      if (unresolved !== undefined)
+        return {
+          hasPrivateRuntime: true,
+          details: [
+            `Lando could not inspect its runtime storage at ${unresolved.path} (${
+              unresolved.cause === undefined ? "not a directory" : boundedInspectionReason(unresolved.cause)
+            }).`,
+          ],
+        };
+      if (placement.runtime.kind !== "directory" || placement.storage.kind !== "directory")
+        return { details: [], hasPrivateRuntime: false };
+      const storageState = await inspectManagedDirState(paths.runtimeStorageDir);
+      if (storageState.kind === "absent" || storageState.kind === "empty")
+        return { details: [], hasPrivateRuntime: false };
+      const runtime = uninstallRuntimes(input.userDataRoot, "linux", input.seams.hostEnv ?? process.env)[0];
+      if (runtime === undefined) return { details: [], hasPrivateRuntime: false };
+      return {
+        hasPrivateRuntime: true,
+        details: [
+          describePrivateEngineInspection(
+            await inspectPrivateEngine({ exec: input.exec, runtime, seams: input.seams }),
+          ),
+        ],
+      };
+    }
+    const runtimes = await availableUninstallRuntimes({
+      userDataRoot: input.userDataRoot,
+      platform: input.platform,
+      exec: input.exec,
+      seams: input.seams,
+    });
+    if (runtimes.length === 0) return { details: [], hasPrivateRuntime: false };
+    return {
+      hasPrivateRuntime: true,
+      details: await Promise.all(
+        runtimes.map(async (runtime) =>
+          describePrivateEngineInspection(
+            await inspectPrivateEngine({ exec: input.exec, runtime, seams: input.seams }),
+          ),
+        ),
+      ),
+    };
+  } catch (cause) {
+    if (cause instanceof UninstallRelocatedStorageError) throw cause;
+    return {
+      hasPrivateRuntime: true,
+      details: [
+        `Lando's private managed runtime storage could not be counted (${boundedInspectionReason(cause)}).`,
+      ],
+    };
+  }
+};
+
+const verifiedCreatedMachine = async (input: {
+  readonly exec: RuntimeExec;
+  readonly platform: NodeJS.Platform;
+  readonly userDataRoot: string;
+  readonly seams: UninstallRuntimeSeams;
+}): Promise<boolean> => {
+  const hostEnv = input.seams.hostEnv ?? process.env;
+  const platform = normalizeHostPlatform({ platform: input.platform, env: { ...hostEnv } });
+  if (platform !== "darwin" && platform !== "win32") return false;
+  const machine = classifyManagedProviderMachine(input.userDataRoot, undefined, platform);
+  if (machine.ownership !== "owned") return false;
+  const runtime = uninstallRuntimes(input.userDataRoot, input.platform, hostEnv).find(
+    ({ managedSpawn }) => managedSpawn === "connection",
+  );
+  if (runtime === undefined) return false;
+  try {
+    return (
+      (await probeManagedProviderMachine({
+        runtime,
+        machine,
+        exec: input.exec,
+        hostEnv,
+      })) !== undefined
+    );
+  } catch {
+    return false;
+  }
+};
 
 export const makePrepareUninstallCleanup =
   (
@@ -98,14 +217,28 @@ export const makePrepareUninstallCleanup =
       buildStore,
       ...(forgetEngines === undefined ? {} : { forgetEngines }),
     };
+    // In-VM resources of a verified Lando-created VM go with the VM. Its provider hook still
+    // reads and validates ownership records, but skips live inventory and sweep.
+    const skipCreatedMachineHook = await verifiedCreatedMachine({
+      exec,
+      platform,
+      userDataRoot,
+      seams,
+    });
+    const createdMachineInput = { ...input, skipLiveResources: true };
     const observed = await Effect.runPromise(
       Effect.forEach(hooks, ({ providerId, purge }) =>
-        Effect.map(Effect.result(purge(input)), (result) => ({ providerId, result })),
+        Effect.map(
+          Effect.result(
+            purge(skipCreatedMachineHook && providerId === "lando" ? createdMachineInput : input),
+          ),
+          (result) => ({ providerId, result }),
+        ),
       ),
     );
     const apps: DiscoveredApp[] = [];
     const details: string[] = [];
-    const sweeps: Array<() => Effect.Effect<ProviderPurgeResult, ProviderUnavailableError>> = [];
+    const sweeps: PurgeSweep[] = [];
     const observations = observed.flatMap(({ providerId, result }) => {
       if (Result.isFailure(result)) {
         throw uninstallCleanupFailure(
@@ -115,9 +248,12 @@ export const makePrepareUninstallCleanup =
       }
       const found = result.success;
       if (!found) return [];
-      claims.push(...(found.unverifiedClaims ?? []));
-      details.push(...claimDetail(found.unverifiedClaims ?? [], providerId));
-      for (const record of found.unattributableRecords ?? []) {
+      const claimsFound = found.unverifiedClaims ?? [];
+      const unattributableFound = found.unattributableRecords ?? [];
+      const skippable = claimsFound.length === 0 && unattributableFound.length === 0;
+      claims.push(...claimsFound);
+      details.push(...claimDetail(claimsFound, providerId));
+      for (const record of unattributableFound) {
         const entry = {
           providerId,
           kind: record.kind,
@@ -131,6 +267,8 @@ export const makePrepareUninstallCleanup =
         details.push(
           `${providerId}: unreadable applied state at ${path}; resources without independent ownership evidence are retained.`,
         );
+      // A verified Lando-created VM is removed whole; its hook only validated records.
+      if (skipCreatedMachineHook && providerId === "lando") return [];
       switch (found.kind) {
         case "skipped":
           details.push(
@@ -139,7 +277,7 @@ export const makePrepareUninstallCleanup =
               : `${providerId}: no engine answered at ${found.endpoint}; cleanup was skipped (${found.reason.replace(/\.$/u, "")}).`,
           );
           // A skipped engine can still be forgotten, so keep its sweep when it has one.
-          if (found.sweep !== undefined) sweeps.push(found.sweep);
+          if (found.sweep !== undefined) sweeps.push({ providerId, skippable, sweep: found.sweep });
           return [];
         case "reachable": {
           const { container, network, volume, image } = found.counts;
@@ -155,17 +293,20 @@ export const makePrepareUninstallCleanup =
               services: [],
             })),
           );
-          sweeps.push(found.sweep);
+          sweeps.push({ providerId, skippable, sweep: found.sweep });
           return [found];
         }
         default:
           return found satisfies never;
       }
     });
-    const scope = "Resources from other Lando installations stay in place.";
+    const runtimeInspection = await inspectPrivateEngines({ exec, platform, userDataRoot, seams });
+    const scope = runtimeInspection.hasPrivateRuntime
+      ? "Resources from other Lando installations on shared engines stay in place."
+      : "Resources from other Lando installations stay in place.";
     return {
       apps,
-      detail: [...details, scope].join(" "),
+      detail: [...details, ...runtimeInspection.details, scope].join(" "),
       ...(claims.length === 0 ? {} : { claims }),
       ...(unattributable.length === 0 ? {} : { unattributable }),
       // Read lazily: the sweep fills this during cleanup, after the plan is built.
@@ -180,31 +321,44 @@ export const makePrepareUninstallCleanup =
             hostSyncPresent: observations.some(({ syncPresent }) => syncPresent),
             seams,
           });
-        const results = await Effect.runPromise(Effect.forEach(sweeps, (sweep) => Effect.result(sweep())));
+        const createdMachine = runtimes.some(
+          (runtime) => runtime.providerId === "lando" && runtime.managedSpawn === "connection",
+        );
+        const activeSweeps = createdMachine
+          ? sweeps.filter(({ providerId, skippable }) => !(providerId === "lando" && skippable))
+          : sweeps;
+        const results = await Effect.runPromise(
+          Effect.forEach(activeSweeps, ({ sweep }) => Effect.result(sweep())),
+        );
         const blocked = results.find(Result.isFailure);
-        if (blocked !== undefined && Result.isFailure(blocked))
+        if (blocked !== undefined)
           throw uninstallCleanupFailure(
             `Incomplete provider cleanup. ${causeMessage(blocked.failure)} ${blocked.failure.remediation.replace(/\.$/u, "")}`,
             blocked.failure,
           );
         const swept = results.flatMap((result) => (Result.isSuccess(result) ? [result.success] : []));
         forgotten.push(...swept.flatMap((result) => result.forgotten ?? []));
-        const actual = [...details, ...swept.map(summary)].join(" ");
+        const cleanupDetails = [...details, ...runtimeInspection.details, ...swept.map(summary)];
         const retained = swept.flatMap((result) => result.retained);
         const failed = swept.flatMap((result) => result.failed);
         if (retained.length > 0 || failed.length > 0)
           throw new UninstallResourceCleanupError({
-            message: `Incomplete provider cleanup. ${actual}`,
+            message: `Incomplete provider cleanup. ${cleanupDetails.join(" ")}`,
             removed: swept.flatMap((result) => result.removed),
             retained,
             failed,
-            remediation: "Inspect retained or failed resources and recover their data before retrying purge.",
+            remediation: UNINSTALL_CLEANUP_REMEDIATION,
           });
+        const resetSummaries: string[] = [];
         for (const runtime of runtimes) {
-          await cleanupUninstallResources(exec, runtime, seams);
-          await assertManagedStorageResolved(exec, runtime, seams);
+          if (runtime.managedSpawn !== "linux") continue;
+          const reset = await resetLinuxRuntime(exec, runtime, seams);
+          if (reset.removed.length > 0)
+            resetSummaries.push(
+              `Removed ${plural(reset.removed.length, "resource")} from Lando's managed runtime.`,
+            );
         }
-        return actual;
+        return [...cleanupDetails, ...resetSummaries].join(" ");
       },
     };
   };
