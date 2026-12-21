@@ -6,7 +6,6 @@ import { join } from "node:path";
 import { createServer as createTlsServer } from "node:tls";
 import { composeKnobsForDialect } from "@lando/container-runtime/podman/compose-knobs";
 import {
-  PLAIN_DOCKER_TRANSPORT,
   dockerCapabilitiesForHost,
   dockerCapabilitiesForPlatform,
   introspectProviderCapabilities,
@@ -559,7 +558,7 @@ describe("provider-docker capabilities", () => {
   test("constructs an npipe Docker API client without invoking the transport", () => {
     const client = makeDockerApiClient({
       host: "npipe://./pipe/docker_engine",
-      transport: PLAIN_DOCKER_TRANSPORT,
+      transport: { kind: "socket" },
     });
     expect(typeof client.request).toBe("function");
     expect(typeof client.stream).toBe("function");
@@ -583,7 +582,7 @@ describe("provider-docker capabilities", () => {
 
     try {
       await listen(server, socketPath);
-      const client = makeDockerApiClient({ host: `npipe:${socketPath}`, transport: PLAIN_DOCKER_TRANSPORT });
+      const client = makeDockerApiClient({ host: `npipe:${socketPath}`, transport: { kind: "socket" } });
       await Effect.runPromise(client.info);
 
       expect(requests).toHaveLength(1);
@@ -607,7 +606,7 @@ describe("provider-docker capabilities", () => {
 
     try {
       await listen(server, socketPath);
-      const client = makeDockerApiClient({ host: `npipe:${socketPath}`, transport: PLAIN_DOCKER_TRANSPORT });
+      const client = makeDockerApiClient({ host: `npipe:${socketPath}`, transport: { kind: "socket" } });
       if (client.stream === undefined) throw new Error("Expected npipe Docker API client to expose stream");
       const chunks = await Effect.runPromise(
         client.stream({ method: "GET", path: "/containers/lando-myapp--web/logs?stdout=true" }).pipe(
@@ -630,7 +629,7 @@ describe("provider-docker capabilities", () => {
       const port = await listenTcp(server);
       const client = makeDockerApiClient({
         host: `https://127.0.0.1:${port}`,
-        transport: PLAIN_DOCKER_TRANSPORT,
+        transport: { kind: "system-ca" },
       });
       if (client.request === undefined) throw new Error("Expected HTTPS Docker API client to expose request");
       const error = await Effect.runPromise(
@@ -711,7 +710,7 @@ describe("provider-docker capabilities", () => {
 
     try {
       await listen(server, socketPath);
-      const client = makeDockerApiClient({ host: `npipe:${socketPath}`, transport: PLAIN_DOCKER_TRANSPORT });
+      const client = makeDockerApiClient({ host: `npipe:${socketPath}`, transport: { kind: "socket" } });
       if (client.stream === undefined) throw new Error("Expected npipe Docker API client to expose stream");
       const chunks = await Effect.runPromise(
         client.stream({ method: "GET", path: "/containers/lando-myapp--web/logs?stdout=true" }).pipe(

@@ -38,7 +38,7 @@ const makeClient = (provider: Provider, endpoint: string, tcpPort: number) => {
     case "docker-unix":
       return makeUnixDockerApiClient(endpoint, ctx, dockerOptions);
     case "docker-http":
-      return makeHttpDockerApiClient(`http://127.0.0.1:${tcpPort}`, ctx, dockerOptions);
+      return makeHttpDockerApiClient(`http://127.0.0.1:${tcpPort}`, { kind: "plain" }, ctx, dockerOptions);
     case "docker-npipe":
       return makeNamedPipeDockerApiClient("\\\\.\\pipe\\test", ctx, dockerOptions, async () => {
         const socket = createConnection({ path: endpoint });

@@ -726,6 +726,59 @@ describe("meta:setup command", () => {
     ]);
   });
 
+  test("reports the selected provider's advisories before its setup runs", async () => {
+    const advisory = {
+      code: "LANDO_DOCKER_PLAINTEXT_ENDPOINT",
+      message: "Lando reaches the Docker engine at tcp://engine.example:2375 over unencrypted TCP.",
+      remediation: "Set DOCKER_HOST to a local socket.",
+      context: { endpoint: "tcp://engine.example:2375", source: "DOCKER_HOST" },
+    };
+    const order: string[] = [];
+    const provider = {
+      ...TestRuntimeProvider,
+      id: "docker",
+      advisories: [advisory],
+      setup: () => Effect.sync(() => void order.push("setup")),
+    };
+    const registry = makeTestRuntimeProviderRegistry({
+      list: Effect.succeed([ProviderId.make("docker")]),
+      select: () => Effect.succeed(provider),
+    });
+    const warnings: MessageWarnEvent[] = [];
+    const events = EventService.of({
+      publish: (event) =>
+        Effect.sync(() => {
+          if (!Schema.is(MessageWarnEvent)(event)) return;
+          warnings.push(event);
+          order.push(event.code ?? "uncoded");
+        }),
+      subscribe: () => Stream.empty,
+      subscribeQueue: Effect.die("unused subscription queue"),
+      waitFor: () => Effect.die("unused event wait"),
+      subscribeWithHistory: () => Effect.never,
+      waitForAny: () => Effect.die("unused event wait"),
+      query: () => Effect.succeed([]),
+    });
+
+    await Effect.runPromise(
+      setupSpec
+        .run({ installDir: "/opt/lando" })
+        .pipe(Effect.provide(buildSetupLayers(registry)), Effect.provideService(EventService, events)),
+    );
+
+    expect(warnings.filter((warning) => warning.code === advisory.code)).toEqual([
+      expect.objectContaining({
+        body: advisory.message,
+        remediation: advisory.remediation,
+        context: advisory.context,
+      }),
+    ]);
+    expect(order.filter((step) => step === "setup" || step === advisory.code)).toEqual([
+      advisory.code,
+      "setup",
+    ]);
+  });
+
   test("delivers contributed setup flag values to the provider setup handler via setupFlags", async () => {
     const setupOptions: Array<{ readonly setupFlags?: Readonly<Record<string, unknown>> }> = [];
     const provider = {
