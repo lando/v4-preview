@@ -7,7 +7,12 @@ import { satisfiesRange } from "@lando/landofile/version-constraint";
 import { parseLocalSourceLocator } from "@lando/scaffold/local-source-locator";
 import { TemplateChecks, TemplateRequires, incompatibleLandoVersion } from "@lando/scaffold/template";
 import { sha256Hex } from "@lando/sdk/digest";
-import { CommandInputValidationError, InteractionRequiredError } from "@lando/sdk/errors";
+import {
+  CommandInputValidationError,
+  InteractionRequiredError,
+  TemplateConflictError,
+  TemplateTargetError,
+} from "@lando/sdk/errors";
 import { escapeDiagnosticText } from "@lando/sdk/renderer";
 import { PromptAnswer, TemplateSource } from "@lando/sdk/schema";
 import { InteractionService } from "@lando/sdk/services";
@@ -21,8 +26,6 @@ import { PluginGraphRefresh } from "../plugin-graph-refresh";
 import type { LandoCommandSpec } from "../spec/command-spec";
 import { commandResultFormat, specArgsOf, specFlagsOf, stringFlag } from "../spec/input-coercion";
 import {
-  TemplateConflictError,
-  TemplateTargetError,
   checkOutputPath,
   conflict,
   loadTemplate,
@@ -33,6 +36,7 @@ import {
   templateBatchRequest,
   templateBatches,
 } from "../templates/files";
+import { observeTemplatePublication } from "../templates/lifecycle";
 import { planFiles } from "../templates/plan";
 import { hasPendingPluginPublication, planPluginFiles, publishPluginFiles } from "../templates/plugin";
 import { templateProjectContext } from "../templates/project";
@@ -231,15 +235,13 @@ const request = (input: unknown) => {
       : typeof args.destination === "string"
         ? [args.destination]
         : [];
+  const nativeCli = Predicate.isObject(input) && "hostIo" in input && input.hostIo === "cli";
   return {
     ref: stringFlag(args, "template"),
     tokens,
     flags: specFlagsOf(input),
-    nativePrompt:
-      Predicate.isObject(input) &&
-      "hostIo" in input &&
-      input.hostIo === "cli" &&
-      !isMachineResultFormat(commandResultFormat(input)),
+    nativeCli,
+    nativePrompt: nativeCli && !isMachineResultFormat(commandResultFormat(input)),
   };
 };
 
@@ -339,7 +341,7 @@ const resolveDestination = Effect.fnUntraced(function* (
 });
 
 const runTemplate = Effect.fn("Template.create")(function* (
-  { ref, tokens, flags, nativePrompt }: ReturnType<typeof request> & { readonly ref: string },
+  { ref, tokens, flags, nativeCli, nativePrompt }: ReturnType<typeof request> & { readonly ref: string },
   operation: "create" | "describe" | "validate",
   picking: boolean,
 ) {
@@ -503,8 +505,7 @@ const runTemplate = Effect.fn("Template.create")(function* (
       return yield* missingPlugin(first);
     return yield* installTemplatePlugins(missing, refresh.value);
   });
-  const backups = yield* Effect.gen(function* () {
-    if (dryRun) return [];
+  const publication = Effect.gen(function* () {
     if (!withExportCheckpoint)
       return plugin === undefined
         ? yield* publish(destination, outputs)
@@ -540,6 +541,23 @@ const runTemplate = Effect.fn("Template.create")(function* (
       }),
     );
   });
+  const backups = dryRun
+    ? []
+    : yield* nativeCli
+        ? observeTemplatePublication(
+            template.kind === "bundled" ? { sourceKind: "bundled", templateId: id } : { sourceKind: "local" },
+            publication,
+            // Recovery and export checkpoints do not attest writes by this invocation.
+            plugin !== undefined || withExportCheckpoint
+              ? []
+              : [
+                  ...(ordinary.hasFileOutputs ? (["files"] as const) : []),
+                  ...(outputs.some(({ landoOrigin }) => landoOrigin === "fragment")
+                    ? (["lando"] as const)
+                    : []),
+                ],
+          )
+        : publication;
   return {
     ...identity,
     mode,
@@ -702,7 +720,7 @@ const routeTemplate = Effect.fnUntraced(function* (
   operation: "create" | "describe" | "validate",
 ) {
   const options = request(input);
-  const { flags, tokens, nativePrompt } = options;
+  const { flags, tokens, nativeCli, nativePrompt } = options;
   if (flags.add === true) return yield* targetError();
   const picking = options.ref === undefined;
   if (
@@ -727,7 +745,7 @@ const routeTemplate = Effect.fnUntraced(function* (
     tokens,
     picking,
     indexUrl,
-    cli: Predicate.isObject(input) && "hostIo" in input && input.hostIo === "cli",
+    cli: nativeCli,
     machine: isMachineResultFormat(commandResultFormat(input)),
     ...(operation === "create" ? {} : { readOnly: true as const }),
   });

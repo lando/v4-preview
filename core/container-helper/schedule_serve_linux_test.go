@@ -60,11 +60,13 @@ func TestScheduleServeRunsAllowJobsSideBySide(t *testing.T) {
 func TestScheduleServeReapsAdoptedOrphans(t *testing.T) {
 	f := newScheduleFixture(t)
 	server := f.serve(scheduleJobText("orphan", scheduleEverySecond, "skip",
-		`[ -e orphan ] && exit 0; sleep 0.5 & echo $! > orphan; exit 0`))
+		`[ -e orphan ] && exit 0; sleep 2 & echo $! > orphan; exit 0`))
 	pid := f.readPid("orphan")
-	if _, parent, alive := scheduleProcessStat(pid); alive && parent != server.cmd.Process.Pid {
-		t.Fatalf("orphan parent=%d, want the scheduler %d", parent, server.cmd.Process.Pid)
-	}
+	// The job's shell may still be exiting when the pid file appears.
+	scheduleEventually(t, "the scheduler to adopt the orphan", func() bool {
+		_, parent, alive := scheduleProcessStat(pid)
+		return alive && parent == server.cmd.Process.Pid
+	})
 	scheduleEventually(t, "the orphan to be reaped", func() bool {
 		_, _, alive := scheduleProcessStat(pid)
 		return !alive

@@ -164,6 +164,7 @@ describe("applied route text", () => {
         type: "nginx",
         provider: "lando",
         environment,
+        processUser: { source: "image" as const },
         mounts: [],
         endpoints: [],
         routes: [],

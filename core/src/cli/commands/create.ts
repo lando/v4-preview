@@ -2,7 +2,6 @@ import { basename, resolve } from "node:path";
 import { assertNoTemplateRun } from "@lando/engine/template-run/journal";
 import {
   type TemplateConsentScope,
-  TemplateConsentVia,
   decideTemplateConsent,
   templateRunnableDigest,
 } from "@lando/engine/templates/consent-policy";
@@ -13,15 +12,21 @@ import {
 } from "@lando/engine/templates/consent-receipts";
 import { parseLocalSourceLocator } from "@lando/scaffold/local-source-locator";
 import { canonicalJson, sha256Hex } from "@lando/sdk/digest";
-import { CommandInputValidationError, TemplateConsentRequiredError } from "@lando/sdk/errors";
+import {
+  CommandInputValidationError,
+  TemplateConsentRequiredError,
+  TemplateSourceError,
+  TemplateTargetError,
+} from "@lando/sdk/errors";
 import { escapeDiagnosticText } from "@lando/sdk/renderer";
+import { TemplateConsentVia } from "@lando/sdk/schema";
 import { InteractionService, Renderer } from "@lando/sdk/services";
 import { uiCallout, uiDiff, uiDocument, uiKv, uiRows, uiSection } from "@lando/sdk/ui";
 import { Effect, Schema } from "effect";
 import { retainedRecipeSourceStore } from "../../recipes/runtime-sources";
 import { CliInvocation } from "../../runtime/invocation-context";
 import { confirmThroughInteraction } from "../require-confirmation";
-import { TemplateSourceError, TemplateTargetError, checkOutput, publish } from "../templates/files";
+import { checkOutput, publish } from "../templates/files";
 import { inspectDestination, verifyGitDestination } from "../templates/git-destination";
 import {
   GitTemplateQuestion,
@@ -29,7 +34,7 @@ import {
   inspectTemplate,
   prepareTemplateFiles,
 } from "../templates/git-source";
-import { observeTemplateAcquire } from "../templates/lifecycle";
+import { observeTemplateAcquire, observeTemplatePublication } from "../templates/lifecycle";
 import {
   bindTemplateTokens,
   describeQuestions,
@@ -360,7 +365,11 @@ export const createGitProject = Effect.fn("Template.createGit")(function* (input
     { yes: options.yes, trust: flags.trust === true, nonInteractive },
     { template: { id, version, title }, files, previewCommand },
   );
-  yield* publish(target.root, prepared, verifyGitDestination(target));
+  yield* observeTemplatePublication(
+    { sourceKind },
+    publish(target.root, prepared, verifyGitDestination(target)),
+    prepared.length === 0 ? [] : ["files"],
+  );
   return { ...common, status: "created" as const, consent, files };
 });
 

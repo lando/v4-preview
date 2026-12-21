@@ -1,6 +1,6 @@
+import type { TemplateRunStateError } from "@lando/sdk/errors";
 import type { AbsolutePath } from "@lando/sdk/schema";
 import { Context, type Effect } from "effect";
-import type { TemplateRunStateError } from "./journal-state.ts";
 
 type ManagedCheckpointEntry =
   | { readonly kind: "directory"; readonly path: string; readonly mode: number }

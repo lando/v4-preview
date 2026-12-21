@@ -58,6 +58,7 @@ export const serviceInfoMetadata = (
     primary: service.name === plan.primaryService,
     ...(artifact === undefined ? {} : { artifact }),
     ...(service.user === undefined ? {} : { user: service.user }),
+    processUser: service.processUser,
     ...(service.projectUser === undefined ? {} : { projectUser: service.projectUser }),
     ...(service.projectUserExplanation === undefined
       ? {}

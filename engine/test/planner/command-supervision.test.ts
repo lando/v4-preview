@@ -255,14 +255,106 @@ test.each([
 );
 
 test.each([
-  ["a source with init false", { type: "node", init: false, command: "node server.mjs" }],
-  ["a compose source", { type: "compose", image: "node:22", command: ["node", "server.mjs"] }],
-])("a derived service from %s stays unsupervised", async (_label, source) => {
+  [
+    "both its own stop settings",
+    { stop_signal: "SIGINT", stop_grace_period: "30s" },
+    { stop_signal: "SIGQUIT", stop_grace_period: "45s" },
+    { name: "SIGQUIT", number: 3 },
+    45,
+  ],
+  [
+    "neither of its own stop settings",
+    { stop_signal: "SIGINT", stop_grace_period: "30s" },
+    {},
+    { name: "SIGINT", number: 2 },
+    30,
+  ],
+  [
+    "its own grace period and the source signal",
+    { stop_signal: "SIGINT", stop_grace_period: "30s" },
+    { stop_grace_period: "45s" },
+    { name: "SIGINT", number: 2 },
+    45,
+  ],
+  [
+    "its own signal and the source grace period",
+    { stop_signal: "SIGINT", stop_grace_period: "30s" },
+    { stop_signal: "SIGQUIT" },
+    { name: "SIGQUIT", number: 3 },
+    30,
+  ],
+] as const)("a derived service uses %s", async (_label, sourceStop, workerStop, signal, timeoutSeconds) => {
   const worker = await planService(
-    { [web]: source, worker: { from: web, command: ["node", "worker.js"] } },
+    {
+      [web]: { type: "node", ...sourceStop },
+      worker: { from: web, command: ["node", "worker.js"], ...workerStop },
+    },
     "worker",
+    stopKnobs,
   );
-  expect(marker(worker)).toBeUndefined();
+  expect(marker(worker)).toBe("service-run");
+  expect(Result.getOrThrow(serviceProcessIntent(worker, "planned"))).toEqual({
+    command: undefined,
+    entrypoint: {
+      source: "supervised",
+      stop: { signal, timeoutSeconds },
+      wraps: { source: "plan", argv: ["node", "worker.js"] },
+    },
+  });
+});
+
+test.each([
+  [
+    "a source with init false",
+    { type: "node", init: false, stop_signal: "SIGINT", stop_grace_period: "30s" },
+    {},
+    { stop_signal: "SIGINT", stop_grace_period: 30 },
+  ],
+  [
+    "a compose source",
+    { type: "compose", image: "node:22", stop_signal: "SIGINT", stop_grace_period: "30s" },
+    { stop_signal: "SIGQUIT", stop_grace_period: "45s" },
+    { stop_signal: "SIGQUIT", stop_grace_period: 45 },
+  ],
+] as const)(
+  "a derived service from %s stays unsupervised and carries its stop settings",
+  async (_label, source, workerStop, expected) => {
+    const worker = await planService(
+      { [web]: source, worker: { from: web, command: ["node", "worker.js"], ...workerStop } },
+      "worker",
+      stopKnobs,
+    );
+    expect(marker(worker)).toBeUndefined();
+    expect(worker.extensions.compose).toMatchObject(expected);
+  },
+);
+
+test.each([
+  ["its own stop_signal", { stop_signal: "SIGINT" }, { stop_signal: "BANANA" }, "stop_signal"],
+  [
+    "its own stop_grace_period",
+    { stop_grace_period: "30s" },
+    { stop_grace_period: 9_223_372_037 },
+    "stop_grace_period",
+  ],
+  [
+    "its own stop_signal when it matches the source",
+    { stop_signal: "BANANA" },
+    { stop_signal: "BANANA" },
+    "stop_signal",
+  ],
+] as const)("a derived service locates %s at the worker", async (_label, sourceStop, workerStop, field) => {
+  const error = await planFailure(
+    {
+      [web]: { type: "node", ...sourceStop },
+      worker: { from: web, command: ["node", "worker.js"], ...workerStop },
+    },
+    stopKnobs,
+  );
+  expect(error).toMatchObject({
+    _tag: "LandofileValidationError",
+    issues: [expect.objectContaining({ path: ["services", "worker", field] })],
+  });
 });
 
 test.each([

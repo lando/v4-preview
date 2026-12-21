@@ -26,11 +26,25 @@ test("shows artifact and user on both human surfaces while keeping the TSV base 
   expect(plain.split("\n").filter((line) => line.startsWith("web\trunning\t"))).toHaveLength(1);
 });
 
-test("escapes control characters in artifact and user details", () => {
+test.each([
+  ["www-data (project user)", { source: "project-user", user: "www-data" }],
+  ["root (user)", { source: "user", user: "root" }],
+  ["image default", { source: "image" }],
+] as const)("shows process user %s on both human surfaces", (expected, processUser) => {
+  const info = result(service("web", undefined, { processUser }));
+  const fields = sectionRows(docSections(buildInfoSummary(info))[0])[0]?.fields;
+  expect(fields).toContainEqual({ label: "process user", value: expected });
+
+  expect(stripAnsi(renderInfoAppResult(info, decorated(160)))).toContain(expected);
+  expect(renderInfoAppResult(info)).toContain(`web\tprocess user\t${expected}`);
+});
+
+test("escapes control characters in artifact, user, and process user details", () => {
   const info = result(
     service("web", undefined, {
       artifact: { kind: "ref", ref: "node\tforged\nrow\u001b[31m" },
       user: "node\tforged\nrow\u001b[31m",
+      processUser: { source: "user", user: "node\tforged\nrow\u001b[31m" },
     }),
   );
   for (const text of [renderInfoAppResult(info), stripAnsi(renderInfoAppResult(info, decorated(160)))]) {

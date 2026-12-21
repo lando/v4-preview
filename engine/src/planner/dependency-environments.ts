@@ -220,6 +220,7 @@ export const createDependencyEnvironments = (input: {
         entrypoint: [],
         command: [...intent.prepare, owner],
         user: "root",
+        processUser: { source: "user", user: "root" },
         init: true,
         ...(representative.projectUser === undefined ||
         representative.extensions[PROJECT_USER_MAPPING_EXTENSION_KEY] === "image-renumber"

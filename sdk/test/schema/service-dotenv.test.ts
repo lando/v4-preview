@@ -112,6 +112,7 @@ describe("ServiceDotenvPlan", () => {
       type: "test",
       provider: "lando",
       environment: {},
+      processUser: { source: "image" as const },
       mounts: [],
       endpoints: [],
       routes: [],

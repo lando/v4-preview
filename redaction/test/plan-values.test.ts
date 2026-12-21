@@ -31,6 +31,7 @@ const planWithServices = (services: Readonly<Record<string, Readonly<Record<stri
           hostAliases: [],
           metadata: { resolvedAt: "2026-10-21T00:00:00Z", source: "test", runtime: 4 },
           extensions: {},
+          processUser: { source: "image" },
           ...overrides,
         },
       ]),

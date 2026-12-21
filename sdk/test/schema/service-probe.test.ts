@@ -15,6 +15,7 @@ const service: ServicePlan = {
   type: "mongodb",
   provider: ProviderId.make("test"),
   environment: {},
+  processUser: { source: "image" },
   mounts: [],
   routes: [],
   dependsOn: [],

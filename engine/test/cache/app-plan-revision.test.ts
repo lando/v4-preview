@@ -138,6 +138,7 @@ test.each([6, 27, 28, 31, 38, 39, 44, 52, 64, 75, 76, 77, 78, 79, 80, 81, 85])(
           type: "apache",
           provider: ProviderId.make("lando"),
           environment: { RATIO: "1e-7" },
+          processUser: { source: "image" },
           mounts: [],
           endpoints: [],
           routes: [],

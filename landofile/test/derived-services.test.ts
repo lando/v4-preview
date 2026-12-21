@@ -23,7 +23,12 @@ test("composes a worker across layers without copying the parent or consuming it
       { worker: { from: "web", api: 4, "x-notes": { owner: "jobs" } } },
       {
         web: { image: "ruby:3.3", environment: { TOKEN: "${secret:WORKER_TOKEN}" } },
-        worker: { command: ["bin/jobs", "{{ service.port }}", ""], restart: "on-failure" },
+        worker: {
+          command: ["bin/jobs", "{{ service.port }}", ""],
+          restart: "on-failure",
+          stop_signal: "SIGINT",
+          stop_grace_period: "30s",
+        },
       },
     ),
   );
@@ -32,6 +37,8 @@ test("composes a worker across layers without copying the parent or consuming it
     from: "web",
     command: ["bin/jobs", "{{ service.port }}", ""],
     restart: "on-failure",
+    stop_signal: "SIGINT",
+    stop_grace_period: 30,
     "x-notes": { owner: "jobs" },
   });
   expect(result.pendingSites.map(({ path }) => path)).toContainEqual(["services", "worker", "command", 1]);

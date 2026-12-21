@@ -667,6 +667,10 @@
       "digest": "5e950dcb15d5873532fb2c02197ca467c762bb6406bf6fe5c4b95e2f6c9101db"
     },
     {
+      "fixture": "docs/guides/db-import-export/fixtures/sandbox-dumps",
+      "digest": "821107f8d794e08cb99d6cef58184aecc5e2ba79f09f664ce0e42ffc92e1e3de"
+    },
+    {
       "fixture": "docs/guides/db-import-export/fixtures/two-db",
       "digest": "6db0deec81cc31573d452ac3d9fa36ee0625e40d0b59793e82eb77aabca4405c"
     },
@@ -681,6 +685,10 @@
     {
       "fixture": "docs/guides/derived-services/fixtures/alert-worker",
       "digest": "9152590d47fe247d69dd31e87ae961b55624e128d6a7b20e6b4fa57321df46ca"
+    },
+    {
+      "fixture": "docs/guides/derived-services/fixtures/worker-stop-settings",
+      "digest": "cab20b51c62f5c5f9887ef8ad66dbe476b91bbc16371eca987143993ed3599aa"
     },
     {
       "fixture": "docs/guides/desktop/fixtures/desktop-demo",
@@ -1392,6 +1400,10 @@
     {
       "fixture": "docs/guides/mysql/fixtures/mysql-demo",
       "digest": "7a9fb91ab0023bac0648956ec7bd5c08d1694319d34e3f417038362492b516c2"
+    },
+    {
+      "fixture": "docs/guides/mysql/fixtures/mysql-triggers",
+      "digest": "c882011e17b4271c51fbe3e902f58aacc8eddb183f662878ae9d6e2ba55cebd2"
     },
     {
       "fixture": "docs/guides/networks/fixtures/networks-demo",

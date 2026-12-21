@@ -54,6 +54,15 @@ lando app:config --format=json
 
 With the default renderer, **Services** shows status and connection details. If the host `lando` command can’t be reached from inside a service, check **Host proxy** for the reason.
 
+Look for `process user` (`processUser` in JSON) to see who runs the service itself. If the row says `image default`, the image sets the user. This can differ from the account that `lando exec` uses. See [Who owns your app files](../services/file-ownership.mdx#see-the-services-project-user).
+
+  <Scenario id="info-process-user" render>
+    <Step name="inspect">
+      <UseFixture name="app-lifecycle-demo" />
+      <Verify command="lando info --format=json" expect={{ stdout: { regex: "\"service\":\\s*\"app\"(?:(?!\"service\")[\\s\\S])*?\"processUser\":\\s*\\{\\s*\"source\":\\s*\"image\"\\s*\\}" } }} />
+    </Step>
+  </Scenario>
+
 ### Check app status in a browser
 
 Run `lando info --web` from the app directory on your host to open a snapshot alongside the usual terminal output. Check the status and reported health of `app` and `db`. The [readiness policy](../services/wait-for-your-app.mdx) tells you what Lando checks at startup, not whether the service is ready now.

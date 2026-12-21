@@ -1,11 +1,7 @@
 import { realpath } from "node:fs/promises";
 import { PluginContributionGraph } from "@lando/engine/plugins/contribution-graph";
-import {
-  TemplateRequirementError,
-  templateRequirement,
-  validateTemplateChecks,
-} from "@lando/scaffold/template";
-import type { PluginLoadError } from "@lando/sdk/errors";
+import { templateRequirement, validateTemplateChecks } from "@lando/scaffold/template";
+import { type PluginLoadError, TemplateRequirementError } from "@lando/sdk/errors";
 import { Effect, Option } from "effect";
 import { makeScopedInteractionPrompter } from "../../interaction/prompter";
 import { pluginAdd } from "../commands/plugin-add";

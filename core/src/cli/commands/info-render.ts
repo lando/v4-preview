@@ -93,11 +93,27 @@ const planMetadataFields = (service: InfoAppService): ReadonlyArray<UiField> =>
           },
         ]),
     ...(service.user === undefined ? [] : [{ label: "user", value: service.user }]),
+    ...processUserField(service),
     ...projectUserField(service),
     ...(service.listenerAuthority === undefined
       ? []
       : [{ label: "listener", value: listenerText(service.listenerAuthority) }]),
   ].map((field) => ({ ...field, value: escapeDiagnosticText(field.value) }));
+
+const processUserField = (service: InfoAppService): Array<{ label: string; value: string }> => {
+  const processUser = service.processUser;
+  if (processUser === undefined) return [];
+  switch (processUser.source) {
+    case "project-user":
+      return [{ label: "process user", value: `${processUser.user} (project user)` }];
+    case "user":
+      return [{ label: "process user", value: `${processUser.user} (user)` }];
+    case "image":
+      return [{ label: "process user", value: "image default" }];
+    default:
+      return processUser satisfies never;
+  }
+};
 
 /**
  * Reports a realized project user, and the reason for its absence when the

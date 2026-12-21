@@ -133,6 +133,64 @@ Custom images and Compose builds reject `extraArgs:`.
 
 The path has to stay inside the app root. Absolute paths, paths that climb out of the app root, and symlinks that point outside it are rejected when Lando plans the app, before anything starts.
 
+## Create triggers and stored functions
+
+Without `config.server`, Lando starts the catalog MySQL images with binary logging off. The `lando` app user has no `SUPER` privilege, and MySQL rejects triggers and non-deterministic stored functions from that user while binary logging is on:
+
+```text
+ERROR 1419 (HY000): You do not have the SUPER privilege and binary logging is enabled (you *might* want to use the less safe log_bin_trust_function_creators variable)
+```
+
+With binary logging off, `lando db:import` and app migrations can create them as the app user. Run this command from the app directory:
+
+```sh
+lando mysql -N -e 'SELECT @@log_bin'
+```
+
+The server reports `0`.
+
+To turn binary logging back on, add `--log-bin` to [`extraArgs:`](./extra-args.mdx). Lando appends it after its own `--skip-log-bin`, so the later flag wins:
+
+```yaml
+services:
+  db:
+    type: mysql
+    extraArgs:
+      - --log-bin
+```
+
+Alternatively, set `config.server` and enable binary logging in that file:
+
+```ini
+[mysqld]
+log-bin = mysql-bin
+```
+
+With `config.server`, your file supplies the server settings and Lando leaves `--skip-log-bin` off the launcher. The MySQL image default is on, so `log-bin` keeps it on and `skip-log-bin` turns it off. Replacing the launcher with `command:` or `entrypoint:` also starts from the image default.
+
+Apply the change with `lando rebuild`, then run the check again. It prints `1`.
+
+  <Scenario id="trigger-and-function" layer="e2e" timeout={300000} render={false} reason="Check binary logging is off so the app user can create triggers and non-deterministic functions, and that extraArgs turns it back on">
+    <Step name="start">
+      <UseFixture name="mysql-triggers" />
+      <Run command="lando start" />
+      <Verify command="lando mysql -N -e 'SELECT @@log_bin'" expect={{ stdout: { regex: "^0\\s*$" } }} />
+    </Step>
+    <Step name="import">
+      <Run command="lando db:import triggers.sql --service db --yes" />
+    </Step>
+    <Step name="verify">
+      <Verify command={`lando mysql -N -e "INSERT INTO accounts (id, name) VALUES (2, 'grace'); SELECT COUNT(*) FROM audit WHERE account_id = 2;"`} expect={{ stdout: { regex: "^1\\s*$" } }} />
+      <Verify command={`lando mysql -N -e "SELECT account_label('ada')"`} expect={{ stdout: { regex: "^account:ada\\s*$" } }} />
+    </Step>
+    <Step name="turn-on-binary-logging">
+      <Run command={`lando app:config:set services.db.extraArgs '["--log-bin"]' --type json`} />
+      <Run command="lando rebuild -y" />
+      <Verify command="lando mysql -N -e 'SELECT @@log_bin'" expect={{ stdout: { regex: "^1\\s*$" } }} />
+    </Step>
+    <Step name="cleanup"><Cleanup /><Run command="lando destroy -y --volumes" /></Step>
+  </Scenario>
+
 ## Change the port
 
 Set `port:` to move the daemon's listener, healthcheck, endpoint, and Lando's own clients together:

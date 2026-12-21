@@ -37,6 +37,7 @@ export const VOLUME_INSTANCE_LABEL = "dev.lando.volume-instance" as const;
 export const SCRATCH_LABEL = "dev.lando.scratch" as const;
 export const SCRATCH_ID_LABEL = "dev.lando.scratch-id" as const;
 export const AGENT_SESSION_LABEL = "dev.lando.agent-session" as const;
+export const CREATE_CONFIG_LABEL = "dev.lando.create-config" as const;
 /** Present, as `true`, only on a container created to run Lando's holder instead of the service's process. */
 export const PARKED_LABEL = "dev.lando.parked" as const;
 /** The host directory Lando asked the engine to bind at the container-helper target when it created the container. */

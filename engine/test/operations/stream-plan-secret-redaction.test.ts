@@ -67,6 +67,7 @@ const plan: CurrentExecutableAppPlan = makeExecutableAppPlanFixture({
         type: "postgres",
         provider: providerId,
         environment: { DISPLAY_VALUE: "${secret:X}", DISPLAY_URL: "${secret:Y}" },
+        processUser: { source: "image" as const },
         mounts: [],
         endpoints: [],
         routes: [],

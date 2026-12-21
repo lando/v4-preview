@@ -79,6 +79,7 @@ export const makeGlobalAdmissionFixture = (options: {
           provider: template.provider,
           artifact: { kind: "ref" as const, ref: "alpine:3.22" },
           environment: {},
+          processUser: { source: "image" as const },
           mounts: [],
           endpoints: [],
           routes: [],
