@@ -26,14 +26,23 @@ export const cases: readonly GuideCase[] = [
           const preview = yield* run(...args, "--dry-run");
           expect(preview.exitCode, preview.stderr + preview.stdout).toBe(0);
           const planned = JSON.parse(preview.stdout).result;
-          expect(planned).toMatchObject({ source: "bundled", dryRun: true, started: false });
+          expect(planned).toMatchObject({
+            status: "planned",
+            source: { kind: "bundled" },
+            template: { id: "rails" },
+          });
           yield* Effect.promise(async () => {
             await expect(lstat(destination)).rejects.toMatchObject({ code: "ENOENT" });
           });
           const applied = yield* run(...args);
           expect(applied.exitCode, applied.stderr + applied.stdout).toBe(0);
           const result = JSON.parse(applied.stdout).result;
-          expect(result).toMatchObject({ source: "bundled", dryRun: false, started: false });
+          expect(result).toMatchObject({
+            status: "created",
+            source: { kind: "bundled" },
+            consent: "exempt",
+            started: false,
+          });
           expect(result.files).toEqual(planned.files);
           expect(result.files.map(({ path }: { path: string }) => path).sort()).toEqual([
             ".lando.yml",
@@ -58,7 +67,7 @@ export const cases: readonly GuideCase[] = [
         });
         const refused = yield* run("create", "rails", occupied, "--yes");
         expect(refused.exitCode).toBe(1);
-        expect(JSON.parse(refused.stdout).error._tag).toBe("TemplateConflictError");
+        expect(JSON.parse(refused.stdout).error._tag).toBe("TemplateTargetError");
         yield* Effect.promise(async () => {
           expect(await readdir(occupied)).toEqual(["Gemfile"]);
           expect(await readFile(join(occupied, "Gemfile"), "utf8")).toBe(gemfile);

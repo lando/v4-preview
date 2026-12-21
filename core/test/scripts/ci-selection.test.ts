@@ -735,6 +735,7 @@ describe("platform build path selection", () => {
     "core/src/plugins/authoring-kit/install.ts",
     "engine/src/operations/plugin-scaffold.ts",
     "core/src/cli/templates/files.ts",
+    "core/src/cli/templates/pipeline.ts",
     "core/src/cli/templates/plan.ts",
     "core/src/cli/command-specs/templates.ts",
     "core/src/cli/templates/plugin.ts",
