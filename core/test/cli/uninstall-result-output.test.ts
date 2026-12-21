@@ -527,12 +527,10 @@ test("human engine rows show failed cleanup actions with error tone", () => {
   expect(text).toContain("Machine removal failed: podman machine rm failed.");
   expect(text).toContain("Start the engine and retry.");
   const summary = buildUninstallSummary(result);
-  const rowsFor = (title: string) =>
+  const engineRows =
     summary.sections
-      ?.find((candidate) => candidate.title === title)
+      ?.find((candidate) => candidate.title === "engines")
       ?.blocks.flatMap((block) => (block._tag === "rows" ? block.rows : [])) ?? [];
-  const engineRows = rowsFor("engines");
-  expect(engineRows).toHaveLength(3);
   expect(engineRows.map((row) => row.tone)).toEqual(["error", "error", "error"]);
   expect(engineRows[0]?.detail).toContain("Sweep failed: engine went away.");
   expect(engineRows[1]?.detail).toContain("Reset failed: reset refused.");

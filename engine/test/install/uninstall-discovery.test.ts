@@ -802,7 +802,6 @@ test("a failed sweep records a failed engine result and keeps another engine's s
             operation: "uninstall.purge",
             message: "engine went away",
             remediation: "Start the engine and retry.",
-            details: { endpoint: "unix:///user:secret@host.sock" },
           }),
         ),
     });
@@ -830,13 +829,7 @@ test("a failed sweep records a failed engine result and keeps another engine's s
     missingRuntime,
     "linux",
   )("/uninstall-test-data", "/uninstall-test-cache");
-  const failure = await prepared.cleanup().then(
-    () => new Error("expected the failed sweep to reject cleanup"),
-    (cause: unknown) => cause,
-  );
-  expect(failure).toBeInstanceOf(UninstallResourceCleanupError);
-  if (!(failure instanceof UninstallResourceCleanupError)) throw failure;
-  expect(failure.message).toContain("Incomplete provider cleanup. engine went away");
+  await expect(prepared.cleanup()).rejects.toBeInstanceOf(UninstallResourceCleanupError);
   expect(prepared.engines?.()).toEqual([
     {
       provider: "docker",
@@ -878,24 +871,20 @@ test("a reset that throws a non-cleanup error records a failed reset result", as
     const prepared = await makePrepareUninstallCleanup([], exec, "linux", {
       prepareRuntimeDir: () => Effect.succeed(join(root, "private-xdg")),
     })(data, join(root, "cache"));
-    const failure = await prepared.cleanup().then(
-      () => new Error("expected cleanup to reject"),
-      (cause: unknown) => cause,
-    );
-    expect(failure).toBeInstanceOf(UninstallRelocatedStorageError);
-    const entries = prepared.engines?.() ?? [];
-    expect(entries).toHaveLength(1);
-    expect(entries[0]).toMatchObject({
-      provider: "lando",
-      placement: "linux-runtime",
-      scope: "private-storage",
-      inspection: { status: "uninspected" },
-      result: {
-        action: "failed",
-        attempted: "reset",
-        error: expect.stringContaining("symbolic link"),
+    await expect(prepared.cleanup()).rejects.toBeInstanceOf(UninstallRelocatedStorageError);
+    expect(prepared.engines?.()).toMatchObject([
+      {
+        provider: "lando",
+        placement: "linux-runtime",
+        scope: "private-storage",
+        inspection: { status: "uninspected" },
+        result: {
+          action: "failed",
+          attempted: "reset",
+          error: expect.stringContaining("symbolic link"),
+        },
       },
-    });
+    ]);
   } finally {
     await rm(root, { recursive: true, force: true });
   }

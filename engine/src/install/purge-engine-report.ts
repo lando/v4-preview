@@ -8,20 +8,19 @@ const ScopedCounts = Schema.Struct({
   image: Schema.Number,
 });
 
-const PurgeEngineActionResult = Schema.Struct({
-  action: Schema.Literals(["swept", "reset", "removed-with-machine", "none"]),
-  removed: Schema.Array(Schema.String),
-  retained: Schema.Array(Schema.String),
-  failed: Schema.Array(Schema.String),
-});
-
-const PurgeEngineFailureResult = Schema.Struct({
-  action: Schema.Literal("failed"),
-  attempted: Schema.Literals(["sweep", "reset", "machine-removal"]),
-  error: Schema.String,
-});
-
-const PurgeEngineResult = Schema.Union([PurgeEngineActionResult, PurgeEngineFailureResult]);
+const PurgeEngineResult = Schema.Union([
+  Schema.Struct({
+    action: Schema.Literals(["swept", "reset", "removed-with-machine", "none"]),
+    removed: Schema.Array(Schema.String),
+    retained: Schema.Array(Schema.String),
+    failed: Schema.Array(Schema.String),
+  }),
+  Schema.Struct({
+    action: Schema.Literal("failed"),
+    attempted: Schema.Literals(["sweep", "reset", "machine-removal"]),
+    error: Schema.String,
+  }),
+]);
 export type PurgeEngineResult = typeof PurgeEngineResult.Type;
 
 const SharedEngineReport = Schema.Struct({

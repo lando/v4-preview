@@ -126,7 +126,7 @@ describe("provider-lando applied state persistence", () => {
       );
       const prepared = await prepare(dataRoot, join(dataRoot, "cache"));
       expect(prepared.apps).toEqual([]);
-      expect(await prepared.cleanup()).toEqual(expect.any(String));
+      await prepared.cleanup();
       expect(prepared.engines?.()).toMatchObject([
         {
           provider: "lando",

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -269,8 +269,6 @@ describe("uninstall managed provider machines", () => {
   test("machine teardown failure is recorded with remediation", async () => {
     const { root, userDataRoot, userCacheRoot } = makeRoots();
     try {
-      const reportFallbackDir = join(root, "fallback");
-      mkdirSync(reportFallbackDir);
       const result = await Effect.runPromise(
         uninstall({
           yes: true,
@@ -282,7 +280,7 @@ describe("uninstall managed provider machines", () => {
           shellProfilePath: join(root, ".profile"),
           exists: () => false,
           readManagedProviderMachine: classifyingAs({ ownership: "owned", name: "lando" }),
-          reportFallbackDir,
+          reportFallbackDir: root,
           teardownProviderMachines: async () => {
             throw new Error("Run 'podman machine rm --force lando' manually. (exit 1: boom)");
           },

@@ -104,10 +104,9 @@ const describeEngineResult = (engine: PurgeEngine): string | undefined => {
           ? [`${plural(engine.outsideScope, "resource")} outside scope`]
           : []),
       ];
-      if (result.action === "removed-with-machine") return `removed with machine: ${parts.join("; ")}`;
-      return parts.length === 0
-        ? `${result.action}; nothing was removed`
-        : `${result.action}: ${parts.join("; ")}`;
+      const detail = parts.join("; ");
+      if (result.action === "removed-with-machine") return `removed with machine: ${detail}`;
+      return parts.length === 0 ? `${result.action}; nothing was removed` : `${result.action}: ${detail}`;
     }
     default: {
       const exhaustive: never = result;
@@ -139,9 +138,9 @@ const purgeEngineLabel = (engine: PurgeEngine): string => {
 
 const purgeEngineTone = (engine: PurgeEngine): UiTone => {
   const result = engine.result;
-  if (result !== undefined && (result.action === "failed" || result.failed.length > 0)) return "error";
+  if (result?.action === "failed" || result?.failed.length) return "error";
   if (engine.inspection.status === "skipped" || engine.inspection.status === "uninspected") return "warn";
-  if (result !== undefined && result.retained.length > 0) return "warn";
+  if (result?.retained.length) return "warn";
   return "ok";
 };
 
