@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { existsSync, lstatSync, readFileSync, symlinkSync } from "node:fs";
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rename, rm, unlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
@@ -44,6 +44,20 @@ const UninstallEnvelope = Schema.fromJsonString(
           detail: Schema.optional(Schema.String),
         }),
       ),
+    }),
+  }),
+);
+const FailedUninstallEnvelope = Schema.fromJsonString(
+  Schema.Struct({
+    ok: Schema.Literal(false),
+    error: Schema.Struct({
+      _tag: Schema.Literal("UninstallRelocatedStorageError"),
+      message: Schema.String,
+      remediation: Schema.String,
+      entry: Schema.Literals(["runtime", "storage"]),
+      link: Schema.String,
+      target: Schema.optionalKey(Schema.String),
+      dataRoot: Schema.String,
     }),
   }),
 );
@@ -155,6 +169,20 @@ const lando = async (
   return result.stdout.trim().split("\n").at(-1) ?? "";
 };
 
+const managedPodman = async (roots: Roots, cwd: string, args: readonly string[]): Promise<string> => {
+  const result = await spawnText(
+    [join(roots.data, "runtime", "bin", "podman"), "--remote", ...args],
+    cwd,
+    {
+      PATH: process.env.PATH ?? "/usr/bin:/bin",
+      CONTAINER_HOST: `unix://${join(roots.data, "runtime", "run", "podman.sock")}`,
+    },
+    120_000,
+  );
+  expect(result.exitCode, JSON.stringify({ args, ...result })).toBe(0);
+  return result.stdout.trim();
+};
+
 const managedApiAnswers = async (roots: Roots): Promise<boolean> => {
   const result = await spawnText(
     [
@@ -260,17 +288,7 @@ describe.serial("two Lando data roots on one host", () => {
         await lando(second, app, ["start"], { timeout: 300_000 });
 
         // And: before the final purge, leave unlabeled leftovers in the running runtime.
-        const secondSocket = join(second.data, "runtime", "run", "podman.sock");
-        const strayPodman = async (args: readonly string[]) => {
-          const result = await spawnText(
-            [join(second.data, "runtime", "bin", "podman"), "--remote", ...args],
-            scratch,
-            { PATH: process.env.PATH ?? "/usr/bin:/bin", CONTAINER_HOST: `unix://${secondSocket}` },
-            120_000,
-          );
-          expect(result.exitCode, JSON.stringify({ args, ...result })).toBe(0);
-          return result.stdout.trim();
-        };
+        const strayPodman = (args: readonly string[]) => managedPodman(second, scratch, args);
         const straySuffix = crypto.randomUUID().slice(0, 8);
         const strayName = `stray-${straySuffix}`;
         const strayPod = `stray-pod-${straySuffix}`;
@@ -289,8 +307,9 @@ describe.serial("two Lando data roots on one host", () => {
           "stray=1",
           "-v",
           `/anon-${straySuffix}`,
-          strayImage,
+          "--entrypoint",
           "sleep",
+          strayImage,
           "300",
         ]);
         const strayPid = Number(
@@ -347,7 +366,7 @@ describe.serial("two Lando data roots on one host", () => {
   );
 
   test.skipIf(prerequisite !== undefined && process.env.LANDO_GUIDE_E2E !== "1")(
-    "purge refuses relocated runtime storage instead of following the link",
+    "purge refuses relocated runtime storage and the documented remediation restores purge",
     async () => {
       if (prerequisite !== undefined) throw new Error(prerequisite);
       const first = inheritedRoots();
@@ -357,37 +376,18 @@ describe.serial("two Lando data roots on one host", () => {
         conf: join(scratch, "c"),
         cache: join(scratch, "k"),
       };
+      const runtimeStorage = join(relocated.data, "runtime", "storage");
       const relocatedStorage = join(relocated.data, "relocated-storage");
-      const storageLink = join(relocated.data, "runtime", "storage");
       const app = join(scratch, "app");
       const name = `isolation-relocated-${crypto.randomUUID().slice(0, 8)}`;
-      let setupOk = false;
       try {
-        await mkdir(relocatedStorage, { recursive: true });
-        await mkdir(join(relocated.data, "runtime"), { recursive: true });
-        symlinkSync(relocatedStorage, storageLink);
-        const setup = await spawnText(
-          [
-            binary,
-            "setup",
-            "--yes",
-            "--skip-install-ca",
-            "--skip-shell-integration",
-            "--skip-file-sync",
-            "--format=json",
-          ],
+        // Given: a fresh root runs an app normally, then powers off.
+        await lando(
+          relocated,
           scratch,
-          cliEnv(relocated),
-          600_000,
+          ["setup", "--yes", "--skip-install-ca", "--skip-shell-integration", "--skip-file-sync"],
+          { timeout: 600_000 },
         );
-        if (setup.exitCode !== 0) {
-          // Recorded for the PR body; unit coverage owns the refusal.
-          console.error(
-            `lando setup rejected pre-linked runtime/storage (exit ${setup.exitCode}): ${setup.stderr || setup.stdout}`,
-          );
-          return;
-        }
-        setupOk = true;
         await mkdir(join(app, "public"), { recursive: true });
         await Bun.write(join(app, "public/index.html"), "relocated");
         await Bun.write(
@@ -395,7 +395,25 @@ describe.serial("two Lando data roots on one host", () => {
           [`name: ${name}`, "services:", "  web:", "    type: nginx", "    webroot: public", ""].join("\n"),
         );
         await lando(relocated, app, ["start"], { timeout: 300_000 });
+        await lando(relocated, app, ["poweroff"], { timeout: 300_000 });
 
+        // When: its storage moves by a same-filesystem rename and is reached through a link,
+        // and the app starts again against that relocated storage.
+        await rename(runtimeStorage, relocatedStorage);
+        symlinkSync(relocatedStorage, runtimeStorage);
+        await lando(relocated, app, ["start"], { timeout: 300_000 });
+        const relocatedAppContainers = await managedPodman(relocated, scratch, [
+          "ps",
+          "--all",
+          "--quiet",
+          "--filter",
+          `label=dev.lando.app-root=${app}`,
+        ]);
+        expect(relocatedAppContainers).not.toBe("");
+        const pause = pausePid(runtimeDirOf(relocated));
+        expect(isAlive(pause)).toBe(true);
+
+        // Then: the dry run reports a manual running-apps step with the refusal and remediation.
         const plan = Schema.decodeUnknownSync(UninstallEnvelope)(
           await lando(relocated, scratch, ["uninstall", "--dry-run", "--purge"]),
         );
@@ -403,7 +421,10 @@ describe.serial("two Lando data roots on one host", () => {
         expect(running?.status).toBe("manual");
         expect(running?.detail).toContain("symbolic link");
         expect(running?.detail).toContain("move the storage back to a real directory");
+        expect(running?.detail).toContain("lando uninstall --purge --dry-run");
+        expect(running?.detail).toContain("lando uninstall --purge --yes");
 
+        // And: an executing purge refuses with the structured error and leaves everything intact.
         const refusal = await spawnText(
           [binary, "uninstall", "--yes", "--purge", "--format=json"],
           scratch,
@@ -411,18 +432,45 @@ describe.serial("two Lando data roots on one host", () => {
           300_000,
         );
         expect(refusal.exitCode).not.toBe(0);
-        expect(`${refusal.stdout}\n${refusal.stderr}`).toContain("symbolic link");
-        expect(lstatSync(storageLink).isSymbolicLink()).toBe(true);
-        expect(existsSync(relocatedStorage)).toBe(true);
+        const failed = Schema.decodeUnknownSync(FailedUninstallEnvelope)(
+          refusal.stdout.trim().split("\n").at(-1) ?? "",
+        );
+        expect(failed.error._tag).toBe("UninstallRelocatedStorageError");
+        expect(failed.error.entry).toBe("storage");
+        expect(failed.error.link).toBe(runtimeStorage);
+        expect(failed.error.target).toBe(relocatedStorage);
+        expect(failed.error.dataRoot).toBe(relocated.data);
+        expect(failed.error.message).toContain("symbolic link");
+        expect(failed.error.remediation).toContain("move the storage back to a real directory");
+        expect(failed.error.remediation).toContain("lando uninstall --purge --dry-run");
+        expect(failed.error.remediation).toContain("lando uninstall --purge --yes");
+        expect(lstatSync(runtimeStorage).isSymbolicLink()).toBe(true);
+        expect(lstatSync(relocatedStorage).isDirectory()).toBe(true);
         expect(existsSync(relocated.data)).toBe(true);
-        expect(isAlive(pausePid(runtimeDirOf(relocated)))).toBe(true);
+        expect(isAlive(pause)).toBe(true);
+        expect(
+          await managedPodman(relocated, scratch, [
+            "ps",
+            "--all",
+            "--quiet",
+            "--filter",
+            `label=dev.lando.app-root=${app}`,
+          ]),
+        ).not.toBe("");
 
+        // And: the remediation in the message restores a purgeable layout and purge succeeds.
+        await lando(relocated, scratch, ["poweroff"], { timeout: 300_000 });
+        await unlink(runtimeStorage);
+        await rename(relocatedStorage, runtimeStorage);
+        await lando(relocated, scratch, ["uninstall", "--yes", "--purge"], { timeout: 300_000 });
+        expect(existsSync(relocated.data)).toBe(false);
+        expect(existsSync(runtimeStorage)).toBe(false);
         expect(existsSync(first.data)).toBe(true);
       } finally {
-        if (setupOk) {
-          await spawnText([binary, "poweroff"], scratch, cliEnv(relocated), 300_000).catch(() => undefined);
-        }
-        await rm(scratch, { recursive: true, force: true }).catch(() => undefined);
+        await spawnText([binary, "poweroff"], scratch, cliEnv(relocated), 300_000).catch(() => undefined);
+        await spawnText([binary, "uninstall", "--yes", "--purge"], scratch, cliEnv(relocated), 300_000).catch(
+          () => undefined,
+        );
       }
     },
     1_800_000,
