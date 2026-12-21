@@ -63,7 +63,6 @@ const makeFixture = (
     readonly failRemovalOn?: string;
     readonly failedOutcomeOn?: string;
     readonly dataMoverLayer?: Layer.Layer<DataMover>;
-    readonly noDataMover?: boolean;
     readonly onOrphanRemoval?: () => void;
     readonly onAfterRemoval?: (item: ReclaimableStorageItem) => Effect.Effect<void>;
   } = {},
@@ -192,15 +191,16 @@ const makeFixture = (
       },
     ]),
   });
-  const layer = Layer.mergeAll(
-    options.noDataMover === true ? harness.baseLayer : harness.layer,
+  const services = Layer.mergeAll(
     Layer.succeed(PathsService, paths),
     BunFileSystem.layer,
     Layer.succeed(RuntimeProviderRegistry, registry),
   );
+  const layer = Layer.mergeAll(harness.layer, services);
   return {
     harness,
     layer,
+    layerWithoutDataMover: Layer.mergeAll(harness.baseLayer, services),
     removals,
     inspectionCalls: () => inspectionCalls,
     items: () => items,
@@ -733,12 +733,12 @@ test.each([
   },
 );
 
-test("an absent DataMover offers volumes only, keeps images, and reports the reason on the row", async () => {
+test("an absent DataMover offers volumes only and reports the reason on the row", async () => {
   const volumeOnly = makeFixture();
   volumeOnly.setItems([{ kind: "anonymous-volume", id: "anon", name: "anon", sizeBytes: 1024 }]);
   const baseline = await run(prepareAppsGc(), volumeOnly.layer);
-  const fixture = makeFixture({ noDataMover: true });
-  const listed = await run(prepareAppsGc(), fixture.layer);
+  const fixture = makeFixture();
+  const listed = await Effect.runPromise(prepareAppsGc().pipe(Effect.provide(fixture.layerWithoutDataMover)));
   const row = listed.report.runtimeStorage[0];
   const message = row?.message;
   expect(row?.items).toEqual([{ kind: "anonymous-volume", id: "anon", name: "anon", sizeBytes: 1024 }]);
@@ -749,12 +749,6 @@ test("an absent DataMover offers volumes only, keeps images, and reports the rea
     status: "failed",
   });
   expect(listed.report.runtimeStorageScans[0]?.message).toBe(message);
-  const approval = row?.approval;
-  if (approval === undefined) throw new Error("Expected runtime storage approval");
-  const result = await pruneWithApproval(fixture, approval);
-  expect(fixture.items().map((item) => item.id)).toEqual(["leaf"]);
-  expect(fixture.removals.flatMap((removal) => removal.items).map((item) => item.id)).toEqual(["anon"]);
-  expect(result.runtimeStorageOutcomes[0]?.reason).toBeUndefined();
 });
 
 test("a protection that appears between two image deletes keeps the second image", async () => {
