@@ -59,7 +59,7 @@ describe("sandbox line stripping", () => {
     });
 
     test.each([17, SANDBOX.length, SANDBOX.length + 1, SANDBOX.length + 2])(
-      "strips the line when a chunk ends after byte %i",
+      "strips the line when a chunk ends after byte %d",
       async (split) => {
         const input = encode(`${SANDBOX} \r\n${MARIADB_BODY}`);
         expect(await applyStrip([input.subarray(0, split), input.subarray(split)])).toEqual(
