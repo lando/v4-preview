@@ -471,13 +471,29 @@ describe("bringUp start-failure log tail", () => {
       // When
       const error = expectServiceStartError(await flipBringUp(plan, api));
       // Then
-      expect(error.operation).toBe("bringUp.start");
-      expect(error.service).toBe(webName);
       expect(error.remediation.includes("lando start -s web --park")).toBe(offered);
       // Callers that can park it themselves tell this failure apart by its details.
       expect(error.details).toMatchObject({ startFailure: { status: "exited", exitCode: 42 } });
     },
   );
+
+  test("a service that exits before it is seen running reports its exit and keeps its container", async () => {
+    const plan = standalonePlan();
+    const { api, requests } = makeApi({
+      stateAfterStart: { Running: false, Status: "exited", ExitCode: 42 },
+      logsFor: { [serviceContainerName(plan, "web")]: [rawConsole("missing document root")] },
+    });
+
+    const error = expectServiceStartError(await flipBringUp(plan, api));
+
+    expect(error).toMatchObject({
+      service: "web",
+      operation: "bringUp.start",
+      details: { startFailure: { status: "exited", exitCode: 42 } },
+      logTail: { service: "web", lines: ["missing document root"], exitCode: 42 },
+    });
+    expect(requests.filter((request) => request.startsWith("DELETE /containers/"))).toEqual([]);
+  });
 
   test("omits listener authority when a completed-successfully dependency gate fails", async () => {
     // Given
