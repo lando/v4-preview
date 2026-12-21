@@ -1,3 +1,4 @@
+// allow: SIZE_OK — one uninstall summary keeps plan steps, engine rows, claims, and remediation ordered on one surface.
 import {
   describeEngineClaim,
   forgetCommand,
@@ -36,6 +37,111 @@ const uninstallSubtitle = (result: UninstallResult): string => {
 };
 
 type UnattributableRecord = NonNullable<UninstallResult["unattributableRecords"]>[number];
+type PurgeEngine = NonNullable<UninstallResult["engines"]>[number];
+
+const ENGINE_LIST_LIMIT = 5;
+
+const countLabel = (count: number, noun: string): string => `${count} ${noun}${count === 1 ? "" : "s"}`;
+
+/** Full JSON lists stay intact; only the human view caps each list at five names. */
+const engineList = (entries: readonly string[]): string =>
+  entries.length <= ENGINE_LIST_LIMIT
+    ? entries.join("; ")
+    : `${entries.slice(0, ENGINE_LIST_LIMIT).join("; ")}; and ${entries.length - ENGINE_LIST_LIMIT} more`;
+
+const capitalize = (text: string): string => `${text.charAt(0).toUpperCase()}${text.slice(1)}`;
+
+const describeEngineInspection = (engine: PurgeEngine): string => {
+  switch (engine.scope) {
+    case "data-root":
+      switch (engine.inspection.status) {
+        case "reachable": {
+          const { container, network, volume, image } = engine.inspection.counts;
+          return `reachable: ${countLabel(container, "container")}, ${countLabel(network, "network")}, ${countLabel(volume, "volume")}, ${countLabel(image, "image")}`;
+        }
+        case "skipped":
+          return `skipped: ${engine.inspection.reason.replace(/\.$/u, "")}`;
+        default: {
+          const exhaustive: never = engine.inspection;
+          return exhaustive;
+        }
+      }
+    case "private-storage": {
+      const place = engine.placement === "linux-runtime" ? "private Linux runtime" : "created machine";
+      switch (engine.inspection.status) {
+        case "inspected": {
+          const { container, pod, volume, network, image } = engine.inspection.counts;
+          return `${place}: ${countLabel(container, "container")}, ${countLabel(pod, "pod")}, ${countLabel(volume, "volume")}, ${countLabel(network, "network")}, ${countLabel(image, "image")}`;
+        }
+        case "uninspected":
+          return `${place}: not counted (${engine.inspection.reason.replace(/\.$/u, "")})`;
+        default: {
+          const exhaustive: never = engine.inspection;
+          return exhaustive;
+        }
+      }
+    }
+    default: {
+      const exhaustive: never = engine;
+      return exhaustive;
+    }
+  }
+};
+
+const describeEngineResult = (engine: PurgeEngine): string | undefined => {
+  const result = engine.result;
+  if (result === undefined) return undefined;
+  const parts = [
+    ...(result.removed.length === 0 ? [] : [`removed ${engineList(result.removed)}`]),
+    ...(result.retained.length === 0 ? [] : [`kept ${engineList(result.retained)}`]),
+    ...(result.failed.length === 0 ? [] : [`failed ${engineList(result.failed)}`]),
+    ...(engine.scope === "data-root" && engine.outsideScope !== undefined && engine.outsideScope > 0
+      ? [`${countLabel(engine.outsideScope, "resource")} outside scope`]
+      : []),
+  ];
+  switch (result.action) {
+    case "removed-with-machine":
+      return `removed with machine: ${parts.join("; ")}`;
+    case "none":
+      return "already absent; nothing was removed";
+    case "swept":
+      return parts.length === 0 ? "swept; nothing was removed" : `swept: ${parts.join("; ")}`;
+    case "reset":
+      return parts.length === 0 ? "reset; nothing was removed" : `reset: ${parts.join("; ")}`;
+    default: {
+      const exhaustive: never = result.action;
+      return exhaustive;
+    }
+  }
+};
+
+const describePurgeEngine = (engine: PurgeEngine): string => {
+  const inspection = `${capitalize(describeEngineInspection(engine))}.`;
+  const result = describeEngineResult(engine);
+  return result === undefined ? inspection : `${inspection} ${capitalize(result)}.`;
+};
+
+const purgeEngineLabel = (engine: PurgeEngine): string => {
+  switch (engine.scope) {
+    case "data-root":
+      return `${engine.provider} (data-root)`;
+    case "private-storage":
+      return engine.placement === "linux-runtime"
+        ? "lando (private Linux runtime)"
+        : "lando (created machine)";
+    default: {
+      const exhaustive: never = engine;
+      return exhaustive;
+    }
+  }
+};
+
+const purgeEngineTone = (engine: PurgeEngine): UiTone => {
+  if (engine.result !== undefined && engine.result.failed.length > 0) return "error";
+  if (engine.inspection.status === "skipped" || engine.inspection.status === "uninspected") return "warn";
+  if (engine.result !== undefined && engine.result.retained.length > 0) return "warn";
+  return "ok";
+};
 
 /** A record that names no engine: no waiver reaches it, so name the commands that do. */
 const describeUnattributableRecord = (record: UnattributableRecord): string => {
@@ -99,78 +205,97 @@ const uninstallNextSteps = (result: UninstallResult): ReadonlyArray<string> => {
   return ["removed allowed Lando-owned uninstall targets."];
 };
 
-export const buildUninstallSummary = (result: UninstallResult): UiDocument => ({
-  title: "Uninstall plan",
-  tone: result.refused || result.failed ? "error" : result.dryRun ? "warn" : "ok",
-  subtitle: uninstallSubtitle(result),
-  ...(result.refused
-    ? {
-        blocks: [
-          uiCallout("Destructive execution requires `--yes`. No targets were removed.", {
-            tone: "error",
-            title: "Refused",
-          }),
-        ],
-      }
-    : result.dryRun
+export const buildUninstallSummary = (result: UninstallResult): UiDocument => {
+  const hasEngines = result.engines !== undefined && result.engines.length > 0;
+  return {
+    title: "Uninstall plan",
+    tone: result.refused || result.failed ? "error" : result.dryRun ? "warn" : "ok",
+    subtitle: uninstallSubtitle(result),
+    ...(result.refused
       ? {
-          blocks: [uiCallout("Dry run — no targets were removed.", { tone: "warn", title: "Preview" })],
+          blocks: [
+            uiCallout("Destructive execution requires `--yes`. No targets were removed.", {
+              tone: "error",
+              title: "Refused",
+            }),
+          ],
         }
-      : {}),
-  sections: [
-    uiSection("targets", [
-      uiRows(
-        result.steps.map((step) => {
-          const outcome = step.outcome === undefined ? "" : ` [${step.outcome}]`;
-          const detail =
-            step.error === undefined
-              ? step.detail
-              : `${step.detail} Error: ${step.error.replace(/\.$/u, "")}.`;
-          return {
-            label: step.label,
-            tone: uninstallStepTone(step),
-            value: `${statusLabel(step.status)}${outcome}`,
-            detail,
-            fieldLayout: "aligned",
-            fields: [{ label: "target", value: step.target }],
-          };
-        }),
-      ),
-    ]),
-    ...(result.unverifiedEngines === undefined || result.unverifiedEngines.length === 0
-      ? []
-      : [
-          uiSection("unverified engines", [
-            uiRows(
-              groupClaimsByEngine(result.unverifiedEngines).map((group) => ({
-                label: group.id,
-                tone: "warn",
-                value: group.endpoint,
-                detail: `${describeEngineClaim(group)}. Lando leaves those records untouched.`,
-              })),
-            ),
+      : result.dryRun
+        ? {
+            blocks: [uiCallout("Dry run — no targets were removed.", { tone: "warn", title: "Preview" })],
+          }
+        : {}),
+    sections: [
+      uiSection("targets", [
+        uiRows(
+          result.steps.map((step) => {
+            const outcome = step.outcome === undefined ? "" : ` [${step.outcome}]`;
+            const error = step.error === undefined ? "" : `Error: ${step.error.replace(/\.$/u, "")}.`;
+            const detail =
+              step.id === "running-apps" && hasEngines
+                ? error
+                : `${step.detail}${error === "" ? "" : ` ${error}`}`;
+            return {
+              label: step.label,
+              tone: uninstallStepTone(step),
+              value: `${statusLabel(step.status)}${outcome}`,
+              ...(detail === "" ? {} : { detail }),
+              fieldLayout: "aligned" as const,
+              fields: [{ label: "target", value: step.target }],
+            };
+          }),
+        ),
+      ]),
+      ...(result.engines === undefined || result.engines.length === 0
+        ? []
+        : [
+            uiSection("engines", [
+              uiRows(
+                result.engines.map((engine) => ({
+                  label: purgeEngineLabel(engine),
+                  tone: purgeEngineTone(engine),
+                  value: engine.endpoint,
+                  detail: describePurgeEngine(engine),
+                })),
+              ),
+            ]),
           ]),
-        ]),
-    ...(result.unattributableRecords === undefined || result.unattributableRecords.length === 0
-      ? []
-      : [
-          uiSection("records with no engine", [
-            uiRows(
-              result.unattributableRecords.map((record) => ({
-                label: record.providerId,
-                tone: "warn",
-                value: record.kind,
-                detail: describeUnattributableRecord(record),
-              })),
-            ),
+      ...(result.unverifiedEngines === undefined || result.unverifiedEngines.length === 0
+        ? []
+        : [
+            uiSection("unverified engines", [
+              uiRows(
+                groupClaimsByEngine(result.unverifiedEngines).map((group) => ({
+                  label: group.id,
+                  tone: "warn",
+                  value: group.endpoint,
+                  detail: `${describeEngineClaim(group)}. Lando leaves those records untouched.`,
+                })),
+              ),
+            ]),
           ]),
-        ]),
-  ],
-  nextSteps: [...uninstallNextSteps(result)],
-  footer: `${result.steps.length} targets · mode ${result.mode}`,
-});
+      ...(result.unattributableRecords === undefined || result.unattributableRecords.length === 0
+        ? []
+        : [
+            uiSection("records with no engine", [
+              uiRows(
+                result.unattributableRecords.map((record) => ({
+                  label: record.providerId,
+                  tone: "warn",
+                  value: record.kind,
+                  detail: describeUnattributableRecord(record),
+                })),
+              ),
+            ]),
+          ]),
+    ],
+    nextSteps: [...uninstallNextSteps(result)],
+    footer: `${result.steps.length} targets · mode ${result.mode}`,
+  };
+};
 
 export const formatUninstallResult = (result: UninstallResult): string => {
+  const hasEngines = result.engines !== undefined && result.engines.length > 0;
   const heading = result.refused
     ? "uninstall refused: destructive execution requires --yes\nuninstall plan"
     : result.dryRun
@@ -182,15 +307,26 @@ export const formatUninstallResult = (result: UninstallResult): string => {
     const action = step.destructive ? "destructive" : "non-destructive";
     const outcome = step.outcome === undefined ? "" : ` [${step.outcome}]`;
     const error = step.error === undefined ? "" : ` Error: ${step.error.replace(/\.$/u, "")}.`;
-    return `- ${step.label}: ${statusLabel(step.status)}${outcome} (${action}) — ${step.target}. ${step.detail}${error}`;
+    const detail = step.id === "running-apps" && hasEngines ? "" : step.detail;
+    return `- ${step.label}: ${statusLabel(step.status)}${outcome} (${action}) — ${step.target}.${detail === "" ? "" : ` ${detail}`}${error}`;
   });
-  const engines = groupClaimsByEngine(result.unverifiedEngines ?? []).map(
+  const engineLines = (result.engines ?? []).map(
+    (engine) => `- ${purgeEngineLabel(engine)} at ${engine.endpoint}: ${describePurgeEngine(engine)}`,
+  );
+  const unverified = groupClaimsByEngine(result.unverifiedEngines ?? []).map(
     (group) => `- ${describeEngineClaim(group)}. Lando leaves those records untouched.`,
   );
   const unattributable = (result.unattributableRecords ?? []).map(
     (record) => `- ${describeUnattributableRecord(record)}.`,
   );
-  return [heading, ...lines, ...engines, ...unattributable, ...uninstallNextSteps(result)].join("\n");
+  return [
+    heading,
+    ...lines,
+    ...engineLines,
+    ...unverified,
+    ...unattributable,
+    ...uninstallNextSteps(result),
+  ].join("\n");
 };
 
 export const renderUninstallResult = (

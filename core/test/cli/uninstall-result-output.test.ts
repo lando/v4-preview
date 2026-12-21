@@ -1,14 +1,15 @@
 import { expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type UninstallResult, UninstallResultSchema } from "@lando/engine/operations/uninstall";
+import { makePrepareUninstallCleanup } from "@lando/engine/install/uninstall-discovery";
+import { type UninstallResult, UninstallResultSchema, uninstall } from "@lando/engine/operations/uninstall";
 import { HostMaintenanceRegistry } from "@lando/engine/runtime/host-maintenance";
 import { createBufferedRendererIO } from "@lando/renderer/io";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect, Layer, Schema } from "effect";
 import { metaUninstallSpec } from "../../src/cli/command-specs/meta-basic.ts";
-import { formatUninstallResult } from "../../src/cli/commands/uninstall.ts";
+import { buildUninstallSummary, formatUninstallResult } from "../../src/cli/commands/uninstall.ts";
 import { runWithRendererHandling } from "../../src/cli/renderer-boundary.ts";
 
 test("uninstall machine output retains owned classification for manual contributions and blocked roots", async () => {
@@ -112,4 +113,219 @@ test("a record that names no engine is listed as unwaivable in text and machine 
   expect(text).toContain("`lando destroy --root /apps/gone --provider=podman --keep-data --yes`");
   const decoded = Schema.decodeUnknownSync(UninstallResultSchema)(JSON.parse(JSON.stringify(result)));
   expect(decoded.unattributableRecords).toEqual(result.unattributableRecords);
+});
+
+const sharedEngine = {
+  provider: "docker",
+  endpoint: "unix:///fixture/docker.sock",
+  scope: "data-root" as const,
+  inspection: {
+    status: "reachable" as const,
+    counts: { container: 1, network: 1, volume: 0, image: 2 },
+  },
+};
+
+const privateRuntimeEngine = {
+  provider: "lando" as const,
+  placement: "linux-runtime" as const,
+  endpoint: "unix:///fixture/lando.sock",
+  inspection: {
+    status: "inspected" as const,
+    counts: { container: 0, pod: 0, volume: 0, network: 0, image: 0 },
+  },
+  scope: "private-storage" as const,
+};
+
+const envelopeSchema = Schema.fromJsonString(
+  Schema.Struct({ ok: Schema.Boolean, result: UninstallResultSchema }),
+);
+
+const jsonOptions = (
+  io: ReturnType<typeof createBufferedRendererIO>,
+  setExitCode: (code: number) => void,
+) => {
+  const completion = metaUninstallSpec.completion;
+  if (completion === undefined) throw new Error("Uninstall requires a completion handler");
+  return {
+    runtime: PrivateFileAccessService.layer,
+    rendererMode: "json" as const,
+    resultFormat: "json" as const,
+    command: metaUninstallSpec.id,
+    resultSchema: metaUninstallSpec.resultSchema,
+    completion: (result: UninstallResult) => completion(result, {}),
+    setExitCode,
+    io,
+    render: () => "unused",
+    formatError: () => "unexpected failure",
+  };
+};
+
+test("--format=json dry run carries one entry per engine with distinct scopes", async () => {
+  const root = mkdtempSync(join(tmpdir(), "lando-uninstall-engine-json-"));
+  const data = join(root, "data");
+  mkdirSync(data);
+  const io = createBufferedRendererIO();
+  let exitCode = 0;
+  try {
+    await runWithRendererHandling(
+      uninstall({
+        dryRun: true,
+        purge: true,
+        userDataRoot: data,
+        userCacheRoot: join(root, "cache"),
+        userConfRoot: join(root, "config"),
+        shellProfilePath: join(root, ".profile"),
+        env: {},
+        exists: () => false,
+        prepareResourceCleanup: async () => ({
+          apps: [],
+          detail: "fixture engines",
+          engines: () => [sharedEngine, privateRuntimeEngine],
+          cleanup: async () => "cleaned",
+        }),
+      }),
+      jsonOptions(io, (code) => {
+        exitCode = code;
+      }),
+    );
+    const envelope = Schema.decodeUnknownSync(envelopeSchema)(io.stdout());
+    expect(envelope.ok).toBe(true);
+    expect(exitCode).toBe(0);
+    expect(envelope.result.engines).toEqual([sharedEngine, privateRuntimeEngine]);
+    expect(new Set(envelope.result.engines?.map((engine) => engine.scope))).toEqual(
+      new Set(["data-root", "private-storage"]),
+    );
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("a failing sweep keeps full engine lists in JSON and report.json", async () => {
+  const root = mkdtempSync(join(tmpdir(), "lando-uninstall-engine-fail-"));
+  const data = join(root, "data");
+  mkdirSync(data);
+  const io = createBufferedRendererIO();
+  let exitCode = 0;
+  try {
+    const retained = Array.from({ length: 7 }, (_, index) => `volume keep-${index + 1}`);
+    const failed = Array.from({ length: 7 }, (_, index) => `container fail-${index + 1}`);
+    const purge = () =>
+      Effect.succeed({
+        kind: "reachable" as const,
+        endpoint: "unix:///fixture/docker.sock",
+        counts: { container: 0, network: 0, volume: 0, image: 0 },
+        apps: [],
+        syncPresent: false,
+        sweep: () =>
+          Effect.succeed({
+            endpoint: "unix:///fixture/docker.sock",
+            removed: [],
+            retained,
+            failed,
+            outsideScope: 2,
+          }),
+      });
+    const prepareResourceCleanup = makePrepareUninstallCleanup(
+      [{ providerId: "docker", purge }],
+      async () => {
+        throw Object.assign(new Error("not installed"), { code: "ENOENT" });
+      },
+      "linux",
+      { hostEnv: {} },
+    );
+    await runWithRendererHandling(
+      uninstall({
+        yes: true,
+        purge: true,
+        userDataRoot: data,
+        userCacheRoot: join(root, "cache"),
+        userConfRoot: join(root, "config"),
+        shellProfilePath: join(root, ".profile"),
+        env: {},
+        exists: () => false,
+        remove: async () => {},
+        prepareResourceCleanup,
+        teardownProviderMachines: async () => ({ removed: false }),
+        teardownRuntimeService: async () => ({ terminated: true }),
+        teardownHostProxySessions: async () => {},
+        terminateRuntimeBinProcesses: async () => {},
+      }),
+      jsonOptions(io, (code) => {
+        exitCode = code;
+      }),
+    );
+    const envelope = Schema.decodeUnknownSync(envelopeSchema)(io.stdout());
+    expect(envelope.ok).toBe(false);
+    expect(exitCode).toBe(1);
+    expect(envelope.result.failed).toBe(true);
+    expect(envelope.result.engines).toEqual([
+      {
+        provider: "docker",
+        endpoint: "unix:///fixture/docker.sock",
+        scope: "data-root",
+        inspection: { status: "reachable", counts: { container: 0, network: 0, volume: 0, image: 0 } },
+        outsideScope: 2,
+        result: { action: "swept", removed: [], retained, failed },
+      },
+    ]);
+    expect(io.stdout()).toContain("container fail-7");
+    const reportPath = envelope.result.reportPath;
+    if (reportPath === undefined) throw new Error("expected a failure report path");
+    const report = JSON.parse(readFileSync(reportPath, "utf8"));
+    expect(report.engines).toEqual(envelope.result.engines);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("human engine lists cap at five names while JSON keeps the full lists", () => {
+  const removed = Array.from({ length: 40 }, (_, index) => `container c-${index + 1}`);
+  const retained = Array.from({ length: 40 }, (_, index) => `volume v-${index + 1}`);
+  const failed = Array.from({ length: 40 }, (_, index) => `network n-${index + 1}`);
+  const result: UninstallResult = {
+    dryRun: false,
+    refused: false,
+    mode: "purge",
+    failed: true,
+    steps: [
+      {
+        id: "running-apps",
+        label: "running Lando apps and provider resources",
+        target: "Lando apps",
+        destructive: true,
+        status: "owned",
+        outcome: "failed",
+        detail: "long running-apps detail",
+        error: "Incomplete provider cleanup.",
+      },
+    ],
+    engines: [
+      {
+        provider: "docker",
+        endpoint: "unix:///fixture/docker.sock",
+        scope: "data-root",
+        inspection: {
+          status: "reachable",
+          counts: { container: 40, network: 40, volume: 40, image: 40 },
+        },
+        outsideScope: 3,
+        result: { action: "swept", removed, retained, failed },
+      },
+    ],
+  };
+  const text = formatUninstallResult(result);
+  expect(text).toContain("docker (data-root) at unix:///fixture/docker.sock");
+  for (const name of ["c-5", "v-5", "n-5"]) expect(text).toContain(name);
+  for (const name of ["c-6", "v-6", "n-6"]) expect(text).not.toContain(name);
+  expect(text).toContain("and 35 more");
+  expect(text).not.toContain("long running-apps detail");
+  expect(text).toContain("Error: Incomplete provider cleanup.");
+  const summary = buildUninstallSummary(result);
+  const section = summary.sections?.find((candidate) => candidate.title === "engines");
+  const rows = section?.blocks.flatMap((block) => (block._tag === "rows" ? block.rows : [])) ?? [];
+  expect(rows).toHaveLength(1);
+  expect(rows[0]?.label).toBe("docker (data-root)");
+  expect(rows[0]?.detail).toContain("and 35 more");
+  expect(rows[0]?.detail).not.toContain("c-6");
+  expect(rows[0]?.detail).toContain("3 resources outside scope");
 });
