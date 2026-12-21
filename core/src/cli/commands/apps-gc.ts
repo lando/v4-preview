@@ -3,10 +3,10 @@ import { type UiDocument, uiDocument, uiList, uiRows, uiSection } from "@lando/s
 import { type RenderContext, renderUiResult } from "../renderer-boundary";
 import {
   appsGcNextSteps,
+  gcScanLine,
   holdings,
   orphanHoldings,
   orphanOutcomeDetail,
-  orphanScanLine,
   outcomeTone,
   runtimeOutcomeIncomplete,
   runtimeStoragePlainLines,
@@ -212,7 +212,7 @@ export const renderPlainAppsGcReport = (report: AppsGcReport): string => {
               `${row.dataRoot} (${row.provider} ${row.engine.endpoint}): ${orphanHoldings(row)}; ${row.approveCommand}`,
           ),
         ]),
-    ...(orphanScans.length === 0 ? [] : [`Orphan scans: ${orphanScans.map(orphanScanLine).join("; ")}`]),
+    ...(orphanScans.length === 0 ? [] : [`Orphan scans: ${orphanScans.map(gcScanLine).join("; ")}`]),
     ...runtimeStoragePlainLines(report),
     ...report.candidates
       .filter((root) => !root.fileSyncCopiesRemovable)

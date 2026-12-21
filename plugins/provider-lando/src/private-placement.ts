@@ -25,12 +25,9 @@ const GraphRoot = Schema.Struct({
   store: Schema.Struct({ graphRoot: Schema.NonEmptyString }),
 });
 
-export type UnverifiedPrivateRuntimeReason =
-  | "storage-not-contained"
-  | "graph-root-mismatch"
-  | "identity-unreadable";
+type UnverifiedPrivateRuntimeReason = "storage-not-contained" | "graph-root-mismatch" | "identity-unreadable";
 
-export type PrivateRuntimeVerification =
+type PrivateRuntimeVerification =
   | {
       readonly placement: "unverified";
       readonly reason: UnverifiedPrivateRuntimeReason;
@@ -38,12 +35,10 @@ export type PrivateRuntimeVerification =
     }
   | {
       readonly placement: "verified";
-      readonly runtimeDir: string;
-      readonly graphRoot: string;
       readonly engine: EngineIdentity;
     };
 
-export const verifyPrivateRuntime = Effect.fnUntraced(function* (input: {
+const verifyPrivateRuntime = Effect.fnUntraced(function* (input: {
   readonly api: PodmanApiClient;
   readonly platform: HostPlatform;
   readonly runtimeStorageDir: string | undefined;
@@ -101,11 +96,10 @@ export const verifyPrivateRuntime = Effect.fnUntraced(function* (input: {
     return unverified("identity-unreadable", "The engine did not report its storage graph root.");
   }
   const graphRoot = graphRootOption.value.store.graphRoot;
-  const sameGraphRootResult = Effect.try({
+  const same = yield* Effect.try({
     try: () => sameRealpath(graphRoot, runtimeStorageDir),
     catch: () => undefined,
   }).pipe(Effect.result);
-  const same = yield* sameGraphRootResult;
   if (Result.isFailure(same) || same.success !== true) {
     return unverified(
       "graph-root-mismatch",
@@ -114,8 +108,6 @@ export const verifyPrivateRuntime = Effect.fnUntraced(function* (input: {
   }
   return {
     placement: "verified",
-    runtimeDir,
-    graphRoot,
     engine,
   };
 });
@@ -155,19 +147,12 @@ export const makePrivateStorageMembers = (input: {
   readonly socketPath: string | undefined;
   readonly userDataRoot?: string;
 }): Pick<RuntimeProviderShape, "inspectReclaimableStorage" | "removeReclaimableStorage"> => {
-  const verificationInput = {
-    api: input.api,
-    platform: input.platform,
-    runtimeStorageDir: input.runtimeStorageDir,
-    socketPath: input.socketPath,
-    ...(input.userDataRoot === undefined ? {} : { userDataRoot: input.userDataRoot }),
-  };
   return {
     inspectReclaimableStorage: Effect.fn("RuntimeProvider.inspectReclaimableStorage")(function* (request: {
       readonly detail: "summary" | "full";
       readonly sizes: boolean;
     }): Effect.fn.Return<ReclaimableStorageInventory, ProviderError> {
-      const verified = yield* verifyPrivateRuntime(verificationInput);
+      const verified = yield* verifyPrivateRuntime(input);
       if (verified.placement === "unverified") return verified;
       const inventory = yield* inspectPodmanReclaimableStorage(input.api, input.ctx, request);
       return { placement: "verified" as const, engine: verified.engine, ...inventory };
@@ -176,7 +161,7 @@ export const makePrivateStorageMembers = (input: {
       items: ReadonlyArray<ReclaimableStorageItem>,
       expected: EngineIdentity,
     ): Effect.fn.Return<ReclaimableStorageRemoval, ProviderError> {
-      const verified = yield* verifyPrivateRuntime(verificationInput);
+      const verified = yield* verifyPrivateRuntime(input);
       if (verified.placement === "unverified") return verified;
       if (verified.engine.fingerprint !== expected.fingerprint) {
         return {

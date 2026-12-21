@@ -36,18 +36,10 @@ interface FailureFields {
   readonly message: string;
 }
 
-const failureFields = (failure: unknown): FailureFields => {
-  if (typeof failure === "object" && failure !== null) {
-    const record = failure as Readonly<Record<string, unknown>>;
-    return {
-      errorTag: typeof record._tag === "string" ? record._tag : "UnknownError",
-      message: typeof record.message === "string" ? record.message : String(failure),
-    };
-  }
-  return { errorTag: "UnknownError", message: String(failure) };
-};
-
-const approveCommandOf = (approval: string): string => `lando apps:gc --prune --approve ${approval}`;
+const failureFields = (failure: { readonly _tag: string; readonly message: string }): FailureFields => ({
+  errorTag: failure._tag,
+  message: failure.message,
+});
 
 const runtimeApprovalOf = (input: {
   readonly provider: string;
@@ -205,7 +197,9 @@ export const scanReclaimableRuntimeStorage = Effect.fn("ReclaimableRuntimeStorag
       ...(totalBytes === undefined ? {} : { totalBytes }),
       ...(inventory.sizesPartial === true ? { sizesPartial: true } : {}),
       reportOnlyVolumes: inventory.reportOnlyVolumes,
-      ...(approval === undefined ? {} : { approval, approveCommand: approveCommandOf(approval) }),
+      ...(approval === undefined
+        ? {}
+        : { approval, approveCommand: `lando apps:gc --prune --approve ${approval}` }),
     };
   });
   return { rows, scans };
@@ -226,18 +220,16 @@ export const inspectReclaimableRuntimeStorage = Effect.fn("ReclaimableRuntimeSto
   };
 });
 
-export interface PreparedRuntimeStorage {
+interface PreparedRuntimeStorage {
   readonly provider: ProviderId;
   readonly approval: string;
   readonly engine: EngineIdentity;
   readonly items: ReadonlyArray<ReclaimableStorageItem>;
 }
 
-export interface PreparedRuntimeStorageEntry {
-  readonly row: RuntimeStorageRow;
-  readonly plan?: PreparedRuntimeStorage;
-  readonly outcome?: RuntimeStorageOutcome;
-}
+type PreparedRuntimeStorageEntry =
+  | { readonly plan: PreparedRuntimeStorage }
+  | { readonly outcome: RuntimeStorageOutcome };
 
 const outcomeOf = (
   provider: ProviderId,
@@ -265,9 +257,8 @@ export const prepareReclaimableRuntimeStorage = Effect.fn("ReclaimableRuntimeSto
       const freshRow = fresh.rows.find(
         (candidate) => candidate.provider === row.provider && candidate.approval === approval,
       );
-      if (freshRow === undefined || freshRow.approval === undefined || freshRow.items.length === 0) {
+      if (freshRow === undefined) {
         entries.push({
-          row,
           outcome: outcomeOf(
             row.provider,
             approval,
@@ -278,7 +269,6 @@ export const prepareReclaimableRuntimeStorage = Effect.fn("ReclaimableRuntimeSto
         continue;
       }
       entries.push({
-        row,
         plan: {
           provider: row.provider,
           approval,
@@ -354,7 +344,7 @@ const reclaimPreparedPlan = Effect.fnUntraced(function* (plan: PreparedRuntimeSt
         }
         const protections = yield* Effect.result(readReclaimableImageProtections());
         if (Result.isFailure(protections)) {
-          return outcomeOf(plan.provider, plan.approval, [], failureFields(protections.failure).message);
+          return outcomeOf(plan.provider, plan.approval, [], protections.failure.message);
         }
         const protectedIds = protectedReclaimableImageIds(plan.items, protections.success);
         const outcomes = new Map<string, RuntimeStorageItemOutcome>();
@@ -409,33 +399,15 @@ const reclaimPreparedPlan = Effect.fnUntraced(function* (plan: PreparedRuntimeSt
   );
   return Result.isSuccess(locked)
     ? locked.success
-    : outcomeOf(plan.provider, plan.approval, [], failureFields(locked.failure).message);
+    : outcomeOf(plan.provider, plan.approval, [], locked.failure.message);
 });
 
 export const reclaimPreparedRuntimeStorage = Effect.fn("ReclaimableRuntimeStorage.reclaimPrepared")(
   function* (entries: ReadonlyArray<PreparedRuntimeStorageEntry>) {
-    const resolved: PreparedRuntimeStorageEntry[] = [];
+    const outcomes: RuntimeStorageOutcome[] = [];
     for (const entry of entries) {
-      if (entry.plan === undefined || entry.outcome !== undefined) {
-        resolved.push(entry);
-        continue;
-      }
-      const outcome = yield* reclaimPreparedPlan(entry.plan);
-      resolved.push({ row: entry.row, outcome });
+      outcomes.push("outcome" in entry ? entry.outcome : yield* reclaimPreparedPlan(entry.plan));
     }
-    return { entries: resolved };
-  },
-);
-
-export const reclaimReclaimableRuntimeStorage = Effect.fn("ReclaimableRuntimeStorage.reclaim")(
-  function* (input: {
-    readonly approved: ReadonlyArray<RuntimeStorageRow>;
-    readonly observed: ReadonlyArray<ObservedProviderScan>;
-  }) {
-    const prepared = yield* prepareReclaimableRuntimeStorage(input);
-    const reclaimed = yield* reclaimPreparedRuntimeStorage(prepared);
-    return {
-      outcomes: reclaimed.entries.flatMap((entry) => (entry.outcome === undefined ? [] : [entry.outcome])),
-    };
+    return outcomes;
   },
 );

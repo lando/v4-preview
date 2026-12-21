@@ -38,12 +38,6 @@ const runtimeStorageDetail = (row: AppsGcReport["runtimeStorage"][number]): stri
   return parts.length === 0 ? undefined : parts.join("; ");
 };
 
-const runtimeStorageScanLine = (scan: AppsGcReport["runtimeStorageScans"][number]): string =>
-  `${scan.provider}: ${scan.status}${scan.reason === undefined ? "" : ` (${scan.reason})`}${scan.endpoint === undefined ? "" : ` ${scan.endpoint}`}${scan.errorTag === undefined ? "" : ` ${scan.errorTag}`}${scan.message === undefined ? "" : `: ${scan.message}`}`;
-
-const skippedRuntimeStorageScans = (report: AppsGcReport) =>
-  report.runtimeStorageScans.filter((scan) => scan.status !== "scanned");
-
 export const runtimeOutcomeIncomplete = (row: AppsGcReport["runtimeStorageOutcomes"][number]): boolean =>
   row.reason !== undefined ||
   row.outcomes.some((outcome) => outcome.outcome === "changed" || outcome.outcome === "in-use");
@@ -70,7 +64,9 @@ export const holdings = (root: AppsGcReport["candidates"][number]): string =>
 export const orphanHoldings = (row: AppsGcReport["orphanedDataRoots"][number]): string =>
   `containers: ${row.containers.map((container) => container.name).join(", ") || "none"}; networks: ${row.networks.map((network) => network.name).join(", ") || "none"}`;
 
-export const orphanScanLine = (scan: AppsGcReport["orphanScans"][number]): string =>
+export const gcScanLine = (
+  scan: AppsGcReport["orphanScans"][number] | AppsGcReport["runtimeStorageScans"][number],
+): string =>
   `${scan.provider}: ${scan.status}${scan.reason === undefined ? "" : ` (${scan.reason})`}${scan.endpoint === undefined ? "" : ` ${scan.endpoint}`}${scan.errorTag === undefined ? "" : ` ${scan.errorTag}`}${scan.message === undefined ? "" : `: ${scan.message}`}`;
 
 export const skippedOrFailedOrphanScans = (report: AppsGcReport) =>
@@ -84,101 +80,101 @@ export const orphanOutcomeDetail = (orphan: AppsGcReport["orphans"][number]): st
     ? orphan.reason
     : `${orphan.reason} (${orphan.resources.map((resource) => `${resource.kind} ${resource.name}: ${resource.outcome}${resource.reason === undefined ? "" : ` ${resource.reason}`}`).join("; ")})`;
 
-export const runtimeStorageSections = (report: AppsGcReport) => [
-  ...(report.runtimeStorage.length === 0
-    ? []
-    : [
-        uiSection("private runtime storage", [
-          uiRows(
-            report.runtimeStorage
-              .filter((row) => row.items.length > 0 || row.reportOnlyVolumes.length > 0)
-              .map((row) => {
-                const detail = runtimeStorageDetail(row);
+export const runtimeStorageSections = (report: AppsGcReport) => {
+  const scans = report.runtimeStorageScans.filter((scan) => scan.status !== "scanned");
+  return [
+    ...(report.runtimeStorage.length === 0
+      ? []
+      : [
+          uiSection("private runtime storage", [
+            uiRows(
+              report.runtimeStorage
+                .filter((row) => row.items.length > 0 || row.reportOnlyVolumes.length > 0)
+                .map((row) => {
+                  const detail = runtimeStorageDetail(row);
+                  return {
+                    label: `${row.provider} (${row.engine.endpoint})`,
+                    tone: "warn" as const,
+                    value: runtimeStorageHoldings(row),
+                    ...(detail === undefined ? {} : { detail }),
+                    ...(row.approveCommand === undefined ? {} : { remedy: row.approveCommand }),
+                  };
+                }),
+              { empty: "No reclaimable private runtime storage." },
+            ),
+          ]),
+        ]),
+    ...(report.runtimeStorageOutcomes.length === 0
+      ? []
+      : [
+          uiSection("private runtime storage results", [
+            uiRows(
+              report.runtimeStorageOutcomes.map((row) => {
+                const removed = row.outcomes.filter((outcome) => outcome.outcome === "removed").length;
+                const kept = row.outcomes.length - removed;
                 return {
-                  label: `${row.provider} (${row.engine.endpoint})`,
-                  tone: "warn" as const,
-                  value: runtimeStorageHoldings(row),
-                  ...(detail === undefined ? {} : { detail }),
-                  ...(row.approveCommand === undefined ? {} : { remedy: row.approveCommand }),
+                  label: `${row.provider} (${row.approval})`,
+                  tone: runtimeOutcomeIncomplete(row) ? ("warn" as const) : ("ok" as const),
+                  value:
+                    row.outcomes.length === 0
+                      ? "not removed"
+                      : kept === 0
+                        ? `${removed} removed`
+                        : `${removed} removed, ${kept} kept`,
+                  detail: runtimeOutcomeDetail(row),
                 };
               }),
-            { empty: "No reclaimable private runtime storage." },
-          ),
+            ),
+          ]),
         ]),
-      ]),
-  ...(report.runtimeStorageOutcomes.length === 0
-    ? []
-    : [
-        uiSection("private runtime storage results", [
-          uiRows(
-            report.runtimeStorageOutcomes.map((row) => {
-              const removed = row.outcomes.filter((outcome) => outcome.outcome === "removed").length;
-              const kept = row.outcomes.length - removed;
-              return {
-                label: `${row.provider} (${row.approval})`,
-                tone: runtimeOutcomeIncomplete(row) ? ("warn" as const) : ("ok" as const),
-                value:
-                  row.outcomes.length === 0
-                    ? "not removed"
-                    : kept === 0
-                      ? `${removed} removed`
-                      : `${removed} removed, ${kept} kept`,
-                detail: runtimeOutcomeDetail(row),
-              };
-            }),
-          ),
+    ...(scans.length === 0
+      ? []
+      : [
+          uiSection("runtime storage scans", [
+            uiRows(
+              scans.map((scan) => ({
+                label: scan.provider,
+                tone: scan.status === "failed" ? ("error" as const) : ("warn" as const),
+                value: scan.reason ?? scan.status,
+                ...(scan.message !== undefined || scan.endpoint !== undefined
+                  ? { detail: scan.message ?? scan.endpoint }
+                  : {}),
+              })),
+            ),
+          ]),
         ]),
-      ]),
-  ...(skippedRuntimeStorageScans(report).length === 0
-    ? []
-    : [
-        uiSection("runtime storage scans", [
-          uiRows(
-            skippedRuntimeStorageScans(report).map((scan) => ({
-              label: scan.provider,
-              tone: scan.status === "failed" ? ("error" as const) : ("warn" as const),
-              value: scan.reason ?? scan.status,
-              ...(scan.message !== undefined || scan.endpoint !== undefined
-                ? { detail: scan.message ?? scan.endpoint }
-                : {}),
-            })),
-          ),
-        ]),
-      ]),
-];
-
-export const runtimeStorageApprovals = (report: AppsGcReport): readonly string[] =>
-  report.runtimeStorage.flatMap((row) => (row.approveCommand === undefined ? [] : [row.approveCommand]));
+  ];
+};
 
 export const appsGcNextSteps = (report: AppsGcReport): readonly string[] | undefined => {
-  const runtimeApprovals = runtimeStorageApprovals(report);
-  if (report.prune)
-    return report.orphanedDataRoots.length === 0 && runtimeApprovals.length === 0
-      ? undefined
-      : ["lando apps:gc --prune --approve <token>"];
-  if (report.candidates.length === 0)
-    return report.orphanedDataRoots.length === 0 && runtimeApprovals.length === 0
-      ? undefined
-      : [...report.orphanedDataRoots.map((row) => row.approveCommand), ...runtimeApprovals];
+  if (report.prune || report.candidates.length === 0) {
+    const approvals = [
+      ...report.orphanedDataRoots.map((row) => row.approveCommand),
+      ...report.runtimeStorage.flatMap((row) =>
+        row.approveCommand === undefined ? [] : [row.approveCommand],
+      ),
+    ];
+    if (approvals.length === 0) return undefined;
+    return report.prune ? ["lando apps:gc --prune --approve <token>"] : approvals;
+  }
   return report.candidates.some((root) => !root.fileSyncCopiesRemovable)
     ? ["lando apps:gc --prune"]
     : ["lando apps:gc --prune", "lando apps:gc --prune --volumes"];
 };
 
-export const runtimeStoragePlainLines = (report: AppsGcReport): readonly string[] => [
-  ...report.runtimeStorage
-    .filter((row) => row.items.length > 0 || row.reportOnlyVolumes.length > 0)
-    .map((row) => {
-      const detail = runtimeStorageDetail(row);
-      return `Private runtime storage ${row.provider} (${row.engine.endpoint}): ${runtimeStorageHoldings(row)}${detail === undefined ? "" : `. ${detail}`}.${row.approveCommand === undefined ? "" : ` ${row.approveCommand}`}`;
-    }),
-  ...report.runtimeStorageOutcomes.map(
-    (row) =>
-      `Private runtime storage ${row.provider} (${row.approval}): ${row.outcomes.length === 0 ? "not removed" : `${row.outcomes.filter((outcome) => outcome.outcome === "removed").length} removed`}: ${runtimeOutcomeDetail(row)}`,
-  ),
-  ...(skippedRuntimeStorageScans(report).length === 0
-    ? []
-    : [
-        `Runtime storage scans: ${skippedRuntimeStorageScans(report).map(runtimeStorageScanLine).join("; ")}`,
-      ]),
-];
+export const runtimeStoragePlainLines = (report: AppsGcReport): readonly string[] => {
+  const scans = report.runtimeStorageScans.filter((scan) => scan.status !== "scanned");
+  return [
+    ...report.runtimeStorage
+      .filter((row) => row.items.length > 0 || row.reportOnlyVolumes.length > 0)
+      .map((row) => {
+        const detail = runtimeStorageDetail(row);
+        return `Private runtime storage ${row.provider} (${row.engine.endpoint}): ${runtimeStorageHoldings(row)}${detail === undefined ? "" : `. ${detail}`}.${row.approveCommand === undefined ? "" : ` ${row.approveCommand}`}`;
+      }),
+    ...report.runtimeStorageOutcomes.map(
+      (row) =>
+        `Private runtime storage ${row.provider} (${row.approval}): ${row.outcomes.length === 0 ? "not removed" : `${row.outcomes.filter((outcome) => outcome.outcome === "removed").length} removed`}: ${runtimeOutcomeDetail(row)}`,
+    ),
+    ...(scans.length === 0 ? [] : [`Runtime storage scans: ${scans.map(gcScanLine).join("; ")}`]),
+  ];
+};

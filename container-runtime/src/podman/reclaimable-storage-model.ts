@@ -1,5 +1,5 @@
 import { mapFailures } from "@lando/sdk/command-result";
-import { ProviderInternalError, type ProviderUnavailableError } from "@lando/sdk/errors";
+import type { ProviderInternalError, ProviderUnavailableError } from "@lando/sdk/errors";
 import type { ReclaimableStorageItem } from "@lando/sdk/schema";
 import { Effect, Schema } from "effect";
 import type {
@@ -8,7 +8,7 @@ import type {
   EngineHttpResponse,
   ProviderErrorContext,
 } from "../engine-api.ts";
-import { missingApi } from "../engine-errors.ts";
+import { missingApi, missingRequest } from "../engine-errors.ts";
 import type { ImageSummary } from "../image-list.ts";
 import { SNAPSHOT_ID_LABEL, SNAPSHOT_STORE_LABEL, VOLUME_SNAPSHOT_LABEL } from "../labels.ts";
 
@@ -36,15 +36,10 @@ export const DF_TIMEOUT = "10 seconds";
 export const bareImageId = (id: string): string => id.replace(/^sha256:/u, "");
 export const realTags = (tags: ReadonlyArray<string> | null | undefined): ReadonlyArray<string> =>
   (tags ?? []).filter((tag) => tag !== "<none>:<none>");
-const snapshotLabels = (labels: Readonly<Record<string, string>> | null | undefined): boolean =>
-  labels !== null &&
-  labels !== undefined &&
-  (labels[VOLUME_SNAPSHOT_LABEL] !== undefined ||
-    labels[SNAPSHOT_ID_LABEL] !== undefined ||
-    labels[SNAPSHOT_STORE_LABEL] !== undefined);
-export const isSnapshotImage = (row: {
-  readonly Labels?: Readonly<Record<string, string>> | null;
-}): boolean => snapshotLabels(row.Labels);
+export const isSnapshotImage = ({ Labels }: ImageSummary): boolean =>
+  Labels?.[VOLUME_SNAPSHOT_LABEL] !== undefined ||
+  Labels?.[SNAPSHOT_ID_LABEL] !== undefined ||
+  Labels?.[SNAPSHOT_STORE_LABEL] !== undefined;
 
 const VolumeRowSchema = Schema.Struct({
   Name: Schema.NonEmptyString,
@@ -66,21 +61,14 @@ export const ImageInspect = Schema.fromJsonString(
   }),
 );
 
-const malformed = (ctx: ProviderErrorContext, operation: string, message: string) =>
-  new ProviderInternalError({
-    providerId: ctx.providerId,
-    operation,
-    message,
-    remediation: ctx.remediation,
-  });
-
 export const decodeBody = <A, I>(
   schema: Schema.Codec<A, I>,
   body: string,
   ctx: ProviderErrorContext,
   operation: string,
   message: string,
-) => Schema.decodeUnknownEffect(schema)(body).pipe(mapFailures(() => malformed(ctx, operation, message)));
+) =>
+  Schema.decodeUnknownEffect(schema)(body).pipe(mapFailures(() => missingRequest(ctx, operation, message)));
 
 export const sendRequest = Effect.fnUntraced(function* (
   api: EngineHttpApi,
@@ -92,10 +80,7 @@ export const sendRequest = Effect.fnUntraced(function* (
   return yield* api.request(request);
 });
 
-export const buildImageChain = (
-  rows: ReadonlyArray<ImageSummary>,
-  protectedIds: ReadonlySet<string> = new Set(),
-) => {
+export const buildImageChain = (rows: ReadonlyArray<ImageSummary>, protectedIds: ReadonlySet<string>) => {
   const byId = new Map<string, ImageSummary>();
   for (const row of rows) {
     const id = bareImageId(row.Id);

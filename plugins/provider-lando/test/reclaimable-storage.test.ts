@@ -8,6 +8,8 @@ import type {
   PodmanApiClient,
 } from "@lando/container-runtime/engine-api";
 import { podmanEngineIdentity } from "@lando/container-runtime/engine-identity";
+import { parseJsonOrUndefined } from "@lando/container-runtime/engine-json";
+import { isPlainRecord } from "@lando/sdk/landofile";
 import type { ReclaimableStorageItem } from "@lando/sdk/schema";
 import { Effect } from "effect";
 import { makeRuntimeProvider as factory } from "./provider-fixture.ts";
@@ -35,10 +37,10 @@ const makeFakeApi = (info: unknown) => {
           };
         }
         if (input.method === "GET" && url.pathname === "/images/json") {
-          const filters = JSON.parse(url.searchParams.get("filters") ?? "{}") as {
-            readonly dangling?: readonly string[];
-          };
-          if (url.searchParams.has("all") || filters.dangling?.includes("true")) {
+          const filters = parseJsonOrUndefined(url.searchParams.get("filters") ?? "{}");
+          const dangling =
+            isPlainRecord(filters) && Array.isArray(filters.dangling) && filters.dangling.includes("true");
+          if (url.searchParams.has("all") || dangling) {
             return { status: 200, body: JSON.stringify(images) };
           }
           return { status: 200, body: "[]" };

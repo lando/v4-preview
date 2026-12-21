@@ -26,7 +26,6 @@ import { prepareAppsGc } from "../../src/operations/apps-gc.ts";
 import {
   prepareReclaimableRuntimeStorage,
   reclaimPreparedRuntimeStorage,
-  reclaimReclaimableRuntimeStorage,
 } from "../../src/operations/reclaimable-storage.ts";
 import {
   type ArtifactBuildClaim,
@@ -257,6 +256,7 @@ test("interactive prune removes the runtime storage row after acceptance", async
   const result = await run(prepared.prune, fixture.layer);
   expect(fixture.removals.map((removal) => removal.items[0])).toEqual([...row.items]);
   expect(fixture.removals.every((removal) => removal.expected === engine)).toBe(true);
+  expect(fixture.items()).toEqual([]);
   expect(result.runtimeStorage).toEqual([]);
   expect(result.runtimeStorageOutcomes).toEqual([
     {
@@ -432,7 +432,7 @@ test("a live claim appearing between approval and removal prevents image deletio
   const reclaimed = await run(reclaimPreparedRuntimeStorage(prepared), fixture.layer);
   expect(fixture.items().map((item) => item.id)).toEqual(["leaf"]);
   expect(fixture.removals.flatMap((removal) => removal.items).map((item) => item.id)).toEqual(["anon"]);
-  expect(reclaimed.entries[0]?.outcome?.outcomes).toEqual([
+  expect(reclaimed[0]?.outcomes).toEqual([
     { kind: "anonymous-volume", id: "anon", outcome: "removed" },
     {
       kind: "untagged-image",
@@ -639,29 +639,4 @@ test("an unobserved provider declaring private storage capability is runtime-not
   expect(report.runtimeStorageScans).toEqual([
     { provider: providerId, status: "skipped", reason: "runtime-not-running" },
   ]);
-});
-
-test("the combined reclaim wrapper validates the approval and returns per-item outcomes", async () => {
-  const fixture = makeFixture();
-  const { report } = await run(prepareAppsGc(), fixture.layer);
-  const row = report.runtimeStorage[0];
-  if (row?.approval === undefined) throw new Error("Expected runtime storage row");
-  const result = await run(
-    reclaimReclaimableRuntimeStorage({
-      approved: [row],
-      observed: [{ providerId, runtimeObserved: true }],
-    }),
-    fixture.layer,
-  );
-  expect(result.outcomes).toEqual([
-    {
-      provider: providerId,
-      approval: row.approval,
-      outcomes: [
-        { kind: "anonymous-volume", id: "anon", outcome: "removed" },
-        { kind: "untagged-image", id: "leaf", outcome: "removed" },
-      ],
-    },
-  ]);
-  expect(fixture.items()).toEqual([]);
 });

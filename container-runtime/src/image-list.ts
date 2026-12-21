@@ -4,6 +4,7 @@ import type { ArtifactListing, ArtifactSelector } from "@lando/sdk/schema";
 import { Effect, Schema } from "effect";
 import { type EngineHttpApi, type ProviderErrorContext, isSuccessStatus } from "./engine-api.ts";
 import { missingApi, parseEngineJson } from "./engine-errors.ts";
+import { encodeEngineFilters } from "./engine-json.ts";
 import { redactResponseDetails, redactorFor, withApiReason } from "./redact.ts";
 
 export const normalizeImageRef = (ref: string): string =>
@@ -29,13 +30,13 @@ export const listImageSummaries = Effect.fn("RuntimeProvider.listArtifacts")(fun
   const request = api.request;
   if (request === undefined) return yield* Effect.fail(missingApi(ctx, "listArtifacts"));
   const redactor = redactorFor(ctx);
-  const filters = JSON.stringify({
+  const filters = encodeEngineFilters({
     label: Object.entries(selector?.labels ?? {}).map(([key, value]) => `${key}=${value}`),
     ...(options.dangling === true ? { dangling: ["true"] } : {}),
   });
   const response = yield* request({
     method: "GET",
-    path: `/images/json?filters=${encodeURIComponent(filters)}${options.all ? "&all=true" : ""}`,
+    path: `/images/json?filters=${filters}${options.all ? "&all=true" : ""}`,
   }).pipe(
     mapFailures((cause) => {
       const fields = {

@@ -1,7 +1,9 @@
 import { expect, test } from "bun:test";
 import type { EngineHttpRequest, EngineHttpResponse } from "@lando/container-runtime/engine-api";
+import { isPlainRecord } from "@lando/sdk/landofile";
 import type { ReclaimableStorageItem } from "@lando/sdk/schema";
 import { Effect } from "effect";
+import { parseJsonOrUndefined } from "../src/engine-json.ts";
 import {
   inspectPodmanReclaimableStorage,
   removePodmanReclaimableStorage,
@@ -98,13 +100,11 @@ const makeEngine = (
         return Effect.succeed({ status: 204, body: "" });
       }
       if (input.method === "GET" && url.pathname === "/images/json") {
-        const filters = JSON.parse(url.searchParams.get("filters") ?? "{}") as {
-          readonly dangling?: readonly string[];
-        };
+        const filters = parseJsonOrUndefined(url.searchParams.get("filters") ?? "{}");
+        const danglingOnly =
+          isPlainRecord(filters) && Array.isArray(filters.dangling) && filters.dangling.includes("true");
         const ids = [...images.keys()];
-        return Effect.succeed(
-          json(200, (filters.dangling?.includes("true") ? ids.filter(dangling) : ids).map(row)),
-        );
+        return Effect.succeed(json(200, (danglingOnly ? ids.filter(dangling) : ids).map(row)));
       }
       if (input.method === "GET" && url.pathname.startsWith("/images/") && url.pathname.endsWith("/json")) {
         const id = decodeURIComponent(url.pathname.slice("/images/".length, -"/json".length));
@@ -148,14 +148,8 @@ const danglingQuery = (request: EngineHttpRequest) => {
   if (request.method !== "GET" || !request.path.startsWith("/images/json?")) return false;
   const url = new URL(request.path, "http://fake-engine");
   if (url.searchParams.has("all")) return false;
-  try {
-    const filters = JSON.parse(url.searchParams.get("filters") ?? "{}") as {
-      readonly dangling?: readonly string[];
-    };
-    return filters.dangling?.includes("true") === true;
-  } catch {
-    return false;
-  }
+  const filters = parseJsonOrUndefined(url.searchParams.get("filters") ?? "{}");
+  return isPlainRecord(filters) && Array.isArray(filters.dangling) && filters.dangling.includes("true");
 };
 
 test("summary lists dangling volumes and counts dangling images without item detail", async () => {

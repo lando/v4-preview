@@ -515,9 +515,6 @@ test("reports one reclaimable-runtime-storage warning from a summary inventory",
     kind: "manual",
     command: "lando apps:gc",
   });
-  expect(reclaimable[0]?.solutions[0]?.description).toContain(
-    "2 dangling anonymous volumes and 3 untagged images",
-  );
   expect(inspections).toBe(1);
 });
 

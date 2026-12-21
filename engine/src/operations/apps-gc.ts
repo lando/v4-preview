@@ -165,10 +165,10 @@ const pruneAppsGc = Effect.fn("AppOperation.pruneAppsGc")(function* (
   const approvedRuntimeRows = confirmed.runtimeStorage.filter(
     (row) => row.approval !== undefined && approvedTokens.has(row.approval),
   );
-  const runtimePreparation =
-    approvedRuntimeRows.length === 0
-      ? []
-      : yield* prepareReclaimableRuntimeStorage({ approved: approvedRuntimeRows, observed });
+  const runtimePreparation = yield* prepareReclaimableRuntimeStorage({
+    approved: approvedRuntimeRows,
+    observed,
+  });
   const pruneMissingRoots = intent.approved === undefined || options.yes === true;
   const sweep = pruneMissingRoots
     ? yield* sweepCompletedAcceleratedStarts(options.providerId)
@@ -392,12 +392,7 @@ const pruneAppsGc = Effect.fn("AppOperation.pruneAppsGc")(function* (
       resources: reclaimed.resources,
     });
   }
-  const runtimeOutcomes =
-    runtimePreparation.length === 0
-      ? []
-      : (yield* reclaimPreparedRuntimeStorage(runtimePreparation)).entries.flatMap((entry) =>
-          entry.outcome === undefined ? [] : [entry.outcome],
-        );
+  const runtimeOutcomes = yield* reclaimPreparedRuntimeStorage(runtimePreparation);
   return {
     ...confirmed,
     prune: true,

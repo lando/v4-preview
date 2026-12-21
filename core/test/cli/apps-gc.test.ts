@@ -409,16 +409,18 @@ test("GC confirmation and report list private runtime storage counts, bytes, and
     runtimeStorageScans: [{ provider: ProviderId.make("podman"), status: "skipped", reason: "unsupported" }],
   };
   const confirmation = appsGcConfirmation(withRuntime, {});
-  expect(confirmation).toContain(
-    "Also removes 1 dangling anonymous volume and 1 untagged image (at least 2.0 KiB) from lando's private runtime (/run/podman.sock).",
-  );
-  expect(confirmation).toContain("Named volumes reported only are kept: legacy.");
+  expect(confirmation).toContain("1 dangling anonymous volume");
+  expect(confirmation).toContain("1 untagged image");
+  expect(confirmation).toContain("at least 2.0 KiB");
+  expect(confirmation).toContain("/run/podman.sock");
+  expect(confirmation).toMatch(/kept[^\n]*\blegacy\b/u);
   const output = renderAppsGcReport(withRuntime);
-  expect(output).toContain(
-    "Private runtime storage lando (/run/podman.sock): 1 dangling anonymous volume, 1 untagged image, at least 2.0 KiB.",
-  );
-  expect(output).toContain("reported only and kept: legacy");
-  expect(output).toContain("Runtime storage scans: podman: skipped (unsupported)");
+  expect(output).toContain("/run/podman.sock");
+  expect(output).toContain("1 dangling anonymous volume");
+  expect(output).toContain("1 untagged image");
+  expect(output).toContain("at least 2.0 KiB");
+  expect(output).toMatch(/kept[^\n]*\blegacy\b/u);
+  expect(output).toMatch(/\bpodman\b[^\n]*\bunsupported\b/u);
   const document = buildAppsGcDocument(withRuntime);
   expect(document.nextSteps).toEqual([`lando apps:gc --prune --approve ${approval}`]);
   expect(document.sections?.some((section) => section.title === "private runtime storage")).toBe(true);

@@ -5,7 +5,7 @@ import { ProviderId } from "@lando/sdk/schema";
 import { Effect } from "effect";
 import { builtInMeta } from "../built-in-command-meta";
 import { buildAppsGcDocument, renderPlainAppsGcReport } from "../commands/apps-gc";
-import { formatStorageBytes } from "../commands/apps-gc-rows";
+import { formatStorageBytes, runtimeOutcomeIncomplete } from "../commands/apps-gc-rows";
 import {
   APPS_LIST_STATUSES,
   AppsListResultSchema,
@@ -45,13 +45,6 @@ const runtimeStorageConfirmationLines = (report: AppsGcReport): readonly string[
       `Also removes ${anonymous} dangling anonymous volume${anonymous === 1 ? "" : "s"} and ${images} untagged image${images === 1 ? "" : "s"}${size} from ${row.provider}'s private runtime (${row.engine.endpoint}).${reportOnly}`,
     ];
   });
-
-const runtimeStorageIncomplete = (report: AppsGcReport): boolean =>
-  report.runtimeStorageOutcomes.some(
-    (row) =>
-      row.reason !== undefined ||
-      row.outcomes.some((outcome) => outcome.outcome === "changed" || outcome.outcome === "in-use"),
-  );
 
 export const appsGcConfirmation = (report: AppsGcReport, options: DestroyAppOptions): string => {
   const keptCopies = report.candidates.some((root) => !root.fileSyncCopiesRemovable);
@@ -151,7 +144,7 @@ export const appsGcSpec: LandoCommandSpec<AppsGcReport> = {
     (report.unmatchedApprovals.length > 0 ||
       report.unreadableJournals.length > 0 ||
       report.orphans.some((orphan) => orphan.outcome === "failed" || orphan.outcome === "retained") ||
-      runtimeStorageIncomplete(report) ||
+      report.runtimeStorageOutcomes.some(runtimeOutcomeIncomplete) ||
       report.roots.some(
         (root) => root.confirmed && (root.outcome === "failed" || root.outcome === "retained"),
       ))
