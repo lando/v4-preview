@@ -111,8 +111,7 @@ describe("apache ServiceType", () => {
       { kind: "internal", port: 80, protocol: "http", name: "web", primary: true },
     ]);
     expect(plan.healthcheck).toEqual({
-      kind: "command",
-      command: tcpProbe(80, 10).command,
+      kind: "tcp",
       target: { port: 80, transport: "tcp", names: [], primary: false },
       intervalSeconds: 10,
       timeoutSeconds: 5,
@@ -127,7 +126,7 @@ describe("apache ServiceType", () => {
     expect(plan.endpoints).toEqual([
       { kind: "internal", port: 8080, protocol: "http", name: "backend", primary: true },
     ]);
-    expect(plan.healthcheck?.kind).toBe("command");
+    expect(plan.healthcheck?.kind).toBe("tcp");
     expect(plan.healthcheck).toEqual(tcpProbe(8080, 10));
     expect(apacheDirectives(plan.command)).toContain("Listen 8080");
     expect(plan.environment).toMatchObject({

@@ -29,7 +29,7 @@ import {
   registerSqlLiteralCredentials,
 } from "./environment.ts";
 import { ensureExportDestination } from "./export-destination.ts";
-import { countCommand, dumpCompleteness } from "./families.ts";
+import { countCommand, dumpAdjuster, dumpCompleteness } from "./families.ts";
 import { confirmOrFail, publishTree } from "./progress.ts";
 import { waitForSqlDatabase } from "./readiness.ts";
 import { runPhysicalOperation, withPhysicalVolumeLock } from "./recovery.ts";
@@ -290,6 +290,7 @@ export const executeDbCommand = Effect.fn("Sql.executeDbCommand")(function* (
           stagingDir: deps.stagingDir,
           privateFileAccess: deps.privateFileAccess,
           completeness: dumpCompleteness(target.family),
+          adjuster: dumpAdjuster(target.family),
           ...(dump.stdio?._tag === "stdin" ? { stdin: dump.stdio.stream } : {}),
         })
       : undefined;
@@ -541,6 +542,9 @@ export const executeDbCommand = Effect.fn("Sql.executeDbCommand")(function* (
       ...(seedStatus === undefined ? {} : { seedStatus }),
       ...(transfer?.accelerated === undefined ? {} : { accelerated: transfer.accelerated }),
       ...(transfer?.sizeBytes === undefined ? {} : { sizeBytes: transfer.sizeBytes }),
+      ...(prepared === undefined || prepared.adjustments.length === 0
+        ? {}
+        : { dumpAdjustments: prepared.adjustments }),
     };
   }).pipe(Effect.provideService(SqlEnvironmentSession, session));
 }, withSqlRedaction);

@@ -33,6 +33,11 @@ test("scratch start reports the low-port warning before it applies, even when ap
       expect(warnings).toEqual([expect.stringContaining("declares container port 80 as www-data")]);
       expect(fixture.applied).toEqual([]);
     },
-    { web: { user: "www-data", endpoints: [{ kind: "internal", protocol: "http", port: 80 }] } },
+    {
+      web: {
+        processUser: { source: "user", user: "www-data" },
+        endpoints: [{ kind: "internal", protocol: "http", port: 80 }],
+      },
+    },
   );
 });

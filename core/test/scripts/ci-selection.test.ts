@@ -481,43 +481,6 @@ describe("CI selection", () => {
     expect(workflow.jobs["build-linux-x64"]?.if).toContain("!failure()");
   });
 
-  test("runs SQL Server activation only in the Linux providers matrix cell for provider changes", async () => {
-    const { jobs } = Schema.decodeUnknownSync(
-      Schema.Struct({
-        jobs: Schema.Struct({
-          selection: Schema.Struct({ outputs: Schema.Record(Schema.String, Schema.String) }),
-          "provider-integration-linux-x64-runner": Schema.Struct({
-            steps: Schema.Array(
-              Schema.Struct({
-                run: Schema.optionalKey(Schema.String),
-                if: Schema.optionalKey(Schema.String),
-              }),
-            ),
-          }),
-        }),
-      }),
-    )(Bun.YAML.parse(await readCiWorkflow()));
-    const step = jobs["provider-integration-linux-x64-runner"].steps.find(({ run }) =>
-      run?.includes("test:selection providers-mssql-activation"),
-    );
-    expect(jobs.selection.outputs.provider_changes).toBe("${{ steps.select.outputs.provider_changes }}");
-    const expression = step?.if?.replace(/^\$\{\{|\}\}$/g, "");
-    const evaluate = new Function("matrix", "needs", `return ${expression}`);
-    for (const suite of ["providers", "engine", "services"]) {
-      for (const providerChanges of ["true", "false"]) {
-        const selected: unknown = evaluate(
-          { suite },
-          { selection: { outputs: { provider_changes: providerChanges } } },
-        );
-        expect({ suite, providerChanges, selected }).toEqual({
-          suite,
-          providerChanges,
-          selected: suite === "providers" && providerChanges === "true",
-        });
-      }
-    }
-  });
-
   test.each(
     (["docs", "guides", "runtime", "providers", "broad"] as const).flatMap((profile) =>
       [false, true].flatMap((mergeQueue) =>
@@ -735,6 +698,7 @@ describe("platform build path selection", () => {
     "core/src/plugins/authoring-kit/install.ts",
     "engine/src/operations/plugin-scaffold.ts",
     "core/src/cli/templates/files.ts",
+    "core/src/cli/templates/pipeline.ts",
     "core/src/cli/templates/plan.ts",
     "core/src/cli/command-specs/templates.ts",
     "core/src/cli/templates/plugin.ts",

@@ -23,8 +23,9 @@ You can work offline without running `lando setup` or installing dependencies.
     </Step>
 
     The preview lists authored project files, including the SDK archive. It also
-    tells you that Lando materializes the offline kit in `node_modules/` after
-    writing those files, without listing individual dependency files.
+    tells you that Lando will materialize the offline kit in `node_modules/` after
+    writing those files, without listing individual dependency files. After
+    creation, the result reports that the kit was materialized.
     If the directory already contains files, choose a new or empty directory.
     If an earlier create was interrupted, retry with the same answers and Lando
     build. Lando resumes its recorded publication only when the existing files

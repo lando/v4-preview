@@ -112,12 +112,14 @@ describe("resolveProjectUser image renumbering", () => {
       resolveProjectUser(input({ identity: undefined, authored: "100:100", authoredUser: "100:100" })),
     ).toEqual({
       projectUser: { name: "1000", uid: 1000, gid: 1000 },
+      numericCreateSubstitution: { uid: 100, gid: 100 },
     });
   });
 
   test("a custom image's numeric user is renumbered implicitly", () => {
     expect(resolveProjectUser(input({ identity: undefined, authoredUser: "100:100" }))).toEqual({
       projectUser: { name: "1000", uid: 1000, gid: 1000 },
+      numericCreateSubstitution: { uid: 100, gid: 100 },
     });
   });
 

@@ -41,6 +41,7 @@ const featureContext = (config: Readonly<Record<string, unknown>> = {}) => {
     setArtifact() {},
     setUser() {},
     setWorkingDirectory() {},
+    setDocumentRoot() {},
   };
 
   return { ctx, env };

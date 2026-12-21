@@ -59,7 +59,7 @@ const created = yield* create("site_news", "--yes");
 expect(created.exitCode, created.stderr).toBe(0);
 const repeat = yield* create("site_news", "--yes");
 expect(repeat.exitCode).toBe(1);
-expect(JSON.parse(repeat.stdout).error._tag).toBe("TemplateConflictError");`} />
+expect(JSON.parse(repeat.stdout).error._tag).toBe("TemplateTargetError");`} />
       <Verify file="site_news/site_news.info.yml" expect={{ regex: "^name: 'site_news'" }} />
     </Step>
   </Scenario>

@@ -51,6 +51,17 @@ const COMMON_IMAGES = [
   "docker.io/valkey/valkey:8",
 ];
 
+// Images each provider-integration-linux-x64-runner matrix suite pulls on top of COMMON_IMAGES.
+export const PROVIDER_SUITE_IMAGES: ReadonlyMap<string, readonly string[]> = new Map([
+  ["providers", []],
+  ["core-live-2", []],
+  ["core-live-3", []],
+  ["engine", []],
+  ["engine-2", [`docker.io/library/${phpImageFor("8.3", "apache")}`]],
+  ["services", IDENTITY_IMAGES],
+  ["services-2", IDENTITY_IMAGES],
+]);
+
 const NIGHTLY_DATABASE_IMAGES = [
   "docker.io/library/mariadb:10.3",
   "docker.io/library/mysql:8.4",
@@ -170,9 +181,11 @@ const main = async (): Promise<void> => {
 
   const podmanImages: string[] = [];
   if (mode === "provider-matrix") {
-    if (suite === "services") podmanImages.push(...IDENTITY_IMAGES);
-    else if (suite === "engine") podmanImages.push(`docker.io/library/${phpImageFor("8.3", "apache")}`);
-    podmanImages.push(...COMMON_IMAGES);
+    const suiteImages = PROVIDER_SUITE_IMAGES.get(suite);
+    if (suiteImages === undefined) {
+      throw new Error(`Unknown provider-matrix suite: ${suite || "<none>"}; add it to PROVIDER_SUITE_IMAGES`);
+    }
+    podmanImages.push(...suiteImages, ...COMMON_IMAGES);
   } else {
     podmanImages.push(...COMMON_IMAGES);
     if (mode === "nightly-guides") podmanImages.push(...NIGHTLY_DATABASE_IMAGES);

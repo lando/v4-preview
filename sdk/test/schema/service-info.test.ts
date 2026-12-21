@@ -302,3 +302,28 @@ test.each([
   // Given / When / Then
   expect(() => Schema.decodeUnknownSync(StartedService)(input)).toThrow();
 });
+
+test.each([
+  { source: "project-user", user: "www-data" },
+  { source: "user", user: "root" },
+  { source: "image" },
+] as const)("round trips the planned main process identity %j", (processUser) => {
+  const input = { ...service, processUser };
+  expect(Schema.encodeSync(ServiceInfo)(Schema.decodeUnknownSync(ServiceInfo)(input))).toEqual(input);
+});
+
+test.each([{ source: "project-user" }, { source: "user" }, { source: "unknown", user: "root" }])(
+  "rejects incomplete or unknown main process identity %j",
+  (processUser) => {
+    expect(() => Schema.decodeUnknownSync(ServiceInfo)({ ...service, processUser })).toThrow();
+  },
+);
+
+test("rejects a user on an image-default main process identity", () => {
+  expect(() =>
+    Schema.decodeUnknownSync(ServiceInfo)(
+      { ...service, processUser: { source: "image", user: "root" } },
+      { onExcessProperty: "error" },
+    ),
+  ).toThrow();
+});

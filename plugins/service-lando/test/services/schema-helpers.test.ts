@@ -10,6 +10,7 @@ const validPlanInput = {
   provider: ProviderId.make("lando"),
   artifact: { kind: "ref", ref: "httpd:2.4-alpine" },
   environment: {},
+  processUser: { source: "image" as const },
   workingDirectory: PortablePath.make("/app"),
   mounts: [
     {

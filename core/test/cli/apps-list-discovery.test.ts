@@ -87,6 +87,7 @@ const makeServicePlan = (name: string, provider: string) => ({
   provider,
   artifact: { kind: "ref", ref: "nginx:alpine" },
   environment: {},
+  processUser: { source: "image" as const },
   mounts: [],
   endpoints: [],
   routes: [],

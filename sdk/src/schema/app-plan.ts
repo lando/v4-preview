@@ -39,6 +39,7 @@ import {
   ProviderExtensionConfig,
   ProviderId,
   ServiceName,
+  ServiceProcessUser,
   ServiceProjectUser,
 } from "./primitives.ts";
 import { ServiceDataVersion } from "./service-data-version.ts";
@@ -115,7 +116,14 @@ const ServicePlanFields = {
       "Lando's holding process runs in place of the service's entrypoint and command for this activation; set only by activation, never by a Landofile.",
   }),
   environment: Environment,
-  user: Schema.optionalKey(Schema.String),
+  user: Schema.optionalKey(Schema.String).annotate({
+    description:
+      "Composed build and process-user input; the final image USER and build key read it, while create-time identity reads processUser.",
+  }),
+  processUser: ServiceProcessUser.annotate({
+    description:
+      "Resolved main-process identity every runtime consumer reads: container creation, volume-root initialization, probes, low-port warnings, and `lando info`.",
+  }),
   projectUser: Schema.optionalKey(ServiceProjectUser).annotate({
     description:
       "Realized in-container identity whose files belong to the host user; only a provider that can map one id to the host user sets it. Execution identity reads only this field.",
@@ -128,6 +136,10 @@ const ServicePlanFields = {
     description: "Resolved home status, always set by the planner; optional for hand-built plans.",
   }),
   workingDirectory: Schema.optionalKey(PortablePath),
+  documentRoot: Schema.optionalKey(PortablePath).annotate({
+    description:
+      "Resolved directory the service serves files from; host mount preparation creates a missing document root below the app mount.",
+  }),
   mounts: Schema.Array(MountPlan).annotate({
     description:
       "Every container mount, sorted shallow to deep with unique targets; the app-source bind has role app.",

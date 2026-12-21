@@ -29,6 +29,7 @@ const service = (name: string, projectUser?: ServicePlan["projectUser"]): Servic
     type: "php:8.3",
     provider: ProviderId.make("lando"),
     environment: {},
+    processUser: { source: "image" },
     ...(projectUser === undefined ? {} : { projectUser }),
     mounts: [],
     endpoints: [],

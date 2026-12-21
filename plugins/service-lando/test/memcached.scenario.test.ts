@@ -212,7 +212,7 @@ describe("memcached service type — scenario: Memcached + lando memcached-tool 
       { kind: "internal", port: 11211, protocol: "tcp", name: "cache", primary: true },
     ]);
     expect(cache.mounts.filter((mount) => mount.type === "volume")).toEqual([]);
-    expect(cache.healthcheck?.kind).toBe("command");
+    expect(cache.healthcheck?.kind).toBe("tcp");
     expect(cache.healthcheck).toEqual(tcpProbe(11211, 30));
     expect(cache.environment.LANDO_SERVICE_TYPE).toBe("memcached");
   });

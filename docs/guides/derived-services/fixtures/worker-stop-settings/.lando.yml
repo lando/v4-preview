@@ -1,0 +1,12 @@
+name: worker-stop-settings
+primary: web
+services:
+  web:
+    type: "node:22"
+    endpoints: []
+    stop_signal: SIGINT
+    stop_grace_period: 5s
+  worker:
+    from: web
+    command: [node, worker.js]
+    stop_grace_period: 30s

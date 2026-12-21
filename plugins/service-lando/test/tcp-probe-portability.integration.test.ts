@@ -1,5 +1,13 @@
-import { expect, test } from "bun:test";
+import { afterAll, beforeAll, expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { containerHelperDirectory } from "@lando/container-runtime/container-helper";
+import { resolveContainerHelper } from "@lando/container-runtime/container-helper/assets";
+import { compileServiceProbe } from "@lando/container-runtime/service-probe";
+import { ServiceName, landoNetworkingPlan } from "@lando/sdk/schema";
+import { Effect, Result } from "effect";
 import { tcpProbe } from "../src/services/_tcp-probe.ts";
 import { SUPPORTED_PHP_VERSIONS, phpImageFor } from "../src/services/default-images.ts";
 import { TOMCAT_CATALOG } from "../src/services/generated/tomcat-catalog.ts";
@@ -26,17 +34,36 @@ const images = [
     port: 80,
     command: ["caddy", "file-server", "--listen", ":80", "--root", "/srv"],
   },
+  { image: "traefik/whoami:v1.10", port: 80, command: [], minimal: true },
 ] as const;
 
-test.skipIf(process.env.LANDO_TEST_PODMAN_SOCKET === undefined).each(images)(
+const socket = process.env.LANDO_TEST_PODMAN_SOCKET;
+const helperTarget = { os: "linux", arch: process.arch === "arm64" ? "arm64" : "x64" } as const;
+let helper: { readonly root: string; readonly directory: string } | undefined;
+
+beforeAll(async () => {
+  if (socket === undefined) return;
+  const root = await mkdtemp(join(tmpdir(), "lando-tcp-helper-"));
+  const artifact = await Effect.runPromise(
+    resolveContainerHelper(helperTarget, { standalone: false, env: process.env, cacheRoot: root }),
+  );
+  helper = { root, directory: containerHelperDirectory(artifact) };
+});
+
+afterAll(async () => {
+  if (helper !== undefined) await rm(helper.root, { recursive: true, force: true });
+});
+
+test.skipIf(socket === undefined).each(images)(
   "TCP probe is portable on $image:$port",
-  async ({ image, port, command }) => {
+  async ({ image, port, command, ...rest }) => {
     // Given: the catalog image's default daemon on its own non-loopback container IP.
-    const socket = process.env.LANDO_TEST_PODMAN_SOCKET;
     const binary = Bun.which("podman");
     if (socket === undefined || binary === null)
       throw new Error("Live portability needs the Podman socket and CLI on PATH");
-    const name = `lando-tcp-portability-${randomUUID()}`;
+    if (helper === undefined) throw new Error("Missing resolved container helper");
+    const name = `tcp-portability-${randomUUID().slice(0, 8)}`;
+    const serviceName = name;
     const run = async (args: readonly string[]) => {
       const child = Bun.spawn([binary, "--url", `unix://${socket}`, ...args], {
         stdout: "pipe",
@@ -49,51 +76,66 @@ test.skipIf(process.env.LANDO_TEST_PODMAN_SOCKET === undefined).each(images)(
       ]);
       return { exit, stdout, stderr };
     };
-    const launched = await run(["run", "-d", "--network", "podman", "--name", name, image, ...command]);
+    const launched = await run([
+      "run",
+      "-d",
+      "--network",
+      "podman",
+      "--name",
+      name,
+      "--volume",
+      `${helper.directory}:/run/lando/helper:ro`,
+      image,
+      ...command,
+    ]);
     try {
       expect(launched.exit, launched.stderr).toBe(0);
-      const inspected = await run([
-        "inspect",
-        "--format",
-        "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}",
-        name,
-      ]);
-      expect(inspected.exit, inspected.stderr).toBe(0);
-      const host = inspected.stdout.trim();
-      expect(host).not.toBe("");
-      expect(host).not.toMatch(/^127\./);
-      const tools = await run([
-        "exec",
-        name,
-        "sh",
-        "-c",
-        "for tool in bash nc timeout; do command -v $tool || :; done",
-      ]);
-      expect(tools.exit, tools.stderr).toBe(0);
+      const plan = {
+        slug: "tcp-portability",
+        networking: landoNetworkingPlan({
+          slug: "tcp-portability",
+          serviceNames: [serviceName],
+          sharedCrossAppNetwork: false,
+          perAppBridge: true,
+        }),
+      };
+      const service = { name: ServiceName.make(serviceName), endpoints: [] };
       const probe = tcpProbe(port, 10);
+      const compiled = Result.getOrThrow(compileServiceProbe(probe, plan, service));
+      if (compiled === undefined) throw new Error("Missing compiled probe argv");
       let observed = { exit: 1, stdout: "", stderr: "daemon has not started" };
-      // When: the exact generated argv dials that IP, not loopback, after startup.
+      // When: the exact compiled helper argv dials that service name, not loopback, after startup.
       for (let attempt = 0; attempt < 60; attempt++) {
-        observed = await run([
-          "exec",
-          "--env",
-          `LANDO_PROBE_HOST=${host}`,
-          "--env",
-          `LANDO_PROBE_PORT=${port}`,
-          name,
-          ...probe.command,
-        ]);
+        observed = await run(["exec", name, ...compiled]);
         if (observed.exit === 0) break;
         await Bun.sleep(1000);
       }
-      // Then: accepting a connection on the non-loopback IP proves the default bind is reachable.
+      // Then: accepting a connection on the service network alias proves the helper path works.
       expect(observed.exit, `${image}: ${observed.stderr}`).toBe(0);
+      let tools: ReadonlyArray<string>;
+      if ("minimal" in rest && rest.minimal) {
+        tools = [];
+        for (const tool of ["sh", "bash", "nc"]) {
+          const absent = await run(["exec", name, tool, "-c", "exit 0"]);
+          expect(absent.exit, `${image} must not ship ${tool}: ${absent.stderr}`).not.toBe(0);
+        }
+      } else {
+        const found = await run([
+          "exec",
+          name,
+          "sh",
+          "-c",
+          "for tool in bash nc timeout; do command -v $tool || :; done",
+        ]);
+        expect(found.exit, found.stderr).toBe(0);
+        tools = found.stdout.trim().split("\n").filter(Boolean);
+      }
       console.log(
         JSON.stringify({
           image,
-          host,
+          service: serviceName,
           port,
-          tools: tools.stdout.trim().split("\n"),
+          tools,
           probeExit: observed.exit,
           nonLoopback: true,
         }),

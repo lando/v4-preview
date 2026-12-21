@@ -111,6 +111,7 @@ describe("runServiceCompositionContract", () => {
             provider: input.placement?.provider ?? ProviderId.make("test"),
             artifact: { kind: "ref", ref: "alpine:3.20" },
             environment: {},
+            processUser: { source: "image" },
             mounts: [],
             endpoints: [{ kind: "internal", port: 8080, protocol: "tcp", name: input.name }],
             routes: [],

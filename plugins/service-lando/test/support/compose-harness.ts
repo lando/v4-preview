@@ -19,6 +19,7 @@ import type {
   ServiceTypeHostFacts,
   ServiceTypeProjectFileInput,
 } from "@lando/sdk/services";
+import { makeServicePlanFixture } from "@lando/sdk/test";
 import { Effect } from "effect";
 import { appNameFor } from "../../src/app-name.ts";
 import { serviceFeatures } from "../../src/features/index.ts";
@@ -125,7 +126,7 @@ export const composeServicePlan = async (args: ComposeServicePlanArgs): Promise<
 
   if (resolution.connection !== undefined)
     assertConnectionProjections(resolution.connection, rawPlan.environment);
-  if (args.applyAuthoredWrappers === false) return rawPlan;
+  if (args.applyAuthoredWrappers === false) return makeServicePlanFixture(rawPlan);
   const appMountError = validateAuthoredAppMount(args.service, args.appRoot, serviceName);
   if (appMountError !== undefined) throw appMountError;
   const planned = prepareServiceMounts({
@@ -135,8 +136,10 @@ export const composeServicePlan = async (args: ComposeServicePlanArgs): Promise<
     storage: args.service.storage,
   });
   if (planned instanceof Error) throw planned;
-  return applyAuthoredHealthcheck(
-    { ...planned.servicePlan, mounts: orderMounts(planned.servicePlan.mounts) },
-    args.service,
+  return makeServicePlanFixture(
+    applyAuthoredHealthcheck(
+      { ...planned.servicePlan, mounts: orderMounts(planned.servicePlan.mounts) },
+      args.service,
+    ),
   );
 };

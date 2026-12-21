@@ -6,6 +6,7 @@ import { composeService } from "@lando/engine/services/feature";
 
 import { PortablePath, ProviderId, ServiceName, type ServicePlan } from "@lando/sdk/schema";
 import type { ServiceFeatureDefinition } from "@lando/sdk/services";
+import { makeServicePlanFixture } from "@lando/sdk/test";
 import { Cause, Effect, Option, Schema } from "effect";
 import { serviceFeatures } from "../src/features/index.ts";
 
@@ -68,7 +69,10 @@ const composeSecurityPlan = (
   config: Readonly<Record<string, unknown>> = {},
   serviceType = "node:22",
   environment: Readonly<Record<string, string>> = {},
-): Promise<ServicePlan> => Effect.runPromise(composeSecurity(config, serviceType, environment));
+): Promise<ServicePlan> =>
+  Effect.runPromise(
+    composeSecurity(config, serviceType, environment).pipe(Effect.map(makeServicePlanFixture)),
+  );
 
 const buildStepsFor = (plan: ServicePlan) =>
   Schema.decodeUnknownSync(FeatureExtension)(plan.extensions["@lando/core/service-features"]).buildSteps ??

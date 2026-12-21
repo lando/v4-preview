@@ -9,6 +9,13 @@ export const DbCommandStep = Schema.Struct({
 });
 export type DbCommandStep = typeof DbCommandStep.Type;
 
+/** A change Lando made to a dump's plaintext on its way to the client, with how often it applied. */
+export const DumpAdjustment = Schema.Struct({
+  kind: Schema.Literals(["sandbox-line", "definer", "replication"]),
+  count: Schema.Int.check(Schema.isGreaterThan(0)),
+});
+export type DumpAdjustment = typeof DumpAdjustment.Type;
+
 export const DbCommandResult = Schema.Struct({
   service: Schema.String,
   family: Schema.optionalKey(Schema.String),
@@ -32,6 +39,7 @@ export const DbCommandResult = Schema.Struct({
   seedStatus: Schema.optionalKey(Schema.Literal("seeded")),
   accelerated: Schema.optionalKey(Schema.Boolean),
   sizeBytes: Schema.optionalKey(Schema.Number),
+  dumpAdjustments: Schema.optionalKey(Schema.Array(DumpAdjustment)),
   steps: Schema.Array(DbCommandStep),
 });
 export type DbCommandResult = typeof DbCommandResult.Type;

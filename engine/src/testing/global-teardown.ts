@@ -60,6 +60,7 @@ export const globalPlanAt = (root: AbsolutePath, readiness?: HealthcheckPlan): A
       artifact: { kind: "ref", ref: "ssh-agent:test" },
       ...(readiness === undefined ? {} : { readiness }),
       environment: {},
+      processUser: { source: "image" },
       mounts: [],
       endpoints: [],
       routes: [],

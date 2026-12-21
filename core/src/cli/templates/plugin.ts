@@ -5,7 +5,7 @@ import { PLUGIN_SCAFFOLD_VARIANTS, planPluginScaffold } from "@lando/engine/oper
 import type { BatchCheckpoint, BatchJournal } from "@lando/managed-file/batch";
 import { type TemplateScopes, invalidManifest } from "@lando/scaffold/template";
 import { mapFailures, orDieWithRole } from "@lando/sdk/command-result";
-import { PluginAuthoringError, causeMessage } from "@lando/sdk/errors";
+import { PluginAuthoringError, TemplateConflictError, causeMessage } from "@lando/sdk/errors";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect, Schema } from "effect";
 import {
@@ -21,7 +21,6 @@ import { readTarballSdkIdentity } from "../../plugins/authoring-kit/sdk-package"
 import { authoringEvidence, measureAuthoring } from "./authoring-evidence";
 import {
   type Output,
-  TemplateConflictError,
   checkDestination,
   checkOutput,
   checkOutputPath,

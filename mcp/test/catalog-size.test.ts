@@ -6,8 +6,9 @@ import { fileURLToPath } from "node:url";
 import { buildCommandResultEnvelope } from "@lando/sdk/command-result";
 import { LandofileValidationError } from "@lando/sdk/errors";
 import { createRedactor } from "@lando/sdk/secrets";
+import Ajv, { type ValidateFunction } from "ajv";
+import Ajv2020 from "ajv/dist/2020.js";
 import { Effect, Schema } from "effect";
-import { conforms } from "./schema-conformance";
 
 const response = Schema.decodeUnknownSync(
   Schema.Struct({
@@ -15,6 +16,24 @@ const response = Schema.decodeUnknownSync(
     result: Schema.JsonObject,
   }),
 );
+
+const schemaDrafts = [
+  ["Draft 7", Ajv],
+  ["2020-12", Ajv2020],
+] as const;
+
+test("compiles local schema references and rejects unresolved external references", () => {
+  const literal = { $ref: "https://fixture.invalid/schema" };
+  for (const [draft, Validator] of schemaDrafts) {
+    const validate = new Validator({ strict: true }).compile({
+      $defs: { literal: { const: literal, enum: [literal], examples: [literal] } },
+      $ref: "#/$defs/literal",
+    });
+    expect(validate(literal), draft).toBe(true);
+    expect(validate({ $ref: "different" }), draft).toBe(false);
+    expect(() => new Validator({ strict: true }).compile(literal), draft).toThrow(Ajv.MissingRefError);
+  }
+});
 
 test("keeps the real default tools/list within discovery budgets and accepts doctor envelopes", async () => {
   // Given
@@ -111,19 +130,16 @@ test("keeps the real default tools/list within discovery budgets and accepts doc
   for (const tool of tools) {
     expect(Buffer.byteLength(JSON.stringify(tool.outputSchema)), tool.name).toBeLessThan(9_000);
   }
-  const doctorSchema = tools.find((tool) => tool.name === "meta:doctor")?.outputSchema;
   const envelope = Schema.decodeUnknownSync(Schema.JsonObject)(doctor?.structuredContent);
   expect(envelope.ok).toBe(true);
   expect(envelope.result).toBeDefined();
-  expect(doctorSchema).toBeDefined();
-  if (doctorSchema === undefined) throw new TypeError("Missing doctor schema");
-  expect(conforms(doctorSchema, envelope)).toBe(true);
   const error = new LandofileValidationError({
     file: ".lando.yml",
     message: "Invalid input",
     remediation: "Fix input",
     issues: [{ path: ["services", "web"], message: "Unknown service" }],
   });
+  const outcomes = [envelope];
   for (const partial of [false, true]) {
     const encoded = await Effect.runPromise(
       buildCommandResultEnvelope({
@@ -139,8 +155,35 @@ test("keeps the real default tools/list within discovery budgets and accepts doc
         output: { chunks: [{ _tag: "stderr", chunk: "diagnostic tail" }], truncated: true },
       }),
     );
-    expect(conforms(doctorSchema, Schema.decodeUnknownSync(Schema.Json)(encoded))).toBe(true);
     expect(encoded.error?.issues).toEqual(error.issues);
+    expect(encoded.output?.truncated).toBe(true);
     if (partial) expect(encoded.result).toEqual(envelope.result);
+    outcomes.push(Schema.decodeUnknownSync(Schema.JsonObject)(encoded));
+  }
+
+  const { warnings: _warnings, ...missingWarnings } = envelope;
+  for (const [draft, Validator] of schemaDrafts) {
+    let validateDoctor: ValidateFunction | undefined;
+    for (const { name, outputSchema } of tools) {
+      try {
+        // Synchronous compilation with a fresh instance has no shared schemas or retrieval.
+        const validate = new Validator({ strict: true }).compile(outputSchema);
+        if (name === "meta:doctor") validateDoctor = validate;
+      } catch (cause) {
+        throw new Error(`${draft} could not compile the advertised schema for ${name}`, { cause });
+      }
+    }
+    if (validateDoctor === undefined) throw new TypeError("Missing doctor schema");
+    for (const outcome of outcomes) {
+      expect(validateDoctor(outcome), `${draft}: ${JSON.stringify(validateDoctor.errors)}`).toBe(true);
+    }
+    expect(validateDoctor(missingWarnings), draft).toBe(false);
+    expect(validateDoctor.errors).toContainEqual(
+      expect.objectContaining({ keyword: "required", params: { missingProperty: "warnings" } }),
+    );
+    expect(validateDoctor({ ...envelope, result: false }), draft).toBe(false);
+    expect(validateDoctor.errors).toContainEqual(
+      expect.objectContaining({ keyword: "type", instancePath: "/result" }),
+    );
   }
 }, 30_000);

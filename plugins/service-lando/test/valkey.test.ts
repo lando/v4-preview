@@ -72,8 +72,7 @@ describe("valkey ServiceType", () => {
     const plan = await planValkeyService({ type: "valkey" });
 
     expect(plan.healthcheck).toEqual({
-      kind: "command",
-      command: tcpProbe(6379, 30).command,
+      kind: "tcp",
       target: { port: 6379, transport: "tcp", names: [], primary: false },
       intervalSeconds: 10,
       timeoutSeconds: 5,
