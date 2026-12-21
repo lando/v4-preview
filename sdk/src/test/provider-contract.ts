@@ -159,6 +159,15 @@ export const runProviderContract = Effect.fnUntraced(function* (
     "dataRootResources capability is declared exactly when both members are present",
     provider.capabilities,
   );
+  const hasPrivateStorageReclaim =
+    provider.inspectReclaimableStorage !== undefined && provider.removeReclaimableStorage !== undefined;
+  yield* requireContract(
+    (provider.capabilities.privateStorageReclaim === true) === hasPrivateStorageReclaim &&
+      (provider.inspectReclaimableStorage !== undefined) ===
+        (provider.removeReclaimableStorage !== undefined),
+    "privateStorageReclaim capability is declared exactly when both members are present",
+    provider.capabilities,
+  );
   for (const key of REQUIRED_CAPABILITY_KEYS) {
     yield* requireContract(
       (provider.capabilities as Readonly<Record<string, unknown>>)[key] !== undefined,
@@ -510,6 +519,40 @@ export const runProviderContract = Effect.fnUntraced(function* (
             after,
           );
         }
+      }
+    }
+  }
+
+  if (provider.capabilities.privateStorageReclaim === true) {
+    const inspectReclaimableStorage = provider.inspectReclaimableStorage;
+    const removeReclaimableStorage = provider.removeReclaimableStorage;
+    if (inspectReclaimableStorage === undefined || removeReclaimableStorage === undefined) {
+      yield* requireContract(false, "privateStorageReclaim declares both members", provider.capabilities);
+    } else {
+      const inventory = yield* inspectReclaimableStorage({ detail: "summary", sizes: false }).pipe(
+        providerContractStep("inspectReclaimableStorage resolves for the contract fixture"),
+      );
+      yield* requireContract(
+        inventory.placement === "verified" || inventory.placement === "unverified",
+        "inspectReclaimableStorage returns a placement verdict",
+        inventory,
+      );
+      if (inventory.placement === "verified") {
+        yield* requireContract(
+          inventory.counts.anonymousVolume >= 0 &&
+            inventory.counts.danglingImage >= 0 &&
+            Array.isArray(inventory.reportOnlyVolumes),
+          "reclaimable storage inventory reports counts and report-only volumes",
+          inventory,
+        );
+        const removal = yield* removeReclaimableStorage([], inventory.engine).pipe(
+          providerContractStep("removeReclaimableStorage resolves for the contract fixture"),
+        );
+        yield* requireContract(
+          removal.placement === "verified" || removal.placement === "unverified",
+          "removeReclaimableStorage returns a placement verdict",
+          removal,
+        );
       }
     }
   }
