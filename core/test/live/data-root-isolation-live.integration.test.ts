@@ -468,9 +468,27 @@ describe.serial("two Lando data roots on one host", () => {
         expect(existsSync(first.data)).toBe(true);
       } finally {
         await spawnText([binary, "poweroff"], scratch, cliEnv(relocated), 300_000).catch(() => undefined);
-        await spawnText([binary, "uninstall", "--yes", "--purge"], scratch, cliEnv(relocated), 300_000).catch(
-          () => undefined,
-        );
+        // Purge refuses the relocated layout, so restore it first when the test stopped mid-way.
+        if (
+          existsSync(relocatedStorage) &&
+          lstatSync(runtimeStorage, { throwIfNoEntry: false })?.isSymbolicLink()
+        ) {
+          await unlink(runtimeStorage);
+          await rename(relocatedStorage, runtimeStorage);
+        }
+        if (existsSync(relocated.data)) {
+          const purge = await spawnText(
+            [binary, "uninstall", "--yes", "--purge"],
+            scratch,
+            cliEnv(relocated),
+            300_000,
+          );
+          if (purge.exitCode !== 0)
+            console.error(
+              `relocated-storage cleanup purge failed; ${scratch} kept:`,
+              purge.stderr || purge.stdout,
+            );
+        }
         // Only the app source remains once purge removed the data root and its Podman storage.
         if (!existsSync(relocated.data)) await rm(scratch, { recursive: true, force: true });
       }
