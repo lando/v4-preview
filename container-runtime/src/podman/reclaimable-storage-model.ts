@@ -10,6 +10,7 @@ import type {
 } from "../engine-api.ts";
 import { missingApi } from "../engine-errors.ts";
 import type { ImageSummary } from "../image-list.ts";
+import { SNAPSHOT_ID_LABEL, SNAPSHOT_STORE_LABEL, VOLUME_SNAPSHOT_LABEL } from "../labels.ts";
 
 export interface PodmanReclaimableInventory {
   readonly counts: {
@@ -35,6 +36,15 @@ export const DF_TIMEOUT = "10 seconds";
 export const bareImageId = (id: string): string => id.replace(/^sha256:/u, "");
 export const realTags = (tags: ReadonlyArray<string> | null | undefined): ReadonlyArray<string> =>
   (tags ?? []).filter((tag) => tag !== "<none>:<none>");
+const snapshotLabels = (labels: Readonly<Record<string, string>> | null | undefined): boolean =>
+  labels !== null &&
+  labels !== undefined &&
+  (labels[VOLUME_SNAPSHOT_LABEL] !== undefined ||
+    labels[SNAPSHOT_ID_LABEL] !== undefined ||
+    labels[SNAPSHOT_STORE_LABEL] !== undefined);
+export const isSnapshotImage = (row: {
+  readonly Labels?: Readonly<Record<string, string>> | null;
+}): boolean => snapshotLabels(row.Labels);
 
 const VolumeRowSchema = Schema.Struct({
   Name: Schema.NonEmptyString,
@@ -82,7 +92,10 @@ export const sendRequest = Effect.fnUntraced(function* (
   return yield* api.request(request);
 });
 
-export const buildImageChain = (rows: ReadonlyArray<ImageSummary>) => {
+export const buildImageChain = (
+  rows: ReadonlyArray<ImageSummary>,
+  protectedIds: ReadonlySet<string> = new Set(),
+) => {
   const byId = new Map<string, ImageSummary>();
   for (const row of rows) {
     const id = bareImageId(row.Id);
@@ -100,7 +113,7 @@ export const buildImageChain = (rows: ReadonlyArray<ImageSummary>) => {
   const chain = new Set<string>();
   let danglingCount = 0;
   for (const [id, row] of byId) {
-    if (row.Dangling !== true) continue;
+    if (row.Dangling !== true || protectedIds.has(id)) continue;
     chain.add(id);
     danglingCount += 1;
   }
@@ -108,7 +121,7 @@ export const buildImageChain = (rows: ReadonlyArray<ImageSummary>) => {
   while (changed) {
     changed = false;
     for (const [id, row] of byId) {
-      if (chain.has(id) || realTags(row.RepoTags).length > 0) continue;
+      if (chain.has(id) || protectedIds.has(id) || realTags(row.RepoTags).length > 0) continue;
       const dependents = children.get(id);
       if (dependents === undefined || dependents.size === 0) continue;
       if (![...dependents].every((child) => chain.has(child))) continue;

@@ -13,6 +13,7 @@ interface FakeImage {
   readonly Id: string;
   readonly ParentId?: string;
   readonly RepoTags?: readonly string[] | null;
+  readonly Labels?: Readonly<Record<string, string>>;
   readonly manifestListed?: boolean;
 }
 
@@ -58,6 +59,7 @@ const makeEngine = (
       Id: image.Id,
       ParentId: image.ParentId ?? "",
       RepoTags: image.RepoTags ?? [],
+      ...(image.Labels === undefined ? {} : { Labels: image.Labels }),
       ...(dangling(id) ? { Dangling: true } : {}),
     };
   };
@@ -110,7 +112,10 @@ const makeEngine = (
         return Effect.succeed(
           image === undefined
             ? json(404, { message: "no such image" })
-            : json(200, { RepoTags: options.inspectTags?.[id] ?? image.RepoTags ?? [] }),
+            : json(200, {
+                RepoTags: options.inspectTags?.[id] ?? image.RepoTags ?? [],
+                ...(image.Labels === undefined ? {} : { Labels: image.Labels }),
+              }),
         );
       }
       if (input.method === "DELETE" && url.pathname.startsWith("/images/")) {
@@ -337,4 +342,47 @@ test("volume removal re-inspects and reports in-use or changed volumes without d
   );
   expect(result).toEqual([{ kind: "anonymous-volume", id: "gone", outcome: "removed" }]);
   expect(removed.volumes.has("gone")).toBe(false);
+});
+
+test("snapshot-labeled images are excluded from inventory and refused at removal", async () => {
+  const engine = makeEngine({
+    volumes: [{ Name: "anon", Anonymous: true }],
+    images: [
+      { Id: "sha256:snapshot", RepoTags: null, Labels: { "dev.lando.volume-snapshot": "TRUE" } },
+      { Id: "sha256:plain", RepoTags: null },
+    ],
+  });
+  const summary = await Effect.runPromise(
+    inspectPodmanReclaimableStorage(engine.api, ctx, { detail: "summary", sizes: false }),
+  );
+  expect(summary.counts).toEqual({ anonymousVolume: 1, danglingImage: 1 });
+  const full = await Effect.runPromise(
+    inspectPodmanReclaimableStorage(engine.api, ctx, { detail: "full", sizes: false }),
+  );
+  expect(full.items).toEqual([
+    { kind: "anonymous-volume", id: "anon", name: "anon" },
+    { kind: "untagged-image", id: "plain", name: "plain" },
+  ]);
+  const outcomes = await Effect.runPromise(
+    removePodmanReclaimableStorage(engine.api, ctx, [
+      { kind: "untagged-image", id: "snapshot", name: "snapshot" },
+      { kind: "untagged-image", id: "plain", name: "plain" },
+    ]),
+  );
+  expect(outcomes).toEqual([
+    {
+      kind: "untagged-image",
+      id: "snapshot",
+      outcome: "changed",
+      reason: "A volume snapshot owns this image.",
+    },
+    { kind: "untagged-image", id: "plain", outcome: "removed" },
+  ]);
+  expect(engine.images.has("snapshot")).toBe(true);
+  expect(engine.images.has("plain")).toBe(false);
+  expect(
+    engine.requests.some(
+      (request) => request.method === "DELETE" && request.path.includes("/images/snapshot"),
+    ),
+  ).toBe(false);
 });

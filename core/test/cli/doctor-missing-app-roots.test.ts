@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { makeTestDataMover } from "@lando/data-mover/testing";
 import * as BunFileSystem from "@lando/engine/services/file-system";
 import { makeTestStateStore } from "@lando/engine/testing/state-store";
 import { makeLandoPaths } from "@lando/paths";
@@ -16,11 +17,13 @@ import {
   ServiceName,
 } from "@lando/sdk/schema";
 import {
+  DataMover,
   FileSystem,
   PathsService,
   type ProviderRuntimeSnapshot,
   RuntimeProviderRegistry,
   type RuntimeProviderShape,
+  StateStore,
 } from "@lando/sdk/services";
 import {
   TestRuntimeProvider,
@@ -90,23 +93,23 @@ const fsLayer = Layer.effect(
   FileSystem,
   Effect.map(FileSystem, (fs) => ({ ...fs, exists: () => Effect.succeed(false) })),
 ).pipe(Layer.provide(BunFileSystem.layer));
+const dataMoverLayer = Layer.succeed(DataMover, makeTestDataMover().service);
+const stateLayer = Layer.succeed(StateStore, makeTestStateStore().service);
+const runtimeBaseLayer = Layer.mergeAll(pathsLayer, dataMoverLayer, stateLayer);
+const baseLayer = Layer.mergeAll(fsLayer, runtimeBaseLayer);
 const run = (
   snapshots: ReadonlyArray<ProviderRuntimeSnapshot>,
   redact: (text: string) => string = (text) => text,
 ) =>
   Effect.runPromise(
     missingAppRootsDoctor(redact).pipe(
-      Effect.provide(
-        Layer.mergeAll(fsLayer, pathsLayer, Layer.succeed(RuntimeProviderRegistry, registry(snapshots))),
-      ),
+      Effect.provide(Layer.mergeAll(baseLayer, Layer.succeed(RuntimeProviderRegistry, registry(snapshots)))),
     ),
   );
 
 test("does not scan without a registry", async () => {
   expect(
-    await Effect.runPromise(
-      missingAppRootsDoctor((text) => text).pipe(Effect.provide(Layer.mergeAll(fsLayer, pathsLayer))),
-    ),
+    await Effect.runPromise(missingAppRootsDoctor((text) => text).pipe(Effect.provide(baseLayer))),
   ).toEqual([]);
 });
 
@@ -124,8 +127,7 @@ test("returns one redacted manual warning when app state cannot be read", async 
     missingAppRootsDoctor((text) => text.replaceAll("secret-path", "[redacted]")).pipe(
       Effect.provide(
         Layer.mergeAll(
-          fsLayer,
-          pathsLayer,
+          baseLayer,
           Layer.succeed(
             RuntimeProviderRegistry,
             makeTestRuntimeProviderRegistry({ base: registry([]), observeRuntime: Effect.fail(error) }),
@@ -168,7 +170,7 @@ test("does not observe the runtime without a filesystem", async () => {
           }),
         }),
       ),
-      Effect.provide(pathsLayer),
+      Effect.provide(runtimeBaseLayer),
     ),
   );
   expect(checks).toEqual([]);
@@ -301,6 +303,7 @@ test.each([false, true])(
           ),
           Effect.provide(store.layer),
           Effect.provide(pathsLayer),
+          Effect.provide(dataMoverLayer),
         );
       }).pipe(Effect.provide(BunFileSystem.layer)),
     );
@@ -352,9 +355,7 @@ const orphanRun = (
   });
   return Effect.runPromise(
     missingAppRootsDoctor(options.redact ?? ((text) => text)).pipe(
-      Effect.provide(
-        Layer.mergeAll(fsLayer, pathsLayer, Layer.succeed(RuntimeProviderRegistry, orphanRegistry)),
-      ),
+      Effect.provide(Layer.mergeAll(baseLayer, Layer.succeed(RuntimeProviderRegistry, orphanRegistry))),
     ),
   );
 };
@@ -486,9 +487,7 @@ const reclaimableRun = (
   });
   return Effect.runPromise(
     missingAppRootsDoctor((text) => text).pipe(
-      Effect.provide(
-        Layer.mergeAll(fsLayer, pathsLayer, Layer.succeed(RuntimeProviderRegistry, reclaimRegistry)),
-      ),
+      Effect.provide(Layer.mergeAll(baseLayer, Layer.succeed(RuntimeProviderRegistry, reclaimRegistry))),
     ),
   );
 };

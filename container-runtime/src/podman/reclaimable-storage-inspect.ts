@@ -16,6 +16,7 @@ import {
   bareImageId,
   buildImageChain,
   decodeBody,
+  isSnapshotImage,
   sendRequest,
 } from "./reclaimable-storage-model.ts";
 
@@ -109,13 +110,17 @@ export const inspectPodmanReclaimableStorage = Effect.fn("PodmanReclaimableStora
     .map((row) => row.Name);
   if (options.detail === "summary") {
     const images = yield* listImageSummaries(api, undefined, ctx, { dangling: true });
+    const danglingImage = images.filter((row) => !isSnapshotImage(row)).length;
     return {
-      counts: { anonymousVolume: anonymousVolumes.length, danglingImage: images.length },
+      counts: { anonymousVolume: anonymousVolumes.length, danglingImage },
       reportOnlyVolumes,
     };
   }
   const images = yield* listImageSummaries(api, undefined, ctx, { all: true });
-  const { chain, byId, danglingCount } = buildImageChain(images);
+  const protectedImages = new Set(
+    images.filter((row) => isSnapshotImage(row)).map((row) => bareImageId(row.Id)),
+  );
+  const { chain, byId, danglingCount } = buildImageChain(images, protectedImages);
   const sizes = options.sizes ? yield* diskUsage(api) : undefined;
   let sizesPartial = false;
   const items: ReclaimableStorageItem[] = [];

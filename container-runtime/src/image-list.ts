@@ -14,6 +14,7 @@ const Images = Schema.Array(
     Id: Schema.String,
     ParentId: Schema.optionalKey(Schema.NullOr(Schema.String)),
     RepoTags: Schema.optionalKey(Schema.NullOr(Schema.Array(Schema.String))),
+    Labels: Schema.optionalKey(Schema.NullOr(Schema.Record(Schema.String, Schema.String))),
     Dangling: Schema.optionalKey(Schema.Boolean),
   }),
 );

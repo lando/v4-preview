@@ -1,25 +1,79 @@
 import { expect, test } from "bun:test";
+import { makeTestDataMover } from "@lando/data-mover/testing";
 import { makeLandoPaths } from "@lando/paths";
-import { type EngineIdentity, ProviderId, type ReclaimableStorageItem } from "@lando/sdk/schema";
-import { PathsService, RuntimeProviderRegistry, type RuntimeProviderShape } from "@lando/sdk/services";
+import { ProviderUnavailableError } from "@lando/sdk/errors";
+import {
+  AbsolutePath,
+  AppId,
+  type DataRootResource,
+  type EngineIdentity,
+  ProviderId,
+  type ReclaimableStorageItem,
+  ServiceName,
+  type SnapshotInfo,
+  planAppIdentity,
+} from "@lando/sdk/schema";
+import {
+  DataMover,
+  PathsService,
+  RuntimeProviderRegistry,
+  type RuntimeProviderShape,
+  StateStore,
+} from "@lando/sdk/services";
 import { TestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
-import { Effect, Layer } from "effect";
+import { DateTime, Effect, Layer } from "effect";
 import { prepareAppsGc } from "../../src/operations/apps-gc.ts";
+import {
+  prepareReclaimableRuntimeStorage,
+  reclaimPreparedRuntimeStorage,
+  reclaimReclaimableRuntimeStorage,
+} from "../../src/operations/reclaimable-storage.ts";
+import {
+  type ArtifactBuildClaim,
+  type ArtifactBuildResult,
+  openArtifactBuildResults,
+} from "../../src/services/build-artifact-results.ts";
 import * as BunFileSystem from "../../src/services/file-system.ts";
 import { makeHarness } from "./start-progress-topology-support.ts";
 
 const providerId = ProviderId.make("lando");
 const engine: EngineIdentity = { fingerprint: "engine-fingerprint", endpoint: "/run/podman.sock" };
 
-const makeFixture = () => {
-  const harness = makeHarness();
-  const paths = makeLandoPaths({ userDataRoot: harness.userDataRoot, platform: "linux" });
+const makeFixture = (
+  options: {
+    readonly orphanRoot?: string;
+    readonly failRemovalOn?: string;
+    readonly dataMoverLayer?: Layer.Layer<DataMover>;
+    readonly onOrphanRemoval?: () => void;
+  } = {},
+) => {
+  const harness = makeHarness({
+    ...(options.dataMoverLayer === undefined ? {} : { dataMoverLayer: options.dataMoverLayer }),
+  });
+  const paths = makeLandoPaths({
+    userDataRoot: harness.userDataRoot,
+    userCacheRoot: `${harness.userDataRoot}/cache`,
+    userConfRoot: `${harness.userDataRoot}/config`,
+    systemPluginRoot: `${harness.userDataRoot}/system-plugins`,
+    platform: "linux",
+  });
   let reportOnlyVolumes: string[] = ["legacy-volume"];
   let items: ReclaimableStorageItem[] = [
     { kind: "anonymous-volume", id: "anon", name: "anon", sizeBytes: 1024 },
     { kind: "untagged-image", id: "leaf", name: "leaf", sizeBytes: 2048 },
   ];
   let inspectionCalls = 0;
+  const orphanResources: ReadonlyArray<DataRootResource> =
+    options.orphanRoot === undefined
+      ? []
+      : [
+          {
+            kind: "container",
+            id: "orphan-container",
+            name: "orphan-web",
+            dataRoot: options.orphanRoot,
+          },
+        ];
   const removals: Array<{
     readonly items: ReadonlyArray<ReclaimableStorageItem>;
     readonly expected: EngineIdentity;
@@ -31,23 +85,51 @@ const makeFixture = () => {
     capabilities: {
       ...TestRuntimeProvider.capabilities,
       privateStorageReclaim: true,
+      ...(options.orphanRoot === undefined ? {} : { dataRootResources: true }),
     },
-    inspectReclaimableStorage: (options) =>
+    ...(options.orphanRoot === undefined
+      ? {}
+      : {
+          listDataRootResources: Effect.succeed(orphanResources),
+          removeDataRootResource: (resource: DataRootResource) =>
+            Effect.sync(() => {
+              if (resource.id === "orphan-container") options.onOrphanRemoval?.();
+              return "removed" as const;
+            }),
+        }),
+    inspectReclaimableStorage: () =>
       Effect.sync(() => {
         inspectionCalls += 1;
         const anonymous = items.filter((item) => item.kind === "anonymous-volume").length;
-        const images = items.filter((item) => item.kind === "untagged-image").length;
+        const imageItems = items.filter((item) => item.kind === "untagged-image");
+        const parents = new Set(
+          imageItems.flatMap((item) => (item.parent === undefined ? [] : [item.parent])),
+        );
         return {
           placement: "verified" as const,
           engine,
-          counts: { anonymousVolume: anonymous, danglingImage: images },
+          counts: {
+            anonymousVolume: anonymous,
+            danglingImage: imageItems.filter((item) => !parents.has(item.id)).length,
+          },
           reportOnlyVolumes,
-          ...(options.detail === "full" ? { items: [...items] } : {}),
+          items: [...items],
         };
       }),
     removeReclaimableStorage: (requested, expected) =>
-      Effect.sync(() => {
+      Effect.gen(function* () {
         removals.push({ items: requested, expected });
+        const failed = requested.find((item) => item.id === options.failRemovalOn);
+        if (failed !== undefined) {
+          return yield* Effect.fail(
+            new ProviderUnavailableError({
+              providerId,
+              operation: "removeReclaimableStorage",
+              message: "forced runtime storage removal failure",
+              remediation: "Repair the provider and retry.",
+            }),
+          );
+        }
         items = items.filter(
           (item) => !requested.some((target) => target.kind === item.kind && target.id === item.id),
         );
@@ -81,15 +163,28 @@ const makeFixture = () => {
     Layer.succeed(RuntimeProviderRegistry, registry),
   );
   return {
+    harness,
     layer,
     removals,
     inspectionCalls: () => inspectionCalls,
+    items: () => items,
     setReportOnlyVolumes: (next: string[]) => {
       reportOnlyVolumes = next;
     },
     setItems: (next: ReclaimableStorageItem[]) => {
       items = next;
     },
+    setBuildIndex: (index: {
+      readonly results?: ReadonlyArray<ArtifactBuildResult>;
+      readonly claims?: ReadonlyArray<ArtifactBuildClaim>;
+    }) =>
+      Effect.runPromise(
+        Effect.gen(function* () {
+          const stateStore = yield* StateStore;
+          const bucket = yield* openArtifactBuildResults(stateStore);
+          yield* bucket.set({ results: [...(index.results ?? [])], claims: [...(index.claims ?? [])] });
+        }).pipe(Effect.provide(layer)),
+      ),
   };
 };
 
@@ -160,7 +255,8 @@ test("interactive prune removes the runtime storage row after acceptance", async
   const approval = row.approval;
   if (approval === undefined) throw new Error("Expected runtime storage approval");
   const result = await run(prepared.prune, fixture.layer);
-  expect(fixture.removals).toEqual([{ items: row.items, expected: engine }]);
+  expect(fixture.removals.map((removal) => removal.items[0])).toEqual([...row.items]);
+  expect(fixture.removals.every((removal) => removal.expected === engine)).toBe(true);
   expect(result.runtimeStorage).toEqual([]);
   expect(result.runtimeStorageOutcomes).toEqual([
     {
@@ -190,7 +286,10 @@ test("explicit approval removes that row and reports stale tokens as unmatched",
   expect(result.runtimeStorageOutcomes).toMatchObject([
     { provider: providerId, approval, outcomes: [{ id: "anon" }, { id: "leaf" }] },
   ]);
-  expect(fixture.removals).toHaveLength(1);
+  expect(fixture.removals.flatMap((removal) => removal.items).map((item) => item.id)).toEqual([
+    "anon",
+    "leaf",
+  ]);
 });
 
 test("changed inventory after confirmation removes nothing and reports the changed evidence", async () => {
@@ -254,4 +353,315 @@ test("a provider without the capability is reported as unsupported without inspe
     { provider: providerId, status: "skipped", reason: "unsupported" },
   ]);
   expect(inspections).toBe(0);
+});
+
+const claimedAt = DateTime.makeUnsafe("2026-11-14T00:00:00Z");
+const liveClaim = (artifactRef: string): ArtifactBuildClaim => ({
+  id: "claim-1",
+  providerId: String(providerId),
+  artifactRef,
+  pid: process.pid,
+  claimedAt,
+});
+const completeResult = (artifactRef: string, artifactDigest?: string): ArtifactBuildResult => ({
+  owner: "root-owner",
+  providerId: String(providerId),
+  phase: "artifact",
+  service: ServiceName.make("web"),
+  buildKey: "build-key",
+  artifactRef,
+  ...(artifactDigest === undefined ? {} : { artifactDigest }),
+  artifactOrigin: "build",
+  outcome: "complete",
+  durationMs: 1,
+  transcriptPath: AbsolutePath.make("/tmp/build.log"),
+  completedAt: claimedAt,
+});
+
+test("a live build claim hides untagged images from inventory and protects them from removal", async () => {
+  const fixture = makeFixture();
+  await fixture.setBuildIndex({ claims: [liveClaim("lando-build-protected")], results: [] });
+  const { report } = await run(prepareAppsGc(), fixture.layer);
+  expect(report.runtimeStorage[0]?.items).toEqual([
+    { kind: "anonymous-volume", id: "anon", name: "anon", sizeBytes: 1024 },
+  ]);
+  const approval = report.runtimeStorage[0]?.approval;
+  if (approval === undefined) throw new Error("Expected runtime storage approval");
+  const prepared = await run(
+    prepareAppsGc({}, { prune: true, approved: [approval], orphansConfirmed: false }),
+    fixture.layer,
+  );
+  const result = await run(prepared.prune, fixture.layer);
+  expect(fixture.items().map((item) => item.id)).toEqual(["leaf"]);
+  expect(fixture.removals.flatMap((removal) => removal.items).map((item) => item.id)).toEqual(["anon"]);
+  expect(result.runtimeStorageOutcomes).toEqual([
+    {
+      provider: providerId,
+      approval,
+      outcomes: [{ kind: "anonymous-volume", id: "anon", outcome: "removed" }],
+    },
+  ]);
+});
+
+test("a recorded build result digest protects its untagged image and parent chain", async () => {
+  const fixture = makeFixture();
+  fixture.setItems([
+    { kind: "anonymous-volume", id: "anon", name: "anon", sizeBytes: 1024 },
+    { kind: "untagged-image", id: "leaf", name: "leaf", parent: "parent", sizeBytes: 2048 },
+    { kind: "untagged-image", id: "parent", name: "parent" },
+  ]);
+  await fixture.setBuildIndex({
+    results: [completeResult("lando-build-old", "sha256:leaf")],
+    claims: [],
+  });
+  const { report } = await run(prepareAppsGc(), fixture.layer);
+  expect(report.runtimeStorage[0]?.items).toEqual([
+    { kind: "anonymous-volume", id: "anon", name: "anon", sizeBytes: 1024 },
+  ]);
+  expect(report.runtimeStorage[0]?.approval).toBeDefined();
+});
+
+test("a live claim appearing between approval and removal prevents image deletion", async () => {
+  const fixture = makeFixture();
+  const { report } = await run(prepareAppsGc(), fixture.layer);
+  const row = report.runtimeStorage[0];
+  if (row?.approval === undefined) throw new Error("Expected runtime storage row");
+  const observed = [{ providerId, runtimeObserved: true }];
+  const prepared = await run(prepareReclaimableRuntimeStorage({ approved: [row], observed }), fixture.layer);
+  await fixture.setBuildIndex({ claims: [liveClaim("lando-build-late")], results: [] });
+  const reclaimed = await run(reclaimPreparedRuntimeStorage(prepared), fixture.layer);
+  expect(fixture.items().map((item) => item.id)).toEqual(["leaf"]);
+  expect(fixture.removals.flatMap((removal) => removal.items).map((item) => item.id)).toEqual(["anon"]);
+  expect(reclaimed.entries[0]?.outcome?.outcomes).toEqual([
+    { kind: "anonymous-volume", id: "anon", outcome: "removed" },
+    {
+      kind: "untagged-image",
+      id: "leaf",
+      outcome: "changed",
+      reason: "An active build claim, recorded build result, or saved snapshot protects this image.",
+    },
+  ]);
+});
+
+test("a snapshot catalog digest protects its untagged image", async () => {
+  const snapshot: SnapshotInfo = {
+    owner: planAppIdentity({ root: AbsolutePath.make("/tmp/snapshot-app") }),
+    id: "snapshot-1",
+    store: { app: AppId.make("app"), store: "database" },
+    digest: "sha256:archive",
+    sizeBytes: 1,
+    createdAt: claimedAt,
+    native: {
+      provider: providerId,
+      id: "snapshot-1",
+      digest: "sha256:leaf",
+      sizeBytes: 2048,
+      format: "native",
+    },
+  };
+  const dataMover = {
+    ...makeTestDataMover().service,
+    listSnapshots: () => Effect.succeed([snapshot]),
+  };
+  const fixture = makeFixture({ dataMoverLayer: Layer.succeed(DataMover, dataMover) });
+  const { report } = await run(prepareAppsGc(), fixture.layer);
+  expect(report.runtimeStorage[0]?.items).toEqual([
+    { kind: "anonymous-volume", id: "anon", name: "anon", sizeBytes: 1024 },
+  ]);
+  const approval = report.runtimeStorage[0]?.approval;
+  if (approval === undefined) throw new Error("Expected runtime storage approval");
+  const prepared = await run(
+    prepareAppsGc({}, { prune: true, approved: [approval], orphansConfirmed: false }),
+    fixture.layer,
+  );
+  await run(prepared.prune, fixture.layer);
+  expect(fixture.items().map((item) => item.id)).toEqual(["leaf"]);
+});
+
+test("a hard removal failure after a successful delete keeps the completed outcome and row reason", async () => {
+  const fixture = makeFixture({ failRemovalOn: "leaf" });
+  const listed = await run(prepareAppsGc(), fixture.layer);
+  const approval = listed.report.runtimeStorage[0]?.approval;
+  if (approval === undefined) throw new Error("Expected runtime storage approval");
+  const prepared = await run(
+    prepareAppsGc({}, { prune: true, approved: [approval], orphansConfirmed: false }),
+    fixture.layer,
+  );
+  const result = await run(prepared.prune, fixture.layer);
+  expect(result.runtimeStorageOutcomes).toEqual([
+    {
+      provider: providerId,
+      approval,
+      outcomes: [{ kind: "anonymous-volume", id: "anon", outcome: "removed" }],
+      reason: "forced runtime storage removal failure",
+    },
+  ]);
+  expect(fixture.items().map((item) => item.id)).toEqual(["leaf"]);
+});
+
+test("orphan cleanup that adds a dangling volume leaves the approved items removable and the new item alone", async () => {
+  let fixture: ReturnType<typeof makeFixture>;
+  const base = makeFixture();
+  const orphanRoot = `${base.harness.userDataRoot}/missing-orphan-root`;
+  fixture = makeFixture({
+    orphanRoot,
+    onOrphanRemoval: () => {
+      fixture.setItems([
+        ...fixture.items(),
+        { kind: "anonymous-volume", id: "new-vol", name: "new-vol", sizeBytes: 512 },
+      ]);
+    },
+  });
+  const listed = await run(prepareAppsGc(), fixture.layer);
+  const runtime = listed.report.runtimeStorage[0];
+  const orphan = listed.report.orphanedDataRoots[0];
+  if (runtime?.approval === undefined || orphan === undefined) {
+    throw new Error("Expected runtime storage and orphaned data root rows");
+  }
+  const prepared = await run(
+    prepareAppsGc(
+      {},
+      {
+        prune: true,
+        approved: [runtime.approval, orphan.approval],
+        orphansConfirmed: false,
+      },
+    ),
+    fixture.layer,
+  );
+  const result = await run(prepared.prune, fixture.layer);
+  expect(result.orphans[0]?.outcome).toBe("reclaimed");
+  expect(result.runtimeStorageOutcomes).toEqual([
+    {
+      provider: providerId,
+      approval: runtime.approval,
+      outcomes: [
+        { kind: "anonymous-volume", id: "anon", outcome: "removed" },
+        { kind: "untagged-image", id: "leaf", outcome: "removed" },
+      ],
+    },
+  ]);
+  expect(fixture.items().map((item) => item.id)).toEqual(["new-vol"]);
+  expect(fixture.removals.flatMap((removal) => removal.items).map((item) => item.id)).toEqual([
+    "anon",
+    "leaf",
+  ]);
+});
+
+test("an unobserved provider without private storage capability is unsupported, not runtime-not-running", async () => {
+  const fixture = makeFixture();
+  const unmapped = makeTestRuntimeProviderRegistry({
+    list: Effect.succeed([providerId]),
+    select: () =>
+      Effect.succeed({
+        ...TestRuntimeProvider,
+        id: providerId,
+        engineIdentity: engine,
+        capabilities: { ...TestRuntimeProvider.capabilities },
+      }),
+    observeRuntime: Effect.succeed([
+      {
+        providerId,
+        runtimeObservation: { state: "unobserved" },
+        appliedPlans: [],
+        services: [],
+        volumes: [],
+      },
+    ]),
+  });
+  const layer = Layer.mergeAll(
+    fixture.harness.layer,
+    Layer.succeed(
+      PathsService,
+      makeLandoPaths({
+        userDataRoot: fixture.harness.userDataRoot,
+        userCacheRoot: `${fixture.harness.userDataRoot}/cache`,
+        userConfRoot: `${fixture.harness.userDataRoot}/config`,
+        systemPluginRoot: `${fixture.harness.userDataRoot}/system-plugins`,
+        platform: "linux",
+      }),
+    ),
+    BunFileSystem.layer,
+    Layer.succeed(RuntimeProviderRegistry, unmapped),
+  );
+  const { report } = await run(prepareAppsGc(), layer);
+  expect(report.runtimeStorageScans).toEqual([
+    { provider: providerId, status: "skipped", reason: "unsupported", endpoint: engine.endpoint },
+  ]);
+});
+
+test("an unobserved provider declaring private storage capability is runtime-not-running", async () => {
+  const fixture = makeFixture();
+  const declared = makeTestRuntimeProviderRegistry({
+    list: Effect.succeed([providerId]),
+    select: () =>
+      Effect.succeed({
+        ...TestRuntimeProvider,
+        id: providerId,
+        engineIdentity: engine,
+        capabilities: { ...TestRuntimeProvider.capabilities, privateStorageReclaim: true },
+        inspectReclaimableStorage: () =>
+          Effect.succeed({
+            placement: "verified" as const,
+            engine,
+            counts: { anonymousVolume: 0, danglingImage: 0 },
+            reportOnlyVolumes: [],
+            items: [],
+          }),
+        removeReclaimableStorage: () => Effect.die("must not remove"),
+      }),
+    observeRuntime: Effect.succeed([
+      {
+        providerId,
+        runtimeObservation: { state: "unobserved" },
+        appliedPlans: [],
+        services: [],
+        volumes: [],
+      },
+    ]),
+  });
+  const layer = Layer.mergeAll(
+    fixture.harness.layer,
+    Layer.succeed(
+      PathsService,
+      makeLandoPaths({
+        userDataRoot: fixture.harness.userDataRoot,
+        userCacheRoot: `${fixture.harness.userDataRoot}/cache`,
+        userConfRoot: `${fixture.harness.userDataRoot}/config`,
+        systemPluginRoot: `${fixture.harness.userDataRoot}/system-plugins`,
+        platform: "linux",
+      }),
+    ),
+    BunFileSystem.layer,
+    Layer.succeed(RuntimeProviderRegistry, declared),
+  );
+  const { report } = await run(prepareAppsGc(), layer);
+  expect(report.runtimeStorageScans).toEqual([
+    { provider: providerId, status: "skipped", reason: "runtime-not-running" },
+  ]);
+});
+
+test("the combined reclaim wrapper validates the approval and returns per-item outcomes", async () => {
+  const fixture = makeFixture();
+  const { report } = await run(prepareAppsGc(), fixture.layer);
+  const row = report.runtimeStorage[0];
+  if (row?.approval === undefined) throw new Error("Expected runtime storage row");
+  const result = await run(
+    reclaimReclaimableRuntimeStorage({
+      approved: [row],
+      observed: [{ providerId, runtimeObserved: true }],
+    }),
+    fixture.layer,
+  );
+  expect(result.outcomes).toEqual([
+    {
+      provider: providerId,
+      approval: row.approval,
+      outcomes: [
+        { kind: "anonymous-volume", id: "anon", outcome: "removed" },
+        { kind: "untagged-image", id: "leaf", outcome: "removed" },
+      ],
+    },
+  ]);
+  expect(fixture.items()).toEqual([]);
 });

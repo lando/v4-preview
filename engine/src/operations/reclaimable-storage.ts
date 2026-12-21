@@ -5,11 +5,18 @@ import type {
   ReclaimableStorageInventory,
   ReclaimableStorageItem,
 } from "@lando/sdk/schema";
-import { RuntimeProviderRegistry } from "@lando/sdk/services";
+import { RuntimeProviderRegistry, type RuntimeProviderShape } from "@lando/sdk/services";
 import { Effect, Result } from "effect";
+import { withBuiltArtifactsLock } from "../services/build-artifact-lock.ts";
 import type { ObservedProviderScan } from "./orphaned-data-roots.ts";
+import {
+  type ReclaimableImageProtections,
+  protectedReclaimableImageIds,
+  readReclaimableImageProtections,
+} from "./reclaimable-storage-protection.ts";
 import type {
   ReclaimableStorageScan,
+  RuntimeStorageItemOutcome,
   RuntimeStorageOutcome,
   RuntimeStorageRow,
 } from "./reclaimable-storage-schema.ts";
@@ -23,6 +30,22 @@ interface ObservedReclaimableStorage {
   readonly engine: EngineIdentity;
   readonly inventory: VerifiedInventory;
 }
+
+interface FailureFields {
+  readonly errorTag: string;
+  readonly message: string;
+}
+
+const failureFields = (failure: unknown): FailureFields => {
+  if (typeof failure === "object" && failure !== null) {
+    const record = failure as Readonly<Record<string, unknown>>;
+    return {
+      errorTag: typeof record._tag === "string" ? record._tag : "UnknownError",
+      message: typeof record.message === "string" ? record.message : String(failure),
+    };
+  }
+  return { errorTag: "UnknownError", message: String(failure) };
+};
 
 const approveCommandOf = (approval: string): string => `lando apps:gc --prune --approve ${approval}`;
 
@@ -39,30 +62,72 @@ const runtimeApprovalOf = (input: {
   return `v1:${sha256Hex(key).slice(0, 32)}`;
 };
 
+const filterProtectedInventory = (
+  inventory: VerifiedInventory,
+  protections: ReclaimableImageProtections,
+): VerifiedInventory => {
+  const items = inventory.items;
+  if (items === undefined) {
+    return protections.liveBuildClaim || protections.imageIds.size > 0
+      ? { ...inventory, counts: { ...inventory.counts, danglingImage: 0 } }
+      : inventory;
+  }
+  const protectedIds = protectedReclaimableImageIds(items, protections);
+  const images = items.filter((item) => item.kind === "untagged-image");
+  const parents = new Set(images.flatMap((item) => (item.parent === undefined ? [] : [item.parent])));
+  const protectedDangling = images.filter(
+    (item) => !parents.has(item.id) && protectedIds.has(item.id),
+  ).length;
+  const kept = items.filter((item) => item.kind === "anonymous-volume" || !protectedIds.has(item.id));
+  return {
+    ...inventory,
+    counts: {
+      anonymousVolume: inventory.counts.anonymousVolume,
+      danglingImage: Math.max(0, inventory.counts.danglingImage - protectedDangling),
+    },
+    items: kept,
+  };
+};
+
+const inspectProviderStorage = Effect.fnUntraced(function* (
+  inspect: NonNullable<RuntimeProviderShape["inspectReclaimableStorage"]>,
+  options: { readonly sizes: boolean },
+) {
+  const locked = yield* Effect.result(
+    withBuiltArtifactsLock(
+      Effect.gen(function* () {
+        const inspected = yield* Effect.result(inspect({ detail: "full", sizes: options.sizes }));
+        if (Result.isFailure(inspected)) {
+          return { kind: "failed" as const, failure: failureFields(inspected.failure) };
+        }
+        if (inspected.success.placement === "unverified") {
+          return { kind: "unverified" as const, detail: inspected.success.detail };
+        }
+        const protections = yield* Effect.result(readReclaimableImageProtections());
+        if (Result.isFailure(protections)) {
+          return { kind: "failed" as const, failure: failureFields(protections.failure) };
+        }
+        return {
+          kind: "verified" as const,
+          inventory: filterProtectedInventory(inspected.success, protections.success),
+        };
+      }),
+    ),
+  );
+  return Result.isSuccess(locked)
+    ? locked.success
+    : { kind: "failed" as const, failure: failureFields(locked.failure) };
+});
+
 const observeReclaimableStorage = Effect.fnUntraced(function* (
   observed: ReadonlyArray<ObservedProviderScan>,
-  options: { readonly detail: "summary" | "full"; readonly sizes: boolean },
-): Effect.fn.Return<
-  {
-    readonly rows: ReadonlyArray<ObservedReclaimableStorage>;
-    readonly scans: ReadonlyArray<ReclaimableStorageScan>;
-  },
-  never,
-  RuntimeProviderRegistry
-> {
+  options: { readonly sizes: boolean },
+) {
   const registry = yield* RuntimeProviderRegistry;
   const rows: ObservedReclaimableStorage[] = [];
   const scans: ReclaimableStorageScan[] = [];
   for (const entry of observed) {
     const provider = entry.providerId;
-    if (!entry.runtimeObserved) {
-      scans.push({
-        provider,
-        status: "skipped",
-        reason: entry.errorTag === undefined ? "runtime-not-running" : "observation-failed",
-      });
-      continue;
-    }
     const selected = yield* Effect.result(registry.select(provider));
     if (Result.isFailure(selected)) {
       scans.push({
@@ -88,30 +153,36 @@ const observeReclaimableStorage = Effect.fnUntraced(function* (
       });
       continue;
     }
-    const inspected = yield* Effect.result(runtime.inspectReclaimableStorage(options));
-    if (Result.isFailure(inspected)) {
+    if (!entry.runtimeObserved) {
+      scans.push({
+        provider,
+        status: "skipped",
+        reason: entry.errorTag === undefined ? "runtime-not-running" : "observation-failed",
+      });
+      continue;
+    }
+    const result = yield* inspectProviderStorage(runtime.inspectReclaimableStorage, options);
+    if (result.kind === "failed") {
       scans.push({
         provider,
         status: "failed",
         ...(endpoint === undefined ? {} : { endpoint }),
-        errorTag: inspected.failure._tag,
-        message: inspected.failure.message,
+        ...result.failure,
       });
       continue;
     }
-    const inventory = inspected.success;
-    if (inventory.placement === "unverified") {
+    if (result.kind === "unverified") {
       scans.push({
         provider,
         status: "skipped",
         reason: "unverified",
         ...(endpoint === undefined ? {} : { endpoint }),
-        message: inventory.detail,
+        message: result.detail,
       });
       continue;
     }
-    rows.push({ provider, engine: inventory.engine, inventory });
-    scans.push({ provider, status: "scanned", endpoint: inventory.engine.endpoint });
+    rows.push({ provider, engine: result.inventory.engine, inventory: result.inventory });
+    scans.push({ provider, status: "scanned", endpoint: result.inventory.engine.endpoint });
   }
   return { rows, scans };
 });
@@ -119,10 +190,7 @@ const observeReclaimableStorage = Effect.fnUntraced(function* (
 export const scanReclaimableRuntimeStorage = Effect.fn("ReclaimableRuntimeStorage.scan")(function* (
   observed: ReadonlyArray<ObservedProviderScan>,
 ) {
-  const { rows: observedRows, scans } = yield* observeReclaimableStorage(observed, {
-    detail: "full",
-    sizes: true,
-  });
+  const { rows: observedRows, scans } = yield* observeReclaimableStorage(observed, { sizes: true });
   const rows: RuntimeStorageRow[] = observedRows.map(({ provider, engine, inventory }) => {
     const items = inventory.items ?? [];
     const totalBytes =
@@ -146,10 +214,7 @@ export const scanReclaimableRuntimeStorage = Effect.fn("ReclaimableRuntimeStorag
 export const inspectReclaimableRuntimeStorage = Effect.fn("ReclaimableRuntimeStorage.inspect")(function* (
   observed: ReadonlyArray<ObservedProviderScan>,
 ) {
-  const { rows: observedRows, scans } = yield* observeReclaimableStorage(observed, {
-    detail: "summary",
-    sizes: false,
-  });
+  const { rows: observedRows, scans } = yield* observeReclaimableStorage(observed, { sizes: false });
   return {
     rows: observedRows.map(({ provider, engine, inventory }) => ({
       provider,
@@ -161,15 +226,39 @@ export const inspectReclaimableRuntimeStorage = Effect.fn("ReclaimableRuntimeSto
   };
 });
 
-export const reclaimReclaimableRuntimeStorage = Effect.fn("ReclaimableRuntimeStorage.reclaim")(
+export interface PreparedRuntimeStorage {
+  readonly provider: ProviderId;
+  readonly approval: string;
+  readonly engine: EngineIdentity;
+  readonly items: ReadonlyArray<ReclaimableStorageItem>;
+}
+
+export interface PreparedRuntimeStorageEntry {
+  readonly row: RuntimeStorageRow;
+  readonly plan?: PreparedRuntimeStorage;
+  readonly outcome?: RuntimeStorageOutcome;
+}
+
+const outcomeOf = (
+  provider: ProviderId,
+  approval: string,
+  outcomes: ReadonlyArray<RuntimeStorageItemOutcome>,
+  reason?: string,
+): RuntimeStorageOutcome => ({
+  provider,
+  approval,
+  outcomes,
+  ...(reason === undefined ? {} : { reason }),
+});
+
+export const prepareReclaimableRuntimeStorage = Effect.fn("ReclaimableRuntimeStorage.prepare")(
   function* (input: {
     readonly approved: ReadonlyArray<RuntimeStorageRow>;
     readonly observed: ReadonlyArray<ObservedProviderScan>;
   }) {
-    if (input.approved.length === 0) return { outcomes: [] as RuntimeStorageOutcome[] };
+    if (input.approved.length === 0) return [];
     const fresh = yield* scanReclaimableRuntimeStorage(input.observed);
-    const registry = yield* RuntimeProviderRegistry;
-    const outcomes: RuntimeStorageOutcome[] = [];
+    const entries: PreparedRuntimeStorageEntry[] = [];
     for (const row of input.approved) {
       const approval = row.approval;
       if (approval === undefined) continue;
@@ -177,59 +266,176 @@ export const reclaimReclaimableRuntimeStorage = Effect.fn("ReclaimableRuntimeSto
         (candidate) => candidate.provider === row.provider && candidate.approval === approval,
       );
       if (freshRow === undefined || freshRow.approval === undefined || freshRow.items.length === 0) {
-        outcomes.push({
-          provider: row.provider,
-          approval,
-          outcomes: [],
-          reason: "Evidence changed after confirmation; run apps:gc again.",
+        entries.push({
+          row,
+          outcome: outcomeOf(
+            row.provider,
+            approval,
+            [],
+            "Evidence changed after confirmation; run apps:gc again.",
+          ),
         });
         continue;
       }
-      const selected = yield* Effect.result(registry.select(row.provider));
-      if (Result.isFailure(selected)) {
-        outcomes.push({
+      entries.push({
+        row,
+        plan: {
           provider: row.provider,
           approval,
-          outcomes: [],
-          reason: selected.failure.message,
-        });
-        continue;
-      }
-      const remove = selected.success.removeReclaimableStorage;
-      if (remove === undefined) {
-        outcomes.push({
-          provider: row.provider,
-          approval,
-          outcomes: [],
-          reason: "The provider no longer declares private runtime storage removal.",
-        });
-        continue;
-      }
-      const removal = yield* Effect.result(remove(freshRow.items, freshRow.engine));
-      if (Result.isFailure(removal)) {
-        outcomes.push({
-          provider: row.provider,
-          approval,
-          outcomes: [],
-          reason: removal.failure.message,
-        });
-        continue;
-      }
-      if (removal.success.placement === "unverified") {
-        outcomes.push({
-          provider: row.provider,
-          approval,
-          outcomes: [],
-          reason: removal.success.detail,
-        });
-        continue;
-      }
-      outcomes.push({
-        provider: row.provider,
-        approval,
-        outcomes: removal.success.outcomes,
+          engine: freshRow.engine,
+          items: freshRow.items,
+        },
       });
     }
-    return { outcomes };
+    return entries;
+  },
+);
+
+/** Order untagged image children before their parents so each single-item removal can proceed. */
+const removalOrder = (
+  items: ReadonlyArray<ReclaimableStorageItem>,
+): ReadonlyArray<ReclaimableStorageItem> => {
+  const volumes = items.filter((item) => item.kind === "anonymous-volume");
+  const images = items.filter((item) => item.kind === "untagged-image");
+  const ids = new Set(images.map((item) => item.id));
+  const children = new Map<string, Set<string>>();
+  for (const item of images) {
+    if (item.parent === undefined || !ids.has(item.parent)) continue;
+    const set = children.get(item.parent) ?? new Set<string>();
+    set.add(item.id);
+    children.set(item.parent, set);
+  }
+  const remaining = new Map<string, number>();
+  for (const item of images) remaining.set(item.id, children.get(item.id)?.size ?? 0);
+  const orderedIds: string[] = [];
+  let progress = true;
+  while (progress) {
+    progress = false;
+    for (const item of images) {
+      if (orderedIds.includes(item.id) || (remaining.get(item.id) ?? 0) > 0) continue;
+      orderedIds.push(item.id);
+      progress = true;
+      for (const [parent, dependents] of children) {
+        if (dependents.has(item.id)) remaining.set(parent, Math.max(0, (remaining.get(parent) ?? 1) - 1));
+      }
+    }
+  }
+  for (const item of images) if (!orderedIds.includes(item.id)) orderedIds.push(item.id);
+  const byId = new Map(images.map((item) => [item.id, item]));
+  return [
+    ...volumes,
+    ...orderedIds.flatMap((id) => {
+      const item = byId.get(id);
+      return item === undefined ? [] : [item];
+    }),
+  ];
+};
+
+const reclaimPreparedPlan = Effect.fnUntraced(function* (plan: PreparedRuntimeStorage) {
+  const locked = yield* Effect.result(
+    withBuiltArtifactsLock(
+      Effect.gen(function* () {
+        const registry = yield* RuntimeProviderRegistry;
+        const selected = yield* Effect.result(registry.select(plan.provider));
+        if (Result.isFailure(selected)) {
+          return outcomeOf(plan.provider, plan.approval, [], selected.failure.message);
+        }
+        const runtime = selected.success;
+        if (
+          runtime.capabilities.privateStorageReclaim !== true ||
+          runtime.removeReclaimableStorage === undefined
+        ) {
+          return outcomeOf(
+            plan.provider,
+            plan.approval,
+            [],
+            "The provider no longer declares private runtime storage removal.",
+          );
+        }
+        const protections = yield* Effect.result(readReclaimableImageProtections());
+        if (Result.isFailure(protections)) {
+          return outcomeOf(plan.provider, plan.approval, [], failureFields(protections.failure).message);
+        }
+        const protectedIds = protectedReclaimableImageIds(plan.items, protections.success);
+        const outcomes = new Map<string, RuntimeStorageItemOutcome>();
+        let failureReason: string | undefined;
+        for (const item of removalOrder(plan.items)) {
+          const key = `${item.kind}:${item.id}`;
+          if (item.kind === "untagged-image" && protectedIds.has(item.id)) {
+            outcomes.set(key, {
+              kind: item.kind,
+              id: item.id,
+              outcome: "changed",
+              reason: "An active build claim, recorded build result, or saved snapshot protects this image.",
+            });
+            continue;
+          }
+          const removal = yield* Effect.result(runtime.removeReclaimableStorage([item], plan.engine));
+          if (Result.isFailure(removal)) {
+            failureReason = removal.failure.message;
+            break;
+          }
+          if (removal.success.placement === "unverified") {
+            failureReason = removal.success.detail;
+            break;
+          }
+          const removed = removal.success.outcomes.find(
+            (outcome) => outcome.kind === item.kind && outcome.id === item.id,
+          );
+          outcomes.set(
+            key,
+            removed === undefined
+              ? {
+                  kind: item.kind,
+                  id: item.id,
+                  outcome: "changed",
+                  reason: "The provider returned no outcome for this item.",
+                }
+              : {
+                  kind: item.kind,
+                  id: item.id,
+                  outcome: removed.outcome,
+                  ...(removed.reason === undefined ? {} : { reason: removed.reason }),
+                },
+          );
+        }
+        const ordered = plan.items.flatMap((item) => {
+          const outcome = outcomes.get(`${item.kind}:${item.id}`);
+          return outcome === undefined ? [] : [outcome];
+        });
+        return outcomeOf(plan.provider, plan.approval, ordered, failureReason);
+      }),
+    ),
+  );
+  return Result.isSuccess(locked)
+    ? locked.success
+    : outcomeOf(plan.provider, plan.approval, [], failureFields(locked.failure).message);
+});
+
+export const reclaimPreparedRuntimeStorage = Effect.fn("ReclaimableRuntimeStorage.reclaimPrepared")(
+  function* (entries: ReadonlyArray<PreparedRuntimeStorageEntry>) {
+    const resolved: PreparedRuntimeStorageEntry[] = [];
+    for (const entry of entries) {
+      if (entry.plan === undefined || entry.outcome !== undefined) {
+        resolved.push(entry);
+        continue;
+      }
+      const outcome = yield* reclaimPreparedPlan(entry.plan);
+      resolved.push({ row: entry.row, outcome });
+    }
+    return { entries: resolved };
+  },
+);
+
+export const reclaimReclaimableRuntimeStorage = Effect.fn("ReclaimableRuntimeStorage.reclaim")(
+  function* (input: {
+    readonly approved: ReadonlyArray<RuntimeStorageRow>;
+    readonly observed: ReadonlyArray<ObservedProviderScan>;
+  }) {
+    const prepared = yield* prepareReclaimableRuntimeStorage(input);
+    const reclaimed = yield* reclaimPreparedRuntimeStorage(prepared);
+    return {
+      outcomes: reclaimed.entries.flatMap((entry) => (entry.outcome === undefined ? [] : [entry.outcome])),
+    };
   },
 );

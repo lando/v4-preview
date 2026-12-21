@@ -13,6 +13,7 @@ import {
   VolumeInspect,
   bareImageId,
   decodeBody,
+  isSnapshotImage,
   realTags,
   sendRequest,
 } from "./reclaimable-storage-model.ts";
@@ -121,9 +122,22 @@ const removeImages = Effect.fnUntraced(function* (
   const maxRounds = ids.length + 1;
   for (let round = 0; round < maxRounds && pending.size > 0; round += 1) {
     const rows = yield* listImageSummaries(api, undefined, ctx, { dangling: true });
-    const dangling = new Set(rows.map((row) => bareImageId(row.Id)));
+    const protectedImages = new Set(
+      rows.filter((row) => isSnapshotImage(row)).map((row) => bareImageId(row.Id)),
+    );
+    const dangling = new Set(rows.filter((row) => !isSnapshotImage(row)).map((row) => bareImageId(row.Id)));
     let removedThisRound = 0;
     for (const id of [...pending]) {
+      if (protectedImages.has(id)) {
+        outcomes.set(id, {
+          kind: "untagged-image",
+          id,
+          outcome: "changed",
+          reason: "A volume snapshot owns this image.",
+        });
+        pending.delete(id);
+        continue;
+      }
       if (!dangling.has(id)) continue;
       const inspected = yield* inspectImageTags(api, ctx, id);
       if (inspected === "absent") {

@@ -28,7 +28,8 @@ import {
   ReclaimableStorageScan,
   RuntimeStorageOutcome as RuntimeStorageOutcomeSchema,
   RuntimeStorageRow as RuntimeStorageRowSchema,
-  reclaimReclaimableRuntimeStorage,
+  prepareReclaimableRuntimeStorage,
+  reclaimPreparedRuntimeStorage,
   scanReclaimableRuntimeStorage,
 } from "./reclaimable-storage.ts";
 
@@ -161,6 +162,13 @@ const pruneAppsGc = Effect.fn("AppOperation.pruneAppsGc")(function* (
     )
       unmatched.add(token);
   }
+  const approvedRuntimeRows = confirmed.runtimeStorage.filter(
+    (row) => row.approval !== undefined && approvedTokens.has(row.approval),
+  );
+  const runtimePreparation =
+    approvedRuntimeRows.length === 0
+      ? []
+      : yield* prepareReclaimableRuntimeStorage({ approved: approvedRuntimeRows, observed });
   const pruneMissingRoots = intent.approved === undefined || options.yes === true;
   const sweep = pruneMissingRoots
     ? yield* sweepCompletedAcceleratedStarts(options.providerId)
@@ -384,13 +392,12 @@ const pruneAppsGc = Effect.fn("AppOperation.pruneAppsGc")(function* (
       resources: reclaimed.resources,
     });
   }
-  const approvedRuntimeRows = confirmed.runtimeStorage.filter(
-    (row) => row.approval !== undefined && approvedTokens.has(row.approval),
-  );
   const runtimeOutcomes =
-    approvedRuntimeRows.length === 0
+    runtimePreparation.length === 0
       ? []
-      : (yield* reclaimReclaimableRuntimeStorage({ approved: approvedRuntimeRows, observed })).outcomes;
+      : (yield* reclaimPreparedRuntimeStorage(runtimePreparation)).entries.flatMap((entry) =>
+          entry.outcome === undefined ? [] : [entry.outcome],
+        );
   return {
     ...confirmed,
     prune: true,
