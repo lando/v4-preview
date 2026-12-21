@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { compileTemplateSource } from "@lando/scaffold/template";
-import type { PromptSpec } from "@lando/sdk/schema";
+import type { PromptAnswer, PromptSpec } from "@lando/sdk/schema";
 import { InteractionService } from "@lando/sdk/services";
 import { Effect, Result } from "effect";
 import type { LoadedTemplate } from "../../src/cli/templates/files.ts";
@@ -101,7 +101,7 @@ values:
       ["module", { step, template: { kind: "bundled", source: child, directories: new Map() } }],
     ]),
   };
-  const resolve = (explicit: Record<string, string>) => {
+  const resolve = (explicit: Readonly<Record<string, PromptAnswer>>) => {
     const interaction = makeInteractionService();
     const prompts: PromptSpec[] = [];
     return Effect.runPromise(
@@ -175,6 +175,33 @@ test("mapped answers are validated in the child's lexical scope; only unmapped q
   expect(prompts.some(({ type }) => type === "editor")).toBe(false);
 });
 
+test("validates typed explicit answers without stringifying them", async () => {
+  const { resolve } = fixture();
+  const resolved = Result.getOrThrow(
+    (
+      await resolve({
+        project: "News Site",
+        count: 2,
+        "module.required": "Choice",
+      })
+    ).result,
+  );
+  expect(resolved.answers).toMatchObject({
+    project: "News Site",
+    count: 2,
+    "module.required": "Choice",
+  });
+  for (const invalid of [
+    { project: "News Site", count: true, "module.required": "Choice" },
+    { project: "News Site", count: 2, "module.required": ["Choice"] },
+  ]) {
+    const { result } = await resolve(invalid);
+    expect(Result.getOrThrow(Result.flip(result))).toMatchObject({
+      _tag: "PromptValidationError",
+    });
+  }
+});
+
 test("failure remediation distinguishes missing child input from invalid mapped input", async () => {
   const { resolve } = fixture();
   const missing = await resolve({ project: "News Site", count: "2" });
@@ -191,7 +218,7 @@ test("failure remediation distinguishes missing child input from invalid mapped 
   });
 });
 
-const promptCalls = (template: LoadedTemplate, explicit: Record<string, string>) => {
+const promptCalls = (template: LoadedTemplate, explicit: Readonly<Record<string, PromptAnswer>>) => {
   const interaction = makeInteractionService();
   const calls: string[][] = [];
   return Effect.runPromise(
