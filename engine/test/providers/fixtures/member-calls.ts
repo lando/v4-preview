@@ -35,6 +35,10 @@ export const memberCalls = {
       { kind: "container", id: "contract", name: "contract", dataRoot: plan.root },
       Effect.succeed(false),
     ),
+  inspectReclaimableStorage: (p) =>
+    required(p.inspectReclaimableStorage)({ detail: "summary", sizes: false }),
+  removeReclaimableStorage: (p) =>
+    required(p.removeReclaimableStorage)([], { fingerprint: "test", endpoint: "unix:///test.sock" }),
   planHostChanges: (p) => required(p.planHostChanges)({ force: false }),
   setup: (p) => p.setup({ force: false }),
   ensureReady: (p) => required(p.ensureReady),

@@ -5,6 +5,7 @@ import { ProviderId } from "@lando/sdk/schema";
 import { Effect } from "effect";
 import { builtInMeta } from "../built-in-command-meta";
 import { buildAppsGcDocument, renderPlainAppsGcReport } from "../commands/apps-gc";
+import { formatStorageBytes } from "../commands/apps-gc-rows";
 import {
   APPS_LIST_STATUSES,
   AppsListResultSchema,
@@ -26,6 +27,31 @@ import { uiDocumentResult } from "../renderer-boundary";
 import { requireConfirmation } from "../require-confirmation";
 import type { LandoCommandSpec } from "../spec/command-spec";
 import { booleanFlag, specFlagsOf, stringArrayFlag, stringFlag } from "../spec/input-coercion";
+
+const runtimeStorageConfirmationLines = (report: AppsGcReport): readonly string[] =>
+  report.runtimeStorage.flatMap((row) => {
+    if (row.items.length === 0) return [];
+    const anonymous = row.items.filter((item) => item.kind === "anonymous-volume").length;
+    const images = row.items.filter((item) => item.kind === "untagged-image").length;
+    const size =
+      row.totalBytes === undefined
+        ? ""
+        : ` (${row.sizesPartial === true ? "at least " : ""}${formatStorageBytes(row.totalBytes)})`;
+    const reportOnly =
+      row.reportOnlyVolumes.length === 0
+        ? ""
+        : ` Named volumes reported only are kept: ${row.reportOnlyVolumes.join(", ")}.`;
+    return [
+      `Also removes ${anonymous} dangling anonymous volume${anonymous === 1 ? "" : "s"} and ${images} untagged image${images === 1 ? "" : "s"}${size} from ${row.provider}'s private runtime (${row.engine.endpoint}).${reportOnly}`,
+    ];
+  });
+
+const runtimeStorageIncomplete = (report: AppsGcReport): boolean =>
+  report.runtimeStorageOutcomes.some(
+    (row) =>
+      row.reason !== undefined ||
+      row.outcomes.some((outcome) => outcome.outcome === "changed" || outcome.outcome === "in-use"),
+  );
 
 export const appsGcConfirmation = (report: AppsGcReport, options: DestroyAppOptions): string => {
   const keptCopies = report.candidates.some((root) => !root.fileSyncCopiesRemovable);
@@ -68,6 +94,7 @@ export const appsGcConfirmation = (report: AppsGcReport, options: DestroyAppOpti
       : [
           `Also removes ${report.orphanedDataRoots.reduce((total, row) => total + row.containers.length, 0)} container(s) and ${report.orphanedDataRoots.reduce((total, row) => total + row.networks.length, 0)} network(s) left by Lando data roots that no longer exist (${report.orphanedDataRoots.map((row) => row.dataRoot).join(", ")}), with those containers' anonymous volumes. Named volumes are kept. Lando cannot tell a deleted data root from one on an unmounted disk or one that belongs to another WSL distro, container, or machine sharing this engine.`,
         ]),
+    ...runtimeStorageConfirmationLines(report),
     `Snapshots are not inventoried here; ${options.purgeSnapshots ? "delete candidate roots' snapshots" : "keep snapshots"}.`,
     ...report.scans
       .filter((scan) => !scan.complete && (scan.recordedState || scan.errorTag !== undefined))
@@ -124,6 +151,7 @@ export const appsGcSpec: LandoCommandSpec<AppsGcReport> = {
     (report.unmatchedApprovals.length > 0 ||
       report.unreadableJournals.length > 0 ||
       report.orphans.some((orphan) => orphan.outcome === "failed" || orphan.outcome === "retained") ||
+      runtimeStorageIncomplete(report) ||
       report.roots.some(
         (root) => root.confirmed && (root.outcome === "failed" || root.outcome === "retained"),
       ))

@@ -7,7 +7,14 @@ import { makeTestStateStore } from "@lando/engine/testing/state-store";
 import { makeLandoPaths } from "@lando/paths";
 import { sha256Hex } from "@lando/sdk/digest";
 import { ProviderUnavailableError } from "@lando/sdk/errors";
-import { AbsolutePath, AppId, LANDO_DATA_ROOT_LABEL, ProviderId, ServiceName } from "@lando/sdk/schema";
+import {
+  AbsolutePath,
+  AppId,
+  LANDO_DATA_ROOT_LABEL,
+  ProviderId,
+  type ReclaimableStorageInventory,
+  ServiceName,
+} from "@lando/sdk/schema";
 import {
   FileSystem,
   PathsService,
@@ -430,4 +437,97 @@ test("reports no orphan findings when the scan finds no labeled resources", asyn
   expect(
     checks.filter((check) => check.name === "orphaned-data-root" || check.name === "orphaned-data-root-scan"),
   ).toEqual([]);
+});
+
+const reclaimableRun = (
+  options: {
+    readonly runtimeObserved?: boolean;
+    readonly inventory?: ReclaimableStorageInventory;
+    readonly onInspect?: () => void;
+  } = {},
+) => {
+  const base = makeTestRuntimeProvider();
+  const engineIdentity = { fingerprint: "fp", endpoint: "/run/podman.sock" };
+  const selected: RuntimeProviderShape = {
+    ...base,
+    id: providerId,
+    engineIdentity,
+    capabilities: { ...base.capabilities, privateStorageReclaim: true },
+    inspectReclaimableStorage: () =>
+      Effect.sync(() => {
+        options.onInspect?.();
+        return (
+          options.inventory ?? {
+            placement: "verified" as const,
+            engine: engineIdentity,
+            counts: { anonymousVolume: 2, danglingImage: 3 },
+            reportOnlyVolumes: ["legacy"],
+          }
+        );
+      }),
+    removeReclaimableStorage: () => Effect.die("doctor must not remove runtime storage"),
+  };
+  const snapshots: ReadonlyArray<ProviderRuntimeSnapshot> =
+    options.runtimeObserved === false
+      ? []
+      : [
+          {
+            providerId,
+            runtimeObservation: { state: "running" },
+            appliedPlans: [],
+            services: [],
+            volumes: [],
+          },
+        ];
+  const reclaimRegistry = makeTestRuntimeProviderRegistry({
+    list: Effect.succeed([providerId]),
+    observeRuntime: Effect.succeed(snapshots),
+    select: () => Effect.succeed(selected),
+  });
+  return Effect.runPromise(
+    missingAppRootsDoctor((text) => text).pipe(
+      Effect.provide(
+        Layer.mergeAll(fsLayer, pathsLayer, Layer.succeed(RuntimeProviderRegistry, reclaimRegistry)),
+      ),
+    ),
+  );
+};
+
+test("reports one reclaimable-runtime-storage warning from a summary inventory", async () => {
+  let inspections = 0;
+  const checks = await reclaimableRun({ onInspect: () => (inspections += 1) });
+  const reclaimable = checks.filter((check) => check.name === "reclaimable-runtime-storage");
+  expect(reclaimable).toHaveLength(1);
+  expect(reclaimable[0]).toMatchObject({
+    name: "reclaimable-runtime-storage",
+    subject: "test",
+    status: "warn",
+    severity: "warn",
+    recovery: "manual",
+    context: {
+      provider: "test",
+      endpoint: "/run/podman.sock",
+      anonymousVolumes: "2",
+      danglingImages: "3",
+      reportOnlyVolumes: ["legacy"],
+    },
+  });
+  expect(reclaimable[0]?.solutions[0]).toMatchObject({
+    kind: "manual",
+    command: "lando apps:gc",
+  });
+  expect(reclaimable[0]?.solutions[0]?.description).toContain(
+    "2 dangling anonymous volumes and 3 untagged images",
+  );
+  expect(inspections).toBe(1);
+});
+
+test("does not inspect private runtime storage when the runtime was not observed", async () => {
+  let inspections = 0;
+  const checks = await reclaimableRun({
+    runtimeObserved: false,
+    onInspect: () => (inspections += 1),
+  });
+  expect(inspections).toBe(0);
+  expect(checks.filter((check) => check.name === "reclaimable-runtime-storage")).toEqual([]);
 });

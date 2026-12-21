@@ -24,6 +24,13 @@ import {
   reclaimOrphanedRoot,
   scanOrphanedDataRoots,
 } from "./orphaned-data-roots.ts";
+import {
+  ReclaimableStorageScan,
+  RuntimeStorageOutcome as RuntimeStorageOutcomeSchema,
+  RuntimeStorageRow as RuntimeStorageRowSchema,
+  reclaimReclaimableRuntimeStorage,
+  scanReclaimableRuntimeStorage,
+} from "./reclaimable-storage.ts";
 
 const RootFailure = Schema.Struct({
   _tag: Schema.String,
@@ -48,6 +55,9 @@ export const AppsGcReport = Schema.Struct({
   orphanedDataRoots: Schema.Array(OrphanedDataRootSchema),
   orphanScans: Schema.Array(OrphanScanSchema),
   orphans: Schema.Array(OrphanOutcomeSchema),
+  runtimeStorage: Schema.Array(RuntimeStorageRowSchema),
+  runtimeStorageScans: Schema.Array(ReclaimableStorageScan),
+  runtimeStorageOutcomes: Schema.Array(RuntimeStorageOutcomeSchema),
   unmatchedApprovals: Schema.Array(Schema.String),
   builtImages: Schema.optionalKey(BuiltImageCleanup).annotate({
     description: "Aggregate built-image cleanup across pruned app roots.",
@@ -95,6 +105,7 @@ export const prepareAppsGc = Effect.fn("AppOperation.prepareAppsGc")(function* (
       : [];
   const scan = launched.some(Boolean) ? yield* scanRoots : reported;
   const orphanScan = yield* scanOrphanedDataRoots(scan.scans);
+  const runtimeStorageScan = yield* scanReclaimableRuntimeStorage(scan.scans);
   const report: AppsGcReport = {
     candidates: scan.candidates,
     scans: scan.scans,
@@ -105,6 +116,9 @@ export const prepareAppsGc = Effect.fn("AppOperation.prepareAppsGc")(function* (
     orphanedDataRoots: orphanScan.rows,
     orphanScans: orphanScan.scans,
     orphans: [],
+    runtimeStorage: runtimeStorageScan.rows,
+    runtimeStorageScans: runtimeStorageScan.scans,
+    runtimeStorageOutcomes: [],
     unmatchedApprovals: [],
   };
   const observedScans: ReadonlyArray<ObservedProviderScan> = scan.scans;
@@ -133,12 +147,19 @@ const pruneAppsGc = Effect.fn("AppOperation.pruneAppsGc")(function* (
   const registry = yield* RuntimeProviderRegistry;
   const approvedTokens = new Set<string>(
     intent.orphansConfirmed === true
-      ? confirmed.orphanedDataRoots.map((row) => row.approval)
+      ? [
+          ...confirmed.orphanedDataRoots.map((row) => row.approval),
+          ...confirmed.runtimeStorage.flatMap((row) => (row.approval === undefined ? [] : [row.approval])),
+        ]
       : (intent.approved ?? []),
   );
   const unmatched = new Set<string>();
   for (const token of intent.approved ?? []) {
-    if (!confirmed.orphanedDataRoots.some((row) => row.approval === token)) unmatched.add(token);
+    if (
+      !confirmed.orphanedDataRoots.some((row) => row.approval === token) &&
+      !confirmed.runtimeStorage.some((row) => row.approval === token)
+    )
+      unmatched.add(token);
   }
   const pruneMissingRoots = intent.approved === undefined || options.yes === true;
   const sweep = pruneMissingRoots
@@ -363,6 +384,13 @@ const pruneAppsGc = Effect.fn("AppOperation.pruneAppsGc")(function* (
       resources: reclaimed.resources,
     });
   }
+  const approvedRuntimeRows = confirmed.runtimeStorage.filter(
+    (row) => row.approval !== undefined && approvedTokens.has(row.approval),
+  );
+  const runtimeOutcomes =
+    approvedRuntimeRows.length === 0
+      ? []
+      : (yield* reclaimReclaimableRuntimeStorage({ approved: approvedRuntimeRows, observed })).outcomes;
   return {
     ...confirmed,
     prune: true,
@@ -371,6 +399,10 @@ const pruneAppsGc = Effect.fn("AppOperation.pruneAppsGc")(function* (
     completedJournalsRemoved: sweep.removed,
     orphanedDataRoots: confirmed.orphanedDataRoots.filter((row) => !approvedTokens.has(row.approval)),
     orphans,
+    runtimeStorage: confirmed.runtimeStorage.filter(
+      (row) => row.approval === undefined || !approvedTokens.has(row.approval),
+    ),
+    runtimeStorageOutcomes: runtimeOutcomes,
     unmatchedApprovals: [...unmatched],
     unreadableJournals: [
       ...new Map(

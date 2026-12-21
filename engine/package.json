@@ -153,6 +153,7 @@
     "./operations/post-start-scan": "./src/operations/post-start-scan.ts",
     "./operations/poweroff": "./src/operations/poweroff.ts",
     "./operations/rebuild": "./src/operations/rebuild.ts",
+    "./operations/reclaimable-storage": "./src/operations/reclaimable-storage.ts",
     "./operations/remote": "./src/operations/remote.ts",
     "./operations/reserved-aliases": "./src/operations/reserved-aliases.ts",
     "./operations/restart": "./src/operations/restart.ts",
