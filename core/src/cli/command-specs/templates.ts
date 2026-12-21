@@ -490,6 +490,7 @@ const runTemplate = Effect.fn("Template.create")(function* (
     if (first === undefined) return [];
     const refresh = yield* Effect.serviceOption(PluginGraphRefresh);
     if (
+      withExportCheckpoint ||
       dryRun ||
       !nativePrompt ||
       flags["no-interactive"] === true ||
