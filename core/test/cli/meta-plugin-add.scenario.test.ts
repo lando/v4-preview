@@ -1517,6 +1517,11 @@ test.skipIf(process.platform !== "linux").each([
     let output = "";
     let replies = 0;
     const decoder = new TextDecoder();
+    const terminalExited = Promise.withResolvers<void>();
+    const deadline = AbortSignal.timeout(25_000);
+    const timedOut = new Promise<never>((_, reject) => {
+      deadline.addEventListener("abort", () => reject(deadline.reason), { once: true });
+    });
     const proc = Bun.spawn(
       [
         process.execPath,
@@ -1539,10 +1544,11 @@ test.skipIf(process.platform !== "linux").each([
           LANDO_USER_DATA_ROOT: userDataRoot,
           LANDO_SYSTEM_PLUGIN_ROOT: join(userDataRoot, "system-plugins"),
         },
-        signal: AbortSignal.timeout(25_000),
+        signal: deadline,
         terminal: {
           cols: 120,
           rows: 30,
+          exit: () => terminalExited.resolve(),
           data(terminal, data) {
             output += decoder.decode(data, { stream: true });
             if (replies === 0 && output.includes(prompt)) {
@@ -1554,7 +1560,12 @@ test.skipIf(process.platform !== "linux").each([
       },
     );
     try {
-      expect(await proc.exited, output).toBe(exitCode);
+      const [processExit] = await Promise.race([
+        Promise.all([proc.exited, terminalExited.promise]),
+        timedOut,
+      ]);
+      output += decoder.decode();
+      expect(processExit, output).toBe(exitCode);
       expect(replies).toBe(1);
       expect(output.split(prompt)).toHaveLength(2);
       expect(output).toContain(`Plugin ${name}@${version} will run as TRUSTED HOST CODE`);
