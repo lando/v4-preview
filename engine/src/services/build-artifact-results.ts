@@ -47,7 +47,7 @@ export type ArtifactResultsBucket = StateBucket<ArtifactBuildIndex>;
 const buildIndexReadPolicies = {
   manage: { onCorrupt: "quarantine", onVersionMismatch: "discard" },
   observe: { onCorrupt: "discard" },
-  strict: { strict: true, onCorrupt: "fail", onVersionMismatch: "fail", onNewerVersion: "fail" },
+  strict: { strict: true },
 } as const;
 
 export const openArtifactBuildResults = (
