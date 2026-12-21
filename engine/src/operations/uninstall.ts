@@ -49,6 +49,7 @@ import {
   makeHostChangeReceiptStore,
 } from "../host-changes/receipts.ts";
 import { inspectOwnedExecutable } from "../install/owned-executable";
+import { PurgeEngineReport, type PurgeEngineResult } from "../install/purge-engine-report";
 import { decodeInstallRecord, withInstallRecordLock } from "../install/record";
 import {
   UninstallRelocatedStorageError,
@@ -114,6 +115,7 @@ import {
   leftoverUninstallRuntimeDirError,
 } from "./uninstall-runtime-error";
 
+export { plural } from "../install/uninstall-cleanup-error";
 export { contributedStepId } from "./uninstall-contributions";
 export {
   type RemoveRuntimeDirDeps,
@@ -127,6 +129,7 @@ export {
   leftoverUninstallRuntimeDirError,
   uninstallRuntimeDirRemediation,
 } from "./uninstall-runtime-error";
+export { PurgeEngineReport };
 
 // allow: SIZE_OK — this behavior-preserving extraction keeps one uninstall operation on one engine seam.
 
@@ -161,6 +164,8 @@ export interface PreparedUninstallCleanup {
   readonly claims?: ReadonlyArray<PurgeEngineClaim>;
   /** Engines whose records the cleanup dropped under an explicit waiver. */
   readonly forgotten?: () => ReadonlyArray<PurgeForgottenEngine>;
+  /** One entry per engine purge inspected or cleaned, with its cleanup result once run. */
+  readonly engines?: () => ReadonlyArray<PurgeEngineReport>;
   readonly cleanup: () => Promise<string>;
 }
 
@@ -244,6 +249,9 @@ export const UninstallResultSchema = Schema.Struct({
   forgottenEngines: Schema.optionalKey(Schema.Array(PurgeForgottenEngineSchema)).annotate({
     description: "Engines whose records an explicit `--forget-engine` dropped; nothing was removed there.",
   }),
+  engines: Schema.optionalKey(Schema.Array(PurgeEngineReport)).annotate({
+    description: "One entry per engine purge inspected or cleaned, with its cleanup result.",
+  }),
 });
 export type UninstallResult = typeof UninstallResultSchema.Type;
 
@@ -252,6 +260,7 @@ export interface UninstallReport {
   readonly mode: UninstallMode;
   readonly updatedAt: string;
   readonly steps: ReadonlyArray<UninstallStepResult>;
+  readonly engines?: ReadonlyArray<PurgeEngineReport>;
 }
 
 const pathStatus = (path: string, exists: (path: string) => boolean): UninstallStepStatus =>
@@ -1090,19 +1099,21 @@ const buildUninstallPlanWithContributions = async (
   };
 };
 
-const writeUninstallReport = async (
-  reportPath: string,
-  mode: UninstallMode,
-  steps: ReadonlyArray<UninstallStepResult>,
-): Promise<string> => {
+const writeUninstallReport = async (input: {
+  readonly reportPath: string;
+  readonly mode: UninstallMode;
+  readonly steps: ReadonlyArray<UninstallStepResult>;
+  readonly engines?: ReadonlyArray<PurgeEngineReport>;
+}): Promise<string> => {
   const report: UninstallReport = {
-    status: steps.some((step) => step.outcome === "failed") ? "failed" : "completed",
-    mode,
+    status: input.steps.some((step) => step.outcome === "failed") ? "failed" : "completed",
+    mode: input.mode,
     updatedAt: DateTime.formatIso(DateTime.nowUnsafe()),
-    steps,
+    steps: input.steps,
+    ...(input.engines === undefined || input.engines.length === 0 ? {} : { engines: input.engines }),
   };
-  await writeFileAtomicViaRename(reportPath, `${JSON.stringify(report, null, 2)}\n`);
-  return reportPath;
+  await writeFileAtomicViaRename(input.reportPath, `${JSON.stringify(report, null, 2)}\n`);
+  return input.reportPath;
 };
 
 // Setup writes these into bin without an install record. They are Lando's own
@@ -1184,7 +1195,11 @@ const executeUninstall = async (
         : await fallbackUninstallReportPath(options.reportFallbackDir);
       let reportPath: string | undefined;
       try {
-        reportPath = await writeUninstallReport(reportTarget, mode, executed);
+        reportPath = await writeUninstallReport({
+          reportPath: reportTarget,
+          mode,
+          steps: executed,
+        });
       } catch {
         reportPath = undefined;
       }
@@ -1205,6 +1220,7 @@ const executeUninstall = async (
   const recordFile = paths.installRecordFile;
   const runtimeStorage = join(paths.runtimeDir, "storage");
   const executed: UninstallStepResult[] = [];
+  let machineResult: PurgeEngineResult | undefined;
   let protectionState = protection?.state;
   let unresolvedContainment: UninstallProtectedPathError | undefined;
   // A skipped volume sweep cannot verify ownership. Keep the whole storage tree.
@@ -1551,7 +1567,22 @@ const executeUninstall = async (
       if (step.id === "managed-provider-machines") {
         // The target is a machine NAME, not a filesystem path: tear it down via the
         // provider-machine seam and never fall through to remove(step.target).
-        await teardownProviderMachines(userDataRoot);
+        try {
+          const { removed, name } = await teardownProviderMachines(userDataRoot);
+          machineResult = {
+            action: removed ? "removed-with-machine" : "none",
+            removed: removed ? [`machine ${name ?? "lando"}`] : [],
+            retained: [],
+            failed: [],
+          };
+        } catch (cause) {
+          machineResult = {
+            action: "failed",
+            attempted: "machine-removal",
+            error: causeMessage(cause),
+          };
+          throw cause;
+        }
         executed.push({ ...step, outcome: "completed" });
         continue;
       }
@@ -1701,6 +1732,13 @@ const executeUninstall = async (
   }
 
   const failed = executed.some((step) => step.outcome === "failed");
+  const engines = (resourceCleanup?.engines?.() ?? []).map((engine) =>
+    machineResult !== undefined &&
+    engine.scope === "private-storage" &&
+    engine.placement === "created-machine"
+      ? { ...engine, result: machineResult }
+      : engine,
+  );
   // Only resolve (and possibly mkdtemp) a report location when there is actually a
   // failure report to write; a clean run must never allocate a fallback temp dir.
   // Writing the report is best-effort: if it throws (e.g. the fallback dir itself is
@@ -1712,7 +1750,12 @@ const executeUninstall = async (
       ? uninstallReportPath(userDataRoot)
       : await fallbackUninstallReportPath(options.reportFallbackDir);
     try {
-      reportPath = await writeUninstallReport(reportTarget, mode, executed);
+      reportPath = await writeUninstallReport({
+        reportPath: reportTarget,
+        mode,
+        steps: executed,
+        engines,
+      });
     } catch {
       reportPath = undefined;
     }
@@ -1725,6 +1768,7 @@ const executeUninstall = async (
     failed,
     ...(reportPath === undefined ? {} : { reportPath }),
     steps: executed,
+    ...(engines.length === 0 ? {} : { engines: [...engines] }),
     ...(forgottenEngines.length === 0 ? {} : { forgottenEngines: [...forgottenEngines] }),
   };
 };
@@ -1899,6 +1943,7 @@ export const uninstall = Effect.fn("AppOperation.uninstall")(function* (
     );
     const claims = built.resourceCleanup?.claims ?? [];
     const unattributable = built.resourceCleanup?.unattributable ?? [];
+    const engines = built.resourceCleanup?.engines?.() ?? [];
     if (!dryRun) yield* validateForgetEngines(claims, forgetEngines, mode, unattributable);
     return {
       dryRun,
@@ -1908,6 +1953,7 @@ export const uninstall = Effect.fn("AppOperation.uninstall")(function* (
       steps: presentUninstallPlan(built),
       ...(claims.length === 0 ? {} : { unverifiedEngines: [...claims] }),
       ...(unattributable.length === 0 ? {} : { unattributableRecords: [...unattributable] }),
+      ...(engines.length === 0 ? {} : { engines: [...engines] }),
     };
   } catch (cause) {
     if (cause instanceof UninstallContributionConflictError) {

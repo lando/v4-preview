@@ -44,6 +44,21 @@ const UninstallEnvelope = Schema.fromJsonString(
           detail: Schema.optional(Schema.String),
         }),
       ),
+      engines: Schema.optional(
+        Schema.Array(
+          Schema.Struct({
+            provider: Schema.String,
+            scope: Schema.String,
+            placement: Schema.optional(Schema.String),
+            inspection: Schema.Struct({
+              status: Schema.String,
+              counts: Schema.optional(
+                Schema.Struct({ container: Schema.Number, pod: Schema.optional(Schema.Number) }),
+              ),
+            }),
+          }),
+        ),
+      ),
     }),
   }),
 );
@@ -328,8 +343,13 @@ describe.serial("two Lando data roots on one host", () => {
         const runningDetail = plan.result.steps.find((step) => step.id === "running-apps")?.detail ?? "";
         expect(plan.result.steps.find((step) => step.id === "user-data-root")?.target).toBe(second.data);
         expect(plan.result.steps.find((step) => step.id === "running-apps")?.status).toBe("owned");
-        expect(runningDetail).toContain("1 pod");
-        expect(runningDetail).toContain(`${containerCount} container${containerCount === 1 ? "" : "s"}`);
+        const privateEngine = plan.result.engines?.find((engine) => engine.scope === "private-storage");
+        expect(privateEngine).toMatchObject({
+          provider: "lando",
+          placement: "linux-runtime",
+          inspection: { status: "inspected", counts: { pod: 1, container: containerCount } },
+        });
+        expect(runningDetail).not.toContain("1 pod");
         await lando(second, scratch, ["uninstall", "--yes", "--purge"], { timeout: 300_000 });
         expect(existsSync(secondRuntimeDir)).toBe(false);
         expect(existsSync(second.data)).toBe(false);

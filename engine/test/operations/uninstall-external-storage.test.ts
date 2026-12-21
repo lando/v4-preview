@@ -157,6 +157,7 @@ test.each(["relocated-runtime", "relocated-storage"] as const)(
         const result = await runUninstall(optionsFor(f, { purge: true, ...flags }));
         expect(result.failed).toBe(false);
         expect(result.refused).toBe(!flags.dryRun);
+        expect(result.engines).toBeUndefined();
         const step = result.steps.find((candidate) => candidate.id === "running-apps");
         expect(step).toMatchObject({ status: "manual" });
         expect(step?.detail).toContain("symbolic link");
@@ -301,9 +302,18 @@ test("a purge dry run with the managed service down spawns no runtime and prepar
     );
     expect(result.dryRun).toBe(true);
     expect(result.failed).toBe(false);
+    const privateEngine = result.engines?.find((engine) => engine.scope === "private-storage");
+    expect(privateEngine).toMatchObject({
+      provider: "lando",
+      placement: "linux-runtime",
+      scope: "private-storage",
+      inspection: { status: "uninspected" },
+    });
+    const reason = privateEngine?.inspection.status === "uninspected" ? privateEngine.inspection.reason : "";
+    expect(reason).toContain("managed runtime is not running");
     const detail = result.steps.find((step) => step.id === "running-apps")?.detail ?? "";
-    expect(detail).toContain("could not be counted");
-    expect(detail).toContain("managed runtime is not running");
+    expect(detail).not.toContain("could not be counted");
+    expect(detail).not.toContain("managed runtime is not running");
     expect(f.calls).toEqual([]);
     expect(prepared).toBe(0);
   }));

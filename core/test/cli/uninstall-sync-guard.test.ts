@@ -466,11 +466,18 @@ describe("uninstall purge sync guard", () => {
       const prepared = await makePrepareUninstallCleanup([], exec, "linux", {
         prepareRuntimeDir: () => Effect.succeed(join(fixture.root, "xdg")),
       })(fixture.data, join(fixture.root, "cache"));
-      expect(prepared.detail).toContain("3 containers");
-      expect(prepared.detail).toContain("2 pods");
-      expect(prepared.detail).toContain("1 volume");
-      expect(prepared.detail).toContain("2 networks");
-      expect(prepared.detail).toContain("1 image");
+      expect(prepared.detail).not.toContain("containers");
+      expect(prepared.engines?.()).toMatchObject([
+        {
+          provider: "lando",
+          placement: "linux-runtime",
+          scope: "private-storage",
+          inspection: {
+            status: "inspected",
+            counts: { container: 3, pod: 2, volume: 1, network: 2, image: 1 },
+          },
+        },
+      ]);
       await prepared.cleanup();
       expect(calls.some((call) => call.includes("inspect"))).toBe(false);
       expect(

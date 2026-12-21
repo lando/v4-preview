@@ -2,6 +2,8 @@ import { expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { UninstallResultSchema } from "@lando/engine/operations/uninstall";
+import { Schema } from "effect";
 
 test("native purge uses the bundled Podman hook with only its socket available", async () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "lando-purge-http-")));
@@ -99,7 +101,18 @@ test("native purge uses the bundled Podman hook with only its socket available",
     };
     const plan = await run("--dry-run");
     expect(plan).toContain(socket);
-    expect(plan).toContain("1 container, 0 networks, 0 volumes, and 0 built images");
+    const envelope = Schema.decodeUnknownSync(
+      Schema.fromJsonString(Schema.Struct({ ok: Schema.Boolean, result: UninstallResultSchema })),
+    )(plan);
+    const podmanEngine = envelope.result.engines?.find((engine) => engine.provider === "podman");
+    expect(podmanEngine).toMatchObject({
+      endpoint: expect.any(String),
+      scope: "data-root",
+      inspection: {
+        status: "reachable",
+        counts: { container: 1, network: 0, volume: 0, image: 0 },
+      },
+    });
     expect(containers.has("owned")).toBe(true);
     expect(stopped).toBe(false);
     await run("--yes");
