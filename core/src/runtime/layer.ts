@@ -133,7 +133,7 @@ export const prepareRuntime = (
   }
 
   const requested = runtimeConfigInputs(decoded.success, { ...invocation.env }, invocation.coldConfig);
-  const configInputs =
+  const configInputs: BootstrapLayerInputs["configInputs"] =
     snapshot === undefined
       ? requested
       : {
