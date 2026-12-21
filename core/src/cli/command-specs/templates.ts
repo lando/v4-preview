@@ -7,7 +7,12 @@ import { satisfiesRange } from "@lando/landofile/version-constraint";
 import { parseLocalSourceLocator } from "@lando/scaffold/local-source-locator";
 import { TemplateChecks, TemplateRequires, incompatibleLandoVersion } from "@lando/scaffold/template";
 import { sha256Hex } from "@lando/sdk/digest";
-import { CommandInputValidationError, InteractionRequiredError } from "@lando/sdk/errors";
+import {
+  CommandInputValidationError,
+  InteractionRequiredError,
+  TemplateConflictError,
+  TemplateTargetError,
+} from "@lando/sdk/errors";
 import { escapeDiagnosticText } from "@lando/sdk/renderer";
 import { PromptAnswer, TemplateSource } from "@lando/sdk/schema";
 import { InteractionService } from "@lando/sdk/services";
@@ -21,8 +26,6 @@ import { PluginGraphRefresh } from "../plugin-graph-refresh";
 import type { LandoCommandSpec } from "../spec/command-spec";
 import { commandResultFormat, specArgsOf, specFlagsOf, stringFlag } from "../spec/input-coercion";
 import {
-  TemplateConflictError,
-  TemplateTargetError,
   checkOutputPath,
   conflict,
   loadTemplate,

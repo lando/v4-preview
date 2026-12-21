@@ -9,8 +9,6 @@ import { isPathWithin } from "@lando/paths";
 import { isHomeRelativeSource, parseLocalSourceLocator } from "@lando/scaffold/local-source-locator";
 import {
   type CompiledTemplateSource,
-  type TemplateManifestError,
-  TemplatePolicyError,
   applyInheritedRuleUpdates,
   compileLocalTemplateChild,
   compileTemplateDeclarations,
@@ -23,30 +21,23 @@ import {
   validateTemplateApplication,
 } from "@lando/scaffold/template";
 import { mapFailures } from "@lando/sdk/command-result";
-import { isErrnoCode } from "@lando/sdk/errors";
+import {
+  TemplateConflictError,
+  type TemplateManifestError,
+  TemplatePolicyError,
+  TemplateSourceError,
+  type TemplateTargetError,
+  isErrnoCode,
+} from "@lando/sdk/errors";
 import type { TemplateSource } from "@lando/sdk/schema";
 import { PathsService } from "@lando/sdk/services";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
-import { Effect, Exit, Result, Schema } from "effect";
+import { Effect, Exit, Result } from "effect";
 import { isSafePathSegment } from "../../plugins/authoring-kit/path-segment";
 import { CliInvocation } from "../../runtime/invocation-context";
 import { recipeQuestions, resolveTemplateRecipe } from "./lando-recipe";
 import { observeTemplateAcquire } from "./lifecycle";
 
-export class TemplateSourceError extends Schema.TaggedError<TemplateSourceError>()("TemplateSourceError", {
-  message: Schema.String,
-  remediation: Schema.String,
-  kind: Schema.String,
-}) {}
-export class TemplateConflictError extends Schema.TaggedError<TemplateConflictError>()(
-  "TemplateConflictError",
-  { message: Schema.String, remediation: Schema.String, path: Schema.String },
-) {}
-export class TemplateTargetError extends Schema.TaggedError<TemplateTargetError>()("TemplateTargetError", {
-  destination: Schema.optionalKey(Schema.String),
-  message: Schema.String,
-  remediation: Schema.String,
-}) {}
 export const conflict = (path: string) =>
   new TemplateConflictError({
     path,
@@ -58,7 +49,7 @@ export const policy = (path: string) =>
     message: `Refused unsafe template path ${path}.`,
     remediation: "Use ordinary files and relative paths without links or reserved names.",
   });
-const sourceError = (kind: string) =>
+const sourceError = (kind: TemplateSourceError["kind"]) =>
   new TemplateSourceError({
     kind,
     message: "Expected a readable local template directory.",
@@ -251,13 +242,13 @@ const loadTemplateSource = Effect.fn("Template.loadSource")(function* (
     const bundled = yield* bundledTemplate(locator.name);
     if (bundled === undefined)
       return yield* new TemplateSourceError({
-        kind: "locator",
+        kind: "invalid-locator",
         message: `No bundled template is named ${locator.name}.`,
         remediation: "Run lando templates to see bundled IDs or pass a local template directory.",
       });
     return bundled;
   }
-  if (locator?.kind !== "local") return yield* sourceError("locator");
+  if (locator?.kind !== "local") return yield* sourceError("invalid-locator");
   const requestedRoot = isHomeRelativeSource(locator.path)
     ? resolve(home, locator.path.slice(2))
     : resolve(cwd, locator.path);

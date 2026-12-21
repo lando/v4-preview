@@ -2,13 +2,9 @@ import { join } from "node:path";
 import { prepareLocalInclude } from "@lando/engine/config-write/editor";
 import { type ProjectHostItem, inventoryProjectHostAccess } from "@lando/landofile/project-host-inventory";
 import { authoredDocumentFrom } from "@lando/landofile/provenance";
-import {
-  TemplatePolicyError,
-  type TemplateScopes,
-  evaluate,
-  invalidManifest,
-} from "@lando/scaffold/template";
+import { type TemplateScopes, evaluate, invalidManifest } from "@lando/scaffold/template";
 import { mapFailures } from "@lando/sdk/command-result";
+import { TemplatePolicyError, TemplateTargetError } from "@lando/sdk/errors";
 import {
   encodeExpressionLiteral,
   expressionScopeRoots,
@@ -18,7 +14,7 @@ import { isPlainRecord } from "@lando/sdk/landofile";
 import { LandofileAuthoringFragment, type TemplateSource } from "@lando/sdk/schema";
 import { emitYamlDocument } from "@lando/sdk/yaml";
 import { Effect, Result, Schema } from "effect";
-import { type Output, TemplateTargetError, type checkOutput, conflict } from "./files";
+import { type Output, type checkOutput, conflict } from "./files";
 import { portableTemplateInstancePattern } from "./instance-name";
 import { decodeCandidate, inspectLandoCandidate } from "./lando-candidate";
 import { type ResolvedTemplateRecipe, prepareTemplateRecipe } from "./lando-recipe";
