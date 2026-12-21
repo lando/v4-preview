@@ -353,7 +353,6 @@ test("default reviewed index admits only pinned files and preserves source prece
     assert.equal(unreadable.result.approval.requirement, "consent");
     await rm(consents);
     await assert.rejects(access(join(root, "unreadable-consents")), { code: "ENOENT" });
-    let offered: SelectSpec["choices"] = [];
     const pick = async (destination: string, approve: boolean, locator = "index:static-site") => {
       const io = createBufferedRendererIO();
       const prompts: string[] = [];
@@ -364,7 +363,6 @@ test("default reviewed index admits only pinned files and preserves source prece
             isInteractive: Effect.succeed(true),
             select: <A extends string | number | boolean>(spec: SelectSpec<A>) =>
               Effect.sync(() => {
-                offered = spec.choices;
                 const selected = spec.choices
                   .map((choice) => (typeof choice === "object" ? choice.value : choice))
                   .find((value) => value === locator);
@@ -596,20 +594,18 @@ test("default reviewed index admits only pinned files and preserves source prece
     shadow.entries[0].name = "hugo";
     responseText = JSON.stringify(shadow);
     const listing = await run(0, "templates");
-    assert.deepEqual(listing.result.shadowed, ["hugo"]);
+    assert.deepEqual(listing.result.shadowed, [
+      { id: "index:hugo", title: shadow.entries[0].summary, shadowedBy: "hugo" },
+    ]);
     const beforeBundled = indexRequests;
     await run(0, "create", "hugo", "--describe");
     assert.equal(indexRequests, beforeBundled);
     assert.equal((await run(0, "create", "index:hugo", "--describe")).result.source.kind, "index");
 
-    // The picker offers both claims, and picking the shadowed one applies the reviewed source.
     const picked = await pick("shadow-approved", true, "index:hugo");
     assert.equal(picked._tag, "Success");
     assert.ok("status" in picked.success && picked.success.status === "created");
     assert.equal(picked.success.source.kind, "index");
-    const labels = offered.map((choice) => String(typeof choice === "object" ? choice.label : choice));
-    assert.ok(labels.some((label) => label.endsWith("(hugo)")));
-    assert.ok(labels.some((label) => label.startsWith("index:hugo ")));
 
     responseText = document;
     await Bun.write(join(root, ".lando.yml"), `sources:\n  indexUrl: ${customUrl}\n`);

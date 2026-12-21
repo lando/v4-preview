@@ -72,6 +72,34 @@ type RegistryPlugin = {
   readonly postinstall?: string;
 };
 
+/** Serve HTTPS from a CA the returned environment trusts, with every Lando root inside `testDir`. */
+const serveTrusted = Effect.fnUntraced(function* (
+  testDir: string,
+  fetch: (request: Request) => Response | Promise<Response>,
+) {
+  const leaf = yield* makeMintingCertificateAuthority().issueCert({ cn: "127.0.0.1", sans: ["127.0.0.1"] });
+  const caPath = join(testDir, "server-ca.pem");
+  yield* Effect.promise(() => writeFile(caPath, leaf.root.certificate));
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    tls: { cert: leaf.certificate, key: Redacted.value(leaf.privateKey) },
+    fetch,
+  });
+  yield* Effect.addFinalizer(() => Effect.sync(() => server.stop(true)));
+  const env = {
+    PATH: process.env.PATH,
+    TERM: "xterm",
+    LANDO_NO_OPENTUI_PROMPTS: "1",
+    LANDO_USER_CONF_ROOT: join(testDir, "conf"),
+    LANDO_USER_DATA_ROOT: join(testDir, "data"),
+    LANDO_USER_CACHE_ROOT: join(testDir, "cache"),
+    LANDO_SYSTEM_PLUGIN_ROOT: join(testDir, "system-plugins"),
+    LANDO_NETWORK_CA_CERTS: JSON.stringify([caPath]),
+  };
+  return { origin: server.url.origin, env };
+});
+
 const requiredPluginFixture = Effect.fnUntraced(function* (
   { testDir }: ScenarioContext,
   plugins: readonly RegistryPlugin[] = [{ name: requiredPlugin }],
@@ -118,48 +146,30 @@ steps:
       ),
     ),
   );
-  const leaf = yield* makeMintingCertificateAuthority().issueCert({ cn: "127.0.0.1", sans: ["127.0.0.1"] });
-  const caPath = join(testDir, "registry-ca.pem");
-  yield* Effect.promise(() => writeFile(caPath, leaf.root.certificate));
   const requests: string[] = [];
-  const server = Bun.serve({
-    hostname: "127.0.0.1",
-    port: 0,
-    tls: { cert: leaf.certificate, key: Redacted.value(leaf.privateKey) },
-    fetch: (request) => {
-      const url = new URL(request.url);
-      const path = decodeURIComponent(url.pathname);
-      requests.push(path);
-      const archive = path.endsWith(".tgz");
-      const pkg = packages.get(archive ? path.slice(0, -4) : path);
-      if (pkg === undefined) return new Response(null, { status: 404 });
-      if (archive) return new Response(pkg.archive);
-      return Response.json({
-        "dist-tags": { latest: pluginVersion },
-        versions: {
-          [pluginVersion]: { dist: { tarball: `${url.origin}${path}.tgz`, integrity: pkg.integrity } },
-        },
-      });
-    },
+  const { origin, env } = yield* serveTrusted(testDir, (request) => {
+    const url = new URL(request.url);
+    const path = decodeURIComponent(url.pathname);
+    requests.push(path);
+    const archive = path.endsWith(".tgz");
+    const pkg = packages.get(archive ? path.slice(0, -4) : path);
+    if (pkg === undefined) return new Response(null, { status: 404 });
+    if (archive) return new Response(pkg.archive);
+    return Response.json({
+      "dist-tags": { latest: pluginVersion },
+      versions: {
+        [pluginVersion]: { dist: { tarball: `${url.origin}${path}.tgz`, integrity: pkg.integrity } },
+      },
+    });
   });
-  yield* Effect.addFinalizer(() => Effect.sync(() => server.stop(true)));
-  const dataRoot = join(testDir, "data");
-  const env = {
-    PATH: process.env.PATH,
-    TERM: "xterm",
-    LANDO_NO_OPENTUI_PROMPTS: "1",
-    LANDO_USER_CONF_ROOT: join(testDir, "conf"),
-    LANDO_USER_DATA_ROOT: dataRoot,
-    LANDO_USER_CACHE_ROOT: join(testDir, "cache"),
-    LANDO_SYSTEM_PLUGIN_ROOT: join(testDir, "system-plugins"),
-    NPM_CONFIG_REGISTRY: server.url.href,
-    NPM_CONFIG_USERCONFIG: join(testDir, "absent.npmrc"),
-    LANDO_NETWORK_CA_CERTS: JSON.stringify([caPath]),
-  };
-  const pluginsRoot = join(dataRoot, "plugins");
+  const pluginsRoot = join(env.LANDO_USER_DATA_ROOT, "plugins");
   return {
     cwd: testDir,
-    env,
+    env: {
+      ...env,
+      NPM_CONFIG_REGISTRY: `${origin}/`,
+      NPM_CONFIG_USERCONFIG: join(testDir, "absent.npmrc"),
+    },
     requests,
     pluginsRoot,
     registry: join(pluginsRoot, "registry.json"),
@@ -171,8 +181,9 @@ const templateArgs = ["./starter", "destination"] as const;
 
 const createInTerminal = (
   { cwd, env }: { readonly cwd: string; readonly env: Readonly<Record<string, string | undefined>> },
-  answers: readonly ("y\r" | "\r")[],
+  answers: readonly string[],
   args: readonly string[] = ["create", ...templateArgs],
+  question = trustQuestion,
 ) =>
   Effect.promise(async () => {
     let output = "";
@@ -188,7 +199,7 @@ const createInTerminal = (
         rows: 30,
         data: (terminal, chunk) => {
           output += decoder.decode(chunk, { stream: true });
-          const count = Bun.stripANSI(output).split(trustQuestion).length - 1;
+          const count = Bun.stripANSI(output).split(question).length - 1;
           while (prompts < count) {
             terminal.write(answers[prompts] ?? "\r");
             prompts++;
@@ -564,6 +575,57 @@ version: 1.0.0
         const { error } = yield* invoke(1, "templates:validate", "missing", "--yes");
         expect(error._tag).toBe("TemplateTargetError");
         yield* expectMissing(join(root, "missing"));
+      }),
+  },
+  {
+    tags: ["cli", "template"],
+    layer: "scenario",
+    platforms: ["linux", "darwin"],
+    id: "picker-offers-shadowed-index-template",
+    reason: "List and pick a reviewed template whose name a bundled template already uses.",
+    run: ({ testDir }) =>
+      Effect.gen(function* () {
+        const requests: string[] = [];
+        const { origin, env } = yield* serveTrusted(testDir, (request) => {
+          const { pathname, origin } = new URL(request.url);
+          requests.push(pathname);
+          if (pathname !== "/index.json") return new Response(null, { status: 404 });
+          const locator = { kind: "git", url: `${origin}/reviewed.git`, commit: "a".repeat(40) };
+          return Response.json({
+            schemaVersion: 1,
+            entries: [
+              {
+                name: "hugo",
+                kind: "template",
+                summary: "Reviewed Hugo site",
+                locator,
+                runnableDigest: "b".repeat(64),
+              },
+            ],
+          });
+        });
+        const indexUrl = `--index-url=${origin}/index.json`;
+        const terminal = { cwd: testDir, env };
+
+        const list = yield* createInTerminal(terminal, [], ["templates", indexUrl, "--format=json"]);
+        expect(list.exit, list.text).toBe(0);
+        expect(JSON.parse(list.text).result.shadowed).toEqual([
+          { id: "index:hugo", title: "Reviewed Hugo site", shadowedBy: "hugo" },
+        ]);
+        expect(requests).toEqual(["/index.json"]);
+
+        const picked = yield* createInTerminal(
+          terminal,
+          ["index:hugo\r"],
+          ["create", indexUrl],
+          "(value or index): ",
+        );
+        expect(picked.text).toMatch(/^ +\d+\) Hugo site \(hugo\)\r?$/mu);
+        expect(picked.text).toMatch(/^ +\d+\) index:hugo \(Reviewed Hugo site\)\r?$/mu);
+        // The fixture serves no repository, so only a pick of the reviewed source fails here.
+        expect(picked.exit, picked.text).toBe(1);
+        expect(picked.text).toMatch(/^code: TemplateSourceError\r?$/mu);
+        expect(requests.some((path) => path.startsWith("/reviewed.git/"))).toBe(true);
       }),
   },
   {
