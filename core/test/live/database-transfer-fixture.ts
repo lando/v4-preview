@@ -18,6 +18,8 @@ export interface DatabaseTransferCliResult {
   readonly artifact: string;
 }
 
+type MssqlTransferSuite = "transfer-failure" | "transfer-roundtrip";
+
 export interface DatabaseTransferFixture {
   readonly root: string;
   readonly name: string;
@@ -30,6 +32,7 @@ export interface DatabaseTransferFixture {
     args: readonly string[],
     credential?: string,
     timeoutMs?: number,
+    mssql2022FirstStartSuite?: MssqlTransferSuite,
   ) => Promise<DatabaseTransferCliResult>;
   readonly cleanup: () => Promise<void>;
 }
@@ -64,6 +67,7 @@ export const databaseTransferFixture = async (
     args: readonly string[],
     credential = password,
     timeoutMs = FIXTURE_CLI_TIMEOUT_MS,
+    mssql2022FirstStartSuite?: MssqlTransferSuite,
   ): Promise<DatabaseTransferCliResult> => {
     const binary = process.env.LANDO_SCENARIO_E2E_BINARY;
     const { BUN_BE_BUN: _bunBeBun, ...inherited } = process.env;
@@ -72,6 +76,22 @@ export const databaseTransferFixture = async (
     const started = performance.now();
     const result = await Effect.runPromise(runFixtureCli(command, root, env, timeoutMs));
     const elapsedMs = Math.round(performance.now() - started);
+    if (mssql2022FirstStartSuite !== undefined) {
+      try {
+        console.log(
+          "MSSQL_FRESH_FIXTURE_FIRST_START",
+          JSON.stringify({
+            suite: mssql2022FirstStartSuite,
+            version: "2022",
+            elapsedMs,
+            timeoutMs,
+            exitCode: result.exitCode,
+          }),
+        );
+      } catch {
+        // Reporting must not replace the settled command result or fixture errors.
+      }
+    }
     const artifact = join(artifactRoot, `${name}-cli-${++invocation}.json`);
     await Bun.write(artifact, redact(JSON.stringify({ args, timeoutMs, elapsedMs, ...result })));
     for (const secret of [password, wrongPassword]) {
@@ -113,8 +133,17 @@ export const databaseTransferFixture = async (
 };
 
 // Hosted runners can exceed two minutes pulling and initializing SQL Server 2022.
-export const coldStartMssql = (fixture: DatabaseTransferFixture, version: "2019" | "2022") =>
-  fixture.lando(["start", "--format=json"], fixture.password, version === "2022" ? 300_000 : undefined);
+export const coldStartMssql = (
+  fixture: DatabaseTransferFixture,
+  version: "2019" | "2022",
+  suite: MssqlTransferSuite,
+) =>
+  fixture.lando(
+    ["start", "--format=json"],
+    fixture.password,
+    version === "2022" ? 300_000 : undefined,
+    version === "2022" ? suite : undefined,
+  );
 
 export const mssqlTransferLandofile = (fixture: DatabaseTransferFixture, version: "2019" | "2022") =>
   [

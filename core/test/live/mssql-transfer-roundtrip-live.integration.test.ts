@@ -19,7 +19,7 @@ for (const version of ["2019", "2022"] as const) {
       try {
         // Given catalog startup owns database creation and the consumer has only projected credentials.
         await Bun.write(join(root, ".lando.yml"), mssqlTransferLandofile(fixture, version));
-        const started = await coldStartMssql(fixture, version);
+        const started = await coldStartMssql(fixture, version, "transfer-roundtrip");
         expect(started.exitCode, started.artifact).toBe(0);
         // Return a row even when the database is absent so empty CLI output is distinguishable.
         const catalog = [
