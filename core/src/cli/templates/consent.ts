@@ -195,8 +195,10 @@ const consentRemediation = (reason: string, trustReasons: readonly string[]): st
   if (reason === "caller-not-authorized") return "Run `lando create` from the native CLI.";
   if (reason === "plan-changed")
     return "Rerun the same command with --dry-run to review the plan, then pass the plan digest it reports to --approve.";
+  if (reason === "approve-not-needed")
+    return "This template needs no approval. Rerun the same command without --approve.";
   if (reason === "trust-required" || trustReasons.length > 0)
-    return "Rerun the same command with --dry-run to review the plan, then run it with --trust to approve.";
+    return "Rerun the same command with --dry-run to review the plan, then run it with --trust to approve. --yes and --approve cannot approve a plan that needs trust.";
   return "Rerun the same command with --dry-run to review the plan, then run it with --yes (one time) or --trust (save approval).";
 };
 
@@ -216,7 +218,14 @@ export const authorize = Effect.fnUntraced(function* (
 ) {
   if (options.approve !== undefined) {
     if (options.approve === options.planDigest) return "approved" as const;
-    return yield* consentRequired("plan-changed");
+    if (options.planDigest !== undefined) return yield* consentRequired("plan-changed");
+    // This plan issues no digest: say what it needs instead of pointing at a digest that never appears.
+    if (requirement.kind === "exempt") return yield* consentRequired("approve-not-needed");
+    const needs = decideTemplateConsent(requirement.scope, {});
+    return yield* consentRequired(
+      needs.kind === "deny" ? needs.reason : "trust-required",
+      needs.trustReasons,
+    );
   }
   if (requirement.kind === "exempt") return "exempt" as const;
   const { scope } = requirement;

@@ -1905,6 +1905,26 @@ questions:
           items: [],
         });
         expect(localPreview.body.result.approval).not.toHaveProperty("planDigest");
+        const localApprove = yield* invoke(
+          1,
+          [
+            "create",
+            "./local",
+            "local-approved",
+            "--answer",
+            "approve=Yes",
+            "--answer",
+            "other=Other",
+            "--approve",
+            `v1:${"0".repeat(64)}`,
+          ],
+          isolated,
+        );
+        expect(localApprove.body.error).toMatchObject({
+          _tag: "TemplateConsentRequiredError",
+          reason: "approve-not-needed",
+        });
+        yield* expectMissing(join(root, "local-approved"));
 
         // Malformed digests and conflicting flags fail input validation before acquisition.
         const malformed = yield* invoke(

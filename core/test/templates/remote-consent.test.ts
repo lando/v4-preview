@@ -209,7 +209,7 @@ test("a mismatched plan digest fails plan-changed even with --yes and a matching
   expect(opened).toBe(0);
 });
 
-test("a plan that issues no digest fails plan-changed for any well-formed --approve", async () => {
+test("--approve on an exempt plan says no approval is needed instead of pointing at a digest", async () => {
   const digest = `v1:${"c".repeat(64)}`;
   const opened: string[] = [];
   const result = await Effect.runPromise(
@@ -226,8 +226,36 @@ test("a plan that issues no digest fails plan-changed for any well-formed --appr
   );
   expect(Result.getOrThrow(Result.flip(result))).toMatchObject({
     _tag: "TemplateConsentRequiredError",
-    reason: "plan-changed",
+    reason: "approve-not-needed",
     trustReasons: [],
+  });
+  expect(opened).toEqual([]);
+});
+
+test("--approve on a trust-required plan reports trust-required with its reasons", async () => {
+  const { template, destination, plan } = await remote();
+  const scope = await Effect.runPromise(remoteConsentScope(template, destination, plan));
+  const existing = {
+    ...scope,
+    target: { ...scope.target, mode: "add" as const, occupancy: "populated" as const },
+  };
+  const opened: string[] = [];
+  const result = await Effect.runPromise(
+    Effect.result(
+      authorize(
+        { kind: "required", scope: existing },
+        { yes: true, trust: false, noPrompt: true, approve: `v1:${"d".repeat(64)}` },
+        contextFor(plan),
+      ).pipe(
+        Effect.provideService(StateStore, dyingStateStore(opened)),
+        Effect.provideService(InteractionService, makeInteractionService()),
+      ),
+    ),
+  );
+  expect(Result.getOrThrow(Result.flip(result))).toMatchObject({
+    _tag: "TemplateConsentRequiredError",
+    reason: "trust-required",
+    trustReasons: ["existing-project"],
   });
   expect(opened).toEqual([]);
 });
