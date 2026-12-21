@@ -704,7 +704,7 @@ Flags:
 | `--interactive` | Prompt for missing answers. |
 | `--name` | Name the project instance. |
 | `--no-interactive` | Never prompt for missing answers. |
-| `--trust` | Approve a Git template without selecting defaults and save approval for this exact source revision, destination, and file plan. |
+| `--trust` | Approve a Git template without selecting defaults and trust this exact source revision for new projects at any destination. |
 | `--yes, -y` | Use default answers and approve a Git template for this run only. |
 
 ## `lando apps:gc`
@@ -1702,7 +1702,7 @@ Flags:
 
 ## `lando meta:templates:trust`
 
-List or revoke saved template approvals.
+List or revoke saved template source approvals.
 
 Aliases: `lando templates:trust`
 
@@ -1711,7 +1711,7 @@ Flags:
 | Flag | Description |
 | --- | --- |
 | `--revoke` | Revoke the saved approval matching this receipt ID or unique 8+ character hex prefix. |
-| `--revoke-all` | Revoke all saved template approvals. |
+| `--revoke-all` | Revoke all saved template source approvals. |
 
 ## `lando meta:templates:validate`
 

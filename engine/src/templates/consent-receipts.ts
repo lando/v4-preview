@@ -2,46 +2,56 @@ import { canonicalJson, sha256Hex } from "@lando/sdk/digest";
 import { StateStore, type StateWrite } from "@lando/sdk/services";
 import { defineTransitions, planTransition } from "@lando/sdk/transitions";
 import { Effect, Schema } from "effect";
-import type { TemplateConsentBinding } from "./consent-policy";
 
 const Digest = Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/u));
 export const TemplateConsentSelector = Schema.String.check(Schema.isPattern(/^[a-f0-9]{8,64}$/u));
+
+export const TemplateConsentEvidence = Schema.Struct({
+  kind: Schema.Literal("files-only-source"),
+  provenance: Schema.Literals(["git", "index"]),
+  locator: Schema.NonEmptyString,
+  revision: Schema.NonEmptyString,
+  runnableDigest: Digest,
+  sourceFilesDigest: Digest,
+  mode: Schema.Literal("new"),
+});
+export type TemplateConsentEvidence = typeof TemplateConsentEvidence.Type;
+
 export const TemplateConsent = Schema.Struct({
   id: Digest,
-  locator: Schema.NonEmptyString,
-  revision: Schema.optionalKey(Schema.NonEmptyString),
-  destination: Schema.NonEmptyString,
-  runnableDigest: Digest,
+  ...TemplateConsentEvidence.fields,
 });
 export type TemplateConsent = typeof TemplateConsent.Type;
 export const TemplateConsents = Schema.Array(TemplateConsent);
-export const TEMPLATE_CONSENTS_VERSION = 1;
+export const TEMPLATE_CONSENTS_VERSION = 2;
 
 export const templateConsentTransitions = defineTransitions<"absent" | "present" | "current">()({
   grant: { from: ["absent", "present"], to: "current", settledIn: ["current"] },
   revoke: { from: ["current", "present"], to: "absent", settledIn: ["absent"] },
 });
 
-export const templateConsentId = (binding: TemplateConsentBinding): string =>
-  sha256Hex(canonicalJson(["lando-template-consent", TEMPLATE_CONSENTS_VERSION, binding]));
+export const templateConsentId = (evidence: TemplateConsentEvidence): string =>
+  sha256Hex(canonicalJson(["lando-template-consent", TEMPLATE_CONSENTS_VERSION, evidence]));
 
-const consentForBinding = (binding: TemplateConsentBinding): TemplateConsent => ({
-  id: templateConsentId(binding),
-  locator: binding.source.locator,
-  ...(binding.source.revision === undefined ? {} : { revision: binding.source.revision }),
-  destination: binding.target.canonicalDestination,
-  runnableDigest: binding.source.runnableDigest,
+const consentForEvidence = (evidence: TemplateConsentEvidence): TemplateConsent => ({
+  id: templateConsentId(evidence),
+  ...evidence,
 });
 
 const sameConsent = (left: TemplateConsent, right: TemplateConsent): boolean =>
   left.id === right.id &&
+  left.kind === right.kind &&
+  left.provenance === right.provenance &&
   left.locator === right.locator &&
   left.revision === right.revision &&
-  left.destination === right.destination &&
-  left.runnableDigest === right.runnableDigest;
+  left.runnableDigest === right.runnableDigest &&
+  left.sourceFilesDigest === right.sourceFilesDigest &&
+  left.mode === right.mode;
 
-export const templateConsentMatches = (receipt: TemplateConsent, binding: TemplateConsentBinding): boolean =>
-  sameConsent(receipt, consentForBinding(binding));
+export const templateConsentMatches = (
+  receipt: TemplateConsent,
+  evidence: TemplateConsentEvidence,
+): boolean => sameConsent(receipt, consentForEvidence(evidence));
 
 const open = Effect.fnUntraced(function* () {
   const state = yield* StateStore;
@@ -53,6 +63,7 @@ const open = Effect.fnUntraced(function* () {
     mode: 0o600,
     lock: "advisory",
     onCorrupt: "fail",
+    onVersionMismatch: "discard",
   });
 });
 
@@ -81,10 +92,10 @@ const grantState = (
 };
 
 export const grantTemplateConsent = Effect.fn("TemplateConsent.grant")(function* (
-  binding: TemplateConsentBinding,
+  evidence: TemplateConsentEvidence,
 ) {
   const bucket = yield* open();
-  const receipt = consentForBinding(binding);
+  const receipt = consentForEvidence(evidence);
   return yield* bucket.mutate((current): Effect.Effect<StateWrite<typeof TemplateConsents.Type, boolean>> => {
     const receipts = current ?? [];
     const existing = receipts.find(({ id }) => id === receipt.id);

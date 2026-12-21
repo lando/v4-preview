@@ -8,16 +8,16 @@ tags: [docs, cli, template, git]
 
 # Create project files from a template
 
-`lando create` writes files from a bundled template, a local directory or a [Git template](#preview-a-git-template) into a new or empty directory. You can preview any of them without approval. Writing files from Git requires approval for the exact source and destination.
+`lando create` writes files from a bundled template, a local directory or a [Git template](#preview-a-git-template) into a new or empty directory. You can preview any of them without approval. Writing files from Git requires approval: you can approve one run, apply an exact previewed plan, or save trust for a source revision and reuse it for new projects.
 
-Run `lando create` without a template in a terminal to choose a bundled or reviewed Git template; Lando then asks for a new or empty folder. If you choose a reviewed Git template, Lando asks for approval before writing files.
+Run `lando create` without a template in a terminal to choose a bundled or reviewed Git template; Lando then asks for a new or empty folder. If you choose a reviewed Git template, Lando prints a bounded summary of the planned files and asks you to choose **Cancel** (the default), **Approve once**, or **Approve and trust this revision**.
 In a script, run `lando templates` to list available template IDs and pass one to `lando create`.
 In this release, Lando looks for a bare ID among bundled templates first, then among reviewed Git templates. Support for templates contributed by installed plugins is deferred.
 Use `index:static-site` to select the reviewed static website starter explicitly. If a bundled template shadows an index name, `lando templates` shows the qualified index name.
 The `--index-url` flag takes precedence over `sources.indexUrl` in global user configuration. Both accept credential-free HTTPS URLs.
-For example, `lando create index:static-site my-site --dry-run` previews its files. Add `--yes` in a separate invocation for one-time approval, `--trust` to save approval for the exact source revision, runnable digest, destination, and planned files, or pass the digest from `--dry-run` to `--approve` to apply that exact plan.
-An accepted terminal confirmation also saves that approval. Use `lando templates:trust` to list saved approvals and `lando templates:trust --revoke <id>` to revoke one.
-If the destination changes after approval, Lando refuses to publish and keeps the saved approval so you can retry the same plan at the same missing or empty destination.
+For example, `lando create index:static-site my-site --dry-run` previews its files. Add `--yes` in a separate invocation for one-time approval, `--trust` to save trust for the exact source revision, or pass the digest from `--dry-run` to `--approve` to apply that exact plan.
+Approve once writes the files without saving approval. Approve and trust this revision saves the source revision for new projects at any destination. Use `lando templates:trust` to list saved approvals and `lando templates:trust --revoke <id>` to revoke one. Approvals saved by earlier releases are ignored.
+Saved trust covers new files-only projects at any destination with any answers for that exact source revision, including its runnable manifest and raw admitted source files. It does not cover another revision, another source kind or subdirectory, changed source files, or an occupied destination.
 The index pins the source commit and runnable manifest. Lando can reuse a verified cached copy offline.
 For example, [create a Hugo site](../../../templates/hugo/README.mdx),
 [create a Drupal module](../../../templates/drupal-module/README.mdx)
@@ -614,7 +614,15 @@ lando create 'https://github.com/your-team/starters.git@v1#site' demo --answer t
 ls -a demo
 ```
 
-`--yes` uses defaults for unanswered questions and approves only this run. Without `--yes`, `--trust`, `--approve`, or a matching saved approval, Lando shows the planned files, asks for confirmation in a terminal (defaulting to no), and saves the approval when you accept. For scripts, use `--no-interactive` and supply every required answer. Lando never prompts with `--format=json` or `--format=yaml` either. Lando then reports `TemplateConsentRequiredError` unless a saved approval matches or you pass `--yes`, `--trust`, or `--approve`.
+`--yes` uses defaults for unanswered questions and approves only this run. It never reads or saves approval.
+
+Without `--yes`, `--trust`, `--approve`, or a matching saved approval, an interactive run prints the template, source revision, destination, planned file list (at most 10 files, followed by a count of the rest), and any trust reasons. It then asks for one choice:
+
+- **Cancel** (the default): writes nothing.
+- **Approve once**: writes these files for this run only and saves no approval.
+- **Approve and trust this revision**: writes these files and saves trust for this source revision, which future new projects can reuse at any destination.
+
+A cancelled or unavailable prompt writes nothing. For scripts, use `--no-interactive` and supply every required answer. Lando never prompts with `--format=json` or `--format=yaml` either. Lando reports `TemplateConsentRequiredError` unless a saved approval matches or you pass `--yes`, `--trust`, or `--approve`.
 
 For a reviewed plan in a script or agent, preview as JSON, read `result.approval.planDigest`, and pass that digest to `--approve` with the same template, revision, answers, and destination:
 
@@ -625,7 +633,9 @@ lando create 'https://github.com/your-team/starters.git@v1#site' demo --answer t
 
 Replace `<plan-digest>` with the `result.approval.planDigest` value, which starts with `v1:`. Lando includes `planDigest` only when `approval.requirement` is `consent`. The digest binds the source revision, destination, and planned files, so a changed revision, answer, or destination reports `TemplateConsentRequiredError` with `reason: "plan-changed"` before writing anything. A plan that needs no approval, or needs trust, issues no digest; `--approve` then refuses with `reason: "approve-not-needed"` or `"trust-required"` instead. `--approve` never reads or saves a receipt and never falls back to `--yes`, saved approvals, or a prompt. You can combine it with `--yes` to use default answers, but a mismatch still fails. `--approve` cannot be combined with `--trust`, `--describe`, `--dry-run`, or a checkpoint flag; a malformed digest or one of those conflicts exits with code 2. A human dry-run prints the exact `--approve` line at the end of the plan.
 
-`--trust` approves without selecting defaults in an interactive session and saves approval for that exact source revision, runnable digest, destination, and file plan. To inspect or revoke saved approvals (by full receipt ID, a unique prefix of at least 8 hex characters, or all at once), run:
+`--trust` approves without selecting defaults in an interactive session and saves trust for that exact source revision: its provenance (`git` or reviewed index), locator with any subdirectory, resolved commit, runnable manifest digest, and raw admitted source-file digest. The saved approval covers any missing or empty destination and any answers. It does not match a different revision, source kind, subdirectory, or source file bytes, or an occupied destination. `--approve` never reads or writes saved trust.
+
+`lando templates:trust` lists each receipt with its source and the scope `new projects, any destination`. Approvals saved by earlier releases are ignored and left in place until the next trust grant rewrites the file. To inspect or revoke saved approvals (by full receipt ID, a unique prefix of at least 8 hex characters, or all at once), run:
 
 ```sh
 lando templates:trust
@@ -641,7 +651,7 @@ Every `lando create --format=json` result that describes, plans or creates files
 
 - `described` (`--describe` and `lando templates:describe`): the template, its source, questions, values, steps, requirements and the approval it needs. A Git or index template also lists its declared files. It has no destination or file digests.
 - `planned` (`--dry-run` and `lando templates:validate`): the destination, answers, each file's path, action, digest, byte count and mode, the steps, and `approval`. When `approval.requirement` is `consent`, `approval.planDigest` holds the digest for `--approve`.
-- `created`: the same plan with completed steps, `consent` saying how approval was satisfied (`exempt` for bundled and local templates, `approved` for an exact `--approve` plan), and `started: false`.
+- `created`: the same plan with completed steps, `consent` saying how approval was satisfied (`exempt` for bundled and local templates, `yes` for one-time `--yes`, `review` for Approve once, `trust` for `--trust` or Approve and trust, `stored` for a matching saved approval, or `approved` for an exact `--approve` plan), and `started: false`.
 
 `result.source.kind` is `bundled`, `local`, `git` or `index`. A Git or index source adds `url`, `commit` and an optional `subdir`. When the plan writes a Landofile, `result.lando` names the app, the root Landofile and its fragments. Template errors such as `TemplateTargetError` and `TemplateConsentRequiredError` are importable from `@lando/sdk/errors`.
 

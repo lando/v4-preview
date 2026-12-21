@@ -1046,10 +1046,13 @@ const surfaces: ReadonlyArray<{
             receipts: [
               {
                 id: "a".repeat(64),
+                kind: "files-only-source",
+                provenance: "index",
                 locator: "https://github.com/lando/v4-preview.git#starters/static-site",
                 revision: "1".repeat(40),
-                destination: "/tmp/demo-site",
                 runnableDigest: "b".repeat(64),
+                sourceFilesDigest: "c".repeat(64),
+                mode: "new",
               },
             ],
           },
