@@ -236,6 +236,30 @@ describe("check:codegen-drift", () => {
     expect(CATALOG_OUTPUT_PATHS).toEqual(EXPECTED_CATALOG_PATHS);
   });
 
+  test("checks the generated Landofile beside each recipe fixture spec", async () => {
+    // Given: a committed spec with an untracked generated Landofile and an unrelated hand-written fixture edit.
+    const { root, env } = await makeRepository();
+    await write(
+      root,
+      "docs/guides/demo/fixtures/recipe-derived/recipe-fixture.yml",
+      "recipe: laravel\nname: recipe-derived\n",
+    );
+    await write(root, "docs/guides/demo/fixtures/handwritten/.lando.yml", "name: handwritten\n");
+    await runGit(root, env, ["add", "."]);
+    await runGit(root, env, ["commit", "-m", "recipe fixture spec"]);
+    await write(root, "docs/guides/demo/fixtures/recipe-derived/.lando.yml", "name: recipe-derived\n");
+    await write(root, "docs/guides/demo/fixtures/handwritten/.lando.yml", "name: changed\n");
+
+    // When: catalog drift is checked.
+    const result = await checkCodegenDrift({ env, root });
+
+    // Then: only the spec's sibling generated Landofile is inspected.
+    expect(result).toEqual({
+      dirtyPaths: ["docs/guides/demo/fixtures/recipe-derived/.lando.yml"],
+      ok: false,
+    });
+  });
+
   test("excludes gitignored derived outputs from the git-status drift check", () => {
     // Given: derived outputs whose generator and consumer validation own correctness.
     // When: the checker path set is inspected.
@@ -307,14 +331,15 @@ describe("check:codegen-drift package wiring", () => {
     expect(driftIndex).toBeGreaterThan(codegenIndex);
   });
 
-  test("keeps gate:pr as the local pre-PR quality chain", async () => {
+  test("keeps gate:pr as the local pre-PR quality chain, run in one heavy-command slot", async () => {
     // Given: the monorepo package.json scripts table.
     const scripts = await readPackageJsonScripts(repoRoot);
-    const gatePr = scripts["gate:pr"];
-    if (gatePr === undefined) throw new TypeError("package.json is missing gate:pr");
 
-    // When / Then: the chain runs typecheck, lint, unused exports, codegen:check, test ownership, boundaries, then guide-drift.
-    expect(gatePr).toBe(
+    // When / Then: gate:pr holds one slot for the whole chain.
+    expect(scripts["gate:pr"]).toBe("bun run scripts/heavy-command.ts gate-pr -- bun run gate:pr:steps");
+
+    // Then: the chain runs typecheck, lint, unused exports, codegen:check, test ownership, boundaries, then guide-drift.
+    expect(scripts["gate:pr:steps"]).toBe(
       "bun run typecheck && bun run lint && bun run check:unused-exports && bun run codegen:check && bun run check:test-ownership && bun run check:boundaries && bun run check:guide-drift",
     );
   });

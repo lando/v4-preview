@@ -14,15 +14,20 @@ const layer = Layer.merge(eventServiceLayer, BunFileSystem.layer);
 const lowPortService = {
   ...web,
   user: "www-data",
+  processUser: { source: "user" as const, user: "www-data" },
   endpoints: [{ kind: "internal" as const, protocol: "http" as const, port: 80 }],
 };
 const lowPortPlan = { ...plan, services: { web: lowPortService } };
 
+const withProcessUser = (user: string | undefined) =>
+  user === undefined
+    ? { ...lowPortService, processUser: { source: "image" as const } }
+    : { ...lowPortService, user, processUser: { source: "user" as const, user } };
+
 for (const user of [undefined, "", "root", "root:group", "0", "0:group", "00", "000:1000"]) {
-  test(`omits the advisory when the explicit identity is root or absent (${user})`, () => {
+  test(`omits the advisory when the process user is root or absent (${user})`, () => {
     // Given
-    const { user: _user, ...service } = lowPortService;
-    const input = { ...plan, services: { web: { ...service, ...(user === undefined ? {} : { user }) } } };
+    const input = { ...plan, services: { web: withProcessUser(user) } };
     // When
     const warnings = selectLowPortWarnings(input);
     // Then
@@ -31,9 +36,9 @@ for (const user of [undefined, "", "root", "root:group", "0", "0:group", "00", "
 }
 
 for (const user of ["www-data", "rootless", "1000", "1000:0", "www-data:root"]) {
-  test(`reports unknown permission when the configured identity is ${user}`, () => {
+  test(`reports unknown permission when the process user is ${user}`, () => {
     // Given
-    const input = { ...plan, services: { web: { ...lowPortService, user } } };
+    const input = { ...plan, services: { web: withProcessUser(user) } };
     // When
     const warnings = selectLowPortWarnings(input);
     // Then
@@ -45,6 +50,33 @@ for (const user of ["www-data", "rootless", "1000", "1000:0", "www-data:root"]) 
     ]);
   });
 }
+
+test("reports unknown permission when a project-user process identity is non-root", () => {
+  // Given
+  const input = {
+    ...plan,
+    services: {
+      web: {
+        ...lowPortService,
+        processUser: { source: "project-user" as const, user: "1000:1000" },
+      },
+    },
+  };
+  // When
+  const warnings = selectLowPortWarnings(input);
+  // Then
+  expect(warnings.map(({ context }) => context.user)).toEqual(["1000:1000"]);
+});
+
+test("omits the advisory when the main process keeps the image default", () => {
+  // Given a composed build user that the resolved process identity does not use.
+  const input = {
+    ...plan,
+    services: { web: { ...lowPortService, processUser: { source: "image" as const } } },
+  };
+  // When / Then
+  expect(selectLowPortWarnings(input)).toEqual([]);
+});
 
 for (const port of [1024, 8080, 65535]) {
   test(`ignores low published host ports when the container listener is ${port}`, () => {
@@ -93,7 +125,12 @@ test("deduplicates aliases and publications per service port, not across service
         ],
       },
       second: { ...lowPortService, name: ServiceName.make("second") },
-      root: { ...lowPortService, name: ServiceName.make("root"), user: "0:1000" },
+      root: {
+        ...lowPortService,
+        name: ServiceName.make("root"),
+        user: "0:1000",
+        processUser: { source: "user" as const, user: "0:1000" },
+      },
     },
   };
   // When

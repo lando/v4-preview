@@ -1,61 +1,76 @@
+# yaml-language-server: $schema=https://lando.github.io/v4-preview/schemas/landofile.schema.json
 name: symfony-messenger
-runtime: 4
+primary: appserver
 recipe:
   id: symfony
-  version: 0.1.0
+  options:
+    composer: "2"
+    database: postgres:16
+    php: "8.4"
+    webroot: public
   producer:
-    sourceKind: bundled
+    contentDigest: sha256:db0e50f1337379fe0a23d0d3bcdc144c9a4d92ff71c5affb17f7996d6053513a
+    manifestVersion: 0.1.0
     packageName: "@lando/recipe-symfony"
     recipeId: symfony
-    manifestVersion: 0.1.0
-    contentDigest: sha256:6f31652ef51ad96bd098f06da67392374d6aded4f2d860daa7d1ef878134f709
-  options:
-    php: "8.4"
-    database: postgres:16
-    composer: "2"
-    webroot: public
-primary: appserver
+    sourceKind: bundled
+  version: 0.1.0
+runtime: 4
 services:
   appserver:
-    type: "php:{{ recipe.php }}"
-    webroot: "{{ recipe.webroot }}"
-    composer: "{{ recipe.composer }}"
     allowOverride: true
-    port: 80
-    environment:
-      DATABASE_URL: "postgresql://{{ url.encodeComponent(services.database.creds.user) }}:{{ url.encodeComponent(services.database.creds.password) }}@database:{{ services.database.port }}/{{ url.encodeComponent(services.database.creds.database) }}?serverVersion=16&charset=utf8"
-      REDIS_URL: "redis://cache:6379"
+    composer: "{{ recipe.composer }}"
     depends_on:
       - database
       - cache
+    environment:
+      DATABASE_URL: "{{ startsWith(recipe.database, \"postgres:\") ? \"postgresql\" : \"mysql\" }}://{{ url.encodeComponent(services.database.creds.user) }}:{{ url.encodeComponent(services.database.creds.password) }}@database:{{ services.database.port }}/{{ url.encodeComponent(services.database.creds.database) }}?serverVersion={{ split(recipe.database, \":\")[1] }}{{ startsWith(recipe.database, \"postgres:\") ? \"&charset=utf8\" : \".0-MariaDB&charset=utf8mb4\" }}"
+      REDIS_URL: redis://cache:6379
+    port: 80
     routes:
       - hostname: "{{ app.name }}.{{ proxy.defaultDomain }}"
         scheme: both
-  database:
-    type: "{{ recipe.database }}"
+    type: "php:{{ recipe.php }}"
+    webroot: "{{ recipe.webroot }}"
   cache:
     type: redis
+  database:
+    type: "{{ recipe.database }}"
   worker:
-    type: "php:{{ recipe.php }}"
-    via: cli
     command: "php bin/console messenger:consume async --time-limit=3600 -vv"
-    restart: unless-stopped
-    environment:
-      DATABASE_URL: "postgresql://{{ url.encodeComponent(services.database.creds.user) }}:{{ url.encodeComponent(services.database.creds.password) }}@database:{{ services.database.port }}/{{ url.encodeComponent(services.database.creds.database) }}?serverVersion=16&charset=utf8"
     depends_on:
       database:
         condition: service_healthy
+    environment:
+      DATABASE_URL: "postgresql://{{ url.encodeComponent(services.database.creds.user) }}:{{ url.encodeComponent(services.database.creds.password) }}@database:{{ services.database.port }}/{{ url.encodeComponent(services.database.creds.database) }}?serverVersion=16&charset=utf8"
+    restart: unless-stopped
+    type: "php:{{ recipe.php }}"
+    via: cli
 tooling:
   composer:
     cmds:
       - composer
     description: "Run Composer inside the appserver service."
-    wrapper: true
     service: appserver
+    wrapper: true
   console:
     cmd:
       - :php-local
       - bin/console
     description: "Run the Symfony console inside the appserver service."
+    service: appserver
     wrapper: true
+  create-project:
+    args:
+      package:
+        description: "Composer package to create, for example laravel/laravel."
+        required: true
+      version:
+        description: "Optional Composer version or constraint."
+    cmd: lando-create-project
+    description: "Create a Composer project in the mounted app root."
+    flags:
+      no-scripts:
+        boolean: true
+        description: "Skip the project's Composer hooks and install scripts."
     service: appserver

@@ -52,18 +52,15 @@ export interface HostShellLineOptions {
   readonly env?: Readonly<Record<string, string>>;
   readonly runtime?: BunCommandRuntime;
   readonly signal?: AbortSignal;
-  readonly writeStdout: (chunk: string) => void;
-  readonly writeStderr: (chunk: string) => void;
+  readonly writeStdout: (chunk: Uint8Array) => void;
+  readonly writeStderr: (chunk: Uint8Array) => void;
 }
 
-const collect = async (stream: ReadableStream<Uint8Array>, write: (chunk: string) => void): Promise<void> => {
-  const decoder = new TextDecoder();
-  for await (const chunk of stream) {
-    const text = decoder.decode(chunk, { stream: true });
-    write(text);
-  }
-  const tail = decoder.decode();
-  if (tail.length > 0) write(tail);
+const collect = async (
+  stream: ReadableStream<Uint8Array>,
+  write: (chunk: Uint8Array) => void,
+): Promise<void> => {
+  for await (const chunk of stream) write(chunk);
 };
 
 export const runHostShellLine = async (

@@ -1,3 +1,5 @@
+export const RECIPE_FIXTURE_FILE_NAME = "recipe-fixture.yml";
+
 /** Static fixture roots in lookup order; a local name shadows its shared counterpart. */
 export const guideFixtureRoots = (guideId: string | undefined, guideRoot = "docs/guides") => {
   const shared = { dir: `${guideRoot}/fixtures`, scope: "shared" } as const;

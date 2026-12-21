@@ -54,7 +54,13 @@ const fixture = () => {
     now: () => 0,
     homeOf: () => home,
     // The fixture's group is shared unless a test says it is the user's private group.
-    writeAccessIsPrivate: (mode) => (mode & 0o022n) === 0n,
+    writeAccessVerdict: (mode) =>
+      (Number(mode) & 0o022) === 0
+        ? { private: true }
+        : {
+            private: false,
+            reason: (Number(mode) & 0o002) !== 0 ? "world-writable" : "shared-group-writable",
+          },
     openSync: fs.openSync,
     closeSync: fs.closeSync,
     lstatSync: (path) => fs.lstatSync(path, { bigint: true }),
@@ -359,8 +365,14 @@ linux("repairs under roots group-writable only through the user's private group"
 
   const result = run(request, {
     ...host,
-    writeAccessIsPrivate: (mode, owner, group) =>
-      (mode & 0o002n) === 0n && ((mode & 0o020n) === 0n || (group === BigInt(gid) && owner === uid)),
+    writeAccessVerdict: (mode, owners, group) => {
+      const bits = Number(mode);
+      if ((bits & 0o002) !== 0) return { private: false, reason: "world-writable" };
+      if ((bits & 0o020) === 0) return { private: true };
+      return group === BigInt(gid) && owners.includes(uid)
+        ? { private: true }
+        : { private: false, reason: "shared-group-writable" };
+    },
   });
 
   expect(result.code).toBe(0);

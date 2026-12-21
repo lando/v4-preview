@@ -161,6 +161,7 @@ describe("lando app:cache:refresh", () => {
                 artifact: { kind: "ref", ref: "node:22-alpine", digest: "sha256:abc", origin: "build" },
                 command: ["node"],
                 environment: {},
+                processUser: { source: "image" },
                 mounts: [],
                 endpoints: [],
                 routes: [],

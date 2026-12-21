@@ -165,7 +165,7 @@ services:
   sshd:
     type: php:8.4
     via: cli
-    command: mkdir -p /run/sshd && exec /usr/sbin/sshd -D -e
+    entrypoint: [sh, -c, "mkdir -p /run/sshd && exec /usr/sbin/sshd -D -e"]
     build:
       artifact:
         - run: apt-get update && apt-get install -y --no-install-recommends openssh-server git && rm -rf /var/lib/apt/lists/*

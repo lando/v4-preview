@@ -22,10 +22,13 @@ export const buildPodmanServiceArgs = (p: {
   readonly configDir: string;
   readonly socketPath: string;
   readonly privateRuntimeDir: string | undefined;
+  /** Invocation host env; its PATH keeps the host search path after the runtime bin directory. */
+  readonly env?: Readonly<Record<string, string | undefined>>;
   /** The installed runtime schedules healthchecks inside the service; opt the service in. */
   readonly serviceHealthchecks?: boolean;
 }): PodmanServiceSpec => {
   const runtimeBinDir = runtimeBinDirFromPodman(p.podmanBin);
+  const hostPath = (p.env ?? process.env).PATH;
   // Always prepend the runtime bin so netavark can exec the bundled nft helper.
   // The systemd-run shim for Podman descendants lives in the same directory.
   return {
@@ -34,7 +37,7 @@ export const buildPodmanServiceArgs = (p: {
       runtimeConfigDir: p.configDir,
       ...(runtimeBinDir === undefined ? {} : { runtimeBinDir }),
       ...(p.privateRuntimeDir === undefined ? {} : { privateRuntimeDir: p.privateRuntimeDir }),
-      ...(process.env.PATH === undefined ? {} : { hostPath: process.env.PATH }),
+      ...(hostPath === undefined ? {} : { hostPath }),
       ...(p.serviceHealthchecks === true ? { serviceHealthchecks: true } : {}),
     }),
     args: buildManagedRuntimeServiceArgs({

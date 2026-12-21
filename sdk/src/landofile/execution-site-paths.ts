@@ -136,7 +136,14 @@ export const commandShellAt = (path: readonly (string | number)[]): CommandShell
 };
 
 /** Fields a derived service (`from`) may declare besides `x-*` metadata; everything else comes from its parent. */
-export const DERIVED_SERVICE_FIELDS: ReadonlySet<string> = new Set(["from", "command", "restart", "api"]);
+export const DERIVED_SERVICE_FIELDS: ReadonlySet<string> = new Set([
+  "from",
+  "command",
+  "restart",
+  "stop_signal",
+  "stop_grace_period",
+  "api",
+]);
 
 /** An `includes.<index>` or `toolingIncludes.<name>` entry. */
 export const includeEntryPath = (path: readonly (string | number)[]): boolean =>

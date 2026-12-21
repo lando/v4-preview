@@ -1,5 +1,6 @@
 import type { HostMaintenanceContribution, PluginStateStore } from "@lando/sdk/plugins";
 import { hostPlatformFamily } from "@lando/sdk/schema";
+import { HostEnvironment } from "@lando/sdk/services";
 import { Effect } from "effect";
 import { buildManagedRuntimeServiceSpec, terminateOwnedRuntimeService } from "./managed-runtime-service.ts";
 import { makeRuntimeShutdownStore } from "./runtime-shutdown.ts";
@@ -29,11 +30,15 @@ export const withRuntimeShutdownReceipt = (
     .pipe(Effect.catch(() => (completed === undefined ? teardown : Effect.succeed(completed))));
 };
 
-export const teardownManagedRuntime: NonNullable<HostMaintenanceContribution["teardown"]> = (input) => {
+export const teardownManagedRuntime: NonNullable<HostMaintenanceContribution["teardown"]> = Effect.fn(
+  "ProviderLando.teardownManagedRuntime",
+)(function* (input) {
+  const env = yield* HostEnvironment;
   const teardown = terminateOwnedRuntimeService(
     buildManagedRuntimeServiceSpec({ ...input.paths, platform: input.platform }),
+    env === undefined ? {} : { env },
   );
-  return hostPlatformFamily(input.platform) === "linux"
+  return yield* hostPlatformFamily(input.platform) === "linux"
     ? withRuntimeShutdownReceipt(input.stateStore, teardown)
     : teardown;
-};
+});

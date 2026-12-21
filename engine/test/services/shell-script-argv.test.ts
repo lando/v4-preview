@@ -77,7 +77,7 @@ test.each([
   ["live", 0],
   ["collected", 7],
   ["live", 7],
-] as const)("argv %s output and process events redact tooling values on exit %i", async (mode, exitCode) => {
+] as const)("argv %s output and process events redact tooling values on exit %d", async (mode, exitCode) => {
   const secret = "tooling-argv-secret";
   const redaction = makeRedactionService();
   const payloads = {

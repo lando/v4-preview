@@ -268,7 +268,7 @@ export type DataTransferResult = typeof DataTransferResult.Type;
  * Streaming progress for a transfer in flight.
  */
 export const DataTransferProgress = Schema.Struct({
-  phase: Schema.Literals(["started", "progress", "completed"]),
+  phase: Schema.Literals(["started", "completed"]),
   transferredBytes: Schema.Number,
   totalBytes: Schema.optionalKey(Schema.Number),
   digest: Schema.optionalKey(Schema.String),

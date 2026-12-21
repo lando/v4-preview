@@ -63,7 +63,7 @@ test.skipIf(process.platform === "win32").each([
   [1, "Login failed for user 'sa'", 1],
   [1, "Login timeout expired", 1],
   [127, "sqlcmd: not found", 1],
-] as const)("classifies sqlcmd exit %s and diagnostic %s", async (status, message, expected) => {
+] as const)("classifies sqlcmd exit %p and diagnostic %s", async (status, message, expected) => {
   const root = await mkdtemp(join(tmpdir(), "lando-mssql-healthcheck-"));
   try {
     const log = join(root, "errorlog");

@@ -1,14 +1,17 @@
-import { mkdtemp, realpath, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { realpath, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { makeLandoPaths } from "@lando/paths";
+import { safeTempBase } from "@lando/paths/testing";
 import { PathsService } from "@lando/sdk/services";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect, Layer, ManagedRuntime } from "effect";
 import { TestClock } from "effect/testing";
 
+const temp = safeTempBase();
+export const webReportTempSkipReason = temp.skipReason;
+
 export const webReportFixture = async () => {
-  const root = await realpath(await mkdtemp(join(tmpdir(), "lando web #%-")));
+  const root = await realpath(await temp.mkdtemp("lando web #%-"));
   const cache = join(root, "cache");
   const paths = makeLandoPaths({ userCacheRoot: cache, userConfRoot: join(root, "conf") });
   const runtime = ManagedRuntime.make(

@@ -132,6 +132,11 @@ What each part does:
   For `layer="e2e"`, put `lando destroy -y` in the same step. `--volumes`
   makes the default deletion explicit. Use `--purge` to remove snapshots too.
   The linter rejects `--keep-data` because retained volumes can block the next run.
+
+  On Linux, the runner checks workspace ownership after cleanup, even with
+  `KEEP_SCENARIO_DIRS=1`. It doesn't follow symlinks. If the check reports paths
+  not owned by the host user, check the `user:` of the service that wrote them.
+  See [Who owns your app files](../guides/services/file-ownership.mdx).
 - Write `expect={{ ... }}` with literals, arrays, and plain objects only. The
   compiler evaluates the prop without running it, so a variable, a function
   call, or a template with `${}` fails the guide build. Either quote style works.
@@ -159,6 +164,11 @@ A scenario inherits the guide's timeout, platforms, and skip. Set a prop on
   a stop leaves no running container, refuse `list` while idle, and revive on
   `ensureReady` or a successful `apply`. `layer="e2e"` scenarios reject
   `faults`.
+- Use `projectUserMapping="userns-keep-id"` with `render={false}` to test
+  project-user mapping with the in-memory provider. It pairs `keep-id` with
+  `bindOwnership: "root-is-host-user"`. Without the prop, this provider doesn't
+  map project users. Real providers choose their own mapping, so `layer="e2e"`
+  rejects the prop.
 
 For `platforms` and `skip`, a value set on a frontmatter `variants` cell wins
 over the scenario prop. When neither sets one, the guide's top-level
@@ -539,6 +549,44 @@ them locally, so finish these steps from the repository root before you push:
    ```sh
    bun run test:selection guide-fixtures
    ```
+
+## Derive a fixture from a recipe
+
+When a guide starts from `lando init --recipe <id>`, keep the fixture's
+`.lando.yml` derived from the bundled recipe instead of hand-copying init
+output. Put a `recipe-fixture.yml` spec beside it in
+`docs/guides/<guide-id>/fixtures/<name>/`:
+
+```yaml
+recipe: laravel
+name: laravel-reverb
+answers:
+  worker: true
+overlay:
+  services:
+    appserver:
+      environment:
+        APP_URL: "{{ services.appserver.url }}"
+    worker:
+      command: php artisan queue:listen
+      depends_on: !override
+        database:
+          condition: service_healthy
+```
+
+`recipe` names a bundled recipe, `name` is the app name for init, and
+`answers` maps option names to typed YAML values like the recipe's `--answer`
+flags. Omit `answers` when it is empty. `overlay` is a partial Landofile
+holding only the edits the guide tells readers to make after init; omit it
+when the fixture needs no edits. The overlay follows Landofile layer semantics:
+maps merge, scalars replace, and lists replace except schema-keyed lists. Use
+`!override` to replace an inherited value and `!reset` to delete an inherited key.
+
+Run `bun run codegen` after editing a spec or a bundled recipe, commit the
+regenerated `.lando.yml`, then update the golden corpus and run the fixture
+selection from [Register a new fixture](#register-a-new-fixture).
+`codegen:check` catches edits to the generated `.lando.yml`. `<UseFixture>`
+copies the Landofile but skips `recipe-fixture.yml`.
 
 ## Keep a code block and its fixture file identical
 

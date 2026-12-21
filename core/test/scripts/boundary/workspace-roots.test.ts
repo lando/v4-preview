@@ -22,6 +22,7 @@ const NARROW_BY_DESIGN: ReadonlyMap<string, readonly string[]> = new Map([
     [
       "core/src/cli/commands",
       "core/src/cli/command-specs",
+      "core/src/cli/templates",
       "core/src/app",
       "engine/src/operations",
       "engine/src/services",
@@ -30,6 +31,7 @@ const NARROW_BY_DESIGN: ReadonlyMap<string, readonly string[]> = new Map([
     ],
   ],
   ["cli-spawn-env", ["*/test", "plugins/*/test", "core/src/testing", "scripts"]],
+  ["test-each-title", ["*/test", "plugins/*/test", "scripts"]],
 ]);
 
 const OWNER_EXCLUDING_RULES: ReadonlyMap<string, string> = new Map([

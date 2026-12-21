@@ -184,7 +184,7 @@ test.each([
   [true, 2],
   [false, 12],
 ] as const)(
-  "GC coalesces sweeps and counts retained images (purge=%s, roots=%s)",
+  "GC coalesces sweeps and counts retained images (purge=%p, roots=%p)",
   async (purgeCaches, count) => {
     const names = Array.from({ length: count }, (_, index) => `gc-root-${index}`);
     const f = fixture(names);

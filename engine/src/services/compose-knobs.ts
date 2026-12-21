@@ -1,7 +1,7 @@
 import type { ProviderCapabilities, ServiceConfig, ServicePlan } from "@lando/sdk/schema";
 import { ComposeServiceKnobKey, clonedServiceParent } from "@lando/sdk/schema";
 import { Predicate } from "effect";
-import { derivedServiceSource } from "../planner/derived-source.ts";
+import { derivedServiceSource, derivedStopFieldAuthored } from "../planner/derived-source.ts";
 
 export type ComposeKnobUse = {
   readonly service: string;
@@ -69,8 +69,6 @@ export const collectComposeKnobs = (
   for (const servicePlan of Object.values(services)) {
     const compose = servicePlan.extensions.compose;
     if (!Predicate.isObject(compose)) continue;
-    // A clone's inherited knob is reported at the service whose Landofile entry sets it. A value the
-    // clone changed, such as a derived worker's own `restart`, stays the clone's.
     const source = derivedServiceSource(servicePlan) ?? clonedServiceParent(servicePlan);
     const sourceCompose = source === undefined ? undefined : services[source]?.extensions.compose;
 
@@ -83,7 +81,11 @@ export const collectComposeKnobs = (
             ? usesDeviceReservation(resources)
             : compose[key] !== undefined;
       if (!used) continue;
+      // An equal stop value may still have been authored on the worker.
+      const authoredStopField =
+        (key === "stop_signal" || key === "stop_grace_period") && derivedStopFieldAuthored(servicePlan, key);
       const inherited =
+        !authoredStopField &&
         source !== undefined &&
         Predicate.isObject(sourceCompose) &&
         knobValue(sourceCompose, key) === knobValue(compose, key);

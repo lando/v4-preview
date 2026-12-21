@@ -70,7 +70,7 @@ export const makeStorage = (
     Effect.acquireUseRelease(
       io("staging", async () => {
         const directory = containedPath(root, `.staging-${process.pid}-${crypto.randomUUID()}`);
-        await mkdir(containedPath(directory, "tree"), { recursive: true });
+        await mkdir(containedPath(directory, "tree"), { recursive: true, mode: 0o755 });
         return directory;
       }),
       body,
@@ -204,7 +204,7 @@ export const makeStorage = (
             (yield* io(input.source, () => treeDigest(containedPath(target, "tree")))) !== digest;
           if (existing === undefined || replace) {
             yield* io(input.source, async () => {
-              await mkdir(containedPath(root, key.kind), { recursive: true });
+              await mkdir(containedPath(root, key.kind), { recursive: true, mode: 0o755 });
               await realContainedPath(root, containedPath(root, key.kind));
               let aside: string | undefined;
               try {
@@ -248,7 +248,7 @@ export const makeStorage = (
     initialize: withLease(
       "initialize",
       io("lease", async () => {
-        await mkdir(root, { recursive: true });
+        await mkdir(root, { recursive: true, mode: 0o755 });
         await mkdir(containedPath(root, ".leases"), { recursive: true, mode: 0o700 });
         await realContainedPath(root, containedPath(root, ".leases"));
       }).pipe(Effect.andThen(writeLease())),

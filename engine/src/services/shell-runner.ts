@@ -7,6 +7,7 @@
  * or use `Bun.Terminal` in compiled cold-start files.
  */
 import { resolve } from "node:path";
+import { quoteShellPath } from "@lando/paths/shell-quote";
 import { RedactionService } from "@lando/redaction/service";
 import { identityRedactor, mapFailures } from "@lando/sdk/command-result";
 import { FileIoError, ProcessExecError, ShellExecError } from "@lando/sdk/errors";
@@ -31,7 +32,6 @@ import {
 } from "./host-execution-context.ts";
 import { runHostShellRepl } from "./host-shell-repl.ts";
 import { type RunnerRedactionCarrier, runnerEnvRedaction } from "./runner-redaction.ts";
-import { quoteShellPath } from "./shell-quote.ts";
 import { streamBunCommand, streamBunScript } from "./shell-script-stream.ts";
 import { environmentForRedaction } from "./tooling-input-environment.ts";
 

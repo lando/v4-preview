@@ -225,7 +225,13 @@ export const makeMachineResultEmitters = <A>(deps: MachineResultEmitterDeps<A>) 
           terminal.buffered && outcome.value !== undefined
             ? yield* encodeDataFrames(outcome.value, redactor)
             : [];
-        const result = yield* encodeStreamResultFrame({ ...envelope, resultSchema, outcome });
+        const output = deps.output?.();
+        const result = yield* encodeStreamResultFrame({
+          ...envelope,
+          resultSchema,
+          outcome,
+          ...(output === undefined ? {} : { output }),
+        });
         return [...data, result];
       }
       case "report": {

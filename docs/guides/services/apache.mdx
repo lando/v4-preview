@@ -39,7 +39,7 @@ A stock service serves native HTTPS too. When a route needs HTTPS and Lando owns
 
 Hidden paths, meaning any path segment that starts with `.` such as `/.git/config` or `/.env`, get a 403, so your repository's dotfiles stay private even though the app root is the default webroot. `/.well-known/` stays served.
 
-Set `webroot:` to an app-relative path when Apache should serve a subdirectory. Lando resolves it against `/app`, writes the absolute path into Apache's generated config, and exposes that resolved absolute path as `LANDO_WEBROOT` and `APACHE_DOCUMENT_ROOT`. Omit it or use `.` for the app root. An absolute container path is allowed when you need a very specific location outside the usual app layout:
+Set `webroot:` to an app-relative path when Apache should serve a subdirectory. Lando resolves it against `/app`, writes the absolute path into Apache's generated config, and exposes that resolved absolute path as `LANDO_WEBROOT` and `APACHE_DOCUMENT_ROOT`. Omit it or use `.` for the app root. An absolute container path is allowed when you need a very specific location outside the usual app layout. If a webroot below the app mount doesn't exist yet, Lando creates it before the service starts, owned by you:
 
 ```yaml
 services:

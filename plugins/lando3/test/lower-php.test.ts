@@ -98,7 +98,7 @@ describe("lowerPhpOptions", () => {
     expect(result).toEqual({ patch: { via }, claims: [["via"]], diagnostics: [implicitReview] });
   });
 
-  test.each(["frankenphp", false, null, 42])("drops via when it is %s", (via) => {
+  test.each(["frankenphp", false, null, 42])("drops via when it is %p", (via) => {
     // Given
     const service = { via };
     // When

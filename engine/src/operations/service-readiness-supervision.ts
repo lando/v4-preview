@@ -1,13 +1,15 @@
-import { restartVerdict } from "@lando/container-runtime/supervision";
+import { completionIntentServices } from "@lando/container-runtime/dependency-gates";
+import { isSupervisedService, restartVerdict } from "@lando/container-runtime/supervision";
 import type { HealthcheckTargetUnsupportedError, ServiceNotReadyError } from "@lando/sdk/errors";
-import type { LandoCommandWarning } from "@lando/sdk/schema";
+import type { LandoCommandWarning, ServicePlan } from "@lando/sdk/schema";
 import type { ServiceRuntimeInfo } from "@lando/sdk/services";
-import { Deferred, Effect } from "effect";
+import { Deferred, Duration, Effect, Option, Result } from "effect";
 import { publishCommandWarnings } from "../services/command-warnings.ts";
 import type { ObservedService } from "./connection-collector.ts";
 import { reconcileReadinessState } from "./connection-state.ts";
 import {
   type ReadinessTarget,
+  failReadiness,
   failReadinessIncarnation,
   inspectReadinessRuntime,
   inspectServiceRunning,
@@ -19,6 +21,8 @@ import {
   redactorForReadiness,
 } from "./service-readiness-error.ts";
 
+const COMPLETION_WAIT_BUDGET_MS = 120_000;
+
 const inspectSameIncarnation = (target: ReadinessTarget, initial: ServiceRuntimeInfo) =>
   inspectReadinessRuntime(target).pipe(
     Effect.flatMap((runtime) =>
@@ -26,6 +30,24 @@ const inspectSameIncarnation = (target: ReadinessTarget, initial: ServiceRuntime
         ? Effect.succeed(runtime)
         : failReadinessIncarnation(target, runtime),
     ),
+  );
+
+/** A fresh observation keeps the restarting row unless it shows an exit the planned policy does not expect. */
+const supervisedRuntimeAllowed = (service: ServicePlan, runtime: ServiceRuntimeInfo): boolean =>
+  (runtime.status !== "exited" && runtime.status !== "dead") ||
+  restartVerdict({ source: "planned", service, state: runtime.status, exitCode: runtime.exitCode }) ===
+    "expected";
+
+const inspectSupervisedRuntime = (target: ReadinessTarget, initial: ServiceRuntimeInfo) =>
+  inspectSameIncarnation(target, initial).pipe(
+    Effect.flatMap((runtime) => {
+      const service = target.plan.services[target.service];
+      if (service === undefined)
+        return Effect.die("Supervised readiness service is absent from its full plan.");
+      return supervisedRuntimeAllowed(service, runtime)
+        ? Effect.succeed(runtime)
+        : failReadiness(target, { reason: "not-running", runtime });
+    }),
   );
 
 type ReadinessRow = ObservedService & { readonly initial: ServiceRuntimeInfo };
@@ -41,12 +63,14 @@ interface SupervisedActor {
 const warnRestarting = Effect.fn("ServiceReadiness.warnRestarting")(function* (
   error: ServiceNotReadyError,
   target: ReadinessTarget,
+  restartCount: number | undefined,
 ) {
   const redactor = yield* redactorForReadiness;
   const remediation = readinessCommands(target).logs;
   const tail = readinessFailureNotice(error)?.lines.join("\n") ?? "";
+  const count = restartCount === undefined || restartCount === 0 ? "" : `; restart count ${restartCount}`;
   const message = redactor.redactString(
-    `Supervised service ${error.service} is restarting (${error.reason})${error.exitCode === undefined ? "" : `; exit code ${error.exitCode}`}.${error.lastStatus === undefined ? "" : ` ${error.lastStatus}`}${tail.length === 0 ? "" : `\n${tail}`}`,
+    `Supervised service ${error.service} is restarting (${error.reason})${error.exitCode === undefined ? "" : `; exit code ${error.exitCode}`}${count}.${error.lastStatus === undefined ? "" : ` ${error.lastStatus}`}${tail.length === 0 ? "" : `\n${tail}`}`,
   );
   yield* publishCommandWarnings([
     {
@@ -59,6 +83,9 @@ const warnRestarting = Effect.fn("ServiceReadiness.warnRestarting")(function* (
         ...(error.exitCode === undefined
           ? {}
           : ({ exitCode: String(error.exitCode) } satisfies Partial<RestartContext>)),
+        ...(restartCount === undefined
+          ? {}
+          : ({ restartCount: String(restartCount) } satisfies Partial<RestartContext>)),
         ...(tail.length === 0 ? {} : ({ logTail: tail } satisfies Partial<RestartContext>)),
       },
     },
@@ -77,6 +104,16 @@ export const makeServiceSupervision = Effect.fnUntraced(function* (
       ),
   );
   const actors = new Map(entries.map((actor) => [String(actor.target.service), actor]));
+  const completionSignals = new Map<string, Deferred.Deferred<ServiceRuntimeInfo, ServiceNotReadyError>>();
+  const initialByName = new Map<string, ServiceRuntimeInfo>();
+  const lastObserved = new Map<string, ServiceRuntimeInfo>();
+  for (const { target, initial } of targets) {
+    const name = String(target.service);
+    initialByName.set(name, initial);
+    lastObserved.set(name, initial);
+    if (!completionIntentServices(target.plan).has(name)) continue;
+    completionSignals.set(name, yield* Deferred.make<ServiceRuntimeInfo, ServiceNotReadyError>());
+  }
   const settle = Effect.fnUntraced(function* (error: ServiceNotReadyError) {
     if (error.reason !== "not-running") return yield* Effect.fail(error);
     const actor = actors.get(error.service);
@@ -92,22 +129,35 @@ export const makeServiceSupervision = Effect.fnUntraced(function* (
     const service = actor.target.plan.services[actor.target.service];
     if (service === undefined)
       return yield* Effect.die("Supervised readiness service is absent from its full plan.");
-    if (
+    const restartCountJumped =
+      failed.restartCount !== undefined &&
+      actor.initial.restartCount !== undefined &&
+      failed.restartCount > actor.initial.restartCount;
+    const restartExpected =
+      (status === "running" && restartCountJumped && isSupervisedService(service)) ||
       restartVerdict({
         source: "planned",
         service,
         state: status === "restarting" ? "restarting" : "exited",
         exitCode,
-      }) !== "expected"
-    )
-      return yield* Effect.fail(error);
+      }) === "expected";
+    if (!restartExpected) return yield* Effect.fail(error);
     if (actor.row !== undefined) return actor.row;
     if (actor.publishing) return yield* Deferred.await(actor.signal);
     actor.publishing = true;
-    const runtime = yield* inspectSameIncarnation(actor.target, actor.initial).pipe(
-      Effect.tapError((error) => Deferred.fail(actor.signal, error)),
+    const runtime = yield* inspectSupervisedRuntime(actor.target, actor.initial).pipe(
+      Effect.tapError((cause) => Deferred.fail(actor.signal, cause)),
     );
-    yield* warnRestarting(error, actor.target);
+    const countIncreased =
+      failed.restartCount !== undefined &&
+      (actor.initial.restartCount === undefined
+        ? failed.restartCount > 0
+        : failed.restartCount > actor.initial.restartCount);
+    const warnedRestartCount =
+      failed.restartCount !== undefined && (!observedExit || countIncreased)
+        ? failed.restartCount
+        : undefined;
+    yield* warnRestarting(error, actor.target, warnedRestartCount);
     const row: ReadinessRow = {
       name: String(service.name),
       state: "restarting",
@@ -126,10 +176,32 @@ export const makeServiceSupervision = Effect.fnUntraced(function* (
     return actor === undefined
       ? effect
       : Effect.raceFirst(
-          effect.pipe(Effect.catchTag("ServiceNotReadyError", settle)),
+          effect.pipe(Effect.catchTag("ServiceNotReadyError", (error) => settle(error))),
           Deferred.await(actor.signal),
         );
   };
+  const record = (
+    name: string,
+    initial: ServiceRuntimeInfo,
+    observed: Result.Result<ServiceRuntimeInfo, ServiceNotReadyError>,
+  ) => {
+    const actor = actors.get(name);
+    const completion = completionSignals.get(name);
+    if (Result.isSuccess(observed)) {
+      lastObserved.set(name, observed.success);
+      return completion !== undefined &&
+        observed.success.status === "exited" &&
+        observed.success.exitCode === 0
+        ? Deferred.succeed(completion, observed.success).pipe(Effect.asVoid)
+        : Effect.void;
+    }
+    const error = observed.failure;
+    lastObserved.set(name, readinessFailureRuntime(error) ?? lastObserved.get(name) ?? initial);
+    if (completion !== undefined)
+      return Deferred.fail(completion, error).pipe(Effect.andThen(Effect.fail(error)));
+    return actor === undefined ? Effect.fail(error) : settle(error).pipe(Effect.asVoid);
+  };
+  /** One inspection per tick feeds supervision and completion; a settled row needs none. */
   const observe = ({
     target,
     initial,
@@ -137,17 +209,30 @@ export const makeServiceSupervision = Effect.fnUntraced(function* (
     readonly target: ReadinessTarget;
     readonly initial: ServiceRuntimeInfo;
   }) =>
-    Effect.suspend(() =>
-      actors.get(String(target.service))?.row !== undefined
-        ? Effect.void
-        : inspectServiceRunning(target, initial).pipe(
-            Effect.asVoid,
-            Effect.catchTag("ServiceNotReadyError", (error) => settle(error).pipe(Effect.asVoid)),
-          ),
-    );
+    Effect.suspend(() => {
+      const name = String(target.service);
+      if (actors.get(name)?.row !== undefined) return Effect.void;
+      return Effect.result(inspectServiceRunning(target, initial)).pipe(
+        Effect.flatMap((observed) => record(name, initial, observed)),
+      );
+    });
+  const completionFor = (target: ReadinessTarget) => {
+    const name = String(target.service);
+    const signal = completionSignals.get(name);
+    if (signal === undefined) return undefined;
+    return Effect.gen(function* () {
+      const completed = yield* Deferred.await(signal).pipe(
+        Effect.timeoutOption(Duration.millis(COMPLETION_WAIT_BUDGET_MS)),
+      );
+      if (Option.isSome(completed)) return completed.value;
+      const runtime = lastObserved.get(name) ?? initialByName.get(name);
+      if (runtime === undefined) return yield* Effect.die("Completion service has no observation.");
+      return yield* failReadiness(target, { reason: "not-running", runtime });
+    });
+  };
   const finish = (target: ReadinessTarget, row: ReadinessRow) =>
     (row.state === "restarting"
-      ? inspectSameIncarnation(target, row.initial)
+      ? inspectSupervisedRuntime(target, row.initial)
       : inspectServiceRunning(target, row.initial)
     ).pipe(
       Effect.map((runtime) => ({ ...row, runtime, state: reconcileReadinessState(row.state, runtime) })),
@@ -155,5 +240,5 @@ export const makeServiceSupervision = Effect.fnUntraced(function* (
         row.state === "restarting" ? Effect.fail(error) : settle(error),
       ),
     );
-  return { wait, observe, finish };
+  return { wait, observe, completionFor, finish };
 });

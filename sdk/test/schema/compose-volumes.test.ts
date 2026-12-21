@@ -17,7 +17,7 @@ const bindLongInput = { type: "bind", source: "./src", target: "/app" } as const
 const volumeLongInput = { type: "volume", source: "db", target: "/data" } as const;
 
 test.each([0, 0o755, 0o770, 0o1770, 0o2770, 0o3770, 0o7777])(
-  "tmpfs bitmask %i is idempotent through raw, canonical and encoded forms",
+  "tmpfs bitmask %d is idempotent through raw, canonical and encoded forms",
   (mode) => {
     const raw = [{ type: "tmpfs", target: "/run/app", read_only: true, tmpfs: { mode } }] as const;
     const canonical = [{ type: "tmpfs", target: "/run/app", readOnly: true, tmpfs: { mode } }] as const;

@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
   chmod,
+  copyFile,
   lstat,
   mkdir,
   mkdtemp,
@@ -13,10 +14,12 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
+import { captureCheckpointTree } from "@lando/git/checkpoint";
 import { BATCH_JOURNAL_KEY } from "@lando/managed-file/batch-journal";
 import { managedStateDirForRoot } from "@lando/managed-file/publish";
 import { sha256Hex } from "@lando/sdk/digest";
+import { appIdentityKey } from "@lando/sdk/schema";
 import { runCaptured } from "./fixtures/host-execution-process.ts";
 import { runPrompt } from "./fixtures/opentui-prompt.ts";
 
@@ -41,13 +44,11 @@ async function fixture(extraEnv: NodeJS.ProcessEnv = {}) {
     LANDO_USER_DATA_ROOT: dataRoot,
     ...extraEnv,
   };
-  const invoke = async (cwd: string, exit: number, command: string, template: string, ...args: string[]) => {
-    const result = await runCaptured([...cli, command, template, ...args, "--format=json"], cwd, env);
+  const run = async (exit: number, command: string, template: string, ...args: string[]) => {
+    const result = await runCaptured([...cli, command, template, ...args, "--format=json"], root, env);
     expect(result.exitCode, result.stdout + result.stderr).toBe(exit);
     return JSON.parse(result.stdout);
   };
-  const run = (exit: number, command: string, template: string, ...args: string[]) =>
-    invoke(root, exit, command, template, ...args);
   return {
     destination,
     dataRoot,
@@ -71,7 +72,6 @@ ${text}`,
     },
     run: (exit: number, command: string, ...args: string[]) => run(exit, command, "./starter", ...args),
     runFor: run,
-    runFromApp: (exit: number, ...args: string[]) => invoke(destination, exit, "create", starter, ...args),
     [Symbol.asyncDispose]: () => rm(root, { recursive: true, force: true }),
   };
 }
@@ -138,6 +138,505 @@ test("local and pinned Git create materialize the same common file plan", async 
   expect(refused.error._tag).toBe("TemplateManifestError");
   await expect(lstat(join(site.root, "unsafe-out"))).rejects.toMatchObject({ code: "ENOENT" });
 }, 120_000);
+
+test.skipIf(process.platform === "win32")(
+  "native create grants only the approved initial checkpoint and preserves unrelated entries",
+  async () => {
+    await using site = await fixture();
+    await site.manifest("");
+    await site.file("created.txt", "ordinary create output");
+    await mkdir(site.destination);
+    await mkdir(join(site.destination, "empty"));
+    await chmod(join(site.destination, "empty"), 0o750);
+    await writeFile(join(site.destination, "README.md"), "approved", { mode: 0o644 });
+    await chmod(join(site.destination, "README.md"), 0o644);
+    await mkdir(join(site.destination, "nonempty"));
+    await writeFile(join(site.destination, "nonempty", "excluded.txt"), "unreviewed");
+    const invoke = (...args: string[]) =>
+      runCaptured([...cli, "create", ...args, "--format=json"], site.root, site.env);
+    const result = await invoke(
+      "./starter",
+      "site-news",
+      "--yes",
+      "--checkpoint-for-export",
+      "--approve-export-file",
+      "README.md",
+      "--approve-export-empty-directory",
+      "empty",
+    );
+    expect(result.exitCode, result.stdout + result.stderr).toBe(0);
+    expect(await readFile(join(site.destination, "created.txt"), "utf8")).toBe("ordinary create output");
+    expect(await readFile(join(site.destination, "nonempty", "excluded.txt"), "utf8")).toBe("unreviewed");
+    const inspected = await invoke("--inspect-checkpoint", "site-news");
+    expect(inspected.exitCode, inspected.stdout + inspected.stderr).toBe(0);
+    expect(JSON.parse(inspected.stdout).result).toMatchObject({
+      phase: "export-completed",
+      exportScope: { status: "authorized", allowed: 2 },
+      emptyDirectories: ["empty"],
+      entries: [
+        { path: "README.md", kind: "file", mode: 0o644 },
+        { path: "empty", kind: "directory", mode: 0o750 },
+      ],
+    });
+    const doctor = await runCaptured(
+      [...cli, "doctor", "--section", "template-runs", "--format=json"],
+      site.root,
+      site.env,
+    );
+    expect(doctor.exitCode, doctor.stdout + doctor.stderr).toBe(0);
+    expect(doctor.stdout).toContain('"exportEligibility":"approved"');
+    expect(doctor.stdout).toContain('"exportWriter":"unavailable"');
+    expect(doctor.stdout).not.toContain("--export-checkpoint");
+    const ordinary = await invoke("./starter", "site-news", "--yes", "--dry-run");
+    expect(JSON.parse(ordinary.stdout).error._tag).toBe("TemplateTargetError");
+    const unnamed = await invoke(
+      "./starter",
+      "--yes",
+      "--checkpoint-for-export",
+      "--approve-export-file",
+      "README.md",
+    );
+    expect(unnamed.exitCode, unnamed.stdout + unnamed.stderr).toBe(1);
+    expect(JSON.parse(unnamed.stdout).error).toMatchObject({
+      _tag: "InvalidCliInvocationError",
+      message: "Export checkpoint approval requires an existing destination.",
+    });
+
+    const other = join(site.root, "other");
+    await mkdir(join(other, "nested"), { recursive: true });
+    await writeFile(join(other, "nested", "protected.txt"), "unreviewed");
+    const rejected = await invoke(
+      "./starter",
+      "other",
+      "--yes",
+      "--checkpoint-for-export",
+      "--approve-export-empty-directory",
+      "nested",
+    );
+    expect(rejected.exitCode).toBe(1);
+    expect(await readdir(other)).toEqual(["nested"]);
+    expect((await invoke("--inspect-checkpoint", "other")).exitCode).toBe(1);
+
+    const noReader = join(site.root, "no-reader");
+    const ownerOnly = join(noReader, "private");
+    await mkdir(ownerOnly, { recursive: true });
+    await chmod(ownerOnly, 0o700);
+    const unsupportedMode = await invoke(
+      "./starter",
+      "no-reader",
+      "--yes",
+      "--checkpoint-for-export",
+      "--approve-export-empty-directory",
+      "private",
+    );
+    expect(unsupportedMode.exitCode).toBe(1);
+    expect(await readdir(noReader)).toEqual(["private"]);
+    expect((await invoke("--inspect-checkpoint", "no-reader")).exitCode).toBe(1);
+
+    const renderedRoot = join(site.root, "rendered");
+    await mkdir(renderedRoot);
+    await writeFile(join(renderedRoot, "README.md"), "approved", { mode: 0o644 });
+    await chmod(join(renderedRoot, "README.md"), 0o644);
+    await site.removeFile("created.txt");
+    await site.file("created.txt.tmpl", "{{ destination.name }}");
+    const rendered = await invoke(
+      "./starter",
+      "rendered",
+      "--yes",
+      "--checkpoint-for-export",
+      "--approve-export-file",
+      "README.md",
+    );
+    expect(rendered.exitCode, rendered.stdout + rendered.stderr).toBe(1);
+    expect(JSON.parse(rendered.stdout).error.message).toContain("publicly readable static root files");
+    expect(await readdir(renderedRoot)).toEqual(["README.md"]);
+    expect(
+      await Bun.file(
+        join(site.dataRoot, "template-runs", appIdentityKey("owner", renderedRoot), "journal.json"),
+      ).exists(),
+    ).toBe(false);
+    await site.removeFile("created.txt.tmpl");
+    await site.file("created.txt", "private synthetic asset");
+    await site.manifest('rules:\n  - match: created.txt\n    mode: "0600"\n');
+    const privateMode = await invoke(
+      "./starter",
+      "rendered",
+      "--yes",
+      "--checkpoint-for-export",
+      "--approve-export-file",
+      "README.md",
+    );
+    expect(privateMode.exitCode).toBe(1);
+    expect(JSON.parse(privateMode.stdout).error.message).toContain("publicly readable static root files");
+    expect(await readdir(renderedRoot)).toEqual(["README.md"]);
+    expect((await invoke("--inspect-checkpoint", "rendered")).exitCode).toBe(1);
+  },
+  60_000,
+);
+
+test.skipIf(process.platform === "win32")(
+  "native capture grants only explicitly approved ordinary files",
+  async () => {
+    await using site = await fixture();
+    const readme = join(site.destination, "README.md");
+    const protectedPath = join(site.destination, "LICENSE");
+    const ignoredPath = join(site.destination, "CHANGELOG.md");
+    const gitConfig = join(site.destination, ".git", "config");
+    await mkdir(join(site.destination, ".git"), { recursive: true });
+    await writeFile(gitConfig, "inert project metadata");
+    await writeFile(readme, "inert approved contents", { mode: 0o644 });
+    await chmod(readme, 0o644);
+    await writeFile(protectedPath, "inert protected contents", { mode: 0o600 });
+    await writeFile(ignoredPath, "inert ignored contents", { mode: 0o644 });
+    await chmod(ignoredPath, 0o644);
+    await writeFile(join(site.destination, ".gitignore"), "CHANGELOG.md\n");
+    const run = (...args: string[]) =>
+      runCaptured([...cli, "create", ...args, "--format=json"], site.root, site.env);
+    const capture = (...files: string[]) =>
+      run(
+        "site-news",
+        "--capture-export-checkpoint",
+        ...files.flatMap((file) => ["--approve-export-file", file]),
+      );
+    const journal = join(
+      site.dataRoot,
+      "template-runs",
+      appIdentityKey("owner", site.destination),
+      "journal.json",
+    );
+    const noApproval = await capture();
+    expect(noApproval.exitCode, noApproval.stdout + noApproval.stderr).toBe(2);
+    expect(await Bun.file(journal).exists()).toBe(false);
+
+    const result = await capture("README.md");
+    expect(result.exitCode, result.stdout + result.stderr).toBe(0);
+    expect(JSON.parse(result.stdout).result).toMatchObject({
+      phase: "captured",
+      entries: [{ kind: "file", path: "README.md", mode: 0o644 }],
+      emptyDirectories: [],
+      exportScope: { status: "authorized", allowed: 1, excluded: 3, protected: 0 },
+    });
+    expect(result.stdout).not.toContain("inert");
+    expect(result.stdout).not.toContain("LICENSE");
+    expect(result.stdout).not.toContain("CHANGELOG");
+    const retained = await readFile(journal, "utf8");
+    const initial = JSON.parse(retained).data.initial;
+    await site.manifest("");
+    await site.file("index.txt", "inert template text");
+    const preview = await run("./starter", "site-news", "--dry-run", "--yes");
+    expect(preview.exitCode, preview.stdout + preview.stderr).toBe(1);
+    expect(JSON.parse(preview.stdout).error).toMatchObject({ _tag: "TemplateTargetError" });
+    expect(initial.exportScope.approvedFiles).toEqual(["README.md"]);
+    expect(retained).not.toContain("inert");
+    const inspected = await run("site-news", "--inspect-checkpoint");
+    expect(inspected.exitCode, inspected.stdout + inspected.stderr).toBe(0);
+    expect(JSON.parse(inspected.stdout).result).toEqual(JSON.parse(result.stdout).result);
+    const unconfigured = await run("site-news", "--export-checkpoint", "review-copy");
+    expect(unconfigured.exitCode, unconfigured.stdout + unconfigured.stderr).toBe(1);
+    expect(JSON.parse(unconfigured.stdout).error).toMatchObject({
+      _tag: "TemplateRunStateError",
+      message: "A managed checkpoint export writer is unavailable.",
+    });
+    const arbitraryPath = await run("site-news", "--export-checkpoint", "./review-copy");
+    expect(arbitraryPath.exitCode).toBe(1);
+    expect(JSON.parse(arbitraryPath.stdout).error).toMatchObject({
+      _tag: "TemplateRunStateError",
+      message: "Choose a managed export folder name.",
+    });
+    await expect(lstat(join(site.root, "review-copy"))).rejects.toMatchObject({ code: "ENOENT" });
+    const second = await capture("README.md");
+    expect(second.exitCode).toBe(1);
+    expect(await readFile(journal, "utf8")).toBe(retained);
+    expect(await readFile(gitConfig, "utf8")).toBe("inert project metadata");
+    expect(await readFile(readme, "utf8")).toBe("inert approved contents");
+    expect(await readFile(protectedPath, "utf8")).toBe("inert protected contents");
+    expect(await readFile(ignoredPath, "utf8")).toBe("inert ignored contents");
+
+    for (const [rootName, file, mode, ignored] of [
+      ["protected", "LICENSE", 0o600, false],
+      ["ignored", "CHANGELOG.md", 0o644, true],
+      ["unclassified", ".env", 0o644, false],
+    ] as const) {
+      const root = join(site.root, rootName);
+      await mkdir(root);
+      const path = join(root, file);
+      await writeFile(path, "inert withheld contents", { mode });
+      await chmod(path, mode);
+      if (ignored) await writeFile(join(root, ".gitignore"), `${file}\n`);
+      const denied = await run(rootName, "--capture-export-checkpoint", "--approve-export-file", file);
+      expect(denied.exitCode, denied.stdout + denied.stderr).toBe(1);
+      expect(denied.stdout).not.toContain("inert withheld contents");
+      expect(await readFile(path, "utf8")).toBe("inert withheld contents");
+      expect(
+        await Bun.file(
+          join(site.dataRoot, "template-runs", appIdentityKey("owner", root), "journal.json"),
+        ).exists(),
+      ).toBe(false);
+    }
+  },
+  60_000,
+);
+
+test.skipIf(process.platform === "win32")(
+  "create verifies a retained checkpoint without exporting or changing the original run",
+  async () => {
+    await using site = await fixture();
+    await mkdir(join(site.destination, ".git"), { recursive: true });
+    await mkdir(join(site.destination, "empty"));
+    await chmod(join(site.destination, "empty"), 0o750);
+    const gitFile = join(site.destination, ".git", "config");
+    const file = join(site.destination, "README");
+    await writeFile(file, "captured synthetic text");
+    await chmod(file, 0o640);
+    await writeFile(gitFile, "untouched synthetic project metadata");
+    const excluded = join(site.destination, "not-for-export.txt");
+    const ignored = join(site.destination, ".gitignore");
+    await writeFile(ignored, "not-for-export.txt\n");
+    await chmod(ignored, 0o644);
+    await writeFile(excluded, "synthetic excluded text");
+
+    const runRoot = join(site.dataRoot, "template-runs", appIdentityKey("owner", site.destination));
+    const gitdir = join(runRoot, "snapshot.git");
+    await mkdir(gitdir, { recursive: true, mode: 0o700 });
+    const { checkpoint } = await captureCheckpointTree({ root: site.destination, gitdir, managedPaths: [] });
+    const journal = join(runRoot, "journal.json");
+    const journalFrame = {
+      version: 1,
+      data: {
+        runId: crypto.randomUUID(),
+        revision: 1,
+        destination: site.destination,
+        inputs: {
+          templateDigest: "1".repeat(64),
+          planDigest: "2".repeat(64),
+          answerDigest: "3".repeat(64),
+          mode: "new",
+        },
+        steps: [{ id: "files" }],
+        state: { phase: "running", checkpoint, keepFailed: false },
+        initial: checkpoint,
+        completed: [],
+        ownedResources: [],
+        notRestored: [],
+      },
+    };
+    const journalBytes = JSON.stringify(journalFrame);
+    await writeFile(journal, journalBytes, { mode: 0o600 });
+    const stage = join(runRoot, "file-stage");
+    await mkdir(stage, { mode: 0o700 });
+    const evidence = join(stage, "0");
+    await writeFile(evidence, "retained staging evidence");
+    await writeFile(file, "subsequent user edit");
+
+    const inspect = async () =>
+      runCaptured(
+        [...cli, "create", "--inspect-checkpoint", "site-news", "--format=json"],
+        site.root,
+        site.env,
+      );
+    const verified = await inspect();
+    expect(verified.exitCode, verified.stderr + verified.stdout).toBe(0);
+    expect(JSON.parse(verified.stdout).result).toEqual({
+      inspection: "verified",
+      destination: site.destination,
+      phase: "running",
+      entries: [
+        { kind: "file", path: ".gitignore", mode: 0o644 },
+        { kind: "file", path: "README", mode: 0o640 },
+        { kind: "directory", path: "empty", mode: 0o750 },
+      ],
+      emptyDirectories: ["empty"],
+      exportScope: { status: "inspection-only", allowed: 0, excluded: 1, protected: 3 },
+    });
+    expect(verified.stdout).not.toContain("captured synthetic text");
+    expect(verified.stdout).not.toContain("not-for-export.txt");
+    expect(verified.stdout).not.toContain("synthetic excluded text");
+
+    const { exportScope: _scope, ...olderCheckpoint } = checkpoint;
+    const olderJournal = JSON.stringify({
+      ...journalFrame,
+      data: {
+        ...journalFrame.data,
+        initial: olderCheckpoint,
+        state: { ...journalFrame.data.state, checkpoint: olderCheckpoint },
+      },
+    });
+    await writeFile(journal, olderJournal);
+    const legacy = await inspect();
+    expect(legacy.exitCode, legacy.stderr + legacy.stdout).toBe(0);
+    expect(JSON.parse(legacy.stdout).result.exportScope).toEqual({ status: "unrecorded" });
+    const ineligible = await runCaptured(
+      [...cli, "create", "site-news", "--export-checkpoint", "review-copy", "--format=json"],
+      site.root,
+      site.env,
+    );
+    expect(ineligible.exitCode, ineligible.stdout + ineligible.stderr).toBe(1);
+    expect(JSON.parse(ineligible.stdout).error).toMatchObject({
+      _tag: "TemplateRunStateError",
+      message: "This destination has no export-authorized checkpoint.",
+    });
+    const upgrade = await runCaptured(
+      [
+        ...cli,
+        "create",
+        "site-news",
+        "--capture-export-checkpoint",
+        "--approve-export-file",
+        "README",
+        "--format=json",
+      ],
+      site.root,
+      site.env,
+    );
+    expect(upgrade.exitCode, upgrade.stdout + upgrade.stderr).toBe(1);
+    expect(await readFile(journal, "utf8")).toBe(olderJournal);
+    await writeFile(journal, journalBytes);
+
+    // Corrupt only an inert retained object in this disposable fixture.
+    const object = join(gitdir, "objects", checkpoint.ref.slice(0, 2), checkpoint.ref.slice(2));
+    await writeFile(object, "invalid synthetic object");
+    const rejected = await inspect();
+    expect(rejected.exitCode, rejected.stderr + rejected.stdout).toBe(1);
+    expect(JSON.parse(rejected.stdout).error).toMatchObject({ _tag: "TemplateRunStateError" });
+    expect(await readFile(journal, "utf8")).toBe(journalBytes);
+    expect(await readFile(evidence, "utf8")).toBe("retained staging evidence");
+    expect(await readFile(file, "utf8")).toBe("subsequent user edit");
+    expect(await readFile(gitFile, "utf8")).toBe("untouched synthetic project metadata");
+    expect(await readFile(excluded, "utf8")).toBe("synthetic excluded text");
+    expect((await readdir(site.root)).filter((name) => name.startsWith("site-"))).toEqual(["site-news"]);
+  },
+  60_000,
+);
+
+test("reports an unusable source cache as a public template source failure", async () => {
+  const blocker = join(await realpath(await mkdtemp(join(tmpdir(), "lando-create-cache-"))), "cache");
+  await writeFile(blocker, "not a directory");
+  try {
+    await using site = await fixture({ LANDO_USER_CACHE_ROOT: blocker });
+    const refused = await site.runFor(
+      1,
+      "create",
+      `https://example.invalid/starter.git@${"1".repeat(40)}`,
+      "out",
+    );
+    expect(refused.error).toMatchObject({ _tag: "TemplateSourceError", kind: "cache" });
+    await expect(lstat(join(site.root, "out"))).rejects.toMatchObject({ code: "ENOENT" });
+  } finally {
+    await rm(join(blocker, ".."), { recursive: true, force: true });
+  }
+});
+
+test("create and doctor preserve a held private publication and its destination", async () => {
+  await using site = await fixture();
+  await site.manifest("");
+  await site.file("README", "template bytes");
+  await mkdir(site.destination);
+  const target = join(site.destination, "README");
+  await writeFile(target, "independent user bytes");
+  const before = await lstat(target, { bigint: true });
+  const runRoot = join(site.dataRoot, "template-runs", appIdentityKey("owner", site.destination));
+  await mkdir(runRoot, { recursive: true, mode: 0o700 });
+  const staged = join(runRoot, "file-stage", "0");
+  await mkdir(join(runRoot, "file-stage"), { mode: 0o700 });
+  await writeFile(staged, "independent staging bytes", { mode: 0o600 });
+  const journal = join(runRoot, "journal.json");
+  const checkpoint = { ref: "empty", modes: {}, emptyDirectories: [] };
+  const identity = { device: "1", inode: "2", birth: "3" };
+  const data = JSON.stringify({
+    version: 1,
+    data: {
+      runId: crypto.randomUUID(),
+      revision: 4,
+      destination: site.destination,
+      inputs: {
+        templateDigest: "1".repeat(64),
+        planDigest: "2".repeat(64),
+        answerDigest: "3".repeat(64),
+        mode: "new",
+      },
+      steps: [{ id: "files" }],
+      state: { phase: "running", checkpoint, keepFailed: false },
+      initial: checkpoint,
+      completed: [],
+      ownedResources: [],
+      notRestored: [],
+      publication: {
+        parent: identity,
+        root: { ...identity, inode: "4" },
+        staging: { ...identity, inode: "5" },
+        snapshot: { root: { ...identity, inode: "6" }, entries: [] },
+        files: [{ path: "README", identity: { ...identity, inode: "7" } }],
+      },
+    },
+  });
+  await writeFile(journal, data, { mode: 0o600 });
+
+  const create = await site.run(1, "create", "site-news", "--no-interactive");
+  expect(create.error).toMatchObject({
+    _tag: "TemplateRunStateError",
+    message: "This template publication is held for safety. No files were restored.",
+  });
+  const doctor = await runCaptured(
+    [...cli, "doctor", "--section", "template-runs", "--format=json"],
+    site.root,
+    site.env,
+  );
+  expect(doctor.exitCode, doctor.stderr).toBe(0);
+  expect(JSON.parse(doctor.stdout).result.checks).toContainEqual(
+    expect.objectContaining({
+      name: "template-run-publication-held",
+      context: expect.objectContaining({
+        phase: "running",
+        completedSteps: "0",
+        totalSteps: "1",
+        initialCheckpoint: "recorded",
+      }),
+      solutions: expect.arrayContaining([
+        expect.objectContaining({
+          kind: "manual",
+          description:
+            "Doctor reads the checkpoint record in the journal. Use lando create --inspect-checkpoint <destination> to verify the saved initial checkpoint.",
+        }),
+      ]),
+    }),
+  );
+  const inspection = await site.runFor(1, "create", "site-news", "--inspect-checkpoint");
+  expect(inspection.error).toMatchObject({ _tag: "TemplateRunStateError" });
+  expect(doctor.stdout).not.toContain("exportEligibility");
+  expect(doctor.stdout).not.toContain("exportWriter");
+  expect(doctor.stdout).not.toContain("Rerun the original");
+  expect(doctor.stdout).not.toContain("3".repeat(64));
+
+  const after = await lstat(target, { bigint: true });
+  expect(after.ino).toBe(before.ino);
+  expect(after.mtimeNs).toBe(before.mtimeNs);
+  expect(await readFile(target, "utf8")).toBe("independent user bytes");
+  expect(await readFile(staged, "utf8")).toBe("independent staging bytes");
+  expect(await readFile(journal, "utf8")).toBe(data);
+
+  // A held publication cannot carry an approved export scope.
+  const hybrid = JSON.parse(data);
+  hybrid.data.initial = {
+    ref: "empty",
+    modes: { "README.md": 0o644 },
+    emptyDirectories: [],
+    exportScope: { allowed: 1, excluded: 0, protected: 0, approvedFiles: ["README.md"] },
+  };
+  const hybridBytes = JSON.stringify(hybrid);
+  await writeFile(journal, hybridBytes);
+  const invalid = await runCaptured(
+    [...cli, "doctor", "--section", "template-runs", "--format=json"],
+    site.root,
+    site.env,
+  );
+  expect(invalid.exitCode, invalid.stderr).toBe(0);
+  expect(JSON.parse(invalid.stdout).result.checks).toContainEqual(
+    expect.objectContaining({ name: "template-run-journal", status: "warn" }),
+  );
+  expect(invalid.stdout).not.toContain("exportEligibility");
+  expect(invalid.stdout).not.toContain("exportWriter");
+  expect(await readFile(journal, "utf8")).toBe(hybridBytes);
+}, 60_000);
 
 test("explicit local create reports a pending file update and preserves the interrupted publication", async () => {
   await using site = await fixture();
@@ -215,16 +714,16 @@ test("explicit local create reports a pending file update and preserves the inte
     expect(await snapshot(state)).toEqual(privateState);
   }
 
-  const conflict = (path: string) => ({
-    _tag: "TemplateConflictError",
-    path,
-    message: `Template output conflicts with ${path}.`,
-    remediation: "Choose another destination or change the template.",
+  const refused = (destination: string) => ({
+    _tag: "TemplateTargetError",
+    destination,
+    message: "The template destination must be a missing or empty directory, without symlinks.",
+    remediation: "Choose a new writable project directory and retry.",
   });
   const described = await site.run(0, "create", "site-news", "--describe");
-  expect(described.result).toMatchObject({ id: "starter", title: "Starter" });
+  expect(described.result).toMatchObject({ template: { id: "starter", title: "Starter" } });
   const validated = await site.run(1, "templates:validate", "site-news", "--no-interactive");
-  expect(validated.error).toMatchObject(conflict(site.destination));
+  expect(validated.error).toEqual(pending);
   const add = await site.run(1, "create", "site-news", "--add", "--no-interactive");
   expect(add.error).toMatchObject({ _tag: "TemplateTargetError" });
   expect(await snapshot(site.destination)).toEqual(files);
@@ -248,12 +747,12 @@ test("explicit local create reports a pending file update and preserves the inte
   expect(await Bun.file(join(stagingState, BATCH_JOURNAL_KEY)).json()).toMatchObject({
     data: { root: staged, state: "staging" },
   });
-  // An unrelated occupant makes this a conflict even though the transaction only staged files.
+  // An unrelated occupant refuses the destination even though the transaction only staged files.
   await writeFile(join(staged, "unrelated.txt"), "keep staged destination occupied");
   const stagedFiles = await snapshot(staged);
   const stagedPrivateState = await snapshot(stagingState);
   const stagedResult = await site.run(1, "create", "staging-only", "--dry-run", "--no-interactive");
-  expect(stagedResult.error).toMatchObject(conflict(staged));
+  expect(stagedResult.error).toMatchObject(refused(staged));
   expect(await snapshot(staged)).toEqual(stagedFiles);
   expect(await snapshot(stagingState)).toEqual(stagedPrivateState);
 
@@ -262,7 +761,7 @@ test("explicit local create reports a pending file update and preserves the inte
   await writeFile(join(occupied, "keep.txt"), "keep me");
   const before = await snapshot(occupied);
   const result = await site.run(1, "create", "ordinary-conflict", "--no-interactive");
-  expect(result.error).toMatchObject(conflict(occupied));
+  expect(result.error).toMatchObject(refused(occupied));
   expect(await snapshot(occupied)).toEqual(before);
   const occupiedState = managedStateDirForRoot(occupied, site.dataRoot);
   await expect(lstat(occupiedState)).rejects.toMatchObject({ code: "ENOENT" });
@@ -421,7 +920,7 @@ steps:
 `);
     await site.file("README.md.tmpl", "# {{ answers.project }}\n");
     const described = await site.run(0, "templates:describe");
-    expect(described.result).toMatchObject({ extends: "drupal-module", extendsSource: "bundled" });
+    expect(described.result).toMatchObject({ extends: { id: "drupal-module", source: "bundled" } });
     const bundledText = await runCaptured([...cli, "templates:describe", "./starter"], site.root, site.env);
     expect(bundledText.exitCode, bundledText.stderr).toBe(0);
     expect(bundledText.stdout).toContain("Extends bundled template: drupal-module");
@@ -649,7 +1148,7 @@ steps:
     const unrelated = join(site.destination, "unrelated");
     await writeFile(unrelated, "keep me");
     const occupied = await site.run(1, ...args, "--project=site_news");
-    expect(occupied.error).toMatchObject({ _tag: "TemplateConflictError" });
+    expect(occupied.error).toMatchObject({ _tag: "TemplateTargetError" });
     expect(await readdir(site.destination)).toEqual(["unrelated"]);
     expect(await readFile(unrelated, "utf8")).toBe("keep me");
   }, 60_000);
@@ -841,7 +1340,7 @@ questions:
       expect(denied.error._tag).toBe("TemplateTargetError");
     }
     for (const command of ["templates:validate", "create"]) {
-      expect((await site.run(1, command, "site-news", "--yes")).error._tag).toBe("TemplateConflictError");
+      expect((await site.run(1, command, "site-news", "--yes")).error._tag).toBe("TemplateTargetError");
     }
     await site.manifest(`target: new
 merges:
@@ -850,7 +1349,7 @@ merges:
     set:
       enabled: true
 `);
-    expect((await site.run(1, "create", "site-news", "--yes")).error._tag).toBe("TemplateConflictError");
+    expect((await site.run(1, "create", "site-news", "--yes")).error._tag).toBe("TemplateTargetError");
     expect(await readdir(site.destination)).toEqual(["package.json"]);
     expect(await readFile(file, "utf8")).toBe(original);
   }, 60_000);
@@ -1167,19 +1666,26 @@ describe.skipIf(suppliedBinary === undefined)("Hugo template in the compiled CLI
     expect((await run(site.root, "templates")).templates).toContainEqual({ id: "hugo", title: "Hugo site" });
     const args = ["create", "hugo", "my-site", "--yes"];
     const preview = await run(site.root, ...args, "--dry-run");
-    expect(preview).toMatchObject({ id: "hugo", source: "bundled", dryRun: true, started: false });
+    expect(preview).toMatchObject({
+      status: "planned",
+      template: { id: "hugo" },
+      source: { kind: "bundled" },
+    });
+    expect(preview).not.toHaveProperty("started");
     expect(preview.files).toEqual(
       files.map((path) => ({
         path,
         action: path === "hugo.toml" ? "render" : "copy",
         digest: expect.stringMatching(/^[a-f0-9]{64}$/u),
+        byteLength: expect.any(Number),
+        mode: "0644",
         replaced: false,
       })),
     );
     await expect(readdir(destination)).rejects.toMatchObject({ code: "ENOENT" });
 
     const created = await run(site.root, ...args);
-    expect(created).toMatchObject({ dryRun: false, started: false, files: preview.files });
+    expect(created).toMatchObject({ status: "created", started: false, files: preview.files });
     expect(created.messages).toEqual([
       expect.stringMatching(/Hugo Extended 0\.167\.0.*hugo server/u),
       expect.stringMatching(/^Otherwise, run lando init \. --recipe hugo --yes.*lando start.*provider/u),
@@ -1222,7 +1728,7 @@ describe.skipIf(suppliedBinary === undefined)("Hugo template in the compiled CLI
     const existing = join(site.destination, "hugo.toml");
     await writeFile(existing, 'title = "Keep this site"\n');
     const refused = await site.runFor(1, "create", "hugo", "site-news", "--yes");
-    expect(refused.error._tag).toBe("TemplateConflictError");
+    expect(refused.error._tag).toBe("TemplateTargetError");
     expect(await readdir(site.destination)).toEqual(["hugo.toml"]);
     expect(await readFile(existing, "utf8")).toBe('title = "Keep this site"\n');
   }, 60_000);
@@ -1242,6 +1748,54 @@ describe.skipIf(suppliedBinary === undefined)("Hugo template in the compiled CLI
 });
 
 describe.skipIf(suppliedBinary === undefined)("bundled template selection in the compiled CLI", () => {
+  test("previews and applies bundled MEAN defaults and Node 22 with Redis", async () => {
+    for (const redis of [false, true]) {
+      await using site = await fixture({ LANDO_PROVIDER: "disabled" });
+      const args = [site.destination, "--yes", ...(redis ? ["--answer=node=22", "--answer=redis=true"] : [])];
+      const preview = await site.runFor(0, "create", "mean", ...args, "--dry-run");
+      expect(preview).toMatchObject({
+        ok: true,
+        result: { status: "planned", template: { id: "mean" }, source: { kind: "bundled" } },
+      });
+      await expect(lstat(site.destination)).rejects.toMatchObject({ code: "ENOENT" });
+
+      const applied = await site.runFor(0, "create", "mean", ...args);
+      expect(applied).toMatchObject({
+        ok: true,
+        result: { status: "created", template: { id: "mean" }, source: { kind: "bundled" }, started: false },
+      });
+      expect(applied.result.files).toEqual(preview.result.files);
+      const paths = [".lando.yml", "package.json", "server.js", "welcome.html"];
+      expect((await readdir(site.destination)).sort()).toEqual(paths);
+      expect(applied.result.files.map(({ path }: { path: string }) => path).sort()).toEqual(paths);
+      for (const { path, digest } of applied.result.files) {
+        expect(sha256Hex(await readFile(join(site.destination, path)))).toBe(digest);
+      }
+
+      const config = await runCaptured([...cli, "app:config", "--format=json"], site.destination, site.env);
+      expect(config.exitCode, config.stdout + config.stderr).toBe(0);
+      const landofile = JSON.parse(config.stdout).result.landofile;
+      expect(landofile).toMatchObject({
+        recipe: { id: "mean", options: { node: redis ? "22" : "lts", redis } },
+        services: {
+          api: {
+            type: redis ? "node:22" : "node:lts",
+            depends_on: redis ? ["database", "cache"] : ["database"],
+          },
+          database: { type: "mongodb" },
+        },
+      });
+      if (redis) {
+        expect(landofile).toMatchObject({
+          services: { cache: { type: "redis" }, api: { environment: { REDIS_URL: "redis://cache:6379" } } },
+        });
+      } else {
+        expect(landofile).not.toHaveProperty("services.cache");
+        expect(landofile).not.toHaveProperty("services.api.environment.REDIS_URL");
+      }
+    }
+  }, 30_000);
+
   test("shows a picker in a terminal and does not write on cancellation", async () => {
     await using site = await fixture();
     const cmd = [resolve(suppliedBinary ?? "")];
@@ -1255,6 +1809,50 @@ describe.skipIf(suppliedBinary === undefined)("bundled template selection in the
     expect(output).toContain("Hugo site (hugo)");
     expect(output).not.toContain("Where should Lando create the project?");
     await expect(readdir(site.destination)).rejects.toMatchObject({ code: "ENOENT" });
+  }, 30_000);
+
+  test("previews and applies the bundled Rails SQLite starter from a relocated binary", async () => {
+    await using site = await fixture();
+    const binary = join(site.root, process.platform === "win32" ? "lando.exe" : "lando");
+    await copyFile(resolve(suppliedBinary ?? ""), binary);
+    if (process.platform !== "win32") await chmod(binary, 0o755);
+    const args = [
+      binary,
+      "create",
+      "rails",
+      site.destination,
+      "--yes",
+      "--answer=database=sqlite",
+      "--format=json",
+    ];
+    const preview = await runCaptured([...args, "--dry-run"], site.root, site.env);
+    expect(preview.exitCode, preview.stdout + preview.stderr).toBe(0);
+    const planned = JSON.parse(preview.stdout);
+    expect(planned).toMatchObject({
+      ok: true,
+      result: { status: "planned", source: { kind: "bundled" }, template: { id: "rails" } },
+    });
+    await expect(lstat(site.destination)).rejects.toMatchObject({ code: "ENOENT" });
+
+    const apply = await runCaptured(args, site.root, site.env);
+    expect(apply.exitCode, apply.stdout + apply.stderr).toBe(0);
+    const applied = JSON.parse(apply.stdout);
+    expect(applied).toMatchObject({
+      ok: true,
+      result: { status: "created", source: { kind: "bundled" }, consent: "exempt", started: false },
+    });
+    expect(applied.result.files).toEqual(planned.result.files);
+    const landofile = await readFile(join(site.destination, ".lando.yml"), "utf8");
+    const gemfile = await readFile(join(site.destination, "Gemfile"));
+    expect(applied.result.files).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ path: ".lando.yml", digest: sha256Hex(landofile) }),
+        expect.objectContaining({ path: "Gemfile", digest: sha256Hex(gemfile) }),
+      ]),
+    );
+    expect(Bun.YAML.parse(landofile)).toMatchObject({
+      recipe: { id: "rails", options: { database: "sqlite" } },
+    });
   }, 30_000);
 
   test.skipIf(process.platform === "win32")(
@@ -1326,12 +1924,26 @@ describe.skipIf(suppliedBinary === undefined)("bundled template selection in the
 
 test
   .skipIf(process.platform === "win32")
-  .each(["accept", "editor failure", "default no", "no with --yes", "yaml", "json"] as const)(
+  .each([
+    "accept",
+    "editor failure",
+    "default no",
+    "no with --yes",
+    "yaml",
+    "json",
+    "redirected accept",
+    "redirected default no",
+    "plain pipes",
+    "redirected stderr",
+  ] as const)(
   "local editor questions require consent and clean up their buffer (%s)",
   async (mode) => {
     const failed = mode === "editor failure";
+    const stderrRedirected = mode === "redirected stderr";
     const machine = mode === "yaml" || mode === "json";
-    const decline = mode === "default no" || mode === "no with --yes";
+    const defaultNo = mode === "default no" || mode === "redirected default no";
+    const decline = defaultNo || mode === "no with --yes";
+    const redirected = mode === "redirected accept" || mode === "redirected default no";
     await using site = await fixture();
     await site.manifest(`questions:
   - name: notes
@@ -1342,10 +1954,11 @@ test
     await site.file("README.md.tmpl", "{{ answers.notes }}");
     const editor = join(site.root, "test-editor");
     const receipt = join(site.root, "editor-buffer-path");
+    const resultFile = join(site.root, "create-result");
     await writeFile(
       editor,
       '#!/bin/sh\nset -eu\ntest "$PWD" = "$EXPECTED_CWD"\ntest ! -e site-news\n' +
-        'printf "%s" "$1" > "$EDITOR_RECEIPT"\nif [ "$EDITOR_FAIL" = 1 ]; then exit 7; fi\nprintf "first line\\nsecond line\\n" > "$1"\n',
+        'printf "%s" "$1" > "$EDITOR_RECEIPT"\nprintf "inert editor chrome\\n"\nif [ "$EDITOR_FAIL" = 1 ]; then exit 7; fi\nprintf "first line\\nsecond line\\n" > "$1"\n',
     );
     await chmod(editor, 0o700);
     const env = {
@@ -1353,24 +1966,51 @@ test
       LANDO_NO_OPENTUI_PROMPTS: "1",
       VISUAL: editor,
       EDITOR_RECEIPT: receipt,
+      EDITOR_RESULT: resultFile,
       EXPECTED_CWD: site.root,
       EDITOR_FAIL: failed ? "1" : "0",
     };
     const args = ["create", "./starter", "site-news"];
-    const preview = await runCaptured(
-      [...cli, ...args, "--dry-run", "--format=json", "--notes=explicit"],
-      site.root,
-      env,
-    );
-    expect(preview.exitCode, preview.stderr).toBe(0);
-    await expect(lstat(receipt)).rejects.toMatchObject({ code: "ENOENT" });
-    await expect(lstat(site.destination)).rejects.toMatchObject({ code: "ENOENT" });
+    if (mode === "accept") {
+      const preview = await runCaptured(
+        [...cli, ...args, "--dry-run", "--format=json", "--notes=explicit"],
+        site.root,
+        env,
+      );
+      expect(preview.exitCode, preview.stderr).toBe(0);
+      await expect(lstat(receipt)).rejects.toMatchObject({ code: "ENOENT" });
+      await expect(lstat(site.destination)).rejects.toMatchObject({ code: "ENOENT" });
+    }
+    if (mode === "plain pipes") {
+      const result = await runCaptured([...cli, ...args, "--yes"], site.root, env);
+      expect(result.exitCode, result.stderr).toBe(0);
+      expect(result.stdout + result.stderr).not.toContain("Open your configured editor");
+      await expect(lstat(receipt)).rejects.toMatchObject({ code: "ENOENT" });
+      expect(await readFile(join(site.destination, "README.md"), "utf8")).toBe("machine-default");
+      return;
+    }
     let output = "";
     let confirmed = false;
     let fellBack = false;
     const outputFlags = mode === "yaml" ? ["--format=yaml"] : mode === "json" ? ["--format=json"] : [];
+    const command = [
+      ...cli,
+      ...args,
+      ...(machine || mode === "no with --yes" ? ["--yes"] : []),
+      ...(stderrRedirected ? ["--interactive"] : []),
+      ...outputFlags,
+    ];
     const proc = Bun.spawn({
-      cmd: [...cli, ...args, ...(machine || mode === "no with --yes" ? ["--yes"] : []), ...outputFlags],
+      cmd:
+        redirected || stderrRedirected
+          ? [
+              "sh",
+              "-c",
+              stderrRedirected ? 'exec "$@" 2> "$EDITOR_RESULT"' : 'exec "$@" > "$EDITOR_RESULT"',
+              "redirect-stream",
+              ...command,
+            ]
+          : command,
       cwd: site.root,
       env,
       terminal: {
@@ -1380,7 +2020,7 @@ test
           output += new TextDecoder().decode(data);
           if (!confirmed && output.includes("Open your configured editor")) {
             confirmed = true;
-            terminal.write(mode === "default no" ? "\n" : decline || machine ? "n\n" : "y\n");
+            terminal.write(defaultNo ? "\n" : decline || machine ? "n\n" : "y\n");
           }
           if (
             !fellBack &&
@@ -1395,21 +2035,53 @@ test
     });
     const deadline = setTimeout(() => proc.kill(), 15_000);
     try {
+      if (stderrRedirected) {
+        while (proc.exitCode === null && proc.signalCode === null) {
+          const prompts = await readFile(resultFile, "utf8").catch((error: NodeJS.ErrnoException) => {
+            if (error.code === "ENOENT") return "";
+            throw error;
+          });
+          if (prompts.includes("Release notes")) {
+            proc.terminal?.write("fallback\r");
+            fellBack = true;
+            break;
+          }
+          await Bun.sleep(20);
+        }
+      }
       expect(await proc.exited, output).toBe(0);
     } finally {
       clearTimeout(deadline);
       proc.terminal?.close();
     }
-    expect(confirmed, output).toBe(!machine);
+    expect(confirmed, output).toBe(!machine && !stderrRedirected);
+    if (stderrRedirected) {
+      const prompts = await readFile(resultFile, "utf8");
+      expect(prompts).toContain("Release notes");
+      expect(prompts).not.toContain("Open your configured editor");
+      expect(output).toContain("Applied");
+    }
+    if (redirected) {
+      const result = await readFile(resultFile, "utf8");
+      expect(result).toContain("Applied");
+      expect(result).not.toContain("inert editor chrome");
+      expect(result).not.toContain("Open your configured editor");
+      expect(output.includes("inert editor chrome")).toBe(!decline);
+    }
     expect(await Bun.file(join(site.destination, "README.md")).exists(), output).toBe(true);
-    expect(fellBack).toBe(failed || decline);
-    if (decline || machine) await expect(lstat(receipt)).rejects.toMatchObject({ code: "ENOENT" });
+    expect(fellBack).toBe(failed || decline || stderrRedirected);
+    if (decline || machine || stderrRedirected)
+      await expect(lstat(receipt)).rejects.toMatchObject({ code: "ENOENT" });
     else {
       const buffer = await readFile(receipt, "utf8");
-      await expect(lstat(buffer)).rejects.toMatchObject({ code: "ENOENT" });
+      await expect(lstat(dirname(buffer))).rejects.toMatchObject({ code: "ENOENT" });
     }
     expect(await readFile(join(site.destination, "README.md"), "utf8")).toBe(
-      machine ? "machine-default" : failed || decline ? "fallback" : "first line\nsecond line\n",
+      machine
+        ? "machine-default"
+        : failed || decline || stderrRedirected
+          ? "fallback"
+          : "first line\nsecond line\n",
     );
   },
   30_000,
@@ -1479,9 +2151,11 @@ test("preserves valid create names in recipe roots and fragment filenames", asyn
   ] as const) {
     const destination = join(site.root, folder);
     const created = await site.run(0, "create", destination, "--yes", ...flags);
-    expect(created.result.fragments).toEqual([
-      { path: `.lando/${name}.yml`, root: ".lando.yml", included: true },
-    ]);
+    expect(created.result.lando).toEqual({
+      app: name,
+      root: ".lando.yml",
+      fragments: [{ path: `.lando/${name}.yml`, included: true }],
+    });
     const root = Bun.YAML.parse(await readFile(join(destination, ".lando.yml"), "utf8"));
     expect(root).toMatchObject({ name, includes: [`.lando/${name}.yml`] });
   }
@@ -1519,7 +2193,7 @@ lando:
 `);
   const destination = join(site.root, "recipe-only");
   const recipe = await site.run(0, "create", destination, "--name", "3_Root", "--yes");
-  expect(recipe.result.fragments).toBeUndefined();
+  expect(recipe.result.lando).toEqual({ app: "3_Root", root: ".lando.yml", fragments: [] });
   expect(Bun.YAML.parse(await readFile(join(destination, ".lando.yml"), "utf8"))).toMatchObject({
     name: "3_Root",
   });
@@ -1533,9 +2207,11 @@ lando:
     agentEnv: false
 `);
   const result = await site.run(0, "create", site.destination, "--name", "policy-one", "--yes");
-  expect(result.result.fragments).toEqual([
-    { path: ".lando/policy-one.yml", root: ".lando.yml", included: true },
-  ]);
+  expect(result.result.lando).toEqual({
+    app: "policy-one",
+    root: ".lando.yml",
+    fragments: [{ path: ".lando/policy-one.yml", included: true }],
+  });
   expect(Bun.YAML.parse(await readFile(join(site.destination, ".lando.yml"), "utf8"))).toEqual({
     name: "policy-one",
     runtime: 4,
@@ -1671,7 +2347,7 @@ steps:
   await site.manifest(declaration.replace("template: ./second", "template: ./first/../first"));
   const refused = await site.run(1, ...args);
   expect(refused.error).toMatchObject({
-    _tag: "TemplateConflictError",
+    _tag: "TemplateRequirementError",
     message: expect.stringContaining("./first"),
   });
   await expect(lstat(site.destination)).rejects.toMatchObject({ code: "ENOENT" });
@@ -1774,7 +2450,7 @@ conflicts:
 `);
     const other = join(site.root, "new-project");
     const selected = await site.run(1, "create", other, "--yes");
-    expect(selected.error._tag).toBe("TemplateConflictError");
+    expect(selected.error._tag).toBe("TemplateRequirementError");
     await expect(lstat(other)).rejects.toMatchObject({ code: "ENOENT" });
 
     await site.manifest(`conflicts:
@@ -1840,9 +2516,11 @@ lando:
     ["docs/path-default/instance.txt", "path-default"],
     ["extras/instance.txt", "chosen-child"],
   ] as const;
-  expect(applied.result.fragments).toEqual(
-    expected.map(([, name]) => ({ path: `.lando/${name}.yml`, root: ".lando.yml", included: true })),
-  );
+  expect(applied.result.lando).toEqual({
+    app: "chosen-parent",
+    root: ".lando.yml",
+    fragments: expected.map(([, name]) => ({ path: `.lando/${name}.yml`, included: true })),
+  });
   for (const [file, name] of expected) {
     expect(await readFile(join(site.destination, file), "utf8")).toBe(`${name}\n`);
     expect(await readFile(join(site.destination, ".lando", `${name}.yml`), "utf8")).toBe("agentEnv: false\n");
@@ -1958,9 +2636,11 @@ steps:
 `);
   const applied = await site.run(0, "create", site.destination, "--name", "shared", "--yes");
   expect(await readFile(join(site.destination, "instance.txt"), "utf8")).toBe("shared");
-  expect(applied.result.fragments).toEqual([
-    { path: ".lando/shared.yml", root: ".lando.yml", included: true },
-  ]);
+  expect(applied.result.lando).toEqual({
+    app: "shared",
+    root: ".lando.yml",
+    fragments: [{ path: ".lando/shared.yml", included: true }],
+  });
 
   await writeFile(
     join(child, "template.yml"),
@@ -2095,7 +2775,7 @@ steps:
 `);
   await site.file("team.txt.tmpl", "{{ answers.title }}");
   const described = await site.run(0, "create", "--describe");
-  expect(described.result).toMatchObject({ extends: "middle", extendsSource: "local" });
+  expect(described.result).toMatchObject({ extends: { id: "middle", source: "local" } });
   const localText = await runCaptured([...cli, "create", "./starter", "--describe"], site.root, site.env);
   expect(localText.exitCode, localText.stderr).toBe(0);
   expect(localText.stdout).toContain("Extends local template: middle");

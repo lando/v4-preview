@@ -14,6 +14,7 @@ import { redactionRule } from "./rules/redaction.ts";
 import { rendererRule } from "./rules/renderer.ts";
 import { specReferenceRule } from "./rules/spec-reference.ts";
 import { stateStoreRule } from "./rules/state-store.ts";
+import { testEachTitleRule } from "./rules/test-each-title.ts";
 import type { BoundaryRule } from "./types.ts";
 
 export interface BoundaryRuleRegistration {
@@ -110,6 +111,11 @@ export const BOUNDARY_RULE_REGISTRATIONS = [
   {
     rule: generatedOutputRule,
     seamJustification: "Generated-source placement and banners are file-content conventions.",
+  },
+  {
+    rule: testEachTitleRule,
+    seamJustification:
+      "Test titles are content inside test files; no package edge or type can express how Bun formats a test.each row into the title. Delete it once Bun substitutes %s for non-string rows.",
   },
   {
     rule: cliSpawnEnvRule,

@@ -1748,13 +1748,30 @@ describe("AppPlannerLayer.layer", () => {
     });
   });
 
-  test("emits redirect build steps for nginx bundled log sources", async () => {
+  test("an authored access file overrides only the nginx access alias", async () => {
+    await withTempCwd(async () => {
+      const appPlan = await plan(
+        Schema.decodeUnknownSync(LandofileShape)({
+          name: "logs-app",
+          services: { web: { type: "nginx", logs: [{ id: "access", path: "/tmp/team-access.log" }] } },
+        }),
+      );
+
+      const web = appPlan.services[ServiceName.make("web")];
+      expect(web?.logSources).toMatchObject([
+        { id: "access", strategy: "follow", path: "/tmp/team-access.log" },
+        { id: "error", strategy: "console", stream: "stderr" },
+      ]);
+    });
+  });
+
+  test("keeps nginx log redirects for an authored entrypoint", async () => {
     await withTempCwd(async () => {
       const appPlan = await plan(
         Schema.decodeUnknownSync(LandofileShape)({
           name: "logs-app",
           runtime: 4,
-          services: { web: { type: "nginx" } },
+          services: { web: { type: "nginx", entrypoint: ["nginx", "-g", "daemon off;"] } },
         }),
       );
       const web = appPlan.services[ServiceName.make("web")];
@@ -4772,7 +4789,7 @@ describe("AppPlannerLayer.layer", () => {
     });
   });
 
-  test.each([undefined, 0, 65536, 3.5])("rejects invalid authored TCP port %s", async (port) => {
+  test.each([undefined, 0, 65536, 3.5])("rejects invalid authored TCP port %p", async (port) => {
     await withTempCwd(async () => {
       const exit = await compiledPlanExit({
         name: "myapp",

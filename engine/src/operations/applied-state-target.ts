@@ -194,7 +194,11 @@ export const teardownResolutionAtRoot = <E, R>(
           const loaded = yield* loadUserLandofileAt(yield* LandofileService, root).pipe(
             Effect.catch(() => Effect.fail(error)),
           );
-          const app: AppRef = { kind: "user", id: normalizeAppSlug(loaded.document.name ?? "app", ""), root };
+          const app: AppRef = {
+            kind: "user",
+            id: normalizeAppSlug(loaded.document.name ?? "app", root),
+            root,
+          };
           const registry = yield* RuntimeProviderRegistry;
           const providerId = yield* TeardownProvider;
           const plans = (yield* registry.appliedPlansFor(

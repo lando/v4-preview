@@ -199,6 +199,7 @@
       },
       "devDependencies": {
         "@lando/renderer": "workspace:*",
+        "ajv": "^8.20.0",
       },
     },
     "paths": {

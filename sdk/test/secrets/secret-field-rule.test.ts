@@ -48,7 +48,7 @@ describe("one secret-named-field rule", () => {
     });
   });
 
-  test.each([12345, 1.5, 10n, Symbol("token")])("masks the %s scalar under a secret-named key", (value) => {
+  test.each([12345, 1.5, 10n, Symbol("token")])("masks the %p scalar under a secret-named key", (value) => {
     // Given / When
     const output = secrets.redactValue({ token: value }) as Record<string, unknown>;
     // Then

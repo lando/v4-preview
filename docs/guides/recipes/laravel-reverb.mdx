@@ -117,17 +117,6 @@ The three expressions read the route the router publishes for `reverb`: its host
 
 Vite exposes `VITE_*` variables from the container's environment to the bundle, and it prefers them over `.env`. So the `.env` lines that point `VITE_REVERB_HOST` at `${REVERB_HOST}` lose to the values on `node`, and the browser gets the proxy address instead of `reverb:8080`.
 
-Then point the recipe's `npm` tooling at `node`:
-
-```yaml
-tooling:
-  npm:
-    cmds:
-      - npm
-    description: "Run npm inside the node service."
-    service: node
-```
-
 ```sh
 lando start
 ```
@@ -274,7 +263,6 @@ lando destroy --keep-data
       <UseFixture name="laravel-reverb" />
     </Step>
     <Step name="check-config">
-      <Run command={`lando app:config:set services.reverb.command 'php artisan reverb:start --host=0.0.0.0 --port={{ service.port }}' --format=json`} />
       <Run command="lando app:config:lint --format=json" />
       <Run command="lando app:config --format=json" />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"command\":\\s*\"php artisan reverb:start --host=0\\.0\\.0\\.0 --port=\\{\\{ service\\.port \\}\\}\"" } }} />
@@ -283,7 +271,6 @@ lando destroy --keep-data
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"path\":\\s*\"/up\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"command\":\\s*\"php artisan queue:listen\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"condition\":\\s*\"service_healthy\"" } }} />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"npm\":\\s*\\{[^}]*\"service\":\\s*\"node\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"VITE_REVERB_HOST\":\\s*\"\\{\\{ services\\.reverb\\.hostname \\}\\}\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"VITE_REVERB_PORT\":\\s*\"\\{\\{ services\\.reverb\\.publicPort \\}\\}\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"VITE_REVERB_SCHEME\":\\s*\"\\{\\{ services\\.reverb\\.scheme \\}\\}\"" } }} />
@@ -307,7 +294,7 @@ lando destroy --keep-data
       <Verify command="lando exec appserver -- php artisan migrate:status" expect={{ stdout: { regex: "create_users_table[^\\n]*Ran" } }} />
       <Run command="lando exec appserver -- php artisan migrate --no-interaction" />
       <Run command="lando exec appserver -- php artisan install:broadcasting --reverb --without-node --no-interaction" />
-      <Run command="lando app:config:set services.reverb.command 'php artisan reverb:start --host=0.0.0.0 --port=8080'" />
+      <Run command={`lando app:config:set services.reverb.command 'php artisan reverb:start --host=0.0.0.0 --port={{ service.port }}'`} />
     </Step>
     <Step name="check-reverb-url">
       <Run command="lando start --format=json" />

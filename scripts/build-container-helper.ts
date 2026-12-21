@@ -91,7 +91,9 @@ export const containerHelperBuildSpec = (options: {
       'goroot=$(go env GOROOT); cp "$goroot/LICENSE" dist/licenses/go/LICENSE',
       'cp "$goroot/lib/time/zoneinfo.zip" zoneinfo.zip',
       'if [ -f "$goroot/PATENTS" ]; then cp "$goroot/PATENTS" dist/licenses/go/PATENTS; printf \'["licenses/go/LICENSE","licenses/go/PATENTS"]\\n\' > dist/licenses/go/files.json; else printf \'["licenses/go/LICENSE"]\\n\' > dist/licenses/go/files.json; fi',
-      ...(options.test ? ["go vet ./... >&2", "go test -v ./... >&2"] : []),
+      ...(options.test
+        ? ["gofmt -d . >&2", 'test -z "$(gofmt -l .)"', "go vet ./... >&2", "go test -v ./... >&2"]
+        : []),
       ...CONTAINER_HELPER_ARCHES.map(
         (arch) =>
           `GOARCH=${containerHelperGoArch(arch)} GOOS=linux go build -trimpath -buildvcs=false -ldflags="$1" -o dist/linux-${arch}/${CONTAINER_HELPER_FILE} . >&2`,

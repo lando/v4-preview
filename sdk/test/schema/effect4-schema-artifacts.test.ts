@@ -146,7 +146,7 @@ describe("schema artifact generation", () => {
     expect(artifact).toMatchObject({ type: "string", pattern: "^override$", minLength: 2 });
   });
 
-  test.each([2, 7, 8])("preserves standalone minimum length %i and base annotations", (minLength) => {
+  test.each([2, 7, 8])("preserves standalone minimum length %d and base annotations", (minLength) => {
     // Given a checked string with a base annotation.
     const schema = Schema.String.check(
       Schema.isMinLength(minLength, { toJsonSchema: () => ({ minLength }) }),

@@ -106,6 +106,7 @@ const makeApi = (options: {
   readonly startFailureBody?: string;
   readonly healthExitCode?: number;
   readonly completionExitCode?: number;
+  readonly completionRestartCounts?: ReadonlyArray<number | undefined>;
   readonly createStatus?: number;
   readonly logsFor?: Readonly<Record<string, ReadonlyArray<Uint8Array>>>;
   /** Serve only the newest `tail` chunks, as the engine does. */
@@ -123,6 +124,7 @@ const makeApi = (options: {
   const containers = new Set<string>();
   const running = new Set<string>();
   const observedRunning = new Set<string>();
+  let exitedDbInspects = 0;
   const failedStartNames = new Set(options.failedStarts ?? []);
   const record = (request: EngineHttpRequest) => requests.push(`${request.method} ${request.path}`);
   const api: PodmanApiClient = {
@@ -152,11 +154,17 @@ const makeApi = (options: {
         if (request.method === "GET" && request.path.endsWith("/json") && name !== undefined) {
           if (name.endsWith("-db") && running.has(name) && options.completionExitCode !== undefined) {
             if (observedRunning.has(name)) {
+              const restartCount =
+                options.completionRestartCounts?.[
+                  Math.min(exitedDbInspects, options.completionRestartCounts.length - 1)
+                ];
+              exitedDbInspects += 1;
               return {
                 status: 200,
                 body: JSON.stringify({
                   Id: `id-${name}`,
                   Config: { Labels: labels },
+                  ...(restartCount === undefined ? {} : { RestartCount: restartCount }),
                   State: {
                     Running: false,
                     Status: "exited",
@@ -278,6 +286,7 @@ describe("bringUp start-failure log tail", () => {
     });
     const { api, requests } = makeApi({
       completionExitCode: 1,
+      completionRestartCounts: [2],
       logsFor: {
         [serviceContainerName(plan, "db")]: [
           rawConsole("lando-data-version-refused data=11.4 image=10.11: MariaDB cannot open the data."),
@@ -290,6 +299,7 @@ describe("bringUp start-failure log tail", () => {
     );
     const error = expectServiceStartError(redactProviderError(raw, createRedactor("secrets")));
     expect(error.service).toBe("web");
+    expect(error.details).toMatchObject({ dependencyExit: { restartCount: 2, exitCode: 1 } });
     expect(error.logTail).toMatchObject({ service: "db", truncated: true, exitCode: 1 });
     expect(error.logTail?.lines.join("\n")).not.toContain("lando-data-version-refused");
     expect(error.logTail?.lines.at(-1)).toBe("shutdown step 59");
@@ -305,6 +315,73 @@ describe("bringUp start-failure log tail", () => {
     const request = requests.find((entry) => entry.includes("/logs?"));
     expect(logsQuery(request ?? "").get("since")).toBe("1791504000");
     expect(error.remediation).not.toContain("Repair the provider");
+  });
+
+  test("omits data-version evidence when the exit's restart count changed before confirmation", async () => {
+    const original = dependentPlan();
+    const plan = makeAppPlanFixture({
+      ...original,
+      services: {
+        [dbName]: servicePlan(dbName, {
+          dataVersion: { label: "MariaDB", target: PortablePath.make("/var/lib/mysql"), refusals: [] },
+        }),
+        [webName]: servicePlan(webName, {
+          dependsOn: [{ service: dbName, condition: "service_completed_successfully", required: true }],
+        }),
+      },
+      primaryService: original.primaryService,
+    });
+    const { api } = makeApi({
+      completionExitCode: 1,
+      completionRestartCounts: [1, 2],
+      logsFor: {
+        [serviceContainerName(plan, "db")]: [
+          rawConsole("lando-data-version-refused data=11.4 image=10.11: MariaDB cannot open the data."),
+        ],
+      },
+    });
+    const error = expectServiceStartError(await flipBringUp(plan, api));
+    expect(error.service).toBe("web");
+    expect(error.details).toMatchObject({ dependencyExit: { restartCount: 1, exitCode: 1 } });
+    expect(error.logTail).toMatchObject({ service: "db", exitCode: 1 });
+    expect(error.dataVersion).toBeUndefined();
+    expect(error.remediation).not.toContain("lando db:export");
+  });
+
+  test.each([
+    { label: "the exit reports a count and the current observation omits it", counts: [1, undefined] },
+    { label: "the exit omits a count and the current observation reports it", counts: [undefined, 1] },
+  ] as const)("omits data-version evidence when $label", async ({ counts }) => {
+    const original = dependentPlan();
+    const plan = makeAppPlanFixture({
+      ...original,
+      services: {
+        [dbName]: servicePlan(dbName, {
+          dataVersion: {
+            label: "MariaDB",
+            target: PortablePath.make("/var/lib/mysql"),
+            refusals: [],
+          },
+        }),
+        [webName]: servicePlan(webName, {
+          dependsOn: [{ service: dbName, condition: "service_completed_successfully", required: true }],
+        }),
+      },
+      primaryService: original.primaryService,
+    });
+    const { api } = makeApi({
+      completionExitCode: 1,
+      completionRestartCounts: counts,
+      logsFor: {
+        [serviceContainerName(plan, "db")]: [
+          rawConsole("lando-data-version-refused data=11.4 image=10.11: MariaDB cannot open the data."),
+        ],
+      },
+    });
+    const error = expectServiceStartError(await flipBringUp(plan, api));
+    expect(error.service).toBe("web");
+    expect(error.logTail).toMatchObject({ service: "db", exitCode: 1 });
+    expect(error.dataVersion).toBeUndefined();
   });
 
   test("reads an exited dependency's whole last run so its error line survives later info lines", async () => {
@@ -845,7 +922,7 @@ describe("bringUp start-failure log tail", () => {
   });
 
   test.each([500, 204])(
-    "keeps interruption primary when stop HTTP %i leaves the completion job running",
+    "keeps interruption primary when stop HTTP %d leaves the completion job running",
     async (status) => {
       const base = dependentPlan();
       const plan = {

@@ -21,6 +21,7 @@ import {
   CacheService,
   type PluginRegistry,
   type ProviderSelectionError,
+  type ServiceTypeHostFacts,
 } from "@lando/sdk/services";
 import { DateTime, Effect, Option } from "effect";
 import { deriveAppPlanCacheKey, readAppPlanSourceFingerprint, readCachedAppPlan } from "../cache/app-plan.ts";
@@ -99,6 +100,8 @@ interface AssembleInput {
   readonly mode?: "validate";
   readonly readOnly?: boolean;
   readonly purpose: AppPlanPurpose;
+  /** Host facts to plan with; defaults to the invoking host. */
+  readonly host?: ServiceTypeHostFacts | undefined;
 }
 export interface PlanAppInput extends AssembleInput {
   /** Capabilities of the provider planning settles on, asked once. */
@@ -336,7 +339,7 @@ function* assemblePlan(
   });
   const eventContext = { landofile, primary, hostEvents, skipHostEvents, invocationSites: executableSites };
   const { sshAgent: _sshAgent, gpgAgent: _gpgAgent, ...cacheLandofile } = landofile;
-  const host = resolveHostFacts();
+  const host = input.host ?? resolveHostFacts();
   const cacheKey = deriveAppPlanCacheKey({
     dataRoot: input.identity?.dataRoot,
     dataName: input.dataName ?? appName,

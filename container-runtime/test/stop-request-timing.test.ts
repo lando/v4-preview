@@ -97,7 +97,7 @@ test.each([
   [404, "absent"],
   [500, "stopped"],
 ] as const)(
-  "omits timing on HTTP %i even when post-stop inspection finds an exit",
+  "omits timing on HTTP %d even when post-stop inspection finds an exit",
   async (status, action) => {
     const { receipts } = await run("stop", { web: status }, 10);
     expect(receipts.find(({ service }) => service === web)).toEqual({

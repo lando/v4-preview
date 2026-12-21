@@ -103,6 +103,9 @@ export const requestScenarioRoute = Effect.fn("ScenarioContext.fetch")(function*
     Effect.provideService(RequestPolicy, {
       connectionTarget: { origin: url.origin, address: "127.0.0.1" },
       redirect: "manual",
+      // The 15s overall deadline below governs.
+      headersTimeoutMs: false,
+      bodyIdleTimeoutMs: false,
     }),
     Effect.provideService(NetworkTrust, {
       proxy: { noProxy: [] },

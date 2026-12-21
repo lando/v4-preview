@@ -112,10 +112,15 @@ describe("@lando/core/paths package export", () => {
     expect(pathsPackage.private).toBe(true);
     expect(pathsPackage.exports).toEqual({
       ".": "./src/paths.ts",
+      "./account-database": "./src/account-database.ts",
       "./config-sources": "./src/config-sources.ts",
       "./exclusion-matcher": "./src/exclusion-matcher.ts",
       "./host-directory": "./src/host-directory.ts",
       "./overlay": "./src/overlay.ts",
+      "./private-group": "./src/private-group.ts",
+      "./private-write": "./src/private-write.ts",
+      "./shell-quote": "./src/shell-quote.ts",
+      "./testing": "./src/testing.ts",
       "./yaml-min": "./src/yaml-min.ts",
     });
     expect(await realpath(Bun.resolveSync("@lando/paths/exclusion-matcher", repoRoot))).toBe(

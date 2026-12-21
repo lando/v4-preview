@@ -196,7 +196,7 @@ for (const [magic, payload, decode] of [["LCAC", app, decodeAppCommandIndex]] as
       },
     );
     test.each([1n, 2n, 3n, 4n, 5n, 6n, 7n, 8n, 9n, 10n, 11n, 12n, 17n, 19n, 20n])(
-      "rejects old header %s with a current body",
+      "rejects old header %p with a current body",
       (version) => {
         // Given
         const bytes = currentAbiBytes(magic, payload);

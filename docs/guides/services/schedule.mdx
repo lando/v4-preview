@@ -88,7 +88,7 @@ lando start
 
 ## List the jobs
 
-`lando schedule:list` prints each job's service, name, schedule, next run time, timezone, user, and sidecar, and whether runs of the job may overlap. It reads the Landofile, so it works before the app has started. Until then, each job's scheduler state is `not-started`:
+`lando schedule:list` prints each job's service, name, schedule, next run time, timezone, explicit `user:` when set, and sidecar, and whether runs of the job may overlap. It reads the Landofile, so it works before the app has started. Until then, each job's scheduler state is `not-started`:
 
   <Scenario id="list-jobs" render>
     <Step name="scaffold">
@@ -112,7 +112,7 @@ lando start
     </Step>
   </Scenario>
 
-With `--format=json` the result is `{ "jobs": [...] }`. `--service <name>` limits the list to one service.
+With `--format=json` the result is `{ "jobs": [...] }`. `--service <name>` limits the list to one service. If the job has no `user:` of its own, the `user` field is omitted. See [Choose the user](#choose-the-user) for the default.
 
 `sidecar` is the service that runs the job. Pass that name to `lando logs --service` to read the job's output, or to `lando exec` to open a shell where the job runs.
 
@@ -143,7 +143,7 @@ The times are UTC. Lando reads the sidecar's state without starting anything, so
 
 Lando redacts a run's output before the list shows it, in text, in JSON, and to MCP clients alike. A line such as `API_TOKEN=abc123` shows as `API_TOKEN=[redacted]`, and the app's own secret values are masked wherever they appear. When a stream printed more than Lando kept, its kept output starts mid-line, so Lando drops that partial first line: it may hold the end of a secret whose name was cut off.
 
-The scheduler keeps its history under `/tmp` in the sidecar. It survives `lando stop` and `lando start`. Editing `schedule:`, running `lando rebuild`, or destroying the app normally starts a new history when Lando recreates the sidecar.
+The scheduler keeps its history under `/tmp` in the sidecar. A stop and start of the same container keeps it. Recreating the sidecar starts a new history unless the history lives on a shared mount. Changing `user:` on the job or service gives the scheduler a new directory without deleting the old one from shared storage.
 
 If the service mounts storage at `/tmp`, the sidecar shares it. A host bind keeps the history even after `lando destroy`. An app-owned named data volume survives a rebuild but needs `lando destroy --keep-data` to survive teardown. A `tmpfs` keeps the history private to the container, so `lando schedule:list` can't read it, and `scheduler.detail` says so.
 
@@ -312,7 +312,7 @@ The sidecar is an ordinary service, so `lando exec appserver-schedule -- sh` ope
 
 ## Choose the user
 
-A job without `user:` runs as the service itself does: the service's `user:` if you set one, otherwise the image's default user. Add `user:` when one job needs a different account:
+A job without its own `user:` follows the service's `user:`. If no user is set on the service, the job runs as the project user, or as the image's default user if Lando didn't map an account. With stock PHP and a mapped `www-data` account, the files a job writes to the app mount belong to you on the host. Add `user:` when a job needs a different account:
 
 ```yaml
 services:
@@ -327,7 +327,7 @@ services:
         user: node
 ```
 
-`user` takes a name, a uid, `name:group`, or `uid:gid`. Lando runs that job in a sidecar whose container user is that user.
+`user:` accepts a name, a UID, `name:group`, or `uid:gid`. The job runs as that user even on providers that don't map project users.
 
 Lando runs one sidecar for a service's jobs without `user:`, and one more for each different `user:`. Most services have one sidecar. In the example above there are two:
 
@@ -344,7 +344,7 @@ A user written with only lowercase letters, digits, and single hyphens is its ow
 | `1002` | `appserver-schedule-1002` |
 | `www-data:staff` | `appserver-schedule-www-data-staff-95d9a1` |
 
-`lando info` lists the exact names. A sidecar's name depends only on `user:`, so reordering jobs never renames one. When every job on a service sets the same `user:`, the service has one sidecar, named with that user, and no plain `appserver-schedule`.
+`lando info` lists the exact names. The suffix comes from the job's `user:`, so reordering jobs doesn't rename a sidecar. If every job sets the same `user:`, the service has only the sidecar named for that user.
 
 Read a job's log from the sidecar that runs it:
 

@@ -149,8 +149,12 @@ export const COMMAND_WARNING_CODES = {
   LANDO_DATABASE_ADMIN_SEED_UNAVAILABLE: {
     summary: "Lando could not read or initialize its private database administrator seed.",
     remediation:
-      "Check ownership and permissions on db-admin/key.v1 in your Lando data directory, or restore the original seed. Do not replace an existing seed.",
-    context: {},
+      "Follow the reported fix for the reported path, or restore the original seed from backup. Do not replace an existing seed.",
+    context: {
+      reason:
+        "Why Lando refused the seed storage: world-writable, shared-group-writable, group-unproven, foreign-owner, not-directory, symlink, unreadable, insecure-mode, not-regular-file, or acl-unverified; missing when the seed is absent, or unavailable when the seed writer could not run.",
+      path: "Redacted path the seed writer refused or could not use.",
+    },
     owner: "@lando/engine",
   },
   LANDO_DATABASE_CREATED_ON_EXISTING_STORAGE: {
@@ -316,6 +320,21 @@ export const COMMAND_WARNING_CODES = {
     },
     owner: "@lando/engine",
   },
+  LANDO_GIT_GLOBAL_IGNORE_NOT_WRITTEN: {
+    summary: "Setup could not safely update your global Git ignore file.",
+    remediation: "Follow the reported fix for the reason and path, then rerun `lando setup`.",
+    context: {
+      reason:
+        "Why setup did not finish the update: an unsafe target reason (such as world-writable, shared-group-writable, symlink, or relative-path), the same revalidation reason when the file became unsafe before the write committed, commit-refused when the file changed under Lando, write-failed when the write failed before publication, or sync-failed when the file was published but its directory could not be flushed.",
+      path: "Offending global Git ignore path or entry, when known.",
+      mode: "Octal permission bits of the offending path, when known.",
+      targetPath:
+        "Resolved global Git ignore file the user should edit by hand when Lando cannot edit it itself, when known.",
+      missing:
+        "Comma-separated global Git ignore rules Lando could not apply and that must be added to `targetPath` by hand.",
+    },
+    owner: "@lando/core",
+  },
   LANDO_GLOBAL_VOLUMES_RETAINED: {
     summary: "A global mount changed; its replacement store does not inherit the old volume's data.",
     remediation:
@@ -335,6 +354,16 @@ export const COMMAND_WARNING_CODES = {
       commands: "Helper commands hidden by the mount.",
     },
     owner: "@lando/engine",
+  },
+  LANDO_HOST_CHANGE_FAILED: {
+    summary: "An approved host change did not complete.",
+    remediation:
+      "Follow the reported reason and manual commands, then rerun `lando setup` to retry the change.",
+    context: {
+      change: "Host change identifier.",
+      reason: "Why the approved change did not complete.",
+    },
+    owner: "@lando/core",
   },
   LANDO_HOST_CHANGE_SKIPPED: {
     summary: "A recommended host change was not approved.",
@@ -431,6 +460,18 @@ export const COMMAND_WARNING_CODES = {
       service: "PHP service whose environment shadows the test setting.",
       name: "Environment variable name that both the service and PHPUnit set.",
       file: "PHPUnit file Lando read.",
+    },
+    owner: "@lando/engine",
+  },
+  LANDO_PROCESS_USER_CHANGED: {
+    summary:
+      "An applied service starts its main process as the realized project user instead of the image's default user.",
+    remediation:
+      "If the command needs root, set services.<name>.user: root. For a scheduled job, set the job's user: instead; for a derived worker, the source's user: (which changes both) or a standalone service.",
+    context: {
+      service: "Service whose main process identity changed.",
+      from: "Previous process identity source (image).",
+      to: "New project user, as an account name or numeric <uid>:<gid> pair.",
     },
     owner: "@lando/engine",
   },
@@ -562,6 +603,14 @@ export const COMMAND_WARNING_CODES = {
     },
     owner: "@lando/engine",
   },
+  LANDO_RUN_OUTPUT_TRUNCATED: {
+    summary:
+      "Run output passed the 1 MiB or 1,024-write buffer limit while a prompt waited for an answer; Lando dropped the rest of this run's output.",
+    remediation:
+      "Answer the prompt sooner, or supply answers with flags or `--yes` so the command does not wait.",
+    context: {},
+    owner: "@lando/core",
+  },
   LANDO_SCRATCH_CLEANUP_FAILED: {
     summary: "Lando could not clean up a scoped scratch app when its session closed.",
     remediation: "Follow the scratch cleanup diagnostic.",
@@ -649,6 +698,7 @@ export const COMMAND_WARNING_CODES = {
       service: "Restarting service.",
       reason: "Readiness failure reason.",
       exitCode: "Last known exit code.",
+      restartCount: "Policy restart count the runtime reported for the container.",
       logTail: "Redacted tail of the service log.",
     },
     owner: "@lando/engine",
@@ -807,6 +857,10 @@ type ContextVariants = {
   LANDO_DATABASE_MISSING: LoginContext;
   LANDO_DATABASE_CREDENTIALS_REJECTED: LoginContext;
   LANDO_FRAMEWORK_ENV_SHADOWED: OptionalKeys<ContextFor<"LANDO_FRAMEWORK_ENV_SHADOWED">, "file">;
+  LANDO_GIT_GLOBAL_IGNORE_NOT_WRITTEN: OptionalKeys<
+    ContextFor<"LANDO_GIT_GLOBAL_IGNORE_NOT_WRITTEN">,
+    "path" | "mode" | "targetPath" | "missing"
+  >;
   LANDO_CA_TRUST_INCOMPLETE: OptionalKeys<ContextFor<"LANDO_CA_TRUST_INCOMPLETE">, "reason" | "location">;
   LANDO_DATABASE_CREDENTIAL_CONVERGENCE_FAILED: OptionalKeys<
     ContextFor<"LANDO_DATABASE_CREDENTIAL_CONVERGENCE_FAILED">,
@@ -817,7 +871,10 @@ type ContextVariants = {
     ContextFor<"LANDO_RECOVERY_SNAPSHOT_RETENTION_FAILED">,
     "operation" | "recoverySnapshot"
   >;
-  LANDO_SERVICE_RESTARTING: OptionalKeys<ContextFor<"LANDO_SERVICE_RESTARTING">, "exitCode" | "logTail">;
+  LANDO_SERVICE_RESTARTING: OptionalKeys<
+    ContextFor<"LANDO_SERVICE_RESTARTING">,
+    "exitCode" | "restartCount" | "logTail"
+  >;
   LANDO_BUILD_OUTPUT_CLEANUP_FAILED:
     | (Omit<ContextFor<"LANDO_BUILD_OUTPUT_CLEANUP_FAILED">, "path"> & { readonly path?: never })
     | (Pick<ContextFor<"LANDO_BUILD_OUTPUT_CLEANUP_FAILED">, "provider" | "path"> & {

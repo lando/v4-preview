@@ -67,3 +67,29 @@ test.each(["npm", "ref", "root"] as const)("%s symlinks miss acquisition and fai
     await disposeTestSourceStore(fixture);
   }
 });
+
+test("npm index keys keep name/version coordinates distinct (#3076)", async () => {
+  const fixture = await makeTestSourceStore();
+  try {
+    const records = sourceRecords(fixture.stateStore);
+    const [left, right] = await Effect.runPromise(
+      Effect.all([
+        records.npm("https://registry.test", "a@1", "2"),
+        records.npm("https://registry.test", "a", "1@2"),
+      ]),
+    );
+    expect(left.path).not.toBe(right.path);
+    await Effect.runPromise(
+      left.set({
+        name: "a@1",
+        version: "2",
+        registry: "https://registry.test",
+        sha256: "b".repeat(64),
+      }),
+    );
+    expect(await Effect.runPromise(right.get)).toBeNull();
+    expect((await Effect.runPromise(left.get))?.name).toBe("a@1");
+  } finally {
+    await disposeTestSourceStore(fixture);
+  }
+});

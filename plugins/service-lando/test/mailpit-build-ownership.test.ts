@@ -50,6 +50,7 @@ const applyWire = async (selected: ReadonlyArray<AppFeatureServiceView>) => {
       setArtifact: record,
       setUser: record,
       setWorkingDirectory: record,
+      setDocumentRoot: record,
     };
   };
   const context: AppFeatureContext = {

@@ -176,7 +176,7 @@ test.each([
   [1, 511],
   [512, 0],
   [513, 511],
-])("pads size %i with %i bytes", (size, expected) => {
+])("pads size %d with %d bytes", (size, expected) => {
   // Given / When
   const padding = padToBlock(size);
   // Then

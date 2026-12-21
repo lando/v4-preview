@@ -133,11 +133,7 @@ const prepareGpgHome = (plan: AppPlanBase, exec: RuntimeProviderShape["exec"]) =
             "Install gpg in the service image, ensure the service user can write GNUPGHOME, and retry start.",
         });
       return exec(
-        {
-          app: plan.id,
-          service: service.name,
-          ...(service.user === undefined ? {} : { user: service.user }),
-        },
+        { app: plan.id, service: service.name },
         {
           command: ["sh", "-c", GPG_HOME_SEED_SCRIPT],
           raw: true,

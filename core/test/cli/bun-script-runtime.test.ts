@@ -165,7 +165,7 @@ describe.skipIf(process.platform !== "linux" || process.arch !== "x64")("compile
     ["json", 7],
     ["yaml", 7],
   ] as const)(
-    "runs native scripts without host Bun in %s mode with exit %i",
+    "runs native scripts without host Bun in %s mode with exit %d",
     async (format, scriptExitCode) => {
       // Given: only the relocated compiled CLI is available on PATH.
       const root = await mkdtemp(join(tmpdir(), "lando-compiled-script-"));

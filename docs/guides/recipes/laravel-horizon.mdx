@@ -66,7 +66,7 @@ lando artisan horizon:install
 
 `horizon:install` writes `config/horizon.php` and registers its service provider. Stock PHP includes Horizon's required `pcntl` and `posix` extensions, but not `phpredis`; use the Composer-installed Predis client.
 
-On Linux with the default managed provider, Composer, Artisan tooling, and PHP web workers use `www-data`, mapped to your host user. For a directory Laravel cannot write on another platform or provider, see [Who owns your app files](../services/file-ownership.mdx). A service's main process keeps its own identity; the project user sets the default for commands you run through Lando.
+On Linux with the default provider, Composer, Artisan, PHP web workers, and the Horizon worker run as `www-data`. Files they write to the app mount belong to you on the host. If Laravel can't write to a directory on another platform or provider, see [Who owns your app files](../services/file-ownership.mdx).
 
 ## Point Laravel at Redis
 
@@ -217,7 +217,7 @@ lando destroy --keep-data
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"APP_URL\":\\s*\"\\{\\{ services\\.appserver\\.url \\}\\}\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"run\":\\s*\"a2enmod rewrite\",\\s*\"user\":\\s*\"root\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"cache\":\\s*\\{[^}]*\"type\":\\s*\"redis\"" } }} />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"worker\":\\s*\\{[\\s\\S]*?\"depends_on\":\\s*\\{\\s*\"database\":\\s*\\{\\s*\"condition\":\\s*\"service_healthy\"\\s*\\},\\s*\"cache\":\\s*\\{\\s*\"condition\":\\s*\"service_healthy\"" } }} />
+      <Verify command={`lando app:config --jq '.result.landofile.services.worker.depends_on | [.cache.condition, .database.condition] | join(",")'`} expect={{ stdout: "service_healthy,service_healthy\n" }} />
     </Step>
     <Step name="start">
       <Run command="lando start" />

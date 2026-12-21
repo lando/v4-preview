@@ -2,7 +2,6 @@ import { mapFailures } from "@lando/sdk/command-result";
 import { LandofileValidationError, ServiceFeatureError } from "@lando/sdk/errors";
 import {
   type ServiceConfig,
-  type ServicePlan,
   canonicalSqlitePath,
   sameImageReference,
   serviceAppMount,
@@ -14,6 +13,7 @@ import { applyAuthoredDependencies } from "../services/authored-dependencies.ts"
 import { composeBuildToArtifact, isComposeBuild } from "../services/compose-build-artifact.ts";
 import { mergeComposeKnobs } from "../services/compose-knobs.ts";
 import { dataVersionProcessWithExtraArgs } from "../services/data-version.ts";
+import type { PreFinalizationServicePlan } from "../services/draft.ts";
 import { applyPreparedService } from "../services/feature.ts";
 import { authoredGitAcquisitions, authoredSourceConflict } from "./authored-build-sources.ts";
 import { AUTHORED_BUILD_STEP_PREFIX } from "./authored-build-step.ts";
@@ -66,10 +66,10 @@ export const validateAuthoredAppMount = (
 };
 
 export const applyAuthoredSqlite = Effect.fnUntraced(function* (
-  servicePlan: ServicePlan,
+  servicePlan: PreFinalizationServicePlan,
   service: ServiceConfig,
   appRoot: string,
-): Effect.fn.Return<ServicePlan, LandofileValidationError> {
+): Effect.fn.Return<PreFinalizationServicePlan, LandofileValidationError> {
   if (service.sqlite === undefined) return servicePlan;
   const conflict = servicePlan.connection !== undefined || servicePlan.nonSqlCreds !== undefined;
   if (conflict || serviceAppMount(servicePlan) === undefined) {
@@ -223,7 +223,7 @@ export const planServiceDrafts = Effect.fn("AppPlanner.planServices")(function* 
     const artifactScripts = normalizeBuildScripts(build?.artifact);
     const appScripts = normalizeBuildScripts(build?.app);
     const prepareScripts = normalizeBuildScripts(build?.prepare);
-    const servicePlan: ServicePlan =
+    const servicePlan: PreFinalizationServicePlan =
       artifactScripts.length === 0 && appScripts.length === 0
         ? authoredServicePlan
         : {

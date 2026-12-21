@@ -1,13 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import * as CertificateAuthorityLayer from "@lando/engine/subsystems/certs/api";
-import * as HealthcheckRunnerLayer from "@lando/engine/subsystems/healthcheck/api";
 import * as RouterServiceLayer from "@lando/engine/subsystems/proxy/api";
 import * as UrlScannerLayer from "@lando/engine/subsystems/scanner/api";
 import * as SshServiceLayer from "@lando/engine/subsystems/ssh/api";
 import { ProxyError, ProxySetupError } from "@lando/sdk/errors";
 import {
   CertificateAuthority,
-  HealthcheckRunner,
   RouterService,
   RuntimeProviderRegistry,
   SshService,
@@ -260,13 +258,6 @@ describe("each subsystem failure path produces a tagged error with severity + so
       ),
     );
     expectTaggedDiagnosticForFailure("ssh", ssh);
-
-    const hc = await Effect.runPromiseExit(
-      Effect.flatMap(HealthcheckRunner, (s) =>
-        s.run({ probes: [] } as never, "app" as never, "web" as never),
-      ).pipe(Effect.provide(HealthcheckRunnerLayer.layerUnavailable)),
-    );
-    expectTaggedDiagnosticForFailure("healthcheck", hc);
 
     const scanner = await Effect.runPromiseExit(
       Effect.flatMap(UrlScanner, (s) => s.scan("app" as never, { urls: [] })).pipe(

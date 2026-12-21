@@ -12,6 +12,12 @@ const preserveJournal = {
     "Keep the journal and its snapshot files. If you need to create another project now, use a different empty directory.",
 } as const;
 
+const inspectCheckpoint = {
+  kind: "manual",
+  description:
+    "Doctor reads the checkpoint record in the journal. Use lando create --inspect-checkpoint <destination> to verify the saved initial checkpoint.",
+} as const;
+
 export const templateRunsDoctor = Effect.fnUntraced(function* (redact: (text: string) => string) {
   const inventory = yield* readTemplateRunInventory();
   const checks: DoctorFinding[] = [];
@@ -46,19 +52,53 @@ export const templateRunsDoctor = Effect.fnUntraced(function* (redact: (text: st
       continue;
     }
 
+    const context = {
+      phase: entry.phase,
+      journalPath: redact(entry.path),
+      completedSteps: String(entry.completedSteps),
+      totalSteps: String(entry.totalSteps),
+      initialCheckpoint: entry.hasInitialCheckpoint ? "recorded" : "absent",
+      ...(entry.recordedNotRestoredPaths !== undefined
+        ? { recordedNotRestoredPaths: String(entry.recordedNotRestoredPaths) }
+        : {}),
+    };
+    if (entry.publicationHeld) {
+      checks.push(
+        warnCheck({
+          name: "template-run-publication-held",
+          subject: redact(entry.destination),
+          recovery: "manual",
+          context,
+          solutions: [
+            {
+              kind: "manual",
+              description:
+                "This publication is held for safety. Keep the destination, staging data and journal together.",
+            },
+            ...(entry.hasInitialCheckpoint ? [inspectCheckpoint] : []),
+          ],
+        }),
+      );
+      continue;
+    }
     const cleanupPending = entry.phase === "completed" || entry.phase === "aborted";
     checks.push(
       warnCheck({
-        name: cleanupPending ? "template-run-cleanup-pending" : "template-run",
+        name:
+          entry.phase === "captured" || entry.phase === "export-completed"
+            ? "template-run-export-checkpoint"
+            : cleanupPending
+              ? "template-run-cleanup-pending"
+              : "template-run",
         subject: redact(entry.destination),
         recovery: "manual",
         context: {
-          phase: entry.phase,
-          journalPath: redact(entry.path),
-          completedSteps: String(entry.completedSteps),
-          totalSteps: String(entry.totalSteps),
+          ...context,
+          ...(entry.exportEligible
+            ? { exportEligibility: "approved", exportWriter: inventory.exportWriter }
+            : {}),
         },
-        solutions: [preserveJournal],
+        solutions: [preserveJournal, ...(entry.hasInitialCheckpoint ? [inspectCheckpoint] : [])],
       }),
     );
   }

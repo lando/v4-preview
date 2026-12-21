@@ -13,6 +13,7 @@ export interface PluginAddPrompter {
 export type PluginTrustStore = Set<string>;
 export interface PluginAddOptions {
   readonly spec: string;
+  readonly requiredPackage?: string;
   readonly trust?: boolean;
   readonly nonInteractive?: boolean;
   readonly pluginsRoot?: string;

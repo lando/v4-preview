@@ -3,7 +3,7 @@ import * as fs from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as git from "isomorphic-git";
-import { captureCheckpointTree, readCheckpointManifest } from "../src/checkpoint.ts";
+import { captureCheckpointTree, readCheckpointContents, readCheckpointManifest } from "../src/checkpoint.ts";
 
 const modeAt = (modes: Readonly<Record<string, number>>, path: string) => {
   const mode = modes[path];
@@ -24,6 +24,17 @@ const fixture = async () => {
     [Symbol.asyncDispose]: () => fs.rm(base, { recursive: true, force: true }),
   };
 };
+
+test("bounds checkpoint export bytes while leaving inspection available", async () => {
+  await using box = await fixture();
+  const { root, gitdir } = box;
+  const path = join(root, "README.md");
+  await fs.writeFile(path, Buffer.alloc(9 * 1024 * 1024, 0x41));
+  const { checkpoint } = await captureCheckpointTree({ root, gitdir, managedPaths: [] });
+  const options = { root, gitdir, checkpoint };
+  expect((await readCheckpointManifest(options)).map(({ path }) => path)).toEqual(["README.md"]);
+  await expect(readCheckpointContents(options)).rejects.toThrow("could not be read safely");
+});
 
 test("captures ordinary and managed ignored files without using the project's Git metadata", async () => {
   await using box = await fixture();
@@ -61,6 +72,11 @@ test("captures ordinary and managed ignored files without using the project's Gi
   expect(new TextDecoder().decode(captured.blob)).toBe("captured\n");
   expect(observed.checkpoint.emptyDirectories).toEqual(["empty"]);
   expect(observed.excluded).toEqual(["cache/other.txt", "nested", "other.ignored"]);
+  expect(observed.checkpoint.exportScope).toEqual({
+    allowed: 0,
+    excluded: 3,
+    protected: 5,
+  });
   const manifest = await readCheckpointManifest({ root, gitdir, checkpoint: observed.checkpoint });
   expect(manifest.map(({ path }) => path)).toEqual([
     ".gitignore",
@@ -237,7 +253,12 @@ test("rejects inconsistent metadata, missing objects, and mismatched tree or blo
     oid: tool.oid,
   };
   const duplicateRef = await git.writeTree({ fs, gitdir, tree: [duplicate, duplicate] });
-  await complain({ ref: duplicateRef, modes: { tool: toolMode }, emptyDirectories: [] });
+  await complain({
+    ref: duplicateRef,
+    modes: { tool: toolMode },
+    emptyDirectories: [],
+    exportScope: { allowed: 0, excluded: 0, protected: 1 },
+  });
 
   const other = await git.writeBlob({ fs, gitdir, blob: new TextEncoder().encode("different fixture") });
   const mismatched = await fs.readFile(objectPath(other));

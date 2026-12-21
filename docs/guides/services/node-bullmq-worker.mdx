@@ -116,7 +116,7 @@ process.on("SIGTERM", async () => {
 });
 ```
 
-`lando stop` sends `SIGTERM` and gives the worker ten seconds before it kills the process. `worker.close()` lets BullMQ finish the job it's running first. If a job can take longer, set `stop_grace_period` on `api`. `worker` uses its source's stop settings and can't set its own. [Stop a service cleanly](./stop-cleanly.mdx) covers the signal and the grace period.
+`lando stop` sends `SIGTERM` and gives the worker ten seconds before it kills the process. `worker.close()` lets BullMQ finish the job it's running first. If a job can take longer, [set `stop_grace_period` on `worker`](./derived-services.mdx#give-the-worker-its-own-stop-settings).
 
 ## Install and start
 

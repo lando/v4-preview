@@ -104,9 +104,46 @@ export const encodeArchiveStream = <E, R>(input: {
     throw cause;
   }
   const padding = padToBlock(input.sizeBytes);
+  // Reject bodies that disagree with the declared size instead of silently
+  // treating padding as payload or desynchronizing the archive (#3064).
+  const counted = preserveSourceFailure(input.body, (body) =>
+    Stream.unwrap(
+      Stream.toReadableStreamEffect(body, { strategy: { highWaterMark: 0 } }).pipe(
+        Effect.map((source) =>
+          Stream.fromAsyncIterable(
+            (async function* () {
+              let seen = 0;
+              for await (const chunk of source) {
+                seen += chunk.byteLength;
+                if (seen > input.sizeBytes) {
+                  throw archiveError(
+                    input.format,
+                    input.path,
+                    `Archive payload is longer than its declared ${input.sizeBytes} bytes.`,
+                  );
+                }
+                yield chunk;
+              }
+              if (seen !== input.sizeBytes) {
+                throw archiveError(
+                  input.format,
+                  input.path,
+                  `Archive payload is ${seen} bytes, shorter than its declared ${input.sizeBytes} bytes.`,
+                );
+              }
+            })(),
+            (cause) =>
+              cause instanceof ArchiveFormatError
+                ? cause
+                : archiveError(input.format, input.path, "Failed to encode host archive endpoint.", cause),
+          ),
+        ),
+      ),
+    ),
+  );
   const tar = Stream.concat(
     Stream.make(header),
-    Stream.concat(input.body, Stream.make(new Uint8Array(padding + blockSize * 2))),
+    Stream.concat(counted, Stream.make(new Uint8Array(padding + blockSize * 2))),
   );
   return input.format === "tar" ? tar : encodeCompressionStream(tar, input.format, input.path);
 };

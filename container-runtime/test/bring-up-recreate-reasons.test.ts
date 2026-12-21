@@ -396,3 +396,39 @@ test("an ordinary app bind at the sidecar host endpoint does not grant sidecar d
     ),
   ).toEqual([]);
 });
+
+test("recreates a container whose numeric image-renumber label named the old explicit user", () => {
+  // Given a container created under the old numeric image-renumber projection, where the
+  // explicit root user lost to the host ids while the label still hashed "root".
+  const desired: ServicePlan = makeServicePlanFixture({
+    ...service,
+    user: "root",
+    processUser: { source: "user", user: "root" },
+    projectUser: { name: "1000", uid: 1000, gid: 1000 },
+    extensions: { ...service.extensions, "@lando/core/project-user-mapping": "image-renumber" },
+  });
+  const oldLabels = {
+    [CREATE_CONFIG_LABEL]: "v4:f8e8e8d54c682e6324fb59330a3f40a3c0d82c3c625377ba5a30e2dce764a4c9",
+  };
+
+  // When bring-up compares the desired service with that existing container.
+  const reasons = Result.getOrThrow(bringUpRecreateReasons(plan, desired, { labels: oldLabels }));
+
+  // Then the corrected explicit user forces a replacement.
+  expect(reasons).toEqual(["config"]);
+});
+
+test("keeps an ordinary container whose create fingerprint bytes are unchanged", () => {
+  // Given a container created by the previous release for an ordinary explicit user.
+  const desired: ServicePlan = makeServicePlanFixture({
+    ...service,
+    user: "node",
+    processUser: { source: "user", user: "node" },
+  });
+  const labels = {
+    [CREATE_CONFIG_LABEL]: "v4:dd5cd07fb2e8c27e40f883d031c4b1b47868b0d2276cd94a5ce83a5ab6e50870",
+  };
+
+  // When bring-up compares the desired service with that existing container.
+  expect(Result.getOrThrow(bringUpRecreateReasons(plan, desired, { labels }))).toEqual([]);
+});

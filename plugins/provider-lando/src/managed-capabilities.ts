@@ -36,6 +36,8 @@ export interface ManagedRuntimeLifecycleDeps {
   readonly platform: HostPlatform;
   readonly arch: string;
   readonly shouldManageRuntime: boolean;
+  /** Invocation environment used to resolve the runtime base, matching rootless preflight. */
+  readonly env?: Readonly<Record<string, string | undefined>>;
   readonly externalSocketPath?: string;
   readonly socketPath?: string;
   readonly ensureSocketPath?: string;
@@ -85,6 +87,7 @@ export const makeManagedRuntimeEnsure = (deps: ManagedRuntimeLifecycleDeps): Man
     platform,
     arch,
     shouldManageRuntime,
+    env,
     ensureSocketPath,
     podmanApi,
     podmanBin,
@@ -130,6 +133,7 @@ export const makeManagedRuntimeEnsure = (deps: ManagedRuntimeLifecycleDeps): Man
           platform,
           arch,
           prepareNativeInit,
+          ...(env === undefined ? {} : { env }),
           ...(runtimeBinDir === undefined ? {} : { runtimeBinDir }),
           podmanApi,
           serviceRunner,
@@ -278,6 +282,7 @@ export const resolveManagedProviderCapabilities = Effect.fnUntraced(function* (
     runtimeRunDir,
     runtimeConfigDir,
     providerPidPath,
+    env,
   } = deps;
   const family = hostPlatformFamily(platform);
   const shouldProbeCapabilities = hasExplicitPodmanApi || externalSocketPath !== undefined;
@@ -295,6 +300,7 @@ export const resolveManagedProviderCapabilities = Effect.fnUntraced(function* (
           configDir: runtimeConfigDir,
           socketPath: ensureSocketPath,
           privateRuntimeDir: undefined,
+          ...(env === undefined ? {} : { env }),
         })
       : undefined;
   const managedCapabilities =
@@ -389,6 +395,7 @@ export const resolveManagedRuntimeControls = Effect.fnUntraced(function* (input:
   readonly platform: HostPlatform;
   readonly shouldManageRuntime: boolean;
   readonly canEnsure: boolean;
+  readonly env?: Readonly<Record<string, string | undefined>>;
   readonly podmanApi?: PodmanApiClient;
   readonly podmanBin: string;
   readonly serviceRunner: PodmanServiceRunner;
@@ -403,6 +410,7 @@ export const resolveManagedRuntimeControls = Effect.fnUntraced(function* (input:
     platform,
     shouldManageRuntime,
     canEnsure,
+    env,
     podmanApi,
     podmanBin,
     serviceRunner,
@@ -416,7 +424,7 @@ export const resolveManagedRuntimeControls = Effect.fnUntraced(function* (input:
   const family = hostPlatformFamily(platform);
   const privateRuntimeDir =
     shouldManageRuntime && family === "linux" && runtimeRunDir !== undefined
-      ? yield* resolveManagedRuntimeDir(dirname(runtimeRunDir))
+      ? yield* resolveManagedRuntimeDir(dirname(runtimeRunDir), env === undefined ? {} : { env })
       : undefined;
 
   const hasManagedRuntimeLayout =
@@ -438,6 +446,7 @@ export const resolveManagedRuntimeControls = Effect.fnUntraced(function* (input:
           configDir: runtimeConfigDir,
           socketPath: managedSocketPath,
           privateRuntimeDir,
+          ...(env === undefined ? {} : { env }),
         }),
         pidPath: providerPidPath,
       })
@@ -455,6 +464,7 @@ export const resolveManagedRuntimeControls = Effect.fnUntraced(function* (input:
             providerSocketPath: managedSocketPath,
             providerPidPath,
           },
+          ...(env === undefined ? {} : { env }),
         })
       : Effect.succeed({ terminated: false });
 

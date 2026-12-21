@@ -244,7 +244,6 @@ func TestCreateProjectResumesWithoutReseedingDotenv(t *testing.T) {
 	fixture.assertNoScaffoldState(t)
 }
 
-
 func TestSeedDotenvStubRejectsInvalidUTF8Example(t *testing.T) {
 	s := &scaffold{appRoot: t.TempDir()}
 	dotenv := filepath.Join(s.appRoot, ".env")

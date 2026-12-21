@@ -154,6 +154,11 @@ const createRawBytesChannel = (options: LiveChannelOptions): Omit<LiveBytesChann
     kind: "bytes",
     feed: (bytes) => payload.write(bytes),
     end: () => payload.flush(),
+    barrier: () => {
+      const { bytes } = payload.expire();
+      payload.boundary();
+      return bytes;
+    },
     expire: () => {},
     deadline: () => undefined,
     retainedBytes: () => payload.retainedBytes(),
@@ -413,46 +418,52 @@ export const createBytesChannel = (
     releaseLines(adjusted, true);
   };
 
+  const commitPayloadPrefix = (): void => {
+    // A line hold opened by these bytes keeps the original payload deadline.
+    const heldSince = payloadHoldStart;
+    const expiry = trackRedactions(() => payload.expire());
+    if (expiry.bytes.length > 0) {
+      const prefixBeforeExpiry = statelessUtf8.decode(pending);
+      const wasActive = expiryGuard.isActive();
+      // If a previous expiry was active on this line, append the intervening safe bytes first.
+      if (wasActive) {
+        const skip = Math.min(expirySkipBytes, pending.length);
+        const between = pending.subarray(skip);
+        expiryGuard.appendAfterExpiry(statelessUtf8.decode(between));
+        expirySkipBytes = pending.length;
+      }
+      if (expiry.heldNewline) {
+        // Release the partial line BEFORE arming the next line's expiry shadow.
+        if (wasActive) expirySkipBytes += expiry.bytes.length;
+        feedBytes(expiry.bytes, heldSince);
+        releasePendingLine(heldSince);
+        expiryGuard.onExpire(`${pieceContext}${prefixBeforeExpiry}`, true);
+        expirySkipBytes = 0;
+      } else {
+        expiryGuard.onExpire(`${pieceContext}${prefixBeforeExpiry}`, false);
+        expirySkipBytes = pending.length + expiry.bytes.length;
+        feedBytes(expiry.bytes, heldSince);
+      }
+    }
+    refreshPayloadHold();
+  };
+
   const expire = (): void => {
     const nowMs = timeBound?.now();
     if (nowMs === undefined) return;
     const payloadDue = payloadDeadline();
-    if (payloadDue !== undefined && nowMs >= payloadDue) {
-      // The committed bytes arrived when the payload hold began; a line hold
-      // they open keeps that start so a second full window cannot begin.
-      const heldSince = payloadHoldStart;
-      const expiry = trackRedactions(() => payload.expire());
-      if (expiry.bytes.length > 0) {
-        const prefixBeforeExpiry = statelessUtf8.decode(pending);
-        const wasActive = expiryGuard.isActive();
-        // If a previous expiry was active on this line, append the intervening safe bytes first.
-        if (wasActive) {
-          const skip = Math.min(expirySkipBytes, pending.length);
-          const between = pending.subarray(skip);
-          expiryGuard.appendAfterExpiry(statelessUtf8.decode(between));
-          expirySkipBytes = pending.length;
-        }
-        if (expiry.heldNewline) {
-          // Release the partial line BEFORE arming the next line's expiry shadow.
-          if (wasActive) expirySkipBytes += expiry.bytes.length;
-          feedBytes(expiry.bytes, heldSince);
-          releasePendingLine(heldSince);
-          expiryGuard.onExpire(`${pieceContext}${prefixBeforeExpiry}`, true);
-          expirySkipBytes = 0;
-        } else {
-          expiryGuard.onExpire(`${pieceContext}${prefixBeforeExpiry}`, false);
-          expirySkipBytes = pending.length + expiry.bytes.length;
-          feedBytes(expiry.bytes, heldSince);
-        }
-      }
-      refreshPayloadHold();
-    }
+    if (payloadDue !== undefined && nowMs >= payloadDue) commitPayloadPrefix();
     const lineDue = lineHold.deadline();
     if (lineDue !== undefined && nowMs >= lineDue) releaseLines(lineHold.expire(), true);
   };
 
   return {
     kind: "bytes",
+    barrier: () => {
+      commitPayloadPrefix();
+      payload.boundary();
+      return EMPTY;
+    },
     feed: (bytes) => {
       // A write after the deadline fails the expired hold closed first, so a
       // possible registered-value prefix is never released raw.

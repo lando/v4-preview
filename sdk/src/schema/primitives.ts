@@ -90,6 +90,36 @@ export const ServiceProjectUser = Schema.Struct({
 });
 export type ServiceProjectUser = typeof ServiceProjectUser.Type;
 
+export const ServiceProcessUser = Schema.Union([
+  Schema.Struct({
+    source: Schema.Literal("project-user").annotate({
+      description:
+        "The main process runs as the host uid and gid substituted for the matching numeric user on an image-renumber provider.",
+    }),
+    user: Schema.String.annotate({
+      description: "Account or numeric identity the service's main process runs as.",
+    }),
+  }),
+  Schema.Struct({
+    source: Schema.Literal("user").annotate({
+      description: "The service's composed user or a clone's own user.",
+    }),
+    user: Schema.String.annotate({
+      description: "Account or numeric identity the service's main process runs as.",
+    }),
+  }),
+  Schema.Struct({
+    source: Schema.Literal("image").annotate({
+      description: "The image's configured user applies; it is not resolved during planning.",
+    }),
+  }),
+]).annotate({
+  identifier: "ServiceProcessUser",
+  description:
+    "Main process identity resolved at planning and used at creation. The image arm leaves the account to the image configuration.",
+});
+export type ServiceProcessUser = typeof ServiceProcessUser.Type;
+
 /**
  * Why a service has no realized project user. Kept beside the plan so info and
  * lint can explain an absence instead of leaving it implicit.

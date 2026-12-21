@@ -402,7 +402,7 @@ export const apacheServiceType: ServiceType = {
             id: "lando.env",
             config: { webroot },
           },
-          { id: "lando.app-mount", config: { target: APP_MOUNT_TARGET } },
+          { id: "lando.app-mount", config: { target: APP_MOUNT_TARGET, documentRoot: webroot } },
         ],
       };
     }),

@@ -46,7 +46,8 @@
     "effect": "catalog:"
   },
   "devDependencies": {
-    "@lando/renderer": "workspace:*"
+    "@lando/renderer": "workspace:*",
+    "ajv": "^8.20.0"
   },
   "scripts": {
     "build": "tsc -b",

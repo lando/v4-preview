@@ -44,6 +44,11 @@ func dispatch(argv0 string, args []string, streams helperIO) int {
 	}
 	if len(args) > 0 {
 		switch args[0] {
+		case "checkpoint-export-serve", "checkpoint-export-client":
+			if len(args) != 1 {
+				return 64
+			}
+			return runCheckpointExport(args[0], streams)
 		case "exec-run":
 			return runExecRun(args[1:], streams)
 		case "service-run":
@@ -72,6 +77,6 @@ func dispatch(argv0 string, args []string, streams helperIO) int {
 			return runWordpressPluginSync(args[1:], streams, nil)
 		}
 	}
-	fmt.Fprintln(streams.stderr, "Usage: lando [args...] (host-proxy client) | lando-container-helper exec-run --nonce <hex> [--tty <cols>x<rows>] [--umask-if-zero <mask>] -- <argv> | lando-container-helper service-run --stop-signal <decimal> --stop-timeout <seconds> -- <argv> | "+scheduleServeUsage+" | "+scheduleRunUsage+" | "+parkUsage+" | lando-container-helper log-file | lando-container-helper probe-http --url <url> --timeout <seconds> | lando-container-helper probe-tcp --host <host> --port <port> --timeout <seconds> | "+initVolumeRootsUsage+" | lando-container-helper wordpress-plugin-sync <type> <slug> <version> | lando-create-project <package> [<version>] [--no-scripts] | "+drupalScaffoldUsage+" | "+drupalCmsScaffoldUsage+" | "+drupalContribUsage)
+	fmt.Fprintln(streams.stderr, "Usage: lando [args...] (host-proxy client) | lando-container-helper exec-run --nonce <hex> [--tty <cols>x<rows>] [--umask-if-zero <mask>] -- <argv> | lando-container-helper service-run --stop-signal <decimal> --stop-timeout <seconds> -- <argv> | "+scheduleServeUsage+" | "+scheduleRunUsage+" | "+parkUsage+" | lando-container-helper log-file | lando-container-helper probe-http --url <url> --timeout <seconds> | lando-container-helper probe-tcp --host <host> --port <port> --timeout <seconds> [-- <argv>...] | "+initVolumeRootsUsage+" | lando-container-helper wordpress-plugin-sync <type> <slug> <version> | lando-create-project <package> [<version>] [--no-scripts] | "+drupalScaffoldUsage+" | "+drupalCmsScaffoldUsage+" | "+drupalContribUsage)
 	return 64
 }

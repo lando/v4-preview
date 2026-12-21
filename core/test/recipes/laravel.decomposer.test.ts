@@ -190,7 +190,7 @@ describe("Laravel deterministic decomposition", () => {
     ["webroot", "/app/unsafe path"],
     ["worker", "true"],
     ["scheduler", "true"],
-  ] as const)("rejects invalid %s option %s with its typed path", (name, value) => {
+  ] as const)("rejects invalid %s option %p with its typed path", (name, value) => {
     // Given one invalid option; when decomposed; then failure identifies that option without echoing it.
     const error = Effect.runSync(
       Effect.flip(decomposer.decompose({ ...validInput, options: { ...defaults, [name]: value } })),

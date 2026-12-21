@@ -34,6 +34,7 @@ export const globalLifecyclePlan = (root: AbsolutePath, names: ReadonlyArray<str
           provider,
           artifact: { kind: "ref", ref: "fixture:v1" },
           environment: {},
+          processUser: { source: "image" },
           mounts: [],
           endpoints: [],
           routes: [],

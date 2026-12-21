@@ -25,7 +25,13 @@ import { hasDiagnosticFlag, landoControlRole } from "../src/cli/lando-flags";
 import { installProcessLifecycle } from "../src/cli/process-lifecycle";
 import { runWithProcessSignalReraise } from "../src/cli/process-signals";
 import { cliUserArgv } from "../src/cli/user-argv";
-import { derivedCodegenMessage, isModuleResolveError, missingDerivedCodegen } from "./derived-codegen.ts";
+import {
+  derivedCodegenMessage,
+  isModuleResolveError,
+  isStaleGeneratedModuleError,
+  missingDerivedCodegen,
+  staleGeneratedCodegenMessage,
+} from "./derived-codegen.ts";
 import { preservedSymlinksMessage } from "./preserve-symlinks.ts";
 import { sudoInvocationMessage, systemSudoInvocationHost } from "./sudo-invocation.ts";
 import { isRootRefusal, sudoGuardRoots } from "./sudo-roots.ts";
@@ -72,6 +78,15 @@ const main = async (): Promise<void> => {
     const { runRepairCli } = await import("@lando/engine/host/root-ownership-repair-cli");
     const { guardedWrite } = await import("@lando/renderer/native-stdio");
     process.exitCode = runRepairCli(argv.slice(1), (line) => {
+      guardedWrite("stdout", process.stdout, line);
+    });
+    return;
+  }
+  if (argv[0] === "__internal:repair-root-privacy") {
+    await installProcessLifecycle();
+    const { runRootPrivacyCli } = await import("@lando/engine/host/root-privacy-repair");
+    const { guardedWrite } = await import("@lando/renderer/native-stdio");
+    process.exitCode = runRootPrivacyCli(argv.slice(1), (line) => {
       guardedWrite("stdout", process.stdout, line);
     });
     return;
@@ -249,6 +264,10 @@ main().catch(async (error: unknown) => {
     const missing = missingDerivedCodegen(join(import.meta.dir, "../.."));
     if (missing.length > 0) {
       await writeLine("stderr", derivedCodegenMessage(missing));
+      process.exit(1);
+    }
+    if (isStaleGeneratedModuleError(error)) {
+      await writeLine("stderr", staleGeneratedCodegenMessage(error));
       process.exit(1);
     }
   }

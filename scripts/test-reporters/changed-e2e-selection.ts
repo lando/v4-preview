@@ -7,6 +7,7 @@ import { planChangedE2eAdmission } from "../guides/changed-e2e-admission.ts";
 import type { HomeGuideEntry } from "../guides/home-guide-registry.ts";
 
 export const INCLUDE_CHANGED_FLAG = "--include-changed";
+export const INCLUDE_DEFERRED_FLAG = "--include-deferred";
 
 export interface ExpandGuideSelectionOptions {
   readonly onNotice?: (line: string) => void;
@@ -26,10 +27,11 @@ export const collectChangedNonSmokeE2eFiles = async (
     readonly smokeFiles: readonly string[];
     readonly env: Readonly<Record<string, string | undefined>>;
     readonly reportDeferrals: boolean;
+    readonly includeDeferred: boolean;
   },
   options: ExpandGuideSelectionOptions,
 ): Promise<ChangedNonSmokeE2eResult> => {
-  const { root, smokeFiles, env, reportDeferrals } = input;
+  const { root, smokeFiles, env, reportDeferrals, includeDeferred } = input;
   const empty: ChangedNonSmokeE2eResult = { files: [], weights: new Map() };
   const base = env.CI_BASE_SHA?.trim() ?? "";
   const head = env.CI_HEAD_SHA?.trim() ?? "";
@@ -79,10 +81,12 @@ export const collectChangedNonSmokeE2eFiles = async (
   }
   const { eligible, run, deferred } = planChangedE2eAdmission(selection.guides, {
     smokeFiles: new Set(smokeFiles),
+    includeDeferred,
     ...(options.maxChangedE2e === undefined ? {} : { maxChangedE2e: options.maxChangedE2e }),
   });
+  const selected = new Set([...eligible, ...run].map(({ file }) => file));
   const missing: string[] = [];
-  for (const { file } of eligible) {
+  for (const file of selected) {
     if (!(await Bun.file(join(root, file)).exists())) missing.push(file);
   }
   if (missing.length > 0) {
@@ -93,15 +97,19 @@ export const collectChangedNonSmokeE2eFiles = async (
 
   if (reportDeferrals && deferred.size > 0) {
     const entries = [...deferred];
+    const guidance = entries.some(([, { kind }]) => kind === "cap")
+      ? " Request live guides on a draft to run scenarios deferred by the timeout or count cap before merge: `bun run ci-defer <PR>`, see docs/contributing/ci.md#request-live-guides-before-review."
+      : "";
     options.onNotice?.(
-      `::warning title=guide-e2e-changed::Deferring ${deferred.size} changed non-@smoke [e2e] scenario(s) to nightly: ${entries.map(([file, reason]) => `${file} (${reason})`).join(", ")}`,
+      `::warning title=guide-e2e-changed::Deferring ${deferred.size} changed non-@smoke [e2e] scenario(s) to nightly: ${entries.map(([file, { reason }]) => `${file} (${reason})`).join(", ")}.${guidance}`,
     );
     if (env.GITHUB_STEP_SUMMARY) {
-      const bullets = entries.map(([file, reason]) => `- \`${file}\`: ${reason}`).join("\n");
+      const bullets = entries.map(([file, { reason }]) => `- \`${file}\`: ${reason}`).join("\n");
+      const footer = guidance === "" ? "" : `\n${guidance.trim()}\n`;
       try {
         await appendFile(
           env.GITHUB_STEP_SUMMARY,
-          `\n## Changed guide e2e scenarios deferred to nightly\n\n${bullets}\n`,
+          `\n## Changed guide e2e scenarios deferred to nightly\n\n${bullets}\n${footer}`,
         );
       } catch (error) {
         if (!(error instanceof Error)) throw error;
@@ -113,6 +121,11 @@ export const collectChangedNonSmokeE2eFiles = async (
   }
   return {
     files: run.map(({ file }) => file),
-    weights: new Map(run.map(({ file, timeoutMs }) => [file, Math.round(timeoutMs / 4)])),
+    // Optional live guides must budget one full authored timeout per admitted scenario,
+    // including cap-deferred ones, because PR CI's quarter-timeout weight fits only
+    // scenarios already under the 10-minute PR cap.
+    weights: new Map(
+      run.map(({ file, timeoutMs }) => [file, includeDeferred ? timeoutMs : Math.round(timeoutMs / 4)]),
+    ),
   };
 };
