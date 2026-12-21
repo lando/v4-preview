@@ -9,7 +9,7 @@ import { TemplateConsentRequiredError, type TemplatePolicyError } from "@lando/s
 import type { TemplateDescription } from "@lando/sdk/schema";
 import { InteractionService } from "@lando/sdk/services";
 import { Effect } from "effect";
-import { TEMPLATE_CAPABILITIES } from "./capabilities";
+import { TEMPLATE_CAPABILITIES, type TemplateCaller } from "./capabilities";
 import { type RemotePlannedRun, remoteConsentScope } from "./consent-evidence";
 import { promptTemplateConsent } from "./consent-review";
 import type { LoadedTemplate } from "./files";
@@ -70,6 +70,7 @@ interface ConsentOptions {
   readonly yes: boolean;
   readonly trust: boolean;
   readonly noPrompt: boolean;
+  readonly caller?: TemplateCaller;
   readonly approve?: string;
   readonly planDigest?: string;
 }
@@ -79,8 +80,21 @@ interface ConsentPromptContext {
   readonly files: readonly { readonly path: string; readonly action: string }[];
 }
 
+const mcpConsentRemediation = (reason: string): string => {
+  if (reason === "caller-not-authorized")
+    return "This template issues no plan digest, so MCP can preview it but not apply it. Run `lando create` from the native CLI to apply it.";
+  if (reason === "trust-required")
+    return "MCP cannot approve a plan that needs trust. Review it with `meta:templates:validate` and run `lando create` from the CLI with `--trust`.";
+  return "Call `meta:templates:validate` to preview the plan, then call `apps:create` with `flags.approve` set to the `approval.planDigest` it reports.";
+};
+
 // Never echo answers, answer files or URLs: a text answer can carry private input.
-const consentRemediation = (reason: string, trustReasons: readonly string[]): string => {
+const consentRemediation = (
+  reason: string,
+  trustReasons: readonly string[],
+  caller?: TemplateCaller,
+): string => {
+  if (caller === "mcp") return mcpConsentRemediation(reason);
   if (reason === "caller-not-authorized") return "Run `lando create` from the native CLI.";
   if (reason === "plan-changed")
     return "Rerun the same command with --dry-run to review the plan, then pass the plan digest it reports to --approve.";
@@ -91,12 +105,16 @@ const consentRemediation = (reason: string, trustReasons: readonly string[]): st
   return "Rerun the same command with --dry-run to review the plan, then run it with --yes (one time) or --trust (trust this source revision).";
 };
 
-export const consentRequired = (reason: string, trustReasons: readonly string[] = []) =>
+export const consentRequired = (
+  reason: string,
+  trustReasons: readonly string[] = [],
+  caller?: TemplateCaller,
+) =>
   new TemplateConsentRequiredError({
     reason,
     trustReasons,
     message: "The template was not approved. No project files were written.",
-    remediation: consentRemediation(reason, trustReasons),
+    remediation: consentRemediation(reason, trustReasons, caller),
   });
 
 const persistGrant = (
@@ -110,15 +128,25 @@ export const authorize = Effect.fnUntraced(function* (
   options: ConsentOptions,
   context: ConsentPromptContext,
 ) {
-  if (options.approve !== undefined) {
-    if (options.approve === options.planDigest) return "approved" as const;
-    if (options.planDigest !== undefined) return yield* consentRequired("plan-changed");
-    // This plan issues no digest: say what it needs instead of pointing at a digest that never appears.
-    if (requirement.kind === "exempt") return yield* consentRequired("approve-not-needed");
+  const { approve, caller, planDigest } = options;
+  if (approve !== undefined && planDigest !== undefined) {
+    if (approve === planDigest) return "approved" as const;
+    return yield* consentRequired("plan-changed", [], caller);
+  }
+  // MCP never falls back to receipts, yes, or prompts. An explicit CLI digest also forbids fallback.
+  if (caller === "mcp" || approve !== undefined) {
+    if (requirement.kind === "exempt")
+      return yield* consentRequired(
+        caller === "mcp" ? "caller-not-authorized" : "approve-not-needed",
+        [],
+        caller,
+      );
     const needs = decideTemplateConsent(requirement.scope, {});
+    const fallback = approve === undefined ? "consent-required" : "trust-required";
     return yield* consentRequired(
-      needs.kind === "deny" ? needs.reason : "trust-required",
+      needs.kind === "deny" ? needs.reason : fallback,
       needs.trustReasons,
+      caller,
     );
   }
   if (requirement.kind === "exempt") return "exempt" as const;
