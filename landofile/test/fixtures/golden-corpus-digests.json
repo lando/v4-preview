@@ -1394,6 +1394,10 @@
       "digest": "7a9fb91ab0023bac0648956ec7bd5c08d1694319d34e3f417038362492b516c2"
     },
     {
+      "fixture": "docs/guides/mysql/fixtures/mysql-triggers",
+      "digest": "c882011e17b4271c51fbe3e902f58aacc8eddb183f662878ae9d6e2ba55cebd2"
+    },
+    {
       "fixture": "docs/guides/networks/fixtures/networks-demo",
       "digest": "d88e2477693ed96dd258ca97402038c81faea15e3d2e03b2a600957c34d3f367"
     },
