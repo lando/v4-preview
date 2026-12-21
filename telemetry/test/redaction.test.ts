@@ -96,7 +96,7 @@ describe("redactTelemetryData", () => {
       sourceKind: "git",
       stepKinds: ["synthetic command", "/fixture/source"],
       outcome: "failure",
-      templateId: "external-fixture",
+      templateId: "drupal-module",
       locator: "file:///fixture/source",
       path: "/fixture/destination",
       answers: { name: "synthetic answer" },
@@ -106,6 +106,14 @@ describe("redactTelemetryData", () => {
       env: { SAMPLE: "synthetic environment" },
     });
     expect(out).toEqual({ sourceKind: "git", stepKinds: [], outcome: "failure" });
+    expect(
+      redactTelemetryData("template-completion", {
+        sourceKind: "bundled",
+        stepKinds: [],
+        outcome: "success",
+        templateId: "external-fixture",
+      }),
+    ).toEqual({ sourceKind: "bundled", stepKinds: [], outcome: "success" });
   });
 
   test("allowlists update-outcome to inventory fields and drops everything else", () => {

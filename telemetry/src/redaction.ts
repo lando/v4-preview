@@ -64,10 +64,11 @@ export const redactTelemetryData = (
     const raw = data[field.name];
     if (raw === undefined) continue;
 
-    if (field.type === "string[]") {
-      if (Array.isArray(raw) && field.allowedValues !== undefined) {
-        out[field.name] = field.allowedValues.filter((allowed) => raw.includes(allowed));
-      }
+    if (event === "template-completion" && field.name === "templateId" && data.sourceKind !== "bundled")
+      continue;
+
+    if (field.type === "[]") {
+      if (Array.isArray(raw)) out[field.name] = [];
       continue;
     }
 

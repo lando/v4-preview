@@ -1,8 +1,11 @@
 import type { TemplateEvent } from "@lando/sdk/events";
 import { Telemetry } from "@lando/sdk/services";
 import { type TemplatePublicationSource, recordTemplateCompletionTelemetry } from "@lando/telemetry/events";
-import { Cause, DateTime, Effect, Option } from "effect";
+import { Cause, DateTime, Effect, type Exit, Option } from "effect";
 import { publishOptionalEvent } from "../commands/optional-event-publish";
+
+const settlementOutcome = (exit: Exit.Exit<unknown, unknown>) =>
+  exit._tag === "Success" ? "success" : Cause.hasInterruptsOnly(exit.cause) ? "interrupted" : "failure";
 
 export const observeTemplateAcquire = Effect.fnUntraced(function* <A, E, R>(
   sourceKind: TemplateEvent["sourceKind"],
@@ -24,12 +27,7 @@ export const observeTemplateAcquire = Effect.fnUntraced(function* <A, E, R>(
           scope: "template",
           sourceKind,
           timestamp: yield* DateTime.now,
-          outcome:
-            exit._tag === "Success"
-              ? "success"
-              : Cause.hasInterruptsOnly(exit.cause)
-                ? "interrupted"
-                : "failure",
+          outcome: settlementOutcome(exit),
         });
       }),
     ),
@@ -46,13 +44,7 @@ export const observeTemplatePublication = <A, E, R>(
       Effect.gen(function* () {
         const telemetry = yield* Effect.serviceOption(Telemetry);
         if (Option.isNone(telemetry)) return;
-        const outcome =
-          exit._tag === "Success"
-            ? "success"
-            : Cause.hasInterruptsOnly(exit.cause)
-              ? "interrupted"
-              : "failure";
-        yield* recordTemplateCompletionTelemetry(telemetry.value, source, outcome);
+        yield* recordTemplateCompletionTelemetry(telemetry.value, source, settlementOutcome(exit));
       }).pipe(Effect.catchCause(() => Effect.void)),
     ),
   );

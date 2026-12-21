@@ -10,7 +10,7 @@
  * `events.ts`, the gate script, and tests, but not by the first-byte CLI path.
  */
 
-export type TelemetryFieldType = "string" | "string[]";
+export type TelemetryFieldType = "string" | "[]";
 
 export const TEMPLATE_COMPLETION_SOURCES = [
   "bundled",
@@ -182,7 +182,7 @@ export const TELEMETRY_EVENTS = {
       },
       {
         name: "stepKinds",
-        type: "string[]",
+        type: "[]",
         allowedValues: [],
         description: "Kinds of executed runtime steps. Empty for data-only publication.",
       },
