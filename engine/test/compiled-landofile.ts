@@ -18,7 +18,12 @@ export const literalTestLandofile = (
     stage: "load-scoped",
     document,
     pendingSites: [],
-    context: { appRoot: AbsolutePath.make(root), env },
+    context: {
+      appRoot: AbsolutePath.make(root),
+      env: Object.fromEntries(
+        Object.entries(env).filter((entry): entry is [string, string] => entry[1] !== undefined),
+      ),
+    },
     ...(provenance === undefined ? {} : { provenance }),
   });
 
