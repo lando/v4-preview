@@ -218,7 +218,7 @@ export const makePrepareUninstallCleanup =
       ...(forgetEngines === undefined ? {} : { forgetEngines }),
     };
     // In-VM resources of a verified Lando-created VM go with the VM. Its provider hook still
-    // reads and validates ownership records and reports claims, but skips live inventory and sweep.
+    // reads and validates ownership records, but skips live inventory and sweep.
     const skipCreatedMachineHook = await verifiedCreatedMachine({
       exec,
       platform,
@@ -262,7 +262,7 @@ export const makePrepareUninstallCleanup =
         details.push(
           `${providerId}: unreadable applied state at ${path}; resources without independent ownership evidence are retained.`,
         );
-      // A verified Lando-created VM is removed whole; its hook only validated records and claims.
+      // A verified Lando-created VM is removed whole; its hook only validated records.
       if (skipCreatedMachineHook && providerId === "lando") return [];
       switch (found.kind) {
         case "skipped":
