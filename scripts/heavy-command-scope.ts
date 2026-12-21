@@ -49,6 +49,17 @@ export interface Systemd {
   readonly cgroup: (controlGroup: string) => CgroupState;
 }
 
+/**
+ * Bounds every command by its own timeout. The runner's kill timer alone is not enough: a child
+ * stuck in the kernel after SIGKILL, or a descendant holding its stdout open, would keep the
+ * caller (and the pool mutex it may hold) waiting, so at the deadline the command reads as
+ * failed (code -1) whatever it is still doing.
+ */
+export const boundedRun =
+  (run: RunCommand, clock: Clock): RunCommand =>
+  (command, timeoutMs) =>
+    Promise.race([run(command, timeoutMs), clock.sleep(timeoutMs).then(() => ({ code: -1, stdout: "" }))]);
+
 export const QUERY_TIMEOUT_MS = 5_000;
 /** The parent of every heavy-command scope; its MemoryMax caps all of them together. */
 export const SLICE = "lando-heavy.slice";

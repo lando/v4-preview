@@ -72,6 +72,10 @@ const world = (
     readonly sliceFails?: boolean;
     /** systemd-run exits with an error, hangs, or hangs even through SIGKILL. */
     readonly createFails?: "exit" | "hang" | "stuck";
+    /** The first systemd-run spawn throws, as Bun.spawn does when the process cannot be created. */
+    readonly spawnFailsOnce?: boolean;
+    /** The first command whose argv includes this never returns, whatever its timeout. */
+    readonly hangsOnce?: string;
     readonly stopHangs?: boolean;
     readonly resetFails?: boolean;
     readonly ledgerFails?: number;
@@ -89,6 +93,8 @@ const world = (
   let nextPid = 5000;
   let ledgerFails = options.ledgerFails ?? 0;
   let busyRounds = options.busyRounds ?? 0;
+  let spawnFailsOnce = options.spawnFailsOnce ?? false;
+  let hangsOnce = options.hangsOnce;
   const pendingStops = new Set<string>();
   /** Each slice cap set, with how many events had happened by then. */
   const sliceCaps: { readonly args: string; readonly after: number }[] = [];
@@ -284,6 +290,11 @@ const world = (
       pool: () => pool,
       run: async (command) => {
         await Promise.resolve();
+        if (hangsOnce !== undefined && command.includes(hangsOnce)) {
+          hangsOnce = undefined;
+          events.push(`hang ${command.slice(1).join(" ")}`);
+          return new Promise(() => {});
+        }
         if (command[0] === "/usr/bin/systemd-run" && command[1] === "--version")
           return { code: 0, stdout: `systemd ${options.version ?? 255} (255.4-1)\n` };
         if (command[0] === "/usr/bin/systemctl") return systemctl(command);
@@ -295,6 +306,10 @@ const world = (
           const { process, workload } = spawnProcess(command, env, undefined, behavior);
           spawned.push(process);
           return workload;
+        }
+        if (spawnFailsOnce) {
+          spawnFailsOnce = false;
+          throw new Error("spawn EAGAIN");
         }
         const unit = command.find((arg) => arg.startsWith("--unit="))?.slice("--unit=".length) ?? "";
         const description =
@@ -562,6 +577,61 @@ describe("a capped run", () => {
     expect(wrapper.stderr[0]).toContain(
       ": systemctl set-property lando-heavy.slice exited 1. The command did not run",
     );
+  });
+
+  test("a launcher that cannot be spawned at all exits 125 and leaves the pool to the next command", async () => {
+    const machine = world({ spawnFailsOnce: true });
+    const wrapper = machine.host({ pid: 77 });
+    expect(await runHeavyCommand(typecheck, wrapper.host)).toEqual({ kind: "code", code: 125 });
+    expect(wrapper.stderr).toEqual([
+      expect.stringMatching(
+        /^\[heavy\] typecheck: could not start scope lando-heavy-typecheck-77-7700-\w+: systemd-run could not be spawned: spawn EAGAIN\. The command did not run/,
+      ),
+    ]);
+    expect(machine.events).toEqual([]);
+    expect(await runHeavyCommand(typecheck, machine.host({ pid: 78 }).host)).toEqual({
+      kind: "code",
+      code: 0,
+    });
+    expect(machine.events).toEqual(["scope 78 tsc -b", "exit 5000"]);
+  });
+
+  test("a user-manager probe that never returns reads as unreachable at its deadline, so it runs uncapped", async () => {
+    const machine = world({ hangsOnce: "--property=Version" });
+    const wrapper = machine.host({ pid: 77 });
+    const result = runHeavyCommand(typecheck, wrapper.host);
+    await settle(() => machine.events.length === 1);
+    machine.elapseHeld();
+    expect(await result).toEqual({ kind: "code", code: 0 });
+    expect(wrapper.stderr).toEqual([
+      "[heavy] typecheck: systemctl --user cannot reach a user manager, so it runs without the heavy-command pool or a memory cap",
+    ]);
+    expect(wrapper.spawned.map((process) => [process.command, unitOf(process)])).toEqual([
+      [["tsc", "-b"], "uncapped"],
+    ]);
+  });
+
+  test("a slice cap that never returns fails the launch at its deadline and only then lets the next command in", async () => {
+    const machine = world({ hangsOnce: "set-property" });
+    const first = machine.host({ pid: 10 });
+    const firstRun = runHeavyCommand(typecheck, first.host);
+    await settle(() => machine.events.length === 1);
+    // A unit shard fits beside a typecheck, so only the mutex the first holds keeps it out.
+    const second = machine.host({ pid: 20 });
+    const secondRun = runHeavyCommand(shard, second.host);
+    for (let turn = 0; turn < 100; turn++) await new Promise((done) => setImmediate(done));
+    expect(machine.events).toEqual([
+      expect.stringMatching(/^hang --user set-property --runtime lando-heavy\.slice /),
+    ]);
+    machine.elapseHeld();
+    expect(await firstRun).toEqual({ kind: "code", code: 125 });
+    expect(first.stderr).toEqual([
+      expect.stringMatching(
+        /: systemctl set-property lando-heavy\.slice exited -1\. The command did not run; any error systemd-run printed is above\.$/,
+      ),
+    ]);
+    expect(await secondRun).toEqual({ kind: "code", code: 0 });
+    expect(machine.events.slice(1)).toEqual(["scope 20 bun scripts/test-shards.ts --run 1/4", "exit 5000"]);
   });
 
   test("a launcher that never proves its scope running is killed and gone before the next admission, then it exits 125", async () => {

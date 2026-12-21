@@ -22,6 +22,7 @@ import {
   type RunCommand,
   type ScopeEnding,
   type Systemd,
+  boundedRun,
   capSlice,
   endScope,
   literalArgs,
@@ -259,11 +260,18 @@ const startScope = async (
     ready: pool.readyPath(scope.unit),
     command: request.command,
   });
-  const supervision = supervise(
-    host,
-    host.spawn(command, { ...host.env, [HEAVY_ENV.held]: scope.unit }),
-    scope,
-  );
+  let launcher: Workload;
+  try {
+    launcher = host.spawn(command, { ...host.env, [HEAVY_ENV.held]: scope.unit });
+  } catch (error) {
+    if (!(error instanceof Error)) throw error;
+    return {
+      kind: "failed",
+      supervision: undefined,
+      why: `systemd-run could not be spawned: ${error.message}`,
+    };
+  }
+  const supervision = supervise(host, launcher, scope);
   const deadline = host.clock.now() + READY_TIMEOUT_MS;
   while (!pool.isReady(scope.unit)) {
     if (!supervision.running()) {
@@ -292,11 +300,12 @@ const runLimited = async (
 ): Promise<Exit> => {
   const memTotal = host.memTotal();
   const caps = reservation(request, memTotal, host.env);
+  const run = boundedRun(host.run, host.clock);
   const probe: Systemd = {
     systemdRun: mode.systemdRun,
     systemctl: mode.systemctl,
     literal: [],
-    run: host.run,
+    run,
     cgroup: host.cgroup,
   };
   if (!(await managerReachable(probe))) {
@@ -306,7 +315,7 @@ const runLimited = async (
   const pool = host.pool(mode.flock);
   const owner: Owner = { pid: host.pid, start: host.pidStart };
   const scope: Scope = {
-    systemd: { ...probe, literal: await literalArgs(mode.systemdRun, host.run) },
+    systemd: { ...probe, literal: await literalArgs(mode.systemdRun, run) },
     unit: scopeUnit(request.label, owner, crypto.randomUUID().slice(0, 8)),
     owner,
     label: request.label,

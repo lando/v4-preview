@@ -21,7 +21,7 @@ import { tmpdir, userInfo } from "node:os";
 import { basename, join, resolve } from "node:path";
 import type { Subprocess } from "bun";
 import { realHost } from "../../../scripts/heavy-command.ts";
-import { poolDirectory } from "../../../scripts/heavy-command-lock.ts";
+import { flockPool, poolDirectory } from "../../../scripts/heavy-command-lock.ts";
 import {
   HEAVY_ENV,
   type Reservation,
@@ -46,8 +46,6 @@ let memTotal = 0;
 let shared = 0;
 let typecheck: Reservation;
 let shard: Reservation;
-/** Set while a test holds the slice below the budget; teardown restores it. */
-let sliceLowered = false;
 
 /** Every process a test started; each leads its own process group. */
 const started: Subprocess[] = [];
@@ -291,11 +289,6 @@ afterEach(async () => {
       const reset = await systemctl("reset-failed", unit);
       if (reset.code !== 0)
         problems.push(`systemctl reset-failed ${unit} exited ${reset.code}: ${reset.stderr}`);
-    }
-    if (sliceLowered) {
-      const restore = await systemctl("set-property", "--runtime", SLICE, `MemoryMax=${shared}`);
-      if (restore.code !== 0) problems.push(`restoring ${SLICE} exited ${restore.code}: ${restore.stderr}`);
-      sliceLowered = false;
     }
   } finally {
     if (existsSync(poolDir))
@@ -573,39 +566,48 @@ describe.skipIf(!enabled)("heavy-command on a real host", () => {
         () => existsSync(join(scratch, "a.started")) && existsSync(join(scratch, "b.started")),
         "both toys to run",
       );
-      const sliceGroup = await property(SLICE, "ControlGroup");
-      const self = readFileSync("/proc/self/cgroup", "utf8").trim().replace(/^0::/, "");
-      const before = { slice: memoryEvents(sliceGroup), self: memoryEvents(self) };
-      sliceLowered = true;
-      const lower = await systemctl("set-property", "--runtime", SLICE, "MemoryMax=256M");
-      expect(lower.code).toBe(0);
-      writeFileSync(go, "");
+      const flock = Bun.which("flock");
+      if (flock === null) throw new Error("flock(1) is required");
+      // The slice is shared with every worktree: holding the pool's admission mutex keeps every
+      // other heavy command out while its cap is lowered, and the cap is back at the budget before
+      // the mutex is released.
+      let restored: { readonly code: number; readonly stderr: string } | undefined;
+      const held = await flockPool({ dir: poolDir, flock }).exclusive(async () => {
+        try {
+          const own = await Promise.all(toys.map(scopeOf));
+          expect([...(await loadedScopes())].sort()).toEqual([...own].sort());
+          const sliceGroup = await property(SLICE, "ControlGroup");
+          const self = readFileSync("/proc/self/cgroup", "utf8").trim().replace(/^0::/, "");
+          const before = { slice: memoryEvents(sliceGroup), self: memoryEvents(self) };
+          const lower = await systemctl("set-property", "--runtime", SLICE, "MemoryMax=256M");
+          expect(lower.code).toBe(0);
+          writeFileSync(go, "");
 
-      const ends = await Promise.all(
-        toys.map(async (run) => ({
-          code: await run.child.exited,
-          signal: run.child.signalCode,
-          stdout: await run.stdout.done,
-          stderr: await run.stderr.done,
-        })),
-      );
-      const killed = ends.filter((end) => end.signal === "SIGKILL");
-      const survived = ends.filter((end) => end.code === 0);
-      expect({ killed: killed.length, survived: survived.length }).toEqual({ killed: 1, survived: 1 });
-      expect(survived[0]?.stdout).toBe("kept 10\n");
-      expect(killed[0]?.stderr).toContain("ended with Result=oom-kill: an OOM killer (its MemoryMax=");
-      expect(killed[0]?.stderr).toContain(
-        `${SLICE}'s MemoryMax=${formatBytes(shared)} shared by every heavy command`,
-      );
-      const after = { slice: memoryEvents(sliceGroup), self: memoryEvents(self) };
-      expect((after.slice.oom_kill ?? 0) - (before.slice.oom_kill ?? 0)).toBeGreaterThan(0);
-      expect(after.self.oom_kill).toBe(before.self.oom_kill);
-
-      // The next launch caps the slice at the budget again, before its command runs.
-      const restore = heavy("it-restore", ["systemctl", "--user", "show", SLICE, "-P", "MemoryMax"]);
-      expect(await restore.child.exited).toBe(0);
-      expect(await restore.stdout.done).toBe(`${shared}\n`);
-      sliceLowered = false;
+          const ends = await Promise.all(
+            toys.map(async (run) => ({
+              code: await run.child.exited,
+              signal: run.child.signalCode,
+              stdout: await run.stdout.done,
+              stderr: await run.stderr.done,
+            })),
+          );
+          const killed = ends.filter((end) => end.signal === "SIGKILL");
+          const survived = ends.filter((end) => end.code === 0);
+          expect({ killed: killed.length, survived: survived.length }).toEqual({ killed: 1, survived: 1 });
+          expect(survived[0]?.stdout).toBe("kept 10\n");
+          expect(killed[0]?.stderr).toContain("ended with Result=oom-kill: an OOM killer (its MemoryMax=");
+          expect(killed[0]?.stderr).toContain(
+            `${SLICE}'s MemoryMax=${formatBytes(shared)} shared by every heavy command`,
+          );
+          const after = { slice: memoryEvents(sliceGroup), self: memoryEvents(self) };
+          expect((after.slice.oom_kill ?? 0) - (before.slice.oom_kill ?? 0)).toBeGreaterThan(0);
+          expect(after.self.oom_kill).toBe(before.self.oom_kill);
+        } finally {
+          restored = await systemctl("set-property", "--runtime", SLICE, `MemoryMax=${shared}`);
+        }
+      });
+      expect({ held: held.kind, restored: restored?.code }).toEqual({ held: "held", restored: 0 });
+      expect(await property(SLICE, "MemoryMax")).toBe(`${shared}`);
       expect(await scopesWith("lando-heavy-")).toEqual([]);
     },
     TIMEOUT_MS,
