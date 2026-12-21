@@ -45,7 +45,7 @@ const renderings = (error: unknown): ReadonlyArray<string> => [
 ];
 
 const materialOf = (endpoint: DockerEndpoint) => {
-  if (endpoint.transport.kind !== "tls") throw new Error(`expected a TLS endpoint, got ${endpoint.host}`);
+  if (endpoint.transport.kind !== "tls-material") throw new Error(`expected a TLS endpoint, got ${endpoint.host}`);
   return endpoint.transport.material;
 };
 
@@ -493,10 +493,16 @@ describe("DOCKER_HOST and TLS", () => {
     },
   );
 
-  test("an https:// DOCKER_HOST with no TLS variables is plain transport, verified by the client", () => {
+  test("an https:// DOCKER_HOST with no TLS variables is verified against the system CA roots", () => {
     expect(
       resolved({ platform: "linux", env: { DOCKER_HOST: "https://remote.example:2376" } }).transport,
-    ).toEqual(PLAIN);
+    ).toEqual({ kind: "system-ca" });
+    expect(resolved({ platform: "linux", dockerHost: "HTTPS://remote.example:2376", env: {} }).transport).toEqual({
+      kind: "system-ca",
+    });
+    expect(resolved({ platform: "linux", env: { DOCKER_HOST: "http://remote.example:2375" } }).transport).toEqual(
+      PLAIN,
+    );
   });
 
   test.each(["TCP://remote.example:2376", "Http://remote.example:2376", "HTTPS://remote.example:2376"])(

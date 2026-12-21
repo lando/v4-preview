@@ -22,14 +22,18 @@ export type DockerEndpointSource =
   | { readonly kind: "default" };
 
 /**
- * How a client reaches the engine; a TLS endpoint always carries the material it needs. `plain`
- * means no client certificate material: an `https://` host still connects over TLS, unauthenticated.
+ * How a client reaches the engine: `plain` has no TLS (a socket, `tcp://`, or `http://`), `system-ca`
+ * is an `https://` host verified against the system CA roots without a client certificate, and
+ * `tls-material` carries the CA and client certificate the client verifies and presents.
  */
 export type DockerTransport =
   | { readonly kind: "plain" }
-  | { readonly kind: "tls"; readonly material: DockerTlsMaterial };
+  | { readonly kind: "system-ca" }
+  | { readonly kind: "tls-material"; readonly material: DockerTlsMaterial };
 
 export const PLAIN_DOCKER_TRANSPORT: DockerTransport = { kind: "plain" };
+
+const SYSTEM_CA_DOCKER_TRANSPORT: DockerTransport = { kind: "system-ca" };
 
 export interface DockerEndpoint {
   readonly host: string;
@@ -249,7 +253,7 @@ const dockerHostTlsFiles = (source: HostSource, problem: string) =>
       "Set DOCKER_CERT_PATH to the directory with the engine's CA (ca.pem) and this client's certificate and key (cert.pem, key.pem), the files `docker --tlsverify` uses, then retry.",
   });
 
-const tlsTransport = (material: DockerTlsMaterial): DockerTransport => ({ kind: "tls", material });
+const tlsTransport = (material: DockerTlsMaterial): DockerTransport => ({ kind: "tls-material", material });
 
 /** Whether a context's TLS store holds TLS files; a store that cannot be inspected is a failure. */
 const contextUsesTlsFiles = (tlsDir: string): Result.Result<boolean, string> => {
@@ -308,19 +312,19 @@ const readContextEndpoint = (
  * The Docker CLI's TLS for a network `DOCKER_HOST` (`tcp://`, `http://`, `https://`): files from
  * `DOCKER_CERT_PATH`, else the config dir. The scheme never downgrades the request: `http://` with
  * `DOCKER_TLS_VERIFY` connects over verified TLS, and `https://` with `DOCKER_TLS` alone is refused
- * rather than connected unverified. An `https://` host with neither variable stays plain transport,
- * which the client still verifies against the system CA roots.
+ * rather than connected unverified. An `https://` host with neither variable is verified against
+ * the system CA roots.
  */
 const dockerHostTls = (
   platform: HostPlatform,
   env: Env,
   source: HostSource,
+  scheme: string,
 ): Result.Result<DockerTransport, UnsupportedDockerEndpointError> => {
   // The Docker CLI verifies whenever DOCKER_TLS_VERIFY is set, even to "0".
   if (!isSet(env.DOCKER_TLS_VERIFY)) {
-    return isSet(env.DOCKER_TLS)
-      ? Result.fail(dockerHostSkipsTlsVerify(source))
-      : Result.succeed(PLAIN_DOCKER_TRANSPORT);
+    if (isSet(env.DOCKER_TLS)) return Result.fail(dockerHostSkipsTlsVerify(source));
+    return Result.succeed(scheme === "https" ? SYSTEM_CA_DOCKER_TRANSPORT : PLAIN_DOCKER_TRANSPORT);
   }
   const certPath = env.DOCKER_CERT_PATH;
   const directory = isSet(certPath) ? certPath : dockerConfigDir(platform, env);
@@ -367,7 +371,7 @@ export const resolveDockerHost = (
   ): Result.Result<DockerEndpoint, UnsupportedDockerEndpointError> => {
     const scheme = schemeOf(host);
     if (scheme !== undefined && NETWORK_SCHEMES.has(scheme)) {
-      return Result.map(dockerHostTls(platform, env, source), (transport) => ({
+      return Result.map(dockerHostTls(platform, env, source, scheme), (transport) => ({
         host: canonicalHost(host),
         source,
         transport,

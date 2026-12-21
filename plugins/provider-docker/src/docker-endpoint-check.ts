@@ -14,8 +14,8 @@ const sourceContext = (source: DockerEndpointSource): Record<string, string> =>
 const sourceLabel = (source: DockerEndpointSource): string =>
   source.kind === "context" ? `Docker context ${source.name}` : source.kind;
 
-// Normalize TCP as the client does. Unlike redirect filtering, keep warnings for
-// unspecified addresses and names under .localhost. Never resolve DNS here.
+// Reads `tcp://` as the client dials it, and never resolves DNS. Unspecified addresses and names
+// under `.localhost` still warn: neither proves the engine listens only on loopback.
 const isRemoteHttp = (host: string): boolean => {
   const url = URL.parse(dockerHttpBaseUrl(host));
   if (url?.protocol !== "http:") return false;
@@ -41,15 +41,13 @@ const endpointReport = (input: Parameters<PluginDoctorCheckContribution["run"]>[
   Result.match(resolveDockerHost({ platform: input.platform, env: input.env }), {
     onSuccess: ({ host, source, transport }) => {
       const endpoint = engineEndpointDisplay(host);
-      const kind =
-        transport.kind === "tls" ? "tls-material" : host.startsWith("https://") ? "system-ca" : "plain";
-      const warn = kind === "plain" && isRemoteHttp(host);
+      const warn = transport.kind === "plain" && isRemoteHttp(host);
       return {
         name: "docker-endpoint",
         status: warn ? "warn" : "pass",
         severity: warn ? "warn" : "info",
         runtimeStatus: `${endpoint} (${sourceLabel(source)})`,
-        context: { endpoint, ...sourceContext(source), transport: kind },
+        context: { endpoint, ...sourceContext(source), transport: transport.kind },
         solutions: warn ? [{ kind: "manual", description: plaintextAdvice(source) }] : [],
       };
     },

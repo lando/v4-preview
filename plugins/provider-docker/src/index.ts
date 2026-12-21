@@ -313,7 +313,7 @@ const dockerApiFor = (
 ): DockerApiClient =>
   makeRuntimeDockerApiClient(endpoint.host, ctx, {
     ...(env === undefined ? {} : { env }),
-    ...(endpoint.transport.kind === "tls" ? { tls: endpoint.transport.material } : {}),
+    ...(endpoint.transport.kind === "tls-material" ? { tls: endpoint.transport.material } : {}),
   });
 
 /** A client for a resolved endpoint: a TLS endpoint cannot be reached without its material. */
