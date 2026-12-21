@@ -132,6 +132,11 @@ What each part does:
   For `layer="e2e"`, put `lando destroy -y` in the same step. `--volumes`
   makes the default deletion explicit. Use `--purge` to remove snapshots too.
   The linter rejects `--keep-data` because retained volumes can block the next run.
+
+  On Linux, the runner checks workspace ownership after cleanup, even with
+  `KEEP_SCENARIO_DIRS=1`. It doesn't follow symlinks. If the check reports paths
+  not owned by the host user, check the `user:` of the service that wrote them.
+  See [Who owns your app files](../guides/services/file-ownership.mdx).
 - Write `expect={{ ... }}` with literals, arrays, and plain objects only. The
   compiler evaluates the prop without running it, so a variable, a function
   call, or a template with `${}` fails the guide build. Either quote style works.
@@ -159,6 +164,11 @@ A scenario inherits the guide's timeout, platforms, and skip. Set a prop on
   a stop leaves no running container, refuse `list` while idle, and revive on
   `ensureReady` or a successful `apply`. `layer="e2e"` scenarios reject
   `faults`.
+- Use `projectUserMapping="userns-keep-id"` with `render={false}` to test
+  project-user mapping with the in-memory provider. It pairs `keep-id` with
+  `bindOwnership: "root-is-host-user"`. Without the prop, this provider doesn't
+  map project users. Real providers choose their own mapping, so `layer="e2e"`
+  rejects the prop.
 
 For `platforms` and `skip`, a value set on a frontmatter `variants` cell wins
 over the scenario prop. When neither sets one, the guide's top-level

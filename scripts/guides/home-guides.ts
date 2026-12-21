@@ -635,6 +635,11 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     ],
   },
   {
+    feature: "process-user-identity",
+    guide: "docs/guides/services/file-ownership.mdx",
+    sources: ["engine/src/planner/process-user.ts"],
+  },
+  {
     feature: "project-agent-skills",
     guide: "docs/guides/agent-native/project-skills.mdx",
     sources: [
