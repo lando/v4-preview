@@ -29,7 +29,7 @@ import {
   inspectTemplate,
   prepareTemplateFiles,
 } from "../templates/git-source";
-import { observeTemplateAcquire } from "../templates/lifecycle";
+import { observeTemplateAcquire, observeTemplatePublication } from "../templates/lifecycle";
 import {
   bindTemplateTokens,
   describeQuestions,
@@ -360,7 +360,11 @@ export const createGitProject = Effect.fn("Template.createGit")(function* (input
     { yes: options.yes, trust: flags.trust === true, nonInteractive },
     { template: { id, version, title }, files, previewCommand },
   );
-  yield* publish(target.root, prepared, verifyGitDestination(target));
+  yield* observeTemplatePublication(
+    { sourceKind },
+    publish(target.root, prepared, verifyGitDestination(target)),
+    prepared.length === 0 ? [] : ["files"],
+  );
   return { ...common, status: "created" as const, consent, files };
 });
 
