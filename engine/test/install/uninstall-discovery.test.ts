@@ -16,8 +16,6 @@ import type { PurgeEngineReport } from "../../src/install/purge-engine-report.ts
 import { UninstallResourceCleanupError } from "../../src/install/uninstall-cleanup-error.ts";
 import { makePrepareUninstallCleanup, providerPurgeHooks } from "../../src/install/uninstall-discovery.ts";
 
-const reports = (entries: ReadonlyArray<PurgeEngineReport>): ReadonlyArray<PurgeEngineReport> => entries;
-
 const missingRuntime = async () => {
   throw Object.assign(new Error("not installed"), { code: "ENOENT" });
 };
@@ -235,17 +233,15 @@ test("a verified created VM skips only the lando sweep and reports private stora
       scope: "data-root",
       inspection: { status: "reachable", counts: { container: 0, network: 0, volume: 0, image: 0 } },
     } satisfies PurgeEngineReport;
-    expect(prepared.engines?.()).toEqual(reports([sharedEngine, privateEngine]));
+    expect(prepared.engines?.()).toEqual([sharedEngine, privateEngine]);
     await prepared.cleanup();
-    expect(prepared.engines?.()).toEqual(
-      reports([
-        {
-          ...sharedEngine,
-          result: { action: "swept", removed: [], retained: [], failed: [] },
-        },
-        privateEngine,
-      ]),
-    );
+    expect(prepared.engines?.()).toEqual([
+      {
+        ...sharedEngine,
+        result: { action: "swept", removed: [], retained: [], failed: [] },
+      },
+      privateEngine,
+    ]);
     expect(swept).toBe(false);
     expect(sharedSwept).toBe(true);
     expect(calls.some((args) => args[0] === "machine" && args[1] === "inspect")).toBe(true);
@@ -485,17 +481,15 @@ test("provider cleanup summary bounds kept and failed lists", async () => {
   expect(failure.message).toContain("container c-5: removal failed; and 2 more.");
   expect(failure.message).not.toContain("c-6");
   expect(failure.remediation).toContain("Lando kept the managed runtime and its state");
-  expect(prepared.engines?.()).toEqual(
-    reports([
-      {
-        provider: "docker",
-        endpoint: "fixture.sock",
-        scope: "data-root",
-        inspection: { status: "reachable", counts: { container: 0, network: 0, volume: 0, image: 0 } },
-        result: { action: "swept", removed: [], retained, failed },
-      },
-    ]),
-  );
+  expect(prepared.engines?.()).toEqual([
+    {
+      provider: "docker",
+      endpoint: "fixture.sock",
+      scope: "data-root",
+      inspection: { status: "reachable", counts: { container: 0, network: 0, volume: 0, image: 0 } },
+      result: { action: "swept", removed: [], retained, failed },
+    },
+  ]);
 });
 
 test("plan-time inventory failure reports uninspected and cleanup resets then fails closed", async () => {
@@ -634,41 +628,37 @@ test("plan-time engines list shared endpoints without results and cleanup fills 
     missingRuntime,
     "linux",
   )("/uninstall-test-data", "/uninstall-test-cache");
-  expect(prepared.engines?.()).toEqual(
-    reports([
-      {
-        provider: "docker",
-        endpoint: "unix:///docker.sock",
-        scope: "data-root",
-        inspection: { status: "reachable", counts: { container: 2, network: 1, volume: 1, image: 3 } },
-      },
-      {
-        provider: "podman",
-        endpoint: "unix:///podman.sock",
-        scope: "data-root",
-        inspection: { status: "skipped", reason: "no engine answered" },
-      },
-    ]),
-  );
+  expect(prepared.engines?.()).toEqual([
+    {
+      provider: "docker",
+      endpoint: "unix:///docker.sock",
+      scope: "data-root",
+      inspection: { status: "reachable", counts: { container: 2, network: 1, volume: 1, image: 3 } },
+    },
+    {
+      provider: "podman",
+      endpoint: "unix:///podman.sock",
+      scope: "data-root",
+      inspection: { status: "skipped", reason: "no engine answered" },
+    },
+  ]);
   await prepared.cleanup();
-  expect(prepared.engines?.()).toEqual(
-    reports([
-      {
-        provider: "docker",
-        endpoint: "unix:///docker.sock",
-        scope: "data-root",
-        inspection: { status: "reachable", counts: { container: 2, network: 1, volume: 1, image: 3 } },
-        outsideScope: 4,
-        result: { action: "swept", removed, retained: [], failed: [] },
-      },
-      {
-        provider: "podman",
-        endpoint: "unix:///podman.sock",
-        scope: "data-root",
-        inspection: { status: "skipped", reason: "no engine answered" },
-      },
-    ]),
-  );
+  expect(prepared.engines?.()).toEqual([
+    {
+      provider: "docker",
+      endpoint: "unix:///docker.sock",
+      scope: "data-root",
+      inspection: { status: "reachable", counts: { container: 2, network: 1, volume: 1, image: 3 } },
+      outsideScope: 4,
+      result: { action: "swept", removed, retained: [], failed: [] },
+    },
+    {
+      provider: "podman",
+      endpoint: "unix:///podman.sock",
+      scope: "data-root",
+      inspection: { status: "skipped", reason: "no engine answered" },
+    },
+  ]);
 });
 
 test("dry-run plan building with the service down makes zero direct-mode spawns and zero runtime-dir preparations", async () => {

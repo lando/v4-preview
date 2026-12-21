@@ -4,8 +4,8 @@ import {
   forgetCommand,
   groupClaimsByEngine,
 } from "@lando/container-runtime/purge-placement";
-import type { UninstallResult, UninstallStepStatus } from "@lando/engine/operations/uninstall";
-import { type UiDocument, type UiTone, uiCallout, uiRows, uiSection } from "@lando/sdk/ui";
+import { type UninstallResult, type UninstallStepStatus, plural } from "@lando/engine/operations/uninstall";
+import { type UiDocument, type UiRow, type UiTone, uiCallout, uiRows, uiSection } from "@lando/sdk/ui";
 import { type RenderContext, renderUiResult } from "../renderer-boundary";
 
 const statusLabel = (status: UninstallStepStatus): string => {
@@ -41,9 +41,6 @@ type PurgeEngine = NonNullable<UninstallResult["engines"]>[number];
 
 const ENGINE_LIST_LIMIT = 5;
 
-const countLabel = (count: number, noun: string): string => `${count} ${noun}${count === 1 ? "" : "s"}`;
-
-/** Full JSON lists stay intact; only the human view caps each list at five names. */
 const engineList = (entries: readonly string[]): string =>
   entries.length <= ENGINE_LIST_LIMIT
     ? entries.join("; ")
@@ -57,7 +54,7 @@ const describeEngineInspection = (engine: PurgeEngine): string => {
       switch (engine.inspection.status) {
         case "reachable": {
           const { container, network, volume, image } = engine.inspection.counts;
-          return `reachable: ${countLabel(container, "container")}, ${countLabel(network, "network")}, ${countLabel(volume, "volume")}, ${countLabel(image, "image")}`;
+          return `reachable: ${plural(container, "container")}, ${plural(network, "network")}, ${plural(volume, "volume")}, ${plural(image, "image")}`;
         }
         case "skipped":
           return `skipped: ${engine.inspection.reason.replace(/\.$/u, "")}`;
@@ -71,7 +68,7 @@ const describeEngineInspection = (engine: PurgeEngine): string => {
       switch (engine.inspection.status) {
         case "inspected": {
           const { container, pod, volume, network, image } = engine.inspection.counts;
-          return `${place}: ${countLabel(container, "container")}, ${countLabel(pod, "pod")}, ${countLabel(volume, "volume")}, ${countLabel(network, "network")}, ${countLabel(image, "image")}`;
+          return `${place}: ${plural(container, "container")}, ${plural(pod, "pod")}, ${plural(volume, "volume")}, ${plural(network, "network")}, ${plural(image, "image")}`;
         }
         case "uninspected":
           return `${place}: not counted (${engine.inspection.reason.replace(/\.$/u, "")})`;
@@ -96,7 +93,7 @@ const describeEngineResult = (engine: PurgeEngine): string | undefined => {
     ...(result.retained.length === 0 ? [] : [`kept ${engineList(result.retained)}`]),
     ...(result.failed.length === 0 ? [] : [`failed ${engineList(result.failed)}`]),
     ...(engine.scope === "data-root" && engine.outsideScope !== undefined && engine.outsideScope > 0
-      ? [`${countLabel(engine.outsideScope, "resource")} outside scope`]
+      ? [`${plural(engine.outsideScope, "resource")} outside scope`]
       : []),
   ];
   switch (result.action) {
@@ -105,9 +102,10 @@ const describeEngineResult = (engine: PurgeEngine): string | undefined => {
     case "none":
       return "already absent; nothing was removed";
     case "swept":
-      return parts.length === 0 ? "swept; nothing was removed" : `swept: ${parts.join("; ")}`;
     case "reset":
-      return parts.length === 0 ? "reset; nothing was removed" : `reset: ${parts.join("; ")}`;
+      return parts.length === 0
+        ? `${result.action}; nothing was removed`
+        : `${result.action}: ${parts.join("; ")}`;
     default: {
       const exhaustive: never = result.action;
       return exhaustive;
@@ -137,9 +135,9 @@ const purgeEngineLabel = (engine: PurgeEngine): string => {
 };
 
 const purgeEngineTone = (engine: PurgeEngine): UiTone => {
-  if (engine.result !== undefined && engine.result.failed.length > 0) return "error";
+  if (engine.result?.failed.length) return "error";
   if (engine.inspection.status === "skipped" || engine.inspection.status === "uninspected") return "warn";
-  if (engine.result !== undefined && engine.result.retained.length > 0) return "warn";
+  if (engine.result?.retained.length) return "warn";
   return "ok";
 };
 
@@ -206,7 +204,7 @@ const uninstallNextSteps = (result: UninstallResult): ReadonlyArray<string> => {
 };
 
 export const buildUninstallSummary = (result: UninstallResult): UiDocument => {
-  const hasEngines = result.engines !== undefined && result.engines.length > 0;
+  const engines = result.engines ?? [];
   return {
     title: "Uninstall plan",
     tone: result.refused || result.failed ? "error" : result.dryRun ? "warn" : "ok",
@@ -228,11 +226,11 @@ export const buildUninstallSummary = (result: UninstallResult): UiDocument => {
     sections: [
       uiSection("targets", [
         uiRows(
-          result.steps.map((step) => {
+          result.steps.map((step): UiRow => {
             const outcome = step.outcome === undefined ? "" : ` [${step.outcome}]`;
             const error = step.error === undefined ? "" : `Error: ${step.error.replace(/\.$/u, "")}.`;
             const detail =
-              step.id === "running-apps" && hasEngines
+              step.id === "running-apps" && engines.length > 0
                 ? error
                 : `${step.detail}${error === "" ? "" : ` ${error}`}`;
             return {
@@ -240,18 +238,18 @@ export const buildUninstallSummary = (result: UninstallResult): UiDocument => {
               tone: uninstallStepTone(step),
               value: `${statusLabel(step.status)}${outcome}`,
               ...(detail === "" ? {} : { detail }),
-              fieldLayout: "aligned" as const,
+              fieldLayout: "aligned",
               fields: [{ label: "target", value: step.target }],
             };
           }),
         ),
       ]),
-      ...(result.engines === undefined || result.engines.length === 0
+      ...(engines.length === 0
         ? []
         : [
             uiSection("engines", [
               uiRows(
-                result.engines.map((engine) => ({
+                engines.map((engine) => ({
                   label: purgeEngineLabel(engine),
                   tone: purgeEngineTone(engine),
                   value: engine.endpoint,
@@ -295,7 +293,7 @@ export const buildUninstallSummary = (result: UninstallResult): UiDocument => {
 };
 
 export const formatUninstallResult = (result: UninstallResult): string => {
-  const hasEngines = result.engines !== undefined && result.engines.length > 0;
+  const engines = result.engines ?? [];
   const heading = result.refused
     ? "uninstall refused: destructive execution requires --yes\nuninstall plan"
     : result.dryRun
@@ -307,10 +305,10 @@ export const formatUninstallResult = (result: UninstallResult): string => {
     const action = step.destructive ? "destructive" : "non-destructive";
     const outcome = step.outcome === undefined ? "" : ` [${step.outcome}]`;
     const error = step.error === undefined ? "" : ` Error: ${step.error.replace(/\.$/u, "")}.`;
-    const detail = step.id === "running-apps" && hasEngines ? "" : step.detail;
+    const detail = step.id === "running-apps" && engines.length > 0 ? "" : step.detail;
     return `- ${step.label}: ${statusLabel(step.status)}${outcome} (${action}) — ${step.target}.${detail === "" ? "" : ` ${detail}`}${error}`;
   });
-  const engineLines = (result.engines ?? []).map(
+  const engineLines = engines.map(
     (engine) => `- ${purgeEngineLabel(engine)} at ${engine.endpoint}: ${describePurgeEngine(engine)}`,
   );
   const unverified = groupClaimsByEngine(result.unverifiedEngines ?? []).map(

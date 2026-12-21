@@ -115,6 +115,7 @@ import {
   leftoverUninstallRuntimeDirError,
 } from "./uninstall-runtime-error";
 
+export { plural } from "../install/uninstall-cleanup-error";
 export { contributedStepId } from "./uninstall-contributions";
 export {
   type RemoveRuntimeDirDeps,
@@ -1115,27 +1116,6 @@ const writeUninstallReport = async (input: {
   return input.reportPath;
 };
 
-/** Stamp the created machine's teardown result onto its private-storage entry. */
-const withMachineOutcome = (
-  engines: ReadonlyArray<PurgeEngineReport>,
-  outcome: { readonly removed: boolean; readonly name?: string } | undefined,
-): ReadonlyArray<PurgeEngineReport> => {
-  if (outcome === undefined) return engines;
-  const result: PurgeEngineResult = outcome.removed
-    ? {
-        action: "removed-with-machine",
-        removed: [`machine ${outcome.name ?? "lando"}`],
-        retained: [],
-        failed: [],
-      }
-    : { action: "none", removed: [], retained: [], failed: [] };
-  return engines.map((engine) =>
-    engine.scope === "private-storage" && engine.placement === "created-machine"
-      ? { ...engine, result }
-      : engine,
-  );
-};
-
 // Setup writes these into bin without an install record. They are Lando's own
 // tools, so a purge with no record may still remove the data root. Any other
 // name (a foreign `lando`, a backup, a user file) keeps the root.
@@ -1240,7 +1220,7 @@ const executeUninstall = async (
   const recordFile = paths.installRecordFile;
   const runtimeStorage = join(paths.runtimeDir, "storage");
   const executed: UninstallStepResult[] = [];
-  let machineOutcome: { readonly removed: boolean; readonly name?: string } | undefined;
+  let machineResult: PurgeEngineResult | undefined;
   let protectionState = protection?.state;
   let unresolvedContainment: UninstallProtectedPathError | undefined;
   // A skipped volume sweep cannot verify ownership. Keep the whole storage tree.
@@ -1587,7 +1567,13 @@ const executeUninstall = async (
       if (step.id === "managed-provider-machines") {
         // The target is a machine NAME, not a filesystem path: tear it down via the
         // provider-machine seam and never fall through to remove(step.target).
-        machineOutcome = await teardownProviderMachines(userDataRoot);
+        const { removed, name } = await teardownProviderMachines(userDataRoot);
+        machineResult = {
+          action: removed ? "removed-with-machine" : "none",
+          removed: removed ? [`machine ${name ?? "lando"}`] : [],
+          retained: [],
+          failed: [],
+        };
         executed.push({ ...step, outcome: "completed" });
         continue;
       }
@@ -1737,7 +1723,13 @@ const executeUninstall = async (
   }
 
   const failed = executed.some((step) => step.outcome === "failed");
-  const engines = withMachineOutcome(resourceCleanup?.engines?.() ?? [], machineOutcome);
+  const engines = (resourceCleanup?.engines?.() ?? []).map((engine) =>
+    machineResult !== undefined &&
+    engine.scope === "private-storage" &&
+    engine.placement === "created-machine"
+      ? { ...engine, result: machineResult }
+      : engine,
+  );
   // Only resolve (and possibly mkdtemp) a report location when there is actually a
   // failure report to write; a clean run must never allocate a fallback temp dir.
   // Writing the report is best-effort: if it throws (e.g. the fallback dir itself is

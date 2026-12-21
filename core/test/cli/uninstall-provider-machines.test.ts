@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   type UninstallOptions,
+  type UninstallResult,
   buildUninstallPlan,
   uninstall as uninstallEffect,
 } from "@lando/engine/operations/uninstall";
@@ -15,21 +16,21 @@ import { formatUninstallResult } from "../../src/cli/commands/uninstall.ts";
 const uninstall = (options: Parameters<typeof uninstallEffect>[0]) =>
   uninstallEffect(options).pipe(Effect.provide(PrivateFileAccessService.layer));
 
-const machineEngine = () => ({
-  provider: "lando" as const,
-  placement: "created-machine" as const,
+const machineEngine = {
+  provider: "lando",
+  placement: "created-machine",
   endpoint: "\\\\.\\pipe\\podman-lando",
   inspection: {
-    status: "inspected" as const,
+    status: "inspected",
     counts: { container: 0, pod: 0, volume: 0, network: 0, image: 0 },
   },
-  scope: "private-storage" as const,
-});
+  scope: "private-storage",
+} satisfies NonNullable<UninstallResult["engines"]>[number];
 
 const machineCleanup: NonNullable<UninstallOptions["prepareResourceCleanup"]> = async () => ({
   apps: [],
   detail: "machine fixture",
-  engines: () => [machineEngine()],
+  engines: () => [machineEngine],
   cleanup: async () => "cleaned",
 });
 
@@ -127,7 +128,7 @@ describe("uninstall managed provider machines", () => {
       expect(result.failed).toBe(false);
       expect(result.engines).toEqual([
         {
-          ...machineEngine(),
+          ...machineEngine,
           result: {
             action: "removed-with-machine",
             removed: ["machine lando"],
@@ -169,7 +170,7 @@ describe("uninstall managed provider machines", () => {
       expect(step).toMatchObject({ status: "user-owned", outcome: "manual" });
       expect(teardownCalled).toBe(false);
       expect(formatUninstallResult(result)).toContain("not created by Lando");
-      expect(result.engines).toEqual([machineEngine()]);
+      expect(result.engines).toEqual([machineEngine]);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
@@ -256,7 +257,7 @@ describe("uninstall managed provider machines", () => {
       });
       expect(result.engines).toEqual([
         {
-          ...machineEngine(),
+          ...machineEngine,
           result: { action: "none", removed: [], retained: [], failed: [] },
         },
       ]);
@@ -290,7 +291,7 @@ describe("uninstall managed provider machines", () => {
       const step = result.steps.find((s) => s.id === "managed-provider-machines");
       expect(step).toMatchObject({ outcome: "failed" });
       expect(step?.error).toContain("podman machine rm");
-      expect(result.engines).toEqual([machineEngine()]);
+      expect(result.engines).toEqual([machineEngine]);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

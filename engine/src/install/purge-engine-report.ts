@@ -38,6 +38,5 @@ const PrivateStorageEngineReport = Schema.Struct({
   result: Schema.optionalKey(PurgeEngineResult),
 });
 
-/** One engine purge inspected or cleaned: a shared endpoint or Lando's private storage. */
 export const PurgeEngineReport = Schema.Union([SharedEngineReport, PrivateStorageEngineReport]);
 export type PurgeEngineReport = typeof PurgeEngineReport.Type;

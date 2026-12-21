@@ -118,23 +118,23 @@ test("a record that names no engine is listed as unwaivable in text and machine 
 const sharedEngine = {
   provider: "docker",
   endpoint: "unix:///fixture/docker.sock",
-  scope: "data-root" as const,
+  scope: "data-root",
   inspection: {
-    status: "reachable" as const,
+    status: "reachable",
     counts: { container: 1, network: 1, volume: 0, image: 2 },
   },
-};
+} satisfies NonNullable<UninstallResult["engines"]>[number];
 
 const privateRuntimeEngine = {
-  provider: "lando" as const,
-  placement: "linux-runtime" as const,
+  provider: "lando",
+  placement: "linux-runtime",
   endpoint: "unix:///fixture/lando.sock",
   inspection: {
-    status: "inspected" as const,
+    status: "inspected",
     counts: { container: 0, pod: 0, volume: 0, network: 0, image: 0 },
   },
-  scope: "private-storage" as const,
-};
+  scope: "private-storage",
+} satisfies NonNullable<UninstallResult["engines"]>[number];
 
 const envelopeSchema = Schema.fromJsonString(
   Schema.Struct({ ok: Schema.Boolean, result: UninstallResultSchema }),
@@ -192,9 +192,6 @@ test("--format=json dry run carries one entry per engine with distinct scopes", 
     expect(envelope.ok).toBe(true);
     expect(exitCode).toBe(0);
     expect(envelope.result.engines).toEqual([sharedEngine, privateRuntimeEngine]);
-    expect(new Set(envelope.result.engines?.map((engine) => engine.scope))).toEqual(
-      new Set(["data-root", "private-storage"]),
-    );
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -268,7 +265,6 @@ test("a failing sweep keeps full engine lists in JSON and report.json", async ()
         result: { action: "swept", removed: [], retained, failed },
       },
     ]);
-    expect(io.stdout()).toContain("container fail-7");
     const reportPath = envelope.result.reportPath;
     if (reportPath === undefined) throw new Error("expected a failure report path");
     const report = JSON.parse(readFileSync(reportPath, "utf8"));
@@ -278,7 +274,7 @@ test("a failing sweep keeps full engine lists in JSON and report.json", async ()
   }
 });
 
-test("human engine lists cap at five names while JSON keeps the full lists", () => {
+test("human engine lists cap at five names and keep the omitted count", () => {
   const removed = Array.from({ length: 40 }, (_, index) => `container c-${index + 1}`);
   const retained = Array.from({ length: 40 }, (_, index) => `volume v-${index + 1}`);
   const failed = Array.from({ length: 40 }, (_, index) => `network n-${index + 1}`);

@@ -24,14 +24,14 @@ const engines: ReadonlyArray<PurgeEngineReport> = [
   {
     provider: "docker",
     endpoint: "unix:///var/run/docker.sock",
-    scope: "data-root" as const,
+    scope: "data-root",
     inspection: {
-      status: "reachable" as const,
+      status: "reachable",
       counts: { container: 2, network: 1, volume: 0, image: 3 },
     },
     outsideScope: 4,
     result: {
-      action: "swept" as const,
+      action: "swept",
       removed: ["container one"],
       retained: ["volume kept"],
       failed: [],
@@ -40,21 +40,21 @@ const engines: ReadonlyArray<PurgeEngineReport> = [
   {
     provider: "podman",
     endpoint: "unix:///run/user/1000/podman.sock",
-    scope: "data-root" as const,
-    inspection: { status: "skipped" as const, reason: "no engine answered", probeAnswered: true },
-    result: { action: "none" as const, removed: [], retained: [], failed: [] },
+    scope: "data-root",
+    inspection: { status: "skipped", reason: "no engine answered", probeAnswered: true },
+    result: { action: "none", removed: [], retained: [], failed: [] },
   },
   {
     provider: "lando",
-    placement: "linux-runtime" as const,
+    placement: "linux-runtime",
     endpoint: "unix:///run/user/1000/lando-runtime/podman.sock",
     inspection: {
-      status: "inspected" as const,
+      status: "inspected",
       counts: { container: 0, pod: 0, volume: 1, network: 1, image: 0 },
     },
-    scope: "private-storage" as const,
+    scope: "private-storage",
     result: {
-      action: "reset" as const,
+      action: "reset",
       removed: ["container gone"],
       retained: [],
       failed: [],
@@ -62,12 +62,12 @@ const engines: ReadonlyArray<PurgeEngineReport> = [
   },
   {
     provider: "lando",
-    placement: "created-machine" as const,
+    placement: "created-machine",
     endpoint: "\\\\.\\pipe\\podman-lando",
-    inspection: { status: "uninspected" as const, reason: "the managed machine is stopped" },
-    scope: "private-storage" as const,
+    inspection: { status: "uninspected", reason: "the managed machine is stopped" },
+    scope: "private-storage",
     result: {
-      action: "removed-with-machine" as const,
+      action: "removed-with-machine",
       removed: ["machine lando"],
       retained: [],
       failed: [],
