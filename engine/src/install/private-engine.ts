@@ -13,7 +13,6 @@ import {
   UNINSTALL_CLEANUP_REMEDIATION,
   UninstallResourceCleanupError,
   boundedCleanupList,
-  plural,
 } from "./uninstall-cleanup-error.ts";
 import {
   type RuntimeExec,
@@ -268,12 +267,4 @@ export const resetLinuxRuntime = async (
     remediation: UNINSTALL_CLEANUP_REMEDIATION,
     ...(cause === undefined ? {} : { cause }),
   });
-};
-
-export const describePrivateEngineInspection = (scope: PrivateEngineScope): string => {
-  const noun = scope.placement === "linux-runtime" ? "storage" : "machine";
-  if (scope.inspection.status === "uninspected")
-    return `Lando's private managed runtime at ${scope.endpoint} could not be counted (${scope.inspection.reason}).`;
-  const { container, pod, volume, network, image } = scope.inspection.counts;
-  return `The engine lists ${plural(container, "container")}, ${plural(pod, "pod")}, ${plural(volume, "volume")}, ${plural(network, "network")}, and ${plural(image, "image")} in Lando's private managed runtime at ${scope.endpoint}. Purge removes them with the ${noun}.`;
 };

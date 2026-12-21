@@ -71,7 +71,7 @@ const describeEngineInspection = (engine: PurgeEngine): string => {
           return `${place}: ${plural(container, "container")}, ${plural(pod, "pod")}, ${plural(volume, "volume")}, ${plural(network, "network")}, ${plural(image, "image")}`;
         }
         case "uninspected":
-          return `${place}: not counted (${engine.inspection.reason.replace(/\.$/u, "")})`;
+          return `${place}: could not be counted (${engine.inspection.reason.replace(/\.$/u, "")})`;
         default: {
           const exhaustive: never = engine.inspection;
           return exhaustive;
@@ -229,10 +229,7 @@ export const buildUninstallSummary = (result: UninstallResult): UiDocument => {
           result.steps.map((step): UiRow => {
             const outcome = step.outcome === undefined ? "" : ` [${step.outcome}]`;
             const error = step.error === undefined ? "" : `Error: ${step.error.replace(/\.$/u, "")}.`;
-            const detail =
-              step.id === "running-apps" && engines.length > 0
-                ? error
-                : `${step.detail}${error === "" ? "" : ` ${error}`}`;
+            const detail = [step.detail, error].filter((part) => part.length > 0).join(" ");
             return {
               label: step.label,
               tone: uninstallStepTone(step),
@@ -305,7 +302,7 @@ export const formatUninstallResult = (result: UninstallResult): string => {
     const action = step.destructive ? "destructive" : "non-destructive";
     const outcome = step.outcome === undefined ? "" : ` [${step.outcome}]`;
     const error = step.error === undefined ? "" : ` Error: ${step.error.replace(/\.$/u, "")}.`;
-    const detail = step.id === "running-apps" && engines.length > 0 ? "" : step.detail;
+    const detail = step.detail;
     return `- ${step.label}: ${statusLabel(step.status)}${outcome} (${action}) — ${step.target}.${detail === "" ? "" : ` ${detail}`}${error}`;
   });
   const engineLines = engines.map(

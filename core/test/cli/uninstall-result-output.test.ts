@@ -314,7 +314,7 @@ test("human engine lists cap at five names and keep the omitted count", () => {
   for (const name of ["c-5", "v-5", "n-5"]) expect(text).toContain(name);
   for (const name of ["c-6", "v-6", "n-6"]) expect(text).not.toContain(name);
   expect(text).toContain("and 35 more");
-  expect(text).not.toContain("long running-apps detail");
+  expect(text).toContain("long running-apps detail");
   expect(text).toContain("Error: Incomplete provider cleanup.");
   const summary = buildUninstallSummary(result);
   const section = summary.sections?.find((candidate) => candidate.title === "engines");
@@ -324,4 +324,61 @@ test("human engine lists cap at five names and keep the omitted count", () => {
   expect(rows[0]?.detail).toContain("and 35 more");
   expect(rows[0]?.detail).not.toContain("c-6");
   expect(rows[0]?.detail).toContain("3 resources outside scope");
+});
+
+test.each([
+  [
+    "forgotten records",
+    "Forgot Lando's records for unix:///old.sock (9f1c0b7e2a41); the waiver itself removed nothing there.",
+  ],
+  [
+    "unreadable applied state",
+    "docker: unreadable applied state at /roots/data/applied-plan.json; resources without independent ownership evidence are retained.",
+  ],
+  ["probe retry hint", "Reconnect and retry `lando uninstall --purge --dry-run` when it is ready."],
+  [
+    "relocated storage refusal",
+    "Lando's runtime storage at /roots/data/runtime/storage is a symbolic link to /mnt/other; Lando does not purge through links. Back up what you need, then move the storage back to a real directory at /roots/data/runtime/storage or delete the link target yourself; run `lando uninstall --purge --dry-run` to review, then rerun `lando uninstall --purge --yes`.",
+  ],
+  [
+    "private engine inspection failure",
+    "Lando's private managed runtime storage could not be counted (the managed runtime is not running, so its resources were not counted).",
+  ],
+])("running-apps detail keeps the %s note beside engine rows", (_name, note) => {
+  const result: UninstallResult = {
+    dryRun: true,
+    refused: false,
+    mode: "purge",
+    failed: false,
+    steps: [
+      {
+        id: "running-apps",
+        label: "running Lando apps and provider resources",
+        target: "Lando apps",
+        destructive: true,
+        status: "owned",
+        detail: note,
+      },
+    ],
+    engines: [sharedEngine, privateRuntimeEngine],
+  };
+  const text = formatUninstallResult(result);
+  expect(text).toContain(note);
+  expect(text.match(/1 container\b/gu)).toHaveLength(1);
+  expect(text.match(/2 images\b/gu)).toHaveLength(1);
+  const summary = buildUninstallSummary(result);
+  const rowsFor = (title: string) =>
+    summary.sections
+      ?.find((candidate) => candidate.title === title)
+      ?.blocks.flatMap((block) => (block._tag === "rows" ? block.rows : [])) ?? [];
+  const runningRow = rowsFor("targets").find(
+    (row) => row.label === "running Lando apps and provider resources",
+  );
+  expect(runningRow?.detail).toContain(note);
+  expect(runningRow?.detail).not.toContain("1 container");
+  expect(runningRow?.detail).not.toContain("2 images");
+  const engineRows = rowsFor("engines");
+  expect(engineRows).toHaveLength(2);
+  expect(engineRows[0]?.detail).toContain("1 container");
+  expect(engineRows[0]?.detail).toContain("2 images");
 });

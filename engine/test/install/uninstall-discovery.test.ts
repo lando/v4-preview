@@ -134,9 +134,16 @@ test("skips an unreachable endpoint and still completes cleanup", async () => {
     "/uninstall-test-cache",
   );
   expect(prepared.apps).toEqual([]);
-  expect(await prepared.cleanup()).toContain(
-    "docker: no engine answered at /test/unreachable.sock; cleanup was skipped (HTTP 503).",
-  );
+  expect(prepared.engines?.()).toEqual([
+    {
+      provider: "docker",
+      endpoint: "/test/unreachable.sock",
+      scope: "data-root",
+      inspection: { status: "skipped", reason: "HTTP 503" },
+    },
+  ]);
+  expect(prepared.detail).not.toContain("no engine answered at /test/unreachable.sock");
+  expect(await prepared.cleanup()).not.toContain("/test/unreachable.sock");
 });
 
 const writeOwnedMachine = async (data: string, createdByLando = true): Promise<void> => {
@@ -215,8 +222,7 @@ test("a verified created VM skips only the lando sweep and reports private stora
     )(data, join(root, "cache"));
     expect(skipLiveResources).toBe(true);
     expect(sharedSkipLiveResources).toBeUndefined();
-    for (const count of ["0 containers", "0 pods", "0 volumes", "0 networks", "2 images"])
-      expect(prepared.detail).toContain(count);
+    expect(prepared.detail).not.toContain("images");
     const privateEngine = {
       provider: "lando",
       placement: "created-machine",
@@ -334,9 +340,16 @@ test("a verified created machine with readable records proceeds when in-VM listi
     const prepared = await makePrepareUninstallCleanup(providerPurgeHooks([providerLando]), exec, "darwin", {
       hostEnv: {},
     })(data, join(root, "cache"));
-    expect(prepared.detail).toContain("could not be counted");
-    expect(prepared.detail).toContain("in-VM list failed");
-    expect(await prepared.cleanup()).toContain("in-VM list failed");
+    const entries = prepared.engines?.() ?? [];
+    expect(entries).toHaveLength(1);
+    expect(entries[0]).toMatchObject({
+      provider: "lando",
+      placement: "created-machine",
+      inspection: { status: "uninspected", reason: "in-VM list failed" },
+      scope: "private-storage",
+    });
+    expect(prepared.detail).not.toContain("in-VM list failed");
+    expect(await prepared.cleanup()).not.toContain("in-VM list failed");
     expect(calls.some((args) => args[0] === "machine" && args[1] === "inspect")).toBe(true);
   } finally {
     await rm(root, { recursive: true, force: true });
@@ -511,8 +524,8 @@ test("plan-time inventory failure reports uninspected and cleanup resets then fa
     const prepared = await makePrepareUninstallCleanup([], exec, "linux", {
       prepareRuntimeDir: () => Effect.succeed(join(root, "private-xdg")),
     })(data, join(root, "cache"));
-    expect(prepared.detail).toContain("could not be counted");
-    expect(prepared.detail).toContain("managed runtime is not running");
+    expect(prepared.detail).not.toContain("could not be counted");
+    expect(prepared.detail).not.toContain("managed runtime is not running");
     expect(calls).toEqual([]);
     const inspectEntries = prepared.engines?.() ?? [];
     expect(inspectEntries).toHaveLength(1);
@@ -575,7 +588,8 @@ test("a Linux private runtime reset records the containers it removed on its eng
     const prepared = await makePrepareUninstallCleanup([], exec, "linux", {
       prepareRuntimeDir: () => Effect.succeed(join(root, "private-xdg")),
     })(data, join(root, "cache"));
-    await prepared.cleanup();
+    expect(prepared.detail).not.toContain("containers");
+    expect(await prepared.cleanup()).not.toContain("container");
     const entries = prepared.engines?.() ?? [];
     expect(entries).toHaveLength(1);
     expect(entries[0]).toMatchObject({
@@ -628,6 +642,7 @@ test("plan-time engines list shared endpoints without results and cleanup fills 
     missingRuntime,
     "linux",
   )("/uninstall-test-data", "/uninstall-test-cache");
+  expect(prepared.detail).not.toContain("containers");
   expect(prepared.engines?.()).toEqual([
     {
       provider: "docker",
@@ -642,7 +657,9 @@ test("plan-time engines list shared endpoints without results and cleanup fills 
       inspection: { status: "skipped", reason: "no engine answered" },
     },
   ]);
-  await prepared.cleanup();
+  const cleanupDetail = await prepared.cleanup();
+  expect(cleanupDetail).not.toContain("removed");
+  expect(cleanupDetail).not.toContain("outside scope");
   expect(prepared.engines?.()).toEqual([
     {
       provider: "docker",
@@ -686,8 +703,19 @@ test("dry-run plan building with the service down makes zero direct-mode spawns 
         },
       },
     )(data, join(root, "cache"));
-    expect(prepared.detail).toContain("private managed runtime at");
-    expect(prepared.detail).toContain("managed runtime is not running, so its resources were not counted");
+    expect(prepared.detail).not.toContain("private managed runtime at");
+    expect(prepared.detail).not.toContain("managed runtime is not running");
+    const entries = prepared.engines?.() ?? [];
+    expect(entries).toHaveLength(1);
+    expect(entries[0]).toMatchObject({
+      provider: "lando",
+      placement: "linux-runtime",
+      inspection: {
+        status: "uninspected",
+        reason: "the managed runtime is not running, so its resources were not counted",
+      },
+      scope: "private-storage",
+    });
     expect(execCalls).toEqual([]);
     expect(prepareCalls).toEqual([]);
   } finally {
@@ -711,10 +739,20 @@ test.each(["regular file", "unreadable directory"] as const)(
         missingRuntime,
         "linux",
       )(data, join(root, "cache"));
-      expect(prepared.detail).toMatch(
+      expect(prepared.detail).not.toContain("could not inspect its runtime storage");
+      const entries = prepared.engines?.() ?? [];
+      expect(entries).toHaveLength(1);
+      expect(entries[0]).toMatchObject({
+        provider: "lando",
+        placement: "linux-runtime",
+        scope: "private-storage",
+        inspection: { status: "uninspected" },
+      });
+      const reason = entries[0]?.inspection.status === "uninspected" ? entries[0].inspection.reason : "";
+      expect(reason).toMatch(
         problem === "regular file"
-          ? /Lando could not inspect its runtime storage at .+ \(not a directory\)\./u
-          : /Lando could not inspect its runtime storage at .+ \((?:permission denied|EACCES)/u,
+          ? /runtime storage at .+ is not a directory/u
+          : /runtime storage at .+ could not be read \(.*(?:permission denied|EACCES).*\)/u,
       );
     } finally {
       if (problem === "unreadable directory") await chmod(runtimeDir, 0o700).catch(() => undefined);
