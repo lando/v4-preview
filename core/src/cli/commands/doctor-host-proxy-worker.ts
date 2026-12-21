@@ -178,11 +178,8 @@ export const diagnoseHostProxyWorker = Effect.fnUntraced(function* (
   // host run directory too, so its privacy is inspected even when the
   // runtime is idle. The guest socket path itself is never stat'ed here.
   const hostDirectoryPrivate = yield* fileSystem.socketDirectoryPrivate(
-    join(
-      options.current ? hostProxyContainerDirectory(options.runDir) : options.runDir,
-      HOST_PROXY_SOCKET_NAME,
-    ),
-    options.current ? "container" : "run-directory",
+    join(options.runDir, HOST_PROXY_SOCKET_NAME),
+    "run-directory",
   );
   const privacyContext = { ...context, privateRunDirectory: String(hostDirectoryPrivate) };
   const privacySolution = options.current ? PRIVATE_DIRECTORY_REQUIRED : LEGACY_PRIVATE_DIRECTORY_REQUIRED;
@@ -217,14 +214,16 @@ export const diagnoseHostProxyWorker = Effect.fnUntraced(function* (
     containerTarget === undefined ||
     rawProbeServices === undefined
   ) {
-    return {
-      ...baseCheck(
-        { ...privacyContext, reachability: "unknown", failure: "pre-upgrade-record" },
-        hostDirectoryPrivate ? "pass" : "warn",
-        hostDirectoryPrivate ? [] : [privacySolution],
-      ),
-      name: "host-proxy-privacy",
-    };
+    return hostDirectoryPrivate
+      ? skipped("pre-upgrade-record")
+      : {
+          ...baseCheck(
+            { ...privacyContext, reachability: "unknown", failure: "pre-upgrade-record" },
+            "warn",
+            [privacySolution],
+          ),
+          name: "host-proxy-privacy",
+        };
   }
 
   const controlProbe = yield* probeWorker(record);
