@@ -214,7 +214,7 @@ describe("mongodb service type — scenario: MongoDB + lando mongosh tooling", (
     expect(volumes).toHaveLength(1);
     expect(volumes[0]?.store).toBe("lando-myapp--db--mongodb-data");
     expect(String(volumes[0]?.target)).toBe("/data/db");
-    expect(db.healthcheck?.kind).toBe("command");
+    expect(db.healthcheck?.kind).toBe("tcp");
     expect(db.healthcheck?.target?.port).toBe(27017);
     expect(db.readiness?.target?.port).toBe(27017);
     expect(db.environment.HOME).toBeUndefined();
@@ -243,7 +243,7 @@ describe("mongodb service type — scenario: MongoDB + lando mongosh tooling", (
       // Then
       const service = plan.services[ServiceName.make("db")];
       expect(service?.healthcheck).toMatchObject(expected);
-      expect(service?.readiness?.kind).toBe("command");
+      expect(service?.readiness?.kind).toBe("tcp");
       expect(service?.readiness?.command).not.toEqual(service?.healthcheck?.command);
       expect(service?.readiness?.target?.port).toBe(27017);
       expect(service?.readinessSource).toBe("contributed");

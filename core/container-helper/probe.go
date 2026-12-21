@@ -11,14 +11,16 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 )
 
 const (
 	probeUsageHTTP = "Usage: lando-container-helper probe-http --url <http(s)://...> --timeout <seconds>"
-	probeUsageTCP  = "Usage: lando-container-helper probe-tcp --host <host> --port <port> --timeout <seconds>"
+	probeUsageTCP  = "Usage: lando-container-helper probe-tcp --host <host> --port <port> --timeout <seconds> [-- <argv>...]"
 )
 
 var errProbeUsageHTTP = errors.New(probeUsageHTTP)
@@ -68,21 +70,32 @@ func parseProbeHTTPArgs(args []string) (string, time.Duration, error) {
 	return *rawURL, timeout, nil
 }
 
-func parseProbeTCPArgs(args []string, env map[string]string) (string, string, time.Duration, error) {
+type probeTCPArgs struct {
+	host    string
+	port    string
+	timeout time.Duration
+	argv    []string
+}
+
+func parseProbeTCPArgs(args []string, env map[string]string) (probeTCPArgs, error) {
 	flags := flag.NewFlagSet("probe-tcp", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	host := flags.String("host", env["LANDO_PROBE_HOST"], "")
 	port := flags.String("port", env["LANDO_PROBE_PORT"], "")
 	seconds := flags.Float64("timeout", 0, "")
-	if err := flags.Parse(args); err != nil || flags.NArg() != 0 {
-		return "", "", 0, errProbeUsageTCP
+	if err := flags.Parse(args); err != nil {
+		return probeTCPArgs{}, errProbeUsageTCP
 	}
 	timeout, ok := parseProbeTimeout(*seconds)
 	portNum, portErr := strconv.Atoi(*port)
 	if !ok || *host == "" || portErr != nil || portNum < 1 || portNum > 65535 {
-		return "", "", 0, errProbeUsageTCP
+		return probeTCPArgs{}, errProbeUsageTCP
 	}
-	return *host, *port, timeout, nil
+	argv := flags.Args()
+	if len(argv) > 0 && argv[0] == "" {
+		return probeTCPArgs{}, errProbeUsageTCP
+	}
+	return probeTCPArgs{host: *host, port: *port, timeout: timeout, argv: argv}, nil
 }
 
 func probeNetworkError(err error) string {
@@ -159,14 +172,37 @@ func runProbeHTTP(args []string, streams helperIO) int {
 }
 
 func runProbeTCP(args []string, streams helperIO) int {
-	host, port, timeout, err := parseProbeTCPArgs(args, streams.env)
+	request, err := parseProbeTCPArgs(args, streams.env)
 	if err != nil {
 		fmt.Fprintln(streams.stderr, err)
 		return 1
 	}
-	if err := runProbeTCPOnce(host, port, timeout); err != nil {
+	if err := runProbeTCPOnce(request.host, request.port, request.timeout); err != nil {
 		fmt.Fprintln(streams.stderr, err)
 		return 1
 	}
+	if len(request.argv) == 0 {
+		return 0
+	}
+	path, lookErr := execLookPath(request.argv[0], os.Getenv("PATH"))
+	if lookErr != nil {
+		return execLaunchFailure(streams, request.argv[0], lookErr)
+	}
+	if execErr := syscall.Exec(path, request.argv, probeTCPEnv(os.Environ(), request.host, request.port)); execErr != nil {
+		return execLaunchFailure(streams, request.argv[0], execErr)
+	}
 	return 0
+}
+
+// probeTCPEnv gives a trailing command the resolved listener coordinates under
+// the same names command probes receive, without duplicating their entries.
+func probeTCPEnv(base []string, host, port string) []string {
+	env := make([]string, 0, len(base)+2)
+	for _, entry := range base {
+		if strings.HasPrefix(entry, "LANDO_PROBE_HOST=") || strings.HasPrefix(entry, "LANDO_PROBE_PORT=") {
+			continue
+		}
+		env = append(env, entry)
+	}
+	return append(env, "LANDO_PROBE_HOST="+host, "LANDO_PROBE_PORT="+port)
 }

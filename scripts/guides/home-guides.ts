@@ -60,6 +60,11 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     sources: ["engine/src/operations/app-config-lint-scripts.ts", "landofile/src/bun-sh-frontmatter.ts"],
   },
   {
+    feature: "catalog-tcp-probes",
+    guide: "docs/guides/services/memcached.mdx",
+    sources: ["plugins/service-lando/src/services/_tcp-probe.ts"],
+  },
+  {
     feature: "cli-cache-refresh",
     guide: "docs/guides/cli/cache-refresh.mdx",
     sources: ["core/src/cli/commands/app-cache-refresh.ts"],

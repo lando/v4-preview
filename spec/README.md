@@ -113,7 +113,7 @@ If you are looking for a public surface or policy:
 | Storage scopes, ownership proof and selection, labels, and cache volumes | 06 | §6.5 |
 | `ServiceFeatureContext.addStorage` ownership intent (`planned-user`, `each-writer`) and shared-cache writer directories | 06 | §6.5.2 + §6.2.3 + §6.12.1 |
 | Logical endpoint identity, authored endpoint shorthand and `kind` objects, plan and applied `kind` discriminators, mandatory endpoint normalization with route-declared numeric HTTP listeners, hostnames, numeric-last-label route and default-domain policy, one-label `proxy.defaultDomain`, single-label HTTPS wildcard coverage, routes, `RouteFilter.kind`, and cross-app priority | 06 | §6.6 |
-| Independent native healthcheck and lifecycle readiness authoring, defaults, disabling, credential-driven SQL Server `unhealthy` startup rows, terminal dependency evidence, observed listener diagnosis, and start-failure retention | 06 | §6.7 |
+| Independent native healthcheck and lifecycle readiness authoring, defaults, disabling, authored TCP follow-up override precedence, credential-driven SQL Server `unhealthy` startup rows, terminal dependency evidence, observed listener diagnosis, and start-failure retention | 06 | §6.7 |
 | Healthy-dependency exit watcher re-arming across an expected restart, 250 ms inspection cadence, `restarting` observation, the continuous-exit quiet window, terminal settlement, `dependencyExit` evidence (`restartCount`, `previousExitCode`, `exitCode`), and retained probe budget | 05 + 06 + 13 | §5.3 + §6.7 + §13.1 |
 | Supervision restart detection from a restart count or newer start time, barrier restart-policy re-verification before warning and final settlement, `startFailure` start-guard evidence, and the `LANDO_SERVICE_RESTARTING` `restartCount` context | 05 + 06 + 08 + 11 | §5.3 + §6.7 + §8.11.1 + §10.5.1 |
 | Retirement of the public `HealthcheckRunner` service tag and test contract; engine-owned healthcheck execution follows the selected provider | 03 + 04 + 06 + 10 + 11 + 16 | §3.4 + §4.2 + §6.7 + §9.4 + §9.5 + §10.5.1 + §18.1 |
@@ -249,7 +249,7 @@ If you are looking for a public surface or policy:
 | `@lando/sdk/certificates` container leaf paths (`serviceLeafCertificatePaths`, `SERVICE_LEAF_CERTIFICATE_DIR`), direct and cloned `build.prepare` `LANDO_SERVICE_KEY` redaction scope | 03 + 06 + 11 | §3.7 + §6.8 + §10.3 |
 | External-tool egress exception and browser authorization | 11 | §10.3.1 + §10.3.5 |
 | SSH identity, identities, managed key, sidecar and host agent forwarding, applied sidecar readiness, gpg agent, relay reuse | 11 | §10.4 + §10.5.1 |
-| Probe, healthcheck, and app-check contracts | 11 | §10.5 |
+| Probe, healthcheck, and app-check contracts, including helper `probe-http`/`probe-tcp` argv and TCP follow-up execution | 06 + 11 | §6.7 + §10.5 |
 | Endpoint-scoped URL scan defaults, explicit override precedence and global disable policy | 06 + 11 | §6.6 + §10.5.3 |
 | `UrlScanner`, `ScanFailureCause`, lifecycle `CheckResult`, and `app:check` (`CheckAppResult`, `AppNotRunningError`, `CheckNotFoundError`) | 06 + 08 + 11 | §6 + §8.2.7 + §10.5.3 |
 | `LANDO_URL_UNREACHABLE` context | 08 + 11 | §8.11.1 + §10.5.3 |
@@ -260,7 +260,7 @@ If you are looking for a public surface or policy:
 | Doctor diagnostics and resilience | 11 | §10.9 |
 | Doctor `host-dns` probe and dual-stack loopback acceptance | 11 | §10.9 |
 | Host-proxy protocol and errors | 11 | §10.10 |
-| In-container helper: static Go client, Lando-built toolchain, embedding, `exec-run` / `service-run` / `init-volume-roots` / scheduler role contracts | 02 + 05 + 11 + 15 | §2.1 + §5.3 + §5.5.2 + §10.10.2 + §17.3 |
+| In-container helper: static Go client, Lando-built toolchain, embedding, `probe-http` / `probe-tcp`, `exec-run` / `service-run` / `init-volume-roots` / scheduler role contracts | 02 + 05 + 06 + 11 + 15 | §2.1 + §5.3 + §5.5.2 + §6.7 + §10.10.2 + §17.3 |
 | Host-proxy worker reuse, contract recreation, and selected restart and rebuild | 11 | §10.10.1 + §12.4 |
 | `DataMover`, endpoints, typed provider volume archives, role-aware host-file diagnostics, owner-keyed snapshot sidecars, handle-only mutations, and orphan GC | 11 | §10.11 |
 | Remote source and dataset contracts | 11 | §10.12 |

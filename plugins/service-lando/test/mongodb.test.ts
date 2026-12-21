@@ -193,8 +193,8 @@ describe("mongodb ServiceType", () => {
     const plan = await planMongodb({ type: "mongodb" });
 
     expect(plan.healthcheck).toMatchObject({
-      kind: "command",
-      command: expect.any(Array),
+      kind: "tcp",
+      target: { port: 27017, transport: "tcp", names: [], primary: false },
       intervalSeconds: 10,
       timeoutSeconds: 5,
       retries: 5,
