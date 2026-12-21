@@ -112,6 +112,8 @@ test("reuses finalized ownership, log-redirect and config build inputs without f
       services: {
         web: {
           type: "nginx",
+          command: ["nginx", "-g", "daemon off;"],
+          projectUser: "nginx",
           home: { path: "/home/nginx" },
           appMount: { target: "/app", excludes: ["vendor"] },
           config: { server: "server.conf" },
