@@ -1,4 +1,16 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  readlinkSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { makeTestDataMover } from "@lando/data-mover/testing";
 import { makeLandoPaths } from "@lando/paths";
 import { ProviderUnavailableError } from "@lando/sdk/errors";
@@ -22,18 +34,24 @@ import {
 } from "@lando/sdk/services";
 import { TestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import { encodeFrame } from "@lando/state-store/codec";
-import { DateTime, Effect, Layer } from "effect";
+import { makeStateStore } from "@lando/state-store/service";
+import { DateTime, Effect, Layer, Result } from "effect";
 import { prepareAppsGc } from "../../src/operations/apps-gc.ts";
 import {
+  inspectReclaimableRuntimeStorage,
   prepareReclaimableRuntimeStorage,
   reclaimPreparedRuntimeStorage,
 } from "../../src/operations/reclaimable-storage.ts";
+import * as ReclaimableStorageProtection from "../../src/operations/reclaimable-storage-protection.ts";
+import { readReclaimableImageProtections } from "../../src/operations/reclaimable-storage-protection.ts";
+import * as BuildArtifactLock from "../../src/services/build-artifact-lock.ts";
 import {
   type ArtifactBuildClaim,
   type ArtifactBuildResult,
   openArtifactBuildResults,
 } from "../../src/services/build-artifact-results.ts";
 import * as BunFileSystem from "../../src/services/file-system.ts";
+import { ownerOnlyFileAccess } from "../private-file-access.ts";
 import { makeHarness } from "./start-progress-topology-support.ts";
 
 const providerId = ProviderId.make("lando");
@@ -799,4 +817,153 @@ test("a provider failed outcome keeps prior volume outcomes and reports its reas
       reason: "forced provider item failure",
     },
   ]);
+});
+
+const treeSnapshot = (root: string): Record<string, string> => {
+  const snapshot: Record<string, string> = {};
+  const walk = (directory: string, prefix: string) => {
+    for (const entry of readdirSync(directory, { withFileTypes: true }).toSorted((left, right) =>
+      left.name.localeCompare(right.name),
+    )) {
+      const full = join(directory, entry.name);
+      const key = prefix === "" ? entry.name : `${prefix}/${entry.name}`;
+      if (entry.isDirectory()) {
+        snapshot[key] = "directory";
+        walk(full, key);
+      } else if (entry.isSymbolicLink()) {
+        snapshot[key] = `symlink:${readlinkSync(full)}`;
+      } else {
+        snapshot[key] = `file:${readFileSync(full).toString("base64")}`;
+      }
+    }
+  };
+  walk(root, "");
+  return snapshot;
+};
+
+test("doctor and the apps:gc listing read protections without the build lock or cache writes", async () => {
+  const fixture = makeFixture();
+  const catalogDir = join(fixture.harness.userDataRoot, "snapshots", "legacy");
+  mkdirSync(catalogDir, { recursive: true });
+  writeFileSync(
+    join(catalogDir, "index.bin"),
+    JSON.stringify({ version: 1, data: [{ native: { provider: "lando", id: "legacy-protected" } }] }),
+  );
+  const cacheRoot = join(fixture.harness.userDataRoot, "cache");
+  expect(existsSync(cacheRoot)).toBe(false);
+  const before = treeSnapshot(fixture.harness.userDataRoot);
+  const lock = spyOn(BuildArtifactLock, "withBuiltArtifactsLock");
+  try {
+    const listed = await run(prepareAppsGc(), fixture.layer);
+    expect(lock.mock.calls).toHaveLength(0);
+    expect(listed.report.runtimeStorageScans[0]).toMatchObject({ provider: providerId, status: "scanned" });
+    expect(listed.report.runtimeStorage[0]?.message).toBeUndefined();
+    expect(treeSnapshot(fixture.harness.userDataRoot)).toEqual(before);
+
+    const inspected = await run(
+      inspectReclaimableRuntimeStorage([{ providerId, runtimeObserved: true }]),
+      fixture.layer,
+    );
+    expect(lock.mock.calls).toHaveLength(0);
+    expect(inspected.rows[0]?.counts).toEqual({ anonymousVolume: 1, danglingImage: 1 });
+    expect(treeSnapshot(fixture.harness.userDataRoot)).toEqual(before);
+  } finally {
+    lock.mockRestore();
+  }
+});
+
+test("prune rechecks image protections inside the built-artifacts lock", async () => {
+  const fixture = makeFixture();
+  const listed = await run(prepareAppsGc(), fixture.layer);
+  const approval = listed.report.runtimeStorage[0]?.approval;
+  if (approval === undefined) throw new Error("Expected runtime storage approval");
+  const prepared = await run(
+    prepareAppsGc({}, { prune: true, approved: [approval], orphansConfirmed: false }),
+    fixture.layer,
+  );
+  let activeLocks = 0;
+  const readLockDepths: number[] = [];
+  const originalLock = BuildArtifactLock.withBuiltArtifactsLock;
+  const lock = spyOn(BuildArtifactLock, "withBuiltArtifactsLock").mockImplementation((body) =>
+    Effect.suspend(() => {
+      activeLocks += 1;
+      return originalLock(body).pipe(
+        Effect.ensuring(
+          Effect.sync(() => {
+            activeLocks -= 1;
+          }),
+        ),
+      );
+    }),
+  );
+  const originalRead = ReclaimableStorageProtection.readReclaimableImageProtections;
+  const read = spyOn(ReclaimableStorageProtection, "readReclaimableImageProtections").mockImplementation(
+    () => {
+      readLockDepths.push(activeLocks);
+      return originalRead();
+    },
+  );
+  try {
+    await run(prepared.prune, fixture.layer);
+    expect(lock.mock.calls.length).toBeGreaterThan(0);
+    expect(readLockDepths.at(-1)).toBe(1);
+    expect(fixture.removals.map((removal) => removal.items.map((item) => item.id))).toEqual([
+      ["anon"],
+      ["leaf"],
+    ]);
+  } finally {
+    read.mockRestore();
+    lock.mockRestore();
+  }
+});
+
+test("strict protection and legacy snapshot-catalog reads leave the disk cache unchanged", async () => {
+  const root = mkdtempSync(join(tmpdir(), "lando-protection-read-"));
+  const paths = makeLandoPaths({
+    userDataRoot: join(root, "data"),
+    userCacheRoot: join(root, "cache"),
+    userConfRoot: join(root, "conf"),
+    systemPluginRoot: join(root, "plugins"),
+    platform: "linux",
+  });
+  try {
+    const catalogDir = join(paths.snapshotsDir, "legacy");
+    mkdirSync(catalogDir, { recursive: true });
+    writeFileSync(
+      join(catalogDir, "index.bin"),
+      JSON.stringify({ version: 1, data: [{ native: { provider: "lando", id: "legacy-protected" } }] }),
+    );
+    const store = makeStateStore({ privateFileAccess: ownerOnlyFileAccess, roots: paths.roots });
+    const bucket = await Effect.runPromise(openArtifactBuildResults(store, "manage"));
+    await Effect.runPromise(
+      bucket.set({
+        results: [completeResult("lando-build-index")],
+        claims: [liveClaim("lando-build-live")],
+      }),
+    );
+    const layer = Layer.mergeAll(
+      Layer.succeed(PathsService, paths),
+      Layer.succeed(StateStore, store),
+      Layer.succeed(DataMover, makeTestDataMover().service),
+    );
+    const before = treeSnapshot(root);
+    const protections = await Effect.runPromise(
+      readReclaimableImageProtections().pipe(Effect.provide(layer)),
+    );
+    expect(protections.liveBuildClaim).toBe(true);
+    expect([...protections.imageIds]).toEqual(
+      expect.arrayContaining(["lando-build-index", "lando-build-live", "legacy-protected"]),
+    );
+    expect(treeSnapshot(root)).toEqual(before);
+
+    writeFileSync(bucket.path, "not a valid state frame");
+    const corruptBefore = treeSnapshot(root);
+    const failed = await Effect.runPromise(
+      Effect.result(readReclaimableImageProtections().pipe(Effect.provide(layer))),
+    );
+    expect(Result.isFailure(failed)).toBe(true);
+    expect(treeSnapshot(root)).toEqual(corruptBefore);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });

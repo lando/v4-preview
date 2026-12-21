@@ -86,48 +86,36 @@ const inspectProviderStorage = Effect.fnUntraced(function* (
   inspect: NonNullable<RuntimeProviderShape["inspectReclaimableStorage"]>,
   options: { readonly sizes: boolean },
 ) {
-  const locked = yield* Effect.result(
-    withBuiltArtifactsLock(
-      Effect.gen(function* () {
-        const inspected = yield* Effect.result(inspect({ detail: "full", sizes: options.sizes }));
-        if (Result.isFailure(inspected)) {
-          return { kind: "failed" as const, failure: failureFields(inspected.failure) };
-        }
-        if (inspected.success.placement === "unverified") {
-          return { kind: "unverified" as const, detail: inspected.success.detail };
-        }
-        const protections = yield* Effect.result(readReclaimableImageProtections());
-        if (Result.isFailure(protections)) {
-          const inventory = inspected.success;
-          const { items } = inventory;
-          return {
-            kind: "verified" as const,
-            inventory: {
-              ...inventory,
-              counts: { ...inventory.counts, danglingImage: 0 },
-              ...(items === undefined
-                ? {}
-                : { items: items.filter((item) => item.kind === "anonymous-volume") }),
-            },
-            protectionFailure: {
-              errorTag: protections.failure._tag,
-              message: `Untagged images were not offered because Lando could not read its build or snapshot records: ${protections.failure.message}`,
-            },
-          };
-        }
-        return {
-          kind: "verified" as const,
-          inventory: filterProtectedInventory(inspected.success, protections.success),
-          protectionFailure: undefined,
-        };
-      }),
-    ),
-  );
-  return Result.isSuccess(locked)
-    ? locked.success
-    : { kind: "failed" as const, failure: failureFields(locked.failure) };
+  const inspected = yield* Effect.result(inspect({ detail: "full", sizes: options.sizes }));
+  if (Result.isFailure(inspected)) {
+    return { kind: "failed" as const, failure: failureFields(inspected.failure) };
+  }
+  if (inspected.success.placement === "unverified") {
+    return { kind: "unverified" as const, detail: inspected.success.detail };
+  }
+  const protections = yield* Effect.result(readReclaimableImageProtections());
+  if (Result.isFailure(protections)) {
+    const inventory = inspected.success;
+    const { items } = inventory;
+    return {
+      kind: "verified" as const,
+      inventory: {
+        ...inventory,
+        counts: { ...inventory.counts, danglingImage: 0 },
+        ...(items === undefined ? {} : { items: items.filter((item) => item.kind === "anonymous-volume") }),
+      },
+      protectionFailure: {
+        errorTag: protections.failure._tag,
+        message: `Untagged images were not offered because Lando could not read its build or snapshot records: ${protections.failure.message}`,
+      },
+    };
+  }
+  return {
+    kind: "verified" as const,
+    inventory: filterProtectedInventory(inspected.success, protections.success),
+    protectionFailure: undefined,
+  };
 });
-
 const observeReclaimableStorage = Effect.fnUntraced(function* (
   observed: ReadonlyArray<ObservedProviderScan>,
   options: { readonly sizes: boolean },

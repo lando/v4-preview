@@ -307,7 +307,9 @@ dangling anonymous volumes.
 Before any other prune cleanup, Lando validates the approval token against a
 full inventory; after the other cleanups it removes only those approved items,
 rechecking each one's placement, engine identity, dangling state, and build and
-snapshot protections. Items that become dangling later stay for the next run.
+snapshot protections. Listing and `lando doctor` read those protections without
+taking the build lock or writing cache state; only prune's removal recheck runs
+under the lock. Items that become dangling later stay for the next run.
 Each approved item is removed by its native id; an engine that changed removes
 nothing. Anonymous volumes are removed by name unless the engine reports them
 in use. Untagged images are removed without implicit parent pruning, only while
