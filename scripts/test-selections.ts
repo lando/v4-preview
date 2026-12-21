@@ -43,11 +43,10 @@ const setupElevationTerminal = [
 ];
 const routerEngineRefusal = "core/test/live/router-engine-refusal-live.integration.test.ts";
 const separatelySelectedLiveTests = [mssqlActivation, routerEngineRefusal, ...setupElevationTerminal];
-// CI runs `core/test/live` in two matrix cells. This half ends with the poweroff suite, so the
-// second half starts from a powered-off runtime as it did in one cell. The files keep the order
-// the Ubuntu runner's directory walk gave them, because some suites still depend on file order
-// (#2231). New files join the second half.
-const coreLiveFirstHalf = [
+// CI runs `core/test/live` in three matrix cells. Each cell runs a consecutive part of the order
+// the Ubuntu runner's directory walk gave the whole tree in one cell, because some suites still
+// depend on file order (#2231). The first two parts are fixed lists; new files join the third.
+const coreLiveFirstPart = [
   "core/test/live/start-scanner-live.integration.test.ts",
   "core/test/live/convergence-cli.test.ts",
   "core/test/live/dump-stdio-live.integration.test.ts",
@@ -60,11 +59,21 @@ const coreLiveFirstHalf = [
   "core/test/live/git-worktree-apps-live.integration.test.ts",
   "core/test/live/data-root-isolation-live.integration.test.ts",
   "core/test/live/global-traefik-live.integration.test.ts",
+];
+const coreLiveSecondPart = [
   "core/test/live/config-drift-live.integration.test.ts",
   "core/test/live/mariadb-snapshot-journey-live.integration.test.ts",
   "core/test/live/service-certificates-live.integration.test.ts",
   "core/test/live/built-image-reclamation-live.integration.test.ts",
   "core/test/live/poweroff-live.integration.test.ts",
+  "core/test/live/route-filters-live.integration.test.ts",
+  "core/test/live/nginx-root-home-upgrade-live.integration.test.ts",
+  "core/test/live/native-init-cli-live.integration.test.ts",
+  "core/test/live/proxy-diagnostics-live.integration.test.ts",
+  "core/test/live/postgres-transfer-gzip-live.integration.test.ts",
+  "core/test/live/mssql-transfer-roundtrip-live.integration.test.ts",
+  "core/test/live/compensation-failure-live.integration.test.ts",
+  "core/test/live/php-route-cli-live.integration.test.ts",
 ];
 const helperJobs = [
   "ci.yml",
@@ -236,15 +245,22 @@ export const TEST_SELECTIONS = [
   {
     id: "providers-core-live-1",
     usesInheritedLivePodmanRoots: true,
-    paths: coreLiveFirstHalf,
+    paths: coreLiveFirstPart,
     jobs: live,
     needs: "Live provider socket and compiled CLI; shared-engine-data-roots uses the explicit Podman socket",
   },
   {
     id: "providers-core-live-2",
     usesInheritedLivePodmanRoots: true,
+    paths: coreLiveSecondPart,
+    jobs: live,
+    needs: "Live provider socket and compiled CLI",
+  },
+  {
+    id: "providers-core-live-3",
+    usesInheritedLivePodmanRoots: true,
     paths: ["core/test/live/"],
-    ignore: [...separatelySelectedLiveTests, ...coreLiveFirstHalf],
+    ignore: [...separatelySelectedLiveTests, ...coreLiveFirstPart, ...coreLiveSecondPart],
     jobs: live,
     needs: "Live provider socket and compiled CLI",
   },

@@ -54,7 +54,8 @@ const COMMON_IMAGES = [
 // Images each provider-integration-linux-x64-runner matrix suite pulls on top of COMMON_IMAGES.
 export const PROVIDER_SUITE_IMAGES: ReadonlyMap<string, readonly string[]> = new Map([
   ["providers", []],
-  ["core-live", []],
+  ["core-live-2", []],
+  ["core-live-3", []],
   ["engine", []],
   ["engine-2", [`docker.io/library/${phpImageFor("8.3", "apache")}`]],
   ["services", IDENTITY_IMAGES],
