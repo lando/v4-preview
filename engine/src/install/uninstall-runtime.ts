@@ -11,7 +11,6 @@ import {
 } from "@lando/container-runtime/podman/managed-invocation";
 import type { ManagedRuntimeDirSeams } from "@lando/container-runtime/podman/managed-runtime-base";
 import { prepareLaunchedManagedRuntimeDir } from "@lando/container-runtime/podman/managed-runtime-dir";
-import { managedStoragePlacement } from "@lando/container-runtime/podman/managed-storage-placement";
 import { makeLandoPaths, normalizeHostPlatform, runtimeLayoutPaths } from "@lando/paths";
 import { ProviderUnavailableError, isErrnoCode } from "@lando/sdk/errors";
 import { Effect, Result } from "effect";
@@ -22,7 +21,7 @@ import {
   classifyManagedProviderMachine,
   inspectManagedProviderMachine,
 } from "../runtime/managed-provider-machine.ts";
-import { relocatedStorageErrorForPlacement } from "./relocated-storage-refusal.ts";
+import { UninstallRelocatedStorageError, inspectUninstallStorage } from "./relocated-storage-refusal.ts";
 import { UninstallResourceCleanupError, uninstallCleanupFailure } from "./uninstall-cleanup-error.ts";
 
 export type RuntimeExec = (
@@ -341,13 +340,8 @@ export const availableUninstallRuntimes = async (input: {
     }
 
     const runtimeDir = runtime.runtimeDir ?? paths.runtimeDir;
-    const placement = await managedStoragePlacement({ runtimeDir });
-    const relocated = relocatedStorageErrorForPlacement({
-      runtimeDir,
-      userDataRoot: input.userDataRoot,
-      placement,
-    });
-    if (relocated !== undefined) throw relocated;
+    const placement = await inspectUninstallStorage({ runtimeDir, userDataRoot: input.userDataRoot });
+    if (placement instanceof UninstallRelocatedStorageError) throw placement;
     switch (placement.runtime.kind) {
       case "absent":
       case "dangling":
@@ -359,8 +353,6 @@ export const availableUninstallRuntimes = async (input: {
         );
       case "directory":
         break;
-      case "symlink":
-        throw new Error("relocated runtime link must be rejected before placement use");
       default: {
         const exhaustive: never = placement.runtime;
         throw exhaustive;
@@ -377,8 +369,6 @@ export const availableUninstallRuntimes = async (input: {
         );
       case "directory":
         break;
-      case "symlink":
-        throw new Error("relocated storage link must be rejected before placement use");
       default: {
         const exhaustive: never = placement.storage;
         throw exhaustive;

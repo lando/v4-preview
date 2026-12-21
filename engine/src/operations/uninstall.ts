@@ -52,8 +52,8 @@ import { inspectOwnedExecutable } from "../install/owned-executable";
 import { decodeInstallRecord, withInstallRecordLock } from "../install/record";
 import {
   UninstallRelocatedStorageError,
+  inspectUninstallStorage,
   refuseRelocatedManagedStorage,
-  relocatedManagedStorageError,
   relocatedStorageRefusalDetail,
 } from "../install/relocated-storage-refusal";
 import {
@@ -826,8 +826,11 @@ const buildUninstallPlanWithContributions = async (
     );
     return step;
   };
-  const relocated =
-    mode === "purge" && process.platform === "linux" ? await relocatedManagedStorageError(paths) : undefined;
+  const placement =
+    mode === "purge" && process.platform === "linux"
+      ? await inspectUninstallStorage({ runtimeDir, userDataRoot })
+      : undefined;
+  const relocated = placement instanceof UninstallRelocatedStorageError ? placement : undefined;
   const privateRuntimeResolution =
     relocated === undefined &&
     checkProtectedPaths !== undefined &&
@@ -843,12 +846,10 @@ const buildUninstallPlanWithContributions = async (
   // keep-data never touches app state, so skip container-runtime discovery
   // entirely; stepWithMode marks the step as preserved.
   let resourceCleanup: PreparedUninstallCleanup | undefined;
-  const prepare = relocated === undefined ? options.prepareResourceCleanup : undefined;
+  const prepare = options.prepareResourceCleanup;
   const reportApps =
     prepare === undefined
-      ? relocated === undefined
-        ? options.listDiscoveredApps
-        : undefined
+      ? options.listDiscoveredApps
       : async (data: string, cache: string) => {
           resourceCleanup = await prepare(
             data,
@@ -1538,8 +1539,8 @@ const executeUninstall = async (
       }
       if (step.id === "runtime-service") {
         if (mode === "purge" && process.platform === "linux") {
-          const relocated = await relocatedManagedStorageError(paths);
-          if (relocated !== undefined) throw relocated;
+          const placement = await inspectUninstallStorage({ runtimeDir: paths.runtimeDir, userDataRoot });
+          if (placement instanceof UninstallRelocatedStorageError) throw placement;
         }
         const result = await teardownRuntimeService(userDataRoot);
         if (!result.terminated && result.pid !== undefined) {

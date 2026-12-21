@@ -16,12 +16,14 @@ import {
   resolveManagedRuntimeTeardown,
   terminateManagedPause,
 } from "@lando/container-runtime/podman/managed-runtime-dir";
-import { managedStoragePlacement } from "@lando/container-runtime/podman/managed-storage-placement";
 import { isErrnoCode } from "@lando/sdk/errors";
 import { runProbe } from "@lando/sdk/probe";
 import { Duration, Effect } from "effect";
 
-import { relocatedStorageErrorForPlacement } from "../install/relocated-storage-refusal";
+import {
+  UninstallRelocatedStorageError,
+  inspectUninstallStorage,
+} from "../install/relocated-storage-refusal";
 import { inspectManagedDirState } from "../install/uninstall-runtime";
 import { leftoverUninstallRuntimeDirError } from "./uninstall-runtime-error";
 
@@ -343,9 +345,8 @@ export const defaultRemoveRuntimeDir = async (
   const hostEnv = deps.hostEnv ?? process.env;
   if (process.platform === "linux") {
     const userDataRoot = deps.userDataRoot ?? dirname(path);
-    const placement = await managedStoragePlacement({ runtimeDir: path });
-    const relocated = relocatedStorageErrorForPlacement({ runtimeDir: path, userDataRoot, placement });
-    if (relocated !== undefined) throw relocated;
+    const placement = await inspectUninstallStorage({ runtimeDir: path, userDataRoot });
+    if (placement instanceof UninstallRelocatedStorageError) throw placement;
   }
   const runtimeSeams: ManagedRuntimeDirSeams = {
     env: hostEnv,
@@ -397,8 +398,7 @@ export const defaultRemoveRuntimeDir = async (
   await terminate(path);
 
   if (isSymlink(await lstatEntry(path))) {
-    // Only a dangling symlink reaches here; a non-dangling link was refused above.
-    // Unlink only the link itself, never follow it or run managed unshare against it.
+    // Unlink the link itself, including one that appeared after the placement check.
     let removeFailure: unknown;
     try {
       await removeTree(path);
@@ -425,7 +425,6 @@ export const defaultRemoveRuntimeDir = async (
   if (process.platform === "linux" && exists(managedPodman)) {
     const storage = join(path, "storage");
     const storageEntry = await lstatEntry(storage);
-    // A non-dangling storage link was refused above; a dangling one is unlinked with the tree.
     if (storageEntry.kind !== "absent" && !isSymlink(storageEntry)) {
       const storageState = await inspectManagedDirState(storage);
       if (storageState.kind === "non-empty" || storageState.kind === "uninspectable") {

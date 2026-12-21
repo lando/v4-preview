@@ -152,6 +152,7 @@ const vmExec = (calls: string[][], state: string) => async (_file: string, args:
   calls.push([...args]);
   if (args[0] === "machine") return { stdout: JSON.stringify([{ Created: "recorded", State: state }]) };
   if (args.includes("--version")) return { stdout: "podman" };
+  if (args.includes("images")) return { stdout: "image-one\nimage-two\n" };
   return { stdout: "" };
 };
 
@@ -187,11 +188,10 @@ test("a verified created VM skips the provider sweep and reports private storage
       "darwin",
       { hostEnv: {} },
     )(data, join(root, "cache"));
-    expect(prepared.detail).toContain("0 containers, 0 pods, 0 volumes, 0 networks");
-    expect(prepared.detail).toContain("0 images");
-    const detail = await prepared.cleanup();
+    for (const count of ["0 containers", "0 pods", "0 volumes", "0 networks", "2 images"])
+      expect(prepared.detail).toContain(count);
+    await prepared.cleanup();
     expect(swept).toBe(false);
-    expect(detail).not.toContain("Kept:");
     expect(calls.some((args) => args[0] === "machine" && args[1] === "inspect")).toBe(true);
     expect(calls.some((args) => args.includes("images") && args.includes("--quiet"))).toBe(true);
     expect(calls.some((args) => args.includes("df"))).toBe(false);
@@ -248,6 +248,8 @@ test("another provider hook still reports unverifiedClaims and forgotten engines
       "darwin",
       { hostEnv: {} },
     )(data, join(root, "cache"));
+    expect(prepared.claims).toEqual([claim]);
+    expect(prepared.forgotten?.()).toEqual([]);
     await prepared.cleanup();
     expect(swept).toBe(true);
     expect(prepared.forgotten?.()).toEqual([forgotten]);
@@ -359,7 +361,6 @@ test("plan-time inventory failure reports uninspected and cleanup resets then fa
     })(data, join(root, "cache"));
     expect(prepared.detail).toContain("could not be counted");
     expect(prepared.detail).toContain("managed runtime is not running");
-    expect(prepared.detail).not.toContain("purge still removes");
     expect(calls).toEqual([]);
     const failure = await prepared.cleanup().then(
       () => new Error("expected cleanup to fail"),

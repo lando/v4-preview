@@ -1,4 +1,3 @@
-import { managedStoragePlacement } from "@lando/container-runtime/podman/managed-storage-placement";
 import { describeEngineClaim, groupClaimsByEngine } from "@lando/container-runtime/purge-placement";
 import { makeLandoPaths, normalizeHostPlatform } from "@lando/paths";
 import type { ProviderUnavailableError } from "@lando/sdk/errors";
@@ -25,10 +24,7 @@ import {
   inspectPrivateEngine,
   resetLinuxRuntime,
 } from "./private-engine.ts";
-import {
-  UninstallRelocatedStorageError,
-  relocatedStorageErrorForPlacement,
-} from "./relocated-storage-refusal.ts";
+import { UninstallRelocatedStorageError, inspectUninstallStorage } from "./relocated-storage-refusal.ts";
 import {
   UNINSTALL_CLEANUP_REMEDIATION,
   UninstallResourceCleanupError,
@@ -103,13 +99,11 @@ const inspectPrivateEngines = async (input: {
   try {
     if (input.platform === "linux") {
       const paths = makeLandoPaths({ userDataRoot: input.userDataRoot });
-      const placement = await managedStoragePlacement({ runtimeDir: paths.runtimeDir });
-      const relocated = relocatedStorageErrorForPlacement({
+      const placement = await inspectUninstallStorage({
         runtimeDir: paths.runtimeDir,
         userDataRoot: input.userDataRoot,
-        placement,
       });
-      if (relocated !== undefined) throw relocated;
+      if (placement instanceof UninstallRelocatedStorageError) throw placement;
       if (placement.runtime.kind !== "directory" || placement.storage.kind !== "directory")
         return { details: [], hasPrivateRuntime: false };
       const storageState = await inspectManagedDirState(paths.runtimeStorageDir);
@@ -314,31 +308,23 @@ export const makePrepareUninstallCleanup =
           ? sweeps.filter(({ providerId, skippable }) => !(providerId === "lando" && skippable))
           : sweeps;
         const results = await Effect.runPromise(
-          Effect.forEach(activeSweeps, ({ providerId, sweep }) =>
-            Effect.map(Effect.result(sweep()), (result) => ({ providerId, result })),
-          ),
+          Effect.forEach(activeSweeps, ({ sweep }) => Effect.result(sweep())),
         );
-        const blocked = results.find(({ result }) => Result.isFailure(result));
-        if (blocked !== undefined && Result.isFailure(blocked.result))
+        const blocked = results.find(Result.isFailure);
+        if (blocked !== undefined)
           throw uninstallCleanupFailure(
-            `Incomplete provider cleanup. ${causeMessage(blocked.result.failure)} ${blocked.result.failure.remediation.replace(/\.$/u, "")}`,
-            blocked.result.failure,
+            `Incomplete provider cleanup. ${causeMessage(blocked.failure)} ${blocked.failure.remediation.replace(/\.$/u, "")}`,
+            blocked.failure,
           );
-        const swept = results.flatMap(({ providerId, result }) =>
-          Result.isSuccess(result) ? [{ providerId, result: result.success }] : [],
-        );
-        forgotten.push(...swept.flatMap(({ result }) => result.forgotten ?? []));
-        const actual = [
-          ...details,
-          ...runtimeInspection.details,
-          ...swept.map(({ result }) => summary(result)),
-        ].join(" ");
-        const retained = swept.flatMap(({ result }) => result.retained);
-        const failed = swept.flatMap(({ result }) => result.failed);
+        const swept = results.flatMap((result) => (Result.isSuccess(result) ? [result.success] : []));
+        forgotten.push(...swept.flatMap((result) => result.forgotten ?? []));
+        const cleanupDetails = [...details, ...runtimeInspection.details, ...swept.map(summary)];
+        const retained = swept.flatMap((result) => result.retained);
+        const failed = swept.flatMap((result) => result.failed);
         if (retained.length > 0 || failed.length > 0)
           throw new UninstallResourceCleanupError({
-            message: `Incomplete provider cleanup. ${actual}`,
-            removed: swept.flatMap(({ result }) => result.removed),
+            message: `Incomplete provider cleanup. ${cleanupDetails.join(" ")}`,
+            removed: swept.flatMap((result) => result.removed),
             retained,
             failed,
             remediation: UNINSTALL_CLEANUP_REMEDIATION,
@@ -352,12 +338,7 @@ export const makePrepareUninstallCleanup =
               `Removed ${plural(reset.removed.length, "resource")} from Lando's managed runtime.`,
             );
         }
-        return [
-          ...details,
-          ...runtimeInspection.details,
-          ...swept.map(({ result }) => summary(result)),
-          ...resetSummaries,
-        ].join(" ");
+        return [...cleanupDetails, ...resetSummaries].join(" ");
       },
     };
   };
