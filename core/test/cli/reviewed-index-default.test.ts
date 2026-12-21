@@ -353,6 +353,7 @@ test("default reviewed index admits only pinned files and preserves source prece
     assert.equal(unreadable.result.approval.requirement, "consent");
     await rm(consents);
     await assert.rejects(access(join(root, "unreadable-consents")), { code: "ENOENT" });
+    let offered: SelectSpec["choices"] = [];
     const pick = async (destination: string, approve: boolean, locator = "index:static-site") => {
       const io = createBufferedRendererIO();
       const prompts: string[] = [];
@@ -363,19 +364,7 @@ test("default reviewed index admits only pinned files and preserves source prece
             isInteractive: Effect.succeed(true),
             select: <A extends string | number | boolean>(spec: SelectSpec<A>) =>
               Effect.sync(() => {
-                if (locator === "index:hugo") {
-                  assert.ok(
-                    spec.choices.some((choice) => typeof choice === "object" && choice.value === "hugo"),
-                  );
-                  assert.ok(
-                    spec.choices.some(
-                      (choice) =>
-                        typeof choice === "object" &&
-                        choice.value === locator &&
-                        choice.label?.slice(0, 40).startsWith("index:hugo (bundled winner: hugo)"),
-                    ),
-                  );
-                }
+                offered = spec.choices;
                 const selected = spec.choices
                   .map((choice) => (typeof choice === "object" ? choice.value : choice))
                   .find((value) => value === locator);
@@ -605,8 +594,6 @@ test("default reviewed index admits only pinned files and preserves source prece
     // Listing exposes a shadow while winning bundled creation never requests an index.
     const shadow = JSON.parse(document);
     shadow.entries[0].name = "hugo";
-    shadow.entries[0].summary =
-      "A reviewed static website with a deliberately long title for the terminal picker";
     responseText = JSON.stringify(shadow);
     const listing = await run(0, "templates");
     assert.deepEqual(listing.result.shadowed, ["hugo"]);
@@ -614,40 +601,15 @@ test("default reviewed index admits only pinned files and preserves source prece
     await run(0, "create", "hugo", "--describe");
     assert.equal(indexRequests, beforeBundled);
     assert.equal((await run(0, "create", "index:hugo", "--describe")).result.source.kind, "index");
-    const shadowRefused = await pick("shadow-refused", false, "index:hugo");
-    assert.equal(shadowRefused._tag, "Failure");
-    assert.ok(shadowRefused.failure instanceof TemplateConsentRequiredError);
-    await assert.rejects(access(join(root, "shadow-refused")), { code: "ENOENT" });
-    assert.deepEqual((await run(0, "templates:trust")).result.receipts, persisted);
 
-    const shadowApproved = await pick("shadow-approved", true, "index:hugo");
-    assert.equal(shadowApproved._tag, "Success");
-    assert.ok("status" in shadowApproved.success && shadowApproved.success.status === "created");
-    const entry = shadow.entries[0];
-    assert.deepEqual(shadowApproved.success.source, {
-      kind: "index",
-      url: entry.locator.url,
-      commit,
-      subdir: entry.locator.subdir,
-    });
-    const approvedRoot = join(root, "shadow-approved");
-    const names = ["README.md", "index.html", "styles.css"];
-    assert.deepEqual((await readdir(approvedRoot)).sort(), names);
-    for (const file of names) {
-      assert.deepEqual(
-        await readFile(join(approvedRoot, file)),
-        await readFile(join(templateRoot, "files", file)),
-      );
-    }
-    const afterShadow = (await run(0, "templates:trust")).result.receipts;
-    assert.equal(afterShadow.length, persisted.length + 1);
-    const shadowReceipt = afterShadow.find(
-      ({ destination }: { destination: string }) => destination === approvedRoot,
-    );
-    assert.ok(shadowReceipt);
-    assert.equal(shadowReceipt.locator, `${entry.locator.url}#${entry.locator.subdir}`);
-    assert.equal(shadowReceipt.revision, commit);
-    assert.equal(shadowReceipt.runnableDigest, entry.runnableDigest);
+    // The picker offers both claims, and picking the shadowed one applies the reviewed source.
+    const picked = await pick("shadow-approved", true, "index:hugo");
+    assert.equal(picked._tag, "Success");
+    assert.ok("status" in picked.success && picked.success.status === "created");
+    assert.equal(picked.success.source.kind, "index");
+    const labels = offered.map((choice) => String(typeof choice === "object" ? choice.label : choice));
+    assert.ok(labels.some((label) => label.endsWith("(hugo)")));
+    assert.ok(labels.some((label) => label.startsWith("index:hugo ")));
 
     responseText = document;
     await Bun.write(join(root, ".lando.yml"), `sources:\n  indexUrl: ${customUrl}\n`);

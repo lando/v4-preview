@@ -207,9 +207,10 @@ const pickTemplate = Effect.fnUntraced(function* (indexUrl: string | undefined) 
         value: locator,
         label: escapeDiagnosticText(`${title} (${id})`),
       })),
-      ...shadowed.map(({ id, title, locator }) => ({
+      // The qualified ID leads so a long summary cannot push the source off a narrow terminal.
+      ...shadowed.map(({ title, locator }) => ({
         value: locator,
-        label: escapeDiagnosticText(`${locator} (bundled winner: ${id}) — ${title}`),
+        label: escapeDiagnosticText(`${locator} (${title})`),
       })),
     ],
   });
