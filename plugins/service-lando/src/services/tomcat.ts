@@ -140,7 +140,8 @@ const makeTomcatServiceType = (id: string, major: (typeof VERSIONS)[number]): Se
             id: "lando.app-mount",
             config: {
               target: APP_MOUNT_TARGET,
-              ...(webroot === undefined ? {} : { documentRoot: webroot }),
+              // Only Lando's ROOT context serves webroot; a custom image just reads LANDO_WEBROOT.
+              ...(tomcatConfig.ownsImageConfig ? { documentRoot: tomcatConfig.webroot } : {}),
             },
           },
         ],

@@ -196,6 +196,29 @@ describe("resolved service document roots", () => {
     });
   }
 
+  test("Tomcat on a custom image exposes the webroot but plans no document root", async () => {
+    // Given: a custom Tomcat image with the app mount enabled and an authored webroot.
+    const config = Schema.decodeUnknownSync(LandofileShape)({
+      services: {
+        java: { type: "tomcat", image: "example.test/tomcat:custom", webroot: "public" },
+      },
+    });
+    const service = config.services?.[ServiceName.make("java")];
+    if (service === undefined) throw new Error("java service missing");
+
+    // When: the service is composed.
+    const plan = await composeServicePlan({
+      serviceType: tomcatServiceType,
+      service,
+      appRoot: "/srv/apps/myapp",
+      metadata,
+    });
+
+    // Then: the image's own Tomcat may read LANDO_WEBROOT, but Lando serves nothing there and prepares no directory.
+    expect(plan.environment.LANDO_WEBROOT).toBe("/app/public");
+    expect(plan.documentRoot).toBeUndefined();
+  });
+
   test("Tomcat on a custom image without an app mount plans no document root", async () => {
     // Given: the Tomcat custom-image appMount false exception.
     const config = Schema.decodeUnknownSync(LandofileShape)({
