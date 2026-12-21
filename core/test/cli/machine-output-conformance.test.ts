@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { makeTestRuntime } from "@lando/core/testing";
 import type { AppConfigResult } from "@lando/engine/operations/app-config-result";
+import type { AppsGcReport } from "@lando/engine/operations/apps-gc";
 import type { GlobalPolicyChangeResult } from "@lando/engine/operations/global-policy";
 import type { LogsAppResult } from "@lando/engine/operations/logs";
 import { RedactionService } from "@lando/redaction/service";
@@ -197,6 +198,23 @@ const globalPolicySuccessValues = new Map<string, GlobalPolicyChangeResult>(
   ]),
 );
 
+// The added private runtime storage arrays make arbitrary sampling hit lone surrogates repeatedly.
+const emptyAppsGcReport: AppsGcReport = {
+  prune: false,
+  candidates: [],
+  scans: [],
+  roots: [],
+  completedJournalsRemoved: 0,
+  unreadableJournals: [],
+  orphanedDataRoots: [],
+  orphanScans: [],
+  orphans: [],
+  runtimeStorage: [],
+  runtimeStorageScans: [],
+  runtimeStorageOutcomes: [],
+  unmatchedApprovals: [],
+};
+
 // Effect 4's string arbitrary can emit lone surrogates, which no YAML document can carry.
 const isWellFormedDeep = (value: unknown): boolean => {
   if (typeof value === "string") return value.isWellFormed();
@@ -215,6 +233,7 @@ const successValueFor = (spec: LandoCommandSpec): unknown => {
   const globalPolicyValue = globalPolicySuccessValues.get(spec.id);
   if (globalPolicyValue !== undefined) return globalPolicyValue;
   if (spec.id === "apps:create" || spec.id === "meta:templates:describe") return templateDescriptionSample;
+  if (spec.id === "apps:gc") return emptyAppsGcReport;
   if (spec.id === "app:share") return tunnelSessionSample;
   if (spec.id === "app:share:list") return [tunnelSessionSample];
   if (spec.id === "app:logs" || spec.id === "meta:global:logs") {

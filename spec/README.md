@@ -161,6 +161,15 @@ If you are looking for a public surface or policy:
 | `OrphanedDataRoot` `apps:gc` orphaned data-root row schema | 05 + 08 | §5.3.1 + §8.2 |
 | `OrphanScan` `apps:gc` orphan scan status schema | 08 | §8.2 |
 | `OrphanOutcome` `apps:gc` orphan reclaim outcome schema | 08 | §8.2 |
+| Private runtime storage reclaim (`apps:gc` `runtimeStorage` / `--approve`, `privateStorageReclaim`, `inspectReclaimableStorage` / `removeReclaimableStorage`, doctor `reclaimable-runtime-storage`) | 05 + 08 + 11 | §5.3 + §5.4 + §8.2 + §10.9 |
+| `ReclaimableStorageItem` provider schema for one dangling private runtime item | 05 | §5.3 + §5.4 |
+| `ReclaimableStorageInventory` provider private runtime storage inventory schema | 05 | §5.3 + §5.4 |
+| `ReclaimableStorageItemOutcome` provider schema for one runtime storage item removal outcome | 05 | §5.3 + §5.4 |
+| `ReclaimableStorageRemoval` provider private runtime storage removal outcome schema | 05 | §5.3 + §5.4 |
+| `ReclaimableStorageScan` `apps:gc` runtime storage scan status schema | 08 | §8.2 |
+| `RuntimeStorageRow` `apps:gc` runtime storage row schema | 08 | §8.2 |
+| `RuntimeStorageItemOutcome` `apps:gc` runtime storage item outcome schema | 08 | §8.2 |
+| `RuntimeStorageOutcome` `apps:gc` runtime storage removal outcome schema | 08 | §8.2 |
 | Early conditional non-root low-port warning without runtime probing | 06 | §6.15 |
 | Service `dotenv`, activation and scratch/global warnings, `ensureBlock`, and Laravel scaffold seeding | 06 + 07 + 08 + 11 | §6.2 + §6.15 + §7.3.1 + §8.8.10 + §10.13 |
 | Framework/recipe test-environment isolation: unset `RAILS_ENV`/`DJANGO_SETTINGS_MODULE`/`FLASK_APP`/`NODE_ENV`, Rails libpq variables and `app_development` default, and Symfony Doctrine test-schema isolation | 06 + 08 | §6.12.2 + §6.12.4 + §8.8.10 |

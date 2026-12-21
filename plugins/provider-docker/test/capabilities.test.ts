@@ -88,7 +88,7 @@ const listenTcp = (server: Server): Promise<number> =>
   });
 
 // The offline declaration carries `composePreservedPaths` only to withhold `start_interval`.
-const UNDECLARED_COMPOSE_CAPABILITY_FIELDS = ["fileSyncTargets"];
+const UNDECLARED_COMPOSE_CAPABILITY_FIELDS = ["fileSyncTargets", "privateStorageReclaim"];
 
 const withoutPreservedPaths = ({ composePreservedPaths: _paths, ...rest }: ProviderCapabilities) => rest;
 
