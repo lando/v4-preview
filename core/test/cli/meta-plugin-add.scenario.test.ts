@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { makePluginTrustStore } from "@lando/engine/plugins/trust-store";
 import { createBufferedRendererIO } from "@lando/renderer/io";
 import {
@@ -1439,3 +1440,145 @@ describe("meta:plugin:add command", () => {
     expect(error.detail).toMatch(/integrit|shasum/i);
   });
 });
+
+// The full unit shard exercises the native PTY and OpenSSL fixture on Linux.
+test.skipIf(process.platform !== "linux").each([
+  { choice: "approve", reply: "y\r", exitCode: 0 },
+  { choice: "default No", reply: "\r", exitCode: 1 },
+])(
+  "native create required plugin approval: $choice",
+  async ({ reply, exitCode }) => {
+    const name = "@fixture/template-required";
+    const version = "1.2.3";
+    const outputBytes = "created by the local template\n";
+    const bytes = await makeNpmTarball({
+      "package.json": JSON.stringify({ name, version, landoPlugin: { name, version, api: 4 } }),
+    });
+    const packument = packumentFor(name, bytes, version);
+    const requests: string[] = [];
+    const cert = join(userDataRoot, "registry-cert.pem");
+    const key = join(userDataRoot, "registry-key.pem");
+    const tlsConfig = join(userDataRoot, "registry-openssl.cnf");
+    await writeFile(
+      tlsConfig,
+      "[req]\ndistinguished_name = dn\nprompt = no\nx509_extensions = server\n[dn]\nCN = localhost\n[server]\nsubjectAltName = IP:127.0.0.1\n",
+    );
+    const tls = Bun.spawnSync(
+      [
+        "openssl",
+        "req",
+        "-x509",
+        "-newkey",
+        "rsa:2048",
+        "-nodes",
+        "-days",
+        "2",
+        "-config",
+        tlsConfig,
+        "-keyout",
+        key,
+        "-out",
+        cert,
+      ],
+      { timeout: 5_000 },
+    );
+    expect(tls.exitCode, new TextDecoder().decode(tls.stderr)).toBe(0);
+    using registry = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      tls: { cert: Bun.file(cert), key: Bun.file(key) },
+      fetch(request) {
+        const path = decodeURIComponent(new URL(request.url).pathname);
+        requests.push(path);
+        if (path === `/${name}`) {
+          return Response.json({
+            ...packument,
+            versions: {
+              [version]: {
+                dist: { tarball: new URL("/package.tgz", request.url).href, integrity: sha512Sri(bytes) },
+              },
+            },
+          });
+        }
+        if (path === "/package.tgz") return new Response(Buffer.from(bytes));
+        return new Response(null, { status: 404 });
+      },
+    });
+    const starter = join(userDataRoot, "starter");
+    await mkdir(join(starter, "files"), { recursive: true });
+    await writeFile(
+      join(starter, "template.yml"),
+      `id: starter\ntitle: Starter\ndescription: Offline plugin handoff\nversion: 1.0.0\nrequires:\n  plugins: ['${name}']\n`,
+    );
+    await writeFile(join(starter, "files", "README"), outputBytes);
+    const npmrc = join(userDataRoot, "npmrc");
+    await writeFile(npmrc, `registry=${registry.url.href}\n`);
+    const prompt = "Trust this plugin for the current Lando session?";
+    let output = "";
+    let replies = 0;
+    const decoder = new TextDecoder();
+    const proc = Bun.spawn(
+      [
+        process.execPath,
+        fileURLToPath(new URL("../../bin/lando.ts", import.meta.url)),
+        "create",
+        "./starter",
+        "destination",
+      ],
+      {
+        cwd: userDataRoot,
+        env: {
+          PATH: process.env.PATH,
+          HOME: userDataRoot,
+          TERM: "xterm",
+          NPM_CONFIG_USERCONFIG: npmrc,
+          NODE_EXTRA_CA_CERTS: cert,
+          LANDO_NO_OPENTUI_PROMPTS: "1",
+          LANDO_USER_CACHE_ROOT: join(userDataRoot, "cache"),
+          LANDO_USER_CONF_ROOT: join(userDataRoot, "conf"),
+          LANDO_USER_DATA_ROOT: userDataRoot,
+          LANDO_SYSTEM_PLUGIN_ROOT: join(userDataRoot, "system-plugins"),
+        },
+        signal: AbortSignal.timeout(25_000),
+        terminal: {
+          cols: 120,
+          rows: 30,
+          data(terminal, data) {
+            output += decoder.decode(data, { stream: true });
+            if (replies === 0 && output.includes(prompt)) {
+              replies++;
+              terminal.write(reply);
+            }
+          },
+        },
+      },
+    );
+    try {
+      expect(await proc.exited, output).toBe(exitCode);
+      expect(replies).toBe(1);
+      expect(output.split(prompt)).toHaveLength(2);
+      expect(output).toContain(`Plugin ${name}@${version} will run as TRUSTED HOST CODE`);
+      const registryPath = join(pluginsRoot, "registry.json");
+      const destination = join(userDataRoot, "destination");
+      if (exitCode === 0) {
+        expect(requests).toEqual([`/${name}`, "/package.tgz"]);
+        expect(await readFile(join(destination, "README"), "utf8")).toBe(outputBytes);
+        expect(JSON.parse(await readFile(registryPath, "utf8"))).toMatchObject({
+          [name]: { version },
+        });
+      } else {
+        expect(output).toContain(
+          `Plugin ${name} was not installed because you declined to trust it as host code.`,
+        );
+        await expect(stat(registryPath)).rejects.toMatchObject({ code: "ENOENT" });
+        await expect(stat(destination)).rejects.toMatchObject({ code: "ENOENT" });
+      }
+      await expect(stat(join(userDataRoot, "template-runs"))).rejects.toMatchObject({ code: "ENOENT" });
+    } finally {
+      proc.terminal?.close();
+      if (proc.exitCode === null) proc.kill("SIGKILL");
+      await proc.exited;
+    }
+  },
+  30_000,
+);
