@@ -6,7 +6,7 @@ import {
   type BootstrapLifecycleTracker,
   makeBootstrapLifecycleTracker,
 } from "@lando/engine/runtime/bootstrap-lifecycle";
-import { disablePluginsFromSources } from "@lando/engine/runtime/cli-options";
+import { disablePluginsFromColdConfig, normalizeDisablePlugins } from "@lando/engine/runtime/cli-options";
 import { installSignalHandlers } from "@lando/engine/runtime/interrupt";
 import type { RuntimeLayer } from "@lando/engine/runtime/runtime-layer-factory";
 import {
@@ -133,7 +133,7 @@ export const prepareRuntime = (
   }
 
   const requested = runtimeConfigInputs(decoded.success, { ...invocation.env }, invocation.coldConfig);
-  const configInputs: BootstrapLayerInputs["configInputs"] =
+  let configInputs: BootstrapLayerInputs["configInputs"] =
     snapshot === undefined
       ? requested
       : {
@@ -145,10 +145,24 @@ export const prepareRuntime = (
           coldConfig: snapshot.coldConfig,
           snapshot,
         };
-  const pluginPolicy = normalizePluginPolicy(
-    decoded.success.plugins,
-    disablePluginsFromSources(configInputs),
-  );
+  // Global `disablePlugins` joins the policy before bootstrap, from the one
+  // config acquisition this runtime makes: the snapshot's decoded config when
+  // pinned, otherwise the cold acquisition whose handle configInputs carries
+  // so the config service reuses it instead of reading sources again. An
+  // unreadable config disables nothing here; bootstrap reports the error.
+  let configDisables: readonly string[] = [];
+  if (snapshot !== undefined) {
+    configDisables = normalizeDisablePlugins(snapshot.config.disablePlugins ?? []);
+  } else {
+    try {
+      const cold = acquireColdConfig(configInputs);
+      configInputs = { ...configInputs, coldConfig: cold.coldConfig };
+      configDisables = disablePluginsFromColdConfig(cold);
+    } catch {
+      configDisables = [];
+    }
+  }
+  const pluginPolicy = normalizePluginPolicy(decoded.success.plugins, configDisables);
   if (pluginPolicy.discovery.bundled && bundledPluginModules().length === 0) {
     return Result.fail(
       new LandoRuntimeBootstrapError({

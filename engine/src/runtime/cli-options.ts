@@ -153,17 +153,23 @@ const telemetryFromSources = (flagEnabled: boolean | undefined, inputs: ConfigRe
  * unreadable or malformed value disables nothing here; the full global
  * config decode reports the error.
  */
+export const normalizeDisablePlugins = (names: readonly unknown[]): readonly string[] => [
+  ...new Set(names.flatMap((name) => (typeof name === "string" && name.trim() !== "" ? [name.trim()] : []))),
+];
+
+/** `disablePlugins` from an already-acquired cold config, without reacquiring sources. */
+export const disablePluginsFromColdConfig = (
+  cold: ReturnType<typeof acquireColdConfig>,
+): readonly string[] => {
+  const setting = cold.setting(["disablePlugins"]);
+  return setting._tag === "known" && Array.isArray(setting.value)
+    ? normalizeDisablePlugins(setting.value)
+    : [];
+};
+
 export const disablePluginsFromSources = (inputs: ConfigRequest): readonly string[] => {
   try {
-    const setting = acquireColdConfig(inputs).setting(["disablePlugins"]);
-    if (setting._tag !== "known" || !Array.isArray(setting.value)) return [];
-    return [
-      ...new Set(
-        setting.value.flatMap((name) =>
-          typeof name === "string" && name.trim() !== "" ? [name.trim()] : [],
-        ),
-      ),
-    ];
+    return disablePluginsFromColdConfig(acquireColdConfig(inputs));
   } catch {
     return [];
   }
