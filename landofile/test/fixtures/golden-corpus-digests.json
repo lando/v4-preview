@@ -667,6 +667,10 @@
       "digest": "5e950dcb15d5873532fb2c02197ca467c762bb6406bf6fe5c4b95e2f6c9101db"
     },
     {
+      "fixture": "docs/guides/db-import-export/fixtures/sandbox-dumps",
+      "digest": "821107f8d794e08cb99d6cef58184aecc5e2ba79f09f664ce0e42ffc92e1e3de"
+    },
+    {
       "fixture": "docs/guides/db-import-export/fixtures/two-db",
       "digest": "6db0deec81cc31573d452ac3d9fa36ee0625e40d0b59793e82eb77aabca4405c"
     },

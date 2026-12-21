@@ -14,9 +14,11 @@ import type { PrivateFileAccess } from "@lando/state-store/private-file-access";
 import { Effect, type Scope, Stream } from "effect";
 
 import { type DumpCompression, releaseStagedDump } from "./compression.ts";
+import { type DumpAdjuster, adjustDumpStream } from "./dump-adjustments.ts";
 import { type DumpCompletenessRule, trackDumpCompleteness } from "./dump-completeness.ts";
 import { openDumpSource } from "./dump-source.ts";
 import { dumpTransferError } from "./dump-transfer-error.ts";
+import type { DumpAdjustment } from "./schemas.ts";
 
 type DumpMiss = "missing" | "unreadable" | "directory";
 
@@ -70,11 +72,17 @@ export type PreparedDump = {
   readonly digest: string;
 };
 
+type AdjustedDump = PreparedDump & {
+  /** What the adjuster changed on the way to the client; empty when the dump goes as written. */
+  readonly adjustments: ReadonlyArray<DumpAdjustment>;
+};
+
 /**
- * Reads an import or seed dump once: detects gzip or zstd from its bytes, decompresses and stages
+ * Reads an import or seed dump: detects gzip or zstd from its bytes, decompresses and stages
  * stdin or compressed input in an owner-only file under `stagingDir` that lives until the
  * surrounding scope closes, hashes the plaintext, and rejects an empty or truncated dump. An uncompressed file is
- * hashed in place, never copied.
+ * hashed in place, never copied, unless the adjuster changes it: that read stops at the first change
+ * and the file is staged from the start. The file itself is never changed.
  */
 export const prepareImportDump = Effect.fn("Sql.prepareImportDump")(function* (input: {
   readonly file: string;
@@ -85,8 +93,9 @@ export const prepareImportDump = Effect.fn("Sql.prepareImportDump")(function* (i
   readonly privateFileAccess: PrivateFileAccess;
   readonly completeness: DumpCompletenessRule | undefined;
   readonly stdin?: Stream.Stream<Uint8Array, CommandStdioError>;
+  readonly adjuster?: (() => DumpAdjuster) | undefined;
 }): Effect.fn.Return<
-  PreparedDump,
+  AdjustedDump,
   CommandStdioError | DataTransferError | SqlDumpCompressionError | SqlDumpIncompleteError,
   Scope.Scope
 > {
@@ -108,19 +117,28 @@ export const prepareImportDump = Effect.fn("Sql.prepareImportDump")(function* (i
   const label = fromStdin ? "stdin" : input.file;
   // The scope owns the source reader: interruption at any point, even mid-peek, waits for the
   // source to cancel (closing the file or releasing stdin) before the import moves on.
-  const opened = yield* openDumpSource(input);
-  const tracker = trackDumpCompleteness(input.completeness);
+  let opened = yield* openDumpSource(input);
+  let tracker = trackDumpCompleteness(input.completeness);
 
   if (opened.compression === "none" && !fromStdin) {
     const hash = new Bun.CryptoHasher("sha256");
-    yield* Stream.runForEach(opened.stream(opened.body, opened.readFailure), (chunk) =>
+    const detector = input.adjuster?.();
+    yield* Stream.runForEachWhile(opened.stream(opened.body, opened.readFailure), (chunk) =>
       Effect.sync(() => {
+        detector?.push(chunk);
+        if (detector?.changed() === true) return false;
         hash.update(chunk);
         tracker.push(chunk);
+        return true;
       }),
     );
-    yield* tracker.requireComplete(label, fromStdin);
-    return { path: input.file, digest: hash.digest("hex") } satisfies PreparedDump;
+    detector?.end();
+    if (detector?.changed() !== true) {
+      yield* tracker.requireComplete(label, fromStdin);
+      return { path: input.file, digest: hash.digest("hex"), adjustments: [] } satisfies AdjustedDump;
+    }
+    opened = yield* openDumpSource(input);
+    tracker = trackDumpCompleteness(input.completeness);
   }
 
   yield* Effect.tryPromise({
@@ -151,9 +169,10 @@ export const prepareImportDump = Effect.fn("Sql.prepareImportDump")(function* (i
           try: () => opened.body.pipeThrough(new DecompressionStream(compression)),
           catch: (cause) => decompressError(label, compression, cause),
         });
+  const adjuster = input.adjuster?.();
   const staged = yield* persistVerifiedStream({
     body: opened.stream(
-      plaintext.pipeThrough(
+      (adjuster === undefined ? plaintext : plaintext.pipeThrough(adjustDumpStream(adjuster))).pipeThrough(
         new TransformStream<Uint8Array, Uint8Array>({
           transform: (chunk, controller) => {
             tracker.push(chunk);
@@ -176,5 +195,5 @@ export const prepareImportDump = Effect.fn("Sql.prepareImportDump")(function* (i
     },
   }).pipe(mapVerifiedStreamFailures((error) => privacyFailure ?? dumpTransferError("persist", path, error)));
   yield* tracker.requireComplete(label, fromStdin);
-  return { path, digest: staged.sha256 } satisfies PreparedDump;
+  return { path, digest: staged.sha256, adjustments: adjuster?.adjustments() ?? [] } satisfies AdjustedDump;
 });
