@@ -40,7 +40,10 @@ const runtimeStorageDetail = (row: AppsGcReport["runtimeStorage"][number]): stri
 
 export const runtimeOutcomeIncomplete = (row: AppsGcReport["runtimeStorageOutcomes"][number]): boolean =>
   row.reason !== undefined ||
-  row.outcomes.some((outcome) => outcome.outcome === "changed" || outcome.outcome === "in-use");
+  row.outcomes.some(
+    (outcome) =>
+      outcome.outcome === "changed" || outcome.outcome === "in-use" || outcome.outcome === "failed",
+  );
 
 const runtimeOutcomeDetail = (row: AppsGcReport["runtimeStorageOutcomes"][number]): string =>
   [

@@ -28,7 +28,7 @@ export type RuntimeStorageRow = typeof RuntimeStorageRow.Type;
 export const RuntimeStorageItemOutcome = Schema.Struct({
   kind: ReclaimableStorageItem.fields.kind,
   id: Schema.String,
-  outcome: Schema.Literals(["removed", "absent", "changed", "in-use"]),
+  outcome: Schema.Literals(["removed", "absent", "changed", "in-use", "failed"]),
   reason: Schema.optionalKey(Schema.String),
 });
 export type RuntimeStorageItemOutcome = typeof RuntimeStorageItemOutcome.Type;

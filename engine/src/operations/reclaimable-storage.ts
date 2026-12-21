@@ -97,7 +97,11 @@ const inspectProviderStorage = Effect.fnUntraced(function* (
         }
         const protections = yield* Effect.result(readReclaimableImageProtections());
         if (Result.isFailure(protections)) {
-          return { kind: "failed" as const, failure: failureFields(protections.failure) };
+          return {
+            kind: "verified" as const,
+            inventory: inspected.success,
+            failure: failureFields(protections.failure),
+          };
         }
         return {
           kind: "verified" as const,
@@ -174,7 +178,16 @@ const observeReclaimableStorage = Effect.fnUntraced(function* (
       continue;
     }
     rows.push({ provider, engine: result.inventory.engine, inventory: result.inventory });
-    scans.push({ provider, status: "scanned", endpoint: result.inventory.engine.endpoint });
+    scans.push(
+      "failure" in result && result.failure !== undefined
+        ? {
+            provider,
+            status: "failed",
+            endpoint: result.inventory.engine.endpoint,
+            ...result.failure,
+          }
+        : { provider, status: "scanned", endpoint: result.inventory.engine.endpoint },
+    );
   }
   return { rows, scans };
 });
@@ -342,23 +355,26 @@ const reclaimPreparedPlan = Effect.fnUntraced(function* (plan: PreparedRuntimeSt
             "The provider no longer declares private runtime storage removal.",
           );
         }
-        const protections = yield* Effect.result(readReclaimableImageProtections());
-        if (Result.isFailure(protections)) {
-          return outcomeOf(plan.provider, plan.approval, [], protections.failure.message);
-        }
-        const protectedIds = protectedReclaimableImageIds(plan.items, protections.success);
         const outcomes = new Map<string, RuntimeStorageItemOutcome>();
         let failureReason: string | undefined;
         for (const item of removalOrder(plan.items)) {
           const key = `${item.kind}:${item.id}`;
-          if (item.kind === "untagged-image" && protectedIds.has(item.id)) {
-            outcomes.set(key, {
-              kind: item.kind,
-              id: item.id,
-              outcome: "changed",
-              reason: "An active build claim, recorded build result, or saved snapshot protects this image.",
-            });
-            continue;
+          if (item.kind === "untagged-image") {
+            const protections = yield* Effect.result(readReclaimableImageProtections());
+            if (Result.isFailure(protections)) {
+              failureReason = protections.failure.message;
+              break;
+            }
+            if (protectedReclaimableImageIds(plan.items, protections.success).has(item.id)) {
+              outcomes.set(key, {
+                kind: item.kind,
+                id: item.id,
+                outcome: "changed",
+                reason:
+                  "An active build claim, recorded build result, or saved snapshot protects this image.",
+              });
+              continue;
+            }
           }
           const removal = yield* Effect.result(runtime.removeReclaimableStorage([item], plan.engine));
           if (Result.isFailure(removal)) {
@@ -388,6 +404,10 @@ const reclaimPreparedPlan = Effect.fnUntraced(function* (plan: PreparedRuntimeSt
                   ...(removed.reason === undefined ? {} : { reason: removed.reason }),
                 },
           );
+          if (removed?.outcome === "failed") {
+            failureReason = removed.reason ?? "Private runtime storage removal failed.";
+            break;
+          }
         }
         const ordered = plan.items.flatMap((item) => {
           const outcome = outcomes.get(`${item.kind}:${item.id}`);

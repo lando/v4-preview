@@ -1,4 +1,5 @@
 import { legacySnapshotReferences } from "@lando/data-mover/orphaned-snapshots";
+import { DataTransferError } from "@lando/sdk/errors";
 import type { ReclaimableStorageItem } from "@lando/sdk/schema";
 import { DataMover, PathsService, StateStore } from "@lando/sdk/services";
 import { Effect, Option } from "effect";
@@ -22,17 +23,26 @@ export const readReclaimableImageProtections = Effect.fnUntraced(function* () {
   const store = yield* StateStore;
   const paths = yield* PathsService;
   const mover = yield* Effect.serviceOption(DataMover);
-  const bucket = yield* openArtifactBuildResults(store);
+  if (Option.isNone(mover)) {
+    return yield* Effect.fail(
+      new DataTransferError({
+        operation: "reclaimable-storage-protection",
+        message:
+          "Private runtime storage protection requires snapshot catalog evidence, but DataMover is unavailable.",
+        remediation:
+          "Retry with the full provider bootstrap that supplies DataMover; no untagged image was trusted.",
+      }),
+    );
+  }
+  const bucket = yield* openArtifactBuildResults(store, "strict");
   const index = yield* bucket.get;
   const protections = builtArtifactImageProtections(index);
   const imageIds = new Set<string>(protections.namedIds);
-  if (Option.isSome(mover)) {
-    const snapshots = yield* mover.value.listSnapshots({});
-    for (const info of snapshots) {
-      if (info.native === undefined) continue;
-      imageIds.add(bareImageId(info.native.id));
-      imageIds.add(bareImageId(info.native.digest));
-    }
+  const snapshots = yield* mover.value.listSnapshots({});
+  for (const info of snapshots) {
+    if (info.native === undefined) continue;
+    imageIds.add(bareImageId(info.native.id));
+    imageIds.add(bareImageId(info.native.digest));
   }
   for (const reference of yield* legacySnapshotReferences(paths)) {
     imageIds.add(bareImageId(reference.id));
