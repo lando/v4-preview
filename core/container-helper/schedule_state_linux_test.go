@@ -72,3 +72,20 @@ func TestScheduleStateSocketReplacesAStaleOneWithModeSixHundred(t *testing.T) {
 		t.Fatalf("socket left after close: %v", err)
 	}
 }
+
+func TestScheduleStateRefusesADirectoryOwnedByAnotherUser(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("requires root to create a directory owned by another user")
+	}
+	dir := filepath.Join(t.TempDir(), "state")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chown(dir, 65534, 65534); err != nil {
+		t.Fatal(err)
+	}
+	if claim, err := claimScheduleState(dir); err == nil {
+		claim.Close()
+		t.Fatalf("%s was claimed despite belonging to another user", dir)
+	}
+}

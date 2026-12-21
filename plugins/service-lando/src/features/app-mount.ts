@@ -14,6 +14,7 @@ const AppMountConfig = Schema.Struct({
   excludes: Schema.optionalKey(Schema.Array(Schema.String)),
   includes: Schema.optionalKey(Schema.Array(Schema.String)),
   workingDirectory: Schema.optionalKey(Schema.String),
+  documentRoot: Schema.optionalKey(Schema.String),
 });
 
 export const landoAppMountFeature: ServiceFeatureDefinition = {
@@ -50,6 +51,9 @@ export const landoAppMountFeature: ServiceFeatureDefinition = {
       ctx.setWorkingDirectory(
         PortablePath.make(ctx.normalizedConfig.working_dir ?? config.workingDirectory ?? target),
       );
+    }
+    if (config.documentRoot !== undefined) {
+      ctx.setDocumentRoot(PortablePath.make(config.documentRoot));
     }
   }),
 };

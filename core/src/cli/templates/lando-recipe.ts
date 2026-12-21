@@ -1,11 +1,7 @@
 import { join } from "node:path";
-import {
-  TemplatePolicyError,
-  type TemplateScopes,
-  evaluate,
-  invalidManifest,
-} from "@lando/scaffold/template";
+import { type TemplateScopes, evaluate, invalidManifest } from "@lando/scaffold/template";
 import { mapFailures } from "@lando/sdk/command-result";
+import { TemplatePolicyError } from "@lando/sdk/errors";
 import { TemplateQuestion, type TemplateSource } from "@lando/sdk/schema";
 import { emitYamlDocument } from "@lando/sdk/yaml";
 import { Effect, Schema } from "effect";

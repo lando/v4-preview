@@ -147,6 +147,29 @@ export const compactOutputSchema = (schema: Schema.JsonObject): Schema.JsonObjec
     }
     return projected;
   };
+  const projected = project(schema, 2);
+  // Every tool repeats these four capture annotations in its envelope.
+  if (Predicate.isObject(projected) && Predicate.isObject(projected.properties)) {
+    const captureNodes = [
+      [[], "output"],
+      [["output", "properties"], "chunks"],
+      [["output", "properties", "chunks"], "items"],
+      [["output", "properties"], "truncated"],
+    ] as const;
+    for (const [path, key] of captureNodes) {
+      let parent: unknown = projected.properties;
+      for (const part of path) parent = Predicate.isObject(parent) ? parent[part] : undefined;
+      if (!Predicate.isObject(parent)) continue;
+      const node = parent[key];
+      if (
+        Predicate.isObject(node) &&
+        typeof node.description === "string" &&
+        !node.description.includes("lando://schemas/")
+      ) {
+        parent[key] = Object.fromEntries(Object.entries(node).filter(([field]) => field !== "description"));
+      }
+    }
+  }
   // Dispatch constructs envelopes without trace; this only changes discovery.
-  return Schema.decodeUnknownSync(Schema.JsonObject)(project(schema, 2));
+  return Schema.decodeUnknownSync(Schema.JsonObject)(projected);
 };

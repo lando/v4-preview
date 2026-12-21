@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { HttpTrustError, type HttpTrustErrorKind, RedirectError } from "@lando/sdk/errors";
+import { HttpTimeoutError, HttpTrustError, type HttpTrustErrorKind, RedirectError } from "@lando/sdk/errors";
 import { transportFailure, transportReason, trustRemediation } from "../src/transport-failure.ts";
 
 const errno = (code: string): Error => Object.assign(new Error(`connect ${code}`), { code });
@@ -85,4 +85,16 @@ test.each([
     expect(remedy).toContain("blocked");
     expect(remedy).not.toContain("refused the request");
   }
+});
+
+test("classifies an HttpTimeoutError cause as the timeout reason", () => {
+  const cause = new HttpTimeoutError({
+    message: "Request to https://stall.test timed out.",
+    urlOrigin: "https://stall.test",
+    phase: "headers",
+    timeoutMs: 30_000,
+    remediation: "Check that https://stall.test is reachable, then retry.",
+  });
+  expect(transportReason(cause)).toEqual({ reason: "timeout", transportCode: undefined });
+  expect(transportFailure(cause)).toEqual({ reason: "timeout" });
 });

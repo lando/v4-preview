@@ -355,6 +355,16 @@ export const COMMAND_WARNING_CODES = {
     },
     owner: "@lando/engine",
   },
+  LANDO_HOST_CHANGE_FAILED: {
+    summary: "An approved host change did not complete.",
+    remediation:
+      "Follow the reported reason and manual commands, then rerun `lando setup` to retry the change.",
+    context: {
+      change: "Host change identifier.",
+      reason: "Why the approved change did not complete.",
+    },
+    owner: "@lando/core",
+  },
   LANDO_HOST_CHANGE_SKIPPED: {
     summary: "A recommended host change was not approved.",
     remediation: "To apply it, approve the change in a terminal or use the manual instructions.",
@@ -450,6 +460,18 @@ export const COMMAND_WARNING_CODES = {
       service: "PHP service whose environment shadows the test setting.",
       name: "Environment variable name that both the service and PHPUnit set.",
       file: "PHPUnit file Lando read.",
+    },
+    owner: "@lando/engine",
+  },
+  LANDO_PROCESS_USER_CHANGED: {
+    summary:
+      "An applied service starts its main process as the realized project user instead of the image's default user.",
+    remediation:
+      "If the command needs root, set services.<name>.user: root. For a scheduled job, set the job's user: instead; for a derived worker, the source's user: (which changes both) or a standalone service.",
+    context: {
+      service: "Service whose main process identity changed.",
+      from: "Previous process identity source (image).",
+      to: "New project user, as an account name or numeric <uid>:<gid> pair.",
     },
     owner: "@lando/engine",
   },
@@ -676,6 +698,7 @@ export const COMMAND_WARNING_CODES = {
       service: "Restarting service.",
       reason: "Readiness failure reason.",
       exitCode: "Last known exit code.",
+      restartCount: "Policy restart count the runtime reported for the container.",
       logTail: "Redacted tail of the service log.",
     },
     owner: "@lando/engine",
@@ -848,7 +871,10 @@ type ContextVariants = {
     ContextFor<"LANDO_RECOVERY_SNAPSHOT_RETENTION_FAILED">,
     "operation" | "recoverySnapshot"
   >;
-  LANDO_SERVICE_RESTARTING: OptionalKeys<ContextFor<"LANDO_SERVICE_RESTARTING">, "exitCode" | "logTail">;
+  LANDO_SERVICE_RESTARTING: OptionalKeys<
+    ContextFor<"LANDO_SERVICE_RESTARTING">,
+    "exitCode" | "restartCount" | "logTail"
+  >;
   LANDO_BUILD_OUTPUT_CLEANUP_FAILED:
     | (Omit<ContextFor<"LANDO_BUILD_OUTPUT_CLEANUP_FAILED">, "path"> & { readonly path?: never })
     | (Pick<ContextFor<"LANDO_BUILD_OUTPUT_CLEANUP_FAILED">, "provider" | "path"> & {

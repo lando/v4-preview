@@ -64,7 +64,7 @@ const manualRun = (job: string, sidecar = "web-schedule") => [
   "/run/lando/helper/engines/lando-scheduler",
   "schedule-run",
   "--state",
-  scheduleStatePath(APPLIED_APP_ROOT, sidecar),
+  scheduleStatePath(APPLIED_APP_ROOT, sidecar, "default"),
   "--job",
   job,
   "--",

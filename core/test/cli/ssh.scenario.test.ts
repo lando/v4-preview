@@ -55,6 +55,7 @@ describe("lando ssh — provider-exec TTY command behavior", () => {
         provider: providerId,
         artifact: { kind: "ref" as const, ref: "node:22-alpine" },
         environment: serviceEnv,
+        processUser: { source: "image" as const },
         mounts: [],
         endpoints: [],
         routes: [],

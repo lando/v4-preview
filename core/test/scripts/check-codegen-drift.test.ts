@@ -331,14 +331,15 @@ describe("check:codegen-drift package wiring", () => {
     expect(driftIndex).toBeGreaterThan(codegenIndex);
   });
 
-  test("keeps gate:pr as the local pre-PR quality chain", async () => {
+  test("keeps gate:pr as the local pre-PR quality chain, run in one heavy-command slot", async () => {
     // Given: the monorepo package.json scripts table.
     const scripts = await readPackageJsonScripts(repoRoot);
-    const gatePr = scripts["gate:pr"];
-    if (gatePr === undefined) throw new TypeError("package.json is missing gate:pr");
 
-    // When / Then: the chain runs typecheck, lint, unused exports, codegen:check, test ownership, boundaries, then guide-drift.
-    expect(gatePr).toBe(
+    // When / Then: gate:pr holds one slot for the whole chain.
+    expect(scripts["gate:pr"]).toBe("bun run scripts/heavy-command.ts gate-pr -- bun run gate:pr:steps");
+
+    // Then: the chain runs typecheck, lint, unused exports, codegen:check, test ownership, boundaries, then guide-drift.
+    expect(scripts["gate:pr:steps"]).toBe(
       "bun run typecheck && bun run lint && bun run check:unused-exports && bun run codegen:check && bun run check:test-ownership && bun run check:boundaries && bun run check:guide-drift",
     );
   });

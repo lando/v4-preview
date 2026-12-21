@@ -1,0 +1,22 @@
+---
+id: rails-template
+provider: test
+timeout: 60000
+tags: [template, rails]
+---
+
+# Rails starter
+
+Create a new directory with a Landofile and a minimal Gemfile. PostgreSQL is the default.
+
+```sh
+lando create rails my-rails-app --yes
+```
+
+For SQLite, choose it when creating the project:
+
+```sh
+lando create rails my-rails-app --yes --answer=database=sqlite
+```
+
+Add `--dry-run` to preview the files without creating the directory. Creating the starter does not install gems, generate a Rails application, or start services. For an existing checkout, run `lando init . --recipe rails --yes` from its root. See the [Rails recipe guide](../../recipes/rails/README.mdx) for application generation and startup.

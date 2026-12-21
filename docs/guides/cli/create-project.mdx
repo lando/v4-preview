@@ -10,12 +10,12 @@ tags: [docs, cli, template, git]
 
 `lando create` writes files from a bundled template, a local directory or a [Git template](#preview-a-git-template) into a new or empty directory. You can preview any of them without approval. Writing files from Git requires approval for the exact source and destination.
 
-Run `lando create` in a terminal to choose a bundled or reviewed Git template and enter a path to a new or empty folder. If you choose a reviewed Git template, Lando asks for approval before writing files.
+Run `lando create` without a template in a terminal to choose a bundled or reviewed Git template; Lando then asks for a new or empty folder. If you choose a reviewed Git template, Lando asks for approval before writing files.
 In a script, run `lando templates` to list available template IDs and pass one to `lando create`.
 In this release, Lando looks for a bare ID among bundled templates first, then among reviewed Git templates. Support for templates contributed by installed plugins is deferred.
 Use `index:static-site` to select the reviewed static website starter explicitly. If a bundled template shadows an index name, `lando templates` shows the qualified index name.
 The `--index-url` flag takes precedence over `sources.indexUrl` in global user configuration. Both accept credential-free HTTPS URLs.
-For example, `lando create index:static-site my-site --dry-run` previews its files. Add `--yes` in a separate invocation for one-time approval, or `--trust` to save approval for the exact source revision, runnable digest, destination, and planned files.
+For example, `lando create index:static-site my-site --dry-run` previews its files. Add `--yes` in a separate invocation for one-time approval, `--trust` to save approval for the exact source revision, runnable digest, destination, and planned files, or pass the digest from `--dry-run` to `--approve` to apply that exact plan.
 An accepted terminal confirmation also saves that approval. Use `lando templates:trust` to list saved approvals and `lando templates:trust --revoke <id>` to revoke one.
 If the destination changes after approval, Lando refuses to publish and keeps the saved approval so you can retry the same plan at the same missing or empty destination.
 The index pins the source commit and runnable manifest. Lando can reuse a verified cached copy offline.
@@ -23,11 +23,11 @@ For example, [create a Hugo site](../../../templates/hugo/README.mdx),
 [create a Drupal module](../../../templates/drupal-module/README.mdx)
 or [start a Lando plugin](../../../templates/plugin/README.mdx) with its own tests and compiler.
 
-For Git templates, including those from the reviewed index, Lando reports whether it acquired the source. The lifecycle event includes the source kind and outcome, not the source address or answers.
+Lando reports whether it acquired a bundled, local, or Git template, including Git templates from the reviewed index. The acquisition events identify the source kind and time, and the final event records the outcome.
 
-Run `lando create ./starter my-site --dry-run` from the parent of a local template directory to preview the files Lando would write. You can do this before running `lando setup`. Choose a missing or empty destination. Adding files to an existing project with `--add` is currently unsupported.
+Run `lando create ./starter my-site --dry-run` from the parent of a local template directory to preview the files Lando would write. You can do this before running `lando setup`. Choose a missing or empty destination. When you name a template but no destination, Lando uses `./<id>`, named by the template's `id`, for every kind of template; with `--name site` alone it uses `./site`. Pass `.` to use the current directory when it is empty. Adding files to an existing project with `--add` is currently unsupported.
 
-Use `--describe` to see the questions before choosing answers. Use `--dry-run` to preview the files with those answers. Run them separately.
+Use `--describe` to see the questions before choosing answers. Use `--dry-run` to preview the files with those answers. Lando refuses a command that passes both.
 
 For a nested local template, use `./starters/site`. On Windows, `starters\site` also works. Without the `./` prefix, `starters/site` names a GitHub repository.
 
@@ -100,11 +100,13 @@ questions:
     message: What should the README say?
 ```
 
-When creating files in a terminal, Lando asks whether to open your configured editor (`VISUAL`, then `EDITOR`). It defaults to **No**, which lets you type the answer instead. `--yes` doesn't approve opening an editor. Preview, validation, and machine output never open one. To supply the answer without a prompt, pass `--answer notes=...` or use an answer file. Git templates still accept only text questions.
+When creating files in a terminal, Lando asks whether to open your configured editor (`VISUAL`, then `EDITOR`). It defaults to **No**, which lets you type the answer instead. `--yes` doesn't approve opening an editor. You can redirect the create result on stdout and still use the editor as long as stdin and stderr stay connected to your terminal. Preview, validation, and machine output never open one. To supply the answer without a prompt, pass `--answer notes=...` or use an answer file. Git templates still accept only text questions.
 
 ## Check the answers and create the files
 
 The steps below list the questions, preview the files and write them. The last command lists every `lando create` option, including the ones the Git sections use.
+
+When telemetry is enabled, Lando records the source category and outcome of an attempt to write template files. The event can include the ID of a known bundled template, but never the template location, destination, answers, or file contents. Previewing, describing, or validating a template does not record an attempt. See the [telemetry inventory](../../telemetry/events.md#template-completion) for the fields and how to opt out.
 
 If `lando create ./starter my-site` reports that Lando recorded a pending file update for the path, the update may have written files. The same check runs with `--dry-run`. Leave the destination and Lando's private state in place and choose another empty directory to continue.
 
@@ -131,7 +133,7 @@ If `lando create ./starter my-site` reports that Lando recorded a pending file u
     </Step>
     <Hidden reason="Refuse a second creation without changing the readme">
       <Step name="second-run">
-        <Verify command="lando create ./starter my-site --yes --format=json" expectExit={1} expect={{ stdout: { regex: "TemplateConflictError" } }} />
+        <Verify command="lando create ./starter my-site --yes --format=json" expectExit={1} expect={{ stdout: { regex: "TemplateTargetError" } }} />
         <Verify file="local-template/my-site/README.md" expect={{ regex: "Run the browser tests" }} />
       </Step>
     </Hidden>
@@ -141,6 +143,7 @@ If `lando create ./starter my-site` reports that Lando recorded a pending file u
       <UseFixture name="invalid-merge-path" />
       <Verify command="lando create ./starter --describe --format=json" expectExit={1} expect={{ stdout: { regex: "Merge 1 path" } }} />
       <Verify command="lando templates:validate ./starter my-site --yes --format=json" expectExit={1} expect={{ stdout: { regex: "Merge 1 path" } }} />
+      <Verify command="lando templates:validate ./starter my-site --yes --format=json" expectExit={1} expect={{ stdout: { regex: "\"issues\":\\[\\{\"path\":\\[\"merges\",0,\"path\"\\]" } }} />
       <Verify command="lando create ./starter my-site --yes --format=json" expectExit={1} expect={{ stdout: { regex: "Merge 1 path" } }} />
     </Step>
   </Scenario>
@@ -187,7 +190,7 @@ const commit = yield* git("rev-parse", "HEAD");
 const directory = process.platform === "win32" ? join("starters", "site") : "./starters/site";
 const local = yield* context.runCli(["lando", "create", directory, "--describe", "--format=json"]);
 expect(local.exitCode, local.stdout).toBe(0);
-expect(JSON.parse(local.stdout).result).toMatchObject({ source: "local", id: "site" });
+expect(JSON.parse(local.stdout).result).toMatchObject({ source: { kind: "local" }, template: { id: "site" } });
 yield* write("template.yml", manifest + "steps:\n  - run: touch forbidden\n");
 yield* git("commit", "-qam", "Unsupported step");
 const url = Bun.pathToFileURL(repo).href;
@@ -215,18 +218,18 @@ expect(described.result.questions).toEqual([
 ]);
 const description = yield* context.runCli(["lando", "create", locator, "--describe"]);
 expect(description.exitCode, description.stderr).toBe(0);
-expect(description.stdout).toContain("--title: Page title");
-expect(description.stdout).toContain("--answer name=…: Site label");
-expect(description.stdout).toContain("--page-subtitle: Subtitle");
-expect(description.stdout).toContain("--answer output=…: Output label");
+expect(description.stdout).toContain("--title (text)  Page title (default: Home)");
+expect(description.stdout).toContain("--answer name=… (text)  Site label (default: Default label)");
+expect(description.stdout).toContain("--page-subtitle (text)  Subtitle (default: Details)");
+expect(description.stdout).toContain("--answer output=… (text)  Output label (default: Standard)");
 const planned = yield* invoke(command + " --dry-run");
 expect(planned.result).toMatchObject({ status: "planned", files: [
-  { path: "README.md", rendered: true, byteLength: 10 },
-  { path: "assets/icon.bin", rendered: false, byteLength: 3 },
-  { path: "label.txt", rendered: true, byteLength: 6 },
-  { path: "subtitle.txt", rendered: true, byteLength: 18 },
+  { path: "README.md", action: "render", byteLength: 10 },
+  { path: "assets/icon.bin", action: "copy", byteLength: 3 },
+  { path: "label.txt", action: "render", byteLength: 6 },
+  { path: "subtitle.txt", action: "render", byteLength: 18 },
 ] });
-expect(JSON.stringify(planned)).not.toContain("Welcome");
+expect(JSON.stringify(planned.result.files)).not.toContain("Welcome");
 yield* Effect.promise(() => Bun.write(join(context.testDir, "answers.json"), JSON.stringify(answers)));
 const previewSource = join(context.testDir, "preview-source");
 yield* Effect.promise(() => fs.cp(site, previewSource, { recursive: true }));
@@ -285,7 +288,7 @@ expect(yield* Effect.promise(() => Bun.file(join(context.testDir, "site", "READM
     </Step>
   </Scenario>
 
-Open `my-site/README.md` and check for `Run the browser tests.` If the destination contains files or directories, Lando reports `TemplateConflictError`. Choose another destination to keep the existing files.
+Open `my-site/README.md` and check for `Run the browser tests.` If the destination contains files or directories, Lando refuses it with `TemplateTargetError`. Choose another destination to keep the existing files.
 
 ## Create an API from a recipe
 
@@ -571,15 +574,15 @@ lando create 'https://github.com/your-team/starters.git@v1#site' demo --describe
 
 `@v1` selects a tag. You can also use a branch or a full commit. Leave it off for the repository's default branch. `#site` selects the directory that contains `template.yml`. Omit it if the template is at the repository root. Keep credentials out of the URL.
 
-For Git templates, including ones from the reviewed index, `--describe` shows template details without reading `--answers`. Preview and apply still read and validate that file.
+`--describe` shows the questions and the approval the template needs without reading `--answers`. For a Git template it also lists the declared output paths. Preview and apply still read and validate that file.
 
-Suppose `--describe` lists `--title`. Use that flag to answer the question. If a question uses a reserved name like `name`, use `--answer name=value` instead; `--name` still selects the project directory. You can also use `--answer title=Welcome` or pass a JSON answer file with `--answers`.
+Suppose `--describe` lists `--title`. Use that flag to answer the question. If a question uses a reserved name like `name` or `approve`, use `--answer name=value` instead; `--name` still selects the project directory, and `--approve` always takes the plan digest. You can also use `--answer title=Welcome` or pass a JSON answer file with `--answers`.
 
 ```sh
 lando create 'https://github.com/your-team/starters.git@v1#site' demo --title=Welcome --dry-run --format=json
 ```
 
-`--dry-run` renders the files and checks the destination. Look at `result.source.commit` and `result.files` for the revision, paths, byte counts and SHA-256 digests. Neither preview writes to `demo`, though both can fetch and cache the repository. To apply exactly the revision you inspected, replace `v1` with the full commit. If you have a local copy of that template, compare the paths and digests in its preview using the same answers. Matching digests tell you the resulting files have the same bytes.
+`--dry-run` renders the files and checks the destination. Look at `result.source.commit` and `result.files` for the revision, paths, byte counts, modes and SHA-256 digests. `result.approval` says whether writing needs approval and, when it requires consent, includes `result.approval.planDigest`. Neither preview writes to `demo`, though both can fetch and cache the repository. To apply exactly the revision you inspected, replace `v1` with the full commit or pass `result.approval.planDigest` to `--approve`. If you have a local copy of that template, compare the paths and digests in its preview using the same answers. Matching digests tell you the resulting files have the same bytes.
 
 If Lando reports an unfinished template run, leave its files and journal in place and choose another empty directory. Both `--dry-run` and creation stop before asking for answers. You can still use `--describe` to list the questions and output paths. If Lando holds a saved publication for safety, keep its staging data with the journal and destination. Use [`lando doctor --section template-runs`](../subsystems/doctor-walkthrough.mdx#find-saved-template-runs) to locate the journal.
 
@@ -598,7 +601,7 @@ lando create ./starter ./site --checkpoint-for-export \
   --approve-export-file README.md --approve-export-empty-directory empty
 ```
 
-The destination must exist. The template can copy new, publicly readable root files. Templates requiring answers, rendering, or private output modes are ineligible. An empty-directory approval covers just that directory and its mode. File approval accepts root-level `README`, `LICENSE`, and `CHANGELOG` files with an optional `.md` or `.txt` extension and mode `0644`. Review each file for protected content before approving it.
+The destination must exist. The template can copy new, publicly readable root files. Templates requiring answers, rendering, or private output modes are ineligible. Install any missing required plugins separately before using checkpoint mode. An empty-directory approval covers just that directory and its mode. File approval accepts root-level `README`, `LICENSE`, and `CHANGELOG` files with an optional `.md` or `.txt` extension and mode `0644`. Review each file for protected content before approving it.
 
 Use `lando create --capture-export-checkpoint ./site --approve-export-file README.md` to save a standalone checkpoint without applying a template.
 
@@ -611,7 +614,16 @@ lando create 'https://github.com/your-team/starters.git@v1#site' demo --answer t
 ls -a demo
 ```
 
-`--yes` uses defaults for unanswered questions and approves only this run. Without `--yes`, `--trust`, or a matching saved approval, Lando shows the planned files, asks for confirmation in a terminal (defaulting to no), and saves the approval when you accept. For scripts, use `--no-interactive` and supply every required answer. Lando then reports `TemplateConsentRequiredError` unless a saved approval matches or you pass `--yes` or `--trust`. SDK consumers can import this error schema from `@lando/sdk/errors`.
+`--yes` uses defaults for unanswered questions and approves only this run. Without `--yes`, `--trust`, `--approve`, or a matching saved approval, Lando shows the planned files, asks for confirmation in a terminal (defaulting to no), and saves the approval when you accept. For scripts, use `--no-interactive` and supply every required answer. Lando never prompts with `--format=json` or `--format=yaml` either. Lando then reports `TemplateConsentRequiredError` unless a saved approval matches or you pass `--yes`, `--trust`, or `--approve`.
+
+For a reviewed plan in a script or agent, preview as JSON, read `result.approval.planDigest`, and pass that digest to `--approve` with the same template, revision, answers, and destination:
+
+```sh
+lando create 'https://github.com/your-team/starters.git@v1#site' demo --answer title=Welcome --dry-run --format=json
+lando create 'https://github.com/your-team/starters.git@v1#site' demo --answer title=Welcome --approve '<plan-digest>'
+```
+
+Replace `<plan-digest>` with the `result.approval.planDigest` value, which starts with `v1:`. Lando includes `planDigest` only when `approval.requirement` is `consent`. The digest binds the source revision, destination, and planned files, so a changed revision, answer, or destination reports `TemplateConsentRequiredError` with `reason: "plan-changed"` before writing anything. A plan that needs no approval, or needs trust, issues no digest; `--approve` then refuses with `reason: "approve-not-needed"` or `"trust-required"` instead. `--approve` never reads or saves a receipt and never falls back to `--yes`, saved approvals, or a prompt. You can combine it with `--yes` to use default answers, but a mismatch still fails. `--approve` cannot be combined with `--trust`, `--describe`, `--dry-run`, or a checkpoint flag; a malformed digest or one of those conflicts exits with code 2. A human dry-run prints the exact `--approve` line at the end of the plan.
 
 `--trust` approves without selecting defaults in an interactive session and saves approval for that exact source revision, runnable digest, destination, and file plan. To inspect or revoke saved approvals (by full receipt ID, a unique prefix of at least 8 hex characters, or all at once), run:
 
@@ -621,7 +633,17 @@ lando templates:trust --revoke <receipt-id>
 lando templates:trust --revoke-all
 ```
 
-Omit `demo` to use the template's `id` as the directory name. Lando reports `TemplateTargetError` for a nonempty directory instead of overwriting files. If a write fails partway through, check the directory for files already created before retrying.
+Lando reports `TemplateTargetError` for a nonempty directory instead of overwriting files. If a write fails partway through, the next `lando create` into that folder reports the [pending file update](#check-the-answers-and-create-the-files) instead of writing again.
+
+### Read the result in a script
+
+Every `lando create --format=json` result that describes, plans or creates files has the same shape, whatever the template source. The checkpoint operations (`--inspect-checkpoint`, `--capture-export-checkpoint` and `--export-checkpoint`) return their own results. `result.status` names the variant:
+
+- `described` (`--describe` and `lando templates:describe`): the template, its source, questions, values, steps, requirements and the approval it needs. A Git or index template also lists its declared files. It has no destination or file digests.
+- `planned` (`--dry-run` and `lando templates:validate`): the destination, answers, each file's path, action, digest, byte count and mode, the steps, and `approval`. When `approval.requirement` is `consent`, `approval.planDigest` holds the digest for `--approve`.
+- `created`: the same plan with completed steps, `consent` saying how approval was satisfied (`exempt` for bundled and local templates, `approved` for an exact `--approve` plan), and `started: false`.
+
+`result.source.kind` is `bundled`, `local`, `git` or `index`. A Git or index source adds `url`, `commit` and an optional `subdir`. When the plan writes a Landofile, `result.lando` names the app, the root Landofile and its fragments. Template errors such as `TemplateTargetError` and `TemplateConsentRequiredError` are importable from `@lando/sdk/errors`.
 
 ## Check a Git template's layout
 
@@ -639,7 +661,7 @@ questions:
     default: Home
 ```
 
-A text question may provide a different CLI spelling with `flag: page-title`. The answer is still `title` in `--answer title=Welcome`, answer files, and template expressions. If the question name or flag is reserved, use `--answer` instead.
+A text question may provide a different CLI spelling with `flag: page-title`. The answer is still `title` in `--answer title=Welcome`, answer files, and template expressions. If the question name or flag is reserved, such as `name` or `approve`, use `--answer` instead.
 
 Put `# {{ answers.title }}` in `files/README.md.tmpl`. The example creates `demo/README.md` with the heading `# Welcome`. Only `.tmpl` files render as UTF-8. They can read `answers`, `template.id`, `template.version`, `destination.name`, `destination.path` and `mode` (`new`), not your environment. Other ordinary files copy byte for byte.
 

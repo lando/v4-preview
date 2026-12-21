@@ -53,6 +53,9 @@ export interface ServiceProbeIssue {
   readonly message: string;
 }
 
+const probeArgv = (command: HealthcheckPlan["command"]): ReadonlyArray<string> =>
+  command === undefined ? [] : typeof command === "string" ? ["sh", "-c", command] : [...command];
+
 export const compileServiceProbe = (
   probe: HealthcheckPlan,
   plan?: Pick<AppPlanBase, "slug" | "networking">,
@@ -88,6 +91,7 @@ export const compileServiceProbe = (
     case "tcp": {
       const listener = serviceProbeListener(probe);
       if (listener === undefined) return Result.succeed(undefined);
+      const followUp = probeArgv(probe.command);
       return resolveListener(listener).pipe(
         Result.map(({ host, port }) => [
           CONTAINER_HELPER_ENGINE_EXECUTABLE,
@@ -98,12 +102,13 @@ export const compileServiceProbe = (
           String(port),
           "--timeout",
           timeout,
+          ...(followUp.length === 0 ? [] : ["--", ...followUp]),
         ]),
       );
     }
     case "command": {
       if (probe.command === undefined) return Result.succeed(undefined);
-      const command = typeof probe.command === "string" ? ["sh", "-c", probe.command] : [...probe.command];
+      const command = probeArgv(probe.command);
       if (probe.target === undefined) return Result.succeed(command);
       return resolveListener(probe.target).pipe(
         Result.map(({ host, port }) => [

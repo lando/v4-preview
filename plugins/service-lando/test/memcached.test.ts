@@ -73,8 +73,7 @@ describe("memcached ServiceType", () => {
     const plan = await planMemcachedService({ type: "memcached" });
 
     expect(plan.healthcheck).toEqual({
-      kind: "command",
-      command: tcpProbe(11211, 30).command,
+      kind: "tcp",
       target: { port: 11211, transport: "tcp", names: [], primary: false },
       intervalSeconds: 10,
       timeoutSeconds: 5,

@@ -233,7 +233,10 @@ export const makeStaticServiceType = (server: SupportedStaticServer): ServiceTyp
               id: "lando.env",
               config: { webroot: docRoot },
             },
-            { id: "lando.app-mount", config: { target: APP_MOUNT_TARGET, readOnly: true } },
+            {
+              id: "lando.app-mount",
+              config: { target: APP_MOUNT_TARGET, readOnly: true, documentRoot: docRoot },
+            },
           ],
         };
       }),

@@ -267,6 +267,8 @@ export type PlannedServiceDraft = {
   readonly authored: ResolvedService["authored"];
   readonly homeIntent: ServiceHomeIntent;
   readonly draft: AppFeatureServiceDraft;
+  /** A clone's own `user:`, kept apart from the inherited parent `user:`. */
+  readonly cloneLocalUser?: string;
   readonly logSources: ReadonlyArray<LogSource>;
   readonly plannedPort?: ServicePlan["plannedPort"];
   readonly dotenv?: ServicePlan["dotenv"];

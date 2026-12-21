@@ -54,6 +54,7 @@ const fixture = async (options: { readonly mixed?: boolean } = {}) => {
         provider: providerId,
         artifact: { kind: "ref", ref: "nginx:1.26-alpine" },
         environment: {},
+        processUser: { source: "image" as const },
         mounts: [],
         endpoints: [],
         routes: [],

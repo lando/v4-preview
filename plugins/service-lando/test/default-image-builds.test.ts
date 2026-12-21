@@ -37,7 +37,6 @@ const PHP = [
 const DEFAULT_IMAGE_BUILD_BUDGET: Readonly<Record<string, ReadonlyArray<string>>> = {
   apache: ["service-lando.apache:ssl-module", ...LOG_REDIRECTS], // mod_ssl, logs to stdout/stderr
   desktop: ["service-lando.desktop:packages", "service-lando.desktop:viewer", "service-lando.desktop:files"], // X stack, noVNC, launcher
-  nginx: [...LOG_REDIRECTS],
   "php:8.1": PHP,
   "php:8.2": PHP,
   "php:8.3": PHP,

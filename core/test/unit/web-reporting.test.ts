@@ -11,7 +11,7 @@ import type { StartAppResult } from "@lando/sdk/schema";
 import { PathsService } from "@lando/sdk/services";
 import { PrivateFileAccessError, PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Cause, Effect, Exit } from "effect";
-import { reportInfo, reportStart } from "../../src/cli/web-reporting";
+import { reportInfo, reportStart, webReportPrivacyAdvice } from "../../src/cli/web-reporting";
 import { CliInvocation } from "../../src/runtime/invocation-context";
 import { withProcess } from "../_support/process-runner";
 import { webReportFixture, webReportTempSkipReason } from "../_support/web-report";
@@ -135,6 +135,92 @@ test("a refused report warning names the directory and remedy, redacted, and kee
   expect(warning).toContain("[redacted]-shared");
   expect(warning).not.toContain(secret);
   expect(warning).not.toContain("report-secret-1234");
+});
+
+test("a refused report at the default cache root or web-reports appends the doctor fix sentence", async () => {
+  const ADVICE = "Or run `lando doctor --section lando-roots --fix`.";
+  for (const layout of ["cache", "reports"] as const) {
+    await using site = await webReportFixture();
+    const env = { HOME: site.root };
+    const paths = makeLandoPaths({
+      env,
+      platform: "linux",
+      sources: { user: false, env: false },
+    });
+    const cacheRoot = paths.roots.userCacheRoot;
+    const io = createBufferedRendererIO({ isTTY: false, stdoutIsTTY: false });
+    const result = { ...infoResult(), app: `privacy-${layout}` };
+    if (layout === "cache") {
+      await mkdir(cacheRoot, { recursive: true, mode: 0o700 });
+      await chmod(cacheRoot, 0o777);
+    } else {
+      await mkdir(join(cacheRoot, "web-reports"), { recursive: true, mode: 0o700 });
+      await chmod(cacheRoot, 0o700);
+      await chmod(join(cacheRoot, "web-reports"), 0o755);
+    }
+    const info = reportInfo(Effect.succeed({ result, exited: new Set<string>() }), false);
+
+    expect(
+      await site.run(
+        runReport(info.operation.pipe(Effect.provideService(PathsService, paths)), site.root, {
+          io,
+          env,
+        }),
+      ),
+    ).toBe(result);
+
+    const warning = io.stderr();
+    expect(warning).toContain(layout === "cache" ? "chmod o-w" : "chmod 700");
+    expect(warning).toContain(ADVICE);
+  }
+});
+
+test("an overridden world-writable cache root gets the manual remedy without the doctor fix sentence", async () => {
+  const ADVICE = "Or run `lando doctor --section lando-roots --fix`.";
+  await using site = await webReportFixture();
+  await mkdir(site.cache, { mode: 0o700 });
+  await chmod(site.cache, 0o777);
+  const io = createBufferedRendererIO({ isTTY: false, stdoutIsTTY: false });
+  const result = { ...infoResult(), app: "privacy-override" };
+  const info = reportInfo(Effect.succeed({ result, exited: new Set<string>() }), false);
+
+  expect(await site.run(runReport(info.operation, site.root, { io, env: { HOME: site.root } }))).toBe(result);
+
+  const warning = io.stderr();
+  expect(warning).toContain("chmod o-w");
+  expect(warning).not.toContain(ADVICE);
+});
+
+test("web-report repair advice requires the default cache root and a fixable reason", () => {
+  const cache = "/home/dev/.cache/lando";
+  const context = { cacheRoot: cache, defaultCacheRoot: cache, platform: "linux" };
+  const reports = join(cache, "web-reports");
+
+  expect(webReportPrivacyAdvice({ reason: "world-writable", path: cache }, context)).toContain(
+    "lando doctor --section lando-roots --fix",
+  );
+  expect(webReportPrivacyAdvice({ reason: "shared-group-writable", path: cache }, context)).toContain(
+    "lando doctor --section lando-roots --fix",
+  );
+  expect(webReportPrivacyAdvice({ reason: "group-unproven", path: cache }, context)).toContain(
+    "lando doctor --section lando-roots --fix",
+  );
+  expect(webReportPrivacyAdvice({ reason: "insecure-mode", path: reports }, context)).toContain(
+    "lando doctor --section lando-roots --fix",
+  );
+  for (const refusal of [
+    { reason: "foreign-owner", path: cache },
+    { reason: "symlink", path: cache },
+    { reason: "not-directory", path: cache },
+    { reason: "foreign-owner", path: reports },
+  ] as const)
+    expect(webReportPrivacyAdvice(refusal, context)).toBe("");
+  expect(
+    webReportPrivacyAdvice(
+      { reason: "world-writable", path: "/custom/cache" },
+      { cacheRoot: "/custom/cache", defaultCacheRoot: cache, platform: "linux" },
+    ),
+  ).toBe("");
 });
 
 test("a failed report update warns without the path after runtime teardown", async () => {

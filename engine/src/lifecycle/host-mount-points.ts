@@ -3,18 +3,18 @@
  *
  * A provider creates a missing container directory as the container user. Under
  * a user-namespace mapping that user is not the host user, so a directory the
- * runtime creates inside the app bind (the working directory, an exclude
- * shadow, a nested mount point) belongs to an identity neither the host user
- * nor the project user can write. The runtime cannot create the app root's
- * missing children correctly, so Lando creates them itself, as the host user,
- * before provider apply creates the service containers.
+ * runtime creates inside the app bind (the working directory, the document
+ * root, an exclude shadow, a nested mount point) belongs to an identity neither
+ * the host user nor the project user can write. The runtime cannot create the
+ * app root's missing children correctly, so Lando creates them itself, as the
+ * host user, before provider apply creates the service containers.
  *
- * Prepared are a working directory below the app mount, every directory mount
- * point below it, and a file mount point with its parent directories; a file
- * mount point is created empty. Paths map through the app bind's host source and
- * stay inside the canonical app root; `..` and a symlink that leaves the root
- * are refused, existing paths are never modified, and a bind source the CLI
- * cannot see (an accelerated or remote mount) is a no-op.
+ * Prepared are a working directory or document root below the app mount, every
+ * directory mount point below it, and a file mount point with its parent
+ * directories; a file mount point is created empty. Paths map through the app
+ * bind's host source and stay inside the canonical app root; `..` and a symlink
+ * that leaves the root are refused, existing paths are never modified, and a
+ * bind source the CLI cannot see (an accelerated or remote mount) is a no-op.
  */
 import { lstat, mkdir, realpath, stat, writeFile } from "node:fs/promises";
 import { isAbsolute, join, posix, sep } from "node:path";
@@ -27,6 +27,7 @@ import { Context, Effect, Layer } from "effect";
 export interface HostMountService {
   readonly name: string;
   readonly workingDirectory?: string | undefined;
+  readonly documentRoot?: string | undefined;
   readonly mounts: ReadonlyArray<MountPlan>;
 }
 
@@ -41,7 +42,7 @@ export interface HostMountDirectory {
   readonly segments: ReadonlyArray<string>;
   /** The host path the directory occupies. */
   readonly path: string;
-  /** The nested mount that owns the directory; absent for the working directory. */
+  /** The nested mount that owns the directory; absent for a working directory or document root. */
   readonly mount?: MountPlan;
 }
 
@@ -84,6 +85,7 @@ export const hostMountDirectories = (
     if (bind === undefined || bind.realization !== "passthrough" || !isAbsolute(bind.source)) continue;
     const candidates: ReadonlyArray<{ readonly target: string; readonly mount?: MountPlan }> = [
       ...(service.workingDirectory === undefined ? [] : [{ target: service.workingDirectory }]),
+      ...(service.documentRoot === undefined ? [] : [{ target: service.documentRoot }]),
       ...service.mounts.map((mount) => ({ target: mount.target, mount })),
     ];
     for (const candidate of candidates) {

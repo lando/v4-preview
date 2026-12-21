@@ -970,6 +970,7 @@ describe("collectPrompts — PHP Composer compatibility", () => {
       prompts: phpComposerPrompts,
       answers: { php: "8.5", composer: "2.7.7" },
       nonInteractive: true,
+      phpComposerCompat: true,
     });
     await expect(promise).rejects.toBeInstanceOf(RecipePromptValidationError);
     const error = await promise.catch((cause: unknown) => cause);
@@ -985,6 +986,7 @@ describe("collectPrompts — PHP Composer compatibility", () => {
       prompts: phpComposerPrompts,
       answers: { php: "8.4", composer: "2.7.7" },
       nonInteractive: true,
+      phpComposerCompat: true,
     });
     expect(answers.composer).toBe("2.7.7");
   });
@@ -994,8 +996,18 @@ describe("collectPrompts — PHP Composer compatibility", () => {
       prompts: phpComposerPrompts,
       answers: { php: "8.5", composer: "2" },
       nonInteractive: true,
+      phpComposerCompat: true,
     });
     expect(answers.composer).toBe("2");
+  });
+
+  test("without the recipe opt-in, PHP 8.5 leaves Composer 2.7.7 selectable", async () => {
+    const answers = await collectPrompts({
+      prompts: phpComposerPrompts,
+      answers: { php: "8.5", composer: "2.7.7" },
+      nonInteractive: true,
+    });
+    expect(answers).toEqual({ php: "8.5", composer: "2.7.7" });
   });
 
   test("interactive: PHP 8.5 hides Composer 2.7.7 from choices", async () => {
@@ -1003,6 +1015,7 @@ describe("collectPrompts — PHP Composer compatibility", () => {
     const answers = await collectPrompts({
       prompts: phpComposerPrompts,
       io,
+      phpComposerCompat: true,
     });
     expect(answers.php).toBe("8.5");
     expect(answers.composer).toBe("2");

@@ -131,6 +131,10 @@ export const ScenarioProps = Schema.Struct({
   ).annotate({
     description: "Injected failures for hidden scenarios using the in-memory runner.",
   }),
+  projectUserMapping: Schema.optionalKey(Schema.Literal("userns-keep-id")).annotate({
+    description:
+      "Hidden in-memory scenario provider option: realize the project user with keep-id and root-to-host bind ownership.",
+  }),
   timeout: Schema.optionalKey(
     GuideTimeout.annotate({
       description: "Scenario test timeout in milliseconds. Overrides the guide timeout.",
@@ -156,6 +160,10 @@ export const ScenarioProps = Schema.Struct({
       ),
       Schema.makeFilter((input) => input.faults === undefined || input.render === false, {
         message: "<Scenario faults> requires render={false}.",
+        toJsonSchema: () => [{}, true],
+      }),
+      Schema.makeFilter((input) => input.projectUserMapping === undefined || input.render === false, {
+        message: "<Scenario projectUserMapping> requires render={false}.",
         toJsonSchema: () => [{}, true],
       }),
     ),

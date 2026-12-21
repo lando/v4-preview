@@ -75,6 +75,10 @@ const makeMutators = (
     ledger.record({ feature, serviceName: draft.serviceName, field: "workingDirectory", value: path });
     draft.workingDirectory = path;
   },
+  setDocumentRoot: (path) => {
+    ledger.record({ feature, serviceName: draft.serviceName, field: "documentRoot", value: path });
+    draft.documentRoot = path;
+  },
 });
 export const makeAppFeatureContext = (input: {
   readonly feature: OrderedAppFeature;

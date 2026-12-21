@@ -1,145 +1,168 @@
 import { expect, test } from "bun:test";
-import { chmod, mkdtemp, rm, symlink } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { compileServiceProbe } from "@lando/container-runtime/service-probe";
+import { type HealthcheckPlan, ServiceConfig, ServiceName, landoNetworkingPlan } from "@lando/sdk/schema";
+import { Result, Schema } from "effect";
+import { serviceTypes } from "../src/index.ts";
 import { tcpProbe, tcpThenProbe } from "../src/services/_tcp-probe.ts";
+import { composeServicePlan } from "./support/compose-harness.ts";
 
-const modes = ["bash-timeout", "bash", "nc"] as const;
-const outcomes = [
-  { listening: true, trailing: false, exit: 0 },
-  { listening: true, trailing: true, exit: 0 },
-  { listening: true, trailing: true, exit: 37 },
-  { listening: false, trailing: false, exit: 1 },
-  { listening: false, trailing: true, exit: 1 },
-] as const;
+const HELPER = "/run/lando/helper/engines/lando-container-helper";
+const TARGET = { port: 43210, transport: "tcp" as const, names: [], primary: false };
+const TIMING = { intervalSeconds: 15, timeoutSeconds: 9, retries: 0 };
 
-test
-  .skipIf(process.platform === "win32")
-  .each(modes.flatMap((mode) => outcomes.map((outcome) => ({ mode, ...outcome }))))(
-  "$mode: listening=$listening trailing=$trailing exit=$exit",
-  async (input) => {
-    // Given: real tools on a restricted PATH and an ephemeral TCP listener.
-    const root = await mkdtemp(join(tmpdir(), "lando-tcp-probe-"));
-    const server = Bun.listen({
-      hostname: "127.0.0.1",
-      port: 0,
-      socket: {
-        data() {},
-        open(socket) {
-          socket.end();
-        },
-      },
-    });
-    const port = server.port;
-    if (!input.listening) server.stop(true);
-    try {
-      const tools = input.mode === "nc" ? ["nc"] : input.mode === "bash" ? ["bash"] : ["bash", "timeout"];
-      for (const tool of tools) {
-        const executable = Bun.which(tool);
-        if (executable === null) throw new Error(`Process test needs ${tool}`);
-        await symlink(executable, join(root, tool));
-      }
-      const args = ["", "two words", "$(exit 99)", "single'quote", 'double"quote'];
-      const trailing = ["/bin/sh", "-c", 'printf "<%s>\\n" "$@"; exit "$CLIENT_EXIT"', "client", ...args];
-      const probe = input.trailing ? tcpThenProbe(port, trailing, 10) : tcpProbe(port, 10);
-      const command = probe.command;
-      if (command === undefined || typeof command === "string") throw new Error("Missing argv probe");
-      // When: the generated POSIX script dials before optionally executing exact argv.
-      const child = Bun.spawn(["/bin/sh", ...command.slice(1)], {
-        env: {
-          PATH: root,
-          LANDO_PROBE_HOST: "127.0.0.1",
-          LANDO_PROBE_PORT: String(port),
-          CLIENT_EXIT: String(input.exit),
-        },
-        stdout: "pipe",
-        stderr: "pipe",
-      });
-      const [exit, stdout, stderr] = await Promise.all([
-        child.exited,
-        new Response(child.stdout).text(),
-        new Response(child.stderr).text(),
-      ]);
-      // Then: failed dials never run the client; successful dials preserve args and status.
-      expect(exit).toBe(input.exit);
-      expect(stdout).toBe(input.listening && input.trailing ? args.map((arg) => `<${arg}>\n`).join("") : "");
-      expect(stderr).toBe(
-        input.listening ? "" : `Lando's TCP probe could not connect to 127.0.0.1:${port}\n`,
-      );
-    } finally {
-      server.stop(true);
-      await rm(root, { recursive: true, force: true });
-    }
-  },
-);
-
-test.skipIf(process.platform === "win32")(
-  "reports missing dial tools without running trailing argv",
-  async () => {
-    // Given: an empty PATH and a client that would otherwise succeed.
-    const root = await mkdtemp(join(tmpdir(), "lando-tcp-no-tools-"));
-    try {
-      const probe = tcpThenProbe(1234, ["/bin/sh", "-c", "printf unexpected"], 10);
-      const command = probe.command;
-      if (command === undefined || typeof command === "string") throw new Error("Missing argv probe");
-      // When
-      const child = Bun.spawn(["/bin/sh", ...command.slice(1)], {
-        env: { PATH: root, LANDO_PROBE_HOST: "127.0.0.1", LANDO_PROBE_PORT: "1234" },
-        stdout: "pipe",
-        stderr: "pipe",
-      });
-      // Then
-      expect(await child.exited).toBe(1);
-      expect(await new Response(child.stdout).text()).toBe("");
-      expect(await new Response(child.stderr).text()).toBe(
-        "Lando's TCP probe needs bash or nc in this image\n",
-      );
-    } finally {
-      await rm(root, { recursive: true, force: true });
-    }
-  },
-);
-
-test.skipIf(process.platform === "win32")("bounds a stalled bash dial with timeout", async () => {
-  // Given: a bash stand-in that never completes its dial within the budget.
-  const root = await mkdtemp(join(tmpdir(), "lando-tcp-deadline-"));
-  try {
-    for (const tool of ["sleep", "timeout"]) {
-      const executable = Bun.which(tool);
-      if (executable === null) throw new Error(`Process test needs ${tool}`);
-      await symlink(executable, join(root, tool));
-    }
-    await Bun.write(join(root, "bash"), "#!/bin/sh\nexec sleep 30\n");
-    await chmod(join(root, "bash"), 0o755);
-    const command = tcpProbe(1234, 10).command;
-    // When: an independent test deadline guards against a broken in-container deadline.
-    const child = Bun.spawn(["/bin/sh", ...command.slice(1)], {
-      env: { PATH: root, LANDO_PROBE_HOST: "127.0.0.1", LANDO_PROBE_PORT: "1234" },
-      stdout: "pipe",
-      stderr: "pipe",
-      timeout: 4000,
-    });
-    // Then: the script itself reports the failed dial rather than being killed by the test.
-    expect(await child.exited).toBe(1);
-    expect(await new Response(child.stderr).text()).toBe(
-      "Lando's TCP probe could not connect to 127.0.0.1:1234\n",
-    );
-  } finally {
-    await rm(root, { recursive: true, force: true });
-  }
+const appPlan = (serviceName: string) => ({
+  slug: "tcp-probe",
+  networking: landoNetworkingPlan({
+    slug: "tcp-probe",
+    serviceNames: [serviceName],
+    sharedCrossAppNetwork: false,
+    perAppBridge: true,
+  }),
 });
 
-test("preserves custom timing and a declared non-loopback target", () => {
+const compiled = (probe: HealthcheckPlan, port: number, serviceName = "cache"): readonly string[] => {
+  const service = {
+    name: ServiceName.make(serviceName),
+    endpoints: [{ kind: "internal" as const, port, protocol: "tcp" as const }],
+  };
+  const command = Result.getOrThrow(compileServiceProbe(probe, appPlan(serviceName), service));
+  if (command === undefined) throw new Error("Expected compiled probe argv");
+  return command;
+};
+
+test("declares a TCP listener target and timing without a command", () => {
   // Given / When
-  const probe = tcpProbe(43210, 90, { intervalSeconds: 15, timeoutSeconds: 9, retries: 0 });
+  const probe = tcpProbe(43210, 90, TIMING);
   // Then
-  expect(probe).toMatchObject({
-    kind: "command",
-    target: { port: 43210, transport: "tcp", names: [], primary: false },
-    startPeriodSeconds: 90,
+  expect(probe).toEqual({
+    kind: "tcp",
+    target: TARGET,
     intervalSeconds: 15,
     timeoutSeconds: 9,
     retries: 0,
+    startPeriodSeconds: 90,
   });
+  expect(probe.command).toBeUndefined();
   expect(probe.user).toBeUndefined();
 });
+
+test("compiles the dial to the mounted helper on managed service DNS", () => {
+  // Given / When
+  const command = compiled(tcpProbe(9090, 10, { timeoutSeconds: 0.75 }), 9090);
+  // Then
+  expect(command).toEqual([HELPER, "probe-tcp", "--host", "cache", "--port", "9090", "--timeout", "0.75"]);
+});
+
+test("compiles a dial-then-check probe with literal follow-up argv after --", () => {
+  // Given / When
+  const probe = tcpThenProbe(27017, ["check", "--flag", "two words", "$(exit 7)"], 10);
+  // Then
+  expect(probe).toEqual({
+    ...tcpProbe(27017, 10),
+    command: ["check", "--flag", "two words", "$(exit 7)"],
+  });
+  expect(compiled(probe, 27017)).toEqual([
+    HELPER,
+    "probe-tcp",
+    "--host",
+    "cache",
+    "--port",
+    "27017",
+    "--timeout",
+    "5",
+    "--",
+    "check",
+    "--flag",
+    "two words",
+    "$(exit 7)",
+  ]);
+});
+
+test("compiles a string follow-up after the dial through sh -c", () => {
+  // Given / When
+  const command = compiled({ ...tcpProbe(80, 10), command: "test -f /ready" }, 80);
+  // Then
+  expect(command).toEqual([
+    HELPER,
+    "probe-tcp",
+    "--host",
+    "cache",
+    "--port",
+    "80",
+    "--timeout",
+    "5",
+    "--",
+    "sh",
+    "-c",
+    "test -f /ready",
+  ]);
+});
+
+const TCP_FAMILIES = new Set([
+  "adminer",
+  "apache",
+  "desktop",
+  "memcached",
+  "mongodb",
+  "nginx",
+  "php",
+  "phpmyadmin",
+  "rabbitmq",
+  "static",
+  "tomcat",
+  "valkey",
+  "varnish",
+]);
+const DIAL_THEN_CHECK = new Set(["mongodb", "rabbitmq", "desktop"]);
+
+test.each([...serviceTypes.entries()].filter(([type]) => type !== "node"))(
+  "%s contributes shell-free TCP probe exports through the helper",
+  async (type, serviceType) => {
+    // Given: a composed catalog service with its contributed probes.
+    const family = type.split(":")[0] ?? type;
+    const service = Schema.decodeUnknownSync(ServiceConfig)({
+      type,
+      home: false,
+      ...(type === "lando" || type === "compose" ? { image: "alpine:3" } : {}),
+      ...(type === "minio" ? { image: "quay.io/minio/minio:RELEASE.2025-04-22T22-12-26Z" } : {}),
+      ...(type.startsWith("varnish") ? { backend: "origin" } : {}),
+    });
+    const plan = await composeServicePlan({
+      serviceType,
+      service,
+      appRoot: "/srv/apps/tcp-probe",
+      appName: "tcp-probe",
+      serviceName: "worker",
+      metadata: { resolvedAt: "2026-12-20T00:00:00Z", source: "tcp-probe.test.ts", runtime: 4 },
+    });
+    const probes = [
+      ["healthcheck", plan.healthcheck],
+      ["readiness", plan.readiness],
+    ] as const;
+    const isTcpFamily = TCP_FAMILIES.has(family);
+    // Then: affected catalog types contribute TCP probes, not a shell wrapper.
+    if (!isTcpFamily) {
+      for (const [, probe] of probes) expect(probe?.kind).not.toBe("tcp");
+      return;
+    }
+    for (const [role, probe] of probes) {
+      if (role === "readiness" && !DIAL_THEN_CHECK.has(family) && probe === undefined) continue;
+      expect(probe?.kind, `${type} ${role}`).toBe("tcp");
+      if (probe === undefined) continue;
+      const command = Result.getOrThrow(compileServiceProbe(probe, appPlan(String(plan.name)), plan));
+      if (command === undefined) throw new Error(`Expected compiled ${type} ${role}`);
+      expect(command.slice(0, 2)).toEqual([HELPER, "probe-tcp"]);
+      const separator = command.indexOf("--");
+      const dial = separator === -1 ? command : command.slice(0, separator);
+      expect(dial).not.toContain("sh");
+      expect(dial).not.toContain("bash");
+      expect(dial).not.toContain("nc");
+      const trailing = separator === -1 ? undefined : command.slice(separator + 1);
+      if (role === "readiness" && DIAL_THEN_CHECK.has(family)) {
+        expect(trailing?.length ?? 0).toBeGreaterThan(0);
+      } else {
+        expect(trailing).toBeUndefined();
+      }
+    }
+  },
+);

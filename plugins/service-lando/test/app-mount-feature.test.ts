@@ -83,6 +83,7 @@ describe("lando.app-mount", () => {
     { readOnly: "yes" },
     { excludes: [3] },
     { includes: [3] },
+    { documentRoot: 42 },
     { unexpected: true },
     { target: "/app", realization: "passthrough" },
   ])("rejects malformed feature config %j before applying it", async (config) => {

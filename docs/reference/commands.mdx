@@ -681,7 +681,7 @@ Arguments:
 
 | Argument | Description |
 | --- | --- |
-| `destination` | New or empty output directory. An existing project can opt in with --checkpoint-for-export. |
+| `destination` | New or empty output directory. Defaults to a folder named by --name or the template ID. |
 | `template` | Bundled template ID, local directory, or Git locator with optional ref and subdirectory. |
 
 Flags:
@@ -691,11 +691,12 @@ Flags:
 | `--add` | Reserved for existing projects. Currently unsupported. |
 | `--answer` | Supply a question answer as key=value. |
 | `--answers` | Read string answers from a JSON file. |
+| `--approve` | Apply the exact plan produced by --dry-run or templates:validate, identified by its approval.planDigest. Conflicts with --trust, --describe, --dry-run, and checkpoint flags. |
 | `--approve-export-empty-directory` | Approve one empty root directory and its mode. |
 | `--approve-export-file` | Approve one reviewed root documentation file for export. |
 | `--capture-export-checkpoint` | Save approved documentation from an existing project without running a template. |
 | `--checkpoint-for-export` | Save approved entries before applying a local template. |
-| `--describe` | Show the template questions without applying it. |
+| `--describe` | Show the template's questions, steps, and required approval without planning files. |
 | `--dry-run` | Plan the output files without writing them. |
 | `--export-checkpoint` | Export the verified checkpoint under a new folder name in managed local storage. |
 | `--index-url` | Select a reviewed index at a credential-free HTTPS URL. |
@@ -1671,7 +1672,7 @@ Flags:
 
 ## `lando meta:templates:describe`
 
-Describe a bundled, local, or reviewed template and its questions.
+Describe a bundled, local, or Git template: its questions, steps, and required approval.
 
 Aliases: `lando templates:describe`
 
@@ -1679,7 +1680,7 @@ Arguments:
 
 | Argument | Description |
 | --- | --- |
-| `template` | Bundled template ID or local template directory. |
+| `template` | Bundled template ID, local directory, or Git locator with optional ref and subdirectory. |
 
 Flags:
 
@@ -1714,7 +1715,7 @@ Flags:
 
 ## `lando meta:templates:validate`
 
-Check a bundled or local template and its planned files.
+Check a bundled, local, or Git template and its planned files.
 
 Aliases: `lando templates:validate`
 
@@ -1722,8 +1723,8 @@ Arguments:
 
 | Argument | Description |
 | --- | --- |
-| `destination` | Output directory. |
-| `template` | Bundled template ID or local template directory. |
+| `destination` | New or empty output directory. Defaults to a folder named by --name or the template ID. |
+| `template` | Bundled template ID, local directory, or Git locator with optional ref and subdirectory. |
 
 Flags:
 

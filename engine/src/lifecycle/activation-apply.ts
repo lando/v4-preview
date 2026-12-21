@@ -6,6 +6,7 @@ import {
   StateStore,
 } from "@lando/sdk/services";
 import { Effect, Option } from "effect";
+import { selectProcessUserChangedWarnings } from "../operations/process-user-warning.ts";
 import { recheckProjectExposure } from "../project-approval/exposure.ts";
 import type { PreparedRuntimeProvider } from "../providers/prepared.ts";
 import { publishCommandWarnings } from "../services/command-warnings.ts";
@@ -97,6 +98,7 @@ export const applyActivation = Effect.fn("Activation.apply")(
             else yield* prepareHostMountPoints(plan);
             if (request.verifyWorkspaceMounts !== undefined) yield* request.verifyWorkspaceMounts(plan);
             yield* recheckProjectExposure(plan);
+            yield* publishCommandWarnings(selectProcessUserChangedWarnings(plan, request.previousPlan));
             const apply = request.provider.apply(plan, {
               reconcile: request.reconcile,
               ...(request.complete === undefined ? {} : { complete: request.complete }),

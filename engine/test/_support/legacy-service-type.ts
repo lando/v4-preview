@@ -107,6 +107,7 @@ export const makeLegacyServiceTypeFake = (options: MakeLegacyServiceTypeFakeOpti
         if (plan.artifact !== undefined) ctx.setArtifact(plan.artifact);
         if (plan.user !== undefined) ctx.setUser(plan.user);
         if (plan.workingDirectory !== undefined) ctx.setWorkingDirectory(plan.workingDirectory);
+        if (plan.documentRoot !== undefined) ctx.setDocumentRoot(plan.documentRoot);
         for (const [key, value] of Object.entries(plan.extensions)) ctx.addExtension(key, value);
       }),
   };

@@ -3,11 +3,11 @@ import { RequestPolicy } from "@lando/http-client/live";
 import { acquireColdConfig } from "@lando/paths";
 import { coldSettings } from "@lando/paths/config-sources";
 import { sha256Hex } from "@lando/sdk/digest";
+import { TemplateSourceError } from "@lando/sdk/errors";
 import { StateStore } from "@lando/sdk/services";
 import { Clock, Effect, Result, Schema, Stream } from "effect";
 import * as HttpClient from "effect/http/HttpClient";
 import { CliInvocation } from "../../runtime/invocation-context";
-import { TemplateSourceError } from "./files";
 
 const DEFAULT_SOURCE_INDEX_URL = "https://raw.githubusercontent.com/lando/v4-preview/main/source-index.json";
 
@@ -15,7 +15,7 @@ const IndexCache = Schema.NullOr(
   Schema.Struct({ urlHash: Schema.String, fetchedAt: Schema.Number, document: Schema.String }),
 );
 
-const indexFailure = (kind: string, message: string) =>
+const indexFailure = (kind: TemplateSourceError["kind"], message: string) =>
   new TemplateSourceError({
     kind,
     message,
@@ -26,7 +26,14 @@ const fetchIndex = Effect.fnUntraced(function* (url: string) {
   const client = HttpClient.withScope(yield* HttpClient.HttpClient);
   const response = yield* client
     .get(url, { headers: { accept: "application/json" } })
-    .pipe(Effect.provideService(RequestPolicy, { redirect: "manual" }));
+    // The 15s overall deadline in loadReviewedIndex governs; no ambient stall override.
+    .pipe(
+      Effect.provideService(RequestPolicy, {
+        redirect: "manual",
+        headersTimeoutMs: false,
+        bodyIdleTimeoutMs: false,
+      }),
+    );
   if (response.status !== 200)
     return yield* indexFailure(
       response.status === 404 ? "index-unavailable" : "index-response",

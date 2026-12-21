@@ -2,7 +2,7 @@ import { Duration, Effect, Fiber, Result, type Scope } from "effect";
 import * as HttpClient from "effect/http/HttpClient";
 import { mapFailures } from "../command-result/failure.ts";
 
-import type { LandoEvent } from "../services/index.ts";
+import type { HttpRequestTimeoutShape, LandoEvent } from "../services/index.ts";
 import { ContractFailure, bytesEqual, collectByteStream } from "./_shared.ts";
 import {
   type HttpClientFailureHarness,
@@ -30,7 +30,7 @@ export interface HttpClientCapturedInit {
  * that do not surface a policy hook skip the secret-redaction and offline
  * assertions that need it.
  */
-export interface HttpClientContractRequestPolicy {
+export interface HttpClientContractRequestPolicy extends HttpRequestTimeoutShape {
   readonly callerId?: string;
   readonly onBehalfOf?: string;
   readonly redactionTokens?: readonly string[];
@@ -103,6 +103,16 @@ export interface HttpClientContractHarness<TrustObject = unknown> {
     readonly run: (timeoutMs: number) => Effect.Effect<unknown, unknown, Scope.Scope>;
     /** True once the implementation reaped the in-flight connection (no leak). */
     readonly reaped: () => Effect.Effect<boolean>;
+    /**
+     * Run a stalled request under a stall-deadline policy: a headers deadline
+     * against a source that never sends headers, a body-idle deadline against
+     * a source whose body stalls. The implementation's own deadline, not an
+     * outer `Effect.timeout`, must settle it with an `HttpTimeoutError`
+     * transport cause for that phase whose remediation names the origin.
+     */
+    readonly runStalled: (
+      policy: HttpClientContractRequestPolicy,
+    ) => Effect.Effect<unknown, unknown, Scope.Scope>;
   };
 }
 
@@ -334,6 +344,39 @@ export const runHttpClientContract: <TrustObject>(
     );
     const reaped = yield* probe.reaped();
     yield* requireHttpClientContract(reaped, "a timed-out request reaps the in-flight connection", reaped);
+
+    for (const [phase, policy] of [
+      ["headers", { headersTimeoutMs: 10 }],
+      ["body", { bodyIdleTimeoutMs: 10 }],
+    ] as const) {
+      const stalled = yield* Effect.result(Effect.scoped(probe.runStalled(policy)));
+      yield* requireHttpClientContract(
+        Result.isFailure(stalled) && typeof httpErrorLeft(stalled.failure)._tag === "string",
+        `a ${phase} stall fails with a tagged http error at its deadline`,
+        stalled,
+      );
+      const cause = Result.isFailure(stalled)
+        ? (stalled.failure as { readonly reason?: { readonly cause?: unknown } }).reason?.cause
+        : undefined;
+      const fields =
+        cause !== null && typeof cause === "object"
+          ? (cause as {
+              readonly _tag?: unknown;
+              readonly phase?: unknown;
+              readonly remediation?: unknown;
+            })
+          : {};
+      yield* requireHttpClientContract(
+        fields._tag === "HttpTimeoutError" && fields.phase === phase,
+        `a ${phase} stall cause is an HttpTimeoutError for the ${phase} phase`,
+        cause,
+      );
+      yield* requireHttpClientContract(
+        typeof fields.remediation === "string" && /https?:\/\//u.test(fields.remediation),
+        `a ${phase} stall remediation names the origin`,
+        cause,
+      );
+    }
   }
 });
 

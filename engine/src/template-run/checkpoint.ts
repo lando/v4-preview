@@ -7,10 +7,11 @@ import {
   readCheckpointManifest,
 } from "@lando/git/checkpoint";
 import { isPathWithin } from "@lando/paths";
+import { TemplateRunStateError } from "@lando/sdk/errors";
 import type { AbsolutePath } from "@lando/sdk/schema";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect } from "effect";
-import { type Checkpoint, TemplateRunStateError, runError } from "./journal-state.ts";
+import { type Checkpoint, runError } from "./journal-state.ts";
 
 const snapshotPath = (runRoot: string) => join(runRoot, "snapshot.git");
 

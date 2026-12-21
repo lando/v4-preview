@@ -97,7 +97,7 @@ Wrong hostname? You get the proxy page (`404 · Lando proxy`) instead. See [Use 
 
 ## Serve a subdirectory
 
-Set `webroot` to a path relative to the app mount at `/app`, just as you do for nginx, Apache, and PHP services. The example uses `webroot: dist` to serve the build output directory. Inside the container, `LANDO_WEBROOT` is always the resolved absolute path, here `/app/dist`. Omit `webroot` or use `.` to serve the app root. Use an absolute value such as `webroot: /srv/site` only when you need a very specific container path outside the usual app layout; make sure that directory exists in the container. Relative paths that escape `/app`, such as `../srv`, are rejected.
+Set `webroot` to a path relative to the app mount at `/app`, just as you do for nginx, Apache, and PHP services. The example uses `webroot: dist` to serve the build output directory. Inside the container, `LANDO_WEBROOT` is always the resolved absolute path, here `/app/dist`. Omit `webroot` or use `.` to serve the app root. Use an absolute value such as `webroot: /srv/site` only when you need a very specific container path outside the usual app layout; make sure that directory exists in the container. If a webroot below the app mount doesn't exist yet, Lando creates it before the service starts, owned by you. Relative paths that escape `/app`, such as `../srv`, are rejected.
 
 ## Serve with Caddy
 

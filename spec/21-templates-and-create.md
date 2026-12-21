@@ -43,12 +43,14 @@ The private `@lando/scaffold` package owns the pure parts shared by recipes and 
 | `meta:templates:validate` | `templates:validate` | Resolve, compile, and plan a template read-only and report issues |
 | `meta:templates:trust` | `templates:trust` | List and revoke (`--revoke <id-or-prefix>`, `--revoke-all`) stored template consents; native CLI only (§23.11) |
 
-`apps:create` creates a new project by default. `--add` applies the template to the project that contains the current directory: the nearest ancestor holding a Landofile, else the current directory. In `--add` mode `<destination>` is a path inside that project.
+`apps:create` creates a new project by default. With a `<template>` and no `<destination>`, the destination is `./<id>`, named by the template id, for every source; with `--name <name>` it is `./<name>`; `.` names the current directory. With no `<template>`, an interactive invocation picks the template and then asks for the destination. `--checkpoint-for-export` requires an explicit `<destination>`. `--add` applies the template to the project that contains the current directory: the nearest ancestor holding a Landofile, else the current directory. In `--add` mode `<destination>` is a path inside that project.
 
-`apps:create` flags: `--add`, `--name`, repeated `--answer key=value`, `--answers <file>`, one flag per question (§23.5), `--yes`/`-y`, `--trust`, `--no-interactive`, `--interactive`, `--describe`, `--dry-run`, `--no-start`, `--abort`, `--keep-failed`, `--checksum`, and `--index-url`.
+`apps:create` flags: `--add`, `--name`, repeated `--answer key=value`, `--answers <file>`, one flag per question (§23.5), `--yes`/`-y`, `--approve <plan-digest>`, `--trust`, `--no-interactive`, `--interactive`, `--describe`, `--dry-run`, `--no-start`, `--abort`, `--keep-failed`, `--checksum`, and `--index-url`.
 
 - With no `<template>`, an interactive invocation presents a picker over `meta:templates:list`. A non-interactive invocation fails with `InteractionRequiredError` naming `lando templates`.
 - `--describe` prints the `meta:templates:describe` result for the resolved template and exits. `--dry-run` resolves answers and prints the plan (§23.12) and writes nothing.
+- `--approve <plan-digest>` applies the exact plan a prior `--dry-run` or `meta:templates:validate` reported under `approval.planDigest` (§23.11, §23.13). It recomputes the plan and compares the digest before reading receipts, prompting, or publishing. An exact match reports `consent: "approved"` without reading or writing the receipt store. A well-formed mismatch, including against a plan that issues no digest, fails `TemplateConsentRequiredError` with `reason: "plan-changed"` without echoing either digest and without falling through to saved approvals, `--yes`, or a prompt. `--yes` MAY accompany `--approve` to select default answers; it never overrides a mismatch. A malformed digest fails `CommandInputValidationError` (`field: "approve"`, `reason: "invalid"`); `--approve` combined with `--trust`, `--describe`, `--dry-run`, or any checkpoint flag fails the same error with `reason: "conflict"`. Both are checked before acquisition. `--add` keeps its existing `TemplateTargetError`.
+- A template question named `approve`, or one whose declared flag is `approve`, receives no per-question flag and is answered through `--answer approve=…` (§23.5).
 - `--no-start` skips every step from the first `app:start` command step onward and reports them as skipped.
 - `init` and `create` are reserved tooling names (§8.1.2). There is no `add` command.
 - `apps:create` declares bootstrap `plugins`. Resolution, questions, planning, and consent MUST NOT contact a provider. Execution builds the scratch or app tier only when the plan contains a step that needs one, so a files-only template works before `lando setup`. A plan that needs a runtime MUST verify one is available before anything is written.
@@ -268,18 +270,20 @@ Trust reasons mark what reaches past a throwaway container holding a new directo
 
 `--yes` alone is one-time consent for a plan with no trust reasons (with or without a terminal): it never reads or writes the receipt store and reports `consent: "yes"`, even if a matching receipt exists or the store is unavailable. A plan with any trust reason requires `--trust`, a stored consent, or an accepted terminal prompt; otherwise it fails with `TemplateConsentRequiredError` listing the reasons before anything is written. `--trust` (alone or combined with `--yes`) stores the consent receipt exactly as an accepted prompt does, and re-approving with `--trust` repairs any stored entry whose fields drifted for the same receipt ID. Over MCP the equivalent inputs are `yes` and `trust`, and an accepted elicitation MAY stand in for `trust` (§10.14). Consents live in Lando's user configuration, never in the project, and `meta:templates:trust` (native CLI only, optional `--revoke <id-or-prefix>` accepting a full ID or unique 8+ character lowercase hex prefix, or `--revoke-all`, mutually exclusive, returning `{ receipts, revoked?, revokedId?, revokedCount? }`) lists and revokes them.
 
+**Exact-plan approval.** A `planned` result whose `approval.requirement` is `consent` carries `approval.planDigest`: `v1:` followed by 64 lowercase hexadecimal characters, the SHA-256 of canonical JSON `["lando-template-approval", 1, binding]`. The binding holds the source kind (`git` or `index`), the consent source identity, target, and action set from `TemplateConsentScope`, and the planned files sorted by path with each file's `path`, `action`, `effective mode`, `digest`, and `byteLength`. It excludes the presentation envelope, answers, instance, and receipt ID. Planned results with `requirement` `exempt` or `trust`, described results, refusals, and created results carry no plan digest; a trust-required or unresolved plan issues none because a digest proves plan equality, not a human trust decision. `--approve <plan-digest>` compares the supplied value with the recomputed plan's digest before any receipt lookup, `--yes` fast path, or prompt. An exact match reports `consent: "approved"` and publishes the recomputed plan under the existing destination recheck without opening the receipt store. A well-formed mismatch fails `TemplateConsentRequiredError` with `reason: "plan-changed"` and no trust reasons, without echoing either digest and without falling through to saved approvals, `--yes`, or a prompt. When the recomputed plan issues no digest, `--approve` still refuses and the reason names what that plan needs: `approve-not-needed` for an exempt plan, or `trust-required` with its trust reasons. A malformed digest is a `CommandInputValidationError` (`field: "approve"`, `reason: "invalid"`), and combining `--approve` with `--trust`, `--describe`, `--dry-run`, or any checkpoint flag is the same error with `reason: "conflict"`; both fail before acquisition. `--approve` never reads or writes a receipt.
+
 ### 23.12 Run lifecycle
 
-`apps:create` runs these phases in order. Phases one through seven are read-only and provider-free.
+`apps:create` runs these phases in order. Phases one through seven are read-only and provider-free. `--describe` stops after phase two and reports the `requires` result without enforcing it. It reads no answers file and resolves no destination.
 
 1. Resolve the locator and acquire the source in one source session.
 2. Compile the manifest with its parent and required templates.
 3. Check `requires.lando`.
 4. Resolve the mode, destination, and instance and inspect unfinished-run state. Mutating runs recheck the journal and inputs under the canonical app mutation lock before changing the destination.
-5. Resolve answers and values.
-6. Build the `TemplatePlan`: the resolved step list, file inventory with digests, merges, the Lando part preview, environments, and consent items. Output that only an upstream generator can produce is reported as unknown. `--dry-run` stops after this phase, failing first when a `requires.plugins` entry is missing (phase 7). `--describe` reports the compiled declarations after phase 2 and plans nothing (§23.2).
-7. Evaluate `detect`, `conflicts`, and `checks`, detect missing `requires.plugins`, validate policy, and report statically known conflicts.
-8. Obtain consent.
+5. Resolve answers and values, and select the templates that apply: a required template whose `detect` is true is skipped, and a `conflicts` entry that is selected or detected fails with `TemplateRequirementError`. Selection decides which questions and steps exist, so it precedes planning and also applies to `--dry-run`.
+6. Build the `TemplatePlan`: the resolved step list, file inventory with digests, merges, the Lando part preview, environments, and consent items. Compute the plan digest once from the consent scope and planned files after the consent requirement is known (§23.11). Output that only an upstream generator can produce is reported as unknown. `--dry-run` stops after this phase, failing first when a `requires.plugins` entry is missing (phase 7). `--describe` reports the compiled declarations after phase 2 and plans nothing (§23.2).
+7. Evaluate `checks`, detect missing `requires.plugins`, validate policy, and report statically known conflicts. `meta:templates:validate` continues through this phase and returns the same planned result as `--dry-run`.
+8. Obtain consent. `--approve` compares the supplied plan digest first, before saved approvals, `--yes`, or prompting.
 9. Install missing required plugins after their trust prompts (§23.10).
 10. Verify the runtime when a step needs one.
 11. Execute the steps.
@@ -313,7 +317,15 @@ One run at a time is allowed per destination, serialized by the app mutation loc
 
 ### 23.13 Results, events, and machine use
 
-`CreateResult` reports the template identity and source kind, mode, destination, instance, app name, nonsecret answers, files created, replaced, and merged, the Lando root and fragments with their `included` state, each step's `id`, `kind`, and status (`completed`, `skipped`, `failed`, or `rolled-back`) with an exit code where one was observed, whether the app started and its URLs, messages, how consent was satisfied, and `notRestored`. It never contains secrets or file contents.
+`CreateResult` (`@lando/sdk/schema`) is one union for every template source, discriminated by `status`:
+
+- `described` (`--describe`, `meta:templates:describe`): template identity, source provenance, target, the parent template it extends, questions with their addresses and effective flags, values, steps, checks, requirements, Lando compatibility, and the approval the source needs. A Git or index description always lists its declared output paths and actions; a bundled or local description never does, because its files depend on the answers. It carries no destination, mode, digests, or consent outcome.
+- `planned` (`--dry-run`, `meta:templates:validate`): template identity and source provenance, mode, destination, instance, nonsecret answers, each file's path, action (`copy`, `render`, or `merge`), digest, byte length, effective mode, and whether it replaced an earlier output of the same run, messages, the Lando block (app name, root, and fragments with their `included` state), each step's `id`, `kind`, and status (`planned` or `skipped`), and `approval`. When `approval.requirement` is `consent`, `approval.planDigest` is its exact-plan `--approve` digest; no other planned result carries one.
+- `created`: the planned fields with step status `completed` or `skipped`, `consent` (how approval was satisfied: `exempt`, `stored`, `yes`, `approved`, `trust`, `trust-once`, or `review`), and whether the app started.
+
+`approval` states what a run would need (`exempt`, `consent`, or `trust`, with trust reasons and items). `trust` means one-time `--yes` is not enough: an explicit trust decision (`--trust`, a matching saved approval, or an accepted terminal review) is required. It is computed without reading saved approvals or prompting. A planned `consent` approval also carries `planDigest` when the plan issues one (§23.11). `consent` records how a completed run was actually authorized; `approved` means the supplied `--approve` plan digest matched the recomputed plan. Source provenance is `bundled`, `local`, or a `git` or `index` source with its credential-free URL, resolved commit, and optional subdirectory.
+
+The result never contains secrets or file contents. Failed and rolled-back step statuses, exit codes, app URLs, a started app, and `notRestored` join the union, additively, when general step execution, starting the app, and managed restoration ship. Template errors (`TemplateSourceError`, `TemplateTargetError`, `TemplateConsentRequiredError`, `TemplateManifestError`, `TemplatePolicyError`, and the others) are published from `@lando/sdk/errors`.
 
 The Template lifecycle scope (§3.5) publishes `pre-template-acquire`, `post-template-acquire`, `pre-template-run`, `post-template-run`, `template-step-start`, `template-step-complete`, `template-step-fail`, `template-step-rollback`, `pre-template-rollback`, and `post-template-rollback`. Step output streams through the unified sink with canonical redaction (§3.7, §8.2), on stderr in human formats.
 
@@ -356,17 +368,17 @@ The snapshot integration must stage ignored paths in Lando’s own write and mer
 
 | `_tag` | Boundary |
 |---|---|
-| `TemplateSourceError` | Locator invalid, source acquisition failed, nested reference unpinned, or `index-mismatch`; `kind` names the cause |
+| `TemplateSourceError` | Locator invalid, source acquisition failed (including opening the source-store session), reviewed index unavailable or missing the name, nested reference unpinned, or `index-mismatch`; `kind` names the cause |
 | `TemplateManifestError` | Manifest missing, unparseable, or invalid, including inheritance and step-order violations; carries `issues` |
 | `TemplateRequirementError` | `requires`, `conflicts`, or `checks` not satisfied |
 | `TemplateTargetError` | Destination or mode does not match `target` |
 | `TemplatePolicyError` | Host code in the Lando part, a refused output path, or an unsafe secret file |
-| `TemplateConsentRequiredError` | Consent or trust missing; carries the trust reasons |
+| `TemplateConsentRequiredError` | Consent or trust missing, or `--approve` supplied a digest that does not match the recomputed plan (`reason: "plan-changed"`) or was used on a plan that issues no digest (`approve-not-needed`, `trust-required`); carries the trust reasons and never echoes a digest |
 | `TemplateConflictError` | A file or generated fragment path conflicts, or a merge value already exists |
 | `TemplateStepError` | A step failed; carries step `id`, `kind`, observed exit code, and `rolledBack` |
 | `TemplateRunStateError` | An unfinished run blocks this invocation, or the run lock is held |
 
-Interaction (§8.10), source-store (§12.8), recipe (§8.8), execution (§22.11), provider (§5.7), host-approval (§7.9), and plugin install and trust (§9.6) errors pass through unchanged. Cancellation is Effect interruption and follows the failure rule in §23.12.
+A failure to acquire a template source never passes through: every source-store (§12.8) acquisition failure, including session setup, becomes `TemplateSourceError` with a public `kind`. A reviewed-index document that cannot be decoded is `SourceIndexDecodeError` (`kind` `invalid-json`, `invalid-index`, or `duplicate-name`, with `issues`). Interaction (§8.10), state-store, recipe (§8.8), execution (§22.11), provider (§5.7), host-approval (§7.9), and plugin install and trust (§9.6) errors pass through unchanged. Cancellation is Effect interruption and follows the failure rule in §23.12.
 
 ### 23.17 Non-goals
 

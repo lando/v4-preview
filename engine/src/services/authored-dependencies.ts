@@ -1,6 +1,15 @@
 import { type ServiceConfig, ServiceName, type ServicePlan } from "@lando/sdk/schema";
+import type { PreFinalizationServicePlan } from "./draft.ts";
 
-export const applyAuthoredDependencies = (servicePlan: ServicePlan, service: ServiceConfig): ServicePlan => {
+export function applyAuthoredDependencies(servicePlan: ServicePlan, service: ServiceConfig): ServicePlan;
+export function applyAuthoredDependencies(
+  servicePlan: PreFinalizationServicePlan,
+  service: ServiceConfig,
+): PreFinalizationServicePlan;
+export function applyAuthoredDependencies(
+  servicePlan: PreFinalizationServicePlan,
+  service: ServiceConfig,
+): PreFinalizationServicePlan {
   const authoredDependencies = new Map(
     (service.depends_on ?? []).map((dependency) => [
       dependency.service,
@@ -25,4 +34,4 @@ export const applyAuthoredDependencies = (servicePlan: ServicePlan, service: Ser
         .map(([, dependency]) => dependency),
     ],
   };
-};
+}

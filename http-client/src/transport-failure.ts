@@ -1,5 +1,6 @@
 import {
   type DownloadFetchError,
+  HttpTimeoutError,
   HttpTrustError,
   type HttpTrustErrorKind,
   RedirectError,
@@ -22,6 +23,7 @@ export const transportReason = (
   readonly reason: Exclude<TransportFailureReason, "trust" | "redirect">;
   readonly transportCode: string | undefined;
 } => {
+  if (Schema.is(HttpTimeoutError)(cause)) return { reason: "timeout", transportCode: undefined };
   const code =
     cause instanceof Error && "code" in cause && typeof cause.code === "string" ? cause.code : undefined;
   switch (code) {

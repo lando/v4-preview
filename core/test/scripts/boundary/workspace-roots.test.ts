@@ -22,6 +22,7 @@ const NARROW_BY_DESIGN: ReadonlyMap<string, readonly string[]> = new Map([
     [
       "core/src/cli/commands",
       "core/src/cli/command-specs",
+      "core/src/cli/templates",
       "core/src/app",
       "engine/src/operations",
       "engine/src/services",

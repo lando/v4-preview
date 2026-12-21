@@ -54,7 +54,10 @@ const appliedPlanStateRoot = AbsolutePath.make("/lando-scenario-provider-state")
  * plane, and applied plans go through the same applied-state store real providers persist to,
  * so later commands read the encoded, hook-free record rather than the object that was applied.
  */
-export const makeScenarioProvider = (faults: ScenarioProps["faults"] = []) => {
+export const makeScenarioProvider = (
+  faults: ScenarioProps["faults"] = [],
+  projectUserMapping?: ScenarioProps["projectUserMapping"],
+) => {
   const testProvider = makeTestRuntimeProvider({
     // Default-layer scenarios must carry the same provable volume labels a real provider stamps,
     // with the instance label equal to the double's own generation.
@@ -118,6 +121,9 @@ export const makeScenarioProvider = (faults: ScenarioProps["faults"] = []) => {
     capabilities: {
       ...testProvider.capabilities,
       artifactBuild: true,
+      ...(projectUserMapping === undefined
+        ? {}
+        : { projectUserMapping, bindOwnership: "root-is-host-user" as const }),
       composeKnobs: {
         supported: [
           ...(testProvider.capabilities.composeKnobs?.supported ?? []),

@@ -38,6 +38,13 @@ const ALLOWED_WRITE_MASKS: readonly WriteMaskAllowlistEntry[] = [
     reason: "The shared write-access proof itself tests the group-write bit.",
   },
   {
+    file: "engine/src/host/root-privacy-repair.ts",
+    expression:
+      'target.policy === "0700" ? (verifiedBits & 0o7777) === 0o700 : (verifiedBits & 0o022) === 0;',
+    reason:
+      "Verifies the exact mode just written by fchmod in the descriptor-bound repair; not a refusal verdict.",
+  },
+  {
     file: "engine/src/template-run/linux-managed-export.ts",
     expression: "if (!info.isDirectory() || info.uid !== 0 || (info.mode & 0o022) !== 0) return false;",
     reason:

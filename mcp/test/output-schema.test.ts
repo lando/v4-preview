@@ -257,6 +257,26 @@ test.each(fixtures)(
   },
 );
 
+test("omits shared output descriptions while preserving its shape and command annotations", () => {
+  const result = Schema.Struct({
+    output: Schema.String.annotate({ description: "Command-specific output." }),
+  });
+  const { properties } = Schema.decodeUnknownSync(Schema.Struct({ properties: Schema.JsonObject }))(
+    toolOutputSchema(result),
+  );
+  expect(properties.output).toEqual({
+    type: "object",
+    properties: {
+      chunks: { type: "array", items: { type: "object" } },
+      truncated: { type: "boolean" },
+    },
+    required: ["chunks", "truncated"],
+  });
+  expect(properties.result).toMatchObject({
+    properties: { output: { type: "string", description: "Command-specific output." } },
+  });
+});
+
 test("preserves result union shape and only names exact public subtrees", () => {
   // Given
   const projected = toolOutputSchema(StartAppResult);

@@ -100,11 +100,9 @@ export const cases: readonly GuideCase[] = [
           );
         const preview = yield* run("create", "mean", starter, "--yes", "--dry-run");
         expect(preview).toMatchObject({
-          id: "mean",
-          source: "bundled",
-          dryRun: true,
-          valid: true,
-          started: false,
+          status: "planned",
+          template: { id: "mean" },
+          source: { kind: "bundled" },
         });
         expect(preview.files).toMatchObject([
           { path: "package.json", action: "render" },
@@ -116,7 +114,12 @@ export const cases: readonly GuideCase[] = [
           await expect(lstat(starter)).rejects.toMatchObject({ code: "ENOENT" });
         });
         const created = yield* run("create", "mean", starter, "--yes");
-        expect(created).toMatchObject({ id: "mean", source: "bundled", dryRun: false, started: false });
+        expect(created).toMatchObject({
+          status: "created",
+          template: { id: "mean" },
+          source: { kind: "bundled" },
+          started: false,
+        });
         expect(created.files).toEqual(preview.files);
         yield* Effect.promise(async () => {
           expect((await readdir(starter)).sort()).toEqual([
@@ -146,7 +149,7 @@ createServer((_request, response) => response.end("Authored API")).listen(3000, 
           { env: { LANDO_PROVIDER: "disabled" } },
         );
         expect(refused.exitCode).toBe(1);
-        expect(JSON.parse(refused.stdout).error._tag).toBe("TemplateConflictError");
+        expect(JSON.parse(refused.stdout).error._tag).toBe("TemplateTargetError");
         yield* Effect.promise(async () => {
           expect((await readdir(authored)).sort()).toEqual(["package.json", "src"]);
           expect(await readFile(join(authored, "package.json"), "utf8")).toBe(manifest);

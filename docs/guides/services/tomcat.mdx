@@ -52,6 +52,8 @@ services:
     webroot: target/myapp
 ```
 
+If a webroot below the app mount doesn't exist yet, Lando creates it before the service starts, owned by you.
+
 An absolute container path works too. On catalog images, Lando mounts a ROOT context (`conf/Catalina/localhost/ROOT.xml`) read-only to serve the webroot at `/`. A custom `command:` such as `catalina.sh jpda run` still serves the same webroot. Tomcat's upstream deployment defaults stay in place; Lando does not disable other webapps or WAR deployment.
 
 With a custom `image:` or `build.context`, you own Tomcat's configuration. Lando delivers neither `server.xml` nor a ROOT context. Set your image's listener to match `port:`; that value still selects Lando's endpoint and healthcheck. With the app mount enabled, `webroot` only sets `LANDO_WEBROOT`. An explicitly authored image matching the selected catalog's exact digest-pinned reference still uses Lando's configuration. A floating upstream tag is a custom image, not the catalog pin.
