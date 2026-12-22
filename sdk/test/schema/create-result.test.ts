@@ -83,6 +83,24 @@ const planned = {
   approval: { requirement: "exempt", trustReasons: [], items: [] },
 } as const;
 
+const digest = `v1:${"c".repeat(64)}`;
+const plannedConsent = {
+  ...planned,
+  approval: {
+    requirement: "consent",
+    trustReasons: [],
+    items: [{ kind: "files" }],
+    planDigest: digest,
+  },
+} as const;
+const plannedTrust = {
+  ...planned,
+  approval: {
+    requirement: "trust",
+    trustReasons: ["host-exposure"],
+    items: [{ kind: "files" }],
+  },
+} as const;
 const created = {
   status: "created",
   ...plan,
@@ -95,7 +113,14 @@ describe("create result contract", () => {
   test.each([
     ["described", described],
     ["planned", planned],
+    ["planned consent with a plan digest", plannedConsent],
+    [
+      "planned consent without a plan digest",
+      { ...plannedConsent, approval: { ...plannedConsent.approval, planDigest: undefined } },
+    ],
+    ["planned trust", plannedTrust],
     ["created", created],
+    ["created with --approve", { ...created, consent: "approved" }],
     ["recipe-only planned", { ...planned, lando: { app: "site", root: ".lando.yml", fragments: [] } }],
     ["local described", { ...localDescribed, extends: { id: "base", source: "bundled" } }],
     ["bundled described", { ...localDescribed, source: { kind: "bundled" } }],
@@ -129,6 +154,26 @@ describe("create result contract", () => {
       { ...created, steps: [{ id: "files", kind: "files", status: "planned" }] },
     ],
     ["a created result with approval", { ...created, approval: planned.approval }],
+    [
+      "a described result with a plan digest",
+      { ...described, approval: { ...approval, planDigest: digest } },
+    ],
+    [
+      "a planned consent result with a malformed plan digest",
+      { ...plannedConsent, approval: { ...plannedConsent.approval, planDigest: "v1:abc" } },
+    ],
+    [
+      "a planned consent result with an uppercase plan digest",
+      { ...plannedConsent, approval: { ...plannedConsent.approval, planDigest: `v1:${"A".repeat(64)}` } },
+    ],
+    [
+      "a planned exempt result with a plan digest",
+      { ...planned, approval: { ...planned.approval, planDigest: digest } },
+    ],
+    [
+      "a planned trust result with a plan digest",
+      { ...plannedTrust, approval: { ...plannedTrust.approval, planDigest: digest } },
+    ],
     ["a created result that started the app", { ...created, started: true }],
     ["local provenance with a commit", { ...planned, source: { kind: "local", commit: remote.commit } }],
     ["remote provenance without a commit", { ...planned, source: { kind: "git", url: remote.url } }],

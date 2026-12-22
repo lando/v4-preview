@@ -29,14 +29,13 @@ import {
   type TemplateTargetError,
   isErrnoCode,
 } from "@lando/sdk/errors";
-import type { TemplateSource } from "@lando/sdk/schema";
+import type { TemplateProvenance, TemplateSource } from "@lando/sdk/schema";
 import { PathsService } from "@lando/sdk/services";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect, Exit, Result } from "effect";
 import { isSafePathSegment } from "../../plugins/authoring-kit/path-segment";
 import { CliInvocation } from "../../runtime/invocation-context";
 import { recipeQuestions, resolveTemplateRecipe } from "./lando-recipe";
-import { observeTemplateAcquire } from "./lifecycle";
 
 export const conflict = (path: string) =>
   new TemplateConflictError({
@@ -187,12 +186,30 @@ type InheritedAssets = {
 
 type TemplateSourceOrigin = BundledTemplate | LocalTemplate;
 
+/** One file a Git or reviewed-index template admitted: its output path is fixed and its read is hardened. */
+export interface AdmittedFile {
+  readonly path: string;
+  readonly rendered: boolean;
+  readonly read: Effect.Effect<Uint8Array, TemplatePolicyError>;
+}
+
+/** A Git or reviewed-index template, reduced at admission to literal questions and a static file list. */
+export interface RemoteTemplate {
+  readonly kind: "remote";
+  readonly provenance: Extract<TemplateProvenance, { readonly kind: "git" | "index" }>;
+  readonly source: CompiledTemplateSource;
+  readonly files: readonly AdmittedFile[];
+  readonly renderError: (error: TemplateManifestError) => TemplateManifestError;
+  readonly runnableDigest: string;
+}
+
 export type LoadedTemplate =
   | BundledTemplate
   | (LocalTemplate & {
       readonly children: ReadonlyMap<string, NestedTemplate>;
       readonly conflicts?: ReadonlyMap<string, TemplateSourceOrigin>;
-    });
+    })
+  | RemoteTemplate;
 
 const loadLocalDeclaration = Effect.fn("Template.loadDeclaration")(function* (
   requestedRoot: string,
@@ -242,8 +259,8 @@ const loadTemplateSource = Effect.fn("Template.loadSource")(function* (
     const bundled = yield* bundledTemplate(locator.name);
     if (bundled === undefined)
       return yield* new TemplateSourceError({
-        kind: "invalid-locator",
-        message: `No bundled template is named ${locator.name}.`,
+        kind: "unknown-template",
+        message: `No bundled template is named "${locator.name}".`,
         remediation: "Run lando templates to see bundled IDs or pass a local template directory.",
       });
     return bundled;
@@ -414,20 +431,18 @@ function* applicationStepIds(template: LoadedTemplate, prefix?: string): Generat
   }
 }
 
-export const loadTemplate = Effect.fn("Template.load")(
-  function* (ref: string, cwd: string, home: string) {
-    const loaded = yield* loadTemplateSource(ref, cwd, home);
-    if (loaded.kind === "bundled") return loaded;
-    const composed = yield* bindTemplateApplications(loaded, home, loaded.root, []);
-    const unique = validateStepIds([...applicationStepIds(composed)]);
-    if (Result.isFailure(unique)) return yield* unique.failure;
-    return composed;
-  },
-  (load, ref) => {
-    const locator = parseLocalSourceLocator(ref);
-    return locator ? observeTemplateAcquire(locator.kind === "bare" ? "bundled" : "local", load) : load;
-  },
-);
+export const loadTemplate = Effect.fn("Template.load")(function* (
+  ref: string,
+  cwd: string,
+  home: string,
+): Effect.fn.Return<LoadedTemplate, TemplateLoadError> {
+  const loaded = yield* loadTemplateSource(ref, cwd, home);
+  if (loaded.kind === "bundled") return loaded;
+  const composed = yield* bindTemplateApplications(loaded, home, loaded.root, []);
+  const unique = validateStepIds([...applicationStepIds(composed)]);
+  if (Result.isFailure(unique)) return yield* unique.failure;
+  return composed;
+});
 
 export const inventory = Effect.fn("Template.inventory")(function* (
   root: string,
@@ -457,7 +472,55 @@ export const inventory = Effect.fn("Template.inventory")(function* (
   return paths;
 });
 
-export const readBytes = (path: string) => io(() => readFile(path));
+const readBytes = (path: string) => io(() => readFile(path));
+
+type StepAssets =
+  | {
+      readonly kind: "authored";
+      readonly paths: readonly string[];
+      readonly read: (file: string) => Effect.Effect<Uint8Array, TemplateSourceError | TemplatePolicyError>;
+    }
+  | {
+      readonly kind: "admitted";
+      readonly files: readonly AdmittedFile[];
+      readonly renderError: RemoteTemplate["renderError"];
+    };
+
+/** The files a step reads: an authored directory, or the list a remote template admitted. */
+export const templateAssets = Effect.fnUntraced(function* (
+  owner: TemplateSourceOrigin | RemoteTemplate,
+  directory: string,
+  mergeOnly: boolean,
+): Effect.fn.Return<StepAssets, TemplateSourceError | TemplatePolicyError> {
+  switch (owner.kind) {
+    case "local": {
+      const base = join(owner.root, directory);
+      return {
+        kind: "authored",
+        paths: yield* inventory(owner.root, directory, mergeOnly),
+        read: (file) => readBytes(join(base, file)),
+      };
+    }
+    case "bundled": {
+      const entries = owner.directories.get(directory);
+      if (entries === undefined) return yield* policy(directory);
+      return {
+        kind: "authored",
+        paths: [...entries.keys()],
+        read: (file) => {
+          const stored = entries.get(file);
+          return stored === undefined
+            ? Effect.fail(policy(file))
+            : Effect.succeed(Buffer.from(stored, "base64"));
+        },
+      };
+    }
+    case "remote":
+      return { kind: "admitted", files: owner.files, renderError: owner.renderError };
+    default:
+      return owner satisfies never;
+  }
+});
 export interface Output {
   readonly path: string;
   readonly content: Uint8Array;

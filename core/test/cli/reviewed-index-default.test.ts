@@ -1,19 +1,42 @@
 import { test } from "bun:test";
 import { strict as assert } from "node:assert";
-import { access, cp, mkdir, mkdtemp, readFile, readdir, rm, rmdir, writeFile } from "node:fs/promises";
+import {
+  access,
+  cp,
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  realpath,
+  rm,
+  rmdir,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { grantTemplateConsent } from "@lando/engine/templates/consent-receipts";
+import { CaPemLoadError } from "@lando/http-client/network-trust";
+import { makeLandoPaths } from "@lando/paths";
 import { createBufferedRendererIO } from "@lando/renderer/io";
-import { StateStoreError, TemplateConsentRequiredError } from "@lando/sdk/errors";
+import { makePlainRenderer } from "@lando/renderer/runtime";
+import { canonicalJson, sha256Hex } from "@lando/sdk/digest";
+import {
+  HttpTrustError,
+  StateStoreError,
+  TemplateConsentRequiredError,
+  TemplateSourceError,
+} from "@lando/sdk/errors";
 import {
   EventService,
   InteractionService,
   type LandoEvent,
+  Renderer,
   type SelectSpec,
   type StateBucketSpec,
   StateStore,
   type StateWrite,
 } from "@lando/sdk/services";
+import { layerAt } from "@lando/state-store";
 import { type TelemetryRecord, TelemetrySinks, layer as telemetryLayer } from "@lando/telemetry/service";
 import { Effect, Layer, Schema } from "effect";
 import * as HttpClient from "effect/http/HttpClient";
@@ -70,8 +93,11 @@ test("default reviewed index admits only pinned files and preserves source prece
     const globalUrl = "https://global.fixture.invalid/index.json";
     let lastIndexUrl: string | undefined;
     let offline = false;
+    let offlineCause: unknown = new Error("synthetic-index-raw-cause");
     let indexRequests = 0;
     const client = HttpClient.make((request, url) => {
+      if (url.href.startsWith("https://fixture.invalid/missing.git"))
+        return Effect.succeed(HttpClientResponse.fromWeb(request, new Response("missing", { status: 404 })));
       if (![canonical, customUrl, globalUrl, "https://unused.fixture.invalid/index.json"].includes(url.href))
         return Effect.die(new Error("Unexpected HTTP request"));
       lastIndexUrl = url.href;
@@ -79,7 +105,7 @@ test("default reviewed index admits only pinned files and preserves source prece
       if (offline)
         return Effect.fail(
           new HttpClientError.HttpClientError({
-            reason: new HttpClientError.TransportError({ request, cause: "Fixture offline" }),
+            reason: new HttpClientError.TransportError({ request, cause: offlineCause }),
           }),
         );
       return Effect.succeed(
@@ -151,14 +177,12 @@ test("default reviewed index admits only pinned files and preserves source prece
       );
     }
     const assertConsentRefusal = (error: unknown, locator: string, destination: string) => {
-      assert.deepEqual(error, {
-        _tag: "TemplateConsentRequiredError",
-        message: "The template was not approved. No project files were written.",
-        reason: "consent-required",
-        trustReasons: [],
-        remediation: `Review with \`lando create ${locator} ${destination} --dry-run\`, then run the CLI with --yes (one-time) or --trust (save approval).`,
-      });
-      Schema.decodeUnknownSync(TemplateConsentRequiredError)(error);
+      const refusal = Schema.decodeUnknownSync(TemplateConsentRequiredError)(error);
+      assert.equal(refusal.reason, "consent-required");
+      assert.deepEqual(refusal.trustReasons, []);
+      // The remediation repeats none of the caller's inputs.
+      assert.equal(refusal.remediation.includes(locator), false);
+      assert.equal(refusal.remediation.includes(destination), false);
     };
     const directDenied = await run(1, "create", input, "direct-denied");
     assert.deepEqual(completionRecords, []);
@@ -178,21 +202,63 @@ test("default reviewed index admits only pinned files and preserves source prece
     const stagedPlugin = await run(1, "create", "plugin:fixture/static-site", "--describe");
     assert.equal(stagedPlugin.error.kind, "plugin-template-unavailable");
     assert.equal(indexRequests, 0);
-    responseStatus = 404;
-    const missing = await run(1, "create", "index:static-site", "--describe");
-    assert.equal(missing.error.kind, "index-unavailable");
-    responseStatus = 200;
+    const unreachable = JSON.parse(document);
+    unreachable.entries.push({
+      ...unreachable.entries[0],
+      name: "unreachable",
+      locator: {
+        kind: "git",
+        url: "https://fixture.invalid/missing.git",
+        commit: "1".repeat(40),
+        subdir: "site",
+      },
+    });
+    responseText = JSON.stringify(unreachable);
+    const materializeFailed = await run(1, "create", "index:unreachable", "missing-repo", "--describe");
+    responseText = document;
+    assert.equal(materializeFailed.error._tag, "TemplateSourceError");
+    assert.equal(Schema.decodeUnknownSync(TemplateSourceError)(materializeFailed.error).kind, "not-found");
+    assert.doesNotMatch(materializeFailed.error.remediation, /fixture-credential/u);
+    await assert.rejects(access(join(root, "missing-repo")), { code: "ENOENT" });
     responseText = "{";
     const malformed = await run(1, "create", "index:static-site", "--describe");
     assert.equal(malformed.error._tag, "SourceIndexDecodeError");
     assert.equal(malformed.error.kind, "invalid-json");
-    responseText = '{"schemaVersion":1,"entries":[]}';
-    const absent = await run(1, "create", "index:static-site", "--describe");
-    assert.equal(absent.error.kind, "index-missing");
+    responseText = document;
+    for (const [name, suggestion] of [
+      ["static-ste", "Did you mean index:static-site?"],
+      ["rails", "Did you mean rails?"],
+    ] as const) {
+      const absent = await run(1, "create", `index:${name}`, "--describe");
+      assert.equal(absent.error.kind, "index-missing");
+      assert.ok(absent.error.message.includes(`"${name}"`));
+      assert.ok(absent.error.remediation.includes(suggestion), absent.error.remediation);
+    }
+    // A list still offers bundled templates when the index is unusable, unless the user named that index.
+    for (const [status, text, context] of [
+      [404, document, { kind: "index-response", reason: "http-status" }],
+      [200, "{", { kind: "invalid-json" }],
+    ] as const) {
+      responseStatus = status;
+      responseText = text;
+      const degraded = await run(0, "templates");
+      const ids = degraded.result.templates.map(({ id }: { id: string }) => id);
+      assert.ok(ids.includes("hugo"));
+      assert.ok(!ids.includes("index:static-site"));
+      assert.equal(degraded.warnings.length, 1);
+      assert.equal(degraded.warnings[0].code, "LANDO_TEMPLATE_INDEX_UNAVAILABLE");
+      assert.deepEqual(degraded.warnings[0].context, context);
+    }
+    assert.equal((await run(1, "templates", "--index-url", customUrl)).error.kind, "invalid-json");
+    responseStatus = 200;
+    indexRequests = 0;
     responseText = document;
     const catalog = await run(0, "templates");
     assert.deepEqual(Object.keys(catalog.result), ["templates"]);
-    assert.equal(catalog.result.templates.filter(({ id }: { id: string }) => id === "static-site").length, 1);
+    assert.equal(
+      catalog.result.templates.filter(({ id }: { id: string }) => id === "index:static-site").length,
+      1,
+    );
     const cacheFile = join(env.LANDO_USER_CACHE_ROOT, "source-index.json");
     const firstCached = await readFile(cacheFile, "utf8");
     await Bun.sleep(5);
@@ -221,14 +287,14 @@ test("default reviewed index admits only pinned files and preserves source prece
       assert.equal(blockedExit, 0, blockedIo.stdout() + blockedIo.stderr());
       assert.equal(
         JSON.parse(blockedIo.stdout()).result.templates.filter(
-          ({ id }: { id: string }) => id === "static-site",
+          ({ id }: { id: string }) => id === "index:static-site",
         ).length,
         1,
       );
     }
     const bundled = await run(0, "create", "hugo", "--describe");
-    assert.equal(bundled.result.id, "hugo");
-    assert.equal(indexRequests, 7);
+    assert.equal(bundled.result.template.id, "hugo");
+    assert.equal(indexRequests, 4);
     const denied = await run(1, "create", "index:static-site", "denied");
     assert.deepEqual(completionRecords, []);
     assertLifecycle([acquisition, acquired]);
@@ -242,7 +308,7 @@ test("default reviewed index admits only pinned files and preserves source prece
     assert.equal(mismatch.error.kind, "index-mismatch");
     await assert.rejects(access(join(root, "mismatch")), { code: "ENOENT" });
     responseText = document;
-    const described = await run(0, "templates:describe", "static-site");
+    const described = await run(0, "templates:describe", "index:static-site");
     assert.equal(described.result.source.kind, "index");
     const applied = await run(0, "create", "index:static-site", "online", "--yes");
     assert.deepEqual(completionRecords, [
@@ -262,11 +328,43 @@ test("default reviewed index admits only pinned files and preserves source prece
     assert.equal(redirect.error.kind, "index-response");
     responseStatus = 200;
     offline = true;
-    await run(0, "create", "static-site", "offline", "--yes");
+    await run(0, "create", "index:static-site", "offline", "--yes");
     for (const file of ["README.md", "index.html", "styles.css"]) {
       const expected = await readFile(join(templateRoot, "files", file));
       assert.deepEqual(await readFile(join(root, "online", file)), expected);
       assert.deepEqual(await readFile(join(root, "offline", file)), expected);
+    }
+    // A cached copy answers quietly unless the user has something to fix, and can't say a name is missing.
+    const trustFailure = new HttpTrustError({
+      kind: "missing-custom-ca",
+      message: "Could not read /fixture/synthetic-index-ca.pem.",
+      remediation: "Inspect /fixture/synthetic-index-ca.pem.",
+      cause: new CaPemLoadError({
+        path: "/fixture/synthetic-index-ca.pem",
+        message: "Could not read the fixture CA.",
+        remediation: "Check the configured CA file.",
+      }),
+      urlOrigin: new URL(canonical).origin,
+    });
+    for (const [cause, reason, warned] of [
+      [offlineCause, "transport", []],
+      [trustFailure, "trust", ["LANDO_TEMPLATE_INDEX_UNAVAILABLE"]],
+    ] as const) {
+      offlineCause = cause;
+      const listed = await run(0, "templates");
+      assert.ok(listed.result.templates.some(({ id }: { id: string }) => id === "index:static-site"));
+      assert.deepEqual(
+        listed.warnings.map(({ code }: { code: string }) => code),
+        warned,
+      );
+      assert.doesNotMatch(JSON.stringify(listed), /synthetic-index-ca|synthetic-index-raw-cause/u);
+      if (reason === "trust")
+        assert.match(listed.warnings[0].message, /configured CA certificate could not be loaded/u);
+      const { error } = await run(1, "create", "index:newer", "--describe");
+      assert.doesNotMatch(JSON.stringify(error), /synthetic-index-ca|synthetic-index-raw-cause/u);
+      assert.equal(error.kind, "index-unavailable");
+      assert.equal(error.reason, reason);
+      assert.ok(error.message.includes('"newer"'), error.message);
     }
     offline = false;
     await writeFile(join(root, "invalid-answers.json"), '{"name":42}');
@@ -294,7 +392,7 @@ test("default reviewed index admits only pinned files and preserves source prece
       await assert.rejects(access(join(root, extraDestination)), { code: "ENOENT" });
       for (const mode of ["--dry-run", "--trust"]) {
         const precedence = await run(
-          1,
+          2,
           ...command,
           extraDestination,
           mode,
@@ -303,7 +401,7 @@ test("default reviewed index admits only pinned files and preserves source prece
           "--answers",
           "missing-answers.json",
         );
-        assert.equal(precedence.error.message, "Expected a JSON file of string answers.");
+        assert.equal(precedence.error.message, "Invalid or duplicate template answer.");
         assertLifecycle([]);
       }
       await assert.rejects(access(join(root, destination)), { code: "ENOENT" });
@@ -311,7 +409,16 @@ test("default reviewed index admits only pinned files and preserves source prece
     await assert.rejects(access(join(env.LANDO_USER_CONF_ROOT, "template-consents.json")), {
       code: "ENOENT",
     });
-    const pick = async (destination: string, approve: boolean) => {
+    // A preview reports the approval a run would need without reading saved approvals.
+    const consents = join(env.LANDO_USER_CONF_ROOT, "template-consents.json");
+    await mkdir(env.LANDO_USER_CONF_ROOT, { recursive: true });
+    await writeFile(consents, "{}", { mode: 0o000 });
+    const unreadable = await run(0, "create", "index:static-site", "unreadable-consents", "--dry-run");
+    assert.equal(unreadable.result.status, "planned");
+    assert.equal(unreadable.result.approval.requirement, "consent");
+    await rm(consents);
+    await assert.rejects(access(join(root, "unreadable-consents")), { code: "ENOENT" });
+    const pick = async (destination: string, choice: "cancel" | "trust") => {
       const io = createBufferedRendererIO();
       const prompts: string[] = [];
       const result = await Effect.runPromise(
@@ -321,11 +428,30 @@ test("default reviewed index admits only pinned files and preserves source prece
             isInteractive: Effect.succeed(true),
             select: <A extends string | number | boolean>(spec: SelectSpec<A>) =>
               Effect.sync(() => {
+                if (spec.name === "template") {
+                  const selected = spec.choices
+                    .map((item) => (typeof item === "object" ? item.value : item))
+                    .find((value) => value === "index:static-site");
+                  assert.ok(selected, "The actual reviewed index choice is offered");
+                  prompts.push("template");
+                  return selected;
+                }
+                assert.equal(spec.name, "consent");
+                assert.equal(spec.default, "cancel");
+                assert.equal(spec.message.includes("README.md"), false);
+                assert.ok(io.stderr().includes("Template approval"));
+                assert.ok(io.stderr().includes("Static website (static-site@1.0.0)"));
+                assert.ok(io.stderr().includes(join(root, destination)));
+                assert.ok(io.stderr().includes(commit));
+                assert.ok(io.stderr().includes("Files (3)"));
+                for (const file of ["README.md", "index.html", "styles.css"]) {
+                  assert.ok(io.stderr().includes(`  ${file}`));
+                }
                 const selected = spec.choices
-                  .map((choice) => (typeof choice === "object" ? choice.value : choice))
-                  .find((value) => value === "index:static-site");
-                assert.ok(selected, "The actual reviewed index choice is offered");
-                prompts.push("template");
+                  .map((item) => (typeof item === "object" ? item.value : item))
+                  .find((value) => value === choice);
+                if (selected === undefined) throw new Error("Expected consent choice");
+                prompts.push("consent");
                 return selected;
               }),
             prompt: (spec) =>
@@ -334,26 +460,9 @@ test("default reviewed index admits only pinned files and preserves source prece
                 prompts.push("destination");
                 return destination;
               }),
-            confirm: ({ message, default: defaultAnswer }) =>
-              Effect.sync(() => {
-                assert.equal(defaultAnswer, false);
-                assert.ok(message.includes("Template: Static website (static-site@1.0.0)"));
-                assert.ok(message.includes(join(root, destination)));
-                assert.ok(message.includes(commit));
-                assert.ok(message.includes("Files (3):"));
-                for (const file of ["README.md", "index.html", "styles.css"]) {
-                  assert.ok(message.includes(`  - ${file}`));
-                }
-                assert.ok(
-                  message.includes(
-                    "save approval for future runs with this exact source revision, destination, and file plan?",
-                  ),
-                );
-                prompts.push("consent");
-                return approve;
-              }),
           })),
           Effect.provideService(HttpClient.HttpClient, client),
+          Effect.provideService(Renderer, makePlainRenderer(io)),
           Effect.provide(
             makeLandoRuntime({ bootstrap: "minimal", renderer: "plain" }) as Layer.Layer<unknown, unknown>,
           ),
@@ -364,18 +473,18 @@ test("default reviewed index admits only pinned files and preserves source prece
       assert.deepEqual(prompts, ["template", "destination", "consent"], JSON.stringify(result));
       return result;
     };
-    const declined = await pick("picker-denied", false);
+    const declined = await pick("picker-denied", "cancel");
     assert.equal(declined._tag, "Failure");
-    assert.equal((declined.failure as { _tag: string })._tag, "TemplateConsentRequiredError");
-    assert.ok(
-      (declined.failure as { remediation: string }).remediation.includes(join(root, "picker-denied")),
-    );
+    const refusal = Schema.decodeUnknownSync(TemplateConsentRequiredError)(declined.failure);
+    assert.equal(refusal.reason, "declined");
+    assert.equal(refusal.remediation.includes("picker-denied"), false);
     await assert.rejects(access(join(root, "picker-denied")), { code: "ENOENT" });
     assert.deepEqual((await run(0, "templates:trust")).result.receipts, []);
-    const accepted = await pick("picker-approved", true);
+    const accepted = await pick("picker-approved", "trust");
     assert.equal(accepted._tag, "Success");
     assert.ok("status" in accepted.success && accepted.success.status === "created");
     assert.equal(accepted.success.source.kind, "index");
+    assert.equal(accepted.success.consent, "trust");
     for (const file of ["README.md", "index.html", "styles.css"])
       assert.deepEqual(
         await readFile(join(root, "picker-approved", file)),
@@ -384,9 +493,13 @@ test("default reviewed index admits only pinned files and preserves source prece
 
     const { receipts } = (await run(0, "templates:trust")).result;
     assert.equal(receipts.length, 1);
+    assert.equal(receipts[0].kind, "files-only-source");
+    assert.equal(receipts[0].provenance, "index");
     assert.equal(receipts[0].locator, `${row.entries[0].locator.url}#${row.entries[0].locator.subdir}`);
     assert.equal(receipts[0].revision, commit);
-    assert.equal(receipts[0].destination, join(root, "picker-approved"));
+    assert.equal(receipts[0].mode, "new");
+    assert.equal("destination" in receipts[0], false);
+    assert.match(receipts[0].sourceFilesDigest, /^[a-f0-9]{64}$/);
     assert.equal(receipts[0].runnableDigest, row.entries[0].runnableDigest);
     await rm(join(root, "picker-approved"), { recursive: true });
 
@@ -548,18 +661,10 @@ test("default reviewed index admits only pinned files and preserves source prece
     await rm(join(root, "one-time"), { recursive: true });
     await rm(join(root, "failed-publication"), { recursive: true });
 
-    // Listing exposes a shadow while winning bundled creation never requests an index.
-    const shadow = JSON.parse(document);
-    shadow.entries[0].name = "hugo";
-    responseText = JSON.stringify(shadow);
-    const listing = await run(0, "templates");
-    assert.deepEqual(listing.result.shadowed, ["hugo"]);
-    const beforeBundled = indexRequests;
-    await run(0, "create", "hugo", "--describe");
-    assert.equal(indexRequests, beforeBundled);
-    assert.equal((await run(0, "create", "index:hugo", "--describe")).result.source.kind, "index");
+    // The receipt saved above is for the direct Git source, so the same revision from the index still asks.
+    const viaIndex = await run(1, "create", "index:static-site", "index-unapproved");
+    assert.equal(viaIndex.error.reason, "consent-required");
 
-    responseText = document;
     await Bun.write(join(root, ".lando.yml"), `sources:\n  indexUrl: ${customUrl}\n`);
     await run(0, "create", "index:static-site", "--describe");
     assert.equal(lastIndexUrl, canonical);
@@ -599,6 +704,192 @@ test("default reviewed index admits only pinned files and preserves source prece
       "index-url",
     );
     assert.equal(indexRequests, beforeInvalid);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+}, 120_000);
+
+// The receipt ID derivation restated without Lando's helpers:
+// SHA-256 of key-sorted compact JSON of ["lando-template-consent", 2, evidence].
+const sortedJson = (value: unknown): string => {
+  if (Array.isArray(value)) return `[${value.map(sortedJson).join(",")}]`;
+  if (value !== null && typeof value === "object")
+    return `{${Object.keys(value)
+      .sort()
+      .map((key) => `${JSON.stringify(key)}:${sortedJson((value as Record<string, unknown>)[key])}`)
+      .join(",")}}`;
+  return JSON.stringify(value);
+};
+const frozenReceiptId = (evidence: object) => sha256Hex(sortedJson(["lando-template-consent", 2, evidence]));
+
+test("writes and replays a v2 source receipt, while a v1 file does not authorize", async () => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), "lando-replay-index-")));
+  try {
+    const source = join(root, "source");
+    const templateRoot = join(source, "starters/static-site");
+    await mkdir(join(source, "starters"), { recursive: true });
+    await cp(new URL("../../../starters/static-site/", import.meta.url), templateRoot, { recursive: true });
+    const git = (...args: string[]) => {
+      const result = Bun.spawnSync(["git", "-c", "core.hooksPath=/dev/null", ...args], {
+        cwd: source,
+        env: {
+          PATH: process.env.PATH,
+          HOME: root,
+          GIT_CONFIG_NOSYSTEM: "1",
+          GIT_CONFIG_GLOBAL: join(root, "missing.gitconfig"),
+          GIT_TERMINAL_PROMPT: "0",
+          GIT_AUTHOR_NAME: "Fixture",
+          GIT_AUTHOR_EMAIL: "fixture@example.invalid",
+          GIT_COMMITTER_NAME: "Fixture",
+          GIT_COMMITTER_EMAIL: "fixture@example.invalid",
+          GIT_AUTHOR_DATE: "2000-01-01T00:00:00+0000",
+          GIT_COMMITTER_DATE: "2000-01-01T00:00:00+0000",
+        },
+      });
+      assert.equal(result.exitCode, 0, result.stderr.toString());
+      return result.stdout.toString().trim();
+    };
+    git("init", "-q", "-b", "main");
+    git("add", ".");
+    git("commit", "-qm", "Fixture");
+    const commit = git("rev-parse", "HEAD");
+    assert.equal(commit, "6415522a042a9208fdd2cd0592db79b9a6f76ef4");
+
+    const url = Bun.pathToFileURL(source).href;
+    const row = JSON.parse(await readFile(new URL("../../../source-index.json", import.meta.url), "utf8"));
+    row.entries[0].locator.commit = commit;
+    const locator = `${row.entries[0].locator.url}#starters/static-site`;
+    const document = JSON.stringify(row);
+    const env = {
+      PATH: process.env.PATH,
+      LANDO_PROVIDER: "no-such-provider",
+      LANDO_USER_CONF_ROOT: join(root, "conf"),
+      LANDO_USER_CACHE_ROOT: join(root, "cache"),
+      LANDO_USER_DATA_ROOT: join(root, "data"),
+    };
+    const customUrl = "https://fixture.invalid/index.json";
+    const client = HttpClient.make((request, url) => {
+      if (![canonical, customUrl].includes(url.href)) return Effect.die(new Error("Unexpected HTTP request"));
+      return Effect.succeed(HttpClientResponse.fromWeb(request, new Response(document, { status: 200 })));
+    });
+    const run = async (code: number, ...argv: string[]) => {
+      const io = createBufferedRendererIO({ stdin: "" });
+      let exit = 0;
+      await runCli({
+        argv: [...argv, "--format=json"],
+        rootUrl: new URL("../../bin/lando.ts", import.meta.url).href,
+        context: {
+          cwd: root,
+          env,
+          io,
+          serviceLayers: [Layer.succeed(HttpClient.HttpClient, client)],
+          setExitCode: (value) => {
+            exit = value;
+          },
+        },
+      });
+      assert.equal(exit, code, io.stdout() + io.stderr());
+      return JSON.parse(io.stdout());
+    };
+    const paths = makeLandoPaths({
+      userConfRoot: env.LANDO_USER_CONF_ROOT,
+      userCacheRoot: env.LANDO_USER_CACHE_ROOT,
+      userDataRoot: env.LANDO_USER_DATA_ROOT,
+    });
+    const sourceFiles = await Promise.all(
+      ["README.md", "index.html", "styles.css"].map(async (path) => ({
+        path,
+        action: "copy" as const,
+        digest: sha256Hex(await readFile(join(templateRoot, "files", path))),
+      })),
+    );
+    const evidence = {
+      kind: "files-only-source" as const,
+      provenance: "index" as const,
+      locator,
+      revision: commit,
+      runnableDigest: "dc6843346cfb77fe677e19af55e1384e51213cdb930703eb44c429ccaa6b7e9b",
+      sourceFilesDigest: sha256Hex(
+        canonicalJson([
+          "lando-template-source-files",
+          1,
+          [...sourceFiles].sort((left, right) => (left.path < right.path ? -1 : 1)),
+        ]),
+      ),
+      mode: "new" as const,
+    };
+    const expectedReceipt = { id: frozenReceiptId(evidence), ...evidence };
+    await run(0, "create", `${url}@${commit}#starters/static-site`, "--describe");
+
+    const trusted = await run(
+      0,
+      "create",
+      "index:static-site",
+      "trusted-site",
+      "--trust",
+      "--no-interactive",
+    );
+    assert.equal(trusted.result.consent, "trust");
+    assert.deepEqual((await run(0, "templates:trust")).result.receipts, [expectedReceipt]);
+    await rm(join(root, "trusted-site"), { recursive: true });
+
+    // A saved source receipt covers any new destination at the same source revision.
+    const replay = await run(0, "create", "index:static-site", "replay-site", "--no-interactive");
+    assert.equal(replay.result.consent, "stored");
+    assert.equal(replay.result.source.kind, "index");
+    for (const file of ["README.md", "index.html", "styles.css"]) {
+      assert.deepEqual(
+        await readFile(join(root, "replay-site", file)),
+        await readFile(join(templateRoot, "files", file)),
+      );
+    }
+    const another = await run(0, "create", "index:static-site", "another-site", "--no-interactive");
+    assert.equal(another.result.consent, "stored");
+
+    // A receipt granted directly through the engine writer replays through the CLI reader.
+    await run(0, "templates:trust", "--revoke-all");
+    await Effect.runPromise(grantTemplateConsent(evidence).pipe(Effect.provide(layerAt(paths.roots))));
+    assert.deepEqual((await run(0, "templates:trust")).result.receipts, [expectedReceipt]);
+    const granted = await run(0, "create", "index:static-site", "granted-site", "--no-interactive");
+    assert.equal(granted.result.consent, "stored");
+
+    // A v1 receipt file authorizes nothing, stays untouched by listing or --revoke-all, and is rewritten by the next grant.
+    const receiptFile = join(env.LANDO_USER_CONF_ROOT, "template-consents.json");
+    const legacy = JSON.stringify({
+      version: 1,
+      writtenBy: "0.0.0",
+      data: [
+        {
+          id: "a".repeat(64),
+          locator,
+          revision: commit,
+          destination: join(root, "legacy-site"),
+          runnableDigest: evidence.runnableDigest,
+        },
+      ],
+    });
+    await writeFile(receiptFile, legacy);
+    const refused = await run(1, "create", "index:static-site", "legacy-site", "--no-interactive");
+    assert.equal(refused.error._tag, "TemplateConsentRequiredError");
+    assert.equal(refused.error.reason, "consent-required");
+    assert.deepEqual((await run(0, "templates:trust")).result.receipts, []);
+    assert.deepEqual((await run(0, "templates:trust", "--revoke-all")).result, {
+      receipts: [],
+      revoked: false,
+      revokedCount: 0,
+    });
+    assert.equal(await readFile(receiptFile, "utf8"), legacy);
+    await assert.rejects(access(join(root, "legacy-site")), { code: "ENOENT" });
+    const rewritten = await run(
+      0,
+      "create",
+      "index:static-site",
+      "legacy-site",
+      "--trust",
+      "--no-interactive",
+    );
+    assert.equal(rewritten.result.consent, "trust");
+    assert.equal(JSON.parse(await readFile(receiptFile, "utf8")).version, 2);
   } finally {
     await rm(root, { recursive: true, force: true });
   }

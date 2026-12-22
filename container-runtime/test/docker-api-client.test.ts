@@ -1,9 +1,11 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import type { ConnectionOptions } from "node:tls";
 import { makeRedactionService } from "@lando/redaction/service";
 import { normalizeNamedPipePath } from "@lando/sdk/engine-placement";
 import { ProviderInternalError, ProviderUnavailableError } from "@lando/sdk/errors";
-import { Effect } from "effect";
+import { Effect, Stream } from "effect";
 import {
   DOCKER_API_PREFIX,
   makeDockerApiClient,
@@ -13,6 +15,8 @@ import {
 } from "../src/docker/api-client.ts";
 import { DOCKER_API_PREFERRED_VERSION } from "../src/docker/api-version.ts";
 import { ContainerTransportError, type SocketHttpConnection } from "../src/transport.ts";
+
+const SOCKET = { kind: "socket" } as const;
 
 const ctx = {
   providerId: "custom-docker",
@@ -56,7 +60,9 @@ describe("Docker API client", () => {
         exited: Promise.resolve(0),
       }),
     });
-    const request = makeDockerApiClient("unix:///var/run/docker.sock", ctx, { spawn }).request;
+    const request = makeDockerApiClient({ host: "unix:///var/run/docker.sock", transport: SOCKET }, ctx, {
+      spawn,
+    }).request;
     if (request === undefined) throw new TypeError("Expected request client");
     // When
     const failure = await Effect.runPromise(request({ method: "GET", path: "/info" }).pipe(Effect.flip));
@@ -83,7 +89,9 @@ describe("Docker API client", () => {
         exited: Promise.resolve(exitCode),
       }),
     });
-    const client = makeDockerApiClient("unix:///var/run/docker.sock", ctx, { spawn });
+    const client = makeDockerApiClient({ host: "unix:///var/run/docker.sock", transport: SOCKET }, ctx, {
+      spawn,
+    });
     const request = client.request;
     if (request === undefined) throw new TypeError("Expected request client");
     // When
@@ -98,7 +106,7 @@ describe("Docker API client", () => {
 
   test("constructs a lazy named-pipe client when given a Docker Desktop URI", () => {
     // Given / When
-    const client = makeDockerApiClient("npipe:////./pipe/docker_engine", ctx);
+    const client = makeDockerApiClient({ host: "npipe:////./pipe/docker_engine", transport: SOCKET }, ctx);
     // Then: info is an Effect, not a function, in the existing EngineApiClient contract.
     expect(typeof client.request).toBe("function");
     expect(typeof client.stream).toBe("function");
@@ -124,14 +132,14 @@ describe("Docker API client", () => {
   });
 
   test.each([
-    ["http://127.0.0.1:2375/v1.43", "127.0.0.1", 2375],
-    ["http://host/v1.43", "host", 80],
-    ["https://host/v1.43", "host", 443],
-  ] as const)("preserves the target port for %s", async (base, host, port) => {
+    ["http://127.0.0.1:2375/v1.43", "127.0.0.1", 2375, "plain"],
+    ["http://host/v1.43", "host", 80, "plain"],
+    ["https://host/v1.43", "host", 443, "system-ca"],
+  ] as const)("preserves the target port for %s", async (base, host, port, kind) => {
     // Given
     const targets: unknown[] = [];
     const writes: Array<string | Uint8Array> = [];
-    const client = makeTcpTransportClient(base, async (target) => {
+    const client = makeTcpTransportClient(base, { kind }, async (target) => {
       targets.push(target);
       return connection(writes);
     });
@@ -142,25 +150,53 @@ describe("Docker API client", () => {
     expect(writes[0]).toStartWith(`GET ${DOCKER_API_PREFIX}/info HTTP/1.1\r\n`);
   });
 
-  test("preserves host routing and socket-only streaming without opening sockets", async () => {
-    // Given: these branches have no top-level connection injection by design.
-    const source = await Bun.file(new URL("../src/docker/api-client.ts", import.meta.url)).text();
+  test("the transport alone decides whether a TCP connection uses TLS", async () => {
+    // Given hosts whose scheme disagrees with the transport the resolver chose.
+    const seen: Array<{ readonly host: string; readonly tls: boolean }> = [];
+    const connect = async (target: ConnectionOptions) => {
+      seen.push({ host: String(target.host), tls: target.rejectUnauthorized === true });
+      return connection([]);
+    };
     // When
-    const router = source.slice(source.indexOf("export const makeDockerApiClient ="));
-    const unix = source.slice(
-      source.indexOf("const makeUnixDockerApiClient ="),
-      source.indexOf("const makeNamedPipeDockerApiClient ="),
-    );
-    // Then: structural characterization of non-injectable dispatch, not network execution.
-    expect(router).toContain('dockerHost.startsWith("npipe:")');
-    expect(router).toContain("normalizeNamedPipePath(dockerHost)");
-    expect(router).toContain('dockerHost.startsWith("unix://")');
-    expect(router).toContain("dockerApiBaseUrl(dockerHost, options?.tls !== undefined)");
-    expect(router).toContain("makeHttpDockerApiClient");
-    expect(unix).toContain("streamUnixSocketRequest(socketPath, input, used.prefix)");
-    expect(unix.slice(unix.indexOf("stream: (input)"), unix.indexOf("request: Effect.fn"))).not.toContain(
-      "spawnCurl",
-    );
+    await makeTcpTransportClient("https://plain.example:2376", { kind: "plain" }, connect).request({
+      method: "GET",
+      path: "/info",
+    });
+    await makeTcpTransportClient("http://verified.example:2376", { kind: "system-ca" }, connect).request({
+      method: "GET",
+      path: "/info",
+    });
+    // Then
+    expect(seen).toEqual([
+      { host: "plain.example", tls: false },
+      { host: "verified.example", tls: true },
+    ]);
+  });
+
+  test("a socket transport streams over the Unix socket its host names", async () => {
+    // Given a socket that answers one HTTP request.
+    const path = `${tmpdir()}/lando-docker-api-${process.pid}-${Date.now()}.sock`;
+    const listener = Bun.listen({
+      unix: path,
+      socket: {
+        data: (socket) => {
+          socket.end("HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok");
+        },
+      },
+    });
+    try {
+      const client = makeDockerApiClient({ host: `unix://${path}`, transport: SOCKET }, ctx);
+      if (client.stream === undefined) throw new TypeError("Expected stream API");
+      // When
+      const chunks = await Effect.runPromise(
+        client.stream({ method: "GET", path: "/version" }).pipe(Stream.runCollect),
+      );
+      // Then
+      expect(new TextDecoder().decode(Buffer.concat([...chunks]))).toBe("ok");
+    } finally {
+      listener.stop(true);
+      rmSync(path, { force: true });
+    }
   });
 
   test("parses the curl trailer when a Unix request uses injected spawn", async () => {
@@ -177,7 +213,9 @@ describe("Docker API client", () => {
         };
       },
     });
-    const request = makeDockerApiClient("unix:///var/run/docker.sock", ctx, { spawn }).request;
+    const request = makeDockerApiClient({ host: "unix:///var/run/docker.sock", transport: SOCKET }, ctx, {
+      spawn,
+    }).request;
     if (request === undefined) throw new Error("Expected request client");
     // When
     const response = await Effect.runPromise(
@@ -225,7 +263,9 @@ describe("Docker API client", () => {
           throw cause;
         },
       });
-      const request = makeDockerApiClient("/var/run/docker.sock", ctx, { spawn }).request;
+      const request = makeDockerApiClient({ host: "/var/run/docker.sock", transport: SOCKET }, ctx, {
+        spawn,
+      }).request;
       if (request === undefined) throw new Error("Expected request client");
       // When
       const error = await Effect.runPromise(request({ method: "GET", path: "/info" }).pipe(Effect.flip));
@@ -248,7 +288,7 @@ describe("Docker API client", () => {
       for (const value of ["0", "1", undefined]) {
         if (value === undefined) delete process.env.DOCKER_TLS_VERIFY;
         else process.env.DOCKER_TLS_VERIFY = value;
-        await makeTcpTransportClient("https://docker.example:2376", connect).request({
+        await makeTcpTransportClient("https://docker.example:2376", { kind: "system-ca" }, connect).request({
           method: "GET",
           path: "/info",
         });

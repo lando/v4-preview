@@ -140,6 +140,9 @@ const makeContext = (
   setWorkingDirectory: (path) => {
     draft.workingDirectory = path;
   },
+  setDocumentRoot: (path) => {
+    draft.documentRoot = path;
+  },
 });
 
 export const applyPreparedService = Effect.fn("ServiceFeature.applyPreparedService")(function* (input: {

@@ -39,6 +39,8 @@ export interface McpCallTarget {
   readonly toolId: string;
   /** Effective directory: `appPath` resolved against the session directory. */
   readonly cwd: string;
+  /** The session directory captured at startup; never derived from a call's `appPath`. */
+  readonly sessionCwd: string;
   readonly hostEnvironment: Readonly<Record<string, string | undefined>>;
   /** True when the call named an app explicitly. */
   readonly explicit: boolean;
@@ -173,7 +175,7 @@ export const selectCallOwner = Effect.fnUntraced(function* (
   );
   const nested = makeNestedExecute(
     Context.add(Context.add(callContext, ConfirmationPrompt, call.prompt), CommandStop, call.stop),
-    call.output,
+    { ...call.output, sessionCwd: call.sessionCwd },
     session.executor,
   );
   return {

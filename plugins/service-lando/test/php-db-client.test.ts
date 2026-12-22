@@ -119,6 +119,7 @@ const unusedMutators = {
   setArtifact: () => undefined,
   setUser: () => undefined,
   setWorkingDirectory: () => undefined,
+  setDocumentRoot: () => undefined,
   addDependency: () => undefined,
 } satisfies Omit<AppFeatureServiceMutators, "service" | "addBuildStep">;
 

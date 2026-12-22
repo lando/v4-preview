@@ -16,6 +16,7 @@ import { Effect } from "effect";
 import { BUILT_IN_COMMAND_FACTS } from "../../built-in-command-facts";
 import { builtInMeta } from "../../built-in-command-meta";
 import { appConfigMcpSpecs } from "../../command-specs/app-config";
+import { templateMcpSpecs } from "../../command-specs/templates";
 import type { PluginCommandDiagnostic } from "../../plugin-command-diagnostic";
 import type { LandoCommandSpec } from "../../spec/command-spec";
 import { toolingCatalogFromCache } from "./mcp-tooling-catalog";
@@ -68,6 +69,8 @@ export const mcpRegistryFromBuiltIns = (
     if (isAppConfigMcpUnsafeId(spec.id) && spec.id !== "app:config") return [];
     if (spec.id === "app:config")
       return appConfigMcpSpecs.map((spec: LandoCommandSpec) => ({ spec, kind: "command" as const }));
+    const templateSpec = templateMcpSpecs.find((candidate) => candidate.id === spec.id);
+    if (templateSpec !== undefined) return [{ spec: templateSpec, kind: "command" as const }];
     if ((spec.id === "app:start" || spec.id === "app:info") && spec.flags !== undefined) {
       const { web: _web, ...flags } = spec.flags;
       return [{ spec: { ...spec, flags }, kind: "command" }];

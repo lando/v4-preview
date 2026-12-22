@@ -37,6 +37,12 @@ fails, inspect `lando logs -s app`. Your project is mounted read-write at `/app`
       <Run command="lando app:config:lint --format=json" />
       <Verify command="lando app:config:lint --format=json" expect={{ stdout: { regex: "\"valid\":\\s*true" } }} />
     </Step>
+    <Hidden reason="A public document root leaves the PHP process in the app mount">
+      <Step name="check-webroot-and-working-directory">
+        <Run command="lando app:config:set services.app.webroot public" />
+        <Verify command="lando app:info --format=json" expect={{ stdout: { regex: "\"workingDirectory\":\\s*\"/app\"" } }} />
+      </Step>
+    </Hidden>
     <Step name="cleanup">
       <Cleanup />
     </Step>
@@ -155,6 +161,15 @@ The response reports `"https":"on"`, `"scheme":"https"`, and `"port":"443"` (or 
       <Run command="lando start --format=json" />
       <Fetch url="{{route:app}}/missing-page" expect={{ status: 404, body: { regex: "custom PHP 404 page" } }} />
     </Step>
+    <Hidden reason="An authored PHP command and a PHP-sourced derived worker both write app files your host user owns">
+      <Step name="ownership-services">
+        <Run command={`lando app:config:set services.authored '{"type":"php:8.3","via":"cli","command":["sh","-c","touch /app/authored-command-file; exec sleep 600"]}' --type json`} />
+        <Run command={`lando app:config:set services.derived '{"from":"app","command":["sh","-c","touch /app/derived-worker-file; exec sleep 600"]}' --type json`} />
+        <Run command="lando start --format=json" />
+        <Verify command={`lando exec authored -- sh -c 'i=0; while [ ! -f /app/authored-command-file ] && [ $i -lt 100 ]; do sleep 0.1; i=$((i+1)); done; test "$(stat -c %u /app/authored-command-file)" = "$(stat -c %u /app/.lando.yml)" && test "$(id -u)" = "$(stat -c %u /app/authored-command-file)" && echo authored-owned'`} expect={{ stdout: "authored-owned\n" }} />
+        <Verify command={`lando exec derived -- sh -c 'i=0; while [ ! -f /app/derived-worker-file ] && [ $i -lt 100 ]; do sleep 0.1; i=$((i+1)); done; test "$(stat -c %u /app/derived-worker-file)" = "$(stat -c %u /app/.lando.yml)" && test "$(id -u)" = "$(stat -c %u /app/derived-worker-file)" && echo derived-owned'`} expect={{ stdout: "derived-owned\n" }} />
+      </Step>
+    </Hidden>
     <Step name="cleanup">
       <Cleanup />
       <Run command="lando destroy -y --volumes" />
@@ -244,14 +259,17 @@ Lando rejects a non-empty list where it can't apply the protection and reports `
 
 ## Understand PHP file ownership
 
-On Linux with the default managed provider, PHP commands run as the project user,
-`www-data`, and their app-file writes belong to your host user. Apache and FPM
-workers use the same account. User commands get a persisted `/var/www` home for
-shell settings and history, while the Apache master keeps its root identity and
-image home. macOS, Windows, and Docker keep their previous behavior for now;
-without a realized project user or an authored `user:`, PHP's persisted home is
-`/root`. See [Who owns your app files](./file-ownership.mdx) for overrides,
-platform limits, and help with a directory PHP cannot write.
+On Linux with the default managed provider, `lando exec`, tooling, and your own
+PHP service `command:` use the `www-data` project user by default. Apache and
+PHP-FPM workers use the same account, so their writes to the app mount belong to
+your host user.
+
+Apache, PHP-FPM, and the default PHP CLI command still start as the image's
+default user. Set `user:` to choose a different account. The
+project user's persisted home is `/var/www`, but the stock Apache master still
+runs as root with its image home. Without a mapped project user or a service
+`user:`, PHP's persisted home is `/root`. See [Who owns your app files](./file-ownership.mdx)
+for provider support and help with a directory PHP cannot write.
 
 ## Run as a non-root user
 
@@ -300,11 +318,11 @@ choose `1024` or above for portable non-root use.
 If logs show a bind permission error, check `port:` first. Omitting it keeps
 Apache on `80`; the logging setup does not grant permission to bind low ports.
 Before start hooks and builds, Lando warns with
-`LANDO_NONROOT_LOW_PORT_UNVERIFIED` when a declared user other than explicit
-root/UID 0 has a planned container port below `1024`. For a named user, the
-warning is conditional on that name resolving to a non-root UID. It does not
-probe permissions, reject the app, or change the port. A provider name alone
-does not establish whether the bind will succeed.
+`LANDO_NONROOT_LOW_PORT_UNVERIFIED` when a container port is below `1024` and
+the service is set to start as a user other than `root` or UID `0`. This includes
+your `command:` when it uses the project user. Lando doesn't look up the UID
+for a named account, check bind permissions, or change the port. The warning
+doesn't stop the app from starting.
 
 If you set your own `command:` or `entrypoint:`, use a custom `image:`, or
 provide `build.context`, you own the serving and logging configuration instead.
@@ -352,6 +370,8 @@ both on the same stderr pipe. These names select pipes, not individual writers.
 See [Read service logs](../cli/service-logs.mdx#select-a-php-console-alias).
 
 ## Set the webroot yourself
+
+The webroot doesn't move the working directory, which defaults to the app mount (`/app` unless you set `appMount`). If a webroot below the app mount doesn't exist yet, Lando creates it before the service starts, owned by you.
 
 `framework: wordpress` installs pinned, checksum-verified WP-CLI on stock PHP images (Lando downloads it on your host, the [same way as Composer](../tooling/php-composer-workflows.mdx#where-composer-comes-from)), and sets `WP_CLI_ALLOW_ROOT=1` for tooling. It writes no PHP settings of its own: the 512M memory limit comes from [Lando's PHP baseline](./php-customization.mdx#see-the-php-baseline), which every stock PHP service gets. PHP accepts only `framework: wordpress` or `framework: none` (or omit `framework:`); other names such as `drupal` or `laravel` fail planning because PHP recipes configure webroot, `allowOverride`, extensions, and tooling directly. Omit `webroot:` or use `.` to serve the app root at `/app`. To serve a framework public directory, set `webroot: public`, or put nginx in front with `via: fpm`. Relative paths resolve against `/app`; `LANDO_WEBROOT` inside the container is always the resolved absolute path. An absolute value such as `webroot: /srv/site` is allowed when you need a very specific container path outside the usual app layout. To change PHP settings, set them under `ini:`. See [Change PHP settings](./php-settings.mdx). For a whole `php.ini` file of your own, use a read-only mount or a Compose `configs:` grant. See [Customize PHP](./php-customization.mdx#mount-a-custom-phpini) for both forms.
 

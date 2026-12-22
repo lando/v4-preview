@@ -145,6 +145,8 @@ describe("nginx ServiceType", () => {
     expect(command).toContain("alias /usr/share/lando/errors/;");
     expect(command).toContain("include /etc/nginx/conf.d/*.conf;");
     expect(command).toContain("absolute_redirect off;");
+    expect(command).toContain("access_log /dev/stdout main;");
+    expect(command).toContain("error_log /dev/stderr notice;");
     expect(command).toContain("location ~ /\\.(?!well-known(?:/|$)) {\n    return 403;\n  }");
     expect(command).not.toContain("fastcgi_pass");
     expect(command).not.toContain("client_max_body_size");
@@ -320,6 +322,8 @@ describe("nginx PHP FastCGI preset", () => {
     expect(command.indexOf(hiddenLocation)).toBeLessThan(command.indexOf("location ~ [^/]\\.php(/|$)"));
     expect(command.indexOf(hiddenLocation)).toBeLessThan(command.indexOf("location ~* \\.php(/|$)"));
     expect(command).toContain("absolute_redirect off;");
+    expect(command).toContain("access_log /dev/stdout main;");
+    expect(command).toContain("error_log /dev/stderr notice;");
     expect(command).toContain(
       "map $http_x_forwarded_proto $lando_fastcgi_https {\n  default $https;\n  https on;\n}",
     );
@@ -505,6 +509,7 @@ describe("nginx PHP FPM app-feature wire", () => {
     setInit: () => undefined,
     setUser: () => undefined,
     setWorkingDirectory: () => undefined,
+    setDocumentRoot: () => undefined,
   } satisfies Omit<AppFeatureServiceMutators, "service" | "setCommand">;
 
   const viewOf = (input: {

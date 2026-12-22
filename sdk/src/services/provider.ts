@@ -56,6 +56,9 @@ import type {
   ProviderArtifactRef,
   ProviderCapabilities,
   ProviderId,
+  ReclaimableStorageInventory,
+  ReclaimableStorageItem,
+  ReclaimableStorageRemoval,
   RetainedFileSyncQuiescence,
   ServiceContainerChange,
   ServiceCopyInSpec,
@@ -697,6 +700,23 @@ export class RuntimeProvider extends Context.Service<
       resource: DataRootResource,
       stillOrphaned: Effect.Effect<boolean>,
     ) => Effect.Effect<DataRootResourceRemoval, ProviderError>;
+    /**
+     * Read-only inventory of dangling anonymous volumes and untagged image chains in the provider's
+     * own private runtime storage. Never starts or repairs the runtime. Present exactly when
+     * `capabilities.privateStorageReclaim` is true.
+     */
+    readonly inspectReclaimableStorage?: (options: {
+      readonly detail: "summary" | "full";
+      readonly sizes: boolean;
+    }) => Effect.Effect<ReclaimableStorageInventory, ProviderError>;
+    /**
+     * Re-verifies private runtime placement and identity, then removes exactly the approved items
+     * by their native ids. Returns unverified and removes nothing when placement or identity changed.
+     */
+    readonly removeReclaimableStorage?: (
+      items: ReadonlyArray<ReclaimableStorageItem>,
+      expected: EngineIdentity,
+    ) => Effect.Effect<ReclaimableStorageRemoval, ProviderError>;
     /**
      * Inspect the host read-only and propose the host changes setup needs. Never mutates the
      * host, downloads, or prompts. Absent means the provider needs no host changes.

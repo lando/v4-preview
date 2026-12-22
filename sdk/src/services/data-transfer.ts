@@ -49,7 +49,8 @@ export class DataMover extends Context.Service<
     readonly transfer: (
       spec: DataTransferSpec,
     ) => Effect.Effect<DataTransferResult, DataMoverError, Scope.Scope>;
-    readonly transferStream: (
+    /** Transfer while reporting progress events only (started, then completed); no bytes flow through this stream. Use `read` for source bytes. */
+    readonly transferWithProgress: (
       spec: DataTransferSpec,
     ) => Stream.Stream<DataTransferProgress, DataMoverError, Scope.Scope>;
     /**

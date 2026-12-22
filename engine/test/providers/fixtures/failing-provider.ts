@@ -26,6 +26,8 @@ export const failingProvider = (): Required<RuntimeProviderShape> => {
     cleanupOwnedResources: fail,
     listDataRootResources: Effect.fail(memberError),
     removeDataRootResource: fail,
+    inspectReclaimableStorage: fail,
+    removeReclaimableStorage: fail,
     planHostChanges: fail,
     setup: fail,
     ensureReady: fail(),

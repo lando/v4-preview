@@ -18,7 +18,11 @@ import { RuntimeProvider } from "@lando/sdk/services";
 import { Effect, Exit } from "effect";
 import { ownerOnlyFileAccess } from "./private-file-access.ts";
 
-const UNDECLARED_COMPOSE_CAPABILITY_FIELDS = ["composePreservedPaths", "fileSyncTargets"];
+const UNDECLARED_COMPOSE_CAPABILITY_FIELDS = [
+  "composePreservedPaths",
+  "fileSyncTargets",
+  "privateStorageReclaim",
+];
 
 const EXPECTED_CAPABILITY_FIELDS = Object.keys(ProviderCapabilities.fields)
   .filter((field) => !UNDECLARED_COMPOSE_CAPABILITY_FIELDS.includes(field))

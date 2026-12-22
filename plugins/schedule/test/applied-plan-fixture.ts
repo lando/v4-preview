@@ -46,7 +46,7 @@ export const APPLIED_APP_ROOT = "/srv/demo";
 /** The process argv the feature gives a sidecar, recorded as the planner records a clone's command. */
 const appliedEntrypoint = (sidecar: string, jobs: ReadonlyArray<AppliedJob>) =>
   scheduleServeArgv({
-    state: scheduleStatePath(APPLIED_APP_ROOT, sidecar),
+    state: scheduleStatePath(APPLIED_APP_ROOT, sidecar, "default"),
     zone: "UTC",
     jobs: jobs.map((job) => ({
       name: job.name,

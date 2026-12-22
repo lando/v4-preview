@@ -59,6 +59,7 @@ const applyWire = (views: ReadonlyArray<AppFeatureServiceView>) => {
     setArtifact: unsupported("setArtifact"),
     setUser: unsupported("setUser"),
     setWorkingDirectory: unsupported("setWorkingDirectory"),
+    setDocumentRoot: unsupported("setDocumentRoot"),
   });
 
   const context: AppFeatureContext = {

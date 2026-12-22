@@ -1,37 +1,19 @@
 import type { AppsGcReport } from "@lando/engine/operations/apps-gc";
 import { type UiDocument, uiDocument, uiList, uiRows, uiSection } from "@lando/sdk/ui";
 import { type RenderContext, renderUiResult } from "../renderer-boundary";
+import {
+  appsGcNextSteps,
+  gcScanLine,
+  holdings,
+  orphanHoldings,
+  orphanOutcomeDetail,
+  outcomeTone,
+  runtimeOutcomeIncomplete,
+  runtimeStoragePlainLines,
+  runtimeStorageSections,
+  skippedOrFailedOrphanScans,
+} from "./apps-gc-rows";
 import { builtImageCleanupLines } from "./service-summary";
-
-const counted = (count: number, noun: string): string | undefined =>
-  count === 0 ? undefined : `${count} ${noun}${count === 1 ? "" : "s"}`;
-
-const holdings = (root: AppsGcReport["candidates"][number]): string =>
-  [
-    counted(root.services.length, "container"),
-    counted(root.dataVolumes.length, "data volume"),
-    counted(root.cacheVolumes.length, "cache volume"),
-    counted(root.journals.length, "unfinished start"),
-  ]
-    .filter((part) => part !== undefined)
-    .join(", ") || "recorded state only";
-
-const orphanHoldings = (row: AppsGcReport["orphanedDataRoots"][number]): string =>
-  `containers: ${row.containers.map((container) => container.name).join(", ") || "none"}; networks: ${row.networks.map((network) => network.name).join(", ") || "none"}`;
-
-const orphanScanLine = (scan: AppsGcReport["orphanScans"][number]): string =>
-  `${scan.provider}: ${scan.status}${scan.reason === undefined ? "" : ` (${scan.reason})`}${scan.endpoint === undefined ? "" : ` ${scan.endpoint}`}${scan.errorTag === undefined ? "" : ` ${scan.errorTag}`}${scan.message === undefined ? "" : `: ${scan.message}`}`;
-
-const skippedOrFailedOrphanScans = (report: AppsGcReport) =>
-  report.orphanScans.filter((scan) => scan.status !== "scanned");
-
-const outcomeTone = (outcome: string) =>
-  outcome === "failed" ? ("error" as const) : outcome === "retained" ? ("warn" as const) : ("ok" as const);
-
-const orphanOutcomeDetail = (orphan: AppsGcReport["orphans"][number]): string =>
-  orphan.resources.length === 0
-    ? orphan.reason
-    : `${orphan.reason} (${orphan.resources.map((resource) => `${resource.kind} ${resource.name}: ${resource.outcome}${resource.reason === undefined ? "" : ` ${resource.reason}`}`).join("; ")})`;
 
 export const buildAppsGcDocument = (report: AppsGcReport): UiDocument => {
   const incomplete = report.scans.filter(
@@ -106,6 +88,7 @@ export const buildAppsGcDocument = (report: AppsGcReport): UiDocument => {
             ),
           ]),
         ]),
+    ...runtimeStorageSections(report),
     ...(orphanScans.length === 0
       ? []
       : [
@@ -169,18 +152,9 @@ export const buildAppsGcDocument = (report: AppsGcReport): UiDocument => {
   const hasFailed =
     report.unreadableJournals.length > 0 ||
     report.roots.some((root) => root.confirmed && root.outcome === "failed") ||
-    report.orphans.some((orphan) => orphan.outcome === "failed");
-  const nextSteps = report.prune
-    ? report.orphanedDataRoots.length === 0
-      ? undefined
-      : ["lando apps:gc --prune --approve <token>"]
-    : report.candidates.length === 0
-      ? report.orphanedDataRoots.length === 0
-        ? undefined
-        : report.orphanedDataRoots.map((row) => row.approveCommand)
-      : report.candidates.some((root) => !root.fileSyncCopiesRemovable)
-        ? ["lando apps:gc --prune"]
-        : ["lando apps:gc --prune", "lando apps:gc --prune --volumes"];
+    report.orphans.some((orphan) => orphan.outcome === "failed") ||
+    report.runtimeStorageOutcomes.some(runtimeOutcomeIncomplete);
+  const nextSteps = appsGcNextSteps(report);
   return uiDocument({
     title: report.prune ? "Apps garbage collection" : "Missing app roots",
     tone: hasFailed ? "error" : report.candidates.length > 0 ? "warn" : "ok",
@@ -238,7 +212,8 @@ export const renderPlainAppsGcReport = (report: AppsGcReport): string => {
               `${row.dataRoot} (${row.provider} ${row.engine.endpoint}): ${orphanHoldings(row)}; ${row.approveCommand}`,
           ),
         ]),
-    ...(orphanScans.length === 0 ? [] : [`Orphan scans: ${orphanScans.map(orphanScanLine).join("; ")}`]),
+    ...(orphanScans.length === 0 ? [] : [`Orphan scans: ${orphanScans.map(gcScanLine).join("; ")}`]),
+    ...runtimeStoragePlainLines(report),
     ...report.candidates
       .filter((root) => !root.fileSyncCopiesRemovable)
       .map(
@@ -248,9 +223,12 @@ export const renderPlainAppsGcReport = (report: AppsGcReport): string => {
     ...(report.prune
       ? [
           `Removed ${report.completedJournalsRemoved} completed journal documents.`,
-          ...(report.orphanedDataRoots.length === 0
+          ...(report.orphanedDataRoots.length === 0 &&
+          report.runtimeStorage.every((row) => row.approveCommand === undefined)
             ? []
-            : ["Run lando apps:gc --prune --approve <token> to remove an orphaned data root."]),
+            : [
+                "Run lando apps:gc --prune --approve <token> to remove an orphaned data root or approved private runtime storage.",
+              ]),
         ]
       : [
           report.candidates.some((root) => !root.fileSyncCopiesRemovable)

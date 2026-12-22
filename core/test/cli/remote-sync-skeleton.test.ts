@@ -257,8 +257,8 @@ describe("remote sync command skeleton", () => {
       const snapshots: string[] = [];
       const dataMover: DataMoverShape = DataMover.of({
         transfer: () => Effect.die("external transfer is not used by the orchestration skeleton"),
-        transferStream: () =>
-          Stream.die("external transfer stream is not used by the orchestration skeleton"),
+        transferWithProgress: () =>
+          Stream.die("external transfer with progress is not used by the orchestration skeleton"),
         read: () => Stream.die("external read is not used by the orchestration skeleton"),
         snapshot: (store) =>
           Effect.sync(() => {
@@ -826,8 +826,8 @@ describe("remote sync command skeleton", () => {
       let snapshotCalls = 0;
       const dataMover: DataMoverShape = DataMover.of({
         transfer: () => Effect.die("external transfer is not used by the orchestration skeleton"),
-        transferStream: () =>
-          Stream.die("external transfer stream is not used by the orchestration skeleton"),
+        transferWithProgress: () =>
+          Stream.die("external transfer with progress is not used by the orchestration skeleton"),
         read: () => Stream.die("external read is not used by the orchestration skeleton"),
         snapshot: () =>
           Effect.sync(() => {

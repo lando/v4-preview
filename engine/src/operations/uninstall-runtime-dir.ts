@@ -1,6 +1,6 @@
 import { existsSync, realpathSync } from "node:fs";
 import { chmod, lstat, readFile, readdir, readlink, rm } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 
 import {
   managedPodmanChildEnv,
@@ -20,6 +20,10 @@ import { isErrnoCode } from "@lando/sdk/errors";
 import { runProbe } from "@lando/sdk/probe";
 import { Duration, Effect } from "effect";
 
+import {
+  UninstallRelocatedStorageError,
+  inspectUninstallStorage,
+} from "../install/relocated-storage-refusal";
 import { inspectManagedDirState } from "../install/uninstall-runtime";
 import { leftoverUninstallRuntimeDirError } from "./uninstall-runtime-error";
 
@@ -326,6 +330,8 @@ export interface RemoveRuntimeDirDeps {
   readonly pauseSeams?: ManagedPauseSeams;
   /** A teardown resolution already chosen for protection; preparation and cleanup reuse it. */
   readonly teardownResolution?: ManagedRuntimeTeardownResolution;
+  /** Data root used to report a relocated storage refusal; defaults to the runtime dir's parent. */
+  readonly userDataRoot?: string;
 }
 
 export const defaultRemoveRuntimeDir = async (
@@ -337,6 +343,11 @@ export const defaultRemoveRuntimeDir = async (
   const removeTree = deps.removeTree ?? defaultRemove;
   const terminate = deps.terminate ?? defaultTerminateRuntimeBinProcesses;
   const hostEnv = deps.hostEnv ?? process.env;
+  if (process.platform === "linux") {
+    const userDataRoot = deps.userDataRoot ?? dirname(path);
+    const placement = await inspectUninstallStorage({ runtimeDir: path, userDataRoot });
+    if (placement instanceof UninstallRelocatedStorageError) throw placement;
+  }
   const runtimeSeams: ManagedRuntimeDirSeams = {
     env: hostEnv,
     ...(deps.runtimeDirSeams ?? {}),
@@ -387,8 +398,7 @@ export const defaultRemoveRuntimeDir = async (
   await terminate(path);
 
   if (isSymlink(await lstatEntry(path))) {
-    // Unlink only the symlink itself (including broken symlinks where existsSync is false);
-    // never follow it into external storage or run managed unshare against it.
+    // Unlink the link itself, including one that appeared after the placement check.
     let removeFailure: unknown;
     try {
       await removeTree(path);
@@ -415,7 +425,6 @@ export const defaultRemoveRuntimeDir = async (
   if (process.platform === "linux" && exists(managedPodman)) {
     const storage = join(path, "storage");
     const storageEntry = await lstatEntry(storage);
-    // Never follow a symlinked runtime/storage into external storage or unshare-remove absent storage.
     if (storageEntry.kind !== "absent" && !isSymlink(storageEntry)) {
       const storageState = await inspectManagedDirState(storage);
       if (storageState.kind === "non-empty" || storageState.kind === "uninspectable") {

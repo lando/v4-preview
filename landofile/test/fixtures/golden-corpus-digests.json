@@ -981,6 +981,18 @@
       "digest": "e81e6976f9e0142ba115ca670ada691b09f7afe3806dc216c8d0bf5eac710019"
     },
     {
+      "fixture": "docs/guides/file-ownership/fixtures/process-user-sources",
+      "digest": "8acd0762c4333d880070a5f8575a231628a2b6fe3ee3a73ea5e21737a26904aa"
+    },
+    {
+      "fixture": "docs/guides/file-ownership/fixtures/process-user-warning",
+      "digest": "834ff83bf0ac6ca3a02d4352c315bf953f31857b6de003e5bc83a33d9c3413ff"
+    },
+    {
+      "fixture": "docs/guides/file-ownership/fixtures/process-user-writes",
+      "digest": "a04b837530bc1afd363299017624541874e3f0004c6e3a12affa177e07701c18"
+    },
+    {
       "fixture": "docs/guides/file-sync-excludes/fixtures/default-app-mount",
       "digest": "7338e1a1e4fd41531024ad7733a341b9d26af1702ac60afb9716fc3c1b9089c8"
     },
@@ -1704,7 +1716,11 @@
     },
     {
       "fixture": "docs/guides/php-deployer/fixtures/deployer-demo",
-      "digest": "9c9ffb34d34a16c0f9dc84d394bda7c6d8aac6ed3ff580915f3557fe59a420b6"
+      "digest": "62b5f0d410938e4008f156d5225e55230cd20db5b7de808ee86d1a9a29f66c59"
+    },
+    {
+      "fixture": "docs/guides/php-ffmpeg-worker/fixtures/ffmpeg-demo",
+      "digest": "bd5aee926b99fe7c902bc589597394d2936128b13b02aad95250ebc2f3def003"
     },
     {
       "fixture": "docs/guides/php-security-updates/fixtures/php-patch-demo",
@@ -2157,7 +2173,7 @@
     },
     {
       "fixture": "docs/guides/ssh-server/fixtures/ssh-demo",
-      "digest": "1d05b5b99eff257d81bd51bf399d99123ef27ed902f87d83c1344ead4d43d0f7"
+      "digest": "a828ee58c9cbe339f471365ed8524cd4e7848c7ecf4f46e4392e9e4875cf6f29"
     },
     {
       "fixture": "docs/guides/ssh-sidecar/fixtures/sidecar-default",

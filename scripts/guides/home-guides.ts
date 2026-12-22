@@ -22,10 +22,20 @@ import type { HomeGuideEntry } from "./home-guide-registry.ts";
  *   which the in-process scenario runner cannot do.
  * - `paths/src/account-database.ts`: the private-group proof needs a group-writable
  *   directory, and scenarios never create one.
+ * - `engine/src/operations/reclaimable-storage-protection.ts`,
+ *   `plugins/provider-lando/src/private-placement.ts`, and
+ *   `container-runtime/src/podman/reclaimable-storage*.ts`: covered by
+ *   `core/test/live/reclaimable-storage-live.integration.test.ts`, which needs a
+ *   managed Linux runtime no guide scenario selects; the `everyday-commands` case
+ *   stops at the unsupported branch before reading protections.
+ * - `core/src/cli/commands/doctor-missing-app-roots.ts`: its
+ *   `reclaimable-runtime-storage` finding needs a verified managed Linux runtime
+ *   that the doctor-walkthrough guide cannot select; its unit test covers the
+ *   branch with socket fakes.
  *
  * Shared sources without a single home:
  * consolidated domain command-spec modules (app-config, app-exec, app-lifecycle,
- * app-storage, apps-scratch, meta-basic); core/src/cli/commands/scratch.ts;
+ * app-storage, apps, apps-scratch, meta-basic); core/src/cli/commands/scratch.ts;
  * engine/src/scratch-app/owned-cleanup.ts, destroy.ts, identity.ts, landofile.ts,
  * lifecycle-lock.ts, plan.ts, registry.ts, scanner.ts, service.ts, and
  * teardown-evidence.ts; the remaining plugins/service-lando/src/services/php-*.ts files;
@@ -101,13 +111,22 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
       "core/src/cli/command-specs/template-trust.ts",
       "core/src/cli/command-specs/templates.ts",
       "core/src/cli/commands/create.ts",
+      "core/src/cli/templates/consent.ts",
+      "core/src/cli/templates/consent-evidence.ts",
+      "core/src/cli/templates/consent-review.ts",
       "core/src/cli/templates/files.ts",
       "core/src/cli/templates/questions.ts",
       "core/src/cli/templates/plan.ts",
       "core/src/cli/templates/project.ts",
       "core/src/cli/templates/merges.ts",
-      "core/src/cli/templates/git-destination.ts",
+      "core/src/cli/templates/destination.ts",
       "core/src/cli/templates/git-source.ts",
+      "core/src/cli/templates/capabilities.ts",
+      "core/src/cli/templates/source.ts",
+      "core/src/cli/templates/reviewed-index.ts",
+      "core/src/cli/templates/template-suggestions.ts",
+      "core/src/cli/templates/pipeline.ts",
+      "core/src/cli/templates/plan-digest.ts",
       "engine/src/templates/consent-receipts.ts",
       "core/src/cli/templates/lando-part.ts",
       "core/src/cli/templates/lando-candidate.ts",
@@ -143,7 +162,7 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
   {
     feature: "cli-poweroff",
     guide: "docs/guides/cli/poweroff.mdx",
-    sources: ["core/src/cli/command-specs/apps.ts"],
+    sources: ["core/src/cli/commands/poweroff.ts", "engine/src/operations/poweroff.ts"],
   },
   {
     feature: "cli-shell-host-output",
@@ -519,7 +538,10 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     feature: "orphaned-data-root-reclaim",
     guide: "docs/guides/cli/everyday-commands.mdx",
     sources: [
+      "engine/src/operations/apps-gc.ts",
       "engine/src/operations/orphaned-data-roots.ts",
+      "engine/src/operations/reclaimable-storage.ts",
+      "engine/src/operations/reclaimable-storage-schema.ts",
       "container-runtime/src/data-root-resources.ts",
       "container-runtime/src/data-root-state.ts",
     ],
@@ -629,6 +651,11 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
       "engine/src/subsystems/scanner/redactor.ts",
       "engine/src/subsystems/scanner/scan-target.ts",
     ],
+  },
+  {
+    feature: "process-user-identity",
+    guide: "docs/guides/services/file-ownership.mdx",
+    sources: ["engine/src/planner/process-user.ts"],
   },
   {
     feature: "project-agent-skills",

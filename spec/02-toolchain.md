@@ -36,7 +36,7 @@ The default binary uses `bun build --compile` with bytecode enabled. `--bytecode
 
 One deliberate exception to Bun-only code: the in-container helper (§10.10.2, §17.3) is a small statically linked Go program. It runs inside arbitrary user images, where neither a Bun runtime nor a particular libc can be assumed, and a Bun-compiled executable needs glibc or a musl C++ runtime that many images lack. Go is never a host prerequisite: the toolchain is a pinned builder image, and the helper is built with Lando itself (`build:container-helper`); CI builds it once that way and hands it to every compile. Go code is limited to that helper, and its forwarded-environment policy is injected at link time from the TypeScript tables so the policy keeps one source.
 
-Build-visible code and data MUST be statically imported or explicitly embedded. Bundled plugins are statically imported, external plugins load only from validated locked stores or trusted `pluginDirs:`, and the native command-registry manifest is generated and embedded (§8.4.1, §17.2–§17.3). Asset ownership remains in §17.3.
+Build-visible code and data MUST be statically imported or explicitly embedded. Bundled plugins are statically imported, external plugins load only from validated installed registries, and the native command-registry manifest is generated and embedded (§8.4.1, §17.2–§17.3). Asset ownership remains in §17.3.
 
 **Performance commitments:**
 

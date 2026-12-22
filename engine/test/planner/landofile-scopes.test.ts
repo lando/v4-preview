@@ -266,3 +266,23 @@ test("locates forbidden binding helpers at the canonical destination", async () 
       filePath: "/app/.lando.yml",
     });
 });
+
+test("service creds scope survives spreading the plan", () => {
+  const plan = makeAppPlanFixture({
+    id: AppId.make("demo"),
+    name: "demo",
+    slug: "demo",
+    root: AbsolutePath.make("/app"),
+    provider: ProviderId.make("lando"),
+    services: {
+      [ServiceName.make("db")]: makeServicePlanFixture({
+        name: ServiceName.make("db"),
+        type: "postgres",
+        provider: ProviderId.make("lando"),
+        plannedPort: 5432,
+      }),
+    },
+  });
+  // No identity-keyed side table: a spread copy derives the same scope.
+  expect(serviceCredsScopeForPlan({ ...plan })).toEqual(serviceCredsScopeForPlan(plan));
+});

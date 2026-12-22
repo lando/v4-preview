@@ -71,7 +71,7 @@ import {
 import { verifyComposedExtraArgs } from "./extra-args.ts";
 import { attributePlanningFailure } from "./failure-attribution.ts";
 import { fileSyncCacheInput } from "./file-sync-cache-input.ts";
-import { planGlobalNetworkTrust } from "./global-network-trust.ts";
+import { networkTrustCacheInput, planGlobalNetworkTrust } from "./global-network-trust.ts";
 import { checkHostEventsShell } from "./host-shell-issues.ts";
 import { type PlanningInputUnavailableError, PlanningInputs } from "./input-availability.ts";
 import { attachCompiledInvocationPlan, compilePlanInvocationSites } from "./invocation-authority.ts";
@@ -178,6 +178,7 @@ function* assemblePlan(
   });
   const { networkPlan, globalCas } = yield* planGlobalNetworkTrust({
     network: globalConfig?.network,
+    env: authoredLandofile.context.env,
     appRoot,
     landofilePath,
   });
@@ -262,6 +263,7 @@ function* assemblePlan(
             serviceName: name,
             security: pinnedService.security,
             network: globalConfig?.network,
+            env: authoredLandofile.context.env,
             networkPlan,
             globalCas,
             fileSystem,
@@ -365,6 +367,7 @@ function* assemblePlan(
       fileSyncPolicy: fileSyncCacheInput(fileSyncPolicy, providerCapabilities, policyOwner.candidates),
       pendingSites: authoredLandofile.pendingSites,
       environment: environmentCacheInput(authoredLandofile),
+      networkTrust: networkTrustCacheInput(networkPlan, globalCas, globalConfig?.network),
       invocationSites: executableSites,
       landofile: landofile.services ?? {},
       composition: {

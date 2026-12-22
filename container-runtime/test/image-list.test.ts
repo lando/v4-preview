@@ -2,30 +2,27 @@ import { expect, test } from "bun:test";
 import { mapFailures } from "@lando/sdk/command-result";
 import { ProviderInternalError, ProviderUnavailableError } from "@lando/sdk/errors";
 import { Effect } from "effect";
-import { listContainerArtifacts, normalizeImageRef } from "../src/image-list.ts";
+import { listContainerArtifacts, listImageSummaries, normalizeImageRef } from "../src/image-list.ts";
 import { FakeEngine } from "./support/fake-engine.ts";
 
 const ctx = { providerId: "podman", remediation: "Start the runtime and retry.", env: {} };
+const apiFor = (engine: FakeEngine) => ({
+  request: (input: Parameters<FakeEngine["request"]>[0]) =>
+    engine.request(input).pipe(
+      mapFailures((error) =>
+        error instanceof ProviderUnavailableError || error instanceof ProviderInternalError
+          ? error
+          : new ProviderInternalError({
+              ...ctx,
+              operation: "request",
+              message: error.message,
+              cause: error,
+            }),
+      ),
+    ),
+});
 const list = (engine: FakeEngine, labels: Readonly<Record<string, string>> = {}) =>
-  listContainerArtifacts(
-    {
-      request: (input) =>
-        engine.request(input).pipe(
-          mapFailures((error) =>
-            error instanceof ProviderUnavailableError || error instanceof ProviderInternalError
-              ? error
-              : new ProviderInternalError({
-                  ...ctx,
-                  operation: "request",
-                  message: error.message,
-                  cause: error,
-                }),
-          ),
-        ),
-    },
-    { labels },
-    ctx,
-  );
+  listContainerArtifacts(apiFor(engine), { labels }, ctx);
 
 test.each([
   ["docker.io/library/lando-build-a:latest", "lando-build-a"],
@@ -63,6 +60,33 @@ test("listing matches every label and preserves runtime IDs and normalized names
   expect(url.pathname).toBe("/images/json");
   expect(url.searchParams.has("all")).toBe(false);
   expect(JSON.parse(url.searchParams.get("filters") ?? "{}")).toEqual({ label: ["store=a", "owner=web"] });
+});
+
+test("dangling listing keeps the engine's Dangling verdict and requests dangling rows only", async () => {
+  const engine = new FakeEngine();
+  engine.fail("image.list", {
+    status: 200,
+    body: JSON.stringify([
+      { Id: "sha256:leaf", ParentId: "sha256:parent", RepoTags: ["<none>:<none>"], Dangling: true },
+      { Id: "sha256:parent", RepoTags: null },
+      { Id: "sha256:member", RepoTags: [] },
+    ]),
+  });
+  const rows = await Effect.runPromise(
+    listImageSummaries(apiFor(engine), undefined, ctx, { dangling: true }),
+  );
+  expect(rows).toEqual([
+    { Id: "sha256:leaf", ParentId: "sha256:parent", RepoTags: ["<none>:<none>"], Dangling: true },
+    { Id: "sha256:parent", RepoTags: null },
+    { Id: "sha256:member", RepoTags: [] },
+  ]);
+  const url = new URL(engine.httpRequests[0]?.path ?? "", "http://fake-engine");
+  expect(url.pathname).toBe("/images/json");
+  expect(url.searchParams.has("all")).toBe(false);
+  expect(JSON.parse(url.searchParams.get("filters") ?? "{}")).toEqual({
+    label: [],
+    dangling: ["true"],
+  });
 });
 
 test("an unknown label returns an empty listing", async () => {
