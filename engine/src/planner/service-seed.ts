@@ -64,17 +64,25 @@ const skippedServiceDefinition = (provenance: LandofileProvenance | undefined, n
   if (!provenance || !skipped?.length) return undefined;
   const path = ["services", name];
   const source = valueOriginAt(provenance.origins, path).source;
-  const location = (site: typeof source) => `${site.file}:${formatValidationIssuePath(site.path)}`;
-  const message = `${location(source)} has no service definition. ${skipped
-    .map(({ source, when }) => `${location(source)} did not apply (when: ${when}).`)
+  const message = `Service ${name} has settings but no type, image or build. ${skipped
+    .map(
+      ({ source, when }) =>
+        `${formatValidationIssuePath(source.path.slice(0, 2))}, which defines it, is off (when: ${when}).`,
+    )
     .join(" ")}`;
   const remediation =
-    "Define a type, image or build outside the variant, or move the partial settings into the variant.";
+    "Define the service unconditionally, or put these settings in a variant with the same condition in this file.";
   return new LandofileValidationError({
     file: source.file,
     message,
     remediation,
-    issues: [{ ...validationIssue(path, message, remediation), source }],
+    issues: [
+      {
+        ...validationIssue(path, message, remediation),
+        source,
+        related: skipped.map(({ source }) => ({ path, source })),
+      },
+    ],
   });
 };
 

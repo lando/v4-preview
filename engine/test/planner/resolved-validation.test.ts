@@ -97,9 +97,14 @@ variants:
       if (Result.isSuccess(result) || !(result.failure instanceof LandofileValidationError))
         throw new Error("Expected the missing service definition");
       const [issue] = result.failure.issues;
-      expect(issue?.path).toEqual(["services", "edge"]);
-      expect(issue?.message).toContain(".lando.yml:services.edge");
-      expect(issue?.message).toContain(".lando.yml:variants[0].config.services.edge");
+      const path = ["services", "edge"];
+      const file = join(root, ".lando.yml");
+      expect(issue).toMatchObject({
+        path,
+        source: { file, path },
+        related: [{ path, source: { file, path: ["variants", 0, "config", ...path] } }],
+      });
+      expect(issue?.message).toContain("variants[0]");
       expect(issue?.message).toContain("{{ false }}");
     },
   ));

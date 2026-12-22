@@ -28,6 +28,32 @@ const recipeSwitch = `${recipeOptions}variants:
 
 export const cases: readonly GuideCase[] = [
   {
+    id: "local-settings-without-a-service",
+    reason: "Local settings survive selection but the only definition is in a disabled variant.",
+    tags: ["landofile"],
+    layer: "scenario",
+    run: (context) =>
+      Effect.gen(function* () {
+        const file = join(context.testDir, ".lando.yml");
+        const local = join(context.testDir, ".lando.local.yml");
+        yield* Effect.promise(() => Bun.write(file, recipeSwitch));
+        yield* Effect.promise(() =>
+          Bun.write(local, "services:\n  browser:\n    environment:\n      MODE: dev\n"),
+        );
+        const result = yield* context.runCli("lando app:cache:refresh --format=json");
+        expect(result.exitCode).toBe(1);
+        const { error } = JSON.parse(result.stdout);
+        expect(error._tag, result.stdout).toBe("LandofileValidationError");
+        const [issue] = error.issues;
+        expect(issue.source).toMatchObject({ file: local, path: ["services", "browser"] });
+        expect(issue.related).toMatchObject([
+          { source: { file, path: ["variants", 0, "config", "services", "browser"] } },
+        ]);
+        expect(issue.message).toMatch(/browser.*type.*image.*build.*variants\[0\].*{{ recipe.testing }}/);
+        expect(issue.message).not.toContain(context.testDir);
+      }),
+  },
+  {
     id: "condition-source-and-value",
     reason:
       "A local text override must point back to the authored condition without printing private values.",
