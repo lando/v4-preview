@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { mergeAppliedPlan } from "@lando/container-runtime/plan";
 import { makeLandoPaths } from "@lando/paths";
 import { mergeFailure } from "@lando/sdk/command-result";
-import { GlobalAppError, ServiceStartError } from "@lando/sdk/errors";
+import { GlobalAppError, ServiceStartError, StateStoreError } from "@lando/sdk/errors";
 import {
   AbsolutePath,
   AppId,
@@ -28,15 +28,10 @@ import {
   EnvironmentValueResolver,
   GlobalAppService,
   PathsService,
-  RuntimeProviderRegistry,
   type RuntimeProviderShape,
+  StateStore,
 } from "@lando/sdk/services";
-import {
-  TestRuntimeProvider,
-  makeAppPlanFixture,
-  makeServicePlanFixture,
-  makeTestRuntimeProviderRegistry,
-} from "@lando/sdk/test";
+import { TestRuntimeProvider, makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Cause, DateTime, Effect, Exit, Layer, Schema } from "effect";
 import { withGlobalMutation } from "../../src/global-app/placement.ts";
@@ -52,7 +47,6 @@ import { prepareProvider } from "../../src/providers/prepared.ts";
 import { CommandWarnings, makeCommandWarnings } from "../../src/services/command-warnings.ts";
 import * as EventServiceLayer from "../../src/services/event-service.ts";
 import * as BunFileSystem from "../../src/services/file-system.ts";
-import { stripStartOverlays } from "../../src/subsystems/start-overlay-registry.ts";
 import { makeTestStateStore } from "../../src/testing/state-store.ts";
 import { testEnvironmentResolverLayer } from "../environment-values.ts";
 
@@ -104,14 +98,14 @@ const applyGlobalServiceGroups = <E, R, AdmissionE = never, AdmissionR = never>(
     readonly provider: RuntimeProviderShape;
   },
   build: Parameters<typeof applyGlobalServiceGroupsEffect<E, R, AdmissionE, AdmissionR>>[2],
-  registry = makeTestRuntimeProviderRegistry(),
+  stateStore = makeTestStateStore().service,
 ) =>
   withGlobalMutation(
     Effect.gen(function* () {
       const provider = yield* prepareProvider(apply.provider);
       return yield* applyGlobalServiceGroupsEffect(plan, { ...apply, provider }, build);
     }),
-  ).pipe(Effect.provideService(RuntimeProviderRegistry, registry), Effect.provide(leaseLayer));
+  ).pipe(Effect.provideService(StateStore, stateStore), Effect.provide(leaseLayer));
 
 const globalPlan: AppPlan = makeAppPlanFixture({
   id: AppId.make("global"),
@@ -363,85 +357,138 @@ describe("global service groups", () => {
     expect(outcome.services.map((service) => String(service.name))).toEqual(["working", "later"]);
     expect(outcome.failures).toEqual([{ names: [ServiceName.make("broken")], error }]);
   });
-  // `complete` is what a rebuild asks for; a selected start merges into the record instead.
-  test.each([
-    { complete: true, savedFirst: true, first: "new.lndo.site" },
-    { complete: true, savedFirst: false, first: "old.lndo.site" },
-    { complete: false, savedFirst: true, first: "new.lndo.site" },
-    { complete: false, savedFirst: false, first: "old.lndo.site" },
-  ])(
-    "#2312 a later group keeps what a failed group recorded (complete $complete, saved $savedFirst)",
-    async ({ complete, savedFirst, first }) => {
-      // Only the first service's hostname changes, which its own service entry does not show.
-      const routed = (hostname: string, artifacts: "old" | "built"): AppPlan => ({
-        ...planWith([
-          {
-            ...service("first"),
-            artifact: { kind: "ref", ref: "built:first" },
-            // A provider never saves this agent socket.
-            environment: { SSH_AUTH_SOCK: "/run/lando/ssh-agent/agent.sock" },
-            routes: [{ index: 0 }],
-          },
-          { ...service("second"), artifact: { kind: "ref", ref: `${artifacts}:second` } },
-        ]),
-        routes: [
-          {
-            priority: 2,
-            hostname,
-            scheme: "http",
-            service: ServiceName.make("first"),
-            backend: { service: ServiceName.make("first"), protocol: "http", port: PortNumber.make(80) },
-          },
-        ],
-      });
-      const recorded = routed("old.lndo.site", "old");
-      const plan = routed("new.lndo.site", "built");
-      let saved: AppliedAppPlan | undefined = appliedPlanRecord(recorded);
-      let reads = 0;
-      const provider: RuntimeProviderShape = {
-        ...TestRuntimeProvider,
-        apply: (group, options) =>
-          Effect.gen(function* () {
-            const failing = Object.hasOwn(group.services, "first");
-            if (!failing || savedFirst)
-              saved = appliedPlanRecord(
-                stripStartOverlays(mergeAppliedPlan(saved, options.recordedPlan ?? group, { complete })),
-              );
-            if (failing) return yield* Effect.fail(failure("first"));
-            return { changed: true };
-          }),
+  describe("#2312 the record after a failed group", () => {
+    const store = { name: "first-data", scope: "service" as const, kind: "data" as const };
+    const first: ServicePlan = {
+      ...service("first"),
+      artifact: { kind: "ref", ref: "built:first" },
+      mounts: [
+        {
+          type: "volume",
+          store: store.name,
+          target: PortablePath.make("/data"),
+          origin: "service",
+          readOnly: false,
+        },
+      ],
+    };
+    const second = service("second");
+    const routed = (
+      services: ReadonlyArray<ServicePlan>,
+      routes: Readonly<Record<string, string>>,
+    ): AppPlan => {
+      const owners = Object.keys(routes);
+      return {
+        ...planWith(
+          services.map((entry) =>
+            owners.includes(entry.name)
+              ? { ...entry, routes: [{ index: owners.indexOf(entry.name) }] }
+              : entry,
+          ),
+        ),
+        stores: [store],
+        routes: Object.entries(routes).map(([name, hostname]) => ({
+          priority: 2,
+          hostname,
+          scheme: "http",
+          service: ServiceName.make(name),
+          backend: { service: ServiceName.make(name), protocol: "http", port: PortNumber.make(80) },
+        })),
       };
-
+    };
+    /** Applies both services, failing `first` in or just after its provider apply. */
+    const run = async (input: {
+      readonly plan: AppPlan;
+      readonly recorded: AppPlan;
+      readonly recordedPlan: AppPlan;
+      readonly complete: boolean;
+      readonly fails: "in the apply" | "after the apply";
+    }) => {
+      let saved: AppliedAppPlan = appliedPlanRecord(input.recorded);
+      const memory = makeTestStateStore().service;
+      let releases = 0;
       const outcome = await Effect.runPromise(
         applyGlobalServiceGroups(
-          plan,
+          input.plan,
           {
-            provider,
-            services: Object.values(plan.services),
-            recordedPlan: recorded,
-            options: { reconcile: complete, complete },
+            services: Object.values(input.plan.services),
+            recordedPlan: input.recordedPlan,
+            options: { reconcile: input.complete, complete: input.complete },
+            provider: {
+              ...TestRuntimeProvider,
+              locateVolume: () => Effect.succeed({ coordinationKey: store.name, nativeName: store.name }),
+              apply: (group, options) =>
+                Effect.gen(function* () {
+                  if (input.fails === "in the apply" && Object.hasOwn(group.services, "first"))
+                    return yield* Effect.fail(failure("first"));
+                  saved = mergeAppliedPlan(saved, options.recordedPlan ?? group, options);
+                  return { changed: true };
+                }),
+            },
           },
           build,
-          makeTestRuntimeProviderRegistry({
-            readAppliedPlanStrict: () =>
-              Effect.sync(() => {
-                reads += 1;
-                return saved;
-              }),
-          }),
+          {
+            ...memory,
+            // Each group holds the volume lock around its provider apply; `first` releases it first.
+            withLock: (key, body, options) =>
+              memory.withLock(key, body, options).pipe(
+                Effect.flatMap((value) =>
+                  input.fails === "after the apply" &&
+                  options?.resource === `volume ${store.name}` &&
+                  releases++ === 0
+                    ? Effect.fail(
+                        new StateStoreError({
+                          reason: "lock",
+                          operation: "withLock",
+                          remediation: "Retry the command.",
+                        }),
+                      )
+                    : Effect.succeed(value),
+                ),
+              ),
+          },
         ),
       );
-
       expect(outcome.failures.map(({ names }) => names)).toEqual([["first"]]);
       expect(outcome.services.map(({ name }) => String(name))).toEqual(["second"]);
-      expect(saved?.routes.map(({ hostname }) => String(hostname))).toEqual([first]);
-      expect(saved?.services).toMatchObject({
-        first: { routes: [{ index: 0 }] },
-        second: { artifact: { ref: "built:second" } },
+      expect(saved.services[second.name]?.artifact).toEqual({ kind: "ref", ref: "built:second" });
+      return saved.routes.map(({ hostname, service: owner }) => [String(owner), String(hostname)]);
+    };
+
+    // A rebuild asks for `complete`; a selected start merges into the record instead.
+    test.each([
+      { complete: true, fails: "after the apply", hostname: "new.lndo.site" },
+      { complete: true, fails: "in the apply", hostname: "old.lndo.site" },
+      { complete: false, fails: "after the apply", hostname: "new.lndo.site" },
+      { complete: false, fails: "in the apply", hostname: "old.lndo.site" },
+    ] as const)(
+      "keeps the metadata its failed service was applied with (complete $complete, fails $fails)",
+      async ({ complete, fails, hostname }) => {
+        const recorded = routed([first, second], { first: "old.lndo.site" });
+        const plan = routed([first, second], { first: "new.lndo.site" });
+
+        expect(await run({ plan, recorded, recordedPlan: recorded, complete, fails })).toEqual([
+          ["first", hostname],
+        ]);
+      },
+    );
+
+    test("lets a selected start give a stopped service's hostname to a later group", async () => {
+      const recorded = routed([first, second], { first: "shared.lndo.site" });
+      const plan = routed([first, second], { second: "shared.lndo.site" });
+
+      const routes = await run({
+        plan,
+        recorded,
+        // A stopped service is observed without its routes.
+        recordedPlan: routed([first, second], {}),
+        complete: false,
+        fails: "in the apply",
       });
-      expect(reads).toBe(1);
-    },
-  );
+
+      expect(routes).toContainEqual(["second", "shared.lndo.site"]);
+    });
+  });
 
   test("an empty selection leaves the plan unchanged without building or applying", async () => {
     // Given a plan with no selected services and callbacks that must not run.
@@ -955,10 +1002,7 @@ test("each global group reserves its selected IDs inside provider apply while sh
           options: { reconcile: false },
         },
         build,
-      ).pipe(
-        Effect.provideService(EnvironmentValueResolver, resolver),
-        Effect.provideService(RuntimeProviderRegistry, makeTestRuntimeProviderRegistry()),
-      ),
+      ).pipe(Effect.provideService(EnvironmentValueResolver, resolver)),
     ).pipe(Effect.provide(leaseLayer)),
   );
   expect(sessions).toBe(1);

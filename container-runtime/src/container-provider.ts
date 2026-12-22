@@ -513,8 +513,8 @@ export const assembleContainerRuntimeProvider = (options: ContainerProviderAssem
             completionPlan,
           });
           yield* planState.removeOrphanedNetworks(physicalPlan, previousPhysicalPlan);
-          yield* rememberAppliedPlan(appliedPlans, plan, applyOptions);
           if (afterApply !== undefined) yield* afterApply(physicalPlan);
+          yield* rememberAppliedPlan(appliedPlans, plan, applyOptions);
           return result;
         }),
       );

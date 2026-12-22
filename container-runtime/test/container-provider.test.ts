@@ -487,6 +487,7 @@ describe("assembleContainerRuntimeProvider", () => {
             }),
           persist: (_store, next) =>
             Effect.sync(() => {
+              trace.push(`persist:${next.name}`);
               persistedPlan = next;
             }),
           remove: () => Effect.void,
@@ -531,8 +532,9 @@ describe("assembleContainerRuntimeProvider", () => {
         "load:updated-before-lock",
         "transformPlan:global",
         "transformPlan:updated-before-lock",
-        "load:updated-before-lock",
         "afterApply:global",
+        "load:updated-before-lock",
+        "persist:global",
         "wrap:exit:global:apply",
       ]);
     } finally {

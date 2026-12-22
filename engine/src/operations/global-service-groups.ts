@@ -8,12 +8,7 @@ import type {
   ServicePlan,
   StartedServiceArtifact,
 } from "@lando/sdk/schema";
-import {
-  type ApplyOptions,
-  type BuiltPlan,
-  EnvironmentValueResolver,
-  RuntimeProviderRegistry,
-} from "@lando/sdk/services";
+import { type ApplyOptions, type BuiltPlan, EnvironmentValueResolver } from "@lando/sdk/services";
 import { Effect, Result } from "effect";
 import { applyActivation } from "../lifecycle/activation-apply.ts";
 import { settleOrdinaryFailure } from "../lifecycle/failure-compensation.ts";
@@ -31,7 +26,6 @@ import {
   advanceGlobalRecordedPlan,
   retireGlobalReplacement,
 } from "./global-retained-plan.ts";
-import { selectGlobalPlan } from "./global-selected-plan.ts";
 import { publishStartWarnings } from "./start-warnings.ts";
 
 export const serviceGroups = (
@@ -62,26 +56,6 @@ export const serviceGroups = (
   }
   return groups;
 };
-
-/**
- * The record later groups advance after this one failed. A provider saves before the last steps that
- * can fail, so only its own record says whether these services now have new metadata or keep the old.
- */
-const continueFromRecord = Effect.fn("GlobalServices.continueFromRecord")(function* (
-  recordedPlan: AppPlanBase,
-  names: ReadonlySet<string>,
-  removalIds: ReadonlyArray<string>,
-  disabledIds: ReadonlyArray<string>,
-) {
-  const saved = yield* (yield* RuntimeProviderRegistry).readAppliedPlanStrict(recordedPlan);
-  if (saved === undefined) return recordedPlan;
-  return yield* advanceGlobalRecordedPlan(
-    recordedPlan,
-    selectGlobalPlan(saved, names),
-    disabledIds,
-    new Set(removalIds.filter((id) => !Object.hasOwn(saved.services, id))),
-  );
-});
 
 export const applyGlobalServiceGroups = Effect.fn("GlobalServices.applyGroups")(function* <
   E,
@@ -180,27 +154,20 @@ export const applyGlobalServiceGroups = Effect.fn("GlobalServices.applyGroups")(
                   for (const removal of removals)
                     yield* apply.provider.bringDownObserved(removal.observation, "remove");
                 }),
+                // A step after the provider apply can still fail this group, but its record is saved.
+                applyJournal: {
+                  recordIntent: Effect.void,
+                  complete: Effect.sync(() => {
+                    recordedPlan = candidateRecordedPlan;
+                    appliedServices = candidateServices;
+                  }),
+                },
               }),
               [...(apply.exclusive ?? []).filter((id) => names.has(id)), ...removalIds],
-            ).pipe(
-              // An unreadable record is left to fail the next group's apply.
-              Effect.tapError(() =>
-                Effect.gen(function* () {
-                  if (apply.recordedPlan === undefined) return;
-                  recordedPlan = yield* continueFromRecord(
-                    recordedPlan,
-                    names,
-                    removalIds,
-                    apply.recordedDisabledIds ?? [],
-                  );
-                }).pipe(Effect.ignore),
-              ),
             );
             for (const [name, change] of Object.entries(applied.services ?? {})) changes.set(name, change);
             credentials.push(...(applied.credentialChanges ?? []));
             for (const name of applied.credentialUnready ?? []) credentialUnready.add(name);
-            recordedPlan = candidateRecordedPlan;
-            appliedServices = candidateServices;
           }),
         );
         return { names, result };
