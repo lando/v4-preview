@@ -20,6 +20,10 @@ export const TranscriptRunFrame = Schema.Struct({
   stderr: Schema.String,
   exit: Schema.Number.pipe(Schema.check(Schema.isInt())),
   durationMs: Schema.Number.pipe(Schema.check(Schema.isGreaterThanOrEqualTo(0))),
+  // Lifecycle events the command emitted, internal only: a failing guide
+  // shows them without an authored <Inspect events />. Absent when the
+  // runner cannot observe events (compiled binary) or none were emitted.
+  events: Schema.optionalKey(Schema.Array(Schema.Unknown)),
 }).annotate({
   identifier: "TranscriptRunFrame",
   title: "Transcript Run Frame",

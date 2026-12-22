@@ -22,6 +22,7 @@ export const createTestSelectionFixture = async () => {
       paths: ["pkg/test/live.integration.test.ts"],
       jobs: [{ workflow: "ci.yml", job: "live" }],
       needs: "Fixture socket",
+      liveProvider: true,
     },
   ] as const satisfies readonly TestSelection[];
   const workflow = async (

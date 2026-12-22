@@ -40,6 +40,8 @@ export const providerMemberPolicy = {
   cleanupOwnedResources: ["lifecycle", "effect"],
   listDataRootResources: ["metadata", "effect"],
   removeDataRootResource: ["lifecycle", "effect"],
+  inspectReclaimableStorage: ["metadata", "effect"],
+  removeReclaimableStorage: ["lifecycle", "effect"],
   planHostChanges: ["lifecycle", "effect"],
   setup: ["lifecycle", "effect"],
   ensureReady: ["lifecycle", "effect"],

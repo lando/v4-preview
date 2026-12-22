@@ -60,6 +60,7 @@ for (const mode of ["source", "relocated compiled"] as const) {
               DOCKER_HOST: undefined,
               CONTAINER_HOST: undefined,
               LANDO_PROVIDER: "podman",
+              LANDO_TEST_PODMAN_SOCKET: join(root, "no-podman.sock"),
               LANDO_USER_CONF_ROOT: join(root, "config"),
               LANDO_USER_DATA_ROOT: join(root, "data"),
               LANDO_USER_CACHE_ROOT: join(root, "cache"),

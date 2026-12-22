@@ -9,6 +9,7 @@
  * The ownership inventory supplies the same unit file set to local and CI runs.
  */
 import { resolve } from "node:path";
+import { withLiveTestAdmission } from "./test-live-environment.ts";
 import { collectTestInventory, isUnitTest } from "./test-ownership.ts";
 import { withRunnerOwnedTestRoots } from "./test-preload-roots.ts";
 import { testResultsFlags } from "./test-results.ts";
@@ -109,7 +110,7 @@ export const runLocalUnitTests = async (
 /** Each command gets its own runner-owned roots, removed once its child exits. */
 export const runUnitTestCommand = (command: readonly string[], cwd: string = REPO_ROOT): Promise<number> =>
   withRunnerOwnedTestRoots(
-    { env: process.env, live: false },
+    { env: withLiveTestAdmission(process.env, false), live: false },
     (env) => Bun.spawn([...command], { cwd, env, stdout: "inherit", stderr: "inherit" }).exited,
   );
 

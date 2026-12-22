@@ -173,7 +173,8 @@ const indexUrlFlag = () =>
 
 const templateArg = () =>
   Args.string({
-    description: "Bundled template ID, local directory, or Git locator with optional ref and subdirectory.",
+    description:
+      "Bundled or reviewed template ID, local directory, or Git locator with optional ref and subdirectory.",
     ignoreStdin: true,
   });
 
@@ -936,7 +937,8 @@ const RAW_BUILT_IN_COMMAND_META = [
     flags: {
       prune: Flags.boolean({
         default: false,
-        description: "Confirm once, then clean up the reported missing app roots.",
+        description:
+          "Confirm once, then clean up the reported missing app roots, orphaned data-root leftovers, and verified private runtime storage.",
       }),
       volumes: Flags.boolean({
         default: false,
@@ -954,9 +956,11 @@ const RAW_BUILT_IN_COMMAND_META = [
       approve: Flags.string({
         multiple: true,
         description:
-          "With --prune, remove only the orphaned data roots whose approval token from apps:gc is given (repeatable). Exit 1 if a token matches nothing.",
+          "With --prune, remove only the orphaned data roots and verified private runtime storage whose approval token from apps:gc is given (repeatable). Exit 1 if a token matches nothing.",
       }),
-      yes: yesFlag("Skip the confirmation prompt for missing app roots. Never approves orphaned data roots."),
+      yes: yesFlag(
+        "Skip the confirmation prompt for missing app roots. Never approves orphaned data roots or private runtime storage.",
+      ),
     },
   },
   {
@@ -1010,7 +1014,7 @@ const RAW_BUILT_IN_COMMAND_META = [
       }),
       trust: Flags.boolean({
         description:
-          "Approve a Git template without selecting defaults and save approval for this exact source revision, destination, and file plan.",
+          "Approve a Git template without selecting defaults and trust this exact source revision for new projects at any destination.",
       }),
     },
   },
@@ -1928,7 +1932,7 @@ const RAW_BUILT_IN_COMMAND_META = [
   {
     id: "meta:templates:trust",
     namespace: "meta",
-    summary: "List or revoke saved template approvals.",
+    summary: "List or revoke saved template source approvals.",
     bootstrap: "minimal",
     topLevelAlias: true,
     aliases: ["templates:trust"],
@@ -1942,7 +1946,7 @@ const RAW_BUILT_IN_COMMAND_META = [
       }),
       "revoke-all": Flags.boolean({
         default: false,
-        description: "Revoke all saved template approvals.",
+        description: "Revoke all saved template source approvals.",
       }),
     },
   },
@@ -2227,3 +2231,35 @@ export const APP_CONFIG_MCP_META: ReadonlyArray<BuiltInCommandMeta> = Object.fre
     },
   },
 ]);
+
+/** Read-only MCP template metadata that replaces the write-capable CLI validate flags. */
+export const TEMPLATE_MCP_META = Object.freeze([
+  {
+    id: "meta:templates:validate",
+    namespace: "meta",
+    summary: "Check a bundled or Git template and its planned files.",
+    bootstrap: "plugins",
+    mcpAllowed: true,
+    args: {
+      template: Args.string({
+        description:
+          "Bundled template ID, reviewed index name, or HTTPS Git locator with optional ref and subdirectory.",
+        required: true,
+        ignoreStdin: true,
+      }),
+      destination: Args.string({
+        description: "Relative destination directory inside the MCP session directory.",
+        required: true,
+        ignoreStdin: true,
+      }),
+    },
+    flags: {
+      name: { type: "string", description: "Name the project instance." },
+      answers: {
+        type: "record",
+        description:
+          "Typed answers by question address; values are strings, numbers, booleans, or arrays of those.",
+      },
+    },
+  },
+] as const);

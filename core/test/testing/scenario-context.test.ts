@@ -113,6 +113,35 @@ describe("withScenarioContext", () => {
     ]);
   });
 
+  test("run frames carry the lifecycle events the command emitted", async () => {
+    const frames = await Effect.runPromise(
+      withScenarioContext(
+        {
+          guideId: "node-postgres",
+          scenarioId: "transcript-events",
+          runCli: async (command) => ({
+            command,
+            stdout: "",
+            stderr: "",
+            exitCode: 0,
+            events: [{ _tag: "app.started" }, { _tag: "service.ready", service: "web" }],
+          }),
+        },
+        (context) =>
+          Effect.gen(function* () {
+            yield* context.runCli(["start"]);
+            return context.transcript.frames;
+          }),
+      ),
+    );
+    expect(frames).toEqual([
+      expect.objectContaining({
+        kind: "run",
+        events: [{ _tag: "app.started" }, { _tag: "service.ready", service: "web" }],
+      }),
+    ]);
+  });
+
   test("persists cleanup frames pushed from Effect.addFinalizer", async () => {
     const transcript = await withTempCwd(async (root) => {
       const transcriptPath = join(

@@ -173,7 +173,7 @@ export const nativeInitClient = (
   switch (transport.kind) {
     case "api":
       return transport.provider === "docker"
-        ? makeDockerApiClient(transport.endpoint, ctx)
+        ? makeDockerApiClient({ host: transport.endpoint, transport: { kind: "socket" } }, ctx)
         : makePodmanApiClient(transport.endpoint, ctx);
     case "command":
       return commandClient(transport);

@@ -79,6 +79,8 @@ export interface McpRunInput {
   readonly args: Record<string, unknown>;
   readonly interaction: "non-interactive";
   readonly appPath?: string;
+  /** Directory the session started in; unlike the per-call cwd, callers cannot widen it. */
+  readonly sessionCwd?: string;
 }
 
 /**

@@ -9,6 +9,7 @@ beforeEach(resetDockerApiPrefixCache);
 afterEach(resetDockerApiPrefixCache);
 
 const ctx = { providerId: "docker", remediation: "Start Docker.", env: {} } as const;
+const PLAIN = { kind: "plain" } as const;
 
 type Wanted = ReadonlyArray<"1.44" | "1.48">;
 
@@ -160,7 +161,7 @@ describe("Docker request-scoped API version", () => {
         },
       });
       try {
-        const client = makeDockerApiClient(server.url.origin, ctx, { env: {} });
+        const client = makeDockerApiClient({ host: server.url.origin, transport: PLAIN }, ctx, { env: {} });
         const request = client.request;
         if (request === undefined) throw new TypeError("Expected Docker request client");
         if (scenario.warm) await Effect.runPromise(client.info);
@@ -176,7 +177,9 @@ describe("Docker request-scoped API version", () => {
           }),
         );
         await Effect.runPromise(request({ method: "GET", path: "/containers/web/json" }));
-        await Effect.runPromise(makeDockerApiClient(server.url.origin, ctx, { env: {} }).info);
+        await Effect.runPromise(
+          makeDockerApiClient({ host: server.url.origin, transport: PLAIN }, ctx, { env: {} }).info,
+        );
 
         // Then
         expect(created.status).toBe(201);
@@ -224,7 +227,7 @@ describe("Docker feature API selection shared with capabilities", () => {
     ["1.49", "1.44"],
   ])("a daemon advertising %s answers start-interval requests at %s", async (advertised, expected) => {
     await withDaemon(advertised, async (origin) => {
-      const client = makeDockerApiClient(origin, ctx, { env: {} });
+      const client = makeDockerApiClient({ host: origin, transport: PLAIN }, ctx, { env: {} });
       // No live evidence before the endpoint has answered.
       expect(client.requestApiVersion?.(["1.44"])).toBeUndefined();
       await Effect.runPromise(client.info);
@@ -234,7 +237,9 @@ describe("Docker feature API selection shared with capabilities", () => {
 
   test("an explicit DOCKER_API_VERSION pin is never raised for a feature", async () => {
     await withDaemon("1.49", async (origin, paths) => {
-      const client = makeDockerApiClient(origin, ctx, { env: { DOCKER_API_VERSION: "1.43" } });
+      const client = makeDockerApiClient({ host: origin, transport: PLAIN }, ctx, {
+        env: { DOCKER_API_VERSION: "1.43" },
+      });
       await Effect.runPromise(client.info);
       expect(client.requestApiVersion?.(["1.44", "1.48"])).toBe("1.43");
       const request = client.request;

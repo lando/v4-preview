@@ -16,9 +16,12 @@ import { ProviderUnavailableError, isErrnoCode } from "@lando/sdk/errors";
 import { Effect, Result } from "effect";
 
 import {
+  type ManagedProviderMachineClassification,
+  type ManagedProviderMachineInspection,
   classifyManagedProviderMachine,
-  verifyManagedProviderMachine,
+  inspectManagedProviderMachine,
 } from "../runtime/managed-provider-machine.ts";
+import { UninstallRelocatedStorageError, inspectUninstallStorage } from "./relocated-storage-refusal.ts";
 import { UninstallResourceCleanupError, uninstallCleanupFailure } from "./uninstall-cleanup-error.ts";
 
 export type RuntimeExec = (
@@ -44,6 +47,10 @@ export type UninstallRuntime = {
   readonly env?: Readonly<Record<string, string>>;
   readonly runtimeDir?: string;
   readonly managedSpawn: ManagedUninstallSpawn;
+  /** Credential-free endpoint name reported for this managed runtime. */
+  readonly endpoint: string;
+  /** Last observed managed machine state; absent for the Linux runtime. */
+  readonly machineState?: "running" | "stopped" | "unknown";
 };
 
 export type UninstallRuntimeSeams = {
@@ -192,7 +199,12 @@ const prepareManagedLinuxRuntime = async (
 export const runUninstallRuntime = async (
   exec: RuntimeExec,
   runtime: UninstallRuntime,
-  request: { readonly args: readonly string[]; readonly timeout?: number },
+  request: {
+    readonly args: readonly string[];
+    readonly timeout?: number;
+    /** Last async step after runtime preparation and immediately before each exec. */
+    readonly beforeExec?: () => Promise<void>;
+  },
   seams: UninstallRuntimeSeams = {},
 ): Promise<{ readonly stdout: string }> => {
   const run = (ready: UninstallRuntime): Promise<{ readonly stdout: string }> => {
@@ -205,9 +217,37 @@ export const runUninstallRuntime = async (
   if (runtime.managedSpawn === "linux" && runtime.runtimeDir !== undefined) {
     await access(runtime.runtimeDir);
     await access(runtime.cmd);
-    return run(await prepareManagedLinuxRuntime(runtime, seams));
+    const ready = await prepareManagedLinuxRuntime(runtime, seams);
+    if (request.beforeExec !== undefined) await request.beforeExec();
+    return run(ready);
   }
+  if (request.beforeExec !== undefined) await request.beforeExec();
   return run(runtime);
+};
+
+export const probeManagedProviderMachine = async (input: {
+  readonly runtime: UninstallRuntime;
+  readonly machine: ManagedProviderMachineClassification;
+  readonly exec: RuntimeExec;
+  readonly hostEnv: Readonly<Record<string, string | undefined>>;
+  readonly timeoutMs?: number;
+}): Promise<ManagedProviderMachineInspection | undefined> => {
+  const probeTimeoutMs = input.timeoutMs ?? 5_000;
+  return inspectManagedProviderMachine(input.machine, async (args) => {
+    try {
+      const { stdout } = await input.exec(input.runtime.cmd, args, {
+        timeout: probeTimeoutMs,
+        env: { ...withoutPodmanRedirectsDefined(input.hostEnv) },
+      });
+      return { exitCode: 0, stdout, stderr: "" };
+    } catch (cause) {
+      if (cause instanceof Error && "code" in cause && typeof cause.code === "number") {
+        const stderr = "stderr" in cause && typeof cause.stderr === "string" ? cause.stderr : cause.message;
+        return { exitCode: cause.code, stderr };
+      }
+      throw cause;
+    }
+  });
 };
 
 export const uninstallRuntimes = (
@@ -227,6 +267,7 @@ export const uninstallRuntimes = (
       ? {
           ...managedBase,
           runtimeDir: paths.runtimeDir,
+          endpoint: paths.providerSocketPath,
           argsPrefix: managedPodmanGlobalArgs({
             runtimeStorageDir: paths.runtimeStorageDir,
             runtimeRunDir: paths.runtimeRunDir,
@@ -238,6 +279,7 @@ export const uninstallRuntimes = (
         }
       : {
           ...managedBase,
+          endpoint: platform === "win32" ? "\\\\.\\pipe\\podman-lando" : paths.providerSocketPath,
           argsPrefix: ["--connection", "lando-root"],
         },
   ];
@@ -262,23 +304,14 @@ export const availableUninstallRuntimes = async (input: {
       );
       let probeTimeoutMs = 5_000;
       try {
-        const verified = await verifyManagedProviderMachine(machine, async (args) => {
-          try {
-            const { stdout } = await input.exec(runtime.cmd, args, {
-              timeout: probeTimeoutMs,
-              env: { ...withoutPodmanRedirectsDefined(hostEnv) },
-            });
-            return { exitCode: 0, stdout, stderr: "" };
-          } catch (cause) {
-            if (cause instanceof Error && "code" in cause && typeof cause.code === "number") {
-              const stderr =
-                "stderr" in cause && typeof cause.stderr === "string" ? cause.stderr : cause.message;
-              return { exitCode: cause.code, stderr };
-            }
-            throw cause;
-          }
+        const inspected = await probeManagedProviderMachine({
+          runtime,
+          machine,
+          exec: input.exec,
+          hostEnv,
+          timeoutMs: probeTimeoutMs,
         });
-        if (!verified) continue;
+        if (inspected === undefined) continue;
         probeTimeoutMs = MANAGED_VERSION_PROBE_TIMEOUT_MS;
         await runUninstallRuntime(
           input.exec,
@@ -286,7 +319,7 @@ export const availableUninstallRuntimes = async (input: {
           { args: ["--version"], timeout: probeTimeoutMs },
           seams,
         );
-        available.push(runtime);
+        available.push({ ...runtime, machineState: inspected.state });
       } catch (cause) {
         if (isErrnoCode(cause, "ENOENT")) {
           if (machine.ownership === "absent") continue;
@@ -307,30 +340,39 @@ export const availableUninstallRuntimes = async (input: {
     }
 
     const runtimeDir = runtime.runtimeDir ?? paths.runtimeDir;
-    let runtimeDirInfo: Awaited<ReturnType<typeof lstat>>;
-    try {
-      runtimeDirInfo = await lstat(runtimeDir);
-    } catch (cause) {
-      if (isErrnoCode(cause, "ENOENT")) continue;
-      throw uninstallCleanupFailure(
-        `Cannot inspect managed runtime directory ${runtimeDir}; preserve storage and state.`,
-        cause,
-      );
-    }
-    if (runtimeDirInfo.isSymbolicLink()) {
-      try {
-        runtimeDirInfo = await stat(runtimeDir);
-      } catch (cause) {
+    const placement = await inspectUninstallStorage({ runtimeDir, userDataRoot: input.userDataRoot });
+    if (placement instanceof UninstallRelocatedStorageError) throw placement;
+    switch (placement.runtime.kind) {
+      case "absent":
+      case "dangling":
+        continue;
+      case "unresolved":
         throw uninstallCleanupFailure(
-          `Cannot inspect symlinked managed runtime directory ${runtimeDir}; preserve storage and state.`,
-          cause,
+          `Cannot inspect managed runtime directory ${runtimeDir}; preserve storage and state.`,
+          placement.runtime.cause,
         );
+      case "directory":
+        break;
+      default: {
+        const exhaustive: never = placement.runtime;
+        throw exhaustive;
       }
     }
-    if (!runtimeDirInfo.isDirectory()) {
-      throw uninstallCleanupFailure(
-        `Cannot inspect managed runtime directory ${runtimeDir}; preserve storage and state.`,
-      );
+    switch (placement.storage.kind) {
+      case "absent":
+      case "dangling":
+        continue;
+      case "unresolved":
+        throw uninstallCleanupFailure(
+          "Cannot inspect managed runtime storage; preserve storage and state.",
+          placement.storage.cause,
+        );
+      case "directory":
+        break;
+      default: {
+        const exhaustive: never = placement.storage;
+        throw exhaustive;
+      }
     }
 
     const storageState = await inspectManagedDirState(paths.runtimeStorageDir);

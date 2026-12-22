@@ -29,7 +29,7 @@ export const makeTestDataMover = (
         transfers.push(spec);
         return { accelerated: false, sizeBytes: 0 };
       }),
-    transferStream: (spec) =>
+    transferWithProgress: (spec) =>
       Stream.suspend(() => {
         streams.push(spec);
         return Stream.make(

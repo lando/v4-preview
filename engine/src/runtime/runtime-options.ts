@@ -173,7 +173,10 @@ export interface NormalizedPluginPolicy {
   readonly externalImports: boolean;
 }
 
-export const normalizePluginPolicy = (plugins: RuntimePluginOptions | undefined): NormalizedPluginPolicy => {
+export const normalizePluginPolicy = (
+  plugins: RuntimePluginOptions | undefined,
+  configDisables: readonly string[] = [],
+): NormalizedPluginPolicy => {
   const rawPolicy = plugins?.policy;
   const policy =
     rawPolicy === undefined ? undefined : typeof rawPolicy === "string" ? { mode: rawPolicy } : rawPolicy;
@@ -181,7 +184,7 @@ export const normalizePluginPolicy = (plugins: RuntimePluginOptions | undefined)
     policy?.mode ??
     (policy?.discovery === undefined && plugins?.discovery === undefined ? "explicit" : "discovery");
   const discovery = policy?.discovery ?? plugins?.discovery;
-  const disables = [...(plugins?.disable ?? []), ...(policy?.disable ?? [])];
+  const disables = [...configDisables, ...(plugins?.disable ?? []), ...(policy?.disable ?? [])];
   const system = mode === "discovery" ? (discovery?.system ?? true) : false;
   const user = mode === "discovery" ? (discovery?.user ?? true) : false;
   const app = mode === "discovery" ? (discovery?.app ?? true) : false;

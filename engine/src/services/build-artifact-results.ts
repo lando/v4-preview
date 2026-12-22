@@ -1,3 +1,4 @@
+import { normalizeImageRef } from "@lando/container-runtime/image-list";
 import { isErrnoCode } from "@lando/sdk/errors";
 import { AbsolutePath, ServiceName } from "@lando/sdk/schema";
 import type { StateBucket, StateStoreShape } from "@lando/sdk/services";
@@ -43,7 +44,16 @@ export const ArtifactBuildIndex = Schema.Struct({
 });
 export type ArtifactBuildIndex = typeof ArtifactBuildIndex.Type;
 export type ArtifactResultsBucket = StateBucket<ArtifactBuildIndex>;
-export const openArtifactBuildResults = (store: StateStoreShape, mode: "manage" | "observe" = "manage") =>
+const buildIndexReadPolicies = {
+  manage: { onCorrupt: "quarantine", onVersionMismatch: "discard" },
+  observe: { onCorrupt: "discard" },
+  strict: { strict: true },
+} as const;
+
+export const openArtifactBuildResults = (
+  store: StateStoreShape,
+  mode: keyof typeof buildIndexReadPolicies = "manage",
+) =>
   store.open({
     root: "userCache",
     key: "artifact-build-results.bin",
@@ -51,9 +61,8 @@ export const openArtifactBuildResults = (store: StateStoreShape, mode: "manage" 
     version: 2,
     codec: "binary",
     lock: "advisory",
-    onCorrupt: mode === "observe" ? "discard" : "quarantine",
-    ...(mode === "observe" ? {} : { onVersionMismatch: "discard" as const }),
     default: { results: [], claims: [] },
+    ...buildIndexReadPolicies[mode],
   });
 
 /** A reused pid conservatively retains a claim; only an absent process releases it. */
@@ -64,6 +73,28 @@ export const artifactClaimIsAlive = (claim: ArtifactBuildClaim): boolean => {
   } catch (cause) {
     return !isErrnoCode(cause, "ESRCH");
   }
+};
+export interface BuiltArtifactImageProtections {
+  readonly claims: ReadonlyArray<ArtifactBuildClaim>;
+  readonly named: ReadonlySet<string>;
+  readonly namedIds: ReadonlySet<string>;
+}
+export const builtArtifactImageProtections = (
+  index: ArtifactBuildIndex | null | undefined,
+): BuiltArtifactImageProtections => {
+  const claims = (index?.claims ?? []).filter(artifactClaimIsAlive);
+  const entries = [...(index?.results ?? []), ...claims];
+  const named = new Set(
+    entries.flatMap((entry) => {
+      const digest = "artifactDigest" in entry ? entry.artifactDigest : undefined;
+      return [
+        normalizeImageRef(entry.artifactRef),
+        ...(digest === undefined ? [] : [normalizeImageRef(digest)]),
+      ];
+    }),
+  );
+  const namedIds = new Set([...named].map((ref) => ref.replace(/^sha256:/u, "")));
+  return { claims, named, namedIds };
 };
 const identity = (entry: ArtifactBuildResult): string =>
   `${entry.owner}\0${entry.providerId}\0${entry.service}`;
