@@ -660,3 +660,16 @@ describe("tooling ownership hints", () => {
     expect(help.match(/`[^`]+`/g) ?? []).toEqual([]);
   });
 });
+
+test("command help distinguishes flag tokens from their descriptions without changing plain text", () => {
+  const spec = {
+    id: "demo",
+    summary: "Show a preview.",
+    flags: { brief: { type: "boolean", char: "b", description: "Use one line." } },
+  } as const;
+  const names = { primary: "demo", extras: [] };
+  const styled = renderCommandHelp(spec, names, { styled: true });
+  expect(styled).toContain("\x1b[2mFLAGS\x1b[0m");
+  expect(styled).toContain("\x1b[36m--brief, -b\x1b[0m\x1b[2m Use one line.\x1b[0m");
+  expect(Bun.stripANSI(styled)).toBe(renderCommandHelp(spec, names));
+});

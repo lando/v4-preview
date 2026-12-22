@@ -416,7 +416,7 @@ export const buildScratchListSummary = (result: ScratchListResult): UiDocument =
   return {
     title: "Scratch apps",
     subtitle: `${result.length} ${result.length === 1 ? "app" : "apps"}`,
-    ...(result.length === 0 ? {} : { tone: worstUiTone(rows.map((row) => row.tone)) }),
+    tone: result.length === 0 ? "info" : worstUiTone(rows.map((row) => row.tone)),
     sections: [uiSection("Instances", [uiRows(rows, { empty: "No scratch apps found." })])],
     footer: `${result.length} scratch apps`,
   };

@@ -239,7 +239,7 @@ export const UiBlock = Schema.Union([
 export type UiBlock = typeof UiBlock.Type;
 
 export const UiSection = Schema.Struct({
-  title: Schema.String.annotate({ description: "Section heading." }),
+  title: Schema.String.annotate({ description: "Section heading, in sentence case." }),
   tone: Schema.optionalKey(UiTone).annotate({ description: "Optional semantic tone for the section." }),
   blocks: Schema.Array(UiBlock).annotate({ description: "Ordered content blocks inside the section." }),
 }).annotate({ description: "A titled subsection grouping one or more UI blocks." });
@@ -247,7 +247,9 @@ export type UiSection = typeof UiSection.Type;
 
 export const UiDocument = Schema.Struct({
   title: Schema.String.annotate({ description: "Primary document title." }),
-  tone: Schema.optionalKey(UiTone).annotate({ description: "Overall status tone for the document." }),
+  tone: Schema.optionalKey(UiTone).annotate({
+    description: "Overall status tone for the document. A panel title keeps the default color for `info`.",
+  }),
   variant: Schema.optionalKey(UiDocumentVariant).annotate({
     description: "Layout variant (defaults to panel).",
   }),

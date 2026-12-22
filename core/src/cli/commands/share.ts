@@ -57,6 +57,7 @@ export const renderShareListResult = (
   renderUiResult(
     uiDocument({
       title: "Active tunnels",
+      tone: "info",
       blocks: [
         uiTable(
           ["Session", "Provider", "Status", "URL"],

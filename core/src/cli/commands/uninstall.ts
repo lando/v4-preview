@@ -247,7 +247,7 @@ export const buildUninstallSummary = (result: UninstallResult): UiDocument => {
       ...(engines.length === 0
         ? []
         : [
-            uiSection("engines", [
+            uiSection("Engines", [
               uiRows(
                 engines.map((engine) => ({
                   label: purgeEngineLabel(engine),

@@ -25,6 +25,7 @@ export const renderSetupResult = (
     return renderUiResult(
       uiDocument({
         title: "Setup plan (dry-run)",
+        tone: "info",
         subtitle: `provider ${result.providerId} (${result.selectionSource})`,
         blocks: [uiCallout("Dry run — nothing was changed.", { tone: "warn", title: "Preview" })],
         sections: [

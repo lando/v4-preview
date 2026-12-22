@@ -50,6 +50,7 @@ export const renderRecipesListResult = (result: RecipesListResult, ctx?: RenderC
   renderUiResult(
     uiDocument({
       title: "Recipes",
+      tone: "info",
       blocks: [
         uiTable(
           ["Recipe", "Title", "Description"],
@@ -298,6 +299,7 @@ export const renderRecipesDescribeResult = (result: RecipesDescribeResult, ctx?:
   return renderUiResult(
     uiDocument({
       title: `${result.id} ${result.version}`,
+      tone: "info",
       subtitle: result.title,
       blocks: [uiText(result.description), uiKv(kv)],
       ...(sections.length === 0 ? {} : { sections }),

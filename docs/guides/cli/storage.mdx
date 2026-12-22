@@ -235,7 +235,7 @@ lando storage:prune --approve "$TOKEN" --format=json
 
 Repeat `--approve` for each volume you choose. Don't substitute a volume name. A changed volume or set of leftover containers needs fresh approval; list again and review it. A live data helper or new holder can still keep an approved volume in use. Unlike `--yes` alone, passing approval tokens never selects additional volumes.
 
-If a token no longer matches a candidate, prune exits with code 1 and the default renderer lists it under **Unmatched approvals**. Other approved volumes can still be deleted. Check `result.removed` before retrying, then rerun `lando storage:list` and review the current candidates.
+If a token no longer matches a candidate, prune exits with code 1. Other approved volumes can still be deleted. Check `result.removed` before retrying, then rerun `lando storage:list` and review the current candidates.
 
 Read these lists under `result`:
 

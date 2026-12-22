@@ -52,7 +52,7 @@ lando logs --service app --follow
 lando app:config --format=json
 ```
 
-With the default renderer, **Services** shows status and connection details. If the host `lando` command can’t be reached from inside a service, check **Host proxy** for the reason.
+If `lando` commands you run inside a service can't reach your host, `lando info` gives the reason under **Host proxy**.
 
 Look for `process user` (`processUser` in JSON) to see who runs the service itself. If the row says `image default`, the image sets the user. This can differ from the account that `lando exec` uses. See [Who owns your app files](../services/file-ownership.mdx#see-the-services-project-user).
 

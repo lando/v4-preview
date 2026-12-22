@@ -80,8 +80,6 @@ For scripts and agents, prefer `--format=json` or `--renderer=json` and read `ok
 
 ## Choose when Lando uses color
 
-With color on, `lando --help` highlights commands and flags in cyan and dims section headings and descriptions.
-
 Lando colors what it prints to a terminal. Output to a pipe or a file stays plain unless you, or a variable such as `FORCE_COLOR` in your environment, ask for color. To change that for one command, pass `--color`. To change it for every command, set `color` in your global config:
 
 ```yaml
@@ -208,8 +206,8 @@ Lando doesn't pass `always`, `FORCE_COLOR`, or `CLICOLOR_FORCE` into a container
     <Step name="color-always-and-never">
       <Run command="lando --color=never --help" expectExit={0} />
       <Verify command="lando --color=never --help" expect={{ stdout: { not: { regex: "\\u001b\\[" } } }} />
-      <Verify command="lando --color=always --help" expect={{ stdout: { regex: "\\u001b\\[" } }} />
-      <Verify command="lando version --color=always --help" expect={{ stdout: { regex: "\\u001b\\[" } }} />
+      <Verify command="lando --color=always --help" expect={{ stdout: { regex: "\\u001b\\[2mCOMMON[\\s\\S]*\\u001b\\[36mstart [\\s\\S]*\\u001b\\[2mStart " } }} />
+      <Verify command="lando start --color=always --help" expect={{ stdout: { regex: "\\u001b\\[2mFLAGS[\\s\\S]*\\u001b\\[36m--web\\u001b\\[0m\\u001b\\[2m Save " } }} />
     </Step>
     <Hidden reason="The flag outranks NO_COLOR and FORCE_COLOR from the environment">
       <Step name="flag-beats-host-conventions">

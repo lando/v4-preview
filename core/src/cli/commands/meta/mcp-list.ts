@@ -126,6 +126,7 @@ const buildMcpListSummary = (result: McpListResult): UiDocument => {
   }));
   return {
     title: "MCP tools",
+    tone: "info",
     sections: [
       uiSection("Tools", [uiRows(rows, { empty: "No MCP tools are allowed." })]),
       ...(result.diagnostics.length === 0

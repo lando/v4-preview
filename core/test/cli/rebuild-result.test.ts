@@ -63,7 +63,7 @@ describe("rebuild result rendering", () => {
     expect(visible).toContain("App Network: http://appserver:80");
     expect(visible).toContain("│ ✓ database  running");
     expect(visible).toContain("App Network: tcp://database:3306");
-    expect(visible).toContain("├─ next\n│ lando info");
+    expect(visible).toContain("├─ Next\n│ lando info");
     expect(visible).not.toContain("no endpoints");
     for (const line of output.split("\n")) expect(displayWidth(line)).toBeLessThanOrEqual(80);
   });

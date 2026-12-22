@@ -88,7 +88,7 @@ const buildTemplateTrustDocument = ({
     title: "Saved template approvals",
     tone: revoked ? "ok" : "info",
     blocks: [uiCallout(singleRevokeMessage(revoked, revokedId), { tone: revoked ? "ok" : "info" })],
-    sections: [uiSection("remaining approvals", [buildReceiptRows(receipts)])],
+    sections: [uiSection("Remaining approvals", [buildReceiptRows(receipts)])],
     footer,
   });
 };

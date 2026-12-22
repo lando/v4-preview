@@ -110,7 +110,7 @@ export const renderTemplateDescription = (result: TemplateDescription) => {
     ...(result.questions.length === 0
       ? []
       : [
-          uiSection("questions", [
+          uiSection("Questions", [
             uiTable(
               ["INPUT", "TYPE", "PROMPT"],
               result.questions.map((q) => [
@@ -124,7 +124,7 @@ export const renderTemplateDescription = (result: TemplateDescription) => {
     ...(values.length === 0
       ? []
       : [
-          uiSection("values", [
+          uiSection("Values", [
             uiTable(
               ["NAME", "EXPRESSION"],
               values.map(([name, expression]) => [
@@ -137,7 +137,7 @@ export const renderTemplateDescription = (result: TemplateDescription) => {
     ...(steps.length === 0
       ? []
       : [
-          uiSection("steps", [
+          uiSection("Steps", [
             uiTable(
               ["ID", "KIND"],
               steps.map((step, index) => [
@@ -150,7 +150,7 @@ export const renderTemplateDescription = (result: TemplateDescription) => {
     ...(files.length === 0
       ? []
       : [
-          uiSection("files", [
+          uiSection("Files", [
             uiDiff(
               files.map(({ action, path }) => ({
                 kind: "add" as const,
@@ -163,7 +163,7 @@ export const renderTemplateDescription = (result: TemplateDescription) => {
     ...(checks.length === 0
       ? []
       : [
-          uiSection("checks", [
+          uiSection("Checks", [
             uiList(
               checks.map(({ message }) => escapeDiagnosticText(message)),
               { style: "bullet" },
@@ -219,7 +219,7 @@ export const renderCreateResult = (result: TemplateRunResult) => {
         ...(kv.length === 0 ? [] : [uiKv(kv)]),
       ],
       sections: [
-        uiSection("files", [
+        uiSection("Files", [
           uiDiff(
             result.files.map((f) => ({
               kind: f.replaced ? ("change" as const) : ("add" as const),
@@ -232,7 +232,7 @@ export const renderCreateResult = (result: TemplateRunResult) => {
         ...(result.messages.length === 0
           ? []
           : [
-              uiSection("notes", [
+              uiSection("Notes", [
                 uiList(
                   result.messages.map((message) => escapeDiagnosticText(message)),
                   { style: "bullet" },
@@ -242,7 +242,7 @@ export const renderCreateResult = (result: TemplateRunResult) => {
         ...(planDigest === undefined
           ? []
           : [
-              uiSection("apply this plan", [
+              uiSection("Apply this plan", [
                 uiCode(`--approve ${planDigest}`),
                 uiText("Rerun the same command with this flag to write these files."),
               ]),

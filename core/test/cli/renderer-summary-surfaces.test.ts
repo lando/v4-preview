@@ -236,10 +236,7 @@ describe("scratch list summary", () => {
   });
 
   test("renders an explicit empty state", () => {
-    const summary = buildScratchListSummary([]);
-    expect(summary.tone).toBeUndefined();
-    const out = stripAnsi(formatRailDocument(summary, { columns: 50 }));
-    expect(out).toContain("├─ Instances");
+    const out = stripAnsi(formatRailDocument(buildScratchListSummary([]), { columns: 50 }));
     expect(out).toContain("No scratch apps found.");
   });
 });

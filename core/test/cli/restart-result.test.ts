@@ -94,7 +94,7 @@ describe("restart result rendering", () => {
     expect(visible).toContain("│ ✓ migrate  completed");
     expect(visible).toContain("Host        : not published");
     expect(visible).toContain("App Network : -");
-    expect(visible).toContain("├─ next");
+    expect(visible).toContain("├─ Next");
     expect(visible).toContain("│ lando info");
     expect(visible.trimEnd()).toContain("╰─ 1 service ready; 1 completed; 1 stopped; 1 unknown");
     for (const line of output.split("\n")) expect(displayWidth(line)).toBeLessThanOrEqual(80);

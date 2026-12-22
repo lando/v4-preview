@@ -214,7 +214,7 @@ export const buildInfoSummary = (result: InfoAppResult, showOpenHint = true): Ui
       result.dataName === undefined
         ? result.app
         : `${result.app}\nData name: ${escapeDiagnosticText(result.dataName)}`,
-    ...(result.services.length === 0 ? {} : { tone: worstUiTone(rows.map((row) => row.tone ?? "info")) }),
+    tone: result.services.length === 0 ? "info" : worstUiTone(rows.map((row) => row.tone ?? "info")),
     sections: [
       uiSection("Services", [
         uiRows(rows),

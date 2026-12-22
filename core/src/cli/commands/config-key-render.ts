@@ -28,6 +28,7 @@ export const presentConfigKeyDescription = (
   return uiDocumentResult(
     uiDocument({
       title: description.key === "" ? document : description.key,
+      tone: "info",
       subtitle: description.summary,
       ...(blocks.length === 0 ? {} : { blocks }),
     }),

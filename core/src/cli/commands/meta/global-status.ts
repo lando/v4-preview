@@ -54,7 +54,7 @@ export const buildGlobalStatusSummary = (result: GlobalStatusResult): UiDocument
   return {
     title: "Global app",
     subtitle: `${result.app}; policy ${result.policyState}; runtime ${result.runtimeState}`,
-    ...(rows.length === 0 ? {} : { tone: worstUiTone(rows.map((row) => row.tone)) }),
+    tone: rows.length === 0 ? "info" : worstUiTone(rows.map((row) => row.tone)),
     sections: [
       uiSection("Services", [
         uiRows(rows),
