@@ -1,6 +1,7 @@
 import type { MysqlFamily } from "@lando/sdk/database-creds";
 import { unsupportedDumpError } from "./dump-incompatible.ts";
 import { type MysqlServer, judgeCollation } from "./mysql-collations.ts";
+import { judgeSqlModes } from "./mysql-sql-modes.ts";
 import {
   type QuoteRules,
   type Settled,
@@ -19,8 +20,8 @@ import {
   isWord,
   mayChangeSession,
   quotedSql,
-  sessionCollationSlots,
   sessionSetting,
+  sessionSlots,
   setAssignments,
   tokenizeStatement,
   userVariable,
@@ -29,7 +30,7 @@ import {
 import type { DumpAdjustment } from "./schemas.ts";
 
 type CollationAdjustment = Extract<DumpAdjustment, { readonly kind: "collation" }>;
-type RemovalKind = Exclude<DumpAdjustment["kind"], "collation">;
+type RemovalKind = Exclude<DumpAdjustment["kind"], "collation" | "sql-mode">;
 const removalKinds = ["sandbox-line", "definer", "replication"] as const satisfies ReadonlyArray<RemovalKind>;
 
 export interface DumpAdjuster {
@@ -37,7 +38,7 @@ export interface DumpAdjuster {
   readonly push: (chunk: Uint8Array) => ReadonlyArray<Uint8Array>;
   /** Ends the input; returns any bytes still held. */
   readonly end: () => ReadonlyArray<Uint8Array>;
-  /** Fired rules with nonzero counts: the removals, then collations by name. */
+  /** Fired rules with nonzero counts: the removals, then collations and SQL modes, each by name. */
   readonly adjustments: () => ReadonlyArray<DumpAdjustment>;
   /** Where and why the rest of the dump went through unread, if it did. */
   readonly stopped: () => Stopped | undefined;
@@ -96,6 +97,16 @@ const makeSession = (server: MysqlServer | undefined) => {
   /** Variables that something other than a plain `SET` names, which may set them now or later. */
   const distrusted = new Set<string>();
   let distrustAll = false;
+
+  /**
+   * The SQL mode as the server gets it: without the names Lando takes out of the statement. A list
+   * the server lacks a mode of ends the import, so nothing after it matters.
+   */
+  const receivedMode = (value: string): string => {
+    const verdict = server === undefined ? undefined : judgeSqlModes(server, value);
+    if (verdict?._tag === "missing") return "";
+    return verdict?._tag === "drop" ? verdict.value : value;
+  };
 
   const variable = (name: string): KnownValue =>
     distrustAll || distrusted.has(name) ? UNKNOWN : (variables.get(name) ?? UNKNOWN);
@@ -175,7 +186,7 @@ const makeSession = (server: MysqlServer | undefined) => {
           const { text } = resolve(assignment.value, written);
           written.add(name);
           return () => {
-            if (name === "sql_mode") sqlMode = text;
+            if (name === "sql_mode") sqlMode = text === undefined ? undefined : receivedMode(text);
             if (name === "character_set_client") charset = text;
           };
         }
@@ -226,6 +237,8 @@ const makeSession = (server: MysqlServer | undefined) => {
  * - `collation`: collations `target` lacks, in database, table, and column options and in the
  *   connection's own setting, replaced by the closest one Lando knows there. Without one, `push` and
  *   `end` throw `SqlDumpIncompatibleError`. Without a `target`, collations stay as they are.
+ * - `sql-mode`: names in a session `sql_mode` list that `target` lacks and nothing in the dump depends
+ *   on. A name whose loss could change what the SQL does throws the same error.
  */
 export const makeMysqlDumpAdjuster = (
   client: MysqlFamily,
@@ -233,6 +246,7 @@ export const makeMysqlDumpAdjuster = (
 ): DumpAdjuster => {
   const removals: Record<RemovalKind, number> = { "sandbox-line": 0, definer: 0, replication: 0 };
   const collations = new Map<string, CollationAdjustment>();
+  const sqlModes = new Map<string, number>();
   const session = makeSession(target?.server);
 
   /** What to write in a slot, or `undefined` to leave it as it is. */
@@ -254,6 +268,14 @@ export const makeMysqlDumpAdjuster = (
         const count = (collations.get(from)?.count ?? 0) + 1;
         collations.set(from, { kind: "collation", from, to, basis, count });
         return to;
+      }
+      case "sql-mode": {
+        const verdict = judgeSqlModes(server, slot.value);
+        if (verdict._tag === "keep") return undefined;
+        if (verdict._tag === "missing")
+          throw unsupportedDumpError(service, server.dialect, "sql-mode", verdict.name);
+        for (const mode of verdict.names) sqlModes.set(mode, (sqlModes.get(mode) ?? 0) + 1);
+        return `${slot.quote}${verdict.value}${slot.quote}`;
       }
       default:
         return slot satisfies never;
@@ -322,7 +344,7 @@ export const makeMysqlDumpAdjuster = (
         return isKnown(tokens.length === 0);
       case "set":
         return (
-          session.assign(tokens)?.flatMap(sessionCollationSlots) ?? {
+          session.assign(tokens)?.flatMap((assignment) => sessionSlots(assignment, quotes.ansiQuotes)) ?? {
             stop: "session-change",
           }
         );
@@ -383,6 +405,9 @@ export const makeMysqlDumpAdjuster = (
     adjustments: () => [
       ...removalKinds.flatMap((kind) => (removals[kind] > 0 ? [{ kind, count: removals[kind] }] : [])),
       ...[...collations.values()].toSorted((left, right) => (left.from < right.from ? -1 : 1)),
+      ...[...sqlModes]
+        .toSorted(([left], [right]) => (left < right ? -1 : 1))
+        .map(([mode, count]) => ({ kind: "sql-mode" as const, mode, count })),
     ],
   };
 };

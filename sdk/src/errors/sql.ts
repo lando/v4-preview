@@ -168,8 +168,8 @@ export class SqlDumpIncompatibleError extends Schema.TaggedError<SqlDumpIncompat
   {
     message: Schema.String,
     service: Schema.String,
-    feature: Schema.Literals(["collation"]),
-    /** The missing collation, as the dump or the server names it. */
+    feature: Schema.Literals(["collation", "sql-mode"]),
+    /** The missing collation or SQL mode. */
     missing: Schema.String,
     reason: Schema.Literals(["unsupported", "server-rejected"]),
     exitCode: Schema.optional(Schema.Number),

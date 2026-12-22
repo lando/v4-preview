@@ -17,9 +17,9 @@ import type { DumpAdjustment } from "./schemas.ts";
 const SERVER_ANSWER_LIMIT = 512 * 1024;
 
 /**
- * Asks the running server which collations it has, as the user and with the client the dump loads
- * through. Returns `undefined` for an answer Lando does not recognize, which leaves collations to
- * the server.
+ * Asks the running server which release it is and which collations it has, as the user and with the
+ * client the dump loads through. Returns `undefined` for an answer Lando does not recognize, which
+ * leaves collations and SQL modes to the server.
  */
 export const readDumpTarget = Effect.fn("Sql.readDumpTarget")(function* (
   exec: SqlExec,
@@ -94,7 +94,7 @@ export const warnAboutDump = Effect.fnUntraced(function* (
         message: `Lando stopped adjusting the dump for ${service} at byte ${byte}, where ${STOP_CLAUSES[reason]}. The rest goes to the server as written.`,
         code: "LANDO_DUMP_ADJUSTMENTS_STOPPED",
         remediation:
-          "Nothing to do if the load succeeds. If it fails on a DEFINER clause, a replication statement, or a collation after that byte, fix it in the dump. Then restore the snapshot the failure names, if any, and load the dump with lando db:import.",
+          "Nothing to do if the load succeeds. If it fails on a DEFINER clause, a replication statement, a collation, or a SQL mode after that byte, fix it in the dump. Then restore the snapshot the failure names, if any, and load the dump with lando db:import.",
         context: { service, reason, byte: String(byte) },
       },
       yield* DateTime.now,

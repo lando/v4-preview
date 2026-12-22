@@ -262,7 +262,7 @@ export const COMMAND_WARNING_CODES = {
     summary:
       "Lando stopped adjusting a MySQL or MariaDB dump at a statement it cannot follow, so that statement and everything after it go to the server as written.",
     remediation:
-      "Nothing to do if the load succeeds. If it fails on a DEFINER clause, a replication statement, or a collation after that byte, fix it in the dump. Then restore the snapshot the failure names, if any, and load the dump with lando db:import.",
+      "Nothing to do if the load succeeds. If it fails on a DEFINER clause, a replication statement, a collation, or a SQL mode after that byte, fix it in the dump. Then restore the snapshot the failure names, if any, and load the dump with lando db:import.",
     context: {
       service: "Database service name.",
       reason:

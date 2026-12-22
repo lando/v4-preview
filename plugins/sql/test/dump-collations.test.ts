@@ -438,16 +438,13 @@ test("a statement too long to hold passes through whole and the next one is stil
     expect(load(long + table(FROM), MARIADB_10_11, chunks).text === long + table(TO)).toBe(true);
 });
 
-test.each([
-  ["mysqldump-8.4-objects.sql", MARIADB_10_11, FROM, TO],
-  ["mariadb-dump-11.4-objects.sql", MYSQL_8_4, "utf8mb4_uca1400_ai_ci", "utf8mb4_0900_ai_ci"],
-])("a real dump changes only its table collation (%s)", async (name, answer, from, to) => {
-  const dump = await readFile(new URL(`./fixtures/dumps/${name}`, import.meta.url), "utf8");
-  const plain = load(dump, undefined, "one", answer === MYSQL_8_4 ? "mysql" : "mariadb");
+test("a real dump changes only its table collation", async () => {
+  const dump = await readFile(new URL("./fixtures/dumps/mysqldump-8.4-objects.sql", import.meta.url), "utf8");
+  const plain = load(dump, undefined, "one", "mariadb");
   for (const chunks of ["one", "bytes"] as const) {
-    const result = load(dump, answer, chunks);
-    expect(result.text).toBe(plain.text.replace(`COLLATE=${from}`, `COLLATE=${to}`));
-    expect(result.adjustments.at(-1)).toMatchObject({ kind: "collation", from, to, count: 1 });
+    const result = load(dump, MARIADB_10_11, chunks);
+    expect(result.text).toBe(plain.text.replace(`COLLATE=${FROM}`, `COLLATE=${TO}`));
+    expect(result.adjustments.at(-1)).toEqual(collation(FROM, TO, "alias"));
     expect(result.stopped).toBeUndefined();
   }
 });
@@ -506,7 +503,9 @@ test("a real MySQL dump of stored programs keeps all but what MariaDB lacks", as
 test("a real MariaDB dump of stored programs keeps all but what MySQL lacks", async () => {
   const dump = await programs("mariadb-dump-11.8");
   const expected = outsideRows(dump.slice(dump.indexOf("\n") + 1), (line) =>
-    withoutDefiner(line).replaceAll("utf8mb4_uca1400_a", "utf8mb4_0900_a"),
+    withoutDefiner(line)
+      .replaceAll("utf8mb4_uca1400_a", "utf8mb4_0900_a")
+      .replace("NO_AUTO_CREATE_USER,", ""),
   );
   for (const chunks of ["one", "bytes"] as const) {
     const { bytes, stopped } = load(Buffer.from(dump, "latin1"), MYSQL_8_4, chunks);

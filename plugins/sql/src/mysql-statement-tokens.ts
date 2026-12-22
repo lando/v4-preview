@@ -1,5 +1,6 @@
 import type { MysqlFamily } from "@lando/sdk/database-creds";
 import { type MysqlServer, canonicalCharset } from "./mysql-collations.ts";
+import { SQL_MODE_LIST } from "./mysql-sql-modes.ts";
 
 /** One token of a statement the server runs, at its byte offsets in that statement. */
 export type SqlToken = {
@@ -178,6 +179,16 @@ export type CollationSlot = {
   readonly end: number;
 };
 
+/** A place where a statement sets the session's SQL mode to a list of names. */
+export type SqlModeSlot = {
+  readonly kind: "sql-mode";
+  /** The list, without the quotes that `start` and `end` include. */
+  readonly value: string;
+  /** The quote it stands in, or could stand in when it is a bare word. */
+  readonly quote: string;
+  readonly start: number;
+  readonly end: number;
+};
 /** The `DEFINER` clause of a statement that creates a stored object. */
 export type DefinerSlot = {
   readonly kind: "definer";
@@ -187,7 +198,7 @@ export type DefinerSlot = {
   readonly end: number;
 };
 /** A place where Lando can write something else for the server to read. */
-export type StatementSlot = CollationSlot | DefinerSlot;
+export type StatementSlot = CollationSlot | SqlModeSlot | DefinerSlot;
 
 const slotAt = (token: SqlToken | undefined, charset: string | undefined): ReadonlyArray<CollationSlot> => {
   if (token === undefined || token.kind === "symbol" || isWord(token, "default")) return [];
@@ -489,12 +500,24 @@ export const setAssignments = (tokens: ReadonlyArray<SqlToken>): ReadonlyArray<S
   return assignments.length === clauses.length ? assignments : undefined;
 };
 
-/** The slot a session assignment opens, if its value is a literal collation name. */
-export const sessionCollationSlots = (assignment: SetAssignment): ReadonlyArray<CollationSlot> => {
+const sqlModeSlots = (list: ReadonlyArray<SqlToken>, ansiQuotes: boolean): ReadonlyArray<SqlModeSlot> => {
+  const [token] = list;
+  if (list.length !== 1 || token === undefined || token.kind === "symbol") return [];
+  if (!SQL_MODE_LIST.test(token.text) || isQuotedName(token, ansiQuotes)) return [];
+  const { text: value, quote = "'", start, end } = token;
+  return [{ kind: "sql-mode", value, quote, start, end }];
+};
+
+/** The slot a session assignment opens, if its value is a literal collation name or list of SQL modes. */
+export const sessionSlots = (
+  assignment: SetAssignment,
+  ansiQuotes: boolean,
+): ReadonlyArray<StatementSlot> => {
   switch (assignment._tag) {
     case "variable":
       return [];
     case "session":
+      if (assignment.name === "sql_mode") return sqlModeSlots(assignment.value, ansiQuotes);
       return assignment.name === "collation_connection" && assignment.value.length === 1
         ? slotAt(assignment.value[0], undefined)
         : [];

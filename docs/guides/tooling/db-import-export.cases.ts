@@ -111,7 +111,8 @@ export const cases: readonly GuideCase[] = [
   },
   {
     id: "collations-between-mysql-and-mariadb",
-    reason: "Verify dumps load in both directions with the closest collations and leave row data alone.",
+    reason:
+      "Verify dumps load in both directions with the closest collations and without modes the server lacks, and leave row data alone.",
     tags: ["sql", "collation"],
     layer: "e2e",
     timeout: 600_000,
@@ -249,6 +250,32 @@ export const cases: readonly GuideCase[] = [
 
         // A parameter has the database's default collation, which the column has to match.
         expect(yield* query("mysql", "CALL titled('lando')")).toBe("1");
+
+        const objects = yield* envelope(importFile("objects-from-mariadb.sql", "mysql"));
+        expect(objects.result).toMatchObject({
+          dumpAdjustments: [
+            { kind: "sandbox-line", count: 1 },
+            { kind: "definer", count: 2 },
+            { kind: "sql-mode", mode: "NO_AUTO_CREATE_USER", count: 2 },
+          ],
+        });
+        expect(objects.warnings).toEqual([]);
+        expect(yield* query("mysql", "SELECT note FROM orders; CALL order_count()")).toBe(
+          "SET sql_mode = 'NO_AUTO_CREATE_USER' ;\n1",
+        );
+        expect(
+          yield* query("mysql", "INSERT INTO orders VALUES (2, 'a'); SELECT note FROM orders WHERE id = 2"),
+        ).toBe("A");
+
+        const oracle = yield* envelope(importFile("oracle.sql", "mysql"), 1);
+        expect(oracle.error).toMatchObject({
+          _tag: "SqlDumpIncompatibleError",
+          feature: "sql-mode",
+          missing: "ORACLE",
+          reason: "unsupported",
+        });
+        yield* envelope(importFile("oracle.sql", "mariadb"));
+        expect(yield* query("mariadb", "CALL greet('you')")).toBe("hello you");
 
         const seed = (file: string) => ["db:seed", file, "--service", "fresh"];
         const rejected = yield* envelope(seed("japanese.sql"), 1);

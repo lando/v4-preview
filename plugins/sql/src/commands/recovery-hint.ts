@@ -24,6 +24,8 @@ const adjustmentNote = (adjustment: DumpAdjustment): string => {
       return `Removed ${counted(count, "replication statement", "replication statements")} (SQL_LOG_BIN, GTID_PURGED) that need administrator rights.`;
     case "collation":
       return `Changed collation ${adjustment.from} to ${adjustment.to} in ${counted(count, "place", "places")}; some text can sort or compare differently.`;
+    case "sql-mode":
+      return `Removed SQL mode ${adjustment.mode} in ${counted(count, "place", "places")}; this database doesn't have it, and the dump doesn't need it.`;
   }
 };
 

@@ -23,6 +23,12 @@ export const DumpAdjustment = Schema.Union([
     basis: Schema.Literals(["alias", "approximation"]),
     count: Schema.Int.check(Schema.isGreaterThan(0)),
   }),
+  Schema.Struct({
+    kind: Schema.Literal("sql-mode"),
+    /** A mode taken out of the lists the dump sets, because the server lacks it and nothing depends on it. */
+    mode: Schema.String,
+    count: Schema.Int.check(Schema.isGreaterThan(0)),
+  }),
 ]);
 export type DumpAdjustment = typeof DumpAdjustment.Type;
 

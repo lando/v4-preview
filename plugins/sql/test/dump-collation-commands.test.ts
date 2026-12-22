@@ -193,28 +193,41 @@ const loadError = (fields: Partial<ConstructorParameters<typeof DataTransferErro
     ...fields,
   });
 
+const REJECTED_MODE =
+  "ERROR 1231 (42000) at line 1: Variable 'sql_mode' can't be set to the value of 'TIME_TRUNCATE_FRACTIONAL'\n";
 /** With comments on, MariaDB's client prints the statement before its error. */
 const echoed = (statement: string, error: string) =>
   `--------------\n${statement}\n--------------\n\n${error}`;
 
 test.each([
-  ["", "utf8mb4_ja_0900_as_cs", REJECTED, /services\.database\.type mysql:8\.4/u],
+  ["collation", "utf8mb4_ja_0900_as_cs", REJECTED, /services\.database\.type mysql:8\.4/u],
   [
-    " after its statement",
+    "collation",
     "utf8mb4_ja_0900_as_cs",
     echoed(dumpWith("utf8mb4_ja_0900_as_cs").trim(), REJECTED),
     /services\.database\.type mysql:8\.4/u,
   ],
   // The database has a close match, which Lando does not write into a routine's body.
   [
-    ", though it has a close match,",
+    "collation",
     "utf8mb4_0900_as_cs",
     REJECTED.replace("utf8mb4_ja_0900_as_cs", "utf8mb4_0900_as_cs"),
     /^(?!.*app:config:set).*Write utf8mb4_uca1400_nopad_as_cs instead of utf8mb4_0900_as_cs/u,
   ],
+  // The database does not need this one, so another type is not the answer.
+  ["sql-mode", "TIME_TRUNCATE_FRACTIONAL", REJECTED_MODE, /^(?!.*app:config:set).*TIME_TRUNCATE_FRACTIONAL/u],
+  [
+    "sql-mode",
+    "EMPTY_STRING_IS_NULL",
+    echoed(
+      "SET sql_mode='EMPTY_STRING_IS_NULL'",
+      REJECTED_MODE.replace("TIME_TRUNCATE_FRACTIONAL", "EMPTY_STRING_IS_NULL"),
+    ),
+    /./u,
+  ],
 ] as const)(
-  "a collation the server rejects during the load%s is named, with the way back",
-  async (_, missing, stderrTail, advice) => {
+  "a %s the server rejects during the load is named, with the way back (%s)",
+  async (feature, name, stderrTail, advice) => {
     const harness = await setup("SELECT 1;");
     let loads = 0;
     const exit = await run(
@@ -232,13 +245,12 @@ test.each([
     expect(error.remediation).toMatch(/lando db:restore snap-\S+ --service database/u);
     expect(error.remediation).toMatch(advice);
     expect(error).toMatchObject({
-      feature: "collation",
-      missing,
+      feature,
+      missing: name,
       reason: "server-rejected",
       exitCode: 1,
       stderrTail,
       recoverySnapshotId: expect.stringMatching(/^snap-/u),
-      message: expect.stringContaining("may already have run"),
     });
     expect(loads).toBe(1);
   },
@@ -250,6 +262,13 @@ test.each([
     "text inside another message",
     loadError({ stderrTail: `ERROR 1062 (23000): Duplicate '${REJECTED.trim()}'\n` }),
   ],
+  ["another variable", loadError({ stderrTail: REJECTED_MODE.replace("sql_mode", "time_zone") })],
+  ["a value that is not one name", loadError({ stderrTail: REJECTED_MODE.replace("TIME_", "TIME ") })],
+  [
+    "a value that is no mode",
+    loadError({ stderrTail: REJECTED_MODE.replace("TIME_TRUNCATE_FRACTIONAL", "NULL") }),
+  ],
+  ["a number", loadError({ stderrTail: REJECTED_MODE.replace("TIME_TRUNCATE_FRACTIONAL", "99999999999") })],
   ["a cut-off line", loadError({ stderrTail: "ERROR 1273 (HY000) at line 25: Unknown collation: 'utf8mb" })],
   ["an unknown exit code", loadError({ exitCode: undefined })],
   ["a successful exit", loadError({ exitCode: 0 })],

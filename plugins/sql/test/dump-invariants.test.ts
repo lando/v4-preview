@@ -25,6 +25,8 @@ type Target = {
   readonly unclear: ReadonlyArray<string>;
   /** Collations the server lacks and what replaces them; equal when Lando has no list to go by. */
   readonly collations: ReadonlyArray<readonly [from: string, to: string]>;
+  /** SQL modes the server lacks and a dump does not need; none when Lando has no server to go by. */
+  readonly modes: ReadonlyArray<string>;
   readonly dollarQuotes: boolean;
 };
 const TARGETS: ReadonlyArray<Target> = [
@@ -39,6 +41,7 @@ const TARGETS: ReadonlyArray<Target> = [
       ["utf8mb4_0900_ai_ci", "utf8mb4_uca1400_nopad_ai_ci"],
       ["utf8mb4_es_trad_0900_as_cs", "utf8mb4_uca1400_spanish2_nopad_as_cs"],
     ],
+    modes: ["TIME_TRUNCATE_FRACTIONAL"],
     dollarQuotes: false,
   },
   {
@@ -52,6 +55,7 @@ const TARGETS: ReadonlyArray<Target> = [
       ["utf8mb4_uca1400_ai_ci", "utf8mb4_0900_ai_ci"],
       ["utf8mb4_uca1400_turkish_nopad_ai_ci", "utf8mb4_tr_0900_ai_ci"],
     ],
+    modes: ["NO_AUTO_CREATE_USER", "no_field_options", "IGNORE_BAD_TABLE_OPTIONS"],
     dollarQuotes: true,
   },
   {
@@ -62,6 +66,7 @@ const TARGETS: ReadonlyArray<Target> = [
     inactive: ["/*M!100616 "],
     unclear: ["/*!80000 ", "/*!50717 ", "/*!100100 "],
     collations: [["utf8mb4_0900_ai_ci", "utf8mb4_0900_ai_ci"]],
+    modes: [],
     dollarQuotes: true,
   },
   {
@@ -72,6 +77,7 @@ const TARGETS: ReadonlyArray<Target> = [
     inactive: ["/*!80000 ", "/*!50717 "],
     unclear: ["/*M!100616 ", "/*!100100 "],
     collations: [["utf8mb4_0900_ai_ci", "utf8mb4_0900_ai_ci"]],
+    modes: [],
     dollarQuotes: false,
   },
 ];
@@ -102,6 +108,7 @@ const HOSTILE = [
   "SET @@SESSION.SQL_LOG_BIN=0",
   "SET @@GLOBAL.GTID_PURGED='x'",
   "SET sql_mode='NO_BACKSLASH_ESCAPES,ANSI_QUOTES'",
+  "SET sql_mode='ORACLE,NO_AUTO_CREATE_USER,TIME_TRUNCATE_FRACTIONAL'",
   "\nDELIMITER ;;\n",
   "\nUSE app\n",
   SANDBOX,
@@ -194,7 +201,7 @@ type Session = {
   /** Whether something other than a plain `SET` named `@m`, which Lando then never trusts again. */
   distrusted: boolean;
 };
-const EDITS = ["collation", "definer", "replication"] as const;
+const EDITS = ["collation", "definer", "replication", "sql-mode"] as const;
 type Edit = (typeof EDITS)[number];
 type Part = {
   readonly from: string;
@@ -412,7 +419,16 @@ const mode = (random: Random, target: Target, session: Session): Part => {
   const closed = random.pick(target.inactive);
   // Text for another server decides what kind of statement this looks like, not what it is.
   const before = random.pick(["", "", `${closed}SESSION */ `, `${closed}CREATE */ ${closed}DEFINER=a@b */ `]);
-  return same(`${before}${set}'${value.join(",")}'`);
+  const lacked = target.modes.filter(() => random.chance(2));
+  // They stand first, last, or between the names that stay.
+  const at = random.below(value.length + 1);
+  const from = [...value.slice(0, at), ...lacked, ...value.slice(at)];
+  const text = (names: ReadonlyArray<string>) => `${before}${set}'${names.join(",")}'`;
+  return {
+    from: text(from),
+    to: text(value),
+    ...(lacked.length === 0 ? {} : { edit: "sql-mode" as const, places: lacked.length }),
+  };
 };
 
 /** A statement whose meaning depends on a version nobody knows, or the plain statement in it. */
@@ -646,7 +662,7 @@ const read = (dump: string, { answer, client }: Target, chunks?: number) => {
   return { output: bytes.toString("latin1"), adjustments, stopped };
 };
 type Read = ReturnType<typeof read>;
-/** The same for a dump that can name a collation nothing replaces, which fails the import. */
+/** The same for a dump that can name a collation nothing replaces, or a SQL mode it depends on, which fails the import. */
 const readLoose = (dump: string, target: Target, chunks?: number): Read | { readonly missing: string } => {
   try {
     return read(dump, target, chunks);
@@ -674,7 +690,7 @@ describe.each(TARGETS)("a generated dump for $name", (base) => {
   test(
     "changes exactly the statements it should, in any chunks",
     () => {
-      const edits = { collation: 0, definer: 0, replication: 0 };
+      const edits = { collation: 0, definer: 0, replication: 0, "sql-mode": 0 };
       let completed = 0;
       for (let round = 0; round < ROUNDS; round += 1) {
         const random = makeRandom(round * 7919 + 1);
@@ -712,7 +728,10 @@ describe.each(TARGETS)("a generated dump for $name", (base) => {
       expect(completed).toBeGreaterThan(ROUNDS / 6);
       expect(edits.definer).toBeGreaterThan(ROUNDS / 6);
       expect(edits.replication).toBeGreaterThan(ROUNDS / 8);
-      if (target.answer !== undefined) expect(edits.collation).toBeGreaterThan(ROUNDS / 6);
+      if (target.answer !== undefined) {
+        expect(edits.collation).toBeGreaterThan(ROUNDS / 6);
+        expect(edits["sql-mode"]).toBeGreaterThan(ROUNDS / 20);
+      }
     },
     TIMEOUT,
   );
