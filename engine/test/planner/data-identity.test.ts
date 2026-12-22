@@ -3,9 +3,12 @@ import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { makeLandoPaths } from "@lando/paths";
-import { LandofileShape, ServiceName } from "@lando/sdk/schema";
+import { AbsolutePath, LandofileShape, ServiceName, appIdentityKey } from "@lando/sdk/schema";
+import { PathsService, StateStore } from "@lando/sdk/services";
 import { TestRuntimeProvider, planWithCapabilities } from "@lando/sdk/test";
+import * as DiskStateStore from "@lando/state-store/service";
 import { Effect, Layer, Schema } from "effect";
+import { enumerateRootRecords } from "../../src/operations/missing-root-records.ts";
 import { resolveAppIdentity } from "../../src/planner/app-identity.ts";
 import {
   appDataIdentityBucketSpec,
@@ -19,6 +22,47 @@ import * as AppPlannerLayer from "../../src/services/planner.ts";
 import { makeTestStateStore } from "../../src/testing/state-store.ts";
 import { literalTestLandofile } from "../compiled-landofile.ts";
 import { pathsServiceLayer } from "../paths-service.ts";
+
+test("a real v1 identity keeps its name and gains its root on the next claim", async () => {
+  const data = await mkdtemp(join(tmpdir(), "lando-data-v1-"));
+  try {
+    const appRoot = AbsolutePath.make(join(data, "app"));
+    const identity = { appRoot, ownerKey: appIdentityKey("owner", appRoot) };
+    const paths = makeLandoPaths({ userDataRoot: data });
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const store = yield* StateStore;
+        const old = yield* store.open({
+          root: "userData",
+          namespace: "app-data-identity",
+          key: `${identity.ownerKey}.json`,
+          schema: Schema.Struct({ name: Schema.String }),
+          version: 1,
+        });
+        yield* old.set({ name: "original" });
+        expect(yield* readAppDataIdentity(identity)).toEqual({ name: "original" });
+        expect(yield* enumerateRootRecords()).toMatchObject({
+          dataIdentities: [],
+          unreadable: [],
+          unattributable: 1,
+        });
+        yield* recordAppDataIdentity(identity, "renamed");
+        expect(yield* readAppDataIdentity(identity)).toEqual({ name: "original", appRoot });
+        expect(yield* Effect.flip(old.get)).toMatchObject({ reason: "newer-version", storedVersion: 2 });
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            DiskStateStore.layerAt(paths.roots),
+            BunFileSystem.layer,
+            Layer.succeed(PathsService, paths),
+          ),
+        ),
+      ),
+    );
+  } finally {
+    await rm(data, { recursive: true, force: true });
+  }
+});
 
 test("record keeps the first name and clear removes the file", async () => {
   const store = makeTestStateStore();

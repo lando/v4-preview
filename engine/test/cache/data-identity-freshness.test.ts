@@ -14,7 +14,11 @@ import {
   writeAppCommandCacheStrict,
 } from "../../src/cache/command-index-writer.ts";
 import { resolveAppIdentity } from "../../src/planner/app-identity.ts";
-import { clearAppDataIdentity, recordAppDataIdentity } from "../../src/planner/data-identity.ts";
+import {
+  APP_DATA_IDENTITY_VERSION,
+  clearAppDataIdentity,
+  recordAppDataIdentity,
+} from "../../src/planner/data-identity.ts";
 import { makeTestStateStore } from "../../src/testing/state-store.ts";
 
 test("tooling source reports upgrade guidance for newer app data identity", async () => {
@@ -26,7 +30,10 @@ test("tooling source reports upgrade guidance for newer app data identity", asyn
     const path = join(directory, `${identity.ownerKey}.json`);
     await mkdir(directory, { recursive: true });
     await writeFile(join(root, ".lando.yml"), "name: newer\nruntime: 4\n");
-    await writeFile(path, JSON.stringify({ version: 2, writtenBy: "4.15.0", data: {} }));
+    await writeFile(
+      path,
+      JSON.stringify({ version: APP_DATA_IDENTITY_VERSION + 1, writtenBy: "4.15.0", data: {} }),
+    );
 
     const failure = await Effect.runPromise(Effect.flip(resolveAppCommandCacheSource(root, paths.roots)));
 
