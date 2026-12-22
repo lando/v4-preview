@@ -104,7 +104,7 @@ const mcpSourceError = (message: string) =>
   new TemplateSourceError({
     kind: "invalid-locator",
     message,
-    remediation: "Use a bundled template ID, a reviewed index name, or a credential-free HTTPS Git locator.",
+    remediation: "Use a template ID from meta:templates:list or a credential-free HTTPS Git locator.",
   });
 
 const isMcpGitLocator = (locator: string): boolean => {
@@ -128,13 +128,13 @@ interface LocateRequest {
 }
 
 export const locate = Effect.fnUntraced(function* (request: LocateRequest) {
-  const location = yield* locateTemplate(request.ref);
+  const location = yield* locateTemplate(request.ref, request.indexUrl);
   if (request.caller === "mcp") {
     if (location.kind === "local")
       return yield* mcpSourceError("Local template paths are not available through MCP.");
     if (location.kind === "git" && !isMcpGitLocator(location.locator))
       return yield* mcpSourceError(
-        "MCP template acquisition accepts only bundled IDs, reviewed index names, and HTTPS Git locators.",
+        "MCP template acquisition accepts only template IDs from meta:templates:list and HTTPS Git locators.",
       );
   }
   const remote = location.kind === "git" || location.kind === "index";

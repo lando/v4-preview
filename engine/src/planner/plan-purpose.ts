@@ -16,7 +16,8 @@ type CreationRefusal = CapabilityError | PublicationUnsupportedError | Landofile
  *
  * Only refusals that produce no plan value belong here. A check whose answer a plan field needs
  * (a service type's own resolution, project-user mapping, data-tree ownership) is asserted for
- * both purposes, so it is never wrapped.
+ * both purposes, so it is never wrapped. Neither is the refusal of a required log file: existing
+ * containers cannot serve it either.
  */
 export const creationOnly = <E extends CreationRefusal>(
   purpose: AppPlanPurpose,

@@ -37,14 +37,20 @@ const handle = (plan: AppPlan) => ({
   app: { kind: "user" as const, id: plan.id, root: plan.root },
 });
 
+// A handle streams raw provider chunks.
+const handleLogs = (options: LogsAppOptions, plan: AppPlan): ReturnType<typeof logsForPlan> =>
+  logsAppForTarget(options, handle(plan)).pipe(
+    Stream.map(({ service, stream, line }) => ({ service, stream, line })),
+    Stream.runCollect,
+    Effect.map((lines) => ({ app: plan.name, lines })),
+  );
+
 // Every way a user app's logs are read. A follow without a live sink returns the lines it drained.
 const readers = {
   "the CLI": (options: LogsAppOptions) => withResolvedCwd(applied.root, logsApp(options)),
   "the CLI with --follow": (options: LogsAppOptions) => withResolvedCwd(applied.root, followLogsApp(options)),
-  "a handle holding the desired plan": (options: LogsAppOptions) =>
-    logsAppForTarget(options, handle(desired)),
-  "a handle holding the applied plan": (options: LogsAppOptions) =>
-    logsAppForTarget(options, handle(applied)),
+  "a handle holding the desired plan": (options: LogsAppOptions) => handleLogs(options, desired),
+  "a handle holding the applied plan": (options: LogsAppOptions) => handleLogs(options, applied),
   "a recorded plan": (options: LogsAppOptions) => logsForPlan(applied, options),
   "a recorded plan with --follow": (options: LogsAppOptions) => followLogsForPlan(applied, options),
 };

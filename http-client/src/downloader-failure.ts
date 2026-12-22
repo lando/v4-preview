@@ -7,8 +7,25 @@ export interface DownloadSource {
   readonly filename: string | undefined;
 }
 
+/** A proxy or network that refuses the request is not a certificate problem. */
+const trustObservation = (cause: DownloadFetchError["trustCause"], code: string): string => {
+  switch (cause) {
+    case "proxy-authentication":
+      return "the proxy requires authentication";
+    case "proxy-tunnel-refused":
+      return "the proxy refused the connection";
+    case "blocked-endpoint":
+      return "the network blocked the connection";
+    case "missing-custom-ca":
+    case "certificate-invalid":
+    case "tls-interception":
+    case undefined:
+      return `TLS trust verification failed${code}`;
+  }
+};
+
 export const failureObservation = (
-  error: Pick<DownloadFetchError, "reason" | "transportCode" | "status">,
+  error: Pick<DownloadFetchError, "reason" | "transportCode" | "status" | "trustCause">,
 ): string => {
   const code = error.transportCode === undefined ? "" : ` (${error.transportCode})`;
   switch (error.reason ?? "transport") {
@@ -27,7 +44,7 @@ export const failureObservation = (
     case "tls-handshake":
       return `TLS negotiation failed${code}`;
     case "trust":
-      return `TLS trust verification failed${code}`;
+      return trustObservation(error.trustCause, code);
     case "redirect":
       return "the redirect was refused";
     case "http-status":

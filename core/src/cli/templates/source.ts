@@ -4,13 +4,20 @@ import { parseLocalSourceLocator } from "@lando/scaffold/local-source-locator";
 import { mapFailures } from "@lando/sdk/command-result";
 import { TemplateSourceError } from "@lando/sdk/errors";
 import type { TemplateProvenance } from "@lando/sdk/schema";
+import type { StateStore } from "@lando/sdk/services";
 import { type SourceSession, displaySource } from "@lando/source-acquisition";
 import { Effect } from "effect";
 import { retainedRecipeSourceStore } from "../../recipes/runtime-sources";
 import type { TemplateCaller } from "./capabilities";
 import { type LoadedTemplate, type RemoteTemplate, loadTemplate } from "./files";
 import { acquireGitTemplate, inspectTemplate, templateSourceFailure } from "./git-source";
-import { loadReviewedIndex } from "./reviewed-index";
+import {
+  cachedReviewedTemplateNames,
+  findReviewedTemplate,
+  loadReviewedIndex,
+  reviewedTemplateNames,
+} from "./reviewed-index";
+import { suggestTemplates } from "./template-suggestions";
 
 export type TemplateLocation =
   | { readonly kind: "local" | "bundled"; readonly ref: string }
@@ -20,7 +27,8 @@ export type TemplateLocation =
 /** Decide where a template reference points without touching the network. */
 export const locateTemplate = Effect.fnUntraced(function* (
   ref: string,
-): Effect.fn.Return<TemplateLocation, TemplateSourceError> {
+  indexUrl: string | undefined,
+): Effect.fn.Return<TemplateLocation, TemplateSourceError, StateStore> {
   const local = parseLocalSourceLocator(ref);
   if (local?.kind === "local") return { kind: "local", ref };
   if (local?.kind === "bare") {
@@ -43,7 +51,13 @@ export const locateTemplate = Effect.fnUntraced(function* (
       });
     return { kind: "index", name: named.name };
   }
-  if (local?.kind === "bare") return { kind: "index", name: local.name };
+  // A single word fits no other locator, whatever its case or script.
+  if (/^[\p{L}\p{M}\p{N}_-]+$/u.test(ref))
+    return yield* new TemplateSourceError({
+      kind: "unknown-template",
+      message: `No bundled template is named "${ref}".`,
+      remediation: yield* suggestTemplates(ref, yield* cachedReviewedTemplateNames(indexUrl)),
+    });
   return { kind: "git", locator: ref };
 });
 
@@ -61,15 +75,24 @@ const acquireIndexTemplate = Effect.fnUntraced(function* (
   name: string,
   options: { readonly indexUrl: string | undefined; readonly authorizeHostAccess?: GitHostAccessApproval },
 ) {
-  const index = yield* loadReviewedIndex(options.indexUrl, { optionalDefault: false });
-  const entry = index?.lookup(name);
-  if (entry?.status !== "found" || entry.entry.kind !== "template" || entry.entry.locator.kind !== "git")
+  const { index, staleBecause } = yield* loadReviewedIndex(
+    options.indexUrl,
+    (cached) => cached !== undefined && findReviewedTemplate(cached, name) !== undefined,
+  );
+  const entry = findReviewedTemplate(index, name);
+  if (entry === undefined) {
+    if (staleBecause !== undefined)
+      return yield* new TemplateSourceError({
+        ...staleBecause,
+        message: `${staleBecause.message} The last downloaded copy has no template named "${name}".`,
+      });
     return yield* new TemplateSourceError({
       kind: "index-missing",
-      message: "No reviewed Git template matches this name.",
-      remediation: "Check the reviewed index or choose an explicit Git template locator.",
+      message: `No reviewed template is named "${name}".`,
+      remediation: yield* suggestTemplates(name, reviewedTemplateNames(index)),
     });
-  const { locator, runnableDigest } = entry.entry;
+  }
+  const { locator, runnableDigest } = entry;
   const snapshot = yield* session
     .materializeGit(
       { url: locator.url, commit: locator.commit },

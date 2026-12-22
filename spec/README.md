@@ -177,6 +177,8 @@ If you are looking for a public surface or policy:
 | Framework/recipe test-environment isolation: unset `RAILS_ENV`/`DJANGO_SETTINGS_MODULE`/`FLASK_APP`/`NODE_ENV`, Rails libpq variables and `app_development` default, and Symfony Doctrine test-schema isolation | 06 + 08 | §6.12.2 + §6.12.4 + §8.8.10 |
 | User-app admission order, single admission for whole-app restart and rebuild, and the activation applier | 06 + 11 | §6.15 + §10.3 |
 | Pathless console aliases, pipe selection, file followers, and PHP Apache/FPM routing | 06 | §6.10 + §6.14 |
+| Log files a provider cannot read: required-source planning refusal, skipped or refused reads, and the `LANDO_LOG_SOURCES_SKIPPED` warning | 05 + 06 + 08 | §5.2 + §6.14.3 + §8.2 + §8.11.1 |
+| Library log follow (`App.logs`): live delivery, arrival merging, backpressure, provider stream release, and raw lines | 06 + 09 | §6.14.4 + §6.14.5 + §16.3 |
 | Landofile discovery and file forms | 07 | §7.1 |
 | Host-owned SDK and Effect modules for author code | 07 | §7.1.1 |
 | Six-layer Landofile merge, endpoint alias and filter-kind identities, form and kind replacement, empty-list clearing, and effective-only route listener derivation | 07 | §7.2 |
@@ -341,7 +343,7 @@ If you are looking for a public surface or policy:
 | Execution tagged errors | 20 | §22.11 |
 | Templates versus recipes, and the `@lando/scaffold` seam | 21 | §23.1 |
 | `apps:create`, its initial files-only Git scope, `--add`, and the `meta:templates:*` commands (including native-CLI-only `meta:templates:trust`) | 08 + 09 + 11 + 21 | §8.2 + §10.14 + §16.7 + §23.2 |
-| `SourceLocator` grammar, shadowed template claims in the list and picker, and the reviewed source index | 21 | §23.2 + §23.3 |
+| `SourceLocator` grammar, unknown template names, and the reviewed source index with `LANDO_TEMPLATE_INDEX_UNAVAILABLE` | 21 | §23.3 |
 | Template manifest, questions, per-question flags, nested answer addresses, and secret answers | 21 | §23.4 + §23.5 |
 | Suffix rendering, never-overwrite rule, and declared merges | 21 | §23.6 |
 | Step kinds, the `command` step allowlist, and step environments | 21 | §23.7 + §23.8 |

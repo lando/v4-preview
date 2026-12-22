@@ -137,7 +137,11 @@ not both streams. Other writers on that same pipe can appear because the
 runtime cannot separate the original file after redirection. Declare a file
 source when you need file-specific output and the provider supports following it.
 
-A required follow source fails up front when the provider cannot follow service files. A non-required unavailable follow source is marked unavailable and skipped. An undeclared `--source` fails and lists the known source ids, including `console`.
+When the provider cannot read files inside containers, Lando skips the log files you declare under `logs:` and the optional ones a service type adds, then prints the rest. One `LANDO_LOG_SOURCES_SKIPPED` warning names every skipped source with its service and path. With `--format=json` or `--format=yaml` it is in the result's `warnings`, where `context.provider` names the provider and `context.sources` lists `service:source` pairs. To read those logs, make the service write them to stdout or stderr, or run the app on a provider that can read log files. `--source console` reads only console output, so it never warns.
+
+Some sources can't be skipped. The command fails with `CapabilityError` before it reads any service when a service type marks the file as required, or when `--source` names a file and no selected service can supply that id another way. The error names the service, source, and provider. If only some services can supply the id you asked for, Lando reads those and warns about the others.
+
+An undeclared `--source` fails and lists the known source ids, including `console`.
 
 When selecting a source across services, Lando skips services without that id;
 it does not substitute their console output.
@@ -155,7 +159,7 @@ result contains `app` but omits `lines` rather than returning an empty array.
 
 ## Read scratch and global logs
 
-Scratch and global apps take the same filters. Read the global app with `lando global:logs`, using `-s` once for each service you want. Add `-f`, `-t`, `--tail`, or `--since` exactly as for an app:
+Scratch and global apps take the same filters except `--source`, which only `lando logs` has. Read the global app with `lando global:logs`, using `-s` once for each service you want. Add `-f`, `-t`, `--tail`, or `--since` exactly as for an app:
 
 ```sh
 lando global:logs -s traefik --tail 50

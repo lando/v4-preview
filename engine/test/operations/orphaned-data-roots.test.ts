@@ -376,7 +376,10 @@ const missingPlan = (base: string): AppliedAppPlan => {
   });
 };
 
-const prepareFixture = async (base: string) => {
+const prepareFixture = async (
+  base: string,
+  selectProvider: (provider: RuntimeProviderShape) => RuntimeProviderShape = (provider) => provider,
+) => {
   const root = join(base, "orphan-root");
   await mkdir(root);
   const harness = makeHarness();
@@ -404,7 +407,7 @@ const prepareFixture = async (base: string) => {
   await rm(root, { recursive: true });
   const registry = makeTestRuntimeProviderRegistry({
     list: Effect.succeed([providerId]),
-    select: () => Effect.succeed(provider),
+    select: () => Effect.sync(() => selectProvider(provider)),
     appliedPlansFor: (appRoot) => Effect.sync(() => plans.filter((plan) => plan.root === appRoot)),
     appliedState: (appRoot) =>
       Effect.sync(() => {
@@ -437,6 +440,70 @@ const prepareFixture = async (base: string) => {
     provider,
   };
 };
+
+test("prune skips data-root resources when the running managed engine has no verified identity", async () => {
+  await withTemp(async (base) => {
+    let verified = true;
+    const f = await prepareFixture(base, (provider) => {
+      if (verified) return provider;
+      const { engineIdentity: _identity, ...unverified } = provider;
+      return {
+        ...unverified,
+        listDataRootResources: Effect.die("Cannot list data-root resources without engine identity"),
+        removeDataRootResource: () =>
+          Effect.die("Cannot reclaim data-root resources without engine identity"),
+      };
+    });
+    const preview = await Effect.runPromise(
+      prepareAppsGc({}, { prune: false, orphansConfirmed: false }).pipe(Effect.provide(f.layer)),
+    );
+    const approval = preview.report.orphanedDataRoots[0]?.approval;
+    if (approval === undefined) throw new Error("Expected an orphan row");
+
+    verified = false;
+    const prepared = await Effect.runPromise(
+      prepareAppsGc({}, { prune: true, approved: [approval], orphansConfirmed: false }).pipe(
+        Effect.provide(f.layer),
+      ),
+    );
+    const result = await Effect.runPromise(prepared.prune.pipe(Effect.provide(f.layer)));
+
+    expect(prepared.report.orphanScans).toEqual([
+      { provider: providerId, status: "skipped", reason: "engine-not-local" },
+    ]);
+    expect(prepared.report.orphanedDataRoots).toEqual([]);
+    expect(result.orphans).toEqual([]);
+    expect(result.unmatchedApprovals).toEqual([approval]);
+  });
+});
+
+test("prune retains data-root resources when the engine changes at the same endpoint after confirmation", async () => {
+  await withTemp(async (base) => {
+    let fingerprint = engine.fingerprint;
+    const f = await prepareFixture(base, (provider) => ({
+      ...provider,
+      engineIdentity: { ...engine, fingerprint },
+      removeDataRootResource: () => Effect.die("A replacement engine must not inherit approval"),
+    }));
+    const prepared = await Effect.runPromise(
+      prepareAppsGc({}, { prune: true, orphansConfirmed: true }).pipe(Effect.provide(f.layer)),
+    );
+    const row = prepared.report.orphanedDataRoots[0];
+    if (row === undefined) throw new Error("Expected an orphan row");
+    const list = f.provider.listDataRootResources;
+    if (list === undefined) throw new Error("Expected listDataRootResources");
+    const resources = await Effect.runPromise(list);
+    expect(resources).toHaveLength(1);
+
+    fingerprint = "replacement-engine-fp";
+    const result = await Effect.runPromise(prepared.prune.pipe(Effect.provide(f.layer)));
+
+    expect(result.orphans).toMatchObject([
+      { dataRoot: f.root, provider: providerId, approval: row.approval, outcome: "retained", resources: [] },
+    ]);
+    expect(await Effect.runPromise(list)).toEqual(resources);
+  });
+});
 
 test("prune keeps orphan rows unapproved under --yes and prunes missing roots only", async () => {
   await withTemp(async (base) => {

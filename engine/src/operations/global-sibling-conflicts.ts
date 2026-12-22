@@ -74,3 +74,18 @@ export const globalSiblingConflicts = Effect.fn("GlobalApp.siblingConflicts")(fu
   }
   return conflicts.filter((conflict) => conflict.with.length > 0);
 });
+
+/** Groups of selected services that must advance together because one migrates off a shared resource. */
+export const sharedResourceBindings = Effect.fn("GlobalApp.sharedResourceBindings")(function* (
+  selected: AppPlanBase,
+  prior: AppPlanBase,
+  siblings: ReadonlyArray<{ readonly id: string; readonly routes: boolean }>,
+) {
+  const bindings: string[][] = [];
+  for (const sibling of siblings) {
+    const conflicts = yield* globalSiblingConflicts(selected, prior, sibling);
+    if (conflicts.length > 0)
+      bindings.push([...new Set([sibling.id, ...conflicts.flatMap((conflict) => conflict.with)])]);
+  }
+  return bindings;
+});
