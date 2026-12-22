@@ -109,9 +109,6 @@ managed scope between calls; `app.stop()`, `app.restart()`, `app.destroy()`, and
 runtime-scope close each tear that scope down exactly once. A failed or
 interrupted `app.start()` keeps the current managed scope while the runtime
 scope remains open. It also leaves containers and published routes in place.
-An interrupt during `app.start()`, `app.restart()`, or `app.rebuild()` never
-orphans the staged replacement scope: it is either recorded as current or
-discarded, so its resources stay owned and tear down with the handle.
 Call `app.start()` again to converge, or `app.stop()` / `app.destroy()` to
 shut down or remove the app. Use
 `app.start({ detached: true })` when you want the started resources to outlive the
@@ -203,11 +200,15 @@ layer build with a `ConfigError` whose `issues[]` carry `path`, `message`,
 and a suggestion naming the option to fix. The error keeps its own tag; it is not
 wrapped in `LandoRuntimeBootstrapError`.
 
-Once built, `ConfigService.load` and `ConfigService.get` never fail. They return
-the snapshot the runtime was built with, and the runtime's `StateStore`, plugin
-trust store, and HTTP egress use that snapshot's roots and environment rather
-than `process.env`. Two runtimes in one process never share a snapshot. To pick
-up a changed `config.yml` or environment, build a new runtime.
+A retained runtime keeps the global configuration it read when you built it.
+To pick up changes to `config.yml` or the configuration environment, open a new
+runtime and resolve your app handles again. Resolving a new handle in the old
+runtime does not reload global settings.
+
+`ConfigService.load` and `ConfigService.get` read that configuration without
+failing. The runtime's `StateStore`, plugin trust store, and HTTP egress use
+the same roots and environment rather than `process.env`. Two runtimes in one
+process never share a snapshot.
 
 ## Running arbitrary effects and command operations
 
