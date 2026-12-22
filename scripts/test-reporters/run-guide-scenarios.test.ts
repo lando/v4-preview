@@ -393,8 +393,8 @@ test("an untimed member of a co-located group weighs the median, not zero", asyn
 });
 
 // `setupMinutes` is what a leg spends outside the scenario step, provisioning the provider and tearing
-// it down. `slowdown` scales the recorded Linux x64 durations to the slowest platform in the matrix:
-// Linux arm64 took 1.27 times as long as x64 in CI run 51022130594.
+// it down. `slowdown` scales the recorded durations to a slow night: in CI run 51034851477 a leg took up
+// to 1.35 times its recorded total on Linux x64 and 1.26 times on arm64.
 test.each([
   {
     workflow: "ci.yml",
@@ -403,7 +403,7 @@ test.each([
     setupMinutes: 4.5,
     slowdown: 1,
   },
-  { workflow: "nightly.yml", job: "guide-e2e", selection: "--e2e", setupMinutes: 6, slowdown: 1.3 },
+  { workflow: "nightly.yml", job: "guide-e2e", selection: "--e2e", setupMinutes: 6, slowdown: 1.4 },
 ])(
   "the committed timings split the $selection inventory into balanced $workflow legs under the job cap",
   async ({ workflow, job: jobId, selection, setupMinutes, slowdown }) => {
