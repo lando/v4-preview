@@ -91,7 +91,11 @@ Each root layer and included Landofile fragment MAY declare `variants:`, an orde
 
 Within each file the fold order is included fragments, the file's own settings, then a separate overlay for each matching entry in list order. Each uses §7.2 merge rules including directives and keyed collections. Higher layers still win. `variants` MUST NOT enter the composed document or plan as configuration. Site policy uses paths relative to `config`; identity, origins, coordinates and source lookups retain `variants[n].config` in the real file. A partial service left without a definition because its defining variant did not apply MUST report both locations and the condition.
 
-Explicit `get`, `set` and `unset` selectors MAY address `variants[n].config` directly. A variant `get` defaults to raw inspection. When the target file has no top-level definition of the named service, `set` targets its sole variant definition and reports that selector, or refuses multiple definitions with the exact selectors. Otherwise it writes the top-level path and warns about each matching override. Targeting is static, independent of `when`. Remote add/remove MUST preserve authored variants and refuse a remote defined only inside a variant.
+Explicit `get`, `set` and `unset` selectors MAY address `variants[n].config` directly. A variant `get` defaults to raw inspection. When the target file has no top-level definition of the named service, `set` targets its sole variant definition and reports that selector, or refuses multiple definitions with the exact selectors. Otherwise it writes the top-level path and warns about each matching override. Targeting is static, independent of `when`.
+
+An inferred `set` under `recipe.options` MUST preserve an existing boolean, number or string in the target file as that kind, not infer from a higher layer or convert a boolean switch to text. New options use ordinary inference. An explicit `--type` takes precedence (§8.2.1).
+
+Remote selection and `sync` bindings use the effective Landofile, including matching variants (§10.12). Remote add/remove edit only top-level `remotes` in the canonical YAML file. They MUST preserve unrelated source text including comments and variants, and refuse a remote defined only in a variant, included fragment or another layer, identifying its authored location.
 
 #### 7.2.1 Compilation carrier
 

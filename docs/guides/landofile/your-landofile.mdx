@@ -291,9 +291,9 @@ lando app:config --format=json
 
 ## Switch images with a variant
 
-To try a different Nginx image without editing `.lando.yml` every time, add a
-`variants:` entry. Set `TRY_NGINX` to `1` in your shell to try the new image.
-Leave it unset or set it to `0` to keep the stable image.
+Use `variants:` to try a different image or add a service without editing your Landofile each time. Each entry has a `config` block and an optional `when` condition. Lando merges the block into the app only when the condition is true.
+
+For example, save this as `.lando.yml` to use the stable Nginx image by default and try the mainline image when you set `TRY_NGINX` to `1` in your shell:
 
 ```yaml fixture="conditional-image/.lando.yml"
 name: conditional-image
@@ -308,43 +308,63 @@ variants:
           image: nginx:mainline
 ```
 
-Run this in the app directory after each change. Check `result.value` before
-starting the app:
+From the app directory, check which image Lando would use before you start the app:
 
 ```sh
 lando app:config get services.web.image --format=json
 ```
 
-`when` takes `true`, `false`, or one expression that returns a boolean. It
-can read host variables and recorded recipe options. For example, use
-`when: "{{ recipe.testing }}"` if `recipe.options.testing` is a boolean.
-Omit `when` to apply the entry every time.
+With `TRY_NGINX` unset or set to `0`, `result.value` is `nginx:stable`. Set it to `1` and run the same command again. You should see `nginx:mainline`.
 
-Lando applies includes first, then the file's own settings, then **every**
-matching `config` in list order. Later entries win for the same scalar.
-Maps and lists follow the [usual layer rules](#override-a-list-in-a-local-layer).
-A setting in `.lando.local.yml` still wins over a variant in `.lando.yml`.
+`when` takes `true`, `false`, or one expression that returns a boolean. It can read host environment variables and recorded recipe options. Omit `when` to apply the entry every time.
 
-Keep `name`, `runtime`, `lando`, `recipe`, and `variants` outside `config`.
-To switch a separate file on or off, put
-[`when` on the include](./includes-and-lockfile.mdx#include-a-fragment-only-when-a-condition-holds)
-instead of putting `includes`, `include`, or `toolingIncludes` in a variant.
-Lando doesn't run `load()` or `import()` in a skipped `config`. Lint still
-checks its fields and where expressions appear.
+### Add a service with a recipe option
 
-To change only the trial image, address the first variant by index:
+If your `.lando.yml` already records `testing: false` under `recipe.options`, keep the `recipe:` block and add this top-level entry to run a browser service only when you need it:
+
+```yaml
+variants:
+  - when: "{{ recipe.testing }}"
+    config:
+      services:
+        browser:
+          image: selenium/standalone-chromium
+```
+
+Turn on the option and check that the service appears in the resolved config:
+
+```sh
+lando app:config set recipe.options.testing true
+lando app:config get services.browser.image --format=json
+```
+
+`result.value` should be `selenium/standalone-chromium`. Setting `testing` back to `false` leaves the browser out. If you add local settings for `browser` in `.lando.local.yml`, put them under the same condition there so they don't outlive the service.
+
+### Check which setting wins
+
+Lando applies settings in this order:
+
+1. The files you include.
+2. The file's own settings, such as `services.web.image`.
+3. Every matching variant in list order. A later match wins for the same scalar. Maps and lists follow the [usual layer rules](#override-a-list-in-a-local-layer).
+4. Higher layers. For example, `.lando.local.yml` can override a variant in `.lando.yml`.
+
+Keep `name`, `runtime`, `lando`, and `recipe` at the top level. Put another variant beside the first one, not inside `config`. To switch a separate file on or off, put [`when` on the include](./includes-and-lockfile.mdx#include-a-fragment-only-when-a-condition-holds) instead of putting `includes`, `include`, or `toolingIncludes` inside `config`.
+
+Lando skips `load()` and `import()` in a `config` that doesn't apply. [Lint](./config-lint.mdx) still checks its fields and where expressions appear.
+
+### Edit a variant from the CLI
+
+In the Nginx example, use index `0` to change only the trial image:
 
 ```sh
 lando app:config set 'variants[0].config.services.web.image' nginx:mainline-alpine
 lando app:config get 'variants[0].config.services.web.image' --format=json
 ```
 
-An explicit variant `get` shows the raw layers, even when the variant is off.
-Use the same selector with `unset` to remove that field. If a service exists
-only in one variant, `set services.NAME.image` edits that variant and reports
-the selector. If several variants define it, pick one by index. If the file
-defines the service outside `variants`, `set` edits that definition and warns
-when a variant overrides the same field.
+An explicit variant `get` shows the raw layers, even when the variant is off. Use the same selector with `unset` to remove that field.
+
+Without an index, `set` looks at where the service is defined in `.lando.yml`, regardless of which conditions are true. If only one variant defines the service, `set` edits that variant and reports the selector. If several variants define it and there's no top-level definition, choose one of the selectors Lando lists. If the file defines the service at the top level, `set` edits that definition and warns when a variant can override the same field.
 
 ## Replace or remove a value with `!override` and `!reset`
 
@@ -483,6 +503,14 @@ lando app:config describe 'services.web.environment["x.dotted"]'
 ```
 
 The first line says what the key takes, for example `` `services.web.port` takes an integer from 1 to 65535. ``, followed by its description and any default. Describing a mapping such as `services.web` also lists its keys. When `set` rejects a value, its remediation names the same accepted type.
+
+Under `recipe.options`, `set` keeps the type of an existing boolean, number, or text value in `.lando.yml`. For example, `lando app:config set recipe.options.testing true` changes `false` to `true`, but it changes `"false"` to `"true"`. Use `--type boolean` to turn text into a boolean or to create a new switch. New options otherwise use the usual text-first rule.
+
+### Check and edit remotes
+
+Run `lando app:remote:list --format=json` to see which remotes apply now. Lando includes settings from included files, matching variants, and local layers, resolves expressions, and masks credentials. Remote environment listing, testing, setup, pull, and push use the same selection. Pull and push also read `sync` from that configuration.
+
+`lando app:remote:add` and `lando app:remote:remove` edit only the top-level `remotes` in `.lando.yml`. They preserve unrelated comments and settings. Values passed with `--set` stay text, and removing the last entry removes `remotes` itself. If only a variant, include, or another layer defines the remote, Lando points you to that definition instead of creating a second one or deleting the wrong entry.
 
 ### Change one entry in a list
 
@@ -652,7 +680,7 @@ lando app:config set services.web.readiness "{kind: http, url: http://localhost:
 lando app:config get services.web.readiness --format=json
 ```
 
-`--type yaml` parses one YAML 1.2 document. Inference without `--type` still reads your value as text first, so a field that accepts text keeps the text: the first command without `--type` would store the string `[:node-install-run, dev]`, not a list. [Write a structured value in any shell](../config/global-config.mdx#write-a-structured-value-in-any-shell) covers the quoting rules and the values Lando refuses.
+`--type yaml` parses one YAML 1.2 document. Without `--type`, Lando tries text first except for [existing recipe options](#set-unset-and-edit-from-the-cli). The first command without `--type` would store the string `[:node-install-run, dev]`, not a list. [Write a structured value in any shell](../config/global-config.mdx#write-a-structured-value-in-any-shell) covers the quoting rules and the values Lando refuses.
 
 Before saving, Lando validates the candidate file on its own and the effective stack with the candidate in place of `.lando.yml`. A problem the file already had elsewhere doesn't stop you from repairing one key; a write is rejected if it introduces a problem or leaves the written key, or anything under it, invalid. Lando still has to read every layer, so an unreadable file or malformed YAML in another layer stops the command. `edit` opens the file in `$VISUAL` or `$EDITOR`, or the one you pass with `--editor`; it can repair malformed YAML and saves your buffer byte for byte, template directives included.
 

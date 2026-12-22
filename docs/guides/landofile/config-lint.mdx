@@ -32,8 +32,6 @@ For example, `tooling.old-build: disabled` is one finding at fragment and effect
 
 ## What lint catches
 
-Lint checks the fields and expression sites in [each variant](./your-landofile.mdx#switch-images-with-a-variant), even when `when` is false. For example, a literal `$TAG` in an image name can produce a warning at `variants[0].config.services.web.image` without starting that service.
-
 Lint reports every independent load failure in one run: broken layers, load expressions, includes, tooling includes, recipe/env expressions, and `lando:` ranges. It skips the failed entries and continues with what loaded, retaining fragment findings from those files. Checks that depend on a failed entry are skipped instead of producing follow-on errors.
 
 When the only load failures are local and isolable, effective configuration and service checks still run. A failed `{{ load('./missing-payload.txt') }}` under `services.other.environment.FOO` and `type: no-such-type` under `services.web` produce both findings in one JSON report: a `landofile.load` finding at the FOO path and a `landofile.service` finding at `services.web.type`. Lint reports nothing else about the blocked `other` service. A missing lower include and a root-body `type: no-such-type` can also produce both findings. An unread or include-bearing higher root prevents that proof. Restore the missing content and lint again to run full effective validation and service resolution.
@@ -43,6 +41,8 @@ Lint also reports the first planning-time expression failure in each independent
 Every finding carries a stable `rule` id. The full list of registered ids, the stages that emit them, their severities, and example paths lives in the [config lint rule reference](../../reference/config-lint-rules.mdx). Use that page when you need the complete inventory or a deep link such as [`landofile.hostname`](../../reference/config-lint-rules.mdx#landofile-hostname) or [`env-file.read`](../../reference/config-lint-rules.mdx#env-file-read).
 
 A service-type finding is reported at the field that is wrong, with the remediation in `suggestion`. A postgres service with `environment.PGPORT: "5433"` gets `PGPORT is 5433, but the service listens on 5432.` at `["services", "db", "environment", "PGPORT"]` and the suggestion `Set port: 5433 instead; Lando sets PGPORT from port:.` When a service's type fails to resolve, lint still reports every other service. Services that read its `creds.*` are skipped until you fix it, so you don't get a cascade of follow-on errors.
+
+Lint checks the fields and expression sites in [each variant](./your-landofile.mdx#switch-images-with-a-variant), even when `when` is false. For example, a literal `$TAG` in an image name can produce a warning at `variants[0].config.services.web.image` even if the variant doesn't apply.
 
 An include failure points at the entry that declared it: `path` is `["includes", <index>]` and `source.file` is the file holding that list, so a fragment that fails inside a nested include names the fragment and the layer that pulled it in, not your root Landofile. Tooling includes work the same way. A `kind: tooling` entry reports `["includes", <index>]`, and a `toolingIncludes:` entry reports `["toolingIncludes", <namespace>]`, with the file and layer that declared it.
 

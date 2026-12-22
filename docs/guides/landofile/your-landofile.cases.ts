@@ -28,6 +28,43 @@ const recipeSwitch = `${recipeOptions}variants:
 
 export const cases: readonly GuideCase[] = [
   {
+    id: "remote-settings-and-variant",
+    reason:
+      "Remote CLI flags stay text and the selected remote can change without rewriting the variant (#3981).",
+    tags: ["landofile"],
+    layer: "scenario",
+    run: (context) =>
+      Effect.gen(function* () {
+        const file = join(context.testDir, ".lando.yml");
+        const original = `name: remotes
+variants:
+  - when: "{{ boolean(env.USE_STAGE) }}"
+    config:
+      remotes:
+        stage: # not a top-level remote
+          source: ssh
+`;
+        yield* Effect.promise(() => Bun.write(file, original));
+        const off = { env: { USE_STAGE: "0" } };
+        const add = yield* context.runCli(
+          "lando app:remote:add prod ssh --set port=22 --set enabled=true --format=json",
+          off,
+        );
+        expect(add.exitCode, add.stdout).toBe(0);
+        const list = yield* context.runCli("lando app:remote:list --format=json", off);
+        expect(JSON.parse(list.stdout).result).toEqual([
+          { name: "prod", config: { source: "ssh", port: "22", enabled: "true" } },
+        ]);
+        const remove = yield* context.runCli("lando app:remote:remove prod --format=json", off);
+        expect(remove.exitCode, remove.stdout).toBe(0);
+        expect(yield* Effect.promise(() => Bun.file(file).text())).toBe(original);
+        const selected = yield* context.runCli("lando app:remote:list --format=json", {
+          env: { USE_STAGE: "1" },
+        });
+        expect(JSON.parse(selected.stdout).result).toEqual([{ name: "stage", config: { source: "ssh" } }]);
+      }),
+  },
+  {
     id: "local-settings-without-a-service",
     reason: "Local settings survive selection but the only definition is in a disabled variant.",
     tags: ["landofile"],

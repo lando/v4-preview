@@ -217,7 +217,7 @@ Persistence MUST NOT overwrite a change the workflow did not read. One shared wr
 |---|---|
 | default / `view` | Read `raw`, `merged`, or default `resolved`; supports `--path` and structured formats |
 | `get` | Read one key path |
-| `set` | Try raw text first. If it is not accepted, try the non-string result of parsing the argument under the YAML value rules below, if such a result exists. `--type string\|number\|boolean\|json\|yaml` selects one interpretation and disables inference. |
+| `set` | `--type string\|number\|boolean\|json\|yaml` selects one interpretation and disables inference. Otherwise, an existing boolean, number or string under `recipe.options` in the target Landofile selects that interpretation alone. Invalid input MUST name the expected kind and how to supply it. For all other values, including new options, try raw text first. If it is not accepted, try the non-string result of parsing the argument under the YAML value rules below, if such a result exists. |
 | `unset` | Remove a key |
 | `edit` | Open `$VISUAL`/`$EDITOR` for the canonical YAML source; `--dry-run` validates the returned buffer without writing |
 | `validate` | Validate merged Landofile (§7.8) |
