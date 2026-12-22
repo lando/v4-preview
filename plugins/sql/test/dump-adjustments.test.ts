@@ -147,10 +147,8 @@ describe("MySQL dump adjustments", () => {
 
   test("reports fired rules in fixed order with current counts", () => {
     const adjuster = makeMysqlDumpAdjuster();
-    expect(adjuster.changed()).toBe(false);
     expect(adjuster.adjustments()).toEqual([]);
     adjuster.push(encode(`${SANDBOX}\n`));
-    expect(adjuster.changed()).toBe(true);
     expect(adjuster.adjustments()).toEqual([{ kind: "sandbox-line", count: 1 }]);
     adjuster.push(encode("SET @@SESSION.SQL_LOG_BIN=0;\nCREATE DEFINER=a@b PROCEDURE p()\n"));
     adjuster.push(encode("SET @@GLOBAL.GTID_PURGED='a';\nCREATE DEFINER=c@d FUNCTION f()"));

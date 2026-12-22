@@ -82,12 +82,9 @@ for (const location of ["directory", "file"] as const) {
       );
       expect(error).toBeInstanceOf(DataTransferError);
       if (!(error instanceof DataTransferError)) throw new Error("Expected transfer error");
-      if (location === "directory") expect(error.cause).toBe(callbackError);
-      else {
-        expect(error.cause).toBeInstanceOf(VerifiedStreamError);
-        if (!(error.cause instanceof VerifiedStreamError)) throw new Error("Expected callback wrapper");
-        expect(error.cause.cause).toBe(callbackError);
-      }
+      expect(error.operation).toBe("stage");
+      expect(error.cause).toBe(callbackError);
+      expect(error.remediation).toMatch(/owner-only/u);
     });
   });
 }

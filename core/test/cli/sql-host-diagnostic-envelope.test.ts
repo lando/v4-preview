@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createBufferedRendererIO } from "@lando/renderer/io";
 import { CommandResultEnvelope } from "@lando/sdk/schema";
-import { prepareImportDump } from "@lando/sql/dump-file";
+import { prepareDumpFile } from "@lando/sql/dump-file";
 import { Effect, Layer, Schema } from "effect";
 import { runWithRendererHandling } from "../../src/cli/renderer-boundary.ts";
 
@@ -17,11 +17,9 @@ test("SQL host read diagnostics reach the CLI envelope with a redacted path", as
   try {
     await runWithRendererHandling(
       Effect.scoped(
-        prepareImportDump({
+        prepareDumpFile({
           file: path,
-          appRoot: root,
           stagingDir: join(root, "stage"),
-          completeness: undefined,
           privateFileAccess: { enforce: async () => undefined, verify: async () => undefined },
         }),
       ),

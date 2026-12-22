@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { failureOutcomeFromCause, orDieWithRole } from "@lando/sdk/command-result";
 import { CommandStdioError } from "@lando/sdk/errors";
 import { Cause, Context, Effect, Exit, Stream } from "effect";
-import { prepareImportDump } from "../src/dump-file.ts";
+import { prepareDumpFile } from "../src/dump-file.ts";
 
 class SourceAnnotation extends Context.Service<SourceAnnotation, string>()("sql/test/StdinAnnotation") {}
 
@@ -18,12 +18,10 @@ afterEach(async () => {
 });
 
 const prepare = (stdin: Stream.Stream<Uint8Array, CommandStdioError>, stagingDir = join(root, "stage")) =>
-  prepareImportDump({
+  prepareDumpFile({
     file: "-",
-    appRoot: root,
     stagingDir,
     stdin,
-    completeness: undefined,
     privateFileAccess: { enforce: async () => undefined, verify: async () => undefined },
   });
 

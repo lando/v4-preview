@@ -6,7 +6,7 @@ import { DataTransferError, FileIoError } from "@lando/sdk/errors";
 import { PrivateFileAccessError } from "@lando/state-store/private-file-access";
 import { Cause, Effect, Exit, Option } from "effect";
 import { writeDumpTransform } from "../src/compression.ts";
-import { prepareImportDump } from "../src/dump-file.ts";
+import { prepareDumpFile } from "../src/dump-file.ts";
 
 let root = "";
 beforeEach(async () => {
@@ -21,12 +21,10 @@ const failureOf = (exit: Exit.Exit<unknown, unknown>) => {
   return Option.getOrThrow(Cause.findErrorOption(exit.cause));
 };
 const prepare = (path: string) =>
-  prepareImportDump({
+  prepareDumpFile({
     file: path,
-    appRoot: root,
     stagingDir: join(root, "stage"),
     privateFileAccess: { enforce: async () => undefined, verify: async () => undefined },
-    completeness: undefined,
   });
 
 test.skipIf(process.getuid?.() === 0 || process.platform === "win32")(
@@ -156,7 +154,9 @@ for (const compression of ["gzip", "zstd"] as const) {
         throw new Error("expected safe transfer");
       expect(error).toMatchObject({ operation: "persist", toEndpoint: "hostPath" });
       expect(error.cause).toMatchObject({ operation: "persist", reason: "no-space" });
-      expect(error.cause.path).toMatch(new RegExp(`^${join(root, "stage")}/sql-dump-[^/]+/dump$`, "u"));
+      expect(error.cause.path).toMatch(
+        new RegExp(`^${join(root, "stage")}/\\.lando-stage-sql-dump-[^/]+$`, "u"),
+      );
       expect(error.remediation).toBe(error.cause.remediation);
       expect(JSON.stringify(error)).not.toContain("private destination");
       expect(await fs.readdir(join(root, "stage"))).toEqual([]);
@@ -166,7 +166,7 @@ for (const compression of ["gzip", "zstd"] as const) {
   });
 }
 
-test.each([2, 3])(
+test.each([1, 2])(
   "privacy callback failure at access %d wraps the original cause and cleans staging",
   async (access) => {
     const path = join(root, "source.gz");
@@ -176,11 +176,9 @@ test.each([2, 3])(
     const error = failureOf(
       await Effect.runPromiseExit(
         Effect.scoped(
-          prepareImportDump({
+          prepareDumpFile({
             file: path,
-            appRoot: root,
             stagingDir: join(root, "stage"),
-            completeness: undefined,
             privateFileAccess: {
               enforce: async () => {
                 if (++calls === access) throw failure;

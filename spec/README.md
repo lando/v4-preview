@@ -272,7 +272,7 @@ If you are looking for a public surface or policy:
 | Host-proxy protocol and errors | 11 | §10.10 |
 | In-container helper: static Go client, Lando-built toolchain, embedding, `probe-http` / `probe-tcp`, `exec-run` / `service-run` / `init-volume-roots` / scheduler role contracts | 02 + 05 + 06 + 11 + 15 | §2.1 + §5.3 + §5.5.2 + §6.7 + §10.10.2 + §17.3 |
 | Host-proxy worker reuse, contract recreation, and selected restart and rebuild | 11 | §10.10.1 + §12.4 |
-| `DataMover`, endpoints, typed provider volume archives, role-aware host-file diagnostics, owner-keyed snapshot sidecars, handle-only mutations, and orphan GC | 11 | §10.11 |
+| `DataMover`, `prepareServiceTransfer`, endpoints, typed provider volume archives, role-aware host-file diagnostics, owner-keyed snapshot sidecars, handle-only mutations, and orphan GC | 11 | §10.11 |
 | Remote source and dataset contracts | 11 | §10.12 |
 | Code sync, post-processing, remote setup, and vendor tools | 11 | §10.12.1 + §10.12.4 |
 | Service tunnels, tethered sessions, and environment operations | 11 | §10.12.5 + §10.12.6 |

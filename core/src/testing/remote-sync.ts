@@ -468,6 +468,7 @@ export const makeTestDataset = () =>
           });
           return { accelerated: false, sizeBytes: expectedBytes.byteLength };
         }),
+      prepareServiceTransfer: () => Effect.die("remote sync contracts never prepare a service transfer"),
       transferWithProgress: (spec) => {
         const progress: DataTransferProgress = {
           phase: "completed",

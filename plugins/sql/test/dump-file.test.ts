@@ -12,9 +12,10 @@ import {
 } from "@lando/sdk/errors";
 import { Cause, Effect, Exit, Fiber, Option, Stream } from "effect";
 
-import { ensureDumpFile, prepareImportDump } from "../src/dump-file.ts";
+import { ensureDumpFile, prepareDumpFile, type prepareServiceDump } from "../src/dump-file.ts";
 import { ensureExportDestination } from "../src/export-destination.ts";
 import { dumpCompleteness } from "../src/families.ts";
+import { readServiceDump } from "./support/prepared-dump.ts";
 
 const sha256 = (bytes: Uint8Array | string) => new Bun.CryptoHasher("sha256").update(bytes).digest("hex");
 const failureOf = (exit: Exit.Exit<unknown, unknown>) =>
@@ -29,6 +30,8 @@ const PG_DUMP =
 
 const noPrivateAccess = { enforce: async () => undefined, verify: async () => undefined };
 
+type PrepareInput = Parameters<typeof prepareServiceDump>[1];
+
 describe("dump files", () => {
   let root = "";
   beforeEach(async () => {
@@ -39,17 +42,16 @@ describe("dump files", () => {
   });
 
   const prepare = (
-    input: Omit<
-      Parameters<typeof prepareImportDump>[0],
-      "stagingDir" | "privateFileAccess" | "completeness"
-    > & {
-      readonly completeness?: Parameters<typeof prepareImportDump>[0]["completeness"];
-    },
+    input: Pick<PrepareInput, "file" | "stdin"> & { readonly completeness?: PrepareInput["completeness"] },
   ) =>
     Effect.runPromiseExit(
+      readServiceDump(join(root, "staging"), { completeness: dumpCompleteness("mysql"), ...input }),
+    );
+
+  const prepareFile = (input: Pick<PrepareInput, "file" | "stdin">) =>
+    Effect.runPromiseExit(
       Effect.scoped(
-        prepareImportDump({
-          completeness: dumpCompleteness("mysql"),
+        prepareDumpFile({
           ...input,
           stagingDir: join(root, "staging"),
           privateFileAccess: noPrivateAccess,
@@ -94,7 +96,7 @@ describe("dump files", () => {
     );
   });
 
-  describe("prepareImportDump", () => {
+  describe("prepareDumpFile", () => {
     test.each(["none", "gzip", "zstd"] as const)(
       "preserves raw SQLite bytes from %s stdin",
       async (compression) => {
@@ -105,10 +107,8 @@ describe("dump files", () => {
             : compression === "zstd"
               ? Bun.zstdCompressSync(bytes)
               : bytes;
-        const exit = await prepare({
+        const exit = await prepareFile({
           file: "-",
-          appRoot: root,
-          completeness: undefined,
           stdin: Stream.make(input),
         });
         if (!Exit.isSuccess(exit)) throw new Error(Cause.pretty(exit.cause));
@@ -116,25 +116,10 @@ describe("dump files", () => {
         expect(exit.value.digest).toBe(sha256(bytes));
       },
     );
-    test.each([
-      ["mysql", PG_DUMP.split("CREATE")[0]],
-      ["mariadb", PG_DUMP.split("CREATE")[0]],
-      ["postgres", MYSQL_DUMP.split("CREATE")[0]],
-      ["mongodb", MYSQL_DUMP.split("CREATE")[0]],
-      ["mssql", MYSQL_DUMP.split("CREATE")[0]],
-    ] as const)("only applies the %s target family's completeness rule", async (family, dump) => {
-      const exit = await prepare({
-        file: "-",
-        appRoot: root,
-        completeness: dumpCompleteness(family),
-        stdin: Stream.make(new TextEncoder().encode(dump)),
-      });
-      expect(Exit.isSuccess(exit)).toBe(true);
-    });
     test("hashes an uncompressed file in place instead of copying it", async () => {
       const path = join(root, "plain.sql.gz");
       await writeFile(path, "select 1;\n");
-      const exit = await prepare({ file: path, appRoot: root });
+      const exit = await prepareFile({ file: path });
       expect(Exit.isSuccess(exit) && exit.value).toMatchObject({ path, digest: sha256("select 1;\n") });
     });
 
@@ -146,7 +131,7 @@ describe("dump files", () => {
       async (_label, compress) => {
         const path = join(root, "dump.sql");
         await writeFile(path, compress(PG_DUMP));
-        const exit = await prepare({ file: path, appRoot: root, completeness: dumpCompleteness("postgres") });
+        const exit = await prepareFile({ file: path });
         if (!Exit.isSuccess(exit)) throw new Error(`prepare failed: ${Cause.pretty(exit.cause)}`);
         expect(exit.value.path).not.toBe(path);
         expect(exit.value.bytes).toBe(PG_DUMP);
@@ -157,7 +142,7 @@ describe("dump files", () => {
       },
     );
 
-    test("makes the staging directories and the staged file private before any dump byte is written", async () => {
+    test("makes the staging directory and the staged file private before any dump byte is written", async () => {
       // Given private-access hooks that record each path and how much of the staged file exists.
       const staging = join(root, "staging");
       const calls: string[] = [];
@@ -170,39 +155,52 @@ describe("dump files", () => {
       // When stdin is staged.
       const exit = await Effect.runPromiseExit(
         Effect.scoped(
-          prepareImportDump({
+          prepareDumpFile({
             file: "-",
-            appRoot: root,
             stagingDir: staging,
             privateFileAccess: { enforce: record("enforce"), verify: record("verify") },
             stdin: Stream.make(new TextEncoder().encode(MYSQL_DUMP)),
-            completeness: dumpCompleteness("mysql"),
           }),
         ),
       );
-      // Then the shared directory, the per-dump directory, and the empty temp file are each enforced and verified.
+      // Then the shared directory and the empty temp file are each enforced and verified.
       expect(Exit.isSuccess(exit)).toBe(true);
       expect(calls.slice(0, 2)).toEqual(["enforce /", "verify /"]);
-      expect(calls[2]).toMatch(/^enforce \/sql-dump-[^/]+$/u);
-      expect(calls[4]).toMatch(/^enforce \/sql-dump-[^/]+\/dump\.tmp-.+ size=0$/u);
-      expect(calls[5]).toMatch(/^verify .+ size=0$/u);
+      expect(calls[2]).toMatch(/^enforce \/\.lando-stage-sql-dump-[^/]+\.tmp-[^/]+ size=0$/u);
+      expect(calls[3]).toMatch(/^verify .+ size=0$/u);
       if (process.platform !== "win32") expect((await stat(staging)).mode & 0o777).toBe(0o700);
     });
 
     test("stages stdin, including compressed stdin, and removes the copy when the scope closes", async () => {
-      const exit = await prepare({ file: "-", appRoot: root, stdin: Stream.make(Bun.gzipSync(MYSQL_DUMP)) });
+      const exit = await prepareFile({ file: "-", stdin: Stream.make(Bun.gzipSync(MYSQL_DUMP)) });
       if (!Exit.isSuccess(exit)) throw new Error(`prepare failed: ${Cause.pretty(exit.cause)}`);
       expect(exit.value.bytes).toBe(MYSQL_DUMP);
       expect(existsSync(exit.value.path)).toBe(false);
     });
+  });
 
+  describe("prepareServiceDump", () => {
+    test.each([
+      ["mysql", PG_DUMP.split("CREATE")[0]],
+      ["mariadb", PG_DUMP.split("CREATE")[0]],
+      ["postgres", MYSQL_DUMP.split("CREATE")[0]],
+      ["mongodb", MYSQL_DUMP.split("CREATE")[0]],
+      ["mssql", MYSQL_DUMP.split("CREATE")[0]],
+    ] as const)("only applies the %s target family's completeness rule", async (family, dump) => {
+      const exit = await prepare({
+        file: "-",
+        completeness: dumpCompleteness(family),
+        stdin: Stream.make(new TextEncoder().encode(dump)),
+      });
+      expect(Exit.isSuccess(exit)).toBe(true);
+    });
     test.each([
       ["a file", (path: string) => ({ file: path })],
       ["stdin", () => ({ file: "-", stdin: Stream.empty })],
     ] as const)("rejects an empty dump from %s", async (_label, source) => {
       const path = join(root, "empty.sql");
       await writeFile(path, "");
-      const error = failureOf(await prepare({ appRoot: root, ...source(path) }));
+      const error = failureOf(await prepare(source(path)));
       expect(error).toBeInstanceOf(SqlDumpIncompleteError);
       expect(error).toMatchObject({ reason: "empty" });
     });
@@ -210,7 +208,7 @@ describe("dump files", () => {
     test("rejects a gzip stream whose content is empty", async () => {
       const path = join(root, "empty.sql.gz");
       await writeFile(path, Bun.gzipSync(""));
-      expect(failureOf(await prepare({ file: path, appRoot: root }))).toMatchObject({ reason: "empty" });
+      expect(failureOf(await prepare({ file: path }))).toMatchObject({ reason: "empty" });
     });
 
     test.each([
@@ -225,13 +223,9 @@ describe("dump files", () => {
         await writeFile(complete, dump);
         await writeFile(cut, dump.slice(0, dump.indexOf("CREATE TABLE") + 20));
         expect(
-          Exit.isSuccess(
-            await prepare({ file: complete, appRoot: root, completeness: dumpCompleteness(family) }),
-          ),
+          Exit.isSuccess(await prepare({ file: complete, completeness: dumpCompleteness(family) })),
         ).toBe(true);
-        const error = failureOf(
-          await prepare({ file: cut, appRoot: root, completeness: dumpCompleteness(family) }),
-        );
+        const error = failureOf(await prepare({ file: cut, completeness: dumpCompleteness(family) }));
         expect(error).toBeInstanceOf(SqlDumpIncompleteError);
         expect(error).toMatchObject({ reason: "truncated", path: cut });
       },
@@ -241,7 +235,6 @@ describe("dump files", () => {
       const body = "INSERT INTO t VALUES (1);\n".repeat(100_000);
       const exit = await prepare({
         file: "-",
-        appRoot: root,
         stdin: Stream.make(
           new TextEncoder().encode(`${MYSQL_DUMP.split("CREATE")[0]}${body}-- Dump completed\n`),
         ),
@@ -252,16 +245,13 @@ describe("dump files", () => {
     test("rejects a truncated dump that arrives gzip-compressed on stdin", async () => {
       // `mysqldump | gzip` writes a valid gzip stream even when mysqldump dies partway.
       const cut = MYSQL_DUMP.slice(0, MYSQL_DUMP.indexOf("-- Dump completed"));
-      const error = failureOf(
-        await prepare({ file: "-", appRoot: root, stdin: Stream.make(Bun.gzipSync(cut)) }),
-      );
+      const error = failureOf(await prepare({ file: "-", stdin: Stream.make(Bun.gzipSync(cut)) }));
       expect(error).toMatchObject({ _tag: "SqlDumpIncompleteError", reason: "truncated", path: "stdin" });
     });
 
     test("ignores trailing whitespace after a trailer, even past the edge window", async () => {
       const exit = await prepare({
         file: "-",
-        appRoot: root,
         stdin: Stream.make(new TextEncoder().encode(MYSQL_DUMP), new TextEncoder().encode(" \n".repeat(600))),
       });
       expect(Exit.isSuccess(exit)).toBe(true);
@@ -272,7 +262,6 @@ describe("dump files", () => {
       const split = crlf.length - 40;
       const exit = await prepare({
         file: "-",
-        appRoot: root,
         stdin: Stream.make(crlf.subarray(0, split), crlf.subarray(split)),
         completeness: dumpCompleteness("postgres"),
       });
@@ -282,7 +271,7 @@ describe("dump files", () => {
     test("does not count a trailer quoted inside SQL data", async () => {
       const cut = `${MYSQL_DUMP.split("CREATE")[0]}INSERT INTO t VALUES ('-- Dump completed on 2026-11-04');\n`;
       const error = failureOf(
-        await prepare({ file: "-", appRoot: root, stdin: Stream.make(new TextEncoder().encode(cut)) }),
+        await prepare({ file: "-", stdin: Stream.make(new TextEncoder().encode(cut)) }),
       );
       expect(error).toMatchObject({ _tag: "SqlDumpIncompleteError", reason: "truncated" });
     });
@@ -292,7 +281,7 @@ describe("dump files", () => {
       const marker = `-- Dump completed on ${"y".repeat(512 - "-- Dump completed on ".length)}`;
       const cut = `${MYSQL_DUMP.split("CREATE")[0]}INSERT INTO t VALUES ('abc${marker}`;
       const error = failureOf(
-        await prepare({ file: "-", appRoot: root, stdin: Stream.make(new TextEncoder().encode(cut)) }),
+        await prepare({ file: "-", stdin: Stream.make(new TextEncoder().encode(cut)) }),
       );
       expect(error).toMatchObject({ _tag: "SqlDumpIncompleteError", reason: "truncated" });
     });
@@ -303,7 +292,6 @@ describe("dump files", () => {
       const error = failureOf(
         await prepare({
           file: "-",
-          appRoot: root,
           stdin: Stream.make(new TextEncoder().encode(cut)),
           completeness: dumpCompleteness("postgres"),
         }),
@@ -333,7 +321,6 @@ describe("dump files", () => {
         Exit.isSuccess(
           await prepare({
             file: "-",
-            appRoot: root,
             stdin: Stream.make(archive),
             completeness: dumpCompleteness("mongodb"),
           }),
@@ -343,7 +330,6 @@ describe("dump files", () => {
         const error = failureOf(
           await prepare({
             file: "-",
-            appRoot: root,
             stdin: Stream.make(bytes),
             completeness: dumpCompleteness("mongodb"),
           }),
@@ -355,7 +341,6 @@ describe("dump files", () => {
     test("accepts hand-written SQL that carries no dump-tool header", async () => {
       const exit = await prepare({
         file: "-",
-        appRoot: root,
         stdin: Stream.make(new TextEncoder().encode("INSERT INTO t VALUES (1);")),
       });
       expect(Exit.isSuccess(exit)).toBe(true);
@@ -364,7 +349,7 @@ describe("dump files", () => {
     test("reports corrupt gzip as a decompression failure", async () => {
       const path = join(root, "broken.gz");
       await writeFile(path, Bun.gzipSync(MYSQL_DUMP).subarray(0, 20));
-      const error = failureOf(await prepare({ file: path, appRoot: root }));
+      const error = failureOf(await prepare({ file: path }));
       expect(error).toBeInstanceOf(SqlDumpCompressionError);
       expect(error).toMatchObject({ operation: "decompress", compression: "gzip" });
     });
@@ -398,16 +383,11 @@ describe("dump files", () => {
       );
       // When
       const fiber = Effect.runFork(
-        Effect.scoped(
-          prepareImportDump({
-            file: "-",
-            appRoot: root,
-            stagingDir: join(root, "staging"),
-            privateFileAccess: noPrivateAccess,
-            stdin,
-            completeness: dumpCompleteness("mysql"),
-          }),
-        ),
+        readServiceDump(join(root, "staging"), {
+          file: "-",
+          stdin,
+          completeness: dumpCompleteness("mysql"),
+        }),
       );
       await started.promise;
       await Effect.runPromise(Fiber.interrupt(fiber));
@@ -424,7 +404,7 @@ describe("dump files", () => {
         remediation: "Retry.",
       });
       const stdin = Stream.concat(Stream.make(new TextEncoder().encode("select 1;")), Stream.fail(failure));
-      expect(failureOf(await prepare({ file: "-", appRoot: root, stdin }))).toBe(failure);
+      expect(failureOf(await prepare({ file: "-", stdin }))).toBe(failure);
     });
   });
 
