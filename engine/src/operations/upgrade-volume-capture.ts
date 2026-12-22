@@ -225,7 +225,6 @@ export const captureRestorePoint = Effect.fn("AppActivation.captureRestorePoint"
     mover.snapshot(
       volume.ref,
       {
-        format: "tar.gz",
         ...(owner.repoGroupKey === undefined ? {} : { repoGroupKey: owner.repoGroupKey }),
         metadata: {
           service,
