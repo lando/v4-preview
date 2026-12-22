@@ -691,7 +691,11 @@ export const makeTestRuntimeProvider = (options: TestProviderVolumesOptions = {}
           if (service === undefined) return [];
           const secretNames = testSecretNames.get(`${target.app}:${service}`);
           for (const [name, value] of Object.entries(applied?.get(service) ?? {})) {
-            if (value.length > 0 && (secretNames?.has(name) || isSecretEnvName(name))) values.add(value);
+            if (
+              value.length > 0 &&
+              (secretNames?.has(name) || (isSecretEnvName(name) && !target.knownLiterals?.has(value)))
+            )
+              values.add(value);
           }
           return [...values].map((value) => Redacted.make(value));
         }

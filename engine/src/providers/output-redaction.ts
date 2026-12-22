@@ -54,7 +54,11 @@ export const registerProviderOutput = Effect.fnUntraced(function* (input: {
     ...(target.plan === undefined ? [] : [target.plan]),
     ...input.appliedPlans.filter((plan) => plan.id === target.app),
   ];
-  for (const plan of plans) yield* registerPlanRedaction(plan);
+  const knownLiterals = new Set<string>();
+  for (const plan of plans) {
+    const { wholeToken, publicValues } = yield* registerPlanRedaction(plan);
+    for (const value of [...wholeToken, ...publicValues]) knownLiterals.add(value);
+  }
   const paths = yield* Effect.serviceOption(PathsService);
   const access = yield* Effect.serviceOption(PrivateFileAccessService);
   if (Option.isSome(paths) && Option.isSome(access)) {
@@ -95,6 +99,9 @@ export const registerProviderOutput = Effect.fnUntraced(function* (input: {
   yield* register(secrets.map((value) => Redacted.value(value)));
   // No plan may describe a container read by id, so it also names its own secrets.
   if (target.containerId === undefined) return;
-  const own = yield* provider.readAppEnvironment({ app: target.app, containerId: target.containerId }, {});
+  const own = yield* provider.readAppEnvironment(
+    { app: target.app, containerId: target.containerId, knownLiterals },
+    {},
+  );
   yield* register(own.map((value) => Redacted.value(value)));
 });

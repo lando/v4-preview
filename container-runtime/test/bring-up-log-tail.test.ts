@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { redactProviderError } from "@lando/redaction/provider-error";
 import { FailureRoleAnnotation, failureOutcomeFromCause } from "@lando/sdk/command-result";
+import { sha256Hex } from "@lando/sdk/digest";
 import { ProviderInternalError, ServiceStartError } from "@lando/sdk/errors";
 import { LOG_LINE_TRUNCATED_MARKER } from "@lando/sdk/log-follow";
 import {
@@ -893,6 +894,59 @@ describe("bringUp start-failure log tail", () => {
     const error = expectServiceStartError(await flipBringUp(plan, api));
 
     expect(error.logTail?.lines).toEqual(["[redacted]", "[redacted]", "production"]);
+  });
+
+  test.each([
+    {
+      name: "a multi-line secret printed with CRLF",
+      value: "cedar-one\ncedar-two",
+      printed: ["cedar-one\r", "cedar-two\r"],
+    },
+    {
+      name: "a multi-line secret stored and printed with CRLF",
+      value: "cedar-one\r\ncedar-two",
+      printed: ["cedar-one\r", "cedar-two\r"],
+    },
+    { name: "a base64-encoded secret", value: "walnut-harp-2203", printed: [btoa("walnut-harp-2203")] },
+    { name: "a secret too short to replace in place", value: "4821", printed: ["pin 4821"] },
+  ])("the tail hides $name", async ({ value, printed }) => {
+    const plan = standalonePlan();
+    const web = serviceContainerName(plan, "web");
+    const { api } = makeApi({
+      failedStarts: [web],
+      env: [`SALUTE=${value}`],
+      extraLabels: { "dev.lando.redacted-env": '["SALUTE"]' },
+      logsFor: { [web]: printed.map(rawConsole) },
+    });
+
+    const error = expectServiceStartError(await flipBringUp(plan, api));
+
+    const shown = error.logTail?.lines.join("\n") ?? "";
+    expect(shown).toContain("[redacted]");
+    for (const line of printed) expect(shown).not.toContain(line.trim());
+  });
+
+  test("a committed literal is masked as a whole token, a secret's value everywhere", async () => {
+    const service = servicePlan(webName, { environment: { API_TOKEN: "drupal" } });
+    const plan = makeExecutableAppPlanFixture({
+      ...standalonePlan(),
+      services: { [webName]: service },
+      committedLiteralDigests: [sha256Hex("drupal")],
+    });
+    const web = serviceContainerName(plan, "web");
+    const lines = ["/app/web/drupal-core/x.php", "token drupal"];
+    const tailFor = async (options: Pick<Parameters<typeof makeApi>[0], "env" | "extraLabels">) => {
+      const { api } = makeApi({ failedStarts: [web], logsFor: { [web]: lines.map(rawConsole) }, ...options });
+      return expectServiceStartError(await flipBringUp(plan, api)).logTail?.lines;
+    };
+
+    expect(await tailFor({ env: ["API_TOKEN=drupal"] })).toEqual([lines[0] ?? "", "token [redacted]"]);
+    expect(
+      await tailFor({
+        env: ["API_TOKEN=drupal", "SALUTE=drupal"],
+        extraLabels: { "dev.lando.redacted-env": '["SALUTE"]' },
+      }),
+    ).toEqual(["/app/web/[redacted]-core/x.php", "token [redacted]"]);
   });
 
   test("omits the tail when the container's secrets cannot be read", async () => {

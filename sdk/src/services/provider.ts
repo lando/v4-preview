@@ -870,11 +870,13 @@ export class RuntimeProvider extends Context.Service<
      * With `containerId`, read that one container instead and ignore `names`: return every secret
      * value it was created with, judged from the container alone because no plan may describe it.
      * That is each value a secret reference supplied, each host-proxy credential, and each value
-     * under a secret-named variable or in a proxy URL's credentials.
+     * under a secret-named variable or in a proxy URL's credentials. `knownLiterals` are values the
+     * caller's plans already class as public or as whole tokens: leave one out unless a reference or
+     * a host-proxy credential supplied it, so a substring match cannot replace that class.
      * Failures must be typed, sanitized ProviderErrors without response bodies.
      */
     readonly readAppEnvironment: (
-      target: AppSelector & Pick<LogTarget, "containerId">,
+      target: AppSelector & Pick<LogTarget, "containerId"> & { readonly knownLiterals?: ReadonlySet<string> },
       names: Readonly<Record<string, ReadonlyArray<string>>>,
     ) => Effect.Effect<ReadonlyArray<Redacted.Redacted<string>>, ProviderError>;
     readonly exec: (target: ExecTarget, command: CommandSpec) => Effect.Effect<ExecResult, ProviderError>;

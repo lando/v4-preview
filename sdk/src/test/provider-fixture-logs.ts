@@ -54,6 +54,20 @@ const checkContainerLogs = Effect.fnUntraced(function* (provider: RuntimeProvide
       [...new Set(values.map(Redacted.value))].sort().join() === "contract-literal,contract=requested",
     "readAppEnvironment returns exactly the named container's secret values",
   );
+  const beyondPlans = yield* provider
+    .readAppEnvironment(
+      {
+        app: plan.id,
+        containerId: String(containerId),
+        knownLiterals: new Set(["contract-literal", "contract=requested"]),
+      },
+      {},
+    )
+    .pipe(providerContractStep("readAppEnvironment reads one container beside known literals"));
+  yield* requireContract(
+    beyondPlans.map(Redacted.value).join() === "contract=requested",
+    "readAppEnvironment leaves out known literals but never a secret reference's value",
+  );
   yield* requireContract(
     (yield* secrets("0".repeat(64))).length === 0,
     "readAppEnvironment returns no values for a container id that does not exist",

@@ -1,4 +1,6 @@
+import { planRedactionValues } from "@lando/redaction/plan-values";
 import { redactProviderError } from "@lando/redaction/provider-error";
+import { createStandaloneRedactor } from "@lando/redaction/service";
 import {
   FailureRoleAnnotation,
   annotateFailureRole,
@@ -44,7 +46,6 @@ import {
   landoExternalNetworkNames,
   landoServiceNetworkAttachments,
 } from "@lando/sdk/schema";
-import { createRedactor } from "@lando/sdk/secrets";
 import type {
   ApplyOptions,
   ApplyResult,
@@ -1724,10 +1725,17 @@ const captureServiceLogTail = Effect.fnUntraced(
     const contract = service.dataVersion;
     const tail = startupFailureLogLookback(since === undefined ? "newest" : "incarnation");
     const container = exit?.containerId ?? containerName(plan, service);
+    const { wholeToken, publicValues } = planRedactionValues(plan);
     // A container kept from an earlier start can hold secrets this start never resolved. When they
     // cannot be read the capture fails, which omits the tail.
-    const own = createRedactor("secrets", {
-      values: yield* readContainerSecrets(deps.api, deps.options.ctx, container),
+    const own = createStandaloneRedactor("secrets", {
+      authoritativeTokens: yield* readContainerSecrets(
+        deps.api,
+        deps.options.ctx,
+        container,
+        new Set([...wholeToken, ...publicValues]),
+      ),
+      wholeTokenValues: wholeToken,
     });
     const collected = yield* Stream.runCollect(
       containerConsoleLogs(deps.api, deps.options.ctx, container, service.name, {

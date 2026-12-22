@@ -3,7 +3,7 @@ import { mapFailures } from "@lando/sdk/command-result";
 import { ProviderInternalError, ProviderUnavailableError } from "@lando/sdk/errors";
 import { planAppIdentity } from "@lando/sdk/schema";
 import { HOST_PROXY_CREDENTIAL_ENV_NAMES } from "@lando/sdk/secrets";
-import type { AppSelector, LogTarget, ProviderError } from "@lando/sdk/services";
+import type { ProviderError, RuntimeProviderShape } from "@lando/sdk/services";
 import { Effect, Redacted, Schema } from "effect";
 import type { EngineHttpApi, EngineHttpRequest, ProviderErrorContext } from "./engine-api.ts";
 import { missingApi } from "./engine-errors.ts";
@@ -71,13 +71,14 @@ const environmentEntries = (env: ReadonlyArray<string>): ReadonlyArray<readonly 
 
 /**
  * The secret values one container was created with, judged from the container alone: the variables
- * its label names, the host-proxy credentials, and what the environment itself gives away. A
- * container that no longer exists has none.
+ * its label names, the host-proxy credentials, and what the environment itself gives away, less the
+ * literals a plan already classifies. A container that no longer exists has none.
  */
 export const readContainerSecrets = Effect.fnUntraced(function* (
   api: EngineHttpApi | undefined,
   ctx: ProviderErrorContext,
   container: string,
+  knownLiterals?: ReadonlySet<string>,
 ): Effect.fn.Return<ReadonlyArray<string>, ProviderError> {
   if (api?.request === undefined) return yield* Effect.fail(missingApi(ctx, "readAppEnvironment"));
   const malformed = () => malformedEnvironment(ctx);
@@ -93,7 +94,10 @@ export const readContainerSecrets = Effect.fnUntraced(function* (
   const names = new Set([...named, ...HOST_PROXY_CREDENTIAL_ENV_NAMES]);
   const entries = environmentEntries(Config.Env ?? []);
   const values = new Set(entries.flatMap(([name, value]) => (names.has(name) ? [value] : [])));
-  for (const value of classifyLoweredEnvRedaction(Object.fromEntries(entries)).substring) values.add(value);
+  const literals = classifyLoweredEnvRedaction(Object.fromEntries(entries), {
+    ...(knownLiterals === undefined ? {} : { publicValues: knownLiterals }),
+  });
+  for (const value of literals.substring) values.add(value);
   return [...values];
 });
 
@@ -104,14 +108,14 @@ const environments = new Map<
 >();
 
 export const readAppEnvironment = Effect.fn("RuntimeProvider.readAppEnvironment")(function* (
-  target: AppSelector & Pick<LogTarget, "containerId">,
+  target: Parameters<RuntimeProviderShape["readAppEnvironment"]>[0],
   names: Readonly<Record<string, ReadonlyArray<string>>>,
   options: { readonly api: EngineHttpApi | undefined; readonly ctx: ProviderErrorContext },
 ): Effect.fn.Return<ReadonlyArray<Redacted.Redacted<string>>, ProviderError> {
   const { ctx } = options;
   if (target.containerId !== undefined)
-    return (yield* readContainerSecrets(options.api, ctx, target.containerId)).map((value) =>
-      Redacted.make(value),
+    return (yield* readContainerSecrets(options.api, ctx, target.containerId, target.knownLiterals)).map(
+      (value) => Redacted.make(value),
     );
   const request = options.api?.request;
   if (request === undefined) return yield* Effect.fail(missingApi(ctx, "readAppEnvironment"));
