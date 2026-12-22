@@ -2,13 +2,13 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { sqliteSnapshotStore } from "@lando/data-mover/snapshot-paths";
 import { makeLandoPaths } from "@lando/paths";
 import { AbsolutePath, AppId, planAppIdentity } from "@lando/sdk/schema";
 import { StateStore } from "@lando/sdk/services";
 import * as DiskStateStore from "@lando/state-store/service";
 import { DateTime, Effect, Exit } from "effect";
 import { packSqliteTarFile } from "../src/sqlite-archive.ts";
-import { sqliteSnapshotStore } from "../src/sqlite-path.ts";
 import { persistSqliteSnapshot } from "../src/sqlite-snapshot.ts";
 import { copySqliteSnapshotArchive } from "../src/sqlite-snapshot-transfer.ts";
 

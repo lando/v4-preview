@@ -994,7 +994,7 @@ lando apps:poweroff
     </Step>
   </Scenario>
 
-  <Scenario id="destroy-purge" layer="e2e" timeout={300000} render={false} reason="Default destroy keeps a catalogued snapshot, and purge removes it even after the containers are gone">
+  <Scenario id="destroy-purge" layer="e2e" timeout={300000} render={false} reason="Default destroy keeps a catalogued snapshot, and purge removes it even after the containers are gone, along with a leftover archive that has no catalog entry">
     <Step name="snapshot">
       <UseFixture name="app-lifecycle-demo" />
       <Run command="lando start" />
@@ -1007,6 +1007,14 @@ lando apps:poweroff
     <Step name="purge">
       <Verify command="lando destroy --purge -y --format=json" expect={{ stdout: { regex: "\"snapshotsRemoved\":\\s*1" } }} />
       <Verify command="lando destroy --purge -y --format=json" expect={{ stdout: { regex: "\"snapshotsRemoved\":\\s*0" } }} />
+    </Step>
+    <Step name="purge-leftover">
+      <Run command="lando config get userDataRoot --format=json" capture={{ name: "dataRoot", json: "value" }} />
+      <Run
+        command={`lando bun -e 'const root = require("fs").realpathSync("."); const owner = new Bun.CryptoHasher("sha256").update("owner\\0" + root).digest("hex"); const file = process.argv.at(-1) + "/snapshots/" + owner + "/database/11111111-1111-4111-8111-111111111111.tar.zst"; await Bun.write(file, "partial copy"); await Bun.write("leftover.txt", file)' {{capture:dataRoot}}`}
+      />
+      <Verify command="lando destroy --purge -y --format=json" expect={{ stdout: { regex: "\"outcome\":\\s*\"destroyed\"[\\s\\S]*\"snapshotsRemoved\":\\s*0" } }} />
+      <Verify command={`lando bun -e 'console.log("exists", await Bun.file(await Bun.file("leftover.txt").text()).exists())'`} expect={{ stdout: { regex: "exists false" } }} />
     </Step>
     <Step name="cleanup">
       <Cleanup />

@@ -2,6 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { sqliteHelperImage } from "@lando/container-runtime/data-plane";
+import { sqliteSnapshotStore } from "@lando/data-mover/snapshot-paths";
 import { makeLandoPaths } from "@lando/paths";
 import {
   SqlCommandFailedError,
@@ -16,7 +17,6 @@ import * as DiskStateStore from "@lando/state-store/service";
 import { Cause, Effect, Exit, Option } from "effect";
 import { mutateSqlite } from "../src/sqlite-mutation.ts";
 import { sqliteMutationPrelude } from "../src/sqlite-mutation-control.ts";
-import { sqliteSnapshotStore } from "../src/sqlite-path.ts";
 import { FakeRestoreError } from "./support/errors.ts";
 import { cleanupSqlTestDeps } from "./support/fakes.ts";
 import { makeRetentionTestDeps } from "./support/retention-store.ts";

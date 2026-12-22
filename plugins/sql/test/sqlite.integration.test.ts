@@ -4,6 +4,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { sqliteHelperImage } from "@lando/container-runtime/data-plane";
+import { sqliteSnapshotStore } from "@lando/data-mover/snapshot-paths";
 import { makeLandoPaths } from "@lando/paths";
 import {
   SqlCommandFailedError,
@@ -20,7 +21,6 @@ import { Cause, DateTime, Effect, Exit, Layer, Option } from "effect";
 import type { SqlCommandDeps } from "../src/command-types.ts";
 import { packSqliteTar, unpackSqliteTar } from "../src/sqlite-archive.ts";
 import { isSqliteDatabaseHeader } from "../src/sqlite-header.ts";
-import { sqliteSnapshotStore } from "../src/sqlite-path.ts";
 import { cleanupSqlTestDeps, makeSqlTestDeps } from "./support/fakes.ts";
 import { executeSqliteCommand } from "./support/sqlite-command.ts";
 import { openSqliteSidecar } from "./support/sqlite-sidecar.ts";

@@ -45,7 +45,9 @@ const destroyConfirmation = (
   const data = deletes.volumes ? removed : kept;
   data.push("app and service data volumes (including databases)");
   if (root !== undefined) data.push("retained file-sync copies, if present");
-  (deletes.purgeSnapshots ? removed : kept).push("saved snapshots");
+  if (deletes.purgeSnapshots)
+    removed.push("saved snapshots and leftover snapshot files, including SQLite recovery files");
+  else kept.push("saved snapshots");
   if (deletes.purgeCaches) removed.push("unused shared cache volumes and this app's unused built images");
   else kept.push("shared cache volumes and reusable built images");
 
