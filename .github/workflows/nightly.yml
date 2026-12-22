@@ -201,6 +201,9 @@ jobs:
 
   guide-e2e:
     needs: [container-helper, runtime-bundle-linux-x64, runtime-bundle-linux-arm64]
+    # `needs` covers every matrix cell, so a failed runtime bundle would skip the other platform too. With
+    # this condition, only the cells that download the missing bundle fail.
+    if: ${{ !cancelled() && needs.container-helper.result == 'success' }}
     strategy:
       fail-fast: false
       matrix:
@@ -286,6 +289,8 @@ jobs:
 
   provider-lando-e2e:
     needs: [container-helper, runtime-bundle-linux-x64, runtime-bundle-linux-arm64]
+    # See guide-e2e: a failed runtime bundle fails only its own platform.
+    if: ${{ !cancelled() && needs.container-helper.result == 'success' }}
     strategy:
       fail-fast: false
       matrix:
