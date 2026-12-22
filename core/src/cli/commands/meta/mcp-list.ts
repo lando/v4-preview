@@ -6,6 +6,7 @@ import { McpDiagnostic } from "@lando/mcp/service";
 import { type UiDocument, uiList, uiRows, uiSection } from "@lando/sdk/ui";
 import { Schema } from "effect";
 import { type RenderContext, renderUiResult } from "../../renderer-boundary";
+import { countFooter } from "../panel-counts";
 
 export const McpListToolSchema = Schema.Struct({
   id: Schema.String,
@@ -127,20 +128,19 @@ const buildMcpListSummary = (result: McpListResult): UiDocument => {
   return {
     title: "MCP tools",
     tone: "info",
-    sections: [
-      uiSection("tools", [uiRows(rows, { empty: "No MCP tools are allowed." })]),
-      ...(result.diagnostics.length === 0
+    blocks: [uiRows(rows, { empty: "No MCP tools are allowed." })],
+    sections:
+      result.diagnostics.length === 0
         ? []
         : [
-            uiSection("diagnostics", [
+            uiSection("Diagnostics", [
               uiList(
                 result.diagnostics.map((diagnostic) => `${diagnostic._tag}: ${diagnostic.message}`),
                 { style: "bullet" },
               ),
             ]),
-          ]),
-    ],
-    footer: `${result.tools.length} tools`,
+          ],
+    ...countFooter(rows.length, "tool"),
   };
 };
 

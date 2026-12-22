@@ -318,7 +318,7 @@ test("human engine lists cap at five names and keep the omitted count", () => {
   expect(text).toContain("long running-apps detail");
   expect(text).toContain("Error: Incomplete provider cleanup.");
   const summary = buildUninstallSummary(result);
-  const section = summary.sections?.find((candidate) => candidate.title === "engines");
+  const section = summary.sections?.find((candidate) => candidate.title === "Engines");
   const rows = section?.blocks.flatMap((block) => (block._tag === "rows" ? block.rows : [])) ?? [];
   expect(rows).toHaveLength(1);
   expect(rows[0]?.label).toBe("docker (data-root)");
@@ -372,13 +372,13 @@ test.each([
     summary.sections
       ?.find((candidate) => candidate.title === title)
       ?.blocks.flatMap((block) => (block._tag === "rows" ? block.rows : [])) ?? [];
-  const runningRow = rowsFor("targets").find(
+  const runningRow = rowsFor("Targets").find(
     (row) => row.label === "running Lando apps and provider resources",
   );
   expect(runningRow?.detail).toContain(note);
   expect(runningRow?.detail).not.toContain("1 container");
   expect(runningRow?.detail).not.toContain("2 images");
-  const engineRows = rowsFor("engines");
+  const engineRows = rowsFor("Engines");
   expect(engineRows).toHaveLength(2);
   expect(engineRows[0]?.detail).toContain("1 container");
   expect(engineRows[0]?.detail).toContain("2 images");
@@ -529,7 +529,7 @@ test("human engine rows show failed cleanup actions with error tone", () => {
   const summary = buildUninstallSummary(result);
   const engineRows =
     summary.sections
-      ?.find((candidate) => candidate.title === "engines")
+      ?.find((candidate) => candidate.title === "Engines")
       ?.blocks.flatMap((block) => (block._tag === "rows" ? block.rows : [])) ?? [];
   expect(engineRows.map((row) => row.tone)).toEqual(["error", "error", "error"]);
   expect(engineRows[0]?.detail).toContain("Sweep failed: engine went away.");
@@ -553,7 +553,7 @@ test("human engine rows tone partial cleanup by its worst item", () => {
   };
   const engineRows =
     buildUninstallSummary(result)
-      .sections?.find((candidate) => candidate.title === "engines")
+      .sections?.find((candidate) => candidate.title === "Engines")
       ?.blocks.flatMap((block) => (block._tag === "rows" ? block.rows : [])) ?? [];
   expect(engineRows.map((row) => row.tone)).toEqual(["error", "warn", "ok"]);
 });

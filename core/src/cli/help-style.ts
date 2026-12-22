@@ -7,10 +7,15 @@ const SGR = {
 
 const wrap = (code: string, text: string): string => `${code}${text}${SGR.reset}`;
 
-export const reset = (): string => SGR.reset;
-export const bold = (text: string): string => wrap(SGR.bold, text);
-export const dim = (text: string): string => wrap(SGR.dim, text);
+const bold = (text: string): string => wrap(SGR.bold, text);
+export const dim = (text: string): string => (text === "" ? "" : wrap(SGR.dim, text));
 export const cyan = (text: string): string => wrap(SGR.cyan, text);
+
+const plain = (text: string): string => text;
+const plainStyle = { bold: plain, cyan: plain, dim: plain };
+const ttyStyle = { bold, cyan, dim };
+
+export const helpStyle = (styled: boolean): typeof ttyStyle => (styled ? ttyStyle : plainStyle);
 
 // Cold-path help must not import the SDK or renderer, so this file keeps its
 // own copy of the color resolution; a parity test pins it to the renderer's.

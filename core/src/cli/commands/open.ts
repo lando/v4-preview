@@ -35,6 +35,7 @@ import { diagnoseBrowserRoute, diagnoseUnresolvedOpenTarget } from "./open-diagn
 import { resolveHostnameTarget } from "./open-hostname";
 import { validateOpenSelection } from "./open-input";
 import { type OpenTarget, OpenTargetSchema, resolveOpenTargets } from "./open-targets";
+import { countFooter } from "./panel-counts";
 
 export type { OpenTarget } from "./open-targets";
 export { resolveOpenTargets } from "./open-targets";
@@ -235,7 +236,7 @@ export const renderOpenAppResult = (
           tone: "ok",
         })),
         notes: result.targets.length === 0 ? ["No openable targets."] : [],
-        footer: `${result.targets.length} ${result.targets.length === 1 ? "URL" : "URLs"}`,
+        ...countFooter(result.targets.length, "URL"),
       }),
       ctx,
     );

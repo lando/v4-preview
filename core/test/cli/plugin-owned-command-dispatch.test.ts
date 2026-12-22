@@ -15,6 +15,7 @@ import { Cause, Context, Effect, Exit, Result, Schema } from "effect";
 import { builtInCommandCatalog, builtInCommandEntries } from "../../src/cli/built-in-command-registry.ts";
 import { validateEventCommandInput } from "../../src/cli/event-command-input.ts";
 import { resolveEventCommandTarget } from "../../src/cli/event-command-target.ts";
+import { renderHelpPage } from "../../src/cli/help-page.ts";
 import { specOwnerPolicy, splitCommandTokens } from "../../src/cli/invocation-parse.ts";
 import {
   type CliOutputSelection,
@@ -24,11 +25,11 @@ import { createPluginCommandCatalog } from "../../src/cli/plugin-command-catalog
 import {
   dispatchPluginUnavailable,
   isPluginOwnedCommandId,
+  pluginCommandHelpPage,
   pluginFlagDefinitions,
   pluginOwnedCliFlagError,
   pluginOwnedCommandEffect,
   pluginOwnedCommandInputFromArgv,
-  renderPluginOwnedCommandHelp,
   tryPluginOwnedCommand,
 } from "../../src/cli/run-plugin-owned-command.ts";
 import { processInvocationContext } from "../../src/runtime/invocation-context.ts";
@@ -385,22 +386,22 @@ describe("plugin-owned command dispatch", () => {
       args: { file: { type: "string", required: true }, schema: { type: "string" } },
       strict: true,
     };
-    const help = renderPluginOwnedCommandHelp(spec);
+    const help = renderHelpPage(pluginCommandHelpPage(spec), { styled: false });
 
     expect(help).toContain("Import a database dump.");
-    expect(help).toContain("\n  lando db:backup:import <FILE> [SCHEMA]\n");
-    expect(help).toContain("\n  --host <value> Database host.");
-    expect(help).toContain("\n  --port <integer> Database port.");
-    expect(help).toContain("\n  --mode <value> (replace, append)");
-    expect(help).toContain("\n  --yes, -y Skip confirmation prompts.");
-    expect(help).toContain("\n  --label <value> Repeat for each label.");
+    expect(help).toContain("\n  lando db:backup:import [flags] <FILE> [SCHEMA]\n");
+    expect(help).toContain("\n  --host <value>    Database host.");
+    expect(help).toContain("\n  --port <integer>  Database port.");
+    expect(help).toContain("\n  --mode <value>    (replace, append)");
+    expect(help).toContain("\n  --yes, -y         Skip confirmation prompts.");
+    expect(help).toContain("\n  --label <value>   Repeat for each label.");
     expect(help).toContain("Global flags (--format (text, json, yaml), --json [fields]");
     expect(help).not.toContain("\n  --json");
     expect(help).not.toContain("\n  --format");
     expect(help).not.toContain("$ lando");
     expect(help).not.toContain("\nSTATUS\n");
-    expect(renderPluginOwnedCommandHelp(spec, { styled: true })).toContain("\u001b[");
-    expect(renderPluginOwnedCommandHelp(spec, { styled: false })).not.toContain("\u001b[");
+    expect(renderHelpPage(pluginCommandHelpPage(spec), { styled: true })).toContain("\u001b[");
+    expect(renderHelpPage(pluginCommandHelpPage(spec), { styled: false })).not.toContain("\u001b[");
   });
 
   test("preserves strict-false single-argument usage and repeated flag occurrences", () => {
@@ -410,8 +411,8 @@ describe("plugin-owned command dispatch", () => {
       args: { file: { type: "string", required: true, multiple: true } },
       strict: false,
     };
-    const help = renderPluginOwnedCommandHelp(spec);
-    expect(help).toContain("lando db:import <FILE...>");
+    const help = renderHelpPage(pluginCommandHelpPage(spec), { styled: false });
+    expect(help).toContain("lando db:import [flags] <FILE...>");
     expect(help).toContain("\n  --label <value>\n");
     expect(help).not.toContain("--label <value...>");
     expect(

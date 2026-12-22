@@ -26,7 +26,7 @@ export const renderRemoteListResult = (
           { empty: "No remotes configured." },
         ),
       ],
-      footer: `${result.length} configured`,
+      ...(result.length === 0 ? {} : { footer: `${result.length} configured` }),
     }),
     ctx,
     () => {
@@ -93,7 +93,7 @@ export const renderRemoteEnvListResult = (
           { empty: "No remote environments." },
         ),
       ],
-      footer: `${result.length} available`,
+      ...(result.length === 0 ? {} : { footer: `${result.length} available` }),
     }),
     ctx,
     () => {

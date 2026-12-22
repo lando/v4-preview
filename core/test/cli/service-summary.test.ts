@@ -134,7 +134,6 @@ describe("service summary", () => {
     expect(addressFields(addresses)).toEqual([
       { label: "Host", value: "-" },
       { label: "Route patterns", value: "*.wild.test [https pattern]" },
-      { label: "App Network", value: "-" },
     ]);
     expect(serviceStateRow({ name: "web", state: "running", ...addresses })).toBe(
       "web (running) Host: - Route patterns: *.wild.test [https pattern]",

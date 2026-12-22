@@ -1,4 +1,4 @@
-⟨pink⟩╭─⟨reset⟩ ⟨bold⟩⟨cyan⟩Component gallery⟨reset⟩
+⟨pink⟩╭─⟨reset⟩ ⟨bold⟩Component gallery⟨reset⟩
 ⟨pink⟩│⟨reset⟩ ⟨dim⟩all @lando/sdk/ui blocks⟨dim-off⟩⟨reset⟩
 ⟨pink⟩│⟨reset⟩
 ⟨pink⟩│⟨reset⟩ ⟨bold⟩⟨amber⟩! Preview⟨reset⟩
@@ -27,13 +27,13 @@
 ⟨pink⟩│⟨reset⟩ ⟨dim⟩Inspect with ⟨cyan⟩`lando info⟨default-fg⟩⟨dim-off⟩⟨reset⟩
 ⟨pink⟩│⟨reset⟩ ⟨dim⟩⟨cyan⟩--format=json`⟨default-fg⟩.⟨dim-off⟩⟨reset⟩
 ⟨pink⟩│⟨reset⟩
-⟨pink⟩├─⟨reset⟩ ⟨dim⟩snippet⟨dim-off⟩⟨reset⟩
+⟨pink⟩├─⟨reset⟩ ⟨dim⟩Snippet⟨dim-off⟩⟨reset⟩
 ⟨pink⟩│⟨reset⟩ name: alpha
 ⟨pink⟩│⟨reset⟩ services:
 ⟨pink⟩│⟨reset⟩   web:
 ⟨pink⟩│⟨reset⟩     type: php
 ⟨pink⟩│⟨reset⟩
-⟨pink⟩├─⟨reset⟩ ⟨dim⟩next⟨dim-off⟩⟨reset⟩
+⟨pink⟩├─⟨reset⟩ ⟨dim⟩Next⟨dim-off⟩⟨reset⟩
 ⟨pink⟩│⟨reset⟩ ⟨cyan⟩lando start⟨default-fg⟩
 ⟨pink⟩│⟨reset⟩ ⟨cyan⟩lando info⟨default-fg⟩
 ⟨pink⟩╰─⟨reset⟩ ⟨dim⟩gallery · 7 block kinds⟨dim-off⟩⟨reset⟩

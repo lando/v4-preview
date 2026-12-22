@@ -314,8 +314,9 @@ describe("lando stop", () => {
     expect(renderStopAppResult(result)).toBe("unchanged: test-stop (runtime idle; nothing was running)");
     expect(buildStopAppDocument(result)).toMatchObject({
       title: "Unchanged · test-stop",
-      subtitle: "runtime idle · nothing was running",
+      subtitle: "nothing was running",
     });
+    expect(buildStopAppDocument(result).footer).toBeUndefined();
   });
   test("plans the app, stops provider-lando containers without removing anything, publishes stop events, and renders stopped services", async () => {
     const harness = makeStopLayer();

@@ -287,7 +287,6 @@ export const renderPluginRemoveResult = (result: PluginRemoveResult, ctx?: Rende
       title: result.removed ? `Removed ${result.pluginName}` : `Not installed · ${result.pluginName}`,
       tone: result.removed ? "ok" : "info",
       variant: "compact",
-      ...(result.removed ? {} : { subtitle: "no-op" }),
     }),
     ctx,
     () => (result.removed ? `removed: ${result.pluginName}` : `not-installed: ${result.pluginName} (no-op)`),
