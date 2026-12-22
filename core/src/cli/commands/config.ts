@@ -11,6 +11,7 @@ import {
 import { presentConfigKeyDescription } from "./config-key-render";
 import { presentConfigWriteResult } from "./config-write-render";
 import { formatConfigValueYaml, pruneConfigValue } from "./config-yaml";
+import { countLabel } from "./panel-counts";
 
 const flattenTableEntries = (value: Record<string, unknown>): ReadonlyArray<readonly [string, string]> => {
   const flat: Array<[string, string]> = [];
@@ -66,13 +67,12 @@ const presentConfigView = (
     uiDocument({
       title,
       tone: "info",
-      subtitle: sourceLabel,
       blocks: [
         count === 0
           ? uiText("No config entries.", { dim: true })
           : uiCode(formatConfigValueYaml(record), { language: "yaml" }),
       ],
-      footer: `${count} ${count === 1 ? "setting" : "settings"} · ${sourceLabel}`,
+      footer: count === 0 ? sourceLabel : `${countLabel(count, "setting")} · ${sourceLabel}`,
     }),
     () => formatTable(value),
   );
@@ -123,7 +123,6 @@ export const presentConfigResult = (result: ConfigResult): UiDocumentResult | st
         title: "Telemetry config",
         tone: "info",
         blocks: [uiKv(kv)],
-        footer: result.telemetry.enabled ? "telemetry enabled" : "telemetry disabled",
       }),
       () => formatTable(target),
     );

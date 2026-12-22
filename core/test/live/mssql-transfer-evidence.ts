@@ -1,5 +1,6 @@
 import { expect } from "bun:test";
-import { FIXTURE_CLI_TIMEOUT_MS, decodeResultFrameEnvelope } from "./convergence-cli.ts";
+import { decodeResultFrameEnvelope } from "./convergence-cli.ts";
+import { databaseCliTimeout } from "./database-transfer-fixture.ts";
 
 const errorTags = [
   "AppLockTimeoutError",
@@ -40,7 +41,7 @@ export const expectMssqlTransferPhaseSuccess = async (
         phase,
         exitCode,
         elapsedMs,
-        timeoutMs: FIXTURE_CLI_TIMEOUT_MS,
+        timeoutMs: databaseCliTimeout,
         errorTag: failureTag(stdout),
       })
     : undefined;

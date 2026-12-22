@@ -6,6 +6,7 @@ import { PluginTrustStore } from "@lando/sdk/services";
 import { uiDocument, uiList, uiSection, uiVerdict } from "@lando/sdk/ui";
 import { Effect, Schema } from "effect";
 import { type RenderContext, renderUiResult } from "../renderer-boundary";
+import { countLabel } from "./panel-counts";
 import { resolvePluginToolingCacheRoot } from "./plugin-roots";
 
 const REGISTRY_NAME_RE = /^(@[^/]+\/)?[a-z0-9][a-z0-9._-]*$/i;
@@ -165,18 +166,22 @@ const listSection = (heading: string, values: ReadonlyArray<string>): string =>
     ? `${heading}: []`
     : [`${heading}:`, ...values.map((value) => `  - ${value}`)].join("\n");
 
-export const renderPluginTrustListResult = (result: PluginTrustListResult, ctx?: RenderContext): string =>
-  renderUiResult(
+export const renderPluginTrustListResult = (result: PluginTrustListResult, ctx?: RenderContext): string => {
+  const counts = [];
+  if (result.trustedPlugins.length) counts.push(countLabel(result.trustedPlugins.length, "plugin"));
+  if (result.trustedAuthoringRoots.length)
+    counts.push(countLabel(result.trustedAuthoringRoots.length, "authoring root"));
+  return renderUiResult(
     uiDocument({
-      title: "Trusted plugins",
+      title: "Plugin trust",
       tone: "info",
       sections: [
-        uiSection("Trusted plugins", [uiList(result.trustedPlugins, { empty: "No trusted plugins." })]),
-        uiSection("Trusted authoring roots", [
+        uiSection("Plugins", [uiList(result.trustedPlugins, { empty: "No trusted plugins." })]),
+        uiSection("Authoring roots", [
           uiList(result.trustedAuthoringRoots, { empty: "No trusted authoring roots." }),
         ]),
       ],
-      footer: `${result.trustedPlugins.length} plugins · ${result.trustedAuthoringRoots.length} authoring roots`,
+      ...(counts.length === 0 ? {} : { footer: counts.join(" · ") }),
     }),
     ctx,
     () =>
@@ -185,6 +190,7 @@ export const renderPluginTrustListResult = (result: PluginTrustListResult, ctx?:
         listSection("trusted-authoring-roots", result.trustedAuthoringRoots),
       ].join("\n"),
   );
+};
 
 export const renderPluginTrustRevokeResult = (result: PluginTrustRevokeResult, ctx?: RenderContext): string =>
   renderUiResult(

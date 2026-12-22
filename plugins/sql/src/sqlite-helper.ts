@@ -2,12 +2,14 @@ import { randomUUID } from "node:crypto";
 import { chmod, mkdir, mkdtemp } from "node:fs/promises";
 import { join } from "node:path";
 import { sqliteHelperImage } from "@lando/container-runtime/data-plane";
+import { securePrivateStagingDirectory } from "@lando/data-mover/staged-stream";
 import { mapFailures } from "@lando/sdk/command-result";
 import { SqlCommandFailedError, SqlDatabasePathError, SqlRecoveryUnavailableError } from "@lando/sdk/errors";
 import { type AppPlanBase, planAppIdentity } from "@lando/sdk/schema";
 import type { EphemeralRunSpec, ExecResult } from "@lando/sdk/services";
 import type { PrivateFileAccess } from "@lando/state-store/private-file-access";
 import { Effect, Exit, Result } from "effect";
+import { dumpTransferError } from "./dump-transfer-error.ts";
 import type { SqlRuntimeObservationDeps } from "./runtime-observation.ts";
 import { removeSqliteHelperScratch } from "./sqlite-helper-files.ts";
 import { checkedSqliteHelper } from "./sqlite-helper-run.ts";
@@ -92,6 +94,13 @@ export const resolveSqliteHelperImage = (deps: Pick<SqliteHelperDeps, "pullArtif
           reason: String(cause),
           remediation: "Check network and registry access, then retry.",
         }),
+    ),
+  );
+
+const discardScratch = (...scratch: Parameters<typeof removeSqliteHelperScratch>) =>
+  removeSqliteHelperScratch(...scratch).pipe(
+    Effect.catchCause(() =>
+      Effect.logWarning("Could not remove SQLite scratch; preserving the operation outcome."),
     ),
   );
 
@@ -184,40 +193,35 @@ export const prepareSqliteHelper = Effect.fn("Sql.prepareSqliteHelper")(function
         remediation: "Check the database path and permissions, then retry.",
       }),
     );
-  const scratch = yield* Effect.tryPromise({
-    try: async () => {
-      const parent = join(
-        deps.paths.ownerSnapshotsDir(planAppIdentity(deps.applied).ownerKey),
-        "sqlite-helper",
-      );
-      await mkdir(parent, { recursive: true, mode: 0o700 });
-      await chmod(parent, 0o700);
-      await deps.privateFileAccess.enforce(parent);
-      await deps.privateFileAccess.verify(parent);
-      const operation = await mkdtemp(join(parent, "op-"));
-      await chmod(operation, 0o700);
-      await deps.privateFileAccess.enforce(operation);
-      await deps.privateFileAccess.verify(operation);
-      const leaf = join(operation, "work");
-      await mkdir(leaf, { mode: 0o777 });
-      await chmod(leaf, 0o1777);
-      return { host: leaf, root: operation };
-    },
-    catch: (cause) =>
-      new SqlRecoveryUnavailableError({
-        message: "Cannot create private SQLite scratch.",
-        service: target.name,
-        reason: String(cause),
-        remediation: "Check Lando user data directory permissions.",
-      }),
+  const scratchParent = join(
+    deps.paths.ownerSnapshotsDir(planAppIdentity(deps.applied).ownerKey),
+    "sqlite-helper",
+  );
+  yield* securePrivateStagingDirectory(deps.privateFileAccess, scratchParent);
+  const scratchRoot = yield* Effect.tryPromise({
+    try: () => mkdtemp(join(scratchParent, "op-")),
+    catch: (cause) => dumpTransferError("stage", scratchParent, cause),
   });
-  const scratchHost = scratch.host;
+  const scratchHost = join(scratchRoot, "work");
+  // The caller releases scratch only once it has a helper, so a failure before then cleans up here.
+  yield* securePrivateStagingDirectory(deps.privateFileAccess, scratchRoot).pipe(
+    Effect.andThen(
+      Effect.tryPromise({
+        try: async () => {
+          await mkdir(scratchHost, { mode: 0o777 });
+          await chmod(scratchHost, 0o1777);
+        },
+        catch: (cause) => dumpTransferError("stage", scratchHost, cause),
+      }),
+    ),
+    Effect.onError(() => discardScratch(scratchRoot, target.name)),
+  );
   const scratchTarget = `/lando-sqlite-${randomUUID()}`;
   return {
     dbPath,
     existed,
     scratchHost,
-    scratchRoot: scratch.root,
+    scratchRoot,
     scratchTarget,
     user,
     spec: {
@@ -245,13 +249,9 @@ export const withSqliteHelper = <A, E, R>(
     prepareSqliteHelper(deps, service, target, options?.mutation),
     (helper) => Effect.suspend(() => body(helper)),
     (helper, exit) =>
-      removeSqliteHelperScratch(
+      discardScratch(
         helper.scratchRoot,
         target.name,
         Exit.isFailure(exit) ? options?.recoveryFile?.() : undefined,
-      ).pipe(
-        Effect.catchCause(() =>
-          Effect.logWarning("Could not remove SQLite scratch; preserving the operation outcome."),
-        ),
       ),
   );

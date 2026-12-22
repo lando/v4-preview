@@ -98,6 +98,7 @@ export const runDbCommand = Effect.fn("Sql.runDbCommand")(function* (input: DbCo
       hostEnvironment,
       environmentResolver,
       transfer: (spec) => Effect.scoped(mover.transfer(spec)),
+      prepareServiceTransfer: (input) => mover.prepareServiceTransfer(input),
       read: (from) => mover.read(from),
       snapshot: (store, opts) => Effect.scoped(mover.snapshot(store, opts)),
       restore: (handle, store, opts) => Effect.scoped(mover.restore(handle, store, opts)),

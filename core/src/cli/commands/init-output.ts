@@ -17,7 +17,7 @@ export const renderInitCompletion = (
     message.split("\n").map(escapeDiagnosticText).join("\n"),
   );
   const sections = [
-    ...(safeMessages.length === 0 ? [] : [uiSection("notes", [uiList(safeMessages, { style: "bullet" })])]),
+    ...(safeMessages.length === 0 ? [] : [uiSection("Notes", [uiList(safeMessages, { style: "bullet" })])]),
     ...(result.agentSkills === undefined ? [] : [buildAgentSkillsSection(result.agentSkills)]),
   ];
   return renderUiResult(

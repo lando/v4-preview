@@ -131,6 +131,7 @@ const affectsArm64Planning = (path: string): boolean =>
 // The selector tests check the relative import graph and the preload passed by path.
 const platformBuildTestSupport: ReadonlySet<string> = new Set([
   "core/src/cli/commands/agent-skills.ts",
+  "core/src/cli/commands/panel-counts.ts",
   "core/src/cli/commands/recipe-init-schemas.ts",
   "core/src/cli/ui-render.ts",
   "core/test/_support/git-http-server.ts",

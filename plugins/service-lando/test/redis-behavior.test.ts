@@ -53,6 +53,7 @@ describe("Redis authentication and persistence", () => {
     const result = await plan({ type: "redis", persist: false });
     // Then
     expect(result.mounts.filter((mount) => mount.type === "volume")).toEqual([]);
+    expect(result.mounts).toContainEqual(expect.objectContaining({ type: "tmpfs", target: "/data" }));
     expect(result.command).toEqual(["redis-server", "--appendonly", "no", "--save", ""]);
   });
 

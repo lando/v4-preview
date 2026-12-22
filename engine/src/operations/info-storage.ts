@@ -1,3 +1,4 @@
+import { CONTAINER_HELPER_TARGET } from "@lando/container-runtime/container-helper";
 import {
   GPG_AGENT_OVERLAY_LABEL,
   HOST_PROXY_CONTRACT_LABEL,
@@ -187,8 +188,16 @@ export const projectServiceMounts = (
             : "missing",
     };
   });
+  // Providers bind Lando's helper files after planning, all from the directory mounted at this target.
+  const helper = observed.find(
+    (mount) => mount.target === CONTAINER_HELPER_TARGET && !matched.has(mount),
+  )?.source;
+  const isHelperFile = ({ source }: ObservedMount) =>
+    helper !== undefined &&
+    source !== undefined &&
+    (source === helper || source.startsWith(`${helper}/`) || source.startsWith(`${helper}\\`));
   for (const mount of observed) {
-    if (matched.has(mount) || internalTargets.has(mount.target)) continue;
+    if (matched.has(mount) || internalTargets.has(mount.target) || isHelperFile(mount)) continue;
     result.push({ ...mount, origin: "runtime", observation: "present", lifetime: lifetime(mount.type) });
   }
   return result.length === 0 && observation?.status !== "present" ? undefined : result;

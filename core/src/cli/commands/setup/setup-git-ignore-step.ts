@@ -113,8 +113,8 @@ export const runGitIgnoreSetupStep = Effect.fn("SetupCommand.runGitIgnoreStep")(
             missing,
             message:
               cause === undefined
-                ? `Setup found missing global Git ignore rules in ${targetPath} (${plan.reason}): ${missing}.`
-                : `Lando won't edit your global Git ignore file because ${cause}; add the missing rules to ${targetPath}: ${missing}.`,
+                ? "Your global Git ignore file is missing rules that keep local Lando files out of your repositories."
+                : `Lando won't edit your global Git ignore file because ${cause}.`,
             remediation: gitIgnoreManualRemedy({
               reason: plan.reason,
               ...(path === undefined ? {} : { path }),

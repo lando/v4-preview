@@ -28,6 +28,7 @@ import { probeFields } from "./info-probes-render.ts";
 import { restartFields } from "./info-restart-render.ts";
 import { stopFields } from "./info-stop-render.ts";
 import { homeFields, plainStorageRows, storageFields, storageRemedy } from "./info-storage-render";
+import { countFooter } from "./panel-counts";
 import { INFO_STATUS_TONES, summaryToneFromTable } from "./service-summary";
 
 const infoStatusTone = summaryToneFromTable(INFO_STATUS_TONES, "info");
@@ -167,7 +168,9 @@ export const buildInfoSummary = (result: InfoAppResult, showOpenHint = true): Ui
         ...probeFields(service),
         ...stopFields(service),
         ...restartFields(service),
-        ...(service.url === undefined ? [] : [{ label: "URL", value: service.url }]),
+        ...(service.url === undefined || service.url === hostAddressValue(service)
+          ? []
+          : [{ label: "URL", value: service.url }]),
         ...addressFields(service),
         ...storageFields(service),
         ...homeFields(service),
@@ -192,7 +195,7 @@ export const buildInfoSummary = (result: InfoAppResult, showOpenHint = true): Ui
     result.agentEnv === undefined
       ? []
       : [
-          uiSection("agent env", [
+          uiSection("Agent env", [
             uiRows([
               {
                 label: "forwarding",
@@ -220,15 +223,15 @@ export const buildInfoSummary = (result: InfoAppResult, showOpenHint = true): Ui
         : `${result.app}\nData name: ${escapeDiagnosticText(result.dataName)}`,
     tone: result.services.length === 0 ? "info" : worstUiTone(rows.map((row) => row.tone ?? "info")),
     sections: [
-      uiSection("services", [
-        uiRows(rows),
+      uiSection("Services", [
+        ...(rows.length === 0 ? [] : [uiRows(rows)]),
         ...(serviceNotes.length === 0 ? [] : [uiList(serviceNotes, { style: "bullet" })]),
       ]),
       ...(projectFiles === undefined ? [] : [projectFiles]),
       ...(hostProxy?.runLando.availability !== "unavailable"
         ? []
         : [
-            uiSection("host-proxy", [
+            uiSection("Host proxy", [
               uiRows([
                 {
                   label: "runLando",
@@ -245,7 +248,7 @@ export const buildInfoSummary = (result: InfoAppResult, showOpenHint = true): Ui
           ]),
       ...agentEnvSection,
     ],
-    footer: `${result.services.length} services`,
+    ...countFooter(rows.length, "service"),
   };
 };
 

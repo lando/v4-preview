@@ -72,7 +72,7 @@ Run `lando start`, then `lando redis-cli ping`. The generated client and healthc
 
 ## Discard cached data on restart
 
-`persist:` defaults to `true`. Setting it to `false` disables durable data storage, append-only files, and RDB snapshots. Don't use this for data you need to keep.
+`persist:` defaults to `true`. Setting it to `false` disables append-only files and RDB snapshots, and keeps `/data` in memory instead of a volume. Don't use this for data you need to keep.
 
 ```yaml
 services:

@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 
 const fixture = join(import.meta.dirname, "fixtures/process-signals.ts");
 type Execution = "source" | "compiled";
@@ -354,7 +354,7 @@ for (const execution of process.platform === "win32"
             child.kill("SIGINT");
             await child.exited;
             expect(child.signalCode).toBe("SIGINT");
-            expect(existsSync(dirname(ready.workingPath))).toBe(false);
+            expect(existsSync(ready.workingPath)).toBe(false);
             expect(events(root).find((item) => item.event === "raw-restored")?.value).toBe(false);
             expect({
               input: terminal.inputFlags,

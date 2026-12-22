@@ -59,10 +59,10 @@ describe("narrow and wide widths", () => {
   test("keeps every target intact on one line at 100 columns", () => {
     const out = renderInfoAppResult(result(wide), decorated(100));
     const lines = expectRail(out, 100);
-    expect(lines.some((line) => line.includes(`retained    : ${LONG_TARGET} `))).toBe(true);
+    expect(lines.some((line) => line.includes(`retained   : ${LONG_TARGET} `))).toBe(true);
     expect(lines.some((line) => line.includes("/var/lib/mysql (store, not mounted)"))).toBe(true);
-    expect(lines.some((line) => line.includes("temporary   : /run (memory)"))).toBe(true);
-    expect(lines.some((line) => line.includes("unverified  : /meili_data (runtime volume)"))).toBe(true);
+    expect(lines.some((line) => line.includes("temporary  : /run (memory)"))).toBe(true);
+    expect(lines.some((line) => line.includes("unverified : /meili_data (runtime volume)"))).toBe(true);
     expect(remedyLines(out)).toHaveLength(1);
   });
 
@@ -184,6 +184,6 @@ describe("formatRailDocument round trip", () => {
     );
     const out = formatRailDocument(summary, { columns: 60 });
     expectRail(out, 60);
-    expect(stripAnsi(out)).toContain("retained    : /var/lib/mysql (store)");
+    expect(stripAnsi(out)).toContain("retained : /var/lib/mysql (store)");
   });
 });

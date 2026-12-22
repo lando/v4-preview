@@ -262,7 +262,7 @@ describe("init recipe output through the command renderer", () => {
         isTTY: true,
         colorMode: "never",
       });
-      expect(decorated).toContain("agent skills");
+      expect(decorated).toContain("Agent skills");
       expect(decorated).toContain("+ .agents/skills/lando/SKILL.md");
       expect(decorated).not.toContain("Installed agent skills in ");
 

@@ -158,6 +158,27 @@ export class SqlDumpIncompleteError extends Schema.TaggedError<SqlDumpIncomplete
   },
 ) {}
 
+/**
+ * A MySQL or MariaDB dump names something the target server does not have. `unsupported`: found while
+ * the dump was read, before the recovery snapshot, so the database is untouched. `server-rejected`:
+ * the server refused it during the load, after earlier statements ran.
+ */
+export class SqlDumpIncompatibleError extends Schema.TaggedError<SqlDumpIncompatibleError>()(
+  "SqlDumpIncompatibleError",
+  {
+    message: Schema.String,
+    service: Schema.String,
+    feature: Schema.Literals(["collation", "sql-mode"]),
+    /** The missing collation or SQL mode. */
+    missing: Schema.String,
+    reason: Schema.Literals(["unsupported", "server-rejected"]),
+    exitCode: Schema.optional(Schema.Number),
+    stderrTail: Schema.optional(Schema.String),
+    recoverySnapshotId: Schema.optional(Schema.String),
+    remediation: Schema.NonEmptyString.check(Schema.isPattern(/\S/u)),
+  },
+) {}
+
 export class SqlDumpCompressionError extends Schema.TaggedError<SqlDumpCompressionError>()(
   "SqlDumpCompressionError",
   {

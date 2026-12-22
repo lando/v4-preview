@@ -122,6 +122,9 @@ export const renderStoragePruneResult = (
       }
     }),
   ];
+  const counts = [];
+  if (removed.length) counts.push(`${removed.length} deleted`);
+  if (skipped.length) counts.push(`${skipped.length} kept`);
   return renderUiResult(
     uiDocument({
       title: "Storage prune",
@@ -131,7 +134,7 @@ export const renderStoragePruneResult = (
         ? {}
         : {
             sections: [
-              uiSection("unmatched approvals", [
+              uiSection("Unmatched approvals", [
                 uiList(
                   unmatchedApprovals.map((token) => ({
                     text: escapeDiagnosticText(`Approval ${token} matched no volume.`),
@@ -142,7 +145,7 @@ export const renderStoragePruneResult = (
               ]),
             ],
           }),
-      footer: `${removed.length} deleted · ${skipped.length} kept`,
+      ...(counts.length === 0 ? {} : { footer: counts.join(" · ") }),
     }),
     ctx,
     () => {

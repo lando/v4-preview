@@ -9,19 +9,24 @@ import { mysqlServiceType } from "../src/services/mysql.ts";
 import { composeServicePlan } from "./support/compose-harness.ts";
 
 const cases = [
-  { type: mysqlServiceType, admin: "mysqladmin", client: "mysql", probeArgs: [] },
+  {
+    type: mysqlServiceType,
+    admin: "mysqladmin",
+    client: "mysql",
+    probeArgs: ["--default-character-set=utf8mb4"],
+  },
   {
     type: mariadbServiceType,
     admin: "mariadb-admin",
     client: "mariadb",
-    probeArgs: ["--skip-ssl-verify-server-cert"],
+    probeArgs: ["--skip-ssl-verify-server-cert", "--default-character-set=utf8mb4"],
   },
   // Official MariaDB images before 10.4 ship only the MySQL-named admin tool.
   {
     type: mariadbServiceType,
     admin: "mysqladmin",
     client: "mariadb",
-    probeArgs: ["--skip-ssl-verify-server-cert"],
+    probeArgs: ["--skip-ssl-verify-server-cert", "--default-character-set=utf8mb4"],
   },
 ] as const;
 const hostSh = Bun.which("sh");

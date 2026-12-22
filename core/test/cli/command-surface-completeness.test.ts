@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { commandDescriptorAliases } from "@lando/engine/commands/plugin-command-claims";
 import { BUILT_IN_COMMAND_META, resolveTopLevelAliases } from "../../src/cli/built-in-command-meta.ts";
-import { HELP_TOPICS, renderColdAllHelp } from "../../src/cli/cold-help.ts";
+import { HELP_TOPICS, allHelpPage } from "../../src/cli/cold-help.ts";
 import { buildCommandCatalog } from "../../src/cli/command-catalog.ts";
 import {
   BUNDLED_COMMAND_DESCRIPTORS,
@@ -9,6 +9,7 @@ import {
 } from "../../src/cli/generated/bundled-command-descriptors.ts";
 import { buildHelpCatalog } from "../../src/cli/help-catalog.ts";
 import { pluginHelpRows } from "../../src/cli/help-dispatch.ts";
+import { renderHelpPage } from "../../src/cli/help-page.ts";
 
 const plugins = BUNDLED_COMMAND_DESCRIPTORS.map((descriptor) => ({
   id: descriptor.id,
@@ -36,7 +37,7 @@ const buildCommandSurfaceCompletenessTable = async () => {
     rows: plugins,
     metadata: { status: "available" },
   });
-  const text = renderColdAllHelp({ style: false, pluginRows: pluginHelpRows(plugins) });
+  const text = renderHelpPage(allHelpPage({ pluginRows: pluginHelpRows(plugins) }), { styled: false });
   const reference = await Bun.file(new URL("../../../docs/reference/commands.mdx", import.meta.url)).text();
   const referenceIds = [...reference.matchAll(/^## `lando ([^`]+)`$/gm)].map((match) => match[1]);
   return declaredCommands

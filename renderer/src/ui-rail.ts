@@ -980,8 +980,9 @@ export const formatPreparedRailDocument = (doc: UiDocument, options: UiPaintOpti
   const lines: string[] = [];
 
   const title = truncateToWidth(flattenLineBreaks(doc.title), Math.max(1, width - 3));
+  // `info` reports no verdict, so the title keeps the default foreground.
   const styledTitle =
-    doc.tone === undefined
+    doc.tone === undefined || doc.tone === "info"
       ? `${options.palette.bold}${title}${options.palette.reset}`
       : paintToneBold(doc.tone, title, options.palette);
   lines.push(`${paintRail("╭─", options.palette)} ${styledTitle}`);
@@ -1006,7 +1007,7 @@ export const formatPreparedRailDocument = (doc: UiDocument, options: UiPaintOpti
   const hasBody = doc.subtitle !== undefined || blocks.length > 0 || (doc.sections?.length ?? 0) > 0;
   if (doc.nextSteps !== undefined && doc.nextSteps.length > 0) {
     if (hasBody) lines.push(bodyLine("", ctx));
-    lines.push(`${paintRail("├─", options.palette)} ${dimText("next")}`);
+    lines.push(`${paintRail("├─", options.palette)} ${dimText("Next")}`);
     for (const step of doc.nextSteps) {
       pushWrapped(
         lines,

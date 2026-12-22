@@ -6,6 +6,7 @@ import type { Redactor } from "@lando/sdk/secrets";
 import { uiDocument, uiList, uiRows, uiSection, uiTable } from "@lando/sdk/ui";
 import type { Effect } from "effect";
 import { type RenderContext, renderUiResult } from "../renderer-boundary";
+import { countFooter } from "./panel-counts";
 import { buildStartSummary, renderStartAppResult } from "./start-result";
 
 type ResetStore = StorageResetAppResult["storage"]["reset"][number];
@@ -210,7 +211,7 @@ export const renderStorageListResult = (
           ),
         ]),
       ],
-      footer: `${stores.length} ${stores.length === 1 ? "store" : "stores"}`,
+      ...countFooter(stores.length, "store"),
     }),
     ctx,
     () => {

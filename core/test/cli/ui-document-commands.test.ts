@@ -40,6 +40,8 @@ import { renderConfigWriteResult } from "../../src/cli/commands/config-write-ren
 import { formatConfigValueYaml } from "../../src/cli/commands/config-yaml.ts";
 import { renderCreateResult } from "../../src/cli/commands/create.ts";
 import { renderDestroyAppResult } from "../../src/cli/commands/destroy.ts";
+import { DOCTOR_SECTION_IDS } from "../../src/cli/commands/doctor-contract.ts";
+import { makeDoctorReport, renderDoctorReport } from "../../src/cli/commands/doctor-report.ts";
 import { renderInfoAppResult } from "../../src/cli/commands/info-render.ts";
 import { renderAppsListResult } from "../../src/cli/commands/list.ts";
 import { renderGlobalConfigResult } from "../../src/cli/commands/meta/global-config.ts";
@@ -153,6 +155,7 @@ const describedGitTemplate = {
 const surfaces: ReadonlyArray<{
   readonly name: string;
   readonly compact?: boolean;
+  readonly dataHeadings?: readonly string[];
   readonly render: (ctx?: RenderContext) => string;
 }> = [
   {
@@ -466,6 +469,7 @@ const surfaces: ReadonlyArray<{
   },
   {
     name: "app:config --source=raw",
+    dataHeadings: ["canonical · yaml", "local · yaml"],
     render: (ctx) =>
       renderAppConfigResult(
         {
@@ -491,6 +495,7 @@ const surfaces: ReadonlyArray<{
   },
   {
     name: "app:config --source=raw --path",
+    dataHeadings: ["canonical · yaml", "local · yaml"],
     render: (ctx) =>
       renderAppConfigResult(
         {
@@ -815,6 +820,7 @@ const surfaces: ReadonlyArray<{
           files: ["lando.yml"],
           initializable: true,
           readiness: "ready",
+          conflicts: [],
           missingAnswers: [],
           historyEligible: true,
         },
@@ -877,6 +883,27 @@ const surfaces: ReadonlyArray<{
             validationErrors: [],
           },
         },
+        ctx,
+      ),
+  },
+  {
+    name: "meta:doctor",
+    dataHeadings: DOCTOR_SECTION_IDS,
+    render: (ctx) =>
+      renderDoctorReport(
+        makeDoctorReport({
+          checks: [
+            {
+              section: "provider",
+              name: "selected-provider",
+              severity: "warn",
+              status: "warn",
+              context: {},
+              solutions: [],
+            },
+          ],
+          skipped: [{ section: "app-listeners", reason: "Runtime idle" }],
+        }),
         ctx,
       ),
   },
@@ -1130,6 +1157,14 @@ describe("planned create result approval", () => {
     expect(plain).not.toContain("[redacted]");
   });
 
+  test("marks every file of a new project as added, even one that replaced an earlier output", () => {
+    const [file] = planned.files;
+    const layered = { ...planned, files: [{ ...file, replaced: true }] };
+    const visible = stripAnsi(renderedText(renderCreateResult(layered), ttyCtx()) ?? "");
+    expect(visible).toContain("+ README.md");
+    expect(visible).not.toContain("~ README.md");
+  });
+
   test("labels an approved creation with consent approved", () => {
     const created = {
       ...planned,
@@ -1146,10 +1181,16 @@ describe("planned create result approval", () => {
 
 describe("unified open-right pink rail across built-in commands", () => {
   test.each(surfaces)(
-    "$name paints the unified UI at 80 and 40 columns and stays plain when undecorated",
-    ({ render, compact }) => {
+    "$name paints the unified UI with capitalized, non-repeating headings and stays plain when undecorated",
+    ({ render, compact, dataHeadings }) => {
       const decorated80 = render(ttyCtx(80));
       assertUnifiedRail(decorated80, 80, compact === true);
+      const visible = stripAnsi(decorated80);
+      const title = visible.match(/^╭─ (.+)$/mu)?.[1];
+      for (const [, heading = ""] of visible.matchAll(/^├─ (?:[✓!✗·◌–] )?(.+)$/gmu)) {
+        expect(heading).not.toBe(title);
+        if (!dataHeadings?.includes(heading)) expect(heading).toMatch(/^\p{Lu}/u);
+      }
 
       const decorated40 = render(ttyCtx(40));
       assertUnifiedRail(decorated40, 40, compact === true);
@@ -1342,7 +1383,6 @@ const UI_DOCUMENT_EXEMPT_COMMANDS: Readonly<Record<string, string>> = {
   "apps:scratch:info": "shared scratch UI module (covered by apps:scratch:list)",
   "apps:scratch:start": "shared scratch UI module (covered by apps:scratch:list)",
   "apps:scratch:stop": "shared scratch UI module (covered by apps:scratch:list)",
-  "meta:doctor": "covered by doctor-render / renderer-summary-surfaces suites",
   "meta:global:config:describe": "shared renderConfigKeyDescription (covered by app:config:describe)",
   "meta:global:config:edit": "shared renderConfigWriteResult (covered by app:config:set)",
   "meta:global:config:set": "shared renderConfigWriteResult (covered by app:config:set)",
@@ -1722,11 +1762,11 @@ describe("app:config, global:config, and config edge cases and redaction", () =>
     const summary = appConfigSpec.render?.(value, { flags: { summary: true } }, ctx);
     if (summary === undefined || typeof summary === "string" || summary._tag !== "UiDocument")
       throw new Error("Expected app config summary");
-    expect(summary.doc.subtitle).toBe("sample\\u0009app · merged");
+    expect(summary.doc.subtitle).toBe("merged");
     for (const context of [ttyCtx(), plainNonTtyCtx]) {
       const output = stripAnsi(renderDocumentOrText(summary, context));
       expect(output.match(/\[redacted\]/gu)).toHaveLength(3);
-      expect(output).toContain("sample\\u0009app");
+      expect(output.split("sample\\u0009app")).toHaveLength(2);
       expect(output).toContain("v1\\u000anext");
       expect(output).toContain("one\\u000atwo");
     }

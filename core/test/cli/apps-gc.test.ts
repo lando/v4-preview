@@ -427,7 +427,7 @@ test("GC confirmation and report list private runtime storage counts, bytes, and
   expect(output).toMatch(/\bpodman\b[^\n]*\bunsupported\b/u);
   const document = buildAppsGcDocument(withRuntime);
   expect(document.nextSteps).toEqual([`lando apps:gc --prune --approve ${approval}`]);
-  expect(document.sections?.some((section) => section.title === "private runtime storage")).toBe(true);
+  expect(document.sections?.some((section) => section.title === "Private runtime storage")).toBe(true);
 });
 
 test("GC completion reports private runtime storage outcomes and incomplete removals", () => {

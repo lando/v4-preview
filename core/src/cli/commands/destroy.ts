@@ -2,6 +2,7 @@
 import type { DestroyAppResult } from "@lando/sdk/app";
 import { type UiDocument, uiVerdict } from "@lando/sdk/ui";
 import { type RenderContext, renderUiResult } from "../renderer-boundary";
+import { countFooter } from "./panel-counts";
 import { builtImageCleanupLines, teardownLine, unchangedLine, volumesTrailer } from "./service-summary";
 import { shutdownServiceRows } from "./shutdown-summary";
 
@@ -41,9 +42,7 @@ export const buildDestroyAppDocument = (result: DestroyAppResult): UiDocument =>
     ...(unchanged ? { subtitle: "nothing to destroy" } : { subtitle: trailer }),
     rows: rows.map((label) => ({ label, tone: "ok" as const, value: "removed" })),
     notes: [...imageNotes, ...skippedNotes.map((text) => ({ text, tone: "warn" as const }))],
-    footer: unchanged
-      ? "0 services destroyed"
-      : `${result.servicesDestroyed.length} ${result.servicesDestroyed.length === 1 ? "service" : "services"} destroyed`,
+    ...countFooter(result.servicesDestroyed.length, "service", " destroyed"),
   });
 };
 

@@ -1,11 +1,13 @@
 import {
   DataChecksumMismatchError,
+  DataEndpointUnsupportedError,
   DataTransferError,
   FileIoError,
   safeFileIoError,
 } from "@lando/sdk/errors";
 import type { DataEndpoint, DataTransferSpec } from "@lando/sdk/schema";
 import type { VerifiedStreamError } from "@lando/sdk/verified-stream";
+import { Effect } from "effect";
 
 export const endpointName = (endpoint: DataEndpoint): string => {
   switch (endpoint._tag) {
@@ -81,3 +83,15 @@ export const hostReadError = (path: string, cause: unknown, operation = "read-ho
     remediation: failure.remediation,
   });
 };
+
+const unsupported = (from: DataEndpoint, to: DataEndpoint, reason: string): DataEndpointUnsupportedError =>
+  new DataEndpointUnsupportedError({
+    message: `Data transfer from ${from._tag} to ${to._tag} is not supported: ${reason}.`,
+    fromEndpoint: endpointName(from),
+    toEndpoint: endpointName(to),
+    remediation:
+      "Use a provider with the matching data-plane capability or choose a different endpoint pair.",
+  });
+
+export const failUnsupported = (from: DataEndpoint, to: DataEndpoint, reason: string) =>
+  Effect.fail(unsupported(from, to, reason));

@@ -24,6 +24,7 @@ import {
 } from "@lando/sdk/ui";
 import { Effect } from "effect";
 import { type RenderContext, renderUiResult } from "../ui-render";
+import { countFooter } from "./panel-counts";
 
 export {
   AgentSkillsFileResultSchema,
@@ -134,7 +135,7 @@ const agentSkillsTone = (result: AgentSkillsResult): UiTone =>
     : worstUiTone(result.entries.map((entry) => ACTION_TONE[entry.action]));
 
 export const buildAgentSkillsSection = (result: AgentSkillsResult): UiSection =>
-  uiSection("agent skills", [buildAgentSkillsDiffBlock(result)], { tone: agentSkillsTone(result) });
+  uiSection("Agent skills", [buildAgentSkillsDiffBlock(result)], { tone: agentSkillsTone(result) });
 
 export const renderAgentSkillsResult = (result: AgentSkillsResult, ctx?: RenderContext): string =>
   renderUiResult(
@@ -142,7 +143,7 @@ export const renderAgentSkillsResult = (result: AgentSkillsResult, ctx?: RenderC
       title: result.verb === "remove" ? "Agent skills removed" : `${verbLabel(result.verb)} agent skills`,
       tone: agentSkillsTone(result),
       blocks: [uiKv([{ label: "App root", value: result.appRoot }]), buildAgentSkillsDiffBlock(result)],
-      footer: `${result.entries.length} file${result.entries.length === 1 ? "" : "s"}`,
+      ...countFooter(result.entries.length, "file"),
     }),
     ctx,
     () => {

@@ -10,10 +10,26 @@ export const DbCommandStep = Schema.Struct({
 export type DbCommandStep = typeof DbCommandStep.Type;
 
 /** A change Lando made to a dump's plaintext on its way to the client, with how often it applied. */
-export const DumpAdjustment = Schema.Struct({
-  kind: Schema.Literals(["sandbox-line", "definer", "replication"]),
-  count: Schema.Int.check(Schema.isGreaterThan(0)),
-});
+export const DumpAdjustment = Schema.Union([
+  Schema.Struct({
+    kind: Schema.Literals(["sandbox-line", "definer", "replication", "database-name"]),
+    count: Schema.Int.check(Schema.isGreaterThan(0)),
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("collation"),
+    from: Schema.String,
+    to: Schema.String,
+    /** `alias`: MariaDB maps one name to the other. `approximation`: the closest one the server has. Some text can sort or compare differently either way. */
+    basis: Schema.Literals(["alias", "approximation"]),
+    count: Schema.Int.check(Schema.isGreaterThan(0)),
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("sql-mode"),
+    /** A mode taken out of the lists the dump sets, because the server lacks it and nothing depends on it. */
+    mode: Schema.String,
+    count: Schema.Int.check(Schema.isGreaterThan(0)),
+  }),
+]);
 export type DumpAdjustment = typeof DumpAdjustment.Type;
 
 export const DbCommandResult = Schema.Struct({
@@ -43,3 +59,12 @@ export const DbCommandResult = Schema.Struct({
   steps: Schema.Array(DbCommandStep),
 });
 export type DbCommandResult = typeof DbCommandResult.Type;
+
+/** What listing snapshots returns: the fields of `DbCommandResult` that apply to it. */
+export const DbSnapshotsResult = Schema.Struct({
+  service: DbCommandResult.fields.service,
+  family: DbCommandResult.fields.family,
+  snapshots: DbCommandResult.fields.snapshots,
+  steps: DbCommandResult.fields.steps,
+});
+export type DbSnapshotsResult = typeof DbSnapshotsResult.Type;

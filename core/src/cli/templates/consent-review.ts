@@ -59,7 +59,7 @@ export const renderTemplateConsentReview = (input: {
       tone: "info",
       blocks: [uiKv(fields.map(({ label, value }) => ({ label: label.toLowerCase(), value })))],
       sections: [
-        uiSection(filesHeading, [count === 0 ? uiList([noFiles]) : uiCode(fileLines.join("\n"))]),
+        uiSection("Files", [count === 0 ? uiList([noFiles]) : uiCode(fileLines.join("\n"))]),
         ...(review.trustReasons.length === 0
           ? []
           : [
@@ -71,7 +71,7 @@ export const renderTemplateConsentReview = (input: {
               ]),
             ]),
       ],
-      footer: `${count} ${fileNoun(count)} will be written`,
+      ...(count === 0 ? {} : { footer: `${count} ${fileNoun(count)} will be written` }),
     });
     return `${renderUiResult(doc, {
       mode: "lando",

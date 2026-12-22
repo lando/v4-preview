@@ -2,13 +2,14 @@ import { beforeAll, describe, expect, test } from "bun:test";
 import type { ExecutableCommandSpec } from "@lando/sdk/plugins";
 import { flagDefinitionsForCommand, validateCommandCliFlags } from "../../src/cli/command-input.ts";
 import { appsScratchDestroySpec } from "../../src/cli/command-specs/apps-scratch.ts";
+import { renderHelpPage } from "../../src/cli/help-page.ts";
 import { specOwnerPolicy, splitCommandTokens } from "../../src/cli/invocation-parse.ts";
 import { compiledCommandInputFromArgv } from "../../src/cli/run.ts";
 import {
+  pluginCommandHelpPage,
   pluginFlagDefinitions,
   pluginOwnedCliFlagError,
   pluginOwnedCommandInputFromArgv,
-  renderPluginOwnedCommandHelp,
 } from "../../src/cli/run-plugin-owned-command.ts";
 import { BUNDLED_PLUGIN_MODULES } from "../../src/plugins/generated/bundled.ts";
 import { loadedBuiltIns } from "../_support/built-in-specs.ts";
@@ -130,7 +131,7 @@ describe("confirmation argv and help", () => {
       // Given
       const spec = sqlSpec(id);
       // When
-      const help = renderPluginOwnedCommandHelp(spec);
+      const help = renderHelpPage(pluginCommandHelpPage(spec), { styled: false });
       // Then
       expect(help).toContain("--yes, -y");
     }
