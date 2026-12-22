@@ -12,6 +12,7 @@ import { Effect } from "effect";
 import { installEngineComposition } from "../../src/composition.ts";
 import { appConfigEdit, appConfigSet, appConfigUnset } from "../../src/operations/app-config-write.ts";
 import { withAppMutationLock } from "../../src/operations/app-mutation-lock.ts";
+import { captureCommandWarnings } from "../../src/services/command-warnings.ts";
 import * as Events from "../../src/services/event-service.ts";
 import { loadLandofileLayers } from "../../src/services/landofile-live.ts";
 import { ownerOnlyFileAccess } from "../private-file-access.ts";
@@ -112,6 +113,80 @@ test("a config write nested in a held app lock reuses that lock", async () => {
   expect(set.changed).toBe(true);
   expect(await Bun.file(join(app, ".lando.yml")).text()).toBe(`${original}x-nested: written\n`);
 });
+
+const variant = (when: boolean) => `  - when: ${when}
+    config:
+      services:
+        edge:
+          image: nginx
+          environment:
+            MODE: variant
+`;
+
+const editMode = () =>
+  run(
+    captureCommandWarnings(
+      appConfigSet({ cwd: app, key: "services.edge.environment.MODE", value: "edited" }),
+    ).pipe(Effect.provide(Events.layerRuntime)),
+  );
+
+test.each([true, false])("set follows the sole variant service even with when: %s", async (when) => {
+  const file = join(app, ".lando.yml");
+  await writeFile(file, `${original}variants:\n${variant(when)}`);
+  const { value, warnings } = await editMode();
+  const selector = "variants[0].config.services.edge.environment.MODE";
+  expect(value.affectedPaths).toEqual([selector]);
+  expect(warnings).toMatchObject([{ code: "LANDO_CONFIG_VARIANT_TARGET", context: { selector } }]);
+  expect(Bun.YAML.parse(await Bun.file(file).text())).toEqual({
+    name: "original",
+    runtime: 4,
+    variants: [{ when, config: { services: { edge: { image: "nginx", environment: { MODE: "edited" } } } } }],
+  });
+});
+
+test("set refuses multiple variant owners; indexed set and unset edit only that owner", async () => {
+  const file = join(app, ".lando.yml");
+  const text = `${original}variants:\n${variant(true)}${variant(false)}`;
+  await writeFile(file, text);
+  const first = "variants[0].config.services.edge.environment.MODE";
+  const second = "variants[1].config.services.edge.environment.MODE";
+  await expect(editMode()).rejects.toMatchObject({
+    _tag: "LandofileWriteValidationError",
+    issues: [
+      expect.objectContaining({ displayPath: first }),
+      expect.objectContaining({ displayPath: second }),
+    ],
+  });
+  expect(await Bun.file(file).text()).toBe(text);
+  expect((await run(appConfigSet({ cwd: app, key: second, value: "explicit" }))).affectedPaths).toEqual([
+    second,
+  ]);
+  expect((await run(appConfigUnset({ cwd: app, key: first }))).changed).toBe(true);
+  const result = Bun.YAML.parse(await Bun.file(file).text());
+  expect(result).not.toHaveProperty(first);
+  expect(result).toHaveProperty(second, "explicit");
+});
+
+test.each(["", "    environment:\n      MODE: old\n"])(
+  "a root service keeps its edit with a shadow warning %j",
+  async (existing) => {
+    const file = join(app, ".lando.yml");
+    await writeFile(
+      file,
+      `${original}services:\n  edge:\n    image: alpine\n${existing}variants:\n${variant(false)}`,
+    );
+    const { warnings } = await editMode();
+    expect(warnings).toMatchObject([
+      {
+        code: "LANDO_CONFIG_VARIANT_OVERRIDE",
+        context: { selector: "variants[0].config.services.edge.environment.MODE" },
+      },
+    ]);
+    const result = Bun.YAML.parse(await Bun.file(file).text());
+    expect(result).toHaveProperty("services.edge.environment.MODE", "edited");
+    expect(result).toHaveProperty("variants[0].config.services.edge.environment.MODE", "variant");
+  },
+);
 
 test.each(["live", "dangling"] as const)(
   "set, unset, and edit refuse a %s symlinked .lando.yml without opening the editor",

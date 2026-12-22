@@ -17,6 +17,7 @@ import { prepareConfigEdit, replacementSuggestion } from "./prepare-edit";
 import { selectedEntryRefusal } from "./selected-entry.ts";
 import { parseConfigPath, resolveSetPath, resolveWriteTarget } from "./selector.ts";
 import type { UnsupportedEdit } from "./unsupported-edit.ts";
+import type { variantTarget } from "./variant-target.ts";
 import { type ValueType, writeValidationErrorFromIssues } from "./write-core";
 import { setCandidates, writeIntent, writePathRefusal } from "./write-intent";
 import {
@@ -47,6 +48,7 @@ export const runSetVerb = Effect.fnUntraced(function* <
 >(
   input: ConfigDocument<D, ERead, EWrite, EAfter, R, EParse> & {
     readonly key: string;
+    readonly selectTarget?: typeof variantTarget;
     readonly checkPath?: WritePathPolicy;
     readonly raw: string;
     readonly type?: ValueType | undefined;
@@ -58,8 +60,12 @@ export const runSetVerb = Effect.fnUntraced(function* <
   if (refusal !== undefined) return yield* Effect.fail(refusal);
   const source = yield* input.readText;
   const tree = yield* resolve(input.syntax.parse(source));
-  yield* Effect.fromResult(parsedPath);
-  const target = yield* Effect.fromResult(resolveSetPath(tree, input.key, input.file));
+  const requested = yield* Effect.fromResult(parsedPath);
+  const selection =
+    input.selectTarget &&
+    (yield* Effect.fromResult(input.selectTarget(tree, requested, input.key, input.file)));
+  const key = selection?.key ?? input.key;
+  const target = yield* Effect.fromResult(resolveSetPath(tree, key, input.file));
   const document = readEditDocument(source, input.syntax.policy);
   const setPath = Effect.fnUntraced(function* (path: ValidationIssuePath, preview: boolean) {
     const denied = input.checkPath?.(path);
@@ -113,9 +119,10 @@ export const runSetVerb = Effect.fnUntraced(function* <
           text,
           shouldWrite: changed && !input.dryRun && !preview,
           ...evaluated,
+          warnings: [...evaluated.warnings, ...(selection?.warnings ?? [])],
         });
         return Result.succeed({
-          key: input.key,
+          key,
           value: candidate.value,
           changed,
           affectedPaths: paths.map(formatValidationIssuePath),

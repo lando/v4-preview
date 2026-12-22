@@ -14,7 +14,7 @@ import {
   RemoteProviderUnavailableError,
   causeMessage,
 } from "@lando/sdk/errors";
-import { emitLandofileYaml } from "@lando/sdk/landofile";
+import { emitLandofileYaml, isLandofileOverride, isPlainRecord } from "@lando/sdk/landofile";
 import {
   type AppPlanBase,
   AppRemoteEntry,
@@ -29,6 +29,7 @@ import {
   SyncResult,
   type SyncResult as SyncResultType,
   type VolumeRef,
+  formatValidationIssuePath,
 } from "@lando/sdk/schema";
 import type { RedactionProfile } from "@lando/sdk/secrets";
 import {
@@ -94,6 +95,7 @@ interface LoadedRemoteLandofile {
   readonly file: string;
   readonly root: string;
   readonly landofile: typeof LandofileShape.Type;
+  readonly authored: Record<string, unknown>;
 }
 
 const decodeLandofile = Schema.decodeUnknownResult(LandofileShape);
@@ -134,6 +136,7 @@ const redactSyncResult = (result: SyncResultType) =>
 
 const loadRemoteLandofile = Effect.fnUntraced(function* (
   cwd?: string,
+  mutation?: string,
 ): Effect.fn.Return<
   LoadedRemoteLandofile,
   LandofileNotFoundError | LandofileParseError | LandofileFormConflictError
@@ -153,7 +156,13 @@ const loadRemoteLandofile = Effect.fnUntraced(function* (
       }),
   });
   const parsed = yield* parseLandofile({ file, content, cwd: root });
-  const decoded = decodeLandofile(parsed, { onExcessProperty: "error", errors: "all" });
+  const { variants, ...base } = parsed;
+  // Only a static edit can ignore selection. Never let a sync silently
+  // choose a base remote when the file contains conditional overrides.
+  const decoded = decodeLandofile(mutation === undefined ? parsed : base, {
+    onExcessProperty: "error",
+    errors: "all",
+  });
   if (decoded._tag === "Failure") {
     return yield* Effect.fail(
       new LandofileParseError({
@@ -166,10 +175,30 @@ const loadRemoteLandofile = Effect.fnUntraced(function* (
       }),
     );
   }
-  return { file, root, landofile: decoded.success };
+  if (
+    mutation !== undefined &&
+    !Object.hasOwn(decoded.success.remotes ?? {}, mutation) &&
+    Array.isArray(variants)
+  ) {
+    for (const [index, entry] of variants.entries()) {
+      if (!isPlainRecord(entry) || !isPlainRecord(entry.config)) continue;
+      const raw = entry.config.remotes;
+      const remotes = isLandofileOverride(raw) ? raw.value : raw;
+      if (!isPlainRecord(remotes) || !Object.hasOwn(remotes, mutation)) continue;
+      const selector = formatValidationIssuePath(["variants", index, "config", "remotes", mutation]);
+      return yield* new LandofileParseError({
+        filePath: file,
+        line: undefined,
+        column: undefined,
+        message: `Remote ${mutation} is defined only inside a variant, not under top-level remotes.`,
+        remediation: `Edit \`${selector}\` directly in ${file}.`,
+      });
+    }
+  }
+  return { file, root, landofile: decoded.success, authored: parsed };
 });
 
-const writeLandofile = (file: string, landofile: typeof LandofileShape.Type) =>
+const writeLandofile = (file: string, landofile: Record<string, unknown>) =>
   Effect.tryPromise({
     try: () => Bun.write(file, emitLandofileYaml(landofile)),
     catch: (cause) =>
@@ -348,12 +377,15 @@ export const appRemoteAdd = Effect.fn("AppOperation.remoteAdd")(function* (
   AppRemoteMutationResult,
   LandofileNotFoundError | LandofileParseError | LandofileFormConflictError
 > {
-  const loaded = yield* loadRemoteLandofile(options.cwd);
-  const remotes = { ...(loaded.landofile.remotes ?? {}), [options.name]: options.config };
-  const next = { ...loaded.landofile, remotes };
+  const loaded = yield* loadRemoteLandofile(options.cwd, options.name);
+  const remotes = {
+    ...(isPlainRecord(loaded.authored.remotes) ? loaded.authored.remotes : {}),
+    [options.name]: options.config,
+  };
+  const next = { ...loaded.authored, remotes };
   yield* writeLandofile(loaded.file, next);
   return yield* redactMutationResult({
-    app: next.name ?? "app",
+    app: loaded.landofile.name ?? "app",
     remote: options.name,
     file: loaded.file,
     config: options.config,
@@ -366,7 +398,7 @@ export const appRemoteRemove = Effect.fn("AppOperation.remoteRemove")(function* 
   AppRemoteMutationResult,
   LandofileNotFoundError | LandofileParseError | LandofileFormConflictError | RemoteError
 > {
-  const loaded = yield* loadRemoteLandofile(options.cwd);
+  const loaded = yield* loadRemoteLandofile(options.cwd, options.name);
   const existing = loaded.landofile.remotes?.[options.name];
   if (existing === undefined) {
     return yield* Effect.fail(
@@ -377,11 +409,13 @@ export const appRemoteRemove = Effect.fn("AppOperation.remoteRemove")(function* 
       }),
     );
   }
-  const { [options.name]: _removed, ...remotes } = loaded.landofile.remotes ?? {};
-  const next = { ...loaded.landofile, remotes };
+  const { [options.name]: _removed, ...remotes } = isPlainRecord(loaded.authored.remotes)
+    ? loaded.authored.remotes
+    : {};
+  const next = { ...loaded.authored, remotes };
   yield* writeLandofile(loaded.file, next);
   return yield* redactMutationResult({
-    app: next.name ?? "app",
+    app: loaded.landofile.name ?? "app",
     remote: options.name,
     file: loaded.file,
     config: existing,

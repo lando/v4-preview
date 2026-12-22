@@ -10,7 +10,12 @@ import {
 import { mapFailures } from "@lando/sdk/command-result";
 import { ConfigError, LandofileWriteValidationError } from "@lando/sdk/errors";
 import { encodeLandofileSourceValue } from "@lando/sdk/landofile";
-import { LandofileShape, LandofileSourceValue, validationIssue } from "@lando/sdk/schema";
+import {
+  LandofileShape,
+  LandofileSourceValue,
+  parseConfigSelector,
+  validationIssue,
+} from "@lando/sdk/schema";
 import { LandofileService } from "@lando/sdk/services";
 import { Effect, Schema } from "effect";
 import { selectConfigValue } from "../config-write/selector.ts";
@@ -74,8 +79,9 @@ const attachRedaction = Effect.fnUntraced(function* (...parts: LandofileRedactio
 });
 
 export const appConfigView = Effect.fn("AppOperation.configView")(function* (options: AppConfigViewOptions) {
-  const source = options.source ?? "resolved";
   const selector = options.subcommand === "get" ? (options.key ?? options.path) : options.path;
+  const first = options.subcommand === "get" && selector ? parseConfigSelector(selector)?.[0] : undefined;
+  const source = options.source ?? (first?._tag === "Key" && first.key === "variants" ? "raw" : "resolved");
   if (options.subcommand === "get" && selector === undefined)
     return yield* Effect.fail(
       new LandofileWriteValidationError({

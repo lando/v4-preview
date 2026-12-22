@@ -20,6 +20,7 @@ import { landofileSyntax } from "../config-write/document.ts";
 import type { EditorRunner } from "../config-write/editor.ts";
 import { type ConfigWriteAttempt, configStore, editConfig, mutateConfig } from "../config-write/mutation.ts";
 import { assertConfigReadable } from "../config-write/readiness.ts";
+import { variantTarget } from "../config-write/variant-target.ts";
 import { runEditVerb, runSetVerb, runUnsetVerb } from "../config-write/verbs.ts";
 import { type ValueType, writeValidationErrorFromIssues } from "../config-write/write-core.ts";
 import {
@@ -117,6 +118,7 @@ export const appConfigSet = Effect.fn("AppConfig.set")(function* (options: AppCo
   const outcome = yield* mutateConfig(store, { verb: "set", dryRun }, (attempt) =>
     runSetVerb({
       ...appConfigDocument(root, store.file, attempt, "set"),
+      selectTarget: variantTarget,
       key,
       raw,
       type,
@@ -128,7 +130,7 @@ export const appConfigSet = Effect.fn("AppConfig.set")(function* (options: AppCo
   ).pipe(Effect.orDie);
   return {
     subcommand: "set" as const,
-    key,
+    key: outcome.key,
     value,
     filePath: store.file,
     affectedPaths: outcome.affectedPaths,
