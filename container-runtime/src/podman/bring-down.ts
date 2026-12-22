@@ -227,9 +227,11 @@ export const bringDown = Effect.fn("RuntimeProvider.bringDown")(function* (
     // networks whose other members were never applied, and those have no sibling to keep.
     const recorded = options.recordedPlan?.services;
     if (missing.some((member) => recorded === undefined || member in recorded)) continue;
-    // A rebuild replaces the global app, so a container Lando does not own must not block it.
-    const replacing = plan.id === "global" && options.removeState === false;
-    const leaveInUse = missing.length > 0 || (authored !== undefined && replacing);
+    // A container Lando does not own must not block replacing the global app or removing such a
+    // leftover. Once the record goes too, nothing would name the network, so then it is an error.
+    const leaveInUse =
+      options.removeState === false &&
+      (missing.length > 0 || (authored !== undefined && plan.id === "global"));
     const removed = yield* removeNetwork(deps, plan, name, leaveInUse).pipe(
       mapFailures((error) => retainShutdownObservations(error, shutdownObservations)),
     );

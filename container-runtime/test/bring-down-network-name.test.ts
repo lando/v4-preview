@@ -90,6 +90,7 @@ test("narrowed teardown retains authored networks with unselected members", asyn
 const teardownWithMissingMember = async (options: {
   readonly recorded: readonly string[];
   readonly inUse?: boolean;
+  readonly removeState?: boolean;
 }) => {
   const networking = networkPlan.networking;
   if (networking === undefined) throw new TypeError("Missing networking fixture");
@@ -111,6 +112,7 @@ const teardownWithMissingMember = async (options: {
     bringDown(select(["web"]), {
       ctx: { providerId: "docker", remediation: "Retry.", env: {} },
       recordedPlan: select(options.recorded),
+      ...(options.removeState === undefined ? {} : { removeState: options.removeState }),
       api: {
         request: (request) =>
           Effect.sync(() => {
@@ -146,12 +148,23 @@ test("a selected teardown keeps an authored network that a recorded sibling stil
   expect(deleted).toEqual([]);
 });
 
-test("#2312 teardown leaves such a network in place while another container uses it", async () => {
-  const { result, deleted } = await teardownWithMissingMember({ recorded: ["web"], inUse: true });
+// Forgetting the record would leave nothing that names the network, so only a kept record may leave it.
+test.each([
+  { removeState: false, outcome: "Success" },
+  { removeState: true, outcome: "Failure" },
+] as const)(
+  "#2312 such a network used by another container ends teardown in $outcome when removeState is $removeState",
+  async ({ removeState, outcome }) => {
+    const { result, deleted } = await teardownWithMissingMember({
+      recorded: ["web"],
+      inUse: true,
+      removeState,
+    });
 
-  expect(Result.isSuccess(result)).toBe(true);
-  expect(deleted).toEqual(["DELETE /networks/private-id"]);
-});
+    expect(result._tag).toBe(outcome);
+    expect(deleted).toEqual(["DELETE /networks/private-id"]);
+  },
+);
 
 test.each([
   { id: "global", removeState: false, outcome: "Success" },

@@ -15,6 +15,7 @@ import {
   DEBUGGER_HOST_ALIAS,
   GlobalConfig,
   HOST_GATEWAY_TARGET,
+  PortNumber,
   PortablePath,
   ProviderId,
   ServiceName,
@@ -364,25 +365,37 @@ describe("global service groups", () => {
   });
   // `complete` is what a rebuild asks for; a selected start merges into the record instead.
   test.each([
-    { complete: true, savedFirst: true, first: "built:first" },
-    { complete: true, savedFirst: false, first: "old:first" },
-    { complete: false, savedFirst: true, first: "built:first" },
-    { complete: false, savedFirst: false, first: "old:first" },
+    { complete: true, savedFirst: true, first: "new.lndo.site" },
+    { complete: true, savedFirst: false, first: "old.lndo.site" },
+    { complete: false, savedFirst: true, first: "new.lndo.site" },
+    { complete: false, savedFirst: false, first: "old.lndo.site" },
   ])(
     "#2312 a later group keeps what a failed group recorded (complete $complete, saved $savedFirst)",
     async ({ complete, savedFirst, first }) => {
-      const recorded = planWith(
-        [service("first"), service("second")].map((entry) => ({
-          ...entry,
-          artifact: { kind: "ref", ref: `old:${entry.name}` },
-        })),
-      );
-      // A provider never saves this agent socket, so its record is not byte-equal to what it was given.
-      const agent = {
-        ...service("first"),
-        environment: { SSH_AUTH_SOCK: "/run/lando/ssh-agent/agent.sock" },
-      };
-      const plan = planWith([agent, service("second")]);
+      // Only the first service's hostname changes, which its own service entry does not show.
+      const routed = (hostname: string, artifacts: "old" | "built"): AppPlan => ({
+        ...planWith([
+          {
+            ...service("first"),
+            artifact: { kind: "ref", ref: "built:first" },
+            // A provider never saves this agent socket.
+            environment: { SSH_AUTH_SOCK: "/run/lando/ssh-agent/agent.sock" },
+            routes: [{ index: 0 }],
+          },
+          { ...service("second"), artifact: { kind: "ref", ref: `${artifacts}:second` } },
+        ]),
+        routes: [
+          {
+            priority: 2,
+            hostname,
+            scheme: "http",
+            service: ServiceName.make("first"),
+            backend: { service: ServiceName.make("first"), protocol: "http", port: PortNumber.make(80) },
+          },
+        ],
+      });
+      const recorded = routed("old.lndo.site", "old");
+      const plan = routed("new.lndo.site", "built");
       let saved: AppliedAppPlan | undefined = appliedPlanRecord(recorded);
       let reads = 0;
       const provider: RuntimeProviderShape = {
@@ -421,8 +434,9 @@ describe("global service groups", () => {
 
       expect(outcome.failures.map(({ names }) => names)).toEqual([["first"]]);
       expect(outcome.services.map(({ name }) => String(name))).toEqual(["second"]);
+      expect(saved?.routes.map(({ hostname }) => String(hostname))).toEqual([first]);
       expect(saved?.services).toMatchObject({
-        first: { artifact: { ref: first } },
+        first: { routes: [{ index: 0 }] },
         second: { artifact: { ref: "built:second" } },
       });
       expect(reads).toBe(1);

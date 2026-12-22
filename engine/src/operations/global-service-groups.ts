@@ -1,13 +1,12 @@
 import { causeRemediation } from "@lando/sdk/command-result";
-import { canonicalJson } from "@lando/sdk/digest";
 import { GlobalAppError } from "@lando/sdk/errors";
-import {
-  type AppPlan,
-  type AppPlanBase,
-  type ServiceContainerChange,
-  type ServiceName,
+import type {
+  AppPlan,
+  AppPlanBase,
+  ServiceContainerChange,
+  ServiceName,
   ServicePlan,
-  type StartedServiceArtifact,
+  StartedServiceArtifact,
 } from "@lando/sdk/schema";
 import {
   type ApplyOptions,
@@ -15,7 +14,7 @@ import {
   EnvironmentValueResolver,
   RuntimeProviderRegistry,
 } from "@lando/sdk/services";
-import { Effect, Result, Schema } from "effect";
+import { Effect, Result } from "effect";
 import { applyActivation } from "../lifecycle/activation-apply.ts";
 import { settleOrdinaryFailure } from "../lifecycle/failure-compensation.ts";
 import { prepareServiceCertificates } from "../lifecycle/service-certificates.ts";
@@ -25,7 +24,6 @@ import {
   type PreparedDebuggerOverlay,
   prepareDebuggerOverlay,
   projectDebuggerOverlay,
-  stripStartOverlays,
 } from "../subsystems/start-overlay-registry.ts";
 import { withGlobalConsumerReservation } from "./global-consumer-lease.ts";
 import {
@@ -33,6 +31,7 @@ import {
   advanceGlobalRecordedPlan,
   retireGlobalReplacement,
 } from "./global-retained-plan.ts";
+import { selectGlobalPlan } from "./global-selected-plan.ts";
 import { publishStartWarnings } from "./start-warnings.ts";
 
 export const serviceGroups = (
@@ -64,24 +63,24 @@ export const serviceGroups = (
   return groups;
 };
 
-const encodeServices = Schema.encodeEffect(Schema.Record(Schema.String, ServicePlan));
-
 /**
- * Whether the provider's record holds what this group was about to record for each of its services.
- * Start overlays never reach a record, so neither side is compared with them.
+ * The record later groups advance after this one failed. A provider saves before the last steps that
+ * can fail, so only its own record says whether these services now have new metadata or keep the old.
  */
-const recordHoldsGroup = Effect.fn("GlobalServices.recordHoldsGroup")(function* (
-  candidate: AppPlanBase,
+const continueFromRecord = Effect.fn("GlobalServices.continueFromRecord")(function* (
+  recordedPlan: AppPlanBase,
   names: ReadonlySet<string>,
+  removalIds: ReadonlyArray<string>,
+  disabledIds: ReadonlyArray<string>,
 ) {
-  const saved = yield* (yield* RuntimeProviderRegistry).readAppliedPlanStrict(candidate);
-  const encodeGroup = (plan: AppPlanBase) =>
-    encodeServices(
-      Object.fromEntries(
-        Object.entries(stripStartOverlays(plan).services).filter(([name]) => names.has(name)),
-      ),
-    ).pipe(Effect.map(canonicalJson));
-  return saved !== undefined && (yield* encodeGroup(saved)) === (yield* encodeGroup(candidate));
+  const saved = yield* (yield* RuntimeProviderRegistry).readAppliedPlanStrict(recordedPlan);
+  if (saved === undefined) return recordedPlan;
+  return yield* advanceGlobalRecordedPlan(
+    recordedPlan,
+    selectGlobalPlan(saved, names),
+    disabledIds,
+    new Set(removalIds.filter((id) => !Object.hasOwn(saved.services, id))),
+  );
 });
 
 export const applyGlobalServiceGroups = Effect.fn("GlobalServices.applyGroups")(function* <
@@ -159,10 +158,6 @@ export const applyGlobalServiceGroups = Effect.fn("GlobalServices.applyGroups")(
                     apply.recordedDisabledIds ?? [],
                     new Set(removalIds),
                   );
-            const advance = () => {
-              recordedPlan = candidateRecordedPlan;
-              appliedServices = candidateServices;
-            };
             const runtimePlan = projectDebuggerOverlay(builtPlan, preparedOverlays);
             const applied = yield* withGlobalConsumerReservation(
               builtPlan,
@@ -188,19 +183,24 @@ export const applyGlobalServiceGroups = Effect.fn("GlobalServices.applyGroups")(
               }),
               [...(apply.exclusive ?? []).filter((id) => names.has(id)), ...removalIds],
             ).pipe(
-              // A provider saves its record before the last steps that can fail, and the next group
-              // must not write older metadata over it. An unreadable record fails that group's apply.
+              // An unreadable record is left to fail the next group's apply.
               Effect.tapError(() =>
                 Effect.gen(function* () {
                   if (apply.recordedPlan === undefined) return;
-                  if (yield* recordHoldsGroup(candidateRecordedPlan, names)) advance();
+                  recordedPlan = yield* continueFromRecord(
+                    recordedPlan,
+                    names,
+                    removalIds,
+                    apply.recordedDisabledIds ?? [],
+                  );
                 }).pipe(Effect.ignore),
               ),
             );
             for (const [name, change] of Object.entries(applied.services ?? {})) changes.set(name, change);
             credentials.push(...(applied.credentialChanges ?? []));
             for (const name of applied.credentialUnready ?? []) credentialUnready.add(name);
-            advance();
+            recordedPlan = candidateRecordedPlan;
+            appliedServices = candidateServices;
           }),
         );
         return { names, result };
