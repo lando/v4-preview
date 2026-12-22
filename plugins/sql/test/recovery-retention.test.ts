@@ -241,7 +241,7 @@ test("confirmed prune removes only the confirmed snapshots when one is saved dur
         confirm: () =>
           Effect.gen(function* () {
             yield* TestClock.setTime(3000);
-            savedDuringPrompt = (yield* fixture.snapshot("manual")).id;
+            savedDuringPrompt = (yield* fixture.snapshot("manual").pipe(Effect.orDie)).id;
             return true;
           }),
       };
