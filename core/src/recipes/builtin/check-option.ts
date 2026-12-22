@@ -10,12 +10,16 @@ export const checkOption: RecipeOptionCheck["Service"]["check"] = (producer, nam
   const snapshot = lookupRecipeSnapshot(producer.recipeId);
   if (!snapshot || !sameRecipeFamily(producer, snapshot.identity)) return Effect.succeed(undefined);
   const descriptor = Object.hasOwn(snapshot.optionTypes, name) ? snapshot.optionTypes[name] : undefined;
-  if (!descriptor)
+  if (!descriptor) {
+    const names = Object.keys(snapshot.optionTypes);
+    const typo = suggestionForUnknownKey(name, names);
+    const expected = `Choose an option: ${names.join(", ")}.`;
     return Effect.succeed({
       accepted: false,
       message: `The bundled ${producer.recipeId} recipe does not declare recipe.options.${name}.`,
-      suggestion: `Choose an option: ${Object.keys(snapshot.optionTypes).join(", ")}.`,
+      suggestion: typo ? `${typo} ${expected}` : expected,
     });
+  }
   const value = checkedOption(descriptor, input, mode);
   if (value !== undefined) return Effect.succeed({ accepted: true, value });
   const choices = finiteValues(descriptor);

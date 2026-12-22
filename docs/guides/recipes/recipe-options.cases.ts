@@ -7,7 +7,7 @@ import type { GuideCase } from "../../../scripts/guides/guide-case.ts";
 export const cases: readonly GuideCase[] = [
   {
     id: "unused-converted-option",
-    reason: "Only an actual edit to an unreferenced option earns a warning.",
+    reason: "A change to an unreferenced option warns in previews and writes, but a no-op stays quiet.",
     tags: ["recipes"],
     layer: "scenario",
     run: (context) =>
@@ -22,9 +22,11 @@ export const cases: readonly GuideCase[] = [
         expect(convert.exitCode, convert.stderr).toBe(0);
         for (const [edit, warn] of [
           ["set recipe.options.database postgres:18", false],
-          ["set recipe.options.webserver apache --dry-run", false],
+          ["set recipe.options.webserver apache --dry-run", true],
           ["set recipe.options.webserver apache", true],
           ["set recipe.options.webserver apache", false],
+          ["set recipe.options.webserver apache --dry-run", false],
+          ["unset recipe.options.webserver --dry-run", true],
           ["unset recipe.options.webserver", true],
           ["unset recipe.options.webserver", false],
         ] as const) {
@@ -73,6 +75,15 @@ services:
         const inactive =
           'variants:\n  - when: false\n    config:\n      services:\n        web:\n          environment:\n            THEME: "{{ recipe.theme }}"\n';
         yield* Effect.promise(() => writeFile(join(context.testDir, "extra.yml"), task));
+        yield* Effect.promise(() =>
+          writeFile(join(context.testDir, "other.yml"), task.replace("recipe.theme", "recipe.other")),
+        );
+        yield* Effect.promise(() =>
+          writeFile(
+            join(context.testDir, "nested.yml"),
+            "includes:\n  - source: ./extra.yml\n    when: false\n",
+          ),
+        );
         for (const [source, warn] of [
           [task.replace("recipe.theme", "recipe.other"), true],
           [task, false],
@@ -84,6 +95,10 @@ services:
             false,
           ],
           ["includes:\n  - source: ./extra.yml\n", false],
+          ["includes:\n  - source: ./other.yml\n    when: true\n", true],
+          ["includes:\n  - source: ./extra.yml\n    when: '{{ eq(recipe.other, \"red\") }}'\n", false],
+          ["includes:\n  - source: ./nested.yml\n", false],
+          ["toolingIncludes:\n  tools:\n    file: ./missing.yml\n    when: false\n", false],
           ["includes:\n  - source: ./extra.yml\n    kind: tooling\n    namespace: tools\n", false],
           ["", false],
         ] as const) {
@@ -135,6 +150,11 @@ services:
           ],
         });
         expect(yield* Effect.promise(() => readFile(file, "utf8"))).toBe(older);
+        const typo = yield* context.runCli(
+          "lando app:config:set recipe.options.databse mysql:8.0 --format=json",
+        );
+        expect(typo.exitCode).toBe(1);
+        expect(JSON.parse(typo.stdout).error.remediation).toContain('"database"?');
         const secret = yield* context.runCli(
           "lando app:config:set recipe.options.token private-example --format=json",
         );
@@ -179,12 +199,23 @@ services:
         const local = join(context.testDir, ".lando.local.yml");
         yield* Effect.promise(() => writeFile(file, text.replace("webserver: apache", "webserver: apche")));
         yield* Effect.promise(() =>
-          writeFile(local, "recipe:\n  options:\n    webserver: ngnix\n    database: mariadb:11.8\n"),
+          writeFile(
+            local,
+            "recipe:\n  options:\n    webserver: ngnix\n    database: mariadb:11.8\n    databse: mysql:8.0\n",
+          ),
         );
         const lint = yield* context.runCli("lando app:config:lint --format=json");
         expect(lint.exitCode, lint.stdout).toBe(0);
         const { valid, violations } = JSON.parse(lint.stdout).result;
         expect(valid).toBe(true);
+        expect(violations).toContainEqual(
+          expect.objectContaining({
+            path: ["recipe", "options", "databse"],
+            line: 5,
+            severity: "warning",
+            suggestion: expect.stringContaining('"database"?'),
+          }),
+        );
         for (const [source, line, closest] of [
           [file, text.split("\n").findIndex((entry) => entry.includes("webserver: apache")) + 1, "apache"],
           [local, 3, "nginx"],

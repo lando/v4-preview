@@ -20,6 +20,8 @@ export interface SourceDocument {
   readonly document: unknown;
   readonly content: string;
   readonly digest: LandofileSourceDigest;
+  /** A false condition left part of this document's include tree unread. */
+  readonly hasSkippedInclude?: true;
   /** Set on a fragment an `includes:` entry acquired. */
   readonly include?: {
     readonly kind: "landofile" | "compose" | "tooling";

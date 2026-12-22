@@ -131,7 +131,7 @@ export const appConfigSet = Effect.fn("AppConfig.set")(function* (options: AppCo
         type,
       );
       return yield* runSetVerb({
-        ...appConfigDocument(root, store.file, attempt, "set", dryRun ? undefined : key),
+        ...appConfigDocument(root, store.file, attempt, "set", key),
         checkedValue,
         selectTarget: variantTarget,
         key,
@@ -163,7 +163,7 @@ export const appConfigUnset = Effect.fn("AppConfig.unset")(function* (options: A
   const dryRun = options.dryRun === true;
   const outcome = yield* mutateConfig(store, { verb: "unset", dryRun }, (attempt) =>
     runUnsetVerb({
-      ...appConfigDocument(root, store.file, attempt, "unset", dryRun ? undefined : key),
+      ...appConfigDocument(root, store.file, attempt, "unset", key),
       selectTarget: variantTarget,
       key,
       dryRun,

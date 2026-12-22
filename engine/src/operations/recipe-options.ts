@@ -103,7 +103,8 @@ export const warnUnusedRecipeOption = (landofile: LoadScopedLandofile, key: stri
   const sources = provenanceOf(landofile)?.documents;
   if (name === undefined || !sources?.length) return Effect.void;
   for (const source of sources) {
-    if (source.form !== "yaml" || detectTemplateDirective(source.content)) return Effect.void;
+    if (source.hasSkippedInclude || source.form !== "yaml" || detectTemplateDirective(source.content))
+      return Effect.void;
     const { sites, analyzable } = collectRecipeSites(source.document, source.file);
     if (!analyzable || sites.some((site) => site.options.has(name))) return Effect.void;
   }
