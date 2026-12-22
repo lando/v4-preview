@@ -1,3 +1,4 @@
+import { SERVICE_LOGS_TIMEOUT_MS } from "../../core/src/testing/scenario-service-logs.ts";
 import { type GuideHost, scenarioDisposition } from "./disposition.ts";
 import type { GuideScenarioAst, GuideScenarioNode, GuideVariant } from "./model.ts";
 import { resolveScenario } from "./resolve.ts";
@@ -34,7 +35,10 @@ export const renderScenarioTest = (
   const interruptible = body !== undefined || cleanupFinalizers !== "";
   const teardownBudget = Math.max(1, Math.min(120_000, Math.floor(timeout / 4)));
   const deadlineMs = body === undefined ? timeout - teardownBudget : timeout;
-  const hardTimeoutMs = body === undefined ? timeout : timeout + teardownBudget;
+  // A failed e2e scenario reads its service logs before teardown, so that time comes on top of the budget.
+  const hardTimeoutMs =
+    (body === undefined ? timeout : timeout + teardownBudget) +
+    (usesE2eRuntime ? SERVICE_LOGS_TIMEOUT_MS : 0);
   const timeoutError =
     body === undefined
       ? "The scenario ran out of time; its cleanup steps ran before the test timeout."

@@ -49,6 +49,7 @@ import { ScenarioOwnershipError, checkScenarioOwnership, isPermissionDenied } fr
 import { errorTagFromStderr, scenarioChild, startScenarioProcess } from "./scenario-process";
 import { ScenarioProcessError } from "./scenario-process-error";
 import { makeScenarioProvider } from "./scenario-provider.ts";
+import { SERVICE_LOGS_TIMEOUT_MS } from "./scenario-service-logs";
 import { sanitizeTranscriptValue } from "./scenario-transcript-sanitizer.ts";
 import { type TestRuntime, makeTestRuntime } from "./test-runtime";
 
@@ -1136,9 +1137,8 @@ const removeScenarioDir = (dir: string) =>
   });
 
 // Cleanup removes the app's containers, so a failed scenario records their logs in its transcript first.
-// The hard timeout leaves cleanup most of its budget when the provider hangs.
 const recordServiceLogs = (context: ScenarioContext) =>
-  Effect.exit(context.runCli(["logs", "--tail=500"], { timeoutMs: 15_000 }));
+  Effect.exit(context.runCli(["logs", "--tail=500"], { timeoutMs: SERVICE_LOGS_TIMEOUT_MS }));
 
 const withScenarioContextInternal = <A, E, R, WorkspaceError = never>(
   options: WithScenarioContextOptions,
