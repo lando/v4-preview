@@ -96,7 +96,7 @@ describe("Engine package seam", () => {
       build: "tsc -b",
       clean: "rm -rf dist .tsbuildinfo",
       test: "bun --cwd=.. test ./engine/test",
-      typecheck: "tsc -b",
+      typecheck: "bun check --no-script -b -i",
     });
     expect(packageEntry).toEndWith("/engine/src/index.ts");
     expect(isJsonObject(packageModule)).toBe(true);
