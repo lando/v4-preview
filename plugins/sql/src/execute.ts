@@ -491,6 +491,7 @@ export const executeDbCommand = Effect.fn("Sql.executeDbCommand")(function* (
           body: (context) =>
             executeSeed(recoveryDeps, context, {
               ...io,
+              dumpTarget,
               store: context.volume,
               failedSeedResetTarget: deps.failedSeedResetTarget?.(target.name, context.volume.store),
               source,

@@ -213,7 +213,8 @@ export const runImport = Effect.fn("Sql.import")(function* (
   exec: SqlExec,
   input: SqlClientInput & {
     readonly prepared: PreparedSqlTransfer;
-    readonly dumpTarget?: MysqlDumpTarget | undefined;
+    /** The database a dump was adjusted for; `undefined` when nothing was. */
+    readonly dumpTarget: MysqlDumpTarget | undefined;
   },
 ) {
   const { family } = input;

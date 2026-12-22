@@ -35,7 +35,7 @@ lando mysql < changes.sql
 lando mariadb < changes.sql
 ```
 
-Load a mysqldump or mariadb-dump file with `lando db:import` instead, because most of these clients remove comments, and with them the code between two comments in a dumped trigger, without an error. If you have to feed the client a dump, add `--comments`, as in `lando mysql --comments < dump.sql`. Leave it out for your own files: with it, most of these clients stop with a syntax error at a `DELIMITER` line that follows a block comment.
+Load a mysqldump or mariadb-dump file with `lando db:import` instead, because most of these clients remove comments, and with them the code between two comments in a dumped trigger, without an error. If you have to feed the client a dump, add `--comments`, as in `lando mysql --comments < dump.sql`. With it, most of these clients stop with a syntax error at a `DELIMITER` line that follows a block comment, which is common in files people write by hand, so leave it out for your own.
 
 To pick the client flags yourself, run it through `lando exec`. The service name is the hostname. Defaults are user `lando`, password `lando`, and database equal to the folder's data name unless you set `creds.database`.
 

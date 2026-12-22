@@ -256,6 +256,16 @@ test.each([
   },
 );
 
+test("db:seed names the collation to write instead, like db:import", async () => {
+  const harness = await setup("SELECT 1;");
+  const stderrTail = REJECTED.replace("utf8mb4_ja_0900_as_cs", "utf8mb4_0900_as_cs");
+  const exit = await run({ ...harness.deps, transfer: () => Effect.fail(loadError({ stderrTail })) }, "seed");
+  expect(failureOf(exit)).toMatchObject({
+    _tag: "SqlDumpIncompatibleError",
+    remediation: expect.stringContaining("Write utf8mb4_uca1400_nopad_as_cs instead of utf8mb4_0900_as_cs"),
+  });
+});
+
 test.each([
   ["another error", loadError({ stderrTail: "ERROR 1064 (42000) at line 1: Unknown collation: 'x'\n" })],
   [
