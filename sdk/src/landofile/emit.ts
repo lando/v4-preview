@@ -109,23 +109,44 @@ const entriesOf = (
     }
   }
   if (state.sortKeys && !state.ordered.has(object)) {
-    entries.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+    const last = path === "" && object.recipe !== undefined ? "variants" : undefined;
+    entries.sort(([a], [b]) => (a === last ? 1 : b === last ? -1 : a < b ? -1 : a > b ? 1 : 0));
   }
   return entries;
 };
 
 const unwrapOverride = (value: unknown): unknown => (isLandofileOverride(value) ? value.value : value);
 
-const orderedToolingInputs = (root: Record<string, unknown>): ReadonlySet<object> => {
+const orderedMaps = (root: Record<string, unknown>): ReadonlySet<object> => {
   const ordered = new Set<object>();
+  if (Array.isArray(root.variants)) {
+    for (const variant of root.variants) {
+      if (!isPlainObject(variant)) continue;
+      ordered.add(variant);
+      if (isPlainObject(variant.config)) addOrderedMaps(variant.config, ordered);
+    }
+  }
+  addOrderedMaps(root, ordered);
+  return ordered;
+};
+
+const addOrderedMaps = (root: Record<string, unknown>, ordered: Set<object>): void => {
+  // Map-form dependencies become an ordered list on load, including after a list/map merge.
+  const services = unwrapOverride(root.services);
+  if (isPlainObject(services)) {
+    for (const service of Object.values(services).map(unwrapOverride)) {
+      if (!isPlainObject(service)) continue;
+      const dependencies = unwrapOverride(service.depends_on);
+      if (isPlainObject(dependencies)) ordered.add(dependencies);
+    }
+  }
   const tooling = unwrapOverride(root.tooling);
-  if (!isPlainObject(tooling)) return ordered;
+  if (!isPlainObject(tooling)) return;
   for (const task of Object.values(tooling).map(unwrapOverride)) {
     if (!isPlainObject(task)) continue;
     for (const inputs of [task.flags, task.args].map(unwrapOverride))
       if (isPlainObject(inputs)) ordered.add(inputs);
   }
-  return ordered;
 };
 
 const enterObject = (value: Record<string, unknown>, path: string, state: EmitState): void => {
@@ -151,6 +172,12 @@ const emitMapEntries = (
   enterObject(object, path, state);
   const pad = INDENT.repeat(indent);
   for (const [key, value] of entriesOf(object, path, state)) {
+    if (path === "" && state.sortKeys && key === "variants" && object.recipe !== undefined)
+      lines.push(
+        "",
+        "# Edit the recipe options above to switch these entries on or off at the next start.",
+        "# Matching entries override the settings above them.",
+      );
     const keyPath = childPath(path, key);
     const keyText = yamlMappingKeyText(key, pad);
     emitMember(value, { prefix: `${pad}${keyText}:`, indent: indent + 1, path: keyPath, lines, state });
@@ -286,7 +313,7 @@ export const emitLandofileYaml = (value: Record<string, unknown>, options?: Emit
   const sortKeys = options?.sortKeys ?? false;
   const state: EmitState = {
     sortKeys,
-    ordered: sortKeys ? orderedToolingInputs(value) : new Set(),
+    ordered: sortKeys ? orderedMaps(value) : new Set(),
     seen: new WeakSet(),
   };
   emitMapEntries(value, 0, lines, "", state);

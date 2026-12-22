@@ -67,7 +67,7 @@ export const source = {
   files: [{ src: "assets/Gemfile", dest: "Gemfile" }],
   variants: [
     {
-      when: '{{ eq(options.database, "postgres") }}',
+      when: '{{ eq(recipe.database, "postgres") }}',
       config: {
         services: {
           web: {
@@ -87,7 +87,7 @@ export const source = {
       },
     },
     {
-      when: '{{ eq(options.database, "sqlite") }}',
+      when: '{{ eq(recipe.database, "sqlite") }}',
       config: {
         services: {
           web: {

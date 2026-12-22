@@ -8,7 +8,7 @@ import {
   wordpressPluginMountTarget,
   wordpressPluginSyncArgv,
 } from "../../src/recipes/builtin/wordpress-plugin/stack.ts";
-import { bundledRecipe, recompiledBundledDigest } from "../_support/bundled-recipe.ts";
+import { bundledRecipe, recompiledBundledDigest, selectedFragment } from "../_support/bundled-recipe.ts";
 
 const {
   decomposer: wordpressPluginDecomposer,
@@ -41,10 +41,14 @@ const decompose = (options: Readonly<Record<string, unknown>>) =>
     decomposer.decompose({ producer: wordpressPluginProducer, options, secrets: {} } as RecipeDecomposeInput),
   );
 
-const authoringOf = (options: Readonly<Record<string, unknown>>) => {
+const liveAuthoringOf = (options: Readonly<Record<string, unknown>>) => {
   const { recipe: _recipe, ...authoring } = Schema.decodeUnknownSync(
     Schema.Record(Schema.String, Schema.Unknown),
   )(decompose(options).fragment);
+  return authoring;
+};
+const authoringOf = (options: Parameters<typeof liveAuthoringOf>[0]) => {
+  const { recipe: _recipe, ...authoring } = selectedFragment(decompose(options).fragment);
   return authoring;
 };
 
@@ -196,7 +200,7 @@ describe("wordpress-plugin decomposition", () => {
     "renders the same authoring data from the snapshot when options are %j",
     (options) => {
       expect(Result.getOrThrow(renderRecipeSnapshot(wordpressPluginSnapshot, options))).toEqual(
-        authoringOf(options),
+        liveAuthoringOf(options),
       );
     },
   );

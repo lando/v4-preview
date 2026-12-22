@@ -6,7 +6,7 @@ import { runRecipeDecomposerContractSuite } from "@lando/sdk/test";
 import { Effect, Result, Schema } from "effect";
 import { contribMountTarget, contribSyncArgv } from "../../src/recipes/builtin/drupal-contrib/stack.ts";
 import { DRUPAL_CHROME_IMAGE } from "../../src/recipes/builtin/drupal-testing.ts";
-import { bundledRecipe, recompiledBundledDigest } from "../_support/bundled-recipe.ts";
+import { bundledRecipe, recompiledBundledDigest, selectedFragment } from "../_support/bundled-recipe.ts";
 
 const {
   decomposer: drupalContribDecomposer,
@@ -35,10 +35,14 @@ const decompose = (options: Readonly<Record<string, unknown>>) =>
     decomposer.decompose({ producer: drupalContribProducer, options, secrets: {} } as RecipeDecomposeInput),
   );
 
-const authoringOf = (options: Readonly<Record<string, unknown>>) => {
+const liveAuthoringOf = (options: Readonly<Record<string, unknown>>) => {
   const { recipe: _recipe, ...authoring } = Schema.decodeUnknownSync(
     Schema.Record(Schema.String, Schema.Unknown),
   )(decompose(options).fragment);
+  return authoring;
+};
+const authoringOf = (options: Parameters<typeof liveAuthoringOf>[0]) => {
+  const { recipe: _recipe, ...authoring } = selectedFragment(decompose(options).fragment);
   return authoring;
 };
 
@@ -96,7 +100,8 @@ describe("drupal-contrib decomposition", () => {
           appMount: { target: contribAppMount },
           mounts: ["site:/app"],
           environment: {
-            SIMPLETEST_BASE_URL: "http://appserver:{{ service.port }}",
+            SIMPLETEST_BASE_URL:
+              '{{ eq(recipe.webserver, "nginx") ? "http://edge" : "http://appserver" }}:{{ eq(recipe.webserver, "nginx") ? services.edge.port : service.port }}',
             SIMPLETEST_DB:
               '{{ startsWith(recipe.database, "postgres") ? "pgsql" : "mysql" }}://{{ url.encodeComponent(services.database.creds.user) }}:{{ url.encodeComponent(services.database.creds.password) }}@database:{{ services.database.port }}/{{ url.encodeComponent(services.database.creds.database) }}',
             BROWSERTEST_OUTPUT_DIRECTORY: "/app/web/sites/simpletest/browser_output",
@@ -148,7 +153,8 @@ describe("drupal-contrib decomposition", () => {
       via: "fpm",
       appMount: { target: contribAppMount },
       environment: {
-        SIMPLETEST_BASE_URL: "http://edge:{{ services.edge.port }}",
+        SIMPLETEST_BASE_URL:
+          '{{ eq(recipe.webserver, "nginx") ? "http://edge" : "http://appserver" }}:{{ eq(recipe.webserver, "nginx") ? services.edge.port : service.port }}',
         SIMPLETEST_DB:
           '{{ startsWith(recipe.database, "postgres") ? "pgsql" : "mysql" }}://{{ url.encodeComponent(services.database.creds.user) }}:{{ url.encodeComponent(services.database.creds.password) }}@database:{{ services.database.port }}/{{ url.encodeComponent(services.database.creds.database) }}',
       },
@@ -211,7 +217,7 @@ describe("drupal-contrib decomposition", () => {
     "renders the same authoring data from the snapshot when options are %j",
     (options) => {
       expect(Result.getOrThrow(renderRecipeSnapshot(drupalContribSnapshot, options))).toEqual(
-        authoringOf(options),
+        liveAuthoringOf(options),
       );
     },
   );

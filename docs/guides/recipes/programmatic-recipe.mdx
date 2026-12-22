@@ -140,7 +140,7 @@ When Lando doesn't evaluate the file, the command fails with `RecipeTrustRequire
 
 ## Typed options and variants
 
-Options and variants take the same shape as in YAML. Declare each option once with a closed `type`, an optional `default`, and an optional `prompt`; put conditional config under `variants` with a `when` expression over `options`:
+Options and variants take the same shape as in YAML. Declare each option once with a closed `type`, an optional `default`, and an optional `prompt`; put conditional config under `variants` with a `when` expression over `recipe`:
 
 ```ts
 import { defineRecipe } from "@lando/sdk/schema";
@@ -161,7 +161,7 @@ export default defineRecipe({
   },
   variants: [
     {
-      when: "{{ options.worker }}",
+      when: "{{ recipe.worker }}",
       config: {
         services: {
           worker: { type: "lando", image: "busybox:1.37", command: "sleep infinity" },

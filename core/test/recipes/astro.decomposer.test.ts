@@ -4,7 +4,7 @@ import { fullRecipeMigratability, renderRecipeSnapshot } from "@lando/sdk/recipe
 import type { RecipeDecomposeInput, RecipeOptionValue } from "@lando/sdk/schema";
 import { runRecipeDecomposerContractSuite } from "@lando/sdk/test";
 import { Effect, Result, Schema } from "effect";
-import { bundledRecipe, recompiledBundledDigest } from "../_support/bundled-recipe.ts";
+import { bundledRecipe, recompiledBundledDigest, selectedFragment } from "../_support/bundled-recipe.ts";
 
 const {
   decomposer: astroDecomposer,
@@ -24,10 +24,14 @@ const decomposer = astroDecomposer({ redactor: createStandaloneRedactor("secrets
 const decompose = (options: Readonly<Record<string, RecipeOptionValue>>) =>
   Effect.runSync(decomposer.decompose({ producer: astroProducer, options, secrets: {} }));
 
-const authoringOf = (options: Readonly<Record<string, RecipeOptionValue>>) => {
+const liveAuthoringOf = (options: Readonly<Record<string, RecipeOptionValue>>) => {
   const { recipe: _recipe, ...authoring } = Schema.decodeUnknownSync(
     Schema.Record(Schema.String, Schema.Unknown),
   )(decompose(options).fragment);
+  return authoring;
+};
+const authoringOf = (options: Parameters<typeof liveAuthoringOf>[0]) => {
+  const { recipe: _recipe, ...authoring } = selectedFragment(decompose(options).fragment);
   return authoring;
 };
 
@@ -88,7 +92,7 @@ describe("astro decomposition", () => {
         },
       },
     });
-    expect<unknown>(result.fragment).toEqual({
+    expect<unknown>(selectedFragment(result.fragment)).toEqual({
       runtime: 4,
       recipe: result.provenance,
       ...authoringOf(defaults),
@@ -150,7 +154,9 @@ describe("astro decomposition", () => {
   test.each([defaults, alternatives, withDatabase])(
     "renders the same authoring data from the snapshot when options are %j",
     (options) => {
-      expect(Result.getOrThrow(renderRecipeSnapshot(astroSnapshot, options))).toEqual(authoringOf(options));
+      expect(Result.getOrThrow(renderRecipeSnapshot(astroSnapshot, options))).toEqual(
+        liveAuthoringOf(options),
+      );
     },
   );
 });

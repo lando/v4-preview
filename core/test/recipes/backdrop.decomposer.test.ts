@@ -6,7 +6,7 @@ import { runRecipeDecomposerContractSuite } from "@lando/sdk/test";
 import { Effect, Result, Schema } from "effect";
 import { backdropSettings } from "../../src/recipes/builtin/backdrop/settings.ts";
 import { createProjectTool } from "../../src/recipes/builtin/source-php.ts";
-import { bundledRecipe, recompiledBundledDigest } from "../_support/bundled-recipe.ts";
+import { bundledRecipe, recompiledBundledDigest, selectedFragment } from "../_support/bundled-recipe.ts";
 
 const {
   decomposer: backdropDecomposer,
@@ -29,10 +29,14 @@ const decompose = (options: Readonly<Record<string, unknown>>) =>
     decomposer.decompose({ producer: backdropProducer, options, secrets: {} } as RecipeDecomposeInput),
   );
 
-const authoringOf = (options: Readonly<Record<string, unknown>>) => {
+const liveAuthoringOf = (options: Readonly<Record<string, unknown>>) => {
   const { recipe: _recipe, ...authoring } = Schema.decodeUnknownSync(
     Schema.Record(Schema.String, Schema.Unknown),
   )(decompose(options).fragment);
+  return authoring;
+};
+const authoringOf = (options: Parameters<typeof liveAuthoringOf>[0]) => {
+  const { recipe: _recipe, ...authoring } = selectedFragment(decompose(options).fragment);
   return authoring;
 };
 
@@ -152,7 +156,7 @@ describe("backdrop decomposition", () => {
     "renders the same authoring data from the snapshot when options are %j",
     (options) => {
       expect(Result.getOrThrow(renderRecipeSnapshot(backdropSnapshot, options))).toEqual(
-        authoringOf(options),
+        liveAuthoringOf(options),
       );
     },
   );

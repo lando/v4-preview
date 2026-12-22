@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { plugin } from "@lando/lando4";
@@ -17,8 +17,8 @@ test.each(["false", false])(
           ...testSource,
           options: { value: { type: { kind: "enum", values: ["false", false] } } },
           variants: [
-            { when: 'eq(options.value, "false")', config: { "x-selected": "string" } },
-            { when: "eq(options.value, false)", config: { "x-selected": "boolean" } },
+            { when: '{{ eq(recipe.value, "false") }}', config: { "x-selected": "string" } },
+            { when: "{{ eq(recipe.value, false) }}", config: { "x-selected": "boolean" } },
           ],
           messages: [
             { text: "string", when: 'eq(options.value, "false")' },
@@ -40,10 +40,44 @@ test.each(["false", false])(
       );
       if (prepared.status !== "ready") throw new Error("Unexpected missing answers");
       const selected = typeof value === "string" ? "string" : "boolean";
-      expect(prepared.preview.landofile).toContain(`selected: ${selected}`);
+      expect(prepared.source).toMatchObject({ "x-selected": selected });
       expect(prepared.messages).toEqual([selected]);
     } finally {
       await rm(root, { recursive: true, force: true });
     }
   },
 );
+
+test("a dynamically non-boolean variant fails preparation before any output is written", async () => {
+  const root = await mkdtemp(join(tmpdir(), "prepared-conditions-"));
+  try {
+    const compiled = await compileTestSource(
+      {
+        ...testSource,
+        options: { flag: { type: { kind: "enum", values: [true, "yes"] }, default: "yes" } },
+        variants: [{ when: "{{ recipe.flag }}", config: {} }],
+      },
+      root,
+    );
+    const loader = plugin.configTranslators?.get("lando4");
+    if (!loader) throw new Error("Missing test encoder");
+    const result = await Effect.runPromise(
+      Effect.result(
+        prepareRecipeInit({
+          compiled,
+          appRoot: join(root, "app"),
+          appName: "test",
+          answers: {},
+          encoder: await loader(),
+        }),
+      ),
+    );
+    expect(result).toMatchObject({
+      _tag: "Failure",
+      failure: { stage: "validate", message: "variants[0].when must resolve to a boolean." },
+    });
+    expect(await readdir(root)).toEqual([]);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});

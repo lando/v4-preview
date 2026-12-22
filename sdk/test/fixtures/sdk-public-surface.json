@@ -1414,7 +1414,6 @@
       "toSchedule"
     ],
     "./recipes": [
-      "RECIPE_SOURCE_VARIANT_BUDGET",
       "RecipeSourceCompileError",
       "SNAPSHOT_HELPER_ALLOWLIST",
       "SNAPSHOT_RENDER_BUDGET",
@@ -1427,6 +1426,7 @@
       "deriveHunkId",
       "deriveRecipeProducer",
       "fullRecipeMigratability",
+      "generatedRecipeConfig",
       "isBareRecipeReference",
       "optionValueMatchesDescriptor",
       "recipeContentDigestProjection",
@@ -1438,7 +1438,7 @@
       "sameRecipeFamily",
       "sameRecipeVersion",
       "selectMigrationPath",
-      "selectedRecipeConfig",
+      "selectRecipeVariants",
       "validateLandofileRecipeProvenance",
       "validateMigrationChain",
       "validateOptionValues",

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { createStandaloneRedactor } from "@lando/redaction/service";
-import { fullRecipeMigratability, renderRecipeSnapshot } from "@lando/sdk/recipes";
+import { fullRecipeMigratability, renderRecipeSnapshot, selectRecipeVariants } from "@lando/sdk/recipes";
 import type { RecipeDecomposeInput } from "@lando/sdk/schema";
 import { runRecipeDecomposerContractSuite } from "@lando/sdk/test";
 import { Effect, Result } from "effect";
@@ -21,7 +21,12 @@ const validInput: RecipeDecomposeInput = {
 };
 
 const render = (options: RecipeDecomposeInput["options"] = {}) =>
-  Result.getOrThrow(renderRecipeSnapshot(snapshot, { ...validInput.options, ...options }));
+  Result.getOrThrow(
+    selectRecipeVariants(
+      Result.getOrThrow(renderRecipeSnapshot(snapshot, { ...validInput.options, ...options })),
+      { ...validInput.options, ...options },
+    ),
+  );
 
 describe("bedrock decomposition", () => {
   test("satisfies the provider-free shared contract when given valid and invalid inputs", async () => {

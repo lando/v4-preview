@@ -126,7 +126,7 @@ describe("the decomposed drupal Landofile on the native load path", () => {
     });
   });
 
-  test("keeps the testing scaffold flag from init when local recipe options change", async () => {
+  test("updates the scaffold, service and tooling when local recipe options change", async () => {
     await withEncodedApp({ ...drupalDefaults, drupal: "12", php: "8.5" }, async (appRoot) => {
       await writeFile(
         join(appRoot, ".lando.local.yml"),
@@ -142,10 +142,11 @@ describe("the decomposed drupal Landofile on the native load path", () => {
         app?: ReadonlyArray<{ run?: string; user?: string }>;
       };
       expect(appserverBuild?.app).toEqual([
-        { run: 'lando-drupal-scaffold 11 "$LANDO_WEBROOT" --testing=false' },
+        { run: 'lando-drupal-scaffold 11 "$LANDO_WEBROOT" --testing=true' },
       ]);
       expect(tooling["drupal-scaffold"]).toBeUndefined();
-      expect(tooling.phpunit).toBeUndefined();
+      expect(tooling.phpunit?.service).toBe("appserver");
+      expect(services.chrome?.type).toBe("compose");
       expect(services.appserver?.type).toBe("php:8.5");
     });
   });
@@ -159,10 +160,10 @@ describe("the decomposed Drupal CMS Landofile on the native load path", () => {
         webroot: "docroot",
         webserver: "nginx",
         database: "postgres:16",
-        testing: true,
+        testing: false,
       },
       async (appRoot) => {
-        await writeFile(join(appRoot, ".lando.local.yml"), "recipe:\n  options:\n    testing: false\n");
+        await writeFile(join(appRoot, ".lando.local.yml"), "recipe:\n  options:\n    testing: true\n");
         const { document } = await Effect.runPromise(
           loadLandofileLayers(appRoot, join(appRoot, ".lando.yml")),
         );
@@ -187,7 +188,8 @@ describe("the decomposed Drupal CMS Landofile on the native load path", () => {
           "selenium/standalone-chromium:",
         );
         expect(document.services?.[ServiceName.make("appserver")]?.environment).toMatchObject({
-          SIMPLETEST_BASE_URL: "http://edge:{{ services.edge.port }}",
+          SIMPLETEST_BASE_URL:
+            '{{ eq(recipe.webserver, "nginx") ? "http://edge" : "http://appserver" }}:{{ eq(recipe.webserver, "nginx") ? services.edge.port : service.port }}',
           BROWSERTEST_OUTPUT_DIRECTORY: "/app/docroot/sites/simpletest/browser_output",
         });
       },

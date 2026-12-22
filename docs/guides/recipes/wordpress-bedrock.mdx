@@ -127,6 +127,10 @@ lando destroy -y
     <Step name="reject-old-php">
       <Verify command="lando init --recipe bedrock --name=bedrock-old --yes --answer=php=8.2" expectExit={1} />
     </Step>
+    <Step name="enable-cron">
+      <Run command={`lando bun -e 'await Bun.write(".lando.local.yml", "recipe:\\n  options:\\n    cron: true\\n")'`} />
+      <Verify command={`lando app:config --jq '.result.landofile.services.appserver | [.schedule[0].name, .dotenv.values.DISABLE_WP_CRON]'`} expect={{ stdout: "[\"wp-cron\",\"true\"]\n" }} />
+    </Step>
   </Scenario>
 
   <Scenario id="bedrock-live" layer="e2e" timeout={600000} render={false} reason="Install Bedrock, then check routed pages, .env precedence, scheduled cron, upload protection, permalinks, plugins, tests, and lint">

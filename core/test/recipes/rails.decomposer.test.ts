@@ -6,7 +6,7 @@ import type { RecipeDecomposeInput, RecipeOptionValue } from "@lando/sdk/schema"
 import { runRecipeDecomposerContractSuite } from "@lando/sdk/test";
 import { Effect, Result, Schema } from "effect";
 import { RAILS_GEMFILE } from "../../src/recipes/builtin/rails/scaffold.ts";
-import { bundledRecipe, recompiledBundledDigest } from "../_support/bundled-recipe.ts";
+import { bundledRecipe, recompiledBundledDigest, selectedFragment } from "../_support/bundled-recipe.ts";
 
 const {
   decomposer: railsDecomposer,
@@ -26,10 +26,14 @@ const decomposer = railsDecomposer({ redactor: createStandaloneRedactor("secrets
 const decompose = (options: Readonly<Record<string, RecipeOptionValue>>) =>
   Effect.runSync(decomposer.decompose({ producer: railsProducer, options, secrets: {} }));
 
-const authoringOf = (options: Readonly<Record<string, RecipeOptionValue>>) => {
+const liveAuthoringOf = (options: Readonly<Record<string, RecipeOptionValue>>) => {
   const { recipe: _recipe, ...authoring } = Schema.decodeUnknownSync(
     Schema.Record(Schema.String, Schema.Unknown),
   )(decompose(options).fragment);
+  return authoring;
+};
+const authoringOf = (options: Parameters<typeof liveAuthoringOf>[0]) => {
+  const { recipe: _recipe, ...authoring } = selectedFragment(decompose(options).fragment);
   return authoring;
 };
 
@@ -121,7 +125,7 @@ describe("rails decomposition", () => {
         },
       },
     });
-    expect<unknown>(result.fragment).toEqual({
+    expect<unknown>(selectedFragment(result.fragment)).toEqual({
       runtime: 4,
       recipe: result.provenance,
       ...authoringOf(defaults),
@@ -179,7 +183,9 @@ describe("rails decomposition", () => {
   test.each([defaults, { database: "sqlite" }])(
     "renders the same authoring data from the snapshot for %j",
     (options) => {
-      expect(Result.getOrThrow(renderRecipeSnapshot(railsSnapshot, options))).toEqual(authoringOf(options));
+      expect(Result.getOrThrow(renderRecipeSnapshot(railsSnapshot, options))).toEqual(
+        liveAuthoringOf(options),
+      );
     },
   );
 });

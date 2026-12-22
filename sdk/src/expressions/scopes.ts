@@ -95,6 +95,7 @@ export const expressionScopeMemberPaths = (
   ast: ExpressionTemplate | ExpressionNode,
   scope: string,
   access: "member" | "direct-property" = "member",
+  reads: "all" | "required" = "all",
 ): { readonly paths: readonly (readonly [string, string | undefined])[]; readonly analyzable: boolean } => {
   const paths: (readonly [string, string | undefined])[] = [];
   let analyzable = true;
@@ -138,7 +139,12 @@ export const expressionScopeMemberPaths = (
         visit(node.alternate);
         return;
       case "Call":
-        for (const argument of node.args) visit(argument);
+        for (const [index, argument] of node.args.entries()) {
+          // Only a direct lookup can pass a missing value to default; nested calls resolve their inputs.
+          if (reads === "required" && node.callee === "default" && index === 0 && argument.kind === "Path") {
+            for (const segment of argument.segments) if (segment.type === "dynamic") visit(segment.expr);
+          } else visit(argument);
+        }
         return;
     }
   };

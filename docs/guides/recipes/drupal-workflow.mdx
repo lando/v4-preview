@@ -356,6 +356,15 @@ lando exec appserver -- php -v
     </Step>
   </Scenario>
 
+  <Scenario id="live-options" render={false} reason="Explain inactive variant references and select them through a local override">
+    <Step name="inspect">
+      <Run command="lando init . --recipe drupal --name=drupal-options --yes" />
+      <Verify command={`lando app:config:explain --jq '.result.options[] | select(.name == "testing") | .references[].path'`} expect={{ stdout: { regex: "variants\\[[0-9]+\\]\\.when" } }} />
+      <Verify command={`lando app:config:explain --jq '.result.options[] | select(.name == "webserver") | .references[].path'`} expect={{ stdout: { regex: "variants\\[[0-9]+\\]\\.config\\.services\\.appserver\\.environment\\.SIMPLETEST_BASE_URL" } }} />
+      <Run command={`lando bun -e 'await Bun.write(".lando.local.yml", "recipe:\\n  options:\\n    testing: true\\n    webserver: nginx\\n")'`} />
+      <Verify command={`lando app:config --jq '.result.landofile.services | [has("chrome"), .edge.type, .appserver.via]'`} expect={{ stdout: "[true,\"nginx\",\"fpm\"]\n" }} />
+    </Step>
+  </Scenario>
   <Scenario id="drupal-12-scaffold" layer="e2e" timeout={1200000} render={false} reason="Verify that Drupal 12 scaffolds with Drush 14 and can install to the recipe database">
     <Step name="start">
       <Run command="lando init --recipe drupal --name=drupal-12 --yes --answer=drupal=12 --answer=php=8.5" />

@@ -58,7 +58,7 @@ export const source = {
   },
   variants: [
     {
-      when: "{{ options.cron }}",
+      when: "{{ recipe.cron }}",
       config: {
         services: { appserver: { schedule: wordpressCronSchedule } },
         tooling: {

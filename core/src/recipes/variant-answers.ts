@@ -1,8 +1,10 @@
 import { isDeepStrictEqual } from "node:util";
 import { expressionScopeMembers, parseExpressionEither } from "@lando/sdk/expressions";
-import { RECIPE_SOURCE_VARIANT_BUDGET as budget } from "@lando/sdk/recipes";
 import type { RecipeOptionType, RecipeOptionValue, RecipeSnapshot } from "@lando/sdk/schema";
 import { Result } from "effect";
+
+// Bound complete candidate lint runs, independently of the number of compiled layers.
+const budget = 256;
 
 // One extra entry distinguishes exactly-at-budget from truncated, without constructing
 // the full product.
@@ -66,11 +68,11 @@ function* prioritized<T>(names: string[], domains: (readonly T[])[], conditions:
   }
   const selectors = new Set<string>();
   for (const when of conditions) {
-    const parsed = parseExpressionEither(when.includes("{{") ? when : `{{ ${when} }}`, {
+    const parsed = parseExpressionEither(when, {
       filePath: "recipe",
     });
     if (Result.isSuccess(parsed)) {
-      for (const key of expressionScopeMembers(parsed.success, "options").members) selectors.add(key);
+      for (const key of expressionScopeMembers(parsed.success, "recipe").members) selectors.add(key);
     }
   }
   const order = names

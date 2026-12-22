@@ -1209,11 +1209,11 @@
     },
     {
       "fixture": "docs/guides/laravel-horizon/fixtures/laravel-horizon",
-      "digest": "1184bf52613434a229df8a0f59b00fe567a57ff3f6842287de6edb2bcf1e8d1c"
+      "digest": "e7a7d659117ee81d8310beee433097a97f02226bc980ad6965545b2647466230"
     },
     {
       "fixture": "docs/guides/laravel-reverb/fixtures/laravel-reverb",
-      "digest": "8611bcb623efbc519d879bf21acf503969cb4089a446fffaffc942b932afb686"
+      "digest": "148e46941d4ee975aecfe5824a3cdcca2e14107e380abc2d3c6071a5a4b77bce"
     },
     {
       "fixture": "docs/guides/laravel-testing/fixtures/phpunit-shadow",
@@ -1221,7 +1221,7 @@
     },
     {
       "fixture": "docs/guides/laravel-vite/fixtures/laravel-vite",
-      "digest": "b335eb85a2b26066f28792074d720250bbc8834d80c0daafc85aafc76843278e"
+      "digest": "969289328be4816cdca1387c0920939e2836749d9c06577c396d39508348f632"
     },
     {
       "fixture": "docs/guides/list-and-info/fixtures/scratch-info-web",
@@ -1878,7 +1878,7 @@
     },
     {
       "fixture": "docs/guides/rails-solid-queue/fixtures/rails-jobs",
-      "digest": "931bc9b17804503d1d54c4196677d8ea94eddcd3b8218caa6fd565dd10342a76"
+      "digest": "6e4eac832d803099dfb76ffb55a3320de316d1aea696affa7dda22e038310851"
     },
     {
       "fixture": "docs/guides/rails-testing/fixtures/rails-database-shadow",
@@ -2404,7 +2404,7 @@
     },
     {
       "fixture": "docs/guides/wordpress-multisite/fixtures/wp-network",
-      "digest": "5ffe7568c5b20823c448f2894a13d38807d320d2077a96addf379a1af3677f9d"
+      "digest": "b4f4a79720b24e7758a255a7fc5557665c5ef22ec1d4cdb1c1ca57191d6d782b"
     },
     {
       "fixture": "docs/guides/wordpress-vite/fixtures/wordpress-vite",

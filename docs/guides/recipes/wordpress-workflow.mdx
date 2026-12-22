@@ -262,6 +262,10 @@ Add `node` next to `appserver`, point `lando npm` at the theme with tooling
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"type\":\\s*\"redis\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"cache\"" } }} />
     </Step>
+    <Step name="disable-redis">
+      <Run command={`lando bun -e 'await Bun.write(".lando.local.yml", "recipe:\\n  options:\\n    redis: false\\n")'`} />
+      <Verify command={`lando app:config --jq '.result.landofile.services | has("cache")'`} expect={{ stdout: "false\n" }} />
+    </Step>
   </Scenario>
   <Scenario id="install-path" layer="e2e" timeout={600000} render={false} reason="Install WordPress and replace an imported URL using the published site URL">
     <Step name="start">

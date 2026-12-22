@@ -4,7 +4,7 @@ import { fullRecipeMigratability, renderRecipeSnapshot } from "@lando/sdk/recipe
 import type { RecipeDecomposeInput } from "@lando/sdk/schema";
 import { runRecipeDecomposerContractSuite } from "@lando/sdk/test";
 import { Effect, Result, Schema } from "effect";
-import { bundledRecipe, recompiledBundledDigest } from "../_support/bundled-recipe.ts";
+import { bundledRecipe, recompiledBundledDigest, selectedFragment } from "../_support/bundled-recipe.ts";
 
 const {
   decomposer: drupalDecomposer,
@@ -32,15 +32,19 @@ const decompose = (options: Readonly<Record<string, unknown>>) =>
     decomposer.decompose({ producer: drupalProducer, options, secrets: {} } as RecipeDecomposeInput),
   );
 
-const authoringOf = (options: Readonly<Record<string, unknown>>) => {
+const liveAuthoringOf = (options: Readonly<Record<string, unknown>>) => {
   const { recipe: _recipe, ...authoring } = Schema.decodeUnknownSync(
     Schema.Record(Schema.String, Schema.Unknown),
   )(decompose(options).fragment);
   return authoring;
 };
+const authoringOf = (options: Parameters<typeof liveAuthoringOf>[0]) => {
+  const { recipe: _recipe, ...authoring } = selectedFragment(decompose(options).fragment);
+  return authoring;
+};
 
 const scaffoldAppStep = {
-  run: 'lando-drupal-scaffold {{ recipe.drupal }} "$LANDO_WEBROOT" --testing=false',
+  run: 'lando-drupal-scaffold {{ recipe.drupal }} "$LANDO_WEBROOT" --testing={{ recipe.testing }}',
 };
 
 describe("drupal decomposition", () => {
@@ -133,7 +137,13 @@ describe("drupal decomposition", () => {
       webroot: "{{ recipe.webroot }}",
       composer: "{{ recipe.composer }}",
       depends_on: ["database"],
-      build: { app: [{ run: 'lando-drupal-scaffold {{ recipe.drupal }} "$LANDO_WEBROOT" --testing=false' }] },
+      build: {
+        app: [
+          {
+            run: 'lando-drupal-scaffold {{ recipe.drupal }} "$LANDO_WEBROOT" --testing={{ recipe.testing }}',
+          },
+        ],
+      },
     });
     expect(services.edge).toEqual({
       type: "nginx",
@@ -157,7 +167,7 @@ describe("drupal decomposition", () => {
       tooling: Record<string, unknown>;
     };
     expect(authoring.services.appserver.build.app).toEqual([
-      { run: 'lando-drupal-scaffold {{ recipe.drupal }} "$LANDO_WEBROOT" --testing=true' },
+      { run: 'lando-drupal-scaffold {{ recipe.drupal }} "$LANDO_WEBROOT" --testing={{ recipe.testing }}' },
     ]);
     expect(authoring.services.appserver.build.app).toHaveLength(1);
     expect(authoring.services.appserver.build.app[0]).not.toHaveProperty("user");
@@ -169,7 +179,7 @@ describe("drupal decomposition", () => {
       wrapper: true,
     });
     expect(authoring.services.appserver.environment.SIMPLETEST_BASE_URL).toBe(
-      "http://edge:{{ services.edge.port }}",
+      '{{ eq(recipe.webserver, "nginx") ? "http://edge" : "http://appserver" }}:{{ eq(recipe.webserver, "nginx") ? services.edge.port : service.port }}',
     );
     expect(authoring.services.edge.type).toBe("nginx");
   });
@@ -192,7 +202,7 @@ describe("drupal decomposition", () => {
       tooling: { phpunit: { cmd: ReadonlyArray<string> } };
     };
     expect(authoring.services.appserver.build.app).toEqual([
-      { run: 'lando-drupal-scaffold {{ recipe.drupal }} "$LANDO_WEBROOT" --testing=true' },
+      { run: 'lando-drupal-scaffold {{ recipe.drupal }} "$LANDO_WEBROOT" --testing={{ recipe.testing }}' },
     ]);
     expect(authoring.services.chrome.type).toBe("compose");
     expect(authoring.tooling.phpunit.cmd).toEqual([
@@ -201,7 +211,7 @@ describe("drupal decomposition", () => {
       '{{ path.resolve("/app", recipe.webroot) }}/core',
     ]);
     expect(authoring.services.appserver.environment.SIMPLETEST_BASE_URL).toBe(
-      "http://edge:{{ services.edge.port }}",
+      '{{ eq(recipe.webserver, "nginx") ? "http://edge" : "http://appserver" }}:{{ eq(recipe.webserver, "nginx") ? services.edge.port : service.port }}',
     );
     expect(authoring.services.appserver.environment.MINK_DRIVER_ARGS_WEBDRIVER).toContain('"w3c":true');
   });
@@ -240,7 +250,7 @@ describe("drupal decomposition", () => {
       services: { appserver: { build: { app: ReadonlyArray<{ run: string }> } }; database: { type: string } };
     };
     expect(authoring.services.appserver.build.app).toEqual([
-      { run: 'lando-drupal-scaffold {{ recipe.drupal }} "$LANDO_WEBROOT" --testing=false' },
+      { run: 'lando-drupal-scaffold {{ recipe.drupal }} "$LANDO_WEBROOT" --testing={{ recipe.testing }}' },
     ]);
     expect(authoring.services.database.type).toBe("{{ recipe.database }}");
   });
@@ -260,7 +270,9 @@ describe("drupal decomposition", () => {
   test.each([defaults, alternatives])(
     "renders the same authoring data from the snapshot when options are %j",
     (options) => {
-      expect(Result.getOrThrow(renderRecipeSnapshot(drupalSnapshot, options))).toEqual(authoringOf(options));
+      expect(Result.getOrThrow(renderRecipeSnapshot(drupalSnapshot, options))).toEqual(
+        liveAuthoringOf(options),
+      );
     },
   );
 });

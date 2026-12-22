@@ -6,7 +6,7 @@ import { ConfigTranslateInput, type RecipeDecomposeInput } from "@lando/sdk/sche
 import { runRecipeDecomposerContractSuite } from "@lando/sdk/test";
 import { Effect, Result, Schema } from "effect";
 import { drupalCmsInstallCommand } from "../../src/recipes/builtin/drupal-cms/commands.ts";
-import { bundledRecipe, recompiledBundledDigest } from "../_support/bundled-recipe.ts";
+import { bundledRecipe, recompiledBundledDigest, selectedFragment } from "../_support/bundled-recipe.ts";
 
 const {
   decomposer: drupalCmsDecomposer,
@@ -35,10 +35,14 @@ const decompose = (options: Readonly<Record<string, unknown>>) =>
     decomposer.decompose({ producer: drupalCmsProducer, options, secrets: {} } as RecipeDecomposeInput),
   );
 
-const authoringOf = (options: Readonly<Record<string, unknown>>) => {
+const liveAuthoringOf = (options: Readonly<Record<string, unknown>>) => {
   const { recipe: _recipe, ...authoring } = Schema.decodeUnknownSync(
     Schema.Record(Schema.String, Schema.Unknown),
   )(decompose(options).fragment);
+  return authoring;
+};
+const authoringOf = (options: Parameters<typeof liveAuthoringOf>[0]) => {
+  const { recipe: _recipe, ...authoring } = selectedFragment(decompose(options).fragment);
   return authoring;
 };
 
@@ -83,7 +87,7 @@ describe("drupal-cms decomposition", () => {
             artifact: [
               { run: "apt-get update && apt-get install -y --no-install-recommends git", user: "root" },
             ],
-            app: [{ run: 'lando-drupal-cms-scaffold "$LANDO_WEBROOT" --testing=false' }],
+            app: [{ run: 'lando-drupal-cms-scaffold "$LANDO_WEBROOT" --testing={{ recipe.testing }}' }],
           },
           routes: [{ hostname: "{{ app.name }}.{{ proxy.defaultDomain }}", scheme: "both" }],
         },
@@ -242,7 +246,7 @@ describe("drupal-cms decomposition", () => {
       tooling: Record<string, unknown>;
     };
     expect(rendered.services.appserver.build.app).toEqual([
-      { run: 'lando-drupal-cms-scaffold "$LANDO_WEBROOT" --testing=false' },
+      { run: 'lando-drupal-cms-scaffold "$LANDO_WEBROOT" --testing={{ recipe.testing }}' },
     ]);
     expect(rendered.services.appserver.build.app).toHaveLength(1);
     expect(rendered.services.appserver.build.app[0]).not.toHaveProperty("user");
@@ -289,7 +293,7 @@ describe("drupal-cms decomposition", () => {
     "renders the same authoring data from the snapshot when options are %j",
     (options) => {
       expect(Result.getOrThrow(renderRecipeSnapshot(drupalCmsSnapshot, options))).toEqual(
-        authoringOf(options),
+        liveAuthoringOf(options),
       );
     },
   );

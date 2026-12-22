@@ -31,7 +31,7 @@ test.each([
       worker: true,
       scheduler: true,
     },
-    site: "services.worker.type",
+    site: "variants.0.config.services.worker.type",
   },
   {
     id: "drupal",

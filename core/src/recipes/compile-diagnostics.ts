@@ -75,10 +75,7 @@ const finding = (resolution: ResolvedRecipeSource, issue: ValidationIssue): Find
   const [only, ...others] = resolution.sources;
   if (only !== undefined && others.length === 0)
     return { order, issue: located(only, issue, path), composed: true };
-  // The variant budget counts the whole chain, so it has no single declaring recipe.
-  const message =
-    issue.reason === "variant-budget" ? `Across all recipe variants, ${issue.message}` : issue.message;
-  return { order, issue: { ...issue, path, message }, composed: true };
+  return { order, issue: { ...issue, path }, composed: true };
 };
 
 /**

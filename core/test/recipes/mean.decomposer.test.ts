@@ -5,7 +5,7 @@ import type { RecipeDecomposeInput } from "@lando/sdk/schema";
 import { runRecipeDecomposerContractSuite } from "@lando/sdk/test";
 import { Effect, Result, Schema } from "effect";
 import { MEAN_PACKAGE_JSON_TEMPLATE, MEAN_SERVER_JS } from "../../src/recipes/builtin/mean/scaffold.ts";
-import { bundledRecipe, recompiledBundledDigest } from "../_support/bundled-recipe.ts";
+import { bundledRecipe, recompiledBundledDigest, selectedFragment } from "../_support/bundled-recipe.ts";
 
 const {
   decomposer: meanDecomposer,
@@ -25,8 +25,12 @@ const validInput: RecipeDecomposeInput = { producer: meanProducer, options: defa
 const decomposer = meanDecomposer({ redactor: createStandaloneRedactor("secrets") });
 const decompose = (options: RecipeDecomposeInput["options"]) =>
   Effect.runSync(decomposer.decompose({ producer: meanProducer, options, secrets: {} }));
-const authoringOf = (options: RecipeDecomposeInput["options"]) => {
+const liveAuthoringOf = (options: RecipeDecomposeInput["options"]) => {
   const { recipe: _recipe, ...authoring } = decompose(options).fragment;
+  return authoring;
+};
+const authoringOf = (options: Parameters<typeof liveAuthoringOf>[0]) => {
+  const { recipe: _recipe, ...authoring } = selectedFragment(decompose(options).fragment);
   return authoring;
 };
 
@@ -48,7 +52,7 @@ describe("mean decomposition", () => {
     const result = decompose(defaults);
     const provenance = { id: "mean", version: "0.1.0", producer: meanProducer, options: defaults };
     expect(result.provenance).toEqual(provenance);
-    expect(result.fragment).toEqual({
+    expect(selectedFragment(result.fragment)).toEqual({
       runtime: 4,
       primary: "api",
       recipe: provenance,
@@ -135,7 +139,9 @@ describe("mean decomposition", () => {
   test.each([defaults, { node: "22", redis: false }, { node: "lts", redis: true }])(
     "renders the same authoring data from the snapshot when options are %j",
     (options) => {
-      expect(Result.getOrThrow(renderRecipeSnapshot(meanSnapshot, options))).toEqual(authoringOf(options));
+      expect(Result.getOrThrow(renderRecipeSnapshot(meanSnapshot, options))).toEqual(
+        liveAuthoringOf(options),
+      );
     },
   );
 

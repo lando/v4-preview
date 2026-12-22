@@ -8,7 +8,7 @@ recipe:
     php: "8.4"
     redis: false
   producer:
-    contentDigest: sha256:16836935de8a8838f506138460f5c52f0ee2135f80bdde8f2a94a92d993d8bb4
+    contentDigest: sha256:692050e19e66aeeb11a9413439cb3830a709e5b357ed49b27a0e4cdc491d15fe
     manifestVersion: 0.1.0
     packageName: "@lando/recipe-wordpress"
     recipeId: wordpress
