@@ -372,7 +372,7 @@ test.each([
     summary.sections
       ?.find((candidate) => candidate.title === title)
       ?.blocks.flatMap((block) => (block._tag === "rows" ? block.rows : [])) ?? [];
-  const runningRow = rowsFor("targets").find(
+  const runningRow = rowsFor("Targets").find(
     (row) => row.label === "running Lando apps and provider resources",
   );
   expect(runningRow?.detail).toContain(note);
