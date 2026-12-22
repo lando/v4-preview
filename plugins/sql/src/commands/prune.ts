@@ -36,6 +36,7 @@ const buildDbSnapshotPruneDocument = (result: DbCommandResult): UiDocument => {
 
 export const spec = {
   id: "db:snapshots:prune",
+  destructive: true,
   namespace: "db",
   bootstrap: "app",
   flags: {

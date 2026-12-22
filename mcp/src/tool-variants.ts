@@ -22,7 +22,7 @@ export interface McpToolVariant {
   readonly label: string;
   readonly inputSchema: JsonSchemaObject;
   readonly outputSchema: Schema.JsonObject;
-  /** Identity of the advertised contract (input + output schema). */
+  /** Identity of the advertised contract (input + output schema + destructive hint). */
   readonly signature: string;
 }
 
@@ -40,12 +40,16 @@ export const makeToolVariant = (entry: McpCommandEntry, appKey: string | undefin
     inputSchema,
     outputSchema,
     signature: createHash("sha256")
-      .update(JSON.stringify([inputSchema, outputSchema]))
+      .update(JSON.stringify([inputSchema, outputSchema, isMcpDestructiveCommand(entry.spec)]))
       .digest("hex"),
   };
 };
 
 const decodeToolJson = Schema.decodeUnknownSync(McpSchema.ToolJson);
+const decodeAnnotations = Schema.decodeUnknownSync(McpSchema.ToolAnnotations);
+
+/** Only the destructive hint is declared; the other hints stay at their MCP defaults. */
+const annotationsFor = (destructive: boolean) => decodeAnnotations({ destructiveHint: destructive });
 
 /** The single advertised tool for `variants`, plus the contracts it advertises. */
 export const unionTool = (
@@ -69,6 +73,7 @@ export const unionTool = (
         description: spec.description ?? spec.summary,
         inputSchema: decodeToolJson(first.inputSchema),
         outputSchema: first.outputSchema,
+        annotations: annotationsFor(isMcpDestructiveCommand(spec)),
       }),
       signatures,
     };
@@ -98,6 +103,7 @@ export const unionTool = (
           description: `Result from ${variant.label}.`,
         })),
       } satisfies Schema.JsonObject,
+      annotations: annotationsFor(destructive),
     }),
     signatures,
   };

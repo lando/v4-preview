@@ -130,7 +130,7 @@ describe("export compression level input", () => {
         argv: [],
         parsedArgv: [],
         args: { file },
-        flags: { "compression-level": exportSpec.flags["compression-level"].parse(String(level)) },
+        flags: { yes: true, "compression-level": exportSpec.flags["compression-level"].parse(String(level)) },
       });
       const expected = await new Response(
         new Blob([payload]).stream().pipeThrough(new CompressionStream(compression, { level })),

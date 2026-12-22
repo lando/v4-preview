@@ -2,10 +2,13 @@ import { lstat, stat } from "node:fs/promises";
 import { CommandInputValidationError, DataTransferError, errnoCode } from "@lando/sdk/errors";
 import { Effect } from "effect";
 
-/** Refuse non-files before atomic replacement can destroy them or bypass a pipe. */
+/**
+ * Refuse non-files before atomic replacement can destroy them or bypass a
+ * pipe. Resolves whether an existing file would be overwritten.
+ */
 export const ensureExportDestination = (
   path: string,
-): Effect.Effect<void, CommandInputValidationError | DataTransferError> =>
+): Effect.Effect<boolean, CommandInputValidationError | DataTransferError> =>
   Effect.tryPromise({
     try: () =>
       stat(path).catch(async (cause: unknown) => {
@@ -24,7 +27,8 @@ export const ensureExportDestination = (
       }),
   }).pipe(
     Effect.flatMap((info) => {
-      if (info === undefined || info.isFile()) return Effect.void;
+      if (info === undefined) return Effect.succeed(false);
+      if (info.isFile()) return Effect.succeed(true);
       let message: string;
       let remediation: string;
       if (info.isDirectory()) {

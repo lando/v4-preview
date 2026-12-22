@@ -6,6 +6,7 @@ import { render } from "./recovery-hint.ts";
 
 export const spec = {
   id: "db:import",
+  destructive: true,
   namespace: "db",
   bootstrap: "app",
   streamingMode: "live",
