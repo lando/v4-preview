@@ -63,7 +63,7 @@ const emptySnapshotsLayer = Layer.succeed(
   DataMover,
   DataMover.of({
     transfer: () => Effect.die("unexpected transfer"),
-    transferStream: () => Stream.die("unexpected transferStream"),
+    transferWithProgress: () => Stream.die("unexpected transferWithProgress"),
     read: () => Stream.die("unexpected read"),
     snapshot: () => Effect.die("unexpected snapshot"),
     restore: () => Effect.die("unexpected restore"),

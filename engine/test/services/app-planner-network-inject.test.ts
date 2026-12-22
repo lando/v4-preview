@@ -60,6 +60,7 @@ const planEffect = (input: {
   readonly cacheRoot: string;
   readonly config: GlobalConfig;
   readonly landofile: LandofileShape;
+  readonly env?: Readonly<Record<string, string | undefined>>;
 }) => {
   const dependencies = Layer.mergeAll(
     PluginRegistryLayer.layer,
@@ -77,7 +78,7 @@ const planEffect = (input: {
   );
   const planner = AppPlannerLayer.layer.pipe(Layer.provide(dependencies));
   return planWithCapabilities(
-    literalTestLandofile(input.landofile, input.appRoot),
+    literalTestLandofile(input.landofile, input.appRoot, undefined, input.env),
     TestRuntimeProvider.capabilities,
   ).pipe(Effect.provide(planner));
 };
@@ -558,6 +559,36 @@ test("NO_PROXY covers the default domain and the app's routes outside it", async
       ".dev.example.test,shop.example.com,.api.example.com",
     );
   } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("proxy injection reads the invocation env, not ambient process.env", async () => {
+  const root = await mkdtemp(join(tmpdir(), "lando-planner-network-env-"));
+  const previous = process.env.HTTPS_PROXY;
+  process.env.HTTPS_PROXY = "http://ambient.example.test:8080";
+  try {
+    await mkdir(join(root, "app"), { recursive: true });
+    const config = Schema.decodeUnknownSync(GlobalConfig)({
+      network: { proxy: { injectIntoServices: true } },
+    });
+    const landofile = Schema.decodeUnknownSync(LandofileShape)({
+      name: "trust-env-app",
+      runtime: 4,
+      services: { web: { type: "node:22" } },
+    });
+    const result = await plan({
+      appRoot: join(root, "app"),
+      cacheRoot: join(root, "cache"),
+      config,
+      landofile,
+      env: { HTTPS_PROXY: "http://invocation.example.test:8443" },
+    });
+    const web = result.services[ServiceName.make("web")];
+    expect(web?.environment.HTTPS_PROXY).toBe("http://invocation.example.test:8443");
+  } finally {
+    if (previous === undefined) delete process.env.HTTPS_PROXY;
+    else process.env.HTTPS_PROXY = previous;
     await rm(root, { recursive: true, force: true });
   }
 });

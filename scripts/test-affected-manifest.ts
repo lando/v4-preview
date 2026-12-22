@@ -26,6 +26,7 @@ const METADATA_FIELDS: ReadonlySet<string> = new Set([
 /** How one changed configuration file reaches tests. */
 type ConfigChange =
   | { readonly kind: "broad"; readonly path: string }
+  | { readonly kind: "tsconfig"; readonly path: string }
   | {
       readonly kind: "fields";
       readonly path: string;
@@ -42,6 +43,8 @@ export interface ConfigImpact {
   readonly changedFields: ReadonlyMap<string, ReadonlySet<string>>;
   /** The same manifests by repository-relative path -> sorted changed fields, for reporting. */
   readonly manifestFields: ReadonlyMap<string, readonly string[]>;
+  /** Tsconfigs whose change is typecheck-only; select their reader tests, not every test. */
+  readonly tsconfigPaths: readonly string[];
 }
 
 /**
@@ -86,13 +89,14 @@ const readsManifestFields = (
 
 type Manifest = Readonly<Record<string, unknown>>;
 
+const asRecord = (value: unknown): Manifest | undefined =>
+  typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Manifest) : undefined;
+
 const parseManifest = (text: string | undefined): Manifest | undefined => {
   if (text === undefined) return undefined;
   try {
     const parsed: unknown = JSON.parse(text);
-    return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)
-      ? (parsed as Manifest)
-      : undefined;
+    return asRecord(parsed);
   } catch (error) {
     if (error instanceof SyntaxError) return undefined;
     throw error;
@@ -117,6 +121,79 @@ const changedFields = (before: Manifest, after: Manifest): ReadonlySet<string> =
       (field) => JSON.stringify(before[field]) !== JSON.stringify(after[field]),
     ),
   );
+
+/**
+ * Compiler options Bun's transpiler and resolver never read: a change confined
+ * to these (plus references/include/exclude/files) can only move typecheck
+ * verdicts. Anything else, including unknown keys and `extends`, stays broad.
+ */
+const TYPECHECK_ONLY_COMPILER_OPTIONS: ReadonlySet<string> = new Set([
+  "allowUmdGlobalAccess",
+  "checkJs",
+  "exactOptionalPropertyTypes",
+  "forceConsistentCasingInFileNames",
+  "incremental",
+  "lib",
+  "noEmit",
+  "noFallthroughCasesInSwitch",
+  "noImplicitAny",
+  "noImplicitOverride",
+  "noImplicitReturns",
+  "noImplicitThis",
+  "noPropertyAccessFromIndexSignature",
+  "noUncheckedIndexedAccess",
+  "noUncheckedSideEffectImports",
+  "noUnusedLocals",
+  "noUnusedParameters",
+  "skipDefaultLibCheck",
+  "skipLibCheck",
+  "strict",
+  "strictBindCallApply",
+  "strictBuiltinIteratorReturn",
+  "strictFunctionTypes",
+  "strictNullChecks",
+  "strictPropertyInitialization",
+  "typeRoots",
+  "types",
+  "useUnknownInCatchVariables",
+]);
+
+const TYPECHECK_ONLY_TSCONFIG_KEYS: ReadonlySet<string> = new Set([
+  "compilerOptions",
+  "exclude",
+  "files",
+  "include",
+  "references",
+]);
+
+const parseTsconfig = (text: string | undefined): Manifest | undefined => {
+  if (text === undefined) return undefined;
+  const parsed = ts.parseConfigFileTextToJson("tsconfig.json", text);
+  if (parsed.error !== undefined) return undefined;
+  return asRecord(parsed.config);
+};
+
+/** True when the tsconfig diff cannot change what Bun loads or runs. */
+const typecheckOnlyTsconfigChange = (before: Manifest, after: Manifest): boolean => {
+  for (const key of changedFields(before, after)) {
+    if (!TYPECHECK_ONLY_TSCONFIG_KEYS.has(key)) return false;
+    if (key !== "compilerOptions") continue;
+    const oldOptions = before.compilerOptions;
+    const newOptions = after.compilerOptions;
+    const oldRecord = asRecord(oldOptions);
+    const newRecord = asRecord(newOptions);
+    if (
+      (oldOptions !== undefined && oldRecord === undefined) ||
+      (newOptions !== undefined && newRecord === undefined)
+    )
+      return false;
+    for (const option of changedFields(oldRecord ?? {}, newRecord ?? {}))
+      if (!TYPECHECK_ONLY_COMPILER_OPTIONS.has(option)) return false;
+  }
+  return true;
+};
+
+const TSCONFIG_PATH = /(?:^|\/)tsconfig[^/]*\.json$/u;
 
 /** Specifiers whose resolution differs, or undefined when the selector cannot enumerate them. */
 const changedSpecifiers = (before: Manifest, after: Manifest): readonly string[] | undefined => {
@@ -175,6 +252,15 @@ export const namesAnyManifest = (path: string, value: string): boolean =>
     value === "/package.json" ||
     (value.endsWith("/package.json") && value.includes("*")));
 
+const readAfter = async (absolute: string): Promise<string | undefined> => {
+  try {
+    return await Bun.file(absolute).text();
+  } catch (error) {
+    if (error instanceof Error && "code" in error && error.code === "ENOENT") return undefined;
+    throw error;
+  }
+};
+
 export const classifyConfigChanges = async (input: {
   readonly root: string;
   readonly paths: readonly string[];
@@ -186,15 +272,24 @@ export const classifyConfigChanges = async (input: {
   );
   const { baseRef } = input;
   const mergeBase =
-    baseRef !== undefined && input.paths.some((path) => manifests.has(resolve(input.root, path)))
+    baseRef !== undefined &&
+    input.paths.some((path) => manifests.has(resolve(input.root, path)) || TSCONFIG_PATH.test(path))
       ? await resolveMergeBase(input.root, baseRef, "HEAD")
       : undefined;
   const changes = await Promise.all(
     input.paths.map(async (path): Promise<ConfigChange> => {
       const absolute = resolve(input.root, path);
-      if (mergeBase === undefined || !manifests.has(absolute)) return { kind: "broad", path };
+      if (mergeBase === undefined) return { kind: "broad", path };
+      if (TSCONFIG_PATH.test(path)) {
+        const before = parseTsconfig(await readFileAtCommit(input.root, mergeBase, path));
+        const after = parseTsconfig(await readAfter(absolute));
+        return before && after && typecheckOnlyTsconfigChange(before, after)
+          ? { kind: "tsconfig", path }
+          : { kind: "broad", path };
+      }
+      if (!manifests.has(absolute)) return { kind: "broad", path };
       const before = parseManifest(await readFileAtCommit(input.root, mergeBase, path));
-      const after = parseManifest(await Bun.file(absolute).text());
+      const after = parseManifest(await readAfter(absolute));
       return (before && after && attributeChange(path, before, after)) ?? { kind: "broad", path };
     }),
   );
@@ -202,8 +297,10 @@ export const classifyConfigChanges = async (input: {
   const exportManifests = new Map<string, string>();
   const fields = new Map<string, ReadonlySet<string>>();
   const manifestFields = new Map<string, readonly string[]>();
+  const tsconfigPaths: string[] = [];
   for (const change of changes) {
-    if (change.kind === "broad") continue;
+    if (change.kind === "tsconfig") tsconfigPaths.push(change.path);
+    if (change.kind !== "fields") continue;
     const manifest = resolve(input.root, change.path);
     fields.set(manifest, change.fields);
     manifestFields.set(change.path, [...change.fields].sort());
@@ -214,5 +311,6 @@ export const classifyConfigChanges = async (input: {
     exportManifests,
     changedFields: fields,
     manifestFields,
+    tsconfigPaths: broadPath === undefined ? tsconfigPaths : [],
   };
 };
