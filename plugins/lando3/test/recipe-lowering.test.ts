@@ -31,7 +31,7 @@ test("preserves layer precedence when an established overlay precedes legacy bas
     recipeLayerOutputs(
       folded,
       {
-        prefixes: [{ targetLayer: "base", sourceIds: [], fragment: base }],
+        prefixes: [{ targetLayer: "base", sourceIds: [], fragment: base, generated: true }],
         diagnostics: [],
         decomposeCalls: 1,
       },
@@ -62,7 +62,7 @@ test("keeps an established overlay ahead of carried authored services", async ()
     recipeLayerOutputs(
       folded,
       {
-        prefixes: [{ targetLayer: "base", sourceIds: [], fragment: recipeBase }],
+        prefixes: [{ targetLayer: "base", sourceIds: [], fragment: recipeBase, generated: true }],
         diagnostics: [],
         decomposeCalls: 1,
       },
