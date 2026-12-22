@@ -48,8 +48,11 @@ const body = { service: appserver, cmd: "install" } satisfies ToolingTaskShape;
 
 const fixture = (
   status: ServiceRunStatus | "inspect-failed",
-  /** A provider failure, or `command-exits`: apply succeeds, then appserver's own command stops it. */
-  startFailure?: ServiceStartError | "command-exits",
+  /**
+   * A provider failure, `command-exits`: apply succeeds, then appserver's own command stops it, or
+   * `replaced`: another container answers for appserver at every inspection.
+   */
+  startFailure?: ServiceStartError | "command-exits" | "replaced",
   execDetails?: { readonly containerState: "absent" | "created" | "exited" | "dead" },
   initiallyParked: ReadonlyArray<ServiceName> = [],
   plannedApp: AppPlan = appPlan,
@@ -60,6 +63,7 @@ const fixture = (
   if (status !== "inspect-failed" && status !== "absent") observed.set(appserver, status);
   const applied: string[][] = [];
   const executed: Array<{ readonly service: string; readonly user?: string }> = [];
+  let inspections = 0;
   let record: AppliedAppPlan | undefined;
   const fixture = makeHarness({
     plannedApp,
@@ -94,6 +98,9 @@ const fixture = (
               service,
               providerId: appPlan.provider,
               publications: { status: "unknown" },
+              ...(startFailure === "replaced" && service === appserver
+                ? { containerId: `container-${++inspections}` }
+                : {}),
               ...(current === "running"
                 ? { status: current, ...(parked.has(service) ? { parked: true as const } : {}) }
                 : { status: current }),
@@ -105,7 +112,7 @@ const fixture = (
         appliedPlans.push(appliedPlanRecord(selected));
       }).pipe(
         Effect.andThen(
-          startFailure === undefined || startFailure === "command-exits"
+          startFailure === undefined || typeof startFailure === "string"
             ? Effect.sync(() => {
                 for (const { name, parked: held } of Object.values(selected.services)) {
                   observed.set(
@@ -632,6 +639,7 @@ test.each([
     new ServiceStartError({ ...providerFailure, operation: "apply", message: "Start failed." }),
     "ServiceStartError",
   ],
+  ["a service that was replaced but still runs", body, "replaced", "ServiceNotReadyError"],
 ] as const)("nobody is asked for %s", async (_label, task, failure, tag) => {
   const f = fixture("exited", failure);
   const { result, questions } = await runAsking(f, task, true);

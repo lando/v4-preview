@@ -559,7 +559,7 @@ The result is a two-element list with `restartCount` set to `1` and `startedAt` 
 
 The human `lando info` view adds a `restarts` row only when the count is above zero. JSON and `--jq` include `restartCount` and `startedAt` when they were observed.
 
-When a container has exited, `result.services[].exitCode` is the code its command exited with, whatever ended it. It's absent while the container runs, or when the runtime didn't report a code. `oomKilled` is `true` when the runtime reported that the container ran out of memory. The human view shows the code next to the status, such as `stopped (exit code 4)`, only when the command failed: a code of `0`, `143`, or `137`, or the code of the container's own [stop signal](../services/stop-cleanly.mdx), reads as plain `stopped`. An out-of-memory kill always shows its code.
+When a container has exited, `result.services[].exitCode` is the code its command exited with, whatever ended it. It's absent while the container runs, or when the runtime didn't report a code. `oomKilled` is `true` when the runtime reported that the container ran out of memory. The human view shows the code next to the status, such as `stopped (exit code 4)`, only when the command failed: a code of `0`, `143`, or `137`, or the code of the container's own [stop signal](../services/stop-cleanly.mdx), reads as plain `stopped`. A run-to-completion job that exited with `0` reads `completed`. An out-of-memory kill always shows its code.
 
   <Scenario id="info-restart-fields" layer="e2e" timeout={300000} render={false} reason="Info reports the observed restart count and start time of a live service container">
     <Step name="start">

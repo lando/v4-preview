@@ -38,11 +38,12 @@ const NOT_RETAINED_REMEDIATION =
   "Correct the source Landofile and retry scratch acquisition. Use --keep-on-failure to retain a failing instance for inspection.";
 
 /**
- * When this scratch's own service or dependency stopped, the cause advises reading logs that cleanup
- * removes. Reports print the advice of the whole cause chain, so the cause itself is corrected.
+ * When this scratch's own service or dependency failed, the cause advises reading logs that cleanup
+ * removes, except `inspect-failed`, which names `lando doctor`. Reports print the advice of the whole
+ * cause chain, so the cause itself is corrected.
  */
 const withoutRemovedLogs = (cause: unknown, plan: AppPlanBase | undefined): unknown =>
-  (cause instanceof ServiceNotReadyError && cause.app === plan?.name) ||
+  (cause instanceof ServiceNotReadyError && cause.app === plan?.name && cause.reason !== "inspect-failed") ||
   (cause instanceof ServiceStartError && cause.operation === DEPENDENCY_GATE_OPERATION)
     ? withRemediation(cause, NOT_RETAINED_REMEDIATION)
     : cause;

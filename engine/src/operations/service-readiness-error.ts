@@ -63,6 +63,7 @@ export const failReadiness = Effect.fn("ServiceReadiness.fail")(function* (
     readonly runtime?: ServiceRuntimeInfo | undefined;
     readonly attempts?: number;
     readonly lastStatus?: string | undefined;
+    readonly replaced?: true;
   },
 ) {
   const redactor = yield* redactorForReadiness;
@@ -156,6 +157,7 @@ export const failReadiness = Effect.fn("ServiceReadiness.fail")(function* (
     exitCode: runtime?.exitCode,
     attempts: evidence.attempts,
     lastStatus: evidence.lastStatus,
+    replaced: evidence.replaced,
     listener,
     dataVersion: logEvidence?.dataVersion,
     logTail: logEvidence?.tail,
@@ -210,6 +212,7 @@ export const failReadinessIncarnation = (target: ReadinessTarget, runtime: Servi
     reason: "not-running",
     runtime,
     lastStatus: "Container replaced or restarted during readiness.",
+    replaced: true,
   });
 
 export const inspectServiceRunning = (target: ReadinessTarget, initial?: ServiceRuntimeInfo) =>

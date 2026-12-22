@@ -41,6 +41,8 @@ interface NotReadyEvidence extends StartLogFindings {
   readonly exitCode?: number | undefined;
   readonly attempts?: number | undefined;
   readonly lastStatus?: string | undefined;
+  /** Another run of the service took the place of the one Lando was waiting for. */
+  readonly replaced?: true | undefined;
   readonly listener?: ListenerObservation | undefined;
   readonly dataVersion?: { readonly finding: ServiceDataVersionFinding; readonly hint?: string } | undefined;
   readonly logTail?: ServiceNotReadyError["logTail"];
@@ -48,9 +50,13 @@ interface NotReadyEvidence extends StartLogFindings {
 
 const notReadyMessage = (
   { plan, service }: FailedService,
-  { reason, exitCode }: NotReadyEvidence,
+  { reason, state, exitCode, replaced }: NotReadyEvidence,
   finding: string | undefined,
 ): string => {
+  if (reason === "not-running" && state === "running")
+    return replaced === true
+      ? `Service ${service} was restarted or replaced while Lando waited for it to be ready.`
+      : `Service ${service} is still running, but Lando expected its command to finish.`;
   if (reason === "not-running")
     return exitCode === undefined
       ? `Service ${service} stopped: its command is no longer running.`
@@ -84,6 +90,7 @@ export const serviceNotReady = (
   const parkable =
     retry === "lando start" &&
     reason === "not-running" &&
+    evidence.state !== "running" &&
     service !== undefined &&
     service.parked !== true &&
     parkRefusal(plan, service) === undefined;

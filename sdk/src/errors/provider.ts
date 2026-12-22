@@ -218,7 +218,7 @@ export class ServiceNotReadyError extends Schema.TaggedError<ServiceNotReadyErro
     "healthcheck-timeout",
   ]).annotate({
     description:
-      "Why the service is not ready: its command stopped (`not-running`), Lando could not inspect it, or its healthcheck failed or ran out of time.",
+      "Why the service is not ready: its command stopped or its container was restarted or replaced (`not-running`), Lando could not inspect it, or its healthcheck failed or ran out of time.",
   }),
   remediation: Remediation.annotate({ description: "App-kind-specific diagnosis and recovery commands." }),
   exitCode: Schema.optional(

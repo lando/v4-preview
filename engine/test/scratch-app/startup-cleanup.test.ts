@@ -255,6 +255,32 @@ test.each([true, false])(
   },
 );
 
+test.each([true, false])(
+  "a scratch that could not be inspected keeps its provider advice (keep=%s)",
+  async (keepOnFailure) => {
+    const inspect: RuntimeProviderShape["inspect"] = () =>
+      Effect.fail(
+        new ProviderUnavailableError({
+          providerId: "lando",
+          operation: "inspect",
+          message: "provider unreachable",
+          remediation: "Start the provider.",
+        }),
+      );
+    await withStartupFixture({ inspect }, async (f) => {
+      const failure = failureOf(
+        await Effect.runPromiseExit(acquire({ keepOnFailure }).pipe(Effect.scoped, Effect.provide(f.layer))),
+      );
+      const remediation = "Run `lando doctor` to diagnose and restore the provider, then retry start.";
+      expect(failure).toMatchObject({
+        _tag: "ScratchAppError",
+        remediation,
+        cause: { _tag: "ServiceNotReadyError", reason: "inspect-failed", remediation },
+      });
+    });
+  },
+);
+
 const jobLogs = "Run `lando scratch:logs scratch-demo -s job` to diagnose dependency job.";
 
 test.each([

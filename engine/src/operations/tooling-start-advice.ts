@@ -35,7 +35,10 @@ export const commandStoppedStart = (
   error: { readonly _tag: string },
   service: ServiceName,
 ): error is ServiceNotReadyError =>
-  error instanceof ServiceNotReadyError && error.service === service && error.reason === "not-running";
+  error instanceof ServiceNotReadyError &&
+  error.service === service &&
+  error.reason === "not-running" &&
+  error.state !== "running";
 
 export const parkable = (plan: AppPlanBase, service: ServiceName): boolean => {
   const planned = plan.services[service];

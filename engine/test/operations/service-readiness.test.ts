@@ -7,6 +7,8 @@ import { Clock, DateTime, Deferred, Effect, Exit, Scope, Stream } from "effect";
 import { withRetainedSession } from "../../src/operations/retained-session.ts";
 import { waitForServiceReadiness } from "../../src/operations/service-readiness.ts";
 import { startApp } from "../../src/operations/start.ts";
+import { CommandWarnings, makeCommandWarnings } from "../../src/services/command-warnings.ts";
+import * as Events from "../../src/services/event-service.ts";
 import { failureOf, runExitUnderClock, successOf } from "../subsystems/healthcheck/support.ts";
 import { byTag, makeHarness, plan, web } from "./start-progress-topology-support.ts";
 
@@ -184,14 +186,14 @@ test("a service that has passed readiness is still monitored while a sibling wai
   expect(timed.elapsedMs).toBe(3_000);
 });
 
-test("container replacement during readiness fails instead of accepting a fresh incarnation", async () => {
+test.each([
+  { change: "replaced", current: { containerId: "replacement" } },
+  { change: "restarted", current: { lastStartedAt: DateTime.toDate(DateTime.makeUnsafe(200)) } },
+])("a running container $change during readiness is not described as stopped", async ({ current }) => {
   const provider = {
     ...TestRuntimeProvider,
     logs,
-    inspect: () =>
-      Effect.map(Clock.currentTimeMillis, (now) =>
-        runtime({ containerId: now >= 250 ? "replacement" : "original" }),
-      ),
+    inspect: () => Effect.map(Clock.currentTimeMillis, (now) => runtime(now >= 250 ? current : {})),
   } satisfies RuntimeProviderShape;
   const timed = await runExitUnderClock(
     waitForServiceReadiness({ provider, plan, services: [web.name] }),
@@ -199,8 +201,27 @@ test("container replacement during readiness fails instead of accepting a fresh 
   );
   expect(readinessError(timed.exit)).toMatchObject({
     reason: "not-running",
+    state: "running",
     lastStatus: expect.stringContaining("restarted"),
+    message: "Service web was restarted or replaced while Lando waited for it to be ready.",
+    remediation: "Run `lando logs -s web` to diagnose the service and fix it. Then retry `lando start`.",
   });
+});
+
+test("a replacement that also stopped is reported by its own exit", async () => {
+  const provider = {
+    ...TestRuntimeProvider,
+    logs,
+    inspect: () =>
+      Effect.map(Clock.currentTimeMillis, (now) =>
+        runtime(now >= 250 ? { containerId: "replacement", status: "exited", exitCode: 4 } : {}),
+      ),
+  } satisfies RuntimeProviderShape;
+  const timed = await runExitUnderClock(
+    waitForServiceReadiness({ provider, plan, services: [web.name] }),
+    "250 millis",
+  );
+  expect(readinessError(timed.exit).message).toBe("Service web stopped: its command exited with code 4.");
 });
 
 test("no-healthcheck services wait only for the remainder of their current two-second startup window", async () => {
@@ -237,6 +258,95 @@ test("a healthcheck wait fails fast when the process exits rather than exhaustin
   );
   expect(readinessError(timed.exit)).toMatchObject({ reason: "not-running", exitCode: 7 });
   expect(timed.elapsedMs).toBe(250);
+});
+
+/** A start whose service stops at 100 ms, seen first by a probe that ends then or by the exit watcher. */
+const stopsWhileProbed = async (
+  seenBy: "failed" | "timeout" | "watcher",
+  stopped: Partial<ServiceRuntimeFields> | ServiceRunObservation,
+  restart?: string,
+) => {
+  const warnings = makeCommandWarnings();
+  let listenerReads = 0;
+  const provider = {
+    ...TestRuntimeProvider,
+    logs,
+    inspect: () => Effect.map(Clock.currentTimeMillis, (now) => runtime(now >= 100 ? stopped : {})),
+    exec: () =>
+      seenBy === "failed"
+        ? Effect.sleep("100 millis").pipe(Effect.as({ exitCode: 1, stdout: "", stderr: "" }))
+        : Effect.never,
+    execStream: () => {
+      listenerReads += 1;
+      return Stream.make({ exitCode: 1 });
+    },
+  } satisfies RuntimeProviderShape;
+  const probed = makeAppPlanFixture({
+    ...plan,
+    services: {
+      [web.name]: makeServicePlanFixture({
+        ...web,
+        healthcheck: {
+          ...health,
+          startPeriodSeconds: 0,
+          timeoutSeconds: seenBy === "timeout" ? 0.1 : 1,
+        },
+        ...(restart === undefined ? {} : { extensions: { compose: { restart } } }),
+      }),
+    },
+  });
+  const timed = await runExitUnderClock(
+    waitForServiceReadiness({ provider, plan: probed, services: [web.name] }).pipe(
+      Effect.provideService(CommandWarnings, warnings),
+      Effect.provide(Events.layerRuntime),
+    ),
+    seenBy === "watcher" ? "250 millis" : "100 millis",
+  );
+  return {
+    error: readinessError(timed.exit),
+    listenerReads,
+    warnings: await Effect.runPromise(warnings.list),
+  };
+};
+
+test.each([
+  { name: "a crash", stopped: { status: "exited", exitCode: 4 } },
+  { name: "an exit without a code", stopped: { status: "exited" } },
+  { name: "a dead container", stopped: { status: "dead" } },
+  { name: "a crash under restart: no", stopped: { status: "exited", exitCode: 4 }, restart: "no" },
+  {
+    name: "a finished command under restart: on-failure",
+    stopped: { status: "exited", exitCode: 0 },
+    restart: "on-failure",
+  },
+] as const)("$name is the same error whether a probe or the exit watcher sees it first", async (row) => {
+  const restart = "restart" in row ? row.restart : undefined;
+  const watched = await stopsWhileProbed("watcher", row.stopped, restart);
+  expect(watched.error).toMatchObject({ reason: "not-running", state: row.stopped.status });
+  for (const seenBy of ["failed", "timeout"] as const) {
+    const probed = await stopsWhileProbed(seenBy, row.stopped, restart);
+    expect(JSON.parse(JSON.stringify(probed.error))).toEqual(JSON.parse(JSON.stringify(watched.error)));
+    expect(probed.error.message).toBe(watched.error.message);
+    expect(probed.listenerReads).toBe(0);
+    expect(probed.warnings).toEqual([]);
+  }
+});
+
+test.each([
+  { name: "a running service", current: {}, restart: undefined },
+  { name: "restart: always", current: { status: "exited", exitCode: 4 }, restart: "always" },
+  { name: "restart: on-failure", current: { status: "exited", exitCode: 4 }, restart: "on-failure" },
+  {
+    name: "another container's exit",
+    current: { containerId: "replacement", status: "exited", exitCode: 4 },
+    restart: undefined,
+  },
+] as const)("an exhausted healthcheck keeps its reason for $name", async ({ current, restart }) => {
+  for (const seenBy of ["failed", "timeout"] as const) {
+    const { error, warnings } = await stopsWhileProbed(seenBy, current, restart);
+    expect(error.reason).toBe(`healthcheck-${seenBy}`);
+    expect(warnings).toEqual([]);
+  }
 });
 
 test("retained sessions transfer to managed ownership even when readiness fails", async () => {

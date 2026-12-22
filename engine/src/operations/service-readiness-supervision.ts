@@ -32,8 +32,8 @@ const inspectSameIncarnation = (target: ReadinessTarget, initial: ServiceRuntime
     ),
   );
 
-/** A fresh observation keeps the restarting row unless it shows an exit the planned policy does not expect. */
-const supervisedRuntimeAllowed = (service: ServicePlan, runtime: ServiceRuntimeInfo): boolean =>
+/** True unless the observation shows an exit the planned restart policy does not bring back. */
+export const runningOrRestartExpected = (service: ServicePlan, runtime: ServiceRuntimeInfo): boolean =>
   (runtime.status !== "exited" && runtime.status !== "dead") ||
   restartVerdict({ source: "planned", service, state: runtime.status, exitCode: runtime.exitCode }) ===
     "expected";
@@ -44,7 +44,7 @@ const inspectSupervisedRuntime = (target: ReadinessTarget, initial: ServiceRunti
       const service = target.plan.services[target.service];
       if (service === undefined)
         return Effect.die("Supervised readiness service is absent from its full plan.");
-      return supervisedRuntimeAllowed(service, runtime)
+      return runningOrRestartExpected(service, runtime)
         ? Effect.succeed(runtime)
         : failReadiness(target, { reason: "not-running", runtime });
     }),
