@@ -94,6 +94,16 @@ describe("layout", () => {
     ]);
   });
 
+  test.each([60, 80])("long flags leave two thirds of a %d-column terminal to the descriptions", (width) => {
+    const summary = "Save approved documentation from an existing project without running a template.";
+    const flags = [
+      { term: `--${"x".repeat(width / 3)}`, summary },
+      { term: "--yes, -y", summary },
+    ];
+    const line = flagLines(draw(page(flags), width)).find((text) => text.startsWith("  --yes, -y"));
+    expect(line?.indexOf("Save")).toBeLessThanOrEqual(width / 3 + 4);
+  });
+
   test("a narrow terminal puts each description under its term", () => {
     expect(flagLines(draw(page(rows.slice(0, 2)), 40))).toEqual([
       "  --region <value>",

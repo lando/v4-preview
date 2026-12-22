@@ -338,8 +338,10 @@ describe("doctor summary", () => {
     solutions: [],
     ...overrides,
   });
-  const state = (checks: ReadonlyArray<DoctorSectionFinding>, provider = providerHeader): DoctorReport =>
-    makeDoctorReport({ version: "4.0.0-dev", provider, checks, skipped: [] });
+  const state = (
+    checks: ReadonlyArray<DoctorSectionFinding>,
+    provider: DoctorReport["provider"] = providerHeader,
+  ): DoctorReport => makeDoctorReport({ version: "4.0.0-dev", provider, checks, skipped: [] });
 
   test("renders degraded doctor checks on the task-tree rail and preserves redaction markers", () => {
     const report = state([
@@ -377,6 +379,21 @@ describe("doctor summary", () => {
     expect(renderDoctorReport(report)).toContain(`runtimeStatus: ${message}`);
   });
 
+  test("names a setting that asks for a provider other than the selected one", () => {
+    const report = state([check()], {
+      ...providerHeader,
+      selection: {
+        providerId: "podman",
+        source: "env",
+        inputs: { env: "podman", config: "docker", capabilityDefault: "lando" },
+      },
+    });
+    const { subtitle } = buildDoctorReportSummary(report);
+    expect(subtitle).toContain("set by LANDO_PROVIDER");
+    expect(subtitle).toContain("defaultProviderId: docker");
+    expect(subtitle).not.toContain("default: lando");
+  });
+
   test("hides passing checks by default and lists their full context under --all", () => {
     const report = state([
       check({
@@ -390,7 +407,7 @@ describe("doctor summary", () => {
     expect(summary.subtitle).toContain("Lando 4.0.0-dev");
     expect(summary.subtitle).toContain("provider podman 5.1.0 (user-installed, set by defaultProviderId)");
     expect(summary.subtitle).toContain("runtime stopped");
-    expect(summary.subtitle).toContain("default: lando");
+    expect(summary.subtitle).not.toContain("default: lando");
     expect(summary.subtitle).not.toContain("defaultProviderId: podman");
     expect(summary.sections?.find((section) => section.title === "provider")).toBeUndefined();
     expect(summary.nextSteps).toBeUndefined();

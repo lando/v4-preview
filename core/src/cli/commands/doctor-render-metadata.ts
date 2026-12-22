@@ -23,7 +23,8 @@ const providerSummary = (
   if (status) header.push(`runtime ${status}`);
   for (const key of ["flag", "landofile", "env", "config", "capabilityDefault"] as const) {
     const value = selection.inputs[key];
-    if (value === undefined || (!all && value === id)) continue;
+    // The built-in default is not a choice anyone made, so it does not count as a disagreement.
+    if (value === undefined || (!all && (value === id || key === "capabilityDefault"))) continue;
     const label = selectionLabels[key === "capabilityDefault" ? "default" : key];
     header.push(`${label}: ${value}`);
   }

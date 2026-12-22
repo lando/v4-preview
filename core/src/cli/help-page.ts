@@ -176,7 +176,10 @@ export const renderHelpPage = (page: HelpPage, layout: HelpPageLayout): string =
 
   const drawRows = (rows: readonly HelpRow[]): readonly string[] => {
     const stacked = width !== undefined && width < MIN_COLUMNS_WIDTH;
-    const termWidths = rows.map((row) => Bun.stringWidth(row.term)).filter((size) => size <= MAX_TERM_WIDTH);
+    // On a narrow terminal the descriptions keep at least two thirds of the width.
+    const maxTermWidth =
+      width === undefined ? MAX_TERM_WIDTH : Math.min(MAX_TERM_WIDTH, Math.floor(width / 3));
+    const termWidths = rows.map((row) => Bun.stringWidth(row.term)).filter((size) => size <= maxTermWidth);
     const column = stacked ? HANGING_INDENT : INDENT + Math.max(0, ...termWidths) + GAP;
     return rows.flatMap((row) => {
       const term = drawTerm(row.term, style.cyan, { width, pattern: TERMS });
