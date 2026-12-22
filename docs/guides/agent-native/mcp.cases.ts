@@ -12,6 +12,7 @@ const decodeCall = Schema.decodeUnknownSync(
   Schema.Struct({ isError: Schema.Boolean, structuredContent: Schema.JsonObject }),
 );
 const toolName = "meta:templates:list";
+const validateTool = "meta:templates:validate";
 
 export const cases: readonly GuideCase[] = [
   {
@@ -47,8 +48,9 @@ export const cases: readonly GuideCase[] = [
         yield* send({ id: 2, method: "tools/list", params: {} });
         const { tools } = decodeList((yield* receive(2)).result);
         const names = tools.map(({ name }) => name);
-        expect(names.filter((name) => name.startsWith("meta:templates:"))).toEqual([toolName]);
+        expect(names.filter((name) => name.startsWith("meta:templates:"))).toEqual([toolName, validateTool]);
         expect(names).not.toContain("apps:create");
+        expect(names).not.toContain("meta:templates:describe");
         const emptyGroup = { type: "object", properties: {}, additionalProperties: false };
         expect(tools.find(({ name }) => name === toolName)?.inputSchema).toMatchObject({
           additionalProperties: false,

@@ -444,6 +444,10 @@ export const ProviderCapabilities = Schema.Struct({
     description:
       "Lists and removes containers and networks by their data-root label; omission means unsupported.",
   }),
+  privateStorageReclaim: Schema.optionalKey(Schema.Boolean).annotate({
+    description:
+      "Reports and removes dangling anonymous volumes and untagged image chains in the provider's own private runtime storage; omission means unsupported.",
+  }),
   serviceInit: Schema.optionalKey(Schema.Boolean).annotate({
     description: "Whether native service init is supported; omission means unsupported.",
   }),

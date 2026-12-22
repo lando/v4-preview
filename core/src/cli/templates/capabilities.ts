@@ -1,5 +1,8 @@
 import type { LoadedTemplate } from "./files";
 
+/** Who asked for the template run; only the native CLI may ask or grant consent interactively. */
+export type TemplateCaller = "native-cli" | "embedded" | "mcp";
+
 interface TemplateCapabilities {
   /** `restricted` renders with answers, mode, destination and template only. */
   readonly scopes: "full" | "restricted";

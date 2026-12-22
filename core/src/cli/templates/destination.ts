@@ -1,7 +1,8 @@
 import { lstat, readdir, realpath } from "node:fs/promises";
-import { relative, resolve } from "node:path";
+import { isAbsolute, relative, resolve } from "node:path";
 import { canonicalMissingAppRoot } from "@lando/engine/operations/app-mutation-lock";
 import { assertNoTemplateRun } from "@lando/engine/template-run/journal";
+import { isPathWithin } from "@lando/paths";
 import { mapFailures } from "@lando/sdk/command-result";
 import { TemplateConflictError, TemplateTargetError } from "@lando/sdk/errors";
 import { InteractionService } from "@lando/sdk/services";
@@ -157,6 +158,31 @@ interface ResolveDestinationOptions {
   readonly policy: DestinationTarget["policy"];
   readonly onOccupied: OccupiedDestinationPolicy;
 }
+
+export const requireMcpDestination = Effect.fnUntraced(function* (
+  destination: string | undefined,
+  callCwd: string,
+  sessionCwd: string | undefined,
+) {
+  const fail = () =>
+    new TemplateTargetError({
+      ...(destination === undefined ? {} : { destination }),
+      message: "The template destination must be relative and stay inside the MCP session directory.",
+      remediation: "Pass a relative destination that resolves inside the session directory.",
+    });
+  if (
+    destination === undefined ||
+    destination.trim() === "" ||
+    isAbsolute(destination) ||
+    sessionCwd === undefined
+  )
+    return yield* Effect.fail(fail());
+  const sessionRoot = yield* canonicalMissingAppRoot(sessionCwd).pipe(mapFailures(fail));
+  const callRoot = yield* canonicalMissingAppRoot(callCwd).pipe(mapFailures(fail));
+  if (!isPathWithin(sessionRoot, callRoot)) return yield* Effect.fail(fail());
+  const canonical = yield* canonicalMissingAppRoot(resolve(callRoot, destination)).pipe(mapFailures(fail));
+  if (!isPathWithin(sessionRoot, canonical)) return yield* Effect.fail(fail());
+});
 
 export const resolveDestination = Effect.fnUntraced(function* (
   cwd: string,

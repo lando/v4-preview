@@ -425,8 +425,7 @@ export const makeHarness = (
       resolveTeardownEvidence: userRegistry.resolveTeardownEvidence,
     },
   });
-  const layer = Layer.mergeAll(
-    options.dataMoverLayer ?? emptySnapshotsLayer,
+  const baseLayer = Layer.mergeAll(
     BunFileSystem.layer,
     PrivateFileAccessService.layer,
     Layer.succeed(StateStore, fixtureStore),
@@ -547,7 +546,8 @@ export const makeHarness = (
     globalAdmission.layer,
   );
   return {
-    layer,
+    baseLayer,
+    layer: Layer.mergeAll(options.dataMoverLayer ?? emptySnapshotsLayer, baseLayer),
     events,
     applyTreeStarted,
     stateStore,

@@ -9,6 +9,7 @@ import { acquireColdConfig, makeLandoPaths } from "@lando/paths";
 import type { HostMaintenanceContribution } from "@lando/sdk/plugins";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect } from "effect";
+import { makePrepareUninstallCleanup } from "../../src/install/uninstall-discovery.ts";
 import { uninstall } from "../../src/operations/uninstall.ts";
 import { removeExcept } from "../../src/operations/uninstall-protected-paths.ts";
 import { HostMaintenanceRegistry } from "../../src/runtime/host-maintenance.ts";
@@ -403,6 +404,40 @@ test("purge protects managed storage before native cleanup can remove a volume",
   });
   expect(existsSync(protectedDir)).toBe(true);
   expect(existsSync(sibling)).toBe(true);
+});
+
+test("purge never spawns the private reset when protected paths sit inside managed storage", async () => {
+  using roots = rootsForTest();
+  const { runtimeDir } = makeLandoPaths(roots);
+  const protectedDir = join(runtimeDir, "storage", "volumes", "app", "_data", "protected");
+  mkdirSync(join(runtimeDir, "bin"), { recursive: true });
+  mkdirSync(protectedDir, { recursive: true });
+  writeFileSync(join(runtimeDir, "bin", "podman"), "fixture");
+  const calls: string[][] = [];
+  const exec = async (_file: string, args: readonly string[]) => {
+    calls.push([...args]);
+    if (args.includes("--version")) return { stdout: "podman" };
+    return { stdout: "" };
+  };
+  const result = await runUninstall(
+    sandboxUninstallOptions(roots, {
+      purge: true,
+      yes: true,
+      prepareResourceCleanup: makePrepareUninstallCleanup([], exec, "linux", {
+        prepareRuntimeDir: () => Effect.succeed(join(roots.root, "xdg")),
+      }),
+      teardownRuntimeService: async () => ({ terminated: true }),
+      terminateRuntimeBinProcesses: async () => {},
+    }),
+    () => [protectedDir],
+  );
+  expect(result.steps.find((step) => step.id === "running-apps")).toMatchObject({
+    outcome: "completed",
+    detail: expect.stringContaining("Skipped provider resource cleanup"),
+  });
+  expect(calls.some((args) => args.includes("pod") && args.includes("rm"))).toBe(false);
+  expect(calls.some((args) => args.includes("rm") && !args.includes("pod"))).toBe(false);
+  expect(existsSync(protectedDir)).toBe(true);
 });
 
 test("purge rechecks each host-proxy worker directory after starting session cleanup", async () => {

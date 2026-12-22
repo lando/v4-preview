@@ -20,6 +20,7 @@ import { resolveManagedRuntimeBase } from "@lando/container-runtime/podman/manag
 import type { PrivateGroupHost } from "@lando/paths/private-group";
 import { ProviderUnavailableError } from "@lando/sdk/errors";
 import { Effect } from "effect";
+import { UninstallRelocatedStorageError } from "../../src/install/relocated-storage-refusal.ts";
 import { defaultRemoveRuntimeDir } from "../../src/operations/uninstall-runtime-dir.ts";
 import { UninstallRuntimeDirError } from "../../src/operations/uninstall-runtime-error.ts";
 
@@ -408,7 +409,7 @@ const symlinkRuntimeFixture = (options: { readonly dangling?: boolean } = {}) =>
   };
 };
 
-test("purge unlinks symlinked runtime/ without touching external target or running unshare", async () => {
+test("purge refuses a non-dangling runtime/ symlink before touching link or target and runs no unshare", async () => {
   using f = symlinkRuntimeFixture();
   mkdirSync(f.privateDir, { recursive: true, mode: 0o700 });
 
@@ -416,7 +417,7 @@ test("purge unlinks symlinked runtime/ without touching external target or runni
   let spawned = false;
   const terminated: string[] = [];
   const paused: string[] = [];
-  await defaultRemoveRuntimeDir(f.runtimeDir, {
+  const error = await defaultRemoveRuntimeDir(f.runtimeDir, {
     resolvePrivateRuntimeDir: async () => f.privateDir,
     preparePrivateRuntimeDir: async () => {
       prepared += 1;
@@ -431,16 +432,22 @@ test("purge unlinks symlinked runtime/ without touching external target or runni
     terminatePause: async (dir) => {
       paused.push(dir);
     },
+  }).catch((cause: unknown) => cause);
+  expect(error).toBeInstanceOf(UninstallRelocatedStorageError);
+  expect(error).toMatchObject({
+    _tag: "UninstallRelocatedStorageError",
+    entry: "runtime",
+    link: f.runtimeDir,
+    target: f.externalRuntime,
+    dataRoot: join(f.root, "data"),
   });
   expect(prepared).toBe(0);
   expect(spawned).toBe(false);
-  expect(lstatExists(f.runtimeDir)).toBe(false);
-  expect(existsSync(f.externalRuntime)).toBe(true);
+  expect(terminated).toEqual([]);
+  expect(paused).toEqual([]);
+  expect(lstatExists(f.runtimeDir)).toBe(true);
   expect(existsSync(join(f.externalRuntime, "bin", "podman"))).toBe(true);
   expect(existsSync(join(f.externalRuntime, "storage", "storage.lock"))).toBe(true);
-  expect(terminated).toEqual([f.runtimeDir, f.runtimeDir]);
-  expect(paused).toEqual([f.privateDir]);
-  expect(existsSync(f.privateDir)).toBe(false);
 });
 
 test("purge unlinks a dangling runtime/ symlink cleanly without preparing private dir or spawning unshare", async () => {
@@ -468,12 +475,12 @@ test("purge unlinks a dangling runtime/ symlink cleanly without preparing privat
   expect(lstatExists(f.runtimeDir)).toBe(false);
 });
 
-test("purge fails closed if unlinking a symlinked runtime/ leaves the symlink behind", async () => {
-  using f = symlinkRuntimeFixture();
+test("purge fails closed when unlinking a dangling runtime/ symlink leaves the link behind", async () => {
+  using f = symlinkRuntimeFixture({ dangling: true });
   const error = await defaultRemoveRuntimeDir(f.runtimeDir, {
     resolvePrivateRuntimeDir: async () => undefined,
     preparePrivateRuntimeDir: async () => {
-      throw new Error("must not prepare private runtime dir for symlinked runtime");
+      throw new Error("must not prepare private runtime dir for a dangling runtime link");
     },
     terminate: async () => undefined,
     removeTree: async () => {
@@ -485,42 +492,66 @@ test("purge fails closed if unlinking a symlinked runtime/ leaves the symlink be
   expect((error as UninstallRuntimeDirError).path).toBe(f.runtimeDir);
   expect((error as UninstallRuntimeDirError).remediation).not.toContain("unshare rm");
   expect(lstatExists(f.runtimeDir)).toBe(true);
-  expect(existsSync(join(f.externalRuntime, "bin", "podman"))).toBe(true);
 });
 
-test.each(["live-target", "dangling-target"] as const)(
-  "purge removes runtime/ with symlinked storage (%s) without touching external storage or running unshare",
-  async (scenario) => {
-    using f = fixture({ populateStorage: false });
-    const externalStorage = join(f.root, "external-storage");
-    if (scenario === "live-target") {
-      mkdirSync(externalStorage, { recursive: true });
-      writeFileSync(join(externalStorage, "storage.lock"), "external-lock");
-    }
-    symlinkSync(externalStorage, join(f.runtimeDir, "storage"));
+test("purge refuses a non-dangling storage/ symlink with link and target intact and no unshare", async () => {
+  using f = fixture({ populateStorage: false });
+  const relocatedStorage = join(f.root, "data", "relocated-storage");
+  mkdirSync(relocatedStorage, { recursive: true });
+  writeFileSync(join(relocatedStorage, "storage.lock"), "relocated-lock");
+  symlinkSync(relocatedStorage, join(f.runtimeDir, "storage"));
 
-    let prepared = 0;
-    let spawned = false;
-    await defaultRemoveRuntimeDir(f.runtimeDir, {
-      resolvePrivateRuntimeDir: async () => undefined,
-      preparePrivateRuntimeDir: async () => {
-        prepared += 1;
-        return f.privateDir;
-      },
-      terminate: async () => undefined,
-      unshareRm: async () => {
-        spawned = true;
-      },
-      terminatePause: async () => {
-        throw new Error("no private runtime dir should be terminated when none was prepared");
-      },
-    });
-    expect(prepared).toBe(0);
-    expect(spawned).toBe(false);
-    expect(lstatExists(f.runtimeDir)).toBe(false);
-    if (scenario === "live-target") {
-      expect(existsSync(externalStorage)).toBe(true);
-      expect(existsSync(join(externalStorage, "storage.lock"))).toBe(true);
-    }
-  },
-);
+  let prepared = 0;
+  let spawned = false;
+  const error = await defaultRemoveRuntimeDir(f.runtimeDir, {
+    resolvePrivateRuntimeDir: async () => undefined,
+    preparePrivateRuntimeDir: async () => {
+      prepared += 1;
+      return f.privateDir;
+    },
+    terminate: async () => undefined,
+    unshareRm: async () => {
+      spawned = true;
+    },
+    terminatePause: async () => {},
+  }).catch((cause: unknown) => cause);
+  expect(error).toBeInstanceOf(UninstallRelocatedStorageError);
+  expect(error).toMatchObject({
+    _tag: "UninstallRelocatedStorageError",
+    entry: "storage",
+    link: join(f.runtimeDir, "storage"),
+    target: relocatedStorage,
+  });
+  expect(prepared).toBe(0);
+  expect(spawned).toBe(false);
+  expect(lstatExists(f.runtimeDir)).toBe(true);
+  expect(lstatExists(join(f.runtimeDir, "storage"))).toBe(true);
+  expect(existsSync(join(relocatedStorage, "storage.lock"))).toBe(true);
+});
+
+test("purge removes runtime/ with a dangling storage symlink without running unshare", async () => {
+  using f = fixture({ populateStorage: false });
+  const missingStorage = join(f.root, "missing-external-storage");
+  symlinkSync(missingStorage, join(f.runtimeDir, "storage"));
+
+  let prepared = 0;
+  let spawned = false;
+  await defaultRemoveRuntimeDir(f.runtimeDir, {
+    resolvePrivateRuntimeDir: async () => undefined,
+    preparePrivateRuntimeDir: async () => {
+      prepared += 1;
+      return f.privateDir;
+    },
+    terminate: async () => undefined,
+    unshareRm: async () => {
+      spawned = true;
+    },
+    terminatePause: async () => {
+      throw new Error("no private runtime dir should be terminated when none was prepared");
+    },
+  });
+  expect(prepared).toBe(0);
+  expect(spawned).toBe(false);
+  expect(lstatExists(f.runtimeDir)).toBe(false);
+  expect(lstatExists(join(f.runtimeDir, "storage"))).toBe(false);
+});

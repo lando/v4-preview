@@ -893,6 +893,7 @@ const createRunCli = (
         stderr: result.stderr,
         exit: result.exitCode,
         durationMs,
+        ...(result.events.length === 0 ? {} : { events: [...result.events] }),
       });
       const enter = options?.enter;
       if (result.exitCode === 0 && enter !== undefined) {

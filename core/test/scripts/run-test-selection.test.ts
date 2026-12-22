@@ -221,6 +221,32 @@ test.each([
   }).toEqual({ owned: !live, left: false });
 });
 
+test("admits the live-test marker only for a selection that declares a live provider", async () => {
+  for (const item of [
+    { liveProvider: true, inherited: undefined, seen: "1" },
+    { liveProvider: false, inherited: "1", seen: "unset" },
+  ] as const) {
+    await using fixture = await createTestSelectionFixture();
+    await fixture.put(
+      "pkg/test/admission.test.ts",
+      `import { test } from "bun:test";
+      test("marker", () => { console.log("MARKER=" + (process.env.LANDO_TEST_LIVE ?? "unset")); });`,
+    );
+    const selection: TestSelection = {
+      id: "admission",
+      paths: ["pkg/test/admission.test.ts"],
+      jobs: [],
+      needs: "Fixture prerequisite",
+      liveProvider: item.liveProvider,
+    };
+    const env: Record<string, string | undefined> = { ...process.env };
+    env.LANDO_TEST_LIVE = item.inherited;
+    const { code, output } = await runCapturedSelection(fixture.root, selection, env);
+    expect(code, output).toBe(0);
+    expect(output).toContain(`MARKER=${item.seen}`);
+  }
+});
+
 test("matches file, tree, and glob selectors without substring expansion", () => {
   expect(selectionMatches({ id: "tree", paths: ["pkg/test/"] }, "pkg/test/nested/a.test.ts")).toBe(true);
   expect(selectionMatches({ id: "tree", paths: ["pkg/test/"] }, "other/pkg/test/a.test.ts")).toBe(false);

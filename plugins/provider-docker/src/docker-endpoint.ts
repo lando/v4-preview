@@ -1,5 +1,6 @@
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
+import type { DockerTransport } from "@lando/container-runtime/docker/api-client";
 import {
   DOCKER_TLS_FILES,
   type DockerTlsMaterial,
@@ -21,16 +22,11 @@ export type DockerEndpointSource =
   | { readonly kind: "context"; readonly name: string }
   | { readonly kind: "default" };
 
-/**
- * How a client reaches the engine; a TLS endpoint always carries the material it needs. `plain`
- * means no client certificate material: an `https://` host still connects over TLS, unauthenticated.
- */
-export type DockerTransport =
-  | { readonly kind: "plain" }
-  | { readonly kind: "tls"; readonly material: DockerTlsMaterial };
+const SOCKET_TRANSPORT: DockerTransport = { kind: "socket" };
+const PLAIN_TRANSPORT: DockerTransport = { kind: "plain" };
+const SYSTEM_CA_TRANSPORT: DockerTransport = { kind: "system-ca" };
 
-export const PLAIN_DOCKER_TRANSPORT: DockerTransport = { kind: "plain" };
-
+/** The engine the provider talks to; the client connects exactly as `transport` says. */
 export interface DockerEndpoint {
   readonly host: string;
   readonly source: DockerEndpointSource;
@@ -152,11 +148,20 @@ const selectedContext = (configDir: string | undefined, env: Env): SelectedConte
 const schemeOf = (host: string): string | undefined =>
   /^([a-z][a-z0-9+.-]*):\/\//iu.exec(host)?.[1]?.toLowerCase();
 
-const isSocketHost = (host: string): boolean => schemeOf(host) === "unix" || schemeOf(host) === "npipe";
+const PIPE_PREFIX = "\\\\.\\pipe\\";
+
+const isSocketUrl = (host: string): boolean => schemeOf(host) === "unix" || schemeOf(host) === "npipe";
+
+/** A socket URL, or the bare socket path or named pipe the Docker CLI accepts in `DOCKER_HOST`. */
+const isSocketHost = (host: string): boolean =>
+  isSocketUrl(host) ||
+  (schemeOf(host) === undefined && (host.startsWith("/") || host.startsWith(PIPE_PREFIX)));
 
 const NETWORK_SCHEMES = new Set(["tcp", "http", "https"]);
 
-const PIPE_PREFIX = "\\\\.\\pipe\\";
+/** Without TLS variables a network scheme picks the transport: only `https://` uses TLS. */
+const transportForScheme = (host: string): DockerTransport =>
+  isSocketHost(host) ? SOCKET_TRANSPORT : schemeOf(host) === "https" ? SYSTEM_CA_TRANSPORT : PLAIN_TRANSPORT;
 
 /**
  * One spelling per socket, because the endpoint keys volume coordination: a path is `unix://<path>`,
@@ -209,7 +214,7 @@ const unsupportedContext = (
   });
 
 // Placeholders only: the endpoint can carry credentials.
-const contextUpdate = (name: string, skipVerify: boolean): string =>
+export const contextUpdate = (name: string, skipVerify: boolean): string =>
   `\`docker context update ${name} --docker "host=<endpoint>,ca=<ca.pem>,cert=<cert.pem>,key=<key.pem>${skipVerify ? ",skip-tls-verify=false" : ""}"\``;
 
 const contextSkipsTlsVerify = (context: SelectedContext): UnsupportedDockerEndpointError =>
@@ -249,7 +254,7 @@ const dockerHostTlsFiles = (source: HostSource, problem: string) =>
       "Set DOCKER_CERT_PATH to the directory with the engine's CA (ca.pem) and this client's certificate and key (cert.pem, key.pem), the files `docker --tlsverify` uses, then retry.",
   });
 
-const tlsTransport = (material: DockerTlsMaterial): DockerTransport => ({ kind: "tls", material });
+const tlsTransport = (material: DockerTlsMaterial): DockerTransport => ({ kind: "tls-material", material });
 
 /** Whether a context's TLS store holds TLS files; a store that cannot be inspected is a failure. */
 const contextUsesTlsFiles = (tlsDir: string): Result.Result<boolean, string> => {
@@ -282,8 +287,8 @@ const readContextEndpoint = (
     return Result.fail(unsupportedContext(context, "no-docker-endpoint"));
   }
   const source = { kind: "context", name: context.name } as const;
-  if (isSocketHost(host)) {
-    return Result.succeed({ host: canonicalHost(host), source, transport: PLAIN_DOCKER_TRANSPORT });
+  if (isSocketUrl(host)) {
+    return Result.succeed({ host: canonicalHost(host), source, transport: SOCKET_TRANSPORT });
   }
   const scheme = schemeOf(host);
   if (scheme === undefined || !NETWORK_SCHEMES.has(scheme)) {
@@ -296,7 +301,7 @@ const readContextEndpoint = (
   const storeHasFiles = contextUsesTlsFiles(tlsDir);
   if (Result.isFailure(storeHasFiles)) return Result.fail(contextTlsFiles(context, storeHasFiles.failure));
   if (scheme !== "https" && !storeHasFiles.success) {
-    return Result.succeed({ host: canonical, source, transport: PLAIN_DOCKER_TRANSPORT });
+    return Result.succeed({ host: canonical, source, transport: PLAIN_TRANSPORT });
   }
   return Result.match(readDockerTlsMaterial(tlsDir), {
     onSuccess: (material) => Result.succeed({ host: canonical, source, transport: tlsTransport(material) }),
@@ -308,19 +313,19 @@ const readContextEndpoint = (
  * The Docker CLI's TLS for a network `DOCKER_HOST` (`tcp://`, `http://`, `https://`): files from
  * `DOCKER_CERT_PATH`, else the config dir. The scheme never downgrades the request: `http://` with
  * `DOCKER_TLS_VERIFY` connects over verified TLS, and `https://` with `DOCKER_TLS` alone is refused
- * rather than connected unverified. An `https://` host with neither variable stays plain transport,
- * which the client still verifies against the system CA roots.
+ * rather than connected unverified. An `https://` host with neither variable is verified against
+ * the system CA roots.
  */
 const dockerHostTls = (
   platform: HostPlatform,
   env: Env,
   source: HostSource,
+  scheme: string,
 ): Result.Result<DockerTransport, UnsupportedDockerEndpointError> => {
   // The Docker CLI verifies whenever DOCKER_TLS_VERIFY is set, even to "0".
   if (!isSet(env.DOCKER_TLS_VERIFY)) {
-    return isSet(env.DOCKER_TLS)
-      ? Result.fail(dockerHostSkipsTlsVerify(source))
-      : Result.succeed(PLAIN_DOCKER_TRANSPORT);
+    if (isSet(env.DOCKER_TLS)) return Result.fail(dockerHostSkipsTlsVerify(source));
+    return Result.succeed(scheme === "https" ? SYSTEM_CA_TRANSPORT : PLAIN_TRANSPORT);
   }
   const certPath = env.DOCKER_CERT_PATH;
   const directory = isSet(certPath) ? certPath : dockerConfigDir(platform, env);
@@ -359,22 +364,22 @@ export const resolveDockerHost = (
   options: ResolveDockerHostOptions,
 ): Result.Result<DockerEndpoint, UnsupportedDockerEndpointError> => {
   const { env, platform } = options;
+  // Test overrides and platform sockets skip TLS policy.
   const resolved = (host: string, source: DockerEndpointSource) =>
-    Result.succeed({ host: canonicalHost(host), source, transport: PLAIN_DOCKER_TRANSPORT });
+    Result.succeed({ host: canonicalHost(host), source, transport: transportForScheme(host) });
   const fromHost = (
     host: string,
     source: HostSource,
   ): Result.Result<DockerEndpoint, UnsupportedDockerEndpointError> => {
     const scheme = schemeOf(host);
     if (scheme !== undefined && NETWORK_SCHEMES.has(scheme)) {
-      return Result.map(dockerHostTls(platform, env, source), (transport) => ({
+      return Result.map(dockerHostTls(platform, env, source, scheme), (transport) => ({
         host: canonicalHost(host),
         source,
         transport,
       }));
     }
-    if (scheme === undefined || isSocketHost(host)) return resolved(host, source);
-    return Result.fail(unsupportedHost(source, host));
+    return isSocketHost(host) ? resolved(host, source) : Result.fail(unsupportedHost(source, host));
   };
   if (options.dockerHost !== undefined) return fromHost(options.dockerHost, { kind: "option" });
   const family = hostPlatformFamily(platform);

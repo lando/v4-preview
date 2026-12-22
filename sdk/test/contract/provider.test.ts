@@ -5,7 +5,19 @@ import {
   ProviderUnavailableError,
   VolumeOperationError,
 } from "@lando/sdk/errors";
-import { AbsolutePath, AppId, LogSource, PortablePath, ProviderId, ServiceName } from "@lando/sdk/schema";
+import {
+  AbsolutePath,
+  AppId,
+  type EngineIdentity,
+  LogSource,
+  PortablePath,
+  ProviderId,
+  type ReclaimableStorageInventory,
+  type ReclaimableStorageItem,
+  type ReclaimableStorageItemOutcome,
+  type ReclaimableStorageRemoval,
+  ServiceName,
+} from "@lando/sdk/schema";
 import type { RuntimeProvider } from "@lando/sdk/services";
 import {
   ContractFailure,
@@ -41,6 +53,93 @@ const expectContractFailure = async (
   expect(reason.error).toBeInstanceOf(ContractFailure);
   expect(reason.error._tag).toBe("ContractFailure");
   expect(reason.error.assertion).toBe(assertion);
+};
+
+const contractReclaimEngine: EngineIdentity = {
+  fingerprint: "contract-reclaim-engine",
+  endpoint: "/contract/reclaim.sock",
+};
+
+const makeReclaimProvider = (options: {
+  readonly placement: "verified" | "unverified";
+  readonly seededItems?: ReadonlyArray<string>;
+  readonly ignoreFingerprint?: boolean;
+  readonly removalOutcome?: "removed" | "changed";
+  readonly deleteUnrequested?: boolean;
+  readonly unverifiedDeletes?: boolean;
+}) => {
+  const items = new Map<string, ReclaimableStorageItem>();
+  for (const id of options.seededItems ?? []) {
+    items.set(`anonymous-volume:${id}`, { kind: "anonymous-volume", id, name: id });
+  }
+  const base = makeTestRuntimeProvider();
+  const provider: typeof TestRuntimeProvider = {
+    ...base,
+    capabilities: { ...base.capabilities, privateStorageReclaim: true },
+    inspectReclaimableStorage: () =>
+      Effect.succeed(
+        (options.placement === "unverified"
+          ? {
+              placement: "unverified",
+              reason: "identity-unreadable",
+              detail: "Unverified reclaim contract fixture.",
+            }
+          : {
+              placement: "verified",
+              engine: contractReclaimEngine,
+              counts: { anonymousVolume: items.size, danglingImage: 0 },
+              reportOnlyVolumes: [],
+              items: [...items.values()],
+            }) satisfies ReclaimableStorageInventory,
+      ),
+    removeReclaimableStorage: (requested, expected) =>
+      Effect.sync((): ReclaimableStorageRemoval => {
+        if (options.placement === "unverified") {
+          if (options.unverifiedDeletes === true) {
+            return {
+              placement: "verified",
+              outcomes: requested.map((item) => ({
+                kind: item.kind,
+                id: item.id,
+                outcome: "removed",
+              })),
+            };
+          }
+          return {
+            placement: "unverified",
+            reason: "identity-unreadable",
+            detail: "Unverified reclaim contract fixture.",
+          };
+        }
+        if (!options.ignoreFingerprint && expected.fingerprint !== contractReclaimEngine.fingerprint) {
+          return {
+            placement: "unverified",
+            reason: "engine-changed",
+            detail: "The fixture engine fingerprint changed.",
+          };
+        }
+        if (options.deleteUnrequested === true && requested.length > 0) {
+          const requestedKeys = new Set(requested.map((item) => `${item.kind}:${item.id}`));
+          for (const key of items.keys()) if (!requestedKeys.has(key)) items.delete(key);
+        }
+        return {
+          placement: "verified",
+          outcomes: requested.map((item): ReclaimableStorageItemOutcome => {
+            const key = `${item.kind}:${item.id}`;
+            if (options.removalOutcome === "changed") {
+              return { kind: item.kind, id: item.id, outcome: "changed", reason: "forced" };
+            }
+            const exists = items.delete(key);
+            return {
+              kind: item.kind,
+              id: item.id,
+              outcome: exists ? "removed" : "absent",
+            };
+          }),
+        };
+      }),
+  };
+  return { provider, items };
 };
 
 describe("RuntimeProvider contract", () => {
@@ -1084,4 +1183,105 @@ describe("runProviderContractMatrix", () => {
     expect(reason.error).toBeInstanceOf(ContractFailure);
     expect(reason.error.assertion).toBe("supported matrix cell declares a factory");
   });
+});
+
+describe("RuntimeProvider private storage reclaim contract", () => {
+  test("proves approved item removal and non-approved survival for a verified fixture", async () => {
+    const fixture = makeReclaimProvider({
+      placement: "verified",
+      seededItems: ["approved-volume", "retained-volume"],
+    });
+    await expect(
+      Effect.runPromise(
+        runProviderContract(fixture.provider, undefined, { privateStorageReclaim: "verified" }),
+      ),
+    ).resolves.toBeUndefined();
+    expect([...fixture.items.keys()]).toEqual(["anonymous-volume:retained-volume"]);
+  });
+
+  test("accepts an unverified fixture that refuses removal", async () => {
+    const fixture = makeReclaimProvider({ placement: "unverified" });
+    await expect(
+      Effect.runPromise(
+        runProviderContract(fixture.provider, undefined, { privateStorageReclaim: "unverified" }),
+      ),
+    ).resolves.toBeUndefined();
+  });
+
+  test("requires the harness to declare the expected placement", async () => {
+    const fixture = makeReclaimProvider({
+      placement: "verified",
+      seededItems: ["approved-volume", "retained-volume"],
+    });
+    const failure = await Effect.runPromise(runProviderContract(fixture.provider).pipe(Effect.flip));
+    expect(failure).toBeInstanceOf(ContractFailure);
+    expect(failure.details).toEqual({});
+  });
+
+  const cases = [
+    {
+      name: "ignores the engine fingerprint on removal",
+      fixture: { placement: "verified", ignoreFingerprint: true },
+      expectedPlacement: "verified",
+      details: { placement: "verified", outcomes: [{ id: "approved-volume", outcome: "removed" }] },
+    },
+    {
+      name: "does not remove the approved item",
+      fixture: { placement: "verified", removalOutcome: "changed" },
+      expectedPlacement: "verified",
+      details: {
+        approved: { id: "approved-volume" },
+        removed: { outcomes: [{ id: "approved-volume", outcome: "changed" }] },
+      },
+    },
+    {
+      name: "removes a non-approved item too",
+      fixture: { placement: "verified", deleteUnrequested: true },
+      expectedPlacement: "verified",
+      details: { other: { id: "retained-volume" }, after: { items: [] } },
+    },
+    {
+      name: "lists no reclaimable items",
+      fixture: { placement: "verified", seededItems: [] },
+      expectedPlacement: "verified",
+      details: { placement: "verified", items: [] },
+    },
+    {
+      name: "lists only one reclaimable item",
+      fixture: { placement: "verified", seededItems: ["approved-volume"] },
+      expectedPlacement: "verified",
+      details: { placement: "verified", items: [{ id: "approved-volume" }] },
+    },
+    {
+      name: "reports the wrong placement",
+      fixture: { placement: "unverified" },
+      expectedPlacement: "verified",
+      details: { placement: "unverified", reason: "identity-unreadable" },
+    },
+    {
+      name: "removes items despite unverified placement",
+      fixture: { placement: "unverified", unverifiedDeletes: true },
+      expectedPlacement: "unverified",
+      details: {
+        placement: "verified",
+        outcomes: [{ id: "contract-unverified-volume", outcome: "removed" }],
+      },
+    },
+  ] as const;
+
+  for (const { name, fixture, expectedPlacement, details } of cases) {
+    test(`rejects a provider that ${name}`, async () => {
+      const { provider } = makeReclaimProvider({
+        seededItems: ["approved-volume", "retained-volume"],
+        ...fixture,
+      });
+      const failure = await Effect.runPromise(
+        runProviderContract(provider, undefined, { privateStorageReclaim: expectedPlacement }).pipe(
+          Effect.flip,
+        ),
+      );
+      expect(failure).toBeInstanceOf(ContractFailure);
+      expect(failure.details).toMatchObject(details);
+    });
+  }
 });

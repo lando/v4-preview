@@ -46,12 +46,14 @@ export const buildStateBucket = <A, I>(
 ): StateBucket<A> => {
   // The caller has already resolved and containment-checked this absolute path.
   const path = file as AbsolutePath;
-  const onCorrupt = spec.onCorrupt ?? "quarantine";
+  const strict = spec.root === "userCache" && spec.strict === true;
+  const onCorrupt = strict ? "fail" : (spec.onCorrupt ?? "quarantine");
+  const onVersionMismatch = strict ? "fail" : spec.onVersionMismatch;
+  const discardNewer = spec.root === "userCache" ? !strict : spec.onNewerVersion === "discard";
   const lockMode = spec.lock ?? "none";
   const fallback: A | null = spec.default ?? null;
   const schema = makeSchemaCodec(spec.schema);
   const codec = spec.codec;
-  const discardNewer = spec.root === "userCache" || spec.onNewerVersion === "discard";
   const newerError = (operation: string, storedVersion: number, writtenBy: string | undefined) =>
     newerStateVersionError({
       operation,
@@ -83,12 +85,23 @@ export const buildStateBucket = <A, I>(
     payload: unknown,
     fromVersion: number,
   ): Effect.Effect<A | null, StateStoreError> => {
-    const migrate = spec.onVersionMismatch;
-    if (migrate === undefined || migrate === "discard") {
+    if (onVersionMismatch === "fail") {
+      return Effect.fail(
+        new StateStoreError({
+          reason: "version",
+          operation: "get",
+          path: file,
+          storedVersion: fromVersion,
+          supportedVersion: spec.version,
+          remediation: `State envelope version ${fromVersion} is not supported at version ${spec.version}; leave the file in place and use a compatible Lando version.`,
+        }),
+      );
+    }
+    if (onVersionMismatch === undefined || onVersionMismatch === "discard") {
       return Effect.succeed(fallback);
     }
     return Effect.try({
-      try: () => migrate(payload, fromVersion),
+      try: () => onVersionMismatch(payload, fromVersion),
       catch: (cause) =>
         new StateStoreError({
           reason: "version",

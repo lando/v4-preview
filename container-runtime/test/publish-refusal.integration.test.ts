@@ -33,7 +33,10 @@ const observeRefusal = (input: {
     Effect.gen(function* () {
       const { socket, provider, hostPort } = input;
       const ctx = { providerId: provider, remediation: "Check the live container engine.", env: {} };
-      const api = provider === "podman" ? makePodmanApiClient(socket, ctx) : makeDockerApiClient(socket, ctx);
+      const api =
+        provider === "podman"
+          ? makePodmanApiClient(socket, ctx)
+          : makeDockerApiClient({ host: socket, transport: { kind: "socket" } }, ctx);
       const dialect = provider === "podman" ? libpodLifecycleDialect : dockerLifecycleDialect;
       const { request, stream } = api;
       if (request === undefined || stream === undefined) throw new TypeError("Missing engine API");

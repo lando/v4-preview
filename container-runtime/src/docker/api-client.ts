@@ -60,12 +60,33 @@ export interface DockerApiClient extends EngineApiClient {
 export type DockerHttpRequest = EngineHttpRequest;
 export type DockerHttpResponse = EngineHttpResponse;
 
+/**
+ * How a client reaches a Docker engine. The endpoint resolver decides it and the client never
+ * re-derives it from the host's scheme: a Unix socket or named pipe, unencrypted TCP, TLS verified
+ * against the system CA roots, or TLS verified against the endpoint's CA with a client certificate.
+ */
+export type DockerTransport =
+  | { readonly kind: "socket" }
+  | { readonly kind: "plain" }
+  | { readonly kind: "system-ca" }
+  | { readonly kind: "tls-material"; readonly material: DockerTlsMaterial };
+
+export type DockerTcpTransport = Exclude<DockerTransport, { readonly kind: "socket" }>;
+
+/** A resolved engine endpoint: `host` addresses the engine and `transport` decides how to connect. */
+export interface DockerClientEndpoint {
+  readonly host: string;
+  readonly transport: DockerTransport;
+}
+
 export interface DockerApiClientOptions {
   readonly spawn?: typeof Bun.spawn;
-  /** Invocation environment for API-version negotiation; TLS policy is resolved before construction. */
+  /** Invocation environment for API-version negotiation; the transport is resolved before construction. */
   readonly env?: Readonly<Record<string, string | undefined>>;
-  readonly tls?: DockerTlsMaterial;
 }
+
+const tlsMaterialOf = (transport: DockerTcpTransport): DockerTlsMaterial | undefined =>
+  transport.kind === "tls-material" ? transport.material : undefined;
 
 interface DockerPrefixSession {
   readonly endpointKey: string;
@@ -257,22 +278,22 @@ export const makeNamedPipeTransportClient = (
   });
 
 /**
- * TCP transport for a Docker engine. TLS is always verified: against `tls` material when given,
- * else the system CA roots for an `https://` base URL. No environment variable can turn
- * verification off; endpoint policy (which material, or refusal) is resolved before this client
- * is constructed.
+ * TCP transport for a Docker engine. The transport alone decides whether TLS is used, and TLS is
+ * always verified: against the endpoint's CA for `tls-material`, else the system CA roots. No
+ * environment variable can turn verification off; endpoint policy (which material, or refusal) is
+ * resolved before this client is constructed.
  */
 export const makeTcpTransportClient = (
   baseUrl: string,
+  transport: DockerTcpTransport,
   connect?: (target: ConnectionOptions) => Promise<SocketHttpConnection>,
   apiPrefix?: string,
-  tls?: DockerTlsMaterial,
 ) => {
   const parsed = new URL(baseUrl);
   if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
     throw new Error(`Docker TCP transport cannot connect to a ${parsed.protocol}// endpoint.`);
   }
-  const secure = tls !== undefined || parsed.protocol === "https:";
+  const tls = tlsMaterialOf(transport);
   const fromPath = parsed.pathname.replace(/\/+$/u, "");
   return makeSocketHttpClient({
     apiPrefix: apiPrefix ?? (fromPath === "" ? DOCKER_API_PREFIX : fromPath),
@@ -284,7 +305,7 @@ export const makeTcpTransportClient = (
       // URL keeps the brackets of an IPv6 literal, which a socket address must not have.
       const hostname = parsed.hostname.replace(/^\[(.*)\]$/u, "$1");
       const address = { host: hostname, port };
-      if (!secure) {
+      if (transport.kind === "plain") {
         if (connect !== undefined) return connect(address);
         const socket = createConnection(address);
         await connectSocket(socket, signal);
@@ -368,38 +389,6 @@ async function* streamUnixSocketRequest(
     },
   });
   yield* client.stream(request);
-}
-
-async function* streamHttpRequest(
-  baseUrl: string,
-  request: DockerHttpRequest,
-  ctx: ProviderErrorContext,
-  apiPrefix?: string,
-  tls?: DockerTlsMaterial,
-): AsyncGenerator<Uint8Array> {
-  const parsed = new URL(baseUrl);
-  if (parsed.protocol === "http:" || parsed.protocol === "https:") {
-    const client = makeTcpTransportClient(baseUrl, undefined, apiPrefix, tls);
-    yield* client.stream(request);
-    return;
-  }
-  if (request.stdin !== undefined) {
-    throw unavailable(ctx)(
-      "docker-api",
-      "Docker stream transport does not support interactive stdin for this Docker host URL.",
-      {
-        method: request.method,
-        path: request.path,
-        protocol: parsed.protocol,
-      },
-    );
-  }
-
-  throw unavailable(ctx)("docker-api", "Docker stream transport does not support this Docker host URL.", {
-    method: request.method,
-    path: request.path,
-    protocol: parsed.protocol,
-  });
 }
 
 const sendAndLearn = async (
@@ -582,21 +571,21 @@ export const makeNamedPipeDockerApiClient = (
 
 export const makeHttpDockerApiClient = (
   baseUrl: string,
+  transport: DockerTcpTransport,
   ctx: ProviderErrorContext,
   options?: DockerApiClientOptions,
 ): DockerApiClient => {
   const session = prefixSessionForHost(baseUrl, options);
-  const tls = options?.tls;
-  const clientFor = (prefix: string) => makeTcpTransportClient(baseUrl, undefined, prefix, tls);
+  const clientFor = (prefix: string) => makeTcpTransportClient(baseUrl, transport, undefined, prefix);
   const failure = (request: DockerHttpRequest, cause: unknown) =>
-    dockerTlsFailure(ctx, tls, request, cause) ?? dockerApiFailure(ctx)(request, cause);
+    dockerTlsFailure(ctx, tlsMaterialOf(transport), request, cause) ?? dockerApiFailure(ctx)(request, cause);
   return {
     stream: (input) =>
       engineByteStream(
         input,
         async function* (input) {
           const used = initialPrefix(session, ctx);
-          yield* streamHttpRequest(baseUrl, input, ctx, used.prefix, tls);
+          yield* clientFor(used.prefix).stream(input);
         },
         (cause) => failure(input, cause),
       ),
@@ -612,7 +601,9 @@ export const makeHttpDockerApiClient = (
         catch: (cause) => failure(input, cause),
       }),
     requestApiVersion: requestApiVersionFor(session),
-    info: Effect.suspend(() => fetchDockerInfo(makeHttpDockerApiClient(baseUrl, ctx, options).request, ctx)),
+    info: Effect.suspend(() =>
+      fetchDockerInfo(makeHttpDockerApiClient(baseUrl, transport, ctx, options).request, ctx),
+    ),
   };
 };
 
@@ -620,26 +611,33 @@ export const makeHttpDockerApiClient = (
  * The HTTP base URL a TCP Docker host is reached at. A `tcp://` host without a port gets the
  * Docker CLI's default, 2376 over TLS and 2375 without; `http://` and `https://` keep their own.
  */
-export const dockerApiBaseUrl = (dockerHost: string, tls: boolean): string => {
+export const dockerApiBaseUrl = (dockerHost: string, transport: DockerTcpTransport): string => {
   const base = dockerHttpBaseUrl(dockerHost);
   // `tcp://` is not a special scheme, so its URL keeps an explicit `:80` that `http://` would drop.
   if (!dockerHost.startsWith("tcp://") || URL.parse(dockerHost)?.port !== "") return base;
   const scheme = "http://".length;
   const authority = base.slice(scheme).search(/[/?#]/u);
   const end = authority === -1 ? base.length : scheme + authority;
-  return `${base.slice(0, end).replace(/:$/u, "")}:${tls ? 2376 : 2375}${base.slice(end)}`;
+  return `${base.slice(0, end).replace(/:$/u, "")}:${transport.kind === "plain" ? 2375 : 2376}${base.slice(end)}`;
 };
 
 export const makeDockerApiClient = (
-  dockerHost: string,
+  { host, transport }: DockerClientEndpoint,
   ctx: ProviderErrorContext,
   options?: DockerApiClientOptions,
 ): DockerApiClient => {
-  if (dockerHost.startsWith("npipe:"))
-    return makeNamedPipeDockerApiClient(normalizeNamedPipePath(dockerHost), ctx, options);
-  if (dockerHost.startsWith("unix://") || dockerHost.startsWith("/")) {
-    const socketPath = dockerHost.startsWith("unix://") ? dockerHost.slice("unix://".length) : dockerHost;
-    return makeUnixDockerApiClient(socketPath, ctx, options);
+  switch (transport.kind) {
+    case "socket":
+      return host.startsWith("npipe:")
+        ? makeNamedPipeDockerApiClient(normalizeNamedPipePath(host), ctx, options)
+        : makeUnixDockerApiClient(
+            host.startsWith("unix://") ? host.slice("unix://".length) : host,
+            ctx,
+            options,
+          );
+    case "plain":
+    case "system-ca":
+    case "tls-material":
+      return makeHttpDockerApiClient(dockerApiBaseUrl(host, transport), transport, ctx, options);
   }
-  return makeHttpDockerApiClient(dockerApiBaseUrl(dockerHost, options?.tls !== undefined), ctx, options);
 };

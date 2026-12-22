@@ -87,7 +87,7 @@ test.skipIf(socket === undefined)(
         });
       const redactor = standaloneSecretsRedactor({});
       const client = makeDockerApiClient(
-        endpoint,
+        { host: endpoint, transport: { kind: "socket" } },
         { providerId: "docker", remediation: "Start Docker.", env: {}, redactor },
         { env: {} },
       );

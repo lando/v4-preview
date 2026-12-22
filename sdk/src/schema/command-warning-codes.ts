@@ -236,6 +236,18 @@ export const COMMAND_WARNING_CODES = {
     context: { service: "Service left running.", dependencies: "Comma-separated stopped dependencies." },
     owner: "@lando/engine",
   },
+  LANDO_DOCKER_PLAINTEXT_ENDPOINT: {
+    summary:
+      "The Docker provider reaches its engine over unencrypted TCP at an address other than localhost or a loopback IP, so anyone who can reach that address controls the engine.",
+    remediation:
+      "Use a local socket, or connect with TLS: set DOCKER_TLS_VERIFY=1 and DOCKER_CERT_PATH, or select a Docker context that stores the engine's CA and a client certificate.",
+    context: {
+      endpoint: "Engine endpoint, without credentials or a proxy prefix.",
+      source: "What selected the endpoint: DOCKER_HOST, option, context, or a test socket variable.",
+      contextName: "Docker context name, when a context selected the endpoint.",
+    },
+    owner: "@lando/provider-docker",
+  },
   LANDO_DOTENV_NOT_WRITTEN: {
     summary:
       "A scratch or global app declares a dotenv file, but Lando writes service dotenv files only for user apps.",
@@ -867,6 +879,7 @@ type ContextVariants = {
     "kind" | "mutation" | "completed"
   >;
   LANDO_DATA_VOLUME_RECREATED: OptionalKeys<ContextFor<"LANDO_DATA_VOLUME_RECREATED">, "recordedEngine">;
+  LANDO_DOCKER_PLAINTEXT_ENDPOINT: OptionalKeys<ContextFor<"LANDO_DOCKER_PLAINTEXT_ENDPOINT">, "contextName">;
   LANDO_RECOVERY_SNAPSHOT_RETENTION_FAILED: OptionalKeys<
     ContextFor<"LANDO_RECOVERY_SNAPSHOT_RETENTION_FAILED">,
     "operation" | "recoverySnapshot"

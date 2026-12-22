@@ -131,6 +131,11 @@ export type ProviderPurgeHook = (input: {
   readonly buildStore: string;
   /** Claim ids the user explicitly waived; purge forgets their records and removes nothing there. */
   readonly forgetEngines?: readonly string[];
+  /**
+   * The verified VM this installation created is removed whole. Read and validate recorded
+   * ownership so unreadable records still block purge, but do not list or sweep resources inside it.
+   */
+  readonly skipLiveResources?: boolean;
 }) => Effect.Effect<ProviderPurgePreflight | undefined, ProviderUnavailableError | ProviderInternalError>;
 
 export interface RuntimeProviderContribution {

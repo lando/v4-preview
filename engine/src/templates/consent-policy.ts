@@ -98,13 +98,18 @@ export type TemplateConsentBinding = Pick<TemplateConsentScope, "source" | "targ
 
 type TemplateConsentRequest =
   | { readonly kind: "yes" | "trust" }
-  | { readonly kind: "review"; readonly accepted: boolean; readonly binding: TemplateConsentBinding };
+  | {
+      readonly kind: "review";
+      readonly accepted: boolean;
+      readonly remember: boolean;
+      readonly binding: TemplateConsentBinding;
+    };
 
 interface TemplateConsentOptions {
   readonly canPrompt?: boolean;
   readonly request?: TemplateConsentRequest;
-  /** Files-only receipt lookup; cannot confer host authority and applies only to pure files steps. */
-  readonly hasFilesOnlyReceipt?: (binding: TemplateConsentBinding) => boolean;
+  /** Core matched a saved source-trust receipt for this exact admitted source evidence. */
+  readonly hasFilesOnlyReceipt?: boolean;
   /** Previously granted full consent scopes supplied by a trusted caller. */
   readonly stored?: readonly TemplateConsentBinding[];
 }
@@ -112,11 +117,11 @@ interface TemplateConsentOptions {
 export type TemplateConsentDecision = { readonly trustReasons: readonly TemplateTrustReason[] } & (
   | {
       readonly kind: "allow";
-      readonly via: Extract<TemplateConsentVia, "exempt" | "stored" | "yes" | "trust-once">;
+      readonly via: Extract<TemplateConsentVia, "exempt" | "stored" | "yes" | "trust-once" | "review">;
     }
   | {
       readonly kind: "allow";
-      readonly via: Extract<TemplateConsentVia, "trust" | "review">;
+      readonly via: Extract<TemplateConsentVia, "trust">;
       readonly grant: TemplateConsentBinding;
     }
   | {
@@ -216,7 +221,9 @@ export function decideTemplateConsent(
     if (!Bun.deepEquals(request.binding, binding, true))
       return { kind: "deny", reason: "review-changed", trustReasons };
     if (!request.accepted) return { kind: "deny", reason: "declined", trustReasons };
-    return acceptedConsent({ kind: "allow", via: "review", grant: binding, trustReasons }, binding);
+    return request.remember
+      ? acceptedConsent({ kind: "allow", via: "trust", grant: binding, trustReasons }, binding)
+      : acceptedConsent({ kind: "allow", via: "review", trustReasons }, binding);
   }
 
   // Source exemptions cover the template itself. Authored host exposure still needs explicit consent.
@@ -229,10 +236,11 @@ export function decideTemplateConsent(
     return { kind: "allow", via: "exempt", trustReasons };
   }
   if (
+    hasFilesOnlyReceipt === true &&
+    trustReasons.length === 0 &&
     binding.hostExposures.length === 0 &&
     scope.actions.environments.length === 0 &&
-    scope.actions.steps.every(({ kind }) => kind === "files") &&
-    hasFilesOnlyReceipt?.(binding)
+    scope.actions.steps.every(({ kind }) => kind === "files")
   ) {
     return { kind: "allow", via: "stored", trustReasons };
   }
