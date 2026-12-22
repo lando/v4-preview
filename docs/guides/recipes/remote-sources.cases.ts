@@ -33,6 +33,13 @@ export const cases: readonly GuideCase[] = [
           expect(text.stdout).toContain(".lando.yml");
           expect(text.stdout).not.toContain("lando meta recipes validate");
         }
+
+        yield* Effect.promise(() => writeFile(join(context.testDir, ".lando.ts"), "export default {};\n"));
+        const both = yield* context.runCli([...command, ...json]);
+        expect(both.exitCode, both.stderr).toBe(0);
+        const [readiness, conflicts] = JSON.parse(both.stdout);
+        expect(readiness).toBe("conflict");
+        expect(conflicts.toSorted()).toEqual([".lando.ts", ".lando.yml"]);
       }),
   },
   {
