@@ -1,6 +1,7 @@
 import { mapFailures } from "@lando/sdk/command-result";
 import { ConfigTranslateError, Lando3UnsupportedRecipeError } from "@lando/sdk/errors";
 import { isPlainRecord, landofileLayerRank, mergeLandofiles } from "@lando/sdk/landofile";
+import { selectRecipeVariants } from "@lando/sdk/recipes";
 import type {
   ConfigTranslateDiagnostic,
   ConfigTranslateSourceId,
@@ -103,7 +104,19 @@ export const lowerRecipeViews = Effect.fnUntraced(function* (
           remediation: `Repair the bundled ${recipeId} decomposer to return an authoring mapping.`,
         }),
       );
-    const generated = { provenance: decomposed.provenance, fragment: decomposed.fragment };
+    const fragment = yield* Effect.fromResult(
+      selectRecipeVariants(decomposed.fragment, decomposed.provenance.options),
+    ).pipe(
+      mapFailures(
+        (message) =>
+          new ConfigTranslateError({
+            translator: "lando3",
+            message,
+            remediation: `Correct the bundled ${recipeId} recipe variant conditions.`,
+          }),
+      ),
+    );
+    const generated = { provenance: decomposed.provenance, fragment };
     memo.set(key, generated);
     return generated;
   });

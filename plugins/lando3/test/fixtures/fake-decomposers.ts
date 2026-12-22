@@ -64,12 +64,15 @@ export const fakeDecomposers = (nested = false, withEndpoint: boolean | "scalar"
                       services: {
                         appserver: {
                           image: "php:8.3",
-                          environment: {
-                            KEEP: "yes",
-                            ...(input.options.redis === true ? { REMOVE: "yes" } : {}),
-                          },
+                          environment: { KEEP: "yes" },
                         },
                       },
+                      variants: [
+                        {
+                          when: "{{ recipe.redis }}",
+                          config: { services: { appserver: { environment: { REMOVE: "yes" } } } },
+                        },
+                      ],
                     }
                   : {
                       services: {
