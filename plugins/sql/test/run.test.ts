@@ -1017,7 +1017,6 @@ describe("executeDbCommand", () => {
       expect(typeof command === "string" ? command : command.join(" ")).not.toContain("gunzip");
       expect(typeof command === "string" ? command : command.join(" ")).not.toContain("zstd");
     }
-    expect(transfer?.expectedDigest).toMatch(/^[a-f0-9]{64}$/u);
   });
 
   test("reports a failed count before requesting import confirmation", async () => {

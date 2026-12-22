@@ -2,13 +2,14 @@ import { randomUUID } from "node:crypto";
 import { chmod, mkdir, unlink } from "node:fs/promises";
 import { join } from "node:path";
 
-import { DataTransferError, safeFileIoError } from "@lando/sdk/errors";
+import { DataTransferError, type FileIoError, errnoCode, safeFileIoError } from "@lando/sdk/errors";
 import {
   type VerifiedStreamError,
   type VerifiedStreamResult,
+  mapVerifiedStreamFailures,
   persistVerifiedStream,
 } from "@lando/sdk/verified-stream";
-import type { PrivateFileAccess } from "@lando/state-store/private-file-access";
+import { type PrivateFileAccess, PrivateFileAccessError } from "@lando/state-store/private-file-access";
 import { Effect, type Scope, type Stream } from "effect";
 
 export type StagedStream = {
@@ -25,47 +26,71 @@ export type StageStreamInput<E, R> = {
   readonly expectedSizeBytes?: number;
 };
 
+const makePrivate = async (access: PrivateFileAccess, path: string): Promise<void> => {
+  await access.enforce(path);
+  await access.verify(path);
+};
+
+const stagingFailure = (location: "directory" | "file", cause: FileIoError, detail = "") =>
+  new DataTransferError({
+    operation: "stage",
+    toEndpoint: "hostPath",
+    message: `Failed to secure the transfer staging ${location}${detail}.`,
+    cause,
+    remediation: cause.remediation,
+  });
+
+/** An errno is the filesystem's own failure; without one, the access check could not prove the path private. */
+const privacyFailure = (location: "directory" | "file", path: string, cause: unknown) => {
+  if (errnoCode(cause) !== undefined) return stagingFailure(location, safeFileIoError("stage", path, cause));
+  return stagingFailure(
+    location,
+    safeFileIoError("stage", path, cause, "not-private"),
+    cause instanceof PrivateFileAccessError && cause.reason === "timeout"
+      ? ": the owner-only access check timed out"
+      : ": owner-only access could not be set or confirmed",
+  );
+};
+
+/** Creates a staging directory, or tightens an existing one, so only this user can reach it. */
+export const securePrivateStagingDirectory = Effect.fnUntraced(function* (
+  access: PrivateFileAccess,
+  path: string,
+) {
+  yield* Effect.tryPromise({
+    try: async () => {
+      await mkdir(path, { recursive: true, mode: 0o700 });
+      await chmod(path, 0o700);
+    },
+    catch: (cause) => stagingFailure("directory", safeFileIoError("stage", path, cause)),
+  });
+  yield* Effect.tryPromise({
+    try: () => makePrivate(access, path),
+    catch: (cause) => privacyFailure("directory", path, cause),
+  });
+});
+
 export const stageVerifiedStream = Effect.fnUntraced(function* <E, R>(
   input: StageStreamInput<E, R>,
 ): Effect.fn.Return<StagedStream, E | VerifiedStreamError | DataTransferError, Scope.Scope | R> {
-  const preparePrivateFile = async (path: string): Promise<void> => {
-    await input.privateFileAccess.enforce(path);
-    await input.privateFileAccess.verify(path);
-  };
-  yield* Effect.tryPromise({
-    try: async () => {
-      await mkdir(input.transferStagingDir, { recursive: true, mode: 0o700 });
-      await chmod(input.transferStagingDir, 0o700);
-    },
-    catch: (cause) => {
-      const failure = safeFileIoError("stage", input.transferStagingDir, cause);
-      return new DataTransferError({
-        operation: "stage",
-        message: "Failed to secure the transfer staging directory.",
-        cause: failure,
-        remediation: failure.remediation,
-      });
-    },
-  });
-  yield* Effect.tryPromise({
-    try: () => preparePrivateFile(input.transferStagingDir),
-    catch: (cause) =>
-      new DataTransferError({
-        operation: "stage",
-        message: "Failed to secure the transfer staging directory.",
-        cause,
-        remediation: "Check owner-only access to the transfer staging directory and retry.",
-      }),
-  });
+  yield* securePrivateStagingDirectory(input.privateFileAccess, input.transferStagingDir);
   const path = join(input.transferStagingDir, `.lando-stage-${input.prefix}-${randomUUID()}`);
   yield* Effect.addFinalizer(() => Effect.promise(() => unlink(path).catch(() => undefined)));
+  let refusedFile: DataTransferError | undefined;
   const verified = yield* persistVerifiedStream({
     body: input.body,
     destinationPath: path,
     mode: 0o600,
-    beforeWrite: preparePrivateFile,
+    beforeWrite: async (file) => {
+      try {
+        await makePrivate(input.privateFileAccess, file);
+      } catch (cause) {
+        refusedFile = privacyFailure("file", file, cause);
+        throw cause;
+      }
+    },
     ...(input.expectedSha256 === undefined ? {} : { expectedSha256: input.expectedSha256 }),
     ...(input.expectedSizeBytes === undefined ? {} : { expectedSizeBytes: input.expectedSizeBytes }),
-  });
+  }).pipe(mapVerifiedStreamFailures((error) => refusedFile ?? error));
   return { path, verified };
 });

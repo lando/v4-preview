@@ -68,3 +68,9 @@ test.each([
   const error = safeFileIoError(operation, "/host/file", { code: "EPERM" });
   expect(error.remediation).toContain(location);
 });
+
+test("an owner can report a path that is not private, which no errno describes", () => {
+  const error = safeFileIoError("stage", "/host/file", new Error("HOSTILE_MESSAGE"), "not-private");
+  expect(error).toMatchObject({ operation: "stage", reason: "not-private", path: "/host/file" });
+  expect(`${error.stack}\n${JSON.stringify(error)}`).not.toContain("HOSTILE_");
+});

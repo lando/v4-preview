@@ -22,7 +22,7 @@ lando db:import dump.sql.gz --yes
 lando db:import dump.sql.zst --yes
 ```
 
-`.gz` and `.zst` compress and decompress on the host process. The default export name stays `<service>.sql.gz` when you omit a path. Import trusts magic bytes, so a gzip or zstd dump still decompresses if the suffix is missing. A compressed server-database export stages the uncompressed dump beside the destination, so that directory needs write access and room for both files. Lando creates missing destination directories and removes its staging files when the export finishes or fails. Compressed imports stage in Lando's cache directory instead. Credentials stay in the service environment, not on argv.
+`.gz` and `.zst` compress and decompress on the host process. The default export name stays `<service>.sql.gz` when you omit a path. Import trusts magic bytes, so a gzip or zstd dump still decompresses if the suffix is missing. A compressed server-database export stages the uncompressed dump beside the destination, so that directory needs write access and room for both files. Lando creates missing destination directories and removes its staging files when the export finishes or fails. When `db:import` or `db:seed` loads a dump into a server database, compressed or not, Lando first writes one private, uncompressed copy to its cache directory. That disk needs room for the uncompressed dump, and Lando removes the copy when the command finishes or fails. [Find where Lando keeps files](../config/global-config.mdx#find-where-lando-keeps-files) lists the cache directory for your platform. Credentials stay in the service environment, not on argv.
 
 ## Export or import a dump
 
@@ -70,7 +70,7 @@ Import it with `lando db:import`, or seed with `lando db:seed`, like any other d
 - **Replication statements.** A dump from a server that uses GTIDs starts with `SET @@SESSION.SQL_LOG_BIN= 0;` and `SET @@GLOBAL.GTID_PURGED=...;`. Both need administrator rights, MariaDB has no `GTID_PURGED`, and a local database doesn't replicate, so Lando removes them.
 - **The MariaDB sandbox line.** Since MariaDB 10.5.25, 10.6.18, 10.11.8, 11.0.6, 11.1.5, 11.2.4, and 11.4.2, `mariadb-dump` starts every dump with `/*!999999\- enable the sandbox mode */`, and later releases write `/*M!999999\- enable the sandbox mode */`. A MySQL client stops at the first form with `ERROR at line 1: Unknown command '\-'`, and a MariaDB client older than those releases, such as the one in a `mariadb:10.4` image, stops at either. Lando removes the line and restricts the client itself, as described below.
 
-Lando only looks at the start of each line, where the dump tools write these statements, so the same text inside your data or a view's query stays as it is. Your dump file never changes. A plain `.sql` file that needs none of these changes is read in place; one that does is staged in Lando's cache directory, like a compressed import. The result says what changed: `lando db:import` prints a note for each kind, and `--format=json` lists them under `dumpAdjustments` with a count for each.
+Lando only looks at the start of each line, where the dump tools write these statements, so the same text inside your data or a view's query stays as it is. Your dump file never changes. The result says what changed: `lando db:import` prints a note for each kind, and `--format=json` lists them under `dumpAdjustments` with a count for each.
 
 The import client also refuses client commands, the instructions such as `\!` (run a shell command) and `source` (read a file) that the client carries out itself instead of sending them to the server. A dump that contains one stops with an error before Lando runs anything it asks for. MariaDB clients run with `--sandbox`, and MySQL clients with `--commands=OFF` and `--system-command=OFF`. A client too old for one of these options prints an unknown-option warning and runs the dump without that restriction. Piping a dump straight into the client, as in `lando mysql < dump.sql`, hands it over byte for byte and skips all of this.
 
@@ -104,7 +104,7 @@ To import from stdin, pass `-` and `--yes`. Lando can't ask for confirmation bec
 lando db:import - --yes < dump.sql
 ```
 
-Lando saves stdin to a private file in its cache directory, decompressing gzip or zstd input as it goes, then imports it exactly like a dump file: the same checks run, a recovery snapshot is taken first, and failures report the same errors. That disk needs room for the uncompressed dump; the file is removed when the import finishes. A compressed dump file is staged the same way. [Find where Lando keeps files](../config/global-config.mdx#find-where-lando-keeps-files) lists the cache directory for your platform. If the program feeding stdin dies partway, the dump it sent ends early, and the import fails before it changes anything; see [Export or import a dump](#export-or-import-a-dump). `lando db:seed - < dump.sql` reads stdin the same way and needs no `--yes`, because seed only fills a fresh, empty database.
+Lando saves stdin to a private file in its cache directory, decompressing gzip or zstd input as it goes, then imports it exactly like a dump file: the same checks run, a recovery snapshot is taken first, and failures report the same errors. If the program feeding stdin dies partway, the dump it sent ends early, and the import fails before it changes anything; see [Export or import a dump](#export-or-import-a-dump). `lando db:seed - < dump.sql` reads stdin the same way and needs no `--yes`, because seed only fills a fresh, empty database.
 
 `-` works only when you run the `lando` CLI yourself. An MCP tool call that passes `-` is rejected before the command runs, and event commands fail with `CommandStdioError`, because neither has a stdin or stdout to give the dump. Pass a file path there. Scripts and agents can find the dash form in `lando help db:export --format=json`, where the `file` argument carries `"stdio": "stdout"` (`"stdin"` for `db:import` and `db:seed`).
 
@@ -166,10 +166,13 @@ while staging and output files need a writable location.
 
 The reason distinguishes permissions (`permission-denied`), a read-only
 filesystem (`read-only`), exhausted storage (`no-space`), account quota
-(`quota-exceeded`), a missing path (`not-found`), and an invalid path
-(`invalid-path`). Storage includes filesystem space and available inodes. Other
+(`quota-exceeded`), a missing path (`not-found`), an invalid path
+(`invalid-path`), and a staging path that Lando couldn't limit to your account
+(`not-private`). Storage includes filesystem space and available inodes. Other
 I/O failures use `io` or `unknown`. Use the reported path and remediation to
-identify what needs to change.
+identify what needs to change. For a SQLite file, failing to create Lando's
+private working directory reports this same `stage` failure, while failing to
+save or read a recovery snapshot reports `SqlRecoveryUnavailableError`.
 
 `SqlDumpCompressionError` means the compression or decompression itself failed,
 such as corrupt gzip or zstd input. A staging-directory failure stops the export

@@ -185,6 +185,7 @@
     "DataMover": [
       "findOrphanedSnapshots:Effect.Effect<ReadonlyArray<VolumeSnapshotArtifact>,DataMoverError>",
       "listSnapshots:(filter:SnapshotFilter) => Effect.Effect<ReadonlyArray<SnapshotInfo>,DataMoverError>",
+      "prepareServiceTransfer:<E = never,R = never>(input:ServiceTransferInput<E,R>) => Effect.Effect<PreparedServiceTransfer,E|DataMoverError,Scope.Scope|R>",
       "pruneSnapshots:(policy:PrunePolicy) => Effect.Effect<ReadonlyArray<SnapshotId>,DataMoverError>",
       "read:(from:DataEndpoint) => Stream.Stream<Uint8Array,DataMoverError,Scope.Scope>",
       "removeOrphanedSnapshot:(artifact:VolumeSnapshotArtifact) => Effect.Effect<void,DataMoverError>",

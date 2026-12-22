@@ -10,8 +10,6 @@ export interface DumpAdjuster {
   readonly push: (chunk: Uint8Array) => ReadonlyArray<Uint8Array>;
   /** Ends the input; returns any bytes still held. */
   readonly end: () => ReadonlyArray<Uint8Array>;
-  /** Whether any rule has fired so far. */
-  readonly changed: () => boolean;
   /** Fired rules with nonzero counts, in sandbox-line, definer, replication order. */
   readonly adjustments: () => ReadonlyArray<DumpAdjustment>;
 }
@@ -192,7 +190,6 @@ export const makeMysqlDumpAdjuster = (): DumpAdjuster => {
       mode = "line-start";
       return output;
     },
-    changed: () => adjustmentKinds.some((kind) => counts[kind] > 0),
     adjustments: () =>
       adjustmentKinds.flatMap((kind) => (counts[kind] > 0 ? [{ kind, count: counts[kind] }] : [])),
   };

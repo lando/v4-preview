@@ -790,9 +790,9 @@ When host filesystem I/O causes a transfer to fail, `error._tag` is `DataTransfe
 
 | Field | What to use it for |
 | --- | --- |
-| `operation` | `read` identifies a source read, `stage` identifies staging-directory allocation, and `persist` identifies writing or publishing the transfer's destination file. |
+| `operation` | `read` identifies a source read, `stage` identifies creating a staging path or limiting it to your account, and `persist` identifies writing or publishing the transfer's destination file. |
 | `path` | The file or directory whose operation failed. |
-| `reason` | `permission-denied`, `read-only`, `no-space`, `quota-exceeded`, `not-found`, `invalid-path`, `io`, or `unknown`. |
+| `reason` | `permission-denied`, `read-only`, `no-space`, `quota-exceeded`, `not-found`, `invalid-path`, `not-private`, `io`, or `unknown`. |
 | `remediation` | The next action for that operation and reason. |
 
 Branch on the tags and these fields, rather than matching the human message.

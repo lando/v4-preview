@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { gzipSync } from "node:zlib";
 
+import { stageVerifiedStream } from "@lando/data-mover/staged-stream";
 import { DATABASE_FAMILY_DEFAULT_PORTS } from "@lando/sdk/database-creds";
 import { SnapshotNotFoundError, SqlRecoveryUnavailableError } from "@lando/sdk/errors";
 import type {
@@ -208,6 +209,28 @@ export const makeSqlTestDeps = (options: SqlTestOptions): SqlTestHarness => {
         }
         return { accelerated: true, sizeBytes: 12 };
       }),
+    // Stages like the real mover; delivery goes through `transfer`, so overriding that covers both.
+    prepareServiceTransfer(input) {
+      const { stagingDir, privateFileAccess } = this;
+      const transfer = (spec: DataTransferSpec) => this.transfer(spec);
+      return Effect.gen(function* () {
+        const { path, verified } = yield* stageVerifiedStream({
+          body: input.body,
+          transferStagingDir: stagingDir,
+          prefix: "service",
+          privateFileAccess,
+        });
+        return {
+          sizeBytes: verified.sizeBytes,
+          digest: verified.sha256,
+          deliver: transfer({
+            from: { _tag: "hostPath", path: AbsolutePath.make(path), trusted: true },
+            to: input.to,
+            ...(input.overwrite === undefined ? {} : { overwrite: input.overwrite }),
+          }),
+        };
+      });
+    },
     read: (from) => {
       reads.push(from);
       const payload = options.readPayload ?? new TextEncoder().encode("dump");
