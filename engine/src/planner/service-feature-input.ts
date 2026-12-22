@@ -21,7 +21,7 @@ export const loadServiceFeatures = Effect.fnUntraced(function* (
   input: {
     readonly baseDefaultIds: readonly string[];
     readonly featureRefs: readonly FeatureRef[];
-    readonly serviceTypeId?: string;
+    readonly serviceTypeId: string;
   },
 ) {
   const loadFeature = (id: string) => registry.loadServiceFeature(id, input.serviceTypeId);

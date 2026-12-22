@@ -124,8 +124,8 @@ test("invalidates cached engine strategy and global passthrough policy", async (
         const base = yield* PluginRegistry;
         return PluginRegistry.of({
           ...base,
-          loadServiceFeature: (id) =>
-            base.loadServiceFeature(id).pipe(
+          loadServiceFeature: (id, requestedBy) =>
+            base.loadServiceFeature(id, requestedBy).pipe(
               Effect.map((feature) => ({
                 ...feature,
                 apply: (ctx) =>

@@ -86,8 +86,8 @@ test.each([true, false])("retains service-feature init %s through the full plann
     PluginRegistry,
     Effect.map(PluginRegistry, (original) => ({
       ...original,
-      loadServiceFeature: (id: string) =>
-        original.loadServiceFeature(id).pipe(
+      loadServiceFeature: (id, requestedBy) =>
+        original.loadServiceFeature(id, requestedBy).pipe(
           Effect.map((feature) => ({
             ...feature,
             apply: (ctx) => feature.apply(ctx).pipe(Effect.andThen(Effect.sync(() => ctx.setInit(init)))),

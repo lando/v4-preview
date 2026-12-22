@@ -123,6 +123,47 @@ If none of these supplies an artifact, planning fails before provider work with
 type, and contributing plugin when known. Set `image:` or Compose `build:` in the
 Landofile, or fix your type's requested features, then rerun `lando start`.
 
+### Contribute a service feature
+
+An app-local, linked, or installed plugin can contribute a service feature. In
+the plugin manifest, add the service type and feature IDs to `contributes`:
+
+```json
+{
+  "serviceTypes": ["acme-example"],
+  "serviceFeatures": ["acme.env"]
+}
+```
+
+Export the feature in a named `serviceFeatures` map from your plugin's entry
+module. Use the same ID in the manifest, map key, and definition:
+
+```ts
+import type { ServiceFeatureDefinition } from "@lando/sdk/services";
+import { Effect } from "effect";
+
+const feature: ServiceFeatureDefinition = {
+  id: "acme.env",
+  priority: 100,
+  apply: (ctx) => Effect.sync(() => ctx.addEnv("ACME_MODE", "demo")),
+};
+
+export const serviceFeatures = new Map([[feature.id, feature]]);
+```
+
+If your entry module calls `definePlugin`, pass it the same `serviceFeatures`
+map.
+
+In your service type's `resolve` method, request `{ id: "acme.env" }` in the
+returned `features` array. Keep any existing features your type uses. For example,
+the `lando` base can use `service-lando.lando` to supply the service's authored
+image before `lando start`.
+
+From an app that uses `type: acme-example`, run `lando info --create-config` and
+look for `ACME_MODE` in the service's environment. If Lando reports a missing
+or invalid contribution, check the manifest declaration and the matching map
+entry in the plugin named by the error.
+
 ### Limit a project-user default to your launcher
 
 If your launcher uses an account from a known image, declare the account in the

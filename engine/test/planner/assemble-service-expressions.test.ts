@@ -105,8 +105,10 @@ const plan = Effect.fnUntraced(
             const type = serviceTypes.get(id);
             return type === undefined ? registry.loadServiceType(id) : Effect.succeed(type);
           },
-          loadServiceFeature: (id) =>
-            id === credentialFeature.id ? Effect.succeed(credentialFeature) : registry.loadServiceFeature(id),
+          loadServiceFeature: (id, requestedBy) =>
+            id === credentialFeature.id
+              ? Effect.succeed(credentialFeature)
+              : registry.loadServiceFeature(id, requestedBy),
         }),
         fileSystem === undefined ? Layer.empty : Layer.succeed(FileSystem, fileSystem),
       ),

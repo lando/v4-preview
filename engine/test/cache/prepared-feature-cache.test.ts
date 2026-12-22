@@ -153,9 +153,9 @@ test("cache hits prepare declarations but skip apply and application-only decodi
     Effect.map(PluginRegistry, (base) =>
       PluginRegistry.of({
         ...base,
-        loadServiceFeature: (id) => {
+        loadServiceFeature: (id, requestedBy) => {
           calls.serviceLoads++;
-          return id === ssh.id ? Effect.succeed(ssh) : base.loadServiceFeature(id);
+          return id === ssh.id ? Effect.succeed(ssh) : base.loadServiceFeature(id, requestedBy);
         },
         loadAppFeature: (id) => {
           calls.appLoads++;

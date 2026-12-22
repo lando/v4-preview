@@ -294,8 +294,8 @@ test("declarations receive original feature config before planner-owned SSH subs
       PluginRegistry.of({
         ...base,
         loadServiceType: (id) => (id === type.id ? Effect.succeed(type) : base.loadServiceType(id)),
-        loadServiceFeature: (id) =>
-          id === feature.id ? Effect.succeed(feature) : base.loadServiceFeature(id),
+        loadServiceFeature: (id, requestedBy) =>
+          id === feature.id ? Effect.succeed(feature) : base.loadServiceFeature(id, requestedBy),
       }),
     ),
   ).pipe(Layer.provide(PluginRegistryLayer.layer));

@@ -49,7 +49,7 @@ test.each([false, true])(
           Effect.provideService(PluginRegistry, {
             ...registry,
             loadServiceType: () => Effect.succeed(type),
-            loadServiceFeature: (id) =>
+            loadServiceFeature: (id, requestedBy) =>
               id === "lando.ssh-agent"
                 ? Effect.succeed({
                     id,
@@ -58,7 +58,7 @@ test.each([false, true])(
                     validateEffective: () => Effect.succeed({ handledServiceFields: ["webroot"] }),
                     apply: () => Effect.void,
                   })
-                : registry.loadServiceFeature(id),
+                : registry.loadServiceFeature(id, requestedBy),
           }),
         );
       }).pipe(Effect.provide(PluginRegistryLayer.layer)),

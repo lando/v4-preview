@@ -179,7 +179,7 @@ test.each(["python:3.12", "ruby:3.3"])(
           Effect.provideService(PluginRegistry, {
             ...registry,
             loadServiceType: () => Effect.succeed(composed),
-            loadServiceFeature: (id) =>
+            loadServiceFeature: (id, requestedBy) =>
               id === "custom.root"
                 ? Effect.succeed({
                     id,
@@ -200,7 +200,7 @@ test.each(["python:3.12", "ruby:3.3"])(
                         ctx.addExtension("custom.root", { webroot: config.webroot });
                       }),
                   })
-                : registry.loadServiceFeature(id),
+                : registry.loadServiceFeature(id, requestedBy),
           }),
         );
       }).pipe(Effect.provide(PluginRegistryLayer.layer)),

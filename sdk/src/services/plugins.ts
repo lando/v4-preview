@@ -50,7 +50,7 @@ export class PluginRegistry extends Context.Service<
     ) => Effect.Effect<ServiceType, PluginLoadError | PluginManifestError | ServiceTypeCollisionError>;
     readonly loadServiceFeature: (
       id: string,
-      requestedBy?: string,
+      requestedBy: string,
     ) => Effect.Effect<ServiceFeatureDefinition, PluginLoadError | PluginManifestError>;
     readonly loadAppFeature: (
       id: string,

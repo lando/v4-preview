@@ -10,14 +10,14 @@
 
 import { PluginLoadError, PluginManifestError } from "@lando/sdk/errors";
 import type { LandoPluginModule } from "@lando/sdk/plugins";
-import type { PluginManifest } from "@lando/sdk/schema";
+import { type PluginManifest, ProviderCapabilities } from "@lando/sdk/schema";
 import type {
   AppFeatureDefinition,
   Logger,
   ServiceFeatureDefinition,
   ServiceType,
 } from "@lando/sdk/services";
-import { type Context, Effect } from "effect";
+import { type Context, Effect, Predicate, Result, Schema } from "effect";
 
 import { type ExternalPluginModule, loadInstalledPlugin } from "./installed-plugin-loader.ts";
 import { readInstalledPluginRegistry } from "./installed-registry.ts";
@@ -29,21 +29,9 @@ export interface DiscoveredPlugin {
   readonly source: PluginSourceKind;
   readonly manifest: PluginManifest;
   readonly module?: ExternalPluginModule | LandoPluginModule;
+  /** Why this selected plugin's entry failed to import; only its own contributions fail. */
+  readonly loadFailure?: PluginLoadError;
 }
-
-const hasStringId = (value: unknown): value is { readonly id: string } =>
-  typeof value === "object" && value !== null && "id" in value && typeof value.id === "string";
-
-const hasFinitePriority = (value: { readonly id: string }): boolean =>
-  "priority" in value && typeof value.priority === "number" && Number.isFinite(value.priority);
-
-const optionalFunction = (value: object, key: string): boolean =>
-  !(key in value) ||
-  (value as Record<string, unknown>)[key] === undefined ||
-  typeof (value as Record<string, unknown>)[key] === "function";
-
-const isAppFeature = (value: unknown): value is AppFeatureDefinition =>
-  hasStringId(value) && hasFinitePriority(value) && "apply" in value && typeof value.apply === "function";
 
 /**
  * An app feature must declare at least one of `activatedBy` or `selectors`.
@@ -66,62 +54,127 @@ export const ensureScopedAppFeature = (
         }),
       );
 
-/**
- * One contribution lookup for every kind: the module map entry registered
- * under `id`, accepted only when its own declared id matches that key, so a
- * plugin cannot register one contribution under another's name. First plugin
- * in discovery order wins, matching service-type and app-feature lookup.
- */
-const externalContribution = <T extends { readonly id: string }>(
-  plugin: DiscoveredPlugin,
-  kind: "appFeatures" | "serviceTypes" | "serviceFeatures",
-  id: string,
-  guard: (value: unknown) => value is T,
-): T | undefined => {
-  const contributions = plugin.module?.[kind];
-  if (!(contributions instanceof Map)) return undefined;
-  const contribution: unknown = contributions.get(id);
-  return guard(contribution) && contribution.id === id ? contribution : undefined;
+interface ContributionDefinitions {
+  readonly appFeatures: AppFeatureDefinition;
+  readonly serviceTypes: ServiceType;
+  readonly serviceFeatures: ServiceFeatureDefinition;
+}
+
+type ContributionKind = keyof ContributionDefinitions;
+type Requirement = readonly [field: string, accepts: (value: unknown) => boolean, expected: string];
+
+const optional =
+  (accepts: Requirement[1]): Requirement[1] =>
+  (value) =>
+    value === undefined || accepts(value);
+
+const isCapabilityList = (value: unknown): boolean =>
+  Array.isArray(value) &&
+  Array.from(value).every(
+    (key) => typeof key === "string" && Object.hasOwn(ProviderCapabilities.fields, key),
+  );
+
+const featureRequirements: readonly Requirement[] = [
+  ["priority", Number.isFinite, "a finite number"],
+  ["apply", Predicate.isFunction, "a function"],
+  ["schema", optional(Schema.isSchema), "an Effect schema"],
+  ["declareEndpoints", optional(Predicate.isFunction), "a function"],
+];
+
+const requirements: Readonly<Record<ContributionKind, readonly Requirement[]>> = {
+  serviceFeatures: [
+    ...featureRequirements,
+    ["validateEffective", optional(Predicate.isFunction), "a function"],
+    ["requires", optional(isCapabilityList), "an array of provider capability keys"],
+  ],
+  appFeatures: [
+    ...featureRequirements,
+    ["activatedBy", optional(Predicate.isObject), "an activation object"],
+    ["selectors", optional(Predicate.isObject), "a selector object"],
+    [
+      "requires",
+      optional(
+        (value) =>
+          Predicate.isObject(value) &&
+          (value.providerCapabilities === undefined || isCapabilityList(value.providerCapabilities)) &&
+          (value.globalServices === undefined ||
+            (Array.isArray(value.globalServices) &&
+              Array.from(value.globalServices).every(Predicate.isString))),
+      ),
+      "an object with provider capability keys or global service IDs",
+    ],
+  ],
+  serviceTypes: [
+    ["resolve", Predicate.isFunction, "a function"],
+    ["schema", Schema.isSchema, "an Effect schema"],
+    ["name", Predicate.isString, "a string"],
+    ["base", (value) => value === "lando" || value === "l337", '"lando" or "l337"'],
+    ["extends", optional(Predicate.isString), "a service type ID"],
+  ],
 };
 
-const findExternalContribution = <T extends { readonly id: string }>(
-  plugins: ReadonlyArray<DiscoveredPlugin>,
-  kind: "appFeatures" | "serviceTypes" | "serviceFeatures",
-  id: string,
-  guard: (value: unknown) => value is T,
-): T | undefined => {
-  for (const plugin of plugins) {
-    const contribution = externalContribution(plugin, kind, id, guard);
-    if (contribution !== undefined) return contribution;
+type Reject = (requirement: string, problem: string, repair: string) => false;
+
+const matchesContribution = <K extends ContributionKind>(
+  value: unknown,
+  { kind, id }: { readonly kind: K; readonly id: string },
+  reject: Reject,
+): value is ContributionDefinitions[K] => {
+  if (!Predicate.isObject(value))
+    return reject("definition", "it is not an object", "Export a definition object.");
+  if (value.id !== id) return reject("id", "its id does not match its export key", `Set its id to "${id}".`);
+  for (const [field, accepts, expected] of requirements[kind]) {
+    if (!accepts(value[field]))
+      return reject(field, `its ${field} is not ${expected}`, `Set ${field} to ${expected}.`);
   }
-  return undefined;
+  if (kind === "appFeatures" && value.activatedBy === undefined && value.selectors === undefined) {
+    return reject("scope", "it would run on every service", "Declare activatedBy or selectors.");
+  }
+  return true;
 };
 
-export const externalAppFeature = (plugin: DiscoveredPlugin, id: string): AppFeatureDefinition | undefined =>
-  externalContribution(plugin, "appFeatures", id, isAppFeature);
-
-const isServiceType = (value: unknown): value is ServiceType =>
-  hasStringId(value) && "resolve" in value && typeof value.resolve === "function";
-
-export const findExternalServiceType = (
+// Later sources replace the same plugin name in place. Across distinct names,
+// the first valid contribution in that merged order wins.
+export const findExternalContribution = <K extends ContributionKind>(
   plugins: ReadonlyArray<DiscoveredPlugin>,
-  id: string,
-): ServiceType | undefined => findExternalContribution(plugins, "serviceTypes", id, isServiceType);
+  request: { readonly kind: K; readonly id: string },
+): Result.Result<ContributionDefinitions[K] | undefined, PluginLoadError> => {
+  const { kind, id } = request;
+  let failure: PluginLoadError | undefined;
+  for (const plugin of plugins) {
+    const declared = plugin.manifest.contributes?.[kind]?.some(
+      (ref) => (typeof ref === "string" ? ref : ref.id) === id,
+    );
+    const exports = plugin.module?.[kind];
+    const exported = exports instanceof Map && exports.has(id);
+    if (!declared && !exported) continue;
 
-const isServiceFeature = (value: unknown): value is ServiceFeatureDefinition =>
-  hasStringId(value) &&
-  hasFinitePriority(value) &&
-  "apply" in value &&
-  typeof value.apply === "function" &&
-  optionalFunction(value, "validateEffective") &&
-  optionalFunction(value, "declareEndpoints") &&
-  (!("requires" in value) || value.requires === undefined || Array.isArray(value.requires));
-
-export const findExternalServiceFeature = (
-  plugins: ReadonlyArray<DiscoveredPlugin>,
-  id: string,
-): ServiceFeatureDefinition | undefined =>
-  findExternalContribution(plugins, "serviceFeatures", id, isServiceFeature);
+    const reject: Reject = (requirement, problem, repair) => {
+      failure ??= new PluginLoadError({
+        pluginName: plugin.manifest.name,
+        message: `Plugin ${plugin.manifest.name} cannot register ${kind} contribution "${id}": ${problem}.`,
+        remediation: repair,
+        cause: { kind, id, requirement },
+      });
+      return false;
+    };
+    if (!declared) {
+      reject("manifest", "its manifest does not declare it", `Declare "${id}" under contributes.${kind}.`);
+    } else if (plugin.loadFailure !== undefined) {
+      failure ??= plugin.loadFailure;
+    } else if (!exported) {
+      reject(
+        "export",
+        "its entry module does not export it",
+        `Export "${id}" in the entry module's ${kind} map.`,
+      );
+    } else {
+      const value: unknown = exports.get(id);
+      if (matchesContribution(value, request, reject)) return Result.succeed(value);
+    }
+  }
+  return failure === undefined ? Result.succeed(undefined) : Result.fail(failure);
+};
 
 const warnPluginDiscoveryFailure = (
   logger: Context.Service.Shape<typeof Logger> | undefined,

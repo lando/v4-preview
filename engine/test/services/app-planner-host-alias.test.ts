@@ -49,8 +49,8 @@ const planWithFeature = (feature: ServiceFeatureDefinition) => {
         ...registry,
         loadServiceType: (id) =>
           id === serviceType.id ? Effect.succeed(serviceType) : registry.loadServiceType(id),
-        loadServiceFeature: (id) =>
-          id === feature.id ? Effect.succeed(feature) : registry.loadServiceFeature(id),
+        loadServiceFeature: (id, requestedBy) =>
+          id === feature.id ? Effect.succeed(feature) : registry.loadServiceFeature(id, requestedBy),
       }),
     );
   }).pipe(Effect.provide(PluginRegistryLayer.layer));

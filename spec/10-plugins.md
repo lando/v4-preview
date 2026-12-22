@@ -125,6 +125,8 @@ Command ids MUST be canonical and namespaced. Command descriptors carry no `name
 
 There are no legacy autoload directories; every contribution enters through the manifest.
 
+A discovered plugin's `serviceTypes`, `serviceFeatures`, and `appFeatures` entries MUST be declared under the matching manifest key and exported from the plugin's entry module in a map whose key equals the definition's `id`. Bundled contributions take precedence. Among discovered plugins, a later source replaces an earlier plugin of the same name in place, and the first valid contribution in the resulting order wins. When a requested id has no valid contribution but a plugin declares or exports it incorrectly, the failure MUST name the plugin, the contribution id, and what to repair. A malformed contribution that nothing requests MUST NOT fail planning.
+
 The bundled `@lando/schedule` plugin contributes the `schedule.compile` app feature (§6.2.2) and the `schedule:list` and `schedule:run` commands (§8.2.8). The feature is evaluated for every app that has services and creates companions only for services whose `schedule` is non-empty, so an app with no scheduled job receives no companion service from it. It contributes no build step to any service. It MUST NOT install or require a host scheduler or host daemon.
 
 Trusted command/tooling Effects may consume `ExecutionSessionService` through declared SDK requirements (§22), not core or private engine imports. Manifest and trust rules remain unchanged.

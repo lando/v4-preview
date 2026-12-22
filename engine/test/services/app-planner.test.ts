@@ -493,7 +493,7 @@ const customPluginRegistry = {
       }),
     );
   },
-  loadServiceFeature: (id: string) => {
+  loadServiceFeature: (id: string, requestedBy: string) => {
     const feature = [
       appMountOnlyServiceType.testFeature,
       socketOnlyServiceType.testFeature,
@@ -502,7 +502,7 @@ const customPluginRegistry = {
     return feature === undefined
       ? Effect.fail(
           new PluginLoadError({
-            message: `Service feature ${id} is not registered.`,
+            message: `Service feature ${id} requested by ${requestedBy} is not registered.`,
             pluginName: id,
             remediation: "Install or register the plugin, then retry.",
           }),
@@ -1202,8 +1202,10 @@ describe("AppPlannerLayer.layer", () => {
       };
       const registry = {
         ...customPluginRegistry,
-        loadServiceFeature: (id: string) =>
-          id === feature.id ? Effect.succeed(feature) : customPluginRegistry.loadServiceFeature(id),
+        loadServiceFeature: (id: string, requestedBy: string) =>
+          id === feature.id
+            ? Effect.succeed(feature)
+            : customPluginRegistry.loadServiceFeature(id, requestedBy),
       };
       const landofile = Schema.decodeUnknownSync(LandofileShape)({
         name: "feature-git-credentials",
@@ -1242,8 +1244,10 @@ describe("AppPlannerLayer.layer", () => {
       };
       const registry = {
         ...customPluginRegistry,
-        loadServiceFeature: (id: string) =>
-          id === feature.id ? Effect.succeed(feature) : customPluginRegistry.loadServiceFeature(id),
+        loadServiceFeature: (id: string, requestedBy: string) =>
+          id === feature.id
+            ? Effect.succeed(feature)
+            : customPluginRegistry.loadServiceFeature(id, requestedBy),
       };
       const landofile = Schema.decodeUnknownSync(LandofileShape)({
         name: "feature-build-user",
@@ -6375,10 +6379,10 @@ describe("Compose runtime knobs", () => {
 
   const knobInjectingRegistry = {
     ...registryWithServiceType(knobInjectingServiceType),
-    loadServiceFeature: (id: string) =>
+    loadServiceFeature: (id: string, requestedBy: string) =>
       id === knobInjectingServiceType.testFeature.id
         ? Effect.succeed(knobInjectingServiceType.testFeature)
-        : customPluginRegistry.loadServiceFeature(id),
+        : customPluginRegistry.loadServiceFeature(id, requestedBy),
   };
 
   const planInjectedExit = (providerCapabilities: ProviderCapabilities) =>

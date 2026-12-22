@@ -46,8 +46,10 @@ const plan = Effect.fnUntraced(function* (landofile: LoadScopedLandofile) {
     Layer.succeed(PluginRegistry, {
       ...registry,
       loadServiceType: () => Effect.succeed(serviceType),
-      loadServiceFeature: (id) =>
-        id === frameworkFeature.id ? Effect.succeed(frameworkFeature) : registry.loadServiceFeature(id),
+      loadServiceFeature: (id, requestedBy) =>
+        id === frameworkFeature.id
+          ? Effect.succeed(frameworkFeature)
+          : registry.loadServiceFeature(id, requestedBy),
     }),
   );
 }, Effect.provide(PluginRegistryLayer.layer));
