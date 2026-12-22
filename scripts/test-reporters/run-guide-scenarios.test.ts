@@ -392,13 +392,21 @@ test("an untimed member of a co-located group weighs the median, not zero", asyn
   }
 });
 
-// Minutes a leg spends outside the scenario step, provisioning the provider and tearing it down.
+// `setupMinutes` is what a leg spends outside the scenario step, provisioning the provider and tearing
+// it down. `slowdown` scales the recorded Linux x64 durations to the slowest platform in the matrix:
+// Linux arm64 took 1.27 times as long as x64 in CI run 51022130594.
 test.each([
-  { workflow: "ci.yml", job: "guide-e2e-linux-x64-runner", selection: "--smoke-e2e", setupMinutes: 4.5 },
-  { workflow: "nightly.yml", job: "guide-e2e", selection: "--e2e", setupMinutes: 6 },
+  {
+    workflow: "ci.yml",
+    job: "guide-e2e-linux-x64-runner",
+    selection: "--smoke-e2e",
+    setupMinutes: 4.5,
+    slowdown: 1,
+  },
+  { workflow: "nightly.yml", job: "guide-e2e", selection: "--e2e", setupMinutes: 6, slowdown: 1.3 },
 ])(
   "the committed timings split the $selection inventory into balanced $workflow legs under the job cap",
-  async ({ workflow, job: jobId, selection, setupMinutes }) => {
+  async ({ workflow, job: jobId, selection, setupMinutes, slowdown }) => {
     const repoRoot = join(import.meta.dir, "../..");
     const { jobs } = Schema.decodeUnknownSync(
       Schema.Struct({
@@ -439,7 +447,7 @@ test.each([
     );
     const median = medianTiming(inventory, timings);
     const minutes = legs.map(
-      (leg) => leg.reduce((total, file) => total + (timings.get(file) ?? median), 0) / 60_000,
+      (leg) => (leg.reduce((total, file) => total + (timings.get(file) ?? median), 0) * slowdown) / 60_000,
     );
 
     expect(legs.flat().sort()).toEqual(inventory);

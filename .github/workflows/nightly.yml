@@ -205,7 +205,7 @@ jobs:
       fail-fast: false
       matrix:
         platform: [linux-x64, linux-arm64]
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3, 4, 5]
         include:
           - platform: linux-x64
             runs-on: ubuntu-26.04
@@ -238,7 +238,7 @@ jobs:
         run: |
           ca_root="$("$LANDO_USER_DATA_ROOT/bin/mkcert" -CAROOT)"
           cat /etc/ssl/certs/ca-certificates.crt "$ca_root/rootCA.pem" > "$RUNNER_TEMP/guide-ca-bundle.pem"
-          CURL_CA_BUNDLE="$RUNNER_TEMP/guide-ca-bundle.pem" bun run scripts/test-reporters/run-guide-scenarios.ts --e2e --shard=${{ matrix.shard }}/4
+          CURL_CA_BUNDLE="$RUNNER_TEMP/guide-ca-bundle.pem" bun run scripts/test-reporters/run-guide-scenarios.ts --e2e --shard=${{ matrix.shard }}/5
         env:
           LANDO_GUIDE_E2E: "1"
           LANDO_GUIDE_SCENARIO_LIVE_OUTPUT: "1"
