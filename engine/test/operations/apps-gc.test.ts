@@ -31,6 +31,7 @@ import * as DiskStateStore from "@lando/state-store/service";
 import { Cause, Effect, Exit, Layer } from "effect";
 import { prepareAppsGc } from "../../src/operations/apps-gc.ts";
 import { TeardownProvider } from "../../src/providers/app-placement.ts";
+import { EngineRecords } from "../../src/providers/engine-records.ts";
 import {
   openArtifactBuildResults,
   recordArtifactBuildResult,
@@ -671,6 +672,35 @@ test.each([false, true])(
     }
   },
 );
+
+test("prune says why it kept a data-identity record it could not prove unused", async () => {
+  const f = fixture([]);
+  const root = at("gone").root;
+  const layer = Layer.merge(f.layer, DiskStateStore.layerAt(f.paths.roots));
+  const { recordAppDataIdentity } = await import("../../src/planner/data-identity.ts");
+  const unreadable = new ProviderUnavailableError({
+    providerId,
+    operation: "resource-ownership",
+    message: "Ownership inventory could not be read.",
+    remediation: "Repair the inventory and retry.",
+  });
+  const result = await Effect.runPromise(
+    Effect.gen(function* () {
+      yield* recordAppDataIdentity({ appRoot: root, ownerKey: appIdentityKey("owner", root) }, "gone");
+      return yield* (yield* prepareAppsGc({ volumes: true }, { prune: true })).prune;
+    }).pipe(
+      Effect.provideService(EngineRecords, {
+        groups: () => Effect.succeed(undefined),
+        forget: () => Effect.succeed([]),
+        observe: Effect.fail(unreadable),
+      }),
+      Effect.provide(layer),
+    ),
+  );
+  expect(result.roots).toMatchObject([
+    { root, outcome: "retained", reason: expect.stringContaining("Kept the data-identity record because") },
+  ]);
+});
 
 test.each([
   [false, false],

@@ -5,7 +5,7 @@ import { RuntimeProviderRegistry } from "@lando/sdk/services";
 import { Effect, Option } from "effect";
 import { clearAppDataIdentity } from "../planner/data-identity.ts";
 import { TeardownProvider } from "../providers/app-placement.ts";
-import { EngineRecords, unclassifiedRecordEvidence } from "../providers/engine-records.ts";
+import { EngineRecords, type RootRecordEvidence } from "../providers/engine-records.ts";
 import { runtimeOnline } from "../providers/runtime-observation.ts";
 
 export type DataIdentityClearEvidence = {
@@ -29,6 +29,20 @@ const unobservedProviderMayHoldData = Effect.fnUntraced(function* (
   );
 });
 
+/** Whether a provider's records place this root on an engine that was not observed. */
+const recordsNameUnobservedEngine = (evidence: RootRecordEvidence): boolean => {
+  switch (evidence.kind) {
+    case "observed":
+      return evidence.foreign.length > 0;
+    case "foreign":
+      return true;
+    case "unavailable":
+      return evidence.recorded.length > 0;
+    default:
+      return evidence satisfies never;
+  }
+};
+
 /** The native name of a user data volume this root owns, else undefined. */
 const ownedDataVolumeName = (volume: VolumeInfo, root: AbsolutePath): string | undefined =>
   (volume.identity?.ownerRoot ?? volume.labels?.["dev.lando.volume-owner"]) !== root ||
@@ -49,14 +63,15 @@ const remainingDataVolumesForRoot = Effect.fnUntraced(function* (root: AbsoluteP
     const snapshots = yield* registry.observeRuntime;
     if (snapshots.length === 0) names.add("unobserved:providers");
     for (const snapshot of snapshots) {
-      const placement = Option.isSome(records)
-        ? yield* records.value.observe.pipe(
-            Effect.flatMap((observed) => observed.placement(snapshot.providerId, root)),
-            Effect.catch(() => Effect.succeed(unclassifiedRecordEvidence)),
-          )
-        : undefined;
-      if (placement !== undefined && (placement.kind !== "observed" || placement.foreign.length > 0))
-        names.add(`unobserved:${snapshot.providerId}`);
+      if (Option.isSome(records)) {
+        const mayHoldData = yield* records.value.observe.pipe(
+          Effect.flatMap((observed) => observed.placement(snapshot.providerId, root)),
+          Effect.map(recordsNameUnobservedEngine),
+          // An unreadable classification is unknown evidence, so the record stays.
+          Effect.catch(() => Effect.succeed(true)),
+        );
+        if (mayHoldData) names.add(`unobserved:${snapshot.providerId}`);
+      }
       // Lando inventories every volume before creating it, so a provider whose runtime cannot be
       // observed holds this folder's data only if its ownership inventory still lists the folder.
       if (

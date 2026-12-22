@@ -304,10 +304,10 @@ const pruneAppsGc = Effect.fn("AppOperation.pruneAppsGc")(function* (
               (options.purgeCaches === true && leftovers.cacheVolumes.length > 0) ||
               leftovers.workerState ||
               ownershipOther.length > 0 ||
-              (options.volumes === true &&
-                (ownershipVolumes.length > 0 ||
-                  (leftovers.dataIdentity && options.providerId === undefined)));
-            if (!blocked) {
+              (options.volumes === true && ownershipVolumes.length > 0);
+            const identityUnproven =
+              leftovers.dataIdentity && options.volumes === true && options.providerId === undefined;
+            if (!blocked && !identityUnproven) {
               const kept = [
                 ...(leftovers.dataVolumes.length === 0
                   ? []
@@ -336,8 +336,9 @@ const pruneAppsGc = Effect.fn("AppOperation.pruneAppsGc")(function* (
             }
             return {
               outcome: "retained" as const,
-              reason:
-                "Requested cleanup is incomplete: containers, state, or volumes selected for deletion remain.",
+              reason: blocked
+                ? "Requested cleanup is incomplete: containers, state, or volumes selected for deletion remain."
+                : "Kept the data-identity record because Lando could not verify that no provider still holds data volumes for this folder. Start or reconnect the other providers that ran this app, then retry.",
             };
           }
           return {
