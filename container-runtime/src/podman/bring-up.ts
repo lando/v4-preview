@@ -1,6 +1,5 @@
 import { planRedactionValues } from "@lando/redaction/plan-values";
 import { redactProviderError } from "@lando/redaction/provider-error";
-import { createStandaloneRedactor } from "@lando/redaction/service";
 import {
   FailureRoleAnnotation,
   annotateFailureRole,
@@ -130,7 +129,13 @@ import {
 } from "../plan.ts";
 import { preparePrivateFileMounts } from "../private-file-mounts.ts";
 import { classifyPublishRefusal } from "../publish-refusal.ts";
-import { StartFailureLogRedactor, redactDetails, redactorFor, withApiReason } from "../redact.ts";
+import {
+  StartFailureLogRedactor,
+  redactDetails,
+  redactorFor,
+  standaloneSecretsRedactor,
+  withApiReason,
+} from "../redact.ts";
 import {
   type CreateUser,
   createNetworks,
@@ -1725,20 +1730,18 @@ const captureServiceLogTail = Effect.fnUntraced(
     const contract = service.dataVersion;
     const tail = startupFailureLogLookback(since === undefined ? "newest" : "incarnation");
     const container = exit?.containerId ?? containerName(plan, service);
+    const { ctx } = deps.options;
     const { wholeToken, publicValues } = planRedactionValues(plan);
     // A container kept from an earlier start can hold secrets this start never resolved. When they
     // cannot be read the capture fails, which omits the tail.
-    const own = createStandaloneRedactor("secrets", {
-      authoritativeTokens: yield* readContainerSecrets(
-        deps.api,
-        deps.options.ctx,
-        container,
-        new Set([...wholeToken, ...publicValues]),
-      ),
-      wholeTokenValues: wholeToken,
-    });
+    const authoritativeTokens = yield* readContainerSecrets(
+      deps.api,
+      ctx,
+      container,
+      new Set([...wholeToken, ...publicValues]),
+    );
     const collected = yield* Stream.runCollect(
-      containerConsoleLogs(deps.api, deps.options.ctx, container, service.name, {
+      containerConsoleLogs(deps.api, ctx, container, service.name, {
         follow: false,
         tail,
         sources: [],
@@ -1746,8 +1749,12 @@ const captureServiceLogTail = Effect.fnUntraced(
       }),
     );
     const provided = yield* Effect.serviceOption(StartFailureLogRedactor);
-    const operation = Option.isSome(provided) ? provided.value : deps.redactor;
-    const redactor = { redactString: (text: string) => operation.redactString(own.redactString(text)) };
+    const tokens = { authoritativeTokens, wholeTokenValues: wholeToken };
+    const redactor = Option.isSome(provided)
+      ? yield* provided.value(authoritativeTokens)
+      : ctx.redactorFor === undefined
+        ? standaloneSecretsRedactor(ctx.env, tokens)
+        : yield* ctx.redactorFor(tokens);
     // With `since`, display the same incarnation-filtered lines classification reads.
     const shown =
       startedAt === undefined

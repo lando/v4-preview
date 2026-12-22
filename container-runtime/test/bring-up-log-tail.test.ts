@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { redactProviderError } from "@lando/redaction/provider-error";
+import { RedactionService, createStandaloneRedactor, makeRedactionService } from "@lando/redaction/service";
 import { FailureRoleAnnotation, failureOutcomeFromCause } from "@lando/sdk/command-result";
 import { sha256Hex } from "@lando/sdk/digest";
 import { ProviderInternalError, ServiceStartError } from "@lando/sdk/errors";
@@ -22,7 +23,7 @@ import { TestClock } from "effect/testing";
 import type { EngineHttpRequest, PodmanApiClient } from "../src/engine-api.ts";
 import { containerOwnershipLabels } from "../src/native-ownership.ts";
 import { serviceContainerName } from "../src/plan.ts";
-import { StartFailureLogRedactor } from "../src/redact.ts";
+import { StartFailureLogRedactor, runtimeDiagnosticContext } from "../src/redact.ts";
 import { ownedNetworkInspection } from "./network-inspection-fixture.ts";
 import { installSupervisedExecFixture, supervisedExecFixtureOptions } from "./support/exec-supervision.ts";
 import { APPLY_REMEDIATION, bringUp } from "./support/service-creation.ts";
@@ -870,7 +871,9 @@ describe("bringUp start-failure log tail", () => {
 
     const error = await Effect.runPromise(
       bringUp(plan, { api, ctx, ...supervisedExecFixtureOptions(api) }).pipe(
-        Effect.provideService(StartFailureLogRedactor, createRedactor("secrets", { values: [secret] })),
+        Effect.provideService(StartFailureLogRedactor, () =>
+          Effect.succeed(createRedactor("secrets", { values: [secret] })),
+        ),
         Effect.flip,
       ),
     );
@@ -949,6 +952,91 @@ describe("bringUp start-failure log tail", () => {
     ).toEqual(["/app/web/[redacted]-core/x.php", "token [redacted]"]);
   });
 
+  // Each way the operation's own secrets reach the capture.
+  const operations: Readonly<
+    Record<string, (secret: string, plan: AppPlan, api: PodmanApiClient) => Effect.Effect<unknown, unknown>>
+  > = {
+    "supplied by the engine": (secret, plan, api) =>
+      bringUp(plan, { api, ctx, ...supervisedExecFixtureOptions(api) }).pipe(
+        Effect.provideService(StartFailureLogRedactor, (authoritativeTokens) =>
+          Effect.succeed(
+            createStandaloneRedactor("secrets", {
+              redactionTokens: [secret],
+              wholeTokenValues: ["drupal"],
+              authoritativeTokens,
+            }),
+          ),
+        ),
+      ),
+    "from the provider's environment": (secret, plan, api) =>
+      bringUp(plan, {
+        api,
+        ctx: { ...ctx, env: { OPERATION_TOKEN: secret } },
+        ...supervisedExecFixtureOptions(api),
+      }),
+    "registered in the provider's context": (secret, plan, api) =>
+      Effect.gen(function* () {
+        const redaction = makeRedactionService();
+        yield* redaction.registerValues([secret]);
+        const live = yield* runtimeDiagnosticContext(ctx).pipe(
+          Effect.provideService(RedactionService, redaction),
+        );
+        return yield* bringUp(plan, { api, ctx: live, ...supervisedExecFixtureOptions(api) });
+      }),
+  };
+  const signedUrl =
+    "https://deploy-user:hunter-pass@files.test/omega?X-Amz-Signature=abc123def456&part=omega-7731";
+
+  test.each(
+    Object.entries(operations).flatMap(([source, start]) =>
+      [
+        { holds: "a committed literal", operation: "alpha-drupal-omega-7731", own: "walnut-harp" },
+        {
+          holds: "a committed literal between delimiters",
+          operation: "alpha!drupal!omega-7731",
+          own: "walnut-harp",
+        },
+        { holds: "the container's secret", operation: "alpha-walnut-omega-7731", own: "walnut" },
+        { holds: "userinfo and a signed query", operation: signedUrl, own: "walnut-harp" },
+        { holds: "only part of the container's secret", operation: "walnut", own: "alpha-walnut-omega-7731" },
+      ].map((secrets) => ({ source, start, ...secrets })),
+    ),
+  )(
+    "no fragment is left of an operation secret $source that holds $holds",
+    async ({ start, operation, own }) => {
+      const plan = makeExecutableAppPlanFixture({
+        ...standalonePlan(),
+        services: { [webName]: servicePlan(webName, { environment: { API_TOKEN: "drupal" } }) },
+        committedLiteralDigests: [sha256Hex("drupal")],
+      });
+      const web = serviceContainerName(plan, "web");
+      const { api } = makeApi({
+        failedStarts: [web],
+        env: ["API_TOKEN=drupal", `SALUTE=${own}`],
+        extraLabels: { "dev.lando.redacted-env": '["SALUTE"]' },
+        logsFor: {
+          [web]: [
+            `first ${operation} end`,
+            `then ${own} end`,
+            "token drupal",
+            "/app/web/drupal-core/x.php",
+          ].map(rawConsole),
+        },
+      });
+
+      const error = expectServiceStartError(
+        await Effect.runPromise(start(operation, plan, api).pipe(Effect.flip)),
+      );
+
+      expect(error.logTail?.lines).toEqual([
+        "first [redacted] end",
+        "then [redacted] end",
+        "token [redacted]",
+        "/app/web/drupal-core/x.php",
+      ]);
+    },
+  );
+
   test("omits the tail when the container's secrets cannot be read", async () => {
     const plan = standalonePlan();
     const web = serviceContainerName(plan, "web");
@@ -994,7 +1082,7 @@ describe("bringUp start-failure log tail", () => {
 
     const exit = await Effect.runPromiseExit(
       bringUp(plan, { api, ctx, ...supervisedExecFixtureOptions(api) }).pipe(
-        Effect.provideService(StartFailureLogRedactor, redactor),
+        Effect.provideService(StartFailureLogRedactor, () => Effect.succeed(redactor)),
       ),
     );
     if (Exit.isSuccess(exit)) throw new Error("Expected start failure");
