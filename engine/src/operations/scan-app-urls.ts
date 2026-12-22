@@ -32,12 +32,17 @@ export const scanSelectedAppUrls = Effect.fnUntraced(function* <E>(input: ScanAp
     plan,
     input.services.filter((service) => service.parked !== true),
   );
+  const publishedOrigins = urls.flatMap(({ url, problem }) => {
+    const origin = problem === undefined ? URL.parse(url)?.origin : undefined;
+    return origin === undefined ? [] : [origin];
+  });
   const selected = input.select === undefined ? urls : yield* selectChecks(plan, urls, input.select);
   return yield* runPostStartScan({
     scanner: scanner.value,
     plan,
     events,
     urls: selected,
+    publishedOrigins,
     ...(input.treeId === undefined ? {} : { treeId: input.treeId }),
     observeListener: (service) =>
       observeTcpListener(service, (command) =>

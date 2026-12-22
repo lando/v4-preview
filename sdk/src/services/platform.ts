@@ -209,6 +209,8 @@ export class UrlScanner extends Context.Service<
           readonly url: string;
           readonly endpoint?: EndpointRef;
         }>;
+        /** Canonical URL origins the app publishes, regardless of which URLs are selected for probing. */
+        readonly publishedOrigins?: readonly string[];
         /** Observe completed attempts without affecting probe verdicts; detail is redacted and expected is final. */
         readonly onAttempt?: (attempt: ScanAttempt) => Effect.Effect<void>;
       },
