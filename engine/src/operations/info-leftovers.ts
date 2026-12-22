@@ -36,19 +36,30 @@ export const unnamedInfoLeftovers = (plan: AppPlanBase, provider: RuntimeProvide
     }),
   );
 
-export const observedStartedAt = (runtime: Pick<ServiceRuntimeInfo, "lastStartedAt">): string | undefined =>
-  runtime.lastStartedAt === undefined
-    ? undefined
-    : Option.getOrUndefined(Option.map(DateTime.make(runtime.lastStartedAt), DateTime.formatIso));
+/** What a container's own inspection reports about its run; a fact it does not report is omitted. */
+export const containerRunFacts = ({
+  stop,
+  restartCount,
+  lastStartedAt,
+}: ServiceRuntimeInfo): Pick<InfoAppService, "stop" | "restartCount" | "startedAt"> => {
+  const startedAt =
+    lastStartedAt === undefined
+      ? undefined
+      : Option.getOrUndefined(Option.map(DateTime.make(lastStartedAt), DateTime.formatIso));
+  return {
+    ...(stop === undefined ? {} : { stop }),
+    ...(restartCount === undefined ? {} : { restartCount }),
+    ...(startedAt === undefined ? {} : { startedAt }),
+  };
+};
 
 /** A row built from the container alone, for a leftover that no current configuration describes. */
 export const leftoverInfoRow = (
   runtime: OwnedContainer,
   serviceHealth: RuntimeProviderShape["capabilities"]["serviceHealth"],
   removedFromLandofile: boolean,
-): InfoAppService => {
-  const startedAt = observedStartedAt(runtime);
-  return ServiceInfoConsistent.make({
+): InfoAppService =>
+  ServiceInfoConsistent.make({
     app: String(runtime.app),
     service: String(runtime.service),
     api: 4,
@@ -71,8 +82,5 @@ export const leftoverInfoRow = (
         }),
     connections: [],
     routes: [],
-    ...(runtime.stop === undefined ? {} : { stop: runtime.stop }),
-    ...(runtime.restartCount === undefined ? {} : { restartCount: runtime.restartCount }),
-    ...(startedAt === undefined ? {} : { startedAt }),
+    ...containerRunFacts(runtime),
   });
-};

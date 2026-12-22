@@ -281,10 +281,11 @@ Known secrets and credential patterns are redacted before Lando picks and cuts l
     </Step>
   </Scenario>
 
-  <Scenario id="failed-scratch-logs" layer="e2e" timeout={180000} render={false} reason="Check that a kept scratch app whose only service exited still has its logs">
+  <Scenario id="failed-scratch-logs" layer="e2e" timeout={180000} render={false} reason="Check that a kept scratch app whose service exited before any start succeeded still has its logs">
     <Step name="read-failed-scratch">
       <UseFixture name="start-failure-tail" />
-      <Run command="lando scratch:start --fork --name failed-scratch-logs --keep-on-failure --detach --format=json" expectExit={1} />
+      <Run command={`lando app:config:set services.web '{type: compose, image: "docker.io/library/busybox:1.37", appMount: false, command: [sleep, "600"], depends_on: {worker: {condition: service_completed_successfully}}}' --type yaml`} />
+      <Verify command="lando scratch:start --fork --name failed-scratch-logs --keep-on-failure --detach --format=json" expectExit={1} expect={{ stdout: { regex: "\"dependencyExit\"" } }} />
       <Verify command="lando scratch:logs failed-scratch-logs" expect={{ stdout: { regex: "migration refused" } }} />
       <Verify command="lando scratch:logs failed-scratch-logs -s worker" expect={{ stdout: { regex: "migration refused" } }} />
     </Step>

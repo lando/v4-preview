@@ -66,7 +66,11 @@ export const listLeftovers = (
   provider.list({ app: owner.id, includeUnplanned: true, includeScratch: true }).pipe(
     Effect.map((observed) =>
       actionableContainers(owner, owner.services, observed)
-        .filter(({ service }) => !Object.hasOwn(owner.services, service))
+        .filter(
+          // A container that vanished between the listing and its inspection left nothing behind.
+          ({ service, publications }) =>
+            !Object.hasOwn(owner.services, service) && publications.status !== "missing",
+        )
         .sort((left, right) => left.service.localeCompare(right.service)),
     ),
   );

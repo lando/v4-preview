@@ -10,7 +10,7 @@ import { collectObservedConnections, collectPlanObservations } from "./connectio
 import { isSameInfoAppliedStateFailure, observeInfoAppliedState } from "./info-applied-state.ts";
 import { type InfoCreateConfigSource, projectCreateConfig } from "./info-create-config.ts";
 import { projectFileSyncInfo } from "./info-file-sync.ts";
-import { leftoverInfoRow, observedStartedAt } from "./info-leftovers.ts";
+import { containerRunFacts, leftoverInfoRow } from "./info-leftovers.ts";
 import { projectServiceObservation } from "./info-probes.ts";
 import { serviceInfoMetadata } from "./info-service-metadata.ts";
 import { projectServiceMounts } from "./info-storage.ts";
@@ -142,29 +142,21 @@ export const observeInfoForPlan = Effect.fn("AppOperation.infoForPlan")(function
     const mounts = plannedOnly ? undefined : projectServiceMounts(plan, service, observed.runtime);
     const appMount = serviceAppMount(service);
     const url = plannedOnly ? undefined : primaryRouteUrl(urlRoutes, row.name, row.routes);
-    const stop = plannedOnly ? undefined : observed.runtime.stop;
-    const hasObservedContainer = !plannedOnly && observed.runtime.status !== "absent";
-    const restartCount = hasObservedContainer ? observed.runtime.restartCount : undefined;
-    const startedAt = hasObservedContainer ? observedStartedAt(observed.runtime) : undefined;
+    const present = observed.runtime.status !== "absent";
+    // No record vouches for a service only the Landofile names, so its container's labels must.
+    const owned = present && (!plannedOnly || labelsProveOwner(plan, observed.runtime));
     return ServiceInfoConsistent.make({
       ...serviceInfoMetadata(plan, service, provider.capabilities),
       ...projectServiceObservation(service, observed, provider.capabilities.serviceHealth),
       ...(observed.runtime.parked === true ? { parked: true as const } : {}),
       ...(removedFromLandofile?.has(row.name) ? { removedFromLandofile: true as const } : {}),
-      ...(plannedOnly &&
-      observed.state === "stopped" &&
-      observed.runtime.status !== "absent" &&
-      !labelsProveOwner(plan, observed.runtime)
-        ? { status: "unknown" as const }
-        : {}),
+      ...(present && !owned ? { status: "unknown" as const } : {}),
       connections: plannedOnly ? [] : row.connections,
       routes: plannedOnly ? [] : row.routes,
       ...(url === undefined ? {} : { url }),
       ...(mounts === undefined ? {} : { mounts }),
       ...(appMount === undefined ? {} : { appMount }),
-      ...(stop === undefined ? {} : { stop }),
-      ...(restartCount === undefined ? {} : { restartCount }),
-      ...(startedAt === undefined ? {} : { startedAt }),
+      ...(owned ? containerRunFacts(observed.runtime) : {}),
       ...(createConfig === undefined
         ? {}
         : { createConfig: projectCreateConfig(createConfig, describingProvider, row.name) }),
@@ -174,9 +166,12 @@ export const observeInfoForPlan = Effect.fn("AppOperation.infoForPlan")(function
   const landofileOmits = options.plannedPolicy !== undefined && options.plannedPolicy !== null;
   const services = [
     ...plannedRows,
-    ...leftovers.map((leftover) =>
-      leftoverInfoRow(leftover, provider.capabilities.serviceHealth, landofileOmits),
-    ),
+    ...leftovers.map((leftover) => ({
+      ...leftoverInfoRow(leftover, provider.capabilities.serviceHealth, landofileOmits),
+      ...(createConfig === undefined
+        ? {}
+        : { createConfig: projectCreateConfig(createConfig, describingProvider, leftover.service) }),
+    })),
   ];
 
   const hostProxy =

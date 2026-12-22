@@ -13,6 +13,14 @@ import { withResolvedCwd } from "../../src/landofile/app-resolution.ts";
 import { infoApp } from "../../src/operations/info.ts";
 import { applied, container, leftoverHarness, strangers } from "./leftover-support.ts";
 
+const crash = {
+  imageIdentity: "sha256:worker-image",
+  restartCount: 3,
+  lastStartedAt: new Date("2026-12-21T10:00:00.000Z"),
+  stop: { signal: "SIGTERM", gracePeriodSeconds: 10 },
+};
+const crashed = container("worker", crash);
+
 const workerInfo = async (observed: ReturnType<typeof container>) => {
   const harness = leftoverHarness([], {
     inspect: ({ service }) =>
@@ -41,7 +49,19 @@ test.each([
   { whose: "another app root", stranger: { appRoot: AbsolutePath.make(`${applied.root}-other`) } },
   { whose: "another Lando data root", stranger: { dataRoot: "/lando-data/theirs" } },
 ])("info does not report the state of a stopped container from $whose", async ({ stranger }) => {
-  expect(await workerInfo(container("worker", stranger))).toMatchObject({ status: "unknown" });
+  const worker = await workerInfo(container("worker", { ...crash, ...stranger }));
+
+  expect(worker).toMatchObject({ status: "unknown" });
+  for (const field of ["stop", "restartCount", "startedAt"]) expect(worker).not.toHaveProperty(field);
+});
+
+test("info shows what the unrecorded container of a declared service reports about its run", async () => {
+  expect(await workerInfo(crashed)).toMatchObject({
+    status: "stopped",
+    stop: { signal: "SIGTERM", gracePeriodSeconds: 10 },
+    restartCount: 3,
+    startedAt: "2026-12-21T10:00:00.000Z",
+  });
 });
 
 const brokenLandofile = () => {
@@ -61,17 +81,11 @@ const brokenLandofile = () => {
   } as unknown as LandofileService["Service"]);
 };
 
-const crashed = container("worker", {
-  imageIdentity: "sha256:worker-image",
-  restartCount: 3,
-  lastStartedAt: new Date("2026-12-21T10:00:00.000Z"),
-  stop: { signal: "SIGTERM", gracePeriodSeconds: 10 },
-});
-
 const readInfo = async (
   options: {
     readonly services?: ReadonlyArray<string>;
     readonly broken?: boolean;
+    readonly createConfig?: boolean;
     readonly landofile?: AppPlan;
   },
   observed = [container("web", { status: "running" }), crashed, ...strangers],
@@ -83,11 +97,12 @@ const readInfo = async (
   const exit = await Effect.runPromiseExit(
     withResolvedCwd(
       applied.root,
-      infoApp(
-        options.services === undefined
+      infoApp({
+        ...(options.services === undefined
           ? {}
-          : { services: options.services.map((name) => ServiceName.make(name)) },
-      ),
+          : { services: options.services.map((name) => ServiceName.make(name)) }),
+        ...(options.createConfig === undefined ? {} : { createConfig: options.createConfig }),
+      }),
     ).pipe(
       Effect.provide(options.broken === true ? Layer.merge(harness.layer, brokenLandofile()) : harness.layer),
     ),
@@ -154,6 +169,24 @@ describe("info for a leftover the Landofile does not define", () => {
     ]);
 
     expect(services[1]).toMatchObject({ status: "running", health: { state: "unhealthy" } });
+  });
+
+  test("leaves out one that vanished before its inspection", async () => {
+    const { services } = await readInfo({}, [
+      container("web", { status: "running" }),
+      container("worker", { status: "running", publications: { status: "missing" } }),
+    ]);
+
+    expect(services.map(({ service }) => service)).toEqual(["web"]);
+  });
+
+  test.each([
+    { broken: false, reason: "removed-from-landofile" },
+    { broken: true, reason: "landofile-unavailable" },
+  ])("says why it has no create request (broken: $broken)", async ({ broken, reason }) => {
+    const { services } = await readInfo({ broken, createConfig: true });
+
+    expect(services[1]?.createConfig).toMatchObject({ status: "unavailable", reason });
   });
 
   test("lists containers once for the whole app and not at all when every name is known", async () => {
