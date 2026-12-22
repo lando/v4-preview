@@ -166,13 +166,12 @@ const pluginConflictNotice = (diagnostics: readonly { readonly message: string }
   ].join("\n");
 };
 
-const coldHelpStyle = (catalog: PluginCommandCatalog, selections: CliOutputSelection) => ({
-  style: shouldStyleHelp({
-    isTTY: catalog.context?.io.stdoutIsTTY === true,
-    colorMode: invocationColorMode(catalog.context),
+const helpIsStyled = (context: CliInvocationContext | undefined, selections: CliOutputSelection): boolean =>
+  shouldStyleHelp({
+    isTTY: context?.io.stdoutIsTTY === true,
+    colorMode: invocationColorMode(context),
     rendererMode: selections.rendererMode,
-  }),
-});
+  });
 
 export const printCommandHelp = (
   entry: BuiltInCommandEntry,
@@ -203,11 +202,7 @@ export const printCommandHelp = (
   }
   return emitResultLine(
     renderCommandHelp(entry.meta, names, {
-      styled: shouldStyleHelp({
-        isTTY: context.io.stdoutIsTTY === true,
-        colorMode: invocationColorMode(context),
-        rendererMode: selections.rendererMode,
-      }),
+      styled: helpIsStyled(context, selections),
       resolution: resolutionLine(resolution, { id: entry.id, source: "built-in" }),
     }),
     context,
@@ -270,14 +265,11 @@ export const printToolingHelp = (
   }
   return redactHelpText(
     renderToolingHelp(entry, {
-      styled: shouldStyleHelp({
-        isTTY: context.io.stdoutIsTTY === true,
-        colorMode: invocationColorMode(context),
-        rendererMode: selections.rendererMode,
-      }),
+      styled: true,
       names,
       resolution: resolutionLine(resolution, { id: entry.id, source: "tooling" }),
     }),
+    helpIsStyled(context, selections),
     context,
   ).then((text) => emitResultLine(text, context, selections.rendererMode));
 };
@@ -345,12 +337,9 @@ export const tryPluginCommandHelp = async (
         renderPluginOwnedCommandHelp(spec, {
           aliases,
           resolution: resolutionLine(reached, { id: row.id, source: "plugin" }),
-          styled: shouldStyleHelp({
-            isTTY: catalog.context?.io.stdoutIsTTY === true,
-            colorMode: invocationColorMode(catalog.context),
-            rendererMode: selections.rendererMode,
-          }),
+          styled: true,
         }),
+        helpIsStyled(catalog.context, selections),
         catalog.context,
       ),
       catalog.context,
@@ -371,12 +360,9 @@ export const printPluginTopicHelp = async (
   await emitResultLine(
     await redactHelpText(
       renderPluginTopicHelp(token, topic.description, pluginHelpRows(listing.rows), {
-        style: shouldStyleHelp({
-          isTTY: catalog.context?.io.stdoutIsTTY === true,
-          colorMode: invocationColorMode(catalog.context),
-          rendererMode: selections.rendererMode,
-        }),
+        style: true,
       }),
+      helpIsStyled(catalog.context, selections),
       catalog.context,
     ),
     catalog.context,
@@ -414,7 +400,7 @@ export const printAllHelp = async (
   await emitResultLine(
     await redactHelpText(
       renderColdAllHelp({
-        ...coldHelpStyle(catalog, selections),
+        style: true,
         thisAppRows: app ? thisAppHelpRows(view, plugins.rows) : [],
         pluginRows: pluginHelpRows(pluginRowsForView(plugins.rows, view, toolingMetadata)),
         ...(plugins.metadata.status === "unavailable"
@@ -426,6 +412,7 @@ export const printAllHelp = async (
             : {}),
         ...(view.policy === undefined ? {} : { aliasPolicy: view.policy }),
       }),
+      helpIsStyled(catalog.context, selections),
       catalog.context,
       toolingMetadata,
     ),
@@ -445,7 +432,7 @@ export const printTopicHelp = async (
   const { view } = result;
   await emitResultLine(
     renderColdTopicHelp(topic, {
-      ...coldHelpStyle(catalog, selections),
+      style: helpIsStyled(catalog.context, selections),
       ...(view.policy === undefined ? {} : { aliasPolicy: view.policy }),
     }),
     catalog.context,
@@ -465,11 +452,12 @@ export const printRootHelpPage = async (
   await emitResultLine(
     await redactHelpText(
       renderColdRootHelp(undefined, {
-        ...coldHelpStyle(catalog, selections),
+        style: true,
         thisAppRows: app ? thisAppHelpRows(view, plugins.rows) : [],
         ...(plugins.topics === undefined ? {} : { pluginTopics: plugins.topics }),
         ...(view.policy === undefined ? {} : { aliasPolicy: view.policy }),
       }),
+      helpIsStyled(catalog.context, selections),
       catalog.context,
       toolingMetadata,
     ),

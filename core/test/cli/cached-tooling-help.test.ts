@@ -37,6 +37,11 @@ const withCachedTasks = async (run: (root: string, cacheRoot: string) => Promise
           retired: { cmd: "echo must-not-run", disabled: true },
           removed: false,
           protected: { cmd: "help-token-secret", service: "help-token-secret" },
+          login: {
+            cmd: "echo",
+            description: "Log in with password=hunter2",
+            flags: { password: { description: "The account password." } },
+          },
           broken: { cmd: "echo", flags: { first: { alias: "q" }, second: { alias: "q" } } },
         },
       }),
@@ -170,6 +175,7 @@ test("internal and disabled tasks remain absent from cached listings", async () 
     expect(envelope.result.sections.thisApp).toEqual([
       expect.objectContaining({ canonicalId: "app:broken", typeable: "app:broken" }),
       expect.objectContaining({ canonicalId: "app:db:wait", typeable: "app:db:wait" }),
+      expect.objectContaining({ canonicalId: "app:login", typeable: "app:login" }),
       expect.objectContaining({ canonicalId: "app:protected", typeable: "app:protected" }),
     ]);
   });
@@ -232,6 +238,29 @@ test.each([{ format: [] }, { format: ["--format=json"] }])(
     });
   },
 );
+
+test.each([{ argv: ["help", "login"] }, { argv: ["help", "--all"] }])(
+  "redaction leaves $argv the same text and closed colors when decorated",
+  async ({ argv }) => {
+    await withCachedTasks(async (root, cacheRoot) => {
+      const plain = await invoke(root, cacheRoot, [...argv, "--color=never"]);
+      const styled = await invoke(root, cacheRoot, [...argv, "--color=always"]);
+      expect(plain.stdout).toContain("Log in with password=[redacted]");
+      expect(plain.stdout).not.toContain("\x1b");
+      expect(Bun.stripANSI(styled.stdout)).toBe(plain.stdout);
+      const [, ...runs] = styled.stdout.split("\x1b[").map((run) => run.startsWith("0m"));
+      expect(runs.length).toBeGreaterThan(0);
+      expect(runs).toEqual(runs.map((_, index) => index % 2 === 1));
+    });
+  },
+);
+
+test("help shows the value placeholder of a flag with a secret name", async () => {
+  await withCachedTasks(async (root, cacheRoot) => {
+    const result = await invoke(root, cacheRoot, ["help", "login"]);
+    expect(result.stdout).toContain("--password=<value> The account password.");
+  });
+});
 
 test.each(["retired", "removed"])("disabled declaration %s retains typed help refusal", async (name) => {
   // Given

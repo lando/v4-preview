@@ -28,14 +28,25 @@ export const helpRedactor = Effect.gen(function* () {
   return yield* service.forProfile("secrets", { sourceEnv: (yield* CliInvocation).env });
 }).pipe(Effect.provide(RedactionService.layer));
 
+// biome-ignore lint/suspicious/noControlCharactersInRegex: SGR sequences start with ESC.
+const SGR = /(\x1b\[[0-9;]*m)/u;
+
+/**
+ * Redact a decorated help page, dropping its decoration unless `styled`. Each styled run is redacted
+ * alone so a masked value cannot take the reset that ends it, and both forms mask the same text.
+ */
 export const redactHelpText = (
-  text: string,
+  decorated: string,
+  styled: boolean,
   context?: CliInvocationContext,
   metadata?: ToolingMetadataStatus,
 ): Promise<string> => {
   const effect = Effect.map(helpRedactor, (redactor) =>
     [
-      redactor.redactString(text),
+      decorated
+        .split(SGR)
+        .map((part, index) => (index % 2 === 0 ? redactor.redactString(part) : styled ? part : ""))
+        .join(""),
       ...(metadata === undefined ? [] : toolingMetadataNotice(metadata, redactor.redactString)),
     ].join("\n"),
   );

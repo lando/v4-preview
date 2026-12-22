@@ -322,8 +322,13 @@ test.each(states)("keeps built-ins available and reflects %s metadata in root he
     const cache = receipt.status === "fresh" ? receipt.payload : null;
     // When
     const catalog = buildHelpCatalog(commandView(cache, undefined), metadata);
-    const root = await redactHelpText(renderColdRootHelp(undefined, { style: false }), undefined, metadata);
-    const all = await redactHelpText(renderColdAllHelp({ style: false }), undefined, metadata);
+    const root = await redactHelpText(
+      renderColdRootHelp(undefined, { style: true }),
+      false,
+      undefined,
+      metadata,
+    );
+    const all = await redactHelpText(renderColdAllHelp({ style: true }), false, undefined, metadata);
     // Then
     expect(Schema.is(HelpCatalogResult)(catalog)).toBe(true);
     expect(catalog.all.some((row) => row.canonicalId === "app:start")).toBe(true);
@@ -407,7 +412,12 @@ test("root help lists the issues of every failure in an aggregate Landofile load
   });
   // When
   const catalog = buildHelpCatalog(null, metadata);
-  const root = await redactHelpText(renderColdRootHelp(undefined, { style: false }), undefined, metadata);
+  const root = await redactHelpText(
+    renderColdRootHelp(undefined, { style: true }),
+    false,
+    undefined,
+    metadata,
+  );
   // Then both nested issues reach the text notice and the machine catalog
   expect(Schema.is(HelpCatalogResult)(catalog)).toBe(true);
   expect(catalog.toolingMetadata).toMatchObject({
