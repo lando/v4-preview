@@ -18,7 +18,6 @@ import {
 } from "../src/dialect.ts";
 import { makeDockerApiClient } from "../src/docker/api-client.ts";
 import { buildContainerRemoveRequest } from "../src/engine-api.ts";
-import { pullImage } from "../src/image-pull.ts";
 import { serviceContainerName } from "../src/plan.ts";
 import { makePodmanApiClient } from "../src/podman/api-client.ts";
 import { bringUp } from "../src/podman/bring-up.ts";
@@ -143,13 +142,10 @@ for (const target of [
               ),
             );
             const fresh = changedCommand(["sh", "-c", "echo prepare-failed; exit 23"]);
-            yield* acquirePlanImages(fresh, (ref) =>
-              pullImage(api, ref, {
-                ctx,
-                dialect: target.kind === "lando" ? libpodPullDialect : dockerPullDialect,
-                policy: "missing",
-              }),
-            );
+            yield* acquirePlanImages(fresh, api, {
+              ctx,
+              dialect: target.kind === "lando" ? libpodPullDialect : dockerPullDialect,
+            });
             const failed = yield* Effect.result(bringUp(fresh, { api, ctx, dialect, ...helper }));
             expect(failed).toMatchObject({
               _tag: "Failure",

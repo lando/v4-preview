@@ -18,7 +18,6 @@ import {
   introspectProviderCapabilities,
   makePodmanApiClient,
   providerLandoCapabilitiesForPlatform,
-  pullImage,
 } from "@lando/provider-lando";
 import { CapabilityError } from "@lando/sdk/errors";
 import {
@@ -221,6 +220,7 @@ const runFixture = async (fixture: FixtureCase): Promise<void> => {
     plan = await Effect.runPromise(
       planWithCapabilities(landofile, capabilities).pipe(Effect.provide(plannerLayer)),
     );
+    await Effect.runPromise(acquirePlanImages(plan, api));
 
     for (const service of Object.values(plan.services)) {
       for (const mount of service.mounts) {
@@ -285,7 +285,6 @@ const runFixture = async (fixture: FixtureCase): Promise<void> => {
       }
     }
     const helperOptions = await Effect.runPromise(containerHelperTestOptions(api));
-    await Effect.runPromise(acquirePlanImages(plan, (ref) => pullImage(api, ref, { policy: "missing" })));
     await Effect.runPromise(bringUp(plan, { api, ...helperOptions }));
 
     const containerName = landoServiceContainerName(plan.slug, fixture.service);

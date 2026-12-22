@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { runHealthcheckProbe } from "@lando/container-runtime/healthcheck-probe";
+import { acquirePlanImages } from "@lando/container-runtime/testing/live-images";
 import { resolveLiveProviderSocket } from "@lando/engine/testing/live-provider-socket";
 import { bringDown, bringUp, exec, makePodmanApiClient } from "@lando/provider-lando";
 import {
@@ -153,7 +154,7 @@ describe("Mailpit cross-app capture — live integration", () => {
       const shopPlan = appPlan(senderSlug, senderService());
 
       try {
-        // Start the Mailpit test service.
+        await Effect.runPromise(acquirePlanImages(globalPlan, api));
         const mailpitApplied = await Effect.runPromise(bringUp(globalPlan, { api }));
         expect(mailpitApplied.changed).toBe(true);
 
@@ -181,6 +182,7 @@ describe("Mailpit cross-app capture — live integration", () => {
         );
         expect(ready.outcome).toBe("green");
 
+        await Effect.runPromise(acquirePlanImages(shopPlan, api));
         const shopApplied = await Effect.runPromise(bringUp(shopPlan, { api }));
         expect(shopApplied.changed).toBe(true);
 

@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { readFile } from "node:fs/promises";
 import { containerHelperTestOptions } from "@lando/container-runtime/testing/exec-supervision";
 import { acquirePlanImages } from "@lando/container-runtime/testing/live-images";
-import { bringUp, makePodmanApiClient, pullImage } from "@lando/provider-lando";
+import { bringUp, makePodmanApiClient } from "@lando/provider-lando";
 import { AbsolutePath, AppId, type AppPlan, ProviderId, type ServicePlan } from "@lando/sdk/schema";
 import { makeAppPlanFixture, makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { Effect } from "effect";
@@ -90,7 +90,7 @@ describe("provider-lando Compose runtime knobs (live)", () => {
 
       try {
         const helperOptions = await Effect.runPromise(containerHelperTestOptions(api));
-        await Effect.runPromise(acquirePlanImages(plan, (ref) => pullImage(api, ref, { policy: "missing" })));
+        await Effect.runPromise(acquirePlanImages(plan, api));
         await Effect.runPromise(bringUp(plan, { api, ...helperOptions }));
 
         const response = await Effect.runPromise(
@@ -136,7 +136,7 @@ describe("provider-lando Compose runtime knobs (live)", () => {
 
       try {
         const helperOptions = await Effect.runPromise(containerHelperTestOptions(api));
-        await Effect.runPromise(acquirePlanImages(plan, (ref) => pullImage(api, ref, { policy: "missing" })));
+        await Effect.runPromise(acquirePlanImages(plan, api));
         await Effect.runPromise(bringUp(plan, { api, ...helperOptions }));
 
         // Podman's own inspect reports the cap; its Docker-compatible inspect leaves it out.
@@ -167,9 +167,7 @@ describe("provider-lando Compose runtime knobs (live)", () => {
 
       try {
         const helperOptions = await Effect.runPromise(containerHelperTestOptions(api));
-        await Effect.runPromise(
-          acquirePlanImages(limitedPlan, (ref) => pullImage(api, ref, { policy: "missing" })),
-        );
+        await Effect.runPromise(acquirePlanImages(limitedPlan, api));
         await Effect.runPromise(bringUp(limitedPlan, { api, ...helperOptions }));
 
         const response = await Effect.runPromise(

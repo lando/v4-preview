@@ -1,10 +1,11 @@
 import { describe, expect, test } from "bun:test";
-import { AbsolutePath, ServiceName } from "@lando/sdk/schema";
+import { AbsolutePath, ServiceName, type ServicePlan } from "@lando/sdk/schema";
 import { makeServicePlanFixture } from "@lando/sdk/test";
-import { Effect } from "effect";
-import { acquirePlanImages, planImageRefs } from "./support/live-images.ts";
+import { Effect, Stream } from "effect";
+import type { EngineHttpApi } from "../src/engine-api.ts";
+import { acquirePlanImages } from "./support/live-images.ts";
 
-const plan = (artifacts: ReadonlyArray<{ kind: "ref"; ref: string } | { kind: "build" } | undefined>) => ({
+const plan = (artifacts: readonly ServicePlan["artifact"][]) => ({
   services: Object.fromEntries(
     artifacts.map((artifact, index) => {
       const name = ServiceName.make(`svc${index}`);
@@ -12,54 +13,72 @@ const plan = (artifacts: ReadonlyArray<{ kind: "ref"; ref: string } | { kind: "b
         name,
         makeServicePlanFixture({
           name,
-          ...(artifact === undefined
-            ? {}
-            : artifact.kind === "ref"
-              ? { artifact }
-              : {
-                  artifact: {
-                    kind: "build" as const,
-                    context: AbsolutePath.make("/tmp"),
-                  },
-                }),
+          ...(artifact === undefined ? {} : { artifact }),
         }),
       ];
     }),
   ),
 });
 
-describe("live plan image acquisition", () => {
-  test("collects distinct ref artifacts and skips built or missing artifacts", () => {
-    const subject = plan([
-      { kind: "ref", ref: "nginx:1.27" },
-      { kind: "ref", ref: "nginx:1.27" },
-      { kind: "build" },
-      undefined,
-      { kind: "ref", ref: "traefik:v3" },
-    ]);
-    expect(planImageRefs(subject)).toEqual(["nginx:1.27", "traefik:v3"]);
-  });
+const fakeEngine = (present: ReadonlyArray<string>) => {
+  const images = new Set(present);
+  const requests: string[] = [];
+  const api: EngineHttpApi = {
+    request: (request) => {
+      requests.push(`${request.method} ${request.path}`);
+      const ref = decodeURIComponent(request.path.split("/").at(-2) ?? "");
+      return Effect.succeed(
+        images.has(ref)
+          ? { status: 200, body: JSON.stringify({ RepoDigests: [`${ref}@sha256:test`] }) }
+          : { status: 404, body: "{}" },
+      );
+    },
+    stream: (request) => {
+      requests.push(`${request.method} ${request.path}`);
+      const reference = new URL(request.path, "http://engine").searchParams.get("reference");
+      if (reference !== null) images.add(reference);
+      return Stream.make(new TextEncoder().encode('{"status":"Pull complete"}\n'));
+    },
+  };
+  return { api, requests };
+};
 
-  test("pulls each distinct ref once, in plan order", async () => {
-    const pulled: string[] = [];
+describe("live plan image acquisition", () => {
+  test("inspects distinct refs in plan order and pulls only missing ones", async () => {
+    const { api, requests } = fakeEngine(["nginx:1.27"]);
     await Effect.runPromise(
       acquirePlanImages(
         plan([
           { kind: "ref", ref: "nginx:1.27" },
           { kind: "ref", ref: "nginx:1.27" },
           { kind: "ref", ref: "traefik:v3" },
+          { kind: "build", context: AbsolutePath.make("/tmp") },
+          { kind: "ref", ref: "lando-build-web", origin: "build" },
+          undefined,
         ]),
-        (ref) => Effect.sync(() => pulled.push(ref)),
+        api,
       ),
     );
-    expect(pulled).toEqual(["nginx:1.27", "traefik:v3"]);
+    expect(requests).toEqual([
+      "GET /libpod/images/nginx%3A1.27/json",
+      "GET /libpod/images/traefik%3Av3/json",
+      "POST /libpod/images/pull?reference=traefik%3Av3&pullProgress=true",
+      "GET /libpod/images/traefik%3Av3/json",
+    ]);
   });
 
-  test("a plan with no ref artifacts pulls nothing", async () => {
-    const pulled: string[] = [];
+  test("a plan with no registry artifacts touches no images", async () => {
+    const { api, requests } = fakeEngine([]);
     await Effect.runPromise(
-      acquirePlanImages(plan([{ kind: "build" }, undefined]), (ref) => Effect.sync(() => pulled.push(ref))),
+      acquirePlanImages(
+        plan([
+          { kind: "build", context: AbsolutePath.make("/tmp") },
+          { kind: "ref", ref: "lando-build-web", origin: "build" },
+          undefined,
+        ]),
+        api,
+      ),
     );
-    expect(pulled).toEqual([]);
+    expect(requests).toEqual([]);
   });
 });

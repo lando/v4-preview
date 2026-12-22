@@ -3,6 +3,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { resolveContainerHelper } from "@lando/container-runtime/container-helper/assets";
+import { acquirePlanImages } from "@lando/container-runtime/testing/live-images";
 import { runTooling } from "@lando/engine/operations/tooling";
 import * as LandoEventService from "@lando/engine/services/event-service";
 import * as ProviderExecToolingEngine from "@lando/engine/services/tooling-engine";
@@ -141,6 +142,7 @@ describe("go service type — live integration: minimal Go HTTP server + lando g
         );
 
         try {
+          await Effect.runPromise(acquirePlanImages(plan, api));
           const applied = await Effect.runPromise(bringUp(plan, { api }));
           expect(applied.changed).toBe(true);
 

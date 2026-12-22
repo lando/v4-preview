@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import { serviceContainerName } from "@lando/container-runtime/plan";
 import { acquirePlanImages } from "@lando/container-runtime/testing/live-images";
 import { makeTestStateStore } from "@lando/engine/testing/state-store";
-import { bringDown, bringUp, exec, logs, makePodmanApiClient, pullImage } from "@lando/provider-lando";
+import { bringDown, bringUp, exec, logs, makePodmanApiClient } from "@lando/provider-lando";
 import { type AppPlan, ServiceName } from "@lando/sdk/schema";
 import type { ExecResult } from "@lando/sdk/services";
 import { Clock, Duration, Effect, Schema, type Scope, Stream } from "effect";
@@ -70,13 +70,7 @@ export const defaultLiveAppLifecycle: LiveAppLifecycle = {
       }
     }
   }),
-  bringUp: (plan, api) =>
-    Effect.asVoid(
-      Effect.andThen(
-        acquirePlanImages(plan, (ref) => pullImage(api, ref, { policy: "missing" })),
-        bringUp(plan, { api }),
-      ),
-    ),
+  bringUp: (plan, api) => Effect.asVoid(Effect.andThen(acquirePlanImages(plan, api), bringUp(plan, { api }))),
   bringDown: (plan, api, options) =>
     Effect.asVoid(
       // Volume deletion holds the physical-volume lock, which the runtime's StateStore provides.

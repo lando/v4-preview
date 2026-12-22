@@ -13,7 +13,6 @@ import {
 } from "../src/dialect.ts";
 import { makeDockerApiClient } from "../src/docker/api-client.ts";
 import { buildContainerRemoveRequest } from "../src/engine-api.ts";
-import { pullImage } from "../src/image-pull.ts";
 import { serviceContainerName } from "../src/plan.ts";
 import { makePodmanApiClient } from "../src/podman/api-client.ts";
 import { bringUp } from "../src/podman/bring-up.ts";
@@ -88,13 +87,10 @@ const observeRefusal = (input: {
           if (networkRemoved !== undefined) expect([200, 204, 404]).toContain(networkRemoved.status);
         }).pipe(Effect.orDie),
       );
-      yield* acquirePlanImages(plan, (ref) =>
-        pullImage(api, ref, {
-          ctx,
-          dialect: provider === "podman" ? libpodPullDialect : dockerPullDialect,
-          policy: "missing",
-        }),
-      );
+      yield* acquirePlanImages(plan, api, {
+        ctx,
+        dialect: provider === "podman" ? libpodPullDialect : dockerPullDialect,
+      });
       return yield* Effect.flip(bringUp(plan, { api, ctx, dialect, ...helper }));
     }),
   );

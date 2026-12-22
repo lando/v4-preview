@@ -6,7 +6,7 @@ import { serviceContainerName } from "@lando/container-runtime/plan";
 import { containerHelperTestOptions } from "@lando/container-runtime/testing/exec-supervision";
 import { acquirePlanImages } from "@lando/container-runtime/testing/live-images";
 import { resolveLiveProviderSocket } from "@lando/engine/testing/live-provider-socket";
-import { bringUp, exec, makePodmanApiClient, pullImage } from "@lando/provider-lando";
+import { bringUp, exec, makePodmanApiClient } from "@lando/provider-lando";
 import {
   AbsolutePath,
   AppId,
@@ -130,7 +130,7 @@ test.skipIf(socket === undefined)(
       );
     const container = serviceContainerName(plan, service.name);
     try {
-      await Effect.runPromise(acquirePlanImages(plan, (ref) => pullImage(api, ref, { policy: "missing" })));
+      await Effect.runPromise(acquirePlanImages(plan, api));
       // When
       await Effect.runPromise(bringUp(plan, { api, ...helperOptions, userDataRoot: join(root, "data") }));
       const response = await Effect.runPromise(
