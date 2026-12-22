@@ -1,4 +1,5 @@
 import type { ServiceBuildStepIntent } from "@lando/sdk/services";
+import type { InlineFileMount } from "./_inline-mounts.ts";
 import { phpPinnedFileAcquisition } from "./php-file-acquisition.ts";
 
 export const PHP_WP_CLI = {
@@ -16,4 +17,14 @@ export const PHP_WP_CLI_STEP: ServiceBuildStepIntent = {
   acquisitions: [
     phpPinnedFileAcquisition({ tool: "wp-cli", ...PHP_WP_CLI, path: "/usr/local/bin/wp", executable: true }),
   ],
+};
+
+/**
+ * WP-CLI cannot see Apache's modules from the command line, so `wp rewrite ... --hard`
+ * writes `.htaccess` only when its config lists `mod_rewrite`. A project `wp-cli.yml`
+ * still merges over this global config.
+ */
+export const PHP_WP_CLI_APACHE_CONFIG: InlineFileMount = {
+  target: "/usr/share/lando/wp-cli/config.yml",
+  content: "apache_modules:\n  - mod_rewrite\n",
 };
