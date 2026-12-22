@@ -127,7 +127,9 @@ export const ScenarioProps = Schema.Struct({
   tags: Schema.optionalKey(Schema.Array(Schema.String)),
   layer: Schema.optionalKey(Schema.Literals(["scenario", "e2e"])),
   faults: Schema.optionalKey(
-    Schema.Array(Schema.Literals(["router.apply-routes", "provider.idle-when-stopped"])),
+    Schema.Array(
+      Schema.Literals(["router.apply-routes", "provider.idle-when-stopped", "provider.no-log-files"]),
+    ),
   ).annotate({
     description: "Injected failures for hidden scenarios using the in-memory runner.",
   }),
@@ -190,6 +192,7 @@ export const RunProps = Schema.Union([
     answers: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
     expectExit: Schema.optionalKey(Schema.Number.pipe(Schema.check(Schema.isInt()))),
     capture: Schema.optionalKey(runCapture),
+    enter: Schema.optionalKey(Schema.String),
     env: Schema.optionalKey(stepEnv),
   }),
   Schema.Struct({

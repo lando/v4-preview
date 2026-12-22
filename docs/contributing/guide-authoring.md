@@ -159,10 +159,11 @@ A scenario inherits the guide's timeout, platforms, and skip. Set a prop on
   to skip the scenario's tests and omit its public transcript. `until` is
   optional. It notes when to revisit the skip and doesn't end it.
 - On a `render={false}` default-layer scenario, `faults` injects an in-memory
-  failure: `router.apply-routes` fails route publication, and
+  failure: `router.apply-routes` fails route publication,
   `provider.idle-when-stopped` makes the scenario provider report `idle` after
   a stop leaves no running container, refuse `list` while idle, and revive on
-  `ensureReady` or a successful `apply`. `layer="e2e"` scenarios reject
+  `ensureReady` or a successful `apply`, and `provider.no-log-files` makes that
+  provider unable to read log files inside containers. `layer="e2e"` scenarios reject
   `faults`.
 - Use `projectUserMapping="userns-keep-id"` with `render={false}` to test
   project-user mapping with the in-memory provider. It pairs `keep-id` with

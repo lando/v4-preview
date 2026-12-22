@@ -43,14 +43,15 @@ import {
   type PluginRegistry,
   type ProviderError,
   RouterService,
-  type RuntimeProviderRegistry,
+  RuntimeProviderRegistry,
 } from "@lando/sdk/services";
 import { DateTime, Effect, Schema } from "effect";
 import { withGlobalRoutePublication } from "../global-app/activation-scope.ts";
-import { selectPreparedProvider } from "../providers/prepared.ts";
 import { withArtifactOutcomes } from "../services/build-artifact-outcomes.ts";
 import { prepareDebuggerOverlay } from "../subsystems/start-overlay-registry.ts";
 import { globalAppRef, withGlobalLifecycleEvents } from "./global-common";
+import { prepareGlobalRebuildRecord, tearDownGlobalRealization } from "./global-rebuild-record.ts";
+import { prepareGlobalReplacement, retireGlobalReplacement } from "./global-retained-plan.ts";
 
 const now = () => DateTime.nowUnsafe();
 
@@ -75,6 +76,7 @@ export type GlobalRebuildError =
   | import("@lando/sdk/errors").ProviderUnavailableError
   | import("@lando/sdk/services").FileSystemError
   | Effect.Error<ReturnType<typeof installAndLoadGlobalPlan>>
+  | Effect.Error<ReturnType<typeof prepareGlobalReplacement>>
   | ServiceNotReadyError
   | StateStoreError
   | GlobalAppError
@@ -114,8 +116,9 @@ export const globalRebuild = Effect.fn("GlobalRebuild.rebuild")(
     const loaded = yield* installAndLoadGlobalPlan();
 
     const services = Object.values(loaded.plan.services);
-    if (services.length === 0) {
-      // No service can publish a route, so converge by withdrawing the definition, without router setup.
+    if (services.length === 0 && (yield* resolveGlobalPlacement()).plan === undefined) {
+      // No global app is recorded and no service is planned, so only withdraw the route definition,
+      // without router setup. Unrecorded leftover containers are not looked for here.
       const verifyAdmission = yield* captureGlobalStartupAdmission();
       const revalidateRouter = revalidateAppliedGlobalRouterStartup(loaded.plan);
       yield* withGlobalRoutePublication(
@@ -130,9 +133,13 @@ export const globalRebuild = Effect.fn("GlobalRebuild.rebuild")(
     );
     const preparedOverlays = yield* prepareDebuggerOverlay(loaded.plan);
 
-    // Installation already checked the record's engine through `selectGlobalCreateProvider`.
-    const { plan: recordedGlobal } = yield* resolveGlobalPlacement();
-    const provider = yield* selectPreparedProvider(loaded.plan);
+    const registry = yield* RuntimeProviderRegistry;
+    const { provider, prior, replacement, strictPlan } = yield* prepareGlobalReplacement(
+      loaded.plan,
+      yield* registry.select(loaded.plan),
+      "rebuild",
+    );
+    const { recordedPlan, bindings } = yield* prepareGlobalRebuildRecord(loaded.plan, prior);
     const events = yield* EventService;
     const builder = yield* BuildOrchestrator;
     const verifyAdmission = yield* captureGlobalStartupAdmission();
@@ -161,17 +168,24 @@ export const globalRebuild = Effect.fn("GlobalRebuild.rebuild")(
       },
       Effect.gen(function* () {
         yield* verifyAdmission;
-        yield* provider.bringDown(
-          { app: loaded.plan.id, plan: loaded.plan },
-          { containers: "remove", volumes: false, removeState: false },
-        );
+        const nothingToApply = services.length === 0;
+        // A renamed app keeps running until its replacement is built, unless there is nothing to build.
+        if (replacement === undefined)
+          yield* tearDownGlobalRealization(provider, prior ?? loaded.plan, loaded.plan, {
+            // With no service left to apply, nothing would replace the record.
+            removeState: nothingToApply,
+          });
+        else if (nothingToApply) yield* retireGlobalReplacement(provider, replacement, loaded.plan);
 
         const applied = yield* applyGlobalServiceGroups(
           loaded.plan,
           {
             provider,
             services,
-            ...(recordedGlobal === undefined ? {} : { volumeBaseline: recordedGlobal }),
+            recordedPlan,
+            bindings,
+            ...(replacement === undefined || nothingToApply ? {} : { replacement }),
+            ...(strictPlan === undefined ? {} : { volumeBaseline: strictPlan }),
             beforeApply: verifyAdmission,
             preparedOverlays,
             options: {

@@ -7,17 +7,18 @@ tags: [docs, recipes, hugo, static, node]
 
 # Run the Hugo recipe
 
-Start a Hugo development server with a generated starter site. Run these commands from your host terminal.
+Create the starter first, then add the Lando configuration. Run these commands from your host terminal.
 
 ```sh
-lando init --recipe hugo --name=hugo-demo --yes
+lando create hugo hugo-demo --yes
+lando init hugo-demo --recipe hugo --yes
 cd hugo-demo
 lando start
 ```
 
-`--yes` skips prompts. Hugo declares no recipe options, so the only prompt is the app name. The first start builds the `builder` image with a pinned official Hugo extended binary and brings up `hugo server`. The starter site is ready for the development server without installing packages or editing `.lando.yml` first.
+`lando create` writes the starter site. `lando init` adds `.lando.yml` without replacing the site files. Only `lando start` needs a configured provider.
 
-If you already [created a Hugo site with `lando create`](../../../templates/hugo/README.mdx), run `lando init . --recipe hugo --yes` from that site's directory. Init adds `.lando.yml` and keeps your Hugo files. Run `lando start` from the same directory once your provider is configured.
+Already have a Hugo site? From that site’s directory, run `lando init . --recipe hugo --yes`, then `lando start`.
 
 ## Check the toolchain
 
@@ -38,9 +39,9 @@ Open the **builder** URL `lando info` prints (for example `https://builder.hugo-
 
 The app hostname URL (the **web** entry, for example `https://hugo-demo.lndo.site`) is nginx serving `public/`. Hugo 0.167.0's server writes its output to disk by default, so `web` has pages as soon as `hugo server` finishes its first render.
 
-## See what the recipe writes
+## See what the starter writes
 
-Init writes `.lando.yml` and a small starter site: a Hugo config, a content archetype, and layouts that render the home page plus any content you add. Edit `content/_index.md` to change the welcome page's title and text. The home page uses `layouts/home.html` and links to published posts.
+The [bundled Hugo starter](../../../templates/hugo/README.mdx) includes `hugo.toml`, an archetype for posts, and the layouts for your home page and content. Edit `content/_index.md` to change the welcome page. The home layout lists your published posts.
 
 | Piece | What you get |
 | --- | --- |
@@ -54,12 +55,18 @@ To move the development server, change `port:` on `builder` in `.lando.yml`. The
 
 <Guide>
   <Scenario id="reader-path" render={false} reason="Test provider validates the recipe defaults and first start without claiming live Hugo output">
-    <Step name="scaffold">
-      <Variable name="appName" value="hugo-workflow" display="hugo-demo" />
-      <Run command="lando init --recipe hugo --name={{appName}} --yes" />
+    <Step name="create-site">
+      <Run command="lando create hugo hugo-demo --yes" />
+      <Verify file="hugo-demo/hugo.toml" expect={{ regex: 'title = "hugo-demo"' }} />
+    </Step>
+    <Step name="adopt-site">
+      <Run command="lando init hugo-demo --recipe hugo --yes" />
+      <Verify file="hugo-demo/.lando.yml" expect={{ regex: "recipe:\\n  id: hugo" }} />
+      <Verify file="hugo-demo/hugo.toml" expect={{ regex: 'title = "hugo-demo"' }} />
     </Step>
     <Step name="confirm-defaults">
       <Run command="lando app:config --format=json" />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: '"name":\\s*"hugo-demo"' } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"builder\":\\s*\\{[^}]*\"type\":\\s*\"node:lts\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"port\":\\s*1313" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"command\":\\s*\"hugo server --bind 0\\.0\\.0\\.0 --port \\{\\{ service\\.port \\}\\}\"" } }} />

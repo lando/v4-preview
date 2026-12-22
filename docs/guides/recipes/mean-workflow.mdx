@@ -7,23 +7,23 @@ tags: [docs, recipes, mean, node, mongodb, redis]
 
 # Run the MEAN recipe
 
-Start the generated Express application with MongoDB. Run these commands from your host terminal; unlike recipes that only write a Landofile, this recipe includes application code.
+Start the generated Express application with MongoDB. Run these commands from your host terminal.
 
 ```sh
-lando init --recipe mean --name=mean-demo --yes
+lando create mean mean-demo --yes
 cd mean-demo
 lando start
 ```
 
-The named init creates `mean-demo/`. Change into it before app commands. `--yes` accepts initialization without prompts; it applies to `lando init`, not `lando start`.
+The starter creates `mean-demo/`. Change into it before running app commands.
 
 When `api` starts, it installs the dependencies in `package.json` with npm and then runs the `start` script, `node server.js`, which serves the scaffold on port `3000`. `database` starts alongside it. That install runs each time the `api` process starts, so a dependency you add to `package.json` arrives with the next `lando restart`. If it fails, the server never starts and `lando logs --service api` shows the npm error.
 
 Open the `api` URL from `lando info` in a browser to see the welcome page. When the router isn't on ports 80 and 443, `lando info` shows the port it chose, usually `:8080` / `:8443`. [Fallback ports](../subsystems/proxy-traefik.mdx#fallback-ports) explains when that happens.
 
-## See what the recipe writes
+## See what the starter writes
 
-Init writes `.lando.yml`, `package.json`, and `server.js`. The Express starter listens on `PORT`. Its `GET /` handler serves the welcome page when the request explicitly accepts `text/html`. A default `curl` request gets `Hello from Lando` in plain text. To change the response, edit the handler in `server.js` and run `lando restart`.
+The starter writes `.lando.yml`, `package.json`, `server.js`, and `welcome.html`. The Express starter listens on `PORT`. Its `GET /` handler serves the welcome page when the request explicitly accepts `text/html`. A default `curl` request gets `Hello from Lando` in plain text. To change the response, edit the handler in `server.js` and run `lando restart`.
 
 | Piece | What you get |
 | --- | --- |
@@ -35,13 +35,14 @@ Init writes `.lando.yml`, `package.json`, and `server.js`. The Express starter l
 
 Routes land on `{{ app.name }}.{{ proxy.defaultDomain }}` with both HTTP and HTTPS. `api` leaves `NODE_ENV` unset so Express defaults to `development` while Jest, Vitest, and other test runners can default to `test`. Exporting `NODE_ENV=development` on a Node service triggers a `service.framework-env` warning in `lando app:config:lint` and a `LANDO_FRAMEWORK_ENV_SHADOWED` warning on `lando start`.
 
-## Init, start, and tear down
+## Create, start, and tear down
 
 <Guide>
   <Scenario id="reader-path" render>
     <Step name="scaffold">
       <Variable name="appName" value="mean-workflow" display="mean-demo" />
-      <Run command="lando init --recipe mean --name={{appName}} --yes" />
+      <Run command="lando create mean {{appName}} --yes" enter="mean-workflow" />
+      <Inline lang="sh" code="cd mean-demo" justification="Enter the generated project before running app commands." />
     </Step>
     <Step name="confirm-defaults">
       <Run command="lando app:config --format=json" />
@@ -51,7 +52,7 @@ Routes land on `{{ app.name }}.{{ proxy.defaultDomain }}` with both HTTP and HTT
       <Verify command="lando help npm --format=json" expect={{ stdout: { regex: "\"name\":\\s*\"api\"[\\s\\S]*\"program\":\\s*\"npm\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"node\":\\s*\\{[^}]*\"service\":\\s*\"api\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "^(?![\\s\\S]*\"NODE_ENV\")[\\s\\S]*$" } }} />
-      <Verify file="{{appName}}/package.json" expect={{ regex: "\"start\":\\s*\"node server\\.js\"" }} />
+      <Verify file="mean-workflow/package.json" expect={{ regex: "\"start\":\\s*\"node server\\.js\"" }} />
     </Step>
     <Step name="start">
       <Run command="lando start" />
@@ -67,9 +68,10 @@ Routes land on `{{ app.name }}.{{ proxy.defaultDomain }}` with both HTTP and HTT
   </Scenario>
 
   <Scenario id="redis-node22" render>
-    <Step name="init">
+    <Step name="scaffold">
       <Variable name="appName" value="mean-workflow-redis" display="mean-redis" />
-      <Run command="lando init --recipe mean --name={{appName}} --yes --answer=node=22 --answer=redis=true" />
+      <Run command="lando create mean {{appName}} --yes --answer=node=22 --answer=redis=true" enter="mean-workflow-redis" />
+      <Inline lang="sh" code="cd mean-redis" justification="Enter the generated project before running app commands." />
     </Step>
     <Step name="inspect">
       <Run command="lando app:config --format=json" />
@@ -81,7 +83,7 @@ Routes land on `{{ app.name }}.{{ proxy.defaultDomain }}` with both HTTP and HTT
 
   <Scenario id="node-env-unset" layer="e2e" timeout={600000} render={false} reason="Regression for #3209: api starts without exporting NODE_ENV so Express defaults to development and test runners can default to test">
     <Step name="start-and-check-node-env">
-      <Run command="lando init --recipe mean --name=mean-node-env --yes" />
+      <Run command="lando create mean mean-node-env --yes" enter="mean-node-env" />
       <Run command="lando start --format=json" />
       <Verify command="lando exec api -- printenv NODE_ENV" expectExit={1} />
       <Verify command="lando exec api -- printenv PORT" expect={{ stdout: { regex: "^3000\\s*$" } }} />
@@ -101,7 +103,7 @@ Routes land on `{{ app.name }}.{{ proxy.defaultDomain }}` with both HTTP and HTT
   </Scenario>
   <Scenario id="framework-env-shadow-node-env" render={false} reason="Exporting NODE_ENV=development on api triggers service.framework-env in lint and LANDO_FRAMEWORK_ENV_SHADOWED on start">
     <Step name="lint-and-start">
-      <Run command="lando init --recipe mean --name=mean-env-shadow --yes" />
+      <Run command="lando create mean mean-env-shadow --yes" enter="mean-env-shadow" />
       <Run command="lando app:config:set services.api.environment.NODE_ENV development" />
       <Verify command="lando app:config:lint --jq .result.valid" expect={{ stdout: "true\n" }} />
       <Verify command={`lando app:config:lint --jq '[.result.violations[] | select(.rule == "service.framework-env") | .reason] | join(",")'`} expect={{ stdout: "node-env-development\n" }} />
@@ -150,7 +152,7 @@ Use `process.env.MONGO_URL` from Node. Do not hardcode credentials in app code y
 ## Optional Redis
 
 ```sh
-lando init --recipe mean --name=mean-redis --yes --answer=node=22 --answer=redis=true
+lando create mean mean-redis --yes --answer=node=22 --answer=redis=true
 ```
 
 That adds `cache` (`type: redis`) and sets `REDIS_URL=redis://cache:6379` on `api`.
