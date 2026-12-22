@@ -96,30 +96,25 @@ export const resolveToolingTaskShape = Effect.fnUntraced(function* <E = never, R
             ...(cause.source === undefined ? {} : { source: cause.source }),
           });
         if (cause instanceof ToolingInputError) return cause;
-        const inputs = ["flags", "args"].flatMap((scope) => {
+        if (!(cause instanceof ConfigExpressionError))
+          return compiledValueError(cause, { filePath: "<tooling-task>", pendingSites: [site] });
+        const missing = cause.missingValue;
+        if (missing === undefined || missing === null) return cause;
+        for (const scope of ["flags", "args"] as const) {
+          if (!missing.startsWith(`${scope}.`) && !missing.startsWith(`${scope}[`)) continue;
           const reads = expressionScopeMembers(site.template, scope);
-          if (!reads.analyzable) return [scope];
-          return [...reads.members]
-            .filter(
-              (name) =>
-                !Object.hasOwn(scope === "flags" ? (context.flags ?? {}) : (context.args ?? {}), name),
-            )
-            .map((name) => `${scope}.${name}`);
-        });
-        if (
-          cause instanceof ConfigExpressionError &&
-          cause.message.includes("missing value") &&
-          inputs.length > 0
-        )
+          const name = [...reads.members].find(
+            (name) => missing === `${scope}.${name}` || missing === `${scope}[${JSON.stringify(name)}]`,
+          );
+          if (name === undefined || Object.hasOwn(context[scope] ?? {}, name)) continue;
           return new ToolingInputError({
             tool,
-            field: inputs[0],
-            message: `${site.source.path.join(".")}: Missing invocation input ${inputs.join(", ")}.`,
+            field: `${scope}.${name}`,
+            message: `${site.source.path.join(".")}: Missing invocation input ${missing}.`,
             remediation: `Pass the input, declare a default, or wrap the reference at ${site.source.path.join(".")} with default().`,
           });
-        return cause instanceof ConfigExpressionError
-          ? cause
-          : compiledValueError(cause, { filePath: "<tooling-task>", pendingSites: [site] });
+        }
+        return cause;
       },
     });
   const evaluate = (site: InvocationProgram[number], values = vars) =>

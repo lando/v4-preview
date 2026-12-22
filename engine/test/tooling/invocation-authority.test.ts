@@ -277,16 +277,18 @@ test("captures typed secret bindings in mixed runtime environment expressions", 
   ]);
 });
 
-test("reports the original mixed expression text for missing runtime values", async () => {
+test.each([
+  ["prefix {{event.missing}} suffix", "event.missing"],
+  ["prefix {{event.use ? 'enabled' : env.MISSING}} suffix", "env.MISSING"],
+])("reports the authored missing read in %s", async (expression, missingValue) => {
   // Given
-  const expression = "prefix {{event.missing}} suffix";
   const plan = await compile({ name: "authority", events: { "pre-start": [expression] } });
   // When
-  const error = await execute(plan, {}).then(
+  const error = await execute(plan, { event: { use: false } }).then(
     () => undefined,
     (cause: unknown) => cause,
   );
   // Then
   expect(error).toBeInstanceOf(ConfigExpressionError);
-  expect(error).toMatchObject({ expression });
+  expect(error).toMatchObject({ expression, missingValue, message: expect.stringContaining(missingValue) });
 });

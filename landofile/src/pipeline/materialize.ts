@@ -122,12 +122,9 @@ export const materializeLandofileLayer = Effect.fnUntraced(function* (
         scope.recorder.record(
           condition
             ? new ConfigExpressionError({
+                ...result.failure,
                 message: result.failure.message,
                 path: site.source.path,
-                source: site.source,
-                expression: result.failure.expression,
-                filePath: result.failure.filePath,
-                remediation: result.failure.remediation,
               })
             : result.failure,
           { kind: loadExpressionFailureKind(site.path), source: site.source },

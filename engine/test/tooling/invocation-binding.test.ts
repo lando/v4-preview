@@ -76,6 +76,13 @@ test("renders numeric invocation argv and environment as decimal text", async ()
   expect(resolved.env).toEqual({ SMALL: "0.0000001", BIG: "1000000000000000000000", ZERO: "0", HALF: "1.5" });
 });
 
+test.each([
+  ["{{ true ? args.word : flags.name }}", { _tag: "ToolingInputError", field: "args.word" }],
+  ["{{ eq(event.notSet, flags.name) }}", { _tag: "ConfigExpressionError", missingValue: "event.notSet" }],
+])("classifies the missing read in %s, not an unrelated omitted input", async (source, expected) => {
+  await expect(resolve(`echo ${source}`, {})).rejects.toMatchObject(expected);
+});
+
 test.each(["{{ flags.value }}", '"{{ flags.value }}"', "'{{ flags.value }}'"])(
   "binds input as exactly one argv in %s",
   async (site) => {

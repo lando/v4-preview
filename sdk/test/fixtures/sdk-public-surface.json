@@ -39,6 +39,7 @@
     "expression",
     "filePath",
     "message",
+    "missingValue",
     "path",
     "remediation",
     "source"
