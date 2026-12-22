@@ -720,8 +720,8 @@ const surfaces: ReadonlyArray<{
           trustName: "@lando/demo",
           pluginsRoot: "/tmp/plugins",
           entry: "/tmp/plugins/@lando/demo",
-          trusted: true,
           trustSource: "flag",
+          trustScope: "persistent",
         },
         ctx,
       ),
@@ -770,7 +770,8 @@ const surfaces: ReadonlyArray<{
   {
     name: "meta:plugin:remove",
     compact: true,
-    render: (ctx) => renderPluginRemoveResult({ pluginName: "@lando/demo", removed: true }, ctx),
+    render: (ctx) =>
+      renderPluginRemoveResult({ pluginName: "@lando/demo", removed: true, trustStatus: "none" }, ctx),
   },
   {
     name: "meta:plugin:test",

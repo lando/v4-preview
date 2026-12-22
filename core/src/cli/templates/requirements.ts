@@ -3,7 +3,6 @@ import { PluginContributionGraph } from "@lando/engine/plugins/contribution-grap
 import { templateRequirement, validateTemplateChecks } from "@lando/scaffold/template";
 import { type PluginLoadError, TemplateRequirementError } from "@lando/sdk/errors";
 import { Effect, Option } from "effect";
-import { makeScopedInteractionPrompter } from "../../interaction/prompter";
 import { pluginAdd } from "../commands/plugin-add";
 import type { PluginGraphRefresh } from "../plugin-graph-refresh";
 import type { ResolvedTemplateApplication } from "./questions";
@@ -59,13 +58,11 @@ export const installTemplatePlugins = Effect.fn("Template.installPlugins")(funct
   missing: ReadonlyArray<string>,
   refresh: typeof PluginGraphRefresh.Service,
 ) {
-  const interaction = yield* makeScopedInteractionPrompter();
   const installed: Array<{ readonly name: string; readonly version: string }> = [];
   for (const name of missing) {
     const { entry, pluginVersion: version } = yield* pluginAdd({
       spec: name,
       requiredPackage: name,
-      interaction,
     });
     const path = yield* Effect.tryPromise({
       try: () => realpath(entry),

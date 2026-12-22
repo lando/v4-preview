@@ -181,40 +181,31 @@ export const makeInitReview = Effect.fnUntraced(function* (input: {
   const redaction = yield* RedactionService;
   const redactor = yield* redaction.forProfile("secrets", { sourceEnv: (yield* CliInvocation).env });
   const config = yield* Effect.serviceOption(ConfigService);
-  const onPrepared: NonNullable<InitAppOptions["onPrepared"]> = async (review, context) => {
-    if (context.signal?.aborted) throw cancelled();
-    const snapshot = Option.isSome(config)
-      ? await Effect.runPromise(
-          config.value.load,
-          context.signal === undefined ? undefined : { signal: context.signal },
-        )
-      : undefined;
-    if (context.signal?.aborted) throw cancelled();
-    const { projectInitReviewRoutes } = await import("./init-review-routes");
+  const onPrepared: NonNullable<InitAppOptions["onPrepared"]> = Effect.fnUntraced(function* (review) {
+    const snapshot = Option.isSome(config) ? yield* config.value.load : undefined;
+    const { projectInitReviewRoutes } = yield* Effect.promise(() => import("./init-review-routes"));
     const routes = projectInitReviewRoutes(review, snapshot);
-    await Effect.runPromise(
-      renderer.output.stderr(
-        renderInitReview({
-          review,
-          routes,
-          decorated: renderer.id === "lando" && renderer.capabilities.color,
-          ...(input.columns === undefined ? {} : { columns: input.columns }),
-          redact: redactor.redactString,
-        }),
-      ),
-      context.signal === undefined ? undefined : { signal: context.signal },
+    yield* renderer.output.stderr(
+      renderInitReview({
+        review,
+        routes,
+        decorated: renderer.id === "lando" && renderer.capabilities.color,
+        ...(input.columns === undefined ? {} : { columns: input.columns }),
+        redact: redactor.redactString,
+      }),
     );
     if (review.skippedScaffold.length > 0) {
-      const proceed = await context.interaction.confirm({
-        name: "init-reduced-scaffold",
-        message: "Create only the Landofile?",
-        default: false,
-        mode: "interactive",
-      });
-      if (!proceed) throw cancelled();
+      const proceed = yield* Effect.scoped(
+        interaction.confirm({
+          name: "init-reduced-scaffold",
+          message: "Create only the Landofile?",
+          default: false,
+          mode: "interactive",
+        }),
+      );
+      if (!proceed) return yield* Effect.fail(cancelled());
     }
-    if (context.signal?.aborted) throw cancelled();
-  };
+  });
   return onPrepared;
 });
 

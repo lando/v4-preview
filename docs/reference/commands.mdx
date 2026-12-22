@@ -1474,7 +1474,6 @@ Flags:
 
 | Flag | Description |
 | --- | --- |
-| `--force` | Re-install even if already present. |
 | `--trust` | Allow host code for this install. For npm only, also save that trust by package name. |
 
 ## `lando meta:plugin:build`
@@ -1523,6 +1522,7 @@ Flags:
 
 | Flag | Description |
 | --- | --- |
+| `--revoke-trust` | Also revoke any saved trust grant for this plugin. |
 | `--yes, -y` | Accepted so scripts can confirm every destructive command the same way. This command does not prompt. |
 
 ## `lando meta:plugin:test`
@@ -1531,7 +1531,7 @@ Run the current plugin's Bun test suite (authoring command).
 
 ## `lando meta:plugin:trust`
 
-Manage trusted plugin postinstall entries.
+Manage trusted npm plugins and authoring roots.
 
 Aliases: `lando plugin:trust`
 

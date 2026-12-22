@@ -8,17 +8,18 @@ tags: [docs, plugins, trust]
 
 # Trust plugin postinstall
 
-Lando runs a package's `postinstall` only when the package is trusted. Trust
-allows code to run on your host, so use the following commands only for a
-package you have decided to authorize.
+Lando activates a plugin and runs its `postinstall` script only when you trust
+the package as host code. Trust allows third-party code to run on your host, so
+authorize only packages you have reviewed.
 
 ```sh
 lando plugin:trust @lando/plugin-php
 lando plugin:add @lando/plugin-php --trust
 ```
 
-An untrusted npm package can be unpacked on disk without its `postinstall` script
-running. The presence of package files does not prove that the script ran.
+Without prior trust or `--trust`, `lando plugin:add` prompts in a terminal and
+fails with `PluginTrustRequiredError` if you decline or have no terminal,
+whether or not the package declares a `postinstall` script.
 
 ## Trust an npm name
 
@@ -30,7 +31,8 @@ lando plugin:trust list
 Trusted names persist in `<userConfRoot>/plugin-trust.yml`. Organization
 wildcards are not supported.
 
-`--trust` on an npm install also persists that name; `plugin:add` has no `--yes`. A non-interactive add without `--trust` or a prior grant fails with `PluginTrustRequiredError` (reason `non-interactive`) when the package has no `scripts.postinstall`, and nothing is installed. If the package has `scripts.postinstall`, the tarball still lands and the script is skipped (`trustSource: untrusted`).
+`--trust` on an npm install also persists that name after installation succeeds; `plugin:add` has no `--yes`.
+In a terminal without prior trust or `--trust`, Lando shows the resolved version and any `postinstall` command, then lets you choose whether to cancel, install that version only, or install and trust the package for future updates. Declining the prompt or running without a terminal fails with `PluginTrustRequiredError` (`reason: declined` or `non-interactive`) before any script runs, and leaves your plugins directory unchanged.
 
 ## Approve a Git install
 
@@ -57,8 +59,10 @@ A trusted script that exits nonzero
 fails the add with `PluginPackageOperationError`, operation `postinstall`, and
 the script's exit code; the CLI exits `1`. In your terminal the script's output
 streams as it runs, and the error points you back to it. Under `--format=json`
-the output is collected into the envelope instead. The plugin isn't activated,
-but any saved npm name stays trusted. Fix the package's script or
+the output is collected into the envelope instead. The plugin isn't activated
+and a new `--trust` flag isn't saved to `plugin-trust.yml`, while any
+previously saved npm grant stays trusted until you revoke it with
+`lando plugin:trust revoke <name>` or `lando plugin:remove <name> --revoke-trust`. Fix the package's script or
 dependencies and run `lando plugin:add` again. Git needs fresh approval. See
 [Script Lando with JSON](../scripting-with-json.mdx#capture-bun-backed-commands)
 for the envelope and error fields.

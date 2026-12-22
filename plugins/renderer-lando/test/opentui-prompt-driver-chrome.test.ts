@@ -601,4 +601,77 @@ describe("prompt chrome", () => {
     await flushInput(taSetup);
     await expect(taAnswer).resolves.toBe("ok");
   });
+
+  test("multi-line prompt messages keep the first line as the border title and render body lines inside the panel", async () => {
+    const testSetup = await makeSetup(80, 24);
+    const driver = await makeDriver(testSetup);
+    const answer = driver.readRaw({
+      prompt: {
+        name: "trust",
+        type: "select",
+        message: [
+          "Trust @repro/post@1.0.0 as host code?",
+          "This plugin will run as TRUSTED HOST CODE on every Lando command.",
+          "Postinstall script: bun -e 'console.log(1)'",
+        ].join("\n"),
+      },
+      mode: "normal",
+      choices: [
+        { value: "cancel", label: "Cancel" },
+        { value: "once", label: "Install this version only" },
+        { value: "trust", label: "Install and trust @repro/post for future updates" },
+      ],
+    });
+    await waitForBuild(testSetup);
+
+    const frame = testSetup.captureCharFrame();
+    const [titleRow] = frame.split("\n");
+    expect(titleRow).toContain("╭");
+    expect(titleRow).toContain("Trust @repro/post@1.0.0 as host code?");
+    expect(frame).toContain("TRUSTED HOST CODE");
+    expect(frame).toContain("Postinstall script: bun -e 'console.log(1)'");
+    expect(frame).toContain("Install this version only");
+
+    testSetup.resize(52, 24);
+    await testSetup.renderOnce();
+    const narrowFrame = testSetup.captureCharFrame();
+    expect(narrowFrame).toContain("Postinstall script:");
+    expect(narrowFrame).toContain("Install this version only");
+
+    testSetup.mockInput.pressArrow("down");
+    await flushInput(testSetup);
+    testSetup.mockInput.pressEnter();
+    await flushInput(testSetup);
+    await expect(answer).resolves.toBe("2");
+
+    // Short narrow 40x12 terminal truncates overflowing body lines cleanly so choices remain visible
+    const shortSetup = await makeSetup(40, 12);
+    const shortDriver = await makeDriver(shortSetup);
+    const shortAnswer = shortDriver.readRaw({
+      prompt: {
+        name: "trust",
+        type: "select",
+        message: [
+          "Trust @repro/post@1.0.0 as host code?",
+          "This plugin will run as TRUSTED HOST CODE on every Lando command until removed, starting with its postinstall script.",
+          "Postinstall script: bun -e 'console.log(1234567890)'",
+        ].join("\n"),
+      },
+      mode: "normal",
+      choices: [
+        { value: "cancel", label: "Cancel" },
+        { value: "once", label: "Install this version only" },
+        { value: "trust", label: "Install and trust" },
+      ],
+    });
+    await waitForBuild(shortSetup);
+    const shortFrame = shortSetup.captureCharFrame();
+    expect(shortFrame).toContain("Cancel");
+    expect(shortFrame).toContain("Install this version only");
+    shortSetup.mockInput.pressArrow("down");
+    await flushInput(shortSetup);
+    shortSetup.mockInput.pressEnter();
+    await flushInput(shortSetup);
+    await expect(shortAnswer).resolves.toBe("2");
+  });
 });
