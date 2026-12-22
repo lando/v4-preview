@@ -145,6 +145,64 @@ test.each([true, false])("set follows the sole variant service even with when: %
   });
 });
 
+test.each([".lando.base.yml", ".lando.local.yml", "fragment.yml"])(
+  "a definition in %s keeps the canonical edit outside a variant",
+  async (owner) => {
+    const file = join(app, ".lando.yml");
+    const include = owner === "fragment.yml" ? "includes: [fragment.yml]\n" : "";
+    await writeFile(join(app, owner), "services:\n  edge:\n    image: alpine\n");
+    await writeFile(file, `${original}${include}variants:\n${variant(false)}`);
+    const { value, warnings } = await editMode();
+    expect(value.key).toBe("services.edge.environment.MODE");
+    expect(warnings).toMatchObject([
+      {
+        code: "LANDO_CONFIG_VARIANT_OVERRIDE",
+        context: { selector: "variants[0].config.services.edge.environment.MODE" },
+      },
+    ]);
+    expect(Bun.YAML.parse(await Bun.file(file).text())).toHaveProperty(value.key, "edited");
+  },
+);
+
+const settingsOnly = variant(false).replace("          image: nginx\n", "");
+test.each(["", "brokenKey: true\n"])(
+  "settings alone never capture an edit, including on an invalid app: %j",
+  async (extra) => {
+    await writeFile(join(app, ".lando.yml"), `${original}${extra}variants:\n${settingsOnly}`);
+    expect((await editMode()).value.key).toBe("services.edge.environment.MODE");
+  },
+);
+
+test("a build defines the service, but a second settings-only variant can shadow the edit", async () => {
+  await writeFile(
+    join(app, ".lando.yml"),
+    `${original}variants:\n${variant(false).replace("image: nginx", "build: .")}${settingsOnly}`,
+  );
+  const { value, warnings } = await editMode();
+  expect(value.key).toBe("variants[0].config.services.edge.environment.MODE");
+  expect(warnings).toMatchObject([
+    { code: "LANDO_CONFIG_VARIANT_TARGET" },
+    {
+      code: "LANDO_CONFIG_VARIANT_OVERRIDE",
+      context: { selector: "variants[1].config.services.edge.environment.MODE" },
+    },
+  ]);
+});
+
+test("set warns about a service replaced by a variant", async () => {
+  await writeFile(
+    join(app, ".lando.yml"),
+    `${original}services:\n  edge:\n    image: alpine\nvariants:\n${variant(true).replace("edge:", "edge: !override")}`,
+  );
+  const { warnings } = await editMode();
+  expect(warnings).toMatchObject([
+    {
+      code: "LANDO_CONFIG_VARIANT_OVERRIDE",
+      context: { selector: "variants[0].config.services.edge.environment.MODE" },
+    },
+  ]);
+});
+
 test("set refuses multiple variant owners; indexed set and unset edit only that owner", async () => {
   const file = join(app, ".lando.yml");
   const text = `${original}variants:\n${variant(true)}${variant(false)}`;

@@ -25,6 +25,7 @@ export {
   prepareLandofileRootLayers,
 } from "./root-compile.ts";
 export { prepareLandofileSource, resolveLandofileSourceExpressions } from "./source.ts";
+export { definesService } from "./variants.ts";
 
 export const findDiscoveredLandofilePath = Effect.fn("Landofile.findDiscoveredPath")(function* (
   cwd?: string,

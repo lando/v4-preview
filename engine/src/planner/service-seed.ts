@@ -1,5 +1,6 @@
 import { compiledValueError } from "@lando/landofile/compiled-sites";
 import type { LandofileProvenance } from "@lando/landofile/provenance";
+import { definesService } from "@lando/landofile/service";
 import { mapFailures } from "@lando/sdk/command-result";
 import { CapabilityError, LandofileValidationError, ServiceTypeCollisionError } from "@lando/sdk/errors";
 import type { ExpressionContext } from "@lando/sdk/expressions";
@@ -136,11 +137,7 @@ export const resolveSeed = Effect.fnUntraced(function* (
       const baseId = serviceTypeId.split(":")[0];
       if (registeredServiceTypeIds.some((id) => id === serviceTypeId || id === baseId))
         return servicePlanError({ appRoot, serviceName: name, cause: error });
-      if (
-        scopedService.type === undefined &&
-        image === undefined &&
-        (build === undefined || !isComposeBuild(build))
-      ) {
+      if (!definesService(scopedService)) {
         const skipped = skippedServiceDefinition(input.provenance, name);
         if (skipped) return skipped;
       }

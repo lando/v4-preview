@@ -28,6 +28,74 @@ const recipeSwitch = `${recipeOptions}variants:
 
 export const cases: readonly GuideCase[] = [
   {
+    id: "variant-authoring-schema",
+    reason: "Describe exposes the authoring list and its children even without a Landofile.",
+    tags: ["landofile"],
+    layer: "scenario",
+    run: (context) =>
+      Effect.gen(function* () {
+        for (const key of ["variants", "variants[0].config.services.web.image"]) {
+          const result = yield* context.runCli(`lando app:config describe '${key}' --format=json`);
+          expect(JSON.parse(result.stdout)).toMatchObject({
+            ok: true,
+            result: { key, schema: expect.any(Object) },
+          });
+        }
+      }),
+  },
+  {
+    id: "tagged-variant-get",
+    reason: "An indexed read sees the authored field below a replacement tag.",
+    tags: ["landofile"],
+    layer: "scenario",
+    run: (context) =>
+      Effect.gen(function* () {
+        yield* Effect.promise(() =>
+          Bun.write(
+            join(context.testDir, ".lando.yml"),
+            "name: tagged\nvariants:\n  - when: false\n    config:\n      services:\n        web: !override\n          image: alpine\n",
+          ),
+        );
+        const result = yield* context.runCli(
+          "lando app:config get 'variants[0].config.services.web.image' --format=json",
+        );
+        expect(JSON.parse(result.stdout).result.value).toEqual([
+          { layer: "canonical", file: expect.any(String), form: "yaml", document: "alpine" },
+        ]);
+      }),
+  },
+  {
+    id: "variant-forbidden-key",
+    reason:
+      "Loading, linting, and both lockfile checks give one consistent alternative for a forbidden include.",
+    tags: ["landofile"],
+    layer: "scenario",
+    run: (context) =>
+      Effect.gen(function* () {
+        yield* Effect.promise(() =>
+          Bun.write(
+            join(context.testDir, ".lando.yml"),
+            "name: invalid\nvariants:\n  - config:\n      includes: [extra.yml]\n",
+          ),
+        );
+        const path = ["variants", 0, "config", "includes"];
+        const findings = [];
+        for (const cmd of [
+          "app:config",
+          "app:config:lint",
+          "app:includes:verify",
+          "app:includes:update --check",
+        ]) {
+          const result = yield* context.runCli(`lando ${cmd} --format=json`);
+          const { error, result: report } = JSON.parse(result.stdout);
+          const issues = report?.violations ?? error?.issues;
+          expect(issues).toMatchObject([{ path, suggestion: expect.stringContaining("when") }]);
+          findings.push(issues[0].suggestion);
+        }
+        expect(new Set(findings).size).toBe(1);
+      }),
+  },
+  {
     id: "remote-settings-and-variant",
     reason:
       "Remote CLI flags stay text and the selected remote can change without rewriting the variant (#3981).",
@@ -82,11 +150,17 @@ variants:
         const { error } = JSON.parse(result.stdout);
         expect(error._tag, result.stdout).toBe("LandofileValidationError");
         const [issue] = error.issues;
-        expect(issue.source).toMatchObject({ file: local, path: ["services", "browser"] });
+        expect(issue).toMatchObject({
+          rule: "landofile.service",
+          path: ["services", "browser"],
+          source: { file: local, layer: "local", path: ["services", "browser"] },
+        });
         expect(issue.related).toMatchObject([
-          { source: { file, path: ["variants", 0, "config", "services", "browser"] } },
+          {
+            path: ["services", "browser"],
+            source: { file, layer: "canonical", path: ["variants", 0, "config", "services", "browser"] },
+          },
         ]);
-        expect(issue.message).toMatch(/browser.*type.*image.*build.*variants\[0\].*{{ recipe.testing }}/);
         expect(issue.message).not.toContain(context.testDir);
       }),
   },
@@ -118,9 +192,9 @@ variants:
             _tag: "ConfigExpressionError",
             path: [key, 0, "when"],
             expression: "{{ recipe.testing }}",
+            filePath: file,
+            source: { file, layer: "canonical", path: [key, 0, "when"] },
           });
-          expect(error.message).toContain(`${key}[0].when`);
-          expect(error.message).toMatch(/recipe\.testing.*text.*"true"/);
         }
         yield* Effect.promise(() => Bun.write(file, recipeSwitch.replace("recipe.testing", "recipe.token")));
         const secret = yield* context.runCli("lando app:config --format=json");

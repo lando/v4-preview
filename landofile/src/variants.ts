@@ -5,7 +5,8 @@ import {
   isPlainRecord,
   valueOriginAt,
 } from "@lando/sdk/landofile";
-import { Effect, Schema } from "effect";
+import { BuildBlock } from "@lando/sdk/schema";
+import { Effect, Result, Schema } from "effect";
 import { type IncludeMaterializationContext, materializeConditions } from "./include-conditions.ts";
 import { resolveLandofileLoadExpressions } from "./load-expression.ts";
 import { createLoadFailureRecorder, finishLoadStage, loadPathBlocked } from "./load-failures.ts";
@@ -13,7 +14,19 @@ import { type PreparedOverlay, prepareOverlay } from "./pipeline/prepare.ts";
 import { type AuthoredDocument, type AuthoredOrigin, normalizeReferencedFiles } from "./provenance.ts";
 import { detectTemplateDirective } from "./template-render.ts";
 import { landofileValidationError, validationErrorFromCause } from "./validation.ts";
-import { valueAtPath } from "./validation-suggestions.ts";
+import { forbiddenVariantKey, valueAtPath } from "./validation-suggestions.ts";
+
+/** Both authored and normalized builds count, but build scripts alone supply no image. */
+export const definesService = (raw: unknown): boolean => {
+  const service = isLandofileOverride(raw) ? raw.value : raw;
+  if (!isPlainRecord(service)) return false;
+  if (service.type !== undefined || service.image !== undefined) return true;
+  const build = isLandofileOverride(service.build) ? service.build.value : service.build;
+  if (build === undefined) return false;
+  if (isPlainRecord(build) && build.context !== undefined) return true;
+  const decoded = Schema.decodeUnknownResult(BuildBlock)(build);
+  return Result.isSuccess(decoded) && decoded.success.context !== undefined;
+};
 
 // Decode only the envelope here. Payloads are overlays, not complete service definitions.
 const VariantList = Schema.Struct({
@@ -24,24 +37,6 @@ const VariantList = Schema.Struct({
     }),
   ),
 });
-
-const alternative = (key: (typeof VARIANT_EXCLUDED_FIELDS)[number]) => {
-  switch (key) {
-    case "variants":
-      return "Add a separate entry to the top-level variants list.";
-    case "include":
-    case "includes":
-    case "toolingIncludes":
-      return "Declare the include at the top level and put when on the include entry.";
-    case "name":
-    case "runtime":
-    case "lando":
-    case "recipe":
-      return `Declare ${key} at the top level of a root Landofile instead.`;
-    default:
-      return key satisfies never;
-  }
-};
 
 export const selectVariants = Effect.fnUntraced(function* (
   source: AuthoredDocument,
@@ -74,8 +69,7 @@ export const selectVariants = Effect.fnUntraced(function* (
       return {
         path,
         source: valueOriginAt(origins, path).source,
-        message: `A variant cannot declare ${key}.`,
-        suggestion: alternative(key),
+        ...forbiddenVariantKey(key),
       };
     }),
   );
@@ -109,13 +103,7 @@ export const selectVariants = Effect.fnUntraced(function* (
         : entry.config.services;
       if (isPlainRecord(services)) {
         for (const [name, raw] of Object.entries(services)) {
-          const service = isLandofileOverride(raw) ? raw.value : raw;
-          if (
-            isPlainRecord(service) &&
-            (service.type !== undefined ||
-              service.image !== undefined ||
-              (isPlainRecord(service.build) && service.build.context !== undefined))
-          )
+          if (definesService(raw))
             skippedServices.push({
               source: valueOriginAt(origin, ["services", name]).source,
               when: entry.when,

@@ -1,4 +1,5 @@
 import {
+  VARIANT_EXCLUDED_FIELDS,
   composeServiceDispositions,
   composeTopLevelDispositions,
   inertLandofilePath,
@@ -245,6 +246,33 @@ const suggestionForLeaf = (
   }
 };
 
+export const forbiddenVariantKey = (key: (typeof VARIANT_EXCLUDED_FIELDS)[number]) => {
+  const message = `A variant cannot declare ${key}.`;
+  switch (key) {
+    case "variants":
+      return { message, suggestion: "Add a separate entry to the top-level variants list." };
+    case "include":
+    case "includes":
+    case "toolingIncludes":
+      return {
+        message,
+        suggestion: "Declare the include at the top level and put when on the include entry.",
+      };
+    case "name":
+    case "runtime":
+    case "lando":
+    case "recipe":
+      return { message, suggestion: `Declare ${key} at the top level of a root Landofile instead.` };
+    default:
+      return key satisfies never;
+  }
+};
+
+export const excludedVariantField = (path: readonly PropertyKey[]) =>
+  path.length === 4 && path[0] === "variants" && typeof path[1] === "number" && path[2] === "config"
+    ? VARIANT_EXCLUDED_FIELDS.find((key) => key === path[3])
+    : undefined;
+
 export const landofileIssuesFromSchema = (
   issue: SchemaIssue.Issue,
   parsed: unknown,
@@ -255,6 +283,8 @@ export const landofileIssuesFromSchema = (
     input: parsed,
   }).map((leaf) => {
     const path = leaf.path.map((segment) => (typeof segment === "number" ? segment : String(segment)));
+    const excluded = excludedVariantField(path);
+    if (excluded !== undefined) return { path, ...forbiddenVariantKey(excluded) };
     const deferred = deferredTemplateCause(leaf, expressionSiteValue(parsed, path));
     const suggestion = deferred?.suggestion ?? suggestionForLeaf(leaf, parsed, options.authoredValueAt);
     const key = path.at(-1);

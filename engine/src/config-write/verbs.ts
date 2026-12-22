@@ -63,7 +63,7 @@ export const runSetVerb = Effect.fnUntraced(function* <
   const requested = yield* Effect.fromResult(parsedPath);
   const selection =
     input.selectTarget &&
-    (yield* Effect.fromResult(input.selectTarget(tree, requested, input.key, input.file)));
+    (yield* input.selectTarget(tree, requested, { key: input.key, file: input.file, source }));
   const key = selection?.key ?? input.key;
   const target = yield* Effect.fromResult(resolveSetPath(tree, key, input.file));
   const document = readEditDocument(source, input.syntax.policy);

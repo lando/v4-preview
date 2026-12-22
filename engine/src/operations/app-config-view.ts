@@ -80,8 +80,9 @@ const attachRedaction = Effect.fnUntraced(function* (...parts: LandofileRedactio
 
 export const appConfigView = Effect.fn("AppOperation.configView")(function* (options: AppConfigViewOptions) {
   const selector = options.subcommand === "get" ? (options.key ?? options.path) : options.path;
-  const first = options.subcommand === "get" && selector ? parseConfigSelector(selector)?.[0] : undefined;
-  const source = options.source ?? (first?._tag === "Key" && first.key === "variants" ? "raw" : "resolved");
+  const first = selector ? parseConfigSelector(selector)?.[0] : undefined;
+  const variant = first?._tag === "Key" && first.key === "variants";
+  const source = options.source ?? (options.subcommand === "get" && variant ? "raw" : "resolved");
   if (options.subcommand === "get" && selector === undefined)
     return yield* Effect.fail(
       new LandofileWriteValidationError({
@@ -106,15 +107,18 @@ export const appConfigView = Effect.fn("AppOperation.configView")(function* (opt
         const acquired = yield* acquireLandofileRootLayers(appRoot, inputs);
         const layers = yield* Effect.forEach(acquired.sources, ({ source, layer }) =>
           Effect.gen(function* () {
-            const encoded = yield* sourceValue(source.value);
+            // Variant paths address authored fields, not the transport envelope around !override.
+            const tree = variant ? source.value : yield* sourceValue(source.value);
             const selected =
               selector === undefined
-                ? encoded
-                : yield* Effect.fromResult(selectConfigValue(encoded, selector, source.file));
+                ? tree
+                : yield* Effect.fromResult(selectConfigValue(tree, selector, source.file));
             const document =
               selected === undefined
                 ? undefined
-                : yield* Schema.decodeUnknownEffect(LandofileSourceValue)(selected).pipe(Effect.orDie);
+                : yield* Schema.decodeUnknownEffect(LandofileSourceValue)(
+                    variant ? yield* sourceValue(selected) : selected,
+                  ).pipe(Effect.orDie);
             return {
               layer: layer.layer,
               file: source.file,

@@ -81,33 +81,37 @@ const planning = (root: string) =>
     });
   }).pipe(Effect.provide(registryLayer), Effect.provide(BunFileSystem.layer));
 
-test("a partial service names the inactive definition and its condition", () =>
-  withApp(
-    `services:
+test.each(["image: nginx", "build: .", "build:\n            dockerfile: Dockerfile.dev"])(
+  "a partial service names the inactive definition and its condition: %s",
+  (definition) =>
+    withApp(
+      `services:
   edge:
     environment: { MODE: dev }
 variants:
   - when: "{{ false }}"
     config:
       services:
-        edge: { image: nginx }
+        edge:
+          ${definition}
 `,
-    async (root) => {
-      const result = await Effect.runPromise(planning(root).pipe(Effect.result));
-      if (Result.isSuccess(result) || !(result.failure instanceof LandofileValidationError))
-        throw new Error("Expected the missing service definition");
-      const [issue] = result.failure.issues;
-      const path = ["services", "edge"];
-      const file = join(root, ".lando.yml");
-      expect(issue).toMatchObject({
-        path,
-        source: { file, path },
-        related: [{ path, source: { file, path: ["variants", 0, "config", ...path] } }],
-      });
-      expect(issue?.message).toContain("variants[0]");
-      expect(issue?.message).toContain("{{ false }}");
-    },
-  ));
+      async (root) => {
+        const result = await Effect.runPromise(planning(root).pipe(Effect.result));
+        if (Result.isSuccess(result) || !(result.failure instanceof LandofileValidationError))
+          throw new Error("Expected the missing service definition");
+        const [issue] = result.failure.issues;
+        const path = ["services", "edge"];
+        const file = join(root, ".lando.yml");
+        expect(issue).toMatchObject({
+          path,
+          source: { file, path },
+          related: [{ path, source: { file, path: ["variants", 0, "config", ...path] } }],
+        });
+        expect(issue?.message).toContain("variants[0]");
+        expect(issue?.message).toContain("{{ false }}");
+      },
+    ),
+);
 
 const compareIssues = async (root: string, paths: readonly (readonly (string | number)[])[]) => {
   const lint = await Effect.runPromise(
