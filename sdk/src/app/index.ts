@@ -64,7 +64,6 @@ import type {
   RemoteError,
   RemoteProtectedEnvError,
   RemoteProviderUnavailableError,
-  RouteInputError,
   RouteUrlBindingError,
   RouterPortPinMismatch,
   RouterPortsExhausted,
@@ -587,18 +586,7 @@ export type ShareAppError =
   | Schema.SchemaError;
 
 export type RemoteSyncError =
-  | AppIdReservedError
-  | LandofileNotFoundError
-  | LandofileParseError
-  | LandofileSandboxError
-  | LandofileTimeoutError
-  | HostApprovalRequiredError
-  | LandofileValidationError
-  | RouteInputError
-  | LandofileIncludeError
-  | LandofileLoadError
-  | LandofileLockMismatchError
-  | LandofileVersionConstraintError
+  | UserLandofileError
   | RemoteSourceError
   | DatasetServiceError
   | DataMoverError
@@ -626,10 +614,7 @@ export interface AppRemoteSetupOptions extends AppRemoteTestOptions {
 }
 
 export interface AppRemoteApi {
-  readonly list: () => Effect.Effect<
-    ReadonlyArray<AppRemoteEntry>,
-    LandofileNotFoundError | LandofileParseError
-  >;
+  readonly list: () => Effect.Effect<ReadonlyArray<AppRemoteEntry>, UserLandofileError>;
   readonly add: (
     options: AppRemoteMutationOptions,
   ) => Effect.Effect<AppRemoteMutationResult, LandofileNotFoundError | LandofileParseError>;

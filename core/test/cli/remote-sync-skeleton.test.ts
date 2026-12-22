@@ -8,7 +8,6 @@ import {
   DataMover,
   Dataset,
   InteractionService,
-  LandofileService,
   RemoteSource,
   RuntimeProviderRegistry,
 } from "@lando/core/services";
@@ -19,7 +18,8 @@ import type { DataMoverShape, InteractionServiceShape, RemoteSourceShape } from 
 import { makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import { Effect, Layer, Redacted, Schema, Stream } from "effect";
 import { pushSpec } from "../../src/cli/command-specs/app-remote.ts";
-import { currentTestPlan, literalLandofile } from "../_support/value-contracts.ts";
+import * as TestLandofile from "../_support/landofile-layer.ts";
+import { currentTestPlan } from "../_support/value-contracts.ts";
 
 type RemoteConfigInput = { readonly source: string } & Readonly<Record<string, unknown>>;
 
@@ -182,8 +182,12 @@ describe("remote sync command skeleton", () => {
           config: { source: "other", url: "https://example.test/prod" },
         }),
       );
-      const remotes = await Effect.runPromise(operations.appRemoteList({ cwd: dir }));
-      const filtered = await Effect.runPromise(operations.appRemoteList({ cwd: dir, remote: "stage" }));
+      const remotes = await Effect.runPromise(
+        operations.appRemoteList({ cwd: dir }).pipe(Effect.provide(TestLandofile.layer)),
+      );
+      const filtered = await Effect.runPromise(
+        operations.appRemoteList({ cwd: dir, remote: "stage" }).pipe(Effect.provide(TestLandofile.layer)),
+      );
       const text = await Bun.file(join(dir, ".lando.yml")).text();
 
       expect(text).toContain("remotes:");
@@ -221,7 +225,9 @@ describe("remote sync command skeleton", () => {
       const added = await Effect.runPromise(
         operations.appRemoteAdd({ cwd: dir, name: "stage", config: TestRemoteSource.config }),
       );
-      const remotes = await Effect.runPromise(operations.appRemoteList({ cwd: dir }));
+      const remotes = await Effect.runPromise(
+        operations.appRemoteList({ cwd: dir }).pipe(Effect.provide(TestLandofile.layer)),
+      );
       const text = await Bun.file(join(dir, ".lando.yml")).text();
 
       expect(JSON.stringify(added)).toContain("[redacted]");
@@ -239,6 +245,7 @@ describe("remote sync command skeleton", () => {
           .appRemoteTest({ cwd: dir, remote: "test", env: TestRemoteSource.supportedEnv })
           .pipe(
             Effect.provide(Layer.succeed(RemoteSource, RemoteSource.of(TestRemoteSource.source))),
+            Effect.provide(TestLandofile.layer),
           ) as Effect.Effect<{ readonly ok: boolean; readonly env?: string }, unknown, never>,
       );
 
@@ -303,10 +310,7 @@ describe("remote sync command skeleton", () => {
               Layer.succeed(RemoteSource, RemoteSource.of(TestRemoteSource.source)),
               Layer.succeed(Dataset, Dataset.of(TestDataset.dataset)),
               Layer.succeed(DataMover, dataMover),
-              Layer.succeed(
-                LandofileService,
-                LandofileService.of({ discover: Effect.die("target supplies the landofile") }),
-              ),
+              TestLandofile.layer,
               Layer.succeed(AppPlanner, AppPlanner.of({ plan: () => Effect.succeed(plan) })),
               Layer.succeed(
                 RuntimeProviderRegistry,
@@ -369,14 +373,7 @@ describe("remote sync command skeleton", () => {
                   Layer.succeed(RemoteSource, RemoteSource.of(TestRemoteSource.source)),
                   Layer.succeed(Dataset, Dataset.of(TestDataset.dataset)),
                   Layer.succeed(InteractionService, interaction),
-                  Layer.succeed(
-                    LandofileService,
-                    LandofileService.of({
-                      discover: Effect.succeed(
-                        literalLandofile({ name: "remote-skeleton", services: {} }, dir),
-                      ),
-                    }),
-                  ),
+                  TestLandofile.layer,
                   Layer.succeed(AppPlanner, AppPlanner.of({ plan: () => Effect.succeed(plan) })),
                   Layer.succeed(
                     RuntimeProviderRegistry,
@@ -438,10 +435,7 @@ describe("remote sync command skeleton", () => {
               Layer.mergeAll(
                 Layer.succeed(RemoteSource, defaultEnvSource),
                 Layer.succeed(Dataset, Dataset.of(TestDataset.dataset)),
-                Layer.succeed(
-                  LandofileService,
-                  LandofileService.of({ discover: Effect.die("target supplies the landofile") }),
-                ),
+                TestLandofile.layer,
                 Layer.succeed(AppPlanner, AppPlanner.of({ plan: () => Effect.succeed(plan) })),
                 Layer.succeed(
                   RuntimeProviderRegistry,
@@ -468,7 +462,9 @@ describe("remote sync command skeleton", () => {
       );
 
       const exit = await Effect.runPromiseExit(
-        operations.appPull({ cwd: dir, remote: "stage", env: "dev", only: ["database"], yes: true }),
+        operations
+          .appPull({ cwd: dir, remote: "stage", env: "dev", only: ["database"], yes: true })
+          .pipe(Effect.provide(TestLandofile.layer)),
       );
 
       expect(exit._tag).toBe("Failure");
@@ -492,10 +488,7 @@ describe("remote sync command skeleton", () => {
       };
       const layer = Layer.mergeAll(
         Layer.succeed(RemoteSource, RemoteSource.of(TestRemoteSource.source)),
-        Layer.succeed(
-          LandofileService,
-          LandofileService.of({ discover: Effect.die("target supplies the landofile") }),
-        ),
+        TestLandofile.layer,
         Layer.succeed(AppPlanner, AppPlanner.of({ plan: () => Effect.succeed(plan) })),
         Layer.succeed(
           RuntimeProviderRegistry,
@@ -546,10 +539,7 @@ describe("remote sync command skeleton", () => {
       const layer = Layer.mergeAll(
         Layer.succeed(RemoteSource, RemoteSource.of(TestRemoteSource.source)),
         Layer.succeed(Dataset, Dataset.of(TestDataset.dataset)),
-        Layer.succeed(
-          LandofileService,
-          LandofileService.of({ discover: Effect.die("target supplies the landofile") }),
-        ),
+        TestLandofile.layer,
         Layer.succeed(AppPlanner, AppPlanner.of({ plan: () => Effect.succeed(plan) })),
         Layer.succeed(
           RuntimeProviderRegistry,
@@ -612,10 +602,7 @@ describe("remote sync command skeleton", () => {
       const layer = Layer.mergeAll(
         Layer.succeed(RemoteSource, multiKindSource),
         Layer.succeed(Dataset, Dataset.of(TestDataset.dataset)),
-        Layer.succeed(
-          LandofileService,
-          LandofileService.of({ discover: Effect.die("target supplies the landofile") }),
-        ),
+        TestLandofile.layer,
         Layer.succeed(AppPlanner, AppPlanner.of({ plan: () => Effect.succeed(plan) })),
         Layer.succeed(
           RuntimeProviderRegistry,
@@ -677,10 +664,7 @@ describe("remote sync command skeleton", () => {
               Layer.mergeAll(
                 Layer.succeed(RemoteSource, RemoteSource.of(TestRemoteSource.source)),
                 Layer.succeed(Dataset, Dataset.of(TestDataset.dataset)),
-                Layer.succeed(
-                  LandofileService,
-                  LandofileService.of({ discover: Effect.die("target supplies the landofile") }),
-                ),
+                TestLandofile.layer,
                 Layer.succeed(AppPlanner, AppPlanner.of({ plan: () => Effect.succeed(plan) })),
                 Layer.succeed(
                   RuntimeProviderRegistry,
@@ -708,9 +692,13 @@ describe("remote sync command skeleton", () => {
       );
 
       const pushExit = await Effect.runPromiseExit(
-        operations.appPush({ cwd: dir, remote: "stage", env: "dev", only: ["database"], yes: true }),
+        operations
+          .appPush({ cwd: dir, remote: "stage", env: "dev", only: ["database"], yes: true })
+          .pipe(Effect.provide(TestLandofile.layer)),
       );
-      const testExit = await Effect.runPromiseExit(operations.appRemoteTest({ cwd: dir, remote: "stage" }));
+      const testExit = await Effect.runPromiseExit(
+        operations.appRemoteTest({ cwd: dir, remote: "stage" }).pipe(Effect.provide(TestLandofile.layer)),
+      );
 
       expect(pushExit._tag).toBe("Failure");
       expect(testExit._tag).toBe("Failure");
@@ -735,10 +723,7 @@ describe("remote sync command skeleton", () => {
       const plan = currentTestPlan(TestDataset.context.plan);
       const baseLayer = Layer.mergeAll(
         Layer.succeed(Dataset, Dataset.of(TestDataset.dataset)),
-        Layer.succeed(
-          LandofileService,
-          LandofileService.of({ discover: Effect.die("target supplies the landofile") }),
-        ),
+        TestLandofile.layer,
         Layer.succeed(AppPlanner, AppPlanner.of({ plan: () => Effect.succeed(plan) })),
         Layer.succeed(
           RuntimeProviderRegistry,
@@ -878,10 +863,7 @@ describe("remote sync command skeleton", () => {
                 Layer.succeed(RemoteSource, RemoteSource.of(TestRemoteSource.source)),
                 Layer.succeed(Dataset, Dataset.of(TestDataset.dataset)),
                 Layer.succeed(DataMover, dataMover),
-                Layer.succeed(
-                  LandofileService,
-                  LandofileService.of({ discover: Effect.die("target supplies the landofile") }),
-                ),
+                TestLandofile.layer,
                 Layer.succeed(AppPlanner, AppPlanner.of({ plan: () => Effect.succeed(plan) })),
                 Layer.succeed(
                   RuntimeProviderRegistry,
