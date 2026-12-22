@@ -10,7 +10,9 @@ import {
   guardServiceRunning,
   inspectServiceRunning,
   observeReadinessRuntime,
+  readinessIncarnation,
 } from "./service-readiness-error.ts";
+import { runningOrRestartExpected } from "./service-readiness-supervision.ts";
 
 interface WaitForServiceBase {
   readonly target: ReadinessTarget;
@@ -40,40 +42,40 @@ export const waitForService = Effect.fn("ServiceReadiness.waitForService")(funct
       ? yield* Clock.currentTimeMillis
       : DateTime.toEpochMillis(DateTime.makeUnsafe(initial.lastStartedAt));
   const inspect = inspectServiceRunning(target, initial);
-  const evidence = observeReadinessRuntime(target);
+  /** A probe can end before the exit watcher's next look, so the service's own exit outranks the probe's verdict. */
+  const failHealthcheck = Effect.fnUntraced(function* (
+    probe: Omit<Parameters<typeof failReadiness>[1], "runtime">,
+  ) {
+    const runtime = yield* observeReadinessRuntime(target);
+    const stopped =
+      runtime !== undefined &&
+      readinessIncarnation(initial, runtime) === "same" &&
+      !runningOrRestartExpected(service, runtime);
+    return yield* failReadiness(target, stopped ? { reason: "not-running", runtime } : { ...probe, runtime });
+  });
   const healthy =
     healthcheck === undefined
       ? undefined
       : Effect.gen(function* () {
           const result = yield* runner.run(healthcheck, target.plan.id, target.service, target.plan).pipe(
             Effect.catchTag("HealthcheckTimeoutError", (error) =>
-              Effect.gen(function* () {
-                return yield* failReadiness(target, {
-                  reason: "healthcheck-timeout",
-                  runtime: yield* evidence,
-                  lastStatus: error.lastStatus,
-                  ...(typeof error.probe === "object" &&
-                  error.probe !== null &&
-                  typeof Reflect.get(error.probe, "attempts") === "number"
-                    ? { attempts: Number(Reflect.get(error.probe, "attempts")) }
-                    : {}),
-                });
+              failHealthcheck({
+                reason: "healthcheck-timeout",
+                lastStatus: error.lastStatus,
+                ...(typeof error.probe === "object" &&
+                error.probe !== null &&
+                typeof Reflect.get(error.probe, "attempts") === "number"
+                  ? { attempts: Number(Reflect.get(error.probe, "attempts")) }
+                  : {}),
               }),
             ),
             Effect.catchTag("HealthcheckError", (error) =>
-              Effect.gen(function* () {
-                return yield* failReadiness(target, {
-                  reason: "healthcheck-failed",
-                  runtime: yield* evidence,
-                  lastStatus: error.message,
-                });
-              }),
+              failHealthcheck({ reason: "healthcheck-failed", lastStatus: error.message }),
             ),
           );
           if (!result.healthy)
-            return yield* failReadiness(target, {
+            return yield* failHealthcheck({
               reason: "healthcheck-failed",
-              runtime: yield* evidence,
               attempts: result.attempts,
               lastStatus: result.lastStatus,
             });

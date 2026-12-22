@@ -454,34 +454,6 @@ describe("bringUp start-failure log tail", () => {
     },
   );
 
-  test.each([
-    { name: "a service that can be parked", overrides: {}, offered: true },
-    {
-      name: "a database service",
-      overrides: {
-        connection: {
-          family: "postgres" as const,
-          port: PortNumber.make(5432),
-          creds: { user: "lando", database: "app", password: "fixture-password" },
-        },
-      },
-      offered: false,
-    },
-  ])(
-    "a user service whose command exits on start offers parking only for $name",
-    async ({ overrides, offered }) => {
-      // Given
-      const plan = { ...standalonePlan(), services: { [webName]: servicePlan(webName, overrides) } };
-      const { api } = makeApi({ stateAfterStart: { Running: false, Status: "exited", ExitCode: 42 } });
-      // When
-      const error = expectServiceStartError(await flipBringUp(plan, api));
-      // Then
-      expect(error.remediation.includes("lando start -s web --park")).toBe(offered);
-      // Callers that can park it themselves tell this failure apart by its details.
-      expect(error.details).toMatchObject({ startFailure: { status: "exited", exitCode: 42 } });
-    },
-  );
-
   test("a service that exits before it is seen running reports its exit and keeps its container", async () => {
     const plan = standalonePlan();
     const { api, requests } = makeApi({
@@ -499,6 +471,65 @@ describe("bringUp start-failure log tail", () => {
     });
     expect(requests.filter((request) => request.startsWith("DELETE /containers/"))).toEqual([]);
   });
+
+  test.each([
+    {
+      name: "a data-version refusal and its advice",
+      overrides: {
+        dataVersion: {
+          label: "MongoDB",
+          target: PortablePath.make("/data/db"),
+          refusals: [
+            {
+              pattern: "Invalid featureCompatibilityVersion",
+              direction: "incompatible" as const,
+              hint: "Raise the compatibility version first.",
+            },
+          ],
+        },
+      },
+      line: "UPGRADE PROBLEM: Invalid featureCompatibilityVersion document",
+      startFailure: { dataVersionHint: "Raise the compatibility version first." },
+      dataVersion: { direction: "incompatible", evidence: "server" } as const,
+    },
+    {
+      name: "a rejected login whose password is a word in the rejection",
+      overrides: {
+        connection: {
+          family: "mssql" as const,
+          port: PortNumber.make(1433),
+          creds: { user: "sa", database: "app", password: "Login" },
+        },
+      },
+      line: "2026-10-09 00:00:00.00 Logon       Login failed for user 'sa'. Reason: Password did not match that for the login provided.",
+      startFailure: { databaseClient: "rejected" },
+      dataVersion: undefined,
+    },
+    {
+      name: "inotify watch exhaustion",
+      overrides: {},
+      line: "Error: ENOSPC: System limit for number of file watchers reached",
+      startFailure: { watchLimitExhausted: true },
+      dataVersion: undefined,
+    },
+  ])(
+    "a stopped command's failure carries $name through provider redaction",
+    async ({ overrides, line, startFailure, dataVersion }) => {
+      const plan = { ...standalonePlan(), services: { [webName]: servicePlan(webName, overrides) } };
+      const { api } = makeApi({
+        stateAfterStart: { Running: false, Status: "exited", ExitCode: 42 },
+        logsFor: { [serviceContainerName(plan, "web")]: [rawConsole(line)] },
+      });
+
+      const redactor = createRedactor("secrets", { values: ["Login"] });
+      const error = expectServiceStartError(redactProviderError(await flipBringUp(plan, api), redactor));
+
+      expect(error.details).toMatchObject({
+        startFailure: { status: "exited", exitCode: 42, ...startFailure },
+      });
+      expect(error.dataVersion).toEqual(dataVersion);
+    },
+  );
 
   test("omits listener authority when a completed-successfully dependency gate fails", async () => {
     // Given

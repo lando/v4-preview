@@ -457,7 +457,7 @@ After a stop request, a [supervised command](../services/stop-cleanly.mdx#read-t
 
 Stop an app that is already stopped and Lando reports `unchanged: app-lifecycle-demo - already stopped: app, db`. With `--format=json`, `result.outcome` is `unchanged` and `result.containers` lists what happened to each container: `action` is `stopped`, `already-stopped`, or `absent` when the service had no container, with the service name and the `containerId` it acted on.
 
-A stopped container runs nothing, so `lando exec`, `lando ssh`, and database commands fail with `Service app is not running.` and tell you to run `lando start`. A tooling command starts the service it runs in first; see [Work inside the app](#work-inside-the-app). `lando info` still lists each stopped service with status `stopped`, and `lando logs` still shows what the containers printed before they stopped.
+A stopped container runs nothing, so `lando exec`, `lando ssh`, and database commands fail with an error that says `Service app is not running` and tell you to run `lando start`. If the service's command failed on its own instead, the error also names its exit code and the logs to check first. A tooling command starts the service it runs in first; see [Work inside the app](#work-inside-the-app). `lando info` still lists each stopped service with status `stopped`, and `lando logs` still shows what the containers printed before they stopped.
 
 `lando stop --format=json` and `lando destroy -y --format=json` carry the same facts under `result.shutdownObservations`. Each entry names the `appId`, `providerId`, and `service`, the exact `containerId` when it was known, and a `status`: `exited` with an optional integer `exitCode`, or `unknown` with a `reason` of `container-absent`, `state-unavailable`, `not-exited`, or `inspect-failed`. A missing `exitCode` means the runtime did not report one; it is never read as `0`. `oomKilled` appears only when the runtime reported it. The field is omitted entirely when the provider supplied no observations.
 
@@ -559,7 +559,9 @@ The result is a two-element list with `restartCount` set to `1` and `startedAt` 
 
 The human `lando info` view adds a `restarts` row only when the count is above zero. JSON and `--jq` include `restartCount` and `startedAt` when they were observed.
 
-  <Scenario id="info-restart-fields" layer="e2e" timeout={300000} render={false} reason="Info reports the observed restart count and start time of a live service container">
+When a container has exited, `result.services[].exitCode` is the code its command exited with, whatever ended it. It's absent while the container runs, or when the runtime didn't report a code. `oomKilled` is `true` when the runtime reported that the container ran out of memory. The human view shows the code next to the status, such as `stopped (exit code 4)`, only when the command failed: a code of `0`, `143`, or `137`, or the code of the container's own [stop signal](../services/stop-cleanly.mdx), reads as plain `stopped`. A run-to-completion job that exited with `0` reads `completed`. An out-of-memory kill always shows its code.
+
+  <Scenario id="info-restart-fields" layer="e2e" timeout={300000} render={false} reason="Info reports the observed restart count and start time of a live service container, and the exit code of one whose command failed">
     <Step name="start">
       <UseFixture name="app-lifecycle-restarts" />
       <Verify command="lando start --format=json" expect={{ stdout: { regex: "\"ok\":\\s*true" } }} />
@@ -567,6 +569,11 @@ The human `lando info` view adds a `restarts` row only when the count is above z
     <Step name="observe">
       <Verify command={`lando info --jq '.result.services[] | select(.service == "worker") | .restartCount'`} expect={{ stdout: { regex: "^\\s*0\\s*$" } }} />
       <Verify command={`lando info --jq '.result.services[] | select(.service == "worker") | has("startedAt")'`} expect={{ stdout: { regex: "^\\s*true\\s*$" } }} />
+    </Step>
+    <Step name="failed-command">
+      <Run command="lando app:config:set services.crash '{type: compose, image: docker.io/library/busybox:1.37, appMount: false, command: [sh, -c, exit 4]}' --type yaml" />
+      <Run command="lando start -s crash" expectExit={1} />
+      <Verify command={`lando info --jq '.result.services[] | select(.service == "crash") | .exitCode'`} expect={{ stdout: "4\n" }} />
     </Step>
     <Step name="cleanup">
       <Cleanup />

@@ -68,6 +68,8 @@
     "./data-version-diagnostic": "./src/data-version-diagnostic.ts",
     "./dependency-schedule": "./src/dependency-schedule.ts",
     "./service-start-schedule": "./src/service-start-schedule.ts",
+    "./start-failure": "./src/start-failure.ts",
+    "./stop-signal": "./src/stop-signal.ts",
     "./healthcheck-probe": "./src/healthcheck-probe.ts",
     "./healthcheck-attempt": "./src/healthcheck-attempt.ts",
     "./service-probe": "./src/service-probe.ts",

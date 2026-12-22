@@ -38,6 +38,7 @@ export interface EngineContainerState {
   readonly Paused?: boolean | undefined;
   readonly Restarting?: boolean | undefined;
   readonly ExitCode?: number | undefined;
+  readonly OOMKilled?: boolean | undefined;
   readonly StartedAt?: string | undefined;
   readonly Health?:
     | {
@@ -108,7 +109,7 @@ const runStatusFromFlags = (state: EngineContainerState): ServiceRunObservation[
 /**
  * Normalizes a container-inspect `State` block. `Status` is authoritative when the engine sent it;
  * the boolean flags only stand in when it is absent. `health` survives only for a running
- * container and `exitCode` only for an exited one. A dead container's retained code is not
+ * container, `exitCode` and `oomKilled` only for an exited one. A dead container's retained code is not
  * evidence of successful completion. `healthCheckedAt` accompanies `health` only.
  */
 export const runObservationFromInspectState = (
@@ -127,9 +128,13 @@ export const runObservationFromInspectState = (
       return healthCheckedAt === undefined ? { status, health } : { status, health, healthCheckedAt };
     }
     case "exited":
-      return typeof state.ExitCode === "number" && Number.isInteger(state.ExitCode)
-        ? { status, exitCode: state.ExitCode }
-        : { status };
+      return {
+        status,
+        ...(typeof state.ExitCode === "number" && Number.isInteger(state.ExitCode)
+          ? { exitCode: state.ExitCode }
+          : {}),
+        ...(state.OOMKilled === true ? { oomKilled: true } : {}),
+      };
     case "absent":
     case "created":
     case "paused":

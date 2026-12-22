@@ -273,6 +273,14 @@ export const ServiceInfo = Schema.Struct({
     description:
       "Stop signal and grace period the service container was created with, as the runtime reports them. Absent when the service has no container or the runtime reported neither; a Landofile change shows here only after the container is recreated.",
   }),
+  exitCode: Schema.optionalKey(Schema.Int).annotate({
+    description:
+      "Code the service container's command exited with, from the same container inspection. Present only when that container has exited and the runtime reported a code. It is the raw code: a stop with SIGTERM usually reports 143 and a kill after the grace period 137.",
+  }),
+  oomKilled: Schema.optionalKey(Schema.Literal(true)).annotate({
+    description:
+      "The runtime reported that the exited container ran out of memory, from the same container inspection. Absent otherwise.",
+  }),
   restartCount: Schema.optionalKey(
     Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
   ).annotate({
