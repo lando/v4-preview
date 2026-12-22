@@ -8,6 +8,7 @@ import {
   databaseJourneyTimeout,
   databaseTransferFixture,
   mssqlLiveEnabled,
+  mssqlSkipNote,
   mssqlTransferLandofile,
 } from "./database-transfer-fixture.ts";
 import { expectMssqlTransferPhaseSuccess } from "./mssql-transfer-evidence.ts";
@@ -24,7 +25,7 @@ const snapshotListing = Schema.Struct({ snapshots: Schema.Array(SnapshotInfo) })
 
 for (const version of ["2019", "2022"] as const) {
   test.skipIf(!mssqlLiveEnabled)(
-    `MSSQL ${version} failed BACKUP publishes no stale dump and invalid RESTORE retains its recovery points`,
+    `MSSQL ${version} failed BACKUP publishes no stale dump and invalid RESTORE retains its recovery points${mssqlSkipNote}`,
     async () => {
       const fixture = await databaseTransferFixture(`mssql-${version}-failure`);
       const { root, name, marker, invalidBackup, lando } = fixture;

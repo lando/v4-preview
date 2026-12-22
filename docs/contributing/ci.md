@@ -1299,7 +1299,7 @@ Compile smoke is not acceptance. Live readiness and journey checks currently run
 - The Drupal canonical journey runs in `drupal-journey`.
 - The Rails canonical journey runs in `rails-journey`.
 
-macOS and Windows self-hosted runner coverage is deferred until those runners exist. See [the CI tier table](#choose-the-ci-tier) for hosted coverage. Nightly cron owns full provider-lando e2e on Linux x64 and Linux arm64. The weekly provider matrix owns cross-engine acceptance coverage.
+macOS and Windows self-hosted runner coverage is deferred until those runners exist. See [the CI tier table](#choose-the-ci-tier) for hosted coverage. Nightly cron owns [provider-lando e2e on Linux x64 and Linux arm64](#nightly-provider-lando-e2e), where the SQL Server tests run on x64 only. The weekly provider matrix owns cross-engine acceptance coverage.
 
 ## Docs build
 

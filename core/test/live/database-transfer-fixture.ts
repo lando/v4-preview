@@ -8,8 +8,12 @@ import { decodeInfoCliEnvelope, runFixtureCli } from "./convergence-cli.ts";
 import { liveEnabled } from "./scanner-live-fixture.ts";
 
 export const databaseJourneyTimeout = 30 * 120_000 + 60_000;
-/** Microsoft publishes SQL Server images for x86-64 only. */
-export const mssqlLiveEnabled = liveEnabled && process.arch === "x64";
+const mssqlSupported = process.arch === "x64";
+export const mssqlLiveEnabled = liveEnabled && mssqlSupported;
+/** Ends each SQL Server test name, so a skip on another architecture says why. */
+export const mssqlSkipNote = mssqlSupported
+  ? ""
+  : ` (skipped on ${process.arch}: SQL Server images are x86-64 only)`;
 const cliEntry = resolve(import.meta.dir, "../../bin/lando.ts");
 
 // The shared child runner owns process cleanup; this fixture adds database-only

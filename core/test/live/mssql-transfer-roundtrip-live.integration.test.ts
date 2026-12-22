@@ -6,12 +6,13 @@ import {
   databaseJourneyTimeout,
   databaseTransferFixture,
   mssqlLiveEnabled,
+  mssqlSkipNote,
   mssqlTransferLandofile,
 } from "./database-transfer-fixture.ts";
 
 for (const version of ["2019", "2022"] as const) {
   test.skipIf(!mssqlLiveEnabled)(
-    `MSSQL ${version} canonical consumer credentials survive backup restore and warm startup`,
+    `MSSQL ${version} canonical consumer credentials survive backup restore and warm startup${mssqlSkipNote}`,
     async () => {
       const fixture = await databaseTransferFixture(`mssql-${version}-roundtrip`);
       const { root, lando, marker } = fixture;
