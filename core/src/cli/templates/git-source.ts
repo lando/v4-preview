@@ -5,7 +5,7 @@ import type { GitHostAccessApproval } from "@lando/git/transport";
 import { LANDOFILE_BASENAMES } from "@lando/landofile/traversal-policy";
 import { compileTemplateDeclarations, parseTemplateSource } from "@lando/scaffold/template";
 import { mapFailures } from "@lando/sdk/command-result";
-import { TemplateManifestError, TemplateSourceError } from "@lando/sdk/errors";
+import { TemplateManifestError, TemplateSourceError, TemplateTargetError } from "@lando/sdk/errors";
 import { TemplateQuestion, type ValidationIssue, formatValidationIssueLine } from "@lando/sdk/schema";
 import { type SourceAcquisitionError, type SourceSession, displaySource } from "@lando/source-acquisition";
 import { parseGitLocator } from "@lando/source-acquisition/locator";
@@ -45,8 +45,8 @@ const compileGitManifest = Effect.fnUntraced(function* (bytes: Uint8Array) {
       : manifestError(formatValidationIssueLine(first), parsed.failure.issues);
   }
   const { id, title, description, version, target, questions = [], steps = [], ...other } = parsed.success;
-  if (Object.keys(other).length !== 0 || target === "existing" || !Schema.is(label)(title))
-    return yield* manifestError("Expected identity fields and an optional new or either target.");
+  if (Object.keys(other).length !== 0 || !Schema.is(label)(title))
+    return yield* manifestError("Expected identity fields and an optional target.");
   if (
     !questions.every(Schema.is(GitTemplateQuestion)) ||
     questions.some((question) =>
@@ -155,6 +155,11 @@ export const inspectTemplate = Effect.fn("Template.inspect")(function* (root: st
   if (!inventory.length) return yield* manifestError("Expected at least one file in files/.");
   inventory.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
   yield* checkDistinctOutputs(inventory.map(({ path }) => path));
+  if (source.target === "existing")
+    return yield* new TemplateTargetError({
+      message: "Git templates cannot target an existing project.",
+      remediation: "Use a new-project template and a missing or empty destination.",
+    });
   return {
     source,
     files: inventory,

@@ -17,7 +17,7 @@ import type { GuideCase } from "../../../scripts/guides/guide-case.ts";
 
 const gitTemplateSource = "# {{ answers.title }}\n";
 
-async function createGitTemplate(root: string): Promise<string> {
+async function createGitTemplate(root: string, declarations = ""): Promise<string> {
   const repo = join(root, "starter");
   await mkdir(join(repo, "files"), { recursive: true });
   await writeFile(
@@ -30,7 +30,7 @@ questions:
   - name: title
     type: text
     message: Page title
-`,
+${declarations}`,
   );
   await writeFile(join(repo, "files", "README.md.tmpl"), gitTemplateSource);
   const env = {
@@ -1566,6 +1566,50 @@ questions:
         }
 
         yield* expectMissing(destination, snapshot);
+      }),
+  },
+  {
+    id: "git-template-existing-target",
+    reason: "Refuse existing-project Git templates before creating a destination.",
+    tags: ["cli", "template", "git"],
+    layer: "scenario",
+    run: (context) =>
+      Effect.gen(function* () {
+        const root = yield* Effect.promise(() => realpath(context.testDir));
+        const [git, malformed] = yield* Effect.promise(async () => {
+          const pin = async (fixtureRoot: string, declaration: string) => {
+            const url = await createGitTemplate(fixtureRoot, declaration);
+            const commit = Bun.spawnSync(["git", "rev-parse", "HEAD"], {
+              cwd: join(fixtureRoot, "starter"),
+              timeout: 5_000,
+            });
+            expect(commit.exitCode).toBe(0);
+            return `${url}@${commit.stdout.toString().trim()}`;
+          };
+          return [
+            await pin(root, "target: existing\n"),
+            await pin(join(root, "invalid"), "target: invalid\n"),
+          ] as const;
+        });
+        for (const command of ["create", "templates:validate"]) {
+          for (const [locator, tag] of [
+            [git, "TemplateTargetError"],
+            [join(root, "starter"), "TemplateTargetError"],
+            [malformed, "TemplateManifestError"],
+          ] as const) {
+            const result = yield* context.runCli([
+              "lando",
+              command,
+              locator,
+              "site",
+              "--no-interactive",
+              "--format=json",
+            ]);
+            expect(result.exitCode, result.stdout + result.stderr).toBe(1);
+            expect(JSON.parse(result.stdout).error).toMatchObject({ _tag: tag });
+            yield* expectMissing(join(root, "site"));
+          }
+        }
       }),
   },
   {
