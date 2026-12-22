@@ -278,7 +278,12 @@ export const validatePreparedAuthoringLayers = Effect.fnUntraced(function* (
   const prepared = new Map(root.prepared.map(({ layer, landofile }) => [layer, landofile.value]));
   yield* Effect.forEach(root.sources, ({ layer, source }) => {
     const authored = forMode(source.value);
-    const loaded = prepared.has(layer) ? forMode(prepared.get(layer)) : undefined;
+    const data = prepared.has(layer) ? forMode(prepared.get(layer)) : undefined;
+    // The authored decode covers variants. Their payloads are not prepared until selection.
+    const loaded =
+      isPlainRecord(data) && Object.hasOwn(data, "variants")
+        ? Object.fromEntries(Object.entries(data).filter(([key]) => key !== "variants"))
+        : data;
     return rejectUnsupportedToolingFeatures(layer.filePath, authored).pipe(
       Effect.flatMap((candidate) => rejectComposeKeys(layer.filePath, candidate)),
       Effect.flatMap(() => decodeLayer(LandofileAuthoringFragmentNative, layer.filePath, authored)),

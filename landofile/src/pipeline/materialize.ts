@@ -8,7 +8,7 @@ import { isPlainRecord, mergeLandofiles } from "@lando/sdk/landofile";
 import type { ParsedPendingSite } from "@lando/sdk/schema";
 import { Effect, Result } from "effect";
 import { consumeSites, survivingSites } from "../compiled-sites.ts";
-import { includeConditionPath } from "../include-condition-shape.ts";
+import { conditionPath } from "../include-condition-shape.ts";
 import { loadExpressionFailureKind, loadPathBlocked } from "../load-failures.ts";
 import { normalizeEnvironmentSites } from "../normalize-environment-sites.ts";
 import type { AuthoredDocument } from "../provenance.ts";
@@ -68,14 +68,14 @@ export const materializeLandofileLayer = Effect.fnUntraced(function* (
     const consumed = new Set<string>();
     for (const site of sites) {
       if (loadPathBlocked(scope.recorder, site.source)) continue;
-      const condition = includeConditionPath(site.path);
+      const condition = conditionPath(site.path);
       if (
         condition &&
         (!site.template.whole || !expressionTouchesOnlyScopes(site.template, ["recipe", "env"]))
       ) {
         scope.recorder.record(
           new ConfigExpressionError({
-            message: "An include condition must be a whole-value expression over recipe and env.",
+            message: "A condition must be a whole-value expression over recipe and env.",
             path: site.source.path,
             source: site.source,
             expression: JSON.stringify(site.template),
@@ -144,7 +144,7 @@ export const materializeLandofileLayer = Effect.fnUntraced(function* (
         if (typeof resolved !== "boolean") {
           scope.recorder.record(
             new ConfigExpressionError({
-              message: "An include condition must resolve to a boolean.",
+              message: "A condition must resolve to a boolean.",
               path: site.source.path,
               source: site.source,
               expression: JSON.stringify(site.template),

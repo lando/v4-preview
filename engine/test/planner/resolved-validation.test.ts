@@ -81,6 +81,29 @@ const planning = (root: string) =>
     });
   }).pipe(Effect.provide(registryLayer), Effect.provide(BunFileSystem.layer));
 
+test("a partial service names the inactive definition and its condition", () =>
+  withApp(
+    `services:
+  edge:
+    environment: { MODE: dev }
+variants:
+  - when: "{{ false }}"
+    config:
+      services:
+        edge: { image: nginx }
+`,
+    async (root) => {
+      const result = await Effect.runPromise(planning(root).pipe(Effect.result));
+      if (Result.isSuccess(result) || !(result.failure instanceof LandofileValidationError))
+        throw new Error("Expected the missing service definition");
+      const [issue] = result.failure.issues;
+      expect(issue?.path).toEqual(["services", "edge"]);
+      expect(issue?.message).toContain(".lando.yml:services.edge");
+      expect(issue?.message).toContain(".lando.yml:variants[0].config.services.edge");
+      expect(issue?.message).toContain("{{ false }}");
+    },
+  ));
+
 const compareIssues = async (root: string, paths: readonly (readonly (string | number)[])[]) => {
   const lint = await Effect.runPromise(
     appConfigLint({ cwd: root }).pipe(Effect.provide(registryLayer), Effect.provide(BunFileSystem.layer)),
