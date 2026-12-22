@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { LandofileParseError, ToolingExecError } from "@lando/sdk/errors";
+import { ToolingExecError } from "@lando/sdk/errors";
 import { AbsolutePath, type AppPlan, type LogSource, LogSourceId, ServiceName } from "@lando/sdk/schema";
-import { LandofileService, type LogOptions, type LogTarget } from "@lando/sdk/services";
+import type { LandofileService, LogOptions, LogTarget } from "@lando/sdk/services";
 import { makeAppPlanFixture } from "@lando/sdk/test";
 import { Cause, Deferred, Effect, Fiber, Layer, Option, Stream } from "effect";
 import { withResolvedCwd } from "../../src/landofile/app-resolution.ts";
@@ -14,7 +14,15 @@ import {
   logsForPlan,
 } from "../../src/operations/logs.ts";
 import { startApp } from "../../src/operations/start.ts";
-import { applied, container, desired, leftoverHarness, serviceNamed, strangers } from "./leftover-support.ts";
+import {
+  applied,
+  brokenLandofile,
+  container,
+  desired,
+  leftoverHarness,
+  serviceNamed,
+  strangers,
+} from "./leftover-support.ts";
 
 type Read = {
   readonly target: Pick<LogTarget, "service" | "containerId">;
@@ -47,7 +55,7 @@ const readLogs = async (
   read: (typeof readers)[keyof typeof readers] = readers["the CLI"],
   observed = [container("web", { status: "running" }), container("worker"), ...strangers],
   harnessOptions: HarnessOptions = {},
-  override: Layer.Layer<LandofileService> | undefined = undefined,
+  override?: Layer.Layer<LandofileService>,
 ) => {
   const reads: Read[] = [];
   const harness = leftoverHarness(observed, {
@@ -98,25 +106,12 @@ describe("logs after a start that failed partway", () => {
   });
 
   test("reads leftovers when the Landofile no longer loads", async () => {
-    const broken = Effect.fail(
-      new LandofileParseError({
-        message: "broken",
-        filePath: `${applied.root}/.lando.yml`,
-        line: 1,
-        column: 1,
-        layer: "canonical",
-        remediation: "Fix it.",
-      }),
-    );
     const { lines } = await readLogs(
       { services: names("web", "worker") },
       readers["the CLI"],
       undefined,
       {},
-      Layer.succeed(LandofileService, {
-        discover: broken,
-        discoverAt: () => broken,
-      } as unknown as LandofileService["Service"]),
+      brokenLandofile(),
     );
 
     expect(lines).toEqual(["web: web line", "worker: worker line"]);

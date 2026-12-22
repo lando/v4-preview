@@ -1,3 +1,4 @@
+import { LandofileParseError } from "@lando/sdk/errors";
 import {
   AbsolutePath,
   type AppPlan,
@@ -6,9 +7,9 @@ import {
   type ServicePlan,
   appliedPlanRecord,
 } from "@lando/sdk/schema";
-import type { ServiceRuntimeInfo } from "@lando/sdk/services";
+import { LandofileService, type ServiceRuntimeInfo } from "@lando/sdk/services";
 import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
-import { Effect } from "effect";
+import { Effect, Layer } from "effect";
 import { plan as base, makeHarness, web } from "./start-progress-topology-support.ts";
 
 const DATA_ROOT = "/lando-data/mine";
@@ -59,6 +60,24 @@ export const strangers = [
   container("elsewhere", { appRoot: AbsolutePath.make(`${applied.root}-other`), status: "running" }),
   container("other-lando", { dataRoot: "/lando-data/theirs", status: "running" }),
 ];
+
+/** The app's Landofile no longer loads. */
+export const brokenLandofile = () => {
+  const broken = Effect.fail(
+    new LandofileParseError({
+      message: "broken",
+      filePath: `${applied.root}/.lando.yml`,
+      line: 1,
+      column: 1,
+      layer: "canonical",
+      remediation: "Fix it.",
+    }),
+  );
+  return Layer.succeed(LandofileService, {
+    discover: broken,
+    discoverAt: () => broken,
+  } as unknown as LandofileService["Service"]);
+};
 
 type HarnessOptions = Omit<
   NonNullable<Parameters<typeof makeHarness>[0]>,

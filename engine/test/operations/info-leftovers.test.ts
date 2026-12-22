@@ -1,5 +1,4 @@
 import { describe, expect, test } from "bun:test";
-import { LandofileParseError } from "@lando/sdk/errors";
 import {
   AbsolutePath,
   type AppPlan,
@@ -7,11 +6,10 @@ import {
   ServiceName,
   appliedPlanRecord,
 } from "@lando/sdk/schema";
-import { LandofileService } from "@lando/sdk/services";
 import { Cause, Effect, Layer, Option } from "effect";
 import { withResolvedCwd } from "../../src/landofile/app-resolution.ts";
 import { infoApp } from "../../src/operations/info.ts";
-import { applied, container, leftoverHarness, strangers } from "./leftover-support.ts";
+import { applied, brokenLandofile, container, leftoverHarness, strangers } from "./leftover-support.ts";
 
 const crash = {
   imageIdentity: "sha256:worker-image",
@@ -63,23 +61,6 @@ test("info shows what the unrecorded container of a declared service reports abo
     startedAt: "2026-12-21T10:00:00.000Z",
   });
 });
-
-const brokenLandofile = () => {
-  const broken = Effect.fail(
-    new LandofileParseError({
-      message: "broken",
-      filePath: `${applied.root}/.lando.yml`,
-      line: 1,
-      column: 1,
-      layer: "canonical",
-      remediation: "Fix it.",
-    }),
-  );
-  return Layer.succeed(LandofileService, {
-    discover: broken,
-    discoverAt: () => broken,
-  } as unknown as LandofileService["Service"]);
-};
 
 const readInfo = async (
   options: {

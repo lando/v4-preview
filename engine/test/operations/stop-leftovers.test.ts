@@ -7,8 +7,11 @@ import { withResolvedCwd } from "../../src/landofile/app-resolution.ts";
 import { stopApp, stopAppForTarget } from "../../src/operations/stop.ts";
 import { applied, container, desired, leftoverHarness, strangers } from "./leftover-support.ts";
 
+const select = (names: string[]) => ({ services: names.map((name) => ServiceName.make(name)) });
+const cliStop = (names: string[]) => withResolvedCwd(applied.root, stopApp(select(names)));
+
 const callers = [
-  { caller: "the CLI", stop: (names: string[]) => withResolvedCwd(applied.root, stopApp(select(names))) },
+  { caller: "the CLI", stop: cliStop },
   {
     caller: "a library handle",
     stop: (names: string[]) =>
@@ -19,12 +22,11 @@ const callers = [
       }),
   },
 ];
-const select = (names: string[]) => ({ services: names.map((name) => ServiceName.make(name)) });
 
 const runStop = async (
   observed: ReadonlyArray<ServiceRuntimeInfo>,
   names: string[],
-  stop = callers[0]?.stop as (typeof callers)[number]["stop"],
+  stop: (typeof callers)[number]["stop"] = cliStop,
 ) => {
   const stopped: string[] = [];
   const harness = leftoverHarness(observed, {
@@ -115,7 +117,7 @@ test.each(["nope", ...strangers.map(({ service }) => String(service))])(
   },
 );
 
-test("stop --service for a recorded service gains no container listing", async () => {
+test("stop --service for a recorded service gains no extra container listing", async () => {
   const { exit, listed } = await runStop([container("web", { status: "running" })], ["web"]);
 
   expect(exit._tag).toBe("Success");

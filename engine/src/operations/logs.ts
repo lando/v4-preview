@@ -274,14 +274,14 @@ const openLogs = Effect.fnUntraced(function* (
   const recorded = plan?.services ?? {};
   const services = Object.values(recorded).filter(({ name }) => isRequested(name));
 
-  // Without names or a source nothing about the leftovers can fail the request, so they are listed
+  // Without names or a source there is nothing to check against the leftovers, so they are listed
   // while the recorded services are read. Any other request is settled before the first read.
   const readsEverything = requested.length === 0 && !isDeclaredSource;
   const mayNeedLeftovers =
     requested.length === 0 ? services.length === 0 : requested.some((name) => !Object.hasOwn(recorded, name));
   const found = !readsEverything && mayNeedLeftovers ? yield* subject.leftovers : [];
   // An app with no services reads nothing else, so it needs no reachable runtime to report no lines.
-  const unnamedLeftovers =
+  const unscopedLeftovers =
     services.length === 0
       ? subject.leftovers.pipe(Effect.catchTag("ProviderUnavailableError", () => Effect.succeed([])))
       : subject.leftovers;
@@ -323,7 +323,7 @@ const openLogs = Effect.fnUntraced(function* (
         ),
       ...(isDeclaredSource
         ? []
-        : [readLeftovers(subject, readsEverything ? unnamedLeftovers : Effect.succeed(leftovers))]),
+        : [readLeftovers(subject, readsEverything ? unscopedLeftovers : Effect.succeed(leftovers))]),
     ],
   };
 });

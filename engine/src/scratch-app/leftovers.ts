@@ -16,7 +16,7 @@ export const unrecordedScratchApp = Effect.fn("Scratch.unrecordedApp")(function*
   const root = AbsolutePath.make(yield* canonicalMissingAppRoot(app.root));
   const dataRoot = yield* currentDataRoot;
   const id = AppId.make(app.id);
-  for (const providerId of new Set(yield* registry.list)) {
+  for (const providerId of yield* registry.list) {
     const found = yield* Effect.gen(function* () {
       const provider = yield* registry.select(providerId);
       if (!(yield* runtimeOnline(provider))) return undefined;
