@@ -258,7 +258,7 @@ If you see Lando's **404** proxy page, run `lando open` from the app directory o
 
 The page means the request reached the proxy but matched no route. It can't tell which app you meant or whether it's running. The proxy doesn't replace errors from your app. On a matched route, the default `static:nginx` web server returns **404** for a missing file and **403** for a directory without an index. See [Read missing paths and directories](../services/static.mdx#read-missing-paths-and-directories).
 
-To identify the proxy's own **404**, look for `X-Lando-Router: no-route` in the response headers. That header marks only the no-route response: Traefik's own **502** and **504** stay unmarked because they look the same as a gateway error from your service, so Lando attributes those from listener evidence during its post-start scan instead. See [Turn the router off and tune the post-start URL scanner](../services/router-and-scanner.mdx#tune-the-scanner-per-service). The body depends on the request:
+To identify the proxy's own **404**, look for `X-Lando-Router: no-route` in the response headers. You won't see that header on Traefik's **502** or **504** responses. If you're troubleshooting one of those, see how the [URL scanner reports gateway errors](../services/router-and-scanner.mdx#tune-the-scanner-per-service). The **404** body depends on the request:
 
 - A GET that accepts `text/html` with a positive weight gets the HTML page. HEAD with the same `Accept` header gets the HTML content type and no body.
 - With curl's default headers, `Accept: application/json`, or `Accept: text/html;q=0`, a GET returns `text/plain; charset=utf-8` with `404 page not found` and a newline. POST returns the same text even if it accepts HTML.
