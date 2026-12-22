@@ -81,7 +81,7 @@ function* prioritized<T>(names: string[], domains: (readonly T[])[], conditions:
   const first = domains.map((domain) => domain[0]);
   yield first;
   for (const { index, size } of order) {
-    if (size > 1) yield first.with(index, domains[index]?.[1]);
+    for (let choice = 1; choice < size; choice++) yield first.with(index, domains[index]?.[choice]);
   }
   // Skip exactly the index vectors already visited. Distinct answer sets are
   // linted independently, even when they produce identical file contents.
@@ -91,7 +91,7 @@ function* prioritized<T>(names: string[], domains: (readonly T[])[], conditions:
     let changed = 0;
     for (const { index, size } of order) {
       const choice = remaining % size;
-      changed += choice;
+      if (choice !== 0) changed++;
       values[index] = domains[index]?.[choice];
       remaining = Math.floor(remaining / size);
       if (remaining === 0) break;

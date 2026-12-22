@@ -58,11 +58,11 @@ test("a secret or required free-form answer prevents speculative preparation", (
   ).toEqual([]);
 });
 
-test("a large early option cannot starve later options or their joint condition", () => {
+test.each([100, 10000])("single changes precede joint conditions with %d versions", (max) => {
   const plan = variantAnswers(
     {
       optionTypes: {
-        version: { kind: "number", integer: true, min: 1, max: 10000 },
+        version: { kind: "number", integer: true, min: 1, max },
         cache: { kind: "boolean" },
         docs: { kind: "boolean" },
         extra: { kind: "boolean" },
@@ -76,8 +76,16 @@ test("a large early option cannot starve later options or their joint condition"
   expect(plan.answers).toHaveLength(256 - 1);
   expect(new Set(plan.answers.map((answer) => JSON.stringify(answer))).size).toBe(plan.answers.length);
   expect(plan.answers).toContainEqual({ version: 1, cache: true, docs: false, extra: false });
-  expect(plan.answers).toContainEqual({ version: 1, cache: false, docs: true, extra: true });
-  expect(plan.answers).toContainEqual({ version: 2, cache: false, docs: false, extra: false });
+  const versions = plan.answers.slice(3, 3 + max - 1);
+  expect(versions).toEqual(
+    Array.from({ length: Math.min(max - 1, 252) }, (_, index) => ({
+      version: index + 2,
+      cache: false,
+      docs: false,
+      extra: false,
+    })),
+  );
+  if (max === 100) expect(plan.answers[102]).toEqual({ version: 1, cache: false, docs: true, extra: true });
 });
 
 test("condition selectors still get a turn when there are more options than slots", () => {
