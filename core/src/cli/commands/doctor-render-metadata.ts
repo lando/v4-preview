@@ -1,11 +1,38 @@
 import { type UiSection, uiRows, uiSection } from "@lando/sdk/ui";
-import type { DoctorProvider, DoctorReport } from "./doctor-contract";
+import type { DoctorCheck, DoctorProvider, DoctorReport, DoctorSelection } from "./doctor-contract";
 
-export const providerHeader = (report: DoctorReport): ReadonlyArray<string> => {
-  const { provider } = report;
-  if (provider === undefined) return [];
+const selectionLabels = {
+  flag: "--provider",
+  landofile: "Landofile",
+  env: "LANDO_PROVIDER",
+  config: "defaultProviderId",
+  default: "default",
+} as const satisfies Record<DoctorSelection["source"], string>;
+
+const providerSummary = (
+  { id, version, kind, selection, runtimeStatus, runtime }: DoctorProvider,
+  selected: DoctorCheck | undefined,
+  all: boolean,
+) => {
+  const source = selection.source === "default" ? "default" : `set by ${selectionLabels[selection.source]}`;
+  const header = [`provider ${id}${version === undefined ? "" : ` ${version}`} (${kind}, ${source})`];
+  // A failed probe puts its error message in both runtimeStatus and the visible finding.
+  const probeFailed =
+    runtimeStatus !== undefined && selected?.status === "fail" && selected.context.message === runtimeStatus;
+  const status = [runtime?.version, probeFailed ? "unknown" : runtimeStatus].filter(Boolean).join(" ");
+  if (status) header.push(`runtime ${status}`);
+  for (const key of ["flag", "landofile", "env", "config", "capabilityDefault"] as const) {
+    const value = selection.inputs[key];
+    if (value === undefined || (!all && value === id)) continue;
+    const label = selectionLabels[key === "capabilityDefault" ? "default" : key];
+    header.push(`${label}: ${value}`);
+  }
+  return header;
+};
+
+const plainProviderHeader = (provider: DoctorProvider) => {
   const selection = provider.selection;
-  const header = [
+  return [
     `provider: ${provider.id}`,
     ...(provider.name === undefined ? [] : [`providerName: ${provider.name}`]),
     ...(provider.version === undefined ? [] : [`providerVersion: ${provider.version}`]),
@@ -18,7 +45,17 @@ export const providerHeader = (report: DoctorReport): ReadonlyArray<string> => {
         `selectionInput${key === "capabilityDefault" ? "Default" : key[0]?.toUpperCase() + key.slice(1)}: ${value}`,
     ),
   ];
+};
+
+export const providerHeader = (
+  report: DoctorReport,
+  mode: "plain" | "summary" | "all",
+): ReadonlyArray<string> => {
+  const { provider } = report;
+  if (provider === undefined) return [];
   const selected = report.checks.find((check) => check.id === "provider/selected-provider");
+  const header =
+    mode === "plain" ? plainProviderHeader(provider) : providerSummary(provider, selected, mode === "all");
   const registration = selected?.context.amd64Registration;
   if (
     provider.capabilities?.architectureEmulation === false &&
@@ -52,7 +89,6 @@ export const skippedSection = (report: DoctorReport): UiSection | undefined =>
         uiRows(
           report.skipped.map((entry) => ({
             label: entry.check ?? entry.section,
-            value: "SKIPPED",
             tone: "skipped",
             fields: [
               ...(entry.check === undefined ? [] : [{ label: "section", value: entry.section }]),

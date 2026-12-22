@@ -66,7 +66,7 @@ describe("storage fields in the info summary", () => {
     const labels = sectionRows(docSections(buildInfoSummary(result(withLogs)))[0])[0]?.fields?.map(
       (field) => field.label,
     );
-    expect(labels).toEqual(["type", "provider", "Host", "App Network", "retained", "log sources"]);
+    expect(labels).toEqual(["type", "provider", "Host", "retained", "log sources"]);
   });
 
   test("keeps host paths and volume names out of the default summary", () => {
@@ -79,7 +79,7 @@ describe("storage fields in the info summary", () => {
   test("never calls an unmatched runtime volume anonymous", () => {
     const visible = stripAnsi(renderInfoAppResult(result(node), decorated(100)));
     expect(visible).not.toMatch(/anonymous/iu);
-    expect(visible).toContain("unverified  : /meili_data (runtime volume)");
+    expect(visible).toContain("unverified : /meili_data (runtime volume)");
   });
 
   test("leaves the health tone alone when a lifetime is unverified", () => {

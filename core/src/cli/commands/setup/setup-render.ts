@@ -34,7 +34,6 @@ export const renderSetupResult = (
             ? []
             : [uiSection("Notices", [uiList(result.notices, { style: "bullet" })])]),
         ],
-        footer: "dry-run · no changes applied",
       }),
       ctx,
       () =>
@@ -56,6 +55,8 @@ export const renderSetupResult = (
     return undefined;
   }
   const status = "fileSyncStatus" in result ? String(result.fileSyncStatus) : "satisfied";
+  const fileSyncStatus =
+    status === "deferred" || status === "installed" || status === "unavailable" ? status : "satisfied";
   const providerId = String(result.providerId);
   const installDir = String(result.installDir);
   const trustStores = "trustStores" in result && isTrustStores(result.trustStores) ? result.trustStores : [];
@@ -76,12 +77,12 @@ export const renderSetupResult = (
     );
   }
   return renderUiResult(
-    buildSetupSummary({ providerId, installDir, fileSyncStatus: status, notes, trustStores }),
+    buildSetupSummary({ providerId, installDir, fileSyncStatus, notes, trustStores }),
     ctx,
     () =>
       [
         `setup complete: Lando runtime (${providerId})`,
-        fileSyncStatusLine(status),
+        fileSyncStatusLine(fileSyncStatus),
         `LANDO_INSTALL_DIR="${installDir}"`,
         ...trustStores.map(trustStoreLine),
         ...notes,

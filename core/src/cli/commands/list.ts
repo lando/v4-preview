@@ -31,6 +31,7 @@ import type { PrivateFileAccessService } from "@lando/state-store/private-file-a
 import { Effect, Option } from "effect";
 import { CliInvocation, processInvocationDefaults } from "../../runtime/invocation-context";
 import { type RenderContext, renderUiResult } from "../renderer-boundary";
+import { countFooter } from "./panel-counts";
 
 export type {
   AppsListEntry,
@@ -151,7 +152,7 @@ export const buildAppsListDocument = (
       ),
     ],
     ...(sections.length === 0 ? {} : { sections }),
-    footer: `${result.apps.length} ${result.apps.length === 1 ? "app" : "apps"}`,
+    ...countFooter(result.apps.length, "app"),
   });
 };
 

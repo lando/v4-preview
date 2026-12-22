@@ -269,7 +269,7 @@ export const renderPluginBuildResult = (result: PluginBuildResult, ctx?: RenderC
     uiVerdict({
       title: result.exitCode === 0 ? `Built ${result.pluginName}` : `Build failed · ${result.pluginName}`,
       tone: result.exitCode === 0 ? "ok" : "error",
-      subtitle: result.exitCode === 0 ? "built" : `exit ${result.exitCode}`,
+      ...(result.exitCode === 0 ? {} : { subtitle: `exit ${result.exitCode}` }),
       kv: [
         { label: "Entrypoints", value: result.entrypoints.join(", ") || "—" },
         { label: "Outputs", value: result.outputs.join(", ") || "—" },

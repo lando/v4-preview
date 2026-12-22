@@ -22,6 +22,7 @@ import {
   plainRoutePatternRows,
   unambiguousHostHttpUrls,
 } from "../connection-summary";
+import { countLabel } from "../panel-counts";
 import { INFO_STATUS_TONES, summaryToneFromTable } from "../service-summary";
 
 const globalStatusTone = summaryToneFromTable(INFO_STATUS_TONES, "info");
@@ -49,19 +50,27 @@ export const buildGlobalStatusSummary = (result: GlobalStatusResult): UiDocument
     ...result.diagnostics,
     ...result.pending.map((work) => `${work.phase}: ${work.message}`),
     ...(result.materialized ? [] : ["Global configuration is not materialized."]),
-    ...(rows.length === 0 ? ["No global services are known."] : []),
   ];
+  const subtitle = [
+    ...(result.app === "global" ? [] : [result.app]),
+    ...(result.policyState === "available" ? [] : [`policy ${result.policyState}`]),
+    ...(result.runtimeState === "available" ? [] : [`runtime ${result.runtimeState}`]),
+  ];
+  const footer = [];
+  if (rows.length > 0) footer.push(countLabel(rows.length, "service"));
+  if (result.pending.length > 0)
+    footer.push(countLabel(result.pending.length, "pending reconciliation phase"));
   return {
     title: "Global app",
-    subtitle: `${result.app}; policy ${result.policyState}; runtime ${result.runtimeState}`,
+    ...(subtitle.length === 0 ? {} : { subtitle: subtitle.join(" · ") }),
     tone: rows.length === 0 ? "info" : worstUiTone(rows.map((row) => row.tone)),
     sections: [
       uiSection("Services", [
-        uiRows(rows),
+        uiRows(rows, { empty: "No global services are known." }),
         ...(notes.length === 0 ? [] : [uiList(notes, { style: "bullet" })]),
       ]),
     ],
-    footer: `${result.services.length} services; ${result.pending.length} pending reconciliation phases`,
+    ...(footer.length === 0 ? {} : { footer: footer.join(" · ") }),
   };
 };
 

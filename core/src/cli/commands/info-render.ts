@@ -27,6 +27,7 @@ import { probeFields } from "./info-probes-render.ts";
 import { restartFields } from "./info-restart-render.ts";
 import { stopFields } from "./info-stop-render.ts";
 import { homeFields, plainStorageRows, storageFields, storageRemedy } from "./info-storage-render";
+import { countFooter } from "./panel-counts";
 import { INFO_STATUS_TONES, summaryToneFromTable } from "./service-summary";
 
 const infoStatusTone = summaryToneFromTable(INFO_STATUS_TONES, "info");
@@ -163,7 +164,9 @@ export const buildInfoSummary = (result: InfoAppResult, showOpenHint = true): Ui
         ...probeFields(service),
         ...stopFields(service),
         ...restartFields(service),
-        ...(service.url === undefined ? [] : [{ label: "URL", value: service.url }]),
+        ...(service.url === undefined || service.url === hostAddressValue(service)
+          ? []
+          : [{ label: "URL", value: service.url }]),
         ...addressFields(service),
         ...storageFields(service),
         ...homeFields(service),
@@ -217,7 +220,7 @@ export const buildInfoSummary = (result: InfoAppResult, showOpenHint = true): Ui
     tone: result.services.length === 0 ? "info" : worstUiTone(rows.map((row) => row.tone ?? "info")),
     sections: [
       uiSection("Services", [
-        uiRows(rows),
+        ...(rows.length === 0 ? [] : [uiRows(rows)]),
         ...(serviceNotes.length === 0 ? [] : [uiList(serviceNotes, { style: "bullet" })]),
       ]),
       ...(projectFiles === undefined ? [] : [projectFiles]),
@@ -241,7 +244,7 @@ export const buildInfoSummary = (result: InfoAppResult, showOpenHint = true): Ui
           ]),
       ...agentEnvSection,
     ],
-    footer: `${result.services.length} services`,
+    ...countFooter(rows.length, "service"),
   };
 };
 

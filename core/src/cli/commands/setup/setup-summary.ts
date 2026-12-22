@@ -6,17 +6,10 @@
  * human-readable line, and listing each host trust store the CA manages.
  */
 import type { TrustStoreChange } from "@lando/sdk/schema";
-import {
-  type UiDocument,
-  type UiRow,
-  type UiSection,
-  type UiTone,
-  uiList,
-  uiRows,
-  uiSection,
-} from "@lando/sdk/ui";
+import { type UiDocument, type UiRow, type UiSection, uiList, uiRows, uiSection } from "@lando/sdk/ui";
+import type { FileSyncStatus } from "./setup-inputs";
 
-export const fileSyncStatusLine = (status: string): string => {
+export const fileSyncStatusLine = (status: FileSyncStatus): string => {
   switch (status) {
     case "deferred":
       return "file-sync: engine installation skipped (run lando setup to install later)";
@@ -24,26 +17,34 @@ export const fileSyncStatusLine = (status: string): string => {
       return "file-sync: installed";
     case "unavailable":
       return "file-sync: unavailable (ordinary mounts remain available)";
-    default:
+    case "satisfied":
       return "file-sync: already satisfied (ordinary bind mounts)";
   }
 };
 
-const fileSyncTone = (status: string): UiTone => {
+const fileSyncRow = (status: FileSyncStatus): UiRow => {
+  const label = "file sync";
   switch (status) {
     case "deferred":
-      return "pending";
+      return {
+        label,
+        tone: "pending",
+        value: status,
+        remedy: "Run `lando setup` to install the engine later.",
+      };
     case "unavailable":
-      return "warn";
-    default:
-      return "ok";
+      return { label, tone: "warn", value: status, detail: "Ordinary bind mounts still work." };
+    case "installed":
+      return { label, tone: "ok", value: status, detail: "The engine is ready for accelerated mounts." };
+    case "satisfied":
+      return { label, tone: "ok", value: status, detail: "Using ordinary bind mounts." };
   }
 };
 
 export interface SetupSummaryInput {
   readonly providerId: string;
   readonly installDir: string;
-  readonly fileSyncStatus: string;
+  readonly fileSyncStatus: FileSyncStatus;
   readonly notes: ReadonlyArray<string>;
   readonly trustStores?: ReadonlyArray<TrustStoreChange> | undefined;
 }
@@ -73,30 +74,18 @@ export const buildSetupSummary = (input: SetupSummaryInput): UiDocument => {
     trustStores.length === 0 ? [] : [uiSection("Trust", [uiRows(trustStores.map(trustRow))])];
   const degraded = status === "unavailable" || trustStores.some(({ state }) => state !== "trusted");
   return {
-    title: "Setup",
-    subtitle: "complete",
+    title: "Setup complete",
     tone: degraded ? "warn" : "ok",
     sections: [
       uiSection("Runtime", [
         uiRows([
           { label: "provider", tone: "ok", value: input.providerId },
-          {
-            label: "file-sync",
-            tone: fileSyncTone(status),
-            value: status,
-            detail: fileSyncStatusLine(status),
-          },
-          {
-            label: "install dir",
-            tone: "info",
-            fieldLayout: "aligned",
-            fields: [{ label: "LANDO_INSTALL_DIR", value: input.installDir }],
-          },
+          fileSyncRow(status),
+          { label: "install dir", tone: "info", value: input.installDir },
         ]),
         ...(input.notes.length === 0 ? [] : [uiList(input.notes, { style: "bullet" })]),
       ]),
       ...trustSection,
     ],
-    footer: `Lando runtime ready (${input.providerId})`,
   };
 };

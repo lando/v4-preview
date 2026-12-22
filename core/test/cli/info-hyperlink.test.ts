@@ -50,6 +50,28 @@ const tty = (colorMode: ColorMode = "auto"): RenderContext => ({
 });
 
 describe("renderInfoAppResult URL hyperlinks", () => {
+  test("keeps one linked Host for an identical URL and preserves the plain URL row", () => {
+    const url = "http://localhost:3000";
+    const services = result.services.map((service) => ({
+      ...service,
+      url,
+      routes: [],
+      connections: connections([url]),
+    }));
+    const out = renderInfoAppResult({ ...result, services }, tty());
+    expect(out).toContain(hyperlink(url, url));
+    expect(stripAnsi(out)).toMatch(/Host +: http:\/\/localhost:3000/u);
+    expect(stripAnsi(out).split(url)).toHaveLength(2);
+    expect(renderInfoAppResult({ ...result, services })).toContain(`web\turl\t${url}`);
+  });
+
+  test("keeps a distinct preferred URL alongside multiple host endpoints", () => {
+    const services = result.services.map((service) => ({ ...service, url: "https://my-app.lndo.site" }));
+    const text = stripAnsi(renderInfoAppResult({ ...result, services }, tty()));
+    expect(text).toMatch(/URL +: https:\/\/my-app.lndo.site/u);
+    expect(text).toMatch(/Host +: http:\/\/localhost:3000/u);
+  });
+
   test.each([true, false])(
     "services recommend hostname selection only for patterns (present=%s)",
     (hasPattern) => {
@@ -153,8 +175,7 @@ describe("renderInfoAppResult URL hyperlinks", () => {
     expect(out).not.toContain(`${ESC}]8;;${longUrl}`);
     expect(out).not.toContain(`${ESC}]8;`);
     const visible = stripAnsi(out);
-    expect(visible).toContain("https://example.");
-    expect(visible).toContain("ss/columns");
+    expect(visible.replace(/\n│ +/gu, "")).toContain(longUrl);
     expect(visible).not.toContain(longUrl);
   });
 

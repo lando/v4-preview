@@ -14,6 +14,7 @@ import {
   uiText,
 } from "@lando/sdk/ui";
 import { uiDocumentResult } from "../ui-render";
+import { countFooter } from "./panel-counts";
 
 type TemplateRunResult = Exclude<CreateResult, TemplateDescription>;
 
@@ -178,7 +179,7 @@ export const renderTemplateDescription = (result: TemplateDescription) => {
       subtitle: escapeDiagnosticText(`${template.id} ${template.version} · ${template.description}`),
       blocks: [uiKv(kv)],
       ...(sections.length === 0 ? {} : { sections }),
-      footer: `${result.questions.length} ${result.questions.length === 1 ? "question" : "questions"}`,
+      ...countFooter(result.questions.length, "question"),
     }),
     plain,
   );
@@ -248,7 +249,7 @@ export const renderCreateResult = (result: TemplateRunResult) => {
               ]),
             ]),
       ],
-      footer: `${result.files.length} ${result.files.length === 1 ? "file" : "files"}`,
+      ...countFooter(result.files.length, "file"),
     }),
     plain,
   );

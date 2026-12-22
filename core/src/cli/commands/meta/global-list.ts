@@ -1,6 +1,7 @@
 import type { GlobalListResult } from "@lando/engine/operations/global-list";
-import { type UiDocument, uiList, uiRows, uiSection } from "@lando/sdk/ui";
+import { type UiDocument, uiList, uiRows } from "@lando/sdk/ui";
 import { type RenderContext, renderUiResult } from "../../renderer-boundary";
+import { countLabel } from "../panel-counts";
 
 const buildGlobalListSummary = (result: GlobalListResult): UiDocument => {
   const rows = result.services.map((service) => ({
@@ -17,24 +18,22 @@ const buildGlobalListSummary = (result: GlobalListResult): UiDocument => {
       { label: "plugin", value: service.plugin },
       { label: "policy", value: service.source },
       ...(service.reasons.length === 0 ? [] : [{ label: "reason", value: service.reasons.join(", ") }]),
-      { label: "commands", value: service.commands.length === 0 ? "none" : service.commands.join(", ") },
+      ...(service.commands.length === 0 ? [] : [{ label: "commands", value: service.commands.join(", ") }]),
       ...(service.summary === undefined ? [] : [{ label: "summary", value: service.summary }]),
     ],
   }));
-  const notes = [
-    ...result.diagnostics,
-    ...(rows.length === 0 ? ["No plugins contribute global services."] : []),
-  ];
+  const footer = [`Revision ${result.revision}`];
+  if (rows.length > 0) footer.push(countLabel(rows.length, "service"));
+  if (result.retainedPolicies.length > 0)
+    footer.push(countLabel(result.retainedPolicies.length, "retained policy record"));
   return {
     title: "Global services",
     tone: "info",
-    sections: [
-      uiSection("Services", [
-        uiRows(rows),
-        ...(notes.length === 0 ? [] : [uiList(notes, { style: "bullet" })]),
-      ]),
+    blocks: [
+      uiRows(rows, { empty: "No plugins contribute global services." }),
+      ...(result.diagnostics.length === 0 ? [] : [uiList(result.diagnostics, { style: "bullet" })]),
     ],
-    footer: `Revision ${result.revision}; ${result.services.length} services; ${result.retainedPolicies.length} retained policy records`,
+    footer: footer.join(" · "),
   };
 };
 

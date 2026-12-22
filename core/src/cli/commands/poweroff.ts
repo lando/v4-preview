@@ -10,6 +10,7 @@ import {
 } from "@lando/engine/operations/poweroff";
 import { type UiDocument, type UiRow, uiVerdict, worstUiTone } from "@lando/sdk/ui";
 import { type RenderContext, renderUiResult } from "../renderer-boundary";
+import { countFooter } from "./panel-counts";
 
 export {
   type PoweroffError,
@@ -80,7 +81,7 @@ export const buildPoweroffDocument = (result: PoweroffResult): UiDocument => {
     tone,
     rows,
     notes,
-    footer: `${result.apps.length} ${result.apps.length === 1 ? "app" : "apps"} processed`,
+    ...countFooter(result.apps.length, "app", " processed"),
   });
 };
 

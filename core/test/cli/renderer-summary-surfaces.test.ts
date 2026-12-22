@@ -149,7 +149,7 @@ describe("app:info summary", () => {
         "Host=postgresql://lando@localhost:5432/postgres",
         "App Network=tcp://你好世界-database-service:5432",
       ],
-      ["type=valkey", "provider=lando", "Host=not published", "App Network=-"],
+      ["type=valkey", "provider=lando", "Host=not published"],
     ]);
   });
 
@@ -273,7 +273,10 @@ describe("global status summary", () => {
       { columns: 64 },
     );
     expectRail(out, 64);
-    expect(stripAnsi(out)).toContain("✓ traefik");
+    const text = stripAnsi(out);
+    expect(text).toContain("✓ traefik");
+    expect(text).toContain("1 service");
+    expect(text).not.toMatch(/policy available|runtime available|pending reconciliation|App Network/u);
   });
 
   test("rolls non-running global service states up to a warning header", () => {
@@ -354,11 +357,24 @@ describe("doctor summary", () => {
     for (const line of out.split("\n")) expect(displayWidth(line)).toBeLessThanOrEqual(80);
     const text = stripAnsi(out);
     expect(text).toContain("Needs attention");
-    expect(text).toContain("provider: podman");
+    expect(text).toContain("provider podman 5.1.0");
     expect(text).toContain("selected-provider");
     expect(text).toContain("token=[redacted]");
     expect(text).toContain("Run `lando setup`.");
     expect(buildDoctorReportSummary(report).tone).toBe("warn");
+  });
+
+  test("a failed status probe explains the runtime error once, in the finding", () => {
+    const message = "Runtime probe failed";
+    const report = state(
+      [check({ status: "fail", severity: "error", context: { message, statusProbe: "failure" } })],
+      { ...providerHeader, runtimeStatus: message },
+    );
+    const text = stripAnsi(renderDoctorReport(report, decorated(120)));
+    expect(text).toContain("runtime unknown");
+    expect(text.split(message)).toHaveLength(2);
+    expect(text).toContain(`message: ${message}`);
+    expect(renderDoctorReport(report)).toContain(`runtimeStatus: ${message}`);
   });
 
   test("hides passing checks by default and lists their full context under --all", () => {
@@ -371,13 +387,18 @@ describe("doctor summary", () => {
     const summary = buildDoctorReportSummary(report);
     expect(summary.title).toBe("Healthy");
     expect(summary.tone).toBe("ok");
-    expect(summary.subtitle).toContain("version: 4.0.0-dev");
-    expect(summary.subtitle).toContain("provider: podman");
+    expect(summary.subtitle).toContain("Lando 4.0.0-dev");
+    expect(summary.subtitle).toContain("provider podman 5.1.0 (user-installed, set by defaultProviderId)");
+    expect(summary.subtitle).toContain("runtime stopped");
+    expect(summary.subtitle).toContain("default: lando");
+    expect(summary.subtitle).not.toContain("defaultProviderId: podman");
     expect(summary.sections?.find((section) => section.title === "provider")).toBeUndefined();
     expect(summary.nextSteps).toBeUndefined();
-    expect(summary.footer).toBe("1 checks passed · lando doctor --all lists every check");
+    expect(summary.footer).toBe("1 check passed · lando doctor --all lists every check");
 
     const all = buildDoctorReportSummary(report, { all: true });
+    expect(all.subtitle).toContain("defaultProviderId: podman");
+    expect(all.subtitle).toContain("default: lando");
     const providerRows = sectionRows(all.sections?.find((section) => section.title === "provider"));
     expect(providerRows[0]).toMatchObject({
       label: "selected-provider",
@@ -386,7 +407,8 @@ describe("doctor summary", () => {
     });
     expect(providerRows[0]?.fields).toContainEqual({ label: "reason", value: "no-app-context" });
     expect(providerRows[0]?.remedy).toContain("Run inside an app.");
-    expect(all.footer).toBe("1 checks passed");
+    expect(all.footer).toBe("1 check passed");
+    expect(renderDoctorReport(report)).toContain("1 checks passed · lando doctor --all lists every check");
   });
 
   test("collapses repeated per-app findings into one row listing subjects", () => {
@@ -430,7 +452,7 @@ describe("doctor summary", () => {
       remedy: "Run lando restart from the app.",
     });
     expect(summary.nextSteps).toEqual(["lando restart"]);
-    expect(summary.footer).toBe("5 checks · 0 failed · 4 warnings · lando doctor --all lists every check");
+    expect(summary.footer).toBe("5 checks · 4 warnings · lando doctor --all lists every check");
     expect(
       sectionRows(
         buildDoctorReportSummary(summaryReport, { all: true }).sections?.find(
@@ -488,7 +510,7 @@ describe("doctor summary", () => {
       "error",
     );
     expect(summary.title).toBe("Problems found");
-    expect(summary.footer).toBe("1 checks · 1 failed");
+    expect(summary.footer).toBe("1 check · 1 failed");
     expect(doctorTreeSummary(deprecated.summary)).toBe("doctor · 1 problem found");
     const withPassingCheck = makeDoctorReport({
       version: "4.0.0-dev",
@@ -525,7 +547,7 @@ describe("doctor summary", () => {
       ]),
     );
     expect(summary.tone).toBe("warn");
-    expect(summary.footer).toBe("1 checks · 0 failed · 1 warning");
+    expect(summary.footer).toBe("1 check · 1 warning");
     const row = sectionRows(summary.sections?.find((section) => section.title === "provider"))[0];
     expect(row?.tone).toBe("warn");
     expect(row?.remedy).toBe("kill leftover Run `kill 9`.");
@@ -534,7 +556,7 @@ describe("doctor summary", () => {
   test("keeps an all-pass doctor report at OK with no warning footer", () => {
     const summary = buildDoctorReportSummary(state([check()]));
     expect(summary.tone).toBe("ok");
-    expect(summary.footer).toBe("1 checks passed · lando doctor --all lists every check");
+    expect(summary.footer).toBe("1 check passed · lando doctor --all lists every check");
   });
 
   test("lists every deprecation finding without --all", () => {
@@ -656,7 +678,7 @@ describe("doctor summary", () => {
         skipped: [],
       }),
     );
-    expect(summary.footer).toBe("1 checks · 1 failed");
+    expect(summary.footer).toBe("1 check · 1 failed");
     expect(summary.tone).toBe("error");
   });
 });
@@ -681,7 +703,13 @@ describe("setup summary via spec render", () => {
     );
     expect(out).toBeDefined();
     expectRail(out ?? "", 72);
-    expect(stripAnsi(out ?? "")).toContain("◌ file-sync");
+    const text = stripAnsi(out ?? "").replace(/[\s│]+/gu, " ");
+    expect(text).toContain("Setup complete");
+    expect(text).toContain("◌ file sync deferred");
+    expect(text).toContain("lando setup");
+    expect(text.split("podman")).toHaveLength(2);
+    expect(text).toContain("install dir");
+    expect(text).not.toContain("LANDO_INSTALL_DIR");
   });
 
   test("shows the CA injection note inside the decorated frame", () => {
@@ -742,7 +770,9 @@ describe("setup summary via spec render", () => {
         { mode: "plain", format: "text", columns: 80, isTTY: false, colorMode: "auto" },
       ),
     );
-    expect(stripAnsi(out ?? "")).toContain("setup complete: Lando runtime (podman)");
+    expect(stripAnsi(out ?? "")).toContain(
+      'setup complete: Lando runtime (podman)\nfile-sync: installed\nLANDO_INSTALL_DIR="/opt/lando"',
+    );
     expect(out ?? "").not.toContain("╭─");
   });
 });

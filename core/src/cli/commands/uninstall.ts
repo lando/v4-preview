@@ -288,7 +288,7 @@ export const buildUninstallSummary = (result: UninstallResult): UiDocument => {
           ]),
     ],
     nextSteps: [...uninstallNextSteps(result)],
-    footer: `${result.steps.length} targets · mode ${result.mode}`,
+    ...(result.steps.length === 0 ? {} : { footer: plural(result.steps.length, "target") }),
   };
 };
 
