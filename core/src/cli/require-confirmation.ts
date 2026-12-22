@@ -3,17 +3,19 @@ import { CommandConfirmationError } from "@lando/sdk/errors";
 import { InteractionService, interactionErrorConfirmationReason } from "@lando/sdk/services";
 import { type Context, Effect, Option } from "effect";
 
-const unavailable = (message: string) =>
+// The prompt text stays on the interaction surface: it can carry volume and
+// path detail that must not leak into machine output on stdout.
+const unavailable = () =>
   new CommandConfirmationError({
     reason: "non-interactive",
-    message: `This command requires confirmation, but Lando could not present the prompt. ${message}`,
+    message: "This command requires confirmation, but Lando could not present the prompt.",
     remediation: "Re-run where the prompt can be displayed, or pass --yes to skip it.",
   });
 
-const declined = (message: string) =>
+const declined = () =>
   new CommandConfirmationError({
     reason: "declined",
-    message: `Command cancelled; nothing was changed. ${message}`,
+    message: "Command cancelled; nothing was changed.",
     remediation: "Re-run and confirm, or pass --yes.",
   });
 
@@ -65,9 +67,9 @@ export const requireConfirmation = Effect.fnUntraced(function* (options: {
     case "accepted":
       return;
     case "declined":
-      return yield* declined(options.message);
+      return yield* declined();
     case "unavailable":
-      return yield* unavailable(options.message);
+      return yield* unavailable();
     default:
       return answer satisfies never;
   }
