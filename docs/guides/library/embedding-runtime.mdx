@@ -109,6 +109,9 @@ managed scope between calls; `app.stop()`, `app.restart()`, `app.destroy()`, and
 runtime-scope close each tear that scope down exactly once. A failed or
 interrupted `app.start()` keeps the current managed scope while the runtime
 scope remains open. It also leaves containers and published routes in place.
+An interrupt during `app.start()`, `app.restart()`, or `app.rebuild()` never
+orphans the staged replacement scope: it is either recorded as current or
+discarded, so its resources stay owned and tear down with the handle.
 Call `app.start()` again to converge, or `app.stop()` / `app.destroy()` to
 shut down or remove the app. Use
 `app.start({ detached: true })` when you want the started resources to outlive the
