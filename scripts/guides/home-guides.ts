@@ -473,6 +473,11 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     ],
   },
   {
+    feature: "global-rebuild",
+    guide: "docs/guides/global/install-and-bundled-services.mdx",
+    sources: ["engine/src/operations/global-rebuild.ts", "engine/src/operations/global-rebuild-record.ts"],
+  },
+  {
     feature: "healthy-dependency-exit-watch",
     guide: "docs/guides/services/wait-for-your-app.mdx",
     sources: ["container-runtime/src/podman/bring-up.ts"],
