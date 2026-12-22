@@ -1,4 +1,4 @@
-import { SqlConfirmRequiredError, SqlRecoveryUnavailableError } from "@lando/sdk/errors";
+import { SqlRecoveryUnavailableError } from "@lando/sdk/errors";
 import { ServiceName, type SnapshotFilter, type SnapshotInfo } from "@lando/sdk/schema";
 import { physicalVolumeLockKey } from "@lando/sdk/services";
 import { Effect } from "effect";
@@ -7,7 +7,7 @@ import type { BoundDbCommandInput } from "./command-paths.ts";
 import type { SqlCommandDeps } from "./command-types.ts";
 import { ensureDumpFile, prepareDumpFile } from "./dump-file.ts";
 import { ensureExportDestination } from "./export-destination.ts";
-import { confirmOrFail, publishTree } from "./progress.ts";
+import { confirmOrFail, confirmationFailure, publishTree } from "./progress.ts";
 import { DEFAULT_SNAPSHOT_KEEP_LATEST } from "./snapshot-retention.ts";
 import { resolveSnapshotSource } from "./snapshot-source.ts";
 import { sqlitePruneSelection } from "./sqlite-retention.ts";
@@ -46,31 +46,44 @@ export const prepareSqliteCommand = Effect.fn("Sql.prepareSqliteCommand")(functi
   const store = sqliteSnapshotVolume(deps.plan, target.path);
   if (input.action === "import" && input.dump.stdio === undefined)
     yield* ensureDumpFile(input.dump.path, deps.plan.root);
-  if (input.action === "export" && input.dump.stdio === undefined)
-    yield* ensureExportDestination(input.dump.path);
+  const exportDestination =
+    input.action === "export" && input.dump.stdio === undefined ? input.dump.path : undefined;
+  const exportOverwrites =
+    exportDestination === undefined ? false : yield* ensureExportDestination(exportDestination);
   const steps = [
     {
       id: input.action,
       label: `${input.action} ${target.name}`,
       target: target.name,
-      destructive: input.action === "import" || input.action === "reset" || input.action === "restore",
+      destructive:
+        input.action === "import" ||
+        input.action === "reset" ||
+        input.action === "restore" ||
+        input.action === "prune" ||
+        input.action === "export",
     },
   ];
+  if (exportOverwrites && exportDestination !== undefined)
+    yield* confirmOrFail(
+      input,
+      deps.confirm,
+      steps,
+      `Export will overwrite the existing file ${exportDestination}.`,
+    );
   if (input.action === "import" && input.dump.stdio?._tag === "stdin" && !input.yes) {
     return yield* Effect.fail(
-      new SqlConfirmRequiredError({
-        message: `Import from stdin into ${target.name} requires --yes.`,
-        service: target.name,
+      confirmationFailure(
+        "non-interactive",
+        `Import from stdin into ${target.name} requires --yes.`,
         steps,
-        remediation: "Pass --yes. Stdin carries the dump, so Lando cannot prompt for confirmation.",
-      }),
+        "Pass --yes. Stdin carries the dump, so Lando cannot prompt for confirmation.",
+      ),
     );
   }
   if (input.action === "import") {
     yield* confirmOrFail(
       input,
       deps.confirm,
-      target.name,
       steps,
       `Import will replace SQLite data at ${target.path} on ${target.name}.`,
     );
@@ -79,7 +92,6 @@ export const prepareSqliteCommand = Effect.fn("Sql.prepareSqliteCommand")(functi
     yield* confirmOrFail(
       input,
       deps.confirm,
-      target.name,
       steps,
       `Reset will empty ${target.path} on ${target.name}. Recovery covers only this SQLite database; service, configuration, and other databases are preserved. No migrations or seeds will run.`,
     );
@@ -88,7 +100,6 @@ export const prepareSqliteCommand = Effect.fn("Sql.prepareSqliteCommand")(functi
     yield* confirmOrFail(
       input,
       deps.confirm,
-      target.name,
       steps,
       `Restore will replace SQLite data at ${target.path} on ${target.name}.`,
     );
@@ -131,7 +142,6 @@ export const prepareSqliteCommand = Effect.fn("Sql.prepareSqliteCommand")(functi
       yield* confirmOrFail(
         input,
         deps.confirm,
-        target.name,
         steps,
         `Retention will delete ${pruneCandidates.length} ${recovery ? "recovery" : "manual"} SQLite snapshot(s) for ${target.name} from ${input.sourceRoot ?? input.fromApp ?? owner.appRoot}, keeping ${keepLatest} per service and path.`,
       );

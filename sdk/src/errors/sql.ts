@@ -92,23 +92,6 @@ export class SqlServiceAmbiguousError extends Schema.TaggedError<SqlServiceAmbig
   },
 ) {}
 
-export class SqlConfirmRequiredError extends Schema.TaggedError<SqlConfirmRequiredError>()(
-  "SqlConfirmRequiredError",
-  {
-    message: Schema.String,
-    service: Schema.String,
-    steps: Schema.Array(
-      Schema.Struct({
-        id: Schema.String,
-        label: Schema.String,
-        target: Schema.String,
-        destructive: Schema.Boolean,
-      }),
-    ),
-    remediation: Schema.NonEmptyString.check(Schema.isPattern(/\S/u)),
-  },
-) {}
-
 export class SqlCommandFailedError extends Schema.TaggedError<SqlCommandFailedError>()(
   "SqlCommandFailedError",
   {

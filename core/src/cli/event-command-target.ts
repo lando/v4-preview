@@ -3,7 +3,6 @@ import { effectiveToolingForPlan } from "@lando/engine/planner/effective-tooling
 import { PluginContributionGraph } from "@lando/engine/plugins/contribution-graph";
 import { inlineScratchInvocation } from "@lando/engine/services/event-command-executor";
 import { type NormalizedToolingTask, normalizeToolingTask } from "@lando/landofile/tooling-normalize";
-import { destructiveCommandVerbs } from "@lando/mcp/allowlist";
 import { commandCompletionFromExitCode } from "@lando/sdk/command-result";
 import {
   PluginDescriptorMismatchError,
@@ -45,11 +44,12 @@ const commandDeclaration = Schema.Struct({
 });
 const commandMetadata = Schema.Struct({
   summary: Schema.optionalKey(Schema.NonEmptyString.check(Schema.isPattern(/\S/u))),
+  destructive: Schema.optionalKey(Schema.Literal(true)),
   flags: Schema.optionalKey(Schema.Record(Schema.String, commandDeclaration)),
   args: Schema.optionalKey(Schema.Record(Schema.String, commandDeclaration)),
 });
 const executableSpecRemediation =
-  'Return a spec with a nonempty summary, a run function, valid flags/args, and id, namespace, bootstrap, and resultSchema matching the manifest declaration. Set streamingMode only to "live". Declare any `yes` flag as a plain boolean; the CLI owns --yes/-y.';
+  'Return a spec with a nonempty summary, a run function, valid flags/args, and id, namespace, bootstrap, and resultSchema matching the manifest declaration. Set streamingMode only to "live". Declare any `yes` flag as a plain boolean; the CLI owns --yes/-y. Declare `destructive: true` when the command can destroy or overwrite durable state; a destructive command must declare `yes`.';
 
 const canonicalCommandIdPattern = /^[a-z][a-z0-9-]*(:[a-z][a-z0-9-]*)+$/u;
 export type ResolvedPluginCommandSpec = ExecutableCommandSpec & { readonly summary: string };
@@ -147,7 +147,7 @@ export const loadPluginSpec = (
       if (streamingMode !== undefined && !Schema.is(CommandStreamingMode)(streamingMode))
         issues.push(`streamingMode ${String(streamingMode)} is not "live"`);
       const yes = spec.flags?.yes;
-      if (destructiveCommandVerbs.has(spec.id.slice(spec.id.lastIndexOf(":") + 1)) && yes === undefined)
+      if (spec.destructive === true && yes === undefined)
         issues.push("destructive commands must declare a yes flag");
       const compatibleYes =
         yes === undefined ||
@@ -170,6 +170,7 @@ export const loadPluginSpec = (
             "resultSchema=schema",
             "streamingMode=absent-or-live",
             "flags.yes=absent-or-optional-boolean-default-false",
+            "destructive=absent-or-true-with-yes-flag",
           ],
           provided: [
             `id=${String(spec.id)}`,
@@ -178,6 +179,7 @@ export const loadPluginSpec = (
             `resultSchema=${Schema.isSchema(spec.resultSchema) ? "schema" : "non-schema"}`,
             `streamingMode=${streamingMode === undefined ? "absent" : String(streamingMode)}`,
             `flags.yes=${yesDeclaration}`,
+            `destructive=${spec.destructive === true ? "true" : "absent"}`,
           ],
           message: `Plugin ${pluginName} command loader ${id} returned an invalid executable command spec: ${issues.join("; ")}.`,
           remediation: executableSpecRemediation,
