@@ -1,5 +1,5 @@
 import { compareKeyPaths } from "@lando/sdk/landofile";
-import type { ConfigTranslateDiagnostic, ConfigTranslateSourceId } from "@lando/sdk/schema";
+import type { ConfigTranslateDiagnostic, ConfigTranslateSourceId, RecipeOptionType } from "@lando/sdk/schema";
 import type { LegacyOccurrence } from "./contract.ts";
 import { spanOf } from "./service-diagnostics.ts";
 import { formatPath } from "./source.ts";
@@ -21,23 +21,28 @@ type InvalidOptionShape = {
   readonly recipeId: string;
   readonly legacyKey: string;
   readonly option: string;
-} & (
-  | { readonly kind: "enum"; readonly allowed: ReadonlyArray<string> }
-  | { readonly kind: "boolean" | "string" }
-);
+  readonly descriptor: RecipeOptionType;
+};
 
 const invalidOptionMessage = (args: InvalidOptionShape): string => {
   const path = formatPath(["config", args.legacyKey]);
   const subject = `the Lando 4 ${args.recipeId} recipe option ${args.option}`;
-  switch (args.kind) {
+  const { descriptor } = args;
+  switch (descriptor.kind) {
     case "enum":
-      return `${path} is not a supported value for ${subject}. Allowed values: ${args.allowed.join(", ")}.`;
+      return `${path} is not a supported value for ${subject}. Allowed values: ${descriptor.values.join(", ")}.`;
     case "boolean":
       return `${path} must be true or false for ${subject}.`;
     case "string":
-      return `${path} must be a plain string for ${subject}.`;
+      return `${path} must be ${descriptor.pattern === undefined ? "a string within the option's length bounds" : `a string matching ${descriptor.pattern}`} for ${subject}.`;
+    case "number":
+      return `${path} must be ${descriptor.integer === true ? "an integer" : "a number"} within the declared bounds for ${subject}.`;
+    case "array":
+      return `${path} must be a list of values accepted by ${subject}.`;
+    case "optional":
+      return invalidOptionMessage({ ...args, descriptor: descriptor.inner });
     default:
-      return args satisfies never;
+      return descriptor satisfies never;
   }
 };
 
@@ -49,7 +54,7 @@ export const invalidOptionValue = (
   keyPath: ["config", args.legacyKey],
   ...spanOf(args.occurrence),
   message: invalidOptionMessage(args),
-  remediation: `Choose a supported value for ${args.option}, or run the app with Lando 3.`,
+  remediation: `Change ${formatPath(["config", args.legacyKey])} in the Lando 3 file to a value accepted by the ${args.recipeId} recipe, omit it to use the recipe default if there is one, or keep the app on Lando 3.`,
 });
 
 export const unsupportedRecipe = (args: {

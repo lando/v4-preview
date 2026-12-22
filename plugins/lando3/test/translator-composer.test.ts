@@ -1,0 +1,98 @@
+import { expect, test } from "bun:test";
+import { Effect } from "effect";
+import { document, documentSet } from "./fixtures/fake-decomposers.ts";
+import { testTranslator } from "./fixtures/test-ports.ts";
+
+const translate = (config: string) =>
+  Effect.runPromise(
+    testTranslator.translate(documentSet([document(".lando.yml", `name: example\n${config}`)])),
+  );
+
+test.each([
+  ["2-latest", "2", "rewritten"],
+  ["2.0.7", "2", "needs-review"],
+  ["2.2", "2", "needs-review"],
+  ["2.7.7", "2.7.7", "rewritten"],
+])("translates recipe Composer %s to %s with %s", async (requested, selected, kind) => {
+  const result = await translate(`recipe: lamp\nconfig: {composer_version: ${requested}}\n`);
+  expect(result.outputs[0]?.fragment).toHaveProperty("recipe.options.composer", selected);
+  expect(result.diagnostics).toContainEqual(
+    expect.objectContaining({
+      kind,
+      sourceId: ".lando.yml",
+      keyPath: ["config", "composer_version"],
+      span: expect.any(Object),
+    }),
+  );
+});
+
+test.each([
+  ["recipe: lamp\nconfig: {composer_version: 1}\n", ["config", "composer_version"]],
+  ["recipe: wordpress\nconfig: {composer_version: 1-latest}\n", ["config", "composer_version"]],
+  [
+    "services: {appserver: {type: 'php:8.4', composer_version: 1.10.x}}\n",
+    ["services", "appserver", "composer_version"],
+  ],
+])("reports a located blocker for Composer 1 in %s", async (config, keyPath) => {
+  const result = await translate(config);
+  expect(result.diagnostics).toContainEqual(
+    expect.objectContaining({
+      kind: "unsupported",
+      sourceId: ".lando.yml",
+      keyPath,
+      span: expect.any(Object),
+    }),
+  );
+});
+
+test("keeps the recipe's implicit Composer default after narrowing an unavailable pin", async () => {
+  const result = await translate("recipe: wordpress\nconfig: {composer_version: 2.0.7}\n");
+  expect(result.outputs[0]?.fragment).not.toHaveProperty("services.appserver.composer");
+  expect(result.diagnostics).toContainEqual(
+    expect.objectContaining({
+      kind: "needs-review",
+      keyPath: ["config", "composer_version"],
+    }),
+  );
+});
+
+test("disables Composer through a recipe option that accepts false", async () => {
+  const result = await translate("recipe: lamp\nconfig: {composer_version: false}\n");
+  expect(result.outputs[0]?.fragment).toHaveProperty("recipe.options.composer", false);
+  expect(result.outputs[0]?.fragment).not.toHaveProperty("services.appserver.composer");
+});
+
+test.each([
+  ["8.4", "2.7.7", "rewritten"],
+  ["8.5", "2", "needs-review"],
+])("translates Composer 2.7.7 for explicit PHP %s as %s", async (php, version, kind) => {
+  const result = await translate(`services: {appserver: {type: 'php:${php}', composer_version: 2.7.7}}\n`);
+  expect(result.outputs[0]?.fragment).toHaveProperty("services.appserver.composer.version", version);
+  expect(result.diagnostics).toContainEqual(
+    expect.objectContaining({
+      kind,
+      keyPath: ["services", "appserver", "composer_version"],
+    }),
+  );
+});
+
+test("uses the authored appserver Composer version instead of a shadowed recipe setting", async () => {
+  const result = await translate(
+    "recipe: lamp\nconfig: {composer_version: 1}\nservices: {appserver: {type: 'php:8.4', composer_version: 2.7.7}}\n",
+  );
+  expect(result.outputs[0]?.fragment).toHaveProperty("services.appserver.composer.version", "2.7.7");
+  expect(result.diagnostics.filter(({ kind }) => kind === "unsupported")).toEqual([]);
+});
+
+test("checks a recipe Composer pin against the PHP version authored on appserver", async () => {
+  const result = await translate(
+    "recipe: lamp\nconfig: {composer_version: 2.7.7}\nservices: {appserver: {type: 'php:8.5'}}\n",
+  );
+  expect(result.outputs[0]?.fragment).toHaveProperty("recipe.options.composer", "2");
+  expect(result.diagnostics).toContainEqual(
+    expect.objectContaining({
+      kind: "needs-review",
+      keyPath: ["config", "composer_version"],
+    }),
+  );
+});

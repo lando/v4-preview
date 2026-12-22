@@ -13,7 +13,12 @@ import type {
   ConfigTranslateResult,
   LandofileLayer,
 } from "@lando/sdk/schema";
-import { LandofileAuthoringFragment, LandofileAuthoringFragmentNative, ServiceName } from "@lando/sdk/schema";
+import {
+  LandofileAuthoringFragment,
+  LandofileAuthoringFragmentNative,
+  RecipeOptionValue,
+  ServiceName,
+} from "@lando/sdk/schema";
 import type { ConfigTranslatorShape } from "@lando/sdk/services";
 /**
  * The `lando3` config translator.
@@ -66,11 +71,11 @@ const withoutAppName = (fragment: Readonly<Record<string, unknown>>): Readonly<R
   return rest;
 };
 
-const persistedOptions = (value: unknown): Readonly<Record<string, string | boolean>> | undefined => {
+const persistedOptions = (value: unknown): Readonly<Record<string, RecipeOptionValue>> | undefined => {
   if (!isPlainRecord(value)) return undefined;
-  const options: Record<string, string | boolean> = {};
+  const options: Record<string, RecipeOptionValue> = {};
   for (const [key, entry] of Object.entries(value)) {
-    if (typeof entry !== "string" && typeof entry !== "boolean") return undefined;
+    if (!Schema.is(RecipeOptionValue)(entry)) return undefined;
     options[key] = entry;
   }
   return options;
@@ -82,7 +87,7 @@ const persistedOptions = (value: unknown): Readonly<Record<string, string | bool
  */
 const establishedRecipe = (layers: ReadonlyArray<EstablishedLayer>): EstablishedRecipe | undefined => {
   let recipeId: string | undefined;
-  let options: Record<string, string | boolean> = {};
+  let options: Readonly<Record<string, RecipeOptionValue>> = {};
   let fragment: Readonly<Record<string, unknown>> = {};
   let sawRecipe = false;
   for (const layer of layers) {

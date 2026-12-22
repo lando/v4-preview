@@ -11,9 +11,11 @@ import type {
   ConfigTranslateOutput,
   ConfigTranslateSourceId,
   LandofileLayer,
+  RecipeOptionValue,
 } from "@lando/sdk/schema";
 import { LandofileAuthoringFragment, LandofileAuthoringFragmentNative } from "@lando/sdk/schema";
 import { Effect, Schema } from "effect";
+import { withRecipeServiceComposer } from "./composer-version.ts";
 import type { Lando3TranslatorPorts } from "./contract.ts";
 import {
   dedupeDiagnostics,
@@ -28,7 +30,7 @@ import { type DesiredPrefix, planLayerDeltas } from "./layer-delta.ts";
 import { replayDecodedDeltas } from "./layer-delta-replay.ts";
 import { equal, record, sorted } from "./layer-delta-values.ts";
 import { occurrencesAt } from "./legacy-merge.ts";
-import { LANDO3_RECIPE_OPTION_MAPS, classifyRecipe, mapConfigOptions } from "./recipe-options.ts";
+import { classifyRecipe, mapConfigOptions } from "./recipe-options.ts";
 import type { LoweredServicePrefix } from "./service-lowering.ts";
 
 interface LoweredPrefix {
@@ -50,7 +52,7 @@ export interface EstablishedLayer {
 /** Recipe identity recovered from an established layer's provenance. */
 export interface EstablishedRecipe {
   readonly recipeId: string;
-  readonly options: Readonly<Record<string, string | boolean>>;
+  readonly options: Readonly<Record<string, RecipeOptionValue>>;
   readonly fragment: Readonly<Record<string, unknown>>;
 }
 
@@ -73,7 +75,7 @@ const recipeFailure = (
 
 const sortFragment = (fragment: object): Readonly<Record<string, unknown>> => record(sorted(fragment));
 
-const optionMemoKey = (recipeId: string, options: Readonly<Record<string, string | boolean>>): string =>
+const optionMemoKey = (recipeId: string, options: Readonly<Record<string, RecipeOptionValue>>): string =>
   JSON.stringify({ recipeId, options: Object.fromEntries(Object.entries(options).sort()) });
 
 export const lowerRecipeViews = Effect.fnUntraced(function* (
@@ -94,21 +96,10 @@ export const lowerRecipeViews = Effect.fnUntraced(function* (
   for (const view of views) {
     let classification = classifyRecipe(view.recipe);
     if (classification === undefined && established !== undefined && view.config !== undefined) {
-      const map = LANDO3_RECIPE_OPTION_MAPS.get(established.recipeId);
-      if (map === undefined)
-        return yield* Effect.fail(
-          new ConfigTranslateError({
-            translator: "lando3",
-            message: `The already converted ${established.recipeId} recipe has no bundled option map.`,
-            remediation: `Convert the app in one pass, or replace recipe ${established.recipeId} with explicit v4 services.`,
-          }),
-        );
       classification = {
         _tag: "supported",
         recipeId: established.recipeId,
-        legacyId: established.recipeId,
         pinned: {},
-        map,
       };
     }
     if (classification === undefined) continue;
@@ -134,7 +125,8 @@ export const lowerRecipeViews = Effect.fnUntraced(function* (
     }
     const { recipeId } = classification;
     const factory = ports.decomposers.get(recipeId);
-    if (factory === undefined)
+    const metadata = ports.recipeOptions.get(recipeId);
+    if (factory === undefined || metadata === undefined)
       return yield* Effect.fail(
         recipeFailure(view, {
           recipeId,
@@ -144,12 +136,13 @@ export const lowerRecipeViews = Effect.fnUntraced(function* (
           remediation: `Provide the missing bundled ${recipeId} decomposer before converting.`,
         }),
       );
-    const mapped = mapConfigOptions(
-      classification,
-      view.config,
-      established?.recipeId === recipeId ? established.options : undefined,
-    );
-    if (mapped.blocked !== undefined)
+    const composerFacts = ports.serviceFacts.php?.composer;
+    const mapped = mapConfigOptions(classification, view, {
+      metadata,
+      baseOptions: established?.recipeId === recipeId ? established.options : undefined,
+      serviceFacts: ports.serviceFacts,
+    });
+    if (mapped.blocked)
       return yield* Effect.fail(
         new ConfigTranslateError({
           translator: "lando3",
@@ -164,9 +157,7 @@ export const lowerRecipeViews = Effect.fnUntraced(function* (
         legacyKey: invalid.legacyKey,
         option: invalid.option,
         occurrence: invalid.occurrences.at(-1) ?? occurrence,
-        ...(invalid.spec.kind === "enum"
-          ? { kind: "enum" as const, allowed: invalid.spec.values }
-          : { kind: invalid.spec.kind }),
+        descriptor: invalid.spec,
       });
       return yield* Effect.fail(
         recipeFailure(view, {
@@ -182,6 +173,7 @@ export const lowerRecipeViews = Effect.fnUntraced(function* (
       for (const authored of entry.occurrences) {
         diagnostics.push(droppedConfigKey({ recipeId, legacyKey: entry.legacyKey, occurrence: authored }));
       }
+    diagnostics.push(...mapped.diagnostics);
     const key = optionMemoKey(recipeId, mapped.options);
     let fragment = memo.get(key);
     if (fragment === undefined) {
@@ -221,6 +213,8 @@ export const lowerRecipeViews = Effect.fnUntraced(function* (
       fragment = sortFragment({ recipe: decomposed.provenance, ...decomposed.fragment });
       memo.set(key, fragment);
     }
+    if (mapped.composer !== undefined)
+      fragment = withRecipeServiceComposer(fragment, mapped.composer, composerFacts);
     prefixes.push({ targetLayer: view.targetLayer, sourceIds: view.sourceIds, fragment });
     diagnostics.push(generatedRecipe({ recipeId, occurrence }));
   }

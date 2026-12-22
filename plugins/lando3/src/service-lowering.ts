@@ -76,7 +76,9 @@ const lowerService = (service: Record<string, unknown>, ctx: ServiceLoweringCont
         mergePatches(
           common,
           lowerTypeOptions(common.resolution.id, service, ctx),
-          common.resolution.id === "php" ? lowerPhpOptions(service, ctx) : { patch: {}, diagnostics: [] },
+          common.resolution.id === "php"
+            ? lowerPhpOptions(service, ctx, common.resolution.version)
+            : { patch: {}, diagnostics: [] },
           hooks,
           overrides,
         ),

@@ -54,6 +54,55 @@ const loadBundledTranslator = async (): Promise<ConfigTranslatorShape> => {
   return await loader();
 };
 
+const convertRecipe = async (recipe: string, config = "") => {
+  const translator = await loadBundledTranslator();
+  return Effect.runPromise(
+    translator.translate(
+      Schema.decodeUnknownSync(ConfigTranslateInput)({
+        ...translateInput,
+        documents: [
+          document("app:.lando.yml", ".lando.yml", `name: legacy-app\nrecipe: ${recipe}\n${config}`),
+        ],
+      }),
+    ),
+  );
+};
+
+test.each(["drupal", "wordpress", "lamp", "lemp", "laravel", "symfony", "backdrop", "joomla"])(
+  "converts %s with the shipped PHP default",
+  async (recipe) => {
+    const result = await convertRecipe(recipe);
+    expect(result.outputs[0]?.fragment).toHaveProperty("recipe.options.php", "8.4");
+  },
+);
+
+test.each([
+  ["laravel", "postgres:19"],
+  ["symfony", "mariadb:11.8"],
+  ["lamp", "mysql:8.4"],
+  ["joomla", "mysql:9.7"],
+  ["backdrop", "mariadb:10.11"],
+])("converts %s with the shipped database %s", async (recipe, database) => {
+  const result = await convertRecipe(recipe, `config: {database: "${database}"}\n`);
+  expect(result.outputs[0]?.fragment).toHaveProperty("recipe.options.database", database);
+});
+
+for (const recipe of ["wordpress", "lemp"]) {
+  test.each(["8.1", "8.2", "8.3", "8.4", "8.5", "8.6"])(
+    `preserves PHP %s when converting ${recipe}`,
+    async (php) => {
+      const result = await convertRecipe(recipe, `config: {php: "${php}"}\n`);
+      expect(result.outputs[0]?.fragment).toHaveProperty("recipe.options.php", php);
+    },
+  );
+
+  test(`disables Composer in ${recipe} without adding a recipe option`, async () => {
+    const result = await convertRecipe(recipe, "config: {composer_version: false}\n");
+    expect(result.outputs[0]?.fragment).toHaveProperty("services.appserver.composer", false);
+    expect(result.outputs[0]?.fragment).not.toHaveProperty("recipe.options.composer");
+  });
+}
+
 describe("ConfigTranslator contract — bundled lando3", () => {
   test("the bundled lando3 translator passes the contract suite", async () => {
     const translator = await loadBundledTranslator();
@@ -90,6 +139,7 @@ describe("ConfigTranslator contract — bundled lando3", () => {
     const injected = lando3.makeLando3Plugin({
       serviceFacts: serviceTypeFacts(),
       decomposers: new Map(),
+      recipeOptions: new Map(),
       redactor: {
         redactString: (text: string) => {
           redacted += 1;

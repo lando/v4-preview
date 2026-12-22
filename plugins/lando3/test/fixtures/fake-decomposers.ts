@@ -10,6 +10,7 @@ import type {
   RecipeDecomposerPorts,
 } from "@lando/sdk/services";
 import { Effect, Schema } from "effect";
+import { recipeOptions } from "./recipe-options.ts";
 
 export const document = (path: string, text: string) => ({
   sourceId: ConfigTranslateSourceId.make(path),
@@ -96,5 +97,5 @@ export const fakeDecomposers = (nested = false, withEndpoint: boolean | "scalar"
       };
     });
   }
-  return { decomposers, calls, receivedPorts, results, methods };
+  return { decomposers, recipeOptions, calls, receivedPorts, results, methods };
 };
