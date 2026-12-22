@@ -28,7 +28,7 @@ services:
     dotenv:
       seed: .env.example
       values:
-        DB_CONNECTION: "{{ startsWith(recipe.database, \"postgres:\") ? \"pgsql\" : \"mysql\" }}"
+        DB_CONNECTION: '{{ startsWith(recipe.database, "postgres:") ? "pgsql" : "mysql" }}'
         DB_DATABASE: "{{ services.database.creds.database }}"
         DB_HOST: database
         DB_PORT: "{{ services.database.port }}"

@@ -1,5 +1,5 @@
 import { ROUTE_PRIORITY_MAX } from "@lando/sdk/schema";
-import { quoteYamlScalar } from "@lando/sdk/yaml";
+import { doubleQuoteYamlScalar } from "@lando/sdk/yaml";
 import { Effect } from "effect";
 
 import { dashboardConfigFile, dynamicConfigDir } from "./proxy-paths.ts";
@@ -11,7 +11,7 @@ import { normalizeDefaultDomain } from "./tls.ts";
 export const TRAEFIK_DASHBOARD_PRIORITY = ROUTE_PRIORITY_MAX + 1;
 
 export const renderTraefikDashboardConfig = (defaultDomain: string): string => {
-  const rule = quoteYamlScalar(
+  const rule = doubleQuoteYamlScalar(
     `Host(${quoteRuleArgument(`traefik.${normalizeDefaultDomain(defaultDomain)}`)})`,
   );
   return [

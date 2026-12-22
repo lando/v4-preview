@@ -2823,6 +2823,7 @@
       "decodeYamlDoubleQuoted",
       "decodeYamlQuotedScalar",
       "decodeYamlSingleQuoted",
+      "doubleQuoteYamlScalar",
       "emitYamlDocument",
       "isYamlPlainSafe",
       "numberText",
