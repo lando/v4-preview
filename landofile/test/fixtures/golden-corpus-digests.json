@@ -2451,6 +2451,10 @@
       "digest": "24dc953b459b1ea0138d5340bb91552478ae642f46a25c1195b89f72bf8d765d"
     },
     {
+      "fixture": "docs/guides/your-landofile/fixtures/conditional-image",
+      "digest": "e331d6f34e837c8c27cf5d9c17b9f62ef7fe0676c2621d6f52ed0dc2bd2dd1dd"
+    },
+    {
       "fixture": "docs/guides/your-landofile/fixtures/config-set-dry-run",
       "digest": "34b3ba40a3eeb9209453f996b06113230fffa1954c454f6d840d8071ae2b5ced"
     },

@@ -289,6 +289,63 @@ lando app:config --format=json
 
 `services.web.routes` is now `[]`, not the inherited object route. `tooling.test.cmds` contains only `echo local-only`; neither base step remains. Event step lists replace the same way. To add a route rather than clear the list, set a distinct path such as `{hostname: web.example.test, pathPrefix: /api}`; the inherited root route stays, even if it was a shorthand string.
 
+## Switch images with a variant
+
+To try a different Nginx image without editing `.lando.yml` every time, add a
+`variants:` entry. Set `TRY_NGINX` to `1` in your shell to try the new image.
+Leave it unset or set it to `0` to keep the stable image.
+
+```yaml fixture="conditional-image/.lando.yml"
+name: conditional-image
+services:
+  web:
+    image: nginx:stable
+variants:
+  - when: "{{ boolean(default(env.TRY_NGINX, '0')) }}"
+    config:
+      services:
+        web:
+          image: nginx:mainline
+```
+
+Run this in the app directory after each change. Check `result.value` before
+starting the app:
+
+```sh
+lando app:config get services.web.image --format=json
+```
+
+`when` takes `true`, `false`, or one expression that returns a boolean. It
+can read host variables and recorded recipe options. For example, use
+`when: "{{ recipe.testing }}"` if `recipe.options.testing` is a boolean.
+Omit `when` to apply the entry every time.
+
+Lando applies includes first, then the file's own settings, then **every**
+matching `config` in list order. Later entries win for the same scalar.
+Maps and lists follow the [usual layer rules](#override-a-list-in-a-local-layer).
+A setting in `.lando.local.yml` still wins over a variant in `.lando.yml`.
+
+Keep `name`, `runtime`, `lando`, `recipe`, and `variants` outside `config`.
+To switch a separate file on or off, put
+[`when` on the include](./includes-and-lockfile.mdx#include-a-fragment-only-when-a-condition-holds)
+instead of putting `includes`, `include`, or `toolingIncludes` in a variant.
+Lando doesn't run `load()` or `import()` in a skipped `config`. Lint still
+checks its fields and where expressions appear.
+
+To change only the trial image, address the first variant by index:
+
+```sh
+lando app:config set 'variants[0].config.services.web.image' nginx:mainline-alpine
+lando app:config get 'variants[0].config.services.web.image' --format=json
+```
+
+An explicit variant `get` shows the raw layers, even when the variant is off.
+Use the same selector with `unset` to remove that field. If a service exists
+only in one variant, `set services.NAME.image` edits that variant and reports
+the selector. If several variants define it, pick one by index. If the file
+defines the service outside `variants`, `set` edits that definition and warns
+when a variant overrides the same field.
+
 ## Replace or remove a value with `!override` and `!reset`
 
 A higher layer has four moves at any mapping key:
@@ -663,6 +720,18 @@ lando info
 `app:config` prints the resolved Landofile. `info` prints URLs and connection details.
 
 <Guide>
+  <Scenario id="conditional-image" render>
+    <Step name="inspect-the-image">
+      <UseFixture name="conditional-image" />
+      <Run command="lando app:config get services.web.image --format=json" />
+    </Step>
+    <Step name="change-only-the-trial-image">
+      <Run command="lando app:config set 'variants[0].config.services.web.image' nginx:mainline-alpine" />
+      <Run command="lando app:config get 'variants[0].config.services.web.image' --format=json" />
+      <Verify command="lando app:config get 'variants[0].config.services.web.image' --format=json" expect={{ stdout: { regex: "nginx:mainline-alpine" } }} />
+    </Step>
+    <Step name="cleanup-conditional-image"><Cleanup /></Step>
+  </Scenario>
   <Scenario id="explicit-primary-in-either-order" render={false} reason="Regression for #2957: only the explicit primary appears as primary in info regardless of declaration order.">
     <Step name="inspect-elected-primary">
       <Run runtime="library" displayCode="lando info --format=json" code={`{

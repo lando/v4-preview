@@ -32,6 +32,8 @@ For example, `tooling.old-build: disabled` is one finding at fragment and effect
 
 ## What lint catches
 
+Lint checks the fields and expression sites in [each variant](./your-landofile.mdx#switch-images-with-a-variant), even when `when` is false. For example, a literal `$TAG` in an image name can produce a warning at `variants[0].config.services.web.image` without starting that service.
+
 Lint reports every independent load failure in one run: broken layers, load expressions, includes, tooling includes, recipe/env expressions, and `lando:` ranges. It skips the failed entries and continues with what loaded, retaining fragment findings from those files. Checks that depend on a failed entry are skipped instead of producing follow-on errors.
 
 When the only load failures are local and isolable, effective configuration and service checks still run. A failed `{{ load('./missing-payload.txt') }}` under `services.other.environment.FOO` and `type: no-such-type` under `services.web` produce both findings in one JSON report: a `landofile.load` finding at the FOO path and a `landofile.service` finding at `services.web.type`. Lint reports nothing else about the blocked `other` service. A missing lower include and a root-body `type: no-such-type` can also produce both findings. An unread or include-bearing higher root prevents that proof. Restore the missing content and lint again to run full effective validation and service resolution.
