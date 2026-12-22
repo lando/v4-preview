@@ -289,7 +289,11 @@ const encode = Effect.fn("Lando4ConfigTranslator.encode")(function* (
       ),
     ),
   );
-  const emitted = emitLandofileYamlEither(record, { sortKeys: true, leadingCommentBlock: "editor-schema" });
+  const emitted = emitLandofileYamlEither(record, {
+    sortKeys: true,
+    leadingCommentBlock: "editor-schema",
+    recipeOptionTypes: input.recipeOptionTypes,
+  });
   if (Result.isFailure(emitted)) {
     return yield* Effect.fail(
       translateError(

@@ -2,6 +2,7 @@ import { Predicate, Result } from "effect";
 
 import { LANDOFILE_EDITOR_SCHEMA_URL } from "../schema/editor.ts";
 import { LANDOFILE_MERGE_DIRECTIVE } from "../schema/landofile-directive.ts";
+import type { RecipeOptionType } from "../schema/recipe-option.ts";
 import { decimalNumberText, quoteYamlScalar, yamlMappingKeyText, yamlScalarText } from "../yaml/index.ts";
 import { isWellFormedUtf16 } from "../yaml/scalar-codec.ts";
 import { LandofileEmitError } from "./errors.ts";
@@ -37,10 +38,13 @@ export interface EmitLandofileOptions {
    * state. Free-form comments are deliberately not supported.
    */
   readonly leadingCommentBlock?: LandofileLeadingCommentBlock;
+  /** Only declared choices can annotate recipe.options, never prompts or answers. */
+  readonly recipeOptionTypes?: Readonly<Record<string, RecipeOptionType>> | undefined;
 }
 
 interface EmitState {
   readonly sortKeys: boolean;
+  readonly recipeOptionTypes: EmitLandofileOptions["recipeOptionTypes"];
   /** Maps whose key order is meaning, which `sortKeys` leaves as written. */
   readonly ordered: ReadonlySet<object>;
   // Tracks the plain objects currently on the recursion stack so a cyclic
@@ -84,6 +88,17 @@ const emitScalar = (value: unknown, path: string): string => {
 };
 
 const childPath = (path: string, key: string): string => (path === "" ? key : `${path}.${key}`);
+
+const withOptionChoices = (line: string, type: RecipeOptionType, path: string): string => {
+  const option = type.kind === "optional" ? type.inner : type;
+  if (option.kind !== "enum" && option.kind !== "boolean") return line;
+  const values = option.kind === "boolean" ? [true, false] : option.values;
+  if (values.length > 6) return line;
+  const choices = values.map((choice) => emitScalar(choice, path));
+  const last = choices.pop();
+  const annotated = `${line} # ${choices.length ? `${choices.join(", ")} or ` : ""}${last}`;
+  return annotated.length <= 120 ? annotated : line;
+};
 
 // One traversal helper so every key-write path validates keys and honors
 // `sortKeys` identically. Symbol-keyed records are rejected because their
@@ -180,7 +195,15 @@ const emitMapEntries = (
       );
     const keyPath = childPath(path, key);
     const keyText = yamlMappingKeyText(key, pad);
-    emitMember(value, { prefix: `${pad}${keyText}:`, indent: indent + 1, path: keyPath, lines, state });
+    const option = indent === 2 && path === "recipe.options" ? state.recipeOptionTypes?.[key] : undefined;
+    emitMember(value, {
+      prefix: `${pad}${keyText}:`,
+      indent: indent + 1,
+      path: keyPath,
+      lines,
+      state,
+      option,
+    });
   }
   state.seen.delete(object);
 };
@@ -227,6 +250,7 @@ const emitMember = (
     readonly path: string;
     readonly lines: string[];
     readonly state: EmitState;
+    readonly option?: RecipeOptionType | undefined;
   },
 ): void => {
   const { prefix, indent, path, lines, state } = context;
@@ -255,7 +279,10 @@ const emitMember = (
       lines.push(prefix);
       emitMapEntries(value, indent, lines, path, state);
     }
-  } else lines.push(`${prefix} ${emitScalar(value, path)}`);
+  } else {
+    const line = `${prefix} ${emitScalar(value, path)}`;
+    lines.push(context.option ? withOptionChoices(line, context.option, path) : line);
+  }
 };
 
 const emitArrayItems = (
@@ -313,6 +340,7 @@ export const emitLandofileYaml = (value: Record<string, unknown>, options?: Emit
   const sortKeys = options?.sortKeys ?? false;
   const state: EmitState = {
     sortKeys,
+    recipeOptionTypes: options?.recipeOptionTypes,
     ordered: sortKeys ? orderedMaps(value) : new Set(),
     seen: new WeakSet(),
   };

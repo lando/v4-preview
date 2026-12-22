@@ -1631,6 +1631,16 @@ expect(yield* Effect.promise(() => Bun.file(base).text())).toBe(content);
       <Cleanup />
     </Step>
   </Scenario>
+  <Scenario id="recipe-option-edits" render={false} reason="Setting an option preserves its generated choices and those of neighboring options">
+    <Step name="edit-options-with-choices">
+      <Run command="lando init . --recipe drupal --name=edit-options --yes" />
+      <Run command="lando app:config:set recipe.options.testing true --type boolean" />
+      <Run command="lando app:config:set recipe.options.webserver nginx --type string" />
+      <Verify file=".lando.yml" expect={{ regex: "testing: true # true or false\\n" }} />
+      <Verify file=".lando.yml" expect={{ regex: "webserver: nginx # apache or nginx\\n" }} />
+      <Verify file=".lando.yml" expect={{ regex: "cron: false # true or false\\n" }} />
+    </Step>
+  </Scenario>
   <Scenario id="flow-list-edits" render={false} reason="Flow list edits preserve unrelated bytes and expand mapping items under the original key">
     <Step name="scaffold-flow-list">
       <UseFixture name="flow-list-edits" />

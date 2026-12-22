@@ -102,7 +102,7 @@ expect(JSON.parse(result.stdout).error).toMatchObject({ _tag: "RecipeSourceError
     <Step name="init-child">
       <Run command="lando init --recipe=./ --name=demo-app --yes" />
       <Verify file="lamp-child/demo-app/.lando.yml" expect={{ regex: "id: lamp-child" }} />
-      <Verify file="lamp-child/demo-app/.lando.yml" expect={{ regex: "php: \"8\\.2\"" }} />
+      <Verify file="lamp-child/demo-app/.lando.yml" expect={{ regex: "php: \"8\\.2\" # \"8\\.2\" or \"8\\.3\"\\n" }} />
       <Verify file="lamp-child/demo-app/.lando.yml" expect={{ regex: "webroot: web" }} />
       <Verify file="lamp-child/demo-app/.lando.yml" expect={{ regex: "database: mariadb:11\\.4" }} />
       <Verify file="lamp-child/demo-app/extra.txt" expect={{ regex: "Added by lamp-child" }} />

@@ -119,9 +119,9 @@ export const encodeRecipeLandofile = Effect.fnUntraced(function* (
   );
   const encode = request.encoder.encode;
   if (encode === undefined) return yield* Effect.fail(blocked("encode"));
-  const encoded = yield* Effect.suspend(() => encode({ context, fragment })).pipe(
-    Effect.catch(() => Effect.fail(blocked("encode"))),
-  );
+  const encoded = yield* Effect.suspend(() =>
+    encode({ context, fragment, recipeOptionTypes: request.manifest.snapshot?.optionTypes ?? {} }),
+  ).pipe(Effect.catch(() => Effect.fail(blocked("encode"))));
   const text = encoded.text;
   const encoderDiagnostics = snapshotRecipeInitData(encoded.diagnostics);
   const assessmentDiagnostics = yield* assessTranslateExpectations(translated.expectations, context);
