@@ -19,7 +19,12 @@ import { makeLandoPaths } from "@lando/paths";
 import { createBufferedRendererIO } from "@lando/renderer/io";
 import { makePlainRenderer } from "@lando/renderer/runtime";
 import { canonicalJson, sha256Hex } from "@lando/sdk/digest";
-import { StateStoreError, TemplateConsentRequiredError, TemplateSourceError } from "@lando/sdk/errors";
+import {
+  HttpTrustError,
+  StateStoreError,
+  TemplateConsentRequiredError,
+  TemplateSourceError,
+} from "@lando/sdk/errors";
 import {
   EventService,
   InteractionService,
@@ -87,6 +92,7 @@ test("default reviewed index admits only pinned files and preserves source prece
     const globalUrl = "https://global.fixture.invalid/index.json";
     let lastIndexUrl: string | undefined;
     let offline = false;
+    let offlineCause: unknown = "Fixture offline";
     let indexRequests = 0;
     const client = HttpClient.make((request, url) => {
       if (url.href.startsWith("https://fixture.invalid/missing.git"))
@@ -98,7 +104,7 @@ test("default reviewed index admits only pinned files and preserves source prece
       if (offline)
         return Effect.fail(
           new HttpClientError.HttpClientError({
-            reason: new HttpClientError.TransportError({ request, cause: "Fixture offline" }),
+            reason: new HttpClientError.TransportError({ request, cause: offlineCause }),
           }),
         );
       return Effect.succeed(
@@ -213,21 +219,45 @@ test("default reviewed index admits only pinned files and preserves source prece
     assert.equal(Schema.decodeUnknownSync(TemplateSourceError)(materializeFailed.error).kind, "not-found");
     assert.doesNotMatch(materializeFailed.error.remediation, /fixture-credential/u);
     await assert.rejects(access(join(root, "missing-repo")), { code: "ENOENT" });
-    responseStatus = 404;
-    const missing = await run(1, "create", "index:static-site", "--describe");
-    assert.equal(missing.error.kind, "index-unavailable");
-    responseStatus = 200;
     responseText = "{";
     const malformed = await run(1, "create", "index:static-site", "--describe");
     assert.equal(malformed.error._tag, "SourceIndexDecodeError");
     assert.equal(malformed.error.kind, "invalid-json");
-    responseText = '{"schemaVersion":1,"entries":[]}';
-    const absent = await run(1, "create", "index:static-site", "--describe");
-    assert.equal(absent.error.kind, "index-missing");
+    responseText = document;
+    for (const [name, suggestion] of [
+      ["static-ste", "Did you mean index:static-site?"],
+      ["rails", "Did you mean rails?"],
+    ] as const) {
+      const absent = await run(1, "create", `index:${name}`, "--describe");
+      assert.equal(absent.error.kind, "index-missing");
+      assert.ok(absent.error.message.includes(`"${name}"`));
+      assert.ok(absent.error.remediation.includes(suggestion), absent.error.remediation);
+    }
+    // A list still offers bundled templates when the index is unusable, unless the user named that index.
+    for (const [status, text, context] of [
+      [404, document, { kind: "index-response", reason: "http-status" }],
+      [200, "{", { kind: "invalid-json" }],
+    ] as const) {
+      responseStatus = status;
+      responseText = text;
+      const degraded = await run(0, "templates");
+      const ids = degraded.result.templates.map(({ id }: { id: string }) => id);
+      assert.ok(ids.includes("hugo"));
+      assert.ok(!ids.includes("index:static-site"));
+      assert.equal(degraded.warnings.length, 1);
+      assert.equal(degraded.warnings[0].code, "LANDO_TEMPLATE_INDEX_UNAVAILABLE");
+      assert.deepEqual(degraded.warnings[0].context, context);
+    }
+    assert.equal((await run(1, "templates", "--index-url", customUrl)).error.kind, "invalid-json");
+    responseStatus = 200;
+    indexRequests = 0;
     responseText = document;
     const catalog = await run(0, "templates");
     assert.deepEqual(Object.keys(catalog.result), ["templates"]);
-    assert.equal(catalog.result.templates.filter(({ id }: { id: string }) => id === "static-site").length, 1);
+    assert.equal(
+      catalog.result.templates.filter(({ id }: { id: string }) => id === "index:static-site").length,
+      1,
+    );
     const cacheFile = join(env.LANDO_USER_CACHE_ROOT, "source-index.json");
     const firstCached = await readFile(cacheFile, "utf8");
     await Bun.sleep(5);
@@ -256,14 +286,14 @@ test("default reviewed index admits only pinned files and preserves source prece
       assert.equal(blockedExit, 0, blockedIo.stdout() + blockedIo.stderr());
       assert.equal(
         JSON.parse(blockedIo.stdout()).result.templates.filter(
-          ({ id }: { id: string }) => id === "static-site",
+          ({ id }: { id: string }) => id === "index:static-site",
         ).length,
         1,
       );
     }
     const bundled = await run(0, "create", "hugo", "--describe");
     assert.equal(bundled.result.template.id, "hugo");
-    assert.equal(indexRequests, 8);
+    assert.equal(indexRequests, 4);
     const denied = await run(1, "create", "index:static-site", "denied");
     assert.deepEqual(completionRecords, []);
     assertLifecycle([acquisition, acquired]);
@@ -277,7 +307,7 @@ test("default reviewed index admits only pinned files and preserves source prece
     assert.equal(mismatch.error.kind, "index-mismatch");
     await assert.rejects(access(join(root, "mismatch")), { code: "ENOENT" });
     responseText = document;
-    const described = await run(0, "templates:describe", "static-site");
+    const described = await run(0, "templates:describe", "index:static-site");
     assert.equal(described.result.source.kind, "index");
     const applied = await run(0, "create", "index:static-site", "online", "--yes");
     assert.deepEqual(completionRecords, [
@@ -297,11 +327,34 @@ test("default reviewed index admits only pinned files and preserves source prece
     assert.equal(redirect.error.kind, "index-response");
     responseStatus = 200;
     offline = true;
-    await run(0, "create", "static-site", "offline", "--yes");
+    await run(0, "create", "index:static-site", "offline", "--yes");
     for (const file of ["README.md", "index.html", "styles.css"]) {
       const expected = await readFile(join(templateRoot, "files", file));
       assert.deepEqual(await readFile(join(root, "online", file)), expected);
       assert.deepEqual(await readFile(join(root, "offline", file)), expected);
+    }
+    // A cached copy answers quietly unless the user has something to fix, and can't say a name is missing.
+    const trustFailure = new HttpTrustError({
+      kind: "missing-custom-ca",
+      message: "Untrusted issuer.",
+      remediation: "Supply the issuer CA.",
+      urlOrigin: new URL(canonical).origin,
+    });
+    for (const [cause, reason, warned] of [
+      [offlineCause, "transport", []],
+      [trustFailure, "trust", ["LANDO_TEMPLATE_INDEX_UNAVAILABLE"]],
+    ] as const) {
+      offlineCause = cause;
+      const listed = await run(0, "templates");
+      assert.ok(listed.result.templates.some(({ id }: { id: string }) => id === "index:static-site"));
+      assert.deepEqual(
+        listed.warnings.map(({ code }: { code: string }) => code),
+        warned,
+      );
+      const { error } = await run(1, "create", "index:newer", "--describe");
+      assert.equal(error.kind, "index-unavailable");
+      assert.equal(error.reason, reason);
+      assert.ok(error.message.includes('"newer"'), error.message);
     }
     offline = false;
     await writeFile(join(root, "invalid-answers.json"), '{"name":42}');
@@ -355,11 +408,7 @@ test("default reviewed index admits only pinned files and preserves source prece
     assert.equal(unreadable.result.approval.requirement, "consent");
     await rm(consents);
     await assert.rejects(access(join(root, "unreadable-consents")), { code: "ENOENT" });
-    const pick = async (
-      destination: string,
-      choice: "cancel" | "once" | "trust",
-      locator = "index:static-site",
-    ) => {
+    const pick = async (destination: string, choice: "cancel" | "trust") => {
       const io = createBufferedRendererIO();
       const prompts: string[] = [];
       const result = await Effect.runPromise(
@@ -372,7 +421,7 @@ test("default reviewed index admits only pinned files and preserves source prece
                 if (spec.name === "template") {
                   const selected = spec.choices
                     .map((item) => (typeof item === "object" ? item.value : item))
-                    .find((value) => value === locator);
+                    .find((value) => value === "index:static-site");
                   assert.ok(selected, "The actual reviewed index choice is offered");
                   prompts.push("template");
                   return selected;
@@ -602,27 +651,10 @@ test("default reviewed index admits only pinned files and preserves source prece
     await rm(join(root, "one-time"), { recursive: true });
     await rm(join(root, "failed-publication"), { recursive: true });
 
-    // Listing exposes a shadow while winning bundled creation never requests an index.
-    const shadow = JSON.parse(document);
-    shadow.entries[0].name = "hugo";
-    responseText = JSON.stringify(shadow);
-    const listing = await run(0, "templates");
-    assert.deepEqual(listing.result.shadowed, [
-      { id: "index:hugo", title: shadow.entries[0].summary, shadowedBy: "hugo" },
-    ]);
-    const beforeBundled = indexRequests;
-    await run(0, "create", "hugo", "--describe");
-    assert.equal(indexRequests, beforeBundled);
-    assert.equal((await run(0, "create", "index:hugo", "--describe")).result.source.kind, "index");
+    // The receipt saved above is for the direct Git source, so the same revision from the index still asks.
+    const viaIndex = await run(1, "create", "index:static-site", "index-unapproved");
+    assert.equal(viaIndex.error.reason, "consent-required");
 
-    const picked = await pick("shadow-approved", "once", "index:hugo");
-    assert.equal(picked._tag, "Success");
-    assert.ok("status" in picked.success && picked.success.status === "created");
-    assert.equal(picked.success.source.kind, "index");
-    // The receipt saved above is for the direct Git source, so the index claim still asks.
-    assert.equal(picked.success.consent, "review");
-
-    responseText = document;
     await Bun.write(join(root, ".lando.yml"), `sources:\n  indexUrl: ${customUrl}\n`);
     await run(0, "create", "index:static-site", "--describe");
     assert.equal(lastIndexUrl, canonical);

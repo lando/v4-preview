@@ -1,5 +1,6 @@
 import { homedir } from "node:os";
 import { resolve } from "node:path";
+import { publishCommandWarnings } from "@lando/engine/services/command-warnings";
 import { withTemplateRunJournal } from "@lando/engine/template-run/journal";
 import type { McpRunInput } from "@lando/mcp/dispatch";
 import type { McpCommandSpec } from "@lando/mcp/registry";
@@ -7,7 +8,7 @@ import { CommandInputValidationError, InteractionRequiredError, McpToolInputErro
 import { escapeDiagnosticText } from "@lando/sdk/renderer";
 import { CreateResult, PromptAnswer, TemplateDescription, TemplatePlanResult } from "@lando/sdk/schema";
 import { InteractionService, Renderer, RuntimeCwd } from "@lando/sdk/services";
-import { uiDocument, uiList, uiSection, uiTable } from "@lando/sdk/ui";
+import { uiDocument, uiTable } from "@lando/sdk/ui";
 import { Effect, Predicate, Schema } from "effect";
 import { CliInvocation } from "../../runtime/invocation-context";
 import { TEMPLATE_MCP_META, builtInMeta } from "../built-in-command-meta";
@@ -33,7 +34,7 @@ import {
   templateAnswersFile,
   templateUsageError,
 } from "../templates/questions";
-import { loadReviewedIndex } from "../templates/reviewed-index";
+import { loadReviewedIndex, reviewedTemplates } from "../templates/reviewed-index";
 import { uiDocumentResult } from "../ui-render";
 
 const CheckpointInspection = Schema.Struct({
@@ -63,42 +64,58 @@ const ManagedCheckpointExport = Schema.Struct({
   folder: Schema.String,
 });
 const CreateCommandResult = Schema.Union([CreateResult, CheckpointInspection, ManagedCheckpointExport]);
+
+const warnIndexUnavailable = (error: Effect.Error<ReturnType<typeof loadReviewedIndex>>, showing: string) =>
+  publishCommandWarnings([
+    {
+      code: "LANDO_TEMPLATE_INDEX_UNAVAILABLE",
+      message: `${error.message} Showing ${showing}.`,
+      remediation: error.remediation,
+      context: {
+        kind: error.kind,
+        ...("reason" in error && error.reason !== undefined ? { reason: error.reason } : {}),
+      },
+      ...("issues" in error ? { issues: error.issues } : {}),
+    },
+  ]);
+
+/** Bundled templates, then reviewed ones. Every `id` works in `lando create`. */
 const templateCatalog = Effect.fnUntraced(function* (indexUrl: string | undefined) {
   const { listBundledTemplates } = yield* Effect.promise(() => import("@lando/scaffold/bundled-templates"));
-  const bundled = listBundledTemplates();
-  const indexed = yield* loadReviewedIndex(indexUrl, { optionalDefault: true });
-  const claimed = new Set(bundled.map(({ id }) => id));
-  const templates = bundled.map(({ id, title }) => ({ id, title, locator: id }));
-  const shadowed: { id: string; title: string; shadowedBy: string }[] = [];
-  for (const { kind, name, summary, locator } of indexed?.entries ?? []) {
-    if (kind !== "template" || locator.kind !== "git") continue;
-    const qualified = `index:${name}`;
-    if (claimed.has(name)) shadowed.push({ id: qualified, title: summary, shadowedBy: name });
-    else templates.push({ id: name, title: summary, locator: qualified });
-  }
-  return { templates, shadowed };
+  // A user who names an index asked for that index, so its failure is the command's failure.
+  const requested = indexUrl !== undefined;
+  const reviewed = yield* loadReviewedIndex(indexUrl, (cached) => !requested || cached !== undefined).pipe(
+    // Being offline passes; a certificate or proxy sign-in problem lasts until the user fixes it.
+    Effect.tap(({ staleBecause }) =>
+      staleBecause?.reason === "trust"
+        ? warnIndexUnavailable(staleBecause, "the last downloaded copy")
+        : Effect.void,
+    ),
+    Effect.map(({ index }) => reviewedTemplates(index)),
+    Effect.catch((error) =>
+      requested
+        ? Effect.fail(error)
+        : warnIndexUnavailable(error, "bundled templates only").pipe(Effect.as([])),
+    ),
+  );
+  return [
+    ...listBundledTemplates(),
+    ...reviewed.map(({ name, summary }) => ({ id: `index:${name}`, title: summary })),
+  ];
 });
 
 const List = Schema.Struct({
   templates: Schema.Array(Schema.Struct({ id: Schema.String, title: Schema.String })),
-  shadowed: Schema.optionalKey(
-    Schema.Array(Schema.Struct({ id: Schema.String, title: Schema.String, shadowedBy: Schema.String })),
-  ),
 });
-const shadowNotice = ({ id, shadowedBy }: { readonly id: string; readonly shadowedBy: string }) =>
-  escapeDiagnosticText(`${id} is shadowed by bundled template ${shadowedBy}. Use ${id} to select it.`);
 export const listSpec: LandoCommandSpec<typeof List.Type> = {
   ...builtInMeta("meta:templates:list"),
   resultSchema: List,
   run: (input) =>
     templateCatalog(stringFlag(specFlagsOf(input), "index-url")).pipe(
-      Effect.map(({ templates, shadowed }) => ({
-        templates: templates.map(({ id, title }) => ({ id, title })),
-        ...(shadowed.length === 0 ? {} : { shadowed }),
-      })),
+      Effect.map((templates) => ({ templates })),
       Effect.scoped,
     ),
-  render: ({ templates, shadowed = [] }) =>
+  render: ({ templates }) =>
     uiDocumentResult(
       uiDocument({
         title: "Templates",
@@ -109,22 +126,9 @@ export const listSpec: LandoCommandSpec<typeof List.Type> = {
             { empty: "No templates available." },
           ),
         ],
-        ...(shadowed.length === 0
-          ? {}
-          : {
-              sections: [
-                uiSection("shadowed", [
-                  uiList(shadowed.map((claim) => ({ text: shadowNotice(claim), tone: "warn" as const }))),
-                ]),
-              ],
-            }),
         footer: `${templates.length} ${templates.length === 1 ? "template" : "templates"}`,
       }),
-      () =>
-        [
-          ...templates.map(({ id, title }) => escapeDiagnosticText(`${id}  ${title}`)),
-          ...shadowed.map(shadowNotice),
-        ].join("\n"),
+      () => templates.map(({ id, title }) => escapeDiagnosticText(`${id}  ${title}`)).join("\n"),
     ),
 };
 
@@ -192,22 +196,14 @@ const missingTemplate = () =>
 const pickTemplate = Effect.fnUntraced(function* (indexUrl: string | undefined) {
   const interaction = yield* InteractionService;
   if (!(yield* interaction.isInteractive)) return yield* missingTemplate();
-  const { templates, shadowed } = yield* templateCatalog(indexUrl);
-  if (templates.length === 0) return yield* missingTemplate();
+  const templates = yield* templateCatalog(indexUrl);
   return yield* interaction.select({
     name: "template",
     message: "Pick a template",
-    choices: [
-      ...templates.map(({ id, title, locator }) => ({
-        value: locator,
-        label: escapeDiagnosticText(`${title} (${id})`),
-      })),
-      // The qualified ID leads so a long summary cannot push the source off a narrow terminal.
-      ...shadowed.map(({ id, title }) => ({
-        value: id,
-        label: escapeDiagnosticText(`${id} (${title})`),
-      })),
-    ],
+    choices: templates.map(({ id, title }) => ({
+      value: id,
+      label: escapeDiagnosticText(`${title} (${id})`),
+    })),
   });
 });
 

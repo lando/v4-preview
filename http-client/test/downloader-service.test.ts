@@ -654,4 +654,27 @@ describe("Downloader layer", () => {
       remediation: "Check the host clock.",
     });
   });
+
+  test("a refused proxy tunnel is not reported as a certificate problem", async () => {
+    const url = "https://example.test/tunnel.bin";
+    const fake = makeFakeHttpClient({
+      bodies: {
+        [url]: {
+          kind: "fail-open",
+          cause: new HttpTrustError({
+            message: "Proxy answered 403",
+            urlOrigin: "https://example.test",
+            kind: "proxy-tunnel-refused",
+            remediation: "Check proxy credentials.",
+          }),
+        },
+      },
+    });
+    const error = expectLeft(await download({ url, destination: { kind: "memory" } }, fake.layer));
+    expect(error).toMatchObject({
+      reason: "trust",
+      trustCause: "proxy-tunnel-refused",
+      message: expect.stringMatching(/\bproxy\b.*\brefused\b/iu),
+    });
+  });
 });
