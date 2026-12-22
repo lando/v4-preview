@@ -1470,9 +1470,9 @@ export const RELEASE_STAGES: ReadonlyArray<ReleaseStage> = [
     forBinary: true,
     forLibrary: true,
     kind: "spawn",
-    commandSummary: "bun run typecheck",
+    commandSummary: "bun run typecheck:tsc",
     remediation: defaultRemediation,
-    command: ["bun", "run", "typecheck"],
+    command: ["bun", "run", "typecheck:tsc"],
   }),
   defineStage({
     id: "4-lint-format",

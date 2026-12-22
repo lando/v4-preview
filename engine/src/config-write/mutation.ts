@@ -310,7 +310,7 @@ export const editConfig = Effect.fnUntraced(function* <
         let nextEdited = edited;
         let merged = false;
         if (!configSnapshotsMatch(snapshot, current)) {
-          const merge = yield* mergeConfigText({ base: opened, ours: buffer, theirs: attempt.text });
+          const merge = mergeConfigText({ base: opened, ours: buffer, theirs: attempt.text });
           if (merge.kind === "conflict") return yield* refused({ kind: "overlap" });
           nextEdited = { kind: "edited", content: merge.text };
           // A buffer that adds nothing to the current file was not merged into it.

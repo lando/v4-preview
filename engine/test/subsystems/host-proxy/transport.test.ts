@@ -16,7 +16,7 @@ import {
 } from "@lando/sdk/errors";
 import { AbsolutePath, type CommandResultEnvelope } from "@lando/sdk/schema";
 import { EventService } from "@lando/sdk/services";
-import { Cause, Effect, Exit, Layer, Option, Stream } from "effect";
+import { Cause, Context, Effect, Exit, Layer, Option, Stream } from "effect";
 import { resolveCompiledBinaryVersion } from "../../../../scripts/compiled-binary-version.ts";
 import type { HostProxyRunLandoExecutor } from "../../../src/subsystems/host-proxy/dispatch.ts";
 import {
@@ -25,10 +25,17 @@ import {
   scopedHostProxyRunLandoSession,
   sendHostProxyRunLando,
 } from "../../../src/subsystems/host-proxy/transport.ts";
-import { listenHostProxyServer } from "../../../src/subsystems/host-proxy/transport-listener.ts";
+import { makeHostProxyRunLandoHandler } from "../../../src/subsystems/host-proxy/transport-handler.ts";
+import type { HostProxyInFlightRequest } from "../../../src/subsystems/host-proxy/transport-handler-options.ts";
+import {
+  closeListeningServer,
+  listenHostProxyServer,
+} from "../../../src/subsystems/host-proxy/transport-listener.ts";
+import { bodyText } from "../../../src/subsystems/host-proxy/transport-request.ts";
 import { requestPathname } from "../../../src/subsystems/host-proxy/transport-response.ts";
 import type { HostProxyCallDiagnostic } from "../../../src/subsystems/host-proxy/transport-session.ts";
 import { sessionPaths } from "../../../src/subsystems/host-proxy/transport-session.ts";
+import { HOST_PROXY_WORKER_PROTOCOL_VERSION } from "../../../src/subsystems/host-proxy/worker-records.ts";
 
 const tempDirs: string[] = [];
 const repoRoot = resolve(import.meta.dirname, "../../../..");
@@ -286,6 +293,83 @@ const waitForMissingPath = async (path: string): Promise<void> => {
   }
 };
 
+/** Every way a request body can end, and what the caller and the call diagnostic see. */
+const BODY_ENDINGS: ReadonlyArray<{
+  readonly name: string;
+  readonly send: (
+    socket: ReturnType<typeof createConnection>,
+    headers: Readonly<Record<string, string>>,
+  ) => void;
+  readonly outcome: "success" | "cancelled" | "invalid";
+  /** Undefined when the client is gone before a response. */
+  readonly status?: number;
+  readonly bodyReadTimeoutMs?: number;
+}> = [
+  {
+    name: "a complete body runs the call",
+    send: (socket, headers) => {
+      const payload = JSON.stringify({ _tag: "runLando", argv: ["open"], cwd: "/app", tty: false });
+      socket.write(
+        requestHead({ ...headers, connection: "close", "content-length": `${payload.length}` }) + payload,
+      );
+    },
+    outcome: "success",
+    status: 200,
+  },
+  {
+    name: "a hangup inside a sized body is cancelled",
+    send: (socket, headers) => {
+      socket.write(`${requestHead({ ...headers, "content-length": "100" })}{`);
+      setTimeout(() => socket.destroy(), 30);
+    },
+    outcome: "cancelled",
+  },
+  {
+    name: "a hangup between chunks is cancelled",
+    send: (socket, headers) => {
+      socket.write(`${requestHead({ ...headers, "transfer-encoding": "chunked" })}1\r\n{\r\n`);
+      setTimeout(() => socket.destroy(), 30);
+    },
+    outcome: "cancelled",
+  },
+  {
+    name: "a body that never completes times out with a 400 and a closed connection",
+    send: (socket, headers) => {
+      socket.write(`${requestHead({ ...headers, "content-length": "100" })}{`);
+    },
+    outcome: "invalid",
+    status: 400,
+    bodyReadTimeoutMs: 200,
+  },
+  {
+    name: "an oversized body is invalid",
+    send: (socket, headers) => {
+      socket.write(requestHead({ ...headers, "content-length": "999999999" }));
+      socket.write("x".repeat(1024 * 1024 + 1));
+    },
+    outcome: "invalid",
+    status: 400,
+  },
+  {
+    name: "malformed chunked framing is invalid",
+    send: (socket, headers) => {
+      socket.write(`${requestHead({ ...headers, "transfer-encoding": "chunked" })}1\r\n{\r\n`);
+      setTimeout(() => socket.write("ZZ\r\n"), 30);
+    },
+    outcome: "invalid",
+    status: 400,
+  },
+];
+
+const requestHead = (headers: Readonly<Record<string, string>>): string =>
+  [
+    "POST /runLando HTTP/1.1",
+    "Host: localhost",
+    ...Object.entries(headers).map(([name, value]) => `${name}: ${value}`),
+    "",
+    "",
+  ].join("\r\n");
+
 describe("host-proxy runLando physical transport", () => {
   test("invalid call routes produce one bounded diagnostic without execution", async () => {
     const diagnostics: HostProxyCallDiagnostic[] = [];
@@ -462,7 +546,7 @@ describe("host-proxy runLando physical transport", () => {
       () => Effect.succeed({ stdout: JSON.stringify(envelope), stderr: "", exitCode: 0 }),
       {
         configure,
-        bodyReadTimeoutMs: 20,
+        bodyReadTimeoutMs: 200,
       },
     );
     const credentials = (target: typeof session) => ({
@@ -692,6 +776,49 @@ describe("host-proxy runLando physical transport", () => {
     release?.();
     await first;
     await session.close();
+  });
+
+  test("a call refused before it starts leaves nothing in flight", async () => {
+    const slots = { count: 0 };
+    const inFlight = new Set<HostProxyInFlightRequest>();
+    const session = { appId: "demo", sessionId: "session", token: "token", controlToken: "control" };
+    const server = createServer(
+      makeHostProxyRunLandoHandler({
+        app,
+        mountInfo: mount,
+        allowlist: ["app:open"],
+        callerService: "web",
+        executor: () => Effect.die("unused"),
+        maxDepth: 3,
+        concurrency: 1,
+        bodyReadTimeoutMs: 5_000,
+        slots,
+        inFlight,
+        session,
+        control: {
+          token: session.controlToken,
+          transport: "unix-socket",
+          protocolVersion: HOST_PROXY_WORKER_PROTOCOL_VERSION,
+          configDigest: "",
+          pid: process.pid,
+          bridgeState: () => "none",
+          shutdown: async () => {},
+        },
+        runtimeContext: Context.make(RedactionService, RedactionService.of(makeRedactionService())),
+      }),
+    );
+    const socketPath = join(await tempRoot(), "refused.sock");
+    await new Promise<void>((resolveListen) => server.listen(socketPath, resolveListen));
+    try {
+      const refused = await rawHttpExchange(socketPath, "{}", {
+        ...authHeaders(session),
+        "x-lando-host-proxy-depth": "3",
+      });
+      expect(refused.body).toContain("HostProxyRecursionError");
+      expect({ slots: slots.count, inFlight: inFlight.size }).toEqual({ slots: 0, inFlight: 0 });
+    } finally {
+      await closeListeningServer(server);
+    }
   });
 
   test("decodes command-not-allowed as HostProxyCommandNotAllowedError", async () => {
@@ -931,22 +1058,102 @@ describe("host-proxy runLando physical transport", () => {
     await session.close();
   });
 
-  test("times out an authenticated never-completing body and releases dispatch capacity", async () => {
+  test.each(BODY_ENDINGS)("$name", async ({ send, bodyReadTimeoutMs, outcome, status }) => {
+    const diagnosed = Promise.withResolvers<string>();
     const session = await sessionFor(
       () => Effect.succeed({ stdout: JSON.stringify(envelope), stderr: "", exitCode: 0 }),
       {
-        bodyReadTimeoutMs: 20,
         concurrency: 1,
+        diagnostic: (entry) => diagnosed.resolve(entry.outcome),
         shimArtifactPath: await fakeExecutable(),
+        ...(bodyReadTimeoutMs === undefined ? {} : { bodyReadTimeoutMs }),
       },
     );
+    try {
+      const socket = createConnection({ path: socketPathOf(session) });
+      const received = readUntilClose(socket);
+      send(socket, authHeaders(session));
+
+      expect(await diagnosed.promise).toBe(outcome);
+      const raw = await received;
+      if (status === undefined) expect(raw).toBe("");
+      else {
+        expect(raw).toStartWith(`HTTP/1.1 ${status} `);
+        expect(raw.toLowerCase()).toContain("connection: close");
+      }
+      // The only slot is free again.
+      const healthy = await run(sendHostProxyRunLando(session, { argv: ["open"], cwd: "/app", tty: false }));
+      expect(healthy.exitCode).toBe(0);
+    } finally {
+      await session.close();
+    }
+  });
+
+  test.each(BODY_ENDINGS)(
+    "leaves no listeners behind: $name",
+    async ({ send, bodyReadTimeoutMs, outcome }) => {
+      const settled = Promise.withResolvers<void>();
+      const server = createServer(async (request, response) => {
+        const listeners = () =>
+          [request, request.socket].flatMap((emitter) =>
+            ["data", "end", "error", "close", "aborted"].map((event) => emitter.listenerCount(event)),
+          );
+        const before = listeners();
+        const body = await bodyText(request, bodyReadTimeoutMs ?? 5_000);
+        try {
+          expect(body.outcome).toBe(outcome === "success" ? "complete" : outcome);
+          expect(listeners()).toEqual(before);
+          settled.resolve();
+        } catch (cause) {
+          settled.reject(cause);
+        }
+        response.destroy();
+      });
+      const socketPath = join(await tempRoot(), "body.sock");
+      await new Promise<void>((resolveListen) => server.listen(socketPath, resolveListen));
+      try {
+        const socket = createConnection({ path: socketPath });
+        const received = readUntilClose(socket);
+        send(socket, {});
+        await settled.promise;
+        await received;
+      } finally {
+        await closeListeningServer(server);
+      }
+    },
+  );
+
+  test("closing the session while a body is still arriving is cancelled", async () => {
+    const outcomes: string[] = [];
+    const session = await sessionFor(() => Effect.die("unused"), {
+      concurrency: 1,
+      diagnostic: (entry) => outcomes.push(entry.outcome),
+    });
     const slow = await openSlowAuthenticatedRequest(socketPathOf(session), authHeaders(session));
+    const closed = readUntilClose(slow);
+    // A 429 proves the slow request holds the only slot.
+    const saturated = await rawHttpExchange(socketPathOf(session), "{}", authHeaders(session));
+    expect(saturated.statusCode).toBe(429);
 
-    await waitForSocketClose(slow);
-    const healthy = await run(sendHostProxyRunLando(session, { argv: ["open"], cwd: "/app", tty: false }));
-
-    expect(healthy.exitCode).toBe(0);
     await session.close();
+    await closed;
+
+    expect(outcomes).toEqual(["HostProxyBackpressureError", "cancelled"]);
+  });
+
+  test("answers a client that stalls in its request headers and closes the connection", async () => {
+    const session = await sessionFor(() => Effect.die("unused"), { bodyReadTimeoutMs: 100 });
+    try {
+      const socket = createConnection({ path: socketPathOf(session) });
+      const received = readUntilClose(socket);
+      socket.write("POST /runLando HTTP/1.1\r\nHost: localhost\r\n");
+
+      const raw = await received;
+      expect(raw).toStartWith("HTTP/1.1 408 ");
+      expect(raw.toLowerCase()).toContain("connection: close");
+    } finally {
+      await session.close();
+    }
   });
 
   test("reaps a dead in-flight socket by interrupting the fiber and freeing the slot", async () => {
@@ -1268,19 +1475,22 @@ const openSlowAuthenticatedRequest = (
     socket.once("error", reject);
   });
 
-const waitForSocketClose = (socket: ReturnType<typeof createConnection>): Promise<void> =>
+/** Everything the server sent, once the connection is closed. */
+const readUntilClose = (socket: ReturnType<typeof createConnection>): Promise<string> =>
   new Promise((resolveClose, reject) => {
+    let raw = "";
     const timeout = setTimeout(() => {
       reject(new Error("Timed out waiting for host-proxy socket close."));
       socket.destroy();
-    }, 1000);
-    // Bun 1.4 unix sockets stay paused until a reader attaches, so Connection:
-    // close from the server never surfaces as `close` unless we consume data.
-    socket.on("data", () => undefined);
-    socket.resume();
+    }, 2000);
+    // A socket without a reader stays paused and never reports the server's close.
+    socket.on("data", (chunk) => {
+      raw += chunk.toString();
+    });
+    socket.on("error", () => undefined);
     socket.once("close", () => {
       clearTimeout(timeout);
-      resolveClose();
+      resolveClose(raw);
     });
   });
 

@@ -1,5 +1,5 @@
-import { cp, lstat, mkdir, mkdtemp, readdir, realpath, rm, symlink, unlink } from "node:fs/promises";
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { cp, mkdir, mkdtemp, rm, symlink, unlink } from "node:fs/promises";
+import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import rootManifest from "../../../../package.json";
 
 export interface DevGuidesWorkspace {
@@ -61,35 +61,11 @@ export const makeDevGuidesWorkspace = async (repository: string): Promise<DevGui
       }
     }
     // Third-party imports resolve through the ancestor checkout. The pipeline's
-    // explicit compiler and type-root paths also need local entries.
+    // explicit type-root path also needs a local entry.
     await cp(resolve(repository, "node_modules/@types"), resolve(root, "node_modules/@types"), {
       recursive: true,
       dereference: true,
     });
-    const compilerPackage = resolve(repository, "node_modules/@typescript/native");
-    const fixtureCompilerPackage = resolve(root, "node_modules/@typescript/native");
-    await cp(compilerPackage, fixtureCompilerPackage, {
-      recursive: true,
-      dereference: true,
-    });
-    const compilerBin = resolve(repository, "node_modules/.bin");
-    const fixtureBin = resolve(root, "node_modules/.bin");
-    await mkdir(fixtureBin, { recursive: true });
-    for (const name of await readdir(compilerBin)) {
-      if (name !== "tsc" && !name.startsWith("tsc.")) continue;
-      const source = resolve(compilerBin, name);
-      const destination = resolve(fixtureBin, name);
-      if ((await lstat(source)).isSymbolicLink()) {
-        const target = relative(await realpath(compilerPackage), await realpath(source));
-        if (target.startsWith("..") || isAbsolute(target)) {
-          throw new Error(`Unexpected TypeScript compiler link: ${source}`);
-        }
-        await symlink(resolve(fixtureCompilerPackage, target), destination, "file");
-        links.push(destination);
-      } else {
-        await cp(source, destination);
-      }
-    }
     return { root, dispose };
   } catch (error) {
     await dispose();

@@ -858,7 +858,7 @@ describe("HttpClient egress span redaction", () => {
   });
 });
 
-describe("HttpClient Bun 1.4 fetch failures", () => {
+describe("HttpClient Bun fetch failures", () => {
   test("maps TypeError network failures to HttpClientError", async () => {
     const failFetch = (() => Promise.reject(new TypeError("fetch failed"))) as unknown as typeof fetch;
 

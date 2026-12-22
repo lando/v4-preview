@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
 import * as Schema from "effect/Schema";
+import rootManifest from "../../../package.json";
 import { CI_PLATFORMS } from "../../../scripts/ci-platforms.ts";
 import {
   CI_JOB_TIERS,
@@ -625,7 +626,7 @@ describe("CI selection", () => {
     expect(gate?.steps.map(({ run }) => run)).toContain("bun run scripts/validate-ci.ts");
   });
 
-  test("typechecks only on the Linux x64 static cell for every selected profile", async () => {
+  test("typechecks with bun check and tsc only on the Linux x64 static cell for every selected profile", async () => {
     const jobs = Schema.decodeUnknownSync(
       Schema.Struct({
         jobs: Schema.Record(
@@ -636,22 +637,30 @@ describe("CI selection", () => {
                 name: Schema.optional(Schema.String),
                 run: Schema.optional(Schema.String),
                 if: Schema.optional(Schema.String),
+                "timeout-minutes": Schema.optional(Schema.Number),
               }),
             ),
           }),
         ),
       }),
     )(Bun.YAML.parse(await readCiWorkflow())).jobs;
-    expect(jobs["static-checks-platform"]?.steps.find((step) => step.run === "bun run typecheck")).toEqual({
-      name: "Typecheck",
-      run: "bun run typecheck",
-      if: "matrix.platform == 'linux-x64'",
-    });
-    expect(
-      Object.values(jobs)
-        .flatMap((job) => job.steps)
-        .filter((step) => step.run === "bun run typecheck"),
-    ).toHaveLength(1);
+    const typechecks = (steps: (typeof jobs)[string]["steps"]) =>
+      steps.filter((step) => /\btypecheck\b|\btsc\b/.test(step.run ?? "") && !step.run?.includes("::notice"));
+    const expected = [
+      { name: "Typecheck", run: "bun run typecheck", if: "matrix.platform == 'linux-x64'" },
+      {
+        name: "Typecheck with tsc",
+        run: "bun run typecheck:tsc --verbose",
+        if: "matrix.platform == 'linux-x64'",
+        "timeout-minutes": 10,
+      },
+    ];
+    expect(typechecks(jobs["static-checks-platform"]?.steps ?? [])).toEqual(expected);
+    expect(typechecks(Object.values(jobs).flatMap((job) => job.steps))).toEqual(expected);
+    // The merge gate checks with the compiler that builds the packages, not only with bun check.
+    expect(rootManifest.scripts["typecheck:tsc"]).toBe(
+      "bun run scripts/heavy-command.ts typecheck-tsc -- tsc -b --builders 1",
+    );
   });
 });
 

@@ -12,15 +12,16 @@ import { type CgroupState, LAUNCH_FAILED, SLICE, parseCgroupEvents } from "./hea
 
 const HELP = `Usage: bun run scripts/heavy-command.ts <label> -- <command> [args...]
 
-Runs a heavy command (full typecheck, unit shards, test:affected --run, knip, gate:pr) inside
-its own systemd user scope with a hard memory cap. The scope is the command's reservation
-against a memory budget shared by every worktree and shell of this user: a command starts
-only when the reservations of all loaded lando-heavy scopes plus its own fit, and its
-reservation lasts exactly while its scope is loaded. Every scope runs in ${SLICE}, whose
-MemoryMax is that budget, so commands that outgrow their reservations together are capped
-together. While it waits it prints who holds the budget, at least once a minute. When the
-command ends, or a forwarded Ctrl-C or SIGTERM outlasts a short grace, its scope is stopped;
-a scope whose wrapper is gone is stopped by the next command that waits.
+Runs a heavy command (typecheck, typecheck:tsc, unit shards, test:affected --run, knip,
+gate:pr) inside its own systemd user scope with a hard memory cap. The scope is the
+command's reservation against a memory budget shared by every worktree and shell of this
+user: a command starts only when the reservations of all loaded lando-heavy scopes plus its
+own fit, and its reservation lasts exactly while its scope is loaded. Every scope runs in
+${SLICE}, whose MemoryMax is that budget, so commands that outgrow their
+reservations together are capped together. While it waits it prints who holds the budget,
+at least once a minute. When the command ends, or a forwarded Ctrl-C or SIGTERM
+outlasts a short grace, its scope is stopped; a scope whose wrapper is gone is stopped by the
+next command that waits.
 
 It bypasses the pool when CI is set, off Linux, and inside another heavy
 command (${HEAVY_ENV.held} is set). Without flock(1) or systemd's tools, or when
@@ -31,7 +32,8 @@ scope, it exits ${LAUNCH_FAILED} without running the command.
 Each measured command reserves its measured peak and is capped above it. Anything else (so
 far test-unit, test-affected, and unit shards not split four ways) reserves the whole
 budget, so it runs alone.
-Outside CI, a typecheck (tsc -b) with no --builders uses --builders 1, its measured shape.
+typecheck and typecheck-tsc are measured only as the exact commands listed below, with or
+without --verbose; any other flag reserves the whole budget.
 
 Host-owner tuning (never a way past a wait):
   ${HEAVY_ENV.memoryMax}  this command's MemoryMax, e.g. 20G; its reservation rises
@@ -186,7 +188,7 @@ const hostBudget = (): string => {
     `\nOn this host the shared budget is ${formatBytes(sharedBytes(total))} of ${formatBytes(total)}:`,
     ...budgetTable(total, process.env).map(
       (row) =>
-        `  ${row.name.padEnd(22)} reserves ${formatBytes(row.reserve).padStart(6)}, capped at ${formatBytes(row.memoryMax)}`,
+        `  ${row.name.padEnd(43)} reserves ${formatBytes(row.reserve).padStart(6)}, capped at ${formatBytes(row.memoryMax)}`,
     ),
     "",
   ].join("\n");

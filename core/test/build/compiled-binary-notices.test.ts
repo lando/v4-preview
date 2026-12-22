@@ -181,9 +181,12 @@ describe("compiled binary notices", () => {
     expect(() => verifyBunLicensePin(BUN_LICENSE_PIN.version, "fixture")).toThrow("checksum mismatch");
   });
 
-  test.each(["1.4.5", "1.4.5-debug"])("permits pinned Bun %s for native relinking", (version) => {
-    expect(() => verifyBunCompilerVersion(version)).not.toThrow();
-  });
+  test.each([BUN_LICENSE_PIN.version, `${BUN_LICENSE_PIN.version}-debug`])(
+    "permits pinned Bun %s for native relinking",
+    (version) => {
+      expect(() => verifyBunCompilerVersion(version)).not.toThrow();
+    },
+  );
 
   test("rejects a compiler whose runtime would not match the licensed version", () => {
     expect(() => verifyBunCompilerVersion("1.4.2")).toThrow(CompiledBinaryLicenseError);
