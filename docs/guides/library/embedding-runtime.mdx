@@ -69,7 +69,10 @@ option now fails rather than silently reading every service.
 
 By default `app.logs()` reads what each service has already written, one service
 after another, and ends. Pass `follow: true` to keep reading. Each line reaches
-you as the provider emits it, and lines from several services arrive interleaved:
+you as the provider emits it, and lines from several services arrive interleaved.
+
+The lines are raw and can contain secrets, because Lando does not mask them here.
+Redact them before you store or display them:
 
 ```ts
 import { Console, Effect, Stream } from "effect";
@@ -93,8 +96,7 @@ await Effect.runPromise(Effect.scoped(followLogs));
 A follow runs until you stop it. Interrupt the fiber that reads it, or end the
 stream yourself with an operator such as `Stream.take`, and Lando closes every
 service's log stream. If your code reads slowly, Lando reads from the provider
-more slowly too instead of holding the backlog in memory. Lines are raw: Lando
-does not mask secrets in them, so redact before you store or display them.
+more slowly too instead of holding the backlog in memory.
 
 If the provider cannot read a service's optional log files, the stream skips
 them and publishes one `message.warn` event with the code
