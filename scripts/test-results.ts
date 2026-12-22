@@ -1,4 +1,3 @@
-import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 
 /**
@@ -14,15 +13,11 @@ export const testResultsFlags = (
   env: Readonly<Record<string, string | undefined>> = process.env,
 ): readonly string[] => {
   const dir = env[TEST_RESULTS_DIR_ENV];
-  if (!dir) return [];
-  // Bun 1.4 fails the report instead of creating its directory.
-  mkdirSync(dir, { recursive: true });
-  return ["--reporter=junit", `--reporter-outfile=${join(dir, `${owner}.xml`)}`];
+  return dir ? ["--reporter=junit", `--reporter-outfile=${join(dir, `${owner}.xml`)}`] : [];
 };
 
-/** `unit.xml` and a Windows batch's `unit.2.xml` both belong to `unit`. */
 export const resultsOwner = (fileName: string): string | undefined =>
-  /^([a-z0-9][a-z0-9-]*)(?:\.\d+)?\.xml$/.exec(fileName)?.[1];
+  /^([a-z0-9][a-z0-9-]*)\.xml$/.exec(fileName)?.[1];
 
 export type TestOutcome = "pass" | "fail" | "skip" | "todo";
 

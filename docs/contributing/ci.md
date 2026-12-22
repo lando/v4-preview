@@ -188,7 +188,9 @@ bun run check:compose-coverage
 bun run check:runtime-bundle-manifest
 ```
 
-Only the Linux x64 static cell runs `bun run typecheck`, including on broad runs. It runs TypeScript 7's `tsc -b` over the whole project graph, including the aggregate test project and the `scripts/` project. The other cells still run the portable gates and applicable host checks.
+Only the Linux x64 static cell type-checks, including on broad runs. It runs `bun run typecheck`, which is Bun's built-in `bun check`, and then `bun run typecheck:tsc`, which is TypeScript 7's `tsc -b`. Each covers the whole project graph, including the aggregate test project and the `scripts/` project, and both must pass. `tsc` is the authority because it reports errors `bun check` misses, so `gate:pr` runs `typecheck:tsc` too. Its CI step times out after 10 minutes. The other cells still run the portable gates and applicable host checks.
+
+`bun run lint` runs Biome and then Bun's built-in `bun lint` with a single rule Biome lacks, `bun:test/valid-expect`. It fails on a `.resolves` or `.rejects` assertion that isn't awaited, because such an assertion can never fail its test.
 
 The Linux x64 cell also runs `bun run check:unused-exports`, which `gate:pr` runs too. It uses knip, configured in `knip.jsonc`, to fail on an export or type that nothing in the repository imports. Tests, scripts, docs pages and generated code all count as importers, and an export its own file still uses is allowed. The `@lando/sdk` and `@lando/core` package entries are contracts, so their exports are not checked. Every other package's `exports` entries need an importer.
 
@@ -349,8 +351,6 @@ The unsharded local command uses exactly the same collected unit file set as CI 
 ```bash
 bun run test:unit
 ```
-
-On Windows the command runs the paths in sequential batches to stay under the command-line length limit, and any failing batch fails the run.
 
 For focused work, run explicit test paths or use the affected selector below. `test:unit` and the timings refresh both run the whole unit set.
 
@@ -656,10 +656,9 @@ The rolling Compose PR stays red until someone classifies the new schema keys. F
    bun run codegen:compose-key-matrix
    ```
 
-5. Build the SDK, then typecheck. The other packages typecheck against the built SDK.
+5. Typecheck. The check reads the SDK source, so you don't need to build the SDK first.
 
    ```bash
-   bun run --filter='@lando/sdk' build
    bun run typecheck
    ```
 
@@ -732,7 +731,7 @@ Release-shaped binary jobs install the locked cross-target optional packages wit
 bun run scripts/build-compiled-binary.ts --target=bun-${TARGET} --outfile=dist/lando-${TARGET} --minify --sourcemap=external
 ```
 
-The wrapper keeps the programmatic equivalent of `--bytecode` enabled for every target, including Windows cross-compilation, and attaches the OpenTUI native-root pruning plugin. The pinned Bun version includes the cross-platform bytecode fix from 1.4.1; do not disable bytecode to work around an older compiler. The wrapper also embeds `--disallow-code-generation-from-strings`, not `=strict`, which would refuse the `.lando.ts`, `recipe.ts`, and plugin files the binary imports from disk ([decision](./decisions.md#bun-floor-decision)). Nightly repeats this build for `linux-x64`, `linux-arm64`, `darwin-x64`, `darwin-arm64`, `windows-x64`, and `windows-arm64`. Each platform job then runs the relocated acceptance with `LANDO_RELEASE_TARGET=<target> LANDO_OPENTUI_ACCEPTANCE_BINARY=<binary> bun test core/test/build/opentui-compiled-acceptance.integration.test.ts`.
+The wrapper keeps the programmatic equivalent of `--bytecode` enabled for every target, including Windows cross-compilation, and attaches the OpenTUI native-root pruning plugin. The pinned Bun version compiles bytecode for every target; do not disable bytecode to work around an older compiler. The wrapper also embeds `--disallow-code-generation-from-strings`, not `=strict`, which would refuse the `.lando.ts`, `recipe.ts`, and plugin files the binary imports from disk ([decision](./decisions.md#bun-floor-decision)). Nightly repeats this build for `linux-x64`, `linux-arm64`, `darwin-x64`, `darwin-arm64`, `windows-x64`, and `windows-arm64`. Each platform job then runs the relocated acceptance with `LANDO_RELEASE_TARGET=<target> LANDO_OPENTUI_ACCEPTANCE_BINARY=<binary> bun test core/test/build/opentui-compiled-acceptance.integration.test.ts`.
 
 The wrapper enables `package.json` loading for author-module resolution and disables autoloading for `.env`, `bunfig.toml`, and `tsconfig.json`. Keep `.env` autoload off: it would make Bun read the working directory's package manifest at startup, even for commands that never load author code.
 

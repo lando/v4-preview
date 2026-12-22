@@ -5,10 +5,10 @@ import { type CiRunSelection, capMergeGroupSelection, selectPaths } from "./ci-s
 export class CiGitError extends Error {
   constructor(
     readonly args: readonly string[],
-    readonly exitCode: number,
+    readonly exitCode: number | null,
     readonly stderr: string,
   ) {
-    super(`git ${args.join(" ")} exited ${exitCode}: ${stderr}`);
+    super(`git ${args.join(" ")} ${exitCode === null ? "was killed" : `exited ${exitCode}`}: ${stderr}`);
   }
 }
 

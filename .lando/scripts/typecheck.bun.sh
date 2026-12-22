@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
 # ---
-# desc: Typecheck the workspace with tsc -b.
+# desc: Typecheck the workspace with bun check.
 # ---
 bun run typecheck

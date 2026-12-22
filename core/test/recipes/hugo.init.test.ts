@@ -106,7 +106,7 @@ test("init refuses an existing Landofile before writing site assets", async () =
   const result = initApp(request);
 
   // Then the transaction refuses, preserving the app and writing no scaffold.
-  expect(result).rejects.toMatchObject({ _tag: "InitTargetExistsError" });
+  await expect(result).rejects.toMatchObject({ _tag: "InitTargetExistsError" });
   expect(await Bun.file(join(request.destination, ".lando.yml")).text()).toBe("name: existing\nruntime: 4\n");
   expect(await Bun.file(join(request.destination, "content/posts/first.md")).text()).toBe(
     "Existing content\n",
