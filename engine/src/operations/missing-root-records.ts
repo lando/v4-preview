@@ -209,7 +209,20 @@ const enumerateWorkers = Effect.fnUntraced(function* () {
       kind,
     });
   }
-  return { workers, failures, unattributable };
+  // Relay records name no provider; the app's host proxy names the one its containers run on.
+  const providers = new Map(
+    workers.flatMap(({ appId, root, providerId }) =>
+      providerId === undefined ? [] : [[`${appId}\0${root}`, providerId] as const],
+    ),
+  );
+  return {
+    workers: workers.map((worker) => ({
+      ...worker,
+      providerId: worker.providerId ?? providers.get(`${worker.appId}\0${worker.root}`),
+    })),
+    failures,
+    unattributable,
+  };
 });
 
 const enumerateDataIdentities = Effect.fnUntraced(function* () {

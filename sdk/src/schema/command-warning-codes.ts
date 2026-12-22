@@ -877,7 +877,7 @@ export const COMMAND_WARNING_CODES = {
     summary:
       "A host worker that served an app could not be stopped during `lando destroy`, so its record was kept.",
     remediation:
-      "Run `lando destroy --root <app folder>` again. If the warning repeats, end the process named in the reported record.",
+      "Run the same command again. If the warning repeats, end the process named in the reported record.",
     context: {
       app: "App identifier.",
       root: "App root.",

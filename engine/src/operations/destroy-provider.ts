@@ -151,7 +151,7 @@ export const cleanupDestroyWorkers = Effect.fn("AppOperation.cleanupDestroyWorke
         return {
           code: "LANDO_WORKER_NOT_STOPPED" as const,
           message: `Could not stop the ${worker} worker for ${owner.id}, so its record was kept.`,
-          remediation: `Run \`lando destroy --root "${owner.root}"\` again. If the warning repeats, end the process named in ${record}.`,
+          remediation: `Run the same command again. If the warning repeats, end the process named in ${record}.`,
           context: { app: owner.id, root: owner.root, worker, record },
         };
       }),

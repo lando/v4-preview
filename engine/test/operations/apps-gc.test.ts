@@ -31,7 +31,7 @@ import { PrivateFileAccessService } from "@lando/state-store/private-file-access
 import * as DiskStateStore from "@lando/state-store/service";
 import { Cause, Effect, Exit, Layer } from "effect";
 import { prepareAppsGc } from "../../src/operations/apps-gc.ts";
-import { destroyAppAtRoot } from "../../src/operations/destroy.ts";
+import { destroyApp, destroyAppAtRoot } from "../../src/operations/destroy.ts";
 import { appDataIdentityBucketSpecForKey } from "../../src/planner/data-identity.ts";
 import { TeardownProvider } from "../../src/providers/app-placement.ts";
 import { EngineRecords } from "../../src/providers/engine-records.ts";
@@ -41,6 +41,7 @@ import {
 } from "../../src/services/build-artifact-results.ts";
 import { BuildOwner } from "../../src/services/build-owner.ts";
 import * as BunFileSystem from "../../src/services/file-system.ts";
+import { identityTarget } from "./data-identity-support.ts";
 import { makeHarness, plan } from "./start-progress-topology-support.ts";
 
 const providerId = ProviderId.make("lando");
@@ -297,6 +298,20 @@ const hostWorkerRecord = (root: AbsolutePath) => ({
   sessionId: "test-session",
   token: "test-token",
   configDigest: "test-digest",
+});
+
+const relayWorkerRecord = (root: AbsolutePath, appId: string, directory: string) => ({
+  kind: "ssh",
+  appId,
+  appRoot: root,
+  protocolVersion: 2,
+  sessionId: "test-session",
+  configDigest: "test-digest",
+  pid: 2_147_483_647,
+  controlToken: "test-control",
+  controlPort: 43210,
+  socketName: "relay.sock",
+  mount: { _tag: "bind-directory", directory },
 });
 
 test("failed provider inventory cleanup keeps the recorded worker", async () => {
@@ -727,24 +742,64 @@ test.each([false, true])(
   },
 );
 
-test("provider-scoped worker cleanup leaves workers not attributed to that provider", async () => {
+test("a provider-scoped prune retires that provider's host proxy with its relay and leaves another provider's", async () => {
   const f = fixture([]);
-  const root = at("gone").root;
-  const host = f.paths.hostProxyRunDir("gone", root);
-  const agent = f.paths.agentRelayRunDir("ssh", "gone", root);
-  await mkdir(host, { recursive: true, mode: 0o700 });
-  await writeFile(join(host, "worker.json"), JSON.stringify(hostWorkerRecord(root)), {
-    mode: 0o600,
-  });
-  await mkdir(agent, { recursive: true, mode: 0o700 });
+  const workers = async (name: string, provider: ProviderId) => {
+    const { root } = at(name);
+    const host = f.paths.hostProxyRunDir(name, root);
+    const relay = f.paths.agentRelayRunDir("ssh", name, root);
+    for (const [directory, record] of [
+      [host, { ...hostWorkerRecord(root), appId: name, providerId: provider }],
+      [relay, relayWorkerRecord(root, name, relay)],
+    ] as const) {
+      await mkdir(directory, { recursive: true, mode: 0o700 });
+      await writeFile(join(directory, "worker.json"), JSON.stringify(record), { mode: 0o600 });
+    }
+    return { root, records: [host, relay].map((directory) => Bun.file(join(directory, "worker.json"))) };
+  };
+  const scoped = await workers("gone", providerId);
+  const other = await workers("elsewhere", ProviderId.make("docker"));
   const prepared = await Effect.runPromise(
     prepareAppsGc({ providerId }, { prune: true }).pipe(Effect.provide(f.layer)),
   );
-  expect(prepared.report.candidates).toMatchObject([{ root, workerState: true }]);
+  expect(prepared.report.candidates).toMatchObject([{ root: scoped.root, workerState: true }]);
   const pruned = await Effect.runPromise(prepared.prune.pipe(Effect.provide(f.layer)));
+  expect(pruned.roots).toMatchObject([{ root: scoped.root, outcome: "destroyed" }]);
+  expect(await Promise.all(scoped.records.map((record) => record.exists()))).toEqual([false, false]);
+  expect(await Promise.all(other.records.map((record) => record.exists()))).toEqual([true, true]);
+});
+
+test("a provider-scoped prune retires the relay of the applied app it removes", async () => {
+  const f = fixture(["one"]);
+  const { root, id } = at("one");
+  const relay = f.paths.agentRelayRunDir("ssh", id, root);
+  await mkdir(relay, { recursive: true, mode: 0o700 });
+  const record = join(relay, "worker.json");
+  await writeFile(record, JSON.stringify(relayWorkerRecord(root, id, relay)), { mode: 0o600 });
+  const pruned = await Effect.runPromise(
+    prepareAppsGc({ providerId }, { prune: true }).pipe(
+      Effect.flatMap(({ prune }) => prune),
+      Effect.provide(f.layer),
+    ),
+  );
   expect(pruned.roots).toMatchObject([{ root, outcome: "destroyed" }]);
-  await expect(stat(host)).rejects.toMatchObject({ code: "ENOENT" });
-  expect((await stat(agent)).isDirectory()).toBe(true);
+  expect(await Bun.file(record).exists()).toBe(false);
+});
+
+test("a repeated destroy retires the worker an earlier destroy left behind", async () => {
+  const f = fixture([]);
+  const root = AbsolutePath.make(await mkdtemp(join(f.paths.roots.userDataRoot, "app-")));
+  const id = AppId.make("gone");
+  const directory = f.paths.hostProxyRunDir(id, root);
+  await mkdir(directory, { recursive: true, mode: 0o700 });
+  const record = join(directory, "worker.json");
+  await writeFile(record, JSON.stringify(hostWorkerRecord(root)), { mode: 0o600 });
+  const desired = { ...plan, id, root, identity: { appRoot: root, ownerKey: appIdentityKey("owner", root) } };
+  const target = { ...identityTarget(desired), root, app: { kind: "user" as const, id, root } };
+  const destroy = () => Effect.runPromise(destroyApp({ yes: true }, target).pipe(Effect.provide(f.layer)));
+  expect((await destroy()).outcome).toBe("destroyed");
+  expect(await Bun.file(record).exists()).toBe(false);
+  expect((await destroy()).outcome).toBe("unchanged");
 });
 
 test("a provider-scoped prune reports and retains the data identity of a root with provider holdings", async () => {

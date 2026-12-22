@@ -100,24 +100,28 @@ export const planUserTeardown = Effect.fn("AppOperation.planUserTeardown")(funct
   const snapshots = yield* ownedSnapshots(snapshotPurgeRoots);
   const leftoverRoots = yield* snapshotLeftoverRoots(snapshotPurgeRoots);
   const scopedProvider = yield* TeardownProvider;
-  const workers =
-    request.missingRoot === true
-      ? (yield* workerRecordsForRoot(root)).filter(
-          (worker) => scopedProvider === undefined || worker.providerId === scopedProvider,
-        )
-      : [];
+  // With nothing else recorded, a worker here is one an earlier teardown could not stop.
+  const findWorkers =
+    request.snapshotsOnly !== true &&
+    (request.missingRoot === true ||
+      (applied === undefined && groups.length === 0 && inventory.length === 0));
+  const workers = (findWorkers ? yield* workerRecordsForRoot(root) : []).filter((worker) => {
+    if (scopedProvider === undefined) return true;
+    const servedBy = worker.providerId ?? (worker.appId === applied?.app.id ? scopedProvider : undefined);
+    return servedBy === scopedProvider;
+  });
   const workerRefs = workers.map((worker): AppRef => ({ kind: "user", id: worker.appId, root }));
-  const recorded = uniqueDestroyRefs([
+  const engineRefs: ReadonlyArray<AppRef> = [
     ...(applied === undefined ? [] : [applied.app]),
     ...groups.map((group): AppRef => ({ kind: "user", id: group.appId, root })),
     ...inventory.flatMap((hint) =>
       hint.appIds.map((id): AppRef => ({ kind: "user", id, root: hint.appRoot })),
     ),
     ...snapshots.map((info): AppRef => ({ kind: "user", id: info.store.app, root: info.owner.appRoot })),
-    ...workerRefs,
-  ]);
+  ];
+  const recorded = uniqueDestroyRefs([...engineRefs, ...workerRefs]);
   const desiredResult =
-    recorded.length === 0 && request.missingRoot !== true
+    engineRefs.length === 0 && request.missingRoot !== true
       ? yield* request.desired.pipe(Effect.result)
       : undefined;
   const desired = desiredResult === undefined ? undefined : Result.getOrUndefined(desiredResult);
