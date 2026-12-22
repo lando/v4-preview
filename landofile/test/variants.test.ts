@@ -3,6 +3,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { emitLandofileYaml } from "@lando/sdk/landofile";
+import { ServiceName } from "@lando/sdk/schema";
 import { Effect } from "effect";
 import { lintLandofileSnapshot } from "../src/lint.ts";
 import { provenanceOf } from "../src/provenance.ts";
@@ -64,7 +65,7 @@ variants:
   expect((await load()).document).toEqual({
     name: "demo",
     services: {
-      web: {
+      [ServiceName.make("web")]: {
         image: "first",
         environment: { WINNER: "second", LOCAL: "local" },
         routes: [{ hostname: "first.test" }, { hostname: "second.test" }],
