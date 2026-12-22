@@ -336,7 +336,7 @@ test("single-layer conversion merges established deltas before applying a later 
 });
 
 test.each([false, true])(
-  "replaces an edited generated scalar only with a matching producer: stale=%s",
+  "keeps an edited generated scalar and names it for review regardless of producer digest: stale=%s",
   async (stale) => {
     const { translator } = setup();
     const base = document(".lando.yml", "name: app\nrecipe: drupal\n");
@@ -375,6 +375,14 @@ test.each([false, true])(
       ...result.outputs.map(({ fragment }) => asRecord(fragment)),
     ]);
     expect(merged).toHaveProperty("recipe.options.database", "postgres:16");
-    expect(merged).toHaveProperty("services.database.image", stale ? "mysql:8.4" : "postgres:16");
+    expect(merged).toHaveProperty("services.database.image", "mysql:8.4");
+    expect(result.diagnostics).toContainEqual(
+      expect.objectContaining({
+        kind: "needs-review",
+        sourceId: local.sourceId,
+        keyPath: ["config", "database"],
+        message: expect.stringContaining("services.database.image"),
+      }),
+    );
   },
 );

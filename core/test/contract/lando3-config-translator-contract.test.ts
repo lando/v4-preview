@@ -332,6 +332,29 @@ test("turning off Composer removes only unchanged generated tasks", async () => 
   expect(result.outputs[0]?.fragment).not.toHaveProperty("tooling.composer");
 });
 
+test.each(["wordpress", "lemp"])(
+  "restores generated tooling when a later layer re-enables Composer in %s",
+  async (recipe) => {
+    const { outputs } = await convertRecipe(recipe, "config: {composer_version: false}\n");
+    const fragment = outputs[0]?.fragment;
+    const result = await convertOverlay('config: {composer_version: "2"}\n', [
+      { layerId: "canonical", fragment },
+    ]);
+    const local = result.outputs[0]?.fragment;
+    expect(local).toHaveProperty("services.appserver.composer.version", "2");
+    expect(local).toHaveProperty("tooling.composer.cmds", ["composer"]);
+    expect(local).toHaveProperty("tooling.create-project.cmd", "lando-create-project");
+  },
+);
+
+test("keeps Composer tooling disabled when a later layer only changes PHP", async () => {
+  const { outputs } = await convertRecipe("wordpress", 'config: {php: "8.3", composer_version: false}\n');
+  const result = await convertOverlay('config: {php: "8.4"}\n', [
+    { layerId: "canonical", fragment: outputs[0]?.fragment },
+  ]);
+  expect(result.outputs[0]?.fragment).toEqual({ recipe: { options: { php: "8.4" } } });
+});
+
 test("an explicit Composer change replaces the retained pin without replacing its packages", async () => {
   const { outputs } = await convertRecipe("wordpress", 'config: {php: "8.4", composer_version: "2.7.7"}\n');
   const fragment: unknown = outputs[0]?.fragment;
@@ -359,8 +382,8 @@ test("an explicit Composer change replaces the retained pin without replacing it
   expect(result.outputs[0]?.fragment).toEqual({ services: { appserver: { composer: { version: "2" } } } });
 });
 
-test("switches recipes without resetting established additions or an edited generated field", async () => {
-  const { outputs } = await convertRecipe("lamp");
+test("switches recipes without resetting edits or options used by surviving values", async () => {
+  const { outputs } = await convertRecipe("lamp", "config: {webroot: public}\n");
   const fragment: unknown = outputs[0]?.fragment;
   if (
     !isPlainRecord(fragment) ||
@@ -375,10 +398,10 @@ test("switches recipes without resetting established additions or an edited gene
         ...fragment,
         services: {
           ...fragment.services,
-          extra: { type: "redis" },
+          extra: { type: "redis", environment: { WEBROOT: "{{ recipe.webroot }}" } },
           appserver: { ...fragment.services.appserver, webroot: "custom" },
         },
-        tooling: { mine: { service: "appserver", cmd: "ls" } },
+        tooling: { mine: { service: "appserver", cmd: ["ls", "{{ recipe.webroot }}"] } },
       },
     },
   ]);
@@ -387,6 +410,8 @@ test("switches recipes without resetting established additions or an edited gene
   expect(local).not.toHaveProperty("services.extra");
   expect(local).not.toHaveProperty("tooling.mine");
   expect(local).not.toHaveProperty("services.appserver.webroot");
+  expect(local).not.toHaveProperty("recipe.options.webroot");
+  expect(local).toHaveProperty("recipe.options.composer._tag", "LandofileReset");
   expect(result.diagnostics).toContainEqual(
     expect.objectContaining({
       kind: "needs-review",
@@ -394,6 +419,16 @@ test("switches recipes without resetting established additions or an edited gene
       message: expect.stringMatching(/lamp.*wordpress/),
     }),
   );
+  expect(
+    result.diagnostics.filter(
+      ({ kind, message }) => kind === "needs-review" && message.includes("recipe.options.webroot"),
+    ),
+  ).toEqual([
+    expect.objectContaining({
+      keyPath: ["recipe"],
+      message: expect.stringMatching(/services\.extra\.environment\.WEBROOT.*tooling\.mine\.cmd\.1/),
+    }),
+  ]);
 });
 
 describe("ConfigTranslator contract — bundled lando3", () => {

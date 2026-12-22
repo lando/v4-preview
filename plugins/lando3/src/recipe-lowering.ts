@@ -230,10 +230,7 @@ export const lowerRecipeViews = Effect.fnUntraced(function* (
         ? undefined
         : reconcileEstablishedRecipe({
             established: current,
-            before:
-              before.provenance.options.composer === false
-                ? { ...before, fragment: withoutComposerTooling(before.fragment) }
-                : before,
+            before,
             after,
             occurrence,
             optionOccurrences: mapped.optionOccurrences,
