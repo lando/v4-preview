@@ -264,7 +264,7 @@ If you are looking for a public surface or policy:
 | SSH identity, identities, managed key, sidecar and host agent forwarding, applied sidecar readiness, gpg agent, relay reuse | 11 | §10.4 + §10.5.1 |
 | Probe, healthcheck, and app-check contracts, including helper `probe-http`/`probe-tcp` argv and TCP follow-up execution | 06 + 11 | §6.7 + §10.5 |
 | Endpoint-scoped URL scan defaults, explicit override precedence and global disable policy | 06 + 11 | §6.6 + §10.5.3 |
-| `UrlScanner`, `ScanFailureCause`, lifecycle `CheckResult`, and `app:check` (`CheckAppResult`, `AppNotRunningError`, `CheckNotFoundError`) | 06 + 08 + 11 | §6 + §8.2.7 + §10.5.3 |
+| `UrlScanner` (including `publishedOrigins`), `ScanFailureCause`, lifecycle `CheckResult`, and `app:check` (`CheckAppResult`, `AppNotRunningError`, `CheckNotFoundError`) | 06 + 08 + 11 | §6 + §8.2.7 + §10.5.3 |
 | `LANDO_URL_UNREACHABLE` context | 08 + 11 | §8.11.1 + §10.5.3 |
 | File-sync engine and Mutagen implementation | 11 | §10.6 |
 | Scope-aware accelerated-start journal, resume, whole-app stop/destroy from any phase, and selected-stop refusal | 11 + 05 | §10.6.3 + §5.3.1 |
