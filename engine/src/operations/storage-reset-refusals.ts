@@ -1,6 +1,6 @@
+import { shellArg } from "@lando/paths/shell-quote";
 import { ServiceStorageResetError } from "@lando/sdk/errors";
 import type { AppPlanBase, ServiceName } from "@lando/sdk/schema";
-import { shellArg } from "../services/shell-quote.ts";
 import type { KeptStore } from "./storage-reset-planned.ts";
 
 // Refusals a storage reset can raise before it stops, removes, or deletes anything. Each names

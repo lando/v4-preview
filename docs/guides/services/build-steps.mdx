@@ -95,7 +95,11 @@ lando start
 lando logs -s app-prepare
 ```
 
-Lando runs the steps in a job named `<service>-prepare`, `app-prepare` here. The job runs on the service's own image, which Lando builds once for both, with the service's mounts, environment, and user mapping, and your steps as its command. The service starts only after the job exits with `0`. If a step fails, the job stops at that step, the service does not start, and `lando start` fails with the job's name, so `lando logs -s app-prepare` shows what went wrong. `lando info` lists the job as `completed` after a successful run.
+Lando runs the steps in a job named `<service>-prepare`, `app-prepare` here. The job shares the service's image, mounts, environment, and user mapping. It runs as the [project user](./file-ownership.mdx) if there is one. Otherwise it uses the service's `user:` or the image's default user.
+
+Set `user:` on the steps to run the job as a different user. If you set a numeric `user:`, the job uses those exact IDs, even if Lando mapped the service's user to your host IDs.
+
+The service starts only if the job exits successfully. If a step fails, `lando start` reports the job name without starting the service. Run `lando logs -s app-prepare` to see what went wrong. After a successful run, `lando info` lists the job as `completed`.
 
 The job container is thrown away after it runs, so only what the steps write to your project or to the service's volumes stays. A package installed into the job's own filesystem is gone when the service starts. Put that in `build.artifact`.
 

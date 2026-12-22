@@ -249,6 +249,77 @@ describe("desired immutable create config", () => {
     // When / Then the mount-only create projection stays pinned.
     expect(fingerprint(service)).toBe("v4:8391d67fcfc606a9c5fbe2b72d44c3695bcdc8c22729e500f24fb6fd057f5404");
   });
+
+  test("invalidates numeric image-renumber fingerprints once while ordinary containers keep their bytes", () => {
+    const minimal = makeServicePlanFixture({ type: "web", provider: ProviderId.make("lando") });
+    const planFor = (value: ServicePlan): AppPlan =>
+      makeExecutableAppPlanFixture({
+        id: AppId.make("fp"),
+        name: "fp",
+        slug: "fp",
+        root: AbsolutePath.make("/tmp/fp"),
+        provider: value.provider,
+        services: { [value.name]: value },
+        primaryService: undefined,
+      });
+    const minimalFingerprint = (value: ServicePlan) =>
+      Result.getOrThrow(commonContainerLabels(planFor(value), value))[CREATE_CONFIG_LABEL];
+
+    // Given an ordinary explicit user, its fingerprint matches the previous release bytes.
+    const ordinary = makeServicePlanFixture({
+      ...minimal,
+      user: "node",
+      processUser: { source: "user", user: "node" },
+    });
+    expect(minimalFingerprint(ordinary)).toBe(
+      "v4:162867dc3062b52a23b423335334549bbc0b4e00dcb2f5808679505623fb3d86",
+    );
+    // The composed build user and the process-user source label do not change it.
+    expect(minimalFingerprint({ ...ordinary, user: "builder" })).toBe(minimalFingerprint(ordinary));
+    expect(
+      minimalFingerprint({
+        ...ordinary,
+        processUser: { source: "project-user", user: "node" },
+        projectUser: { name: "node", uid: 33, gid: 33 },
+      }),
+    ).toBe(
+      minimalFingerprint({
+        ...ordinary,
+        processUser: { source: "user", user: "node" },
+        projectUser: { name: "node", uid: 33, gid: 33 },
+      }),
+    );
+
+    // Given the old numeric image-renumber label, the corrected explicit user must not reuse it.
+    const brokenProjectUser = {
+      name: "1000",
+      uid: 1000,
+      gid: 1000,
+    };
+    const brokenMapping = { "@lando/core/project-user-mapping": "image-renumber" };
+    const broken = makeServicePlanFixture({
+      ...minimal,
+      user: "root",
+      processUser: { source: "user", user: "root" },
+      projectUser: brokenProjectUser,
+      extensions: brokenMapping,
+    });
+    expect(minimalFingerprint(broken)).not.toBe(
+      "v4:21a60358fe3c2b3d0783107b20080800adc7f7a4146ae833e7e2d29a713a2d08",
+    );
+
+    // Given the parent numeric image-renumber service, its hashed user moves from the composed label to the host ids it runs as.
+    const parent = makeServicePlanFixture({
+      ...minimal,
+      user: "2000:2000",
+      processUser: { source: "project-user", user: "1000:1000" },
+      projectUser: brokenProjectUser,
+      extensions: brokenMapping,
+    });
+    expect(minimalFingerprint(parent)).not.toBe(
+      "v4:0d254ebc5eb12b95eaf55eaaa5387d729ae58ef576a9d290fda7f2339e9bfadd",
+    );
+  });
   test("keeps explicit shared membership attachments and fingerprint byte-identical to the legacy plan", () => {
     // Given
     const explicit = {
@@ -311,7 +382,7 @@ describe("desired immutable create config", () => {
     ["image ref", { artifact: { kind: "ref", ref: "nginx:other", digest: "sha256:before" } }],
     ["image digest", { artifact: { kind: "ref", ref: "nginx:1.27-alpine", digest: "sha256:after" } }],
     ["working directory", { workingDirectory: PortablePath.make("/work") }],
-    ["user", { user: "1000:1000" }],
+    ["process user", { user: "1000:1000", processUser: { source: "user" as const, user: "1000:1000" } }],
     [
       "app mount",
       {

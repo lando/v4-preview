@@ -1,3 +1,4 @@
+import { shellArg } from "@lando/paths/shell-quote";
 import {
   causeRemediation,
   failureOutcomeFromCause,
@@ -8,7 +9,6 @@ import type { AppPlanBase } from "@lando/sdk/schema";
 import { RuntimeProviderRegistry } from "@lando/sdk/services";
 import { Context, Effect, Exit, Option, Ref } from "effect";
 import { CommandWarnings } from "../services/command-warnings.ts";
-import { shellArg } from "../services/shell-quote.ts";
 import { type ServiceObservation, observeServices } from "./service-observation.ts";
 
 interface IncompleteStartState {

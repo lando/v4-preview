@@ -6,6 +6,11 @@ import {
   startupLogsCommand,
 } from "@lando/container-runtime/data-version-diagnostic";
 import { completionIntentServices } from "@lando/container-runtime/dependency-gates";
+import {
+  compareIncarnations,
+  confirmSameIncarnation,
+  serviceIncarnation,
+} from "@lando/container-runtime/incarnation";
 import { listenerAuthorityAction, listenerDiagnostic } from "@lando/container-runtime/listener-diagnostic";
 import { observeTcpListener } from "@lando/container-runtime/listener-observation";
 import {
@@ -27,7 +32,7 @@ import {
   classifyDataVersionRefusal,
 } from "@lando/sdk/schema";
 import type { RuntimeProviderShape, ServiceRuntimeInfo } from "@lando/sdk/services";
-import { Cause, DateTime, Duration, Effect, Option, Stream } from "effect";
+import { Cause, Duration, Effect, Option, Stream } from "effect";
 import { databaseCredentialGuide } from "./database-credentials.ts";
 
 /** A classified login rejection adds credential recovery advice; an unproven state adds none. */
@@ -97,7 +102,7 @@ export const failReadiness = Effect.fn("ServiceReadiness.fail")(function* (
   target: ReadinessTarget,
   evidence: {
     readonly reason: ServiceNotReadyError["reason"];
-    readonly runtime?: ServiceRuntimeInfo;
+    readonly runtime?: ServiceRuntimeInfo | undefined;
     readonly attempts?: number;
     readonly lastStatus?: string | undefined;
   },
@@ -160,7 +165,7 @@ export const failReadiness = Effect.fn("ServiceReadiness.fail")(function* (
             const sameIncarnation =
               current !== undefined &&
               terminal !== undefined &&
-              readinessIncarnation(terminal.runtime, current) === "same" &&
+              confirmSameIncarnation(serviceIncarnation(terminal.runtime), serviceIncarnation(current)) &&
               current.status === terminal.runtime.status &&
               current.exitCode === terminal.runtime.exitCode;
             return {
@@ -249,6 +254,15 @@ export const inspectReadinessRuntime = Effect.fn("ServiceReadiness.inspect")(fun
     );
 });
 
+/** Best-effort observation used only as failure evidence; an inspection failure leaves the primary verdict intact. */
+export const observeReadinessRuntime = Effect.fn("ServiceReadiness.observeEvidence")(function* (
+  target: ReadinessTarget,
+) {
+  return yield* target.provider
+    .inspect({ app: target.plan.id, service: target.service })
+    .pipe(Effect.catch(() => Effect.succeed(undefined)));
+});
+
 export const guardServiceRunning = Effect.fn("ServiceReadiness.guardRunning")(function* (
   target: ReadinessTarget,
   runtime: ServiceRuntimeInfo,
@@ -266,20 +280,8 @@ export const guardServiceRunning = Effect.fn("ServiceReadiness.guardRunning")(fu
   return runtime;
 });
 
-const startedAt = (runtime: ServiceRuntimeInfo) =>
-  runtime.lastStartedAt === undefined
-    ? undefined
-    : DateTime.toEpochMillis(DateTime.makeUnsafe(runtime.lastStartedAt));
-
-export const readinessIncarnation = (initial: ServiceRuntimeInfo, observed: ServiceRuntimeInfo) => {
-  if (initial.containerId !== observed.containerId) return "different";
-  const before = startedAt(initial);
-  const after = startedAt(observed);
-  if (before === after) return "same";
-  return initial.containerId !== undefined && before !== undefined && after !== undefined && after > before
-    ? "restarted"
-    : "different";
-};
+export const readinessIncarnation = (initial: ServiceRuntimeInfo, observed: ServiceRuntimeInfo) =>
+  compareIncarnations(serviceIncarnation(initial), serviceIncarnation(observed));
 
 export const failReadinessIncarnation = (target: ReadinessTarget, runtime: ServiceRuntimeInfo) =>
   failReadiness(target, {

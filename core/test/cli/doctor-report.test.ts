@@ -403,6 +403,8 @@ describe("meta:doctor combined report", () => {
       ["global-app", "global-app"],
       ["mcp", "mcp"],
       ["lando-roots", "root-owned-entries"],
+      ["lando-roots", "database-admin-seed-root"],
+      ["lando-roots", "web-report-storage"],
       ["state-compatibility", "state-compatibility"],
       ["legacy-snapshot-catalogs", "legacy-snapshot-catalogs"],
       ["filesystem-watch", "filesystem-watch"],

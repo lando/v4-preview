@@ -13,7 +13,7 @@ const rawEventOwners = new Set([
   republisher,
 ]);
 const republishCallers = new Set([
-  "engine/src/lifecycle/activation-apply.ts", // Provider advisories
+  "engine/src/providers/provider-advisories.ts", // Provider advisories
   "engine/src/config-write/document.ts", // Captured config warnings
 ]);
 

@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { RedactionService } from "@lando/redaction/service";
 import { GlobalConfig } from "@lando/sdk/schema";
-import { ConfigService, GlobalAppService, HealthcheckRunner, UrlScanner } from "@lando/sdk/services";
+import { ConfigService, GlobalAppService, UrlScanner } from "@lando/sdk/services";
 import { Effect, Layer, Schema } from "effect";
 import { DefaultGlobalAppDoctorLayer } from "../../src/cli/commands/doctor-global-app.ts";
 import { DefaultMcpDoctorLayer } from "../../src/cli/commands/doctor-mcp.ts";
@@ -43,13 +43,6 @@ const characterizeBuilds = async <R, E, S>(live: Layer.Layer<R, E>, read: Effect
   expect(new Set(instances).size).toBe(2);
   expect(fresh).not.toBe(outer);
 };
-
-test("subsystem diagnostics do not manufacture a healthcheck runner", async () => {
-  const runner = await Effect.runPromise(
-    Effect.serviceOption(HealthcheckRunner).pipe(Effect.provide(DefaultSubsystemDoctorLayer)),
-  );
-  expect(runner._tag).toBe("None");
-});
 
 test("subsystem diagnostics do not manufacture a scanner", async () => {
   const scanner = await Effect.runPromise(

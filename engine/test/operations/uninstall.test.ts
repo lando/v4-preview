@@ -6,12 +6,14 @@ import {
   existsSync,
   mkdirSync,
   readFileSync,
+  realpathSync,
   rmSync,
   statSync,
   writeFileSync,
 } from "node:fs";
 import { rm } from "node:fs/promises";
 import { join } from "node:path";
+import { privateRuntimeDirName } from "@lando/container-runtime/podman/managed-invocation";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect } from "effect";
 import {
@@ -423,6 +425,50 @@ describe("uninstall managed volume purge", () => {
       expect(result.steps.find((step) => step.id === "runtime-service")).toMatchObject({
         outcome: "completed",
       });
+    } finally {
+      await chmodTreeUserWritable(roots.root);
+      rmSync(roots.root, { recursive: true, force: true });
+    }
+  });
+
+  test("purge passes the invocation env to managed runtime unshare cleanup", async () => {
+    const roots = makeUninstallRoots("lando-uninstall-invocation-env-");
+    try {
+      const runtimeDir = join(roots.userDataRoot, "runtime");
+      const binDir = join(runtimeDir, "bin");
+      const runDir = join(runtimeDir, "run");
+      const storageDir = join(runtimeDir, "storage");
+      mkdirSync(binDir, { recursive: true });
+      mkdirSync(runDir, { recursive: true });
+      mkdirSync(storageDir, { recursive: true });
+      mkdirSync(join(runtimeDir, "config"), { recursive: true });
+      writeFileSync(join(storageDir, "storage.lock"), "");
+      const privateBase = join(roots.root, "xdg-base");
+      mkdirSync(privateBase, { mode: 0o700 });
+      const privateDir = join(privateBase, privateRuntimeDirName(realpathSync(runtimeDir)));
+      mkdirSync(privateDir, { mode: 0o700 });
+      writeFileSync(join(runDir, "podman.pid"), "4321");
+      writeFileSync(
+        join(runDir, "podman.pid.launch.json"),
+        JSON.stringify({ pid: 4321, env: { XDG_RUNTIME_DIR: privateDir } }),
+      );
+      const logPath = join(roots.root, "podman-env.log");
+      writeFakeManagedPodman(binDir, `#!/bin/sh\nprintf 'HOME=%s\n' "$HOME" > "${logPath}"\nexit 0\n`);
+      const { remove: _remove, ...options } = sandboxUninstallOptions(roots, {
+        yes: true,
+        purge: true,
+        listDiscoveredApps: async () => [],
+      });
+
+      const result = await Effect.runPromise(
+        uninstall({
+          ...options,
+          env: { HOME: "/uninstall/invocation-home", PATH: process.env.PATH, XDG_RUNTIME_DIR: privateBase },
+        }),
+      );
+
+      expect(result.failed).toBe(false);
+      expect(readFileSync(logPath, "utf8")).toContain("HOME=/uninstall/invocation-home");
     } finally {
       await chmodTreeUserWritable(roots.root);
       rmSync(roots.root, { recursive: true, force: true });

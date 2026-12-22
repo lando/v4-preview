@@ -1,12 +1,15 @@
 import { expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { existsSync, lstatSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import { privateRuntimeDirName } from "@lando/container-runtime/podman/managed-invocation";
+import type { ManagedRuntimeDirFsSeam } from "@lando/container-runtime/podman/managed-runtime-base";
 import { acquireColdConfig, makeLandoPaths } from "@lando/paths";
 import type { HostMaintenanceContribution } from "@lando/sdk/plugins";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect } from "effect";
+import { makePrepareUninstallCleanup } from "../../src/install/uninstall-discovery.ts";
 import { uninstall } from "../../src/operations/uninstall.ts";
 import { removeExcept } from "../../src/operations/uninstall-protected-paths.ts";
 import { HostMaintenanceRegistry } from "../../src/runtime/host-maintenance.ts";
@@ -174,6 +177,59 @@ test("a protected path whose realpath fails other than ENOENT blocks every purge
     expect(existsSync(path)).toBe(true);
   }
 });
+
+test.skipIf(process.platform === "win32")(
+  "purge protects a hole inside the selected fallback runtime dir when the recorded dir is gone",
+  async () => {
+    using roots = rootsForTest();
+    const runtimeDir = makeLandoPaths(roots).runtimeDir;
+    mkdirSync(join(runtimeDir, "run"), { recursive: true });
+    const canonicalRuntimeDir = realpathSync(runtimeDir);
+    const missingRecorded = join("/missing/recorded-dir", privateRuntimeDirName(canonicalRuntimeDir));
+    writeFileSync(
+      join(runtimeDir, "run", "podman.pid.launch.json"),
+      JSON.stringify({ pid: 4321, env: { XDG_RUNTIME_DIR: missingRecorded } }),
+    );
+    const xdgBase = join(roots.root, "xdg-base");
+    mkdirSync(xdgBase, { mode: 0o700 });
+    const fallbackDir = join(xdgBase, privateRuntimeDirName(canonicalRuntimeDir));
+    mkdirSync(fallbackDir, { mode: 0o700 });
+    const protectedFile = join(fallbackDir, "protected.txt");
+    const removedFile = join(fallbackDir, "removed.txt");
+    writeFileSync(protectedFile, "keep");
+    writeFileSync(removedFile, "remove");
+    const uid = process.getuid?.() ?? 0;
+    const gid = process.getgid?.() ?? uid;
+    const missing = () => Object.assign(new Error("ENOENT"), { code: "ENOENT" });
+    const fs: ManagedRuntimeDirFsSeam = {
+      realpath: (path) => Effect.succeed(path === runtimeDir ? canonicalRuntimeDir : path),
+      stat: (path) =>
+        path === xdgBase
+          ? Effect.succeed({ isDirectory: true, isSymbolicLink: false, uid, gid, mode: 0o40700 })
+          : Effect.fail(missing()),
+      lstat: () => Effect.fail(missing()),
+      mkdir: () => Effect.void,
+      chmod: () => Effect.void,
+    };
+    const { remove: _remove, ...options } = sandboxUninstallOptions(roots, { purge: true, yes: true });
+
+    const result = await runUninstall(
+      {
+        ...options,
+        env: { ...process.env, XDG_RUNTIME_DIR: xdgBase },
+        runtimeDirSeams: { fs, getuid: () => uid },
+      },
+      () => [protectedFile],
+    );
+
+    expect(result.failed).toBe(false);
+    expect(existsSync(protectedFile)).toBe(true);
+    expect(existsSync(removedFile)).toBe(false);
+    expect(result.steps.find((step) => step.id === "runtime-service")).toMatchObject({
+      outcome: "completed",
+    });
+  },
+);
 
 test("purge does not delete a runtime directory whose real path cannot be resolved", async () => {
   using roots = rootsForTest();
@@ -348,6 +404,40 @@ test("purge protects managed storage before native cleanup can remove a volume",
   });
   expect(existsSync(protectedDir)).toBe(true);
   expect(existsSync(sibling)).toBe(true);
+});
+
+test("purge never spawns the private reset when protected paths sit inside managed storage", async () => {
+  using roots = rootsForTest();
+  const { runtimeDir } = makeLandoPaths(roots);
+  const protectedDir = join(runtimeDir, "storage", "volumes", "app", "_data", "protected");
+  mkdirSync(join(runtimeDir, "bin"), { recursive: true });
+  mkdirSync(protectedDir, { recursive: true });
+  writeFileSync(join(runtimeDir, "bin", "podman"), "fixture");
+  const calls: string[][] = [];
+  const exec = async (_file: string, args: readonly string[]) => {
+    calls.push([...args]);
+    if (args.includes("--version")) return { stdout: "podman" };
+    return { stdout: "" };
+  };
+  const result = await runUninstall(
+    sandboxUninstallOptions(roots, {
+      purge: true,
+      yes: true,
+      prepareResourceCleanup: makePrepareUninstallCleanup([], exec, "linux", {
+        prepareRuntimeDir: () => Effect.succeed(join(roots.root, "xdg")),
+      }),
+      teardownRuntimeService: async () => ({ terminated: true }),
+      terminateRuntimeBinProcesses: async () => {},
+    }),
+    () => [protectedDir],
+  );
+  expect(result.steps.find((step) => step.id === "running-apps")).toMatchObject({
+    outcome: "completed",
+    detail: expect.stringContaining("Skipped provider resource cleanup"),
+  });
+  expect(calls.some((args) => args.includes("pod") && args.includes("rm"))).toBe(false);
+  expect(calls.some((args) => args.includes("rm") && !args.includes("pod"))).toBe(false);
+  expect(existsSync(protectedDir)).toBe(true);
 });
 
 test("purge rechecks each host-proxy worker directory after starting session cleanup", async () => {

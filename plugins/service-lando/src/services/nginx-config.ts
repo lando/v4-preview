@@ -94,8 +94,8 @@ const rejectUnquotableLine = (line: string): void => {
  *
  * `nginx -c` replaces the main configuration file rather than adding a
  * `conf.d` drop-in, so this reproduces the image's own `nginx.conf` and then
- * differs from it in four places: the pid path and the temp paths move under
- * `/tmp`, nginx-generated redirects are relative, and the caller's http-level
+ * sends logs to the console, moves the pid and temp paths under `/tmp`, and
+ * makes nginx-generated redirects relative. The caller's http-level
  * lines (its server block plus anything that block depends on, such as a
  * `map`) are declared here instead of arriving through the replaced stock
  * `default.conf`. The rest of `conf.d` is still included. `-c` makes this
@@ -113,7 +113,7 @@ export const renderNginxConfig = (input: {
     // when asked to; emit the directive only where it can be honored.
     ...(runsAsRoot(input.user) ? ["user nginx;"] : []),
     "worker_processes auto;",
-    "error_log /var/log/nginx/error.log notice;",
+    "error_log /dev/stderr notice;",
     `pid ${NGINX_PID_PATH};`,
     "events {",
     "  worker_connections 1024;",
@@ -124,7 +124,7 @@ export const renderNginxConfig = (input: {
     `  log_format main '$remote_addr - $remote_user [$time_local] "$request" '`,
     `                  '$status $body_bytes_sent "$http_referer" '`,
     `                  '"$http_user_agent" "$http_x_forwarded_for"';`,
-    "  access_log /var/log/nginx/access.log main;",
+    "  access_log /dev/stdout main;",
     ...NGINX_TEMP_PATHS.map(([directive, path]) => `  ${directive} ${path};`),
     "  sendfile on;",
     "  keepalive_timeout 65;",

@@ -1,0 +1,12 @@
+id: rails
+title: Rails starter
+description: Create the initial Gemfile and Lando configuration for a Rails project.
+version: 0.1.0
+lando:
+  recipe: rails
+rules:
+  - match: Gemfile
+    replace: true
+steps:
+  - lando: true
+  - files: {}

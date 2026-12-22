@@ -21,6 +21,19 @@ const GcReport = Schema.Struct({
         outcome: Schema.String,
       }),
     ),
+    runtimeStorage: Schema.Array(
+      Schema.Struct({
+        provider: Schema.String,
+        items: Schema.Array(Schema.Struct({ kind: Schema.String, id: Schema.String })),
+      }),
+    ),
+    runtimeStorageScans: Schema.Array(
+      Schema.Struct({
+        provider: Schema.String,
+        status: Schema.String,
+        reason: Schema.optionalKey(Schema.String),
+      }),
+    ),
   }),
 });
 const decodeReport = Schema.decodeUnknownSync(Schema.fromJsonString(GcReport));
@@ -77,6 +90,12 @@ export const cases: readonly GuideCase[] = [
         const row = listed.result.orphanedDataRoots.find((entry) => entry.dataRoot === rootA);
         if (row === undefined) throw new Error(`Expected an orphaned data root row for ${rootA}`);
         expect(row.containers.length).toBeGreaterThan(0);
+        expect(listed.result.runtimeStorage).toEqual([]);
+        expect(listed.result.runtimeStorageScans).toContainEqual({
+          provider: "podman",
+          status: "skipped",
+          reason: "unsupported",
+        });
         const approval = row.approval;
 
         const unapproved = yield* gc("lando apps:gc --prune --yes --format=json");

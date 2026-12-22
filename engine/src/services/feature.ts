@@ -6,7 +6,7 @@ import { Effect, Schema } from "effect";
 import { AUTHORED_BUILD_STEP_PREFIX, isAuthoredBuildStep } from "../planner/authored-build-step.ts";
 import { invalidAcquisitionError } from "./build-step-acquisitions.ts";
 import { finalizeDataVersion } from "./data-version.ts";
-import { type BaseSeed, type DraftServicePlan, makeDraft } from "./draft.ts";
+import { type BaseSeed, type DraftServicePlan, type PreFinalizationServicePlan, makeDraft } from "./draft.ts";
 import { endpointValidationError, normalizeEndpoints } from "./endpoint-normalizer.ts";
 import { type ExtraArgsLauncher, captureExtraArgsLauncher } from "./extra-args-launcher.ts";
 import {
@@ -140,6 +140,9 @@ const makeContext = (
   setWorkingDirectory: (path) => {
     draft.workingDirectory = path;
   },
+  setDocumentRoot: (path) => {
+    draft.documentRoot = path;
+  },
 });
 
 export const applyPreparedService = Effect.fn("ServiceFeature.applyPreparedService")(function* (input: {
@@ -150,7 +153,7 @@ export const applyPreparedService = Effect.fn("ServiceFeature.applyPreparedServi
   readonly launcherFeatures?: ReadonlySet<string>;
 }): Effect.fn.Return<
   {
-    readonly plan: ServicePlan;
+    readonly plan: PreFinalizationServicePlan;
     readonly endpointContributions: readonly EndpointPlan[];
     readonly featureIds: readonly string[];
     readonly dependencyEnvironments: readonly DependencyEnvironmentIntent[];
@@ -260,7 +263,7 @@ export const composeServiceWithContributions = Effect.fn("ServiceFeature.compose
 
 export const composeService = Effect.fn("ServiceFeature.composeService")(function* (
   input: ComposeServiceInput,
-): Effect.fn.Return<ServicePlan, ServiceFeatureError> {
+): Effect.fn.Return<PreFinalizationServicePlan, ServiceFeatureError> {
   const { plan, endpointContributions, dataVersionProcess } = yield* composeServiceWithContributions(input);
   const endpoints = normalizeEndpoints(endpointContributions, input.normalizedConfig);
   const endpointError = endpointValidationError(endpoints, {

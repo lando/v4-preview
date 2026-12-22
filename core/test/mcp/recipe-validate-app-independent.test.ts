@@ -53,6 +53,7 @@ test("validate over MCP lints in the appPath directory without loading the app's
       LANDO_USER_CACHE_ROOT: join(f.root, "cache"),
       LANDO_USER_CONF_ROOT: join(f.root, "conf"),
       LANDO_PROVIDER: "podman",
+      LANDO_TEST_PODMAN_SOCKET: join(f.root, "no-podman.sock"),
       PATH: "/no-such-path",
     },
   });

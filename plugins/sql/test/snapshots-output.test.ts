@@ -61,6 +61,24 @@ describe("recovery hint", () => {
     expect(text).toContain("lando db:restore snap-undo --service database --yes");
   });
 
+  test("names each kind of change Lando made to an imported or seeded dump", () => {
+    const adjusted = renderRecoveryHint({
+      service: "database",
+      seedStatus: "seeded",
+      dumpAdjustments: [
+        { kind: "sandbox-line", count: 1 },
+        { kind: "definer", count: 2 },
+        { kind: "replication", count: 3 },
+      ],
+      steps: [],
+    });
+    expect(adjusted.split("\n")[0]).toContain("database");
+    expect(adjusted).toContain("sandbox line");
+    expect(adjusted).toContain("2 DEFINER clauses");
+    expect(adjusted).toContain("3 replication statements");
+    expect(renderRecoveryHint({ service: "database", seedStatus: "seeded", steps: [] })).toBe("");
+  });
+
   test("prints nothing when no recovery snapshot was taken", () => {
     expect(renderRecoveryHint({ service: "database", recoverySkipped: "database-missing", steps: [] })).toBe(
       "",

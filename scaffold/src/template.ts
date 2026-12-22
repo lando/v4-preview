@@ -1,4 +1,8 @@
-import { LandofileExpressionEvalError } from "@lando/sdk/errors";
+import {
+  LandofileExpressionEvalError,
+  TemplateManifestError,
+  TemplateRequirementError,
+} from "@lando/sdk/errors";
 import {
   type ExpressionContext,
   type ExpressionHelperOverride,
@@ -12,6 +16,8 @@ import {
 import {
   TemplateQuestion,
   TemplateSource,
+  type ValidationIssue,
+  type ValidationIssuePath,
   formatValidationIssueLine,
   validationIssuesFromSchemaIssue,
 } from "@lando/sdk/schema";
@@ -28,41 +34,25 @@ import { Effect, Result, Schema } from "effect";
 import { normalizeFileMessageDeclarations } from "./file-message-declarations.ts";
 import { assignMergeSteps } from "./merge-step-assignment.ts";
 
-export class TemplateManifestError extends Schema.TaggedError<TemplateManifestError>()(
-  "TemplateManifestError",
-  {
-    message: Schema.String,
-    issues: Schema.Array(Schema.String),
-    remediation: Schema.String,
-  },
-) {}
-
-export class TemplatePolicyError extends Schema.TaggedError<TemplatePolicyError>()("TemplatePolicyError", {
-  message: Schema.String,
-  remediation: Schema.String,
-  hostExposures: Schema.optionalKey(Schema.Array(Schema.String)),
-}) {}
-
 /** Only the host's contained project reader constructs diagnostics of this type. */
 export class TemplateProjectReadError extends LandofileExpressionEvalError {}
 
-export class TemplateRequirementError extends Schema.TaggedError<TemplateRequirementError>()(
-  "TemplateRequirementError",
-  {
-    message: Schema.String,
-    remediation: Schema.NonEmptyString.check(Schema.isPattern(/\S/u)),
-  },
-) {}
+const manifestRemediation = "Check the local template and run lando templates:validate again.";
 
-export const invalidManifest = (issue: string, others: readonly string[] = []) =>
+export const invalidManifest = (issue: string) =>
   new TemplateManifestError({
     message: `Invalid template.yml. ${issue}`,
-    issues: [issue, ...others],
-    remediation: "Check the local template and run lando templates:validate again.",
+    issues: [{ path: [], message: issue }],
+    remediation: manifestRemediation,
   });
 
-export const TemplateChecks = TemplateSource.fields.checks;
-export const TemplateRequires = TemplateSource.fields.requires;
+/** Keep each schema issue's location; only the headline is flattened into text. */
+const invalidManifestIssues = (first: ValidationIssue, others: readonly ValidationIssue[]) =>
+  new TemplateManifestError({
+    message: `Invalid template.yml. ${formatValidationIssueLine(first)}`,
+    issues: [first, ...others],
+    remediation: manifestRemediation,
+  });
 
 export const incompatibleLandoVersion = (range: string, running: string) =>
   new TemplateRequirementError({
@@ -73,12 +63,22 @@ export const incompatibleLandoVersion = (range: string, running: string) =>
 export const templateRequirement = (message: string, remediation: string) =>
   new TemplateRequirementError({ message, remediation });
 
-export const manifestAt = (location: string, error: TemplateManifestError) => {
-  const [first = "Invalid declaration.", ...others] = error.issues;
-  return invalidManifest(
-    `${location}: ${first}`,
-    others.map((issue) => `${location}: ${issue}`),
-  );
+/**
+ * Name the location in the headline and in every issue, so an issue from a nested template is not read as
+ * the root's. Each path is kept, nested under `at` when the location is a path in the same manifest.
+ */
+export const manifestAt = (location: string, error: TemplateManifestError, at: ValidationIssuePath = []) => {
+  const [first = { path: [], message: "Invalid declaration." }] = error.issues;
+  const issues = (error.issues.length === 0 ? [first] : error.issues).map((issue) => ({
+    ...issue,
+    path: [...at, ...issue.path],
+    message: `${location}: ${issue.message}`,
+  }));
+  return new TemplateManifestError({
+    message: `Invalid template.yml. ${location}: ${formatValidationIssueLine(first)}`,
+    issues,
+    remediation: manifestRemediation,
+  });
 };
 
 export type TemplateScopes = {
@@ -146,8 +146,14 @@ const usesStaticAccess = (node: ExpressionNode): boolean => {
   }
 };
 
-const checkIssue = (index: number, issue: string) => invalidManifest(`checks[${index}].assert: ${issue}`);
-const compileChecks = (checks: TemplateSource["checks"], questions: ReadonlyMap<string, number>) => {
+const checkPath = (index: number): ValidationIssuePath => ["checks", index, "assert"];
+const checkIssue = (index: number, message: string, at = checkPath) =>
+  invalidManifestIssues({ path: at(index), message }, []);
+const compileChecks = (
+  checks: TemplateSource["checks"],
+  questions: ReadonlyMap<string, number>,
+  at = checkPath,
+) => {
   const assertions: {
     readonly expression: ExpressionNode;
     readonly answerNames: readonly string[];
@@ -157,16 +163,16 @@ const compileChecks = (checks: TemplateSource["checks"], questions: ReadonlyMap<
     const parsed = parseExpressionEither(assert, { filePath: "template.yml" });
     const segment = Result.isSuccess(parsed) && parsed.success.whole ? parsed.success.segments[0] : undefined;
     if (segment?.kind !== "InterpolationSegment")
-      return Result.fail(checkIssue(index, "Use one whole expression."));
+      return Result.fail(checkIssue(index, "Use one whole expression.", at));
     const { expression } = segment;
     if (
       !usesStaticAccess(expression) ||
       !expressionTouchesOnlyScopes(expression, ["answers", "project"], projectHelpers)
     )
-      return Result.fail(checkIssue(index, "Use named answers, project inputs, and template helpers."));
+      return Result.fail(checkIssue(index, "Use named answers, project inputs, and template helpers.", at));
     const { analyzable, members } = expressionScopeMembers(expression, "answers");
     if (!analyzable || [...members].some((name) => !questions.has(name)))
-      return Result.fail(checkIssue(index, "Reference only declared answers by name."));
+      return Result.fail(checkIssue(index, "Reference only declared answers by name.", at));
     assertions.push({ expression, answerNames: [...members], message });
   }
   return Result.succeed(assertions);
@@ -274,8 +280,12 @@ export function parseTemplateSource(
     const [first, ...others] = validationIssuesFromSchemaIssue(decoded.failure.issue, {
       input: document.success,
       landofileKeyRenames: false,
-    }).map(formatValidationIssueLine);
-    return Result.fail(invalidManifest(first ?? "Expected valid standalone template declarations.", others));
+    });
+    return Result.fail(
+      first === undefined
+        ? invalidManifest("Expected valid standalone template declarations.")
+        : invalidManifestIssues(first, others),
+    );
   }
   return Result.succeed(decoded.success);
 }
@@ -345,8 +355,12 @@ export const compileTemplateDeclarations = (
     positions.set(question.name, index + 1);
   }
   if (source.detect !== undefined) {
-    const detection = compileChecks([{ assert: source.detect, message: "Detect the template." }], new Map());
-    if (Result.isFailure(detection)) return Result.fail(manifestAt("detect", detection.failure));
+    const detection = compileChecks(
+      [{ assert: source.detect, message: "Detect the template." }],
+      new Map(),
+      () => ["detect"],
+    );
+    if (Result.isFailure(detection)) return Result.fail(detection.failure);
   }
   const assertions = compileChecks(source.checks, positions);
   if (Result.isFailure(assertions)) return Result.fail(assertions.failure);
@@ -396,7 +410,8 @@ export const compileTemplateDeclarations = (
   for (const [index, merge] of merges.entries()) {
     for (const segment of merge.path.split("/")) {
       const result = dependencies(segment, false);
-      if (Result.isFailure(result)) return Result.fail(manifestAt(`Merge ${index + 1} path`, result.failure));
+      if (Result.isFailure(result))
+        return Result.fail(manifestAt(`Merge ${index + 1} path`, result.failure, ["merges", index, "path"]));
     }
   }
   for (const [index, step] of steps.entries()) {

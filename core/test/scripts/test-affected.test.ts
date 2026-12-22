@@ -10,6 +10,7 @@ import {
 } from "../../../scripts/guides/affected-guide-run.ts";
 import { selectAffectedGuides } from "../../../scripts/guides/affected-guides.ts";
 import type { HomeGuideEntry } from "../../../scripts/guides/home-guide-registry.ts";
+import { HEAVY_ENV } from "../../../scripts/heavy-command-plan.ts";
 import {
   formatSourceOwnershipReport,
   printGuides,
@@ -600,6 +601,7 @@ const printedUnitSelection = (changed: readonly string[]): readonly string[] => 
     unmatched: [],
     uncertain: [],
     manifestFields: new Map(),
+    tsconfigPaths: [],
   };
   const lines: string[] = [];
   const original = console.log;
@@ -1274,9 +1276,12 @@ test(
   "the CLI succeeds after the unit pass but reports the e2e variants it did not run",
   async () => {
     const root = resolve(import.meta.dirname, "../../..");
-    const env = Object.fromEntries(
-      Object.entries(process.env).filter(([name]) => name !== "LANDO_GUIDE_E2E"),
-    );
+    // The marker says an enclosing heavy command holds a reservation, so a focused run of this
+    // file never reserves from the real host-wide budget or starts a systemd scope.
+    const env = {
+      ...Object.fromEntries(Object.entries(process.env).filter(([name]) => name !== "LANDO_GUIDE_E2E")),
+      [HEAVY_ENV.held]: "test",
+    };
     // Built at run time: a literal guide path would make the CLI's own selection
     // include this test file, whose child would then spawn the CLI again.
     const guidePath = ["docs", "guides", "recipes", "drupal-production-copy.mdx"].join("/");
@@ -1463,6 +1468,7 @@ test("the unit child drops live-test opt-ins while the guide child keeps them", 
     LANDO_TEST_DOCKER_SOCKET: "/var/run/docker.sock",
     LANDO_TEST_WINDOWS_DOCKER_SOCKET: "//./pipe/docker_engine",
     LANDO_TEST_USE_REAL_ROOTS: "1",
+    LANDO_TEST_LIVE: "1",
     PATH: "/bin",
     HOME: "/home/test",
   };
@@ -1543,4 +1549,69 @@ test("quotes spaces and apostrophes in both e2e renderings", async () => {
   expect(affectedGuideRunPlan(quotedSelection, {}, "win32").e2eCommand).toContain(
     "'docs/guides/it''s here.mdx'",
   );
+});
+
+test("a typecheck-only tsconfig change selects reader tests, not every test", async () => {
+  const root = await fixture();
+  await put(root, "tsconfig.json", JSON.stringify({ references: [{ path: "pkg" }] }));
+  await put(root, "pkg/test/a.test.ts", "export {};\n");
+  await put(root, "core/test/build/tsconfig-test-graph.test.ts", "export {};\n");
+  await commitBase(root);
+  await put(
+    root,
+    "tsconfig.json",
+    JSON.stringify({
+      references: [{ path: "pkg" }, { path: "lib" }],
+      compilerOptions: { strict: true },
+    }),
+  );
+  const result = await selectAffectedTests({
+    root,
+    changed: ["tsconfig.json"],
+    eligible: ["core/test/build/tsconfig-test-graph.test.ts", "pkg/test/a.test.ts"],
+    baseRef: "HEAD",
+  });
+  expect(result.broadReason).toBeUndefined();
+  expect(result.tsconfigPaths).toEqual(["tsconfig.json"]);
+  expect(result.selected).toEqual(["core/test/build/tsconfig-test-graph.test.ts"]);
+  expect(result.unmatched).toEqual([]);
+});
+
+test.each([
+  ["paths", JSON.stringify({ compilerOptions: { paths: { "@demo/*": ["./lib/*"] } } })],
+  ["extends", JSON.stringify({ extends: "./tsconfig.base.json" })],
+  ["jsx", JSON.stringify({ compilerOptions: { jsx: "react-jsx" } })],
+  ["unknown key", JSON.stringify({ futureKey: true })],
+  ["declaration", JSON.stringify({ compilerOptions: { declaration: false } })],
+  ["unparsable", "{ not json"],
+])("a tsconfig change to %s stays broad", async (_name, after) => {
+  const root = await fixture();
+  await put(root, "tsconfig.json", JSON.stringify({ compilerOptions: { strict: true } }));
+  await put(root, "pkg/test/a.test.ts", "export {};\n");
+  await commitBase(root);
+  await put(root, "tsconfig.json", after);
+  const result = await selectAffectedTests({
+    root,
+    changed: ["tsconfig.json"],
+    eligible: ["pkg/test/a.test.ts"],
+    baseRef: "HEAD",
+  });
+  expect(result.broadReason).toBeDefined();
+  expect(result.selected).toEqual(["pkg/test/a.test.ts"]);
+});
+
+test("a deleted tsconfig stays broad instead of crashing selection", async () => {
+  const root = await fixture();
+  await put(root, "tsconfig.json", JSON.stringify({ compilerOptions: { strict: true } }));
+  await put(root, "pkg/test/a.test.ts", "export {};\n");
+  await commitBase(root);
+  await rm(join(root, "tsconfig.json"));
+  const result = await selectAffectedTests({
+    root,
+    changed: ["tsconfig.json"],
+    eligible: ["pkg/test/a.test.ts"],
+    baseRef: "HEAD",
+  });
+  expect(result.broadReason).toBeDefined();
+  expect(result.selected).toEqual(["pkg/test/a.test.ts"]);
 });

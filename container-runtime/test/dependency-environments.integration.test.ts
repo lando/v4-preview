@@ -26,7 +26,7 @@ for (const target of [
   { socket: docker, kind: "docker" },
 ] as const) {
   test.skipIf(target.socket === undefined)(
-    `${target.kind}: prepare gates start, skips keep, and stops on cancellation`,
+    `${target.kind}: prepare gates start, skips keep, stops on cancellation, and watches a crash loop through backoff`,
     async () => {
       const provider = ProviderId.make(target.kind);
       if (target.socket === undefined) throw new TypeError("Missing explicit test socket");
@@ -34,7 +34,7 @@ for (const target of [
       const api =
         target.kind === "lando"
           ? makePodmanApiClient(target.socket, ctx)
-          : makeDockerApiClient(target.socket, ctx);
+          : makeDockerApiClient({ host: target.socket, transport: { kind: "socket" } }, ctx);
       const { request, stream } = api;
       if (request === undefined || stream === undefined) throw new TypeError("Missing engine API");
       const dialect = target.kind === "lando" ? libpodLifecycleDialect : dockerLifecycleDialect;
@@ -90,9 +90,47 @@ for (const target of [
               yield* Stream.runDrain(
                 stream({ method: "POST", path: `/images/create?fromImage=${encodeURIComponent(image)}` }),
               );
+            const watchSlug = `depwatch-${crypto.randomUUID().slice(0, 12)}`;
+            const watchDbName = ServiceName.make("db");
+            const watchConsumerName = ServiceName.make("consumer");
+            const watchPlan: AppPlan = makeExecutableAppPlanFixture({
+              id: AppId.make(watchSlug),
+              slug: watchSlug,
+              name: watchSlug,
+              root: AbsolutePath.make(`/tmp/${watchSlug}`),
+              provider,
+              services: {
+                [watchDbName]: makeServicePlanFixture({
+                  ...common,
+                  name: watchDbName,
+                  command: [
+                    "sh",
+                    "-c",
+                    "n=$(cat /tmp/depwatch-n 2>/dev/null || echo 0); n=$((n+1)); echo $n > /tmp/depwatch-n; [ $n -ge 8 ] && exit 0; exit 3",
+                  ],
+                  readiness: {
+                    kind: "command",
+                    command: ["sh", "-c", "exit 1"],
+                    intervalSeconds: 1,
+                    timeoutSeconds: 5,
+                    retries: 60,
+                  },
+                  extensions: { compose: { restart: "on-failure" } },
+                  dependsOn: [],
+                }),
+                [watchConsumerName]: makeServicePlanFixture({
+                  ...common,
+                  name: watchConsumerName,
+                  command: ["tail", "-f", "/dev/null"],
+                  dependsOn: [{ service: watchDbName, condition: "service_healthy", required: true }],
+                }),
+              },
+            });
+            const nativeWatchDb = serviceContainerName(watchPlan, watchDbName);
+            const nativeWatchConsumer = serviceContainerName(watchPlan, watchConsumerName);
             yield* Effect.addFinalizer(() =>
               Effect.forEach(
-                [nativeConsumer, nativeJob],
+                [nativeConsumer, nativeJob, nativeWatchDb, nativeWatchConsumer],
                 (name) => request(buildContainerRemoveRequest(name)).pipe(Effect.orDie),
                 { discard: true },
               ),
@@ -132,10 +170,30 @@ for (const target of [
             yield* Fiber.interrupt(fiber);
             expect(JSON.parse((yield* observe(nativeJob)).body).State.Running).toBe(false);
             expect(JSON.parse((yield* observe(nativeConsumer)).body).State.Running).toBe(false);
+
+            const restarted = yield* Effect.result(bringUp(watchPlan, { api, ctx, dialect, ...helper }));
+            expect(restarted).toMatchObject({
+              _tag: "Failure",
+              failure: {
+                _tag: "ServiceStartError",
+                service: watchConsumerName,
+                message: expect.stringContaining("Dependency db exited with code 0 after 7 restarts."),
+                details: {
+                  dependencyExit: {
+                    service: watchDbName,
+                    gate: "db:healthy",
+                    status: "exited",
+                    exitCode: 0,
+                    restartCount: 7,
+                  },
+                },
+              },
+            });
+            expect((yield* observe(nativeWatchConsumer)).status).toBe(404);
           }),
         ),
       );
     },
-    30_000,
+    90_000,
   );
 }

@@ -14,6 +14,7 @@ import { AppPlan } from "./app-plan.ts";
 import { ExecAppResult, InfoAppResult, LandofileEventsOutcome } from "./app-results.ts";
 import { CommandWarningCode } from "./command-warning-codes.ts";
 import { GlobalConfig, TelemetryConfig } from "./config.ts";
+import { CreateResult } from "./create-result.ts";
 import { DataRootResource, DataRootResourceRemoval } from "./data-root-resource.ts";
 import { DeprecationNotice, DeprecationNoticeJsonShape, getSchemaDeprecation } from "./deprecation.ts";
 import { ServiceDotenvConfig } from "./dotenv.ts";
@@ -49,6 +50,12 @@ import { CheckResult } from "./networking.ts";
 import { PluginManifest } from "./plugin.ts";
 import { RecipeManifest } from "./recipe.ts";
 import { RecipeSource } from "./recipe-source.ts";
+import {
+  ReclaimableStorageInventory,
+  ReclaimableStorageItem,
+  ReclaimableStorageItemOutcome,
+  ReclaimableStorageRemoval,
+} from "./reclaimable-storage.ts";
 import { ScheduleJob } from "./schedule.ts";
 import { ServiceInfo, StartedService } from "./service-info.ts";
 import {
@@ -161,11 +168,16 @@ const rawPublicSchemaRegistry = schemaRegistry({
   RecipeManifest,
   RecipeSource,
   TemplateSource,
+  CreateResult,
   ServiceInfo,
   StartedService,
   CheckResult,
   DataRootResource,
   DataRootResourceRemoval,
+  ReclaimableStorageItem,
+  ReclaimableStorageItemOutcome,
+  ReclaimableStorageInventory,
+  ReclaimableStorageRemoval,
   InfoAppResult,
   ExecAppResult,
   ShareStopAppResult,

@@ -507,15 +507,15 @@ describe("@lando/service-lando registration", () => {
     if (web === undefined || api === undefined) throw new Error("php services missing");
 
     expect(web.type).toBe("php:8.2");
-    expect(String(web.workingDirectory)).toBe("/app/web");
+    expect(String(web.workingDirectory)).toBe("/app");
     expect(web.environment.LANDO_APP_NAME).toBe("php-app");
     expect(web.environment.LANDO_SERVICE_TYPE).toBe("php:8.2");
     expect(web.environment.LANDO_WEBROOT).toBe("/app/web");
-    expect(web.healthcheck?.kind).toBe("command");
+    expect(web.healthcheck?.kind).toBe("tcp");
     expect(web.healthcheck).toEqual(tcpProbe(80, 10));
 
     expect(api.type).toBe("php:8.3");
-    expect(String(api.workingDirectory)).toBe("/app/public");
+    expect(String(api.workingDirectory)).toBe("/app");
     expect(api.environment.LANDO_SERVICE_TYPE).toBe("php:8.3");
     expect(api.environment.LANDO_WEBROOT).toBe("/app/public");
   });
@@ -718,6 +718,27 @@ describe("@lando/service-lando registration", () => {
           ),
         }),
       ],
+    });
+  });
+
+  test("AppPlanner keeps a catalog listener for an authored TCP follow-up command", async () => {
+    const appPlan = await plan(
+      Schema.decodeUnknownSync(LandofileShape)({
+        name: "tcp-follow-up",
+        runtime: 4,
+        services: {
+          [ServiceName.make("queue")]: {
+            type: "rabbitmq",
+            readiness: { kind: "tcp", command: ["rabbitmq-diagnostics", "-q", "ping"] },
+          },
+        },
+      }),
+    );
+    const queue = appPlan.services[ServiceName.make("queue")];
+    expect(queue?.readiness).toMatchObject({
+      kind: "tcp",
+      target: { port: 5672, transport: "tcp", names: [], primary: false },
+      command: ["rabbitmq-diagnostics", "-q", "ping"],
     });
   });
 

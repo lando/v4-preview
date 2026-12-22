@@ -1,0 +1,9 @@
+name: memcached-minimal-image
+services:
+  cache:
+    type: memcached
+    image: traefik/whoami:v1.10
+    port: 8080
+    command:
+      - -port
+      - "8080"

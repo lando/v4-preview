@@ -16,10 +16,9 @@
  * needs one, in an order a person can run them.
  */
 import { join } from "node:path";
-
+import { quoteShellPath } from "@lando/paths/shell-quote";
 import { FileSystem, type LandoPaths } from "@lando/sdk/services";
 import { Clock, Effect } from "effect";
-import { quoteShellPath } from "../services/shell-quote";
 
 export interface RootOwnershipScanInput {
   /** The run's resolved paths; the scan never re-reads configuration. */

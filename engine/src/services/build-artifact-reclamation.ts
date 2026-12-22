@@ -6,7 +6,7 @@ import { PathsService, RuntimeProviderRegistry, StateStore } from "@lando/sdk/se
 import { type Cause, Effect } from "effect";
 import { withBuiltArtifactsLock } from "./build-artifact-lock.ts";
 import { BUILT_ARTIFACT_STORE_LABEL, artifactBuildStoreKey } from "./build-artifact-name.ts";
-import { artifactClaimIsAlive, openArtifactBuildResults } from "./build-artifact-results.ts";
+import { builtArtifactImageProtections, openArtifactBuildResults } from "./build-artifact-results.ts";
 import { publishCommandWarnings } from "./command-warnings.ts";
 
 /** The primary failure's own message: the reason, not a dump of the whole cause. */
@@ -42,13 +42,8 @@ export const sweepBuiltArtifacts = Effect.fn("BuiltArtifacts.sweep")(function* (
       const paths = yield* PathsService;
       const storeKey = yield* artifactBuildStoreKey(paths.roots.userCacheRoot);
       const bucket = yield* openArtifactBuildResults(yield* StateStore);
-      const index = yield* bucket.get;
-      const claims = index?.claims.filter(artifactClaimIsAlive) ?? [];
-      const named = new Set(
-        [...(index?.results ?? []), ...claims].map((entry) => normalizeImageRef(entry.artifactRef)),
-      );
+      const { claims, named, namedIds } = builtArtifactImageProtections(yield* bucket.get);
       const bareId = (ref: string) => ref.replace(/^sha256:/u, "");
-      const namedIds = new Set([...named].map(bareId));
       const registry = yield* RuntimeProviderRegistry;
       const counted = new Set<string>();
       yield* Effect.forEach(

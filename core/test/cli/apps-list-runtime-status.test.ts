@@ -66,6 +66,7 @@ const makeServicePlan = (name: string, provider: string) => ({
   hostAliases: [],
   metadata: { resolvedAt: "2026-01-01T00:00:00Z", source: "apps-list-runtime-status.test", runtime: 4 },
   extensions: {},
+  processUser: { source: "image" },
 });
 
 const writeAppliedPlan = async (

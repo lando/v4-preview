@@ -64,6 +64,7 @@ const makePlan = (appName = "demo-app", serviceName = "web"): AppliedAppPlan => 
       provider: providerId,
       artifact: { kind: "ref", ref: "alpine:3.20" },
       environment: {},
+      processUser: { source: "image" },
       mounts: [],
       endpoints: [],
       routes: [],
