@@ -58,11 +58,16 @@ const helperMount = {
   RW: false,
 };
 
-const inspected = (status: string): EngineHttpResponse => ({
+const inspected = (
+  status: string,
+  exitCode?: number,
+  { oomKilled, stopSignal }: { readonly oomKilled?: boolean; readonly stopSignal?: string } = {},
+): EngineHttpResponse => ({
   status: 200,
   body: JSON.stringify({
     Id: containerId,
-    State: { Status: status, Running: status === "running" },
+    State: { Status: status, Running: status === "running", ExitCode: exitCode, OOMKilled: oomKilled },
+    Config: { StopSignal: stopSignal },
     Mounts: [helperMount],
   }),
 });
@@ -142,6 +147,51 @@ describe.each(matrix)("$engine $path", ({ engine, refusal, run, supervises }) =>
     expect({ creates: fake.creates(), inspections: fake.inspections() }).toEqual(
       supervises ? { creates: 0, inspections: 1 } : { creates: 1, inspections: 1 },
     );
+  });
+
+  test.each([
+    { failure: "an error", exitCode: 4, state: {} },
+    { failure: "an abort", exitCode: 134, state: {} },
+    { failure: "a segmentation fault", exitCode: 139, state: {} },
+    { failure: "running out of memory", exitCode: 137, state: { oomKilled: true } },
+  ])(
+    "a command that ended with $failure names its code and logs before the retry",
+    async ({ exitCode, state }) => {
+      const fake = fakeEngine(refusal, inspected("exited", exitCode, state));
+
+      const error = await run(fake.api, engine);
+
+      expect(error).toMatchObject({
+        _tag: "ServiceExecError",
+        message: `Service web is not running: its command exited with code ${exitCode}.`,
+        details: { containerState: "exited", exitCode },
+        remediation:
+          "Run `lando logs -s web` to see why its command exited, then run `lando start` and retry.",
+      });
+      expect(fake.inspections()).toBe(1);
+    },
+  );
+
+  test.each([
+    { end: "finished successfully", exitCode: 0, stopSignal: undefined },
+    { end: "was stopped with SIGTERM", exitCode: 143, stopSignal: "15" },
+    { end: "was killed after its grace period", exitCode: 137, stopSignal: "15" },
+    { end: "was stopped with its own stop signal", exitCode: 131, stopSignal: "SIGQUIT" },
+  ])("a container whose command $end only needs a start", async ({ exitCode, stopSignal }) => {
+    const fake = fakeEngine(
+      refusal,
+      inspected("exited", exitCode, stopSignal === undefined ? {} : { stopSignal }),
+    );
+
+    const error = await run(fake.api, engine);
+
+    expect(error).toMatchObject({
+      message: "Service web is not running.",
+      remediation: startRemediation,
+    });
+    // The observed code stays readable whatever ended the command.
+    expect(error).toHaveProperty("details", { containerState: "exited", exitCode });
+    expect(fake.inspections()).toBe(1);
   });
 
   test("a container that no longer exists fails as not running with state absent", async () => {
@@ -230,6 +280,48 @@ test.each(engines)(
     expect(fake.inspections()).toBe(0);
   },
 );
+
+const scratchRemediation =
+  "A stopped scratch app can't be started again. Create a new one with `lando scratch:start --fork` or `lando scratch:start --from <recipe>`, and remove this one with `lando scratch:destroy scratch-demo`.";
+const appKinds = [
+  {
+    kind: "global",
+    app: { id: AppId.make("global") },
+    start: "Run `lando global:start`, then retry.",
+    failed:
+      "Run `lando global:logs -s web` to see why its command exited, then run `lando global:start` and retry.",
+  },
+  {
+    kind: "scratch",
+    app: { id: AppId.make("scratch-demo"), extensions: { "@lando/core/scratch": {} } },
+    start: scratchRemediation,
+    failed: `Run \`lando scratch:logs scratch-demo -s web\` to see why its command exited. ${scratchRemediation}`,
+  },
+];
+
+test.each(
+  appKinds.flatMap(({ kind, app, start, failed }) => [
+    { kind, app, state: "failed", inspect: inspected("exited", 4), remediation: failed },
+    { kind, app, state: "stopped", inspect: inspected("exited", 143), remediation: start },
+    { kind, app, state: "created", inspect: inspected("created"), remediation: start },
+    { kind, app, state: "dead", inspect: inspected("dead", 1), remediation: start },
+    { kind, app, state: "absent", inspect: { status: 404, body: "{}" }, remediation: start },
+  ]),
+)("a $state service in a $kind app gets that app's own commands", async ({ app, inspect, remediation }) => {
+  const kindPlan = { ...plan, ...app };
+  const api: EngineHttpApi = {
+    request: (input) => Effect.succeed(input.method === "POST" ? engines[0].refusal : inspect),
+    stream: () => Stream.die("exec start must not run"),
+  };
+
+  const error = await Effect.runPromise(
+    Effect.flip(
+      transportExec(kindPlan, { app: kindPlan.id, service }, payload, { api, ctx: ctxFor("podman") }),
+    ),
+  );
+
+  expect(error.remediation).toBe(remediation);
+});
 
 describe("a pinned target binds dispatch to that native container", () => {
   const attachFrame = (stream: 1 | 2, text: string): Uint8Array => {

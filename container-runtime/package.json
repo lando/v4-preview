@@ -13,7 +13,7 @@
   "type": "module",
   "private": true,
   "engines": {
-    "bun": ">=1.4.5"
+    "bun": ">=1.5.0"
   },
   "main": "./src/index.ts",
   "types": "./src/index.ts",
@@ -68,6 +68,8 @@
     "./data-version-diagnostic": "./src/data-version-diagnostic.ts",
     "./dependency-schedule": "./src/dependency-schedule.ts",
     "./service-start-schedule": "./src/service-start-schedule.ts",
+    "./start-failure": "./src/start-failure.ts",
+    "./stop-signal": "./src/stop-signal.ts",
     "./healthcheck-probe": "./src/healthcheck-probe.ts",
     "./healthcheck-attempt": "./src/healthcheck-attempt.ts",
     "./service-probe": "./src/service-probe.ts",
@@ -139,6 +141,6 @@
     "build": "tsc -b",
     "clean": "rm -rf dist .tsbuildinfo",
     "test": "bun --cwd=.. test ./container-runtime/test",
-    "typecheck": "tsc -b"
+    "typecheck": "bun check --no-script -b -i"
   }
 }

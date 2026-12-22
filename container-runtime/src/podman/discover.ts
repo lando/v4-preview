@@ -2,14 +2,21 @@ import { mapFailures } from "@lando/sdk/command-result";
 import { ProviderInternalError, ProviderUnavailableError } from "@lando/sdk/errors";
 import { AbsolutePath, AppId, LANDO_DATA_ROOT_LABEL, ProviderId, ServiceName } from "@lando/sdk/schema";
 import type { ProviderError, ServiceRuntimeInfo } from "@lando/sdk/services";
-import { Effect, Schema } from "effect";
+import { DateTime, Effect, Schema } from "effect";
 import type { EngineHttpApi, ProviderErrorContext } from "../engine-api.ts";
 import { engineApiFailure, missingApi, parseEngineJson } from "../engine-errors.ts";
 import { APP_LABEL, APP_ROOT_LABEL, SERVICE_LABEL } from "../labels.ts";
 import { serviceContainerOwnershipProblem } from "../native-ownership.ts";
 import { redactResponseDetails, redactorFor, withApiReason } from "../redact.ts";
-import { parkedRunObservation, runObservationFromListState } from "../run-observation.ts";
 import {
+  containerStartedAt,
+  parkedRunObservation,
+  restartCountFromInspect,
+  runObservationFromInspectState,
+  runObservationFromListState,
+} from "../run-observation.ts";
+import {
+  type ContainerInspect,
   mountObservationFromInspect,
   publicationObservationFromInspect,
   stopObservationFromInspect,
@@ -79,8 +86,10 @@ export const listLabeledContainerRows = Effect.fn("RuntimeProvider.listLabeled")
 export const discoverLabeledContainers = Effect.fn("RuntimeProvider.discover")(function* (
   api: EngineHttpApi | undefined,
   ctx: ProviderErrorContext,
+  app?: AppId,
 ): Effect.fn.Return<ReadonlyArray<ServiceRuntimeInfo>, ProviderError> {
-  const containers = yield* listLabeledContainerRows(api, ctx, [APP_LABEL]);
+  const label = app === undefined ? APP_LABEL : `${APP_LABEL}=${app}`;
+  const containers = yield* listLabeledContainerRows(api, ctx, [label]);
   return containers.flatMap((container): ReadonlyArray<ServiceRuntimeInfo> => {
     const labels = container.Labels ?? {};
     const app = labels[APP_LABEL];
@@ -106,7 +115,8 @@ export const discoverLabeledContainers = Effect.fn("RuntimeProvider.discover")(f
 
 /**
  * Fills a discovered row no plan describes from that container's own inspection, so its mount table
- * proves what it holds. Addressed by id: a reused name would attach another container's table to it.
+ * proves what it holds and its run state is as full as a planned row's. Addressed by id: a reused
+ * name would attach another container's table to it.
  */
 export const observeUnplannedContainer = Effect.fn("RuntimeProvider.observeUnplanned")(function* (
   api: EngineHttpApi | undefined,
@@ -125,14 +135,32 @@ export const observeUnplannedContainer = Effect.fn("RuntimeProvider.observeUnpla
   );
   if (response.status === 404) return { ...row, publications: { status: "missing" } };
   if (response.status < 200 || response.status >= 300) return row;
-  const inspected = yield* parseEngineJson(response, ctx, "list");
+  const inspected = (yield* parseEngineJson(response, ctx, "list")) as ContainerInspect;
+  const startedAt = containerStartedAt(inspected.State);
+  const restartCount = restartCountFromInspect(inspected);
   const stop = stopObservationFromInspect(inspected);
-  return {
-    ...row,
+  const details = {
     publications: publicationObservationFromInspect(inspected),
     mounts: mountObservationFromInspect(inspected),
+    ...(typeof inspected.Image === "string" && inspected.Image.length > 0
+      ? { imageIdentity: inspected.Image }
+      : {}),
     ...(stop === undefined ? {} : { stop }),
+    ...(restartCount === undefined ? {} : { restartCount }),
+    ...(startedAt === undefined ? {} : { lastStartedAt: DateTime.toDate(startedAt) }),
   };
+  const run = runObservationFromInspectState(inspected.State);
+  if (run.status === "unknown") return { ...row, ...details };
+  const {
+    status: _status,
+    exitCode: _exitCode,
+    oomKilled: _oomKilled,
+    health: _health,
+    healthCheckedAt: _healthCheckedAt,
+    parked: _parked,
+    ...identity
+  } = row;
+  return { ...identity, ...details, ...parkedRunObservation(run, row.labels ?? {}) };
 });
 
 /**

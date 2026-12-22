@@ -8,7 +8,12 @@ import { hasContainerHelperMount } from "./container-helper-mount-proof.ts";
 import { type EngineHttpApi, type ProviderErrorContext, isSuccessStatus } from "./engine-api.ts";
 import { serviceNotRunning } from "./engine-errors.ts";
 import { terminalSizeArgument } from "./exec-control.ts";
-import { InspectMounts, InspectState, type NotRunningState, notRunningState } from "./exec-refusal.ts";
+import {
+  InspectMounts,
+  InspectState,
+  type NotRunningContainer,
+  notRunningContainer,
+} from "./exec-refusal.ts";
 import type { ResolveContainerHelper } from "./log-source-binding.ts";
 import { serviceContainerName } from "./plan.ts";
 import { EXEC_UMASK_COMPENSATION, EXEC_UMASK_IF_ZERO_FLAG } from "./podman/exec-umask.ts";
@@ -50,7 +55,10 @@ const Container = Schema.Struct({
   Mounts: Schema.optionalKey(InspectMounts),
   // A proxy can rewrite the bind source it reports, so the create-time label proves the delivery.
   Config: Schema.optionalKey(
-    Schema.Struct({ Labels: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)) }),
+    Schema.Struct({
+      Labels: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
+      StopSignal: Schema.optionalKey(Schema.Unknown),
+    }),
   ),
   RestartCount: Schema.optionalKey(Schema.Unknown),
 });
@@ -87,8 +95,8 @@ export const inspectSupervisedTarget = (
 ): Effect.Effect<SupervisedTarget, ProviderError> =>
   Effect.gen(function* () {
     const { api, resolveContainerHelper, helperTarget } = options;
-    const notRunning = (containerState: "absent" | NotRunningState) =>
-      serviceNotRunning(scope.ctx, scope.target.service, containerState);
+    const notRunning = (container: NotRunningContainer) =>
+      serviceNotRunning(scope.ctx, { plan, service: scope.target.service }, container);
     if (
       api?.request === undefined ||
       api.stream === undefined ||
@@ -100,7 +108,7 @@ export const inspectSupervisedTarget = (
       method: "GET",
       path: `/containers/${encodeURIComponent(serviceContainerName(plan, scope.target.service))}/json`,
     });
-    if (response.status === 404) return yield* Effect.fail(notRunning("absent"));
+    if (response.status === 404) return yield* Effect.fail(notRunning({ containerState: "absent" }));
     if (response.status < 200 || response.status >= 300)
       return yield* Effect.fail(supervisionFailure(scope, "container-inspect"));
     const container = yield* Schema.decodeUnknownEffect(Schema.fromJsonString(Container))(response.body).pipe(
@@ -108,7 +116,7 @@ export const inspectSupervisedTarget = (
     );
     if (scope.target.expectedContainerId !== undefined && container.Id !== scope.target.expectedContainerId)
       return yield* Effect.fail(supervisionFailure(scope, "container-identity-changed"));
-    const stopped = notRunningState(runObservationFromInspectState(container.State).status);
+    const stopped = notRunningContainer(container);
     if (stopped !== undefined) return yield* Effect.fail(notRunning(stopped));
     const helper = yield* resolveContainerHelper(helperTarget).pipe(
       mapFailures(

@@ -1,3 +1,4 @@
+import { planRedactionValues } from "@lando/redaction/plan-values";
 import { redactProviderError } from "@lando/redaction/provider-error";
 import {
   FailureRoleAnnotation,
@@ -66,6 +67,7 @@ import {
   Schema,
   Stream,
 } from "effect";
+import { readContainerSecrets } from "../app-environment.ts";
 import { serviceProcessIntent } from "../command-supervision.ts";
 import { prepareContainerHelperMounts, wantsServiceEnvironmentSnapshot } from "../container-helper-mount.ts";
 import { removeRuntimeContainer } from "../container-removal.ts";
@@ -78,6 +80,7 @@ import {
   startupFailureLogLines,
   startupFailureLogLookback,
   startupLogsCommand,
+  startupRetryCommand,
 } from "../data-version-diagnostic.ts";
 import { completionIntentServices } from "../dependency-gates.ts";
 import { type LifecycleDialect, libpodLifecycleDialect } from "../dialect.ts";
@@ -119,7 +122,7 @@ import {
   verifiedNativeId,
 } from "../native-ownership.ts";
 import { NativeVolumeSchema } from "../native-volume-identity.ts";
-import { parkRefusal, parkSuggestion, parkedDependencyFinding } from "../parking.ts";
+import { parkedDependencyFinding } from "../parking.ts";
 import {
   fingerprintInspectPublishPorts,
   fingerprintPlannedPublishPorts,
@@ -127,7 +130,13 @@ import {
 } from "../plan.ts";
 import { preparePrivateFileMounts } from "../private-file-mounts.ts";
 import { classifyPublishRefusal } from "../publish-refusal.ts";
-import { StartFailureLogRedactor, redactDetails, redactorFor, withApiReason } from "../redact.ts";
+import {
+  StartFailureLogRedactor,
+  redactDetails,
+  redactorFor,
+  standaloneSecretsRedactor,
+  withApiReason,
+} from "../redact.ts";
 import {
   type CreateUser,
   createNetworks,
@@ -157,6 +166,13 @@ import {
   runServiceStartSchedule,
 } from "../service-start-schedule.ts";
 import { type ShutdownIdentity, observeShutdown } from "../shutdown-observation.ts";
+import {
+  DEPENDENCY_GATE_OPERATION,
+  type StartFailure,
+  type StartLogFindings,
+  startFailureEvidence,
+  startLogFindings,
+} from "../start-failure.ts";
 import { restartVerdict } from "../supervision.ts";
 import { volumeCreationFact, volumeCreationLabels } from "../volume-creation.ts";
 import { coherentVolumeOwnership, isGlobalCacheStore, volumeOwnershipLabels } from "../volume-ownership.ts";
@@ -213,34 +229,26 @@ const applyRemediationFor = (plan: AppPlanBase): string =>
       ? SCRATCH_APPLY_REMEDIATION
       : APPLY_REMEDIATION;
 
-/** A user app's service whose own command exited can still be entered parked, if it can be parked. */
-const exitedOnStartRemediation = (deps: BringUpDeps, plan: AppPlanBase, service: ServicePlan): string =>
-  plan.id === "global" ||
-  isScratchPlan(plan) ||
-  service.parked === true ||
-  parkRefusal(deps.options.completionPlan ?? plan, service) !== undefined
-    ? deps.remediation
-    : `Run \`lando logs -s ${service.name}\` to see why its command exited. ${parkSuggestion(service.name)} Then run \`lando start\` once it is fixed.`;
-
 export const unscheduledDependencyRemediation = (plan: AppPlanBase, dependency: string): string =>
   plan.id === "global"
     ? `Run \`lando global:start\` to start dependency ${dependency}, then retry.`
     : isScratchPlan(plan)
-      ? `Run \`lando scratch logs ${plan.id}\` to see why dependency ${dependency} stopped, then retry the scratch command.`
+      ? `Run \`${startupLogsCommand(plan, dependency)}\` to see why dependency ${dependency} stopped, then retry the scratch command.`
       : `Run \`lando start -s ${dependency}\` to start dependency ${dependency}, or \`lando start\` to start the whole app, then retry.`;
 
 export const dependencyGateRemediation = (plan: AppPlanBase, dependency: string): string => {
+  const logs = startupLogsCommand(plan, dependency);
+  const start = startupRetryCommand(plan);
+  const retry = start === undefined ? "retry the scratch command" : `run \`${start}\` again`;
   const job = plan.services[ServiceName.make(dependency)]?.extensions[DEPENDENCY_ENVIRONMENT_EXTENSION_KEY];
   if (Schema.is(DependencyEnvironmentJob)(job) && job.inputs !== undefined)
-    return `Run \`lando logs -s ${dependency}\`, fix ${job.inputs}, then run \`lando start\` again.`;
+    return `Run \`${logs}\`, fix ${job.inputs}, then ${retry}.`;
   const prepare = plan.services[ServiceName.make(dependency)]?.extensions[BUILD_PREPARE_JOB_EXTENSION_KEY];
   if (Schema.is(BuildPrepareJob)(prepare))
-    return `Run \`lando logs -s ${dependency}\` to see which services.${prepare.consumer}.build.prepare step failed, fix it, then run \`lando start\` again.`;
-  if (plan.id === "global")
-    return `Run \`lando global:logs -s ${dependency}\` to diagnose dependency ${dependency}, fix it, then run \`lando global:start\`.`;
-  if (isScratchPlan(plan))
-    return `Run \`lando scratch logs ${plan.id}\` to diagnose dependency ${dependency}, fix it, then retry the scratch command.`;
-  return `Run \`lando logs -s ${dependency}\` to diagnose dependency ${dependency}, fix it, then run \`lando start\`; it reuses what this attempt created.`;
+    return `Run \`${logs}\` to see which services.${prepare.consumer}.build.prepare step failed, fix it, then ${retry}.`;
+  if (plan.id === "global" || isScratchPlan(plan))
+    return `Run \`${logs}\` to diagnose dependency ${dependency}, fix it, then ${retry}.`;
+  return `Run \`${logs}\` to diagnose dependency ${dependency}, fix it, then run \`lando start\`; it reuses what this attempt created.`;
 };
 
 /** A container from before data-root labels: `startService` replaces it. */
@@ -258,13 +266,6 @@ interface InspectResult {
   readonly labels?: Readonly<Record<string, string>>;
   readonly body?: unknown;
 }
-
-type StartFailure = {
-  readonly status: "exited" | "dead" | "not-running";
-  readonly exitCode?: number;
-  readonly since?: string;
-  readonly restartCount?: number;
-};
 
 /**
  * `startedIdentity` is the ownership-verified native id this start owns (create 201
@@ -1502,7 +1503,6 @@ const startService = Effect.fnUntraced(function* (
         operation: "bringUp.start",
         message: `provider-${deps.options.ctx.providerId} container did not reach running state.`,
         details: { startFailure: failure },
-        remediation: exitedOnStartRemediation(deps, plan, service),
       }),
     );
   }
@@ -1711,6 +1711,7 @@ const captureServiceLogTail = Effect.fnUntraced(
     | {
         readonly logTail: ServiceStartLogTail;
         readonly dataVersion?: NonNullable<ReturnType<typeof classifyDataVersionRefusal>>;
+        readonly findings: StartLogFindings;
       }
     | undefined,
     ProviderError
@@ -1721,22 +1722,32 @@ const captureServiceLogTail = Effect.fnUntraced(
     const startedAtMillis = startedAtIsoMillis(since);
     const contract = service.dataVersion;
     const tail = startupFailureLogLookback(since === undefined ? "newest" : "incarnation");
+    const container = exit?.containerId ?? containerName(plan, service);
+    const { ctx } = deps.options;
+    const { wholeToken, publicValues } = planRedactionValues(plan);
+    // A container kept from an earlier start can hold secrets this start never resolved. When they
+    // cannot be read the capture fails, which omits the tail.
+    const authoritativeTokens = yield* readContainerSecrets(
+      deps.api,
+      ctx,
+      container,
+      new Set([...wholeToken, ...publicValues]),
+    );
     const collected = yield* Stream.runCollect(
-      containerConsoleLogs(
-        deps.api,
-        deps.options.ctx,
-        exit?.containerId ?? containerName(plan, service),
-        service.name,
-        {
-          follow: false,
-          tail,
-          sources: [],
-          ...(startedAt === undefined ? {} : { since: incarnationLogSince(startedAt) }),
-        },
-      ),
+      containerConsoleLogs(deps.api, ctx, container, service.name, {
+        follow: false,
+        tail,
+        sources: [],
+        ...(startedAt === undefined ? {} : { since: incarnationLogSince(startedAt) }),
+      }),
     );
     const provided = yield* Effect.serviceOption(StartFailureLogRedactor);
-    const redactor = Option.isSome(provided) ? provided.value : deps.redactor;
+    const tokens = { authoritativeTokens, wholeTokenValues: wholeToken };
+    const redactor = Option.isSome(provided)
+      ? yield* provided.value(authoritativeTokens)
+      : ctx.redactorFor === undefined
+        ? standaloneSecretsRedactor(ctx.env, tokens)
+        : yield* ctx.redactorFor(tokens);
     // With `since`, display the same incarnation-filtered lines classification reads.
     const shown =
       startedAt === undefined
@@ -1778,6 +1789,7 @@ const captureServiceLogTail = Effect.fnUntraced(
         ...(extras?.timedOut === true ? { timedOut: true } : {}),
       },
       ...(dataVersion === undefined || !sameIncarnation ? {} : { dataVersion }),
+      findings: startLogFindings(service, extras?.exitCode, shown),
     };
   },
   (effect) =>
@@ -1795,25 +1807,39 @@ const captureServiceLogTail = Effect.fnUntraced(
     effect.pipe(mapFailures((error) => redactProviderError(error, deps.redactor, { cause: "omit" }))),
 );
 
-export const withServiceStartLogTail = (
+export const withServiceStartLogs = (
   error: ServiceStartError,
-  logTail: ServiceStartLogTail | undefined,
-): ServiceStartError =>
-  logTail === undefined
-    ? error
-    : new ServiceStartError({
-        providerId: error.providerId,
-        operation: error.operation,
-        message: error.message,
-        service: error.service,
-        ...(error.details === undefined ? {} : { details: error.details }),
-        remediation: error.remediation,
-        ...(error.cause === undefined ? {} : { cause: error.cause }),
-        logTail,
-        ...(error.listener === undefined ? {} : { listener: error.listener }),
-        ...(error.dataVersion === undefined ? {} : { dataVersion: error.dataVersion }),
-        ...(error.publishRefusal === undefined ? {} : { publishRefusal: error.publishRefusal }),
-      });
+  captured: Effect.Success<ReturnType<typeof captureServiceLogTail>>,
+): ServiceStartError => {
+  if (captured === undefined) return error;
+  const { logTail, findings } = captured;
+  const startFailure = startFailureEvidence(error);
+  const dataVersion = captured.dataVersion?.finding ?? error.dataVersion;
+  const hint = captured.dataVersion?.hint;
+  const details =
+    startFailure === undefined
+      ? error.details
+      : {
+          startFailure: {
+            ...startFailure,
+            ...findings,
+            ...(hint === undefined ? {} : { dataVersionHint: hint }),
+          },
+        };
+  return new ServiceStartError({
+    providerId: error.providerId,
+    operation: error.operation,
+    message: error.message,
+    service: error.service,
+    ...(details === undefined ? {} : { details }),
+    remediation: error.remediation,
+    ...(error.cause === undefined ? {} : { cause: error.cause }),
+    logTail,
+    ...(error.listener === undefined ? {} : { listener: error.listener }),
+    ...(dataVersion === undefined ? {} : { dataVersion }),
+    ...(error.publishRefusal === undefined ? {} : { publishRefusal: error.publishRefusal }),
+  });
+};
 
 const captureStartFailure = (
   deps: BringUpDeps,
@@ -1842,9 +1868,7 @@ const captureStartFailure = (
     Effect.flatMap((captured) =>
       deps.options.signal?.aborted === true
         ? Effect.interrupt
-        : Effect.fail(
-            error instanceof ServiceStartError ? withServiceStartLogTail(error, captured?.logTail) : error,
-          ),
+        : Effect.fail(error instanceof ServiceStartError ? withServiceStartLogs(error, captured) : error),
     ),
   );
 };
@@ -2459,7 +2483,7 @@ export const bringUp = Effect.fn("RuntimeProvider.bringUp")(function* (
                   : { readinessFailure: blocked.lastError };
         const error = podmanFailure(deps, {
           service,
-          operation: "bringUp.schedule",
+          operation: DEPENDENCY_GATE_OPERATION,
           message: `${exitMessage}${diagnostic === undefined ? "" : `Dependency ${blocked.dependency}: ${diagnostic.finding}. `}Service ${blocked.service} could not start because dependency gate ${blocked.unmetGate} was not satisfied.`,
           remediation: stopped
             ? unscheduledDependencyRemediation(plan, blocked.dependency)

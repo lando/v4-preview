@@ -2,7 +2,6 @@ import { ProviderConfigError } from "@lando/sdk/errors";
 import {
   type AppPlanBase,
   type EndpointPlan,
-  type EnvironmentValue,
   type ServiceNetworkAttachment,
   type ServicePlan,
   landoServiceNetworkAttachments,
@@ -18,14 +17,13 @@ import { type ContainerMountIntent, containerMountIntent } from "./container-mou
 import { serviceContainerName } from "./container-name.ts";
 import { type ContainerHealthcheck, containerHealthcheck, nativeStartIntervalNs } from "./create-values.ts";
 import type { ContainerLogConfig, LifecycleDialect } from "./dialect.ts";
+import { type CreateEnvironmentKind, environmentKind } from "./environment-values.ts";
 import { PARKED_HEALTHCHECK, PARKED_PROCESS_KNOBS, PARKED_STOP } from "./parking.ts";
 import { physicalListenerPorts, physicalPublications } from "./physical-publications.ts";
 import { type PodmanComposeKnobRealization, realizePodmanComposeKnobs } from "./podman/compose-knobs.ts";
 import { serviceProjectUserMapping } from "./project-user-realization.ts";
 import { type ServiceCreateLabels, serviceCreateLabels } from "./service-create-labels.ts";
 import type { ServiceLoweringError } from "./service-lowering-error.ts";
-
-export type CreateEnvironmentKind = "literal" | "secret" | "secret-text" | "route";
 
 export type CreateUser =
   | { readonly source: "plan"; readonly user: string }
@@ -95,20 +93,6 @@ export const createUser = (service: ServicePlan): CreateUser => {
       return { source: "image", readAtStart: service.projectUser !== undefined };
     default:
       return service.processUser satisfies never;
-  }
-};
-
-const environmentKind = (value: EnvironmentValue): CreateEnvironmentKind => {
-  if (typeof value === "string") return "literal";
-  switch (value._tag) {
-    case "SecretRef":
-      return "secret";
-    case "BoundText":
-      return "secret-text";
-    case "RouteText":
-      return "route";
-    default:
-      return value satisfies never;
   }
 };
 

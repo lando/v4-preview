@@ -3596,7 +3596,6 @@
     "scripts/bench-paired.test.ts": 584,
     "scripts/ci-defer.test.ts": 1272,
     "scripts/guide-image-report.test.ts": 16,
-    "scripts/test-reporters/composer-tls-launcher.test.ts": 1192,
     "scripts/update-guide-e2e-timings.test.ts": 4,
     "sdk/test/certificates/leaf-paths.test.ts": 1,
     "sdk/test/command-result-cause-publish-refusal.test.ts": 1,

@@ -259,8 +259,8 @@ const loadTemplateSource = Effect.fn("Template.loadSource")(function* (
     const bundled = yield* bundledTemplate(locator.name);
     if (bundled === undefined)
       return yield* new TemplateSourceError({
-        kind: "invalid-locator",
-        message: `No bundled template is named ${locator.name}.`,
+        kind: "unknown-template",
+        message: `No bundled template is named "${locator.name}".`,
         remediation: "Run lando templates to see bundled IDs or pass a local template directory.",
       });
     return bundled;
