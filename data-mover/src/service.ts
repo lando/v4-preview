@@ -45,6 +45,7 @@ import {
   type VolumeInfo,
   type VolumeRef,
   type VolumeSnapshotRef,
+  hostPlatformFamily,
   planDataId,
   snapshotHandle,
   snapshotInPruneBucket,
@@ -1153,9 +1154,15 @@ export const makeDataMoverService = (
           }),
         );
       }
+      // An archive from a macOS or Windows machine crosses the VM boundary, where its cost is unmeasured.
+      const imageByDefault =
+        provider.capabilities.volumeArchive !== true ||
+        (hostPlatformFamily(provider.platform) !== "linux" && opts?.format === undefined);
       const useNative =
         opts?.volumeSnapshot === "native" ||
-        (opts?.volumeSnapshot !== "copy" && provider.capabilities.volumeSnapshot === "native");
+        (opts?.volumeSnapshot !== "copy" &&
+          provider.capabilities.volumeSnapshot === "native" &&
+          imageByDefault);
       const format = opts?.format ?? "tar.zst";
       const volumeLock = yield* volumeLockRequestFor(provider, store);
       const snapshotId = randomUUID();

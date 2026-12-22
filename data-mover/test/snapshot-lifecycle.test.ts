@@ -132,7 +132,7 @@ test.each(["copy", "native"] as const)("ambiguous %s sidecar write preserves its
 test("removal routes to recording provider A when call-time provider is B", () =>
   withCatalog(async (f) => {
     // Given a snapshot on A and an unrelated call-time provider B.
-    const handle = await runScoped(f.mover().snapshot(store));
+    const handle = await runScoped(f.mover().snapshot(store, { volumeSnapshot: "native" }));
     const wrongCalls: string[] = [];
     const target = f.provider({
       id: "B",
@@ -151,7 +151,7 @@ test("removal routes to recording provider A when call-time provider is B", () =
 test("a registry returning the wrong recording provider leaves the snapshot listed", () =>
   withCatalog(async (f) => {
     // Given an A snapshot and a registry that incorrectly returns B for A.
-    const handle = await runScoped(f.mover().snapshot(store));
+    const handle = await runScoped(f.mover().snapshot(store, { volumeSnapshot: "native" }));
     const wrong = f.provider({ id: "B" });
     const registry = makeTestRuntimeProviderRegistry({
       base: f.registry,
@@ -171,7 +171,7 @@ test("a registry returning the wrong recording provider leaves the snapshot list
 test("missing recording provider leaves the snapshot listed", () =>
   withCatalog(async (f) => {
     // Given a snapshot recorded by A, which the registry can no longer select.
-    const handle = await runScoped(f.mover().snapshot(store));
+    const handle = await runScoped(f.mover().snapshot(store, { volumeSnapshot: "native" }));
     const registry = makeTestRuntimeProviderRegistry({
       base: f.registry,
       select: () =>
@@ -199,7 +199,7 @@ test("missing recording provider leaves the snapshot listed", () =>
 test("cross-provider native restore fails before touching the target", () =>
   withCatalog(async (f) => {
     // Given an A snapshot and a B target.
-    const handle = await runScoped(f.mover().snapshot(store));
+    const handle = await runScoped(f.mover().snapshot(store, { volumeSnapshot: "native" }));
     let actions = 0;
     const provider = f.provider({
       id: "B",
