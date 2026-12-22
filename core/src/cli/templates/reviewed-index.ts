@@ -3,16 +3,16 @@ import {
   type SourceIndex,
   decodeSourceIndex,
 } from "@lando/engine/templates/source-index";
-import { mapHttpClientError } from "@lando/http-client/downloader-errors";
-import { fetchFailure } from "@lando/http-client/downloader-failure";
+import { failureObservation } from "@lando/http-client/downloader-failure";
 import { isTransientHttpStatus } from "@lando/http-client/downloader-transient";
 import { RequestPolicy } from "@lando/http-client/live";
+import { CaPemLoadError, NetworkTrustResolutionError } from "@lando/http-client/network-trust";
+import { transportFailure, trustRemediation } from "@lando/http-client/transport-failure";
 import { acquireColdConfig } from "@lando/paths";
 import { coldSettings } from "@lando/paths/config-sources";
-import { createStandaloneRedactor } from "@lando/redaction/service";
 import { mapFailures } from "@lando/sdk/command-result";
 import { sha256Hex } from "@lando/sdk/digest";
-import { type DownloadFetchError, TemplateSourceError } from "@lando/sdk/errors";
+import { type DownloadFetchError, HttpTrustError, TemplateSourceError } from "@lando/sdk/errors";
 import { StateStore } from "@lando/sdk/services";
 import { Clock, Duration, Effect, Option, Result, Schema, Stream } from "effect";
 import * as HttpClient from "effect/http/HttpClient";
@@ -35,16 +35,41 @@ const indexFailure = (
  * `index-unavailable` means Lando could not get the index right now, so a cached copy may stand in.
  * `index-response` means the server answered with something that is not the index.
  */
-const fetchIndexFailure = ({ message, remediation, reason = "transport", status }: DownloadFetchError) =>
+const fetchIndexFailure = (
+  { reason = "transport", status, trustCause }: Pick<DownloadFetchError, "reason" | "status" | "trustCause">,
+  observation = failureObservation({ reason, status, trustCause }),
+  remediation = trustCause === undefined
+    ? "Check the reviewed source index URL, network, or proxy settings and retry."
+    : trustRemediation(trustCause),
+) =>
   new TemplateSourceError({
     kind: reason === "http-status" && !isTransientHttpStatus(status) ? "index-response" : "index-unavailable",
-    message,
+    message: `Could not download the reviewed template index: ${observation}.`,
     remediation,
     reason,
   });
 
+const indexTransportFailure = (cause: unknown) => {
+  const { reason, trustKind } = transportFailure(cause);
+  const category = { reason, trustCause: trustKind };
+  if (Schema.is(HttpTrustError)(cause)) {
+    if (cause.cause instanceof NetworkTrustResolutionError)
+      return fetchIndexFailure(
+        category,
+        "LANDO_NETWORK_CA_CERTS is not valid JSON or is not an array of paths",
+        "Set LANDO_NETWORK_CA_CERTS to a JSON array of readable PEM certificate paths.",
+      );
+    if (cause.cause instanceof CaPemLoadError)
+      return fetchIndexFailure(
+        category,
+        "a configured CA certificate could not be loaded",
+        "Check that network.ca.certs or LANDO_NETWORK_CA_CERTS names readable PEM certificate files.",
+      );
+  }
+  return fetchIndexFailure(category);
+};
+
 const fetchIndex = Effect.fnUntraced(function* (url: string, seconds: number) {
-  const source = { origin: new URL(url).origin, filename: "the reviewed template index" };
   return yield* Effect.gen(function* () {
     const client = HttpClient.withScope(yield* HttpClient.HttpClient);
     const response = yield* client
@@ -58,9 +83,7 @@ const fetchIndex = Effect.fnUntraced(function* (url: string, seconds: number) {
         }),
       );
     if (response.status !== 200)
-      return yield* fetchIndexFailure(
-        fetchFailure(source, { reason: "http-status", status: response.status }),
-      );
+      return yield* fetchIndexFailure({ reason: "http-status", status: response.status });
 
     let bytes = 0;
     const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
@@ -86,18 +109,13 @@ const fetchIndex = Effect.fnUntraced(function* (url: string, seconds: number) {
     mapFailures((error) =>
       error._tag === "TemplateSourceError"
         ? error
-        : fetchIndexFailure(mapHttpClientError(error, source, createStandaloneRedactor("secrets"))),
+        : indexTransportFailure("cause" in error.reason ? error.reason.cause : undefined),
     ),
     Effect.timeoutOrElse({
       duration: Duration.seconds(seconds),
       orElse: () =>
         Effect.fail(
-          fetchIndexFailure(
-            fetchFailure(source, {
-              reason: "timeout",
-              detail: `the download timed out after ${seconds} seconds`,
-            }),
-          ),
+          fetchIndexFailure({ reason: "timeout" }, `the download timed out after ${seconds} seconds`),
         ),
     }),
   );

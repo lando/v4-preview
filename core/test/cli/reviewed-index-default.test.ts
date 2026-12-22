@@ -15,6 +15,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { grantTemplateConsent } from "@lando/engine/templates/consent-receipts";
+import { CaPemLoadError } from "@lando/http-client/network-trust";
 import { makeLandoPaths } from "@lando/paths";
 import { createBufferedRendererIO } from "@lando/renderer/io";
 import { makePlainRenderer } from "@lando/renderer/runtime";
@@ -92,7 +93,7 @@ test("default reviewed index admits only pinned files and preserves source prece
     const globalUrl = "https://global.fixture.invalid/index.json";
     let lastIndexUrl: string | undefined;
     let offline = false;
-    let offlineCause: unknown = "Fixture offline";
+    let offlineCause: unknown = new Error("synthetic-index-raw-cause");
     let indexRequests = 0;
     const client = HttpClient.make((request, url) => {
       if (url.href.startsWith("https://fixture.invalid/missing.git"))
@@ -336,8 +337,13 @@ test("default reviewed index admits only pinned files and preserves source prece
     // A cached copy answers quietly unless the user has something to fix, and can't say a name is missing.
     const trustFailure = new HttpTrustError({
       kind: "missing-custom-ca",
-      message: "Untrusted issuer.",
-      remediation: "Supply the issuer CA.",
+      message: "Could not read /fixture/synthetic-index-ca.pem.",
+      remediation: "Inspect /fixture/synthetic-index-ca.pem.",
+      cause: new CaPemLoadError({
+        path: "/fixture/synthetic-index-ca.pem",
+        message: "Could not read the fixture CA.",
+        remediation: "Check the configured CA file.",
+      }),
       urlOrigin: new URL(canonical).origin,
     });
     for (const [cause, reason, warned] of [
@@ -351,7 +357,11 @@ test("default reviewed index admits only pinned files and preserves source prece
         listed.warnings.map(({ code }: { code: string }) => code),
         warned,
       );
+      assert.doesNotMatch(JSON.stringify(listed), /synthetic-index-ca|synthetic-index-raw-cause/u);
+      if (reason === "trust")
+        assert.match(listed.warnings[0].message, /configured CA certificate could not be loaded/u);
       const { error } = await run(1, "create", "index:newer", "--describe");
+      assert.doesNotMatch(JSON.stringify(error), /synthetic-index-ca|synthetic-index-raw-cause/u);
       assert.equal(error.kind, "index-unavailable");
       assert.equal(error.reason, reason);
       assert.ok(error.message.includes('"newer"'), error.message);
