@@ -118,11 +118,13 @@ To run due WordPress cron events every five minutes instead of relying on page l
 lando init --recipe wordpress --name=wp-demo --yes --answer=cron=true
 ```
 
-The recipe adds this job to `appserver` in `.lando.yml`:
+In an existing app, set `recipe.options.cron` to `true` in `.lando.yml` and run `lando restart`. This activates the following settings on `appserver`:
 
 ```yaml
 services:
   appserver:
+    environment:
+      DISABLE_WP_CRON: "true"
     schedule:
       - name: wp-cron
         every: "*/5 * * * *"
@@ -135,7 +137,9 @@ services:
         user: www-data
 ```
 
-Scheduled cron is off by default. The job runs as `www-data`, the user the site's PHP runs as. Follow the [download and install steps](#download-and-install-wordpress), and `lando wp-config` also sets `DISABLE_WP_CRON`, so page loads stop spawning WP-Cron. After installation, `lando schedule:run wp-cron` runs the due events right away. See [Run scheduled jobs](../services/schedule.mdx).
+The job runs as `www-data`, the user the site's PHP runs as. After installation, `lando schedule:run wp-cron` runs due events right away. See [Run scheduled jobs](../services/schedule.mdx).
+
+The `wp-config.php` that `lando wp-config` creates reads `DISABLE_WP_CRON` from the environment. While the job is active, page loads no longer trigger WP-Cron. To restore page-load cron (the default), set `recipe.options.cron` to `false` and run `lando restart`. You don't need to recreate `wp-config.php`.
 
 ## Start from an existing site
 
@@ -286,6 +290,12 @@ Add `node` next to `appserver`, point `lando npm` at the theme with tooling
       <Step name="run-cron">
         <Verify command={`lando wp eval 'echo DISABLE_WP_CRON ? "cron:off" : "cron:on";'`} expect={{ stdout: { regex: "cron:off" } }} />
         <Verify command="lando schedule:run wp-cron" expect={{ stdout: { regex: "Success: Executed a total of" } }} />
+        <Run command="lando app:config:set recipe.options.cron false --type boolean" />
+        <Run command="lando restart" />
+        <Verify command={`lando wp eval 'echo DISABLE_WP_CRON ? "cron:off" : "cron:on";'`} expect={{ stdout: { regex: "cron:on" } }} />
+        <Run command="lando app:config:set recipe.options.cron true --type boolean" />
+        <Run command="lando restart" />
+        <Verify command={`lando wp eval 'echo DISABLE_WP_CRON ? "cron:off" : "cron:on";'`} expect={{ stdout: { regex: "cron:off" } }} />
       </Step>
     </Hidden>
     <Hidden reason="A second wp-config keeps the existing file, and wp config create options pass through">

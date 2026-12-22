@@ -123,18 +123,24 @@ describe("wordpress decomposition", () => {
     });
   });
 
-  test("defines DISABLE_WP_CRON in wp-config.php only when scheduled cron runs", () => {
+  test("switches page-load cron through the appserver environment without replacing wp-config", () => {
     const wpConfig = (cron: boolean) =>
       Result.getOrThrow(
         selectRecipeVariants(
           Result.getOrThrow(renderRecipeSnapshot(wordpressSnapshot, { php: "8.4", redis: false, cron })),
           { cron, redis: false },
         ),
-      ) as {
-        readonly tooling: { readonly "wp-config": { readonly cmd: string } };
-      };
-    expect(wpConfig(true).tooling["wp-config"].cmd).toContain("define( 'DISABLE_WP_CRON', true );");
-    expect(wpConfig(false).tooling["wp-config"].cmd).not.toContain("DISABLE_WP_CRON");
+      );
+    const off = wpConfig(false);
+    const on = wpConfig(true);
+    expect(on.tooling).toEqual(off.tooling);
+    expect(off.tooling).toMatchObject({
+      "wp-config": {
+        cmd: expect.stringContaining("define( 'DISABLE_WP_CRON', (bool) getenv( 'DISABLE_WP_CRON' ) );"),
+      },
+    });
+    expect(on.services).toMatchObject({ appserver: { environment: { DISABLE_WP_CRON: "true" } } });
+    expect(off.services).not.toHaveProperty("appserver.environment.DISABLE_WP_CRON");
   });
 
   test.each([
