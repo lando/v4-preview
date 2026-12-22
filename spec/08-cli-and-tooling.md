@@ -981,7 +981,7 @@ Recipes run nothing. The `postInit` key with its `gitInit`, `command`, and `bun`
 
 #### 8.8.10 Canonical recipes shipped in core
 
-For every bundled recipe, changing persisted `recipe.options` to another valid set of answers and starting or restarting the app MUST yield the same effective configuration as a fresh init with those answers, given the same recipe version, app identity, environment and other configuration. This is configuration equivalence, not a new scaffold. Lando MUST NOT replay init, delete volumes of services no longer selected, replace project files (including an existing `wp-config.php`), or change an existing site's Composer dependencies to match a fresh install. Managed settings such as the Bedrock `.env` block still follow the active configuration.
+For every bundled recipe, changing persisted `recipe.options` to another valid set of answers and starting or restarting the app MUST yield the same effective configuration as a fresh init with those answers, given the same recipe version, app identity, environment and other configuration. A Lando 3 conversion is the exception: its structure is fixed (§7.4.1). This is configuration equivalence, not a new scaffold. Lando MUST NOT replay init, delete volumes of services no longer selected, replace project files (including an existing `wp-config.php`), or change an existing site's Composer dependencies to match a fresh install. Managed settings such as the Bedrock `.env` block still follow the active configuration.
 
 | Recipe | Stack |
 |---|---|
