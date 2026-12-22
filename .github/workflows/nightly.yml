@@ -248,6 +248,16 @@ jobs:
           LANDO_SCENARIO_E2E_BINARY: ${{ github.workspace }}/dist/lando
           LANDO_CONFIG__default_provider_id: lando
 
+      - name: Collect guide e2e diagnostics
+        if: failure()
+        run: |
+          mkdir -p guide-e2e-diagnostics
+          dist/lando doctor --format json > guide-e2e-diagnostics/doctor.json 2>&1 || true
+          cp "$LANDO_USER_DATA_ROOT/runtime/run/service.log" guide-e2e-diagnostics/podman-service.log || true
+          cp -r "$LANDO_USER_CACHE_ROOT/logs" guide-e2e-diagnostics/lando-logs || true
+          cp -r dist/transcripts/guides guide-e2e-diagnostics/guide-transcripts || true
+          journalctl --no-pager --since "-30 minutes" > guide-e2e-diagnostics/journalctl.log 2>&1 || true
+
       - name: Teardown Lando runtime
         if: always()
         run: |
@@ -261,16 +271,6 @@ jobs:
           LANDO_PODMAN_ARGS=(--root "$LANDO_USER_DATA_ROOT/runtime/storage" --runroot "$LANDO_USER_DATA_ROOT/runtime/run" --config "$LANDO_USER_DATA_ROOT/runtime/config")
           "$LANDO_PODMAN" "${LANDO_PODMAN_ARGS[@]}" ps -aq --filter "name=lando-" | xargs -r "$LANDO_PODMAN" "${LANDO_PODMAN_ARGS[@]}" rm -f || true
           "$LANDO_PODMAN" "${LANDO_PODMAN_ARGS[@]}" network ls --format '{{.Name}}' | grep '^lando-' | xargs -r "$LANDO_PODMAN" "${LANDO_PODMAN_ARGS[@]}" network rm || true
-
-      - name: Collect guide e2e diagnostics
-        if: failure()
-        run: |
-          mkdir -p guide-e2e-diagnostics
-          dist/lando doctor --format json > guide-e2e-diagnostics/doctor.json 2>&1 || true
-          cp "$LANDO_USER_DATA_ROOT/runtime/run/service.log" guide-e2e-diagnostics/podman-service.log || true
-          cp -r "$LANDO_USER_CACHE_ROOT/logs" guide-e2e-diagnostics/lando-logs || true
-          cp -r dist/transcripts/guides guide-e2e-diagnostics/guide-transcripts || true
-          journalctl --no-pager --since "-30 minutes" > guide-e2e-diagnostics/journalctl.log 2>&1 || true
 
       - name: Upload guide e2e diagnostics
         if: always()
@@ -330,6 +330,15 @@ jobs:
         if: ${{ matrix.platform == 'linux-x64' }}
         run: LANDO_SCENARIO_E2E_BINARY="$GITHUB_WORKSPACE/dist/lando" bun run test:selection ca-mkcert-homebrew-trust-live
 
+      - name: Collect provider-lando e2e diagnostics
+        if: failure()
+        run: |
+          mkdir -p provider-lando-e2e-diagnostics
+          dist/lando doctor --format json > provider-lando-e2e-diagnostics/doctor.json 2>&1 || true
+          cp "$LANDO_USER_DATA_ROOT/runtime/run/service.log" provider-lando-e2e-diagnostics/podman-service.log || true
+          cp -r "$LANDO_USER_CACHE_ROOT/logs" provider-lando-e2e-diagnostics/lando-logs || true
+          journalctl --no-pager --since "-30 minutes" > provider-lando-e2e-diagnostics/journalctl.log 2>&1 || true
+
       - name: Teardown Lando runtime
         if: always()
         run: |
@@ -343,15 +352,6 @@ jobs:
           LANDO_PODMAN_ARGS=(--root "$LANDO_USER_DATA_ROOT/runtime/storage" --runroot "$LANDO_USER_DATA_ROOT/runtime/run" --config "$LANDO_USER_DATA_ROOT/runtime/config")
           "$LANDO_PODMAN" "${LANDO_PODMAN_ARGS[@]}" ps -aq --filter "name=lando-" | xargs -r "$LANDO_PODMAN" "${LANDO_PODMAN_ARGS[@]}" rm -f || true
           "$LANDO_PODMAN" "${LANDO_PODMAN_ARGS[@]}" network ls --format '{{.Name}}' | grep '^lando-' | xargs -r "$LANDO_PODMAN" "${LANDO_PODMAN_ARGS[@]}" network rm || true
-
-      - name: Collect provider-lando e2e diagnostics
-        if: failure()
-        run: |
-          mkdir -p provider-lando-e2e-diagnostics
-          dist/lando doctor --format json > provider-lando-e2e-diagnostics/doctor.json 2>&1 || true
-          cp "$LANDO_USER_DATA_ROOT/runtime/run/service.log" provider-lando-e2e-diagnostics/podman-service.log || true
-          cp -r "$LANDO_USER_CACHE_ROOT/logs" provider-lando-e2e-diagnostics/lando-logs || true
-          journalctl --no-pager --since "-30 minutes" > provider-lando-e2e-diagnostics/journalctl.log 2>&1 || true
 
       - name: Upload provider-lando e2e diagnostics
         if: always()
@@ -407,6 +407,14 @@ jobs:
           set -euo pipefail
           bun run test:selection nightly-service-listeners 2>&1 | tee "$RUNNER_TEMP/listener-acceptance.log"
           grep -E '^SERVICE_LISTENER_ACCEPTANCE completed=4/4 cases=' "$RUNNER_TEMP/listener-acceptance.log"
+      - name: Collect listener diagnostics
+        if: always()
+        run: |
+          mkdir -p service-listener-diagnostics
+          dist/lando doctor --format json > service-listener-diagnostics/doctor.json 2>&1 || true
+          cp "$LANDO_USER_DATA_ROOT/runtime/run/service.log" service-listener-diagnostics/podman-service.log || true
+          cp -r "$LANDO_USER_CACHE_ROOT/logs" service-listener-diagnostics/lando-logs || true
+          journalctl --no-pager --since "-30 minutes" > service-listener-diagnostics/journalctl.log 2>&1 || true
       - name: Teardown Lando runtime
         if: always()
         run: |
@@ -420,14 +428,6 @@ jobs:
           LANDO_PODMAN_ARGS=(--root "$LANDO_USER_DATA_ROOT/runtime/storage" --runroot "$LANDO_USER_DATA_ROOT/runtime/run" --config "$LANDO_USER_DATA_ROOT/runtime/config")
           "$LANDO_PODMAN" "${LANDO_PODMAN_ARGS[@]}" ps -aq --filter "name=lando-" | xargs -r "$LANDO_PODMAN" "${LANDO_PODMAN_ARGS[@]}" rm -f || true
           "$LANDO_PODMAN" "${LANDO_PODMAN_ARGS[@]}" network ls --format '{{.Name}}' | grep '^lando-' | xargs -r "$LANDO_PODMAN" "${LANDO_PODMAN_ARGS[@]}" network rm || true
-      - name: Collect listener diagnostics
-        if: always()
-        run: |
-          mkdir -p service-listener-diagnostics
-          dist/lando doctor --format json > service-listener-diagnostics/doctor.json 2>&1 || true
-          cp "$LANDO_USER_DATA_ROOT/runtime/run/service.log" service-listener-diagnostics/podman-service.log || true
-          cp -r "$LANDO_USER_CACHE_ROOT/logs" service-listener-diagnostics/lando-logs || true
-          journalctl --no-pager --since "-30 minutes" > service-listener-diagnostics/journalctl.log 2>&1 || true
       - name: Upload listener diagnostics
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

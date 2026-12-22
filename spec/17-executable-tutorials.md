@@ -114,7 +114,7 @@ An empty string is a valid bound value. Display values MUST be short literals su
 
 ### 19.6 Transcripts
 
-Each scenario variant captures stdout, stderr, exit status, in-process lifecycle events, inspected artifacts, and cleanup status as a `Transcript` of `TranscriptFrame` values under `dist/transcripts/`. A background run contributes at most one run frame, including when reaped by its scope; visibility is captured at spawn. Stdin and terminating signals are not recorded in the frame.
+Each scenario variant captures stdout, stderr, exit status, in-process lifecycle events, inspected artifacts, and cleanup status as a `Transcript` of `TranscriptFrame` values under `dist/transcripts/`. A background run contributes at most one run frame, including when reaped by its scope; visibility is captured at spawn. Stdin and terminating signals are not recorded in the frame. When a scenario on the e2e layer fails or runs out of time, the runner MUST record its app's recent service logs in the internal transcript before cleanup runs, and a failure to read them MUST NOT stop cleanup.
 
 | Surface | Contract |
 |---|---|

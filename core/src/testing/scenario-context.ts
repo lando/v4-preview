@@ -1135,6 +1135,11 @@ const removeScenarioDir = (dir: string) =>
     await rm(dir, { recursive: true, force: true });
   });
 
+// Cleanup removes the app's containers, so a failed scenario records their logs in its transcript first.
+// The hard timeout leaves cleanup most of its budget when the provider hangs.
+const recordServiceLogs = (context: ScenarioContext) =>
+  Effect.exit(context.runCli(["logs", "--tail=500"], { timeoutMs: 15_000 }));
+
 const withScenarioContextInternal = <A, E, R, WorkspaceError = never>(
   options: WithScenarioContextOptions,
   runner: {
@@ -1181,7 +1186,12 @@ const withScenarioContextInternal = <A, E, R, WorkspaceError = never>(
           // (running `addFinalizer` callbacks that push cleanup frames) before
           // the ownership check and transcript persistence.
           return yield* Effect.scoped(
-            body(context).pipe(Effect.provideService(ScenarioContext, context)),
+            body(context).pipe(
+              Effect.provideService(ScenarioContext, context),
+              Effect.onExit((exit) =>
+                runner.kind === "e2e" && Exit.isFailure(exit) ? recordServiceLogs(context) : Effect.void,
+              ),
+            ),
           ).pipe(
             Effect.onExit(() => runner.checkWorkspace?.(testDir) ?? Effect.void),
             Effect.onExit((exit) =>

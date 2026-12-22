@@ -1150,7 +1150,7 @@ LANDO_GUIDE_E2E=1 bun run scripts/test-reporters/run-guide-scenarios.ts --e2e --
 bun run test:selection nightly-provider-e2e
 ```
 
-A failed cell uploads `guide-e2e-diagnostics-<platform>-shard<n>` or `provider-lando-e2e-diagnostics-<platform>` with the `lando doctor` report, the Podman service log, Lando's logs, and recent journal output. Guide cells also include the internal transcripts.
+A failed cell uploads `guide-e2e-diagnostics-<platform>-shard<n>` or `provider-lando-e2e-diagnostics-<platform>` with the `lando doctor` report, the Podman service log, Lando's logs, and recent journal output. Diagnostics are collected before teardown, so `lando doctor` reports on the running provider. Guide cells also include the internal transcripts, where a failed scenario [records its service logs](./guide-authoring.md#where-a-scenario-ends-up).
 
 On scheduled runs on `main`, the `report-failure` job in `nightly.yml` waits for every other job and reports any result other than `success` or `skipped`, even when other dependencies were skipped. It lists a timeout as `(timed out or cancelled)` and a lost runner as `(abandoned)`. It files nothing if no job failed, the whole run was cancelled, the run was dispatched manually, or it ran on another branch.
 

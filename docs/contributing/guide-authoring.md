@@ -496,7 +496,9 @@ Read the table with these limits in mind:
   says the guide compiled, not that anything ran.
 - Execution evidence is the internal transcript a scenario writes when it
   runs, or the passing generated test. E2e scenarios on a real provider
-  capture real output there.
+  capture real output there. When an e2e scenario fails, its transcript also
+  has a `logs` frame with the last 500 log lines of each service in the app it
+  was working in, taken before cleanup removes the containers.
 - A scaffold README exists for every declared legal variant cell, including
   cells whose execution is skipped on the current host. The README shows the
   displayed commands in order, so a command appearing there is not proof it
