@@ -96,10 +96,14 @@ for (const recipe of ["wordpress", "lemp"]) {
     },
   );
 
-  test(`disables Composer in ${recipe} without adding a recipe option`, async () => {
+  test(`disables Composer and its generated tasks in ${recipe} without adding a recipe option`, async () => {
     const result = await convertRecipe(recipe, "config: {composer_version: false}\n");
-    expect(result.outputs[0]?.fragment).toHaveProperty("services.appserver.composer", false);
-    expect(result.outputs[0]?.fragment).not.toHaveProperty("recipe.options.composer");
+    const fragment = result.outputs[0]?.fragment;
+    expect(fragment).toHaveProperty("services.appserver.composer", false);
+    expect(fragment).not.toHaveProperty("recipe.options.composer");
+    expect(fragment).not.toHaveProperty("tooling.composer");
+    expect(fragment).not.toHaveProperty("tooling.create-project");
+    expect(fragment).toHaveProperty(recipe === "wordpress" ? "tooling.wp" : "tooling.php");
   });
 }
 

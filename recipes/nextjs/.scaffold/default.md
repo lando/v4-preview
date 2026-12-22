@@ -111,7 +111,7 @@ cd my-nextjs
 
 | Option | Values | Default |
 | --- | --- | --- |
-| `node` | `lts`, `22` | `lts` |
+| `node` | `lts`, `22`, `24`, `26` | `lts` |
 | `database` | `postgres`, `mariadb`, `none` | `postgres` |
 | `auth` | `none`, `nextauth`, `clerk` | `none` |
 

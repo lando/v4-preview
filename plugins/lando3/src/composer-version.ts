@@ -22,8 +22,7 @@ export const translateComposerVersion = (
   const accepts = (value: string | false) =>
     target.option === undefined || optionValueMatchesDescriptor(target.option, value);
   if (input === false && accepts(false)) return { value: false };
-  // Lando 3's PHP default was also selectable with true or an empty string.
-  if (input === true || input === "") return { value: undefined };
+  if (input === null || input === true || input === "") return { value: undefined };
   const requested = typeof input === "number" || typeof input === "string" ? String(input) : undefined;
   // Lando 3 also accepted a floating minor line such as 2.2-latest.
   const [, major, suffix] = requested?.match(/^(\d+)(\.\d+(?:\.(?:\d+|x))?)?(?:-latest)?$/) ?? [];
@@ -61,10 +60,20 @@ export const translateComposerVersion = (
     value,
     diagnostic: {
       kind: "rewritten",
-      message: `Converted composer_version "${requested}" to "${value}".`,
+      message:
+        requested === value
+          ? `composer_version "${requested}" moved to ${target.key}.`
+          : `Converted composer_version "${requested}" to "${value}".`,
       remediation: `Review the Composer selection at ${target.key} if you need to change it.`,
     },
   };
+};
+
+const isAppserverComposerTask = (task: unknown): boolean => {
+  if (!isPlainRecord(task) || task.service !== "appserver") return false;
+  const command: unknown = task.cmd ?? (Array.isArray(task.cmds) ? task.cmds[0] : undefined);
+  const program: unknown = Array.isArray(command) ? command[0] : command;
+  return program === "composer" || program === "lando-create-project";
 };
 
 export const withRecipeServiceComposer = (
@@ -79,10 +88,18 @@ export const withRecipeServiceComposer = (
     typeof composer === "string" &&
     facts?.majors[composer] !== undefined &&
     facts.majors[composer] === facts.defaultVersion;
-  return composer === currentVersion || (currentVersion === undefined && selectsDefault)
-    ? fragment
-    : mergeLandofiles([
-        fragment,
-        { services: { appserver: { composer: composer === false ? false : { version: composer } } } },
-      ]);
+  const updated =
+    composer === currentVersion || (currentVersion === undefined && selectsDefault)
+      ? fragment
+      : mergeLandofiles([
+          fragment,
+          { services: { appserver: { composer: composer === false ? false : { version: composer } } } },
+        ]);
+  if (composer !== false || !isPlainRecord(updated.tooling)) return updated;
+  return {
+    ...updated,
+    tooling: Object.fromEntries(
+      Object.entries(updated.tooling).filter(([, task]) => !isAppserverComposerTask(task)),
+    ),
+  };
 };

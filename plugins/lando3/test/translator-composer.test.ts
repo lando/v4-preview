@@ -96,3 +96,32 @@ test("checks a recipe Composer pin against the PHP version authored on appserver
     }),
   );
 });
+
+test.each([
+  ["recipe: lamp\nconfig:\n  composer_version:\n", "recipe.options.composer", "2"],
+  [
+    "services:\n  appserver:\n    type: 'php:8.4'\n    composer_version:\n",
+    "services.appserver.composer",
+    undefined,
+  ],
+])("uses default Composer for an empty YAML value in %s", async (config, path, expected) => {
+  const result = await translate(config);
+  if (expected === undefined) expect(result.outputs[0]?.fragment).not.toHaveProperty(path);
+  else expect(result.outputs[0]?.fragment).toHaveProperty(path, expected);
+  expect(result.diagnostics.filter(({ kind }) => kind === "unsupported")).toEqual([]);
+});
+
+test.each([
+  ["recipe: lamp\nconfig: {composer_version: 2.7.7}\n", "recipe.options.composer"],
+  [
+    "services: {appserver: {type: 'php:8.4', composer_version: 2.7.7}}\n",
+    "services.appserver.composer.version",
+  ],
+])("names the destination when a Composer pin stays the same in %s", async (config, destination) => {
+  const result = await translate(config);
+  const message = result.diagnostics.find(
+    ({ kind, keyPath }) => kind === "rewritten" && keyPath.at(-1) === "composer_version",
+  )?.message;
+  expect(message).toContain(destination);
+  expect(message?.match(/2\.7\.7/g)).toHaveLength(1);
+});

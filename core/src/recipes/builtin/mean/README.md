@@ -9,7 +9,7 @@ The `api` command is `[":node-install-run", "start"]`. Each time the `api` proce
 
 ## Generated services
 
-- `api`: `node:lts` or `node:22` (prompt: `node`).
+- `api`: `node:lts`, `node:22`, `node:24`, or `node:26` (prompt: `node`).
 - `database`: `mongodb`.
 - `cache`: `redis` (only when prompt `redis` answers `true`).
 
