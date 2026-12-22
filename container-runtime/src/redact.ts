@@ -14,6 +14,7 @@ export const standaloneSecretsRedactor = (
   options?: {
     readonly authoritativeTokens?: Iterable<string>;
     readonly redactionTokens?: Iterable<string>;
+    readonly wholeTokenValues?: Iterable<string>;
   },
 ): Redactor =>
   createStandaloneRedactor("secrets", {
@@ -22,6 +23,7 @@ export const standaloneSecretsRedactor = (
       ? {}
       : { authoritativeTokens: options.authoritativeTokens }),
     ...(options?.redactionTokens === undefined ? {} : { redactionTokens: options.redactionTokens }),
+    ...(options?.wholeTokenValues === undefined ? {} : { wholeTokenValues: options.wholeTokenValues }),
   });
 
 export const runtimeDiagnosticContext = Effect.fnUntraced(function* (ctx: ProviderErrorContext) {
@@ -30,7 +32,7 @@ export const runtimeDiagnosticContext = Effect.fnUntraced(function* (ctx: Provid
   const redactor = Option.isSome(service)
     ? yield* service.value.forProfile("secrets", options)
     : redactorFor(ctx);
-  const forTokens = (tokens: { readonly authoritativeTokens: readonly string[] }) =>
+  const forTokens: NonNullable<ProviderErrorContext["redactorFor"]> = (tokens) =>
     Option.isSome(service)
       ? service.value.forProfile("secrets", { ...options, ...tokens })
       : Effect.sync(() => createStandaloneRedactor("secrets", { ...options, ...tokens }));
@@ -38,12 +40,15 @@ export const runtimeDiagnosticContext = Effect.fnUntraced(function* (ctx: Provid
 });
 
 /**
- * Engine-supplied start-failure log redactor. No default empty env: callers must
- * provide via Effect.provideService, or captureServiceLogTail falls back to redactorFor(ctx).
+ * Engine-supplied start-failure log redactor: one matcher over the operation's values and the given
+ * container's own. Two redactors in sequence would let the first rewrite part of a longer value only
+ * the second knows, and the rest would be printed. No default empty env: callers must provide via
+ * Effect.provideService, or captureServiceLogTail builds one from the provider context.
  */
-export class StartFailureLogRedactor extends Context.Service<StartFailureLogRedactor, Redactor>()(
-  "@lando/container-runtime/StartFailureLogRedactor",
-) {}
+export class StartFailureLogRedactor extends Context.Service<
+  StartFailureLogRedactor,
+  (authoritativeTokens: ReadonlyArray<string>) => Effect.Effect<Redactor>
+>()("@lando/container-runtime/StartFailureLogRedactor") {}
 
 export const redactString = (value: string, redactor: Redactor): string => redactor.redactString(value);
 

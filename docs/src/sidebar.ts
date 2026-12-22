@@ -189,6 +189,7 @@ export const sidebar = [
     items: [
       { label: "Astro", slug: "recipes/astro" },
       { label: "Backdrop", slug: "recipes/backdrop" },
+      { label: "Bedrock", slug: "recipes/bedrock" },
       { label: "Craft CMS", slug: "recipes/craft" },
       { label: "Django", slug: "recipes/django" },
       { label: "Drupal", slug: "recipes/drupal" },

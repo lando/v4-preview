@@ -42,6 +42,11 @@ export const CREATE_CONFIG_LABEL = "dev.lando.create-config" as const;
 export const PARKED_LABEL = "dev.lando.parked" as const;
 /** The host directory Lando asked the engine to bind at the container-helper target when it created the container. */
 export const HELPER_SOURCE_LABEL = "dev.lando.helper-source" as const;
+/**
+ * JSON array naming the environment variables whose values came from a secret when the container was
+ * created, never a value. Nothing else says so once the plan that created the container is gone.
+ */
+export const REDACTED_ENV_LABEL = "dev.lando.redacted-env" as const;
 /** Digest of the container-facing host-proxy contract a container was created with. */
 export const HOST_PROXY_CONTRACT_LABEL = "dev.lando.host-proxy-contract" as const;
 export const HOST_PROXY_TRANSPORT_EXTENSION_KEY = "@lando/core/host-proxy-transport";

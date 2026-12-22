@@ -1,12 +1,14 @@
 import type { AppPlanBase, ServicePlan } from "@lando/sdk/schema";
 import { containerHelperBindSource } from "./container-helper.ts";
 import { dataRootLabels } from "./data-root-labels.ts";
+import { environmentKind } from "./environment-values.ts";
 import {
   APP_LABEL,
   APP_ROOT_LABEL,
   CREATE_CONFIG_LABEL,
   HELPER_SOURCE_LABEL,
   PARKED_LABEL,
+  REDACTED_ENV_LABEL,
   SERVICE_LABEL,
   containerIntegrationLabels,
   scratchLabelsForPlan,
@@ -22,19 +24,37 @@ export interface ServiceCreateLabels {
   readonly user: ReadonlyArray<string>;
 }
 
+/**
+ * Labels an author cannot set. An authored one would misreport an ordinary container as parked,
+ * vouch for a helper mount Lando never requested, or misname the variables that hold secrets.
+ */
+const LANDO_ONLY_LABELS: ReadonlySet<string> = new Set([
+  PARKED_LABEL,
+  HELPER_SOURCE_LABEL,
+  REDACTED_ENV_LABEL,
+]);
+
+/** Sorted, so reordering the environment does not replace the container. */
+const secretEnvironmentNames = (service: ServicePlan): ReadonlyArray<string> =>
+  Object.entries(service.environment)
+    .filter(([, value]) => {
+      const kind = environmentKind(value);
+      return kind === "secret" || kind === "secret-text";
+    })
+    .map(([name]) => name)
+    .sort();
+
 const authoredLabels = (service: ServicePlan): Record<string, string> => {
   const compose = service.extensions.compose;
   const labels =
     typeof compose === "object" && compose !== null && !Array.isArray(compose) && "labels" in compose
       ? compose.labels
       : undefined;
-  // Only Lando marks a container parked or records its helper bind source; an authored marker
-  // would misreport an ordinary container or vouch for a helper mount Lando never requested.
   return typeof labels === "object" && labels !== null && !Array.isArray(labels)
     ? Object.fromEntries(
         Object.entries(labels).filter(
           (entry): entry is [string, string] =>
-            typeof entry[1] === "string" && entry[0] !== PARKED_LABEL && entry[0] !== HELPER_SOURCE_LABEL,
+            typeof entry[1] === "string" && !LANDO_ONLY_LABELS.has(entry[0]),
         ),
       )
     : {};
@@ -47,6 +67,7 @@ export const serviceCreateLabels = (
 ): ServiceCreateLabels => {
   const authored = authoredLabels(service);
   const helperSource = containerHelperBindSource(service.mounts);
+  const secretNames = secretEnvironmentNames(service);
   const lando = {
     [APP_LABEL]: plan.id,
     [APP_ROOT_LABEL]: plan.root,
@@ -55,6 +76,7 @@ export const serviceCreateLabels = (
     ...(service.parked === true ? { [PARKED_LABEL]: "true" } : {}),
     // The mount proof accepts a proxy-rewritten bind source only from what Lando recorded here.
     ...(helperSource === undefined ? {} : { [HELPER_SOURCE_LABEL]: helperSource }),
+    ...(secretNames.length === 0 ? {} : { [REDACTED_ENV_LABEL]: JSON.stringify(secretNames) }),
     ...extra,
     ...dataRootLabels(plan.identity?.dataRoot),
   };

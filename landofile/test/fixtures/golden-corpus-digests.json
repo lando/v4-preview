@@ -2081,6 +2081,10 @@
       "digest": "7574562ea800781a5296f60028c9969dd1019e87084feec9eb6df3eab52e534f"
     },
     {
+      "fixture": "docs/guides/service-logs/fixtures/added-service-fails",
+      "digest": "c4e2b5f8a2fd4c7c4b0804156b4df9984d4f3480d0a368a0870379ec5bf4c203"
+    },
+    {
       "fixture": "docs/guides/service-logs/fixtures/declared-source",
       "digest": "802eac09e8bb6b718e699734419905d47507fe5acc480fde50bb684fd6ba090a"
     },
@@ -2307,6 +2311,10 @@
       "digest": "e15d891c1699750eda94a57c9f5297346d2c441f9a02d82bfa5c867ec535145d"
     },
     {
+      "fixture": "docs/guides/wait-for-your-app/fixtures/command-exits",
+      "digest": "07547c0c99343ba3bf0b6f67f1f625fde0d50b3badc91b6eb4418f04b6537839"
+    },
+    {
       "fixture": "docs/guides/wait-for-your-app/fixtures/command-form",
       "digest": "ca7c997582afe3aaa2167d678a0180a92416b321273167c8e0ad62b5380f3da4"
     },
@@ -2388,7 +2396,7 @@
     },
     {
       "fixture": "docs/guides/wordpress-multisite/fixtures/wp-network",
-      "digest": "edf6f281a0a2fb2adf874d2331268127aa72a28208ffb46ab9a5092cafc16d12"
+      "digest": "5ffe7568c5b20823c448f2894a13d38807d320d2077a96addf379a1af3677f9d"
     },
     {
       "fixture": "docs/guides/wordpress-vite/fixtures/wordpress-vite",

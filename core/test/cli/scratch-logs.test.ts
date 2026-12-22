@@ -1,5 +1,6 @@
 import { describe, expect, onTestFinished, spyOn, test } from "bun:test";
 import { resolve } from "node:path";
+import { makeLandoPaths } from "@lando/paths";
 import {
   type AppliedStateVersionError,
   ScratchAppNotFoundError,
@@ -9,12 +10,19 @@ import {
   AbsolutePath,
   AppId,
   type AppPlan,
+  LANDO_DATA_ROOT_LABEL,
   ProviderId,
   ServiceName,
   type ServicePlan,
   appIdentityKey,
 } from "@lando/sdk/schema";
-import { RuntimeProviderRegistry, ScratchAppService, type ScratchHandle } from "@lando/sdk/services";
+import {
+  PathsService,
+  RuntimeProviderRegistry,
+  ScratchAppService,
+  type ScratchHandle,
+  type ServiceRuntimeInfo,
+} from "@lando/sdk/services";
 import {
   TestRuntimeProvider,
   makeAppPlanFixture,
@@ -26,6 +34,7 @@ import { TestClock } from "effect/testing";
 import { followScratchLogs, scratchLogs } from "../../src/cli/commands/scratch.ts";
 
 const root = AbsolutePath.make(resolve("lando-scratch-logs-app"));
+const dataRoot = resolve("lando-scratch-logs-data");
 const scratchId = "scratch-demo-abc123";
 const providerId = ProviderId.make("test");
 
@@ -72,8 +81,28 @@ const scratchService = (resolve: ResolveById) =>
     gc: () => Effect.die("unexpected gc"),
   });
 
+/** A container this scratch app's failed first start left, before any plan was recorded. */
+const leftover = (service: string, owner: { readonly dataRoot?: string } = {}): ServiceRuntimeInfo => ({
+  app: AppId.make(scratchId),
+  appRoot: root,
+  service: ServiceName.make(service),
+  providerId,
+  containerId: `cid-${service}`,
+  status: "exited",
+  publications: { status: "unknown" },
+  labels: {
+    "dev.lando.app": scratchId,
+    "dev.lando.app-root": root,
+    "dev.lando.service": service,
+    "dev.lando.scratch": "TRUE",
+    "dev.lando.scratch-id": scratchId,
+    [LANDO_DATA_ROOT_LABEL]: owner.dataRoot ?? dataRoot,
+  },
+});
+
 interface LogCall {
   readonly service: string;
+  readonly containerId?: string;
   readonly follow: boolean;
   readonly tail?: number;
   readonly since?: string;
@@ -83,6 +112,7 @@ const harness = (input: {
   readonly plan?: AppPlan;
   readonly failing?: boolean;
   readonly protection?: AppliedStateVersionError;
+  readonly containers?: ReadonlyArray<ServiceRuntimeInfo>;
 }) => {
   const calls: LogCall[] = [];
   const resolutions: Array<unknown> = [];
@@ -90,12 +120,14 @@ const harness = (input: {
     ...TestRuntimeProvider,
     id: providerId,
     capabilities: { ...TestRuntimeProvider.capabilities, serviceLogs: true },
+    list: () => Effect.succeed(input.containers ?? []),
     logs: (
-      target: { readonly service: ServiceName },
+      target: { readonly service: ServiceName; readonly containerId?: string },
       options: { readonly follow: boolean; readonly tail?: number; readonly since?: string },
     ) => {
       calls.push({
         service: String(target.service),
+        ...(target.containerId === undefined ? {} : { containerId: target.containerId }),
         follow: options.follow,
         ...(options.tail === undefined ? {} : { tail: options.tail }),
         ...(options.since === undefined ? {} : { since: options.since }),
@@ -113,6 +145,7 @@ const harness = (input: {
         resolutions.push({ root: lookupRoot, app, lookup });
         return input.plan;
       }),
+    list: Effect.succeed([providerId]),
     select: () => Effect.succeed(provider),
   });
   const teardown = spyOn(registry, "resolveTeardownEvidence");
@@ -140,14 +173,17 @@ const harness = (input: {
           : () => Effect.succeed(handle),
       ),
     ),
-    Layer.succeed(RuntimeProviderRegistry, registry),
+    Layer.mergeAll(
+      Layer.succeed(RuntimeProviderRegistry, registry),
+      Layer.succeed(PathsService, makeLandoPaths({ userDataRoot: dataRoot })),
+    ),
   );
   return { calls, resolutions, layer };
 };
 
 type Harness = ReturnType<typeof harness>;
 
-type HarnessServices = ScratchAppService | RuntimeProviderRegistry;
+type HarnessServices = PathsService | ScratchAppService | RuntimeProviderRegistry;
 
 const run = <A, E>(current: Harness, effect: Effect.Effect<A, E, HarnessServices>) =>
   Effect.runPromise(effect.pipe(Effect.provide(current.layer)));
@@ -216,6 +252,41 @@ describe("scratch:logs", () => {
     expect((await failure(current, scratchLogs(scratchId, { since: "not-a-duration" })))._tag).toBe(
       "ToolingExecError",
     );
+  });
+
+  test.each([
+    { mode: "a snapshot", read: scratchLogs, follow: false },
+    { mode: "--follow", read: followScratchLogs, follow: true },
+  ])("reads what a failed first start left with $mode", async ({ read, follow }) => {
+    const containers = [leftover("web"), leftover("keep"), leftover("other", { dataRoot: "/another" })];
+
+    const all = harness({ containers });
+    expect((await run(all, read(scratchId))).lines?.map(({ line }) => line)).toEqual([
+      "keep line",
+      "web line",
+    ]);
+    expect(all.calls).toEqual([
+      { service: "keep", containerId: "cid-keep", follow },
+      { service: "web", containerId: "cid-web", follow },
+    ]);
+
+    const one = harness({ containers });
+    await run(one, read(scratchId, { services: [ServiceName.make("web")] }));
+    expect(one.calls).toEqual([{ service: "web", containerId: "cid-web", follow }]);
+  });
+
+  test("a service with no container is refused with the readable names", async () => {
+    const services = [ServiceName.make("nope")];
+    const some = harness({ containers: [leftover("web")] });
+    expect(await failure(some, scratchLogs(scratchId, { services }))).toMatchObject({
+      message: "logs: no logs to read for service nope (available: web).",
+      remediation: "Choose one of: web.",
+    });
+    expect(some.calls).toEqual([]);
+
+    expect(await failure(harness({}), scratchLogs(scratchId, { services }))).toMatchObject({
+      message: "logs: no logs to read for service nope.",
+    });
   });
 
   test("an unknown scratch id fails before any applied-plan lookup", async () => {

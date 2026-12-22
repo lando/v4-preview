@@ -6,9 +6,8 @@ import {
 } from "@lando/sdk/schema";
 import type { RuntimeProviderShape } from "@lando/sdk/services";
 import { Effect } from "effect";
-
+import { ownedContainers } from "./owned-containers.ts";
 import { mergeShutdownObservations } from "./shutdown-observations.ts";
-import { ownedContainers } from "./stop-selection.ts";
 
 /** What stopping an app's owned containers outside its plan did. */
 export type StoppedUnplanned = {

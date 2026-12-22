@@ -39,7 +39,7 @@ import {
   fpmStartCommand,
   phpServingMode,
 } from "./php-via.ts";
-import { PHP_WP_CLI_STEP } from "./php-wp-cli.ts";
+import { PHP_WP_CLI_APACHE_CONFIG, PHP_WP_CLI_STEP } from "./php-wp-cli.ts";
 import { phpXdebugBuildStep, phpXdebugConfigEnv, resolvePhpXdebug } from "./php-xdebug.ts";
 import { uploadDirWarnings } from "./upload-dirs.ts";
 
@@ -84,6 +84,8 @@ const applyPhpFeature = (ctx: ServiceFeatureContext): void => {
     if (service.framework === "wordpress") {
       ctx.addBuildStep(PHP_WP_CLI_STEP);
       addEnvRecord(ctx, { WP_CLI_ALLOW_ROOT: "1" });
+      // WP-CLI pipes help through `less`, which the image does not have, and prints nothing without it.
+      if (service.environment?.PAGER === undefined) ctx.addEnv("PAGER", "cat");
     }
     if (xdebug !== false) ctx.addBuildStep(phpXdebugBuildStep(version, xdebug));
   }
@@ -105,6 +107,10 @@ const applyPhpFeature = (ctx: ServiceFeatureContext): void => {
         const nativeTls = nativeTlsEligible({ owned: true, config: service });
         ctx.addBuildStep(apacheDefaultSiteRemovalBuildStep());
         addInlineFileMounts(ctx, landoErrorPageFiles());
+        if (service.framework === "wordpress" && service.environment?.WP_CLI_CONFIG_PATH === undefined) {
+          for (const path of addInlineFileMounts(ctx, [PHP_WP_CLI_APACHE_CONFIG]))
+            ctx.addEnv("WP_CLI_CONFIG_PATH", path);
+        }
         if (mode.authoredApachePort !== undefined)
           ctx.addBuildStep(apacheListenBuildStep(DEBIAN_APACHE_PORTS_CONF_PATH));
         if (nativeTls) ctx.addBuildStep(apacheDebianSslBuildStep());

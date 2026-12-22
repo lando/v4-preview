@@ -17,6 +17,7 @@ import {
   planLoadedApp,
 } from "../landofile/app-resolution.ts";
 import { observedAppPlan } from "../providers/app-placement.ts";
+import { infoLeftovers, selectInfoProvider, unnamedInfoLeftovers } from "./info-leftovers.ts";
 import {
   type InfoForPlanOptions,
   type InfoObservations,
@@ -112,13 +113,28 @@ export const infoAppWithObservations = Effect.fn("AppOperation.info")(function* 
     services:
       desiredOnly.size === 0 ? observedPlan.services : { ...desired?.services, ...observedPlan.services },
   };
-  const selectedPlan = yield* selectInfoPlan(combined, options?.services);
+  const requested = options?.services ?? [];
+  // Only a name outside both plans needs the containers listed before it can be accepted.
+  const provider = requested.some((name) => !Object.hasOwn(combined.services, name))
+    ? yield* selectInfoProvider(combined, "user")
+    : undefined;
+  const named = provider === undefined ? [] : yield* infoLeftovers(combined, provider);
+  const selectedPlan = yield* selectInfoPlan(
+    combined,
+    requested,
+    named.map(({ service }) => service),
+  );
   const observed = yield* observeInfoForPlan(selectedPlan, combined, {
     plannedPolicy: desired,
     appName: landofile?.document.name ?? plan.name,
     desiredOnly,
     removedFromLandofile,
     requested: options?.services,
+    provider,
+    leftovers: (observing) =>
+      requested.length === 0
+        ? unnamedInfoLeftovers(combined, observing)
+        : Effect.succeed(named.filter(({ service }) => requested.includes(service))),
     ...(resolvedApplied === undefined ? {} : { resolvedApplied }),
     ...(options?.createConfig === true ? { createConfig: { desired } } : {}),
   });

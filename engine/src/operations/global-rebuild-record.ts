@@ -7,7 +7,7 @@ import { makeRouteAccumulator } from "../planner/route-identity.ts";
 import { composeGlobalRecordedPlan } from "./global-recorded-plan.ts";
 import { selectGlobalPlan } from "./global-selected-plan.ts";
 import { sharedResourceBindings } from "./global-sibling-conflicts.ts";
-import { ownedContainers } from "./stop-selection.ts";
+import { ownedContainers } from "./owned-containers.ts";
 
 /**
  * Removes the containers and networks of an applied global plan and keeps its named volumes. A failed
