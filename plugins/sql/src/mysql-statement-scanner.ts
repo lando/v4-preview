@@ -577,14 +577,17 @@ export const makeStatementScanner = (
 
     while (index < data.length) {
       if (atStart) {
-        // The client skips a UTF-8 byte order mark.
+        // The client skips one UTF-8 byte order mark.
         const marked = matches(data, index, Uint8Array.of(0xef, 0xbb, 0xbf), final);
         if (marked === undefined) return wait(index);
-        const line = marked ? undefined : commentLine(data, index, final);
-        if (!marked && line === undefined) return wait(index);
+        const start = marked ? index + 3 : index;
+        if (start === data.length && !final) return wait(index);
+        const line = commentLine(data, start, final);
+        if (line === undefined) return wait(index);
         atStart = false;
-        if (marked) index += 3;
-        else if (line !== undefined && handler.dropFirstLine(line)) {
+        index = start;
+        if (handler.dropFirstLine(line)) {
+          send(index);
           index += line.length;
           from = index;
           statementStart = consumed + index;

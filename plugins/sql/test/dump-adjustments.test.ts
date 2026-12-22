@@ -451,6 +451,21 @@ describe("where reading stops", () => {
     }
   });
 
+  test("the sandbox line goes after one byte order mark, as Windows editors write it", () => {
+    for (const line of [SANDBOX, SANDBOX_M])
+      for (const chunks of ["one", "bytes"] as const) {
+        expect(load(`\ufeff${line}\r\nSELECT 1;\n`, MYSQL_8_4, chunks)).toMatchObject({
+          text: "\ufeffSELECT 1;\n",
+          adjustments: [{ kind: "sandbox-line", count: 1 }],
+        });
+        // The client skips only one.
+        const twice = `\ufeff\ufeff${line}\nSELECT 1;\n`;
+        expect(load(twice, MYSQL_8_4, chunks)).toMatchObject({ text: twice, adjustments: [] });
+      }
+    for (const chunks of ["one", "bytes"] as const)
+      expect(load("\ufeff", MYSQL_8_4, chunks).text).toBe("\ufeff");
+  });
+
   test("goes on after a MariaDB package", () => {
     const body = (head: string) =>
       `DELIMITER ;;\nCREATE ${head}PACKAGE "p" AS PROCEDURE r(); END ;;\n` +
