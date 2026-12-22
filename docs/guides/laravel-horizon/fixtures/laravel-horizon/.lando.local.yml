@@ -1,0 +1,16 @@
+services:
+  appserver:
+    environment:
+      APP_URL: "{{ services.appserver.url }}"
+    build:
+      artifact:
+        - run: a2enmod rewrite
+          user: root
+  worker:
+    environment:
+      APP_URL: "{{ services.appserver.url }}"
+    depends_on:
+      database:
+        condition: service_healthy
+      cache:
+        condition: service_healthy

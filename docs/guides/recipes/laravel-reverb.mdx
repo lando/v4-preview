@@ -27,7 +27,13 @@ services:
       APP_URL: "{{ services.appserver.url }}"
 ```
 
-The worker's own settings come from the `worker` option's entries in the `variants:` list at the end of the file, and those win over plain keys under `services:`. So change its `command` and `depends_on` in a new entry at the end of that list. `!override` replaces the recipe's `depends_on` instead of adding to it:
+Change the command in the generated worker variant, then add the remaining settings at the end of `variants:`:
+
+```sh
+lando app:config:set services.worker.command "php artisan queue:listen"
+```
+
+`!override` replaces the recipe's `depends_on` instead of adding to it:
 
 ```yaml
 variants:
@@ -35,7 +41,6 @@ variants:
     config:
       services:
         worker:
-          command: php artisan queue:listen
           environment:
             APP_URL: "{{ services.appserver.url }}"
           depends_on: !override
@@ -270,8 +275,16 @@ lando destroy --keep-data
 
 <Guide>
   <Scenario id="reader-path" render>
-    <Step name="scaffold">
-      <UseFixture name="laravel-reverb" />
+    <Hidden reason="The reader already ran init and added the service settings above">
+      <Step name="scaffold">
+        <UseFixture name="laravel-reverb" />
+        <Run command="lando init . --recipe laravel --name=laravel-reverb --yes --answer=worker=true" />
+        <Verify command="lando app:config --jq .result.landofile.services.worker.command" expect={{ stdout: "php artisan queue:work\n" }} />
+      </Step>
+    </Hidden>
+    <Step name="set-commands">
+      <Run command={`lando app:config:set services.worker.command "php artisan queue:listen"`} />
+      <Run command={`lando app:config:set services.reverb.command 'php artisan reverb:start --host=0.0.0.0 --port={{ service.port }}'`} />
     </Step>
     <Step name="check-config">
       <Run command="lando app:config:lint --format=json" />
@@ -280,7 +293,7 @@ lando destroy --keep-data
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"port\":\\s*8080" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"hostname\":\\s*\"ws\\." } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"path\":\\s*\"/up\"" } }} />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"command\":\\s*\"php artisan queue:listen\"" } }} />
+      <Verify command="lando app:config --jq .result.landofile.services.worker.command" expect={{ stdout: "php artisan queue:listen\n" }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"condition\":\\s*\"service_healthy\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"VITE_REVERB_HOST\":\\s*\"\\{\\{ services\\.reverb\\.hostname \\}\\}\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"VITE_REVERB_PORT\":\\s*\"\\{\\{ services\\.reverb\\.publicPort \\}\\}\"" } }} />
@@ -299,7 +312,9 @@ lando destroy --keep-data
   <Scenario id="runtime-reverb-url" layer="e2e" timeout={900000} render={false} reason="Check that the Node container receives the published Reverb host, port, and scheme, and that the built Echo bundle uses them instead of the .env values">
     <Step name="install-reverb">
       <UseFixture name="laravel-reverb" />
-      <Run command="lando app:config:unset services.reverb.command" />
+      <Run command="lando init . --recipe laravel --name=laravel-reverb --yes --answer=worker=true" />
+      <Run command={`lando app:config:set services.worker.command "php artisan queue:listen"`} />
+      <Verify command="lando app:config --jq .result.landofile.services.worker.command" expect={{ stdout: "php artisan queue:listen\n" }} />
       <Run command={`lando create-project laravel/laravel "^13"`} />
       <Run command="lando start --format=json" />
       <Verify command="lando exec appserver -- php artisan migrate:status" expect={{ stdout: { regex: "create_users_table[^\\n]*Ran" } }} />
@@ -309,6 +324,7 @@ lando destroy --keep-data
     </Step>
     <Step name="check-reverb-url">
       <Run command="lando start --format=json" />
+      <Verify command={`lando exec worker -- sh -c 'for f in /proc/[0-9]*/cmdline; do tr "\\000" " " < "$f"; echo; done | grep -x "php artisan queue:listen "'`} expect={{ stdout: { regex: "php artisan queue:listen" } }} />
       <Verify command="lando exec node -- printenv VITE_REVERB_HOST VITE_REVERB_PORT VITE_REVERB_SCHEME" expect={{ stdout: { regex: "^ws\\.laravel-reverb\\.lndo\\.site\\r?\\n[0-9]+\\r?\\nhttps\\s*$" } }} />
     </Step>
     <Step name="check-built-bundle">

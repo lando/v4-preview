@@ -1196,14 +1196,6 @@
       "digest": "1377a1cef0c66a2191c0294f6c3d77230d8cfaa80cef759146356f13a49e8188"
     },
     {
-      "fixture": "docs/guides/laravel-horizon/fixtures/laravel-horizon",
-      "digest": "e7a7d659117ee81d8310beee433097a97f02226bc980ad6965545b2647466230"
-    },
-    {
-      "fixture": "docs/guides/laravel-reverb/fixtures/laravel-reverb",
-      "digest": "148e46941d4ee975aecfe5824a3cdcca2e14107e380abc2d3c6071a5a4b77bce"
-    },
-    {
       "fixture": "docs/guides/laravel-testing/fixtures/phpunit-shadow",
       "digest": "de533fec6e8520993e62ebea0491b0053da22bcdd10326a2b4b88c05ce55a4f1"
     },
