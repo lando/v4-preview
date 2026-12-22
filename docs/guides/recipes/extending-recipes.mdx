@@ -244,7 +244,7 @@ The generated `.lando.yml` has `lamp`'s appserver, database, and tooling with th
 
 ## Find the recipe behind a validation error
 
-A child inherits its parent's declarations, so a validation error can come from the parent. Once every recipe in the chain reads as a recipe, Lando compiles them together, and each issue compilation reports carries a `source` that names the recipe declaring the failing option, config, or file. A parent that fails to read, such as one missing a required field, reports its fields without a `source`. Dropping `php` while `lamp`'s config still reads `{{ recipe.php }}` is an easy way to see this. Save this `recipe.yml` in a directory named `lamp-drop-php`:
+A child inherits its parent's declarations, so a validation error can come from the parent. Once every recipe in the chain reads as a recipe, Lando compiles them together, and each issue compilation reports carries a `source` that names the recipe declaring the failing option, config, or file. One run reports the independent mistakes of every recipe in the chain, parents first, so you don't fix the parent only to meet the child's error on the next run. A parent that fails to read, such as one missing a required field, reports its fields without a `source`. Dropping `php` while `lamp`'s config still reads `{{ recipe.php }}` is an easy way to see this. Save this `recipe.yml` in a directory named `lamp-drop-php`:
 
 ```yaml fixture="lamp-drop-php/recipe.yml"
 id: lamp-drop-php
