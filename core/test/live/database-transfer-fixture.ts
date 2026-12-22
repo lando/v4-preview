@@ -6,6 +6,11 @@ import { DestroyAppResult } from "@lando/sdk/schema";
 import { Effect, Schema } from "effect";
 import { decodeInfoCliEnvelope, runFixtureCli } from "./convergence-cli.ts";
 
+/**
+ * Only a hung CLI should reach this. It leaves room for a first image pull plus the two minutes
+ * Lando gives a cold database, so a failed start reports its own error instead of dying to SIGTERM.
+ */
+export const databaseCliTimeout = 300_000;
 export const databaseJourneyTimeout = 30 * 120_000 + 60_000;
 const cliEntry = resolve(import.meta.dir, "../../bin/lando.ts");
 
@@ -63,11 +68,12 @@ export const databaseTransferFixture = async (
     const binary = process.env.LANDO_SCENARIO_E2E_BINARY;
     const { BUN_BE_BUN: _bunBeBun, ...inherited } = process.env;
     const result = await Effect.runPromise(
-      runFixtureCli([...(binary === undefined ? [process.execPath, cliEntry] : [binary]), ...args], root, {
-        ...inherited,
-        ...options.env,
-        [`LANDO_SECRET_${secretId}`]: credential,
-      }),
+      runFixtureCli(
+        [...(binary === undefined ? [process.execPath, cliEntry] : [binary]), ...args],
+        root,
+        { ...inherited, ...options.env, [`LANDO_SECRET_${secretId}`]: credential },
+        databaseCliTimeout,
+      ),
     );
     const artifact = join(artifactRoot, `${name}-cli-${++invocation}.json`);
     await Bun.write(artifact, redact(JSON.stringify({ args, ...result })));
