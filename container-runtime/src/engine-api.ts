@@ -16,6 +16,7 @@ export type ProviderErrorContext = {
   readonly redactor?: Redactor;
   readonly redactorFor?: (tokens: {
     readonly authoritativeTokens: readonly string[];
+    readonly wholeTokenValues?: readonly string[];
   }) => Effect.Effect<Redactor>;
 };
 

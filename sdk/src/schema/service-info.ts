@@ -195,7 +195,10 @@ export const ServiceInfo = Schema.Struct({
   app: Schema.String.annotate({ description: "Application identifier." }),
   service: Schema.String.annotate({ description: "Service name within the application." }),
   api: Schema.Literal(4).annotate({ description: "Lando service API version." }),
-  type: Schema.String.annotate({ description: "Service type identifier." }),
+  type: Schema.String.annotate({
+    description:
+      "Service type identifier, or `unknown` for a container whose service no recorded start or current configuration describes.",
+  }),
   provider: Schema.String.annotate({ description: "Container runtime provider identifier." }),
   primary: Schema.Boolean.annotate({ description: "Whether this service is the app's primary service." }),
   status: ServiceState.annotate({ description: "Latest observed or supervised service state." }),

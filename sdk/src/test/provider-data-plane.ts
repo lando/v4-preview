@@ -28,6 +28,7 @@ import {
   type VolumeSnapshotRef,
   planDataId,
 } from "../schema/index.ts";
+import { isSecretEnvName } from "../secrets/index.ts";
 import type { AppSelector, ExecChunk, LogChunk, RuntimeProviderShape } from "../services/index.ts";
 import {
   CONTRACT_LONG_LINE,
@@ -566,6 +567,8 @@ export const makeTestRuntimeProvider = (options: TestProviderVolumesOptions = {}
   const testArtifactBytes = new Map<string, Uint8Array>();
   const testBuiltArtifacts = new Map<string, Readonly<Record<string, string>>>();
   let testArtifactImportCount = 0;
+  // Variable names whose values a reference supplied, as the real providers' creation label records.
+  const testSecretNames = new Map<string, ReadonlySet<string>>();
   const testAppliedEnvironments = new Map<string, ReadonlyMap<string, Readonly<Record<string, string>>>>();
 
   const provider: RuntimeProviderShape = {
@@ -632,6 +635,16 @@ export const makeTestRuntimeProvider = (options: TestProviderVolumesOptions = {}
           Effect.sync(() => {
             const resolved = new Map(environments);
             testAppliedEnvironments.set(plan.id, resolved);
+            for (const service of Object.values(plan.services)) {
+              testSecretNames.set(
+                `${plan.id}:${service.name}`,
+                new Set(
+                  Object.entries(service.environment).flatMap(([name, value]) =>
+                    typeof value !== "string" && value._tag !== "RouteText" ? [name] : [],
+                  ),
+                ),
+              );
+            }
             let changed = false;
             // Planned private file copies (file-mode binds and inline files) expose their bytes.
             for (const service of Object.values(plan.services)) {
@@ -673,6 +686,19 @@ export const makeTestRuntimeProvider = (options: TestProviderVolumesOptions = {}
         const observed = yield* containers.list({ app: target.app });
         const applied = testAppliedEnvironments.get(target.app);
         const values = new Set<string>();
+        if (target.containerId !== undefined) {
+          const service = observed.find(({ containerId }) => containerId === target.containerId)?.service;
+          if (service === undefined) return [];
+          const secretNames = testSecretNames.get(`${target.app}:${service}`);
+          for (const [name, value] of Object.entries(applied?.get(service) ?? {})) {
+            if (
+              value.length > 0 &&
+              (secretNames?.has(name) || (isSecretEnvName(name) && !target.knownLiterals?.has(value)))
+            )
+              values.add(value);
+          }
+          return [...values].map((value) => Redacted.make(value));
+        }
         for (const [service, keys] of Object.entries(names)) {
           if (!observed.some((container) => container.service === service)) continue;
           const environment = applied?.get(service);
@@ -767,6 +793,19 @@ export const makeTestRuntimeProvider = (options: TestProviderVolumesOptions = {}
         stream: "stdout",
         line,
       }));
+
+      if (target.containerId !== undefined)
+        return Stream.unwrap(
+          containers
+            .list({ app: target.app })
+            .pipe(
+              Effect.map((rows) =>
+                rows.some((row) => row.containerId === target.containerId)
+                  ? Stream.fromIterable(consoleChunks)
+                  : Stream.empty,
+              ),
+            ),
+        );
 
       const sources = options.sources ?? [];
       const followSources = sources.filter((source) => source.strategy === "follow");

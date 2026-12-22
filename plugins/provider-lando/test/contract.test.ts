@@ -387,7 +387,7 @@ const makeFakeApi = (
       if (request.path.includes("/logs?")) {
         const name = decodeURIComponent(
           request.path.slice("/containers/".length, request.path.indexOf("/logs?")),
-        );
+        ).replace(/-id$/u, "");
         if (!existing.has(name)) return missingContainerStream("lando", request, name);
         if (createsParkHolder(configs.get(name))) return Stream.empty;
         return Stream.fromIterable([

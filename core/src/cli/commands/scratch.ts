@@ -3,10 +3,14 @@ import {
   type LogsAppError,
   type LogsAppResult,
   followLogsForPlan,
+  followLogsForUnrecorded,
   logsForPlan,
+  logsForUnrecorded,
+  unreadableServiceError,
   validateSince,
 } from "@lando/engine/operations/logs";
 import { resolveScratchIsolation } from "@lando/engine/scratch-app/isolation-options";
+import { unrecordedScratchApp } from "@lando/engine/scratch-app/leftovers";
 import { emitOptionalStdout } from "@lando/renderer/output";
 import type {
   AppPlacementError,
@@ -15,6 +19,7 @@ import type {
   LandofileVersionConstraintError,
   NoProviderInstalledError,
   ScratchAppNotFoundError,
+  StateStoreError,
 } from "@lando/sdk/errors";
 import {
   type RouteUrlBindingError,
@@ -33,6 +38,7 @@ import type {
 } from "@lando/sdk/services";
 import {
   CommandStop,
+  type PathsService,
   RuntimeProviderRegistry,
   ScratchAppService,
   ScratchPublishedRoute,
@@ -676,8 +682,9 @@ export type ScratchLogsError =
   | LogsAppError
   | AppResolveError
   | ProviderError
-  | NoProviderInstalledError;
-type ScratchLogsServices = ScratchAppService | RuntimeProviderRegistry;
+  | NoProviderInstalledError
+  | StateStoreError;
+type ScratchLogsServices = PathsService | ScratchAppService | RuntimeProviderRegistry;
 
 /**
  * Resolves applied log evidence exactly, never the acquisition plan cache: the scratch registry
@@ -703,16 +710,27 @@ const scratchAppliedPlan = Effect.fnUntraced(function* (id: string) {
   };
 });
 
+/** Neither a plan nor a container exists, so there is nothing to read and no service to name. */
+const emptyScratchLogs = Effect.fnUntraced(function* (
+  handle: ScratchHandle,
+  options: ScratchLogsOptions,
+): Effect.fn.Return<LogsAppResult, LogsAppError> {
+  yield* validateSince(options.since);
+  const requested = options.services?.[0];
+  if (requested !== undefined) return yield* Effect.fail(unreadableServiceError(requested, []));
+  return { app: handle.id, lines: [] };
+});
+
 export const scratchLogs = Effect.fn("Scratch.logs")(function* (
   id: string,
   options: ScratchLogsOptions = {},
 ): Effect.fn.Return<LogsAppResult, ScratchLogsError, ScratchLogsServices> {
   const { handle, plan } = yield* scratchAppliedPlan(id);
-  if (plan === undefined) {
-    yield* validateSince(options.since);
-    return { app: handle.id, lines: [] };
-  }
-  return yield* logsForPlan(plan, options);
+  if (plan !== undefined) return yield* logsForPlan(plan, options);
+  const unrecorded = yield* unrecordedScratchApp(handle);
+  return yield* unrecorded === undefined
+    ? emptyScratchLogs(handle, options)
+    : logsForUnrecorded(unrecorded, options);
 });
 
 export const followScratchLogs = Effect.fn("Scratch.followLogs")(function* (
@@ -720,11 +738,11 @@ export const followScratchLogs = Effect.fn("Scratch.followLogs")(function* (
   options: FollowLogsAppOptions = {},
 ): Effect.fn.Return<LogsAppResult, ScratchLogsError, ScratchLogsServices> {
   const { handle, plan } = yield* scratchAppliedPlan(id);
-  if (plan === undefined) {
-    yield* validateSince(options.since);
-    return { app: handle.id, lines: [] };
-  }
-  return yield* followLogsForPlan(plan, options);
+  if (plan !== undefined) return yield* followLogsForPlan(plan, options);
+  const unrecorded = yield* unrecordedScratchApp(handle);
+  return yield* unrecorded === undefined
+    ? emptyScratchLogs(handle, options)
+    : followLogsForUnrecorded(unrecorded, options);
 });
 
 export const renderScratchLogsResult = renderLogsAppResult;

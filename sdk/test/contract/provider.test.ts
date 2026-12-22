@@ -277,6 +277,19 @@ describe("RuntimeProvider contract", () => {
     );
   });
 
+  test("rejects an environment reader that cannot say what secrets one container carries", async () => {
+    const provider = {
+      ...TestRuntimeProvider,
+      readAppEnvironment: (target, names) =>
+        TestRuntimeProvider.readAppEnvironment({ app: target.app }, names),
+    } satisfies typeof TestRuntimeProvider;
+
+    await expectContractFailure(
+      provider,
+      "readAppEnvironment returns exactly the named container's secret values",
+    );
+  });
+
   test("rejects compose knob support when composeSpec is not native", async () => {
     const provider = {
       ...TestRuntimeProvider,
