@@ -167,18 +167,15 @@ const inspectWithSources = Effect.fn("Recipes.inspectWithSources")(function* (
   };
   const preparation = yield* prepareRecipeInit({ ...request, answers: {} });
   const prepared = preparation.status === "ready" ? preparation : undefined;
-  const [conflict, ...otherConflicts] = prepared?.conflicts ?? [];
+  const [conflict, ...otherConflicts] = preparation.conflicts;
   const readiness: typeof RecipeReadiness.Type = {
     initializable: true,
     historyEligible: compiled.historyEligible,
+    missingAnswers: preparation.status === "requires-input" ? preparation.missing : [],
     ...(prepared === undefined ? {} : { preview: prepared.preview }),
     ...(conflict === undefined
-      ? {
-          readiness: prepared === undefined ? "requires-input" : "ready",
-          conflicts: [],
-          missingAnswers: preparation.status === "requires-input" ? preparation.missing : [],
-        }
-      : { readiness: "conflict", conflicts: [conflict, ...otherConflicts], missingAnswers: [] }),
+      ? { readiness: prepared === undefined ? "requires-input" : "ready", conflicts: [] }
+      : { readiness: "conflict", conflicts: [conflict, ...otherConflicts] }),
   };
   return { manifest: compiled.manifest, source: resolved.source, readiness, request, resolution, prepared };
 });

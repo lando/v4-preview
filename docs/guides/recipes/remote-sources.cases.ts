@@ -82,4 +82,39 @@ export const cases: readonly GuideCase[] = [
         }
       }),
   },
+  {
+    id: "describe-conflict-before-answers",
+    reason: "A recipe that still needs answers names an existing Landofile before anyone supplies them.",
+    tags: ["recipes"],
+    layer: "scenario",
+    run: (context) =>
+      Effect.gen(function* () {
+        const source = join(context.testDir, "asks");
+        yield* Effect.promise(async () => {
+          await mkdir(source);
+          await writeFile(
+            join(source, "recipe.yml"),
+            "id: asks\ntitle: Asks\ndescription: Asks first\nversion: 1.0.0\noptions:\n  docroot:\n    type:\n      kind: string\n    prompt:\n      message: Docroot\nconfig:\n  runtime: 4\n",
+          );
+        });
+        const query = [
+          "--format=json",
+          "--jq",
+          "[.result.readiness, .result.conflicts, .result.missingAnswers]",
+        ];
+        const asks = yield* context.runCli(["recipes:describe", "./asks", ...query]);
+        expect(asks.exitCode, asks.stdout + asks.stderr).toBe(0);
+        expect(JSON.parse(asks.stdout)).toEqual(["requires-input", [], ["docroot"]]);
+
+        yield* Effect.promise(() => writeFile(join(context.testDir, ".lando.yml"), "name: incumbent\n"));
+        for (const command of [
+          ["recipes:describe", "./asks"],
+          ["meta:recipes:validate", "./asks"],
+        ]) {
+          const blocked = yield* context.runCli([...command, ...query]);
+          expect(blocked.exitCode, blocked.stdout + blocked.stderr).toBe(0);
+          expect(JSON.parse(blocked.stdout)).toEqual(["conflict", [".lando.yml"], ["docroot"]]);
+        }
+      }),
+  },
 ];
