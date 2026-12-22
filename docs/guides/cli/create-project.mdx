@@ -10,10 +10,10 @@ tags: [docs, cli, template, git]
 
 `lando create` writes files from a bundled template, a local directory or a [Git template](#preview-a-git-template) into a new or empty directory. You can preview any of them without approval. Writing files from Git requires approval: you can approve one run, apply an exact previewed plan, or save trust for a source revision and reuse it for new projects.
 
-Run `lando create` without a template in a terminal to choose a bundled or reviewed Git template; Lando then asks for a new or empty folder. If you choose a reviewed Git template, Lando prints a bounded summary of the planned files and asks you to choose **Cancel** (the default), **Approve once**, or **Approve and trust this revision**.
+Run `lando create` without a template in a terminal to choose a bundled or reviewed Git template; Lando then asks for a new or empty folder. If you choose a reviewed Git template that you haven't already trusted, Lando prints a bounded summary of the planned files and asks you to choose **Cancel** (the default), **Approve once**, or **Approve and trust this revision**.
 In a script, run `lando templates` to list available template IDs and pass one to `lando create`.
 In this release, Lando looks for a bare ID among bundled templates first, then among reviewed Git templates. Support for templates contributed by installed plugins is deferred.
-Use `index:static-site` to select the reviewed static website starter explicitly. If a bundled template shadows an index name, `lando templates` shows the qualified index name.
+Use `index:static-site` to select the reviewed static website starter explicitly. If a bundled template shadows an index name, `lando templates` and the terminal picker still show the reviewed template, under its qualified `index:<name>` ID.
 The `--index-url` flag takes precedence over `sources.indexUrl` in global user configuration. Both accept credential-free HTTPS URLs.
 For example, `lando create index:static-site my-site --dry-run` previews its files. Add `--yes` in a separate invocation for one-time approval, `--trust` to save trust for the exact source revision, or pass the digest from `--dry-run` to `--approve` to apply that exact plan.
 Approve once writes the files without saving approval. Approve and trust this revision saves the source revision for new projects at any destination. Use `lando templates:trust` to list saved approvals and `lando templates:trust --revoke <id>` to revoke one. Approvals saved by earlier releases are ignored.

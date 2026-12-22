@@ -67,19 +67,24 @@ const templateCatalog = Effect.fnUntraced(function* (indexUrl: string | undefine
   const indexed = yield* loadReviewedIndex(indexUrl, { optionalDefault: true });
   const claimed = new Set(bundled.map(({ id }) => id));
   const templates = bundled.map(({ id, title }) => ({ id, title, locator: id }));
-  const shadowed: string[] = [];
+  const shadowed: { id: string; title: string; shadowedBy: string }[] = [];
   for (const { kind, name, summary, locator } of indexed?.entries ?? []) {
     if (kind !== "template" || locator.kind !== "git") continue;
-    if (claimed.has(name)) shadowed.push(name);
-    else templates.push({ id: name, title: summary, locator: `index:${name}` });
+    const qualified = `index:${name}`;
+    if (claimed.has(name)) shadowed.push({ id: qualified, title: summary, shadowedBy: name });
+    else templates.push({ id: name, title: summary, locator: qualified });
   }
   return { templates, shadowed };
 });
 
 const List = Schema.Struct({
   templates: Schema.Array(Schema.Struct({ id: Schema.String, title: Schema.String })),
-  shadowed: Schema.optionalKey(Schema.Array(Schema.String)),
+  shadowed: Schema.optionalKey(
+    Schema.Array(Schema.Struct({ id: Schema.String, title: Schema.String, shadowedBy: Schema.String })),
+  ),
 });
+const shadowNotice = ({ id, shadowedBy }: { readonly id: string; readonly shadowedBy: string }) =>
+  escapeDiagnosticText(`${id} is shadowed by bundled template ${shadowedBy}. Use ${id} to select it.`);
 export const listSpec: LandoCommandSpec<typeof List.Type> = {
   ...builtInMeta("meta:templates:list"),
   resultSchema: List,
@@ -107,14 +112,7 @@ export const listSpec: LandoCommandSpec<typeof List.Type> = {
           : {
               sections: [
                 uiSection("shadowed", [
-                  uiList(
-                    shadowed.map((id) => ({
-                      text: escapeDiagnosticText(
-                        `index:${id} is shadowed by bundled template ${id}. Use index:${id} to select it.`,
-                      ),
-                      tone: "warn" as const,
-                    })),
-                  ),
+                  uiList(shadowed.map((claim) => ({ text: shadowNotice(claim), tone: "warn" as const }))),
                 ]),
               ],
             }),
@@ -122,13 +120,9 @@ export const listSpec: LandoCommandSpec<typeof List.Type> = {
       }),
       () =>
         [
-          ...templates.map(({ id, title }) => `${id}  ${title}`),
-          ...shadowed.map(
-            (id) => `index:${id} is shadowed by bundled template ${id}. Use index:${id} to select it.`,
-          ),
-        ]
-          .map(escapeDiagnosticText)
-          .join("\n"),
+          ...templates.map(({ id, title }) => escapeDiagnosticText(`${id}  ${title}`)),
+          ...shadowed.map(shadowNotice),
+        ].join("\n"),
     ),
 };
 
@@ -196,15 +190,22 @@ const missingTemplate = () =>
 const pickTemplate = Effect.fnUntraced(function* (indexUrl: string | undefined) {
   const interaction = yield* InteractionService;
   if (!(yield* interaction.isInteractive)) return yield* missingTemplate();
-  const { templates } = yield* templateCatalog(indexUrl);
+  const { templates, shadowed } = yield* templateCatalog(indexUrl);
   if (templates.length === 0) return yield* missingTemplate();
   return yield* interaction.select({
     name: "template",
     message: "Pick a template",
-    choices: templates.map(({ id, title, locator }) => ({
-      value: locator,
-      label: escapeDiagnosticText(`${title} (${id})`),
-    })),
+    choices: [
+      ...templates.map(({ id, title, locator }) => ({
+        value: locator,
+        label: escapeDiagnosticText(`${title} (${id})`),
+      })),
+      // The qualified ID leads so a long summary cannot push the source off a narrow terminal.
+      ...shadowed.map(({ id, title }) => ({
+        value: id,
+        label: escapeDiagnosticText(`${id} (${title})`),
+      })),
+    ],
   });
 });
 
