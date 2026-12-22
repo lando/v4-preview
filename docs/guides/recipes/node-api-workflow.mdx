@@ -187,6 +187,8 @@ lando psql -c 'SELECT 1'
 
 ## Pick Fastify, or skip Postgres with Hono
 
+These are init answers, and you can change them later: set `framework` or `database` under `recipe.options` in `.lando.yml` and run `lando restart` ([Change recipe options after init](./recipe-options.mdx)).
+
 Fastify keeps the default Postgres service and sets `API_FRAMEWORK=fastify` on `api` (still port `3000`):
 
 ```sh

@@ -59,7 +59,7 @@ Open the URL `lando info` prints. Build when you are ready:
 lando npm run build
 ```
 
-Prefer Node 22, adapter `auto`, and Postgres at init?
+Prefer Node 22, adapter `auto`, and Postgres? Pass the answers at init, or set them under `recipe.options` in `.lando.yml` later and restart ([Change recipe options after init](./recipe-options.mdx)):
 
 ```sh
 lando init --recipe sveltekit --name=sveltekit-pg --yes \

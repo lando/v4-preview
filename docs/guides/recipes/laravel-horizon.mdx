@@ -18,20 +18,12 @@ lando init --recipe laravel --name=horizon-demo --yes --answer=worker=true
 cd horizon-demo
 ```
 
-`--answer=worker=true` adds a `worker` service that mounts the same project directory as `appserver`, `vendor` included. Before the first start, merge these changes into their existing blocks in `.lando.yml`:
+`--answer=worker=true` adds a `worker` service that mounts the same project directory as `appserver`, `vendor` included. In an app you already initialized, set `recipe.options.worker` to `true` instead, as [Change recipe options after init](./recipe-options.mdx) shows.
+
+Before the first start, make two edits to `.lando.yml`. Under `services:`, add these keys to the existing `appserver` service:
 
 ```yaml
 services:
-  worker:
-    command: "php artisan horizon"
-    restart: unless-stopped
-    environment:
-      APP_URL: "{{ services.appserver.url }}"
-    depends_on:
-      database:
-        condition: service_healthy
-      cache:
-        condition: service_healthy
   appserver:
     environment:
       APP_URL: "{{ services.appserver.url }}"
@@ -41,7 +33,25 @@ services:
           user: root
 ```
 
-Keep any `environment` keys those services already have. `{{ services.appserver.url }}` is the URL the router publishes for `appserver`, the same one `lando info` prints, port included when the router isn't on 443. Lando fills it in when it creates the container, so `APP_URL` never needs editing by hand.
+The worker's own settings come from the `worker` option's entries in the `variants:` list at the end of the file, and those win over plain keys under `services:`. So add the Horizon settings as a new entry at the end of that list:
+
+```yaml
+variants:
+  - when: "{{ recipe.worker }}"
+    config:
+      services:
+        worker:
+          command: "php artisan horizon"
+          environment:
+            APP_URL: "{{ services.appserver.url }}"
+          depends_on:
+            database:
+              condition: service_healthy
+            cache:
+              condition: service_healthy
+```
+
+Entries apply in order, so this one replaces the recipe's `queue:work` command and keeps the worker's `restart: unless-stopped`. Keep any `environment` keys those services already have. `{{ services.appserver.url }}` is the URL the router publishes for `appserver`, the same one `lando info` prints, port included when the router isn't on 443. Lando fills it in when it creates the container, so `APP_URL` never needs editing by hand.
 
 Horizon supervises its own queue workers; don't run a second `queue:work` process. When `lando stop` signals Horizon, Horizon can finish in-flight jobs within the [stop grace period](../services/stop-cleanly.mdx#set-the-signal-and-grace-period). `unless-stopped` restarts it after `horizon:terminate`, and the health gates wait for Redis and MariaDB on cold starts. Apache needs `mod_rewrite` for Laravel's front controller, including `/horizon`.
 

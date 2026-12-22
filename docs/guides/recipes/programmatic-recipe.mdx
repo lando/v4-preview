@@ -140,7 +140,7 @@ When Lando doesn't evaluate the file, the command fails with `RecipeTrustRequire
 
 ## Typed options and variants
 
-Options and variants take the same shape as in YAML. Declare each option once with a closed `type`, an optional `default`, and an optional `prompt`; put conditional config under `variants` with a `when` expression over `recipe`:
+Options and variants take the same shape as in YAML. Declare each option once with a closed `type`, an optional `default`, and an optional `prompt`; put conditional config under `variants` with a `when` expression over `recipe`. Init writes the variants into the app's Landofile, so users can change an answer later and restart; [Know when each condition is decided](./remote-sources.mdx#know-when-each-condition-is-decided) has the rules for `when`:
 
 ```ts
 import { defineRecipe } from "@lando/sdk/schema";

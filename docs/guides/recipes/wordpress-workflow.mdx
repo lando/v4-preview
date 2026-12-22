@@ -81,7 +81,7 @@ The appserver sets `uploadDirs: [wp-content/uploads]` to keep PHP out of uploade
 | `cache` (optional) | `type: redis` with `--answer=redis=true` |
 | Tooling | `lando wp`, `lando wp-config`, `lando wp-install`, `lando wp-replace-url`, `lando composer`, and `lando create-project` on `appserver`, `lando mariadb` from `database`, `lando redis-cli` when `cache` exists |
 
-Routes use `{{ app.name }}.{{ proxy.defaultDomain }}` on HTTP and HTTPS. Pass `--answer=php=8.2` when you want PHP 8.2 instead.
+Routes use `{{ app.name }}.{{ proxy.defaultDomain }}` on HTTP and HTTPS. Pass `--answer=php=8.2` when you want PHP 8.2 instead. To change an answer after init, set it under `recipe.options` in `.lando.yml` and run `lando restart`; see [Change recipe options after init](./recipe-options.mdx).
 
 ## Connect WordPress to MariaDB
 
@@ -95,7 +95,7 @@ Routes use `{{ app.name }}.{{ proxy.defaultDomain }}` on HTTP and HTTPS. Pass `-
 
 `lando wp-config` writes these values to `wp-config.php`. If you write that file yourself, use host `database`, not `127.0.0.1` or `localhost`. Root password is generated. `lando info` redacts it, and the `database` container holds it as `MARIADB_ROOT_PASSWORD` when you need it.
 
-Add Redis at init with `--answer=redis=true`. That adds a `cache` service on `redis`. Wire an object cache plugin to host `cache` on port `6379` when you want it. Add `pecl install redis` and `docker-php-ext-enable redis` as root artifact steps if your object cache plugin needs the extension.
+Add Redis at init with `--answer=redis=true`, or later by setting `recipe.options.redis` to `true` in `.lando.yml` and running `lando restart` ([Change recipe options after init](./recipe-options.mdx)). That adds a `cache` service on `redis`. Wire an object cache plugin to host `cache` on port `6379` when you want it. Add `pecl install redis` and `docker-php-ext-enable redis` as root artifact steps if your object cache plugin needs the extension.
 
 ## Import a database
 

@@ -1,0 +1,208 @@
+---
+id: recipe-options
+provider: test
+timeout: 90000
+tags: [docs, recipes, landofile, options, variants]
+---
+
+# Change recipe options after init
+
+The answers you give `lando init` aren't final. Lando records them under `recipe.options` in `.lando.yml`. Change one, restart, and you get the same app a fresh init with that answer would give you.
+
+Run the commands on this page from the app directory on your host.
+
+## Change an option and restart
+
+This example starts from `lando init --recipe astro --name=my-astro --yes`, which has no database. Add PostgreSQL:
+
+```sh
+lando app:config:set recipe.options.database postgres
+lando restart
+lando info
+```
+
+`lando info` now lists a `database` service next to `web`. `lando start` applies the change too.
+
+You can edit `.lando.yml` instead of running `app:config:set`. Where an option has a fixed list of choices, init writes them beside it:
+
+```yaml
+recipe:
+  id: astro
+  options:
+    database: postgres # none, postgres or mariadb
+    node: lts # lts or "22"
+```
+
+Leave the rest of the `recipe:` block as it is. For an option that is `true` or `false`, tell `app:config:set` the type, or it writes the word as text:
+
+```sh
+lando app:config:set recipe.options.testing true --type boolean
+```
+
+<Guide>
+  <Scenario id="change-an-option" render>
+    <Step name="init">
+      <Variable name="appName" value="recipe-options" display="my-astro" />
+      <Run command="lando init . --recipe astro --name={{appName}} --yes" />
+      <Verify file=".lando.yml" expect={{ regex: "database: none # none, postgres or mariadb\\n" }} />
+      <Verify command="lando app:config --format=json --jq '.result.landofile.services | keys'" expect={{ stdout: "[\"web\"]\n" }} />
+    </Step>
+    <Step name="add-postgres">
+      <Run command="lando app:config:set recipe.options.database postgres" />
+      <Verify file=".lando.yml" expect={{ regex: "database: postgres # none, postgres or mariadb\\n" }} />
+      <Verify command="lando app:config --format=json --jq '.result.landofile.services | [.database.type, .web.depends_on]'" expect={{ stdout: "[\"postgres\",[\"database\"]]\n" }} />
+    </Step>
+    <Hidden reason="The same answer at init resolves to the same services">
+      <Step name="matches-a-fresh-init">
+        <Run command="lando init --recipe astro --name=fresh-postgres --yes --answer=database=postgres" />
+        <Verify file="fresh-postgres/.lando.yml" expect={{ regex: "database: postgres # none, postgres or mariadb\\n" }} />
+      </Step>
+    </Hidden>
+  </Scenario>
+
+## Know what a restart changes
+
+Lando compares the new configuration with the running app and applies the difference:
+
+- An option that adds a service starts its container. `lando info` and the app's URLs update on the same restart.
+- Turning that option off removes the container and keeps the service's named volume. Turn it on again and the old data is back.
+- An option that feeds one value, such as `php`, recreates the service that reads it.
+
+The `database` option sets the `database` service's type, so changing it follows the rules for that service. Lando never converts data from one engine or version to another. Before you switch engines, read [Switch the database engine](../services/switching-databases.mdx). Before you change versions, read "Change versions" for [MariaDB](../services/mariadb.mdx#change-versions), [MySQL](../services/mysql.mdx#change-versions), or [PostgreSQL](../services/postgres.mdx#change-versions).
+
+Options change the Landofile, not your project. Files a recipe wrote into your project at init stay as they are, and so do your dependencies and your application's own settings. When an option needs a step inside the app, such as a Composer package or a database migration, the recipe's guide names it.
+
+  <Scenario id="toggle-a-service" layer="e2e" timeout={600000} render={false} reason="Turn a database option on, off, and on again and check the container, the service list, and the kept data">
+    <Step name="start-without-a-database">
+      <Run command="lando init . --recipe astro --name=recipe-options-live --yes" />
+      <Run command="lando start" />
+      <Verify command="lando info --format=json" expect={{ stdout: { not: { regex: "\"service\":\\s*\"database\"" } } }} />
+    </Step>
+    <Step name="turn-on-with-start">
+      <Run command="lando app:config:set recipe.options.database postgres" />
+      <Run command="lando start" />
+      <Verify command="lando info --format=json" expect={{ stdout: { regex: "\"service\":\\s*\"database\"" } }} />
+      <Run command="lando psql -c 'CREATE TABLE kept (id int); INSERT INTO kept VALUES (42);'" />
+    </Step>
+    <Step name="turn-off">
+      <Run command="lando app:config:set recipe.options.database none" />
+      <Run command="lando restart" />
+      <Verify command="lando info --format=json" expect={{ stdout: { not: { regex: "\"service\":\\s*\"database\"" } } }} />
+    </Step>
+    <Step name="turn-on-again">
+      <Run command="lando app:config:set recipe.options.database postgres" />
+      <Run command="lando restart" />
+      <Verify command="lando psql -At -c 'SELECT id FROM kept;'" expect={{ stdout: { regex: "^42\\s*$" } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
+    </Step>
+  </Scenario>
+
+## Keep an option on your machine only
+
+`.lando.yml` is shared with your team. To change an option only for yourself, put it in `.lando.local.yml` beside it. Each file under `recipe.options` needs only the options you change. This turns on the Drupal recipe's test setup for you alone:
+
+```yaml
+recipe:
+  options:
+    testing: true
+```
+
+Restart to apply it. Keep `.lando.local.yml` out of Git; [`lando app:config:lint`](../landofile/config-lint.mdx) warns when it isn't ignored.
+
+## Read the variants block
+
+Below `services:` and `tooling:`, the generated `.lando.yml` ends with a `variants:` list. Each entry holds the settings one option adds and the condition that switches them on. This entry is from the Drupal recipe, shortened:
+
+```yaml
+variants:
+  - when: "{{ recipe.testing }}"
+    config:
+      services:
+        chrome:
+          image: selenium/standalone-chromium:155.0-20261010
+          shm_size: 2gb
+          type: compose
+```
+
+`when` reads your options as `recipe.<option>`. Lando evaluates it each time it loads the Landofile, which is why an edit to `recipe.options` takes effect on the next start. An entry with no `when` always applies. Init writes one where a recipe sets the same value in more than one place, to keep the recipe's order.
+
+To see every place an option is used, conditions included, run:
+
+```sh
+lando app:config:explain
+```
+
+[See which Landofile values your recipe still manages](../landofile/config-explain.mdx) covers that report. [Your Landofile](../landofile/your-landofile.mdx) covers writing `variants:` entries of your own.
+
+## Override something an option sets
+
+Lando applies the matching `variants:` entries on top of the other keys in the same file. A plain key in `.lando.yml` loses to a matching entry that sets the same key. To change a value an option sets, such as the `chrome` service's shared memory, pick one of these:
+
+- For everyone, edit the value inside that `variants:` entry in `.lando.yml`, or add an entry of your own at the end of the list. Entries apply in order, so a later one wins. Give it the same `when` so your settings follow the option.
+- For yourself, set it in `.lando.local.yml`, which is applied after `.lando.yml`.
+
+A local setting for a service that only an option adds has nothing to attach to once the option is off, and lint reports it. Put it under the same condition:
+
+```yaml
+variants:
+  - when: "{{ recipe.testing }}"
+    config:
+      services:
+        chrome:
+          shm_size: 3gb
+```
+
+  <Scenario id="override-a-variant" render={false} reason="Check boolean options, local options, variant precedence, and where explain reports an option">
+    <Step name="turn-on-a-boolean-option">
+      <Run command="lando init . --recipe drupal --name=recipe-options-drupal --yes" />
+      <Run command="lando app:config:set recipe.options.testing true --type boolean" />
+      <Verify file=".lando.yml" expect={{ regex: "testing: true # true or false\\n" }} />
+      <Verify command="lando app:config --format=json --jq '.result.landofile | [.services.chrome.shm_size, .tooling.phpunit.user]'" expect={{ stdout: "[2147483648,\"www-data\"]\n" }} />
+    </Step>
+    <Step name="plain-key-loses-to-the-variant">
+      <Run command="lando app:config:set services.chrome.shm_size 1gb" />
+      <Verify command="lando app:config --format=json --jq '.result.landofile.services.chrome.shm_size'" expect={{ stdout: "2147483648\n" }} />
+      <Run command="lando app:config:unset services.chrome" />
+    </Step>
+    <Step name="edit-inside-the-variant">
+      <Verify command={`lando app:config:explain --format=json --jq '.result.options[] | select(.name == "testing") | [.references[].path]'`} expect={{ stdout: "[\"services.appserver.build.app[0].run\",\"variants[3].when\"]\n" }} />
+      <Run command="lando app:config:set 'variants[3].config.services.chrome.shm_size' 1gb" />
+      <Verify command="lando app:config --format=json --jq '.result.landofile.services.chrome.shm_size'" expect={{ stdout: "1073741824\n" }} />
+    </Step>
+    <Step name="local-layer-wins">
+      <Run command={`lando bun -e 'await Bun.write(".lando.local.yml", "variants:\\n  - when: \\"{{ recipe.testing }}\\"\\n    config:\\n      services:\\n        chrome:\\n          shm_size: 3gb\\n")'`} />
+      <Verify command="lando app:config --format=json --jq '.result.landofile.services.chrome.shm_size'" expect={{ stdout: "3221225472\n" }} />
+    </Step>
+    <Step name="local-override-follows-the-option">
+      <Run command="lando app:config:set recipe.options.testing false --type boolean" />
+      <Verify command="lando app:config --format=json --jq '.result.landofile.services | keys'" expect={{ stdout: "[\"appserver\",\"database\"]\n" }} />
+      <Verify command="lando app:config:lint --format=json --jq '.result.valid'" expect={{ stdout: "true\n" }} />
+    </Step>
+    <Step name="local-option-turns-it-on">
+      <Run command={`lando bun -e 'await Bun.write(".lando.local.yml", "recipe:\\n  options:\\n    testing: true\\n    webserver: nginx\\n")'`} />
+      <Verify file=".lando.yml" expect={{ regex: "testing: false # true or false\\n" }} />
+      <Verify command={`lando app:config --format=json --jq '.result.landofile.services | [has("chrome"), .edge.type, .appserver.via]'`} expect={{ stdout: "[true,\"nginx\",\"fpm\"]\n" }} />
+    </Step>
+    <Step name="unconditioned-local-setting-is-reported">
+      <Run command={`lando bun -e 'await Bun.write(".lando.local.yml", "services:\\n  chrome:\\n    shm_size: 3gb\\n")'`} />
+      <Verify command={`lando app:config:lint --format=json --jq '.result.violations[] | [.rule, (.path | join("."))]'`} expectExit={1} expect={{ stdout: "[\"landofile.service\",\"services.chrome\"]\n" }} />
+    </Step>
+  </Scenario>
+</Guide>
+
+## Check whether your options are live
+
+Open `.lando.yml` and look for a `variants:` block. Without one, options can't add or remove services:
+
+- A Landofile generated before Lando wrote `variants:` isn't rewritten. Values that read `{{ recipe.<option> }}` still follow the option.
+- An app [translated from Lando 3](../landofile/config-translate.mdx) gets the services its old recipe settings selected, with no `variants:` block.
+
+## Next
+
+- [Change a Drupal stack after init](./drupal-stack-overrides.mdx)
+- [Change a LAMP stack after init](./lamp-stack-variants.mdx)
+- [Run Drupal tests with PHPUnit and headless Chrome](./drupal-testing.mdx)
+- [Write a recipe and init from a remote source](./remote-sources.mdx)

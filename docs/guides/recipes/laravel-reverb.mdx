@@ -18,21 +18,32 @@ lando init --recipe laravel --name=reverb-demo --yes --answer=worker=true
 cd reverb-demo
 ```
 
-`--answer=worker=true` adds a queue `worker` service. It mounts the same project directory as `appserver`, so both boot against the same Composer install. Before the first start, open `.lando.yml`. Change the `command` and `depends_on` of `worker`, and add `APP_URL` to `appserver` and `worker`, next to any `environment` keys they already have:
+`--answer=worker=true` adds a queue `worker` service. It mounts the same project directory as `appserver`, so both boot against the same Composer install. Before the first start, make two edits to `.lando.yml`. Under `services:`, add `APP_URL` to the existing `appserver` service, next to any `environment` keys it already has:
 
 ```yaml
 services:
   appserver:
     environment:
       APP_URL: "{{ services.appserver.url }}"
-  worker:
-    command: php artisan queue:listen
-    environment:
-      APP_URL: "{{ services.appserver.url }}"
-    depends_on:
-      database:
-        condition: service_healthy
 ```
+
+The worker's own settings come from the `worker` option's entries in the `variants:` list at the end of the file, and those win over plain keys under `services:`. So change its `command` and `depends_on` in a new entry at the end of that list. `!override` replaces the recipe's `depends_on` instead of adding to it:
+
+```yaml
+variants:
+  - when: "{{ recipe.worker }}"
+    config:
+      services:
+        worker:
+          command: php artisan queue:listen
+          environment:
+            APP_URL: "{{ services.appserver.url }}"
+          depends_on: !override
+            database:
+              condition: service_healthy
+```
+
+[Override something an option sets](./recipe-options.mdx#override-something-an-option-sets) explains the order.
 
 `{{ services.appserver.url }}` is the URL the router publishes for `appserver`, the same one `lando info` prints, port included when the router isn't on 443. Lando fills it in when it creates the container.
 

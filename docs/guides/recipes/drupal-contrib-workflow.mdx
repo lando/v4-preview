@@ -195,7 +195,9 @@ Routes use `{{ app.name }}.{{ proxy.defaultDomain }}` on HTTP and HTTPS. Pass
 `--answer=php=8.5`, `--answer=webserver=nginx`, `--answer=database=mysql:8.0`,
 `--answer=database=postgres:16`, or `--answer=database=postgres:18` when you
 want those instead. For Drupal 12, pass `--answer=php=8.5 --answer=drupal=12`,
-and use `postgres:18` if you choose PostgreSQL.
+and use `postgres:18` if you choose PostgreSQL. To change any of these after init,
+set the option under `recipe.options` in `.lando.yml` and run `lando restart`; see
+[Change recipe options after init](./recipe-options.mdx).
 
 Nginx answers add an `edge` service in front of `appserver` (`via: fpm`) and
 set `SIMPLETEST_BASE_URL` to `http://edge:{{ services.edge.port }}`. `edge` mounts the same `site`
@@ -287,7 +289,7 @@ service, site sync, and tooling. They do not download Drupal:
       <Run command="lando app:config --format=json" />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "/app/web/themes/custom/hello" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"via\":\\s*\"fpm\"" } }} />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"SIMPLETEST_BASE_URL\":\\s*\"http://edge:\{\{ services\.edge\.port \}\}\"" } }} />
+      <Verify command={`lando app:config --format=json --jq '.result.landofile.services | [.edge.type, (.appserver.environment.SIMPLETEST_BASE_URL | contains("? services.edge.port : service.port"))]'`} expect={{ stdout: "[\"nginx\",true]\n" }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "pgsql\\W+:\\W+mysql\\W+\\}\\}://" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"type\":\\s*\"php:8\\.5\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"type\":\\s*\"postgres:18\"" } }} />

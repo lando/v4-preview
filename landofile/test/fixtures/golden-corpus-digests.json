@@ -766,16 +766,8 @@
       "digest": "e26480c531b6561919b088652ff0aed154a7200e360f5f0a259bd97501d214eb"
     },
     {
-      "fixture": "docs/guides/drupal-stack-overrides/fixtures/php-version-override",
-      "digest": "f31bcdbacd051e973fc9bfbad200f8570aef6052f397326993d48037ffe30fad"
-    },
-    {
       "fixture": "docs/guides/drupal-stack-overrides/fixtures/two-database-services",
       "digest": "da9a16684b8fb79ac379a0763a24603fb1f49819882359a9cc79867a8e3ff739"
-    },
-    {
-      "fixture": "docs/guides/drupal-testing/fixtures/drupal-demo",
-      "digest": "c32130cfdc8a6384cecefa3510694fe3570c5926b16e8c2541da778524c51d40"
     },
     {
       "fixture": "docs/guides/e2e-smoke-scenarios/fixtures/router-page",
@@ -1190,10 +1182,6 @@
     {
       "fixture": "docs/guides/lamp-stack-variants/fixtures/multiple-database-services",
       "digest": "bfd0b048fff65c142c71df659d63cf6c07c01f4c1bca3962c4fa03fec91bdcf4"
-    },
-    {
-      "fixture": "docs/guides/lamp-stack-variants/fixtures/mysql-replacement",
-      "digest": "021ca614aff6df233c94ee9f495fc24caffcd0a7d44f692bac8b0d92408f35db"
     },
     {
       "fixture": "docs/guides/lamp-stack-variants/fixtures/postgres-replacement",

@@ -46,7 +46,7 @@ Save `extra.txt` next to `recipe.yml` so the `files:` entry is real. The parent'
 How the pieces combine:
 
 - `options` merge by name. A child option with the same name replaces the parent's declaration. `php: { drop: true }` would remove an inherited option, but only one the parent's `config` no longer references.
-- `config` layers on top of the parent's actual config using the Landofile merge rules, so `services.appserver.webroot: web` replaces the `{{ recipe.webroot }}` value on the appserver `lamp` defines while the rest of that service stays. Parent `variants` apply before the child's base config and variants.
+- `config` layers on top of the parent's actual config using the Landofile merge rules, so `services.appserver.webroot: web` replaces the `{{ recipe.webroot }}` value on the appserver `lamp` defines while the rest of that service stays. Variants stay live in the generated app, in this order: the parent's `config`, the parent's `variants`, your `config`, then your `variants`. A later one wins, so your `config` overrides what a parent variant sets. Where your `config` sets a value a parent variant also sets, init writes it as a `variants:` entry with no `when` to keep that order. A chain can declare as many variants as it needs.
 - `files` merge by `dest`; the child wins. `- dest: <path>` with `drop: true` removes an inherited file. An inherited file is still read from the recipe that declared it, so a bundled parent's file comes from the bundle and `extra.txt` comes from this directory.
 - `messages` prints the parent's next steps before the child's. A message doesn't run a command.
 - Scalar metadata (`title`, `description`, `version`, and the rest) comes from the child.
@@ -284,4 +284,4 @@ The lint reads only the files the recipe generates, as if the destination were e
 
 ## Next
 
-See [Change a LAMP stack after init](./lamp-stack-variants.mdx) for what `lamp` writes into `.lando.yml`, and [Write a recipe and init from a remote source](./remote-sources.mdx) for everything `options`, `config`, and `files` accept.
+See [Change a LAMP stack after init](./lamp-stack-variants.mdx) for what `lamp` writes into `.lando.yml`, [Change recipe options after init](./recipe-options.mdx) for how your users change an answer later, and [Write a recipe and init from a remote source](./remote-sources.mdx) for everything `options`, `config`, and `files` accept.

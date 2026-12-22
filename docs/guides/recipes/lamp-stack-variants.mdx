@@ -7,13 +7,13 @@ tags: [docs, recipes, lamp, php, database]
 
 # Change a LAMP stack after init
 
-`lando init --recipe lamp` writes Apache, PHP 8.4, MariaDB 11.4, Composer 2, and webroot `.`. Edit `.lando.yml` after that, then `lando start`.
+`lando init --recipe lamp` writes Apache, PHP 8.4, MariaDB 11.4, Composer 2, and webroot `.`. To change one of those later, change its recipe option and run `lando restart`. For anything the options don't cover, edit the service in `.lando.yml`.
 
-Init prompts for PHP 8.1 through 8.6, MariaDB or MySQL (with versions), Composer, and webroot. `--yes` keeps PHP 8.4, `mariadb:11.4`, Composer 2, and `.`.
+Init prompts for PHP 8.1 through 8.6, MariaDB or MySQL (with versions), Composer, and webroot. `--yes` keeps PHP 8.4, `mariadb:11.4`, Composer 2, and `.`. Run the commands on this page from the app directory on your host.
 
 ## See the generated defaults
 
-The generated Landofile is an Apache-backed `appserver` on `php:8.4`, port `80`, `composer: "2"`, `webroot: .`, `allowOverride: true`, a `database` service with `type: mariadb:11.4`, plus `composer` and `php` tooling. Apache reads your application's `.htaccess` rules unless you set `allowOverride: false` on `appserver`.
+The generated Landofile resolves to an Apache-backed `appserver` on `php:8.4`, port `80`, `composer: "2"`, `webroot: .`, `allowOverride: true`, a `database` service with `type: mariadb:11.4`, plus `composer` and `php` tooling. In the file, those values read your answers from the `recipe.options` block, for example `type: "php:{{ recipe.php }}"`. Apache reads your application's `.htaccess` rules unless you set `allowOverride: false` on `appserver`.
 
 <Guide>
   <Scenario id="default-recipe-output" render>
@@ -29,33 +29,56 @@ The generated Landofile is an Apache-backed `appserver` on `php:8.4`, port `80`,
     </Step>
   </Scenario>
 
-## Replace MariaDB with MySQL
+## Change PHP, the database, Composer, or the webroot
 
-Swap `type: mariadb` for `type: mysql` and add the version you want. Starting does not migrate old data, so export first if you still need what's in there. See [Switch databases](../services/switching-databases.mdx).
+Each init answer is an option under `recipe.options` in `.lando.yml`, with the choices init offers beside it:
 
 ```yaml
-services:
-  database:
-    type: mysql:8.4
+recipe:
+  id: lamp
+  options:
+    composer: "2" # "2", 2.7.7 or false
+    database: mariadb:11.4 # mariadb:11.4, mariadb:11.8, mariadb:10.11, mysql:8.0, mysql:8.4 or mysql:9.7
+    php: "8.4" # "8.1", "8.2", "8.3", "8.4", "8.5" or "8.6"
+    webroot: "."
 ```
 
-  <Scenario id="mysql-replacement" render>
-    <Step name="edit">
-      <UseFixture name="mysql-replacement" />
+Edit a value there, or set it from the command line, then restart:
+
+```sh
+lando app:config:set recipe.options.php 8.2
+lando app:config:set recipe.options.database mysql:8.4
+lando restart
+```
+
+`composer: false` removes the `lando composer` and `lando create-project` tasks. Pass `--type boolean` when you set it with `app:config:set`. A new `webroot` changes the directory Apache serves; Lando doesn't move your files.
+
+Changing `database` doesn't migrate data. Moving from MariaDB to MySQL is a change of engine, so export what you need first and see [Switch the database engine](../services/switching-databases.mdx). For a newer version of the same engine, see "Change versions" for [MariaDB](../services/mariadb.mdx#change-versions) or [MySQL](../services/mysql.mdx#change-versions). With MySQL, use `lando mysql` in place of `lando mariadb`.
+
+[Change recipe options after init](./recipe-options.mdx) covers setting an option for your machine only and what a restart does to containers and data.
+
+  <Scenario id="change-options" render>
+    <Step name="init">
+      <Run command="lando init . --recipe lamp --name=lamp-options --yes" />
     </Step>
-    <Step name="lint">
-      <Run command="lando app:config:lint --format=json" />
-      <Verify command="lando app:config:lint --format=json" expect={{ stdout: { regex: "\"valid\":\\s*true" } }} />
+    <Step name="set-options">
+      <Run command="lando app:config:set recipe.options.php 8.2" />
+      <Run command="lando app:config:set recipe.options.database mysql:8.4" />
+      <Verify command="lando app:config --format=json --jq '.result.landofile | [.services.appserver.type, .services.database.type, (.tooling | keys)]'" expect={{ stdout: "[\"php:8.2\",\"mysql:8.4\",[\"composer\",\"create-project\",\"php\"]]\n" }} />
     </Step>
-    <Step name="inspect">
-      <Run command="lando app:config --format=json" />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"database\":\\s*\\{[^}]*\"type\":\\s*\"mysql:8\\.4\"" } }} />
-    </Step>
+    <Hidden reason="Composer off removes its tasks, and a new webroot reaches the appserver">
+      <Step name="composer-off-and-webroot">
+        <Run command="lando app:config:set recipe.options.composer false --type boolean" />
+        <Run command="lando app:config:set recipe.options.webroot public" />
+        <Verify command="lando app:config --format=json --jq '.result.landofile | [.services.appserver.webroot, (.tooling | keys)]'" expect={{ stdout: "[\"public\",[\"php\"]]\n" }} />
+        <Verify command="lando app:config:lint --format=json --jq '.result.valid'" expect={{ stdout: "true\n" }} />
+      </Step>
+    </Hidden>
   </Scenario>
 
 ## Replace MariaDB with PostgreSQL
 
-Swap `type: mariadb` for `type: postgres` and add the major version you want. Export any data you need before changing engines; starting the new service does not migrate it. The default PHP image already has `pdo_pgsql`.
+The `database` option offers MariaDB and MySQL. For PostgreSQL, replace the `type:` line of the `database` service in `.lando.yml` with the major version you want. Export any data you need before changing engines; starting the new service does not migrate it. The default PHP image already has `pdo_pgsql`.
 
 ```yaml
 services:
@@ -79,7 +102,7 @@ services:
 
 ## Run two database services
 
-Add a second database service and put it on the appserver `depends_on` list.
+No option adds a second database. Add the service under `services:` in `.lando.yml` and put it on the appserver `depends_on` list. Leave the generated `database` service as it is:
 
 ```yaml
 services:
@@ -87,8 +110,6 @@ services:
     depends_on:
       - database
       - database-legacy
-  database:
-    type: mariadb
   database-legacy:
     type: mysql:8.0
 ```
@@ -178,4 +199,4 @@ tooling:
   </Scenario>
 </Guide>
 
-A running app still needs `lando start` after these edits. The scenarios above stop at lint, the resolved config, and the planned mounts.
+A running app needs `lando restart` after these edits. The scenarios above stop at lint, the resolved config, and the planned mounts.

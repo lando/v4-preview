@@ -80,7 +80,7 @@ The appserver sets `uploadDirs: [storage]` beneath webroot `public` to keep PHP 
 | `worker` (optional) | `php:8.4`, `via: cli`, `command: php artisan queue:work` with `--answer=worker=true` |
 | Tooling | `lando artisan` (`php artisan` from the app root, wherever you run it) and `lando composer` on `appserver`. The `node` service adds `lando npm` and `lando npx` |
 
-Routes use `{{ app.name }}.{{ proxy.defaultDomain }}` on HTTP and HTTPS. Pass `--answer=database=postgres:16` when you want Postgres instead.
+Routes use `{{ app.name }}.{{ proxy.defaultDomain }}` on HTTP and HTTPS. Pass `--answer=database=postgres:16` when you want Postgres instead. After init, set `recipe.options.database` in `.lando.yml`, restart, and run `lando artisan migrate` against the new, empty database; Lando doesn't move data between engines. See [Change recipe options after init](./recipe-options.mdx).
 
 ## Init, start, and tear down
 
@@ -122,6 +122,12 @@ Routes use `{{ app.name }}.{{ proxy.defaultDomain }}` on HTTP and HTTPS. Pass `-
       <Run command="lando app:cache:refresh" />
       <Verify command="lando info --format=json" expect={{ stdout: { not: { regex: "\"target\":\\s*\"/app/vendor\"" } } }} />
     </Step>
+    <Step name="options-after-init">
+      <Run command="lando app:config:set recipe.options.scheduler true --type boolean" />
+      <Run command="lando app:config:set recipe.options.worker false --type boolean" />
+      <Run command="lando app:config:set recipe.options.database postgres:16" />
+      <Verify command={`lando app:config --format=json --jq '.result.landofile.services | [.appserver.schedule[0].name, has("worker"), .database.type]'`} expect={{ stdout: "[\"laravel-scheduler\",false,\"postgres:16\"]\n" }} />
+    </Step>
   </Scenario>
 </Guide>
 
@@ -155,27 +161,25 @@ lando logs --service=worker
 
 The worker's `restart: unless-stopped` policy brings it back if it crashes later.
 
-## Run the Laravel scheduler
-
-The worker handles queued jobs. Laravel's task scheduler is separate: it expects `php artisan schedule:run` once a minute. Choose it at init with the same `--answer` flag the other options use:
+To add the worker to an app you already run, turn on the option and restart:
 
 ```sh
-lando init --recipe laravel --name=laravel-demo --yes --answer=scheduler=true
+lando app:config:set recipe.options.worker true --type boolean
+lando restart
 ```
 
-That adds a `laravel-scheduler` job to `appserver` that runs every minute as `www-data`, the user your site's PHP runs as, so files the job writes stay writable by the site.
+If the queue's tables are missing, run your migrations with `lando artisan migrate`. The worker restarts until they exist, as it does on a new app.
 
-To add the job to an existing app, keep the `recipe:` block and the other generated keys, add it to `appserver` in `.lando.yml`, then run `lando restart`:
+## Run the Laravel scheduler
 
-```yaml
-services:
-  appserver:
-    schedule:
-      - name: laravel-scheduler
-        every: "* * * * *"
-        run: [php, /app/artisan, "schedule:run"]
-        user: www-data
+The worker handles queued jobs. Laravel's task scheduler is separate: it expects `php artisan schedule:run` once a minute. Turn on the `scheduler` option and restart:
+
+```sh
+lando app:config:set recipe.options.scheduler true --type boolean
+lando restart
 ```
+
+For a new app, pass `--answer=scheduler=true` to `lando init` instead. Either way, `appserver` gets a `laravel-scheduler` job that runs every minute as `www-data`, the user your site's PHP runs as, so files the job writes stay writable by the site.
 
 Check that Lando sees the job, then run it once without waiting:
 
