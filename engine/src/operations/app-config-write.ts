@@ -30,6 +30,7 @@ import {
 } from "../services/landofile-live.ts";
 import { withAppMutationLock } from "./app-mutation-lock.ts";
 import { canonicalAppRoot } from "./app-root-identity.ts";
+import { checkRecipeOptionEdit } from "./recipe-options.ts";
 
 export interface AppConfigWriteOptions {
   readonly key?: string;
@@ -116,13 +117,22 @@ export const appConfigSet = Effect.fn("AppConfig.set")(function* (options: AppCo
   const store = appConfigStore(root, "set");
   const dryRun = options.dryRun === true;
   const outcome = yield* mutateConfig(store, { verb: "set", dryRun }, (attempt) =>
-    runSetVerb({
-      ...appConfigDocument(root, store.file, attempt, "set"),
-      selectTarget: variantTarget,
-      key,
-      raw,
-      type,
-      dryRun,
+    Effect.gen(function* () {
+      const checkedValue = yield* checkRecipeOptionEdit(
+        { appRoot: root, targetFile: store.file, content: attempt.text },
+        key,
+        raw,
+        type,
+      );
+      return yield* runSetVerb({
+        ...appConfigDocument(root, store.file, attempt, "set"),
+        checkedValue,
+        selectTarget: variantTarget,
+        key,
+        raw,
+        type,
+        dryRun,
+      });
     }),
   );
   const value = yield* Schema.decodeUnknownEffect(LandofileSourceValue)(

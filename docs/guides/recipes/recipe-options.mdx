@@ -163,7 +163,7 @@ variants:
       <Verify command="lando app:config --format=json --jq '.result.landofile | [.services.chrome.shm_size, .tooling.phpunit.user]'" expect={{ stdout: "[2147483648,\"www-data\"]\n" }} />
     </Step>
     <Step name="plain-key-loses-to-the-variant">
-      <Run command="lando app:config:set services.chrome.shm_size 1gb" />
+      <Run command={`lando bun -e 'const file = Bun.file(".lando.yml"); await Bun.write(file, (await file.text()).replace("services:\\n", "services:\\n  chrome:\\n    shm_size: 1gb\\n"))'`} />
       <Verify command="lando app:config --format=json --jq '.result.landofile.services.chrome.shm_size'" expect={{ stdout: "2147483648\n" }} />
       <Run command="lando app:config:unset services.chrome" />
     </Step>

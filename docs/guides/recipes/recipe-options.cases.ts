@@ -1,0 +1,164 @@
+import { expect } from "bun:test";
+import { readFile, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { Effect } from "effect";
+import type { GuideCase } from "../../../scripts/guides/guide-case.ts";
+
+export const cases: readonly GuideCase[] = [
+  {
+    id: "check-only-the-edited-option",
+    reason: "An older bundled producer uses today's choices, even under a local override.",
+    tags: ["recipes"],
+    layer: "scenario",
+    run: (context) =>
+      Effect.gen(function* () {
+        const init = yield* context.runCli("lando init . --recipe lamp --name=choices --yes");
+        expect(init.exitCode, init.stderr).toBe(0);
+        const file = join(context.testDir, ".lando.yml");
+        const text = yield* Effect.promise(() => readFile(file, "utf8"));
+        const older = text.replace(/sha256:[a-f0-9]{64}/, `sha256:${"0".repeat(64)}`);
+        yield* Effect.promise(() => writeFile(file, older));
+        yield* Effect.promise(() =>
+          writeFile(
+            join(context.testDir, ".lando.local.yml"),
+            "recipe:\n  options:\n    database: mysql:8.0\n",
+          ),
+        );
+        const rejected = yield* context.runCli(
+          "lando app:config:set recipe.options.database postgres:18 --format=json",
+        );
+        expect(rejected.exitCode, rejected.stdout).toBe(1);
+        expect(JSON.parse(rejected.stdout).error).toMatchObject({
+          _tag: "LandofileWriteValidationError",
+          issues: [
+            { path: ["recipe", "options", "database"], suggestion: expect.stringContaining("mysql:8.4") },
+          ],
+        });
+        expect(yield* Effect.promise(() => readFile(file, "utf8"))).toBe(older);
+        const secret = yield* context.runCli(
+          "lando app:config:set recipe.options.token private-example --format=json",
+        );
+        expect(secret.exitCode).toBe(1);
+        expect(secret.stdout + secret.stderr).not.toContain("private-example");
+        yield* Effect.promise(() =>
+          writeFile(file, older.replace("database: mariadb:11.4", "database: postgres:18")),
+        );
+        for (const value of [false, "2"]) {
+          const edited = yield* context.runCli(
+            `lando app:config:set recipe.options.composer ${value} --format=json`,
+          );
+          expect(edited.exitCode, edited.stdout).toBe(0);
+          expect(JSON.parse(edited.stdout).result.value).toBe(value);
+        }
+        for (const external of [
+          older.replace("sourceKind: bundled", "sourceKind: local"),
+          older.replace("@lando/recipe-lamp", "@other/recipe-lamp"),
+        ]) {
+          yield* Effect.promise(() => writeFile(file, external));
+          const set = yield* context.runCli(
+            "lando app:config:set recipe.options.database postgres:18 --format=json",
+          );
+          expect(set.exitCode, set.stdout).toBe(0);
+          const lint = yield* context.runCli("lando app:config:lint --format=json");
+          expect(lint.exitCode, lint.stdout).toBe(0);
+          expect(lint.stdout).not.toContain("landofile.recipe-option");
+        }
+      }),
+  },
+  {
+    id: "locate-unlisted-options",
+    reason: "Choices and typo suggestions point to each authored layer, even when shadowed.",
+    tags: ["recipes"],
+    layer: "scenario",
+    run: (context) =>
+      Effect.gen(function* () {
+        const init = yield* context.runCli("lando init . --recipe drupal --name=typo --yes");
+        expect(init.exitCode, init.stderr).toBe(0);
+        const file = join(context.testDir, ".lando.yml");
+        const text = yield* Effect.promise(() => readFile(file, "utf8"));
+        const local = join(context.testDir, ".lando.local.yml");
+        yield* Effect.promise(() => writeFile(file, text.replace("webserver: apache", "webserver: apche")));
+        yield* Effect.promise(() =>
+          writeFile(local, "recipe:\n  options:\n    webserver: ngnix\n    database: mariadb:11.8\n"),
+        );
+        const lint = yield* context.runCli("lando app:config:lint --format=json");
+        expect(lint.exitCode, lint.stdout).toBe(0);
+        const { valid, violations } = JSON.parse(lint.stdout).result;
+        expect(valid).toBe(true);
+        for (const [source, line, closest] of [
+          [file, text.split("\n").findIndex((entry) => entry.includes("webserver: apache")) + 1, "apache"],
+          [local, 3, "nginx"],
+        ] as const) {
+          expect(violations).toContainEqual(
+            expect.objectContaining({
+              rule: "landofile.recipe-option",
+              severity: "warning",
+              source: expect.objectContaining({ file: source }),
+              line,
+              path: ["recipe", "options", "webserver"],
+              suggestion: expect.stringContaining(`"${closest}"?`),
+            }),
+          );
+        }
+        expect(violations).toContainEqual(
+          expect.objectContaining({
+            path: ["recipe", "options", "database"],
+            line: 4,
+            severity: "warning",
+            suggestion: expect.stringContaining("mariadb:11.4"),
+          }),
+        );
+        const wrongKind = yield* context.runCli(
+          "lando app:config:set recipe.options.testing true --type string --format=json",
+        );
+        expect(wrongKind.exitCode).toBe(1);
+        expect(JSON.parse(wrongKind.stdout).error.remediation).toMatch(/false.*true/);
+      }),
+  },
+  {
+    id: "warn-on-activation",
+    reason: "A hand-edited option is advisory on every activation, even without lint or init.",
+    tags: ["recipes"],
+    layer: "scenario",
+    run: (context) =>
+      Effect.gen(function* () {
+        yield* Effect.promise(() =>
+          writeFile(
+            join(context.testDir, ".lando.yml"),
+            `name: typo
+recipe:
+  id: drupal
+  version: 0.1.0
+  producer:
+    sourceKind: bundled
+    packageName: "@lando/recipe-drupal"
+    recipeId: drupal
+    manifestVersion: 0.1.0
+    contentDigest: sha256:${"0".repeat(64)}
+  options:
+    testing: false
+services:
+  web:
+    image: alpine
+`,
+          ),
+        );
+        yield* Effect.promise(() =>
+          writeFile(join(context.testDir, ".lando.local.yml"), "recipe:\n  options:\n    webserver: ngnix\n"),
+        );
+        for (const verb of ["start", "restart", "rebuild --yes"]) {
+          const run = yield* context.runCli(`lando ${verb} --format=json`);
+          expect(run.exitCode, run.stderr || run.stdout).toBe(0);
+          const last = JSON.parse(run.stdout.trimEnd().split("\n").at(-1) ?? "");
+          const { warnings } = last.envelope ?? last;
+          expect(warnings).toContainEqual(
+            expect.objectContaining({
+              code: "LANDO_RECIPE_OPTION_UNLISTED",
+              message: expect.stringContaining(".lando.local.yml:3"),
+              remediation: expect.stringContaining('"nginx"?'),
+            }),
+          );
+        }
+      }),
+  },
+];

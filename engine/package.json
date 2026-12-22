@@ -283,6 +283,7 @@
     "./services/planner": "./src/services/planner.ts",
     "./services/privilege": "./src/services/privilege.ts",
     "./services/process-runner": "./src/services/process-runner.ts",
+    "./services/recipe-option-check": "./src/services/recipe-option-check.ts",
     "./services/secret-store": "./src/services/secret-store.ts",
     "./services/secret-store-registry": "./src/services/secret-store-registry.ts",
     "./services/shell-runner": "./src/services/shell-runner.ts",

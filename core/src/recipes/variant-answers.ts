@@ -22,7 +22,7 @@ function* combinations<T>(domains: readonly (readonly T[])[], count = boundedCom
   }
 }
 
-const finiteValues = (type: RecipeOptionType): readonly RecipeOptionValue[] | undefined => {
+export const finiteValues = (type: RecipeOptionType): readonly RecipeOptionValue[] | undefined => {
   switch (type.kind) {
     case "optional":
       return finiteValues(type.inner);
