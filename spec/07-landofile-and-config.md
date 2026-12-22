@@ -95,9 +95,7 @@ Explicit `get`, `set` and `unset` selectors MAY address `variants[n].config` dir
 
 A service definition supplies `type`, `image` or a Compose image build, including a context string or a build mapping whose context defaults to `.`. Settings and Lando build scripts alone do not define a service. This rule governs both missing-definition diagnostics and edits. For `set services.X.*`, inspect all variants in the canonical YAML file regardless of `when`. Only if neither the file's own keys nor another loaded layer or included fragment defines `X`, target the sole defining variant and report the exact selector, or refuse multiple defining variants with their exact selectors. With no definer, another owner or incomplete ownership information, write the top-level path. Warn about each other variant in the target file that sets the same path, including under `!override`.
 
-An inferred `set` under `recipe.options` MUST preserve an existing boolean, number or string in the target file as that kind, not infer from a higher layer or convert a boolean switch to text. New options use ordinary inference. An explicit `--type` takes precedence (§8.2.1).
-
-Remote selection and `sync` bindings use the effective Landofile, including matching variants (§10.12). Remote add/remove edit only top-level `remotes` in the canonical YAML file. Ownership covers top-level remotes in files the current load reads and every variant in those files, active or inactive. Disabled includes are not read and confer no ownership. Edits MUST preserve unrelated source text including comments and variants, and refuse a remote defined only elsewhere, identifying its authored location.
+See §8.2.1 for editing recorded recipe options and §10.12 for selecting and editing remotes.
 
 #### 7.2.1 Compilation carrier
 

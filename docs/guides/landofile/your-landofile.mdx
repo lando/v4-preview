@@ -291,7 +291,7 @@ lando app:config --format=json
 
 ## Switch images with a variant
 
-Use `variants:` to try a different image or add a service without editing your Landofile each time. Each entry has a `config` block and an optional `when` condition. Lando merges the block into the app only when the condition is true.
+Use `variants:` to try a different image or add a service without editing your Landofile each time. Lando merges each entry's `config` when its `when` condition is true.
 
 For example, save this as `.lando.yml` to use the stable Nginx image by default and try the mainline image when you set `TRY_NGINX` to `1` in your shell:
 
@@ -362,11 +362,9 @@ lando app:config set 'variants[0].config.services.web.image' nginx:mainline-alpi
 lando app:config get 'variants[0].config.services.web.image' --format=json
 ```
 
-An explicit variant `get` shows the raw layers, even when the variant is off. Use the same selector with `unset` to remove that field. You can read a field inside `!override` this way. If `set` or `unset` refuses an edit under the tag, edit the block in `.lando.yml` directly. To check which fields a variant accepts, run `lando app:config describe 'variants[0].config'`.
+`get` reads the field from the Landofile layers, even inside `!override` or when the variant is off. Use the same selector with `unset` to remove the field. If `set` or `unset` refuses an edit under `!override`, edit the block in `.lando.yml` directly. Run `lando app:config describe 'variants[0].config'` to see which fields a variant accepts.
 
-Without an index, `set` looks for a `type`, an `image`, or a build that supplies the service image. A variant that adds environment settings alone doesn't define the service.
-
-If the service is defined only in one variant in `.lando.yml`, `set` edits that variant even when it's off and reports its selector. If several variants are the only definitions, choose one of the selectors Lando lists. If a top-level key, another layer or an included file defines the service, or nothing defines it yet, `set` writes at the top level of `.lando.yml`. Check the warnings for other variants that can override the same field.
+Without an index, `set` edits the top level of `.lando.yml` unless the service is defined only in a variant in that file. A definition supplies a `type`, an `image`, or a build that supplies the image. If exactly one variant defines the service, `set` edits it even when it's off and shows the selector. If several do, use one of the selectors Lando lists. Check the warnings for other variants that can override the field.
 
 ## Replace or remove a value with `!override` and `!reset`
 
@@ -510,9 +508,9 @@ Under `recipe.options`, `set` keeps the type of an existing boolean, number, or 
 
 ### Check and edit remotes
 
-Run `lando app:remote:list --format=json` to see which remotes apply now. Lando includes settings from included files, matching variants, and local layers, resolves expressions, and masks credentials. Remote environment listing, testing, setup, pull, and push use the same selection. Pull and push also read `sync` from that configuration.
+Run `lando app:remote:list --format=json` to see your effective remotes with credentials masked. The list reflects your includes, matching variants, local layers, and expression values. All remote commands that use these settings see the same remotes. Pull and push also use the effective `sync` settings.
 
-With one configured remote, Lando selects it automatically. With several, name the one you want, for example `lando pull --remote=dev` or `lando push --remote=dev` if `dev` is the intended destination. Without a name, these commands stop before prompting or transferring data and list your choices. File order never picks the destination. The same rule applies to `app:remote:test`, `app:remote:setup`, and `app:remote:env:list`.
+Lando selects a lone configured remote automatically. With several, name the one you want, for example `lando pull --remote=dev`. Otherwise `pull`, `push`, `app:remote:test`, `app:remote:setup`, and `app:remote:env:list` stop before prompting or transferring data and list your choices.
 
 `lando app:remote:add` and `lando app:remote:remove` edit only the top-level `remotes` in `.lando.yml`. They preserve unrelated comments and settings and warn about existing errors elsewhere. Values passed with `--set` stay text. If only a variant, include, or another layer defines the remote, Lando points you to that definition. It checks even inactive variants in files it reads, but doesn't read disabled includes.
 
