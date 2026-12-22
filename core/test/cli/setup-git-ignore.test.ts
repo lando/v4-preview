@@ -159,7 +159,7 @@ describe.skipIf(!Bun.which("git"))("setup global Git ignore warning", () => {
         },
       });
       expect(warnings[0]?.context?.mode).toBeUndefined();
-      expect(warnings[0]?.body).toContain(resolvedTarget);
+      expect(warnings[0]?.body).not.toContain(resolvedTarget);
       expect(warnings[0]?.remediation).toContain(`'${resolvedTarget}'`);
       expect(warnings[0]?.remediation).toContain(".lando.local.yml");
       expect(warnings[0]?.remediation).not.toContain("real directory");
@@ -190,7 +190,7 @@ describe.skipIf(!Bun.which("git"))("setup global Git ignore warning", () => {
           missing: ".lando.local.yml, .lando.local.ts, .lando.user.yml, .lando.user.ts",
         },
       });
-      expect(warnings[0]?.body).toContain(ignore);
+      expect(warnings[0]?.body).not.toContain(ignore);
       expect(warnings[0]?.remediation).toContain(config);
       expect(warnings[0]?.remediation).toContain(`'${ignore}'`);
       expect(warnings[0]?.remediation).toContain(".lando.local.yml");
