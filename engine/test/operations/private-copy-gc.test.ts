@@ -26,7 +26,7 @@ const fixture = async () => {
   const root = await mkdtemp(join(tmpdir(), "lando-private-copy-gc-"));
   const paths = makeLandoPaths({ userDataRoot: AbsolutePath.make(root) });
   let plans: AppliedAppPlan[] = [];
-  let unreadable: Array<{ path: string; reason: string }> = [];
+  let unreadable: Array<{ path: string; reason: "unreadable" }> = [];
   let inventoryFails = false;
   const registry = makeTestRuntimeProviderRegistry({
     list: Effect.succeed([providerId]),
@@ -48,7 +48,7 @@ const fixture = async () => {
     Layer.succeed(RuntimeProviderRegistry, registry),
   );
   const publish = async (contents: string, mode: number, age = OLD) => {
-    const { source } = await publishPrivateCopy(root, { contents, mode });
+    const { source } = await publishPrivateCopy(root, { contents: new TextEncoder().encode(contents), mode });
     await utimes(dirname(source), age, age);
     return { source, key: basename(dirname(source)) };
   };
@@ -60,7 +60,7 @@ const fixture = async () => {
     setPlans: (next: AppliedAppPlan[]) => {
       plans = next;
     },
-    setUnreadable: (next: Array<{ path: string; reason: string }>) => {
+    setUnreadable: (next: Array<{ path: string; reason: "unreadable" }>) => {
       unreadable = next;
     },
     failInventory: () => {

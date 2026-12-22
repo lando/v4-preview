@@ -501,5 +501,5 @@ test("GC reports private file copies in confirmation, text, and completion", () 
       message: "Private file copies were not offered because inventory could not be read.",
     },
   };
-  expect(appsGcSpec.completion?.(failed)).toEqual({ ok: false, exitCode: 1 });
+  expect(appsGcSpec.completion?.(failed, undefined)).toEqual({ ok: false, exitCode: 1 });
 });

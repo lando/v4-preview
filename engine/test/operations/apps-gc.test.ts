@@ -465,6 +465,10 @@ test("an owner that cannot start does not block another owner's confirmation", a
     { ...at("two"), provider: broken },
   ];
   let running = false;
+  const ownership: Array<{
+    appRoot: AbsolutePath;
+    members: Array<{ kind: "volume" | "container" }>;
+  }> = [];
   const launchFailure = new ProviderUnavailableError({
     providerId: broken,
     operation: "ensureReady",
@@ -642,7 +646,7 @@ test.each([false, true])(
 test("prune sweeps unreferenced private file copies; reporting keeps them", async () => {
   const f = fixture([]);
   const { source } = await publishPrivateCopy(f.paths.roots.userDataRoot, {
-    contents: "orphaned copy",
+    contents: new TextEncoder().encode("orphaned copy"),
     mode: 0o644,
   });
   const old = new Date(Date.now() - 2 * 60 * 60 * 1000);

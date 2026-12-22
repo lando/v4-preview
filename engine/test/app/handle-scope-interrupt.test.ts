@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { AbsolutePath, AppId } from "@lando/sdk/schema";
+import { AbsolutePath, AppId, ServiceName } from "@lando/sdk/schema";
 import { makeAppPlanFixture } from "@lando/sdk/test";
 import { Context, Deferred, Effect, Fiber, Scope } from "effect";
 import { type AppHandleRuntimeServices, makeAppHandle } from "../../src/app/handle.ts";
@@ -109,7 +109,7 @@ test("an interrupt between fork and record in a selected rebuild records the sta
           yield* Effect.scope,
         );
         const handle = handleWith(lifecycle, ops);
-        const fiber = yield* Effect.forkChild(handle.rebuild({ services: ["web"] }));
+        const fiber = yield* Effect.forkChild(handle.rebuild({ services: [ServiceName.make("web")] }));
         yield* interruptAtGate(fiber, firstForked, release);
         // The staged scope was recorded as current before the interrupt was
         // delivered, so it is owned (not orphaned) and still open.

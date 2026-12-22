@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { ServiceName } from "@lando/sdk/schema";
+import { AbsolutePath, ServiceName } from "@lando/sdk/schema";
 import { makeServicePlanFixture } from "@lando/sdk/test";
 import { Effect } from "effect";
 import { acquirePlanImages, planImageRefs } from "./support/live-images.ts";
@@ -16,7 +16,13 @@ const plan = (artifacts: ReadonlyArray<{ kind: "ref"; ref: string } | { kind: "b
             ? {}
             : artifact.kind === "ref"
               ? { artifact }
-              : { artifact: { kind: "build" as const, context: ".", dockerfile: "Dockerfile" } }),
+              : {
+                  artifact: {
+                    kind: "build" as const,
+                    context: AbsolutePath.make("/tmp"),
+                    dockerfile: "Dockerfile",
+                  },
+                }),
         }),
       ];
     }),
