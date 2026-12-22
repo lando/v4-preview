@@ -96,6 +96,44 @@ export const cases: readonly GuideCase[] = [
       }),
   },
   {
+    id: "unknown-remote",
+    reason: "An unknown app remote is a selection error, not a missing source plugin.",
+    tags: ["landofile"],
+    layer: "scenario",
+    run: (context) =>
+      Effect.gen(function* () {
+        yield* Effect.promise(() =>
+          Bun.write(
+            join(context.testDir, ".lando.yml"),
+            "name: demo\nremotes:\n  prod:\n    source: missing\n  dev:\n    source: missing\n",
+          ),
+        );
+        for (const command of [
+          "push",
+          "pull",
+          "app:remote:test",
+          "app:remote:setup",
+          "app:remote:env:list",
+        ]) {
+          const result = yield* context.runCli(`lando ${command} --remote=prdo --format=json`);
+          expect(JSON.parse(result.stdout)).toMatchObject({
+            ok: false,
+            error: {
+              _tag: "RemoteError",
+              remote: "prdo",
+              message: expect.stringMatching(/prdo.*dev.*prod/),
+              remediation: expect.stringContaining("prod"),
+            },
+          });
+        }
+        const missing = yield* context.runCli("lando push dev@test --format=json");
+        expect(JSON.parse(missing.stdout).error).toMatchObject({
+          _tag: "RemoteProviderUnavailableError",
+          requested: "missing",
+        });
+      }),
+  },
+  {
     id: "remote-settings-and-variant",
     reason:
       "Remote CLI flags stay text and the selected remote can change without rewriting the variant (#3981).",

@@ -104,7 +104,12 @@ variants:
           local: "stage",
         })) {
           for (const sync of [appPull, appPush]) {
-            const result = yield* sync({ cwd: h.root, remote: name, yes: true });
+            const result = yield* sync({
+              cwd: h.root,
+              remote: name,
+              ...(sync === appPush ? { env } : {}),
+              yes: true,
+            });
             expect(result).toMatchObject({ remote: name, env, changed: true });
             expect(transfers.splice(0)).toEqual([
               {
@@ -185,10 +190,10 @@ remotes:
     id: "test",
     capabilities: { environments: true, push: false, datasets: ["config"] },
     configSchema: Schema.String,
-    listEnvironments: () => Effect.succeed([{ id: "dev", default: true }]),
+    listEnvironments: () => Effect.succeed([{ id: "live" }, { id: "stage", default: true }]),
     resolve: (_config, env, _dataset) => Effect.succeed({ remote: "test", env, dataset: "config" }),
     fetch: (locator) => {
-      fetched.push(String(locator.dataset));
+      fetched.push(`${locator.env}/${locator.dataset}`);
       return Effect.succeed({ _tag: "stream" as const });
     },
     send: () => Effect.void,
@@ -212,11 +217,11 @@ remotes:
     expect(result).toMatchObject({
       direction: "pull",
       remote: "test",
-      env: "dev",
+      env: "stage",
       datasets: ["config"],
       changed: true,
     });
-    expect(fetched).toEqual(["config"]);
+    expect(fetched).toEqual(["stage/config"]);
   } finally {
     await h.cleanup();
   }

@@ -116,6 +116,70 @@ const checkForeground = Effect.fnUntraced(function* (cwd: string, end: "close" |
 
 export const cases: readonly GuideCase[] = [
   {
+    id: "remote-handle-edits",
+    reason:
+      "A handle sees its own edits without adopting later external changes or reviving a removed remote.",
+    tags: ["library"],
+    layer: "scenario",
+    run: (context) =>
+      Effect.gen(function* () {
+        const remote = yield* makeTestRemoteSource();
+        const { dataset } = yield* makeTestDataset();
+        const { app } = yield* openTestApp(context.testDir, {
+          webYaml: "remotes:\n  test:\n    source: test\n",
+          layers: [withService(RemoteSource, remote.source), withService(Dataset, dataset)],
+        });
+        const list = app.remote.list();
+        const push = app.push({ remote: "test", env: remote.supportedEnv, yes: true });
+        yield* app.remote.add({ name: "stage", config: { source: "test" } });
+        expect((yield* list).map(({ name }) => name).sort()).toEqual(["stage", "test"]);
+        expect((yield* app.remote.test({ remote: "stage" })).ok).toBe(true);
+        expect(yield* Effect.result(app.remote.remove({ name: "absent" }))).toMatchObject({
+          failure: { _tag: "RemoteError" },
+        });
+        yield* app.remote.remove({ name: "test" });
+        expect(yield* Effect.result(push)).toMatchObject({ failure: { _tag: "RemoteError" } });
+        yield* app.remote.remove({ name: "stage" });
+        yield* Effect.promise(() =>
+          Bun.write(
+            join(context.testDir, ".lando.yml"),
+            "name: changed\nremotes:\n  test:\n    source: test\n",
+          ),
+        );
+        expect(yield* list).toEqual([]);
+        expect(yield* Effect.result(push)).toMatchObject({ failure: { _tag: "RemoteError" } });
+        expect(yield* remote.observations.datasetDelegations()).toEqual([]);
+      }),
+  },
+  {
+    id: "remote-refresh-failure",
+    reason: "A handle cannot transfer from a stale plan if the edited file now describes another app.",
+    tags: ["library"],
+    layer: "scenario",
+    run: (context) =>
+      Effect.gen(function* () {
+        const remote = yield* makeTestRemoteSource();
+        const { dataset } = yield* makeTestDataset();
+        const { app } = yield* openTestApp(context.testDir, {
+          webYaml: "remotes:\n  stage:\n    source: test\n",
+          layers: [withService(RemoteSource, remote.source), withService(Dataset, dataset)],
+        });
+        yield* Effect.promise(() =>
+          Bun.write(
+            join(context.testDir, ".lando.yml"),
+            "name: changed\nremotes:\n  stage:\n    source: test\n",
+          ),
+        );
+        const refused = { failure: { _tag: "LandofileValidationError" } };
+        expect(yield* Effect.result(app.remote.remove({ name: "stage" }))).toMatchObject(refused);
+        expect(yield* Effect.result(app.remote.list())).toMatchObject(refused);
+        expect(
+          yield* Effect.result(app.push({ remote: "stage", env: remote.supportedEnv, yes: true })),
+        ).toMatchObject(refused);
+        expect(yield* remote.observations.datasetDelegations()).toEqual([]);
+      }),
+  },
+  {
     id: "retained-remote-snapshot",
     reason: "A retained push uses the same remote, binding and service plan after the Landofile changes.",
     tags: ["library"],
@@ -156,6 +220,17 @@ export const cases: readonly GuideCase[] = [
           ),
         );
         expect((yield* app.remote.list()).map((entry) => entry.name)).toEqual(["dev"]);
+        const unnamed = yield* Effect.result(app.push({ yes: true, only: ["database"] }));
+        expect(captures).toEqual([]);
+        expect(yield* remote.observations.datasetDelegations()).toEqual([]);
+        expect(unnamed).toMatchObject({
+          failure: {
+            _tag: "RemoteError",
+            remote: "dev",
+            message: expect.stringMatching(/dev.*prod/),
+            remediation: expect.stringContaining("lando push dev@dev"),
+          },
+        });
         const result = yield* app.push({ yes: true, env: remote.supportedEnv, only: ["database"] });
         expect(result.remote).toBe("dev");
         expect(captures).toEqual([{ service: "web", services: ["web"] }]);

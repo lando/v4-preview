@@ -1,13 +1,7 @@
 import { hasCapturedLandofile } from "@lando/landofile/app-resolution";
 import { discoveryCwd } from "@lando/landofile/operation-discovery";
-import { RedactionService, createStandaloneRedactor } from "@lando/redaction/service";
 import type { PullAppError, RemoteSyncError } from "@lando/sdk/app";
-import {
-  RemoteDatasetUnsupportedError,
-  RemoteError,
-  RemoteProtectedEnvError,
-  RemoteProviderUnavailableError,
-} from "@lando/sdk/errors";
+import { RemoteDatasetUnsupportedError, RemoteProtectedEnvError } from "@lando/sdk/errors";
 import {
   type AppPlanBase,
   AppRemoteEntry,
@@ -23,14 +17,11 @@ import {
   type SyncResult as SyncResultType,
   type VolumeRef,
 } from "@lando/sdk/schema";
-import type { RedactionProfile } from "@lando/sdk/secrets";
 import {
   AppPlanner,
   DataMover,
   Dataset,
   LandofileService,
-  RemoteSource,
-  type RemoteSourceShape,
   type RuntimeProviderRegistry,
 } from "@lando/sdk/services";
 import { Effect, Schema } from "effect";
@@ -40,7 +31,14 @@ import {
   reloadAppliedTargetAsDesired,
 } from "../landofile/app-resolution.ts";
 import { registerResolvedLandofileRedaction } from "../services/app-plan-redaction.ts";
-import { resolveScopedHostEnv } from "../services/host-execution-context.ts";
+import {
+  chooseRemote,
+  outputRedactor,
+  redactEnvironments,
+  remoteEntries,
+  resolveRemoteSource,
+  syncEnvironment,
+} from "./remote-selection.ts";
 import { writeRemote } from "./remote-write.ts";
 
 export const RemoteListResultSchema = Schema.Array(AppRemoteEntry);
@@ -89,28 +87,6 @@ export interface RemoteSetupOptions extends RemoteTestOptions {
 type RemoteSyncServices = LandofileService | RuntimeProviderRegistry | AppPlanner;
 export type RemoteSyncCommandError = PullAppError;
 
-const unavailable = (requested?: string): RemoteProviderUnavailableError =>
-  new RemoteProviderUnavailableError({
-    message:
-      requested === undefined
-        ? "No RemoteSource is installed."
-        : `No RemoteSource is installed for ${requested}.`,
-    ...(requested === undefined ? {} : { requested }),
-    installOptions: [
-      "lando plugin:add <remote-source-plugin>",
-      "lando setup --provider=<provider-with-remotes>",
-    ],
-    remediation: "Install a RemoteSource plugin for this remote, then rerun the command.",
-  });
-
-const outputRedactor = Effect.fnUntraced(function* (profile: RedactionProfile) {
-  const service = yield* Effect.serviceOption(RedactionService);
-  const options = { sourceEnv: yield* resolveScopedHostEnv(process.env) };
-  return service._tag === "Some"
-    ? yield* service.value.forProfile(profile, options)
-    : createStandaloneRedactor(profile, options);
-});
-
 const redactConfig = (config: RemoteConfigType) =>
   outputRedactor("secrets").pipe(Effect.map((redactor) => redactor.redactValue(config) as RemoteConfigType));
 
@@ -122,39 +98,6 @@ const redactMutationResult = (result: AppRemoteMutationResult) =>
 
 const redactSyncResult = (result: SyncResultType) =>
   outputRedactor("telemetry").pipe(Effect.map((redactor) => redactor.redactValue(result) as SyncResultType));
-
-const remoteEntries = (landofile: typeof LandofileShape.Type): ReadonlyArray<AppRemoteEntry> =>
-  Object.entries(landofile.remotes ?? {}).map(([name, config]) => ({ name, config }));
-
-const chooseRemote = Effect.fnUntraced(function* (
-  landofile: typeof LandofileShape.Type,
-  requested: string | undefined,
-): Effect.fn.Return<AppRemoteEntry, RemoteProviderUnavailableError | RemoteError> {
-  const entries = remoteEntries(landofile);
-  if (requested === undefined && entries.length > 1) {
-    const names = entries.map(({ name }) => name).sort();
-    return yield* new RemoteError({
-      message: `This app has ${names.length} remotes: ${names.join(", ")}.`,
-      remediation: `Choose one with --remote=${names[0]}.`,
-    });
-  }
-  const match = requested === undefined ? entries[0] : entries.find((entry) => entry.name === requested);
-  if (match !== undefined) return match;
-
-  const sourceOption = yield* Effect.serviceOption(RemoteSource);
-  if (sourceOption._tag === "Some" && (requested === undefined || sourceOption.value.id === requested)) {
-    return { name: sourceOption.value.id, config: { source: sourceOption.value.id } };
-  }
-  return yield* Effect.fail(unavailable(requested));
-});
-
-const resolveRemoteSource = Effect.fnUntraced(function* (entry: AppRemoteEntry) {
-  const sourceOption = yield* Effect.serviceOption(RemoteSource);
-  if (sourceOption._tag === "None") return yield* Effect.fail(unavailable(entry.config.source));
-  const source = sourceOption.value;
-  if (source.id !== entry.config.source) return yield* Effect.fail(unavailable(entry.config.source));
-  return source;
-});
 
 const loadRemoteLandofile = Effect.fnUntraced(function* (cwd?: string, target?: ResolvedAppTarget) {
   const loaded =
@@ -237,11 +180,6 @@ const missingDataset = (kind?: DatasetKind): RemoteDatasetUnsupportedError =>
     remediation: "Install a Dataset plugin for the requested kind, then rerun the command.",
   });
 
-const defaultRemoteEnv = Effect.fnUntraced(function* (source: RemoteSourceShape, config: RemoteConfigType) {
-  const environments = yield* source.listEnvironments(config);
-  return environments.find((candidate) => candidate.default === true)?.id ?? environments[0]?.id ?? "dev";
-});
-
 const datasetContext = (plan: AppPlanBase, kind: DatasetKind, landofile: typeof LandofileShape.Type) => ({
   app: plan.id,
   plan,
@@ -314,13 +252,7 @@ export const appRemoteEnvList = Effect.fn("AppOperation.remoteEnvList")(function
   const loaded = yield* loadRemoteLandofile(options.cwd, target);
   const entry = yield* chooseRemote(loaded.document, options.remote);
   const source = yield* resolveRemoteSource(entry);
-  const environments = yield* source.listEnvironments(entry.config);
-  const redactor = yield* outputRedactor("secrets");
-  return environments.map((environment) => ({
-    ...environment,
-    id: redactor.redactString(environment.id),
-    ...(environment.label === undefined ? {} : { label: redactor.redactString(environment.label) }),
-  }));
+  return yield* redactEnvironments(yield* source.listEnvironments(entry.config));
 });
 
 export const appRemoteTest = Effect.fn("AppOperation.remoteTest")(function* (
@@ -364,12 +296,12 @@ export const appPull = Effect.fn("AppOperation.pull")(function* (
 ): Effect.fn.Return<SyncResultType, RemoteSyncCommandError, RemoteSyncServices> {
   const { document, entry, resolvePlan } = yield* syncSnapshot(options, target);
   const source = yield* resolveRemoteSource(entry);
+  const env = options.env?.trim() ? options.env : yield* syncEnvironment("pull", entry, source);
   const dataset = yield* Effect.serviceOption(Dataset);
   if (dataset._tag === "None") return yield* Effect.fail(missingDataset());
   const kinds = yield* datasetKinds(source.capabilities.datasets, options.only);
   const missingKind = kinds.find((kind) => kind !== dataset.value.kind);
   if (missingKind !== undefined) return yield* Effect.fail(missingDataset(missingKind));
-  const env = options.env ?? (yield* defaultRemoteEnv(source, entry.config));
   const plan = yield* resolvePlan;
   const artifacts: DataEndpoint[] = [];
   const snapshots = [];
@@ -420,12 +352,12 @@ export const appPush = Effect.fn("AppOperation.push")(function* (
       }),
     );
   }
+  const env = options.env?.trim() ? options.env : yield* syncEnvironment("push", entry, source);
   const dataset = yield* Effect.serviceOption(Dataset);
   if (dataset._tag === "None") return yield* Effect.fail(missingDataset());
   const kinds = yield* datasetKinds(source.capabilities.datasets, options.only);
   const missingKind = kinds.find((kind) => kind !== dataset.value.kind);
   if (missingKind !== undefined) return yield* Effect.fail(missingDataset(missingKind));
-  const env = options.env ?? (yield* defaultRemoteEnv(source, entry.config));
   if (source.capabilities.protectedByDefault?.includes(env) === true && options.force !== true) {
     return yield* Effect.fail(
       new RemoteProtectedEnvError({

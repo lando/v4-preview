@@ -91,7 +91,7 @@ The returned opaque, SDK-published `App` handle captures app identity and runtim
 | `pull`, `push`, `switch`, `remote` | Remote-sync contract over source/Dataset plugins (including bundled `dotenv`) and core `CodeSync`. Code changes invalidate old plans/handles even with `noPull`; all selected bindings MUST be re-resolved (§10.12). |
 | `config`, `events` | App-scoped configuration and lifecycle access. |
 
-`start`, `restart`, `rebuild`, `tooling`, `pull`, `push`, and the hook resolution of `stop` and `destroy` execute authored intent, so they never run from an applied record alone. A desired handle uses its captured plan and Landofile for every operation. An applied-only handle reads the current Landofile for the operations that need authored intent, and what each operation reads is fixed:
+`start`, `restart`, `rebuild`, `tooling`, `pull`, `push`, and the hook resolution of `stop` and `destroy` execute authored intent, so they never run from an applied record alone. A desired handle uses its captured plan and Landofile unless it refreshes its remote snapshot as described below. An applied-only handle reads the current Landofile for the operations that need authored intent, and what each operation reads is fixed:
 
 | Operation | Applied-only handle |
 |---|---|
@@ -106,6 +106,8 @@ The returned opaque, SDK-published `App` handle captures app identity and runtim
 Without a handle, `exec`, `tooling`, and `logs` plan the current Landofile for `existing` containers, so a capability the provider withholds only for creation does not fail them; a start one of them triggers replans `live` for `create`.
 
 Inputs are option objects. One-shot methods require no runtime services after binding; live resources and subscriptions retain `Scope.Scope`. Typed Effects are returned directly, not renderer envelopes. Exec and tooling output capture follows §8.11.3, including omission of captured-output fields when a host supplies a sink. `app.start()` is managed by default; detached behavior requires explicit opt-in.
+
+After its own `remote.add` or `remote.remove` writes, the handle MUST refresh the Landofile and `existing` plan together once at its pinned root, checking app identity. Remote reads, pull and push use that handle-local snapshot at execution time, including effects constructed before the edit. Removing the last remote MUST NOT reactivate an installed source as a fallback on this handle. If refresh fails, refuse further remote use with a tagged error directing the caller to reopen the app. External edits alone do not refresh a captured snapshot. `app.plan`, non-remote methods and other handles retain their prior behavior.
 
 Remote methods MUST enforce §10.12.8 and retain applied-data/code side effects on failure. General approval MUST NOT assert protected typed confirmation. Non-interactive hosts MUST fail protected operations requiring that confirmation. Tether MUST NOT be exposed as a library method or through programmatic CLI dispatch, even with a custom interactive renderer. Session credentials and named overrides MUST remain with their owning scope; config pull MUST use the private file landing rules, not promise an overlay for a later start (§10.12.7).
 

@@ -198,7 +198,8 @@ const TEMPLATE_FLAGS = {
 };
 
 const REMOTE_SELECTOR_FLAG = Flags.string({
-  description: "Select a remote. With several configured, name one here or in the selector.",
+  description:
+    "With several remotes, name one here or in the selector. With --remote=dev, a bare argument names the environment.",
 });
 
 const WEB_REPORT_FLAG = Flags.boolean({
@@ -614,12 +615,17 @@ const RAW_BUILT_IN_COMMAND_META = [
     id: "app:pull",
     destructive: true,
     namespace: "app",
-    summary: "Pull remote datasets into the current app.",
+    summary:
+      "Pull remote datasets into the current app. Omit the environment only for a sole choice or unique default.",
     bootstrap: "app",
     topLevelAlias: true,
     onlineAcquisition: true,
     args: {
-      env: Args.string({ description: "Remote selector, optionally <remote>@<env>.", required: false }),
+      env: Args.string({
+        description:
+          "Remote name or remote@environment, for example dev@test. With --remote, pass the environment.",
+        required: false,
+      }),
     },
     flags: {
       remote: REMOTE_SELECTOR_FLAG,
@@ -636,12 +642,16 @@ const RAW_BUILT_IN_COMMAND_META = [
     id: "app:push",
     destructive: true,
     namespace: "app",
-    summary: "Push local datasets to a remote.",
+    summary: "Push local datasets to an explicitly selected remote environment.",
     bootstrap: "app",
     topLevelAlias: true,
     onlineAcquisition: true,
     args: {
-      env: Args.string({ description: "Remote selector, optionally <remote>@<env>.", required: false }),
+      env: Args.string({
+        description:
+          "Specify remote@environment, for example dev@test, or pass test with --remote=dev. Even --yes requires an environment.",
+        required: false,
+      }),
     },
     flags: {
       remote: REMOTE_SELECTOR_FLAG,
@@ -650,7 +660,7 @@ const RAW_BUILT_IN_COMMAND_META = [
         description: "Skip the safety snapshot before applying pulled data. Has no effect on push.",
       }),
       force: Flags.boolean({ description: "Confirm protected remote operations." }),
-      yes: yesFlag("Answer yes to confirmation prompts."),
+      yes: yesFlag("Confirm the push. You must still specify the environment."),
       "no-interactive": Flags.boolean({ description: "Disable interactive confirmation prompts." }),
     },
   },

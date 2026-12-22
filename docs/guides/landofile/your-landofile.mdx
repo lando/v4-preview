@@ -514,7 +514,11 @@ Under `recipe.options`, `set` keeps the type of an existing boolean, number, or 
 
 Run `lando app:remote:list --format=json` to see your effective remotes with credentials masked. The list reflects your includes, matching variants, local layers, and expression values. All remote commands that use these settings see the same remotes. Pull and push also use the effective `sync` settings.
 
-Lando selects a lone configured remote automatically. With several, name the one you want, for example `lando pull --remote=dev`. Otherwise `pull`, `push`, `app:remote:test`, `app:remote:setup`, and `app:remote:env:list` stop before prompting or transferring data and list your choices.
+Lando selects a lone configured remote automatically. With several, name the one you want. If you omit the name or misspell it, `pull`, `push`, `app:remote:test`, `app:remote:setup`, and `app:remote:env:list` list the available names. A missing source plugin is a separate error: check the selected remote's `source` setting.
+
+Run `lando app:remote:env:list --remote=dev` to see the environments for the remote named `dev`. To pull from its `test` environment, run `lando pull dev@test` or `lando pull --remote=dev test`. Without `--remote`, a single name like `dev` selects a remote, not an environment. Pull can omit the environment only if the source reports one environment or marks exactly one as the default.
+
+Push can overwrite remote data. Always name the destination, for example `lando push dev@test`. Neither a default environment nor `--yes` chooses a destination for you. If the source reports no environments, check your access and the remote settings before retrying.
 
 `lando app:remote:add` and `lando app:remote:remove` edit only the top-level `remotes` in `.lando.yml`. They preserve unrelated comments and settings and warn about existing errors elsewhere. Values passed with `--set` stay text. If only a variant, include, or another layer defines the remote, Lando points you to that definition. It checks even inactive variants in files it reads, but doesn't read disabled includes.
 
