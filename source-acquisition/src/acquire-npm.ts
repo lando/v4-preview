@@ -1,8 +1,9 @@
 import { createHash } from "node:crypto";
 import { mapFailures } from "@lando/sdk/command-result";
 import { sha256Hex } from "@lando/sdk/digest";
-import { Effect } from "effect";
+import { Effect, Schema } from "effect";
 import type { archiveAcquisition } from "./acquire-archive.ts";
+import { archiveRecords } from "./archive-records.ts";
 import { SourceAcquisitionError, acquisitionError, displaySource } from "./errors.ts";
 import { checkNpmPackageDistIntegrity } from "./integrity.ts";
 import { parseNpmPackageSpec, resolveNpmPackageVersion } from "./npm.ts";
@@ -29,6 +30,93 @@ const missingIntegrity = (source: string) =>
 
 const metadataFailure = (error: SourceAcquisitionError) =>
   new SourceAcquisitionError({ ...error, message: error.message, phase: "metadata" });
+
+// Kept inside acquisition: only a verified cold buffer can produce a capture.
+class VerifiedNpmCapture {
+  readonly #records: ReadonlyMap<string, Uint8Array>;
+
+  constructor(
+    readonly archiveSha256: string,
+    records: ReadonlyMap<string, Uint8Array>,
+    readonly descriptor?: Readonly<typeof TemplateDescriptor.Type>,
+  ) {
+    this.#records = records;
+  }
+
+  copyRecords(): ReadonlyMap<string, Uint8Array> {
+    return new Map([...this.#records].map(([path, bytes]) => [path, bytes.slice()]));
+  }
+}
+
+type NpmCaptureResult =
+  | { readonly status: "captured"; readonly value: VerifiedNpmCapture }
+  | { readonly status: "unavailable"; readonly reason: "disabled" | "warm" | "missing" }
+  | { readonly status: "refused"; readonly reason: "budget" | "record" };
+
+const captureNpmRecords = (
+  bytes: Uint8Array,
+  sha256: string,
+  paths: readonly string[],
+  descriptor?: Readonly<typeof TemplateDescriptor.Type>,
+): NpmCaptureResult => {
+  const filesPrefix = descriptor === undefined ? undefined : `package/${descriptor.path}/files/`;
+  if (paths.length === 0 || paths.length > 8) return { status: "refused", reason: "budget" };
+  const selected = new Set(paths);
+  if (selected.size !== paths.length) return { status: "refused", reason: "record" };
+  const records = new Map<string, Uint8Array>();
+  let remaining = 64 * 1024;
+  try {
+    for (const record of archiveRecords(bytes, { maxDecompressedBytes: 1024 * 1024 })) {
+      if (
+        !selected.has(record.path) &&
+        (filesPrefix === undefined || !record.path.startsWith(filesPrefix) || record.kind === "directory")
+      )
+        continue;
+      if (record.kind !== "file" || records.has(record.path)) return { status: "refused", reason: "record" };
+      remaining -= record.bytes.byteLength;
+      if (remaining < 0 || records.size === 8) return { status: "refused", reason: "budget" };
+      records.set(record.path, Uint8Array.from(record.bytes));
+    }
+  } catch {
+    // This optional parse may refuse an archive independently of ordinary extraction.
+    return { status: "refused", reason: "record" };
+  }
+  return paths.every((path) => records.has(path))
+    ? { status: "captured", value: new VerifiedNpmCapture(sha256, records, descriptor) }
+    : { status: "unavailable", reason: "missing" };
+};
+
+const TemplateDescriptor = Schema.Struct({
+  id: Schema.String.check(Schema.isPattern(/^[a-z0-9]+(?:-[a-z0-9]+)*$/u)),
+  path: Schema.String.check(Schema.isPattern(/^[a-zA-Z0-9_-]+(?:\/[a-zA-Z0-9_-]+)*$/u)),
+  summary: Schema.String.check(Schema.isPattern(/^[^\p{Cc}\p{Zl}\p{Zp}]+$/u)),
+});
+
+const captureDeclaredTemplate = (bytes: Uint8Array, sha256: string): NpmCaptureResult => {
+  const manifestPath = "package/package.json";
+  const manifestCapture = captureNpmRecords(bytes, sha256, [manifestPath]);
+  if (manifestCapture.status !== "captured") return manifestCapture;
+  try {
+    const manifest = JSON.parse(
+      new TextDecoder("utf-8", { fatal: true }).decode(manifestCapture.value.copyRecords().get(manifestPath)),
+    );
+    const declarations: unknown = (manifest?.landoPlugin ?? manifest)?.contributes?.templates;
+    if (declarations === undefined) return { status: "unavailable", reason: "missing" };
+    if (!Array.isArray(declarations) || declarations.length !== 1)
+      return { status: "refused", reason: "record" };
+    const descriptor = Schema.decodeUnknownSync(TemplateDescriptor)(declarations[0], {
+      onExcessProperty: "error",
+    });
+    return captureNpmRecords(
+      bytes,
+      sha256,
+      [manifestPath, `package/${descriptor.path}/template.yml`],
+      Object.freeze(descriptor),
+    );
+  } catch {
+    return { status: "refused", reason: "record" };
+  }
+};
 
 export const npmAcquisition = (
   options: SourceStoreOptions,
@@ -111,13 +199,17 @@ export const npmAcquisition = (
     );
     return exact ?? (yield* cache.lookupAnyRegistry(coordinate));
   });
-  const materializeNpm = Effect.fn("SourceSession.materializeNpm")(function* (
+  const materializeNpmWithCapture = Effect.fn("SourceSession.materializeNpm")(function* (
     pin: NpmPin,
     acquisition: MaterializeOptions & {
       readonly exact?: true;
       readonly integrity?: NpmAuthoredIntegrity;
     } = {},
-  ): Effect.fn.Return<SourceSnapshot<NpmPin>, SourceAcquisitionError> {
+    capturePaths?: readonly string[] | "declared-template",
+  ): Effect.fn.Return<
+    { snapshot: SourceSnapshot<NpmPin>; capture: NpmCaptureResult },
+    SourceAcquisitionError
+  > {
     const source = `${pin.name}@${pin.version}`;
     if ((pin.dist.integrity?.trim() ?? "") === "" && (pin.dist.shasum?.trim() ?? "") === "") {
       return yield* Effect.fail(missingIntegrity(source));
@@ -126,7 +218,11 @@ export const npmAcquisition = (
     const previous = yield* bucket.get.pipe(mapFailures((error) => acquisitionError("cache", source, error)));
     if (acquisition.exact !== true) {
       const snapshot = yield* cache.openMaterialized(pin, previous, acquisition.repair === true);
-      if (snapshot !== undefined) return snapshot;
+      if (snapshot !== undefined)
+        return {
+          snapshot,
+          capture: { status: "unavailable", reason: capturePaths === undefined ? "disabled" : "warm" },
+        };
     }
     if (acquisition.network === false)
       return yield* Effect.fail(
@@ -178,6 +274,12 @@ export const npmAcquisition = (
         authored.algorithm === "sha256" ? sha256 : tarballDigests[authored.algorithm],
       );
     }
+    const capture: NpmCaptureResult =
+      capturePaths === undefined
+        ? { status: "unavailable", reason: "disabled" }
+        : capturePaths === "declared-template"
+          ? captureDeclaredTemplate(bytes, sha256)
+          : captureNpmRecords(bytes, sha256, capturePaths);
     const verifyTree =
       authored?.file === undefined ? undefined : verifyNpmFile(source, { ...authored, file: authored.file });
     const cached = yield* storage.open({ kind: "archive", sha256 }, pin, {
@@ -205,8 +307,11 @@ export const npmAcquisition = (
         ...(pin.dist.shasum === undefined ? {} : { shasum: pin.dist.shasum }),
       }),
     );
-    return snapshot;
+    return { snapshot, capture };
   });
+  const materializeNpm = (pin: NpmPin, acquisition?: Parameters<typeof materializeNpmWithCapture>[1]) =>
+    materializeNpmWithCapture(pin, acquisition).pipe(Effect.map(({ snapshot }) => snapshot));
+
   const acquireNpm = Effect.fn("SourceSession.acquireNpm")(function* (
     locator: { readonly name: string; readonly selector?: string },
     acquisition?: MaterializeOptions,
@@ -249,5 +354,8 @@ export const npmAcquisition = (
     }
     return yield* materializeNpm(pin, { exact: true, ...(integrity === undefined ? {} : { integrity }) });
   });
-  return { resolveNpm, lookupNpm, materializeNpm, acquireNpm, acquireExactNpm };
+  return {
+    session: { resolveNpm, lookupNpm, materializeNpm, acquireNpm, acquireExactNpm },
+    materializeNpmWithCapture,
+  };
 };

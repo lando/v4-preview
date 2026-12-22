@@ -34,7 +34,7 @@ export const makeSourceStore = (input: SourceStoreOptions): SourceStore => {
       return {
         openGit: gitAcquisition(input, readOnly).openGit,
         openArchive: archives.openArchive,
-        lookupNpm: npmAcquisition(input, readOnly, archives).lookupNpm,
+        lookupNpm: npmAcquisition(input, readOnly, archives).session.lookupNpm,
       };
     }),
     session: Effect.gen(function* () {
@@ -69,7 +69,7 @@ export const makeSourceStore = (input: SourceStoreOptions): SourceStore => {
             );
           return yield* archives.acquireArchive(pin, acquisition);
         }),
-        ...npmAcquisition(input, storage, archives),
+        ...npmAcquisition(input, storage, archives).session,
         ...fileAcquisition(input, storage),
         registerRoot: Effect.fn("SourceSession.registerRoot")(function* (lockfile: string) {
           const path = resolve(lockfile);
