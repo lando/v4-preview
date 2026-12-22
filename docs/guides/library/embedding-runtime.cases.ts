@@ -10,16 +10,24 @@ import {
   makeTestTunnelService,
   withService,
 } from "@lando/core/testing";
-import { Deferred, Effect, Exit, Fiber } from "effect";
+import { Deferred, Effect, Exit, Fiber, type Layer, Stream } from "effect";
 import type { GuideCase } from "../../../scripts/guides/guide-case.ts";
 
 const target: TunnelTarget = { _tag: "service", service: ServiceName.make("web"), port: 80 };
 
-const openShareApp = Effect.fnUntraced(function* (cwd: string, service: TunnelService["Service"]) {
+const openTestApp = Effect.fnUntraced(function* (
+  cwd: string,
+  options: {
+    readonly provider?: typeof TestRuntimeProvider;
+    readonly layers?: ReadonlyArray<Layer.Layer<TunnelService>>;
+    readonly webYaml?: string;
+  },
+) {
+  const provider = options.provider ?? TestRuntimeProvider;
   yield* Effect.promise(() =>
     Bun.write(
       join(cwd, ".lando.yml"),
-      `name: scoped-share\nruntime: 4\nprovider: ${TestRuntimeProvider.id}\nservices:\n  web:\n    image: alpine\n`,
+      `name: scoped-share\nruntime: 4\nprovider: ${TestRuntimeProvider.id}\nservices:\n  web:\n    image: alpine\n${options.webYaml ?? ""}`,
     ),
   );
   const runtime = yield* openLandoRuntime({
@@ -36,14 +44,20 @@ const openShareApp = Effect.fnUntraced(function* (cwd: string, service: TunnelSe
       layers: [
         withService(
           RuntimeProviderRegistry,
-          makeTestRuntimeProviderRegistry({ select: () => Effect.succeed(TestRuntimeProvider) }),
+          makeTestRuntimeProviderRegistry({ select: () => Effect.succeed(provider) }),
         ),
-        // Listing through the app now observes the real local registry alone.
-        withService(TunnelService, { ...service, list: () => Effect.succeed([]) }),
+        ...(options.layers ?? []),
       ],
     },
   });
-  const app = yield* runtime.app();
+  return { runtime, app: yield* runtime.app() };
+});
+
+const openShareApp = Effect.fnUntraced(function* (cwd: string, service: TunnelService["Service"]) {
+  const { runtime, app } = yield* openTestApp(cwd, {
+    // Listing through the app now observes the real local registry alone.
+    layers: [withService(TunnelService, { ...service, list: () => Effect.succeed([]) })],
+  });
   const paths = yield* runtime.run(PathsService);
   const runArtifacts = () => Effect.promise(() => readdir(paths.tunnelRunDir));
   return { app, runArtifacts };
@@ -125,6 +139,44 @@ export const cases: readonly GuideCase[] = [
         expect(yield* tunnel.service.status({ sessionId: session.id })).toBe("stopped");
         expect(yield* app.shareList()).toEqual([]);
         expect(yield* runArtifacts()).toEqual([]);
+      }),
+  },
+  {
+    id: "follow-logs-live",
+    reason: "A library follow delivers a line while the provider stream is open, warns once, and closes it.",
+    tags: ["library", "logs"],
+    layer: "scenario",
+    run: (context) =>
+      Effect.gen(function* () {
+        let released = 0;
+        const { app } = yield* openTestApp(context.testDir, {
+          provider: {
+            ...TestRuntimeProvider,
+            capabilities: { ...TestRuntimeProvider.capabilities, serviceLogSources: false },
+            logs: ({ service }) =>
+              Stream.concat(
+                Stream.make({ service, stream: "stdout" as const, line: "ready" }),
+                Stream.never,
+              ).pipe(Stream.ensuring(Effect.sync(() => released++))),
+          },
+          webYaml: "    logs:\n      - path: /var/log/web.log\n        id: web-file\n",
+        });
+        const warnings = yield* app.events.subscribe("message.warn").pipe(
+          Stream.filter((event) => event.code === "LANDO_LOG_SOURCES_SKIPPED"),
+          Stream.take(1),
+          Stream.runCollect,
+          Effect.forkChild({ startImmediately: true }),
+        );
+        const lines = yield* app.logs({ follow: true }).pipe(
+          Stream.tap(() => Effect.sync(() => expect(released).toBe(0))),
+          Stream.take(1),
+          Stream.runCollect,
+        );
+        expect(lines.map(({ line }) => line)).toEqual(["ready"]);
+        expect(released).toBe(1);
+        expect((yield* Fiber.join(warnings)).map(({ context }) => context)).toEqual([
+          { provider: TestRuntimeProvider.id, sources: "web:web-file" },
+        ]);
       }),
   },
 ];

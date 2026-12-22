@@ -36,7 +36,7 @@ import {
 } from "./nginx-config.ts";
 import { PHP_FPM_PORT, phpListenPort } from "./php-via.ts";
 import { defaultNginxStaticCommand } from "./static.ts";
-import { uploadDirRegex } from "./upload-dirs.ts";
+import { uploadDirRegex, uploadDirWarnings } from "./upload-dirs.ts";
 
 export const NGINX_LISTENER = {
   port: 80,
@@ -210,8 +210,10 @@ export const nginxServiceFeature: ServiceFeatureDefinition = {
   validateEffective: serviceFeatureValidateEffective(NGINX_FEATURE_ID, (ctx) => {
     const service = ctx.normalizedConfig;
     if (!usesGeneratedLauncher(service)) return { handledServiceFields: [] };
-    resolveWebroot("nginx", service.webroot, service.appMount);
-    return { handledServiceFields: service.backend?.trim() ? ["webroot", "uploadDirs"] : ["webroot"] };
+    const webroot = resolveWebroot("nginx", service.webroot, service.appMount);
+    return service.backend?.trim()
+      ? { handledServiceFields: ["webroot", "uploadDirs"], warnings: uploadDirWarnings(service, webroot) }
+      : { handledServiceFields: ["webroot"] };
   }),
   declareEndpoints: (ctx) =>
     Effect.sync(() =>

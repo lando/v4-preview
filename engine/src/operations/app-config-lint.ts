@@ -53,6 +53,7 @@ import { lintCapabilityIssues } from "../planner/lint-capabilities.ts";
 import { planningLintFindings } from "../planner/lint-planning.ts";
 import { expressionPlannerIssue } from "../planner/resolved-validation.ts";
 import { routerTlsTerminationIssues } from "../planner/router-tls-lint.ts";
+import { serviceSettingsWarnings } from "../planner/service-settings-lint.ts";
 import { contributionId, unsupportedServiceType } from "../planner/service-types.ts";
 import { serviceUrlLintFacts, serviceUrlLintIssues } from "../planner/service-url-lint.ts";
 import { toolingDeclarationIssues } from "../planner/tooling-declaration-issues.ts";
@@ -432,6 +433,7 @@ const lintConfig = Effect.fnUntraced(function* (
       routes: resolution.routes,
       routerEnabled: routerEnabledFrom(resolution.globalConfig?.router, resolution.landofile.router),
     }),
+    ...serviceSettingsWarnings(resolution.endpointProjection.services),
   ];
   const evaluated = issues
     .filter(

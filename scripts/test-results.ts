@@ -3,7 +3,7 @@ import { join } from "node:path";
 
 /**
  * When set, the repository test runners also write one JUnit report per Bun run to this
- * directory, named `<owner>.xml` where the owner is a selection ID or `unit`. CI sets it in
+ * directory, named `<owner>.xml` (a selection ID, `unit`, or `guide-scenarios`). CI sets it in
  * `.github/actions/setup-ci` and uploads it with `.github/actions/upload-test-results`.
  */
 export const TEST_RESULTS_DIR_ENV = "LANDO_TEST_RESULTS_DIR";

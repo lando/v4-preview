@@ -1,3 +1,4 @@
+import { decideDataRootOwnership } from "@lando/container-runtime/native-ownership";
 import {
   AppliedStateVersionError,
   GlobalAppError,
@@ -12,6 +13,7 @@ import { routerEnabled } from "../config/router-config.ts";
 import { observeRuntime, workloadsProvablyStopped } from "../providers/runtime-observation.ts";
 import { SCRATCH_EXTENSION_KEY } from "../scratch-app/identity.ts";
 import { CORE_VERSION } from "../version.ts";
+import { currentDataRoot } from "./data-root-scope.ts";
 
 export const GlobalConsumerSchema = Schema.Struct({
   id: Schema.String,
@@ -48,6 +50,7 @@ export class GlobalConsumerProtectionError extends Schema.TaggedError<GlobalCons
 /** Join fresh ownership observations to applied intent; missing evidence never proves absence. */
 export const resolveGlobalConsumerImpact = (input: {
   readonly providerId: ProviderId;
+  readonly dataRoot: string;
   readonly selectedIds: ReadonlyArray<string>;
   /** `undefined` when no router is selectable, so an unrecorded router identity is unknown. */
   readonly routerId: string | undefined;
@@ -64,7 +67,15 @@ export const resolveGlobalConsumerImpact = (input: {
     }
     return String(plan.id) !== "global";
   });
-  for (const observation of input.services) {
+  // Each data root has its own global app and shared network, so another root's apps cannot use these.
+  const services = input.services.filter(
+    ({ nativeName = "", containerId, labels }) =>
+      decideDataRootOwnership(
+        { kind: "container", nativeName, nativeId: containerId, labels },
+        { dataRoot: input.dataRoot, receipts: [] },
+      ) !== "foreign",
+  );
+  for (const observation of services) {
     if (String(observation.app) === "global") continue;
     if (isIdleRunStatus(observation.status)) continue;
     if (!isActiveRunStatus(observation.status)) {
@@ -86,7 +97,7 @@ export const resolveGlobalConsumerImpact = (input: {
         `Active service ${observation.app}/${observation.service} (${observation.appRoot}) has no unique readable applied service.`,
       );
     if (
-      input.services.filter(
+      services.filter(
         (other) =>
           other.app === observation.app &&
           other.appRoot === observation.appRoot &&
@@ -100,7 +111,7 @@ export const resolveGlobalConsumerImpact = (input: {
   }
   for (const plan of plans) {
     const root = plan.identity?.appRoot ?? plan.root;
-    const running = input.services.filter(
+    const running = services.filter(
       (observation) =>
         observation.app === plan.id &&
         observation.appRoot === root &&
@@ -152,6 +163,7 @@ export const readGlobalConsumerImpact = Effect.fn("GlobalPolicy.consumerImpact")
 }) {
   if (input.selectedIds.length === 0)
     return { consumers: [], uncertainties: [], appliedStateIssues: [] } satisfies GlobalConsumerImpact;
+  const dataRoot = yield* currentDataRoot;
   const registry = yield* RuntimeProviderRegistry;
   const providers = yield* Effect.result(registry.list);
   const uncertainties: string[] =
@@ -256,6 +268,7 @@ export const readGlobalConsumerImpact = Effect.fn("GlobalPolicy.consumerImpact")
     }
     const resolved = resolveGlobalConsumerImpact({
       ...input,
+      dataRoot,
       providerId,
       plans,
       services: observations.success,

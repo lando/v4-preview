@@ -87,6 +87,119 @@ test("narrowed teardown retains authored networks with unselected members", asyn
   ]);
 });
 
+const teardownWithMissingMember = async (options: {
+  readonly recorded: readonly string[];
+  readonly inUse?: boolean;
+  readonly removeState?: boolean;
+}) => {
+  const networking = networkPlan.networking;
+  if (networking === undefined) throw new TypeError("Missing networking fixture");
+  const select = (names: readonly string[]) => ({
+    ...networkPlan,
+    services: Object.fromEntries(
+      Object.entries(networkPlan.services).filter(([name]) => names.includes(name)),
+    ),
+    networking: {
+      ...networking,
+      authoredNetworks: (networking.authoredNetworks ?? []).map((network) => ({
+        ...network,
+        members: { ...network.members, worker: { aliases: [] } },
+      })),
+    },
+  });
+  const requests: string[] = [];
+  const result = await Effect.runPromise(
+    bringDown(select(["web"]), {
+      ctx: { providerId: "docker", remediation: "Retry.", env: {} },
+      recordedPlan: select(options.recorded),
+      ...(options.removeState === undefined ? {} : { removeState: options.removeState }),
+      api: {
+        request: (request) =>
+          Effect.sync(() => {
+            requests.push(`${request.method} ${request.path}`);
+            if (request.method === "GET" && request.path.startsWith("/containers/json?"))
+              return { status: 200, body: "[]" };
+            if (request.path === "/networks/lando-networks_private")
+              return {
+                status: 200,
+                body: JSON.stringify({ Id: "private-id", Labels: networkOwnershipLabels(networkPlan) }),
+              };
+            if (request.method === "DELETE" && options.inUse)
+              return { status: 403, body: '{"message":"network has active endpoints"}' };
+            return request.method === "DELETE" ? { status: 204, body: "" } : { status: 404, body: "{}" };
+          }),
+      },
+    }).pipe(Effect.result),
+  );
+  return { result, deleted: requests.filter((entry) => entry.startsWith("DELETE /networks/")) };
+};
+
+test("#2312 teardown removes an authored network whose missing member was never recorded", async () => {
+  const { result, deleted } = await teardownWithMissingMember({ recorded: ["web"] });
+
+  expect(Result.isSuccess(result)).toBe(true);
+  expect(deleted).toEqual(["DELETE /networks/private-id"]);
+});
+
+test("a selected teardown keeps an authored network that a recorded sibling still uses", async () => {
+  const { result, deleted } = await teardownWithMissingMember({ recorded: ["web", "worker"] });
+
+  expect(Result.isSuccess(result)).toBe(true);
+  expect(deleted).toEqual([]);
+});
+
+// Forgetting the record would leave nothing that names the network, so only a kept record may leave it.
+test.each([
+  { removeState: false, outcome: "Success" },
+  { removeState: true, outcome: "Failure" },
+] as const)(
+  "#2312 such a network used by another container ends teardown in $outcome when removeState is $removeState",
+  async ({ removeState, outcome }) => {
+    const { result, deleted } = await teardownWithMissingMember({
+      recorded: ["web"],
+      inUse: true,
+      removeState,
+    });
+
+    expect(result._tag).toBe(outcome);
+    expect(deleted).toEqual(["DELETE /networks/private-id"]);
+  },
+);
+
+test.each([
+  { id: "global", removeState: false, outcome: "Success" },
+  { id: "global", removeState: true, outcome: "Failure" },
+  { id: "networks", removeState: false, outcome: "Failure" },
+] as const)(
+  "a network another container uses ends teardown of $id in $outcome when removeState is $removeState",
+  async ({ id, removeState, outcome }) => {
+    const plan = { ...networkPlan, id: AppId.make(id) };
+    const result = await Effect.runPromise(
+      bringDown(plan, {
+        ctx: { providerId: "docker", remediation: "Retry.", env: {} },
+        removeState,
+        api: {
+          request: (request) =>
+            Effect.sync(() => {
+              if (request.method === "GET" && request.path.startsWith("/containers/json?"))
+                return { status: 200, body: "[]" };
+              if (request.path === "/networks/lando-networks_private")
+                return {
+                  status: 200,
+                  body: JSON.stringify({ Id: "private-id", Labels: networkOwnershipLabels(plan) }),
+                };
+              return request.method === "DELETE"
+                ? { status: 409, body: '{"message":"network is in use"}' }
+                : { status: 404, body: "{}" };
+            }),
+        },
+      }).pipe(Effect.result),
+    );
+
+    expect(result._tag).toBe(outcome);
+  },
+);
+
 test.each([{ Labels: {} }, { Labels: null }, {}])(
   "planful teardown refuses unlabeled authored networks: %j",
   async (legacy) => {

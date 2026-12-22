@@ -1,5 +1,5 @@
 import type { RecipeSource } from "@lando/sdk/schema";
-import { composerTool, phpOption } from "../source-php.ts";
+import { composerTool, createProjectTool, phpOption } from "../source-php.ts";
 import { defaultRoutes, redisOption } from "../source-web.ts";
 
 export const source = {
@@ -25,6 +25,7 @@ export const source = {
       appserver: {
         type: "php:{{ recipe.php }}",
         framework: "wordpress",
+        allowOverride: true,
         uploadDirs: ["wp-content/uploads"],
         port: 80,
         depends_on: ["database"],
@@ -59,6 +60,7 @@ export const source = {
         ],
       },
       composer: composerTool,
+      "create-project": createProjectTool,
     },
   },
   variants: [

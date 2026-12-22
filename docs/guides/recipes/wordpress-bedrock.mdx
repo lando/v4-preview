@@ -1,0 +1,205 @@
+---
+id: wordpress-bedrock
+provider: test
+timeout: 120000
+tags: [docs, recipes, wordpress, bedrock, composer, php, mariadb]
+---
+
+# Run a Bedrock WordPress site
+
+Run a Composer-managed [Roots Bedrock](https://roots.io/bedrock/) site on the `wordpress` recipe. Apache serves Bedrock's `web/` directory, and Lando supplies the site URL and database settings Bedrock reads from its environment. Run these commands from the app directory on your host.
+
+## Configure the recipe for Bedrock
+
+Start in an existing Bedrock checkout, or in an empty directory to create a new site:
+
+```sh
+lando init . --recipe wordpress --name=bedrock-demo --yes
+lando app:config:set services.appserver.webroot web
+lando app:config:set services.appserver.uploadDirs '["app/uploads"]' --type json
+lando app:config:set services.appserver.environment.WP_ENV development
+lando app:config:set services.appserver.environment.WP_HOME '{{ services.appserver.url }}'
+lando app:config:set services.appserver.environment.WP_SITEURL '{{ services.appserver.url }}/wp'
+lando app:config:set services.appserver.environment.DATABASE_URL 'mysql://{{ services.database.creds.user }}:{{ services.database.creds.password }}@database:{{ services.database.port }}/{{ services.database.creds.database }}'
+lando app:config:lint
+lando start
+```
+
+Keep the `recipe:` block in `.lando.yml`, because `appserver` reads its PHP version from it. Bedrock needs PHP 8.3 or newer, and the recipe defaults to 8.4.
+
+- `uploadDirs` is relative to the webroot, so `app/uploads` covers `web/app/uploads`. A PHP request there gets Lando's 403 page instead of running. This list replaces the recipe's `wp-content/uploads`, which Bedrock doesn't use.
+- `{{ services.appserver.url }}` is the URL `lando info` prints, including the port when the router isn't on 80 and 443. [Fallback ports](../subsystems/proxy-traefik.mdx#fallback-ports) explains when that happens. If the port changes later, the next `lando start` recreates `appserver` with the new URL.
+- `DATABASE_URL` points Bedrock at the `database` service. Bedrock uses it instead of `DB_HOST` and the other `DB_*` variables.
+- You don't need a `.env` for these settings. If your checkout already has one, leave it alone: Bedrock keeps the container's values when both define the same variable.
+
+In an empty directory, `lando start` reports that your app returned 403. There's no `web/` directory to serve until you install Bedrock.
+
+## Install Bedrock
+
+For a new site, create the project in the app root:
+
+```sh
+lando create-project roots/bedrock
+```
+
+`lando create-project` keeps your `.lando.yml` and installs Bedrock's Composer dependencies.
+
+An existing checkout already has a `composer.json`, so install its dependencies instead:
+
+```sh
+lando composer install
+```
+
+Both commands put WordPress core in `web/wp`. Check that WP-CLI finds it there through Bedrock's `wp-cli.yml`:
+
+```sh
+lando wp core version
+```
+
+## Install WordPress
+
+```sh
+lando wp-install --title="Bedrock Demo" --admin_user=admin --admin_email=admin@example.com --skip-email
+lando wp core is-installed
+```
+
+`lando wp-install` passes the site URL to WP-CLI for you. WP-CLI generates the admin password and prints it once on an `Admin password:` line, so save it in your password manager. `lando wp core is-installed` prints nothing and exits `0` when WordPress finds its tables.
+
+Do you have a database for this site? [Import it](./wordpress-workflow.mdx#import-a-database) instead of running `lando wp-install`.
+
+Open the HTTPS URL `lando info` prints to see the site. Add `/wp/wp-admin/` to sign in.
+
+## Turn on pretty permalinks
+
+Bedrock keeps `web/.htaccess` out of Git, so each checkout has to write its own. WP-CLI writes the file once you tell it that Apache has `mod_rewrite`. Add this to `wp-cli.yml`:
+
+```yaml
+apache_modules:
+  - mod_rewrite
+```
+
+Then set the structure:
+
+```sh
+lando wp rewrite structure '/%postname%/' --hard
+```
+
+Open `/sample-page/` on your site to check it. Saving **Settings > Permalinks** in the WordPress admin writes the same file. If an imported database already has a permalink structure, run `lando wp rewrite flush --hard` to write the file without changing it.
+
+## Add a plugin
+
+Bedrock's `composer.json` includes the WP Packages repository, which publishes WordPress.org plugins as `wp-plugin/<slug>`. Composer installs them in `web/app/plugins/`, and WP-CLI activates them:
+
+```sh
+lando composer require wp-plugin/classic-editor
+lando wp plugin activate classic-editor
+lando wp plugin list
+```
+
+The list shows `classic-editor` as `active`.
+
+## Run the tests and the linter
+
+Bedrock's `composer.json` has scripts for Pest and Pint:
+
+```sh
+lando composer test
+lando composer lint
+```
+
+`lando composer test` runs the Pest tests in `tests/`. `lando composer lint` reports PHP style problems without changing files.
+
+## Tear down
+
+`lando destroy` removes the app's containers, network, and database volume. Pass `--keep-data` to keep the database.
+
+```sh
+lando destroy -y
+```
+
+<Guide>
+  <Scenario id="config-plan" render={false} reason="Bedrock settings lint clean and replace the recipe's upload directory">
+    <Step name="init-and-configure">
+      <Run command="lando init . --recipe wordpress --name=bedrock-demo --yes" />
+      <Run command="lando app:config:set services.appserver.webroot web" />
+      <Run command={`lando app:config:set services.appserver.uploadDirs '["app/uploads"]' --type json`} />
+      <Run command="lando app:config:set services.appserver.environment.WP_ENV development" />
+      <Run command="lando app:config:set services.appserver.environment.WP_HOME '{{ services.appserver.url }}'" />
+      <Run command="lando app:config:set services.appserver.environment.WP_SITEURL '{{ services.appserver.url }}/wp'" />
+      <Run command="lando app:config:set services.appserver.environment.DATABASE_URL 'mysql://{{ services.database.creds.user }}:{{ services.database.creds.password }}@database:{{ services.database.port }}/{{ services.database.creds.database }}'" />
+      <Verify command="lando app:config:lint" />
+      <Verify command={`lando app:config --jq '.result.landofile.services.appserver.uploadDirs | join(",")'`} expect={{ stdout: "app/uploads\n" }} />
+    </Step>
+  </Scenario>
+
+  <Scenario id="bedrock-live" layer="e2e" timeout={600000} render={false} reason="Install Bedrock, then check routed pages, upload protection, permalinks, plugins, tests, and lint">
+    <Step name="init-and-start">
+      <Run command="lando init . --recipe wordpress --name=bedrock-demo --yes" />
+      <Run command="lando app:config:set services.appserver.webroot web" />
+      <Run command={`lando app:config:set services.appserver.uploadDirs '["app/uploads"]' --type json`} />
+      <Run command="lando app:config:set services.appserver.environment.WP_ENV development" />
+      <Run command="lando app:config:set services.appserver.environment.WP_HOME '{{ services.appserver.url }}'" />
+      <Run command="lando app:config:set services.appserver.environment.WP_SITEURL '{{ services.appserver.url }}/wp'" />
+      <Run command="lando app:config:set services.appserver.environment.DATABASE_URL 'mysql://{{ services.database.creds.user }}:{{ services.database.creds.password }}@database:{{ services.database.port }}/{{ services.database.creds.database }}'" />
+      <Run command="lando app:config:lint" />
+      <Run command="lando start" />
+      <Fetch url="{{route:appserver}}/" expect={{ status: 403 }} />
+    </Step>
+    <Step name="create-project">
+      <Run command="lando create-project roots/bedrock" />
+      <Verify command="lando wp core version" expect={{ stdout: { regex: "[0-9]+\\.[0-9]+" } }} />
+    </Step>
+    <Step name="install-existing-checkout">
+      <Run command="lando exec appserver -- rm -rf vendor web/wp" />
+      <Run command="lando composer install" />
+      <Verify command="lando wp core version" expect={{ stdout: { regex: "[0-9]+\\.[0-9]+" } }} />
+    </Step>
+    <Step name="install-wordpress">
+      <Verify command={`lando wp-install --title="Bedrock Demo" --admin_user=admin --admin_email=admin@example.com --skip-email`} expect={{ stdout: { regex: "Admin password: [\\s\\S]*Success: WordPress installed successfully" } }} />
+      <Verify command="lando wp core is-installed" />
+      <Fetch url="{{route:appserver}}/" expect={{ status: 200, body: { regex: "<title>Bedrock Demo</title>" } }} />
+      <Fetch url="{{route:appserver}}/wp/wp-admin/" expect={{ status: 302, headers: { location: { regex: "/wp/wp-login\\.php" } } }} />
+      <Fetch url="{{route:appserver}}/wp/wp-login.php" expect={{ status: 200 }} />
+    </Step>
+    <Step name="container-values-win-over-dotenv">
+      <Run command={`lando exec appserver -- sh -c 'printf "%s\n" WP_HOME=http://example.com WP_SITEURL=http://example.com/wp DATABASE_URL=mysql://wrong:wrong@wrong/wrong DB_NAME=wrong DB_USER=wrong DB_PASSWORD=wrong DB_HOST=wrong > .env'`} />
+      <Fetch url="{{route:appserver}}/" expect={{ status: 200, body: { regex: "<title>Bedrock Demo</title>" } }} />
+      <Verify command="lando wp core is-installed" />
+      <Run command="lando exec appserver -- rm .env" />
+    </Step>
+    <Step name="block-uploaded-php">
+      <Run command="lando exec appserver -- cp web/index.php web/app/uploads/probe.php" />
+      <Fetch url="{{route:appserver}}/app/uploads/probe.php" expect={{ status: 403 }} />
+      <Run command="lando exec appserver -- rm web/app/uploads/probe.php" />
+    </Step>
+    <Step name="permalinks">
+      <Run command={`lando exec appserver -- sh -c 'printf "%s\n" "apache_modules:" "  - mod_rewrite" >> wp-cli.yml'`} />
+      <Run command="lando wp rewrite structure '/%postname%/' --hard" />
+      <Fetch url="{{route:appserver}}/sample-page/" expect={{ status: 200, body: { regex: "Sample Page" } }} />
+      <Run command="lando exec appserver -- rm web/.htaccess" />
+      <Fetch url="{{route:appserver}}/sample-page/" expect={{ status: 404 }} />
+      <Run command="lando wp rewrite flush --hard" />
+      <Fetch url="{{route:appserver}}/sample-page/" expect={{ status: 200, body: { regex: "Sample Page" } }} />
+    </Step>
+    <Step name="add-plugin">
+      <Run command="lando composer require wp-plugin/classic-editor" />
+      <Run command="lando wp plugin activate classic-editor" />
+      <Verify command="lando wp plugin list" expect={{ stdout: { regex: "classic-editor\\s+active" } }} />
+    </Step>
+    <Step name="test-and-lint">
+      <Verify command="lando composer test" expect={{ stdout: { regex: "Tests:[\\s\\S]*1 passed" } }} />
+      <Verify command="lando composer lint" />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y" />
+    </Step>
+  </Scenario>
+</Guide>
+
+## Next
+
+- [Run the WordPress recipe](./wordpress-workflow.mdx)
+- [Import and export app databases](../tooling/db-import-export.mdx)
+- [Use expressions in your Landofile](../landofile/expressions.mdx)
+- [Change upload size limits](../services/php-upload-limits.mdx)

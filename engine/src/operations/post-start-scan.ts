@@ -34,6 +34,7 @@ export interface PostStartScanInput {
   readonly events: Pick<EventServiceShape, "publish">;
   readonly observeListener?: (service: ServicePlan) => Effect.Effect<ListenerObservation | undefined>;
   readonly urls: ReadonlyArray<ScanTargetUrl>;
+  readonly publishedOrigins?: readonly string[];
   /** Progress tree id; start's scan tree unless the caller owns another. */
   readonly treeId?: string;
 }
@@ -99,6 +100,9 @@ export const runPostStartScan = Effect.fnUntraced(function* (
               : yield* Effect.result(
                   input.scanner.scan(input.plan.id, {
                     plan: input.plan,
+                    ...(input.publishedOrigins === undefined
+                      ? {}
+                      : { publishedOrigins: input.publishedOrigins }),
                     urls: [
                       {
                         service: target.service,

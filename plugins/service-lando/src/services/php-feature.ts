@@ -30,7 +30,7 @@ import { PHP_COMPOSER_CACHE } from "./php-composer-cache.ts";
 import { phpComposerPackagesBuildStep, resolvePhpComposerPackages } from "./php-composer-packages.ts";
 import { PHP_COMPOSER_STEP_ID, phpPrerequisiteBuildSteps, resolvePhpComposer } from "./php-prerequisites.ts";
 import { PhpRuntimePolicy } from "./php-runtime-policy.ts";
-import { phpIniMount } from "./php-settings.ts";
+import { phpIniMount, phpIniWarnings } from "./php-settings.ts";
 import {
   PHP_CLI_KEEP_ALIVE,
   PHP_LISTENERS,
@@ -41,6 +41,7 @@ import {
 } from "./php-via.ts";
 import { PHP_WP_CLI_STEP } from "./php-wp-cli.ts";
 import { phpXdebugBuildStep, phpXdebugConfigEnv, resolvePhpXdebug } from "./php-xdebug.ts";
+import { uploadDirWarnings } from "./upload-dirs.ts";
 
 export const PHP_FEATURE_ID = "service-lando.php";
 export const PHP_FEATURE_PRIORITY = 600;
@@ -165,14 +166,18 @@ export const phpServiceFeature: ServiceFeatureDefinition = {
   priority: PHP_FEATURE_PRIORITY,
   validateEffective: serviceFeatureValidateEffective(PHP_FEATURE_ID, (ctx) => {
     const { webroot, via, policy } = Schema.decodeUnknownSync(PhpFeatureConfig)(ctx.config);
+    const service = ctx.normalizedConfig;
+    const protectsUploads = via === "apache" && policy.processAuthority === "lando";
     return {
       handledServiceFields: [
         "ini",
         "framework",
         ...(webroot.length > 0 ? ["webroot" as const] : []),
-        ...(via === "apache" && policy.processAuthority === "lando"
-          ? (["uploadDirs", "allowOverride"] as const)
-          : []),
+        ...(protectsUploads ? (["uploadDirs", "allowOverride"] as const) : []),
+      ],
+      warnings: [
+        ...(via === "cli" ? [] : phpIniWarnings(service.ini, policy)),
+        ...(protectsUploads ? uploadDirWarnings(service, webroot) : []),
       ],
     };
   }),

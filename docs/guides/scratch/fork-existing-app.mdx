@@ -935,10 +935,6 @@ const providerLayers = [
     appliedPlansFor: (root) => Effect.sync(() => [...appliedPlans.values()].filter((plan) => plan.root === root)),
     select: () => Effect.succeed(provider),
     resolveAppliedPlan: (root) => Effect.sync(() => [...appliedPlans.values()].findLast((plan) => plan.root === root)),
-    resolveTeardownEvidence: (root) => Effect.sync(() => {
-      const plan = [...appliedPlans.values()].findLast((plan) => plan.root === root);
-      return plan === undefined ? { kind: "absent" as const } : { kind: "applied" as const, plan };
-    }),
     readAppliedPlanStrict: ({ id }) => Effect.sync(() => appliedPlans.get(id)),
   })),
 ];

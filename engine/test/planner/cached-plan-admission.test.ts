@@ -16,7 +16,6 @@ import { Effect, Layer, Schema } from "effect";
 import * as AppPlanCache from "../../src/cache/app-plan.ts";
 import * as AppCacheService from "../../src/cache/service.ts";
 import { bundledPluginModules } from "../../src/composition.ts";
-import { LOG_SOURCES_EXTENSION_KEY } from "../../src/planner/extensions.ts";
 import { fileSyncCacheInput } from "../../src/planner/file-sync-cache-input.ts";
 import * as Registry from "../../src/plugins/registry.ts";
 import { HostProviderOverride } from "../../src/providers/host-provider.ts";
@@ -328,7 +327,7 @@ const logSourceApp = (required: boolean): Services => ({
   },
 });
 
-test("a capability change that alters a derived field misses the cache and refuses a required log source", async () => {
+test("losing file-log support misses the cache and refuses a required log source", async () => {
   // Given a plan cached while the provider follows log files, for a service whose source is required
   const h = await harness({ modules: [logSourceModule(true)] });
   try {
@@ -355,7 +354,7 @@ test("the same required log source is refused for existing containers too", asyn
     await h.plan(logSourceApp(true), capabilities({ serviceLogSources: true }), "create");
     // When a provider that cannot follow log files plans for containers that already exist
     const existing = await h.plan(logSourceApp(true), capabilities({ serviceLogSources: false }), "existing");
-    // Then the refusal stands, because a plan field depends on this capability
+    // Then the refusal stands, because planning refuses it for every purpose
     expect(existing.cached).toBeNull();
     expect(existing.result).toMatchObject({
       _tag: "Failure",
@@ -366,7 +365,7 @@ test("the same required log source is refused for existing containers too", asyn
   }
 });
 
-test("an unavailable follow source is re-derived rather than served stale from the cache", async () => {
+test("an optional log source still plans after the provider loses file-log support", async () => {
   // Given a plan cached while the provider follows log files, for a service with an optional source
   const h = await harness({ modules: [logSourceModule(false)] });
   try {
@@ -374,21 +373,19 @@ test("an unavailable follow source is re-derived rather than served stale from t
     const first = await h.plan(logSourceApp(false), capable, "create");
     expect(first.result._tag).toBe("Success");
     const name = ServiceName.make("worker");
-    if (first.result._tag === "Success")
-      expect(first.result.success.services[name]?.extensions[LOG_SOURCES_EXTENSION_KEY]).toBeUndefined();
     // When a provider that cannot follow log files plans the same app
     const existing = await h.plan(
       logSourceApp(false),
       capabilities({ serviceLogSources: false }),
       "existing",
     );
-    // Then the entry does not apply, and the fresh plan records the source as unavailable
+    // Then the entry does not apply, and fresh planning succeeds and keeps the source
     expect(existing.cached).toBeNull();
     expect(existing.result._tag).toBe("Success");
     if (existing.result._tag === "Success")
-      expect(existing.result.success.services[name]?.extensions[LOG_SOURCES_EXTENSION_KEY]).toMatchObject({
-        unavailableFollow: [{ id: "optional-follow-source-file" }],
-      });
+      expect(existing.result.success.services[name]?.logSources).toMatchObject([
+        { id: "optional-follow-source-file", strategy: "follow", required: false },
+      ]);
   } finally {
     await h.cleanup();
   }
@@ -476,7 +473,7 @@ const cacheKeyFor = (
     ...(serviceInputs === undefined ? {} : { serviceInputs }),
   });
 
-/** Facts whose read changes a plan field, so a different answer must miss the cache. */
+/** Facts that change a plan field or refuse a plan outright, so a different answer must miss the cache. */
 const derivationFacts = [
   ["projectUserMapping", { projectUserMapping: "userns-keep-id" }],
   ["bindOwnership", { bindOwnership: "host-ids" }],

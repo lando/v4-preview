@@ -152,7 +152,7 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
   {
     feature: "cli-logs",
     guide: "docs/guides/cli/service-logs.mdx",
-    sources: ["core/src/cli/commands/logs.ts"],
+    sources: ["core/src/cli/commands/logs.ts", "engine/src/operations/log-source-availability.ts"],
   },
   {
     feature: "cli-mcp",
@@ -473,6 +473,11 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     ],
   },
   {
+    feature: "global-rebuild",
+    guide: "docs/guides/global/install-and-bundled-services.mdx",
+    sources: ["engine/src/operations/global-rebuild.ts", "engine/src/operations/global-rebuild-record.ts"],
+  },
+  {
     feature: "healthy-dependency-exit-watch",
     guide: "docs/guides/services/wait-for-your-app.mdx",
     sources: ["container-runtime/src/podman/bring-up.ts"],
@@ -521,6 +526,11 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     feature: "landofile-template-render",
     guide: "docs/guides/landofile/template-engines.mdx",
     sources: ["landofile/src/template-render.ts"],
+  },
+  {
+    feature: "library-app-handle",
+    guide: "docs/guides/library/embedding-runtime.mdx",
+    sources: ["engine/src/app/handle.ts"],
   },
   {
     feature: "macos-loopback-forwarder-inspection",
@@ -1150,5 +1160,10 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
       "core/container-helper/scaffold_wordpress_plugin_sync.go",
       "core/container-helper/scaffold_wordpress_plugin_sync_record.go",
     ],
+  },
+  {
+    feature: "wordpress-recipe",
+    guide: "docs/guides/recipes/wordpress-workflow.mdx",
+    sources: ["core/src/recipes/builtin/wordpress/source.ts"],
   },
 ];
