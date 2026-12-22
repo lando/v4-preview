@@ -76,7 +76,9 @@ test("catalog, CLI list, stdio list and call keep the built-in app:info owner ov
       ["app:info", "Built-in info"],
     ]);
   }
-  expect(cli.tools).toEqual([{ id: "app:info", summary: "Built-in info", source: "default" }]);
+  expect(cli.tools).toEqual([
+    { id: "app:info", summary: "Built-in info", source: "default", destructive: false },
+  ]);
   expect(observed.listing.result).toMatchObject({
     tools: [{ name: "app:info", description: "Built-in info" }],
   });

@@ -2609,4 +2609,69 @@ questions:
         yield* expectMissing(join(context.testDir, "hugo-site"), join(context.testDir, "local-site"));
       }),
   },
+  {
+    id: "local-policy-refusal",
+    reason: "Prove local template host-code and host-exposure policy refusals stop before writing",
+    tags: ["docs", "cli", "template"],
+    layer: "scenario",
+    run: (context) =>
+      Effect.gen(function* () {
+        const starter = join(context.testDir, "policy-starter");
+        yield* Effect.promise(async () => {
+          await mkdir(join(starter, "files"), { recursive: true });
+          await writeFile(join(starter, "files", "README.md"), "# starter\n");
+        });
+        const metadata = [
+          "id: policy-starter",
+          "title: Policy starter",
+          "description: Local template testing policy refusals",
+          "version: 1.0.0",
+        ].join("\n");
+
+        // Host-code default in a Lando fragment fails preview and create with TemplatePolicyError.
+        yield* Effect.promise(() =>
+          writeFile(
+            join(starter, "template.yml"),
+            `${metadata}\nlando:\n  fragment:\n    toolingDefaults:\n      service: ":host"\n`,
+          ),
+        );
+        for (const args of [
+          ["lando", "create", "./policy-starter", "host-code-site", "--dry-run", "--format=json"],
+          ["lando", "create", "./policy-starter", "host-code-site", "--format=json"],
+        ] as const) {
+          const refused = yield* context.runCli([...args]);
+          expect(refused.exitCode, refused.stdout + refused.stderr).toBe(1);
+          expect(JSON.parse(refused.stdout)).toMatchObject({
+            ok: false,
+            error: { _tag: "TemplatePolicyError" },
+          });
+        }
+        yield* expectMissing(join(context.testDir, "host-code-site"));
+
+        // Declarative host exposure fails preview and create with redacted exposure locations.
+        yield* Effect.promise(() =>
+          writeFile(
+            join(starter, "template.yml"),
+            `${metadata}\nlando:\n  fragment:\n    services:\n      api-sentinel:\n        type: node:lts\n        volumes:\n          - "/fixture-outside:/container-sentinel"\n`,
+          ),
+        );
+        for (const args of [
+          ["lando", "create", "./policy-starter", "exposure-site", "--dry-run", "--format=json"],
+          ["lando", "create", "./policy-starter", "exposure-site", "--format=json"],
+        ] as const) {
+          const refused = yield* context.runCli([...args]);
+          expect(refused.exitCode, refused.stdout + refused.stderr).toBe(1);
+          expect(JSON.parse(refused.stdout)).toMatchObject({
+            ok: false,
+            error: {
+              _tag: "TemplatePolicyError",
+              hostExposures: ["bind-mount: services.<redacted>.volumes.0"],
+            },
+          });
+          expect(refused.stdout).not.toContain("/fixture-outside");
+          expect(refused.stdout).not.toContain("api-sentinel");
+        }
+        yield* expectMissing(join(context.testDir, "exposure-site"));
+      }),
+  },
 ];

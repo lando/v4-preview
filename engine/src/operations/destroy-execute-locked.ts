@@ -31,7 +31,7 @@ import {
   destroyPlannedProvider,
   destroyRoutesTaskDeclared,
 } from "./destroy-provider.ts";
-import { removeSnapshots } from "./destroy-snapshots.ts";
+import { purgeSnapshotLeftovers, removeSnapshots } from "./destroy-snapshots.ts";
 import {
   publishAndRunAppEvent,
   publishAndRunPostAppEvent,
@@ -62,8 +62,11 @@ const unchanged = (app: string): DestroyAppResult => ({
 export const executeLockedTeardown = Effect.fnUntraced(function* (plan: TeardownPlan) {
   const owner =
     plan.target === undefined ? BuildOwner.root(plan.root) : BuildOwner.fromPlan(plan.target.plan);
-  const buildProviderId = String(plan.target?.plan.provider ?? plan.applied?.plan.provider ?? "lando");
-  const removeBuildOutput = removeAppBuildOutput(owner, buildProviderId, yield* TeardownProvider, {
+  const scopedProvider = yield* TeardownProvider;
+  const buildProviderId = String(
+    plan.target?.plan.provider ?? plan.applied?.plan.provider ?? scopedProvider ?? "lando",
+  );
+  const removeBuildOutput = removeAppBuildOutput(owner, buildProviderId, scopedProvider, {
     images: plan.options.purgeCaches === true ? "remove" : "release",
   });
   const evidence = plan.evidence;
@@ -156,12 +159,13 @@ export const executeLockedTeardown = Effect.fnUntraced(function* (plan: Teardown
     );
   }
   const hasProvider = target !== undefined || plan.groups.length > 0 || plan.inventory.length > 0;
+  const purgesSnapshots = plan.snapshots.length > 0 || plan.leftoverRoots.length > 0;
   const result = yield* withDestroyProgress({
     events,
     plan: { id: plan.refs[0]?.id ?? plan.root, name: plan.name },
     children: {
       fileSync: fileSync?.applicable === true,
-      snapshots: plan.snapshots.length > 0,
+      snapshots: purgesSnapshots,
       provider: hasProvider,
       hostProxy: target !== undefined,
       proxy: destroyRoutesTaskDeclared(plan, proxy),
@@ -176,11 +180,13 @@ export const executeLockedTeardown = Effect.fnUntraced(function* (plan: Teardown
         yield* fileSync.quiesceRetained.pipe(Effect.tapError(() => tree.failTask("file-sync")));
       }
       let snapshotsRemoved = 0;
-      if (plan.snapshots.length > 0) {
+      let leftoversRemoved = false;
+      if (purgesSnapshots) {
         yield* tree.startTask("snapshots");
-        snapshotsRemoved = yield* removeSnapshots(plan.snapshots).pipe(
-          Effect.tapError(() => tree.failTask("snapshots")),
-        );
+        yield* Effect.gen(function* () {
+          snapshotsRemoved = yield* removeSnapshots(plan.snapshots);
+          leftoversRemoved = yield* purgeSnapshotLeftovers(plan.leftoverRoots);
+        }).pipe(Effect.tapError(() => tree.failTask("snapshots")));
         yield* tree.completeTask("snapshots");
       }
       const quiesced =
@@ -198,7 +204,7 @@ export const executeLockedTeardown = Effect.fnUntraced(function* (plan: Teardown
         quiesced?.shutdownObservations,
       ];
       let volumesRemoved: VolumeRemovalCounts = retired?.volumesRemoved ?? noVolumesRemoved;
-      let changed = retired !== undefined || snapshotsRemoved > 0;
+      let changed = retired !== undefined || snapshotsRemoved > 0 || leftoversRemoved;
       let skipped: NonNullable<import("@lando/sdk/schema").OwnedResourcesCleanupResult["skipped"]> =
         retired?.skipped ?? [];
       const ownedCleanup = cleanup.pipe(

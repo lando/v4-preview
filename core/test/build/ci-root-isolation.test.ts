@@ -40,11 +40,11 @@ test.each([
   { workflow: "ci.yml", job: "guide-scenarios-linux-x64-runner" },
   { workflow: "ci.yml", job: "guide-e2e-linux-x64-runner" },
   { workflow: "ci.yml", job: "container-helper" },
-  { workflow: "nightly.yml", job: "provider-lando-e2e-linux-x64" },
+  { workflow: "nightly.yml", job: "guide-e2e" },
+  { workflow: "nightly.yml", job: "provider-lando-e2e" },
   { workflow: "nightly.yml", job: "service-listeners-linux-x64" },
   { workflow: "nightly.yml", job: "published-manifest-setup-linux-x64" },
   { workflow: "nightly.yml", job: "mysql-arm-client-linux-arm64" },
-  { workflow: "nightly.yml", job: "browser-guides-e2e-linux-arm64" },
   { workflow: "nightly.yml", job: "file-sync-contract-linux-x64" },
   { workflow: "provider-matrix.yml", job: "provider-contracts" },
 ])(

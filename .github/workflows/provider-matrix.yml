@@ -110,6 +110,7 @@ jobs:
       LANDO_TEST_PROVIDER_LANDO_MACHINE_LIFECYCLE: ${{ vars.LANDO_TEST_PROVIDER_LANDO_MACHINE_LIFECYCLE }}
       LANDO_TEST_PROVIDER_PODMAN_MACHINE_LIFECYCLE: ${{ vars.LANDO_TEST_PROVIDER_PODMAN_MACHINE_LIFECYCLE }}
       LANDO_TEST_PODMAN_COMMAND: ${{ vars.LANDO_TEST_PODMAN_COMMAND }}
+      LANDO_TEST_PODMAN_DESKTOP_SOCKET: ${{ vars.LANDO_TEST_PODMAN_DESKTOP_SOCKET }}
     strategy:
       fail-fast: false
       matrix:
@@ -147,9 +148,9 @@ jobs:
             provider: podman
             release-blocking: false
             install-podman6: false
-            setup: advisory
-            advisory-skip: true
-            notice: "Podman Desktop is not installable in GitHub-hosted CI; run this cell on a prepared self-hosted runner."
+            setup: podman-desktop
+            advisory-skip: false
+            notice: "Runs only where LANDO_TEST_PODMAN_DESKTOP_SOCKET names a Podman Desktop socket."
           - cell: lando-machine-macos
             engine: Lando managed Podman machine on macOS
             runs-on: macos-15

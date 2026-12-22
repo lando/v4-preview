@@ -305,7 +305,7 @@ If you are looking for a public surface or policy:
 | Source store: layout, integrity, publication and leases, offline reuse, and `meta:sources:gc` | 12 | §12.8 |
 | Test and contract-suite layers, including app-feature contract outcomes and synthetic plan fixtures | 13 | §13.1 |
 | Schema, documentation, type, native-lock, and PR gates, including merge-gate job results and automatic reruns after runner loss | 13 | §13.2 + §13.3 + §13.4 |
-| Distribution forms, CI matrix (including merge-queue Linux arm64 guide scenarios), and release channels | 13 | §13.5 + §13.6 + §13.7 |
+| Distribution forms, CI matrix (including merge-queue Linux arm64 guide scenarios, nightly e2e on both Linux architectures, and prepared-host acceptance), and release channels | 13 | §13.5 + §13.6 + §13.7 |
 | Startup and TTY renderer process-exit overhead gates | 13 | §13.6 |
 | Boundary gate policy | 13 | §13.8 |
 | Provider-neutral vocabulary, forbidden dependencies, acceptance, glossary | 14 | §15 |
@@ -355,6 +355,7 @@ If you are looking for a public surface or policy:
 | Template inheritance, nested templates, answer mappings, effective step IDs, requirements, and instances | 21 | §23.10 |
 | Template consent, runnable digest, trust reasons, and `template-consents.json` receipts | 08 + 11 + 12 + 21 | §8.2 + §10.9 + §10.14 + §12.4 + §23.11 + §23.15 |
 | Run lifecycle, snapshots, resume, and rollback | 21 | §23.12 |
+| Template results, lifecycle events, MCP tools, and completion telemetry | 03 + 11 + 21 | §3.5 + §10.14 + §23.13 |
 | Template plugin contributions and persistence | 12 + 21 | §12.4 + §23.14 + §23.15 |
 | Template tagged errors and non-goals | 21 | §23.16 + §23.17 |
 | Service profiles (`profiles`, `--profile`, `LANDO_PROFILES`) and dependency-closure rules | 06 + 22 | §6.2.4 + §24.2 |

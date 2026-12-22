@@ -4,8 +4,12 @@ import { startStdioClient, testAppGenerations } from "@lando/mcp/testing";
 import { RedactionService } from "@lando/redaction/service";
 import { Deferred, Effect, Fiber, Layer, References, Schema } from "effect";
 import { TestClock } from "effect/testing";
-import { MCP_BUILT_IN_COMMAND_FACTS } from "../../src/cli/commands/meta/mcp-registry";
+import {
+  MCP_BUILT_IN_COMMAND_FACTS,
+  mcpRegistryFromBuiltIns,
+} from "../../src/cli/commands/meta/mcp-registry";
 import { canRequestConfirmation, requireConfirmation } from "../../src/cli/require-confirmation";
+import { nonPromptingYesFlag } from "../../src/cli/spec/confirmation-flag";
 import { serviceLayer } from "../../src/mcp-command-executor";
 
 const fixture = (before: Effect.Effect<void> = Effect.void) => {
@@ -381,4 +385,123 @@ test("yes bypasses elicitation even when the client supports it", async () => {
   );
   expect(observed.response).toMatchObject({ result: { isError: false } });
   expect(observed.messages.filter((message) => message.method === "elicitation/create")).toEqual([]);
+});
+
+const builtInFixture = () => {
+  const executions: Array<{ readonly id: string; readonly yes: unknown }> = [];
+  const resultSchema = Schema.Struct({ executions: Schema.Number });
+  const registry = mcpRegistryFromBuiltIns([
+    {
+      spec: {
+        id: "app:share:stop",
+        summary: "Stop a public tunnel session.",
+        destructive: true,
+        flags: { yes: nonPromptingYesFlag },
+        resultSchema,
+        run: (input) =>
+          Effect.sync(() => {
+            executions.push({ id: "app:share:stop", yes: input.flags.yes });
+            return { executions: executions.length };
+          }),
+      },
+    },
+    {
+      spec: {
+        id: "app:rebuild",
+        summary: "Rebuild artifacts and restart the current app.",
+        destructive: true,
+        flags: { yes: { type: "boolean", description: "Skip the confirmation prompt." } },
+        resultSchema,
+        run: (input) =>
+          requireConfirmation({
+            yes: input.flags.yes === true,
+            message: "Rebuild fixture-app and replace its services?",
+          }).pipe(
+            Effect.andThen(
+              Effect.sync(() => {
+                executions.push({ id: "app:rebuild", yes: input.flags.yes });
+                return { executions: executions.length };
+              }),
+            ),
+          ),
+      },
+    },
+  ]);
+  const layer = serviceLayer.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        Layer.succeed(
+          McpRuntimeConfig,
+          McpRuntimeConfig.of({
+            builtInCommands: MCP_BUILT_IN_COMMAND_FACTS,
+            cwd: process.cwd(),
+            env: { ...process.env },
+            commandEntries: registry.commandEntries,
+            defaultAllowlist: [],
+            apps: testAppGenerations(),
+          }),
+        ),
+        RedactionService.layer,
+      ),
+    ),
+  );
+  return { layer, executions: () => executions };
+};
+
+test("explicitly allowed non-prompting destructive built-in confirms over MCP", async () => {
+  const host = builtInFixture();
+  const observed = await Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const service = yield* McpService;
+        const client = yield* startStdioClient(
+          service.serve({ transport: "stdio", allow: ["app:share:stop"] }),
+        );
+        // No elicitation capability and no yes: refused before the command body.
+        const refused = yield* client.request("tools/call", { name: "app:share:stop" });
+        const accepted = yield* client.request("tools/call", {
+          name: "app:share:stop",
+          arguments: { flags: { yes: true } },
+        });
+        return { refused, accepted, messages: yield* client.messages };
+      }),
+    ).pipe(Effect.provide(host.layer)),
+  );
+  expect(observed.refused).toMatchObject(nonInteractive);
+  expect(observed.accepted).toMatchObject({ result: { isError: false } });
+  expect(observed.messages.filter((message) => message.method === "elicitation/create")).toEqual([]);
+  expect(host.executions()).toEqual([{ id: "app:share:stop", yes: true }]);
+});
+
+test("prompting destructive built-in elicits exactly once with its own message", async () => {
+  const host = builtInFixture();
+  const observed = await Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const service = yield* McpService;
+        const client = yield* startStdioClient(
+          service.serve({ transport: "stdio", allow: ["app:rebuild"] }),
+          { elicitation: {} },
+        );
+        const call = yield* client.sendRequest("tools/call", { name: "app:rebuild" });
+        let reverse = yield* client.next;
+        while (reverse.method !== "elicitation/create") reverse = yield* client.next;
+        expect(reverse.params).toMatchObject({
+          message: expect.stringContaining("Rebuild fixture-app and replace its services?"),
+        });
+        if (typeof reverse.id !== "string" && typeof reverse.id !== "number")
+          throw new Error("Expected reverse request id");
+        yield* client.send({
+          jsonrpc: "2.0",
+          id: reverse.id,
+          result: { action: "accept", content: { confirm: true } },
+        });
+        const response = yield* call.response;
+        return { response, messages: yield* client.messages };
+      }),
+    ).pipe(Effect.provide(host.layer)),
+  );
+  expect(observed.response).toMatchObject({ result: { isError: false } });
+  expect(observed.messages.filter((message) => message.method === "elicitation/create")).toHaveLength(1);
+  expect(host.executions()).toEqual([{ id: "app:rebuild", yes: undefined }]);
 });

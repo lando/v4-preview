@@ -20,31 +20,37 @@ const cases = [
     name: "failure",
     before: "fail",
     teardown: "destroy",
-    commands: ["fail:app", "destroy:app", "finish:app"],
+    commands: ["fail:app", "logs:app", "destroy:app", "finish:app"],
   },
   {
     name: "two failures",
     before: "fail",
     teardown: "broken-cleanup",
-    commands: ["fail:app", "broken-cleanup:app", "finish:app"],
+    commands: ["fail:app", "logs:app", "broken-cleanup:app", "finish:app"],
   },
   {
     name: "interruption",
     before: "interrupt",
     teardown: "destroy",
-    commands: ["interrupt:app", "destroy:app", "finish:app"],
+    commands: ["interrupt:app", "logs:app", "destroy:app", "finish:app"],
   },
   {
     name: "timeout",
     before: "hang",
     teardown: "destroy",
-    commands: ["hang:app", "destroy:app", "finish:app"],
+    commands: ["hang:app", "logs:app", "destroy:app", "finish:app"],
+  },
+  {
+    name: "timeout with unreadable logs",
+    before: "hang",
+    teardown: "destroy",
+    commands: ["hang:app", "logs:app", "destroy:app", "finish:app"],
   },
   {
     name: "failed init",
     before: "check",
     teardown: "destroy",
-    commands: ["destroy:<workspace>", "finish:<workspace>"],
+    commands: ["logs:<workspace>", "destroy:<workspace>", "finish:<workspace>"],
   },
 ];
 
@@ -71,6 +77,7 @@ case "$1" in
   fail) echo primary-step-failed >&2; exit 7 ;;
   interrupt) kill -TERM "$PPID"; exec sleep 60 ;;
   hang) exec sleep 60 ;;
+${name === "timeout with unreadable logs" ? "  logs) exec sleep 60 ;;" : ""}
   broken-cleanup) echo teardown-failed >&2; exit 8 ;;
 esac
 `,
@@ -100,7 +107,10 @@ timeout: 10000
         );
         const [scenario] = guide.scenarios;
         if (scenario === undefined) throw new Error("Missing regression scenario");
-        await Bun.write(file, renderScenarioTest(guide, scenario, undefined, "linux"));
+        await Bun.write(
+          file,
+          renderScenarioTest(guide, scenario, undefined, { platform: "linux", arch: "x64" }),
+        );
         const proc = Bun.spawn([process.execPath, "test", file], {
           cwd: repo,
           env: {
@@ -127,7 +137,7 @@ timeout: 10000
         if (teardown === "broken-cleanup")
           expect(stderr.indexOf("teardown-failed")).toBeGreaterThan(stderr.indexOf("primary-step-failed"));
         if (name === "interruption") expect(stderr).toContain("Interrupt");
-        if (name === "timeout") expect(stderr).toContain("ran out of time");
+        if (before === "hang") expect(stderr).toContain("ran out of time");
         if (name === "success") {
           const transcript = Schema.decodeUnknownSync(Transcript)(
             await Bun.file(join(transcriptDir, "probe.json")).json(),
@@ -144,6 +154,6 @@ timeout: 10000
         ]);
       }
     },
-    20_000,
+    30_000,
   );
 }

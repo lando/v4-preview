@@ -17,6 +17,7 @@ test("native seed admits and revalidates the claim in one lock acquisition", asy
     const identity = source.identity;
     const handle = await runScoped(
       f.mover(base).snapshot(store, {
+        volumeSnapshot: "native",
         metadata: {
           service: ServiceName.make("database"),
           volumeInstanceId: identity.generation,

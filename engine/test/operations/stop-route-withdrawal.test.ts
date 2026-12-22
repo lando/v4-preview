@@ -272,6 +272,7 @@ describe("destroy route withdrawal without an applied plan", () => {
       groups: [{ appId, providerId: ProviderId.make("lando"), services: [], volumes: [] }],
       inventory: [],
       snapshots: [],
+      leftoverRoots: [],
       followUpOrphans: false,
       options: {},
     };

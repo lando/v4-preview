@@ -19,10 +19,12 @@ import {
   DataSourceOutsideRootError,
   DataTargetExistsError,
   DataTransferError,
+  FileIoError,
   ProviderUnavailableError,
   SnapshotOwnershipError,
   StateStoreError,
   errnoCode,
+  safeFileIoError,
 } from "@lando/sdk/errors";
 import {
   PostDataTransferEvent,
@@ -43,6 +45,7 @@ import {
   type VolumeInfo,
   type VolumeRef,
   type VolumeSnapshotRef,
+  hostPlatformFamily,
   planDataId,
   snapshotHandle,
   snapshotInPruneBucket,
@@ -62,7 +65,11 @@ import {
   persistVerifiedStream,
 } from "@lando/sdk/verified-stream";
 import { findRealpathAncestor, resolveStatePath } from "@lando/state-store/paths";
-import { type PrivateFileAccess, PrivateFileAccessService } from "@lando/state-store/private-file-access";
+import {
+  type PrivateFileAccess,
+  PrivateFileAccessError,
+  PrivateFileAccessService,
+} from "@lando/state-store/private-file-access";
 import { withPhysicalVolumeLock, withPhysicalVolumeLocks } from "@lando/state-store/volume-lock";
 import {
   Cause,
@@ -98,6 +105,12 @@ import {
   stageForService,
 } from "./service-delivery.ts";
 import {
+  type SnapshotCaptureLock,
+  captureLockFailure,
+  reclaimAbandonedCaptures,
+  withSnapshotCaptureLock,
+} from "./snapshot-captures.ts";
+import {
   type SnapshotPersistence,
   findSnapshotInfo,
   listSnapshotInfos,
@@ -114,8 +127,15 @@ import {
 import { snapshotArchivePath, stateFailure } from "./snapshot-paths.ts";
 import { removeCatalogSnapshot } from "./snapshot-removal.ts";
 import { requireSnapshotSeedTarget } from "./snapshot-seed.ts";
-import { stageVerifiedStream } from "./staged-stream.ts";
-import { endpointName, failUnsupported, hostReadError, mapVerifiedError } from "./transfer-errors.ts";
+import { ownerOnlyWrite, stageVerifiedStream } from "./staged-stream.ts";
+import {
+  endpointName,
+  failUnsupported,
+  hostReadError,
+  mapVerifiedError,
+  snapshotAccessFailure,
+  snapshotWriteFailure,
+} from "./transfer-errors.ts";
 import {
   type DataMoverEvents,
   appFromEndpoint,
@@ -1134,173 +1154,209 @@ export const makeDataMoverService = (
           }),
         );
       }
+      // An archive from a macOS or Windows machine crosses the VM boundary, where its cost is unmeasured.
+      const imageByDefault =
+        provider.capabilities.volumeArchive !== true ||
+        (hostPlatformFamily(provider.platform) !== "linux" && opts?.format === undefined);
       const useNative =
         opts?.volumeSnapshot === "native" ||
-        (opts?.volumeSnapshot !== "copy" && provider.capabilities.volumeSnapshot === "native");
+        (opts?.volumeSnapshot !== "copy" &&
+          provider.capabilities.volumeSnapshot === "native" &&
+          imageByDefault);
       const format = opts?.format ?? "tar.zst";
       const volumeLock = yield* volumeLockRequestFor(provider, store);
       const snapshotId = randomUUID();
       let rollbackNative: VolumeSnapshotRef | undefined;
       let rollbackArchive: string | undefined;
       let sidecarCommitted = false;
-      const capture = Effect.scoped(
-        Effect.gen(function* () {
-          // Best-effort: a native image this misses is reclaimed by orphan GC after its grace period.
-          yield* Effect.addFinalizer(() =>
-            Effect.gen(function* () {
-              if (sidecarCommitted) return;
-              if (rollbackNative !== undefined)
-                yield* Effect.scoped(provider.removeVolumeSnapshot(rollbackNative));
-              if (rollbackArchive !== undefined) yield* removeSnapshotArchive(rollbackArchive);
-            }).pipe(
-              Effect.catchCause((cause) => Effect.logWarning("Snapshot rollback did not complete.", cause)),
-            ),
-          );
-          yield* events.publish(
-            PreVolumeSnapshotEvent.make({
-              eventName: "pre-volume-snapshot",
-              volume: store,
-              ...(useNative ? {} : { format }),
-              timestamp: yield* DateTime.now,
-            }),
-          );
-          const createdAt = yield* DateTime.now;
-          const sources = yield* provider
-            .listVolumes({ app: store.app, store: store.store })
-            .pipe(mapFailures((cause) => providerFailure("listVolumes", cause)));
-          const { source, owner: sourceOwner } = yield* snapshotSourceOwner(sources, store, snapshotId);
-          const owner = {
-            ...sourceOwner,
-            ...(opts?.repoGroupKey === undefined ? {} : { repoGroupKey: opts.repoGroupKey }),
-          };
-          if (opts?.metadata !== undefined && !matchesSnapshotSource(source, opts.metadata, owner)) {
-            return yield* Effect.fail(
-              new SnapshotOwnershipError({
-                message: "Physical snapshot source identity changed before creation.",
-                snapshotId,
-                sourceVolumeInstanceId: opts.metadata.volumeInstanceId ?? "unknown",
-                ...(physicalVolumeGeneration(source) === undefined
-                  ? {}
-                  : { targetVolumeInstanceId: physicalVolumeGeneration(source) }),
-                remediation: "Re-observe the database volume and retry the snapshot operation.",
-              }),
-            );
-          }
-          const archivePath = yield* snapshotArchivePath(persistence.paths, {
-            owner,
-            store,
-            id: snapshotId,
-            format,
-          });
-          const storeIdentity = yield* snapshotStoreIdentity(persistence);
-          const sourceGeneration = physicalVolumeGeneration(source);
-          const native: VolumeSnapshotRef | undefined = useNative
-            ? yield* Effect.uninterruptibleMask((restore) =>
-                restore(
-                  provider.snapshotVolume({
-                    volume: store,
-                    snapshotId,
-                    ...(opts?.label === undefined ? {} : { label: opts.label }),
-                    labels: {
-                      ...opts?.labels,
-                      [SNAPSHOT_STORE_LABEL]: storeIdentity,
-                      [APP_ROOT_LABEL]: owner.appRoot,
-                    },
-                  }),
-                ).pipe(
-                  Effect.tap((ref) =>
-                    Effect.sync(() => {
-                      rollbackNative = ref;
-                    }),
-                  ),
-                  mapFailures((cause) => providerFailure("snapshotVolume", cause)),
-                ),
-              )
-            : undefined;
-          if (native === undefined) rollbackArchive = archivePath;
-          const sourceEndpoint = { _tag: "volume" as const, app: store.app, store: store.store };
-          const tree = streamFromEndpoint(selectedProvider, sourceEndpoint);
-          const storedArchive =
-            native === undefined
-              ? yield* persistVerifiedStream({
-                  body: format === "tar" ? tree : encodeCompressionStream(tree, format, archivePath),
-                  destinationPath: archivePath,
-                }).pipe(
-                  mapFailures((error) =>
-                    error instanceof VerifiedStreamError
-                      ? mapVerifiedError(error, {
-                          from: sourceEndpoint,
-                          to: {
-                            _tag: "hostArchive",
-                            path: absolutePath(archivePath),
-                            format,
-                          },
-                        })
-                      : error,
-                  ),
-                )
-              : undefined;
-          const digest = native?.digest ?? storedArchive?.sha256;
-          const sizeBytes = native?.sizeBytes ?? storedArchive?.sizeBytes;
-          if (digest === undefined || sizeBytes === undefined) {
-            return yield* Effect.fail(
-              new DataTransferError({
-                message: "Snapshot provider did not return immutable artifact integrity.",
-                operation: "snapshot",
-                remediation: "Retry after checking provider snapshot support with `lando doctor`.",
-              }),
-            );
-          }
-          const info: SnapshotInfo = {
-            owner,
-            id: snapshotId,
-            store,
-            digest,
-            sizeBytes,
-            createdAt,
-            ...(native === undefined ? { format } : { native }),
-            ...(opts?.label === undefined ? {} : { label: opts.label }),
-            ...(opts?.labels === undefined ? {} : { labels: opts.labels }),
-            ...(opts?.metadata === undefined ? {} : { metadata: opts.metadata }),
-            ...(sourceGeneration === undefined ? {} : { sourceVolumeGeneration: sourceGeneration }),
-          };
-          const handle = snapshotHandle(info);
-          const bucket = yield* openSnapshot(persistence, handle);
-          // The sidecar is the commit point. The write runs uninterruptibly so its outcome is
-          // observable; after a failure, the sidecar's presence decides whether data was committed
-          // (keep the artifact) or not (roll it back). An unknown answer keeps the artifact.
-          yield* Effect.uninterruptible(
-            bucket.set(info).pipe(
-              Effect.tap(() =>
-                Effect.sync(() => {
-                  sidecarCommitted = true;
-                  onCommit?.(handle);
-                }),
-              ),
-              Effect.tapError(() =>
-                bucket.exists.pipe(
-                  Effect.catch(() => Effect.succeed(true)),
-                  Effect.tap((committed) =>
-                    Effect.sync(() => {
-                      sidecarCommitted = committed;
-                    }),
-                  ),
-                ),
-              ),
-            ),
-          ).pipe(mapFailures((cause) => stateFailure("write-sidecar", cause)));
-          yield* events.publish(
-            PostVolumeSnapshotEvent.make({
-              eventName: "post-volume-snapshot",
-              volume: store,
+      const capture = Effect.gen(function* () {
+        yield* events.publish(
+          PreVolumeSnapshotEvent.make({
+            eventName: "pre-volume-snapshot",
+            volume: store,
+            ...(useNative ? {} : { format }),
+            timestamp: yield* DateTime.now,
+          }),
+        );
+        const createdAt = yield* DateTime.now;
+        const sources = yield* provider
+          .listVolumes({ app: store.app, store: store.store })
+          .pipe(mapFailures((cause) => providerFailure("listVolumes", cause)));
+        const { source, owner: sourceOwner } = yield* snapshotSourceOwner(sources, store, snapshotId);
+        const owner = {
+          ...sourceOwner,
+          ...(opts?.repoGroupKey === undefined ? {} : { repoGroupKey: opts.repoGroupKey }),
+        };
+        if (opts?.metadata !== undefined && !matchesSnapshotSource(source, opts.metadata, owner)) {
+          return yield* Effect.fail(
+            new SnapshotOwnershipError({
+              message: "Physical snapshot source identity changed before creation.",
               snapshotId,
-              outcome: "success",
-              timestamp: yield* DateTime.now,
+              sourceVolumeInstanceId: opts.metadata.volumeInstanceId ?? "unknown",
+              ...(physicalVolumeGeneration(source) === undefined
+                ? {}
+                : { targetVolumeInstanceId: physicalVolumeGeneration(source) }),
+              remediation: "Re-observe the database volume and retry the snapshot operation.",
             }),
           );
-          return handle;
-        }),
-      ).pipe(
+        }
+        const captureStore = { ownerKey: owner.ownerKey, store: store.store };
+        // The rollback runs inside the capture lock: until it ends or the sidecar exists, nothing on
+        // disk tells this archive from an abandoned one.
+        const captureLocked = (lock: SnapshotCaptureLock) =>
+          Effect.scoped(
+            Effect.gen(function* () {
+              // Best-effort: a native image this misses is reclaimed by orphan GC after its grace period.
+              yield* Effect.addFinalizer(() =>
+                Effect.gen(function* () {
+                  if (sidecarCommitted) return;
+                  if (rollbackNative !== undefined)
+                    yield* Effect.scoped(provider.removeVolumeSnapshot(rollbackNative));
+                  if (rollbackArchive !== undefined) yield* removeSnapshotArchive(rollbackArchive);
+                }).pipe(
+                  Effect.catchCause((cause) =>
+                    Effect.logWarning("Snapshot rollback did not complete.", cause),
+                  ),
+                ),
+              );
+              const archivePath = yield* snapshotArchivePath(persistence.paths, {
+                owner,
+                store,
+                id: snapshotId,
+                format,
+              });
+              yield* reclaimAbandonedCaptures(persistence, lock);
+              const storeIdentity = yield* snapshotStoreIdentity(persistence);
+              const sourceGeneration = physicalVolumeGeneration(source);
+              const native: VolumeSnapshotRef | undefined = useNative
+                ? yield* Effect.uninterruptibleMask((restore) =>
+                    restore(
+                      provider.snapshotVolume({
+                        volume: store,
+                        snapshotId,
+                        ...(opts?.label === undefined ? {} : { label: opts.label }),
+                        labels: {
+                          ...opts?.labels,
+                          [SNAPSHOT_STORE_LABEL]: storeIdentity,
+                          [APP_ROOT_LABEL]: owner.appRoot,
+                        },
+                      }),
+                    ).pipe(
+                      Effect.tap((ref) =>
+                        Effect.sync(() => {
+                          rollbackNative = ref;
+                        }),
+                      ),
+                      mapFailures((cause) => providerFailure("snapshotVolume", cause)),
+                    ),
+                  )
+                : undefined;
+              if (native === undefined) rollbackArchive = archivePath;
+              const sourceEndpoint = { _tag: "volume" as const, app: store.app, store: store.store };
+              const tree = streamFromEndpoint(selectedProvider, sourceEndpoint);
+              const storedArchive =
+                native === undefined
+                  ? yield* persistVerifiedStream({
+                      body: format === "tar" ? tree : encodeCompressionStream(tree, format, archivePath),
+                      destinationPath: archivePath,
+                      ...ownerOnlyWrite(persistence.privateFileAccess),
+                    }).pipe(
+                      mapFailures((error) =>
+                        error instanceof VerifiedStreamError
+                          ? error.cause instanceof PrivateFileAccessError
+                            ? snapshotAccessFailure(error.cause, sourceEndpoint, archivePath)
+                            : error.reason === "persist" && error.cause instanceof FileIoError
+                              ? snapshotWriteFailure(error.cause, sourceEndpoint, archivePath)
+                              : mapVerifiedError(error, {
+                                  from: sourceEndpoint,
+                                  to: {
+                                    _tag: "hostArchive",
+                                    path: absolutePath(archivePath),
+                                    format,
+                                  },
+                                })
+                          : error,
+                      ),
+                    )
+                  : undefined;
+              const digest = native?.digest ?? storedArchive?.sha256;
+              const sizeBytes = native?.sizeBytes ?? storedArchive?.sizeBytes;
+              if (digest === undefined || sizeBytes === undefined) {
+                return yield* Effect.fail(
+                  new DataTransferError({
+                    message: "Snapshot provider did not return immutable artifact integrity.",
+                    operation: "snapshot",
+                    remediation: "Retry after checking provider snapshot support with `lando doctor`.",
+                  }),
+                );
+              }
+              const info: SnapshotInfo = {
+                owner,
+                id: snapshotId,
+                store,
+                digest,
+                sizeBytes,
+                createdAt,
+                ...(native === undefined ? { format } : { native }),
+                ...(opts?.label === undefined ? {} : { label: opts.label }),
+                ...(opts?.labels === undefined ? {} : { labels: opts.labels }),
+                ...(opts?.metadata === undefined ? {} : { metadata: opts.metadata }),
+                ...(sourceGeneration === undefined ? {} : { sourceVolumeGeneration: sourceGeneration }),
+              };
+              const handle = snapshotHandle(info);
+              const bucket = yield* openSnapshot(persistence, handle);
+              // The sidecar is the commit point. The write runs uninterruptibly so its outcome is
+              // observable; after a failure, the sidecar's presence decides whether data was committed
+              // (keep the artifact) or not (roll it back). An unknown answer keeps the artifact.
+              yield* Effect.uninterruptible(
+                bucket.set(info).pipe(
+                  Effect.tap(() =>
+                    Effect.sync(() => {
+                      sidecarCommitted = true;
+                      onCommit?.(handle);
+                    }),
+                  ),
+                  Effect.tapError(() =>
+                    bucket.exists.pipe(
+                      Effect.catch(() => Effect.succeed(true)),
+                      Effect.tap((committed) =>
+                        Effect.sync(() => {
+                          sidecarCommitted = committed;
+                        }),
+                      ),
+                    ),
+                  ),
+                ),
+              ).pipe(
+                mapFailures((cause) =>
+                  cause.reason === "io"
+                    ? snapshotWriteFailure(
+                        safeFileIoError("persist", cause.path ?? archivePath, cause.cause),
+                        sourceEndpoint,
+                        archivePath,
+                      )
+                    : stateFailure("write-sidecar", cause),
+                ),
+              );
+              return handle;
+            }),
+          );
+        const handle = yield* withSnapshotCaptureLock(
+          persistence.stateStore,
+          captureStore,
+          captureLocked,
+        ).pipe(mapFailures(captureLockFailure));
+        yield* events.publish(
+          PostVolumeSnapshotEvent.make({
+            eventName: "post-volume-snapshot",
+            volume: store,
+            snapshotId,
+            outcome: "success",
+            timestamp: yield* DateTime.now,
+          }),
+        );
+        return handle;
+      }).pipe(
         Effect.tapCause(
           Effect.fnUntraced(function* (cause) {
             yield* events.publish(

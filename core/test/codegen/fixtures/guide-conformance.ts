@@ -19,7 +19,7 @@ export const project = (source: string) => {
     variantsOf(guide).map((variant) => ({
       scenario: node.id,
       variant,
-      test: renderScenarioTest(guide, node, variant, "linux"),
+      test: renderScenarioTest(guide, node, variant, { platform: "linux", arch: "x64" }),
       transcript: buildPublicTranscript(guide, node, variant),
     })),
   );
@@ -36,7 +36,9 @@ export const consumers = [
     run: (source: string) => {
       const guide = parseGuideScenarioAst(SOURCE, source);
       return guide.scenarios.flatMap((node) =>
-        variantsOf(guide).map((variant) => renderScenarioTest(guide, node, variant, "linux")),
+        variantsOf(guide).map((variant) =>
+          renderScenarioTest(guide, node, variant, { platform: "linux", arch: "x64" }),
+        ),
       );
     },
   },

@@ -317,9 +317,11 @@ Restoring a snapshot builds the replacement inside the volume before anything li
 
 The swap needs room in the volume for a second copy of the database while the old and new data exist side by side. A restore that runs out of space while extracting fails before the swap and says so, with your data unchanged; free space and retry. If moving the old and new contents fails partway through the swap, the error says so, and the next `db:restore`, `db:import`, or `db:snapshot` finishes it. Snapshots also record the physical volume they came from, so a restore into a different volume, or into a volume whose identity Lando cannot prove, is refused. Use `db:seed <file>` or a logical `db:export`/`db:import` to move that data.
 
-On providers without native volume snapshots, such as Docker and Podman, a snapshot is a tarball of the database volume in the snapshot store. Lando compresses it with zstd, including the recovery snapshots it takes for you. Pass `--compression gzip` or `--compression none` to `db:snapshot` if you want a different format for that snapshot. Each snapshot records its own format, so older gzip snapshots still restore. Restore checks the tarball before it replaces the volume's contents.
+A snapshot is a tarball of the database volume in the snapshot store. Lando compresses it with zstd, including the recovery snapshots it takes for you. Pass `--compression gzip` or `--compression none` to `db:snapshot` if you want a different format for that snapshot. Each snapshot records its own format, so older gzip snapshots still restore. Restore checks the tarball before it replaces the volume's contents. Lando creates each tarball so that only your user account can read it.
 
-Each snapshot has an owner recorded from the source volume's physical identity, not just the app name. Lando keeps its catalog entry at `<userDataRoot>/snapshots/<owner-key>/<store>/<id>.json`, with a copy-mode archive beside it or a reference to a native image on the recording provider. There is no separate index. If Lando cannot prove the volume's identity, capture fails before copying data. `db:snapshot` can adopt a legacy database volume after verifying its mounted target.
+Lando's own runtime on macOS and Windows is the exception: it keeps snapshots as images inside its virtual machine. There, `--compression` stores that one snapshot as a tarball instead. Earlier versions also used images on Linux, and those snapshots still list, restore, and prune.
+
+Each snapshot has an owner recorded from the source volume's physical identity, not just the app name. Lando keeps its catalog entry at `<userDataRoot>/snapshots/<owner-key>/<store>/<id>.json`, with the tarball beside it or a reference to an image on the provider that recorded it. There is no separate index. If Lando cannot prove the volume's identity, capture fails before copying data. `db:snapshot` can adopt a legacy database volume after verifying its mounted target.
 
 Take and list the snapshot first. Run `db:restore` only when you intend to replace the current database with the saved state; it is not part of taking a backup.
 
@@ -333,7 +335,7 @@ lando db:restore before-change --yes
 
 To list or preview pruning snapshots from another app folder, pass `--from-path <dir>`. A relative directory starts at the calling directory (or MCP `appPath`) rather than the selected app root.
 
-A snapshot restores only into the database volume that took it, with matching owner, service, database family, and recorded physical volume generation. Ordinary snapshots also require the same server version and image. [Upgrade restore points](#restore-points-before-version-upgrades) use the data version series instead. Snapshots from another app or checkout don't restore, even when they show up in `db:snapshots --from-app`. Native snapshots also cannot restore through another provider. Move data across providers with `db:export` on the source, then `db:import` or `db:seed <file>` on the destination.
+A snapshot restores only into the database volume that took it, with matching owner, service, database family, and recorded physical volume generation. Ordinary snapshots also require the same server version and image. [Upgrade restore points](#restore-points-before-version-upgrades) use the data version series instead. Snapshots from another app or checkout don't restore, even when they show up in `db:snapshots --from-app`. A snapshot stored as an image also cannot restore through another provider. Move data across providers with `db:export` on the source, then `db:import` or `db:seed <file>` on the destination.
 
 ## Seed a fresh database
 
@@ -358,7 +360,9 @@ lando db:seed ../shared/baseline.sql.gz
 
 Snapshots survive `lando destroy` and `lando destroy --volumes`. **`lando destroy --purge` deletes this folder's data volumes and catalogued snapshots**, including native data through each snapshot's recording provider. Purge may start a stopped runtime to remove those snapshots. It works even when only ownership inventory remains after an earlier destroy. Snapshots from another folder or Git worktree stay put, even when the apps share a name.
 
-Lando labels native snapshot data so it can find leftovers after a hard process kill before the catalog entry was saved. `lando doctor` reports uncatalogued images after a one-hour grace period. Inspect them with `lando snapshots:gc` first; **`lando snapshots:gc --prune` deletes eligible images**. GC never starts or repairs a runtime. It skips stopped runtimes during discovery; if a runtime stops after the removal recheck, the provider is reported as failed and that deletion is not counted as removed.
+If Lando is killed while it copies a database, the partial copy stays in the snapshot store but never appears in `db:snapshots`. The next snapshot of that database removes it, except that a SQLite copy stays until you purge. **`lando destroy --purge` also deletes every copy in this folder's snapshot store that has no catalog entry**, including a SQLite recovery file that an earlier error told you to keep.
+
+When Lando stores a snapshot as an image, it labels the image so it can find leftovers after a hard process kill before the catalog entry was saved. `lando doctor` reports uncatalogued images after a one-hour grace period. Inspect them with `lando snapshots:gc` first; **`lando snapshots:gc --prune` deletes eligible images**. GC never starts or repairs a runtime. It skips stopped runtimes during discovery; if a runtime stops after the removal recheck, the provider is reported as failed and that deletion is not counted as removed.
 
 Doctor's filesystem-only `legacy-snapshot-catalogs` check lists the count and paths of catalogs written by older development builds. Those snapshots are no longer listed or restorable, but the catalogs still protect their referenced provider images from `lando snapshots:gc`. An unreadable legacy catalog blocks GC rather than risking those images. **Deleting a legacy catalog directory releases that protection so GC can reclaim its images.** Keep the directory if you still need those images. After deleting it, run `lando snapshots:gc` to review eligible images and `lando doctor` to check the remaining catalogs.
 
@@ -383,7 +387,7 @@ If the applied server uses a different series or the restored series is unverifi
 
 ## Confirm destructive work
 
-`db:import` into a non-empty database and every `db:reset` ask first. `--yes` skips the prompt. Non-interactive runs without `--yes` fail with `SqlConfirmRequiredError` and list the steps. `db:import -` always needs `--yes`, and fails before it reads stdin without it.
+`db:import` into a non-empty database, every `db:reset`, and `db:export` over an existing file ask first. `--yes` skips the prompt. Runs that cannot prompt fail without `--yes` with `CommandConfirmationError` (`reason: "non-interactive"`; a declined prompt reports `reason: "declined"`), and the message lists the steps. `db:import -` always needs `--yes`, and fails before it reads stdin without it.
 
 ```sh
 lando db:reset --yes
@@ -423,7 +427,7 @@ lando db:reset --yes
       <UseFixture name="one-db" />
       <Run command="lando start" />
       <Run command="lando db:reset --format=ndjson" expectExit={1} />
-      <Verify errorTag="SqlConfirmRequiredError" expect={{ regex: "Reset will destroy" }} />
+      <Verify errorTag="CommandConfirmationError" expect={{ regex: "Reset will destroy" }} />
       <Verify command="lando db:reset --format=ndjson" expectExit={1} expect={{ stdout: { regex: "^([{]\"_tag\":\"(event|stderr)\",[^\\n]*\\n)*[{]\"_tag\":\"result\",\"envelope\":[{]\"apiVersion\":\"v4\",\"command\":\"db:reset\",\"ok\":false,[^\\n]*\\n?$" } }} />
       <Run command="lando db:snapshots --format=ndjson" expectExit={2} />
       <Verify errorTag="RendererSelectionError" expect={{ regex: "Allowed: text, json, yaml[.]" }} />
@@ -468,7 +472,7 @@ lando db:reset --yes
       <UseFixture name="one-db" />
       <Run command="lando start" />
       <Run command="lando db:import - --format=json" expectExit={1} />
-      <Verify errorTag="SqlConfirmRequiredError" expect={{ regex: "--yes" }} />
+      <Verify errorTag="CommandConfirmationError" expect={{ regex: "--yes" }} />
     </Step>
     <Step name="cleanup">
       <Cleanup />
@@ -539,20 +543,25 @@ expect(envelope).toMatchObject({ ok: false, error: { _tag: "SqlDumpNotFoundError
       <Run command="lando db:snapshots:prune --recovery --keep-latest 0 --preview --format=json" />
       <Verify command="lando db:snapshots:prune --recovery --keep-latest 0 --preview --format=json" expect={{ stdout: { regex: "\"retentionApplied\":false" } }} />
       <Run command="lando db:snapshots:prune --recovery --keep-latest 0 --format=json" expectExit={1} />
-      <Verify errorTag="SqlConfirmRequiredError" expect={{ regex: "recovery snapshot" }} />
+      <Verify errorTag="CommandConfirmationError" expect={{ regex: "recovery snapshot" }} />
     </Step>
     <Step name="cleanup">
       <Cleanup />
     </Step>
   </Scenario>
 
-  <Scenario id="restore-label-and-prune-recovery" layer="e2e" timeout={180000} render={false} reason="A reused label restores the newest snapshot and --recovery deletes only recovery snapshots">
+  <Scenario id="restore-label-and-prune-recovery" layer="e2e" timeout={180000} render={false} reason="A reused label restores the newest snapshot, manual and recovery snapshots are zstd archives unless --compression says otherwise, and --recovery deletes only recovery snapshots">
     <Step name="restore-reused-label">
       <UseFixture name="one-db" />
       <Verify command="lando start --format=json" expect={{ stdout: { regex: "\"ok\":true" } }} />
       <Run command="lando db:snapshot --label baseline" />
       <Run command="lando db:snapshot --label baseline" />
       <Verify command="lando db:restore baseline --yes --format=json" expect={{ stdout: { regex: "\"ok\":true.*\"recoverySnapshotId\":" } }} />
+    </Step>
+    <Step name="archive-formats">
+      <Verify command="lando db:snapshots --format=json" expect={{ stdout: { regex: "(?:\"format\":\"tar\\.zst\"[\\s\\S]*){3}", not: { regex: "\"native\":" } } }} />
+      <Run command="lando db:snapshot --compression gzip --label gzipped" />
+      <Verify command="lando db:snapshots --format=json" expect={{ stdout: { regex: "\"format\":\"tar\\.gz\"" } }} />
     </Step>
     <Step name="prune-recovery">
       <Run command="lando db:snapshots:prune --recovery --keep-latest 0 --preview" />
@@ -567,14 +576,24 @@ expect(envelope).toMatchObject({ ok: false, error: { _tag: "SqlDumpNotFoundError
     </Step>
   </Scenario>
 
-  <Scenario id="stream-client-output" layer="e2e" timeout={180000} render={false} reason="Live db commands on a real database end their frames in one result frame, and a dash export keeps the dump on stdout.">
+  <Scenario id="stream-client-output" layer="e2e" timeout={180000} render={false} reason="Live db commands on a real database end their frames in one result frame, an import deletes the dump a killed import left staged, and a dash export keeps the dump on stdout.">
     <Step name="start">
       <UseFixture name="one-db" />
       <Verify command="lando start --format=json" expect={{ stdout: { regex: "\"ok\":true" } }} />
     </Step>
-    <Step name="stream-frames">
+    <Step name="export-frames">
       <Verify command="lando db:export backups/app.sql.gz --service database --format=ndjson" expect={{ stdout: { regex: "(^|\\n)[{]\"_tag\":\"result\",\"envelope\":[{]\"apiVersion\":\"v4\",\"command\":\"db:export\",\"ok\":true[^\\n]*\\n?$" } }} />
+    </Step>
+    <Step name="import-frames-and-cleans-up">
+      <Run command="lando config get userCacheRoot --format=json" capture={{ name: "cacheRoot", json: "value" }} />
+      <Verify
+        command={`lando bun -e 'const fs = require("fs"); const dir = process.argv.at(-1) + "/transfer-staging"; const file = dir + "/.lando-stage-sql-dump-11111111-1111-4111-8111-111111111111"; fs.mkdirSync(dir, { recursive: true, mode: 0o700 }); fs.writeFileSync(file + ".lck", "", { mode: 0o600 }); fs.writeFileSync(file, "partial dump", { mode: 0o600 }); fs.writeFileSync("abandoned.txt", file); console.log("planted", fs.existsSync(file), fs.existsSync(file + ".lck"))' {{capture:cacheRoot}}`}
+        expect={{ stdout: { regex: "planted true true" } }}
+      />
       <Verify command="lando db:import backups/app.sql.gz --service database --yes --format=ndjson" expect={{ stdout: { regex: "(^|\\n)[{]\"_tag\":\"result\",\"envelope\":[{]\"apiVersion\":\"v4\",\"command\":\"db:import\",\"ok\":true[^\\n]*\\n?$" } }} />
+      <Verify command={`lando bun -e 'const fs = require("fs"); const file = fs.readFileSync("abandoned.txt", "utf8"); console.log("left", fs.existsSync(file), fs.existsSync(file + ".lck"))'`} expect={{ stdout: { regex: "left false false" } }} />
+    </Step>
+    <Step name="export-stdout">
       <Verify command="lando db:export - --format=ndjson" expect={{ stdout: { regex: "^-- MySQL dump" }, stderr: { regex: "(^|\\n)[{]\"_tag\":\"result\",\"envelope\":[{]\"apiVersion\":\"v4\",\"command\":\"db:export\",\"ok\":true" } }} />
     </Step>
     <Step name="cleanup">
@@ -674,7 +693,7 @@ expect(envelope).toMatchObject({ ok: false, error: { _tag: "SqlDumpNotFoundError
       <UseFixture name="one-db" />
       <Run command="lando start" />
       <Run command="lando db:reset --format=json" expectExit={1} />
-      <Verify errorTag="SqlConfirmRequiredError" expect={{ regex: "Reset will destroy" }} />
+      <Verify errorTag="CommandConfirmationError" expect={{ regex: "Reset will destroy" }} />
     </Step>
     <Step name="cleanup">
       <Cleanup />

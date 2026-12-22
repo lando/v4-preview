@@ -1,6 +1,7 @@
 import { defineCollection } from "astro:content";
 import { readFile } from "node:fs/promises";
 import { docsSchema } from "@astrojs/starlight/schema";
+import { GuidePlatform } from "@lando/sdk/docs/components";
 import { type DataStore, type Loader, type LoaderContext, type ParseDataOptions, glob } from "astro/loaders";
 import { z } from "astro/zod";
 import { catalogReadmePageId, catalogReadmePatterns, docsPatterns } from "./lib/source-links.ts";
@@ -85,7 +86,7 @@ const publicDocsLoader = {
   },
 } satisfies Loader;
 
-const guidePlatform = z.enum(["darwin", "linux", "win32", "wsl"]);
+const guidePlatform = z.enum(GuidePlatform.literals);
 const guideSkip = z.object({
   reason: z.string(),
   until: z.string().optional(),

@@ -24,7 +24,7 @@ export const TEMPLATE_COMPLETION_SOURCES = [
 export const TEMPLATE_COMPLETION_STEP_KINDS = ["files", "lando"] as const;
 export const TEMPLATE_COMPLETION_OUTCOMES = ["success", "failure", "interrupted"] as const;
 // Privacy allowlist for packaged templates, reviewed separately from external catalogs.
-export const BUNDLED_TELEMETRY_TEMPLATE_IDS = ["drupal-module", "hugo", "mean", "plugin"] as const;
+export const BUNDLED_TELEMETRY_TEMPLATE_IDS = ["drupal-module", "hugo", "mean", "plugin", "rails"] as const;
 
 /** A single allowed field on a telemetry event. */
 export interface TelemetryFieldSpec {
@@ -170,7 +170,7 @@ export const TELEMETRY_EVENTS = {
   },
   "template-completion": {
     event: "template-completion",
-    description: "Records the coarse outcome of an actual native template publication attempt.",
+    description: "Records the coarse outcome of an actual CLI or MCP template publication attempt.",
     owner: "@lando/core",
     trigger: "core/src/cli/templates/lifecycle.ts:observeTemplatePublication",
     scope: "cli-only",
@@ -186,7 +186,7 @@ export const TELEMETRY_EVENTS = {
         type: "string[]",
         allowedValues: TEMPLATE_COMPLETION_STEP_KINDS,
         description:
-          "Kinds of writes confirmed by this publication: files and Lando fragments. Empty when none are confirmed.",
+          "Kinds of writes confirmed by this publication: files and Lando parts. Empty when none are confirmed.",
       },
       {
         name: "outcome",

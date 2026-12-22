@@ -1,6 +1,4 @@
-import { randomUUID } from "node:crypto";
-import { chmod, mkdir, unlink } from "node:fs/promises";
-import { join } from "node:path";
+import { chmod, mkdir } from "node:fs/promises";
 
 import { DataTransferError, type FileIoError, errnoCode, safeFileIoError } from "@lando/sdk/errors";
 import {
@@ -11,6 +9,7 @@ import {
 } from "@lando/sdk/verified-stream";
 import { type PrivateFileAccess, PrivateFileAccessError } from "@lando/state-store/private-file-access";
 import { Effect, type Scope, type Stream } from "effect";
+import { claimStagePath } from "./stage-claims.ts";
 
 export type StagedStream = {
   readonly path: string;
@@ -30,6 +29,12 @@ const makePrivate = async (access: PrivateFileAccess, path: string): Promise<voi
   await access.enforce(path);
   await access.verify(path);
 };
+
+/** Write options that make a file owner-only before its first payload byte, Windows ACL included. */
+export const ownerOnlyWrite = (access: PrivateFileAccess) => ({
+  mode: 0o600,
+  beforeWrite: (path: string): Promise<void> => makePrivate(access, path),
+});
 
 const stagingFailure = (location: "directory" | "file", cause: FileIoError, detail = "") =>
   new DataTransferError({
@@ -74,8 +79,7 @@ export const stageVerifiedStream = Effect.fnUntraced(function* <E, R>(
   input: StageStreamInput<E, R>,
 ): Effect.fn.Return<StagedStream, E | VerifiedStreamError | DataTransferError, Scope.Scope | R> {
   yield* securePrivateStagingDirectory(input.privateFileAccess, input.transferStagingDir);
-  const path = join(input.transferStagingDir, `.lando-stage-${input.prefix}-${randomUUID()}`);
-  yield* Effect.addFinalizer(() => Effect.promise(() => unlink(path).catch(() => undefined)));
+  const path = yield* claimStagePath(input.transferStagingDir, input.prefix);
   let refusedFile: DataTransferError | undefined;
   const verified = yield* persistVerifiedStream({
     body: input.body,

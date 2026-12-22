@@ -128,6 +128,7 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
       "core/src/cli/templates/git-source.ts",
       "core/src/cli/templates/capabilities.ts",
       "core/src/cli/templates/source.ts",
+      "core/src/cli/templates/lifecycle.ts",
       "core/src/cli/templates/reviewed-index.ts",
       "core/src/cli/templates/template-suggestions.ts",
       "core/src/cli/templates/pipeline.ts",

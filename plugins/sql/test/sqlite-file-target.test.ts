@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, statSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { sqliteHelperImage } from "@lando/container-runtime/data-plane";
+import { sqliteSnapshotStore } from "@lando/data-mover/snapshot-paths";
 import {
   SqlCommandFailedError,
   SqlDumpIncompleteError,
@@ -14,7 +15,6 @@ import type { EphemeralRunSpec } from "@lando/sdk/services";
 import { Cause, Effect, Exit, Option } from "effect";
 import { dbInputFromCommand } from "../src/command-input.ts";
 import { executeDbCommand } from "../src/run.ts";
-import { packSqliteTar, unpackSqliteTar } from "../src/sqlite-archive.ts";
 import { isSqliteDatabaseHeader } from "../src/sqlite-header.ts";
 import {
   prepareSqliteHelper,
@@ -29,7 +29,7 @@ import {
   sqliteContainerPath,
   sqliteHelperUser,
 } from "../src/sqlite-mount.ts";
-import { sqliteSidecarPaths, sqliteSnapshotStore } from "../src/sqlite-path.ts";
+import { sqliteSidecarPaths } from "../src/sqlite-path.ts";
 import { sqliteSnapshotVolume, sqliteSnapshotsCompatible } from "../src/sqlite-snapshot.ts";
 import type { SqlPlanService } from "../src/views.ts";
 import { cleanupSqlTestDeps, makeSqlTestDeps } from "./support/fakes.ts";
@@ -171,7 +171,7 @@ describe("sqlite snapshot compatibility", () => {
     for (const overrides of [
       { owner: { ...source.owner, appRoot: "/other" } },
       { store: { app: "app", store: "other-store" } },
-      { format: "tar.gz" },
+      { format: undefined },
       { metadata: { ...source.metadata, service: "other" } },
     ]) {
       expect(
@@ -191,15 +191,6 @@ describe("sqlite snapshot compatibility", () => {
         path: "other.sqlite",
       }),
     ).toBe(false);
-  });
-});
-
-describe("sqlite archive packing", () => {
-  test("round-trips a SQLite payload through a single-file tar", () => {
-    const packed = packSqliteTar(header);
-    const unpacked = unpackSqliteTar(packed);
-    expect(unpacked).toEqual(header);
-    expect(isSqliteDatabaseHeader(unpacked ?? new Uint8Array())).toBe(true);
   });
 });
 

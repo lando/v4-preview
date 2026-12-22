@@ -8,7 +8,7 @@ import { SqlCommandFailedError, SqlDatabasePathError, SqlRecoveryUnavailableErro
 import { type AppPlanBase, planAppIdentity } from "@lando/sdk/schema";
 import type { EphemeralRunSpec, ExecResult } from "@lando/sdk/services";
 import type { PrivateFileAccess } from "@lando/state-store/private-file-access";
-import { Effect, Exit, Result } from "effect";
+import { Cause, Effect, Exit, Result } from "effect";
 import { dumpTransferError } from "./dump-transfer-error.ts";
 import type { SqlRuntimeObservationDeps } from "./runtime-observation.ts";
 import { removeSqliteHelperScratch } from "./sqlite-helper-files.ts";
@@ -252,6 +252,8 @@ export const withSqliteHelper = <A, E, R>(
       discardScratch(
         helper.scratchRoot,
         target.name,
-        Exit.isFailure(exit) ? options?.recoveryFile?.() : undefined,
+        // A cancel reports nothing, so a copy kept for it would be a database nobody knows about. The
+        // copy exists only until its snapshot is cataloged, and nothing has changed before then.
+        Exit.isFailure(exit) && !Cause.hasInterruptsOnly(exit.cause) ? options?.recoveryFile?.() : undefined,
       ),
   );

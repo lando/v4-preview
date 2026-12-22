@@ -43,6 +43,7 @@ import { prepareDestroyFileSync } from "./destroy-file-sync.ts";
 import { prepareDestroyOwners } from "./destroy-owners.ts";
 import { planUserTeardown } from "./destroy-plan.ts";
 import { withMissingDestroyRoot } from "./destroy-resolution.ts";
+import { ownedSnapshots, snapshotLeftoverRoots } from "./destroy-snapshots.ts";
 import { type RetirementReceipt, prepareSupersededRealizations } from "./superseded-realizations.ts";
 
 export type DestroyAppError = SdkDestroyAppError | ComposeKeyRejectedError | LandofileLoadExpressionError;
@@ -169,6 +170,15 @@ export const destroyApp = Effect.fn("AppOperation.destroy")(
         // An explicit provider only tears down what that provider holds; it never falls back to the desired plan.
         const scopedProvider = yield* TeardownProvider;
         if (resolution.kind === "absent" && scopedProvider !== undefined) {
+          const purgeRoots = options.purgeSnapshots === true ? [resolution.root] : [];
+          if (
+            (yield* ownedSnapshots(purgeRoots)).length > 0 ||
+            (yield* snapshotLeftoverRoots(purgeRoots)).length > 0
+          )
+            return yield* runTeardown(resolution, options, {
+              desired: Effect.succeed(undefined),
+              snapshotsOnly: true,
+            });
           const builtImages = yield* removeAppBuildOutput(
             BuildOwner.root(resolution.root),
             String(scopedProvider),

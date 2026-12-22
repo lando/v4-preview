@@ -181,6 +181,7 @@ test("native restore refuses a target replaced after the snapshot was admitted",
     const identity = source.identity;
     const handle = await runScoped(
       f.mover().snapshot(store, {
+        volumeSnapshot: "native",
         metadata: {
           service: ServiceName.make("database"),
           volumeInstanceId: identity.generation,

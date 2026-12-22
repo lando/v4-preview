@@ -43,7 +43,7 @@ const runScenario = async (steps: string, runCli: string) => {
   try {
     await symlink(resolve(import.meta.dirname, "../../node_modules"), join(root, "node_modules"), "junction");
     const path = join(root, "capture.test.ts");
-    const code = renderScenarioTest(ast, scenario, undefined, "linux").replace(
+    const code = renderScenarioTest(ast, scenario, undefined, { platform: "linux", arch: "x64" }).replace(
       'guideId: "capture-example",',
       `guideId: "capture-example", repositoryRoot: ${JSON.stringify(root)}, runCli: ${runCli},`,
     );

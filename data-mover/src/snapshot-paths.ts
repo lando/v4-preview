@@ -1,12 +1,21 @@
 import { lstat, realpath } from "node:fs/promises";
 import { dirname, join, relative, resolve } from "node:path";
 import { type LandoPaths, isPathWithin } from "@lando/paths";
+import { sha256Hex } from "@lando/sdk/digest";
 import { DataTransferError, StateStoreError, errnoCode } from "@lando/sdk/errors";
 import type { SnapshotHandle, SnapshotInfo } from "@lando/sdk/schema";
 import { Effect } from "effect";
 
 export const ownerDirectoryPattern = /^[0-9a-f]{64}$/u;
 const segmentPattern = /^[^/\\\0:]+$/u;
+
+const sqliteStorePattern = /^sqlite-[0-9a-f]{32}$/u;
+
+/** The store a SQLite file's snapshots live under, beside the volume stores of the same owner. */
+export const sqliteSnapshotStore = (path: string): string => `sqlite-${sha256Hex(path).slice(0, 32)}`;
+
+/** True for every SQLite store, and for a volume that happens to carry such a name. */
+export const isSqliteSnapshotStore = (store: string): boolean => sqliteStorePattern.test(store);
 
 export type SnapshotAddress = Pick<SnapshotHandle, "ownerKey" | "id"> & {
   readonly store: Pick<SnapshotHandle["store"], "store">;

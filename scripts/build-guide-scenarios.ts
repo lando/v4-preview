@@ -3,12 +3,14 @@ import { realpathSync } from "node:fs";
 import { mkdir, rm } from "node:fs/promises";
 import { dirname, isAbsolute, relative, resolve } from "node:path";
 import { normalizeHostPlatform } from "@lando/paths";
+import { HostArchitecture, HostPlatform } from "@lando/sdk/schema";
 import { Result, Schema } from "effect";
 import { redactPublicTranscript } from "../core/src/docs/render/index.ts";
 import { PublicTranscript } from "../sdk/src/docs/components/index.ts";
-import { GuideId, type GuidePlatform } from "../sdk/src/docs/guide-frontmatter.ts";
+import { GuideId } from "../sdk/src/docs/guide-frontmatter.ts";
 import { orphanCaseErrors, readExecutableGuide } from "./guides/cases.ts";
 import { discoverGuideMdxFiles, discoverGuideSources } from "./guides/discovery.ts";
+import type { GuideHost } from "./guides/disposition.ts";
 import type { GuideScenarioAst } from "./guides/model.ts";
 import { parseGuideScenarioAst } from "./guides/parser.ts";
 import {
@@ -54,22 +56,22 @@ export const resolveGeneratedGuideTestRoot = (
   return target;
 };
 const GENERATED_GUIDE_TEST_ROOT = resolveGeneratedGuideTestRoot();
-export const resolveHostGuidePlatform = (
+const isHostPlatform = Schema.is(HostPlatform);
+const isHostArchitecture = Schema.is(HostArchitecture);
+export const resolveGuideHost = (
   env: Readonly<Record<string, string | undefined>> = process.env,
-  platform: string = process.platform,
-): GuidePlatform => {
+  hostPlatform: string = process.platform,
+  hostArch: string = process.arch,
+): GuideHost => {
   const override = env.LANDO_GUIDE_SCENARIO_PLATFORM;
-  switch (override) {
-    case undefined:
-      return normalizeHostPlatform({ env, platform });
-    case "darwin":
-    case "linux":
-    case "win32":
-    case "wsl":
-      return override;
-    default:
-      throw new Error(`LANDO_GUIDE_SCENARIO_PLATFORM must be one of darwin|linux|win32|wsl: ${override}`);
-  }
+  const [platform, arch = hostArch, ...extra] =
+    override === undefined ? [normalizeHostPlatform({ env, platform: hostPlatform })] : override.split("-");
+  if (isHostPlatform(platform) && isHostArchitecture(arch) && extra.length === 0) return { platform, arch };
+  throw new Error(
+    override === undefined
+      ? `Guide scenarios need an x64 or arm64 host, not ${arch}. Set LANDO_GUIDE_SCENARIO_PLATFORM to generate for another host, such as linux-x64.`
+      : `LANDO_GUIDE_SCENARIO_PLATFORM must be darwin, linux, win32, or wsl, optionally followed by -x64 or -arm64: ${override}`,
+  );
 };
 export interface BuildGuideScenarioOptions {
   readonly onlyGuides?: readonly string[];
@@ -199,7 +201,7 @@ export const emitGuideScenarioTests = async (
   outputRoot = GENERATED_GUIDE_TEST_ROOT,
   options: EmitGuideScenarioOptions = {},
 ): Promise<ReadonlyArray<string>> => {
-  const platform = resolveHostGuidePlatform();
+  const host = resolveGuideHost();
   const outputs = asts.flatMap((guide) =>
     guide.scenarios.flatMap((scenario) =>
       variantsOf(guide).map((variant) => ({
@@ -208,7 +210,7 @@ export const emitGuideScenarioTests = async (
           guide,
           scenario,
           variant,
-          platform,
+          host,
           relative(resolve(root, outputRoot, guide.frontmatter.id), root).replaceAll("\\", "/"),
         ),
       })),

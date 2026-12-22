@@ -12,6 +12,9 @@ import { decodeInfoCliEnvelope, runFixtureCli } from "./convergence-cli.ts";
  */
 export const databaseCliTimeout = 300_000;
 export const databaseJourneyTimeout = 30 * 120_000 + 60_000;
+/** Why this host cannot run SQL Server. Microsoft publishes its images for x86-64 only. */
+export const mssqlUnsupported =
+  process.arch === "x64" ? undefined : `SQL Server images are x86-64 only and this host is ${process.arch}`;
 const cliEntry = resolve(import.meta.dir, "../../bin/lando.ts");
 
 // The shared child runner owns process cleanup; this fixture adds database-only

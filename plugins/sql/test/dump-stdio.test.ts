@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { isAbsolute } from "node:path";
-import { CommandStdioError, SqlConfirmRequiredError } from "@lando/sdk/errors";
+import { CommandConfirmationError, CommandStdioError } from "@lando/sdk/errors";
 import { Cause, Effect, Exit, Option, Stream } from "effect";
 import { dbInputFromCommand } from "../src/command-input.ts";
 import { spec as exportSpec } from "../src/commands/export.ts";
@@ -197,8 +197,9 @@ describe("db dump stdio", () => {
     expect(Exit.isFailure(exit)).toBe(true);
     if (!Exit.isFailure(exit)) return;
     const error = Option.getOrUndefined(Cause.findErrorOption(exit.cause));
-    expect(error).toBeInstanceOf(SqlConfirmRequiredError);
-    if (!(error instanceof SqlConfirmRequiredError)) return;
+    expect(error).toBeInstanceOf(CommandConfirmationError);
+    if (!(error instanceof CommandConfirmationError)) return;
+    expect(error.reason).toBe("non-interactive");
     expect(error.remediation).toContain("--yes");
     expect(error.remediation.toLowerCase()).toContain("stdin");
     expect(stdinPulled).toBe(false);

@@ -96,7 +96,7 @@ test("a failed BACKUP after preparation never copies a stale backup", async () =
             : harness.deps.exec(service, command, env);
         },
       },
-      { action: "export", file: "dump.bak", yes: false },
+      { action: "export", file: "dump.bak", yes: true },
     ),
   );
   if (!Exit.isFailure(exit)) throw new Error("expected failure");
@@ -263,7 +263,7 @@ test("discards large SQL control stdout while checking command completion", asyn
           return harness.deps.exec(service, command, env);
         },
       },
-      { action: "export", file: "dump.bak", yes: false },
+      { action: "export", file: "dump.bak", yes: true },
     ),
   );
   expect(backup).toBe(true);

@@ -7,7 +7,6 @@ import { DateTime, Effect, Stream, absurd, flow } from "effect";
 import { planCredentialClassification } from "@lando/redaction/plan-values";
 import { databaseClientEnvironment, systemDatabaseRefusal } from "@lando/sdk/database-creds";
 import {
-  SqlConfirmRequiredError,
   SqlCredentialTargetError,
   SqlRecoveryOperationError,
   SqlServiceNotFoundError,
@@ -21,6 +20,7 @@ import { checkedSqlExecution } from "./checked-execution.ts";
 import { parseCount, resolveDumpStdio, secretTokens, validateExportCompression } from "./command-input.ts";
 import { bindDbCommandPaths } from "./command-paths.ts";
 import type { DbCommandInput, SqlCommandDeps } from "./command-types.ts";
+import { snapshotArchiveFormat } from "./compression.ts";
 import { currentAppliedDatabaseConnection, resolveSqlCreds } from "./creds.ts";
 import { ensureDumpFile, prepareServiceDump } from "./dump-file.ts";
 import { readDumpTarget, warnAboutDump } from "./dump-target.ts";
@@ -31,7 +31,7 @@ import {
 } from "./environment.ts";
 import { ensureExportDestination } from "./export-destination.ts";
 import { countCommand, dumpAdjuster, dumpCompleteness } from "./families.ts";
-import { confirmOrFail, publishTree } from "./progress.ts";
+import { confirmOrFail, confirmationFailure, publishTree } from "./progress.ts";
 import { waitForSqlDatabase } from "./readiness.ts";
 import { runPhysicalOperation, withPhysicalVolumeLock } from "./recovery.ts";
 import { planSeriesRestore } from "./restore-data-series.ts";
@@ -157,23 +157,36 @@ export const executeDbCommand = Effect.fn("Sql.executeDbCommand")(function* (
         id: action,
         label: `${action} ${target.name}`,
         target: target.name,
-        destructive: action === "import" || action === "reset" || action === "restore",
+        destructive:
+          action === "import" ||
+          action === "reset" ||
+          action === "restore" ||
+          action === "prune" ||
+          action === "export",
       },
     ];
 
     // Stdin carries the dump, so a stdin import cannot prompt. Refuse before reading stdin.
     if (action === "import" && dump?.stdio?._tag === "stdin" && !input.yes) {
       return yield* Effect.fail(
-        new SqlConfirmRequiredError({
-          message: `Import from stdin into ${target.name} requires --yes.`,
-          service: target.name,
+        confirmationFailure(
+          "non-interactive",
+          `Import from stdin into ${target.name} requires --yes.`,
           steps,
-          remediation: "Pass --yes. Stdin carries the dump, so Lando cannot prompt for confirmation.",
-        }),
+          "Pass --yes. Stdin carries the dump, so Lando cannot prompt for confirmation.",
+        ),
       );
     }
-    if (action === "export" && input.dump.stdio === undefined)
-      yield* ensureExportDestination(input.dump.path);
+    if (action === "export" && input.dump.stdio === undefined) {
+      const overwrites = yield* ensureExportDestination(input.dump.path);
+      if (overwrites)
+        yield* confirmOrFail(
+          input,
+          deps.confirm,
+          steps,
+          `Export will overwrite the existing file ${input.dump.path}.`,
+        );
+    }
 
     const store = action === "export" ? undefined : yield* requireVolume(deps.plan, service, target.name);
     const readsDump = dump !== undefined && action !== "export";
@@ -203,7 +216,6 @@ export const executeDbCommand = Effect.fn("Sql.executeDbCommand")(function* (
       yield* confirmOrFail(
         input,
         deps.confirm,
-        target.name,
         steps,
         count === undefined || count > 0
           ? `Import will replace data in ${target.name}.`
@@ -211,22 +223,10 @@ export const executeDbCommand = Effect.fn("Sql.executeDbCommand")(function* (
       );
     }
     if (action === "reset") {
-      yield* confirmOrFail(
-        input,
-        deps.confirm,
-        target.name,
-        steps,
-        `Reset will destroy data in ${target.name}.`,
-      );
+      yield* confirmOrFail(input, deps.confirm, steps, `Reset will destroy data in ${target.name}.`);
     }
     if (action === "restore") {
-      yield* confirmOrFail(
-        input,
-        deps.confirm,
-        target.name,
-        steps,
-        `Restore will replace data in ${target.name}.`,
-      );
+      yield* confirmOrFail(input, deps.confirm, steps, `Restore will replace data in ${target.name}.`);
     }
     if (action === "restore" || (action === "seed" && input.snapshotId !== undefined)) {
       const scope = yield* resolveSnapshotSource({
@@ -273,7 +273,6 @@ export const executeDbCommand = Effect.fn("Sql.executeDbCommand")(function* (
         yield* confirmOrFail(
           input,
           deps.confirm,
-          target.name,
           steps,
           `Retention will delete ${pruneCandidates.length} ${recovery ? "recovery" : "manual"} snapshot(s) for ${target.name}, keeping ${keepLatest}.`,
         );
@@ -336,12 +335,7 @@ export const executeDbCommand = Effect.fn("Sql.executeDbCommand")(function* (
         creds,
         env,
         ...(input.label === undefined ? {} : { label: input.label }),
-        ...(input.compression === undefined
-          ? {}
-          : {
-              format:
-                input.compression === "gzip" ? "tar.gz" : input.compression === "zstd" ? "tar.zst" : "tar",
-            }),
+        ...(input.compression === undefined ? {} : { format: snapshotArchiveFormat[input.compression] }),
         publish: deps.publish,
       }).pipe(
         Effect.map(({ result, recoverySnapshotId }) => {
