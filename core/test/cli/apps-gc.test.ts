@@ -21,6 +21,8 @@ const report: AppsGcReport = {
   roots: [],
   completedJournalsRemoved: 0,
   unreadableJournals: [],
+  unreadableRecords: [],
+  unattributableRecords: 0,
   orphanedDataRoots: [],
   orphanScans: [],
   orphans: [],
@@ -38,6 +40,9 @@ const report: AppsGcReport = {
     services: ["app-web"],
     dataVolumes: ["app-database"],
     cacheVolumes: ["app-cache"],
+    ownershipMembers: [],
+    workerState: false,
+    dataIdentity: false,
     journals: [
       {
         attemptId: "attempt",
@@ -491,6 +496,7 @@ test("GC reports private file copies in confirmation, text, and completion", () 
   const failed: AppsGcReport = {
     ...report,
     prune: true,
+    privateCopyOutcomes: [],
     privateCopies: {
       status: "failed",
       copies: [],
@@ -502,4 +508,6 @@ test("GC reports private file copies in confirmation, text, and completion", () 
     },
   };
   expect(appsGcSpec.completion?.(failed, undefined)).toEqual({ ok: false, exitCode: 1 });
+  const { privateCopyOutcomes: _notRequested, ...approvalOnly } = failed;
+  expect(appsGcSpec.completion?.(approvalOnly, undefined)).toEqual({ ok: true, exitCode: 0 });
 });

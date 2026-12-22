@@ -115,6 +115,8 @@ test.each([undefined, "inventory", "orphans"] as const)(
           : [],
       inventory: evidence === "inventory" ? [hints] : [],
       snapshots: [],
+      workers: [],
+      recordedWorkersOnly: false,
       leftoverRoots: [],
       followUpOrphans: false,
       options: { volumes: true },

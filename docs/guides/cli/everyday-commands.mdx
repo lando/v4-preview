@@ -238,19 +238,23 @@ lando destroy --keep-data --purge-caches
 If a `post-stop` or `post-destroy` step fails after cleanup, `lando destroy` still exits zero. Lando warns with remediation, and `--format=json` reports the failures under [`result.landofileEvents`](../landofile/events.mdx#change-stop-and-destroy-hooks).
 
 If you've deleted or moved app folders before tearing them down, inspect their
-leftovers with `lando apps:gc`. `lando apps:gc --prune` asks once before cleaning
-up all reported roots. The prompt lists observed containers and volumes for each
-root, marks which categories are kept or deleted, and includes the completed
-start-journal sweep. Before the prompt, Lando starts any idle runtime that holds
-reported resources, so the prompt lists its containers and volumes; reporting
-without `--prune` never starts a runtime. Snapshots are not inventoried in this
-preview. A root is also reported when the only state it leaves is a provider
-ownership inventory, host-proxy or agent worker state, or its data-identity
-record. Ownership records for volumes you keep and the data-identity record
-stay until you prune with `--volumes`; worker state is retired with the root.
-Records Lando cannot read, and older records that name no app folder, are
-reported and kept rather than guessed at. Lando revalidates roots and ownership before
-deleting anything; changed evidence is retained for another review.
+leftovers with `lando apps:gc`. It reports missing folders even when all that
+remains is an ownership record, a host worker, or a record of the app's data
+identity. Unreadable records and older records that name no folder are reported
+and kept. Listing never starts a runtime.
+
+Run `lando apps:gc --prune` to review what Lando will delete or keep. Before
+asking once for confirmation, Lando starts any idle runtime that holds reported
+resources so it can list their containers and volumes. The confirmation also
+includes completed start journals, but doesn't inventory snapshots. If a root
+or its ownership changes after confirmation, Lando keeps it for another review.
+
+Pruning retires recorded host workers. It keeps ownership records for retained
+volumes and keeps the app's data identity unless you request `--volumes` and
+Lando can verify that no owned data volumes remain. With `--provider`, Lando
+keeps data-identity records and does not select roots whose only records are
+data identities or workers that don't name the selected provider.
+
 If the report says Lando cannot remove a provider's file-sync copies of a deleted
 app yet, run `lando apps:gc --prune` without `--volumes`. It removes everything
 else selected by your flags and keeps data volumes, file-sync copies, and their
@@ -275,8 +279,8 @@ your user. Rows that cannot meet those conditions are skipped or stay unknown;
 Each `orphanedDataRoots` row names the data root, its provider and engine endpoint,
 its containers and networks, and an approval token with the matching
 `lando apps:gc --prune --approve <token>` command. `lando doctor` reports the same
-command for each row. `--yes` confirms missing app roots only and never removes an
-orphaned data root. `lando apps:gc --prune` includes the listed orphan rows in its
+command for each row. `--yes` confirms missing app roots and unused private file
+copies, and never removes an orphaned data root. `lando apps:gc --prune` includes the listed orphan rows in its
 interactive confirmation and removes the approved ones after you accept. To remove
 one row without a prompt, pass its token with `--approve <token>`; repeat the flag
 for more rows. Without `--yes`, `--approve` leaves missing app roots untouched.
@@ -331,16 +335,17 @@ matches no row appears in `unmatchedApprovals` and makes the command exit
 nonzero. `lando doctor` reports the same reclaimable private runtime storage as
 `reclaimable-runtime-storage` without starting the runtime.
 
-File-mode bind mounts and inline files bind an immutable, content-addressed
-private copy of the file. `lando apps:gc` reports the copies no applied plan
-or observed container references, plus stale staging entries left by an
-interrupted publication, under `result.privateCopies`. A general
-`apps:gc --prune` removes the reported entries in the same confirmation;
-`--approve` alone and provider-scoped runs leave them untouched. Copies
-published in the last hour are kept, because a start claims its copy before
-its plan is applied, and when Lando cannot read an applied-state inventory or
-a file-mode bind source, no copies are offered at all. Unknown entries in the
-copy store are reported and kept.
+File-mode binds and inline mounts use private file copies. `lando apps:gc`
+lists unused copies and stale staging entries under `result.privateCopies`.
+`lando apps:gc --prune` includes them in the confirmation, and `--yes` accepts
+them. A run with only `--approve`, or with `--provider`, doesn't remove them.
+
+Lando keeps copies that an applied plan or container still uses, copies
+claimed in the last hour, and entries it doesn't recognize. If it can't
+verify which copy a container might still use, it leaves the store alone.
+For example, a runtime that's currently answering can identify the mounted
+copy even if the original file is gone. A disabled provider with applied
+plans must be enabled again before Lando can verify its copies.
 
 ```sh
 lando apps:gc
@@ -461,6 +466,11 @@ Container-only discoveries may have no saved root.
     <Step name="prune-stale-inventory">
       <Run command="lando list --prune" />
       <Verify command="lando list --prune" expect={{ stdout: { regex: "Pruned 0 stale inventory entries" } }} />
+    </Step>
+  </Scenario>
+  <Scenario id="gc-provider-scope" render={false} reason="Provider-scoped inventory omits the shared private-copy store.">
+    <Step name="review-one-provider">
+      <Verify command="lando apps:gc --provider=test --format=json --jq='[.ok, (.result | has(&quot;privateCopies&quot;)), .result.unreadableRecords, .result.unattributableRecords]'" expect={{ stdout: { regex: "^\\[true,false,\\[\\],0\\]\\s*$" } }} />
     </Step>
   </Scenario>
   <Scenario id="mistyped-command-suggestion" render={false} reason="Pins the closest-command suggestion the mistyped-command section shows.">

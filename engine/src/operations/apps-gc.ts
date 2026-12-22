@@ -70,10 +70,10 @@ export const AppsGcReport = Schema.Struct({
   }),
   privateCopyOutcomes: Schema.optionalKey(Schema.Array(PrivateCopyOutcomeSchema)),
   unmatchedApprovals: Schema.Array(Schema.String),
-  unreadableRecords: Schema.optionalKey(Schema.Array(UnreadableRootRecord)).annotate({
+  unreadableRecords: Schema.Array(UnreadableRootRecord).annotate({
     description: "Worker-state or data-identity records the sweep could not read or attribute.",
   }),
-  unattributableRecords: Schema.optionalKey(Schema.Number).annotate({
+  unattributableRecords: Schema.Number.annotate({
     description: "Records written before roots were recorded; they name no root and are never pruned.",
   }),
   builtImages: Schema.optionalKey(BuiltImageCleanup).annotate({
@@ -212,9 +212,8 @@ const pruneAppsGc = Effect.fn("AppOperation.pruneAppsGc")(function* (
             candidate.dataVolumes.length === 0 &&
             candidate.cacheVolumes.length === 0 &&
             candidate.journals.length === 0 &&
-            (candidate.ownershipMembers ?? []).length === 0;
-          const prepared = yield* prepareOwners(candidate.providers).pipe(Effect.result);
-          if (prepared._tag === "Failure" && !hostOnly) return yield* Effect.fail(prepared.failure);
+            candidate.ownershipMembers.length === 0;
+          if (!hostOnly) yield* prepareOwners(candidate.providers);
           const current = yield* scanMissingAppRoots();
           const failedScan = current.scans.find(
             (scan) => candidate.providers.includes(scan.providerId) && scan.errorTag !== undefined,
@@ -272,17 +271,27 @@ const pruneAppsGc = Effect.fn("AppOperation.pruneAppsGc")(function* (
           const { providerId: _filter, ...cleanup } = options;
           const destroyed = yield* destroyAppAtRoot(candidate.root, { ...cleanup, yes: true });
           const remaining = yield* scanMissingAppRoots();
-          if (remaining.scans.some((scan) => candidate.providers.includes(scan.providerId) && !scan.complete))
+          if (
+            !hostOnly &&
+            remaining.scans.some((scan) => candidate.providers.includes(scan.providerId) && !scan.complete)
+          )
             return {
               outcome: "retained" as const,
               reason: "Cleanup ran, but a recorded provider could not be observed to confirm completion.",
             };
           const leftovers = remaining.candidates.find((record) => record.root === candidate.root);
+          const keptIdentity = remaining.dataIdentityRoots.has(candidate.root)
+            ? options.providerId !== undefined
+              ? "the data-identity record because --provider limits cleanup"
+              : options.volumes !== true
+                ? "the data-identity record because --volumes was not set"
+                : undefined
+            : undefined;
           if (leftovers !== undefined) {
-            const ownershipVolumes = (leftovers.ownershipMembers ?? []).filter((member) =>
+            const ownershipVolumes = leftovers.ownershipMembers.filter((member) =>
               member.startsWith("volume:"),
             );
-            const ownershipOther = (leftovers.ownershipMembers ?? []).filter(
+            const ownershipOther = leftovers.ownershipMembers.filter(
               (member) => !member.startsWith("volume:"),
             );
             const blocked =
@@ -293,9 +302,11 @@ const pruneAppsGc = Effect.fn("AppOperation.pruneAppsGc")(function* (
                 (journal) => options.volumes === true || journal.targets.length === 0,
               ) ||
               (options.purgeCaches === true && leftovers.cacheVolumes.length > 0) ||
-              leftovers.workerState === true ||
+              leftovers.workerState ||
               ownershipOther.length > 0 ||
-              (options.volumes === true && (ownershipVolumes.length > 0 || leftovers.dataIdentity === true));
+              (options.volumes === true &&
+                (ownershipVolumes.length > 0 ||
+                  (leftovers.dataIdentity && options.providerId === undefined)));
             if (!blocked) {
               const kept = [
                 ...(leftovers.dataVolumes.length === 0
@@ -316,9 +327,7 @@ const pruneAppsGc = Effect.fn("AppOperation.pruneAppsGc")(function* (
                         .map((member) => member.slice("volume:".length))
                         .join(", ")}) because --volumes was not set`,
                     ]),
-                ...(options.volumes === true || leftovers.dataIdentity !== true
-                  ? []
-                  : ["the data-identity record because --volumes was not set"]),
+                ...(keptIdentity === undefined ? [] : [keptIdentity]),
               ];
               return {
                 outcome: destroyed.outcome ?? "destroyed",
@@ -331,7 +340,11 @@ const pruneAppsGc = Effect.fn("AppOperation.pruneAppsGc")(function* (
                 "Requested cleanup is incomplete: containers, state, or volumes selected for deletion remain.",
             };
           }
-          return { outcome: destroyed.outcome ?? "destroyed", reason: "Cleanup completed." };
+          return {
+            outcome: destroyed.outcome ?? "destroyed",
+            reason:
+              keptIdentity === undefined ? "Cleanup completed." : `Cleanup completed; kept ${keptIdentity}.`,
+          };
         }).pipe(Effect.provideService(TeardownProvider, options.providerId)),
       ).pipe(Effect.result);
       roots.push({
@@ -470,7 +483,7 @@ const pruneAppsGc = Effect.fn("AppOperation.pruneAppsGc")(function* (
     unmatchedApprovals: [...unmatched],
     unreadableRecords: [
       ...new Map(
-        [...(confirmed.unreadableRecords ?? []), ...finalScan.unreadableRecords].map((record) => [
+        [...confirmed.unreadableRecords, ...finalScan.unreadableRecords].map((record) => [
           record.path,
           record,
         ]),

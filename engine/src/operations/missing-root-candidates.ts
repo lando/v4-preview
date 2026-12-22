@@ -251,12 +251,16 @@ export const collectMissingAppRoots = Effect.fnUntraced(function* (
     group.workerState = true;
     group.observations.add(digest(worker));
   }
-  if (selected === undefined)
-    for (const identity of rootRecords.dataIdentities) {
-      const group = groupFor(identity.root, identity.appId, undefined, true, false);
-      group.dataIdentity = true;
-      group.observations.add(digest(identity));
-    }
+  const dataIdentityRoots = new Set(rootRecords.dataIdentities.map((record) => record.root));
+  for (const identity of rootRecords.dataIdentities) {
+    const group =
+      selected === undefined
+        ? groupFor(identity.root, identity.appId, undefined, true, false)
+        : groups.get(identity.root);
+    if (group === undefined) continue;
+    group.dataIdentity = true;
+    group.observations.add(digest(identity));
+  }
   const results = yield* Effect.forEach(
     [...groups.entries()].sort(([a], [b]) => a.localeCompare(b)),
     Effect.fnUntraced(function* ([root, group]) {
@@ -306,11 +310,9 @@ export const collectMissingAppRoots = Effect.fnUntraced(function* (
           dataVolumes: [...group.dataVolumes].sort(),
           cacheVolumes: [...group.cacheVolumes].sort(),
           journals: group.journals,
-          ...(group.ownershipMembers.size === 0
-            ? {}
-            : { ownershipMembers: [...group.ownershipMembers].sort() }),
-          ...(group.workerState ? { workerState: true } : {}),
-          ...(group.dataIdentity ? { dataIdentity: true } : {}),
+          ownershipMembers: [...group.ownershipMembers].sort(),
+          workerState: group.workerState,
+          dataIdentity: group.dataIdentity,
           ...(evidence === undefined || evidence.foreignEngines.length === 0
             ? {}
             : { foreignEngines: evidence.foreignEngines }),
@@ -327,6 +329,7 @@ export const collectMissingAppRoots = Effect.fnUntraced(function* (
     unreadableJournals: journals.unreadable,
     unreadableRecords: rootRecords.unreadable,
     unattributableRecords: rootRecords.unattributable,
+    dataIdentityRoots,
     journalProviders: new Set(journals.records.map((journal) => journal.providerId)),
     scanFailures,
     identities: new Map(

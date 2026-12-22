@@ -21,15 +21,16 @@ export const MissingAppRoot = Schema.Struct({
   dataVolumes: Schema.Array(Schema.String),
   cacheVolumes: Schema.Array(Schema.String),
   journals: Schema.Array(PendingStart),
-  ownershipMembers: Schema.optionalKey(Schema.Array(Schema.String)).annotate({
+  ownershipMembers: Schema.Array(Schema.String).annotate({
     description:
       "Provider ownership-inventory members recorded for this root, as kind:name, whether or not the runtime still lists them.",
   }),
-  workerState: Schema.optionalKey(Schema.Boolean).annotate({
+  workerState: Schema.Boolean.annotate({
     description: "Host-proxy or agent worker state is recorded for this root.",
   }),
-  dataIdentity: Schema.optionalKey(Schema.Boolean).annotate({
-    description: "A data-identity record names this root; it is kept while data volumes are kept.",
+  dataIdentity: Schema.Boolean.annotate({
+    description:
+      "A data-identity record names this root; it is kept in provider-scoped runs or when data volumes are kept.",
   }),
   foreignOnly: Schema.optionalKey(Schema.Boolean).annotate({
     description: "Every provider that recorded this root and could be classified reports a foreign engine.",

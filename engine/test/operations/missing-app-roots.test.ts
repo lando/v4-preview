@@ -119,6 +119,9 @@ test("groups applied state, services and native data/cache volumes across provid
       dataVolumes: ["data"],
       cacheVolumes: ["cache"],
       journals: [],
+      ownershipMembers: [],
+      workerState: false,
+      dataIdentity: false,
     },
   ]);
 });

@@ -568,21 +568,79 @@ test("an owner that cannot start does not block another owner's confirmation", a
   ]);
 });
 
-test("prune retires worker state that is a missing root's only record", async () => {
+test.each([false, true])(
+  "prune retires worker-only state without starting its runtime (idle=%s)",
+  async (idle) => {
+    const f = fixture([]);
+    if (idle) f.idle();
+    const root = at("gone").root;
+    const dir = f.paths.hostProxyRunDir("gone", root);
+    await mkdir(dir, { recursive: true, mode: 0o700 });
+    const record = join(dir, "worker.json");
+    await writeFile(record, JSON.stringify({ appId: "gone", appRoot: root, providerId: "lando" }), {
+      mode: 0o600,
+    });
+    await chmod(record, 0o600);
+    const prepared = await Effect.runPromise(
+      prepareAppsGc({}, { prune: true }).pipe(Effect.provide(f.layer)),
+    );
+    expect(prepared.report.candidates).toMatchObject([{ root, workerState: true }]);
+    const result = await Effect.runPromise(prepared.prune.pipe(Effect.provide(f.layer)));
+    expect(result.roots).toMatchObject([{ root, outcome: "destroyed" }]);
+    expect(f.launches()).toBe(0);
+    await expect(stat(dir)).rejects.toMatchObject({ code: "ENOENT" });
+  },
+);
+
+test("provider-scoped worker cleanup leaves workers not attributed to that provider", async () => {
   const f = fixture([]);
   const root = at("gone").root;
-  const dir = f.paths.hostProxyRunDir("gone", root);
-  await mkdir(dir, { recursive: true, mode: 0o700 });
-  const record = join(dir, "worker.json");
-  await writeFile(record, JSON.stringify({ appId: "gone", appRoot: root, providerId: "lando" }), {
+  const host = f.paths.hostProxyRunDir("gone", root);
+  const agent = f.paths.agentRelayRunDir("ssh", "gone", root);
+  await mkdir(host, { recursive: true, mode: 0o700 });
+  await writeFile(join(host, "worker.json"), JSON.stringify({ appId: "gone", appRoot: root, providerId }), {
     mode: 0o600,
   });
-  await chmod(record, 0o600);
-  const prepared = await Effect.runPromise(prepareAppsGc({}, { prune: true }).pipe(Effect.provide(f.layer)));
+  await mkdir(agent, { recursive: true, mode: 0o700 });
+  const prepared = await Effect.runPromise(
+    prepareAppsGc({ providerId }, { prune: true }).pipe(Effect.provide(f.layer)),
+  );
   expect(prepared.report.candidates).toMatchObject([{ root, workerState: true }]);
-  const result = await Effect.runPromise(prepared.prune.pipe(Effect.provide(f.layer)));
-  expect(result.roots).toMatchObject([{ root, outcome: "destroyed" }]);
-  await expect(stat(dir)).rejects.toMatchObject({ code: "ENOENT" });
+  const pruned = await Effect.runPromise(prepared.prune.pipe(Effect.provide(f.layer)));
+  expect(pruned.roots).toMatchObject([{ root, outcome: "destroyed" }]);
+  await expect(stat(host)).rejects.toMatchObject({ code: "ENOENT" });
+  expect((await stat(agent)).isDirectory()).toBe(true);
+});
+
+test("a provider-scoped prune reports and retains the data identity of a root with provider holdings", async () => {
+  const f = fixture(["one"]);
+  const root = at("one").root;
+  const other = at("identity-only").root;
+  const layer = Layer.merge(f.layer, DiskStateStore.layerAt(f.paths.roots));
+  const { readAppDataIdentity, recordAppDataIdentity } = await import("../../src/planner/data-identity.ts");
+  const identity = (appRoot: AbsolutePath) => ({ appRoot, ownerKey: appIdentityKey("owner", appRoot) });
+  const result = await Effect.runPromise(
+    Effect.gen(function* () {
+      yield* recordAppDataIdentity(identity(root), "one");
+      yield* recordAppDataIdentity(identity(other), "identity-only");
+      const prepared = yield* prepareAppsGc({ providerId, volumes: true }, { prune: true });
+      const pruned = yield* prepared.prune;
+      return {
+        report: prepared.report,
+        pruned,
+        identity: yield* readAppDataIdentity(identity(root)),
+      };
+    }).pipe(Effect.provide(layer)),
+  );
+  expect(result.report.candidates.map(({ root, dataIdentity }) => ({ root, dataIdentity }))).toEqual([
+    { root, dataIdentity: true },
+  ]);
+  expect(result.report.privateCopies).toBeUndefined();
+  expect(result.pruned.privateCopyOutcomes).toBeUndefined();
+  expect(result.pruned.roots).toMatchObject([
+    { root, outcome: "destroyed", reason: expect.stringContaining("--provider") },
+  ]);
+  expect(result.identity).toMatchObject({ name: "one" });
 });
 
 test.each([false, true])(
@@ -603,7 +661,7 @@ test.each([false, true])(
     expect(prepared.report.candidates).toMatchObject([{ root, dataIdentity: true }]);
     const result = await Effect.runPromise(prepared.prune.pipe(Effect.provide(layer)));
     if (volumes) {
-      expect(result.roots).toMatchObject([{ root, outcome: "unchanged" }]);
+      expect(result.roots).toMatchObject([{ root, outcome: "destroyed" }]);
       const again = await Effect.runPromise(prepareAppsGc().pipe(Effect.provide(layer)));
       expect(again.report.candidates).toEqual([]);
     } else {
@@ -614,34 +672,38 @@ test.each([false, true])(
   },
 );
 
-test.each([false, true])(
-  "prune reports ownership-only roots and keeps volume records with kept data: %s",
-  async (volumes) => {
-    const f = fixture([]);
-    const root = at("gone").root;
-    f.ownership.push({
-      appRoot: root,
-      ownerKey: appIdentityKey("owner", root),
-      providerId,
-      appIds: [AppId.make("gone")],
-      members: [{ kind: "volume", nativeName: "gone-data", appId: AppId.make("gone") }],
-    });
-    const prepared = await Effect.runPromise(
-      prepareAppsGc({ volumes }, { prune: true }).pipe(Effect.provide(f.layer)),
-    );
-    expect(prepared.report.candidates).toMatchObject([
-      { root, ownershipMembers: ["volume:gone-data"], appliedState: false },
-    ]);
-    const result = await Effect.runPromise(prepared.prune.pipe(Effect.provide(f.layer)));
-    if (volumes) {
-      expect(f.ownership).toEqual([]);
-      expect(result.roots).toMatchObject([{ root, outcome: "destroyed" }]);
-    } else {
-      expect(f.ownership).toHaveLength(1);
-      expect(result.roots[0]?.reason).toContain("ownership records for kept volumes (gone-data)");
-    }
-  },
-);
+test.each([
+  [false, false],
+  [true, false],
+  [false, true],
+  [true, true],
+] as const)("prune handles ownership-only roots (volumes=%s, idle=%s)", async (volumes, idle) => {
+  const f = fixture([]);
+  const root = at("gone").root;
+  f.ownership.push({
+    appRoot: root,
+    ownerKey: appIdentityKey("owner", root),
+    providerId,
+    appIds: [AppId.make("gone")],
+    members: [{ kind: "volume", nativeName: "gone-data", appId: AppId.make("gone") }],
+  });
+  if (idle) f.idle();
+  const prepared = await Effect.runPromise(
+    prepareAppsGc({ volumes }, { prune: true }).pipe(Effect.provide(f.layer)),
+  );
+  expect(prepared.report.candidates).toMatchObject([
+    { root, ownershipMembers: ["volume:gone-data"], appliedState: false },
+  ]);
+  expect(f.launches()).toBe(idle ? 1 : 0);
+  const result = await Effect.runPromise(prepared.prune.pipe(Effect.provide(f.layer)));
+  if (volumes) {
+    expect(f.ownership).toEqual([]);
+    expect(result.roots).toMatchObject([{ root, outcome: "destroyed" }]);
+  } else {
+    expect(f.ownership).toHaveLength(1);
+    expect(result.roots[0]?.reason).toContain("ownership records for kept volumes (gone-data)");
+  }
+});
 
 test("prune sweeps unreferenced private file copies; reporting keeps them", async () => {
   const f = fixture([]);

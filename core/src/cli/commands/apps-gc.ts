@@ -69,7 +69,7 @@ export const buildAppsGcDocument = (report: AppsGcReport): UiDocument => {
               report.candidates.map((root) => ({
                 label: root.root,
                 tone: "warn" as const,
-                value: root.providers.join(", "),
+                value: root.providers.length === 0 ? "host records only" : root.providers.join(", "),
                 detail: holdings(root),
               })),
               { empty: "No missing app roots." },
@@ -124,12 +124,12 @@ export const buildAppsGcDocument = (report: AppsGcReport): UiDocument => {
             ),
           ]),
         ]),
-    ...((report.unreadableRecords?.length ?? 0) === 0
+    ...(report.unreadableRecords.length === 0
       ? []
       : [
           uiSection("unreadable records", [
             uiRows(
-              (report.unreadableRecords ?? []).map((record) => ({
+              report.unreadableRecords.map((record) => ({
                 label: record.path,
                 tone: "error" as const,
                 value: record.kind,
@@ -139,7 +139,7 @@ export const buildAppsGcDocument = (report: AppsGcReport): UiDocument => {
             ),
           ]),
         ]),
-    ...((report.unattributableRecords ?? 0) === 0
+    ...(report.unattributableRecords === 0
       ? []
       : [
           uiSection("unattributable records", [
@@ -179,7 +179,7 @@ export const buildAppsGcDocument = (report: AppsGcReport): UiDocument => {
   ];
   const hasFailed =
     report.unreadableJournals.length > 0 ||
-    (report.unreadableRecords?.length ?? 0) > 0 ||
+    report.unreadableRecords.length > 0 ||
     report.roots.some((root) => root.confirmed && root.outcome === "failed") ||
     report.orphans.some((orphan) => orphan.outcome === "failed") ||
     report.runtimeStorageOutcomes.some(runtimeOutcomeIncomplete) ||
@@ -214,10 +214,10 @@ export const renderPlainAppsGcReport = (report: AppsGcReport): string => {
       (journal) =>
         `Unreadable journal ${journal.path}: ${journal._tag}: ${journal.message} ${journal.remediation}`,
     ),
-    ...(report.unreadableRecords ?? []).map(
+    ...report.unreadableRecords.map(
       (record) => `Unreadable ${record.kind} record ${record.path}: ${record.message} ${record.remediation}`,
     ),
-    ...((report.unattributableRecords ?? 0) === 0
+    ...(report.unattributableRecords === 0
       ? []
       : [
           `${report.unattributableRecords} record(s) written before roots were recorded name no app folder, so they are kept. Starting the owning app once lets a later sweep attribute them.`,
@@ -240,7 +240,10 @@ export const renderPlainAppsGcReport = (report: AppsGcReport): string => {
             ),
           ]),
         ]
-      : report.candidates.map((root) => `${root.root} (${root.providers.join(", ")}: ${holdings(root)})`)),
+      : report.candidates.map(
+          (root) =>
+            `${root.root}${root.providers.length === 0 ? "" : ` (${root.providers.join(", ")})`}: ${holdings(root)}`,
+        )),
     ...(report.orphanedDataRoots.length === 0
       ? []
       : [

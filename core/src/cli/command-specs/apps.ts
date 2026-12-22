@@ -78,18 +78,20 @@ export const appsGcConfirmation = (report: AppsGcReport, options: DestroyAppOpti
   const candidates = report.candidates.map((root) => {
     const targets = root.journals.flatMap((journal) => journal.targets.map((target) => target.volumeName));
     return [
-      `${root.root} (${root.providers.join(", ")})`,
+      `${root.root}${root.providers.length === 0 ? "" : ` (${root.providers.join(", ")})`}`,
       `  Delete containers: ${root.services.join(", ") || "none observed"}`,
       `  ${options.volumes ? "Delete" : "Keep"} data volumes: ${root.dataVolumes.join(", ") || "none observed"}`,
       `  ${options.volumes && root.fileSyncCopiesRemovable ? "Delete" : "Keep"} file-sync copies: ${targets.join(", ") || "none recorded"}${root.fileSyncCopiesRemovable ? "" : "; Lando cannot remove this provider's file-sync copies of a deleted app yet. Rerun without --volumes to remove everything else."}`,
       `  ${options.purgeCaches ? "Delete" : "Keep"} cache volumes: ${root.cacheVolumes.join(", ") || "none observed"}`,
       `  Recorded applied state: ${root.appliedState ? "yes" : "no"}; unfinished journals: ${root.journals.length}`,
-      ...((root.ownershipMembers?.length ?? 0) === 0
+      ...(root.ownershipMembers.length === 0
         ? []
-        : [`  Ownership records: ${(root.ownershipMembers ?? []).join(", ")}`]),
-      ...(root.workerState === true ? ["  Worker state: host-proxy or agent worker records"] : []),
-      ...(root.dataIdentity === true
-        ? [`  Data-identity record: ${options.volumes ? "delete" : "keep with data volumes"}`]
+        : [`  Ownership records: ${root.ownershipMembers.join(", ")}`]),
+      ...(root.workerState ? ["  Retire recorded host workers"] : []),
+      ...(root.dataIdentity
+        ? [
+            `  Data-identity record: ${options.providerId !== undefined ? "keep (--provider)" : options.volumes ? "delete once no data volumes remain" : "keep with data volumes"}`,
+          ]
         : []),
       ...(root.runtimeObserved ? [] : ["  Runtime not observed; live holdings are unknown."]),
     ].join("\n");
@@ -107,7 +109,10 @@ export const appsGcConfirmation = (report: AppsGcReport, options: DestroyAppOpti
     ...(report.privateCopies === undefined
       ? []
       : report.privateCopies.status === "failed"
-        ? [report.privateCopies.message ?? "Private file copies could not be inventoried and are kept."]
+        ? [
+            report.privateCopies.message ?? "Private file copies could not be inventoried and are kept.",
+            ...(report.privateCopies.remediation === undefined ? [] : [report.privateCopies.remediation]),
+          ]
         : report.privateCopies.copies.length + report.privateCopies.staging.length === 0
           ? []
           : [
@@ -118,11 +123,14 @@ export const appsGcConfirmation = (report: AppsGcReport, options: DestroyAppOpti
       .filter((scan) => !scan.complete && (scan.recordedState || scan.errorTag !== undefined))
       .map((scan) => `${scan.providerId}: ${scan.message}`),
     "Remove completed accelerated-start journal documents (revalidated during the sweep).",
-    ...((report.unreadableRecords?.length ?? 0) === 0
+    ...(report.unreadableRecords.length === 0
       ? []
       : [
-          `${report.unreadableRecords?.length} worker-state or data-identity record(s) could not be read and are kept.`,
+          `${report.unreadableRecords.length} worker-state or data-identity record(s) could not be read and are kept.`,
         ]),
+    ...(report.unattributableRecords === 0
+      ? []
+      : [`Keep ${report.unattributableRecords} record(s) that name no app folder.`]),
     "Revalidate each root and its ownership before deletion; changed evidence is retained.",
   ].join("\n");
 };
@@ -173,7 +181,7 @@ export const appsGcSpec: LandoCommandSpec<AppsGcReport> = {
     report.prune &&
     (report.unmatchedApprovals.length > 0 ||
       report.unreadableJournals.length > 0 ||
-      (report.unreadableRecords?.length ?? 0) > 0 ||
+      report.unreadableRecords.length > 0 ||
       report.orphans.some((orphan) => orphan.outcome === "failed" || orphan.outcome === "retained") ||
       report.runtimeStorageOutcomes.some(runtimeOutcomeIncomplete) ||
       privateCopyIncomplete(report) ||

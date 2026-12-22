@@ -30,6 +30,7 @@ import {
   cleanupDestroyWorkers,
   destroyPlannedProvider,
   destroyRoutesTaskDeclared,
+  destroyWorkerOwners,
 } from "./destroy-provider.ts";
 import { purgeSnapshotLeftovers, removeSnapshots } from "./destroy-snapshots.ts";
 import {
@@ -73,19 +74,23 @@ export const executeLockedTeardown = Effect.fnUntraced(function* (plan: Teardown
   const ownsUserData = plan.refs.length === 0 || plan.refs.some((ref) => ref.kind === "user");
   if (evidence === undefined) {
     // Early no-evidence path: clear only when --volumes and data volumes already absent.
-    if (ownsUserData) {
-      yield* clearAppDataIdentityWhenComplete({
+    const identityCleared =
+      ownsUserData &&
+      (yield* clearAppDataIdentityWhenComplete({
         root: plan.root,
         volumesRequested: plan.options.volumes === true,
-      });
-    }
+      }));
     // A start that failed after certificate preparation leaves only host-side leaf material.
     if ((yield* TeardownProvider) === undefined) {
       yield* removeServiceCertificates(appIdentityKey("owner", plan.root));
       yield* forgetCredentialConvergenceFailures(appIdentityKey("owner", plan.root));
     }
     const builtImages = yield* removeBuildOutput;
-    return { ...unchanged(plan.name), builtImages };
+    return {
+      ...unchanged(plan.name),
+      ...(identityCleared ? { outcome: "destroyed" as const } : {}),
+      builtImages,
+    };
   }
   const registry = yield* RuntimeProviderRegistry;
   const target = plan.target;
@@ -159,6 +164,7 @@ export const executeLockedTeardown = Effect.fnUntraced(function* (plan: Teardown
     );
   }
   const hasProvider = target !== undefined || plan.groups.length > 0 || plan.inventory.length > 0;
+  const workerOwners = destroyWorkerOwners(plan);
   const purgesSnapshots = plan.snapshots.length > 0 || plan.leftoverRoots.length > 0;
   const result = yield* withDestroyProgress({
     events,
@@ -167,7 +173,7 @@ export const executeLockedTeardown = Effect.fnUntraced(function* (plan: Teardown
       fileSync: fileSync?.applicable === true,
       snapshots: purgesSnapshots,
       provider: hasProvider,
-      hostProxy: target !== undefined,
+      hostProxy: workerOwners.length > 0,
       proxy: destroyRoutesTaskDeclared(plan, proxy),
     },
     outcome: (result: { readonly outcome: NonNullable<DestroyAppResult["outcome"]> }) => result.outcome,
@@ -279,18 +285,16 @@ export const executeLockedTeardown = Effect.fnUntraced(function* (plan: Teardown
           yield* tree.completeTask("provider");
         }).pipe(
           Effect.tapError(() => tree.failTask("provider")),
-          Effect.onInterrupt(() => cleanupDestroyWorkers(plan, tree)),
+          Effect.onInterrupt(() => cleanupDestroyWorkers(workerOwners, tree)),
         );
         yield* runAllAndMergeFailures<
           DestroyAppError,
           Effect.Services<ReturnType<typeof cleanupDestroyHostState>> | RuntimeProviderRegistry
-        >([remove, cleanupDestroyHostState(plan, tree)]);
-      } else if (plan.refs.length > 0) {
-        // Recorded host state with no provider holdings (worker state, snapshots):
-        // retiring the workers is still destroy's job.
-        yield* cleanupDestroyWorkers(plan, tree);
-        changed = true;
+        >([remove, cleanupDestroyHostState(plan, workerOwners, tree)]);
+      } else {
+        yield* cleanupDestroyWorkers(workerOwners, tree);
       }
+      changed ||= plan.workers.length > 0;
       if (fileSync !== undefined && !targetRetired) yield* fileSync.complete;
       if (plan.missingStart !== undefined) {
         const missing = yield* plan.missingStart.removeTargets;
@@ -332,7 +336,16 @@ export const executeLockedTeardown = Effect.fnUntraced(function* (plan: Teardown
         yield* removeServiceCertificates(ownerKey);
         yield* forgetCredentialConvergenceFailures(ownerKey);
       }
-      const result = withShutdownObservations(
+      // The volume receipt counts removals, not proof that no owned volumes remain.
+      if (ownsUserData) {
+        const identityCleared = yield* clearAppDataIdentityWhenComplete({
+          root: plan.root,
+          volumesRequested: plan.options.volumes === true,
+          ...(skipped.length === 0 ? {} : { skipped }),
+        });
+        changed ||= identityCleared;
+      }
+      return withShutdownObservations(
         withContainerReceipts(
           {
             app: plan.name,
@@ -347,15 +360,6 @@ export const executeLockedTeardown = Effect.fnUntraced(function* (plan: Teardown
         ),
         ...observationSources,
       );
-      // Never trust the removal booleans: clear only with complete evidence volumes are gone.
-      if (ownsUserData) {
-        yield* clearAppDataIdentityWhenComplete({
-          root: plan.root,
-          volumesRequested: plan.options.volumes === true,
-          ...(skipped.length === 0 ? {} : { skipped }),
-        });
-      }
-      return result;
     }),
   });
   const failedPostStop =

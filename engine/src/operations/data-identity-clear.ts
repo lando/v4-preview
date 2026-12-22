@@ -99,13 +99,13 @@ const remainingDataVolumesForRoot = Effect.fnUntraced(function* (root: AbsoluteP
 export const clearAppDataIdentityWhenComplete = Effect.fn("AppDataIdentity.clearWhenComplete")(function* (
   evidence: DataIdentityClearEvidence,
 ) {
-  if (!evidence.volumesRequested || (evidence.skipped?.length ?? 0) > 0) return;
-  if ((yield* TeardownProvider) !== undefined) return;
+  if (!evidence.volumesRequested || (evidence.skipped?.length ?? 0) > 0) return false;
+  if ((yield* TeardownProvider) !== undefined) return false;
 
   const remaining = yield* remainingDataVolumesForRoot(evidence.root).pipe(
     Effect.catch(() => Effect.succeed(undefined)),
   );
-  if (remaining === undefined || remaining.size > 0) return;
+  if (remaining === undefined || remaining.size > 0) return false;
 
-  yield* clearAppDataIdentity(planAppIdentity({ root: evidence.root }));
+  return yield* clearAppDataIdentity(planAppIdentity({ root: evidence.root }));
 });

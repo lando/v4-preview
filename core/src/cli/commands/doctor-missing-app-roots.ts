@@ -171,9 +171,9 @@ export const missingAppRootsDoctor = Effect.fnUntraced(function* (redact: (text:
             engines: record.journals.map((journal) => journal.engineId),
             sessions: record.journals.flatMap((journal) => journal.sessions.map((session) => session.name)),
             targets: record.journals.flatMap((journal) => journal.targets.map((target) => target.volumeName)),
-            ownershipMembers: record.ownershipMembers ?? [],
-            workerState: record.workerState === true ? "yes" : "",
-            dataIdentity: record.dataIdentity === true ? "yes" : "",
+            ownershipMembers: record.ownershipMembers,
+            workerState: record.workerState ? "yes" : "",
+            dataIdentity: record.dataIdentity ? "yes" : "",
           })
             .filter(([, value]) => (typeof value === "string" ? value !== "" : value.length > 0))
             .map(([key, value]) => [key, typeof value === "string" ? redact(value) : value.map(redact)]),

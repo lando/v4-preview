@@ -92,14 +92,48 @@ export const cleanupAppWorkers = Effect.fn("AppOperation.cleanupAppWorkers")(fun
   yield* cleanupHostProxyRunLandoState(app, roots, intent);
 });
 
+type WorkerCleanup = Pick<AppRef, "id" | "root"> & {
+  readonly kind: "all" | TeardownPlan["workers"][number]["kind"];
+};
+
+export const destroyWorkerOwners = (teardown: TeardownPlan): readonly WorkerCleanup[] => {
+  const recorded = teardown.workers.map(({ appId: id, root, kind }) => ({ id, root, kind }));
+  if (teardown.recordedWorkersOnly) return recorded;
+  const owners = [
+    ...(teardown.target === undefined ? [] : [teardown.target.app]),
+    ...teardown.groups.map((group) => ({ id: group.appId, root: teardown.root })),
+    ...teardown.inventory.flatMap((hint) => hint.appIds.map((id) => ({ id, root: hint.appRoot }))),
+    ...teardown.workers.map((worker) => ({ id: worker.appId, root: worker.root })),
+  ];
+  return [
+    ...new Map(
+      owners.map((owner) => [`${owner.id}\0${owner.root}`, { ...owner, kind: "all" as const }]),
+    ).values(),
+  ];
+};
+
 export const cleanupDestroyWorkers = Effect.fn("AppOperation.cleanupDestroyWorkers")(function* (
-  teardown: TeardownPlan,
+  owners: readonly WorkerCleanup[],
   tree: TaskTreeController,
 ) {
-  const refs = [...new Map(teardown.refs.map((ref) => [`${ref.id}\0${ref.root}`, ref])).values()];
-  if (refs.length === 0) return;
+  if (owners.length === 0) return;
   yield* tree.startTask("host-proxy");
-  for (const ref of refs) yield* cleanupAppWorkers(ref, "retire");
+  const paths = yield* PathsService;
+  const roots = { ...paths.roots, platform: paths.platform };
+  for (const owner of owners) {
+    switch (owner.kind) {
+      case "all":
+        yield* cleanupAppWorkers(owner, "retire");
+        break;
+      case "host-proxy":
+        yield* cleanupHostProxyRunLandoState(owner, roots, "retire");
+        break;
+      case "ssh-agent":
+      case "gpg-agent":
+        yield* cleanupAgentRelayState(owner, roots, owner.kind === "ssh-agent" ? "ssh" : "gpg");
+        break;
+    }
+  }
   yield* tree.completeTask("host-proxy");
 });
 
@@ -115,10 +149,11 @@ export const destroyRoutesTaskDeclared = (
 
 export const cleanupDestroyHostState = Effect.fn("AppOperation.cleanupDestroyHostState")(function* (
   teardown: TeardownPlan,
+  workerOwners: ReturnType<typeof destroyWorkerOwners>,
   tree: TaskTreeController,
 ) {
   const target = teardown.target;
-  yield* cleanupDestroyWorkers(teardown, tree);
+  yield* cleanupDestroyWorkers(workerOwners, tree);
   if (!destroyWithdrawsRoutes(teardown)) return;
   const owner =
     target === undefined

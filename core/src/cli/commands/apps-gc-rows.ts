@@ -64,9 +64,9 @@ export const holdings = (root: AppsGcReport["candidates"][number]): string =>
     counted(root.dataVolumes.length, "data volume"),
     counted(root.cacheVolumes.length, "cache volume"),
     counted(root.journals.length, "unfinished start"),
-    counted(root.ownershipMembers?.length ?? 0, "ownership record"),
-    root.workerState === true ? "worker state" : undefined,
-    root.dataIdentity === true ? "data-identity record" : undefined,
+    counted(root.ownershipMembers.length, "ownership record"),
+    root.workerState ? "worker state" : undefined,
+    root.dataIdentity ? "data-identity record" : undefined,
   ]
     .filter((part) => part !== undefined)
     .join(", ") || "recorded state only";
@@ -188,7 +188,7 @@ export const runtimeStoragePlainLines = (report: AppsGcReport): readonly string[
 const privateCopySummary = (report: AppsGcReport): string | undefined => {
   const scan = report.privateCopies;
   if (scan === undefined) return undefined;
-  if (scan.status === "failed") return scan.message;
+  if (scan.status === "failed") return [scan.message, scan.remediation].filter(Boolean).join(" ");
   const eligible = scan.copies.length + scan.staging.length;
   if (eligible === 0 && scan.referenced + scan.recent + scan.unknown === 0) return undefined;
   const size = scan.totalBytes === undefined ? "" : ` (${formatStorageBytes(scan.totalBytes)})`;
@@ -236,5 +236,6 @@ export const privateCopyPlainLines = (report: AppsGcReport): readonly string[] =
 };
 
 export const privateCopyIncomplete = (report: AppsGcReport): boolean =>
-  report.privateCopies?.status === "failed" ||
-  (report.privateCopyOutcomes ?? []).some((outcome) => outcome.outcome !== "removed");
+  report.privateCopyOutcomes !== undefined &&
+  (report.privateCopies?.status === "failed" ||
+    report.privateCopyOutcomes.some((outcome) => outcome.outcome !== "removed"));
