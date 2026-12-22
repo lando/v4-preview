@@ -42,7 +42,9 @@ export const readDumpTarget = Effect.fn("Sql.readDumpTarget")(function* (
     deadline: "30 seconds",
   });
   const server = parseMysqlServer(stdout);
-  return server === undefined ? undefined : ({ service, server } satisfies MysqlDumpTarget);
+  return server === undefined
+    ? undefined
+    : ({ service, database: input.creds.database, server } satisfies MysqlDumpTarget);
 });
 
 /** What stands at the place where Lando stopped changing a dump. */

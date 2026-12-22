@@ -267,7 +267,7 @@ If you are looking for a public surface or policy:
 | File-sync engine and Mutagen implementation | 11 | §10.6 |
 | Scope-aware accelerated-start journal, resume, whole-app stop/destroy from any phase, and selected-stop refusal | 11 + 05 | §10.6.3 + §5.3.1 |
 | SQL dump paths, invocation directory, and relative `--from-path` selectors | 11 | §10.7 |
-| Dump adjustments, collation replacement, and SQL mode removal: `dumpAdjustments`, `LANDO_DUMP_COLLATION_REPLACED`, `LANDO_DUMP_ADJUSTMENTS_STOPPED`, `SqlDumpIncompatibleError` | 11 | §10.7 |
+| Dump adjustments, collation replacement, SQL mode removal, and source database name removal (`database-name`): `dumpAdjustments`, `LANDO_DUMP_COLLATION_REPLACED`, `LANDO_DUMP_ADJUSTMENTS_STOPPED`, `SqlDumpIncompatibleError` | 11 | §10.7 |
 | Setup and host integration | 11 | §10.8 |
 | Doctor diagnostics and resilience | 11 | §10.9 |
 | Doctor `host-dns` probe and dual-stack loopback acceptance | 11 | §10.9 |

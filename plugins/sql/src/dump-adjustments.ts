@@ -14,6 +14,7 @@ import {
   type SqlToken,
   type StatementSlot,
   afterSemicolon,
+  databaseNameSlots,
   ddlCollationSlots,
   definerSlots,
   isReplicationSetting,
@@ -31,7 +32,12 @@ import type { DumpAdjustment } from "./schemas.ts";
 
 type CollationAdjustment = Extract<DumpAdjustment, { readonly kind: "collation" }>;
 type RemovalKind = Exclude<DumpAdjustment["kind"], "collation" | "sql-mode">;
-const removalKinds = ["sandbox-line", "definer", "replication"] as const satisfies ReadonlyArray<RemovalKind>;
+const removalKinds = [
+  "sandbox-line",
+  "definer",
+  "replication",
+  "database-name",
+] as const satisfies ReadonlyArray<RemovalKind>;
 
 export interface DumpAdjuster {
   /** Feeds the next chunk; returns adjusted bytes ready to emit, possibly none. */
@@ -47,6 +53,8 @@ export interface DumpAdjuster {
 /** The server a dump is going to, when it described itself; see `parseMysqlServer`. */
 export type MysqlDumpTarget = {
   readonly service: string;
+  /** The database the dump loads into. */
+  readonly database: string;
   readonly server: MysqlServer;
 };
 
@@ -239,15 +247,25 @@ const makeSession = (server: MysqlServer | undefined) => {
  *   `end` throw `SqlDumpIncompatibleError`. Without a `target`, collations stay as they are.
  * - `sql-mode`: names in a session `sql_mode` list that `target` lacks and nothing in the dump depends
  *   on. A name whose loss could change what the SQL does throws the same error.
+ * - `database-name`: the source database's name in the `ALTER DATABASE` that dumps write around triggers
+ *   and routines. The app user may not alter that database, and without a name both servers alter the
+ *   current one, which is the one the dump means.
  */
 export const makeMysqlDumpAdjuster = (
   client: MysqlFamily,
   target?: MysqlDumpTarget | undefined,
 ): DumpAdjuster => {
-  const removals: Record<RemovalKind, number> = { "sandbox-line": 0, definer: 0, replication: 0 };
+  const removals: Record<RemovalKind, number> = {
+    "sandbox-line": 0,
+    definer: 0,
+    replication: 0,
+    "database-name": 0,
+  };
   const collations = new Map<string, CollationAdjustment>();
   const sqlModes = new Map<string, number>();
   const session = makeSession(target?.server);
+  /** Whether the dump has picked a database itself, so that the current one may not be the target. */
+  let picksDatabase = false;
 
   /** What to write in a slot, or `undefined` to leave it as it is. */
   const replacementFor = (slot: StatementSlot): string | undefined => {
@@ -256,7 +274,7 @@ export const makeMysqlDumpAdjuster = (
       return slot.filler;
     }
     if (target === undefined) return undefined;
-    const { service, server } = target;
+    const { service, database, server } = target;
     switch (slot.kind) {
       case "collation": {
         const from = slot.name;
@@ -277,6 +295,10 @@ export const makeMysqlDumpAdjuster = (
         for (const mode of verdict.names) sqlModes.set(mode, (sqlModes.get(mode) ?? 0) + 1);
         return `${slot.quote}${verdict.value}${slot.quote}`;
       }
+      case "database-name":
+        if (picksDatabase || slot.name === byteText(Buffer.from(database))) return undefined;
+        removals["database-name"] += 1;
+        return "";
       default:
         return slot satisfies never;
     }
@@ -325,12 +347,18 @@ export const makeMysqlDumpAdjuster = (
     if (certain > 6 && tokens[0]?.start === 0 && isReplicationSetting(tokens)) return "drop";
     const word = certain > 0 && tokens[0]?.kind === "word" ? tokens[0].text : undefined;
     if (word !== undefined && NEUTRAL_WORDS.has(word)) {
+      if (word === "use") picksDatabase = true;
       const [definer] = definerSlots(text, tokens.slice(0, certain));
       // An account such as `app@10.0.%` reads like a variable.
       session.distrust(
         tokens.filter(({ start }) => definer === undefined || start < definer.start || start >= definer.end),
       );
-      return [...(definer === undefined ? [] : [definer]), ...(allCertain ? ddlCollationSlots(tokens) : [])];
+      return [
+        ...(definer === undefined ? [] : [definer]),
+        ...(allCertain
+          ? [...databaseNameSlots(tokens, quotes.ansiQuotes), ...ddlCollationSlots(tokens)]
+          : []),
+      ];
     }
     if (!allCertain) {
       session.distrust(tokens);
@@ -390,6 +418,9 @@ export const makeMysqlDumpAdjuster = (
     settle,
     passOversized,
     namesVariable: session.distrustAll,
+    picksDatabase: () => {
+      picksDatabase = true;
+    },
     dropFirstLine: (line) => {
       if (!sandbox.test(byteText(line))) return false;
       removals["sandbox-line"] += 1;

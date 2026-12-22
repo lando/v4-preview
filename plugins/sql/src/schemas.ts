@@ -12,7 +12,7 @@ export type DbCommandStep = typeof DbCommandStep.Type;
 /** A change Lando made to a dump's plaintext on its way to the client, with how often it applied. */
 export const DumpAdjustment = Schema.Union([
   Schema.Struct({
-    kind: Schema.Literals(["sandbox-line", "definer", "replication"]),
+    kind: Schema.Literals(["sandbox-line", "definer", "replication", "database-name"]),
     count: Schema.Int.check(Schema.isGreaterThan(0)),
   }),
   Schema.Struct({

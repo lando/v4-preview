@@ -278,7 +278,7 @@ DELIMITER ;
   {
     id: "collations-between-mysql-and-mariadb",
     reason:
-      "Verify dumps load in both directions with the closest collations and without modes the server lacks, and leave row data alone.",
+      "Verify dumps load in both directions with the closest collations and without modes the server lacks or the source database's name, and leave row data alone.",
     tags: ["sql", "collation"],
     layer: "e2e",
     timeout: 600_000,
@@ -416,6 +416,34 @@ DELIMITER ;
 
         // A parameter has the database's default collation, which the column has to match.
         expect(yield* query("mysql", "CALL titled('lando')")).toBe("1");
+
+        for (const service of ["mysql", "mariadb"]) {
+          const renamed = yield* envelope(importFile("renamed-database.sql", service));
+          expect(renamed.result).toMatchObject({
+            dumpAdjustments: [
+              { kind: "definer", count: 2 },
+              { kind: "database-name", count: 4 },
+            ],
+          });
+          expect(yield* query(service, "SELECT label FROM stock; CALL stock_count()")).toBe(
+            "ALTER DATABASE `production` CHARACTER SET utf8mb4 COLLATE utf8mb4_bin ;\n1",
+          );
+          const created =
+            "SELECT DATABASE_COLLATION FROM information_schema.TRIGGERS WHERE TRIGGER_NAME = 'stock_label'; " +
+            "SELECT DATABASE_COLLATION FROM information_schema.ROUTINES WHERE ROUTINE_NAME = 'stock_count'; " +
+            "SELECT @@collation_database";
+          expect(yield* query(service, created)).toBe(
+            "utf8mb4_general_ci\nutf8mb4_general_ci\nutf8mb4_unicode_ci",
+          );
+          // Both statements around the trigger's second comment are still there.
+          expect(
+            yield* query(
+              service,
+              "INSERT INTO stock VALUES (2, ' a '); SELECT label FROM stock WHERE id = 2",
+            ),
+          ).toBe("a!");
+          yield* query(service, "DROP TABLE stock");
+        }
 
         const objects = yield* envelope(importFile("objects-from-mariadb.sql", "mysql"));
         expect(objects.result).toMatchObject({

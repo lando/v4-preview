@@ -189,6 +189,13 @@ export type SqlModeSlot = {
   readonly start: number;
   readonly end: number;
 };
+/** The database an `ALTER DATABASE` names the way the dump tools write it. */
+export type DatabaseNameSlot = {
+  readonly kind: "database-name";
+  readonly name: string;
+  readonly start: number;
+  readonly end: number;
+};
 /** The `DEFINER` clause of a statement that creates a stored object. */
 export type DefinerSlot = {
   readonly kind: "definer";
@@ -198,7 +205,7 @@ export type DefinerSlot = {
   readonly end: number;
 };
 /** A place where Lando can write something else for the server to read. */
-export type StatementSlot = CollationSlot | SqlModeSlot | DefinerSlot;
+export type StatementSlot = CollationSlot | SqlModeSlot | DatabaseNameSlot | DefinerSlot;
 
 const slotAt = (token: SqlToken | undefined, charset: string | undefined): ReadonlyArray<CollationSlot> => {
   if (token === undefined || token.kind === "symbol" || isWord(token, "default")) return [];
@@ -348,6 +355,27 @@ const afterName = (tokens: ReadonlyArray<SqlToken>, from: number): number => {
   index += 1;
   while (isSymbol(tokens[index], ".")) index += 2;
   return index;
+};
+
+/**
+ * The name in ``ALTER DATABASE `source` CHARACTER SET x COLLATE y``, which mysqldump and mariadb-dump
+ * write around a trigger or routine to restore the collation its database had. Nothing else matches.
+ */
+export const databaseNameSlots = (
+  tokens: ReadonlyArray<SqlToken>,
+  ansiQuotes: boolean,
+): ReadonlyArray<DatabaseNameSlot> => {
+  const [alter, database, name, character, set, , collate] = tokens;
+  const isWritten =
+    tokens.length === 8 &&
+    isWord(alter, "alter") &&
+    isWord(database, "database") &&
+    isWord(character, "character") &&
+    isWord(set, "set") &&
+    isWord(collate, "collate");
+  if (!isWritten || name === undefined || !isQuotedName(name, ansiQuotes)) return [];
+  const { text, quote = "`", start, end } = name;
+  return [{ kind: "database-name", name: text.replaceAll(quote + quote, quote), start, end }];
 };
 
 /** Index just past one side of an account: a quoted name, or bare text such as `10.0.%`. */

@@ -201,7 +201,7 @@ type Session = {
   /** Whether something other than a plain `SET` named `@m`, which Lando then never trusts again. */
   distrusted: boolean;
 };
-const EDITS = ["collation", "definer", "replication", "sql-mode"] as const;
+const EDITS = ["collation", "database-name", "definer", "replication", "sql-mode"] as const;
 type Edit = (typeof EDITS)[number];
 type Part = {
   readonly from: string;
@@ -533,12 +533,22 @@ const disputed = (random: Random, session: Session): Part =>
     "must",
   );
 
+/** The statement dump tools write around a trigger or routine. */
+const alterDatabase = (random: Random, target: Target): Part => {
+  const text = (name: string) => `ALTER DATABASE ${name} CHARACTER SET utf8mb4 COLLATE utf8mb4_bin`;
+  if (random.chance(3) || target.answer === undefined)
+    return wrapped(random, target, same(text(target.answer === undefined ? "`src`" : "`app`")));
+  const name = `\`${inert(hostile(random).replaceAll("`", "``"))}n\``;
+  return wrapped(random, target, { from: text(name), to: text(""), edit: "database-name" });
+};
+
 /** One statement, without its delimiter, and what it has to become. Updates `session` as it does. */
 const statement = (random: Random, target: Target, session: Session): Part => {
-  const kind = random.below(35);
+  const kind = random.below(38);
   if (kind === 32) return governed(random, session);
   if (kind === 33) return several(random, session);
   if (kind === 34) return disputed(random, session);
+  if (kind > 34) return alterDatabase(random, target);
   switch (kind >> 1) {
     case 0:
     case 1:
@@ -699,7 +709,7 @@ describe.each(TARGETS)("a generated dump for $name", (base) => {
   test(
     "changes exactly the statements it should, in any chunks",
     () => {
-      const edits = { collation: 0, definer: 0, replication: 0, "sql-mode": 0 };
+      const edits = { collation: 0, "database-name": 0, definer: 0, replication: 0, "sql-mode": 0 };
       let completed = 0;
       for (let round = 0; round < ROUNDS; round += 1) {
         const random = makeRandom(round * 7919 + 1);
@@ -740,6 +750,7 @@ describe.each(TARGETS)("a generated dump for $name", (base) => {
       if (target.answer !== undefined) {
         expect(edits.collation).toBeGreaterThan(ROUNDS / 6);
         expect(edits["sql-mode"]).toBeGreaterThan(ROUNDS / 20);
+        expect(edits["database-name"]).toBeGreaterThan(ROUNDS / 20);
       }
     },
     TIMEOUT,

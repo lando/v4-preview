@@ -574,3 +574,45 @@ describe("text that only looks like it touches the session", () => {
       expect(load(from, MYSQL_8_4).text).toBe(to);
   });
 });
+
+describe("the source database's name", () => {
+  const alter = (name: string) =>
+    `ALTER DATABASE ${name} CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci ;\n`;
+
+  test.each(["`prod`", "`pr``od`", "`caf\u00e9-1`"])("%s goes from the tools' ALTER DATABASE", (name) => {
+    for (const chunks of ["one", "bytes"] as const)
+      expect(load(alter(name), MYSQL_8_4, chunks)).toMatchObject({
+        text: alter(""),
+        adjustments: [{ kind: "database-name", count: 1 }],
+      });
+  });
+
+  test("goes from double quotes where the SQL mode makes them a name", () => {
+    const mode = "SET sql_mode='ANSI_QUOTES';\n";
+    expect(load(mode + alter('"prod"'), MYSQL_8_4).text).toBe(mode + alter(""));
+  });
+
+  test("goes together with a collation the server lacks", () => {
+    const dump = "ALTER DATABASE `prod` CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_bin ;";
+    expect(load(dump, MARIADB_10_11)).toMatchObject({
+      text: "ALTER DATABASE  CHARACTER SET utf8mb4 COLLATE utf8mb4_nopad_bin ;",
+      adjustments: [{ kind: "database-name", count: 1 }, { kind: "collation" }],
+    });
+  });
+
+  test.each([
+    ["the database the dump loads into", alter("`caf\u00e9`")],
+    ["an unquoted name", alter("prod")],
+    // Double quotes make a string unless the SQL mode says otherwise.
+    ["a string", alter('"prod"')],
+    // The current database may no longer be the one the dump loads into.
+    ["a dump that picks a database", `USE other;\n${alter("`prod`")}`],
+    ["a dump that picks one for the server", `/*!40000 USE other */;\n${alter("`prod`")}`],
+    ["another order", "ALTER DATABASE `prod` COLLATE utf8mb4_general_ci CHARACTER SET utf8mb4;"],
+    ["one option", "ALTER DATABASE `prod` COLLATE utf8mb4_general_ci;"],
+    ["more options", "ALTER DATABASE `prod` CHARACTER SET utf8mb4 COLLATE utf8mb4_bin ENCRYPTION 'N';"],
+    ["another statement", "CREATE DATABASE `prod` CHARACTER SET utf8mb4 COLLATE utf8mb4_bin;"],
+  ])("stays in %s", (_label, dump) => {
+    expect(load(dump, MYSQL_8_4, "one", "mysql", "caf\u00e9")).toMatchObject({ text: dump, adjustments: [] });
+  });
+});

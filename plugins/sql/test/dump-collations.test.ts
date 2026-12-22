@@ -461,7 +461,10 @@ test("a real dump full of text that looks like SQL changes only its own collatio
   ];
   const expected = options.reduce(
     (text, option) => text.replace(option, option.replace(FROM, TO)),
-    load(dump, undefined, "one", "mariadb").text,
+    load(dump, undefined, "one", "mariadb").text.replaceAll(
+      "ALTER DATABASE `matrix_default` CHARACTER SET",
+      "ALTER DATABASE  CHARACTER SET",
+    ),
   );
   for (const chunks of ["one", "bytes"] as const) {
     const result = load(dump, MARIADB_10_11, chunks);
@@ -469,6 +472,7 @@ test("a real dump full of text that looks like SQL changes only its own collatio
     expect(result.adjustments).toEqual([
       { kind: "definer", count: 2 },
       { kind: "replication", count: 3 },
+      { kind: "database-name", count: 2 },
       collation(FROM, TO, "alias", 3),
     ]);
     expect(result.stopped).toBeUndefined();

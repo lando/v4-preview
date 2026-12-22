@@ -112,6 +112,8 @@ export type StatementHandler = {
   readonly passOversized: (head: Uint8Array) => StopReason | undefined;
   /** Tells that a statement let through unread names a user variable. */
   readonly namesVariable: () => void;
+  /** Tells that the dump picks a database with `USE`. */
+  readonly picksDatabase: () => void;
   /** Judges the dump's first line, given when it starts with a comment; true drops it. */
   readonly dropFirstLine: (line: Uint8Array) => boolean;
   /** Whether a line is a client command that only a leading comment hides; such a line passes. */
@@ -582,6 +584,7 @@ export const makeStatementScanner = (
         }
         const word = firstWord(data, index, final);
         if (word === undefined) return wait(index);
+        if (word === "use") handler.picksDatabase();
         if (lineStart && (word === "delimiter" || word === "use")) {
           const before = delimiter;
           const end = clientLine(data, index, word, final);

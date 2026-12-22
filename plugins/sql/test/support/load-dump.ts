@@ -9,12 +9,13 @@ export const load = (
   answer: string | undefined,
   chunks: "one" | "bytes" | number = "one",
   client: MysqlFamily = answer === MYSQL_8_4 ? "mysql" : "mariadb",
+  database = "app",
 ) => {
   const server = answer === undefined ? undefined : parseMysqlServer(answer);
   if (answer !== undefined && server === undefined) throw new Error("fixture answer did not parse");
   const adjuster = makeMysqlDumpAdjuster(
     client,
-    server === undefined ? undefined : { service: "db", server },
+    server === undefined ? undefined : { service: "db", database, server },
   );
   const bytes = typeof dump === "string" ? Buffer.from(dump) : dump;
   const size = chunks === "one" ? Math.max(bytes.length, 1) : chunks === "bytes" ? 1 : chunks;
