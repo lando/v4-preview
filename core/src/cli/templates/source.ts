@@ -1,10 +1,13 @@
+import type { GitHostAccessApproval } from "@lando/git/transport";
+import { GitTransportError } from "@lando/git/transport-error";
 import { parseLocalSourceLocator } from "@lando/scaffold/local-source-locator";
 import { mapFailures } from "@lando/sdk/command-result";
 import { TemplateSourceError } from "@lando/sdk/errors";
 import type { TemplateProvenance } from "@lando/sdk/schema";
-import type { SourceSession } from "@lando/source-acquisition";
+import { type SourceSession, displaySource } from "@lando/source-acquisition";
 import { Effect } from "effect";
 import { retainedRecipeSourceStore } from "../../recipes/runtime-sources";
+import type { TemplateCaller } from "./capabilities";
 import { type LoadedTemplate, type RemoteTemplate, loadTemplate } from "./files";
 import { acquireGitTemplate, inspectTemplate, templateSourceFailure } from "./git-source";
 import { loadReviewedIndex } from "./reviewed-index";
@@ -44,12 +47,21 @@ export const locateTemplate = Effect.fnUntraced(function* (
   return { kind: "git", locator: ref };
 });
 
+const refuseHostAccess: GitHostAccessApproval = async ({ url }) => {
+  throw new GitTransportError({
+    kind: "auth",
+    source: displaySource(url),
+    message: "MCP template acquisition cannot use host Git credentials.",
+    remediation: "Use a public HTTPS Git template, a bundled template, or a reviewed index entry.",
+  });
+};
+
 const acquireIndexTemplate = Effect.fnUntraced(function* (
   session: SourceSession,
   name: string,
-  indexUrl: string | undefined,
+  options: { readonly indexUrl: string | undefined; readonly authorizeHostAccess?: GitHostAccessApproval },
 ) {
-  const index = yield* loadReviewedIndex(indexUrl, { optionalDefault: false });
+  const index = yield* loadReviewedIndex(options.indexUrl, { optionalDefault: false });
   const entry = index?.lookup(name);
   if (entry?.status !== "found" || entry.entry.kind !== "template" || entry.entry.locator.kind !== "git")
     return yield* new TemplateSourceError({
@@ -59,7 +71,15 @@ const acquireIndexTemplate = Effect.fnUntraced(function* (
     });
   const { locator, runnableDigest } = entry.entry;
   const snapshot = yield* session
-    .materializeGit({ url: locator.url, commit: locator.commit }, { repair: true })
+    .materializeGit(
+      { url: locator.url, commit: locator.commit },
+      {
+        repair: true,
+        ...(options.authorizeHostAccess === undefined
+          ? {}
+          : { authorizeHostAccess: options.authorizeHostAccess }),
+      },
+    )
     .pipe(mapFailures(templateSourceFailure));
   const inspected = yield* inspectTemplate(snapshot.root, locator.subdir);
   if (snapshot.pin.commit !== locator.commit || inspected.runnableDigest !== runnableDigest)
@@ -85,12 +105,13 @@ interface AcquireOptions {
   readonly cwd: string;
   readonly home: string;
   readonly indexUrl: string | undefined;
+  readonly caller: TemplateCaller;
 }
 
 /** Load a located template. Remote reads stay open for the caller's scope. */
 export const acquireTemplate = Effect.fnUntraced(function* (
   location: TemplateLocation,
-  { cwd, home, indexUrl }: AcquireOptions,
+  { cwd, home, indexUrl, caller }: AcquireOptions,
 ) {
   switch (location.kind) {
     case "local":
@@ -100,9 +121,13 @@ export const acquireTemplate = Effect.fnUntraced(function* (
     case "index": {
       const { store } = yield* retainedRecipeSourceStore();
       const session = yield* store.session.pipe(mapFailures(templateSourceFailure));
+      const authorizeHostAccess = caller === "mcp" ? refuseHostAccess : undefined;
       return location.kind === "git"
-        ? yield* acquireGitTemplate(session, location.locator)
-        : yield* acquireIndexTemplate(session, location.name, indexUrl);
+        ? yield* acquireGitTemplate(session, location.locator, authorizeHostAccess)
+        : yield* acquireIndexTemplate(session, location.name, {
+            indexUrl,
+            ...(authorizeHostAccess === undefined ? {} : { authorizeHostAccess }),
+          });
     }
     default:
       return location satisfies never;

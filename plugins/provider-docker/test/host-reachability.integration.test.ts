@@ -7,12 +7,13 @@ import { join } from "node:path";
 import { resolveBuiltContainerHelperForTest } from "@lando/container-runtime/testing/exec-supervision";
 import { makePluginStateStore } from "@lando/engine/plugins/context-state";
 import { makeTestStateStore } from "@lando/engine/testing/state-store";
-import { PLAIN_DOCKER_TRANSPORT, makeDockerApiClient, makeRuntimeProvider } from "@lando/provider-docker";
+import { makeDockerApiClient, makeRuntimeProvider } from "@lando/provider-docker";
 import { runProbe } from "@lando/sdk/probe";
 import { AbsolutePath, landoSharedNetworkName } from "@lando/sdk/schema";
 import { Duration, Effect, Schema } from "effect";
 import { planHostProbe, hostProbeService as service } from "./host-reachability-fixture.ts";
 import { ownerOnlyFileAccess } from "./private-file-access.ts";
+import { liveDockerEndpoint } from "./support/live-endpoint.ts";
 
 const dockerHost = process.env.LANDO_TEST_DOCKER_SOCKET ?? process.env.DOCKER_HOST;
 
@@ -45,7 +46,7 @@ test.skipIf(dockerHost === undefined)(
         socket.on("error", reject);
       });
       expect(localResponse, "local IPv4 listener control").toBe(token);
-      const api = makeDockerApiClient({ host: dockerHost ?? "", transport: PLAIN_DOCKER_TRANSPORT });
+      const api = makeDockerApiClient(liveDockerEndpoint(dockerHost ?? ""));
       const provider = await Effect.runPromise(
         makeRuntimeProvider({
           platform: "linux",

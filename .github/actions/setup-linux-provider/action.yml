@@ -45,6 +45,27 @@ inputs:
 runs:
   using: composite
   steps:
+    - name: Keep GitHub's egress proxy out of container DNS
+      shell: bash
+      run: |
+        set -euo pipefail
+        # Some hosted runners resolve api.github.com to 127.0.0.2, where GitHub's egress proxy
+        # listens. Inside a container that address is the container itself. GitHub exempts only
+        # Docker's containers, so give Podman's the resolver every other runner uses.
+        github_api_address() { getent ahostsv4 api.github.com | awk 'NR == 1 { print $1 }' || true; }
+        if [[ "$(github_api_address)" == 127.* ]]; then
+          stub=/run/systemd/resolve/stub-resolv.conf
+          if test -e "$stub" && sudo ln -sf "$stub" /etc/resolv.conf; then
+            sudo resolvectl flush-caches || true
+          fi
+          address="$(github_api_address)"
+          if [[ -z "$address" || "$address" == 127.* ]]; then
+            echo "::warning title=runner-dns::api.github.com resolves to '$address'; downloads from it inside containers will fail (#3781)"
+          else
+            echo "::notice title=runner-dns::api.github.com resolved to GitHub's egress proxy; restored the systemd-resolved resolver (#3781)"
+          fi
+        fi
+
     - name: Provision rootless runtime prerequisites
       if: inputs.rootless-prereqs == 'true'
       shell: bash

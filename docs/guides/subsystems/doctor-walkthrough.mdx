@@ -135,7 +135,7 @@ yet. Selection and loading errors appear as their own findings.
 | --- | --- |
 | global-config | Your global config does not decode. This check fails with the `ConfigError` and its fix. Selected sections that need config or the provider runtime appear as `SKIPPED`, with a reason pointing to `global-config`. The live task list still shows their rows. MCP, filesystem watches, and requested app version constraints run independently. Doctor exits `1`. Run `lando config validate`, repair with `lando config set`, `unset`, or `edit`, then rerun doctor. See [Repair an invalid global config](../config/global-config.mdx#repair-an-invalid-global-config). |
 | selected-provider | Idle passes without repair. For a failure, follow its cause-specific remediation; a missing runtime bundle needs `lando setup`, while a provider API or process-inspection failure names the access or runtime problem. |
-| provider-advisory | The selected provider found a known problem with its engine. The subject is the warning code, and the context names the versions or settings it found. Follow the listed fix. `lando start`, `lando restart`, and `lando rebuild` print the same warning once and keep going, and their `--format=json` result lists it under `warnings` with the same code. For `LANDO_CRUN_EXEC_DENIED`, see [Fix commands that fail with crun 1.31](../setup/provider-podman-linux.mdx#fix-commands-that-fail-with-crun-131). |
+| provider-advisory | The selected provider found a known problem with its engine. The subject is the warning code, and the context names the versions or settings it found. Follow the listed fix. `lando setup`, `lando start`, `lando restart`, and `lando rebuild` print the same warning once and keep going, and their `--format=json` result lists it under `warnings` with the same code. For `LANDO_CRUN_EXEC_DENIED`, see [Fix commands that fail with crun 1.31](../setup/provider-podman-linux.mdx#fix-commands-that-fail-with-crun-131). For `LANDO_DOCKER_PLAINTEXT_ENDPOINT`, see [Use Docker through a context or DOCKER_HOST](../setup/provider-selection.mdx). |
 | runtime-service | Idle passes. Descendants of Lando's verified service process belong to it, including its rootless child. Only positively identified unowned processes receive termination advice. |
 | host-proxy-transport | Reachability is skipped on an idle runtime. The separate `host-proxy-privacy` check still reports host run-directory privacy; its pass does not claim reachability. Run `lando start` from the app if the worker isn't running or if its own run or container directory grants extra read or traverse access. If doctor reports an unexpected socket path or a problem with ownership or symlinks, inspect the path and follow the finding's advice before starting the app. |
 | provider-bootstrap | Global config passed, but doctor could not build the provider runtime. It appears as a `doctor-self` entry in the `provider` section with probe `provider-bootstrap`; read its failure and suggested repair. Doctor marks the `provider`, `certificate-authority`, `missing-app-roots`, and `orphaned-volume-snapshots` sections as `SKIPPED`, along with the `router`, `ssh`, `healthcheck`, and `scanner` checks in `subsystems`, plus requested `app-listeners`, `database-credentials`, `unused-volumes`, `app-config`, and `deprecations`. It does not invent router, SSH, or certificate warnings or suggest `--fix` for checks it never ran. Host DNS (`host-dns`), filesystem watches, network trust, MCP, global-app files, accelerated-start journals, state compatibility, legacy snapshot catalogs, and requested app version constraints still get checked. Doctor exits `1`; repair the bootstrap failure, then rerun it. |
@@ -151,6 +151,7 @@ yet. Selection and loading errors appear as their own findings.
 | applied-state-inventory | Doctor could not finish reading applied state for a provider. Fix the reported problem, then rerun `lando doctor --section state-compatibility`. |
 | missing-app-root | Move the folder back to keep using the app, or run the `lando apps:gc --prune` command doctor gives you. It adds `--volumes` only when Lando can remove the recorded file-sync copies. Without `--volumes`, data and file-sync copies are kept. Add `--purge-caches` when doctor lists caches. |
 | missing-app-root-scan | Lando could not read app state to look for missing app folders. Fix the reported problem, then rerun `lando doctor`. |
+| reclaimable-runtime-storage | Lando's private managed runtime holds dangling anonymous volumes or untagged images it can reclaim. Run `lando apps:gc` to review the items and get an approval token, then run `lando apps:gc --prune --approve <token>`. When Lando cannot read its build or snapshot records, untagged images are not counted or offered and the finding says why. Named volumes without Lando's owner label are reported only and kept. Doctor does not start the runtime. |
 | orphaned-volume-snapshots | Inspect uncatalogued native images past the one-hour grace period with `lando snapshots:gc`. `lando snapshots:gc --prune` deletes eligible images after rechecking catalog references. GC never starts or repairs a runtime, including during removal. See [Import and export app databases](../tooling/db-import-export.mdx). |
 | database-credentials | The running database rejected the configured login, or the configured database is absent. Run `lando start` after editing `creds`. For drift or a password changed at the same secret reference, restart the affected service or [preview and apply a repair](../tooling/db-creds-apply.mdx). |
 | database-admin-seed-root, web-report-storage | Lando's seed storage in your data directory, or its report storage in your cache directory, isn't private to you. When the finding says `recovery: automatic`, run `lando doctor --fix` or `lando setup` and approve the change. Otherwise follow the fix it gives for the `path` it names, then rerun doctor. See [Check that Lando's storage is private](#check-that-landos-storage-is-private). |
@@ -371,7 +372,7 @@ expect(clean.exitCode).toBe(0);
 expect(JSON.parse(clean.stdout).result.checks.at(-1)).toMatchObject({ section: "template-runs", name: "template-runs", status: "pass" });
 const unreadable = "{private-template-data";
 yield* Effect.promise(() => Bun.write(file, unreadable));
-yield* Effect.promise(() => Bun.write(consents, '{"version":1,"data":"private-consent-data"}'));
+yield* Effect.promise(() => Bun.write(consents, '{"version":2,"data":"private-consent-data"}'));
 const check = yield* context.runCli([...args, "--fix"], options);
 expect(check.exitCode).toBe(0);
 const checks = JSON.parse(check.stdout).result.checks;
@@ -380,7 +381,14 @@ expect(checks).toContainEqual(expect.objectContaining({ section: "template-runs"
 expect(check.stdout).not.toContain("private-template-data");
 expect(check.stdout).not.toContain("private-consent-data");
 expect(yield* Effect.promise(() => Bun.file(file).text())).toBe(unreadable);
-expect(yield* Effect.promise(() => Bun.file(consents).text())).toBe('{"version":1,"data":"private-consent-data"}');`} />
+expect(yield* Effect.promise(() => Bun.file(consents).text())).toBe('{"version":2,"data":"private-consent-data"}');
+const legacy = '{"version":1,"writtenBy":"0.0.0","data":[]}';
+yield* Effect.promise(() => Bun.write(consents, legacy));
+const ignored = yield* context.runCli(args, options);
+expect(ignored.exitCode).toBe(0);
+const ignoredChecks = JSON.parse(ignored.stdout).result.checks;
+expect(ignoredChecks.some((check: { readonly name: string }) => check.name === "template-consents")).toBe(false);
+expect(yield* Effect.promise(() => Bun.file(consents).text())).toBe(legacy);`} />
     </Step>
   </Scenario>
   <Scenario id="listeners-no-plan" render={false} reason="The test provider cannot observe real container listeners; verify the no-applied-plan skip instead.">

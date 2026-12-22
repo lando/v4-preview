@@ -560,12 +560,12 @@ test("template enrollment requires an exact affirmative decision and durable dec
     const prompt = decideTemplateConsent(scope, { canPrompt: true });
     if (prompt.kind !== "prompt") throw new Error("Expected a scope-bound template consent prompt");
     const affirmative = decideTemplateConsent(scope, {
-      request: { kind: "review", binding: prompt.binding, accepted: true },
+      request: { kind: "review", binding: prompt.binding, accepted: true, remember: true },
     });
     const incomplete = { ...scope, actions: { ...scope.actions, hostExposures: ["another exposure"] } };
     expect(
       decideTemplateConsent(incomplete, {
-        request: { kind: "review", binding: prompt.binding, accepted: true },
+        request: { kind: "review", binding: prompt.binding, accepted: true, remember: true },
       }),
     ).toMatchObject({ kind: "deny", reason: "review-changed" });
     const paths = makeLandoPaths({ userDataRoot: join(temp, "private") });

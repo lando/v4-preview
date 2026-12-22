@@ -281,7 +281,7 @@ const mappingValidation = (question: TemplateQuestion) => {
 
 /** Answers and interaction settings shared by every question in one run. */
 export interface TemplatePromptInput {
-  readonly explicit: Readonly<Record<string, string>>;
+  readonly explicit: Readonly<Record<string, PromptAnswer>>;
   readonly mode: PromptMode;
   readonly yes: boolean;
   readonly editorCwd?: string;
@@ -310,6 +310,9 @@ const resolvePrompts = Effect.fnUntraced(function* (
   const answers: Record<string, PromptAnswer> = {};
   const values: Record<string, unknown> = {};
   const scopes = { ...base, answers, values };
+  const stringExplicit = Object.fromEntries(
+    Object.entries(input.explicit).filter((entry): entry is [string, string] => typeof entry[1] === "string"),
+  );
   const promptFailure = (pending: readonly PendingPrompt[]) =>
     mapFailures((error: Effect.Error<ReturnType<typeof interaction.promptAll>>) => {
       const failed =
@@ -347,7 +350,7 @@ const resolvePrompts = Effect.fnUntraced(function* (
     const result = yield* interaction
       .promptAll(
         pending.map(({ spec }) => spec),
-        { mode: input.mode, yes: input.yes, answers: input.explicit, cwd: base.destination.path },
+        { mode: input.mode, yes: input.yes, answers: stringExplicit, cwd: base.destination.path },
       )
       .pipe(promptFailure(pending));
     record(pending, result);
@@ -366,11 +369,14 @@ const resolvePrompts = Effect.fnUntraced(function* (
     const address = qualifyTemplateName(question.name, prefix);
     const mapping =
       mapped && Object.hasOwn(mapped.answers, question.name) ? mapped.answers[question.name] : undefined;
+    const explicit = Object.hasOwn(input.explicit, address) ? input.explicit[address] : undefined;
+    const typedExplicit = explicit !== undefined && typeof explicit !== "string" ? explicit : undefined;
     const independent =
       when === undefined &&
       choicesFrom === undefined &&
       question.type !== "editor" &&
       mapping === undefined &&
+      typedExplicit === undefined &&
       (typeof initial !== "string" || defaults === "literal" || !initial.includes("{{"));
     if (independent) {
       const value = yield* evaluateDefault(initial, address);
@@ -392,7 +398,9 @@ const resolvePrompts = Effect.fnUntraced(function* (
     yield* flush();
     const ask = yield* enabled(when, scopes, `Question ${address}`);
     const usingMapping = ask && mapping !== undefined;
-    const acceptingInput = ask && !usingMapping;
+    const usingTypedExplicit = ask && !usingMapping && typedExplicit !== undefined;
+    const suppliedTyped = usingMapping || usingTypedExplicit;
+    const acceptingInput = ask && !suppliedTyped;
     if (!ask && (Object.hasOwn(input.explicit, address) || mapping !== undefined))
       yield* ignoredAnswer(address);
     if (!ask && initial === undefined) continue;
@@ -402,6 +410,8 @@ const resolvePrompts = Effect.fnUntraced(function* (
         typeof mapping === "string"
           ? yield* evaluateAt(mapping, mapped.parentScopes, `Mapped answer ${address}`)
           : mapping;
+    } else if (usingTypedExplicit) {
+      value = typedExplicit;
     } else if (!(acceptingInput && Object.hasOwn(input.explicit, address))) {
       value = yield* evaluateDefault(initial, address);
     }
@@ -416,9 +426,9 @@ const resolvePrompts = Effect.fnUntraced(function* (
       (choices !== undefined && !Schema.is(Schema.Array(PromptChoice))(choices))
     )
       return yield* Effect.fail(invalidManifest(`Invalid default or choices for ${address}.`));
-    const validation = usingMapping ? mappingValidation(declaration) : question.validate;
+    const validation = suppliedTyped ? mappingValidation(declaration) : question.validate;
     if (
-      usingMapping &&
+      suppliedTyped &&
       question.type === "path" &&
       validation?.valueType === undefined &&
       typeof value !== "string"
@@ -429,7 +439,7 @@ const resolvePrompts = Effect.fnUntraced(function* (
         value,
         base.destination.name,
         address,
-        "mapped",
+        usingMapping ? "mapped" : "input",
       );
     const canOfferEditor =
       question.type === "editor" &&
@@ -477,7 +487,7 @@ const resolvePrompts = Effect.fnUntraced(function* (
       .promptAll([pending.spec], {
         mode: acceptingInput ? input.mode : "non-interactive",
         yes: canOfferEditor ? false : input.yes,
-        answers: acceptingInput ? input.explicit : {},
+        answers: acceptingInput ? stringExplicit : {},
         cwd: useEditor ? (input.editorCwd ?? base.destination.path) : base.destination.path,
       })
       .pipe(promptFailure([pending]));

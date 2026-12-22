@@ -65,7 +65,7 @@ test.each(cases)(
         case "docker-unix":
           return makeUnixDockerApiClient(endpoint, ctx);
         case "docker-http":
-          return makeHttpDockerApiClient(`http://127.0.0.1:${address.port}`, ctx);
+          return makeHttpDockerApiClient(`http://127.0.0.1:${address.port}`, { kind: "plain" }, ctx);
         case "docker-npipe":
           return makeNamedPipeDockerApiClient("\\\\.\\pipe\\test", ctx, undefined, async () => {
             const socket = createConnection({ path: endpoint });

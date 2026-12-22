@@ -1150,7 +1150,7 @@ export const makeDataMoverService = (
         ),
       );
     }),
-    transferStream: (spec) =>
+    transferWithProgress: (spec) =>
       Stream.concat(
         Stream.make({ phase: "started" as const, transferredBytes: 0 }),
         Stream.unwrap(
@@ -1817,8 +1817,8 @@ export const layerWithPrivateFileAccess: Layer.Layer<
         volumeInitialization: Effect.fn("DataMover.volumeInitialization")((identity) =>
           sharedVolumeInitialization(stateStore, identity),
         ),
-        transferStream: (spec) =>
-          service(appFromEndpoint(spec.from) === undefined ? spec.to : spec.from).transferStream(spec),
+        transferWithProgress: (spec) =>
+          service(appFromEndpoint(spec.from) === undefined ? spec.to : spec.from).transferWithProgress(spec),
         read: (from) => service(from).read(from),
         snapshot: (store, opts, onCommit) => service(store).snapshot(store, opts, onCommit),
         restore: (handle, store, opts) => service(store).restore(handle, store, opts),

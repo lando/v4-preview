@@ -1,5 +1,6 @@
 import { bounded, writeJsonReport } from "./_acceptance-harness.ts";
 import type { ProviderAcceptanceCellPlan, ProviderAcceptanceCheckPlan } from "./provider-matrix-plan.ts";
+import { withLiveTestAdmission } from "./test-live-environment.ts";
 import { withRunnerOwnedTestRoots } from "./test-preload-roots.ts";
 
 type ProviderAcceptanceOutcome = "passed" | "failed" | "skipped";
@@ -212,7 +213,7 @@ export const writeProviderAcceptanceReport = async ({
 };
 
 export const runBunCommand = (command: readonly string[]): Promise<CommandResult> =>
-  withRunnerOwnedTestRoots({ env: process.env, live: false }, async (env) => {
+  withRunnerOwnedTestRoots({ env: withLiveTestAdmission(process.env, true), live: false }, async (env) => {
     const proc = Bun.spawn({ cmd: Array.from(command), env, stdout: "pipe", stderr: "pipe" });
     const [exitCode, stdout, stderr] = await Promise.all([
       proc.exited,

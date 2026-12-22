@@ -105,6 +105,7 @@ timeout: 10000
           cwd: repo,
           env: {
             ...process.env,
+            LANDO_TEST_LIVE: "1",
             LANDO_GUIDE_E2E: "1",
             LANDO_SCENARIO_E2E_BINARY: binary,
             LANDO_TEST_PODMAN_SOCKET: socketPath,

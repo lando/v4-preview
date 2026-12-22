@@ -26,6 +26,7 @@ const env = () => ({
   LANDO_USER_CACHE_ROOT: join(parent, "cache"),
   LANDO_USER_CONF_ROOT: join(parent, "conf"),
   LANDO_PROVIDER: "podman",
+  LANDO_TEST_PODMAN_SOCKET: join(parent, "no-podman.sock"),
   PATH: "/no-such-path",
 });
 

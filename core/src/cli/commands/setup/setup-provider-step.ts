@@ -1,8 +1,10 @@
 /**
  * `meta:setup` provider step: runs the provider's setup with the run's approved host changes,
- * which it applies itself in its own order. Planning, consent, and credentials happened earlier,
- * in `setup-host-changes.ts`. `--skip-provider` records the step as skipped instead.
+ * which it applies itself in its own order, after reporting the provider's advisories. Planning,
+ * consent, and credentials happened earlier, in `setup-host-changes.ts`. `--skip-provider` records
+ * the step as skipped instead.
  */
+import { publishProviderAdvisories } from "@lando/engine/providers/provider-advisories";
 import { NetworkTrust } from "@lando/http-client/network-trust";
 import type {
   HostChangeApplier,
@@ -43,6 +45,7 @@ export const runProviderSetupStep = Effect.fn("SetupCommand.runProviderSetupStep
     });
     return;
   }
+  yield* publishProviderAdvisories(provider);
   yield* Effect.scoped(provider.setup({ ...inspectOptions, hostChanges })).pipe(
     Effect.provideService(NetworkTrust, networkTrustFromResolved(network)),
     Effect.tapError((cause) => recorder.recordFailure("provider", cause)),

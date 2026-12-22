@@ -117,7 +117,11 @@ ends the session.
 
 Call `meta:templates:list` with `{}` to get the IDs and titles of bundled and
 reviewed-index templates. This works outside an app and does not read local
-templates.
+templates. `meta:templates:validate` is also default-allowed for previewing a
+template plan and its `approval.planDigest`. `meta:templates:describe` and
+`apps:create` require explicit `mcp.allow` or `--allow`; see
+[Create from an MCP client](../cli/create-project.mdx#create-from-an-mcp-client)
+for the preview and exact-digest apply flow.
 
 With MCP `2025-06-18`, every tool in `tools/list` carries a compact `outputSchema`.
 It describes the envelope and the result's first-level fields, required keys,

@@ -248,6 +248,7 @@ export const OPTIONAL_CAPABILITY_KEYS = new Set<keyof typeof ProviderCapabilitie
   "dataRootResources",
   "fileSyncTargets",
   "hostProxy",
+  "privateStorageReclaim",
   "serializesVolumeCopyUp",
   "volumeArchive",
 ]);

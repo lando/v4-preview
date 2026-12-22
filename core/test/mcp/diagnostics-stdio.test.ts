@@ -53,6 +53,7 @@ test("stdio diagnostics bound authorized records using captured invocation secre
     SESSION_API_TOKEN: undefined,
     PATH: "/no-such-path",
     LANDO_PROVIDER: "podman",
+    LANDO_TEST_PODMAN_SOCKET: join(root, "no-podman.sock"),
   };
   const invocationEnv = JSON.stringify({ ...env, SESSION_API_TOKEN: secret });
   const command = [process.execPath, resolve(import.meta.dir, "captured-environment-cli.ts"), invocationEnv];
