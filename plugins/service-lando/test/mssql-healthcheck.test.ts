@@ -94,7 +94,7 @@ test.skipIf(process.platform === "win32").each([
   ],
   // A restarted server starts a fresh file, so an earlier incarnation's recovery is not this boot.
   ["recovery only in the rotated incarnation", logText(ready, recovery), false],
-  // One awk rule per marker reads a line, so markers sharing a line cannot be ordered against each other.
+  // Markers sharing the banner's line cannot be ordered against it.
   ["every marker shared one line", logText(`${banner} ${ready} ${recovery}`), false],
   ["the log is empty", "", false],
 ] as const)("classifies a refused sa login when %s", async (_case, log, recovered) => {

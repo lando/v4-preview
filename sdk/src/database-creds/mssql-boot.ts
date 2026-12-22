@@ -15,13 +15,13 @@ export const MSSQL_ERROR_LOG_PATH = "/var/opt/mssql/log/errorlog";
  */
 export const MSSQL_ERROR_LOG_ENV = "LANDO_MSSQL_ERRORLOG";
 
-/** One awk rule per marker; a new start banner clears the markers that came before it. */
-const bootRule = (marker: string, body: string) => `index($0, "${marker}") { ${body} }`;
+/** Keeps the last line a marker appears on, so a marker counts only when it follows the last start banner. */
+const lastLine = (marker: string, name: string) => `index($0, "${marker}") { ${name} = NR }`;
 
 const bootAwk = [
-  bootRule(MSSQL_LOG_BOOT_STARTED, "started = NR; ready = 0; recovered = 0"),
-  bootRule(MSSQL_LOG_READY, "ready = NR"),
-  bootRule(MSSQL_LOG_RECOVERY_COMPLETE, "recovered = NR"),
+  lastLine(MSSQL_LOG_BOOT_STARTED, "started"),
+  lastLine(MSSQL_LOG_READY, "ready"),
+  lastLine(MSSQL_LOG_RECOVERY_COMPLETE, "recovered"),
   "END { exit !(started > 0 && ready > started && recovered > started) }",
 ].join("\n");
 
