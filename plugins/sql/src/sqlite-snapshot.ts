@@ -1,12 +1,13 @@
 import { randomUUID } from "node:crypto";
-import { mkdir } from "node:fs/promises";
+import { mkdir, rm } from "node:fs/promises";
 import { withSnapshotCaptureLock } from "@lando/data-mover/snapshot-captures";
 import { snapshotArchivePath, snapshotPaths, sqliteSnapshotStore } from "@lando/data-mover/snapshot-paths";
 
 import { mapFailures } from "@lando/sdk/command-result";
-import { SqlRecoveryUnavailableError, StateStoreError } from "@lando/sdk/errors";
+import { DataTransferError, SqlRecoveryUnavailableError, StateStoreError } from "@lando/sdk/errors";
 import {
   AbsolutePath,
+  type ArchiveFormat,
   SNAPSHOT_INFO_VERSION,
   ServiceName,
   SnapshotInfo,
@@ -16,7 +17,7 @@ import type { StateStoreShape } from "@lando/sdk/services";
 import { storeErrorRemediation } from "@lando/state-store";
 import { DateTime, Effect, Schema } from "effect";
 
-import { packSqliteTarFile } from "./sqlite-archive.ts";
+import { isSqliteArchiveFormat, packSqliteTarFile } from "./sqlite-archive.ts";
 import { type SqliteHelperDeps, requireSqliteDatabaseHeader } from "./sqlite-helper.ts";
 import type { SqlFileTarget } from "./target.ts";
 import { type SqlPlan, sqlPlanDataId, sqlPlanIdentity } from "./views.ts";
@@ -66,7 +67,7 @@ export const sqliteSnapshotsCompatible = (
   },
 ): boolean =>
   source?.metadata !== undefined &&
-  source.format === "tar" &&
+  isSqliteArchiveFormat(source.format) &&
   source.store.store === sqliteSnapshotStore(context.path) &&
   source.metadata.family === "sqlite" &&
   source.owner.ownerKey === context.ownerKey &&
@@ -100,10 +101,10 @@ export const sqliteSnapshotCatalogFailure = (service: string, message: string, c
     service,
     reason: cause instanceof StateStoreError ? cause.reason : String(cause),
     ...(cause instanceof StateStoreError && cause.reason === "newer-version" ? { cause } : {}),
-    remediation: storeErrorRemediation(
-      cause,
-      "Inspect the Lando snapshot store under the configured userDataRoot.",
-    ),
+    remediation:
+      cause instanceof DataTransferError
+        ? cause.remediation
+        : storeErrorRemediation(cause, "Inspect the Lando snapshot store under the configured userDataRoot."),
   });
 
 export const persistSqliteSnapshot = Effect.fn("Sql.persistSqliteSnapshot")(function* (
@@ -116,14 +117,16 @@ export const persistSqliteSnapshot = Effect.fn("Sql.persistSqliteSnapshot")(func
     readonly id?: string;
     readonly label?: string;
     readonly recoveryReason?: SqliteRecoveryReason;
+    readonly format?: ArchiveFormat;
   },
 ) {
+  const format = options.format ?? "tar.zst";
   const owner = sqlPlanIdentity(plan);
   const store = sqliteSnapshotVolume(plan, target.path);
   yield* requireSqliteDatabaseHeader(stagedHost, target.name, "Cannot preserve the SQLite recovery payload.");
   const id = options.id ?? randomUUID();
   const createdAt = yield* DateTime.now;
-  const address = { owner, store, id, format: "tar" as const };
+  const address = { owner, store, id, format };
   const resolved = yield* snapshotPaths(deps.paths, { ownerKey: owner.ownerKey, store, id }).pipe(
     mapFailures((cause) =>
       sqliteSnapshotCatalogFailure(target.name, "Cannot resolve the SQLite snapshot catalog.", cause),
@@ -149,53 +152,60 @@ export const persistSqliteSnapshot = Effect.fn("Sql.persistSqliteSnapshot")(func
     deps.stateStore,
     { ownerKey: owner.ownerKey, store: store.store },
     () =>
-      Effect.gen(function* () {
-        const packed = yield* Effect.tryPromise({
-          try: () => packSqliteTarFile(stagedHost, archivePath),
-          catch: (cause) =>
-            sqliteSnapshotCatalogFailure(target.name, "Cannot write the SQLite snapshot archive.", cause),
-        }).pipe(Effect.uninterruptible);
-        const catalogWriteFailure = (cause: unknown) =>
-          new SqlRecoveryUnavailableError({
-            message: `SQLite recovery archive ${id} was captured but could not be cataloged.`,
-            service: target.name,
-            reason: cause instanceof StateStoreError ? cause.reason : String(cause),
-            ...(cause instanceof StateStoreError && cause.reason === "newer-version" ? { cause } : {}),
-            recoveryFile: archivePath,
-            remediation: storeErrorRemediation(
-              cause,
-              `Preserve ${archivePath}, which contains only ${target.path} on ${target.name}. The snapshot is not cataloged, so db:restore cannot resolve its ID yet. Resolve snapshot-store access before retrying.`,
+      Effect.uninterruptibleMask(
+        Effect.fnUntraced(function* (restore) {
+          // A cancelled or failed pack reports no recovery file, so it must not leave one. Once packed, the
+          // archive is always cataloged or named in the error.
+          const packed = yield* restore(packSqliteTarFile(stagedHost, archivePath, format)).pipe(
+            Effect.onError(() =>
+              Effect.promise(() => rm(archivePath, { force: true }).catch(() => undefined)),
             ),
-          });
-        const info: typeof SqliteSnapshotInfo.Type = {
-          owner,
-          id,
-          store,
-          digest: packed.digest,
-          sizeBytes: packed.sizeBytes,
-          createdAt,
-          format: "tar",
-          ...(options.label === undefined ? {} : { label: options.label }),
-          metadata: sqliteSnapshotMetadata({
-            service: target.name,
-            path: target.path,
-            version,
-            recoveryReason: options.recoveryReason ?? "manual",
-          }),
-        };
-        const bucket = yield* deps.stateStore
-          .open({
-            root: { path: AbsolutePath.make(directory) },
-            key: `${id}.json`,
-            schema: SqliteSnapshotInfo,
-            version: SNAPSHOT_INFO_VERSION,
-            codec: "json",
-            onCorrupt: "fail",
-          })
-          .pipe(mapFailures(catalogWriteFailure));
-        yield* bucket.set(info).pipe(mapFailures(catalogWriteFailure));
-        return snapshotHandle(info);
-      }),
+            mapFailures((cause) =>
+              sqliteSnapshotCatalogFailure(target.name, "Cannot write the SQLite snapshot archive.", cause),
+            ),
+          );
+          const catalogWriteFailure = (cause: unknown) =>
+            new SqlRecoveryUnavailableError({
+              message: `SQLite recovery archive ${id} was captured but could not be cataloged.`,
+              service: target.name,
+              reason: cause instanceof StateStoreError ? cause.reason : String(cause),
+              ...(cause instanceof StateStoreError && cause.reason === "newer-version" ? { cause } : {}),
+              recoveryFile: archivePath,
+              remediation: storeErrorRemediation(
+                cause,
+                `Preserve ${archivePath}, which contains only ${target.path} on ${target.name}. The snapshot is not cataloged, so db:restore cannot resolve its ID yet. Resolve snapshot-store access before retrying.`,
+              ),
+            });
+          const info: typeof SqliteSnapshotInfo.Type = {
+            owner,
+            id,
+            store,
+            digest: packed.digest,
+            sizeBytes: packed.sizeBytes,
+            createdAt,
+            format,
+            ...(options.label === undefined ? {} : { label: options.label }),
+            metadata: sqliteSnapshotMetadata({
+              service: target.name,
+              path: target.path,
+              version,
+              recoveryReason: options.recoveryReason ?? "manual",
+            }),
+          };
+          const bucket = yield* deps.stateStore
+            .open({
+              root: { path: AbsolutePath.make(directory) },
+              key: `${id}.json`,
+              schema: SqliteSnapshotInfo,
+              version: SNAPSHOT_INFO_VERSION,
+              codec: "json",
+              onCorrupt: "fail",
+            })
+            .pipe(mapFailures(catalogWriteFailure));
+          yield* bucket.set(info).pipe(mapFailures(catalogWriteFailure));
+          return snapshotHandle(info);
+        }),
+      ),
   ).pipe(
     mapFailures((cause) =>
       cause instanceof StateStoreError

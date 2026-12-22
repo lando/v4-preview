@@ -19,7 +19,7 @@ import * as DiskStateStore from "@lando/state-store/service";
 import { Cause, DateTime, Effect, Exit, Layer, Option } from "effect";
 
 import type { SqlCommandDeps } from "../src/command-types.ts";
-import { packSqliteTar, unpackSqliteTar } from "../src/sqlite-archive.ts";
+import { packSqliteTarFile, unpackSqliteTarFile } from "../src/sqlite-archive.ts";
 import { isSqliteDatabaseHeader } from "../src/sqlite-header.ts";
 import { cleanupSqlTestDeps, makeSqlTestDeps } from "./support/fakes.ts";
 import { executeSqliteCommand } from "./support/sqlite-command.ts";
@@ -185,10 +185,12 @@ test.skipIf(dockerHost === undefined)(
 
       const snapshotBytes = new Uint8Array(await Bun.file(join(dir, "snap.sqlite")).arrayBuffer());
       expect(isSqliteDatabaseHeader(snapshotBytes)).toBe(true);
-      const archive = packSqliteTar(snapshotBytes);
-      const restored = unpackSqliteTar(archive);
-      expect(restored).toEqual(snapshotBytes);
-      await writeFile(join(dir, "restored.sqlite"), restored ?? new Uint8Array());
+      const archive = join(dir, "snap.tar.zst");
+      await Effect.runPromise(packSqliteTarFile(join(dir, "snap.sqlite"), archive, "tar.zst"));
+      await Effect.runPromise(unpackSqliteTarFile(archive, join(dir, "restored.sqlite"), "tar.zst"));
+      expect(new Uint8Array(await Bun.file(join(dir, "restored.sqlite")).arrayBuffer())).toEqual(
+        snapshotBytes,
+      );
 
       const count = await docker([
         "run",
@@ -516,7 +518,7 @@ test.skipIf(dockerHost === undefined)(
         ".shell printf corrupted > /app/data/app.sqlite\nATTACH '/app/data/app.sqlite' AS live; DROP TABLE live.items;\n",
       );
       const capturedBeforeBadDump = Array.from(
-        new Bun.Glob("sqlite-*/*.tar").scanSync({ cwd: paths.ownerSnapshotsDir(identity.ownerKey) }),
+        new Bun.Glob("sqlite-*/*.tar.zst").scanSync({ cwd: paths.ownerSnapshotsDir(identity.ownerKey) }),
       ).length;
       const rejectedDump = await Effect.runPromiseExit(
         executeSqliteCommand(
@@ -540,7 +542,7 @@ test.skipIf(dockerHost === undefined)(
       expect((await query("SELECT name FROM items;")).stdout.trim()).toBe("second");
       expect(
         Array.from(
-          new Bun.Glob("sqlite-*/*.tar").scanSync({ cwd: paths.ownerSnapshotsDir(identity.ownerKey) }),
+          new Bun.Glob("sqlite-*/*.tar.zst").scanSync({ cwd: paths.ownerSnapshotsDir(identity.ownerKey) }),
         ).length,
       ).toBe(capturedBeforeBadDump);
 
@@ -660,7 +662,7 @@ test.skipIf(dockerHost === undefined)(
         }),
       );
       expect(preservedPayloads.length).toBeGreaterThan(0);
-      expect(catalogError.recoveryFile?.endsWith(".tar")).toBe(true);
+      expect(catalogError.recoveryFile?.endsWith(".tar.zst")).toBe(true);
       if (catalogError.recoveryFile === undefined) throw new Error("Missing retained archive path");
       expect(await Bun.file(catalogError.recoveryFile).exists()).toBe(true);
       expect((await query("SELECT name FROM items;")).stdout.trim()).toBe("second");

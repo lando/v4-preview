@@ -307,7 +307,7 @@ for (const mode of [
       expect(error.remediation).toContain("Recovery was captured but not catalogued");
       const path = error.recoveryFile;
       if (path === undefined) throw new Error("Missing retained recovery file path");
-      expect(path.endsWith(".tar")).toBe(true);
+      expect(path.endsWith(".tar.zst")).toBe(true);
       expect(await Bun.file(path).exists()).toBe(true);
     } else expect(error).toBe("suspend failed after stopping");
   });
