@@ -60,7 +60,9 @@ test.each([
           list: Effect.succeed([manifest]),
           loadServiceType: () => Effect.succeed(serviceType),
           loadServiceFeature: (id, requestedBy) =>
-            id === feature.id ? Effect.succeed(feature) : base.loadServiceFeature(id, requestedBy),
+            id === feature.id
+              ? Effect.succeed({ definition: feature, pluginId: "test" })
+              : base.loadServiceFeature(id, requestedBy),
         }),
       ),
     ).pipe(Layer.provide(Registry.layerWith({ bundled: false }, [])));

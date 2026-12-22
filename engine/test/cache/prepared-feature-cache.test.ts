@@ -155,7 +155,9 @@ test("cache hits prepare declarations but skip apply and application-only decodi
         ...base,
         loadServiceFeature: (id, requestedBy) => {
           calls.serviceLoads++;
-          return id === ssh.id ? Effect.succeed(ssh) : base.loadServiceFeature(id, requestedBy);
+          return id === ssh.id
+            ? Effect.succeed({ definition: ssh, pluginId: plugin.name })
+            : base.loadServiceFeature(id, requestedBy);
         },
         loadAppFeature: (id) => {
           calls.appLoads++;

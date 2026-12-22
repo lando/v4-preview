@@ -555,7 +555,7 @@ const makeHarness = async (
     loadServiceType: () => Effect.succeed(fakeServiceType),
     loadServiceFeature: (id: string) =>
       id === fakeServiceType.testFeature.id
-        ? Effect.succeed(fakeServiceType.testFeature)
+        ? Effect.succeed({ definition: fakeServiceType.testFeature, pluginId: "test" })
         : Effect.die(`unexpected service feature ${id}`),
     loadAppFeature: () => Effect.die("not used"),
   });

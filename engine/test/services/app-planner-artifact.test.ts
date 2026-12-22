@@ -73,11 +73,14 @@ const plan = async (
         loadServiceFeature: (id: string, requestedBy: string) =>
           id === "bare.artifact"
             ? Effect.succeed({
-                id,
-                priority: 100,
-                apply: (
-                  ctx: Parameters<import("@lando/sdk/services").ServiceFeatureDefinition["apply"]>[0],
-                ) => Effect.sync(() => ctx.setArtifact({ kind: "ref", ref: "alpine:3.22" })),
+                pluginId: "@example/bare",
+                definition: {
+                  id,
+                  priority: 100,
+                  apply: (
+                    ctx: Parameters<import("@lando/sdk/services").ServiceFeatureDefinition["apply"]>[0],
+                  ) => Effect.sync(() => ctx.setArtifact({ kind: "ref", ref: "alpine:3.22" })),
+                },
               })
             : registry.loadServiceFeature(id, requestedBy),
       };

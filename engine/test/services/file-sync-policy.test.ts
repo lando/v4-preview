@@ -126,13 +126,16 @@ test("invalidates cached engine strategy and global passthrough policy", async (
           ...base,
           loadServiceFeature: (id, requestedBy) =>
             base.loadServiceFeature(id, requestedBy).pipe(
-              Effect.map((feature) => ({
-                ...feature,
-                apply: (ctx) =>
-                  Effect.suspend(() => {
-                    featureCalls += 1;
-                    return feature.apply(ctx);
-                  }),
+              Effect.map(({ definition, pluginId }) => ({
+                pluginId,
+                definition: {
+                  ...definition,
+                  apply: (ctx) =>
+                    Effect.suspend(() => {
+                      featureCalls += 1;
+                      return definition.apply(ctx);
+                    }),
+                },
               })),
             ),
         });

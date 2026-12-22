@@ -137,7 +137,9 @@ test("attaches effective tooling on fresh and cache-hit plans and keys service t
                 }),
               ),
         loadServiceFeature: (id, requestedBy) =>
-          id === feature.id ? Effect.succeed(feature) : registry.loadServiceFeature(id, requestedBy),
+          id === feature.id
+            ? Effect.succeed({ definition: feature, pluginId: "test" })
+            : registry.loadServiceFeature(id, requestedBy),
       }),
     ),
   ).pipe(Layer.provide(PluginRegistryLayer.layer));
@@ -266,7 +268,9 @@ const phpPlannerLayer = (serviceType: ServiceType, feature?: ServiceFeatureDefin
         ...registry,
         list: Effect.succeed([manifest]),
         loadServiceFeature: (id, requestedBy) =>
-          id === feature?.id ? Effect.succeed(feature) : registry.loadServiceFeature(id, requestedBy),
+          id === feature?.id
+            ? Effect.succeed({ definition: feature, pluginId: "test" })
+            : registry.loadServiceFeature(id, requestedBy),
         loadServiceType: (id: string) =>
           id === serviceType.id
             ? Effect.succeed(serviceType)

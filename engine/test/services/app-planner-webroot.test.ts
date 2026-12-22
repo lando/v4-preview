@@ -124,7 +124,10 @@ test.each([undefined, null, 7, "", "public"])(
             ...registry,
             loadServiceType: () => Effect.succeed(type),
             loadServiceFeature: () =>
-              Effect.succeed({ id: "custom.marker", priority: 900, apply: () => Effect.void }),
+              Effect.succeed({
+                pluginId: "test",
+                definition: { id: "custom.marker", priority: 900, apply: () => Effect.void },
+              }),
           }),
         );
       }).pipe(Effect.provide(PluginRegistryLayer.layer)),
@@ -182,23 +185,26 @@ test.each(["python:3.12", "ruby:3.3"])(
             loadServiceFeature: (id, requestedBy) =>
               id === "custom.root"
                 ? Effect.succeed({
-                    id,
-                    priority: 900,
-                    schema: Schema.Unknown,
-                    validateEffective: () => Effect.succeed({ handledServiceFields: ["webroot"] }),
-                    apply: (ctx) =>
-                      Effect.sync(() => {
-                        const config = Schema.decodeUnknownSync(
-                          Schema.Struct({
-                            webroot: Schema.String,
-                            env: Schema.String,
-                            command: Schema.Array(Schema.String),
-                          }),
-                        )(ctx.config);
-                        ctx.addEnv(config.env, config.webroot);
-                        ctx.setCommand(config.command);
-                        ctx.addExtension("custom.root", { webroot: config.webroot });
-                      }),
+                    pluginId: "test",
+                    definition: {
+                      id,
+                      priority: 900,
+                      schema: Schema.Unknown,
+                      validateEffective: () => Effect.succeed({ handledServiceFields: ["webroot"] }),
+                      apply: (ctx) =>
+                        Effect.sync(() => {
+                          const config = Schema.decodeUnknownSync(
+                            Schema.Struct({
+                              webroot: Schema.String,
+                              env: Schema.String,
+                              command: Schema.Array(Schema.String),
+                            }),
+                          )(ctx.config);
+                          ctx.addEnv(config.env, config.webroot);
+                          ctx.setCommand(config.command);
+                          ctx.addExtension("custom.root", { webroot: config.webroot });
+                        }),
+                    },
                   })
                 : registry.loadServiceFeature(id, requestedBy),
           }),

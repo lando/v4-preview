@@ -88,9 +88,13 @@ test.each([true, false])("retains service-feature init %s through the full plann
       ...original,
       loadServiceFeature: (id, requestedBy) =>
         original.loadServiceFeature(id, requestedBy).pipe(
-          Effect.map((feature) => ({
-            ...feature,
-            apply: (ctx) => feature.apply(ctx).pipe(Effect.andThen(Effect.sync(() => ctx.setInit(init)))),
+          Effect.map(({ definition, pluginId }) => ({
+            pluginId,
+            definition: {
+              ...definition,
+              apply: (ctx) =>
+                definition.apply(ctx).pipe(Effect.andThen(Effect.sync(() => ctx.setInit(init)))),
+            },
           })),
         ),
     })),

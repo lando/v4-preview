@@ -52,11 +52,14 @@ test.each([false, true])(
             loadServiceFeature: (id, requestedBy) =>
               id === "lando.ssh-agent"
                 ? Effect.succeed({
-                    id,
-                    priority: 100,
-                    schema: Schema.Unknown,
-                    validateEffective: () => Effect.succeed({ handledServiceFields: ["webroot"] }),
-                    apply: () => Effect.void,
+                    pluginId: "test",
+                    definition: {
+                      id,
+                      priority: 100,
+                      schema: Schema.Unknown,
+                      validateEffective: () => Effect.succeed({ handledServiceFields: ["webroot"] }),
+                      apply: () => Effect.void,
+                    },
                   })
                 : registry.loadServiceFeature(id, requestedBy),
           }),

@@ -44,13 +44,6 @@ export const projectEndpoints = Effect.fnUntraced(function* (input: {
   readonly routes: ReadonlyMap<string, readonly NormalizedRoute[] | undefined>;
 }) {
   const rows = new Map<string, ServiceEndpointProjection>();
-  const featureOwners = new Map(
-    input.manifests.flatMap((manifest) =>
-      (manifest.contributes?.serviceFeatures ?? []).map(
-        (ref) => [typeof ref === "string" ? ref : ref.id, manifest.name] as const,
-      ),
-    ),
-  );
   const issues: PlannerIssue[] = [];
   const record = (error: LandofileValidationError) => {
     const reasons = error.issues.map((issue) =>
@@ -78,15 +71,14 @@ export const projectEndpoints = Effect.fnUntraced(function* (input: {
       continue;
     }
     const prepared = prepareServiceComposition({
-      ...loaded.success,
-      featureOwners,
+      features: loaded.success,
       base: {
         name: ServiceName.make(name),
         type: resolution.normalizedConfig.type ?? serviceType.id,
         serviceTypeId: serviceType.id,
         provider: input.provider,
         primary: name === input.primaryService,
-        defaultFeatures: loaded.success.defaultFeatures,
+        defaultFeatures: [],
         ...(resolution.connection === undefined ? {} : { connection: resolution.connection }),
         ...(resolution.nonSqlCreds === undefined ? {} : { nonSqlCreds: resolution.nonSqlCreds }),
         ...(resolution.normalizedConfig.environment === undefined

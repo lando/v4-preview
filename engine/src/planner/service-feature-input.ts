@@ -32,17 +32,17 @@ export const loadServiceFeatures = Effect.fnUntraced(function* (
   const features = yield* Effect.forEach(configured, (ref) =>
     loadFeature(ref.id).pipe(
       Effect.map(
-        (definition): ComposeServiceFeature => ({
+        (loaded): ComposeServiceFeature => ({
           id: ref.id,
-          definition,
+          ...loaded,
           ...(ref.config === undefined ? {} : { config: ref.config }),
         }),
       ),
     ),
   );
-  const defaultFeatures = yield* Effect.forEach(
+  const defaults = yield* Effect.forEach(
     input.baseDefaultIds.filter((id) => !configuredIds.has(id)),
-    (id) => loadFeature(id),
+    (id) => loadFeature(id).pipe(Effect.map((loaded): ComposeServiceFeature => ({ id, ...loaded }))),
   );
-  return { features, defaultFeatures };
+  return [...defaults, ...features];
 });

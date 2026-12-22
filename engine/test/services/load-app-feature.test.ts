@@ -9,6 +9,39 @@ import type { AppFeatureDefinition } from "@lando/sdk/services";
 import { ConfigService, PluginRegistry } from "@lando/sdk/services";
 import { Cause, Effect, Exit, Layer, Schema } from "effect";
 import * as PluginRegistryLayer from "../../src/plugins/registry";
+import { withRegistry, writeRegistry } from "./feature-registry-fixture";
+
+test.each([
+  ["selectors", "{ types: 42 }"],
+  ["selectors", "{ hasFeature: [42] }"],
+  ["activatedBy", "{ services: { type: 42 } }"],
+])("reports malformed nested %s %s when no other plugin provides the feature", async (field, value) => {
+  const id = "test.app-feature";
+  const pluginName = "@example/app-features";
+  const loaded = await withRegistry(
+    (root) =>
+      writeRegistry(join(root, "plugins"), [
+        {
+          name: pluginName,
+          contributes: { appFeatures: [id] },
+          body: `export const appFeatures = new Map([["${id}", {
+        id: "${id}", priority: 10, apply: () => Effect.void, ${field}: ${value},
+      }]]);`,
+        },
+      ]),
+    PluginRegistry.use((registry) => registry.loadAppFeature(id)).pipe(Effect.result),
+  );
+  expect(loaded).toMatchObject({
+    _tag: "Failure",
+    failure: {
+      _tag: "PluginLoadError",
+      pluginName,
+      message: expect.stringContaining(id),
+      remediation: expect.stringContaining(field),
+      cause: { id, requirement: field },
+    },
+  });
+});
 
 const runWithPluginRegistry = <A, E>(
   effect: Effect.Effect<A, E, PluginRegistry>,
@@ -73,7 +106,8 @@ describe("PluginRegistry.loadAppFeature", () => {
       [extraBundledPlugin],
     );
 
-    expect(loaded).toBe(feature);
+    expect(loaded.pluginId).toBe(extraBundledPlugin.name);
+    expect(loaded.definition).toBe(feature);
   });
 
   test("rejects an app feature that declares neither activatedBy nor selectors", async () => {
@@ -169,7 +203,7 @@ describe("PluginRegistry.loadAppFeature", () => {
         ).pipe(Effect.provide(registryLayer)),
       );
 
-      expect(loaded.id).toBe("test.external-app-feature");
+      expect(loaded.definition.id).toBe("test.external-app-feature");
     } finally {
       await rm(root, { recursive: true, force: true });
     }

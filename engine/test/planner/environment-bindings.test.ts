@@ -64,7 +64,7 @@ const planFile = (file: string, feature?: AppFeatureDefinition) =>
                     contributes: { appFeatures: [feature.id] },
                   }),
                 ]),
-                loadAppFeature: () => Effect.succeed(feature),
+                loadAppFeature: () => Effect.succeed({ definition: feature, pluginId: "test" }),
               }),
         }),
         Layer.succeed(ConfigService, configService),

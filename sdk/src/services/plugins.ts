@@ -32,6 +32,11 @@ import type { ProviderPlacement } from "./provider.ts";
 
 export type { RegisteredCommand } from "../schema/registered-command.ts";
 
+export interface LoadedFeature<Definition> {
+  readonly definition: Definition;
+  readonly pluginId: string;
+}
+
 export class PluginRegistry extends Context.Service<
   PluginRegistry,
   {
@@ -51,10 +56,10 @@ export class PluginRegistry extends Context.Service<
     readonly loadServiceFeature: (
       id: string,
       requestedBy: string,
-    ) => Effect.Effect<ServiceFeatureDefinition, PluginLoadError | PluginManifestError>;
+    ) => Effect.Effect<LoadedFeature<ServiceFeatureDefinition>, PluginLoadError | PluginManifestError>;
     readonly loadAppFeature: (
       id: string,
-    ) => Effect.Effect<AppFeatureDefinition, PluginLoadError | PluginManifestError>;
+    ) => Effect.Effect<LoadedFeature<AppFeatureDefinition>, PluginLoadError | PluginManifestError>;
   }
 >()("@lando/core/PluginRegistry") {}
 

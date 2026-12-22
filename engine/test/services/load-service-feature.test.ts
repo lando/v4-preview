@@ -1,14 +1,14 @@
 import { expect, test } from "bun:test";
-import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { withDiscoveryCwd } from "@lando/landofile/operation-discovery";
-import { type LandoPluginModule, definePlugin } from "@lando/sdk/plugins";
-import { GlobalConfig, PluginManifest } from "@lando/sdk/schema";
-import { ConfigService, PluginRegistry } from "@lando/sdk/services";
-import { Effect, Layer, Schema } from "effect";
+import { definePlugin } from "@lando/sdk/plugins";
+import { PluginManifest } from "@lando/sdk/schema";
+import { PluginRegistry } from "@lando/sdk/services";
+import { Effect, Schema } from "effect";
+import { resolveLandofileForPlanning } from "../../src/planner/event-set";
 import { loadServiceFeatures } from "../../src/planner/service-feature-input";
 import * as PluginRegistryLayer from "../../src/plugins/registry";
+import { compileTestLandofile } from "../compiled-landofile";
+import { manifestFor, withRegistry, writeRegistry } from "./feature-registry-fixture";
 
 const id = "app-b.env";
 const requestedBy = "app-b";
@@ -16,77 +16,81 @@ const pluginName = "@example/app-b";
 const featureValue = `{ id: "${id}", priority: 10, apply: () => Effect.void }`;
 type Kind = "serviceFeatures" | "appFeatures" | "serviceTypes";
 
-const manifestFor = (name: string, contributes: unknown) => ({
-  name,
-  version: "1.0.0",
-  api: 4,
-  entry: "index.mjs",
-  contributes,
-});
-
 const entry = (kind: Kind, value: string) =>
   `export const ${kind} = new Map([[${JSON.stringify(id)}, ${value}]]);`;
 
-const writeRegistry = async (
-  root: string,
-  plugins: readonly {
-    readonly name: string;
-    readonly contributes: unknown;
-    readonly body: string;
-    readonly linked?: true;
-  }[],
-) => {
-  await mkdir(root, { recursive: true });
-  const records = [];
-  for (const [index, plugin] of plugins.entries()) {
-    const path = join(root, `plugin-${index}`);
-    const packagePath = plugin.linked ? `${path}-source` : path;
-    await mkdir(packagePath);
-    const manifest = manifestFor(plugin.name, plugin.contributes);
-    await writeFile(join(packagePath, "package.json"), JSON.stringify({ landoPlugin: manifest }));
-    await writeFile(
-      join(packagePath, "index.mjs"),
-      `import { Effect, Schema } from ${JSON.stringify(import.meta.resolve("effect"))};\n${plugin.body}`,
+const loadFeature = PluginRegistry.use((registry) => registry.loadServiceFeature(id, requestedBy));
+
+test.each([
+  { kind: "appFeatures", malformed: "{ selectors: { types: 42 } }", first: "broken", last: "selected" },
+  { kind: "serviceFeatures", malformed: "{ priority: NaN }", first: "selected", last: "broken" },
+] as const)(
+  "attributes invalid $kind endpoints to the selected plugin",
+  async ({ kind, malformed, first, last }) => {
+    const valid =
+      kind === "appFeatures"
+        ? '{ selectors: { names: ["web"] }, declareEndpoints: () => Effect.succeed({ web: ["broken"] }) }'
+        : '{ declareEndpoints: () => Effect.succeed(["broken"]) }';
+    const manifest = Schema.decodeUnknownSync(PluginManifest)(
+      manifestFor("test-service-type", { serviceTypes: [requestedBy] }),
     );
-    if (plugin.linked) await symlink(packagePath, path, "junction");
-    records.push([
-      plugin.name,
+    const result = await withRegistry(
+      (root) =>
+        writeRegistry(
+          join(root, "plugins"),
+          [first, last].map((name) => ({
+            name,
+            contributes: { [kind]: [id] },
+            body: entry(kind, `{ ...${featureValue}, ...${name === "broken" ? malformed : valid} }`),
+          })),
+        ),
+      Effect.gen(function* () {
+        return yield* resolveLandofileForPlanning({
+          landofile: yield* compileTestLandofile(
+            { name: "owner-test", services: { web: { type: requestedBy } } },
+            "/srv/owner-test",
+          ),
+          pluginRegistry: yield* PluginRegistry,
+          configService: undefined,
+          fileSystem: undefined,
+          pathsService: undefined,
+          placement: () => Effect.succeed(undefined),
+        });
+      }),
+      [
+        definePlugin({
+          name: manifest.name,
+          manifest,
+          serviceTypes: new Map([
+            [
+              requestedBy,
+              {
+                id: requestedBy,
+                name: requestedBy,
+                base: "l337",
+                schema: Schema.Unknown,
+                resolve: ({ service }) =>
+                  Effect.succeed({
+                    base: "l337",
+                    normalizedConfig: service,
+                    features: kind === "serviceFeatures" ? [{ id }] : [],
+                  }),
+              },
+            ],
+          ]),
+        }),
+      ],
+    );
+    expect(result._tag).toBe("Invalid");
+    if (result._tag !== "Invalid") return;
+    expect(result.issues).toMatchObject([
       {
-        name: plugin.name,
-        version: manifest.version,
-        path,
-        ...(plugin.linked ? { source: "linked", linkedPath: packagePath } : {}),
+        path: ["pluginEndpoints", "web", 0],
+        message: expect.stringContaining(`Plugin selected feature ${id}`),
       },
     ]);
-  }
-  await writeFile(join(root, "registry.json"), JSON.stringify(Object.fromEntries(records)));
-};
-
-const withRegistry = async <A, E>(
-  setup: (root: string) => Promise<void>,
-  effect: Effect.Effect<A, E, PluginRegistry>,
-  bundled: readonly LandoPluginModule[] = [],
-) => {
-  const root = await mkdtemp(join(tmpdir(), "lando-feature-registry-"));
-  try {
-    await writeFile(join(root, ".lando.yml"), "name: feature-registry\n");
-    await setup(root);
-    const config = Schema.decodeUnknownSync(GlobalConfig)({ userDataRoot: root });
-    const layer = PluginRegistryLayer.layerWith({}, bundled).pipe(
-      Layer.provide(
-        Layer.succeed(ConfigService, {
-          load: Effect.succeed(config),
-          get: (key) => Effect.succeed(config[key]),
-        }),
-      ),
-    );
-    return await Effect.runPromise(withDiscoveryCwd(root, effect).pipe(Effect.provide(layer)));
-  } finally {
-    await rm(root, { recursive: true, force: true });
-  }
-};
-
-const loadFeature = PluginRegistry.use((registry) => registry.loadServiceFeature(id, requestedBy));
+  },
+);
 
 test("reports the requesting service type for a missing service feature", async () => {
   const loaded = await Effect.runPromise(
@@ -117,8 +121,7 @@ test("loads service features from linked user plugins", async () => {
       ]),
     loadFeature,
   );
-  expect(feature.id).toBe(id);
-  expect(feature.priority).toBe(10);
+  expect(feature).toMatchObject({ pluginId: pluginName, definition: { id, priority: 10 } });
 });
 
 test("loads a bundled feature before an external feature with the same id", async () => {
@@ -138,7 +141,8 @@ test("loads a bundled feature before an external feature with the same id", asyn
     loadFeature,
     [definePlugin({ name: manifest.name, manifest, serviceFeatures: new Map([[id, feature]]) })],
   );
-  expect(loaded).toBe(feature);
+  expect(loaded.pluginId).toBe(manifest.name);
+  expect(loaded.definition).toBe(feature);
 });
 
 test("uses the first valid external contribution after same-name source overrides", async () => {
@@ -155,7 +159,7 @@ test("uses the first valid external contribution after same-name source override
     ]);
     await writeRegistry(join(root, ".lando", "plugins"), [plugin(pluginName, "30")]);
   }, loadFeature);
-  expect(feature.priority).toBe(30);
+  expect(feature.definition.priority).toBe(30);
 });
 
 test.each([

@@ -507,7 +507,7 @@ const customPluginRegistry = {
             remediation: "Install or register the plugin, then retry.",
           }),
         )
-      : Effect.succeed(feature);
+      : Effect.succeed({ definition: feature, pluginId: "test" });
   },
   loadAppFeature: (id: string) =>
     Effect.fail(
@@ -1204,7 +1204,7 @@ describe("AppPlannerLayer.layer", () => {
         ...customPluginRegistry,
         loadServiceFeature: (id: string, requestedBy: string) =>
           id === feature.id
-            ? Effect.succeed(feature)
+            ? Effect.succeed({ definition: feature, pluginId: "test" })
             : customPluginRegistry.loadServiceFeature(id, requestedBy),
       };
       const landofile = Schema.decodeUnknownSync(LandofileShape)({
@@ -1246,7 +1246,7 @@ describe("AppPlannerLayer.layer", () => {
         ...customPluginRegistry,
         loadServiceFeature: (id: string, requestedBy: string) =>
           id === feature.id
-            ? Effect.succeed(feature)
+            ? Effect.succeed({ definition: feature, pluginId: "test" })
             : customPluginRegistry.loadServiceFeature(id, requestedBy),
       };
       const landofile = Schema.decodeUnknownSync(LandofileShape)({
@@ -2460,7 +2460,7 @@ describe("AppPlannerLayer.layer", () => {
                 loadServiceType: () => Effect.succeed(cachedType),
                 loadServiceFeature: (id: string) =>
                   id === cachedType.testFeature.id
-                    ? Effect.succeed(cachedFeature)
+                    ? Effect.succeed({ definition: cachedFeature, pluginId: "test" })
                     : Effect.fail(
                         new PluginLoadError({
                           message: `Service feature ${id} is not registered.`,
@@ -2593,7 +2593,7 @@ describe("AppPlannerLayer.layer", () => {
                 loadServiceType: () => Effect.succeed(cachedType),
                 loadServiceFeature: (id: string) =>
                   id === cachedType.testFeature.id
-                    ? Effect.succeed(cachedFeature)
+                    ? Effect.succeed({ definition: cachedFeature, pluginId: "test" })
                     : Effect.fail(
                         new PluginLoadError({
                           message: `Service feature ${id} is not registered.`,
@@ -2828,7 +2828,7 @@ describe("AppPlannerLayer.layer", () => {
         ]),
         loadAppFeature: (id: string) =>
           id === "test.smtp"
-            ? Effect.succeed(featureDefinition)
+            ? Effect.succeed({ definition: featureDefinition, pluginId: "test" })
             : Effect.fail(
                 new PluginLoadError({
                   message: `App feature ${id} is not registered.`,
@@ -2887,7 +2887,7 @@ describe("AppPlannerLayer.layer", () => {
         ]),
         loadAppFeature: (id: string) =>
           id === featureDefinition.id
-            ? Effect.succeed(featureDefinition)
+            ? Effect.succeed({ definition: featureDefinition, pluginId: "test" })
             : Effect.fail(
                 new PluginLoadError({
                   message: `App feature ${id} is not registered.`,
@@ -2978,7 +2978,7 @@ describe("AppPlannerLayer.layer", () => {
               ),
         loadServiceFeature: (id: string) =>
           id === serviceFeature.id
-            ? Effect.succeed(serviceFeature)
+            ? Effect.succeed({ definition: serviceFeature, pluginId: "test" })
             : Effect.fail(
                 new PluginLoadError({
                   message: `Service feature ${id} is not registered.`,
@@ -2988,7 +2988,7 @@ describe("AppPlannerLayer.layer", () => {
               ),
         loadAppFeature: (id: string) =>
           id === featureDefinition.id
-            ? Effect.succeed(featureDefinition)
+            ? Effect.succeed({ definition: featureDefinition, pluginId: "test" })
             : Effect.fail(
                 new PluginLoadError({
                   message: `App feature ${id} is not registered.`,
@@ -3083,7 +3083,7 @@ describe("AppPlannerLayer.layer", () => {
               ),
         loadServiceFeature: (id: string) =>
           id === buildStepServiceType.testFeature.id
-            ? Effect.succeed(buildStepServiceType.testFeature)
+            ? Effect.succeed({ definition: buildStepServiceType.testFeature, pluginId: "test" })
             : Effect.fail(
                 new PluginLoadError({
                   message: `Service feature ${id} is not registered.`,
@@ -3093,7 +3093,7 @@ describe("AppPlannerLayer.layer", () => {
               ),
         loadAppFeature: (id: string) =>
           id === featureDefinition.id
-            ? Effect.succeed(featureDefinition)
+            ? Effect.succeed({ definition: featureDefinition, pluginId: "test" })
             : Effect.fail(
                 new PluginLoadError({
                   message: `App feature ${id} is not registered.`,
@@ -3168,7 +3168,7 @@ describe("AppPlannerLayer.layer", () => {
         ]),
         loadAppFeature: (id: string) =>
           id === featureDefinition.id
-            ? Effect.succeed(featureDefinition)
+            ? Effect.succeed({ definition: featureDefinition, pluginId: "test" })
             : Effect.fail(
                 new PluginLoadError({
                   message: `App feature ${id} is not registered.`,
@@ -3225,7 +3225,7 @@ describe("AppPlannerLayer.layer", () => {
         ]),
         loadAppFeature: (id: string) =>
           id === "test.php-only"
-            ? Effect.succeed(featureDefinition)
+            ? Effect.succeed({ definition: featureDefinition, pluginId: "test" })
             : Effect.fail(
                 new PluginLoadError({
                   message: `App feature ${id} is not registered.`,
@@ -3856,7 +3856,7 @@ describe("AppPlannerLayer.layer", () => {
         loadServiceType: () => Effect.succeed(serviceType),
         loadServiceFeature: (id: string) =>
           id === serviceType.testFeature.id
-            ? Effect.succeed(serviceType.testFeature)
+            ? Effect.succeed({ definition: serviceType.testFeature, pluginId: "test" })
             : Effect.fail(
                 new PluginLoadError({
                   message: `Service feature ${id} is not registered.`,
@@ -5188,11 +5188,11 @@ describe("AppPlannerLayer.layer", () => {
                   remediation: "Install or register the plugin, then retry.",
                 }),
               )
-            : Effect.succeed(definition);
+            : Effect.succeed({ definition, pluginId: "test" });
         },
         loadAppFeature: (id: string) =>
           id === appFeature.id
-            ? Effect.succeed(appFeature)
+            ? Effect.succeed({ definition: appFeature, pluginId: "test" })
             : Effect.fail(
                 new PluginLoadError({
                   message: `App feature ${id} is not registered.`,
@@ -5289,7 +5289,7 @@ describe("AppPlannerLayer.layer", () => {
                   remediation: "Install or register the plugin, then retry.",
                 }),
               )
-            : Effect.succeed(definition);
+            : Effect.succeed({ definition, pluginId: "test" });
         },
       };
 
@@ -5406,11 +5406,11 @@ describe("AppPlannerLayer.layer", () => {
                   remediation: "Install or register the plugin, then retry.",
                 }),
               )
-            : Effect.succeed(definition);
+            : Effect.succeed({ definition, pluginId: "test" });
         },
         loadAppFeature: (id: string) =>
           id === appFeature.id
-            ? Effect.succeed(appFeature)
+            ? Effect.succeed({ definition: appFeature, pluginId: "test" })
             : Effect.fail(
                 new PluginLoadError({
                   message: `App feature ${id} is not registered.`,
@@ -5512,7 +5512,7 @@ describe("AppPlannerLayer.layer", () => {
                   remediation: "Install or register the plugin, then retry.",
                 }),
               )
-            : Effect.succeed(definition);
+            : Effect.succeed({ definition, pluginId: "test" });
         },
       };
       const layer = AppPlannerLayer.layer.pipe(
@@ -5774,7 +5774,7 @@ describe("AppPlannerLayer.layer", () => {
               ),
         loadServiceFeature: (id: string) =>
           id === basePinnedType.testFeature.id
-            ? Effect.succeed(basePinnedType.testFeature)
+            ? Effect.succeed({ definition: basePinnedType.testFeature, pluginId: "test" })
             : Effect.fail(
                 new PluginLoadError({
                   message: `Service feature ${id} is not registered.`,
@@ -6381,7 +6381,7 @@ describe("Compose runtime knobs", () => {
     ...registryWithServiceType(knobInjectingServiceType),
     loadServiceFeature: (id: string, requestedBy: string) =>
       id === knobInjectingServiceType.testFeature.id
-        ? Effect.succeed(knobInjectingServiceType.testFeature)
+        ? Effect.succeed({ definition: knobInjectingServiceType.testFeature, pluginId: "test" })
         : customPluginRegistry.loadServiceFeature(id, requestedBy),
   };
 

@@ -15,7 +15,6 @@ import { type PluginCapabilityIndex, makePluginCapabilityIndex } from "./module-
 import {
   type DiscoveredPlugin,
   discoverInstalledPlugins,
-  ensureScopedAppFeature,
   findExternalContribution,
   mergeDiscoveredPlugins,
   systemPluginsFromModules,
@@ -119,7 +118,7 @@ const makePluginRegistry = (
       if (Result.isFailure(externalType)) return yield* Effect.fail(externalType.failure);
       if (externalType.success !== undefined) {
         let parentFailure: PluginLoadError | undefined;
-        return yield* composeExtendedServiceType(externalType.success, (parentId) => {
+        return yield* composeExtendedServiceType(externalType.success.definition, (parentId) => {
           const bundledParent = capabilities.serviceTypes.get(parentId);
           if (bundledParent !== undefined) return bundledParent;
           const parent = findExternalContribution(plugins, { kind: "serviceTypes", id: parentId });
@@ -127,7 +126,7 @@ const makePluginRegistry = (
             parentFailure = parent.failure;
             return undefined;
           }
-          return parent.success;
+          return parent.success?.definition;
         }).pipe(Effect.catch((error) => Effect.fail(parentFailure ?? error)));
       }
 
@@ -155,7 +154,21 @@ const makePluginRegistry = (
     loadAppFeature: Effect.fn("PluginRegistry.loadAppFeature")(function* (id) {
       if (discovery.bundled !== false) {
         const appFeature = capabilities.appFeatures.get(id);
-        if (appFeature !== undefined) return yield* ensureScopedAppFeature(appFeature);
+        if (appFeature !== undefined) {
+          if (
+            appFeature.definition.activatedBy === undefined &&
+            appFeature.definition.selectors === undefined
+          ) {
+            return yield* Effect.fail(
+              new PluginLoadError({
+                message: `App feature ${id} declares neither activatedBy nor selectors.`,
+                pluginName: appFeature.pluginId,
+                remediation: `Declare activatedBy or selectors on app feature ${id}.`,
+              }),
+            );
+          }
+          return appFeature;
+        }
       }
 
       const plugins = yield* discoverPlugins;

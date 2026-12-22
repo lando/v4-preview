@@ -107,7 +107,7 @@ const plan = Effect.fnUntraced(
           },
           loadServiceFeature: (id, requestedBy) =>
             id === credentialFeature.id
-              ? Effect.succeed(credentialFeature)
+              ? Effect.succeed({ definition: credentialFeature, pluginId: "test" })
               : registry.loadServiceFeature(id, requestedBy),
         }),
         fileSystem === undefined ? Layer.empty : Layer.succeed(FileSystem, fileSystem),

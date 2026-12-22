@@ -10,9 +10,15 @@
 
 import { PluginLoadError, PluginManifestError } from "@lando/sdk/errors";
 import type { LandoPluginModule } from "@lando/sdk/plugins";
-import { type PluginManifest, ProviderCapabilities } from "@lando/sdk/schema";
+import {
+  AppFeatureActivation,
+  AppFeatureSelectors,
+  type PluginManifest,
+  ProviderCapabilities,
+} from "@lando/sdk/schema";
 import type {
   AppFeatureDefinition,
+  LoadedFeature,
   Logger,
   ServiceFeatureDefinition,
   ServiceType,
@@ -32,27 +38,6 @@ export interface DiscoveredPlugin {
   /** Why this selected plugin's entry failed to import; only its own contributions fail. */
   readonly loadFailure?: PluginLoadError;
 }
-
-/**
- * An app feature must declare at least one of `activatedBy` or `selectors`.
- * An entry with neither is unscoped (it would run on every service draft) and
- * is rejected at load.
- */
-const isScopedAppFeature = (feature: AppFeatureDefinition): boolean =>
-  feature.activatedBy !== undefined || feature.selectors !== undefined;
-
-export const ensureScopedAppFeature = (
-  feature: AppFeatureDefinition,
-): Effect.Effect<AppFeatureDefinition, PluginLoadError> =>
-  isScopedAppFeature(feature)
-    ? Effect.succeed(feature)
-    : Effect.fail(
-        new PluginLoadError({
-          message: `App feature ${feature.id} declares neither activatedBy nor selectors; it must declare at least one.`,
-          pluginName: "@lando/core",
-          remediation: `Declare activatedBy or selectors on app feature ${feature.id}.`,
-        }),
-      );
 
 interface ContributionDefinitions {
   readonly appFeatures: AppFeatureDefinition;
@@ -89,8 +74,16 @@ const requirements: Readonly<Record<ContributionKind, readonly Requirement[]>> =
   ],
   appFeatures: [
     ...featureRequirements,
-    ["activatedBy", optional(Predicate.isObject), "an activation object"],
-    ["selectors", optional(Predicate.isObject), "a selector object"],
+    [
+      "activatedBy",
+      optional(Schema.is(AppFeatureActivation)),
+      "an activation object with string service filters",
+    ],
+    [
+      "selectors",
+      optional(Schema.is(AppFeatureSelectors)),
+      "a selector object with string arrays and a string fromConfig",
+    ],
     [
       "requires",
       optional(
@@ -138,7 +131,7 @@ const matchesContribution = <K extends ContributionKind>(
 export const findExternalContribution = <K extends ContributionKind>(
   plugins: ReadonlyArray<DiscoveredPlugin>,
   request: { readonly kind: K; readonly id: string },
-): Result.Result<ContributionDefinitions[K] | undefined, PluginLoadError> => {
+): Result.Result<LoadedFeature<ContributionDefinitions[K]> | undefined, PluginLoadError> => {
   const { kind, id } = request;
   let failure: PluginLoadError | undefined;
   for (const plugin of plugins) {
@@ -161,7 +154,13 @@ export const findExternalContribution = <K extends ContributionKind>(
     if (!declared) {
       reject("manifest", "its manifest does not declare it", `Declare "${id}" under contributes.${kind}.`);
     } else if (plugin.loadFailure !== undefined) {
-      failure ??= plugin.loadFailure;
+      const { message, cause, remediation } = plugin.loadFailure;
+      failure ??= new PluginLoadError({
+        pluginName: plugin.manifest.name,
+        message: `Plugin ${plugin.manifest.name} cannot register ${kind} contribution "${id}": ${message}`,
+        cause,
+        remediation,
+      });
     } else if (!exported) {
       reject(
         "export",
@@ -170,7 +169,8 @@ export const findExternalContribution = <K extends ContributionKind>(
       );
     } else {
       const value: unknown = exports.get(id);
-      if (matchesContribution(value, request, reject)) return Result.succeed(value);
+      if (matchesContribution(value, request, reject))
+        return Result.succeed({ definition: value, pluginId: plugin.manifest.name });
     }
   }
   return failure === undefined ? Result.succeed(undefined) : Result.fail(failure);
