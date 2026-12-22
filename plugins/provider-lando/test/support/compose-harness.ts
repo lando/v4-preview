@@ -10,6 +10,7 @@ import {
   type ServicePlan,
 } from "@lando/sdk/schema";
 import type { ServiceFeatureDefinition, ServiceType, ServiceTypeHostFacts } from "@lando/sdk/services";
+import { makeServicePlanFixture } from "@lando/sdk/test";
 import { Effect } from "effect";
 
 export interface ComposeServicePlanArgs {
@@ -90,5 +91,5 @@ export const composeServicePlan = async (args: ComposeServicePlanArgs): Promise<
 
   const appMountError = validateAuthoredAppMount(args.service, args.appRoot, serviceName);
   if (appMountError !== undefined) throw appMountError;
-  return applyAuthoredHealthcheck(rawPlan, args.service);
+  return makeServicePlanFixture(applyAuthoredHealthcheck(rawPlan, args.service));
 };

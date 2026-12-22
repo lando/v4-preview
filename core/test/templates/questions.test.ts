@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { compileTemplateSource } from "@lando/scaffold/template";
-import type { PromptSpec } from "@lando/sdk/schema";
+import type { PromptAnswer, PromptSpec } from "@lando/sdk/schema";
 import { InteractionService } from "@lando/sdk/services";
 import { Effect, Result } from "effect";
 import type { LoadedTemplate } from "../../src/cli/templates/files.ts";
@@ -101,7 +101,7 @@ values:
       ["module", { step, template: { kind: "bundled", source: child, directories: new Map() } }],
     ]),
   };
-  const resolve = (explicit: Record<string, string>) => {
+  const resolve = (explicit: Readonly<Record<string, PromptAnswer>>) => {
     const interaction = makeInteractionService();
     const prompts: PromptSpec[] = [];
     return Effect.runPromise(
@@ -115,14 +115,7 @@ values:
           destination: { name: "site", path: join(tmpdir(), "site") },
           project: {},
         },
-        {
-          destination: undefined,
-          explicit,
-          mode: "non-interactive",
-          yes: false,
-          interactive: false,
-          nonInteractive: true,
-        },
+        { explicit, mode: "non-interactive", yes: false },
       ).pipe(
         Effect.provideService(InteractionService, {
           ...interaction,
@@ -182,6 +175,33 @@ test("mapped answers are validated in the child's lexical scope; only unmapped q
   expect(prompts.some(({ type }) => type === "editor")).toBe(false);
 });
 
+test("validates typed explicit answers without stringifying them", async () => {
+  const { resolve } = fixture();
+  const resolved = Result.getOrThrow(
+    (
+      await resolve({
+        project: "News Site",
+        count: 2,
+        "module.required": "Choice",
+      })
+    ).result,
+  );
+  expect(resolved.answers).toMatchObject({
+    project: "News Site",
+    count: 2,
+    "module.required": "Choice",
+  });
+  for (const invalid of [
+    { project: "News Site", count: true, "module.required": "Choice" },
+    { project: "News Site", count: 2, "module.required": ["Choice"] },
+  ]) {
+    const { result } = await resolve(invalid);
+    expect(Result.getOrThrow(Result.flip(result))).toMatchObject({
+      _tag: "PromptValidationError",
+    });
+  }
+});
+
 test("failure remediation distinguishes missing child input from invalid mapped input", async () => {
   const { resolve } = fixture();
   const missing = await resolve({ project: "News Site", count: "2" });
@@ -195,5 +215,76 @@ test("failure remediation distinguishes missing child input from invalid mapped 
     _tag: "PromptValidationError",
     promptName: "module.count",
     remediation: expect.stringContaining("mapping for module.count"),
+  });
+});
+
+const promptCalls = (template: LoadedTemplate, explicit: Readonly<Record<string, PromptAnswer>>) => {
+  const interaction = makeInteractionService();
+  const calls: string[][] = [];
+  return Effect.runPromise(
+    resolveTemplatePrompts(
+      template,
+      {
+        host: { os: process.platform, arch: process.arch },
+        template: { id: template.source.id, version: template.source.version },
+        mode: "new",
+        instance: "site",
+        destination: { name: "site", path: join(tmpdir(), "site") },
+        project: {},
+      },
+      { explicit, mode: "non-interactive", yes: true },
+    ).pipe(
+      Effect.provideService(InteractionService, {
+        ...interaction,
+        promptAll: (specs, options) => {
+          calls.push(specs.map(({ name }) => name));
+          return interaction.promptAll(specs, options);
+        },
+      }),
+      Effect.scoped,
+      Effect.map(({ answers }) => ({ answers, calls })),
+    ),
+  );
+};
+
+test("asks consecutive independent questions together and splits at a conditional question", async () => {
+  const source = Result.getOrThrow(
+    compileTemplateSource(
+      `id: batched
+title: Batched
+description: Prompt grouping
+version: 1.0.0
+questions:
+  - name: first
+    type: text
+    message: First
+    default: one
+  - name: second
+    type: text
+    message: Second
+    default: two
+  - name: gated
+    type: text
+    message: Gated
+    default: gate
+    when: '{{ answers.first == "one" }}'
+  - name: last
+    type: text
+    message: Last
+    default: last
+`,
+      false,
+    ),
+  );
+  const template: LoadedTemplate = {
+    kind: "local",
+    root: join(tmpdir(), "batched"),
+    source,
+    parent: undefined,
+    children: new Map(),
+  };
+  expect(await promptCalls(template, {})).toEqual({
+    answers: { first: "one", second: "two", gated: "gate", last: "last" },
+    calls: [["first", "second"], ["gated"], ["last"]],
   });
 });

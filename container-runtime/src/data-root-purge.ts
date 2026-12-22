@@ -19,6 +19,21 @@ export type DataRootPurgeOptions = {
   readonly pluginId: string;
 };
 
+/**
+ * Read and validate recorded ownership without probing or listing the engine. A caller that
+ * removes a verified machine whole uses this so unreadable records still block purge.
+ */
+export const preflightDataRootPurgeRecords = Effect.fn("DataRootPurge.preflightRecords")(function* (
+  ctx: ProviderErrorContext,
+  options: Pick<DataRootPurgeOptions, "dataRoot" | "endpoint" | "pluginId"> & {
+    readonly reason: string;
+  },
+) {
+  const endpoint = redactString(engineEndpointDisplay(options.endpoint), redactorFor(ctx));
+  yield* readDataRootAdoptionReceipts(ctx.providerId, options);
+  return { kind: "skipped" as const, endpoint, reason: options.reason };
+});
+
 export const preflightDataRootPurge = Effect.fn("DataRootPurge.preflight")(function* (
   api: EngineHttpApi,
   ctx: ProviderErrorContext,

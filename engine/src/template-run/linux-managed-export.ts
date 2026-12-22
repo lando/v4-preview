@@ -1,8 +1,8 @@
 import { lstat } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import { TemplateRunStateError } from "@lando/sdk/errors";
 import { AbsolutePath } from "@lando/sdk/schema";
 import { Effect, Schema } from "effect";
-import { TemplateRunStateError } from "./journal-state.ts";
 import type { ManagedExportWriter } from "./managed-export.ts";
 
 const bridge = "/usr/libexec/lando/checkpoint-export";

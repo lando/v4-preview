@@ -18,7 +18,10 @@ const callCommand = async (input: Schema.JsonObject, requiredGroup?: "flags" | "
     spec: {
       id: name,
       summary: "Inspect the app",
-      flags: { detail: { type: "boolean", required: requiredGroup === "flags" } },
+      flags: {
+        detail: { type: "boolean", required: requiredGroup === "flags" },
+        profile: { type: "record", description: "Typed values by name." },
+      },
       args: { service: { type: "string", required: requiredGroup === "args" } },
       resultSchema: Schema.String,
       run: () =>
@@ -74,6 +77,56 @@ test.each([{ flags: { detail: true } }, { args: { service: "appserver" } }])(
     expect(executions).toBe(1);
   },
 );
+
+test("accepts a record input whose values are prompt answers", async () => {
+  const input = {
+    flags: { profile: { title: "Welcome", count: 2, enabled: true, tags: ["one", 2, false] } },
+  };
+  const { inputSchema, result, executions } = await callCommand(input);
+  expect(conforms(inputSchema, input)).toBe(true);
+  expect(inputSchema).toMatchObject({
+    properties: {
+      flags: {
+        properties: {
+          profile: {
+            type: "object",
+            description: "Typed values by name.",
+            additionalProperties: {
+              anyOf: [
+                { type: "string" },
+                { type: "number" },
+                { type: "boolean" },
+                {
+                  type: "array",
+                  items: { anyOf: [{ type: "string" }, { type: "number" }, { type: "boolean" }] },
+                },
+              ],
+            },
+          },
+        },
+      },
+    },
+  });
+  expect(result).toMatchObject({ isError: false, structuredContent: { ok: true } });
+  expect(executions).toBe(1);
+});
+
+test.each([
+  { profile: { nested: {} }, path: "flags.profile.nested" },
+  { profile: { items: [{}] }, path: "flags.profile.items" },
+  { profile: { count: null }, path: "flags.profile.count" },
+  { profile: [], path: "flags.profile" },
+  { profile: null, path: "flags.profile" },
+])("rejects record input outside the prompt-answer schema: $path", async ({ profile, path }) => {
+  const input = { flags: { profile } };
+  const { inputSchema, result, executions } = await callCommand(input);
+  expect(conforms(inputSchema, input)).toBe(false);
+  expect(result).toMatchObject({
+    isError: true,
+    structuredContent: { ok: false, error: { _tag: "McpToolInputError", path } },
+  });
+  expect(executions).toBe(0);
+});
 
 const requiredGroupCases = [
   { group: "flags", members: { detail: true } },

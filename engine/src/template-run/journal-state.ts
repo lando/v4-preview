@@ -1,3 +1,4 @@
+import { TemplateRunStateError } from "@lando/sdk/errors";
 import { AbsolutePath } from "@lando/sdk/schema";
 import { defineTransitions } from "@lando/sdk/transitions";
 import { Schema } from "effect";
@@ -328,11 +329,6 @@ export const templateRunTransitions = defineTransitions<"absent" | Phase>()({
   "record-abort-restoration": { from: ["aborting"], to: "aborted" },
   purge: { from: ["completed", "aborted"], to: "absent" },
 });
-
-export class TemplateRunStateError extends Schema.TaggedError<TemplateRunStateError>()(
-  "TemplateRunStateError",
-  { destination: AbsolutePath, message: Schema.String, remediation: Schema.String },
-) {}
 
 const captureOnlyError = (destination: AbsolutePath) =>
   new TemplateRunStateError({

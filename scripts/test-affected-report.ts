@@ -77,7 +77,11 @@ export const printUnitSelection = (input: {
   const schemaHint = schemaContractsHint(result.changed);
   if (schemaHint !== undefined) console.log(`[test-affected] ${schemaHint}`);
   if (result.broadReason) console.log(`[test-affected] broad selection: ${result.broadReason}`);
-  else
+  for (const path of result.tsconfigPaths)
+    console.log(
+      `[test-affected] ${path}: typecheck-only change; selected tsconfig reader tests only, run \`bun run typecheck\` for the verdict`,
+    );
+  if (!result.broadReason)
     for (const [manifest, fields] of result.manifestFields)
       console.log(
         `[test-affected] ${manifest}: changed ${fields.join(", ") || "formatting only"}; selected only tests that read it or import a changed export`,

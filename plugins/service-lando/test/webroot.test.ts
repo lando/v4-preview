@@ -6,7 +6,7 @@ import { resolveWebroot } from "../src/services/_webroot.ts";
 import { apacheServiceType } from "../src/services/apache.ts";
 import { nginxServiceType } from "../src/services/nginx.ts";
 import { php82ServiceType } from "../src/services/php.ts";
-import { staticNginxServiceType } from "../src/services/static.ts";
+import { staticCaddyServiceType, staticNginxServiceType } from "../src/services/static.ts";
 import { tomcatServiceType } from "../src/services/tomcat.ts";
 import { composeServicePlan } from "./support/compose-harness.ts";
 
@@ -75,25 +75,31 @@ describe("resolved service document roots", () => {
     ["php:8.2", php82ServiceType, "DocumentRoot"],
   ] as const) {
     test.each([
-      ["public", "/site/public"],
-      [undefined, "/site"],
-      [".", "/site"],
-      ["/srv/www", "/srv/www"],
-    ] as const)(`${type} resolves webroot %s against the custom app mount`, async (webroot, resolved) => {
+      ["public", "/site/public", undefined],
+      [undefined, "/site", undefined],
+      [".", "/site", undefined],
+      ["/srv/www", "/srv/www", undefined],
+      ["public", "/site/public", "/jobs"],
+    ] as const)(`${type}: webroot %s -> %s, working_dir %j`, async (webroot, resolved, cwd) => {
       // Given: the whole app is mounted somewhere other than /app.
       const config = Schema.decodeUnknownSync(LandofileShape)({
         services: {
-          web: { type, appMount: { target: "/site" }, ...(webroot === undefined ? {} : { webroot }) },
+          web: {
+            type,
+            appMount: { target: "/site" },
+            ...(webroot === undefined ? {} : { webroot }),
+            ...(cwd === undefined ? {} : { working_dir: cwd }),
+          },
         },
       });
       const service = config.services?.[ServiceName.make("web")];
       if (service === undefined) throw new Error("web service missing");
       // When: the service is composed with the authored mount wrapper.
       const plan = await composeServicePlan({ serviceType, service, appRoot: "/srv/apps/myapp", metadata });
-      // Then: the launcher, working directory, and webroot environment agree with that mount.
+      // Then: the document root and working directory resolve independently.
       expect(String(serviceAppMount(plan)?.target)).toBe("/site");
       expect(plan.environment.LANDO_WEBROOT).toBe(resolved);
-      expect(String(plan.workingDirectory)).toBe(resolved);
+      expect(String(plan.workingDirectory)).toBe(cwd ?? "/site");
       expect(Array.isArray(plan.command) ? plan.command.join(" ") : String(plan.command)).toContain(
         `${directive} "${resolved}"`,
       );
@@ -156,14 +162,86 @@ describe("resolved service document roots", () => {
       if (type === "php:8.2" || type === "apache") {
         expect(plan.environment.APACHE_DOCUMENT_ROOT).toBe("/app/public");
       }
-      if (type === "php:8.2" || type === "nginx") {
-        expect(String(plan.workingDirectory)).toBe("/app/public");
-      }
+      expect(String(plan.workingDirectory)).toBe("/app");
       if (type === "static") {
         expect(plan.extensions["lando-service-static"]).toMatchObject({ webroot: "/app/public" });
       }
     });
   }
+
+  for (const [type, serviceType] of [
+    ["php:8.2", php82ServiceType],
+    ["nginx", nginxServiceType],
+    ["apache", apacheServiceType],
+    ["static", staticNginxServiceType],
+    ["static:caddy", staticCaddyServiceType],
+    ["tomcat", tomcatServiceType],
+  ] as const) {
+    test(`${type} plans the resolved webroot as the document root under a custom app mount`, async () => {
+      // Given: a service whose app code is mounted outside /app.
+      const config = Schema.decodeUnknownSync(LandofileShape)({
+        services: {
+          web: { type, appMount: { target: "/site" }, webroot: "public" },
+        },
+      });
+      const service = config.services?.[ServiceName.make("web")];
+      if (service === undefined) throw new Error("web service missing");
+
+      // When: the service is composed.
+      const plan = await composeServicePlan({ serviceType, service, appRoot: "/srv/apps/myapp", metadata });
+
+      // Then: the document root follows the mount while the working directory stays at the mount itself.
+      expect(String(plan.documentRoot)).toBe("/site/public");
+      expect(String(plan.workingDirectory)).toBe("/site");
+    });
+  }
+
+  test("Tomcat on a custom image exposes the webroot but plans no document root", async () => {
+    // Given: a custom Tomcat image with the app mount enabled and an authored webroot.
+    const config = Schema.decodeUnknownSync(LandofileShape)({
+      services: {
+        java: { type: "tomcat", image: "example.test/tomcat:custom", webroot: "public" },
+      },
+    });
+    const service = config.services?.[ServiceName.make("java")];
+    if (service === undefined) throw new Error("java service missing");
+
+    // When: the service is composed.
+    const plan = await composeServicePlan({
+      serviceType: tomcatServiceType,
+      service,
+      appRoot: "/srv/apps/myapp",
+      metadata,
+    });
+
+    // Then: the image's own Tomcat may read LANDO_WEBROOT, but Lando serves nothing there and prepares no directory.
+    expect(plan.environment.LANDO_WEBROOT).toBe("/app/public");
+    expect(plan.documentRoot).toBeUndefined();
+  });
+
+  test("Tomcat on a custom image without an app mount plans no document root", async () => {
+    // Given: the Tomcat custom-image appMount false exception.
+    const config = Schema.decodeUnknownSync(LandofileShape)({
+      services: {
+        java: { type: "tomcat", image: "example.test/tomcat:custom", appMount: false },
+      },
+    });
+    const service = config.services?.[ServiceName.make("java")];
+    if (service === undefined) throw new Error("java service missing");
+
+    // When: the service is composed.
+    const plan = await composeServicePlan({
+      serviceType: tomcatServiceType,
+      service,
+      appRoot: "/srv/apps/myapp",
+      metadata,
+    });
+
+    // Then: nothing serves a document root and no directory is prepared.
+    expect(serviceAppMount(plan)).toBeUndefined();
+    expect(plan.documentRoot).toBeUndefined();
+    expect(plan.workingDirectory).toBeUndefined();
+  });
 
   test.each([
     ["../x", "tomcat webroot ../x leaves the app mount (/app); use an absolute container path instead."],
@@ -273,6 +351,7 @@ describe("resolved service document roots", () => {
       expect(plan.environment.LANDO_APP_ROOT).toBeUndefined();
       expect(plan.environment.LANDO_PROJECT_MOUNT).toBeUndefined();
       expect(plan.workingDirectory).toBeUndefined();
+      expect(plan.documentRoot).toBeUndefined();
       expect(plan.environment.LANDO_WEBROOT).toBeUndefined();
     });
   }

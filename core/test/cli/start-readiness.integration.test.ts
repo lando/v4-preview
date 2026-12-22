@@ -2,12 +2,17 @@ import { expect, test } from "bun:test";
 import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { type Socket, createConnection, createServer } from "node:net";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { serviceContainerName } from "@lando/container-runtime/plan";
 import { openLandoRuntime } from "@lando/core";
 import { HostProviderOverride } from "@lando/engine/providers/host-provider";
 import { layerUnavailable } from "@lando/engine/subsystems/ssh/api";
 import { resolveLiveProviderSocket } from "@lando/engine/testing/live-provider-socket";
+import {
+  markTempRootDirectory,
+  retireTempRoots,
+  tempPodmanRootEnv,
+} from "@lando/engine/testing/temp-root-retirement";
 import { makePodmanApiClient } from "@lando/provider-podman";
 import type { App } from "@lando/sdk/app";
 import { ServiceNotReadyError, ServiceStartError } from "@lando/sdk/errors";
@@ -21,7 +26,7 @@ import {
 } from "@lando/sdk/schema";
 import { RouterService, RuntimeProviderRegistry, type RuntimeProviderShape } from "@lando/sdk/services";
 import { TestRouterService } from "@lando/sdk/test";
-import { Effect, Exit, Fiber, Layer, Result } from "effect";
+import { Effect, Exit, Fiber, Layer, Result, Schema } from "effect";
 
 const upstreamSocket = process.env.LANDO_READINESS_WAIT_UPSTREAM;
 const socket = upstreamSocket === undefined ? resolveLiveProviderSocket() : undefined;
@@ -29,6 +34,10 @@ const live = test.skipIf(socket === undefined);
 const podman = ProviderId.make("podman");
 const db = ServiceName.make("db");
 const web = ServiceName.make("web");
+const ExitedStartFailure = Schema.Struct({
+  startFailure: Schema.Struct({ status: Schema.Literal("exited"), exitCode: Schema.Number }),
+});
+const sourceCliPath = resolve(import.meta.dirname, "../../bin/lando.ts");
 
 /** True when the HTTP request line is a container wait (Docker or libpod). */
 const isWaitRequestLine = (line: string): boolean => {
@@ -161,19 +170,47 @@ const withReadinessApp = async <E>(
   await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
-        const directory = yield* Effect.acquireRelease(
-          Effect.promise(() => mkdtemp(join(tmpdir(), "lando-readiness-"))),
-          (path) => Effect.promise(() => rm(path, { recursive: true, force: true })),
+        const owned = yield* Effect.acquireRelease(
+          Effect.promise(async () => {
+            const directory = await mkdtemp(join(tmpdir(), "lando-readiness-"));
+            try {
+              await markTempRootDirectory(directory);
+            } catch (cause) {
+              await rm(directory, { recursive: true, force: true });
+              throw cause;
+            }
+            const roots = tempPodmanRootEnv(directory, socketPath);
+            const env = {
+              ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("LANDO_"))),
+              ...roots,
+            };
+            return { directory, roots, env };
+          }),
+          ({ directory, env }) =>
+            Effect.promise(async () => {
+              const retirement = await retireTempRoots({
+                directory,
+                endpoint: socketPath,
+                env,
+                command: [process.execPath, sourceCliPath],
+              });
+              expect(
+                [...retirement.retained, ...retirement.failed],
+                JSON.stringify({ directory, endpoint: socketPath, ...retirement }),
+              ).toEqual([]);
+            }),
         );
-        const root = AbsolutePath.make(yield* Effect.promise(() => realpath(directory)));
+        const root = AbsolutePath.make(yield* Effect.promise(() => realpath(owned.directory)));
         const runtime = yield* openLandoRuntime({
           cwd: root,
           config: {
             defaultProviderId: podman,
-            userDataRoot: AbsolutePath.make(join(root, "data")),
-            userCacheRoot: AbsolutePath.make(join(root, "cache")),
-            userConfRoot: AbsolutePath.make(join(root, "conf")),
+            userDataRoot: AbsolutePath.make(owned.roots.LANDO_USER_DATA_ROOT),
+            userCacheRoot: AbsolutePath.make(owned.roots.LANDO_USER_CACHE_ROOT),
+            userConfRoot: AbsolutePath.make(owned.roots.LANDO_USER_CONF_ROOT),
+            systemPluginRoot: AbsolutePath.make(owned.roots.LANDO_SYSTEM_PLUGIN_ROOT),
           },
+          projectHostApproval: () => true,
           plugins: {
             policy: "bundled-only",
             layers: [Layer.succeed(RouterService, TestRouterService), layerUnavailable],
@@ -254,13 +291,23 @@ live(
       },
       Effect.fnUntraced(function* (app, provider, plan) {
         const result = yield* Effect.result(app.start().pipe(Effect.timeout("90 seconds")));
-        if (!Result.isFailure(result) || !(result.failure instanceof ServiceNotReadyError))
-          return yield* Effect.die(`Expected post-apply ServiceNotReadyError: ${JSON.stringify(result)}`);
-        expect(result.failure.exitCode).toBeGreaterThan(0);
-        expect(result.failure.logTail?.lines.join("\n")).toContain("AH00526");
+        if (!Result.isFailure(result))
+          return yield* Effect.die(`Expected startup failure: ${JSON.stringify(result)}`);
+        // Apache can exit before or after the provider's start guard observes it running (#3706).
+        const failure = result.failure;
+        if (!(failure instanceof ServiceNotReadyError || failure instanceof ServiceStartError))
+          return yield* Effect.die(
+            `Expected ServiceStartError or ServiceNotReadyError: ${JSON.stringify(result)}`,
+          );
+        const exitCode =
+          failure instanceof ServiceNotReadyError
+            ? failure.exitCode
+            : Schema.decodeUnknownSync(ExitedStartFailure)(failure.details).startFailure.exitCode;
+        expect(exitCode).toBeGreaterThan(0);
+        expect(failure.logTail?.lines.join("\n")).toContain("AH00526");
         const observed = yield* provider.inspect({ app: plan.id, service: web });
         expect(observed.containerId).toBeDefined();
-        expect(observed.exitCode).toBe(result.failure.exitCode);
+        expect(observed.exitCode).toBe(exitCode);
       }),
     ),
   150_000,
@@ -272,6 +319,43 @@ const busybox = {
   appMount: false,
   home: false,
 } as const;
+
+live(
+  "a service that exits during the readiness barrier fails with ServiceNotReadyError and its exit evidence",
+  () =>
+    withReadinessApp(
+      {
+        [web]: {
+          ...busybox,
+          command: ["sh", "-c", "sleep 2; echo barrier-fixture-exit; exit 4"],
+          readiness: {
+            kind: "command",
+            command: ["sleep", "60"],
+            target: "host",
+            intervalSeconds: 60,
+            timeoutSeconds: 60,
+            retries: 1,
+          },
+        },
+      },
+      Effect.fnUntraced(function* (app, provider, plan) {
+        const result = yield* Effect.result(app.start().pipe(Effect.timeout("30 seconds")));
+        if (!Result.isFailure(result) || !(result.failure instanceof ServiceNotReadyError))
+          return yield* Effect.die(`Expected post-apply ServiceNotReadyError: ${JSON.stringify(result)}`);
+        expect(result.failure).toMatchObject({
+          _tag: "ServiceNotReadyError",
+          service: web,
+          reason: "not-running",
+          exitCode: 4,
+        });
+        expect(result.failure.logTail?.lines.join("\n")).toContain("barrier-fixture-exit");
+        const observed = yield* provider.inspect({ app: plan.id, service: web });
+        expect(observed.containerId).toBeDefined();
+        expect(observed.exitCode).toBe(4);
+      }),
+    ),
+  90_000,
+);
 
 live(
   "an exited healthy dependency stops retries and leaves owned partial apply for destroy (#2431)",
@@ -304,7 +388,13 @@ live(
         if (!Result.isFailure(result) || !(result.failure instanceof ServiceStartError))
           return yield* Effect.die(`Expected dependency-gate ServiceStartError: ${JSON.stringify(result)}`);
         expect(result.failure.details).toEqual({
-          dependencyExit: { service: "db", gate: "db:healthy", status: "exited", exitCode: 7 },
+          dependencyExit: {
+            service: "db",
+            gate: "db:healthy",
+            status: "exited",
+            exitCode: 7,
+            restartCount: 0,
+          },
         });
         expect(result.failure.logTail?.lines).toContain("readiness-fixture-exit");
         const observed = yield* provider.list({ app: plan.id, includeUnplanned: true });
@@ -343,7 +433,13 @@ live(
           "Dependency init exited with code 7. Service web could not start because dependency gate init:completed was not satisfied.",
         );
         expect(result.failure.details).toEqual({
-          dependencyExit: { service: "init", gate: "init:completed", status: "exited", exitCode: 7 },
+          dependencyExit: {
+            service: "init",
+            gate: "init:completed",
+            status: "exited",
+            exitCode: 7,
+            restartCount: 0,
+          },
         });
         expect(result.failure.logTail?.lines).toContain("oneshot-fixture-exit");
         const observed = yield* provider.list({ app: plan.id, includeUnplanned: true });
@@ -390,7 +486,13 @@ live(
         if (!Result.isFailure(result) || !(result.failure instanceof ServiceStartError))
           return yield* Effect.die(`Expected watcher fail-fast ServiceStartError: ${JSON.stringify(result)}`);
         expect(result.failure.details).toEqual({
-          dependencyExit: { service: "db", gate: "db:healthy", status: "exited", exitCode: 7 },
+          dependencyExit: {
+            service: "db",
+            gate: "db:healthy",
+            status: "exited",
+            exitCode: 7,
+            restartCount: 0,
+          },
         });
         expect(result.failure.logTail?.lines).toContain("watcher-fail-fast-exit");
         // Fail-fast must beat the 30s interval; record the observed settle time.

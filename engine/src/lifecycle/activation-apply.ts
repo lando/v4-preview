@@ -6,10 +6,11 @@ import {
   StateStore,
 } from "@lando/sdk/services";
 import { Effect, Option } from "effect";
+import { selectProcessUserChangedWarnings } from "../operations/process-user-warning.ts";
 import { recheckProjectExposure } from "../project-approval/exposure.ts";
 import type { PreparedRuntimeProvider } from "../providers/prepared.ts";
+import { publishProviderAdvisories } from "../providers/provider-advisories.ts";
 import { publishCommandWarnings } from "../services/command-warnings.ts";
-import { republishCommandWarnings } from "../services/republish-command-warnings.ts";
 import { makeActivationCredentialWorker } from "./activation-credentials.ts";
 import { compensateFailure } from "./failure-compensation.ts";
 import { HostMountPoints, prepareHostMountPoints } from "./host-mount-points.ts";
@@ -64,7 +65,7 @@ export const applyActivation = Effect.fn("Activation.apply")(
       Effect.gen(function* () {
         const stamped = yield* stampPreparedCertificates(request.plan, request.certificates);
         const plan = yield* Effect.fromResult(lowerRouteUrls(stamped, request.routeUrls));
-        yield* republishCommandWarnings(request.provider.advisories ?? []);
+        yield* publishProviderAdvisories(request.provider);
         const record = request.recordedPlan ?? (plan === stamped ? undefined : stamped);
         const recordedPlan =
           record === undefined ? undefined : recordRouteUrlEvidence(record, stamped, request.routeUrls);
@@ -97,6 +98,7 @@ export const applyActivation = Effect.fn("Activation.apply")(
             else yield* prepareHostMountPoints(plan);
             if (request.verifyWorkspaceMounts !== undefined) yield* request.verifyWorkspaceMounts(plan);
             yield* recheckProjectExposure(plan);
+            yield* publishCommandWarnings(selectProcessUserChangedWarnings(plan, request.previousPlan));
             const apply = request.provider.apply(plan, {
               reconcile: request.reconcile,
               ...(request.complete === undefined ? {} : { complete: request.complete }),

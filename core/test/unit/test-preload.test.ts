@@ -296,6 +296,58 @@ console.log(JSON.stringify(plan.status === "inspected" && plan.install
   });
 });
 
+describe("test preload live environment admission", () => {
+  const liveVariables = {
+    LANDO_GUIDE_E2E: "1",
+    LANDO_SCENARIO_E2E_BINARY: "/tmp/lando-live",
+    LANDO_TEST_PODMAN_SOCKET: "/tmp/podman-live.sock",
+    LANDO_TEST_DOCKER_SOCKET: "/tmp/docker-live.sock",
+    LANDO_TEST_WINDOWS_DOCKER_SOCKET: "//./pipe/docker_engine",
+  } as const;
+  const liveKeys = Object.keys(liveVariables);
+  const dump = `console.log(JSON.stringify(Object.fromEntries(${JSON.stringify(liveKeys)}.map((key) => [key, process.env[key] ?? null]))));`;
+  const run = (overrides: NodeJS.ProcessEnv) => {
+    const env = { ...process.env };
+    for (const key of [...liveKeys, "LANDO_TEST_LIVE", "LANDO_TEST_USE_REAL_ROOTS"]) delete env[key];
+    const child = Bun.spawnSync({
+      cmd: [
+        process.execPath,
+        "-e",
+        `await import(${JSON.stringify(preload)}); ${dump}
+const child = Bun.spawnSync({ cmd: [process.execPath, "-e", ${JSON.stringify(dump)}], env: { ...process.env }, stdout: "pipe" });
+process.stdout.write(child.stdout);`,
+      ],
+      cwd: repoRoot,
+      env: { ...env, ...overrides },
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    expect(child.exitCode, child.stderr.toString()).toBe(0);
+    const parsed = child.stdout
+      .toString()
+      .trim()
+      .split("\n")
+      .map((line): unknown => JSON.parse(line));
+    return { parsed, stderr: child.stderr.toString() };
+  };
+  const absent = Object.fromEntries(liveKeys.map((key) => [key, null]));
+
+  test("removes live provider opt-ins from the process and a child without the marker", () => {
+    const { parsed, stderr } = run(liveVariables);
+    expect(parsed).toEqual([absent, absent]);
+    const lines = stderr.trim().split("\n").filter(Boolean);
+    expect(lines).toHaveLength(1);
+    for (const key of liveKeys) expect(lines[0]).toContain(key);
+    expect(lines[0]).toContain("LANDO_TEST_LIVE=1");
+  });
+
+  test("keeps live provider opt-ins with the marker", () => {
+    const { parsed, stderr } = run({ ...liveVariables, LANDO_TEST_LIVE: "1" });
+    expect(parsed).toEqual([liveVariables, liveVariables]);
+    expect(stderr).not.toContain("ignored");
+  });
+});
+
 describe("test preload engine composition", () => {
   test("loads bundled plugins only when a test first reads the composition, keeping a value a test installed", () => {
     const roots = mkdtempSync(join(tmpdir(), "lando-test-composition-"));

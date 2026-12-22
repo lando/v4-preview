@@ -143,7 +143,7 @@ describe("static ServiceType", () => {
       "-c",
       expect.stringContaining("exec nginx -c /tmp/lando-nginx.conf -g 'daemon off;'"),
     ]);
-    expect(plan.healthcheck?.kind).toBe("command");
+    expect(plan.healthcheck?.kind).toBe("tcp");
     expect(plan.healthcheck).toEqual(tcpProbe(80, 10));
     expect(plan.extensions["lando-service-static"]).toEqual({ server: "nginx", webroot: "/app" });
   });
@@ -263,7 +263,7 @@ describe("static ServiceType", () => {
     expect(plan.endpoints).toEqual([
       { kind: "internal", port: 80, protocol: "http", name: "web", primary: true },
     ]);
-    expect(plan.healthcheck?.kind).toBe("command");
+    expect(plan.healthcheck?.kind).toBe("tcp");
     expect(plan.healthcheck).toEqual(tcpProbe(80, 10));
     expect(plan.extensions["lando-service-static"]).toEqual({ server: "caddy", webroot: "/app" });
   });

@@ -1,0 +1,19 @@
+name: process-user-sources
+primary: app
+services:
+  app:
+    type: php:8.3
+    via: cli
+    routes: []
+    command: ["sleep", "infinity"]
+  worker:
+    from: app
+    command: ["sleep", "infinity"]
+  scheduled:
+    type: php:8.3
+    via: cli
+    routes: []
+    schedule:
+      - name: tick
+        every: "@hourly"
+        run: "true"

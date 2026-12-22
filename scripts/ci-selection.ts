@@ -159,7 +159,7 @@ const affectsPlatformBuild = (path: string): boolean =>
   path === "engine/src/runtime/libc.ts" ||
   path === "engine/src/operations/plugin-scaffold.ts" ||
   path.startsWith("core/src/plugins/authoring-kit/") ||
-  /^core\/src\/cli\/templates\/(?:files|plan|plugin)\.ts$/u.test(path) ||
+  /^core\/src\/cli\/templates\/(?:files|pipeline|plan|plugin)\.ts$/u.test(path) ||
   /^managed-file\/src\/batch(?:-plan|-recovery)?\.ts$/u.test(path) ||
   path === "core/src/cli/command-specs/templates.ts" ||
   path === "templates/plugin/template.yml" ||

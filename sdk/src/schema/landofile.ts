@@ -969,7 +969,7 @@ const ServiceConfigWithExtensions = Schema.StructWithRest(
     }),
     from: Schema.optionalKey(ServiceName).annotate({
       description:
-        "Name of an ordinary service in this app to derive from. A derived service requires its own command and may override restart; other service settings belong on the parent.",
+        "Name of an ordinary service in this app to derive from. A derived service requires its own command and may override restart, stop_signal and stop_grace_period; other service settings belong on the parent.",
     }),
   }),
   [ExtensionRecord],

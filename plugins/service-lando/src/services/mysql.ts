@@ -128,14 +128,19 @@ const applyMysqlFeature = (ctx: ServiceFeatureContext): void => {
   // Official images get a launcher even with no server file and no extraArgs:
   // the socket flag is what makes the image client path exist when /etc/my.cnf
   // is unreadable. An authored server file stays the socket source.
+  // Without a server file, binary logging is off so the app user can create
+  // triggers and stored functions; a command-line flag would override the
+  // server file's own option-file settings, so it is omitted when one is set.
   if (!processOwned && (serverConfig || !custom)) {
     const pinPort = serverConfig || hasExtraArgs;
     const pinSocket = !custom && !serverConfig;
+    const disableBinaryLog = !serverConfig;
     ctx.setCommand(
       [
         mysqlFamilyToolNames("mysql", "server")[0],
         ...(pinPort ? [`--port=${port}`] : []),
         ...(pinSocket ? [`--socket=${MYSQL_CATALOG_SOCKET}`] : []),
+        ...(disableBinaryLog ? ["--skip-log-bin"] : []),
       ],
       custom ? undefined : MYSQL_FAMILY_EXTRA_ARGS,
     );

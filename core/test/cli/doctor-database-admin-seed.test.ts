@@ -48,7 +48,7 @@ const run = (
     databaseAdminSeedRootDoctor(redact, { host }).pipe(
       Effect.provideService(PathsService, pathsFor(userDataRoot)),
     ),
-  );
+  ).then(({ checks }) => checks);
 
 test.skipIf(process.platform === "win32" || temp.skipReason !== undefined)(
   "passes a data root with a proven private group and reports it in context",

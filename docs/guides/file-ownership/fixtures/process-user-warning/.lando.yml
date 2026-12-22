@@ -1,0 +1,7 @@
+name: process-user-warning
+primary: app
+services:
+  app:
+    type: php:8.3
+    via: cli
+    routes: []

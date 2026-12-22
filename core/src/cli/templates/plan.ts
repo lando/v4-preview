@@ -1,9 +1,7 @@
-import { join } from "node:path";
 import { landofileRuntimeInputs } from "@lando/engine/composition";
 import { buildTemplateEngineRegistry } from "@lando/landofile/template-render";
 import {
   type CompiledTemplateSource,
-  type TemplateManifestError,
   TemplateProjectReadError,
   type TemplateScopes,
   evaluate,
@@ -12,11 +10,13 @@ import {
   templateStepId,
 } from "@lando/scaffold/template";
 import { mapFailures } from "@lando/sdk/command-result";
+import { sha256Hex } from "@lando/sdk/digest";
+import type { TemplateManifestError } from "@lando/sdk/errors";
 import type { TemplateRenderContext } from "@lando/sdk/schema";
 import { type TemplateEngine, landoTemplateEngine } from "@lando/sdk/template";
 import { Effect, Predicate } from "effect";
 import { matchingSuffix } from "../../recipes/support-files";
-import { type Output, checkOutput, checkOutputPath, conflict, inventory, policy, readBytes } from "./files";
+import { type Output, checkOutput, checkOutputPath, conflict, policy, templateAssets } from "./files";
 import { TEMPLATE_LANDOFILE, planLandoPart, validateFinalLandoOutputs } from "./lando-part";
 import { mergeContent } from "./merges";
 import { type ResolvedTemplateApplication, enabled } from "./questions";
@@ -118,6 +118,12 @@ interface PlannedStep {
   readonly active: boolean;
 }
 
+export type TemplateSourceFileDigest = Readonly<
+  Pick<Effect.Success<ReturnType<typeof planFileOutput>>, "path" | "action">
+> & {
+  readonly digest: string;
+};
+
 export const planFiles = Effect.fn("Template.planFiles")(function* (
   root: ResolvedTemplateApplication,
   children: ReadonlyMap<string, ResolvedTemplateApplication>,
@@ -125,6 +131,8 @@ export const planFiles = Effect.fn("Template.planFiles")(function* (
 ) {
   const engines = buildTemplateEngineRegistry(landofileRuntimeInputs().templates.modules);
   const outputs = new Map<string, Output>();
+  const fileOutputs = new Set<string>();
+  const sourceFiles: TemplateSourceFileDigest[] = [];
   const steps: PlannedStep[] = [];
   const messages: string[] = [];
   const fragments: NonNullable<Effect.Success<ReturnType<typeof planLandoPart>>["fragment"]>[] = [];
@@ -169,7 +177,10 @@ export const planFiles = Effect.fn("Template.planFiles")(function* (
         planned: outputs,
         verifyOutput,
       });
-      for (const [path, output] of lando.outputs) outputs.set(path, output);
+      for (const [path, output] of lando.outputs) {
+        fileOutputs.delete(path);
+        outputs.set(path, output);
+      }
       messages.push(...lando.messages);
       if (lando.fragment !== undefined) fragments.push(lando.fragment);
       return;
@@ -181,15 +192,37 @@ export const planFiles = Effect.fn("Template.planFiles")(function* (
     const merges = template.source.merges.filter(
       (_, mergeIndex) => template.source.assignments[mergeIndex] === index,
     );
-    let paths: readonly string[];
-    if (assetOwner.kind === "local") {
-      paths = yield* inventory(assetOwner.root, directory, merges.length > 0);
-    } else {
-      const entries = assetOwner.directories.get(directory);
-      if (entries === undefined) return yield* Effect.fail(policy(directory));
-      paths = [...entries.keys()];
+    const assets = yield* templateAssets(assetOwner, directory, merges.length > 0);
+    if (assets.kind === "admitted") {
+      // Admitted files render with answers, mode, destination and template only.
+      const vars = {
+        answers: scopes.answers,
+        mode: scopes.mode,
+        destination: scopes.destination,
+        template: scopes.template,
+      };
+      for (const file of assets.files) {
+        if (outputs.has(file.path)) return yield* conflict(file.path);
+        yield* verifyOutput(writeRoot, file.path);
+        const bytes = yield* file.read;
+        sourceFiles.push({
+          path: file.path,
+          action: file.rendered ? "render" : "copy",
+          digest: sha256Hex(bytes),
+        });
+        const output = yield* planFileOutput(
+          file.path,
+          { path: file.path, bytes },
+          vars,
+          file.rendered ? landoTemplateEngine : undefined,
+          assets.renderError,
+        );
+        fileOutputs.add(file.path);
+        outputs.set(file.path, output);
+      }
+      return;
     }
-    for (const file of paths) {
+    for (const file of assets.paths) {
       const matches = stepRules.filter((rule) => rule.glob.match(file));
       const when = matches.findLast((rule) => rule.when !== undefined)?.when;
       const replace = matches.findLast((rule) => rule.replace !== undefined)?.replace;
@@ -220,14 +253,7 @@ export const planFiles = Effect.fn("Template.planFiles")(function* (
       if (previous && (!replace || previous.landoOrigin !== undefined))
         return yield* Effect.fail(conflict(path));
       yield* verifyOutput(writeRoot, path);
-      let bytes: Uint8Array;
-      if (assetOwner.kind === "local") {
-        bytes = yield* readBytes(join(assetOwner.root, directory, file));
-      } else {
-        const stored = assetOwner.directories.get(directory)?.get(file);
-        if (stored === undefined) return yield* Effect.fail(policy(file));
-        bytes = Buffer.from(stored, "base64");
-      }
+      const bytes = yield* assets.read(file);
       const { project, projectHelpers, ...vars } = scopes;
       const rendersWithProject = engine === landoTemplateEngine;
       const output = yield* planFileOutput(
@@ -238,6 +264,7 @@ export const planFiles = Effect.fn("Template.planFiles")(function* (
         (error) => manifestAt(location, error),
         rendersWithProject ? projectHelpers : undefined,
       );
+      fileOutputs.add(path);
       outputs.set(path, {
         ...output,
         replaced: previous !== undefined,
@@ -262,6 +289,7 @@ export const planFiles = Effect.fn("Template.planFiles")(function* (
         text,
         `${template.source.id}:${scopes.instance}`,
       );
+      fileOutputs.add(path);
       outputs.set(path, {
         path,
         content: new TextEncoder().encode(result),
@@ -320,6 +348,8 @@ export const planFiles = Effect.fn("Template.planFiles")(function* (
   }
   return {
     outputs: [...outputs.values()],
+    hasFileOutputs: fileOutputs.size > 0,
+    sourceFiles,
     steps,
     messages,
     fragments,

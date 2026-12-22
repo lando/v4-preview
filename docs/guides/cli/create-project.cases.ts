@@ -1,11 +1,12 @@
 import { expect } from "bun:test";
 import { chmod, mkdir, readFile, readdir, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import type { ScenarioContext } from "@lando/core/testing";
+import type { ScenarioCliProcess, ScenarioContext } from "@lando/core/testing";
 import { layer as eventLayer } from "@lando/engine/services/event-service";
 import { withTemplateRunJournal } from "@lando/engine/template-run/journal";
 import { makeLandoPaths } from "@lando/paths";
-import { sha256Hex } from "@lando/sdk/digest";
+import { canonicalJson, sha256Hex } from "@lando/sdk/digest";
+import { TemplateEvent } from "@lando/sdk/events";
 import { appIdentityKey } from "@lando/sdk/schema";
 import { PathsService } from "@lando/sdk/services";
 import { makeMintingCertificateAuthority } from "@lando/sdk/test";
@@ -13,6 +14,8 @@ import { layerAt } from "@lando/state-store";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect, Layer, Redacted, Schema } from "effect";
 import type { GuideCase } from "../../../scripts/guides/guide-case.ts";
+
+const gitTemplateSource = "# {{ answers.title }}\n";
 
 async function createGitTemplate(root: string): Promise<string> {
   const repo = join(root, "starter");
@@ -29,7 +32,7 @@ questions:
     message: Page title
 `,
   );
-  await writeFile(join(repo, "files", "README.md.tmpl"), "# {{ answers.title }}\n");
+  await writeFile(join(repo, "files", "README.md.tmpl"), gitTemplateSource);
   const env = {
     PATH: process.env.PATH,
     HOME: root,
@@ -70,6 +73,34 @@ type RegistryPlugin = {
   readonly entry?: string;
   readonly postinstall?: string;
 };
+
+/** Serve HTTPS from a CA the returned environment trusts, with every Lando root inside `testDir`. */
+const serveTrusted = Effect.fnUntraced(function* (
+  testDir: string,
+  fetch: (request: Request) => Response | Promise<Response>,
+) {
+  const leaf = yield* makeMintingCertificateAuthority().issueCert({ cn: "127.0.0.1", sans: ["127.0.0.1"] });
+  const caPath = join(testDir, "server-ca.pem");
+  yield* Effect.promise(() => writeFile(caPath, leaf.root.certificate));
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    tls: { cert: leaf.certificate, key: Redacted.value(leaf.privateKey) },
+    fetch,
+  });
+  yield* Effect.addFinalizer(() => Effect.sync(() => server.stop(true)));
+  const env = {
+    PATH: process.env.PATH,
+    TERM: "xterm",
+    LANDO_NO_OPENTUI_PROMPTS: "1",
+    LANDO_USER_CONF_ROOT: join(testDir, "conf"),
+    LANDO_USER_DATA_ROOT: join(testDir, "data"),
+    LANDO_USER_CACHE_ROOT: join(testDir, "cache"),
+    LANDO_SYSTEM_PLUGIN_ROOT: join(testDir, "system-plugins"),
+    LANDO_NETWORK_CA_CERTS: JSON.stringify([caPath]),
+  };
+  return { origin: server.url.origin, env };
+});
 
 const requiredPluginFixture = Effect.fnUntraced(function* (
   { testDir }: ScenarioContext,
@@ -117,48 +148,30 @@ steps:
       ),
     ),
   );
-  const leaf = yield* makeMintingCertificateAuthority().issueCert({ cn: "127.0.0.1", sans: ["127.0.0.1"] });
-  const caPath = join(testDir, "registry-ca.pem");
-  yield* Effect.promise(() => writeFile(caPath, leaf.root.certificate));
   const requests: string[] = [];
-  const server = Bun.serve({
-    hostname: "127.0.0.1",
-    port: 0,
-    tls: { cert: leaf.certificate, key: Redacted.value(leaf.privateKey) },
-    fetch: (request) => {
-      const url = new URL(request.url);
-      const path = decodeURIComponent(url.pathname);
-      requests.push(path);
-      const archive = path.endsWith(".tgz");
-      const pkg = packages.get(archive ? path.slice(0, -4) : path);
-      if (pkg === undefined) return new Response(null, { status: 404 });
-      if (archive) return new Response(pkg.archive);
-      return Response.json({
-        "dist-tags": { latest: pluginVersion },
-        versions: {
-          [pluginVersion]: { dist: { tarball: `${url.origin}${path}.tgz`, integrity: pkg.integrity } },
-        },
-      });
-    },
+  const { origin, env } = yield* serveTrusted(testDir, (request) => {
+    const url = new URL(request.url);
+    const path = decodeURIComponent(url.pathname);
+    requests.push(path);
+    const archive = path.endsWith(".tgz");
+    const pkg = packages.get(archive ? path.slice(0, -4) : path);
+    if (pkg === undefined) return new Response(null, { status: 404 });
+    if (archive) return new Response(pkg.archive);
+    return Response.json({
+      "dist-tags": { latest: pluginVersion },
+      versions: {
+        [pluginVersion]: { dist: { tarball: `${url.origin}${path}.tgz`, integrity: pkg.integrity } },
+      },
+    });
   });
-  yield* Effect.addFinalizer(() => Effect.sync(() => server.stop(true)));
-  const dataRoot = join(testDir, "data");
-  const env = {
-    PATH: process.env.PATH,
-    TERM: "xterm",
-    LANDO_NO_OPENTUI_PROMPTS: "1",
-    LANDO_USER_CONF_ROOT: join(testDir, "conf"),
-    LANDO_USER_DATA_ROOT: dataRoot,
-    LANDO_USER_CACHE_ROOT: join(testDir, "cache"),
-    LANDO_SYSTEM_PLUGIN_ROOT: join(testDir, "system-plugins"),
-    NPM_CONFIG_REGISTRY: server.url.href,
-    NPM_CONFIG_USERCONFIG: join(testDir, "absent.npmrc"),
-    LANDO_NETWORK_CA_CERTS: JSON.stringify([caPath]),
-  };
-  const pluginsRoot = join(dataRoot, "plugins");
+  const pluginsRoot = join(env.LANDO_USER_DATA_ROOT, "plugins");
   return {
     cwd: testDir,
-    env,
+    env: {
+      ...env,
+      NPM_CONFIG_REGISTRY: `${origin}/`,
+      NPM_CONFIG_USERCONFIG: join(testDir, "absent.npmrc"),
+    },
     requests,
     pluginsRoot,
     registry: join(pluginsRoot, "registry.json"),
@@ -170,8 +183,9 @@ const templateArgs = ["./starter", "destination"] as const;
 
 const createInTerminal = (
   { cwd, env }: { readonly cwd: string; readonly env: Readonly<Record<string, string | undefined>> },
-  answers: readonly ("y\r" | "\r")[],
+  answers: readonly string[],
   args: readonly string[] = ["create", ...templateArgs],
+  question = trustQuestion,
 ) =>
   Effect.promise(async () => {
     let output = "";
@@ -187,7 +201,7 @@ const createInTerminal = (
         rows: 30,
         data: (terminal, chunk) => {
           output += decoder.decode(chunk, { stream: true });
-          const count = Bun.stripANSI(output).split(trustQuestion).length - 1;
+          const count = Bun.stripANSI(output).split(question).length - 1;
           while (prompts < count) {
             terminal.write(answers[prompts] ?? "\r");
             prompts++;
@@ -206,6 +220,66 @@ const createInTerminal = (
       const text = Bun.stripANSI(output + decoder.decode());
       if (exit === "timeout") throw new Error(`Template CLI timed out (${args.join(" ")}):\n${text}`);
       return { exit, prompts, text };
+    } finally {
+      clearTimeout(deadline);
+      if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+      try {
+        await child.exited;
+      } finally {
+        child.terminal?.close();
+      }
+    }
+  });
+
+const createGitConsentInTerminal = (input: {
+  readonly cwd: string;
+  readonly env: Readonly<Record<string, string | undefined>>;
+  readonly locator: string;
+  readonly destination: string;
+  readonly choice: "1" | "2" | "3";
+}) =>
+  Effect.promise(async () => {
+    let output = "";
+    let answered = false;
+    const decoder = new TextDecoder();
+    const drained = Promise.withResolvers<void>();
+    const child = Bun.spawn({
+      cmd: [
+        process.execPath,
+        "--no-env-file",
+        lando,
+        "--renderer=plain",
+        "create",
+        input.locator,
+        input.destination,
+        "--answer",
+        "title=Welcome",
+      ],
+      cwd: input.cwd,
+      env: input.env,
+      terminal: {
+        cols: 40,
+        rows: 30,
+        data: (terminal, chunk) => {
+          output += decoder.decode(chunk, { stream: true });
+          if (!answered && Bun.stripANSI(output).includes("Approve and trust this revision")) {
+            answered = true;
+            terminal.write(`${input.choice}\r`);
+          }
+        },
+        exit: () => drained.resolve(),
+      },
+    });
+    const timedOut = Promise.withResolvers<"timeout">();
+    const deadline = setTimeout(() => timedOut.resolve("timeout"), 20_000);
+    try {
+      const exit = await Promise.race([
+        Promise.all([child.exited, drained.promise]).then(([code]) => code),
+        timedOut.promise,
+      ]);
+      const text = Bun.stripANSI(output + decoder.decode());
+      if (exit === "timeout") throw new Error(`Template consent timed out:\n${text}`);
+      return { exit, text };
     } finally {
       clearTimeout(deadline);
       if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
@@ -546,14 +620,13 @@ version: 1.0.0
         const { result: validation } = yield* invoke(0, "templates:validate", "missing", "--yes");
         expect(validation).toEqual(preview);
         expect(preview).toMatchObject({
+          status: "planned",
           mode: "new",
-          dryRun: true,
-          started: false,
           files: [{ path: "README.md", action: "render", digest: sha256Hex("new:0\n") }],
         });
         yield* expectMissing(join(root, "missing"));
 
-        expect((yield* invoke(1, "create", "occupied", "--yes")).error._tag).toBe("TemplateConflictError");
+        expect((yield* invoke(1, "create", "occupied", "--yes")).error._tag).toBe("TemplateTargetError");
         yield* Effect.promise(async () => {
           expect((await readdir(occupied)).sort()).toEqual([".lando.yml", "input.txt"]);
           expect(await readFile(join(occupied, "input.txt"), "utf8")).toBe("destination");
@@ -564,6 +637,115 @@ version: 1.0.0
         const { error } = yield* invoke(1, "templates:validate", "missing", "--yes");
         expect(error._tag).toBe("TemplateTargetError");
         yield* expectMissing(join(root, "missing"));
+      }),
+  },
+  {
+    tags: ["cli", "template"],
+    layer: "scenario",
+    platforms: ["linux", "darwin"],
+    id: "picker-offers-shadowed-index-template",
+    reason: "List and pick a reviewed template whose name a bundled template already uses.",
+    run: ({ testDir }) =>
+      Effect.gen(function* () {
+        const requests: string[] = [];
+        const { origin, env } = yield* serveTrusted(testDir, (request) => {
+          const { pathname, origin } = new URL(request.url);
+          requests.push(pathname);
+          if (pathname !== "/index.json") return new Response(null, { status: 404 });
+          const locator = { kind: "git", url: `${origin}/reviewed.git`, commit: "a".repeat(40) };
+          return Response.json({
+            schemaVersion: 1,
+            entries: [
+              {
+                name: "hugo",
+                kind: "template",
+                summary: "Reviewed Hugo site",
+                locator,
+                runnableDigest: "b".repeat(64),
+              },
+            ],
+          });
+        });
+        const indexUrl = `--index-url=${origin}/index.json`;
+        const terminal = { cwd: testDir, env };
+
+        const list = yield* createInTerminal(terminal, [], ["templates", indexUrl, "--format=json"]);
+        expect(list.exit, list.text).toBe(0);
+        expect(JSON.parse(list.text).result.shadowed).toEqual([
+          { id: "index:hugo", title: "Reviewed Hugo site", shadowedBy: "hugo" },
+        ]);
+        expect(requests).toEqual(["/index.json"]);
+
+        const picked = yield* createInTerminal(
+          terminal,
+          ["index:hugo\r"],
+          ["create", indexUrl],
+          "(value or index): ",
+        );
+        expect(picked.text).toMatch(/^ +\d+\) Hugo site \(hugo\)\r?$/mu);
+        expect(picked.text).toMatch(/^ +\d+\) index:hugo \(Reviewed Hugo site\)\r?$/mu);
+        // The fixture serves no repository, so only a pick of the reviewed source fails here.
+        expect(picked.exit, picked.text).toBe(1);
+        expect(picked.text).toMatch(/^code: TemplateSourceError\r?$/mu);
+        expect(requests.some((path) => path.startsWith("/reviewed.git/"))).toBe(true);
+      }),
+  },
+  {
+    id: "template-acquisition-events",
+    reason:
+      "Describe observes only the outer acquisition, including when a local template inherits a bundled one.",
+    tags: ["cli", "template"],
+    layer: "scenario",
+    run: (context) =>
+      Effect.gen(function* () {
+        const root = context.testDir;
+        yield* Effect.promise(async () => {
+          await mkdir(join(root, "local"));
+          await mkdir(join(root, "malformed"));
+          await writeFile(
+            join(root, "local", "template.yml"),
+            "id: local-module\ntitle: Local module\ndescription: Fixture module.\nversion: 1.0.0\nextends: drupal-module\n",
+          );
+          await writeFile(join(root, "malformed", "template.yml"), "id: [");
+        });
+
+        for (const fixture of [
+          { ref: "drupal-module", kind: "bundled", id: "drupal-module" },
+          { ref: "./local", kind: "local", id: "local-module" },
+          { ref: "./malformed", kind: "local", id: undefined },
+        ]) {
+          const run = yield* context.runCli([
+            "lando",
+            "create",
+            fixture.ref,
+            "destination",
+            "--describe",
+            "--format=json",
+          ]);
+          expect(run.exitCode, run.stdout + run.stderr).toBe(fixture.id === undefined ? 1 : 0);
+          const response = JSON.parse(run.stdout);
+          if (fixture.id === undefined) {
+            expect(response.error._tag).toBe("TemplateManifestError");
+          } else {
+            expect(response.result).toMatchObject({
+              source: { kind: fixture.kind },
+              template: { id: fixture.id },
+            });
+          }
+
+          const events = run.events.filter((event) => "scope" in event && event.scope === "template");
+          expect(events.map(({ timestamp: _timestamp, ...event }) => event)).toEqual([
+            { _tag: "pre-template-acquire", scope: "template", sourceKind: fixture.kind },
+            {
+              _tag: "post-template-acquire",
+              scope: "template",
+              sourceKind: fixture.kind,
+              outcome: fixture.id === undefined ? "failure" : "success",
+            },
+          ]);
+          expect(Schema.is(Schema.Tuple([TemplateEvent, TemplateEvent]))(events)).toBe(true);
+          yield* expectMissing(join(root, "destination"));
+        }
       }),
   },
   {
@@ -590,9 +772,8 @@ version: 1.0.0
         const flags = ["--project=News", "--answer", "module.project=site_news"];
         const { result: plan } = yield* create(0, ...flags, "--dry-run");
         expect(plan).toMatchObject({
+          status: "planned",
           destination,
-          dryRun: true,
-          started: false,
           answers,
           messages: ["Site News"],
           steps: [
@@ -623,10 +804,13 @@ version: 1.0.0
         yield* expectMissing(destination);
 
         const { result: applied } = yield* create(0, "--answers", "answers.json");
+        const { approval: _approval, ...planned } = plan;
         expect(applied).toEqual({
-          ...plan,
-          dryRun: false,
+          ...planned,
+          status: "created",
           steps: plan.steps.map((step: { id: string; kind: string }) => ({ ...step, status: "completed" })),
+          consent: "exempt",
+          started: false,
         });
         const files = [
           ["README.md", "# News\n"],
@@ -637,6 +821,8 @@ version: 1.0.0
             path,
             action: "render",
             digest: sha256Hex(text),
+            byteLength: new TextEncoder().encode(text).byteLength,
+            mode: "0644",
             replaced: false,
           })),
         );
@@ -703,6 +889,266 @@ version: 1.0.0
           const { error } = yield* invoke(1, "create", "--describe");
           expect(error._tag).toBe("TemplateManifestError");
         }
+      }),
+  },
+  {
+    id: "validate-runs-checks-preview-does-not",
+    reason: "templates:validate evaluates declared checks while create --dry-run stops before them.",
+    tags: ["cli", "template"],
+    layer: "scenario",
+    timeout: 60_000,
+    run: (context) =>
+      Effect.gen(function* () {
+        const manifest = `id: starter
+title: Starter
+description: Checked template
+version: 1.0.0
+checks:
+  - assert: '{{ false }}'
+    message: Choose valid answers.
+`;
+        const { root, invoke } = yield* prepareStarter(context, manifest, {});
+        yield* Effect.promise(() => writeFile(join(root, "starter", "files", "README.md.tmpl"), "Static\n"));
+        const { error } = yield* invoke(1, "templates:validate", "missing", "--yes");
+        expect(error).toMatchObject({
+          _tag: "TemplateRequirementError",
+          message: "Choose valid answers.",
+        });
+        const { result } = yield* invoke(0, "create", "missing", "--dry-run", "--yes");
+        expect(result.files).toContainEqual(expect.objectContaining({ path: "README.md" }));
+        yield* expectMissing(join(root, "missing"));
+      }),
+  },
+  {
+    id: "template-detect-and-declared-conflicts",
+    reason: "A detected requirement is skipped, and a declared conflict refuses before writing.",
+    tags: ["cli", "template"],
+    layer: "scenario",
+    timeout: 60_000,
+    run: (context) =>
+      Effect.gen(function* () {
+        const header = `id: starter
+title: Starter
+description: Build on a base
+version: 1.0.0
+`;
+        const { root, setManifest, invoke } = yield* prepareStarter(
+          context,
+          `${header}requires:\n  templates:\n    - ./base\n`,
+          {},
+        );
+        const base = join(root, "starter", "base");
+        const setDetect = (detect: string) =>
+          Effect.promise(() =>
+            writeFile(
+              join(base, "template.yml"),
+              `id: base\ntitle: Base\ndescription: Add package.json\nversion: 1.0.0\ndetect: '${detect}'\n`,
+            ),
+          );
+        yield* Effect.promise(async () => {
+          await writeFile(join(root, "starter", "files", "README.md.tmpl"), "Static\n");
+          await mkdir(join(base, "files"), { recursive: true });
+          await writeFile(join(base, "files", "package.json"), '{"name":"base"}\n');
+        });
+        const preview = (exit: number, command = "create") =>
+          invoke(exit, command, "site", ...(command === "create" ? ["--dry-run"] : []), "--yes");
+        const files = (result: { files: readonly { path: string }[] }) =>
+          result.files.map(({ path }) => path);
+
+        // A new destination has no package.json, so the base is applied first.
+        yield* setDetect('{{ fs.exists("package.json") }}');
+        const { result: applied } = yield* preview(0);
+        expect(applied.steps).toContainEqual(expect.objectContaining({ id: "require-1", status: "planned" }));
+        expect(files(applied)).toEqual(["package.json", "README.md"]);
+        // A requirement whose detect is true counts as present and is skipped.
+        yield* setDetect("{{ true }}");
+        const { result: detected } = yield* preview(0);
+        expect(detected.steps).toContainEqual(
+          expect.objectContaining({ id: "require-1", status: "skipped" }),
+        );
+        expect(files(detected)).toEqual(["README.md"]);
+
+        // A declared conflict refuses when its detect is true, in every operation.
+        yield* setManifest(`${header}conflicts:\n  - ./base\n`);
+        for (const command of ["create", "templates:validate"]) {
+          const { error } = yield* preview(1, command);
+          expect(error).toMatchObject({
+            _tag: "TemplateRequirementError",
+            message: "Template starter conflicts with ./base.",
+          });
+        }
+        expect((yield* invoke(1, "create", "site", "--yes")).error._tag).toBe("TemplateRequirementError");
+        yield* expectMissing(join(root, "site"));
+        // Neither selected nor detected: no conflict.
+        yield* setDetect('{{ fs.exists("package.json") }}');
+        const { result: clear } = yield* preview(0, "templates:validate");
+        expect(files(clear)).toEqual(["README.md"]);
+        yield* expectMissing(join(root, "site"));
+      }),
+  },
+  {
+    id: "template-input-admission",
+    reason:
+      "Refuse bad input before acquisition, never prompt for machine output, and leave --answers unread for --describe.",
+    tags: ["cli", "template"],
+    layer: "scenario",
+    timeout: 60_000,
+    run: (context) =>
+      Effect.gen(function* () {
+        const manifest = `id: starter
+title: Starter
+description: One required question
+version: 1.0.0
+questions:
+  - name: title
+    type: text
+    message: Page title
+`;
+        const { root, invoke } = yield* prepareStarter(context, manifest, {});
+        const site = join(root, "site");
+
+        const missingRepository = Bun.pathToFileURL(join(root, "no-repository")).href;
+        const duplicate = yield* context.runCli([
+          "lando",
+          "create",
+          `${missingRepository}@${"0".repeat(40)}`,
+          "site",
+          "--answer",
+          "title=One",
+          "--answer",
+          "title=Two",
+          "--format=json",
+        ]);
+        expect(duplicate.exitCode, duplicate.stdout).toBe(2);
+        expect(JSON.parse(duplicate.stdout).error).toMatchObject({
+          _tag: "CommandInputValidationError",
+          target: "apps:create",
+          field: "answer",
+        });
+        const { error: validateDuplicate } = yield* invoke(
+          2,
+          "templates:validate",
+          "site",
+          "--answer",
+          "title=One",
+          "--answer",
+          "title=Two",
+        );
+        expect(validateDuplicate).toMatchObject({
+          _tag: "CommandInputValidationError",
+          target: "meta:templates:validate",
+          field: "answer",
+        });
+
+        const yaml = yield* context.runCli(["lando", "create", "./starter", "site", "--format=yaml"]);
+        expect(yaml.exitCode, yaml.stdout).toBe(1);
+        expect(Bun.YAML.parse(yaml.stdout)).toMatchObject({
+          ok: false,
+          error: { _tag: "InteractionRequiredError", promptName: "title" },
+        });
+        const conflicting = yield* invoke(1, "create", "site", "--interactive", "--no-interactive");
+        expect(conflicting.error).toMatchObject({ _tag: "InteractionRequiredError", promptName: "title" });
+
+        const { error: extraDestination } = yield* invoke(1, "templates:validate", "one", "two");
+        expect(extraDestination).toMatchObject({
+          message: "Expected only one destination.",
+          commandId: "meta:templates:validate",
+        });
+        const { error: describedExtra } = yield* invoke(1, "create", "one", "two", "--describe");
+        expect(describedExtra).toMatchObject({
+          message: "Expected only one destination.",
+          commandId: "apps:create",
+        });
+
+        const { result: described } = yield* invoke(0, "create", "--describe");
+        expect(described).toMatchObject({ status: "described", template: { id: "starter" } });
+        yield* Effect.promise(() => writeFile(join(root, "unreadable.json"), "{", { mode: 0o000 }));
+        for (const file of ["missing.json", "unreadable.json"]) {
+          const { result } = yield* invoke(0, "create", "--describe", "--answers", file);
+          expect(result).toEqual(described);
+        }
+        yield* expectMissing(site, join(root, "one"), join(root, "two"));
+      }),
+  },
+  {
+    id: "template-default-destination",
+    reason: "Without a destination, every source creates a folder named by --name or the template ID.",
+    tags: ["cli", "template"],
+    layer: "scenario",
+    timeout: 60_000,
+    run: (context) =>
+      Effect.gen(function* () {
+        const manifest = `id: site-starter
+title: Site starter
+description: Default destination
+version: 1.0.0
+`;
+        const { root, invoke } = yield* prepareStarter(context, manifest, {});
+        yield* Effect.promise(() => writeFile(join(root, "starter", "files", "README.md.tmpl"), "Static\n"));
+        // `host` holds the scenario's Lando data roots, which a run may create.
+        const entries = () =>
+          Effect.promise(async () => (await readdir(root)).filter((entry) => entry !== "host").sort());
+        const before = yield* entries();
+
+        const { result: local } = yield* invoke(0, "create", "--yes");
+        expect(local).toMatchObject({ status: "created", destination: join(root, "site-starter") });
+        expect(yield* entries()).toEqual([...before, "site-starter"].sort());
+        expect(yield* Effect.promise(() => readFile(join(root, "site-starter", "README.md"), "utf8"))).toBe(
+          "Static\n",
+        );
+
+        const bundled = yield* context.runCli(["lando", "create", "drupal-module", "--yes", "--format=json"]);
+        expect(bundled.exitCode, bundled.stdout).toBe(0);
+        expect(JSON.parse(bundled.stdout).result).toMatchObject({
+          status: "created",
+          source: { kind: "bundled" },
+          destination: join(root, "drupal-module"),
+        });
+        expect(yield* entries()).toEqual([...before, "drupal-module", "site-starter"].sort());
+
+        const { result: named } = yield* invoke(0, "create", "--name", "named", "--yes");
+        expect(named).toMatchObject({ destination: join(root, "named"), instance: "named" });
+
+        const { error: here } = yield* invoke(1, "create", ".", "--yes");
+        expect(here).toMatchObject({ _tag: "TemplateTargetError", destination: root });
+        expect(yield* entries()).toEqual([...before, "drupal-module", "named", "site-starter"].sort());
+      }),
+  },
+  {
+    id: "template-questions-keep-declared-choices",
+    reason: "A template question accepts every declared choice, whatever earlier questions answered.",
+    tags: ["cli", "template"],
+    layer: "scenario",
+    timeout: 60_000,
+    run: (context) =>
+      Effect.gen(function* () {
+        const manifest = `id: starter
+title: Starter
+description: PHP and Composer choices
+version: 1.0.0
+questions:
+  - name: php
+    type: select
+    message: PHP version
+    choices: ['8.4', '8.5']
+  - name: composer
+    type: select
+    message: Composer version
+    choices: ['2', '2.7.7']
+`;
+        const { root, invoke } = yield* prepareStarter(context, manifest, {});
+        yield* Effect.promise(() => writeFile(join(root, "starter", "files", "README.md.tmpl"), "Static\n"));
+        const { result } = yield* invoke(
+          0,
+          "create",
+          "site",
+          "--answer",
+          "php=8.5",
+          "--answer",
+          "composer=2.7.7",
+          "--dry-run",
+        );
+        expect(result.answers).toEqual({ php: "8.5", composer: "2.7.7" });
       }),
   },
   {
@@ -842,10 +1288,13 @@ version: 1.0.0
 
         yield* setManifest(mappedManifest);
         const { result: applied } = yield* create(0, "--project=News Site");
+        const { approval: _approval, ...planned } = plan;
         expect(applied).toEqual({
-          ...plan,
-          dryRun: false,
+          ...planned,
+          status: "created",
           steps: plan.steps.map((step: { id: string }) => ({ ...step, status: "completed" })),
+          consent: "exempt",
+          started: false,
         });
         expect(yield* Effect.promise(() => readFile(join(destination, "README.md"), "utf8"))).toBe(
           "# News Site\n",
@@ -1028,6 +1477,45 @@ version: 1.0.0
       }),
   },
   {
+    id: "git-template-refusal-keeps-answers-private",
+    reason: "A consent refusal never repeats answers, the answers file, or its path.",
+    tags: ["cli", "template", "git"],
+    layer: "scenario",
+    timeout: 60_000,
+    run: (context) =>
+      Effect.gen(function* () {
+        const root = yield* Effect.promise(() => realpath(context.testDir));
+        const locator = yield* Effect.promise(() => createGitTemplate(root));
+        const sentinels = ["file-sentinel-7f3c", "flag-sentinel-91ab", "path-sentinel-c42e"];
+        const answersFile = `answers-${sentinels[2]}.json`;
+        yield* Effect.promise(() =>
+          writeFile(join(root, answersFile), JSON.stringify({ title: sentinels[0] })),
+        );
+        for (const format of [["--format=json"], []]) {
+          const refused = yield* context.runCli([
+            "lando",
+            "create",
+            locator,
+            "site",
+            "--answers",
+            answersFile,
+            "--answer",
+            `title=${sentinels[1]}`,
+            "--no-interactive",
+            ...format,
+          ]);
+          expect(refused.exitCode, refused.stdout + refused.stderr).toBe(1);
+          if (format.length > 0)
+            expect(JSON.parse(refused.stdout).error).toMatchObject({
+              _tag: "TemplateConsentRequiredError",
+              reason: "consent-required",
+            });
+          for (const sentinel of sentinels) expect(refused.stdout + refused.stderr).not.toContain(sentinel);
+        }
+        yield* expectMissing(join(root, "site"));
+      }),
+  },
+  {
     id: "git-template-saved-approval",
     reason:
       "Save, list, replay, scope-check, repair, fail-closed, MCP-refuse, and revoke Git template approval through the CLI.",
@@ -1073,7 +1561,7 @@ version: 1.0.0
         expect(oneTime.result).toMatchObject({ status: "created", consent: "yes" });
         expect((yield* invoke(0, ["templates:trust"])).result.receipts).toEqual([]);
 
-        // --trust saves a receipt scoped to the exact source revision, runnable digest, destination, and file plan.
+        // --trust saves a receipt for the exact source revision and its admitted raw files.
         const trusted = yield* invoke(0, [
           "create",
           locator,
@@ -1091,18 +1579,37 @@ version: 1.0.0
         expect(receipt.runnableDigest).toMatch(/^[a-f0-9]{64}$/u);
         expect(receipt).toEqual({
           id: receipt.id,
+          kind: "files-only-source",
+          provenance: "git",
           locator: repoUrl,
           revision: commit,
-          destination: join(root, "saved-site"),
           runnableDigest: receipt.runnableDigest,
+          sourceFilesDigest: receipt.sourceFilesDigest,
+          mode: "new",
         });
+        expect(receipt.sourceFilesDigest).toBe(
+          sha256Hex(
+            canonicalJson([
+              "lando-template-source-files",
+              1,
+              [
+                {
+                  path: "README.md",
+                  action: "render",
+                  digest: sha256Hex(gitTemplateSource),
+                },
+              ],
+            ]),
+          ),
+        );
 
-        // Human output prints the receipt ID, source, and destination.
+        // Human output prints the receipt ID, source, and destination-independent scope.
         const humanList = yield* context.runCli(["lando", "templates:trust"]);
         expect(humanList.exitCode, humanList.stderr).toBe(0);
         expect(humanList.stdout).toContain(receipt.id);
         expect(humanList.stdout).toContain(`${repoUrl}@${commit}`);
-        expect(humanList.stdout).toContain(join(root, "saved-site"));
+        expect(humanList.stdout).toContain("new projects, any destination");
+        expect(humanList.stdout).not.toContain(join(root, "saved-site"));
 
         // Invalid --revoke inputs and conflicting --revoke/--revoke-all fail validation without touching receipts.
         expect((yield* invoke(2, ["templates:trust", "--revoke", ""])).error._tag).toBe(
@@ -1119,7 +1626,7 @@ version: 1.0.0
         ).toBe("CommandInputValidationError");
         expect((yield* invoke(0, ["templates:trust"])).result.receipts).toEqual([receipt]);
 
-        // MCP refuses explicit --allow for meta:templates:trust and omits both apps:create and meta:templates:trust over stdio.
+        // MCP refuses explicit --allow for meta:templates:trust and keeps apps:create, describe, and trust out of the default catalog.
         const mcpRefused = yield* invoke(1, ["mcp", "--list", "--allow", "meta:templates:trust"]);
         expect(mcpRefused.error._tag).toBe("McpToolInputError");
         yield* Effect.promise(() => rm(join(root, "saved-site"), { recursive: true }));
@@ -1150,6 +1657,8 @@ version: 1.0.0
           }),
         )(discovery).result.tools.map(({ name }) => name);
         expect(toolNames).toContain("meta:templates:list");
+        expect(toolNames).toContain("meta:templates:validate");
+        expect(toolNames).not.toContain("meta:templates:describe");
         expect(toolNames).not.toContain("apps:create");
         expect(toolNames).not.toContain("meta:templates:trust");
         let nextId = 3;
@@ -1230,39 +1739,28 @@ version: 1.0.0
         ]);
         expect(yesWithReceipt.result).toMatchObject({ status: "created", consent: "yes" });
 
-        // A different destination, file plan, or source revision is refused.
-        const otherDest = yield* invoke(1, [
+        // Saved source trust covers any new destination and changed answers.
+        yield* Effect.promise(() => rm(join(root, "saved-site"), { recursive: true }));
+        const otherDest = yield* invoke(0, [
           "create",
           locator,
           "other-site",
           "--answer",
-          "title=Saved",
-          "--no-interactive",
-        ]);
-        expect(otherDest.error).toMatchObject({
-          _tag: "TemplateConsentRequiredError",
-          reason: "consent-required",
-        });
-        expect(otherDest.error.remediation).toContain(`lando create ${locator} other-site --dry-run`);
-        yield* Effect.promise(() => rm(join(root, "saved-site"), { recursive: true }));
-        const otherPlan = yield* invoke(1, [
-          "create",
-          locator,
-          "saved-site",
-          "--answer",
           "title=Changed",
           "--no-interactive",
         ]);
-        expect(otherPlan.error).toMatchObject({
-          _tag: "TemplateConsentRequiredError",
-          reason: "consent-required",
-        });
+        expect(otherDest.result).toMatchObject({ status: "created", consent: "stored" });
+        expect(yield* Effect.promise(() => readFile(join(root, "other-site", "README.md"), "utf8"))).toBe(
+          "# Changed\n",
+        );
+
+        // A different source revision is refused.
         git("commit", "--allow-empty", "-qm", "Second revision");
         const nextCommit = git("rev-parse", "HEAD");
         const otherRevision = yield* invoke(1, [
           "create",
           `${repoUrl}@${nextCommit}`,
-          "saved-site",
+          "revision-site",
           "--answer",
           "title=Saved",
           "--no-interactive",
@@ -1271,6 +1769,7 @@ version: 1.0.0
           _tag: "TemplateConsentRequiredError",
           reason: "consent-required",
         });
+        yield* expectMissing(join(root, "revision-site"));
 
         // Revoking by unique hex prefix removes the receipt and blocks replay.
         const prefix = receipt.id.slice(0, 12);
@@ -1301,9 +1800,11 @@ version: 1.0.0
           "--trust",
           "--no-interactive",
         ]);
+        git("commit", "--allow-empty", "-qm", "Bulk revision");
+        const bulkCommit = git("rev-parse", "HEAD");
         yield* invoke(0, [
           "create",
-          locator,
+          `${repoUrl}@${bulkCommit}`,
           "bulk-two",
           "--answer",
           "title=Two",
@@ -1322,7 +1823,7 @@ version: 1.0.0
           revokedCount: 0,
         });
 
-        // Dedicated conf root verifies drifted runnableDigest refusal/repair and fail-closed store errors vs --yes.
+        // Dedicated conf root verifies drifted source digest refusal/repair and fail-closed store errors vs --yes.
         const confRoot = join(root, "conf-isolated");
         const isolated = { LANDO_USER_CONF_ROOT: confRoot };
         const receiptFile = join(confRoot, "template-consents.json");
@@ -1334,7 +1835,7 @@ version: 1.0.0
         const savedText = yield* Effect.promise(() => readFile(receiptFile, "utf8"));
         const savedEnvelope = JSON.parse(savedText);
         const drifted = structuredClone(savedEnvelope);
-        drifted.data[0].runnableDigest = "0".repeat(64);
+        drifted.data[0].sourceFilesDigest = "0".repeat(64);
         yield* Effect.promise(async () => {
           await rm(join(root, "isolated-site"), { recursive: true });
           await writeFile(receiptFile, JSON.stringify(drifted));
@@ -1409,6 +1910,611 @@ version: 1.0.0
           expect(oneTimeBypass.result.consent).toBe("yes");
           expect(yield* Effect.promise(() => readFile(receiptFile, "utf8"))).toBe(text);
         }
+
+        // A v1 receipt file is discarded without modifying it, and the next grant rewrites v2.
+        const legacy = JSON.stringify({ ...savedEnvelope, version: 1 });
+        yield* Effect.promise(() => writeFile(receiptFile, legacy));
+        expect((yield* invoke(0, ["templates:trust"], isolated)).result.receipts).toEqual([]);
+        expect((yield* invoke(0, ["templates:trust", "--revoke-all"], isolated)).result).toEqual({
+          receipts: [],
+          revoked: false,
+          revokedCount: 0,
+        });
+        yield* Effect.promise(() => rm(join(root, "isolated-site"), { recursive: true }));
+        const legacyRefused = yield* invoke(
+          1,
+          ["create", locator, "isolated-site", "--answer", "title=Saved", "--no-interactive"],
+          isolated,
+        );
+        expect(legacyRefused.error).toMatchObject({
+          _tag: "TemplateConsentRequiredError",
+          reason: "consent-required",
+        });
+        expect(yield* Effect.promise(() => readFile(receiptFile, "utf8"))).toBe(legacy);
+        const legacyTrusted = yield* invoke(
+          0,
+          ["create", locator, "isolated-site", "--answer", "title=Saved", "--trust", "--no-interactive"],
+          isolated,
+        );
+        expect(legacyTrusted.result.consent).toBe("trust");
+        expect(JSON.parse(yield* Effect.promise(() => readFile(receiptFile, "utf8"))).version).toBe(2);
+      }),
+  },
+  {
+    id: "git-template-plan-approval",
+    reason:
+      "Apply a reviewed Git template plan with --approve, prove the digest survives machine and human output, and refuse stale, conflicting, and receipt-backed runs.",
+    tags: ["cli", "template", "git"],
+    layer: "scenario",
+    timeout: 180_000,
+    run: (context) =>
+      Effect.gen(function* () {
+        const root = yield* Effect.promise(() => realpath(context.testDir));
+        const repoUrl = yield* Effect.promise(() => createGitTemplate(root));
+        const repo = join(root, "starter");
+        const git = (...args: string[]) => {
+          const result = Bun.spawnSync(["git", ...args], {
+            cwd: repo,
+            env: {
+              PATH: process.env.PATH,
+              HOME: root,
+              GIT_CONFIG_NOSYSTEM: "1",
+              GIT_CONFIG_GLOBAL: join(root, "gitconfig"),
+              GIT_TERMINAL_PROMPT: "0",
+              GIT_AUTHOR_NAME: "Fixture",
+              GIT_AUTHOR_EMAIL: "fixture@example.test",
+              GIT_COMMITTER_NAME: "Fixture",
+              GIT_COMMITTER_EMAIL: "fixture@example.test",
+            },
+            timeout: 5_000,
+          });
+          expect(result.exitCode, result.stderr.toString()).toBe(0);
+          return result.stdout.toString().trim();
+        };
+        const locator = `${repoUrl}@main`;
+        const confRoot = join(root, "conf");
+        const isolated = { LANDO_USER_CONF_ROOT: confRoot };
+        const receiptFile = join(confRoot, "template-consents.json");
+        const run = (args: readonly string[], env?: Readonly<Record<string, string>>) =>
+          context.runCli(["lando", ...args], env === undefined ? undefined : { env });
+        const invoke = (exit: number, args: readonly string[], env?: Readonly<Record<string, string>>) =>
+          run([...args, "--format=json"], env).pipe(
+            Effect.map(({ exitCode, stdout, stderr }) => {
+              expect(exitCode, stdout + stderr).toBe(exit);
+              return { body: JSON.parse(stdout), stdout };
+            }),
+          );
+
+        // A Git dry-run reports a plan digest in JSON and YAML that is not redacted.
+        const preview = yield* invoke(
+          0,
+          ["create", locator, "plan-a", "--answer", "title=Welcome", "--dry-run"],
+          isolated,
+        );
+        expect(preview.body.result).toMatchObject({
+          status: "planned",
+          approval: { requirement: "consent", trustReasons: [], items: [{ kind: "files" }] },
+        });
+        const digest = preview.body.result.approval.planDigest;
+        expect(digest).toMatch(/^v1:[a-f0-9]{64}$/u);
+        expect(preview.stdout).not.toContain("[redacted]");
+        const yaml = yield* run(
+          ["create", locator, "plan-a", "--answer", "title=Welcome", "--dry-run", "--format=yaml"],
+          isolated,
+        );
+        expect(yaml.exitCode, yaml.stdout + yaml.stderr).toBe(0);
+        expect(yaml.stdout).toContain(`planDigest: ${digest}`);
+        expect(yaml.stdout).not.toContain("[redacted]");
+
+        // The exact digest applies the plan without saving a receipt.
+        const applied = yield* invoke(
+          0,
+          ["create", locator, "plan-a", "--answer", "title=Welcome", "--approve", digest],
+          isolated,
+        );
+        expect(applied.body.result).toMatchObject({ status: "created", consent: "approved" });
+        expect(yield* Effect.promise(() => readFile(join(root, "plan-a", "README.md"), "utf8"))).toBe(
+          "# Welcome\n",
+        );
+        expect((yield* invoke(0, ["templates:trust"], isolated)).body.result.receipts).toEqual([]);
+        yield* expectMissing(receiptFile);
+
+        // A local template issues no plan digest; an approve question name has no own flag.
+        yield* Effect.promise(async () => {
+          await mkdir(join(root, "local", "files"), { recursive: true });
+          await writeFile(
+            join(root, "local", "template.yml"),
+            [
+              "id: local",
+              "title: Local",
+              "description: Local template",
+              "version: 1.0.0",
+              "questions:",
+              "  - name: approve",
+              "    type: text",
+              "    message: Approve label",
+              "    default: yes",
+              "  - name: other",
+              "    type: text",
+              "    message: Other label",
+              "    flag: approve",
+              "    default: other",
+              "",
+            ].join("\n"),
+          );
+          await writeFile(
+            join(root, "local", "files", "README.md.tmpl"),
+            "{{ answers.approve }} {{ answers.other }}\n",
+          );
+        });
+        const localDescribe = yield* invoke(0, ["templates:describe", "./local"], isolated);
+        expect(localDescribe.body.result.questions).toHaveLength(2);
+        for (const question of localDescribe.body.result.questions)
+          expect(question).not.toHaveProperty("flag");
+        const localPreview = yield* invoke(
+          0,
+          [
+            "create",
+            "./local",
+            "local-site",
+            "--answer",
+            "approve=Yes",
+            "--answer",
+            "other=Other",
+            "--dry-run",
+          ],
+          isolated,
+        );
+        expect(localPreview.body.result.approval).toEqual({
+          requirement: "exempt",
+          trustReasons: [],
+          items: [],
+        });
+        expect(localPreview.body.result.approval).not.toHaveProperty("planDigest");
+        const localApprove = yield* invoke(
+          1,
+          [
+            "create",
+            "./local",
+            "local-approved",
+            "--answer",
+            "approve=Yes",
+            "--answer",
+            "other=Other",
+            "--approve",
+            `v1:${"0".repeat(64)}`,
+          ],
+          isolated,
+        );
+        expect(localApprove.body.error).toMatchObject({
+          _tag: "TemplateConsentRequiredError",
+          reason: "approve-not-needed",
+        });
+        yield* expectMissing(join(root, "local-approved"));
+
+        // Malformed digests and conflicting flags fail input validation before acquisition.
+        const malformed = yield* invoke(
+          2,
+          ["create", locator, "bad-digest", "--approve", "not-a-digest"],
+          isolated,
+        );
+        expect(malformed.body.error).toMatchObject({
+          _tag: "CommandInputValidationError",
+          field: "approve",
+          reason: "invalid",
+        });
+        for (const flags of [
+          ["--trust"],
+          ["--describe"],
+          ["--dry-run"],
+          ["--inspect-checkpoint"],
+          ["--capture-export-checkpoint"],
+          ["--checkpoint-for-export"],
+          ["--export-checkpoint", "copy"],
+          ["--approve-export-file", "README.md"],
+          ["--approve-export-empty-directory", "empty"],
+        ]) {
+          const conflict = yield* invoke(
+            2,
+            ["create", locator, "conflict", ...flags, "--approve", `v1:${"0".repeat(64)}`],
+            isolated,
+          );
+          expect(conflict.body.error).toMatchObject({
+            _tag: "CommandInputValidationError",
+            field: "approve",
+            reason: "conflict",
+          });
+        }
+        yield* expectMissing(join(root, "conflict"));
+        expect(
+          (yield* invoke(
+            1,
+            ["create", locator, "add-dest", "--add", "--approve", `v1:${"0".repeat(64)}`],
+            isolated,
+          )).body.error,
+        ).toMatchObject({ _tag: "TemplateTargetError" });
+
+        // Save a receipt so later mismatches prove the store stays byte-identical.
+        const trusted = yield* invoke(
+          0,
+          ["create", locator, "trusted-site", "--answer", "title=Trusted", "--trust", "--no-interactive"],
+          isolated,
+        );
+        expect(trusted.body.result).toMatchObject({ status: "created", consent: "trust" });
+        const receiptBytes = yield* Effect.promise(() => readFile(receiptFile, "utf8"));
+
+        // A changed answer or destination fails plan-changed without touching the destination or receipts.
+        const answerPreview = yield* invoke(
+          0,
+          ["create", locator, "answer-dest", "--answer", "title=One", "--dry-run"],
+          isolated,
+        );
+        const answerDigest = answerPreview.body.result.approval.planDigest;
+        const changedAnswer = yield* invoke(
+          1,
+          ["create", locator, "answer-dest", "--answer", "title=Two", "--approve", answerDigest],
+          isolated,
+        );
+        expect(changedAnswer.body.error).toMatchObject({
+          _tag: "TemplateConsentRequiredError",
+          reason: "plan-changed",
+          trustReasons: [],
+        });
+        expect(JSON.stringify(changedAnswer.body.error)).not.toContain(answerDigest);
+        yield* expectMissing(join(root, "answer-dest"));
+        expect(yield* Effect.promise(() => readFile(receiptFile, "utf8"))).toBe(receiptBytes);
+        const destinationPreview = yield* invoke(
+          0,
+          ["create", locator, "destination-one", "--answer", "title=Destination", "--dry-run"],
+          isolated,
+        );
+        const destinationDigest = destinationPreview.body.result.approval.planDigest;
+        const changedDestination = yield* invoke(
+          1,
+          [
+            "create",
+            locator,
+            "destination-two",
+            "--answer",
+            "title=Destination",
+            "--approve",
+            destinationDigest,
+          ],
+          isolated,
+        );
+        expect(changedDestination.body.error).toMatchObject({
+          _tag: "TemplateConsentRequiredError",
+          reason: "plan-changed",
+          trustReasons: [],
+        });
+        yield* expectMissing(join(root, "destination-two"));
+        expect(yield* Effect.promise(() => readFile(receiptFile, "utf8"))).toBe(receiptBytes);
+
+        // A moved branch ref fails plan-changed with or without --yes, even with a saved receipt.
+        const movedPreview = yield* invoke(
+          0,
+          ["create", locator, "moved-dest", "--answer", "title=Welcome", "--dry-run"],
+          isolated,
+        );
+        const movedDigest = movedPreview.body.result.approval.planDigest;
+        git("commit", "--allow-empty", "-qm", "Move branch");
+        const currentPreview = yield* invoke(
+          0,
+          ["create", locator, "current-dest", "--answer", "title=Welcome", "--dry-run"],
+          isolated,
+        );
+        const currentDigest = currentPreview.body.result.approval.planDigest;
+        expect(currentDigest).not.toBe(movedDigest);
+        for (const extra of [[], ["--yes"]]) {
+          const stale = yield* invoke(
+            1,
+            [
+              "create",
+              locator,
+              "moved-dest",
+              "--answer",
+              "title=Welcome",
+              "--approve",
+              movedDigest,
+              ...extra,
+            ],
+            isolated,
+          );
+          expect(stale.body.error).toMatchObject({
+            _tag: "TemplateConsentRequiredError",
+            reason: "plan-changed",
+            trustReasons: [],
+          });
+          expect(JSON.stringify(stale.body.error)).not.toContain(movedDigest);
+          expect(JSON.stringify(stale.body.error)).not.toContain(currentDigest);
+          yield* expectMissing(join(root, "moved-dest"));
+          expect(yield* Effect.promise(() => readFile(receiptFile, "utf8"))).toBe(receiptBytes);
+        }
+
+        // An unreadable receipt store blocks a normal run but not an exact approved plan.
+        const savedEnvelope = JSON.parse(receiptBytes);
+        const corruptText = JSON.stringify({ ...savedEnvelope, data: "corrupt" });
+        yield* Effect.promise(() => writeFile(receiptFile, corruptText));
+        const unreadable = yield* invoke(
+          1,
+          ["create", locator, "store-check", "--answer", "title=Saved", "--no-interactive"],
+          isolated,
+        );
+        expect(unreadable.body.error).toMatchObject({ _tag: "StateStoreError", reason: "decode" });
+        yield* expectMissing(join(root, "store-check"));
+        const recoverPreview = yield* invoke(
+          0,
+          ["create", locator, "unreadable-dest", "--answer", "title=Recovered", "--dry-run"],
+          isolated,
+        );
+        const recoverDigest = recoverPreview.body.result.approval.planDigest;
+        const recovered = yield* invoke(
+          0,
+          ["create", locator, "unreadable-dest", "--answer", "title=Recovered", "--approve", recoverDigest],
+          isolated,
+        );
+        expect(recovered.body.result).toMatchObject({ status: "created", consent: "approved" });
+        expect(
+          yield* Effect.promise(() => readFile(join(root, "unreadable-dest", "README.md"), "utf8")),
+        ).toBe("# Recovered\n");
+        expect(yield* Effect.promise(() => readFile(receiptFile, "utf8"))).toBe(corruptText);
+      }),
+  },
+  {
+    tags: ["cli", "template", "git"],
+    layer: "scenario",
+    platforms: ["linux", "darwin"],
+    id: "git-template-terminal-choices",
+    reason: "Exercise Cancel, Approve once, and Approve and trust through the terminal select.",
+    timeout: 60_000,
+    run: (context) =>
+      Effect.gen(function* () {
+        const root = yield* Effect.promise(() => realpath(context.testDir));
+        const locator = yield* Effect.promise(() => createGitTemplate(root));
+        const env = {
+          ...process.env,
+          TERM: "xterm",
+          LANDO_NO_OPENTUI_PROMPTS: "1",
+          LANDO_PROVIDER: "no-such-provider",
+          LANDO_USER_CONF_ROOT: join(root, "conf"),
+          LANDO_USER_DATA_ROOT: join(root, "data"),
+          LANDO_USER_CACHE_ROOT: join(root, "cache"),
+          LANDO_SYSTEM_PLUGIN_ROOT: join(root, "sys"),
+        };
+        const cancelled = yield* createGitConsentInTerminal({
+          cwd: root,
+          env,
+          locator,
+          destination: "terminal-cancel",
+          choice: "1",
+        });
+        expect(cancelled.exit, cancelled.text).toBe(1);
+        expect(cancelled.text).toContain("Template approval");
+        expect(cancelled.text).toContain("Template");
+        expect(cancelled.text).toContain("Source");
+        expect(cancelled.text).toContain("Destination");
+        expect(cancelled.text).toContain("Files (1)");
+        expect(cancelled.text).toContain("README.md (rendered)");
+        const normalized = cancelled.text.replaceAll("\r\n", "\n");
+        expect(normalized).toContain(
+          "Approve writing these template files?\n  1) Cancel\n  2) Approve once\n  3) Approve and trust this revision",
+        );
+        expect(normalized).not.toContain("Approve writing these template files?\n  README.md");
+        expect(cancelled.text).toMatch(/^code: TemplateConsentRequiredError\r?$/mu);
+        expect(cancelled.text).toMatch(/^reason: declined\r?$/mu);
+        yield* expectMissing(join(root, "terminal-cancel"));
+
+        const once = yield* createGitConsentInTerminal({
+          cwd: root,
+          env,
+          locator,
+          destination: "terminal-once",
+          choice: "2",
+        });
+        expect(once.exit, once.text).toBe(0);
+        expect(once.text).toContain("Consent: review");
+        expect(yield* Effect.promise(() => readFile(join(root, "terminal-once", "README.md"), "utf8"))).toBe(
+          "# Welcome\n",
+        );
+        const noReceipts = yield* context.runCli(["lando", "templates:trust", "--format=json"], { env });
+        expect(JSON.parse(noReceipts.stdout).result.receipts).toEqual([]);
+
+        const trust = yield* createGitConsentInTerminal({
+          cwd: root,
+          env,
+          locator,
+          destination: "terminal-trust",
+          choice: "3",
+        });
+        expect(trust.exit, trust.text).toBe(0);
+        expect(trust.text).toContain("Consent: trust");
+        const listed = yield* context.runCli(["lando", "templates:trust", "--format=json"], { env });
+        expect(JSON.parse(listed.stdout).result.receipts).toHaveLength(1);
+
+        const stored = yield* context.runCli(
+          [
+            "lando",
+            "create",
+            locator,
+            "terminal-stored",
+            "--answer",
+            "title=Changed",
+            "--no-interactive",
+            "--format=json",
+          ],
+          { env },
+        );
+        expect(JSON.parse(stored.stdout).result.consent).toBe("stored");
+        expect(
+          yield* Effect.promise(() => readFile(join(root, "terminal-stored", "README.md"), "utf8")),
+        ).toBe("# Changed\n");
+      }),
+  },
+  {
+    id: "mcp-template-tools",
+    reason:
+      "Preview and apply bundled templates over MCP with explicit allowances, bounded destinations, and no CLI-only inputs.",
+    tags: ["cli", "template", "mcp"],
+    layer: "scenario",
+    timeout: 120_000,
+    run: (context) =>
+      Effect.gen(function* () {
+        const decodeFrame = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.JsonObject));
+        const decodeTools = Schema.decodeUnknownSync(
+          Schema.Struct({
+            result: Schema.Struct({
+              tools: Schema.Array(Schema.Struct({ name: Schema.String, inputSchema: Schema.JsonObject })),
+            }),
+          }),
+        );
+        const open = (flags: readonly string[]) =>
+          context.startCli(["lando", "mcp", ...flags], { stdin: "pipe" });
+        const send = (child: ScenarioCliProcess, frame: Schema.JsonObject) =>
+          child.write(`${JSON.stringify({ jsonrpc: "2.0", ...frame })}\n`);
+        const receive = (child: ScenarioCliProcess, id: number) =>
+          child
+            .stdoutLine((line) => decodeFrame(line).id === id, { timeoutMs: 60_000 })
+            .pipe(Effect.map(decodeFrame));
+        const initialize = (child: ScenarioCliProcess) =>
+          Effect.gen(function* () {
+            yield* send(child, {
+              id: 1,
+              method: "initialize",
+              params: {
+                protocolVersion: "2025-06-18",
+                capabilities: {},
+                clientInfo: { name: "guide", version: "1" },
+              },
+            });
+            expect((yield* receive(child, 1)).result).toBeDefined();
+            yield* send(child, { method: "notifications/initialized" });
+          });
+        const call = (child: ScenarioCliProcess, id: number, name: string, args: Schema.JsonObject) =>
+          Effect.gen(function* () {
+            yield* send(child, { id, method: "tools/call", params: { name, arguments: args } });
+            return yield* receive(child, id);
+          });
+
+        const defaults = yield* open([]);
+        yield* initialize(defaults);
+        yield* send(defaults, { id: 2, method: "tools/list", params: {} });
+        const names = decodeTools(yield* receive(defaults, 2)).result.tools.map(({ name }) => name);
+        expect(names).toContain("meta:templates:list");
+        expect(names).toContain("meta:templates:validate");
+        expect(names).not.toContain("meta:templates:describe");
+        expect(names).not.toContain("apps:create");
+
+        const preview = yield* call(defaults, 3, "meta:templates:validate", {
+          args: { template: "hugo", destination: "hugo-site" },
+        });
+        const previewContent = Schema.decodeUnknownSync(
+          Schema.Struct({ result: Schema.Struct({ structuredContent: Schema.JsonObject }) }),
+        )(preview).result.structuredContent;
+        const planned = Schema.decodeUnknownSync(
+          Schema.Struct({
+            ok: Schema.Literal(true),
+            result: Schema.Struct({
+              status: Schema.Literal("planned"),
+              approval: Schema.Struct({
+                requirement: Schema.Literal("exempt"),
+                planDigest: Schema.optionalKey(Schema.String),
+              }),
+            }),
+          }),
+        )(previewContent);
+        expect(planned.result.approval.planDigest).toBeUndefined();
+
+        for (const [id, input, tag] of [
+          [4, { args: { template: "hugo", destination: "../escape" } }, "TemplateTargetError"],
+          [5, { args: { template: "./starter", destination: "local-site" } }, "TemplateSourceError"],
+        ] as const) {
+          const refused = yield* call(defaults, id, "meta:templates:validate", input);
+          const content = Schema.decodeUnknownSync(
+            Schema.Struct({
+              result: Schema.Struct({ isError: Schema.Boolean, structuredContent: Schema.JsonObject }),
+            }),
+          )(refused).result;
+          expect(content.isError).toBe(true);
+          expect(content.structuredContent).toMatchObject({ ok: false, error: { _tag: tag } });
+        }
+        const rejectedInput = yield* call(defaults, 6, "meta:templates:validate", {
+          args: { template: "hugo", destination: "hugo-site" },
+          flags: { yes: true },
+        });
+        const rejectedContent = Schema.decodeUnknownSync(
+          Schema.Struct({
+            result: Schema.Struct({ structuredContent: Schema.JsonObject }),
+          }),
+        )(rejectedInput).result.structuredContent;
+        expect(
+          Schema.decodeUnknownSync(
+            Schema.Struct({
+              ok: Schema.Literal(false),
+              error: Schema.Struct({
+                _tag: Schema.Literal("McpToolInputError"),
+                path: Schema.Literal("flags.yes"),
+              }),
+            }),
+          )(rejectedContent),
+        ).toMatchObject({ ok: false });
+        yield* defaults.closeInput;
+        expect((yield* defaults.result).exitCode).toBe(0);
+
+        const allowed = yield* open(["--allow", "apps:create", "--allow", "meta:templates:describe"]);
+        yield* initialize(allowed);
+        yield* send(allowed, { id: 2, method: "tools/list", params: {} });
+        const tools = decodeTools(yield* receive(allowed, 2)).result.tools;
+        const apply = tools.find(({ name }) => name === "apps:create");
+        expect(apply?.inputSchema).toMatchObject({
+          properties: {
+            flags: {
+              properties: {
+                answers: { type: "object" },
+                approve: { type: "string" },
+                name: { type: "string" },
+              },
+            },
+          },
+        });
+        expect(apply?.inputSchema).not.toHaveProperty("properties.flags.properties.yes");
+        expect(apply?.inputSchema).not.toHaveProperty("properties.flags.properties.trust");
+        expect(apply?.inputSchema).not.toHaveProperty("properties.flags.properties.describe");
+        expect(tools.map(({ name }) => name)).toContain("meta:templates:describe");
+
+        const described = yield* call(allowed, 3, "meta:templates:describe", {
+          args: { template: "hugo" },
+        });
+        const describedContent = Schema.decodeUnknownSync(
+          Schema.Struct({ result: Schema.Struct({ structuredContent: Schema.JsonObject }) }),
+        )(described).result.structuredContent;
+        expect(
+          Schema.decodeUnknownSync(
+            Schema.Struct({
+              ok: Schema.Literal(true),
+              result: Schema.Struct({ status: Schema.Literal("described") }),
+            }),
+          )(describedContent),
+        ).toMatchObject({ result: { status: "described" } });
+        const bundledApply = yield* call(allowed, 4, "apps:create", {
+          args: { template: "hugo", destination: "hugo-site" },
+        });
+        const bundledContent = Schema.decodeUnknownSync(
+          Schema.Struct({ result: Schema.Struct({ structuredContent: Schema.JsonObject }) }),
+        )(bundledApply).result.structuredContent;
+        expect(
+          Schema.decodeUnknownSync(
+            Schema.Struct({
+              ok: Schema.Literal(false),
+              error: Schema.Struct({
+                _tag: Schema.Literal("TemplateConsentRequiredError"),
+                reason: Schema.Literal("caller-not-authorized"),
+              }),
+            }),
+          )(bundledContent),
+        ).toMatchObject({ ok: false });
+        yield* allowed.closeInput;
+        expect((yield* allowed.result).exitCode).toBe(0);
+        yield* expectMissing(join(context.testDir, "hugo-site"), join(context.testDir, "local-site"));
       }),
   },
 ];

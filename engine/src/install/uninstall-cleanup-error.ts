@@ -12,6 +12,20 @@ export class UninstallResourceCleanupError extends Schema.TaggedError<UninstallR
   },
 ) {}
 
+export const UNINSTALL_CLEANUP_REMEDIATION =
+  "Lando kept the managed runtime and its state; resolve the listed failures, then rerun the same command.";
+
+const MAX_CLEANUP_DETAILS = 5;
+
+export const plural = (count: number, noun: string): string => `${count} ${noun}${count === 1 ? "" : "s"}`;
+
+/** Bound a failure list so one broken sweep does not print hundreds of resources. */
+export const boundedCleanupList = (entries: readonly string[]): string => {
+  const trimmed = entries.map((entry) => entry.replace(/[.;\s]+$/u, ""));
+  if (trimmed.length <= MAX_CLEANUP_DETAILS) return trimmed.join("; ");
+  return `${trimmed.slice(0, MAX_CLEANUP_DETAILS).join("; ")}; and ${trimmed.length - MAX_CLEANUP_DETAILS} more`;
+};
+
 export const uninstallCleanupFailure = (message: string, cause?: unknown) =>
   new UninstallResourceCleanupError({
     message,

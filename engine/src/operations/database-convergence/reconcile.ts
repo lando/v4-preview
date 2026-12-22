@@ -250,7 +250,11 @@ export const prepareReconciliation = Effect.fn("DatabaseConvergence.prepare")(fu
     else {
       // A read-only probe with an ordinary missing seed still uses administrator fallback quietly.
       if (seedFailure?._tag !== "DatabaseAdminSeedMissing") {
-        const notice: AdminSeedUnavailableNotice = { failure: seedFailure, seedPath };
+        const notice: AdminSeedUnavailableNotice = {
+          failure: seedFailure,
+          seedPath,
+          dataRoot: input.adminSeedRoot,
+        };
         if (input.onAdminSeedUnavailable !== undefined) yield* input.onAdminSeedUnavailable(notice);
         else yield* publishAdminSeedUnavailable(notice);
       }

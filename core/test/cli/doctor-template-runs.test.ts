@@ -203,7 +203,7 @@ test("selected template-runs reports unreadable and newer-version template-conse
       },
     });
     for (const [payload, reason] of [
-      ['{"version":1,"data":"private-corrupt-consent"}', "decode"],
+      ['{"version":2,"data":"private-corrupt-consent"}', "decode"],
       ['{"version":99,"writtenBy":"9.9.9","data":[]}', "newer-version"],
     ] as const) {
       await writeFile(consentFile, payload);
@@ -238,6 +238,20 @@ test("selected template-runs reports unreadable and newer-version template-conse
       }
       expect(await readFile(consentFile, "utf8")).toBe(payload);
     }
+
+    // A v1 file is discarded on read: no warning, no rewrite, including with --fix.
+    const legacy =
+      '{"version":1,"writtenBy":"0.0.0","data":[{"id":"a","locator":"https://example.test/demo","revision":"1","destination":"/demo","runnableDigest":"b"}]}';
+    await writeFile(consentFile, legacy);
+    const ignored = await Effect.runPromise(
+      resilientDoctorReport({ env, sections: ["template-runs"], fix: true }).pipe(
+        Effect.provideService(RuntimeLayerFactory, factory),
+        Effect.provideService(GlobalConfigSources, { env, sources: { user: false, env: true } }),
+      ),
+    );
+    expect(ignored.checks.some((check) => check.name === "template-consents")).toBe(false);
+    expect(ignored.summary).toMatchObject({ warned: 0, failed: 0 });
+    expect(await readFile(consentFile, "utf8")).toBe(legacy);
   } finally {
     await rm(temp, { force: true, recursive: true });
   }

@@ -57,3 +57,20 @@ export class RedirectError extends Schema.TaggedError<RedirectError>()("Redirect
   targetHost: Schema.optional(Schema.String),
   remediation: Schema.NonEmptyString.check(Schema.isPattern(/\S/u)),
 }) {}
+
+/** Which stall deadline fired: waiting for response headers, or for body data. */
+export const HttpTimeoutPhase = Schema.Literals(["headers", "body"]);
+export type HttpTimeoutPhase = typeof HttpTimeoutPhase.Type;
+
+/**
+ * Stall deadline exceeded, carried as the transport cause inside the standard
+ * `HttpClientError`. `urlOrigin` is scheme+host only, never path, query, or
+ * userinfo, and the remediation names that origin.
+ */
+export class HttpTimeoutError extends Schema.TaggedError<HttpTimeoutError>()("HttpTimeoutError", {
+  message: Schema.String,
+  urlOrigin: Schema.String,
+  phase: HttpTimeoutPhase,
+  timeoutMs: Schema.Number,
+  remediation: Schema.NonEmptyString.check(Schema.isPattern(/\S/u)),
+}) {}

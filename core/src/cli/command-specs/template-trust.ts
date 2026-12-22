@@ -23,10 +23,11 @@ const Result = Schema.Struct({
 
 type TemplateTrustResult = typeof Result.Type;
 
-const formatSource = (receipt: TemplateConsent): string =>
-  receipt.revision === undefined ? receipt.locator : `${receipt.locator}@${receipt.revision}`;
+const formatSource = (receipt: TemplateConsent): string => `${receipt.locator}@${receipt.revision}`;
 
 const approvalCountLabel = (count: number): string => `${count} ${count === 1 ? "approval" : "approvals"}`;
+
+const TRUST_SCOPE = "new projects, any destination";
 
 const buildReceiptRows = (receipts: readonly TemplateConsent[]) =>
   uiRows(
@@ -35,7 +36,7 @@ const buildReceiptRows = (receipts: readonly TemplateConsent[]) =>
       tone: "ok" as const,
       fields: [
         { label: "source", value: escapeDiagnosticText(formatSource(receipt)) },
-        { label: "destination", value: escapeDiagnosticText(receipt.destination) },
+        { label: "scope", value: TRUST_SCOPE },
         { label: "digest", value: escapeDiagnosticText(receipt.runnableDigest) },
       ],
     })),
@@ -110,7 +111,7 @@ const renderPlainTemplateTrust = ({
     else lines.push(revoked ? "Approval revoked." : "Approval was already absent.");
   }
   for (const receipt of receipts) {
-    lines.push(`${receipt.id}  ${formatSource(receipt)}  ${receipt.destination}`);
+    lines.push(`${receipt.id}  ${formatSource(receipt)}  ${TRUST_SCOPE}`);
   }
   if (receipts.length === 0 && revokedCount === undefined) lines.push("No saved template approvals.");
   return lines.map(escapeDiagnosticText).join("\n");

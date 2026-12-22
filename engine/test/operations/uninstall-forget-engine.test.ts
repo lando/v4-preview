@@ -790,8 +790,15 @@ test("a skipped listing cannot verify a claim by the identity that answers an in
   // The listing failed even though the identity answered, so the claim cannot be verified.
   const built = await prepare(roots.userDataRoot, roots.userCacheRoot);
   expect(built.claims).toHaveLength(1);
-  expect(built.detail).toContain("answered an identity probe but its resources could not be listed");
+  expect(built.detail).not.toContain("answered an identity probe");
   expect(built.detail).toContain("Reconnect and retry");
+  expect(built.engines?.()).toMatchObject([
+    {
+      provider: "podman",
+      scope: "data-root",
+      inspection: { status: "skipped", reason: "HTTP 503", probeAnswered: true },
+    },
+  ]);
 
   const dry = await Effect.runPromise(uninstall(options({ dryRun: true })));
   expect(dry.unverifiedEngines?.map((entry) => entry.engine)).toEqual([recorded.fingerprint]);
@@ -810,7 +817,16 @@ test("a skipped listing cannot verify a claim by the identity that answers an in
   );
   expect(waived.failed).toBe(false);
   expect(waived.forgottenEngines?.map((entry) => entry.engine)).toEqual([recorded.fingerprint]);
-  expect(waived.steps.find((step) => step.id === "running-apps")?.detail).toContain("removed 0 resources");
+  const runningApps = waived.steps.find((step) => step.id === "running-apps");
+  expect(runningApps?.detail).toContain("Forgot Lando's records for");
+  expect(runningApps?.detail).not.toContain("removed 0 resources");
+  expect(waived.engines).toMatchObject([
+    {
+      provider: "podman",
+      scope: "data-root",
+      result: { action: "swept", removed: [], retained: [], failed: [] },
+    },
+  ]);
   expect(await Effect.runPromise(plans.loadAppliedPlanStrict(state, AppId.make("app")))).toBeUndefined();
 });
 

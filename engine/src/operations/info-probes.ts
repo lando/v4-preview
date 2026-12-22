@@ -17,8 +17,15 @@ const probeIdentity = (probe: HealthcheckPlan, service: ServicePlan) => {
       return { userSource: "cli" as const };
     case "service": {
       if (probe.user !== undefined) return { userSource: "probe" as const, user: probe.user };
-      if (service.user !== undefined) return { userSource: "service" as const, user: service.user };
-      return { userSource: "image" as const };
+      switch (service.processUser.source) {
+        case "project-user":
+        case "user":
+          return { userSource: "service" as const, user: service.processUser.user };
+        case "image":
+          return { userSource: "image" as const };
+        default:
+          return service.processUser satisfies never;
+      }
     }
     default:
       return target satisfies never;

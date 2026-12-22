@@ -667,6 +667,10 @@
       "digest": "5e950dcb15d5873532fb2c02197ca467c762bb6406bf6fe5c4b95e2f6c9101db"
     },
     {
+      "fixture": "docs/guides/db-import-export/fixtures/sandbox-dumps",
+      "digest": "821107f8d794e08cb99d6cef58184aecc5e2ba79f09f664ce0e42ffc92e1e3de"
+    },
+    {
       "fixture": "docs/guides/db-import-export/fixtures/two-db",
       "digest": "6db0deec81cc31573d452ac3d9fa36ee0625e40d0b59793e82eb77aabca4405c"
     },
@@ -681,6 +685,10 @@
     {
       "fixture": "docs/guides/derived-services/fixtures/alert-worker",
       "digest": "9152590d47fe247d69dd31e87ae961b55624e128d6a7b20e6b4fa57321df46ca"
+    },
+    {
+      "fixture": "docs/guides/derived-services/fixtures/worker-stop-settings",
+      "digest": "cab20b51c62f5c5f9887ef8ad66dbe476b91bbc16371eca987143993ed3599aa"
     },
     {
       "fixture": "docs/guides/desktop/fixtures/desktop-demo",
@@ -971,6 +979,18 @@
     {
       "fixture": "docs/guides/fastapi-workflow/fixtures/venv-and-env",
       "digest": "e81e6976f9e0142ba115ca670ada691b09f7afe3806dc216c8d0bf5eac710019"
+    },
+    {
+      "fixture": "docs/guides/file-ownership/fixtures/process-user-sources",
+      "digest": "8acd0762c4333d880070a5f8575a231628a2b6fe3ee3a73ea5e21737a26904aa"
+    },
+    {
+      "fixture": "docs/guides/file-ownership/fixtures/process-user-warning",
+      "digest": "834ff83bf0ac6ca3a02d4352c315bf953f31857b6de003e5bc83a33d9c3413ff"
+    },
+    {
+      "fixture": "docs/guides/file-ownership/fixtures/process-user-writes",
+      "digest": "a04b837530bc1afd363299017624541874e3f0004c6e3a12affa177e07701c18"
     },
     {
       "fixture": "docs/guides/file-sync-excludes/fixtures/default-app-mount",
@@ -1312,6 +1332,10 @@
       "digest": "8da476be455b53ca3518fc6d259ebf22b2618cd634904ec7556bd51fbf178be9"
     },
     {
+      "fixture": "docs/guides/memcached/fixtures/memcached-minimal-image",
+      "digest": "d047854dba341a360fabfc14ca114dfed2654d8131ea7fb5a0d9474f4850f4de"
+    },
+    {
       "fixture": "docs/guides/memcached/fixtures/memcached-port",
       "digest": "4f3cbf8669c5a6bcb5638abaf9a858f2525d75215d3d1c772542fd8fb9fce074"
     },
@@ -1388,6 +1412,10 @@
     {
       "fixture": "docs/guides/mysql/fixtures/mysql-demo",
       "digest": "7a9fb91ab0023bac0648956ec7bd5c08d1694319d34e3f417038362492b516c2"
+    },
+    {
+      "fixture": "docs/guides/mysql/fixtures/mysql-triggers",
+      "digest": "c882011e17b4271c51fbe3e902f58aacc8eddb183f662878ae9d6e2ba55cebd2"
     },
     {
       "fixture": "docs/guides/networks/fixtures/networks-demo",
@@ -1688,7 +1716,11 @@
     },
     {
       "fixture": "docs/guides/php-deployer/fixtures/deployer-demo",
-      "digest": "9c9ffb34d34a16c0f9dc84d394bda7c6d8aac6ed3ff580915f3557fe59a420b6"
+      "digest": "62b5f0d410938e4008f156d5225e55230cd20db5b7de808ee86d1a9a29f66c59"
+    },
+    {
+      "fixture": "docs/guides/php-ffmpeg-worker/fixtures/ffmpeg-demo",
+      "digest": "bd5aee926b99fe7c902bc589597394d2936128b13b02aad95250ebc2f3def003"
     },
     {
       "fixture": "docs/guides/php-security-updates/fixtures/php-patch-demo",
@@ -2141,7 +2173,7 @@
     },
     {
       "fixture": "docs/guides/ssh-server/fixtures/ssh-demo",
-      "digest": "1d05b5b99eff257d81bd51bf399d99123ef27ed902f87d83c1344ead4d43d0f7"
+      "digest": "a828ee58c9cbe339f471365ed8524cd4e7848c7ecf4f46e4392e9e4875cf6f29"
     },
     {
       "fixture": "docs/guides/ssh-sidecar/fixtures/sidecar-default",
@@ -2333,6 +2365,18 @@
     {
       "fixture": "docs/guides/wait-for-your-app/fixtures/object-form",
       "digest": "ab62b9f480ab3fd73128f399c3d421666e60a01ba47d846b648d35dd48bcb5f9"
+    },
+    {
+      "fixture": "docs/guides/wait-for-your-app/fixtures/restart-terminal-dependency",
+      "digest": "23cf751b69409c3e065f7ff5d69950f5ba83c8d34cc692fe585044bb21550255"
+    },
+    {
+      "fixture": "docs/guides/wait-for-your-app/fixtures/restart-warning",
+      "digest": "9cf568254395e08863bf5e5b057d78d5a628cf4bab3c0795f5f9767119a77132"
+    },
+    {
+      "fixture": "docs/guides/wait-for-your-app/fixtures/tcp-follow-up",
+      "digest": "e522c8fdd7f4838b640833910c0ab07de455e03c5cad54db183d6f9568237e40"
     },
     {
       "fixture": "docs/guides/wait-for-your-app/fixtures/terminal-dependency",

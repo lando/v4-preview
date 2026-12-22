@@ -18,12 +18,24 @@ import type { HomeGuideEntry } from "./home-guide-registry.ts";
  *   `sqlite-recovery-failure.ts`: no guide scenario exercises them.
  * - `plugins/provider-lando/src/managed-runtime-dir-check.ts`: the check runs only on a
  *   managed Linux runtime, which no doctor scenario selects.
+ * - `engine/src/host/root-privacy-repair.ts`: setup re-invokes the CLI to apply the repair,
+ *   which the in-process scenario runner cannot do.
  * - `paths/src/account-database.ts`: the private-group proof needs a group-writable
  *   directory, and scenarios never create one.
+ * - `engine/src/operations/reclaimable-storage-protection.ts`,
+ *   `plugins/provider-lando/src/private-placement.ts`, and
+ *   `container-runtime/src/podman/reclaimable-storage*.ts`: covered by
+ *   `core/test/live/reclaimable-storage-live.integration.test.ts`, which needs a
+ *   managed Linux runtime no guide scenario selects; the `everyday-commands` case
+ *   stops at the unsupported branch before reading protections.
+ * - `core/src/cli/commands/doctor-missing-app-roots.ts`: its
+ *   `reclaimable-runtime-storage` finding needs a verified managed Linux runtime
+ *   that the doctor-walkthrough guide cannot select; its unit test covers the
+ *   branch with socket fakes.
  *
  * Shared sources without a single home:
  * consolidated domain command-spec modules (app-config, app-exec, app-lifecycle,
- * app-storage, apps-scratch, meta-basic); core/src/cli/commands/scratch.ts;
+ * app-storage, apps, apps-scratch, meta-basic); core/src/cli/commands/scratch.ts;
  * engine/src/scratch-app/owned-cleanup.ts, destroy.ts, identity.ts, landofile.ts,
  * lifecycle-lock.ts, plan.ts, registry.ts, scanner.ts, service.ts, and
  * teardown-evidence.ts; the remaining plugins/service-lando/src/services/php-*.ts files;
@@ -56,6 +68,11 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     feature: "bun-shell-front-matter",
     guide: "docs/guides/tooling/bun-shell-scripts.mdx",
     sources: ["engine/src/operations/app-config-lint-scripts.ts", "landofile/src/bun-sh-frontmatter.ts"],
+  },
+  {
+    feature: "catalog-tcp-probes",
+    guide: "docs/guides/services/memcached.mdx",
+    sources: ["plugins/service-lando/src/services/_tcp-probe.ts"],
   },
   {
     feature: "cli-cache-refresh",
@@ -94,13 +111,20 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
       "core/src/cli/command-specs/template-trust.ts",
       "core/src/cli/command-specs/templates.ts",
       "core/src/cli/commands/create.ts",
+      "core/src/cli/templates/consent.ts",
+      "core/src/cli/templates/consent-evidence.ts",
+      "core/src/cli/templates/consent-review.ts",
       "core/src/cli/templates/files.ts",
       "core/src/cli/templates/questions.ts",
       "core/src/cli/templates/plan.ts",
       "core/src/cli/templates/project.ts",
       "core/src/cli/templates/merges.ts",
-      "core/src/cli/templates/git-destination.ts",
+      "core/src/cli/templates/destination.ts",
       "core/src/cli/templates/git-source.ts",
+      "core/src/cli/templates/capabilities.ts",
+      "core/src/cli/templates/source.ts",
+      "core/src/cli/templates/pipeline.ts",
+      "core/src/cli/templates/plan-digest.ts",
       "engine/src/templates/consent-receipts.ts",
       "core/src/cli/templates/lando-part.ts",
       "core/src/cli/templates/lando-candidate.ts",
@@ -136,7 +160,7 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
   {
     feature: "cli-poweroff",
     guide: "docs/guides/cli/poweroff.mdx",
-    sources: ["core/src/cli/command-specs/apps.ts"],
+    sources: ["core/src/cli/commands/poweroff.ts", "engine/src/operations/poweroff.ts"],
   },
   {
     feature: "cli-shell-host-output",
@@ -208,15 +232,23 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
       "plugins/sql/src/command-paths.ts",
       "plugins/sql/src/command-runtime.ts",
       "plugins/sql/src/command-types.ts",
+      "plugins/sql/src/compression.ts",
+      "plugins/sql/src/dump-adjustments.ts",
+      "plugins/sql/src/dump-completeness.ts",
+      "plugins/sql/src/dump-file.ts",
+      "plugins/sql/src/dump-source.ts",
       "plugins/sql/src/execute.ts",
+      "plugins/sql/src/families.ts",
       "plugins/sql/src/seed-source.ts",
       "plugins/sql/src/seed.ts",
       "plugins/sql/src/snapshot-source.ts",
       "plugins/sql/src/commands/export.ts",
       "plugins/sql/src/commands/import.ts",
       "plugins/sql/src/commands/prune.ts",
+      "plugins/sql/src/commands/recovery-hint.ts",
       "plugins/sql/src/commands/reset.ts",
       "plugins/sql/src/commands/restore.ts",
+      "plugins/sql/src/commands/seed.ts",
       "plugins/sql/src/commands/snapshot.ts",
       "plugins/sql/src/commands/snapshots.ts",
       "core/src/cli/commands/snapshots-gc.ts",
@@ -290,6 +322,8 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     sources: [
       "core/src/cli/commands/doctor-database-admin-seed.ts",
       "core/src/cli/commands/doctor-web-report-storage.ts",
+      "core/src/cli/host-changes/root-privacy-change.ts",
+      "core/src/cli/host-changes/root-privacy-doctor.ts",
       "paths/src/private-group.ts",
       "paths/src/private-write.ts",
     ],
@@ -437,6 +471,11 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     ],
   },
   {
+    feature: "healthy-dependency-exit-watch",
+    guide: "docs/guides/services/wait-for-your-app.mdx",
+    sources: ["container-runtime/src/podman/bring-up.ts"],
+  },
+  {
     feature: "landofile-author-packages",
     guide: "docs/guides/landofile/your-landofile.mdx",
     sources: ["landofile/src/author-modules.ts", "landofile/src/ts-loader.ts"],
@@ -497,7 +536,10 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     feature: "orphaned-data-root-reclaim",
     guide: "docs/guides/cli/everyday-commands.mdx",
     sources: [
+      "engine/src/operations/apps-gc.ts",
       "engine/src/operations/orphaned-data-roots.ts",
+      "engine/src/operations/reclaimable-storage.ts",
+      "engine/src/operations/reclaimable-storage-schema.ts",
       "container-runtime/src/data-root-resources.ts",
       "container-runtime/src/data-root-state.ts",
     ],
@@ -607,6 +649,11 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
       "engine/src/subsystems/scanner/redactor.ts",
       "engine/src/subsystems/scanner/scan-target.ts",
     ],
+  },
+  {
+    feature: "process-user-identity",
+    guide: "docs/guides/services/file-ownership.mdx",
+    sources: ["engine/src/planner/process-user.ts"],
   },
   {
     feature: "project-agent-skills",
@@ -977,6 +1024,11 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     sources: ["engine/src/operations/start-warnings.ts"],
   },
   {
+    feature: "startup-readiness-supervision",
+    guide: "docs/guides/services/wait-for-your-app.mdx",
+    sources: ["engine/src/operations/service-readiness-supervision.ts"],
+  },
+  {
     feature: "storage-list",
     guide: "docs/guides/cli/storage.mdx",
     sources: [
@@ -1040,6 +1092,11 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
       "templates/plugin/files/**",
       "core/src/cli/templates/plugin.ts",
     ],
+  },
+  {
+    feature: "template-rails",
+    guide: "templates/rails/README.mdx",
+    sources: ["templates/rails/template.yml", "templates/rails/files/**"],
   },
   {
     feature: "tooling-data-binding",

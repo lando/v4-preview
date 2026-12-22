@@ -337,11 +337,7 @@ describe("recipe layer — every bundled recipe parses, renders, discovers, and 
             ]);
             const sidecar = appPlan.services[ServiceName.make("appserver-schedule-www-data")];
             expect(sidecar?.user).toBe("www-data");
-            expect(sidecar?.workingDirectory).toBe(
-              PortablePath.make(
-                recipeId === "drupal" ? "/app/docroot" : recipeId === "drupal-cms" ? "/app/web" : "/app",
-              ),
-            );
+            expect(sidecar?.workingDirectory).toBe(PortablePath.make("/app"));
             if (recipeId !== "wordpress") {
               expect(sidecar?.environment.DRUSH_OPTIONS_URI).toEqual({
                 _tag: "RouteText",

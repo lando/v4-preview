@@ -31,7 +31,7 @@ const appliedJobs: ReadonlyArray<AppliedJob> = [
   { name: "sync", every: "@hourly", run: "true" },
   { name: "report", every: "@daily", run: "true" },
 ];
-const recordPath = `${scheduleStatePath(APPLIED_APP_ROOT, "web-schedule")}/status.json`;
+const recordPath = `${scheduleStatePath(APPLIED_APP_ROOT, "web-schedule", "default")}/status.json`;
 const PLAN_SECRET = "hunter2-plan-value";
 const SCHEDULER_NEXT_RUN = "2030-01-01T00:00:00Z";
 /** The scheduler's due time as the list spells every `nextRun`. */

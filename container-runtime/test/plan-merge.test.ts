@@ -184,3 +184,41 @@ test("selected apply keeps previous service order and appends new services (#313
   };
   expect(Object.keys(mergeAppliedPlan(previous, incoming).services)).toEqual(["web", "app", "cache"]);
 });
+
+test("a selected apply keeps untouched siblings and their historical process identities", () => {
+  // Given an applied record with two services and a desired plan naming only web.
+  const db = ServiceName.make("db");
+  const previous = {
+    ...plan,
+    services: {
+      web: {
+        ...service,
+        user: "root",
+        processUser: { source: "user" as const, user: "root" },
+      },
+      db: {
+        ...service,
+        name: db,
+        user: "120:121",
+        processUser: { source: "project-user" as const, user: "1000:1000" },
+      },
+    },
+  };
+  const incoming = {
+    ...plan,
+    services: {
+      web: {
+        ...service,
+        user: "app",
+        processUser: { source: "user" as const, user: "app" },
+      },
+    },
+  };
+
+  // When the provider merges the selected service into the applied record.
+  const merged = mergeAppliedPlan(previous, incoming);
+
+  // Then web takes the new identity while db keeps what its container runs.
+  expect(merged.services[ServiceName.make("web")]?.processUser).toEqual({ source: "user", user: "app" });
+  expect(merged.services[db]?.processUser).toEqual({ source: "project-user", user: "1000:1000" });
+});
