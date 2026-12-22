@@ -46,7 +46,7 @@ export const serviceNotRunning = (
 ) => {
   const start = startupRetryCommand(plan);
   const logs = `Run \`${startupLogsCommand(plan, service)}\` to see why its command exited`;
-  const newScratch = `A stopped scratch app can't be started again. Create a new one with \`lando scratch:start\`, and remove this one with \`lando scratch:destroy ${plan.id}\`.`;
+  const newScratch = `A stopped scratch app can't be started again. Create a new one with \`lando scratch:start --fork\` or \`lando scratch:start --from <recipe>\`, and remove this one with \`lando scratch:destroy ${plan.id}\`.`;
   return new ServiceExecError({
     providerId: ctx.providerId,
     operation: "exec",

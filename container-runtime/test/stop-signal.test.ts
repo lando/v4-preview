@@ -91,6 +91,17 @@ describe("exitedByFailure", () => {
     { exit: "the default stop signal", run: { exitCode: 143 }, failed: false },
     { exit: "the kill after the grace period", run: { exitCode: 137 }, failed: false },
     { exit: "an out-of-memory kill", run: { exitCode: 137, oomKilled: true }, failed: true },
+    {
+      exit: "a stop after a child ran out of memory",
+      run: { exitCode: 143, oomKilled: true },
+      failed: false,
+    },
+    {
+      exit: "a custom stop after a child ran out of memory",
+      run: { exitCode: 131, oomKilled: true, stopSignal: "SIGQUIT" },
+      failed: false,
+    },
+    { exit: "an error after a child ran out of memory", run: { exitCode: 1, oomKilled: true }, failed: true },
     { exit: "an abort", run: { exitCode: 134 }, failed: true },
     { exit: "a segmentation fault", run: { exitCode: 139 }, failed: true },
     { exit: "SIGQUIT nobody configured", run: { exitCode: 131 }, failed: true },

@@ -282,7 +282,7 @@ test.each(engines)(
 );
 
 const scratchRemediation =
-  "A stopped scratch app can't be started again. Create a new one with `lando scratch:start`, and remove this one with `lando scratch:destroy scratch-demo`.";
+  "A stopped scratch app can't be started again. Create a new one with `lando scratch:start --fork` or `lando scratch:start --from <recipe>`, and remove this one with `lando scratch:destroy scratch-demo`.";
 const appKinds = [
   {
     kind: "global",
