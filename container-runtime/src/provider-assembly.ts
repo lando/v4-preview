@@ -170,7 +170,7 @@ const makeProviderBringDown =
         readonly app: AppId;
         readonly plan: AppPlanBase;
         readonly options: BringDownOptions;
-        /** The same app's recorded plan; it supplies dependency edges only, never extra services. */
+        /** The same app's recorded plan; it supplies edges and network users only, never extra services. */
         readonly recordedPlan?: AppPlanBase;
       },
       /** Runs after the containers were brought down, before applied state is forgotten. */
@@ -197,6 +197,7 @@ const makeProviderBringDown =
         ...containerRuntime,
         ...(options.endpointNamespace === undefined ? {} : { endpointNamespace: options.endpointNamespace }),
         volumes: bringDownOptions.volumes,
+        ...(bringDownOptions.removeState === undefined ? {} : { removeState: bringDownOptions.removeState }),
         ...(bringDownOptions.purgeCaches === undefined ? {} : { purgeCaches: bringDownOptions.purgeCaches }),
       });
       yield* afterContainers;

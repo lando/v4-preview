@@ -1,4 +1,5 @@
 import { ownsServiceContainer } from "@lando/container-runtime/native-ownership";
+import { withAuthoredNetworksOf } from "@lando/container-runtime/plan";
 import type { AppPlanBase } from "@lando/sdk/schema";
 import type { RuntimeProviderShape } from "@lando/sdk/services";
 import { Effect } from "effect";
@@ -11,11 +12,12 @@ import { ownedContainers } from "./stop-selection.ts";
 /**
  * Removes the containers and networks of an applied global plan and keeps its named volumes. A failed
  * attempt can leave a container the plan does not name, and one still attached to the plan's networks
- * would block their removal, so those go first.
+ * would block their removal, so those go first. It can also leave a network only `desired` names.
  */
 export const tearDownGlobalRealization = Effect.fn("GlobalApp.tearDownRealization")(function* (
   provider: Pick<RuntimeProviderShape, "list" | "bringDown" | "bringDownObserved">,
   plan: AppPlanBase,
+  desired: AppPlanBase,
   options: { readonly removeState: boolean },
 ) {
   const observed = yield* provider.list({ app: plan.id, includeUnplanned: true });
@@ -23,7 +25,10 @@ export const tearDownGlobalRealization = Effect.fn("GlobalApp.tearDownRealizatio
     if (Object.hasOwn(plan.services, row.service) || !ownsServiceContainer(plan, row)) continue;
     yield* provider.bringDownObserved(row, "remove");
   }
-  yield* provider.bringDown({ app: plan.id, plan }, { containers: "remove", volumes: false, ...options });
+  yield* provider.bringDown(
+    { app: plan.id, plan: withAuthoredNetworksOf(plan, desired) },
+    { containers: "remove", volumes: false, ...options },
+  );
 });
 
 /**

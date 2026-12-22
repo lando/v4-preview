@@ -25,6 +25,7 @@ import {
 } from "../src/container-provider.ts";
 import { libpodLifecycleDialect, libpodPullDialect, libpodWaitDialect } from "../src/dialect.ts";
 import type { EngineHttpApi, EngineHttpRequest, ProviderErrorContext } from "../src/engine-api.ts";
+import { networkOwnershipLabels } from "../src/native-ownership.ts";
 import { podmanVolumeCreationLabels } from "../src/podman/bring-up.ts";
 import { noPlanErrorFactory } from "../src/provider-assembly.ts";
 import { fixtureHelperOptions } from "./support/exec-supervision.ts";
@@ -387,6 +388,62 @@ describe("assembleContainerRuntimeProvider", () => {
     expect(trace[2]).toBe("transformPlan:teardown-app");
     expect(trace.at(-2)).toBe("afterBringDown:teardown-app");
     expect(trace.at(-1)).toBe("wrap:exit:teardown-app:bringDown");
+  });
+
+  test("#2312 bringDown removes the networks both the recorded and the requested plan name", async () => {
+    const withNetwork = (plan: AppliedAppPlan, key: string, member: string): AppliedAppPlan => ({
+      ...plan,
+      networking: {
+        perAppBridge: null,
+        authoredNetworks: [
+          {
+            key,
+            name: `lando-app-${key}`,
+            external: false,
+            driver: "bridge",
+            members: { [ServiceName.make(member)]: { aliases: [] } },
+          },
+        ],
+      },
+    });
+    const base = makePlan("teardown-app", "web");
+    // A start that failed partway records the full networking beside only the services it applied.
+    const recorded = withNetwork(base, "recorded", "never-applied");
+    const requested = withNetwork(base, "requested", "web");
+    const deleted: string[] = [];
+    const assembled = assemble(
+      {
+        request: (req) => {
+          if (req.method === "GET" && req.path.startsWith("/containers/json"))
+            return Effect.succeed({ status: 200, body: "[]" });
+          if (req.method === "GET" && req.path.startsWith("/networks/"))
+            return Effect.succeed({
+              status: 200,
+              body: JSON.stringify({
+                Id: `id-${req.path.slice("/networks/".length)}`,
+                Labels: networkOwnershipLabels(recorded),
+              }),
+            });
+          if (req.method === "GET") return Effect.succeed({ status: 404, body: "" });
+          deleted.push(req.path);
+          return Effect.succeed({ status: 204, body: "" });
+        },
+      },
+      {
+        lifecycle: {
+          resolveBringDownPlan: () => Effect.succeed({ plan: recorded, recordedPlan: recorded }),
+        },
+      },
+    );
+
+    await Effect.runPromise(
+      assembled.operations.bringDown(
+        { app: base.id, plan: requested },
+        { containers: "remove", volumes: false, removeState: false },
+      ),
+    );
+
+    expect(deleted).toEqual(["/networks/id-lando-app-recorded", "/networks/id-lando-app-requested"]);
   });
 
   test("runs transformPlan and fresh mutation-plan resolution inside lifecycle.wrap on apply", async () => {

@@ -31,6 +31,7 @@ const rebuild = (
     AbsolutePath.make(harness.userDataRoot),
   );
   const calls: unknown[] = [];
+  const removed: Array<AppPlanBase | undefined> = [];
   let recordRemoved = false;
   return Effect.runPromise(
     Effect.gen(function* () {
@@ -58,6 +59,7 @@ const rebuild = (
             ...provider,
             bringDown: (target, bringDownOptions) =>
               Effect.sync(() => {
+                removed.push(target.plan);
                 calls.push({ removed: target.plan, volumes: bringDownOptions.volumes });
                 if (bringDownOptions.removeState) recordRemoved = true;
                 return { kind: "removed" as const, containers: [], volumesRemoved: { data: 0, cache: 0 } };
@@ -93,6 +95,7 @@ const rebuild = (
       return {
         result,
         calls,
+        removed,
         recordRemoved,
         recorded,
         applied: harness.globalAdmission.appliedPlan(),
@@ -130,6 +133,34 @@ test("#2312 rebuild applies services together when a network they share is redef
     { applied: ["mail", "db"] },
   ]);
   expect(outcome.applied?.networking).toEqual(outcome.desired.networking);
+});
+
+test("#2312 rebuild also tears down a network only the regenerated plan names", async () => {
+  const withNetwork = (plan: ExecutablePlan, key: string): ExecutablePlan => ({
+    ...plan,
+    networking: {
+      perAppBridge: null,
+      authoredNetworks: [
+        {
+          key,
+          name: `lando-global-${key}`,
+          external: false,
+          driver: "bridge",
+          members: { [ServiceName.make("mail")]: { aliases: [] } },
+        },
+      ],
+    },
+  });
+
+  const { result, removed } = await rebuild((plan) => ({
+    recorded: withNetwork(plan, "recorded"),
+    desired: withNetwork(plan, "desired"),
+  }));
+
+  expect(result._tag).toBe("Success");
+  expect(removed.flatMap((plan) => plan?.networking?.authoredNetworks ?? []).map(({ name }) => name)).toEqual(
+    ["lando-global-recorded", "lando-global-desired"],
+  );
 });
 
 test.each([false, true])(

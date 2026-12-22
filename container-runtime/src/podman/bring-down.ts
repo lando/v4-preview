@@ -22,6 +22,7 @@ import type {
 import { missingApi } from "../engine-errors.ts";
 import type { HelperReclaimOptions } from "../helper-owner.ts";
 import { inspectOwnedNativeId, isSharedNetwork, networkOwnershipLabels } from "../native-ownership.ts";
+import { networkInUse } from "../orphaned-networks.ts";
 import { redactDetails, redactorFor, withApiReason } from "../redact.ts";
 import {
   SERVICE_STOP_CONCURRENCY,
@@ -70,7 +71,8 @@ export interface BringDownOptions {
   readonly helperReclaim?: HelperReclaimOptions;
   readonly purgeCaches?: boolean;
   readonly adoptionReceipts?: readonly AdoptionReceipt[];
-  /** Supplies dependency edges only, never extra services. */
+  readonly removeState?: boolean;
+  /** Supplies dependency edges and remaining network users only, never extra services. */
   readonly recordedPlan?: AppPlanBase;
 }
 
@@ -101,6 +103,7 @@ const removeNetwork = Effect.fnUntraced(function* (
   deps: BringDownDeps,
   plan: AppPlanBase,
   name: string,
+  leaveInUse: boolean,
 ): Effect.fn.Return<boolean, BringDownError> {
   if (isSharedNetwork(plan, name)) return false;
   const id = yield* inspectOwnedNativeId(
@@ -126,7 +129,7 @@ const removeNetwork = Effect.fnUntraced(function* (
       if (response.status === 200 || response.status === 204) {
         return Effect.succeed(true);
       }
-      if (response.status === 404) {
+      if (response.status === 404 || (leaveInUse && networkInUse(response))) {
         return Effect.succeed(false);
       }
       return Effect.fail(
@@ -219,9 +222,15 @@ export const bringDown = Effect.fn("RuntimeProvider.bringDown")(function* (
   let networkRemoved = false;
   for (const name of landoOwnedNetworkNames(plan)) {
     const authored = plan.networking?.authoredNetworks?.find((network) => network.name === name);
-    if (authored !== undefined && Object.keys(authored.members).some((member) => !(member in plan.services)))
-      continue;
-    const removed = yield* removeNetwork(deps, plan, name).pipe(
+    const missing = Object.keys(authored?.members ?? {}).filter((member) => !(member in plan.services));
+    // A selected teardown keeps a network its remaining siblings use. A partly failed start records
+    // networks whose other members were never applied, and those have no sibling to keep.
+    const recorded = options.recordedPlan?.services;
+    if (missing.some((member) => recorded === undefined || member in recorded)) continue;
+    // A rebuild replaces the global app, so a container Lando does not own must not block it.
+    const replacing = plan.id === "global" && options.removeState === false;
+    const leaveInUse = missing.length > 0 || (authored !== undefined && replacing);
+    const removed = yield* removeNetwork(deps, plan, name, leaveInUse).pipe(
       mapFailures((error) => retainShutdownObservations(error, shutdownObservations)),
     );
     networkRemoved = networkRemoved || removed;

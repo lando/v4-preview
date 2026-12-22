@@ -171,7 +171,7 @@ export const globalRebuild = Effect.fn("GlobalRebuild.rebuild")(
         const nothingToApply = services.length === 0;
         // A renamed app keeps running until its replacement is built, unless there is nothing to build.
         if (replacement === undefined)
-          yield* tearDownGlobalRealization(provider, prior ?? loaded.plan, {
+          yield* tearDownGlobalRealization(provider, prior ?? loaded.plan, loaded.plan, {
             // With no service left to apply, nothing would replace the record.
             removeState: nothingToApply,
           });
