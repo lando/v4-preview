@@ -92,6 +92,7 @@ export const applyGlobalServiceGroups = Effect.fn("GlobalServices.applyGroups")(
   const session = yield* (yield* EnvironmentValueResolver).openSession();
   const preparedOverlays = apply.preparedOverlays ?? (yield* prepareDebuggerOverlay(selectedPlan));
   let recordedPlan = apply.recordedPlan ?? plan;
+  let appliedServices: AppPlan["services"] = {};
   const artifacts = new Map<string, StartedServiceArtifact>();
   const changes = new Map<string, ServiceContainerChange>();
   const credentialUnready = new Set<ServiceName>();
@@ -118,9 +119,13 @@ export const applyGlobalServiceGroups = Effect.fn("GlobalServices.applyGroups")(
             const { plan: builtPlan, certificates } = yield* prepareServiceCertificates(built.plan);
             if (apply.beforeApply !== undefined) yield* apply.beforeApply;
             const removalIds = removals.map(({ observation }) => String(observation.service));
+            const candidateServices = { ...appliedServices, ...builtPlan.services };
+            const coversPlan =
+              apply.options.complete === true &&
+              Object.keys(plan.services).every((id) => Object.hasOwn(candidateServices, id));
             const candidateRecordedPlan =
-              apply.recordedPlan === undefined
-                ? { ...recordedPlan, services: { ...recordedPlan.services, ...builtPlan.services } }
+              apply.recordedPlan === undefined || coversPlan
+                ? { ...plan, services: { ...plan.services, ...candidateServices } }
                 : yield* advanceGlobalRecordedPlan(
                     recordedPlan,
                     builtPlan,
@@ -140,9 +145,7 @@ export const applyGlobalServiceGroups = Effect.fn("GlobalServices.applyGroups")(
                 certificates,
                 ...apply.options,
                 environment: session,
-                ...(apply.options.reconcile === true || apply.recordedPlan !== undefined
-                  ? { recordedPlan: candidateRecordedPlan }
-                  : {}),
+                ...(apply.recordedPlan === undefined ? {} : { recordedPlan: candidateRecordedPlan }),
                 completionPlan: candidateRecordedPlan,
                 beforeApply: Effect.gen(function* () {
                   if (apply.beforeApply !== undefined) yield* apply.beforeApply;
@@ -158,6 +161,7 @@ export const applyGlobalServiceGroups = Effect.fn("GlobalServices.applyGroups")(
             credentials.push(...(applied.credentialChanges ?? []));
             for (const name of applied.credentialUnready ?? []) credentialUnready.add(name);
             recordedPlan = candidateRecordedPlan;
+            appliedServices = candidateServices;
           }),
         );
         return { names, result };

@@ -635,8 +635,8 @@ describe("global service groups", () => {
     ]);
   });
 
-  test("reconcile applies cumulative built plans when each apply replaces the record", async () => {
-    // Given independent services whose recorded plan is replaced on each apply.
+  test("a complete apply records only the groups applied so far, then the whole plan", async () => {
+    // Given independent services without an earlier record.
     const plan = planWith([service("mailpit"), service("traefik")]);
     const records: AppliedAppPlan[] = [];
     const provider: RuntimeProviderShape = {
@@ -647,24 +647,22 @@ describe("global service groups", () => {
           return { changed: true };
         }),
     };
-    // When reconciliation applies both groups.
+    // When a whole-app operation applies both groups.
     await Effect.runPromise(
       applyGlobalServiceGroups(
         plan,
         {
           provider,
           services: Object.values(plan.services),
-          options: { reconcile: true },
+          recordedPlan: planWith([]),
+          options: { reconcile: true, complete: true },
         },
         build,
       ),
     );
-    // Then the later record retains earlier built entries and the full service set.
+    // Then no record claims a service before its own group applies.
     expect(records.map(refs)).toEqual([
-      [
-        { kind: "ref", ref: "built:mailpit" },
-        { kind: "ref", ref: "unbuilt:traefik" },
-      ],
+      [{ kind: "ref", ref: "built:mailpit" }],
       [
         { kind: "ref", ref: "built:mailpit" },
         { kind: "ref", ref: "built:traefik" },
@@ -710,7 +708,12 @@ describe("global service groups", () => {
     const outcome = await Effect.runPromise(
       applyGlobalServiceGroups(
         plan,
-        { provider, services: Object.values(plan.services), options: { reconcile: true } },
+        {
+          provider,
+          services: Object.values(plan.services),
+          recordedPlan: planWith([]),
+          options: { reconcile: true },
+        },
         (value) => {
           built.push(value);
           return build(value);
