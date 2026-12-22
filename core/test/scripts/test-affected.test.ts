@@ -18,8 +18,8 @@ import {
 } from "../../../scripts/test-affected-report.ts";
 import {
   affectedRunOutcome,
-  affectedTestCommand,
   nothingExecutedReport,
+  runAffectedChildren,
   unitTestEnvironment,
 } from "../../../scripts/test-affected-run.ts";
 import type { Selection } from "../../../scripts/test-affected-selection.ts";
@@ -584,10 +584,6 @@ test("reports shadowed computed calls as uncertain, with stable zero selection",
   expect(result.uncertain).toContain("pkg/test/a.test.ts:1: computed import/require");
 });
 
-test("forms exact test paths for Bun so similarly named suites cannot match", () => {
-  expect(affectedTestCommand(["pkg/test/one.test.ts"]).slice(-1)).toEqual(["./pkg/test/one.test.ts"]);
-});
-
 const printedUnitSelection = (changed: readonly string[]): readonly string[] => {
   const selection: Selection = {
     changed,
@@ -647,24 +643,27 @@ test("reports unresolved workspace exports", async () => {
 
 test("runs only exact selected paths and preserves a failing child exit", async () => {
   const root = await fixture();
-  await put(root, "pkg/test/one.test.ts", 'import { test } from "bun:test"; test("one", () => {});\n');
+  const selected = "pkg/test/one with space.test.ts";
   await put(
     root,
-    "pkg/test/one-extra.test.ts",
-    'import { test } from "bun:test"; test("extra", () => { throw new Error("extra ran"); });\n',
+    selected,
+    'import { test } from "bun:test"; test("one", async () => { await Bun.write("ran.txt", "selected"); });\n',
   );
-  const run = async (path: string): Promise<{ code: number; stderr: string }> => {
-    const child = Bun.spawn([...affectedTestCommand([path])], { cwd: root, stdout: "pipe", stderr: "pipe" });
-    const [stderr, code] = await Promise.all([new Response(child.stderr).text(), child.exited]);
-    return { code, stderr };
-  };
-  const pass = await run("pkg/test/one.test.ts");
-  expect(pass.code).toBe(0);
-  expect(pass.stderr).toContain("1 pass");
-  expect(pass.stderr).not.toContain("extra ran");
-  const fail = await run("pkg/test/one-extra.test.ts");
-  expect(fail.code).not.toBe(0);
-  expect(fail.stderr).toContain("extra ran");
+  const decoy = `docs/test/${selected}`;
+  await put(
+    root,
+    decoy,
+    'import { test } from "bun:test"; test("decoy", () => { throw new Error("decoy ran"); });\n',
+  );
+  const plan = affectedGuideRunPlan(
+    { root, guides: [], diagnostics: [], selectedPaths: [], sourceOwnership: [] },
+    {},
+  );
+  const run = (path: string) => runAffectedChildren({ root, unitFiles: [path], plan, env: process.env });
+
+  expect(await run(selected)).toBe(0);
+  expect(await Bun.file(join(root, "ran.txt")).text()).toBe("selected");
+  expect(await run(decoy)).toBe(1);
 });
 
 test(

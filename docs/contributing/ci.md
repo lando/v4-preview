@@ -188,7 +188,9 @@ bun run check:compose-coverage
 bun run check:runtime-bundle-manifest
 ```
 
-Only the Linux x64 static cell runs `bun run typecheck`, including on broad runs. It runs TypeScript 7's `tsc -b` over the whole project graph, including the aggregate test project and the `scripts/` project. The other cells still run the portable gates and applicable host checks.
+Only the Linux x64 static cell type-checks, including on broad runs. It runs `bun run typecheck`, which is Bun's built-in `bun check`, and then `bun run typecheck:tsc`, which is TypeScript 7's `tsc -b`. Each covers the whole project graph, including the aggregate test project and the `scripts/` project, and both must pass. `tsc` is the authority because it reports errors `bun check` misses, so `gate:pr` runs `typecheck:tsc` too. Its CI step times out after 10 minutes. The other cells still run the portable gates and applicable host checks.
+
+`bun run lint` runs Biome and then Bun's built-in `bun lint` with a single rule Biome lacks, `bun:test/valid-expect`. It fails on a `.resolves` or `.rejects` assertion that isn't awaited, because such an assertion can never fail its test.
 
 The Linux x64 cell also runs `bun run check:unused-exports`, which `gate:pr` runs too. It uses knip, configured in `knip.jsonc`, to fail on an export or type that nothing in the repository imports. Tests, scripts, docs pages and generated code all count as importers, and an export its own file still uses is allowed. The `@lando/sdk` and `@lando/core` package entries are contracts, so their exports are not checked. Every other package's `exports` entries need an importer.
 
@@ -233,7 +235,7 @@ bun run scripts/test-shards.ts --list
 | `UNKNOWN_LOCATION` | A test file sits outside workspace `test/` trees and `scripts/` |
 | `MANUAL_SELECTED`, `MANUAL_STALE` | A `MANUAL_TESTS` entry is also selected, or no longer exists |
 | `EXPECTED_SKIPS_STALE` | An `EXPECTED_SKIPS` entry names a test file that no longer exists |
-| `RESULTS_NOT_UPLOADED` | A job that runs a selection or a unit shard has no `Upload test results` step |
+| `RESULTS_NOT_UPLOADED` | A job that runs a selection, a unit shard, or the guide scenario runner has no `Upload test results` step |
 
 `MANUAL_TESTS` in `scripts/test-ownership.ts` lists the suites no CI job runs, with their prerequisites. A selected file can still skip cases when a prerequisite is missing, so read the skip counts before claiming live coverage. The [CI skip report](#find-tests-that-never-run-in-ci) lists the cases no sampled job ran, and each job's [per-test results](#read-per-test-results) show what it skipped.
 
@@ -252,7 +254,9 @@ In CI, each successful shard uploads `unit-test-timings-<shard>` with per-file w
 
 ### Read per-test results
 
-Every CI job that runs a selection or a unit shard uploads a `test-results-<job>-<index>` artifact: one JUnit XML report per Bun run, named for the selection ID (`unit.xml` for a shard). Each test case carries its file, line, full name, and whether it passed, failed, was skipped, or is a todo. Download a run's reports instead of reading its log:
+Every CI job that runs a selection, a unit shard, or the guide scenario runner uploads a `test-results-<job>-<index>` artifact. Each Bun run writes one JUnit XML report named for the selection ID, `unit.xml` for a unit shard, or `guide-scenarios.xml` for guides. The nightly Linux x64 job keeps its separate Bun Shell smoke run in `bun-shell-smoke/guide-scenarios.xml`. CI attempts the upload even if tests fail and ignores missing files when there's nothing to upload.
+
+Each test case records its file, line, full name, outcome, and duration. A test that the run's name filter left out is recorded as skipped. Guide reports use generated test paths under `test/scenarios/generated/guides/`. Read their outcomes in the XML: the CI skip report does not flag generated scenarios as missing coverage because they are outside the tracked test inventory. Download a run's reports instead of reading its log:
 
 ```bash
 gh run download <run id> --pattern 'test-results-*' --dir results
@@ -264,7 +268,7 @@ Reports from pull request runs are kept for 3 days, and from other runs for 15. 
 GH_REPO=lando/v4-preview bun run scripts/ci-skip-report.ts --run <run id>
 ```
 
-To write the same reports locally, set `LANDO_TEST_RESULTS_DIR` before running a selection or a shard:
+To write the same reports locally, set `LANDO_TEST_RESULTS_DIR` before running a selection, a shard, or `scripts/test-reporters/run-guide-scenarios.ts`:
 
 ```bash
 LANDO_TEST_RESULTS_DIR=$PWD/.local/test-results bun run test:selection library
@@ -278,7 +282,7 @@ GH_REPO=lando/v4-preview bun run scripts/ci-skip-report.ts --results .local/test
 
 It compares the working tree, including untracked files, with its merge base on `origin/main`. It warns only when every selection that owns the file wrote a report, so run the owning selections, or `bun run test:unit` for unit files, first.
 
-`.github/actions/setup-ci` sets the variable in CI, and `.github/actions/upload-test-results` uploads the directory. Add that step after the tests of any new job that runs a selection; `check:test-ownership` reports `RESULTS_NOT_UPLOADED` until you do:
+`.github/actions/setup-ci` sets the variable in CI, and `.github/actions/upload-test-results` uploads the directory. Add that step after the tests of any new job that uses these runners. If a job runs the guide runner twice, point one invocation's `LANDO_TEST_RESULTS_DIR` at a subdirectory of the upload directory so it doesn't overwrite the other report. `check:test-ownership` reports `RESULTS_NOT_UPLOADED` for a job without the upload step:
 
 ```yaml
       - name: Upload test results
@@ -347,8 +351,6 @@ The unsharded local command uses exactly the same collected unit file set as CI 
 ```bash
 bun run test:unit
 ```
-
-On Windows the command runs the paths in sequential batches to stay under the command-line length limit, and any failing batch fails the run.
 
 For focused work, run explicit test paths or use the affected selector below. `test:unit` and the timings refresh both run the whole unit set.
 
@@ -654,10 +656,9 @@ The rolling Compose PR stays red until someone classifies the new schema keys. F
    bun run codegen:compose-key-matrix
    ```
 
-5. Build the SDK, then typecheck. The other packages typecheck against the built SDK.
+5. Typecheck. The check reads the SDK source, so you don't need to build the SDK first.
 
    ```bash
-   bun run --filter='@lando/sdk' build
    bun run typecheck
    ```
 
@@ -730,7 +731,7 @@ Release-shaped binary jobs install the locked cross-target optional packages wit
 bun run scripts/build-compiled-binary.ts --target=bun-${TARGET} --outfile=dist/lando-${TARGET} --minify --sourcemap=external
 ```
 
-The wrapper keeps the programmatic equivalent of `--bytecode` enabled for every target, including Windows cross-compilation, and attaches the OpenTUI native-root pruning plugin. The pinned Bun version includes the cross-platform bytecode fix from 1.4.1; do not disable bytecode to work around an older compiler. The wrapper also embeds `--disallow-code-generation-from-strings`, not `=strict`, which would refuse the `.lando.ts`, `recipe.ts`, and plugin files the binary imports from disk ([decision](./decisions.md#bun-floor-decision)). Nightly repeats this build for `linux-x64`, `linux-arm64`, `darwin-x64`, `darwin-arm64`, `windows-x64`, and `windows-arm64`. Each platform job then runs the relocated acceptance with `LANDO_RELEASE_TARGET=<target> LANDO_OPENTUI_ACCEPTANCE_BINARY=<binary> bun test core/test/build/opentui-compiled-acceptance.integration.test.ts`.
+The wrapper keeps the programmatic equivalent of `--bytecode` enabled for every target, including Windows cross-compilation, and attaches the OpenTUI native-root pruning plugin. The pinned Bun version compiles bytecode for every target; do not disable bytecode to work around an older compiler. The wrapper also embeds `--disallow-code-generation-from-strings`, not `=strict`, which would refuse the `.lando.ts`, `recipe.ts`, and plugin files the binary imports from disk ([decision](./decisions.md#bun-floor-decision)). Nightly repeats this build for `linux-x64`, `linux-arm64`, `darwin-x64`, `darwin-arm64`, `windows-x64`, and `windows-arm64`. Each platform job then runs the relocated acceptance with `LANDO_RELEASE_TARGET=<target> LANDO_OPENTUI_ACCEPTANCE_BINARY=<binary> bun test core/test/build/opentui-compiled-acceptance.integration.test.ts`.
 
 The wrapper enables `package.json` loading for author-module resolution and disables autoloading for `.env`, `bunfig.toml`, and `tsconfig.json`. Keep `.env` autoload off: it would make Bun read the working directory's package manifest at startup, even for commands that never load author code.
 

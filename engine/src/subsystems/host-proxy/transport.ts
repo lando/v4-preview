@@ -77,7 +77,12 @@ export const createHostProxyRunLandoSession = (
     yield* writeHostProxyCredentials(paths.stateDir, { app: session.appId, session: sessionId, token });
     stateOwned = true;
     yield* installHostProxyShim(shimArtifact, paths.shimPath);
+    // Bun enforces `headersTimeout` only when its connection check runs, every 30 s by default.
     const server = createServer(
+      {
+        headersTimeout: bodyReadTimeoutMs,
+        connectionsCheckingInterval: Math.ceil(bodyReadTimeoutMs / 4),
+      },
       makeHostProxyRunLandoHandler({
         ...options,
         get mountInfo() {

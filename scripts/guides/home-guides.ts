@@ -50,6 +50,11 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     sources: ["engine/src/planner/primary-service.ts"],
   },
   {
+    feature: "bedrock-recipe",
+    guide: "docs/guides/recipes/wordpress-bedrock.mdx",
+    sources: ["core/src/recipes/builtin/bedrock/source.ts"],
+  },
+  {
     feature: "build-artifact-dispatch",
     guide: "docs/guides/services/build-steps.mdx",
     sources: ["engine/src/services/build-artifact-service.ts"],
@@ -1165,5 +1170,10 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
       "core/container-helper/scaffold_wordpress_plugin_sync.go",
       "core/container-helper/scaffold_wordpress_plugin_sync_record.go",
     ],
+  },
+  {
+    feature: "wordpress-recipe",
+    guide: "docs/guides/recipes/wordpress-workflow.mdx",
+    sources: ["core/src/recipes/builtin/source-wordpress.ts", "core/src/recipes/builtin/wordpress/source.ts"],
   },
 ];

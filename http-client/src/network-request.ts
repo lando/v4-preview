@@ -19,7 +19,7 @@ import {
 import { parseRedirectTarget, prepareRedirectRequest } from "./redirect-request.ts";
 
 export interface HttpTransports {
-  readonly fetch: (input: string | URL | Request, init?: BunFetchRequestInit) => Promise<Response>;
+  readonly fetch: (url: string, init: BunFetchRequestInit) => Promise<Response>;
   readonly direct: DirectHttpTransport;
   readonly lookup?: (hostname: string) => Promise<ReadonlyArray<string>>;
   readonly pinDirectRedirects?: boolean;

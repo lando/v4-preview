@@ -1,3 +1,4 @@
+import { exitedByFailure } from "@lando/container-runtime/stop-signal";
 import { linkKnownHttpUrls } from "@lando/renderer/console-layout";
 import type { InfoAppResult, InfoAppService, InfoLogSource } from "@lando/sdk/app";
 import { escapeDiagnosticText } from "@lando/sdk/renderer";
@@ -143,6 +144,9 @@ const jsonDetailsNote = (hasLogSources: boolean, hasStorage: boolean): string =>
   return `Run \`lando info --format=json\` for ${detailList.format(details)}.`;
 };
 
+const exitNote = ({ exitCode, oomKilled, stop }: InfoAppService): string =>
+  exitedByFailure({ exitCode, oomKilled, stopSignal: stop?.signal }) ? ` (exit code ${exitCode})` : "";
+
 const PARKED_NOTE = "own process not running; `lando start` runs it";
 
 export const buildInfoSummary = (result: InfoAppResult, showOpenHint = true): UiDocument => {
@@ -153,7 +157,7 @@ export const buildInfoSummary = (result: InfoAppResult, showOpenHint = true): Ui
     return {
       label: service.service,
       tone: service.health?.state === "unhealthy" ? "warn" : infoStatusTone(service.status),
-      value: service.parked === true ? `${service.status}, parked` : service.status,
+      value: service.parked === true ? `${service.status}, parked` : `${service.status}${exitNote(service)}`,
       fieldLayout: "aligned",
       fields: [
         ...(service.parked === true ? [{ label: "parked", value: PARKED_NOTE }] : []),
@@ -284,7 +288,7 @@ const renderPlainInfoAppResult = (result: InfoAppResult): string => {
   ];
   if (result.services.length === 0) return [`${result.app}`, "(no services)", ...extra].join("\n");
   const rows = result.services.flatMap((service) => {
-    const base = `${service.service}\t${service.status}\t${hostAddressValue(service)}\t${appNetworkText(service) || "-"}`;
+    const base = `${service.service}\t${service.status}${exitNote(service)}\t${hostAddressValue(service)}\t${appNetworkText(service) || "-"}`;
     const logRows = (service.logSources ?? []).map((source) => {
       const reason = source.reason === undefined ? "" : `\t${source.reason}`;
       const location = source.strategy === "console" ? `console/${source.stream}` : source.path;

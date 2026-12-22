@@ -96,6 +96,27 @@ test("reports each test job that does not upload its per-test results", async ()
   expect(issues[0]?.remediation).toContain("./.github/actions/upload-test-results");
 });
 
+test("requires a test-results upload for enabled guide runner jobs outside named selections", async () => {
+  await using fixture = await createTestSelectionFixture();
+  const guideStep = {
+    run: 'LANDO_TEST_RESULTS_DIR="$LANDO_TEST_RESULTS_DIR/bun-shell-smoke" bun run scripts/test-reporters/run-guide-scenarios.ts smoke.test.ts',
+  };
+  await fixture.put(
+    ".github/workflows/guides.yml",
+    Bun.YAML.stringify({
+      jobs: {
+        missing: { steps: [guideStep] },
+        reporting: { steps: [guideStep, { uses: "./.github/actions/upload-test-results" }] },
+        disabled: { steps: [{ ...guideStep, if: false }] },
+      },
+    }),
+  );
+  const { issues } = await checkTestOwnership(fixture.options);
+  expect(issues.map(({ code, paths }) => [code, paths])).toEqual([
+    ["RESULTS_NOT_UPLOADED", ["guides.yml", "missing"]],
+  ]);
+});
+
 test.each([
   "bun test pkg/test/unit.test.ts",
   "bun --no-orphans test pkg/test/unit.test.ts",

@@ -100,7 +100,7 @@ The returned opaque, SDK-published `App` handle captures app identity and runtim
 | `stop`, `destroy` hook resolution | Read the Landofile at the recorded root. A missing, unloadable, or mismatched file reports `landofileEvents: { status: "skipped", reason }` and never fails the teardown for that reason. |
 | `exec` | Run against the recorded plan, and load the Landofile at the root for its authored context, so a missing or unreadable file fails `exec` without changing the plan. |
 | `info` | Report the recorded plan; deep `info` loads and replans the current Landofile for the desired view; a missing or unloadable Landofile fails with the loader's error, and only a planning failure falls back to the applied rows. |
-| `logs` | Refresh the recorded applied state; `logs` does not replan the Landofile. |
+| `logs` | Refresh the recorded applied state and add leftovers (§5.3.1); `logs` does not replan the Landofile. |
 
 Without a handle, `exec`, `tooling`, and `logs` plan the current Landofile for `existing` containers, so a capability the provider withholds only for creation does not fail them; a start one of them triggers replans `live` for `create`.
 

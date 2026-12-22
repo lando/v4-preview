@@ -403,9 +403,30 @@ export const runProviderContract = Effect.fnUntraced(function* (
     });
   }
 
-  const applyResult = yield* Effect.scoped(provider.apply(testAppPlan, { reconcile: true })).pipe(
-    providerContractStep("apply succeeds for the contract fixture"),
-  );
+  // The first container gets its values the ways a secret arrives: from a reference, and as a
+  // literal under a secret-named variable.
+  const service = testAppPlan.services[TEST_SERVICE_NAME] ?? makeTestServicePlan(providerId);
+  const secretEnvironment = {
+    REQUESTED: "contract=requested",
+    UNREQUESTED: "contract-unrequested",
+    CONTRACT_API_TOKEN: "contract-literal",
+  };
+  const secretPlan: AppPlan = {
+    ...testAppPlan,
+    services: {
+      ...testAppPlan.services,
+      [TEST_SERVICE_NAME]: {
+        ...service,
+        environment: { ...secretEnvironment, REQUESTED: { _tag: "SecretRef", reference: "CONTRACT" } },
+      },
+    },
+  };
+  const applyResult = yield* Effect.scoped(
+    provider.apply(secretPlan, {
+      reconcile: true,
+      resolveServiceEnvironment: () => Effect.succeed(secretEnvironment),
+    }),
+  ).pipe(providerContractStep("apply succeeds for the contract fixture"));
   yield* requireContract(
     typeof applyResult.changed === "boolean",
     "apply returns ApplyResult with a boolean changed field",

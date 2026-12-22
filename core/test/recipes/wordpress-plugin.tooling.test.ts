@@ -96,6 +96,7 @@ describe("wordpress-plugin tooling", () => {
   });
 
   // Keep init and start in separately bounded setup phases; the contract stays sequential.
+  // Each phase boots the whole CLI in process, so a loaded host exceeds Bun's 5 s default.
   beforeAll(async () => {
     fixture = await makeFixture();
     const result = await fixture.run(
@@ -108,7 +109,7 @@ describe("wordpress-plugin tooling", () => {
       "--answer=wordpress=6.7.1",
     );
     expect(result.exitCode, result.stderr).toBe(0);
-  });
+  }, 60_000);
 
   describe("started plugin", () => {
     let startCommands: readonly RecordedCommand[];
@@ -121,7 +122,7 @@ describe("wordpress-plugin tooling", () => {
 
     beforeAll(async () => {
       startCommands = await invoke("start");
-    });
+    }, 60_000);
 
     test("start syncs the site and tooling delivers argv from the right directory", async () => {
       expect(startCommands).toContainEqual({
@@ -161,7 +162,7 @@ describe("wordpress-plugin tooling", () => {
         { command: ["sh", "-c", 'wp "$@"', "lando-tooling", "plugin", "list"], cwd: "/app" },
         { command: ["sh", "-c", 'composer "$@"', "lando-tooling", "--version"], cwd: extension },
       ]);
-    });
+    }, 60_000);
   });
 });
 

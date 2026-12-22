@@ -66,7 +66,7 @@ describe("Landofile package seam", () => {
       build: "tsc -b",
       clean: "rm -rf dist .tsbuildinfo",
       test: "bun --cwd=.. test ./landofile/test",
-      typecheck: "tsc -b",
+      typecheck: "bun check --no-script -b -i",
     });
     expect(packageEntry).toEndWith("/landofile/src/index.ts");
     expect(Predicate.isObject(packageModule)).toBe(true);
