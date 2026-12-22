@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { MissingLiveTestBinaryError, type TrackTestChild, runWithLiveTestRoots } from "../live-test-roots.ts";
 import { withLiveTestAdmission } from "../test-live-environment.ts";
 import { withRunnerOwnedTestRoots } from "../test-preload-roots.ts";
+import { testResultsFlags } from "../test-results.ts";
 import {
   type ExpandGuideSelectionOptions,
   INCLUDE_CHANGED_FLAG,
@@ -225,7 +226,12 @@ const runTests = async (
 ): Promise<number> => {
   const live = liveOutputEnabled(env);
   const proc = Bun.spawn({
-    cmd: [process.execPath, "test", ...guideScenarioTestArgs(args, env)],
+    cmd: [
+      process.execPath,
+      "test",
+      ...testResultsFlags("guide-scenarios", env),
+      ...guideScenarioTestArgs(args, env),
+    ],
     cwd: process.cwd(),
     env,
     stdout: "pipe",
