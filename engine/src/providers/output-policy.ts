@@ -1,4 +1,4 @@
-import type { AppSelector, ProviderError, RuntimeProviderShape } from "@lando/sdk/services";
+import type { AppSelector, LogTarget, ProviderError, RuntimeProviderShape } from "@lando/sdk/services";
 import { Effect, Stream } from "effect";
 
 type OutputPolicy =
@@ -112,9 +112,10 @@ type OutputMember = {
 
 export const withOutputRegistration = (
   runtime: RuntimeProviderShape,
-  register: (target: AppSelector) => Effect.Effect<void, ProviderError>,
+  register: (target: AppSelector & Pick<LogTarget, "containerId">) => Effect.Effect<void, ProviderError>,
 ): RuntimeProviderShape => {
-  const before = (target: AppSelector | undefined) => (target === undefined ? Effect.void : register(target));
+  const before = (target: Parameters<typeof register>[0] | undefined) =>
+    target === undefined ? Effect.void : register(target);
   const { runEphemeralService } = runtime;
   const adapters = {
     ...(runEphemeralService === undefined

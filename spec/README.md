@@ -92,6 +92,8 @@ If you are looking for a public surface or policy:
 | Stable creation-time helper mount, single supervised exec with framed stdin for TTY and non-TTY commands (helper-owned pty for TTY), keyboard attachment and quiet SIGINT presentation, cancellation/disconnect join budget, normal background descendants, missing-mount refusal, `CommandSpec.raw`, and managed Windows limitation | 05 + 08 + 20 | §5.3 + §5.8.1 + §8.4.1 + §22.5 |
 | Early volume creation receipts, seed eligibility after failed apply, and fresh-volume root initialization (`VolumeRootInitialization`, `VolumeRootInitializationPhase`) | 05 + 11 + 12 | §5.3 + §5.5.2 + §10.7 + §12.7.2 |
 | Observed-state teardown, invalid configuration, and orphan cleanup | 05 | §5.3.1 |
+| Leftovers: containers outside the applied record in `list`, `logs`, `info`, and selected `stop`, `restart`, and `rebuild` | 05 + 06 + 08 + 18 + 19 | §5.3.1 + §6.10 + §6.15 + §8.2 + §20.7 + §21.10 |
+| `LogTarget.containerId`: console logs of one listed container without a plan | 05 | §5.3 |
 | Container create-config identity and ordinary apply recreate | 05 | §5.3.2 |
 | Shutdown observations: `ServiceShutdownObservation`, `FileSyncQuiesceResult`, optional `shutdownObservations` on teardown receipts, no graceful/forced verdict | 05 | §5.3.3 |
 | Durable ownership manifest and verified teardown cleanup | 05 + 12 | §5.3.1 + §12.4.2 |

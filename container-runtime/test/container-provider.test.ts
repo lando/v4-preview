@@ -830,6 +830,13 @@ describe("makeAppliedPlanServiceList", () => {
   };
   const orphanInspect = JSON.stringify({
     Id: "cid-orphan",
+    Image: "sha256:orphan-image",
+    RestartCount: 2,
+    State: {
+      Status: "running",
+      StartedAt: "2026-12-21T10:00:00Z",
+      Health: { Status: "unhealthy", Log: [] },
+    },
     Config: { Labels: orphanLabels, StopSignal: "SIGINT", StopTimeout: 30 },
     NetworkSettings: { Ports: { "5432/tcp": [{ HostIp: "127.0.0.1", HostPort: "15432" }] } },
     Mounts: [{ Type: "volume", Name: "orphan-data", Destination: "/var/lib/data", RW: true }],
@@ -859,6 +866,11 @@ describe("makeAppliedPlanServiceList", () => {
         mounts: [{ type: "volume", target: "/var/lib/data", source: "orphan-data", readOnly: false }],
       },
       stop: { signal: "SIGINT", gracePeriodSeconds: 30 },
+      imageIdentity: "sha256:orphan-image",
+      restartCount: 2,
+      lastStartedAt: new Date("2026-12-21T10:00:00.000Z"),
+      status: "running",
+      health: "unhealthy",
     });
     expect(paths).not.toContain("/containers/lando-orphan--db/json");
   });
@@ -906,6 +918,26 @@ describe("makeAppliedPlanServiceList", () => {
       expect(orphan).not.toHaveProperty("mounts");
     },
   );
+
+  test("asks the engine for only the listed app's containers", async () => {
+    // Given
+    const { api, paths } = inventoryApi((path) =>
+      path === "/containers/cid-orphan/json"
+        ? { status: 200, body: orphanInspect }
+        : { status: 404, body: "" },
+    );
+    const list = makeAppliedPlanServiceList({ api, ctx, providerId, loadPlans: Effect.succeed([]) });
+
+    // When
+    const rows = await Effect.runPromise(list({ app: AppId.make("orphan"), includeUnplanned: true }));
+
+    // Then
+    expect(rows.map((row) => row.containerId)).toEqual(["cid-orphan"]);
+    const [listed = ""] = paths.filter((path) => path.startsWith("/containers/json"));
+    expect(new URLSearchParams(listed.split("?")[1]).get("filters")).toBe(
+      '{"label":["dev.lando.app=orphan"]}',
+    );
+  });
 
   test("overlaps planned-service inspects and keeps rows in plan order", async () => {
     // Given: the first inspect answers only once the last one has been requested.

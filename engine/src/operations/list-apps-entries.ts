@@ -1,13 +1,15 @@
 import { join } from "node:path";
 import { APP_LABEL, SCRATCH_LABEL, VOLUME_OWNER_LABEL } from "@lando/container-runtime/labels";
 import { makeLandoPaths } from "@lando/paths";
-import type { AppPlanBase } from "@lando/sdk/schema";
+import { type AppPlanBase, LANDO_DATA_ROOT_LABEL, ProviderId } from "@lando/sdk/schema";
+import type { ServiceRuntimeInfo } from "@lando/sdk/services";
 import {
   type HostInventory,
   deduplicateObservedServices,
   serviceEffectiveProviderId,
   volumeEffectiveProviderId,
 } from "./host-inventory.ts";
+import { labelsProveOwner } from "./owned-containers.ts";
 
 const APPLIED_PLANS_NAMESPACE = "applied-plans";
 const GLOBAL_APP_ID = "global";
@@ -99,23 +101,38 @@ export const persistedEntriesFromPlans = (plans: ReadonlyArray<AppPlanBase>): Ap
     ...(isScratchPlan(plan) ? { scratch: true } : {}),
   }));
 
+const isProvenAppContainer = (container: ServiceRuntimeInfo, providerId: string): boolean =>
+  container.appRoot !== undefined &&
+  labelsProveOwner(
+    {
+      id: container.app,
+      root: container.appRoot,
+      provider: ProviderId.make(providerId),
+      identity: { dataRoot: container.labels?.[LANDO_DATA_ROOT_LABEL] },
+    },
+    container,
+  );
+
 export const projectInventoryEntries = (
   inventory: Pick<HostInventory, "snapshots" | "appliedPlans">,
 ): {
   readonly persisted: AppsListEntry[];
   readonly running: AppsListEntry[];
+  /** Apps with containers, none of them running. */
+  readonly stopped: AppsListEntry[];
   readonly ownedResources: OwnedAppResource[];
 } => {
   const persisted = persistedEntriesFromPlans(inventory.appliedPlans);
   const dedupedServices = deduplicateObservedServices(inventory.snapshots, inventory.appliedPlans);
 
-  const runningGroups = new Map<
+  const observedGroups = new Map<
     string,
     {
       appId: string;
       appRoot: string;
       providerId: string;
       scratch: boolean;
+      active: boolean;
       services: Set<string>;
     }
   >();
@@ -139,19 +156,22 @@ export const projectInventoryEntries = (
     const providerId = String(serviceEffectiveProviderId(service, inventory.appliedPlans));
     const appRoot = service.appRoot ?? "";
     if (service.status !== "absent") addOwned(providerId, appId, appRoot);
-    if (service.status !== "running") continue;
+    const active = service.status === "running";
+    // A stopped container joins the list only when its labels agree on the app it belongs to.
+    if (!active && !isProvenAppContainer(service, providerId)) continue;
     const scratch = service.labels?.[SCRATCH_LABEL] === "TRUE";
     const key = appsListIdentity({ providerId, appRoot, appId, ...(scratch ? { scratch: true } : {}) });
-    const existing = runningGroups.get(key) ?? {
+    const existing = observedGroups.get(key) ?? {
       appId,
       appRoot,
       providerId,
       scratch,
+      active,
       services: new Set<string>(),
     };
     const serviceName = String(service.service);
     if (serviceName.length > 0) existing.services.add(serviceName);
-    runningGroups.set(key, existing);
+    observedGroups.set(key, { ...existing, active: existing.active || active });
   }
 
   for (const snapshot of inventory.snapshots) {
@@ -165,14 +185,22 @@ export const projectInventoryEntries = (
     }
   }
 
-  const running: AppsListEntry[] = [...runningGroups.values()].map((info) => ({
-    appId: info.appId,
-    appName: info.appId,
-    providerId: info.providerId,
-    appRoot: info.appRoot,
-    services: uniqueSorted([...info.services]),
-    ...(info.scratch ? { scratch: true } : {}),
-  }));
+  const entriesWhere = (active: boolean): AppsListEntry[] =>
+    [...observedGroups.values()]
+      .filter((info) => info.active === active)
+      .map((info) => ({
+        appId: info.appId,
+        appName: info.appId,
+        providerId: info.providerId,
+        appRoot: info.appRoot,
+        services: uniqueSorted([...info.services]),
+        ...(info.scratch ? { scratch: true } : {}),
+      }));
 
-  return { persisted, running, ownedResources: [...ownedMap.values()] };
+  return {
+    persisted,
+    running: entriesWhere(true),
+    stopped: entriesWhere(false),
+    ownedResources: [...ownedMap.values()],
+  };
 };
