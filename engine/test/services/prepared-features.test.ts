@@ -128,6 +128,11 @@ test.each([
   { handledServiceFields: "webroot" },
   { handledServiceFields: ["image"] },
   { handledServiceFields: [], issues: [] },
+  { handledServiceFields: [], warnings: [{ path: ["ini"], message: "No suggestion." }] },
+  {
+    handledServiceFields: [],
+    warnings: [{ rule: "landofile.service", path: ["ini"], message: "Own rule.", suggestion: "Omit it." }],
+  },
 ])("rejects malformed JavaScript feature validation results: %j", async (value) => {
   // Given a JavaScript plugin that does not honor the TypeScript return contract.
   let declarations = 0;

@@ -219,6 +219,8 @@ A file uploaded through your app, such as a disguised PHP script, must never run
 
 List directories relative to the webroot, not host paths. Use letters, digits, `.`, `_`, `/`, `-`, and `*`. An entry cannot be empty, consist only of `*`, start or end with `/`, or contain `..`, `**`, an empty segment such as `a//b`, or a `.` segment such as `a/./b`. Spaces and server configuration characters are rejected. Matching is case-insensitive. A `*` matches zero or more characters within one path segment, never across `/`: `sites/*/files` covers `sites/default/files` and `sites/example.com/files`; `uploads*` covers both `uploads` and `uploads-old`.
 
+Leave the webroot out of each entry. With `webroot: web`, write `app/uploads`: `web/app/uploads` protects `/app/web/web/app/uploads` and leaves your real uploads open. `lando app:config:lint` warns when an entry starts with the webroot and shows what to write instead. Ignore the warning if your webroot really contains a directory with its own name.
+
 These recipes set upload directories automatically:
 
 | Recipe | `uploadDirs` |
@@ -244,6 +246,22 @@ Lando rejects a non-empty list where it can't apply the protection and reports `
       <UseFixture name="php-upload-dirs" />
       <Run command="lando app:config --format=json" />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"uploadDirs\":\\s*\\[\\s*\"sites/\\*/files\",\\s*\"uploads\"" } }} />
+    </Step>
+    <Step name="cleanup"><Cleanup /></Step>
+  </Scenario>
+
+  <Scenario id="upload-dirs-repeat-webroot" render={false} reason="An uploadDirs entry that repeats the webroot is a lint warning naming the entry to write instead">
+    <Step name="repeated-webroot">
+      <UseFixture name="php-upload-dirs" />
+      <Run command="lando app:config:set services.appserver.webroot web" />
+      <Run command={`lando app:config:set services.appserver.uploadDirs '["web2/files","web/app/uploads"]' --type json`} />
+      <Verify command={`lando app:config:lint --jq '[.result.violations[] | select(.rule == "service.settings") | .path | map(tostring) | join(".")] | join(",")'`} expect={{ stdout: "services.appserver.uploadDirs.1\n" }} />
+      <Verify command="lando app:config:lint --format=json" expect={{ stdout: { regex: "\"reason\":\\s*\"upload-dirs\\.repeats-webroot\",\\s*\"severity\":\\s*\"warning\"[\\s\\S]*web/app/uploads protects /app/web/web/app/uploads[\\s\\S]*\"suggestion\":\\s*\"Write app/uploads instead" } }} />
+      <Verify command="lando app:config:lint --jq .result.valid" expect={{ stdout: "true\n" }} />
+    </Step>
+    <Step name="webroot-relative">
+      <Run command={`lando app:config:set services.appserver.uploadDirs '["app/uploads"]' --type json`} />
+      <Verify command={`lando app:config:lint --jq '[.result.violations[] | select(.rule == "service.settings") | .path | map(tostring) | join(".")] | join(",")'`} expect={{ stdout: "\n" }} />
     </Step>
     <Step name="cleanup"><Cleanup /></Step>
   </Scenario>
