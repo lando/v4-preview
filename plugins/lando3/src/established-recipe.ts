@@ -78,10 +78,7 @@ const guardDelta = (input: {
       path.length === 3 &&
       path[0] === "services" &&
       path[1] === "appserver" &&
-      path[2] === "composer" &&
-      // A requested version can replace a pin without discarding global packages.
-      isPlainRecord(patch) &&
-      typeof patch.version === "string"
+      path[2] === "composer"
     ) {
       return patch;
     }

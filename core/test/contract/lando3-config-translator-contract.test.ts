@@ -347,6 +347,20 @@ test.each(["wordpress", "lemp"])(
   },
 );
 
+test.each(["wordpress", "lemp"])(
+  "turns a pinned Composer off when a later layer asks for it in %s",
+  async (recipe) => {
+    const { outputs } = await convertRecipe(recipe, 'config: {composer_version: "2.7.7"}\n');
+    const result = await convertOverlay("config: {composer_version: false}\n", [
+      { layerId: "canonical", fragment: outputs[0]?.fragment },
+    ]);
+    const local = result.outputs[0]?.fragment;
+    expect(local).toHaveProperty("services.appserver.composer", false);
+    expect(local).toHaveProperty("tooling.composer._tag", "LandofileReset");
+    expect(result.diagnostics.filter(({ kind }) => kind === "needs-review")).toEqual([]);
+  },
+);
+
 test("keeps Composer tooling disabled when a later layer only changes PHP", async () => {
   const { outputs } = await convertRecipe("wordpress", 'config: {php: "8.3", composer_version: false}\n');
   const result = await convertOverlay('config: {php: "8.4"}\n', [
