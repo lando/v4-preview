@@ -6,6 +6,44 @@ import type { GuideCase } from "../../../scripts/guides/guide-case.ts";
 
 export const cases: readonly GuideCase[] = [
   {
+    id: "factory-option-edit",
+    reason: "A generated app selects variants without running the trusted recipe factory again.",
+    tags: ["recipes"],
+    layer: "scenario",
+    run: (context) =>
+      Effect.gen(function* () {
+        const root = join(context.testDir, "factory");
+        const counter = join(root, "count");
+        yield* Effect.promise(() =>
+          Bun.write(
+            join(root, "recipe.ts"),
+            `export default async ({ cwd }) => {
+          const file = Bun.file(cwd + "/count");
+          await Bun.write(file, String((await file.exists() ? Number(await file.text()) : 0) + 1));
+          return {
+            id: "factory", title: "Factory", description: "Optional worker", version: "1.0.0",
+            options: { worker: { type: { kind: "boolean" }, default: false } },
+            config: { runtime: 4, services: { web: { image: "busybox:1.37" } } },
+            variants: [{ when: "{{ recipe.worker }}", config: { services: { worker: { image: "alpine:3.21" } } } }],
+          };
+        };`,
+          ),
+        );
+        const init = yield* context.runCli(
+          "lando init . --recipe=./factory --name=factory-demo --yes --trust",
+        );
+        expect(init.exitCode, init.stderr).toBe(0);
+        expect(yield* Effect.promise(() => readFile(counter, "utf8"))).toBe("1");
+        const before = yield* context.runCli("lando app:config --format=json");
+        expect(JSON.parse(before.stdout).result.landofile.services).not.toHaveProperty("worker");
+        const edit = yield* context.runCli("lando app:config:set recipe.options.worker true --type boolean");
+        expect(edit.exitCode, edit.stderr).toBe(0);
+        const after = yield* context.runCli("lando app:config --format=json");
+        expect(JSON.parse(after.stdout).result.landofile.services.worker.image).toBe("alpine:3.21");
+        expect(yield* Effect.promise(() => readFile(counter, "utf8"))).toBe("1");
+      }),
+  },
+  {
     id: "unused-converted-option",
     reason: "A change to an unreferenced option warns in previews and writes, but a no-op stays quiet.",
     tags: ["recipes"],
