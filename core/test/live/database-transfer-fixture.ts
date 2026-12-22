@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { DestroyAppResult } from "@lando/sdk/schema";
 import { Effect, Schema } from "effect";
-import { FIXTURE_CLI_TIMEOUT_MS, decodeInfoCliEnvelope, runFixtureCli } from "./convergence-cli.ts";
+import { decodeInfoCliEnvelope, runFixtureCli } from "./convergence-cli.ts";
 
 export const databaseJourneyTimeout = 30 * 120_000 + 60_000;
 const cliEntry = resolve(import.meta.dir, "../../bin/lando.ts");
@@ -18,8 +18,6 @@ export interface DatabaseTransferCliResult {
   readonly artifact: string;
 }
 
-type MssqlTransferSuite = "transfer-failure" | "transfer-roundtrip";
-
 export interface DatabaseTransferFixture {
   readonly root: string;
   readonly name: string;
@@ -28,12 +26,7 @@ export interface DatabaseTransferFixture {
   readonly wrongPassword: string;
   readonly marker: string;
   readonly invalidBackup: string;
-  readonly lando: (
-    args: readonly string[],
-    credential?: string,
-    timeoutMs?: number,
-    mssql2022FirstStartSuite?: MssqlTransferSuite,
-  ) => Promise<DatabaseTransferCliResult>;
+  readonly lando: (args: readonly string[], credential?: string) => Promise<DatabaseTransferCliResult>;
   readonly cleanup: () => Promise<void>;
 }
 
@@ -66,34 +59,18 @@ export const databaseTransferFixture = async (
   const lando = async (
     args: readonly string[],
     credential = password,
-    timeoutMs = FIXTURE_CLI_TIMEOUT_MS,
-    mssql2022FirstStartSuite?: MssqlTransferSuite,
   ): Promise<DatabaseTransferCliResult> => {
     const binary = process.env.LANDO_SCENARIO_E2E_BINARY;
     const { BUN_BE_BUN: _bunBeBun, ...inherited } = process.env;
-    const command = [...(binary === undefined ? [process.execPath, cliEntry] : [binary]), ...args];
-    const env = { ...inherited, ...options.env, [`LANDO_SECRET_${secretId}`]: credential };
-    const started = performance.now();
-    const result = await Effect.runPromise(runFixtureCli(command, root, env, timeoutMs));
-    const elapsedMs = Math.round(performance.now() - started);
-    if (mssql2022FirstStartSuite !== undefined) {
-      try {
-        console.log(
-          "MSSQL_FRESH_FIXTURE_FIRST_START",
-          JSON.stringify({
-            suite: mssql2022FirstStartSuite,
-            version: "2022",
-            elapsedMs,
-            timeoutMs,
-            exitCode: result.exitCode,
-          }),
-        );
-      } catch {
-        // Reporting must not replace the settled command result or fixture errors.
-      }
-    }
+    const result = await Effect.runPromise(
+      runFixtureCli([...(binary === undefined ? [process.execPath, cliEntry] : [binary]), ...args], root, {
+        ...inherited,
+        ...options.env,
+        [`LANDO_SECRET_${secretId}`]: credential,
+      }),
+    );
     const artifact = join(artifactRoot, `${name}-cli-${++invocation}.json`);
-    await Bun.write(artifact, redact(JSON.stringify({ args, timeoutMs, elapsedMs, ...result })));
+    await Bun.write(artifact, redact(JSON.stringify({ args, ...result })));
     for (const secret of [password, wrongPassword]) {
       expect((result.stdout + result.stderr).includes(secret), `Credential disclosed; ${artifact}`).toBe(
         false,
@@ -131,19 +108,6 @@ export const databaseTransferFixture = async (
     },
   };
 };
-
-// Hosted runners can exceed two minutes pulling and initializing SQL Server 2022.
-export const coldStartMssql = (
-  fixture: DatabaseTransferFixture,
-  version: "2019" | "2022",
-  suite: MssqlTransferSuite,
-) =>
-  fixture.lando(
-    ["start", "--format=json"],
-    fixture.password,
-    version === "2022" ? 300_000 : undefined,
-    version === "2022" ? suite : undefined,
-  );
 
 export const mssqlTransferLandofile = (fixture: DatabaseTransferFixture, version: "2019" | "2022") =>
   [

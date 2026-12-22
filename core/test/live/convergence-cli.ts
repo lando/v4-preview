@@ -16,13 +16,16 @@ export const decodeResultFrameEnvelope = (text: string): CommandResultEnvelope =
   return frame.envelope;
 };
 
-export const FIXTURE_CLI_TIMEOUT_MS = 120_000;
+/**
+ * Only a hung CLI should reach this. It leaves room for a first image pull plus the two minutes
+ * Lando gives a cold database, so a failed start reports its own error instead of dying to SIGTERM.
+ */
+export const FIXTURE_CLI_TIMEOUT_MS = 300_000;
 
 export const runFixtureCli = (
   command: readonly string[],
   cwd: string,
   env: Record<string, string | undefined> = process.env,
-  timeout = FIXTURE_CLI_TIMEOUT_MS,
 ) =>
   Effect.acquireUseRelease(
     Effect.sync(() =>
@@ -32,7 +35,7 @@ export const runFixtureCli = (
         stdin: "ignore",
         stdout: "pipe",
         stderr: "pipe",
-        timeout,
+        timeout: FIXTURE_CLI_TIMEOUT_MS,
       }),
     ),
     (proc) =>

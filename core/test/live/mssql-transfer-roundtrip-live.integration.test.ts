@@ -3,7 +3,6 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { decodeResultFrameEnvelope } from "./convergence-cli.ts";
 import {
-  coldStartMssql,
   databaseJourneyTimeout,
   databaseTransferFixture,
   mssqlTransferLandofile,
@@ -19,8 +18,10 @@ for (const version of ["2019", "2022"] as const) {
       try {
         // Given catalog startup owns database creation and the consumer has only projected credentials.
         await Bun.write(join(root, ".lando.yml"), mssqlTransferLandofile(fixture, version));
-        const started = await coldStartMssql(fixture, version, "transfer-roundtrip");
+        const started = await lando(["start", "--format=json"]);
         expect(started.exitCode, started.artifact).toBe(0);
+        // A start whose credential check gives up still exits 0, so its warning is the only sign.
+        expect(decodeResultFrameEnvelope(started.stdout).warnings, started.artifact).toEqual([]);
         // Return a row even when the database is absent so empty CLI output is distinguishable.
         const catalog = [
           "sqlcmd",
@@ -35,10 +36,8 @@ for (const version of ["2019", "2022"] as const) {
           "SET NOCOUNT ON; SELECT COALESCE((SELECT CONCAT(database_id, '|', CONVERT(varchar(30), create_date, 126)) FROM sys.databases WHERE database_id = DB_ID(N'transfer_journey')), N'database-missing');",
         ];
         const initialCatalog = await lando(catalog);
-        const { warnings } = decodeResultFrameEnvelope(started.stdout);
-        const catalogEvidence = `${initialCatalog.artifact}; start warnings: ${JSON.stringify(warnings)}`;
-        expect(initialCatalog.exitCode, catalogEvidence).toBe(0);
-        expect(initialCatalog.stdout.trim(), catalogEvidence).toMatch(/^\d+\|\d{4}-\d{2}-\d{2}T/u);
+        expect(initialCatalog.exitCode, initialCatalog.artifact).toBe(0);
+        expect(initialCatalog.stdout.trim(), initialCatalog.artifact).toMatch(/^\d+\|\d{4}-\d{2}-\d{2}T/u);
         const seeded = await lando([
           "consumer-query",
           "--",

@@ -83,7 +83,15 @@ test.skipIf(process.platform === "win32").each([
 test.skipIf(process.platform === "win32").each([
   ["this boot never reported recovery", logText(banner, ready), false],
   ["this boot recovered after its ready line", recoveredBoot, true],
+  // A fast boot finishes recovery first and logs both lines in the same instant.
+  ["this boot recovered before its ready line", logText(banner, recovery, ready), true],
+  ["this boot recovered but never reported ready", logText(banner, recovery), false],
   ["recovery only preceded a later start banner", logText(banner, ready, recovery, banner), false],
+  [
+    "recovery preceded a later boot that is only ready",
+    logText(banner, recovery, ready, banner, ready),
+    false,
+  ],
   // A restarted server starts a fresh file, so an earlier incarnation's recovery is not this boot.
   ["recovery only in the rotated incarnation", logText(ready, recovery), false],
   // One awk rule per marker reads a line, so markers sharing a line cannot be ordered against each other.
