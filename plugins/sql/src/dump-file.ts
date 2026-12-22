@@ -4,6 +4,7 @@ import { stageVerifiedStream } from "@lando/data-mover/staged-stream";
 import {
   type CommandStdioError,
   SqlDumpCompressionError,
+  SqlDumpIncompatibleError,
   SqlDumpNotFoundError,
   errnoCode,
 } from "@lando/sdk/errors";
@@ -100,9 +101,10 @@ const openPlaintextDump = Effect.fnUntraced(function* (
   return {
     // Only a plain file can be used where it is.
     authored: compression === "none" && !fromStdin,
-    plaintext: stream(adjusted, (cause) =>
-      compression === "none" ? readFailure(cause) : decompressError(label, compression, cause),
-    ).pipe(Stream.tap((chunk) => Effect.sync(() => tracker.push(chunk)))),
+    plaintext: stream(adjusted, (cause) => {
+      if (cause instanceof SqlDumpIncompatibleError) return cause;
+      return compression === "none" ? readFailure(cause) : decompressError(label, compression, cause);
+    }).pipe(Stream.tap((chunk) => Effect.sync(() => tracker.push(chunk)))),
     requireComplete: Effect.suspend(() => tracker.requireComplete(label, fromStdin)),
   };
 });
@@ -165,5 +167,9 @@ export const prepareServiceDump = Effect.fn("Sql.prepareServiceDump")(function* 
     overwrite: true,
   });
   yield* dump.requireComplete;
-  return { transfer, adjustments: input.adjuster?.adjustments() ?? [] };
+  return {
+    transfer,
+    adjustments: input.adjuster?.adjustments() ?? [],
+    stopped: input.adjuster?.stopped(),
+  };
 });

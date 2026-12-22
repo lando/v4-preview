@@ -1,3 +1,4 @@
+import { mapFailures } from "@lando/sdk/command-result";
 import type { VolumeNotFoundError } from "@lando/sdk/errors";
 import {
   AbsolutePath,
@@ -23,12 +24,15 @@ import type {
   ServiceTransferInput,
   ServiceTransferTarget,
 } from "@lando/sdk/services";
-import { Effect, type Scope, Stream } from "effect";
+import { Effect, Option, type Scope, Stream } from "effect";
 import { checkedSqlExecution } from "./checked-execution.ts";
+import { normalizeCommandFailure } from "./command-failure.ts";
 
 import type { DumpCompression } from "./compression.ts";
 import { compressDumpStream, withHostDumpCompression } from "./compression.ts";
 import type { SqlCreds } from "./creds.ts";
+import type { MysqlDumpTarget } from "./dump-adjustments.ts";
+import { rejectedDumpError } from "./dump-incompatible.ts";
 import {
   type SqlCredentialSecrets,
   type SqlEnvironmentSession,
@@ -207,8 +211,25 @@ export const importTarget = Effect.fnUntraced(function* (
 /** Loads a dump already prepared for `importTarget` (see prepareServiceDump). */
 export const runImport = Effect.fn("Sql.import")(function* (
   exec: SqlExec,
-  input: SqlClientInput & { readonly prepared: PreparedSqlTransfer },
+  input: SqlClientInput & {
+    readonly prepared: PreparedSqlTransfer;
+    readonly dumpTarget?: MysqlDumpTarget | undefined;
+  },
 ) {
+  const { family } = input;
+  if (family === "mysql" || family === "mariadb")
+    return yield* input.prepared.deliver.pipe(
+      mapFailures((error, role) => {
+        // Only the load client's own exit counts; a failed cleanup beside it says nothing about SQL.
+        const failure =
+          role === undefined ? Option.getOrUndefined(normalizeCommandFailure(error)) : undefined;
+        return failure?._tag === "DataTransferError" &&
+          failure.operation === "exec" &&
+          failure.reason === "exit"
+          ? (rejectedDumpError(input.service, family, failure, input.dumpTarget?.server) ?? error)
+          : error;
+      }),
+    );
   if (input.family !== "mssql") return yield* input.prepared.deliver;
   const prepare = mssqlPrepareBackupCommand(input.creds.database);
   yield* checkedSqlExecution(exec(input.service, prepare, input.env), {

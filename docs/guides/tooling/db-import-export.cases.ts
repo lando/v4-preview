@@ -1,10 +1,21 @@
 import { expect } from "bun:test";
 import { mkdir, realpath, symlink } from "node:fs/promises";
 import { join } from "node:path";
+import { gzipSync } from "node:zlib";
 import { Effect, Schema } from "effect";
 import type { GuideCase } from "../../../scripts/guides/guide-case.ts";
 
 const decode = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.JsonObject));
+
+const decodeSnapshots = Schema.decodeUnknownSync(
+  Schema.Struct({ snapshots: Schema.Array(Schema.Struct({ id: Schema.String })) }),
+);
+
+/** The command envelope, which streaming commands wrap in a final `result` frame. */
+const terminal = (stdout: string) => {
+  const last = decode(stdout.trimEnd().split("\n").at(-1) ?? "");
+  return last._tag === "result" ? Schema.decodeUnknownSync(Schema.JsonObject)(last.envelope) : last;
+};
 
 export const cases: readonly GuideCase[] = [
   {
@@ -96,6 +107,155 @@ export const cases: readonly GuideCase[] = [
         expect(yield* Effect.promise(() => Bun.file(join(app, "no-fallback.sql")).exists())).toBe(false);
         yield* child.closeInput;
         expect(yield* child.result).toMatchObject({ exitCode: 0 });
+      }),
+  },
+  {
+    id: "collations-between-mysql-and-mariadb",
+    reason: "Verify dumps load in both directions with the closest collations and leave row data alone.",
+    tags: ["sql", "collation"],
+    layer: "e2e",
+    timeout: 600_000,
+    run: (context) =>
+      Effect.gen(function* () {
+        const refusedApp = yield* context.fixtures.use("refused-dump");
+        const app = yield* context.fixtures.use("collation-dumps");
+        const landofile = join(app, ".lando.yml");
+        yield* Effect.promise(async () => {
+          const authored = await Bun.file(landofile).text();
+          await Bun.write(
+            landofile,
+            authored.replace("collation-dumps", `collations-${crypto.randomUUID()}`),
+          );
+          const dump = await Bun.file(join(app, "from-mysql.sql")).bytes();
+          await Bun.write(join(app, "from-mysql.sql.gz"), gzipSync(dump));
+          await Bun.write(join(app, "japanese.sql"), Bun.file(join(refusedApp, "dump.sql")));
+        });
+        yield* Effect.addFinalizer(() =>
+          context.runCli("lando destroy --volumes --yes --format=json").pipe(
+            Effect.tap((run) => Effect.sync(() => expect(run.exitCode, run.stderr).toBe(0))),
+            Effect.orDie,
+          ),
+        );
+        const envelope = (argv: ReadonlyArray<string>, exitCode = 0) =>
+          context.runCli([...argv, "--format=json"]).pipe(
+            Effect.map((run) => {
+              expect(run.exitCode, run.stdout + run.stderr).toBe(exitCode);
+              return terminal(run.stdout);
+            }),
+          );
+        const query = (service: string, sql: string) => {
+          const client = service === "mysql" ? "mysql" : "mariadb";
+          return context
+            .runCli(["exec", service, "--", client, "-ulando", "-plando", "-N", "-r", "-e", sql, "shop"])
+            .pipe(
+              Effect.map((run) => {
+                expect(run.exitCode, run.stderr).toBe(0);
+                return run.stdout.trimEnd();
+              }),
+            );
+        };
+        const stored = (service: string) =>
+          Effect.all({
+            table: query(
+              service,
+              "SELECT TABLE_COLLATION FROM information_schema.TABLES WHERE TABLE_SCHEMA = 'shop'",
+            ),
+            column: query(
+              service,
+              "SELECT COLLATION_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = 'shop' AND COLUMN_NAME = 'body'",
+            ),
+            body: query(service, "SELECT body FROM notes"),
+          });
+        const empty = (service: string) => query(service, "DROP TABLE notes");
+        const snapshotIds = envelope(["db:snapshots", "--service", "mariadb"]).pipe(
+          Effect.map((listed) => decodeSnapshots(listed.result).snapshots.map(({ id }) => id)),
+        );
+        const pair = (from: string, to: string, basis: "alias" | "approximation", count = 1) => ({
+          kind: "collation",
+          from,
+          to,
+          basis,
+          count,
+        });
+        const intoMariadb = [
+          pair("utf8mb4_0900_ai_ci", "utf8mb4_uca1400_nopad_ai_ci", "alias"),
+          pair("utf8mb4_0900_as_cs", "utf8mb4_uca1400_nopad_as_cs", "alias", 3),
+        ];
+        const storedInMariadb = {
+          table: "utf8mb4_uca1400_nopad_ai_ci",
+          column: "utf8mb4_uca1400_nopad_as_cs",
+          body: "it's\n) COLLATE=utf8mb4_0900_ai_ci;",
+        };
+        const importFile = (file: string, service: string) => [
+          "db:import",
+          file,
+          "--service",
+          service,
+          "--yes",
+        ];
+        yield* envelope(["start"]);
+
+        const zipped = yield* envelope(importFile("from-mysql.sql.gz", "mariadb"));
+        expect(zipped.result).toMatchObject({ dumpAdjustments: intoMariadb });
+        expect(zipped.warnings).toMatchObject(
+          intoMariadb.map(({ from, to, basis, count }) => ({
+            code: "LANDO_DUMP_COLLATION_REPLACED",
+            context: { service: "mariadb", from, to, basis, count: String(count) },
+          })),
+        );
+        expect(yield* stored("mariadb")).toEqual(storedInMariadb);
+        expect(yield* query("mariadb", "SELECT same('é'), COLLATION(same('é'))")).toBe(
+          "é\tutf8mb4_uca1400_nopad_as_cs",
+        );
+
+        yield* empty("mariadb");
+        const child = yield* context.startCli([...importFile("-", "mariadb"), "--format=json"], {
+          stdin: "pipe",
+        });
+        yield* child.write(yield* Effect.promise(() => Bun.file(join(app, "from-mysql.sql")).text()));
+        yield* child.closeInput;
+        const piped = yield* child.result;
+        expect(piped.exitCode, piped.stdout + piped.stderr).toBe(0);
+        expect(terminal(piped.stdout).result).toMatchObject({ dumpAdjustments: intoMariadb });
+        expect(yield* stored("mariadb")).toEqual(storedInMariadb);
+
+        const before = yield* snapshotIds;
+        expect(before.length).toBeGreaterThan(0);
+        const refused = yield* envelope(importFile("japanese.sql", "mariadb"), 1);
+        expect(refused.error).toMatchObject({
+          _tag: "SqlDumpIncompatibleError",
+          feature: "collation",
+          missing: "utf8mb4_ja_0900_as_cs",
+          reason: "unsupported",
+        });
+        expect(yield* snapshotIds).toEqual(before);
+        expect(yield* stored("mariadb")).toEqual(storedInMariadb);
+
+        const intoMysql = yield* envelope(importFile("from-mariadb.sql", "mysql"));
+        expect(intoMysql.result).toMatchObject({
+          dumpAdjustments: [
+            { kind: "sandbox-line", count: 1 },
+            pair("utf8mb4_uca1400_ai_ci", "utf8mb4_0900_ai_ci", "approximation", 2),
+            pair("utf8mb4_uca1400_nopad_ai_ci", "utf8mb4_0900_ai_ci", "alias"),
+          ],
+        });
+        expect(yield* stored("mysql")).toEqual({
+          table: "utf8mb4_0900_ai_ci",
+          column: "utf8mb4_0900_ai_ci",
+          body: "it's\n) COLLATE=utf8mb4_uca1400_ai_ci;",
+        });
+
+        expect(yield* query("mysql", "SELECT same('é'), COLLATION(same('é'))")).toBe("é\tutf8mb4_0900_ai_ci");
+
+        // A parameter has the database's default collation, which the column has to match.
+        expect(yield* query("mysql", "CALL titled('lando')")).toBe("1");
+
+        const seed = (file: string) => ["db:seed", file, "--service", "fresh"];
+        const rejected = yield* envelope(seed("japanese.sql"), 1);
+        expect(rejected.error).toMatchObject({ _tag: "SqlDumpIncompatibleError" });
+        const seeded = yield* envelope(seed("from-mysql.sql"));
+        expect(seeded.result).toMatchObject({ seedStatus: "seeded", dumpAdjustments: intoMariadb });
+        expect(yield* stored("fresh")).toEqual(storedInMariadb);
       }),
   },
 ];

@@ -2,6 +2,8 @@ import { describe, expect, test } from "bun:test";
 import { readFile } from "node:fs/promises";
 
 import { adjustDumpStream, makeMysqlDumpAdjuster } from "../src/dump-adjustments.ts";
+import { load } from "./support/load-dump.ts";
+import { MARIADB_10_11, MYSQL_8_4 } from "./support/mysql-servers.ts";
 
 const encode = (text: string) => new TextEncoder().encode(text);
 const concat = (chunks: ReadonlyArray<Uint8Array>) => {
@@ -15,7 +17,7 @@ const concat = (chunks: ReadonlyArray<Uint8Array>) => {
 };
 const singleBytes = (input: Uint8Array) => Array.from(input, (byte) => Uint8Array.of(byte));
 const adjust = (chunks: ReadonlyArray<Uint8Array>) => {
-  const adjuster = makeMysqlDumpAdjuster();
+  const adjuster = makeMysqlDumpAdjuster("mariadb");
   return concat([...chunks.flatMap((chunk) => adjuster.push(chunk)), ...adjuster.end()]);
 };
 
@@ -34,8 +36,8 @@ describe("MySQL dump adjustments", () => {
   test.each([
     [
       "versioned view security",
-      "/*!50013 DEFINER=`prod`@`%` SQL SECURITY DEFINER */\r\n",
-      "/*!50013 SQL SECURITY DEFINER */\r\n",
+      "/*!50001 CREATE ALGORITHM=UNDEFINED */\r\n/*!50013 DEFINER=`prod`@`%` SQL SECURITY DEFINER */\r\n",
+      "/*!50001 CREATE ALGORITHM=UNDEFINED */\r\n/*!50013 SQL SECURITY DEFINER */\r\n",
     ],
     [
       "separate executable comment",
@@ -63,7 +65,6 @@ describe("MySQL dump adjustments", () => {
 
   test("keeps the binlog read but drops both writes and the multiline GTID statement", () => {
     const read = "SET @MYSQLDUMP_TEMP_LOG_BIN = @@SESSION.SQL_LOG_BIN;\n";
-    const body = "\n-- GTID state at the beginning of the backup\n\nCREATE TABLE t (id int);\n";
     const input = [
       read,
       "SET @@SESSION.SQL_LOG_BIN= 0;\n",
@@ -73,28 +74,29 @@ describe("MySQL dump adjustments", () => {
       "CREATE TABLE t (id int);\n",
       "sEt @@sEsSiOn.sQl_LoG_bIn = @MYSQLDUMP_TEMP_LOG_BIN;",
     ].join("");
-    expect(adjust([encode(input)])).toEqual(encode(read + body));
+    const left = ";\n\n-- GTID state at the beginning of the backup\n\n;\nCREATE TABLE t (id int);\n;";
+    expect(adjust([encode(input)])).toEqual(encode(read + left));
   });
 
   test.each([
-    ["LF", ";\n", ""],
-    ["CRLF", ";\r\n", ""],
-    ["same-line SQL", "; SELECT 1;\r\n", " SELECT 1;\r\n"],
-    ["horizontal space before LF", "; \n", " \n"],
-    ["lone CR at EOF", ";\r", "\r"],
-    ["unfinished at EOF", "", ""],
-  ])("preserves exactly the replication statement suffix (%s)", (_label, tail, expected) => {
-    const input = encode(`SET @@GLOBAL.GTID_PURGED='start,\n${"1-9,".repeat(300)}${tail}`);
-    expect(adjust(singleBytes(input))).toEqual(encode(expected));
+    ["LF", ";\n"],
+    ["CRLF", ";\r\n"],
+    ["same-line SQL", "; SELECT 1;\r\n"],
+    ["horizontal space before LF", "; \n"],
+    ["lone CR at EOF", ";\r"],
+    ["unfinished at EOF", ""],
+  ])("leaves everything from a replication statement's delimiter on (%s)", (_label, tail) => {
+    const input = encode(`SET @@GLOBAL.GTID_PURGED='start,\n${"1-9,".repeat(300)}'${tail}`);
+    expect(adjust(singleBytes(input))).toEqual(encode(tail));
   });
 
   test("is invariant at every possible two-chunk split", () => {
     const input = encode(
-      `${SANDBOX_M} \r\nCREATE DEFINER=\`a\`@\`b\` PROCEDURE p()\r\n` +
+      `${SANDBOX_M} \r\nCREATE DEFINER=\`a\`@\`b\` PROCEDURE p();\r\n` +
         "SET @@GLOBAL.GTID_PURGED='a,\r\nb';\r\nSET @@SESSION.SQL_LOG_BIN=0; SELECT 1;\r\n" +
         "SET @@SESSION.SQL_LOG_BIN=0;\rSELECT 2;\r\nSELECT 3;",
     );
-    const expected = encode("CREATE PROCEDURE p()\r\n SELECT 1;\r\n\rSELECT 2;\r\nSELECT 3;");
+    const expected = encode("CREATE PROCEDURE p();\r\n;\r\n; SELECT 1;\r\n;\rSELECT 2;\r\nSELECT 3;");
     for (let split = 0; split <= input.length; split++) {
       expect(adjust([input.subarray(0, split), input.subarray(split)]), `split at ${split}`).toEqual(
         expected,
@@ -127,11 +129,11 @@ describe("MySQL dump adjustments", () => {
 
   test("judges a line longer than the head limit by its head and passes the rest intact", () => {
     const body = "SET NEW.n = 1;".repeat(200);
-    const trigger = `/*!50003 CREATE*/ /*!50017 DEFINER=\`prod\`@\`%\`*/ /*!50003 TRIGGER t BEFORE INSERT ON t FOR EACH ROW BEGIN ${body} END */;;\r\n`;
+    const trigger = `DELIMITER ;;\n/*!50003 CREATE*/ /*!50017 DEFINER=\`prod\`@\`%\`*/ /*!50003 TRIGGER t BEFORE INSERT ON t FOR EACH ROW BEGIN ${body} END */;;\r\nDELIMITER ;\n`;
     const longCreate = `CREATE TABLE t (${"c int, ".repeat(300)}d int);\n`;
     const input = encode(`${trigger}${longCreate}CREATE DEFINER=a@b PROCEDURE q()`);
     const expected = encode(
-      `/*!50003 CREATE*/ /*!50003 TRIGGER t BEFORE INSERT ON t FOR EACH ROW BEGIN ${body} END */;;\r\n${longCreate}CREATE PROCEDURE q()`,
+      `DELIMITER ;;\n/*!50003 CREATE*/ /*!50003 TRIGGER t BEFORE INSERT ON t FOR EACH ROW BEGIN ${body} END */;;\r\nDELIMITER ;\n${longCreate}CREATE PROCEDURE q()`,
     );
     expect(adjust([input])).toEqual(expected);
     expect(adjust(singleBytes(input))).toEqual(expected);
@@ -146,11 +148,11 @@ describe("MySQL dump adjustments", () => {
   });
 
   test("reports fired rules in fixed order with current counts", () => {
-    const adjuster = makeMysqlDumpAdjuster();
+    const adjuster = makeMysqlDumpAdjuster("mariadb");
     expect(adjuster.adjustments()).toEqual([]);
     adjuster.push(encode(`${SANDBOX}\n`));
     expect(adjuster.adjustments()).toEqual([{ kind: "sandbox-line", count: 1 }]);
-    adjuster.push(encode("SET @@SESSION.SQL_LOG_BIN=0;\nCREATE DEFINER=a@b PROCEDURE p()\n"));
+    adjuster.push(encode("SET @@SESSION.SQL_LOG_BIN=0;\nCREATE DEFINER=a@b PROCEDURE p();\n"));
     adjuster.push(encode("SET @@GLOBAL.GTID_PURGED='a';\nCREATE DEFINER=c@d FUNCTION f()"));
     adjuster.end();
     expect(adjuster.adjustments()).toEqual([
@@ -174,6 +176,7 @@ describe("MySQL dump adjustments", () => {
         .replace("/*!50013 DEFINER=`we``ird`@`10.0.%` SQL SECURITY", "/*!50013 SQL SECURITY");
       const output = adjust(singleBytes(encode(input)));
       expect(output).toEqual(encode(expected));
+      expect(load(input, undefined).stopped).toBeUndefined();
       const insertRows = (text: string) =>
         text.split("\n").filter((line) => line.includes("(1,1,") || line.includes("(2,2,"));
       expect(insertRows(new TextDecoder().decode(output))).toEqual(insertRows(input));
@@ -187,9 +190,367 @@ describe("MySQL dump adjustments", () => {
         controller.enqueue(encode("ATE DEFINER=a@b PROCEDURE p()"));
         controller.close();
       },
-    }).pipeThrough(adjustDumpStream(makeMysqlDumpAdjuster()));
+    }).pipeThrough(adjustDumpStream(makeMysqlDumpAdjuster("mariadb")));
     expect(new Uint8Array(await new Response(stream).arrayBuffer())).toEqual(
       encode("SELECT 1;\r\nCREATE PROCEDURE p()"),
     );
+  });
+});
+
+const NO_ESCAPES = "SET sql_mode='NO_BACKSLASH_ESCAPES';\n";
+const definer = (value: string) => `CREATE DEFINER=a@b VIEW v AS SELECT ${value};\n`;
+
+describe("statements that are not what they look like", () => {
+  test("a definer only another server reads belongs to a statement that changes the session", () => {
+    const set = `/*!80000 CREATE*/ /*!80000 DEFINER=a@b*/ ${NO_ESCAPES}`;
+    const row = "INSERT INTO t VALUES ('\\'),('CREATE DEFINER=a@b VIEW v');\n";
+    for (const chunks of ["one", "bytes"] as const)
+      expect(load(set + row + definer("1"), MARIADB_10_11, chunks)).toMatchObject({
+        text: `${set}${row}CREATE VIEW v AS SELECT 1;\n`,
+        adjustments: [{ kind: "definer", count: 1 }],
+        stopped: undefined,
+      });
+  });
+
+  test("Sequel Ace writes a space before the end of each version comment", () => {
+    const trigger = "/*!50003 TRIGGER `t` BEFORE INSERT ON `a` FOR EACH ROW SET NEW.b = 1 */;;\n";
+    const dump = `DELIMITER ;;\n/*!50003 CREATE */ /*!50017 DEFINER=\`a\`@\`b\` */ ${trigger}DELIMITER ;\n`;
+    for (const answer of [MYSQL_8_4, MARIADB_10_11, undefined])
+      expect(load(dump, answer)).toMatchObject({
+        text: `DELIMITER ;;\n/*!50003 CREATE */ ${trigger}DELIMITER ;\n`,
+        adjustments: [{ kind: "definer", count: 1 }],
+        stopped: undefined,
+      });
+  });
+
+  test("a replication statement that never ends stays whole", () => {
+    const set = `SET @@GLOBAL.GTID_PURGED='${"a".repeat(4_300_000)}`;
+    for (const dump of [set, `${set}';\nSELECT 1;\n`, "SET @@SESSION.SQL_LOG_BIN='0;\nSELECT 1;\n"])
+      for (const chunks of ["one", 65_536] as const) {
+        const { text, adjustments } = load(dump, MYSQL_8_4, chunks);
+        expect(text === dump).toBe(true);
+        expect(adjustments).toEqual([]);
+      }
+  });
+
+  test("a dollar quote that opens past the reading limit still stops a replication statement", () => {
+    const dump = `SET @@GLOBAL.GTID_PURGED='${"a".repeat(2000)}' $x$ ; $x$;\nSELECT 1;\n`;
+    for (const chunks of ["one", "bytes"] as const)
+      expect(load(dump, MYSQL_8_4, chunks)).toMatchObject({
+        text: dump,
+        adjustments: [],
+        stopped: { reason: "dollar-quote", byte: 1 },
+      });
+  });
+
+  test("an answer Lando cannot parse does not keep statements the app user may not run", () => {
+    const gated = (version: string) => `/*!${version} SET NAMES utf8mb4 */;\n`;
+    const dump = `${gated("50503")}SET @@SESSION.SQL_LOG_BIN=0;\nSET @@GLOBAL.GTID_PURGED=/*!80000 '+'*/ 'x';\n${definer("1")}`;
+    for (const client of ["mysql", "mariadb"] as const)
+      expect(load(dump, undefined, "one", client)).toMatchObject({
+        text: `${gated("50503")};\n;\nCREATE VIEW v AS SELECT 1;\n`,
+        stopped: undefined,
+      });
+    for (const client of ["mysql", "mariadb"] as const)
+      expect(load(gated("50699") + definer("1"), undefined, "one", client).stopped).toBeUndefined();
+    // A MySQL client skips `/*M!`; a MariaDB server may be older than the version it names.
+    const later = `/*M!110400 ${NO_ESCAPES.trim().slice(0, -1)} */;\n`;
+    expect(load(later + definer("1"), undefined, "one", "mysql").text).toBe(
+      `${later}CREATE VIEW v AS SELECT 1;\n`,
+    );
+    expect(load(later + definer("1"), undefined, "one", "mariadb")).toMatchObject({
+      text: later + definer("1"),
+      stopped: { reason: "session-change", byte: 1 },
+    });
+  });
+});
+
+describe("where reading stops", () => {
+  const before = "SELECT 1;\r\n";
+  test.each([
+    ["session-change", "SET sql_mode=CONCAT('','');"],
+    ["unknown-charset", "SET NAMES swe7;"],
+    ["unknown-statement", "IF 1 THEN SELECT 1;"],
+    ["unknown-statement", "EXECUTE IMMEDIATE 'SELECT 1';"],
+    ["client-command", "SELECT 1 \\! true\n;"],
+    ["ambiguous-quote", 'SET sql_mode=ANSI_QUOTES; SELECT "a\\"";'],
+    ["dollar-quote", "SELECT $$a$$;"],
+  ] as const)("%s names the statement and leaves the rest alone (%s)", (reason, statement) => {
+    const dump = `${before}${statement}\n${definer("1")}`;
+    const start = dump.indexOf(statement.split("; ").at(-1) ?? "");
+    for (const chunks of ["one", "bytes"] as const)
+      expect(load(dump, MYSQL_8_4, chunks)).toMatchObject({
+        text: dump,
+        adjustments: [],
+        stopped: { reason, byte: start + 1 },
+      });
+  });
+
+  test.each(["\n\n", "\n\n-- Dump completed on 2026-12-21\n", " # a\r\n/* b;\n* c */\n--"])(
+    "blanks and comments after the last statement are not left unread (%j)",
+    (rest) => {
+      const dump = `SELECT 1;\nSET sql_mode=@unknown;${rest}`;
+      for (const chunks of ["one", "bytes"] as const) {
+        expect(load(dump, MYSQL_8_4, chunks)).toMatchObject({ text: dump, stopped: undefined });
+        for (const sql of ["SELECT 2", "/*!40101 SET SQL_NOTES=1 */"])
+          expect(load(`${dump}\n${sql};`, MYSQL_8_4, chunks).stopped).toEqual({
+            reason: "session-change",
+            byte: 11,
+          });
+      }
+    },
+  );
+
+  test.each(["SET SESSION sql_mode='NO_BACKSLASH_ESCAPES'", "CALL p()", "SELECT 1"])(
+    "reading stops at SET STATEMENT, which runs another statement (%s)",
+    (inner) => {
+      const dump =
+        `SET STATEMENT max_statement_time=10 FOR ${inner};\nINSERT INTO t VALUES ('\\', ';\n` +
+        "CREATE TABLE fake (c TEXT) COLLATE=utf8mb4_0900_ai_ci;\n-- ');\n";
+      for (const chunks of ["one", "bytes"] as const)
+        expect(load(dump, MARIADB_10_11, chunks)).toMatchObject({
+          text: dump,
+          adjustments: [],
+          stopped: { reason: "session-change", byte: 1 },
+        });
+    },
+  );
+
+  const quiet = "SET sql_mode='NO_BACKSLASH_ESCAPES'";
+  test.each([
+    // The server ends a statement at `;` whatever the client's delimiter is.
+    ["unknown-statement", "SET @@SESSION.SQL_LOG_BIN=0; INSERT INTO t VALUES (99)"],
+    ["unknown-statement", `SET NAMES utf8mb4; ${quiet}`],
+    ["unknown-statement", `SELECT 1; ${quiet}`],
+    ["unknown-statement", `INSERT INTO t VALUES (1); ${quiet}`],
+    ["unknown-statement", `CREATE TABLE u (begin int); ${quiet}`],
+    ["unknown-statement", `CREATE TRIGGER r BEFORE INSERT ON t FOR EACH ROW SET NEW.a = 1; ${quiet}`],
+    ["unknown-statement", `CREATE TABLE begin (a int); ${quiet}`],
+    ["unknown-statement", `CREATE VIEW v AS SELECT 1 AS begin; ${quiet}`],
+    ["unknown-statement", `CREATE VIEW v AS SELECT 'x' package; ${quiet}`],
+    ["unknown-statement", `CREATE PROCEDURE p() SELECT 1 begin; ${quiet}`],
+    // Lando reads no bodies, so what could change the session after a semicolon stops the reading.
+    ["session-change", `CREATE PROCEDURE p() BEGIN SELECT 1; END; ${quiet}; SELECT CASE 1 WHEN 1 THEN 2 END`],
+    ["session-change", "CREATE PROCEDURE p() BEGIN SELECT 1; SET `sql_mode`=''; END"],
+    ["session-change", "CREATE PROCEDURE p() BEGIN SELECT 1; SET @a=1, NAMES gbk; END"],
+    ["session-change", "CREATE PROCEDURE p() BEGIN SELECT 1; SET CHARACTER SET gbk; END p"],
+    ["session-change", `CREATE PROCEDURE p() BEGIN SELECT 1; EXECUTE IMMEDIATE "${quiet}"; END`],
+    // What a prepared statement does has to be known before anything can run it by name.
+    ["unknown-statement", `PREPARE s FROM '${quiet.replaceAll("'", "''")}'`],
+    ["unknown-statement", "PREPARE s FROM @unknown"],
+    // A quote in such a comment means nothing to a server that skips it.
+    ["ambiguous-quote", `INSERT INTO t VALUES ('x', 'y' /*!99999 ' */); ${quiet}; -- '\n`],
+    ["unknown-statement", `/*!50003 CREATE PROCEDURE p() IF 1 THEN SELECT 1; END IF */; ${quiet}`],
+    // Only the server takes a comment to start here.
+    ["ambiguous-quote", "SET sql_mode='' --\x01 , sql_mode='NO_BACKSLASH_ESCAPES'"],
+    ["ambiguous-quote", "INSERT INTO t VALUES (1 --\x7f'\n)"],
+    // The server reads these names in a way of its own.
+    ["session-change", "SET @'\\m'='NO_BACKSLASH_ESCAPES'"],
+    ["session-change", "SET @`caf\u00e9`='NO_BACKSLASH_ESCAPES'"],
+    ["session-change", "SET @a.b=1"],
+    ["session-change", "SET sql_mode='MSSQL'"],
+    ["unknown-statement", `EXECUTE IMMEDIATE '${quiet.replaceAll("'", "''")}'`],
+    ["unknown-statement", "EXECUTE immediate USING @a"],
+    // A value that does something itself is not one the dump tools write.
+    ["session-change", "SET @@SESSION.SQL_LOG_BIN=LAST_INSERT_ID(1), sql_mode=@x"],
+  ] as const)("%s, because the server could read it differently: %s", (reason, statement) => {
+    const start = "PREPARE immediate FROM 'SELECT 1'//\nSET @m=@@sql_mode//\n";
+    const dump = `DELIMITER //\n${start}${statement} //\nDELIMITER ;\n${definer("1")}`;
+    for (const chunks of ["one", "bytes"] as const)
+      expect(load(dump, MARIADB_10_11, chunks)).toMatchObject({
+        text: dump,
+        adjustments: [],
+        stopped: { reason, byte: dump.indexOf(statement) + 1 },
+      });
+  });
+
+  test.each([
+    "BEGIN IF NEW.a THEN SET NEW.b = IF(NEW.a, 1, 2); ELSEIF 1 THEN SET NEW.b = 1; END IF; END",
+    "BEGIN lp: LOOP LEAVE lp; END LOOP lp; WHILE 0 DO SET NEW.b = 1; END WHILE; REPEAT SET NEW.b = REPEAT('a', 2); UNTIL 1 END REPEAT; END",
+    "BEGIN CASE NEW.a WHEN 1 THEN SET NEW.b = CASE WHEN 1 THEN 2 END; ELSE BEGIN END; END CASE; END; ",
+    "BEGIN SET NEW.end = 1; DROP TEMPORARY TABLE IF EXISTS x; SET NEW.end = 2; END",
+    "BEGIN SET NEW.a = 1; SELECT end, `end` INTO @a, @b FROM x; END",
+    "BEGIN FOR i IN 1..3 DO SET NEW.b = i; END FOR; END",
+    "BEGIN DECLARE EXIT HANDLER FOR SQLEXCEPTION BEGIN ROLLBACK; END; SET NEW.b = CONVERT(NEW.a USING utf8mb4); END",
+    "BEGIN SET NEW.a = CAST(NEW.b AS CHAR CHARACTER SET utf8mb4); END",
+    "IF (NEW.a) AND (NEW.b) THEN SET NEW.b = 1; SET NEW.a = 1; END IF",
+  ])("goes on after a trigger with the body %s", (body) => {
+    const trigger = `TRIGGER r BEFORE INSERT ON t FOR EACH ROW ${body}`;
+    const dump = `DELIMITER ;;\nCREATE DEFINER=a@b ${trigger};;\nDELIMITER ;\n`;
+    expect(load(dump + definer("1"), MYSQL_8_4)).toMatchObject({
+      text: `${dump.replace("DEFINER=a@b ", "")}CREATE VIEW v AS SELECT 1;\n`,
+      stopped: undefined,
+    });
+  });
+
+  test("goes on after a MariaDB package", () => {
+    const body = (head: string) =>
+      `DELIMITER ;;\nCREATE ${head}PACKAGE "p" AS PROCEDURE r(); END ;;\n` +
+      `CREATE ${head}PACKAGE BODY "p" AS PROCEDURE r() AS BEGIN SELECT 1; END; END ;;\nDELIMITER ;\n`;
+    const mode = "SET sql_mode='ORACLE';\n";
+    expect(load(mode + body('DEFINER="a"@"b" '), MARIADB_10_11)).toMatchObject({
+      text: mode + body(""),
+      stopped: undefined,
+    });
+  });
+
+  test("a query with thousands of calls takes time in proportion to its length", () => {
+    const calls = Array.from({ length: 20_000 }, (_, index) => `IF(a > ${index}, 1, 2) AS c${index}`);
+    const dump = `CREATE DEFINER=a@b VIEW v AS SELECT ${calls.join(", ")} FROM t;\n`;
+    const start = performance.now();
+    expect(load(dump, MYSQL_8_4).text === dump.replace("DEFINER=a@b ", "")).toBe(true);
+    // It took 19 seconds when each call was compared with all others.
+    expect(performance.now() - start).toBeLessThan(4000);
+  });
+
+  test("MySQL ends a MariaDB comment at the first `*/`, as it does any comment", () => {
+    const dump = `SET @x = 1 /*M!1 /* */ , sql_mode='NO_BACKSLASH_ESCAPES' -- */\n;\nINSERT INTO t VALUES ('\\'); ${definer("1")}`;
+    expect(load(dump, MYSQL_8_4)).toMatchObject({
+      text: dump.replace("DEFINER=a@b ", ""),
+      stopped: undefined,
+    });
+  });
+
+  test.each([
+    "IF(@a IS NULL, 'SELECT 1', 'SET sql_mode=1')",
+    "IF(@a, 'SELECT 1' 'x', 'SELECT 2')",
+    "IFNULL(@a DIV NULL, 'SELECT 1')",
+    "IFNULL(@a, 'SELECT 1', 'SELECT 2')",
+  ])("a statement prepared from %s stops the reading, because its value isn't known", (value) => {
+    const dump = `SET @a='SELECT 1';\nSET @s=${value};\nPREPARE s FROM @s;\n${definer("1")}`;
+    expect(load(dump, MYSQL_8_4)).toMatchObject({
+      text: dump,
+      stopped: { reason: "unknown-statement", byte: dump.indexOf("PREPARE") + 1 },
+    });
+  });
+
+  test.each([
+    "SET SESSION TRANSACTION ISOLATION LEVEL READ COMMITTED",
+    "SET LOCAL TRANSACTION READ ONLY",
+    "SET GLOBAL TRANSACTION ISOLATION LEVEL SERIALIZABLE, READ WRITE",
+    "SET TRANSACTION READ WRITE",
+  ])("goes on after %s", (statement) => {
+    expect(load(`${statement};\n${definer("1")}`, MYSQL_8_4)).toMatchObject({
+      text: `${statement};\nCREATE VIEW v AS SELECT 1;\n`,
+      stopped: undefined,
+    });
+  });
+
+  test("a statement that is several and too long to hold stops the reading", () => {
+    const dump = `DELIMITER //\nCREATE TABLE a (b int); ${quiet}; SELECT '${"x".repeat(4_300_000)}'//\n${definer("1")}`;
+    for (const chunks of ["one", 65_536] as const) {
+      const { text, stopped } = load(dump, MYSQL_8_4, chunks);
+      expect(text === dump).toBe(true);
+      expect(stopped).toEqual({ reason: "unknown-statement", byte: 14 });
+    }
+  });
+
+  test("a replication setting with a value of its own making stays", () => {
+    const dump = "SET @@SESSION.SQL_LOG_BIN=LAST_INSERT_ID(1);\nSET @@GLOBAL.GTID_PURGED=@a:=1;\n";
+    expect(load(dump, MARIADB_10_11)).toMatchObject({ text: dump, adjustments: [], stopped: undefined });
+  });
+
+  test("a dropped statement does not pull a client command onto the line before it", () => {
+    const rest = "\nDELIMITER //\nINSERT INTO t VALUES (2)//\nDELIMITER ;\n";
+    const before = "CREATE TEMPORARY TABLE t (a int);";
+    expect(load(`${before}SET @@SESSION.SQL_LOG_BIN=0;${rest}`, MARIADB_10_11).text).toBe(
+      `${before};${rest}`,
+    );
+  });
+
+  test("a delimiter longer than the clients keep stops the reading", () => {
+    const dump = (length: number) =>
+      `DELIMITER ${"=".repeat(length)}\nSET @@SESSION.SQL_LOG_BIN=0${"=".repeat(15)}\n` +
+      `CREATE TABLE t (a int)${"=".repeat(15)}\n`;
+    for (const chunks of ["one", "bytes"] as const) {
+      expect(load(dump(16), MARIADB_10_11, chunks)).toMatchObject({
+        text: dump(16),
+        stopped: { reason: "client-command", byte: 1 },
+      });
+      expect(load(dump(15), MARIADB_10_11, chunks)).toMatchObject({
+        adjustments: [{ kind: "replication", count: 1 }],
+        stopped: undefined,
+      });
+    }
+  });
+});
+
+describe("text that only looks like it touches the session", () => {
+  test("a view and trigger that use '@' keep every definer editable", async () => {
+    const dump = await readFile(
+      new URL("./fixtures/dumps/mysqldump-8.4-at-signs.sql", import.meta.url),
+      "utf8",
+    );
+    const expected = dump
+      .replaceAll("/*!50013 DEFINER=`produser`@`%` SQL SECURITY", "/*!50013 SQL SECURITY")
+      .replace("/*!50017 DEFINER=`produser`@`%`*/ ", "");
+    for (const answer of [MYSQL_8_4, undefined])
+      for (const chunks of ["one", "bytes"] as const)
+        expect(load(dump, answer, chunks)).toMatchObject({
+          text: expected,
+          adjustments: [{ kind: "definer", count: 3 }],
+          stopped: undefined,
+        });
+  });
+
+  test("a HeidiSQL dump restores its settings without a stop", async () => {
+    // HeidiSQL ends its lines as Windows does.
+    const dump = (
+      await readFile(new URL("./fixtures/dumps/heidisql.sql", import.meta.url), "utf8")
+    ).replaceAll("\n", "\r\n");
+    for (const answer of [MYSQL_8_4, MARIADB_10_11, undefined])
+      expect(load(`${dump}${definer("1")}`, answer)).toMatchObject({
+        text: `${dump}CREATE VIEW v AS SELECT 1;\n`,
+        stopped: undefined,
+      });
+    const unsaved = dump.replace("@OLD_SQL_MODE=@@SQL_MODE, ", "");
+    expect(load(unsaved, MYSQL_8_4).stopped).toMatchObject({ reason: "session-change" });
+  });
+
+  test.each([
+    "SET @other=':'",
+    "SET @other='@' 'm'",
+    "SET @other='@m', @more=1",
+    "SELECT @@version, @@session.sql_mode",
+    "PREPARE s FROM 'SELECT ''@m sql_mode'', \"CALL p()\"';\nEXECUTE s",
+    "/*!80000 SET @other='sql_mode names CALL' */",
+    "/*!80000 SET @other=('sql_mode' = 'names') */",
+    "ALTER USER 'app'@'caf\u00e9' ACCOUNT LOCK",
+  ])("a saved mode survives %s", (statement) => {
+    const dump = `SET @m=@@sql_mode;\n${statement};\nSET sql_mode=@m;\n`;
+    for (const chunks of ["one", "bytes"] as const)
+      expect(load(dump + definer("1"), undefined, chunks, "mysql")).toMatchObject({
+        text: `${dump}CREATE VIEW v AS SELECT 1;\n`,
+        stopped: undefined,
+      });
+  });
+
+  test("mode names with digits are modes, and DB2 turns on ANSI quotes", () => {
+    const row = "INSERT INTO t VALUES ('a\\'\"');\n";
+    for (const mode of ["MYSQL40", "MYSQL323,NO_ENGINE_SUBSTITUTION"]) {
+      const dump = `SET sql_mode='${mode}';\n${row}`;
+      expect(load(dump + definer("1"), MARIADB_10_11)).toMatchObject({
+        text: `${dump}CREATE VIEW v AS SELECT 1;\n`,
+        stopped: undefined,
+      });
+    }
+    const db2 = `SET sql_mode='DB2';\nSELECT "a\\"";\n`;
+    expect(load(db2 + definer("1"), MARIADB_10_11).stopped).toMatchObject({ reason: "ambiguous-quote" });
+    expect(load("SET sql_mode=1073741824;\nSELECT 1;\n", MARIADB_10_11).stopped).toMatchObject({
+      reason: "session-change",
+    });
+  });
+
+  test("a removed definer leaves the words around it apart", () => {
+    for (const [from, to] of [
+      ["CREATE/*!50017 DEFINER=a@b*/VIEW v AS SELECT 1", "CREATE VIEW v AS SELECT 1"],
+      ["CREATE/*!50017 DEFINER=a@b*/ VIEW v AS SELECT 1", "CREATE VIEW v AS SELECT 1"],
+      ["CREATE/*!50017 DEFINER=a@b*/\nVIEW v AS SELECT 1", "CREATE\nVIEW v AS SELECT 1"],
+      [
+        "/*!50003 CREATE*//*!50017 DEFINER=a@b*//*!50003 VIEW v AS SELECT 1*/",
+        "/*!50003 CREATE*//*!50003 VIEW v AS SELECT 1*/",
+      ],
+    ] as const)
+      expect(load(from, MYSQL_8_4).text).toBe(to);
   });
 });

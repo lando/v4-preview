@@ -663,8 +663,16 @@
       "digest": "d68f755a2c071a29b065bb988e0771682befd5825eceb4c55c3a2671a98206ae"
     },
     {
+      "fixture": "docs/guides/db-import-export/fixtures/collation-dumps",
+      "digest": "6e804333430d669044aa16369b5afb983d15906c211b83a480887a54d925b0a9"
+    },
+    {
       "fixture": "docs/guides/db-import-export/fixtures/one-db",
       "digest": "5e950dcb15d5873532fb2c02197ca467c762bb6406bf6fe5c4b95e2f6c9101db"
+    },
+    {
+      "fixture": "docs/guides/db-import-export/fixtures/refused-dump",
+      "digest": "d6eba2e5ce47b81059d8593083ab3323dd82149027cf5522c455debb1bcdc80d"
     },
     {
       "fixture": "docs/guides/db-import-export/fixtures/sandbox-dumps",
