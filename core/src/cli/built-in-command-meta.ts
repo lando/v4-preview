@@ -950,7 +950,8 @@ const RAW_BUILT_IN_COMMAND_META = [
     flags: {
       prune: Flags.boolean({
         default: false,
-        description: "Confirm once, then clean up the reported missing app roots.",
+        description:
+          "Confirm once, then clean up the reported missing app roots, orphaned data-root leftovers, and verified private runtime storage.",
       }),
       volumes: Flags.boolean({
         default: false,
@@ -968,9 +969,11 @@ const RAW_BUILT_IN_COMMAND_META = [
       approve: Flags.string({
         multiple: true,
         description:
-          "With --prune, remove only the orphaned data roots whose approval token from apps:gc is given (repeatable). Exit 1 if a token matches nothing.",
+          "With --prune, remove only the orphaned data roots and verified private runtime storage whose approval token from apps:gc is given (repeatable). Exit 1 if a token matches nothing.",
       }),
-      yes: yesFlag("Skip the confirmation prompt for missing app roots. Never approves orphaned data roots."),
+      yes: yesFlag(
+        "Skip the confirmation prompt for missing app roots. Never approves orphaned data roots or private runtime storage.",
+      ),
     },
   },
   {
