@@ -11,7 +11,7 @@ A subdomain network puts every site on its own host, like `blog.wp-network.lndo.
 
 Run the commands in a POSIX-compatible host shell, such as Bash or Zsh. Start with a working Lando setup and [trust the local HTTPS certificates](../subsystems/certificates-mkcert.mdx). This example creates a new network; it does not convert an existing WordPress site.
 
-The WordPress commands below assume HTTPS on port 443. After starting the app, check that `lando info` shows `https://wp-network.lndo.site` with no port. If it shows `:8443`, free 443, then run `lando setup`.
+The commands below use `https://wp-network.lndo.site`. If `lando info` shows a port on that URL, such as `:8443`, add the port to every site address in the `lando wp` and `curl` commands. WordPress saves the port in `wp-config.php` and the database, so create the network on the port you plan to keep. [Fallback ports](../subsystems/proxy-traefik.mdx#fallback-ports) explains when Lando picks another port.
 
 ## Route every subdomain to the appserver
 
