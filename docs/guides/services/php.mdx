@@ -60,7 +60,7 @@ fails, inspect `lando logs -s app`. Your project is mounted read-write at `/app`
 
 Lando enables `mod_rewrite` while building stock Apache services. Set
 `allowOverride: true` if your app uses `.htaccess` rewrite rules; it defaults to
-`false`. PHP framework recipes such as Laravel and Backdrop already set it.
+`false`. PHP framework recipes such as Laravel and WordPress already set it.
 Custom images, `build.context`, and authored `command:` or `entrypoint:` values own their Apache
 configuration, including module setup, and reject `allowOverride:` during planning and lint. After upgrading Lando, run `lando start`
 to apply the updated default build key to existing apps.

@@ -930,7 +930,7 @@ Recipes run nothing. The `postInit` key with its `gitInit`, `command`, and `bun`
 
 | Recipe | Stack |
 |---|---|
-| `wordpress` | WordPress, PHP, MariaDB, optional Redis and cron; appserver `uploadDirs: [wp-content/uploads]` |
+| `wordpress` | WordPress, PHP, MariaDB, optional Redis and cron; `wp`, `wp-install`, `wp-replace-url`, `composer`, and `create-project` tasks; appserver `allowOverride: true` so saved permalinks work, and `uploadDirs: [wp-content/uploads]` |
 | `wordpress-plugin` | WordPress plugin or theme checkout bind-mounted at `wp-content/<type>s/<slug>` in an app-scoped `site` volume at `/app` that the nginx `edge` mounts read-only when using nginx; a `post-start` task keeps the site in sync; `wp` and `wordpress-plugin-sync` tasks that run in `/app`; `composer` and `phpunit` tasks that run from the invoking directory |
 | `drupal` | Drupal, PHP, MariaDB, MySQL, or PostgreSQL; project-local Drush (`drush`), Drupal core CLI (`dr`), Drupal Coder (`phpcs`, `phpcbf`), and PHPStan (`phpstan`) tasks; optional cron; Apache appserver or nginx edge defaults to `uploadDirs: [sites/*/files]` |
 | `drupal-cms` | Drupal CMS starter on `drupal`; shares its Drush, `dr`, Drupal Coder, and PHPStan tasks, optional cron, and both webserver upload protection defaults |

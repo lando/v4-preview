@@ -1161,4 +1161,9 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
       "core/container-helper/scaffold_wordpress_plugin_sync_record.go",
     ],
   },
+  {
+    feature: "wordpress-recipe",
+    guide: "docs/guides/recipes/wordpress-workflow.mdx",
+    sources: ["core/src/recipes/builtin/wordpress/source.ts"],
+  },
 ];
