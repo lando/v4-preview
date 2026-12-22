@@ -436,6 +436,26 @@ describe("where reading stops", () => {
     });
   });
 
+  // With `--comments`, most clients read `DELIMITER` after such text as SQL (ERROR 1064).
+  test.each([
+    ["a block comment", "/* triggers */\nDELIMITER //\n", "/* triggers */\n;\nDELIMITER //\n"],
+    ["a line of blanks", "SELECT 1;\n  \t\nDELIMITER //\n", "SELECT 1;\n  \t\n;\nDELIMITER //\n"],
+    [
+      "its own delimiter",
+      "DELIMITER //\nSELECT 1//\n/* x */\r\nDELIMITER ;\n",
+      "DELIMITER //\nSELECT 1//\n/* x */\r\n//\nDELIMITER ;\n",
+    ],
+    ["USE without a delimiter", "/* x */\nUSE app\n", "/* x */\n;\nUSE app\n"],
+    ["a line comment", "-- x\n# y\nDELIMITER //\n", undefined],
+    ["empty lines", "SELECT 1;\n\r\n\nDELIMITER //\n", undefined],
+    ["blanks at the end of a line", "SELECT 1;  \nDELIMITER //\n", undefined],
+    ["a line Lando stops at", "/* x */\nDELIMITER ================\nSELECT 1;\n", undefined],
+  ])("ends what the client holds before a command for it: %s", (_label, dump, expected = dump) => {
+    for (const answer of [MYSQL_8_4, MARIADB_10_11, undefined])
+      for (const chunks of ["one", "bytes"] as const)
+        expect(load(dump, answer, chunks)).toMatchObject({ text: expected, adjustments: [] });
+  });
+
   test("a statement that is several and too long to hold stops the reading", () => {
     const dump = `DELIMITER //\nCREATE TABLE a (b int); ${quiet}; SELECT '${"x".repeat(4_300_000)}'//\n${definer("1")}`;
     for (const chunks of ["one", 65_536] as const) {

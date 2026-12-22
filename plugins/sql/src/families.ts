@@ -61,10 +61,12 @@ export const dumpAdjuster = (
 /**
  * Import clients refuse the client commands a dump could use to reach the container (`\!`,
  * `source`, `tee`, `pager`). `--loose-` makes a client too old for an option warn and go on.
+ * They also send comments: a client that strips them takes a comment inside a version comment out up to
+ * the next one, and with it the code between two comments in a dumped trigger.
  */
 const IMPORT_CLIENT_OPTIONS = {
-  mysql: ["--loose-system-command=OFF", "--loose-commands=OFF"],
-  mariadb: ["--loose-sandbox"],
+  mysql: ["--comments", "--loose-system-command=OFF", "--loose-commands=OFF"],
+  mariadb: ["--comments", "--loose-sandbox"],
 } as const satisfies Record<MysqlFamily, ReadonlyArray<string>>;
 
 export type SqlCommandCreds = {

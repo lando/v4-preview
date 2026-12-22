@@ -25,6 +25,7 @@
 import type { MysqlFamily } from "@lando/sdk/database-creds";
 
 const LF = 0x0a;
+const CR = 0x0d;
 const STAR = 0x2a;
 const DASH = 0x2d;
 const SLASH = 0x2f;
@@ -158,6 +159,8 @@ export const makeStatementScanner = (
   let delimiter: Uint8Array = Uint8Array.of(SEMICOLON);
   let atStart = true;
   let lineStart = true;
+  /** Whether the client holds text since the last statement that would hide a command for itself. */
+  let pending = false;
   let carry: Uint8Array | undefined;
   let held: Uint8Array[] = [];
   let heldLength = 0;
@@ -258,13 +261,16 @@ export const makeStatementScanner = (
     const byte = data[index] ?? 0;
     if (isBlank(byte)) {
       if (byte === LF) lineStart = true;
+      else if (lineStart && byte !== CR) pending = true;
       return index + 1;
     }
     const comment = isLetter(byte) ? "none" : commentAt(data, index, final);
     if (comment === undefined) return "wait";
     if (comment === "line") lexeme = "line-comment";
-    else if (comment === "block") lexeme = "block-comment";
-    else return "code";
+    else if (comment === "block") {
+      lexeme = "block-comment";
+      pending = true;
+    } else return "code";
     return index + (lexeme === "line-comment" ? 1 : 2);
   };
 
@@ -577,14 +583,22 @@ export const makeStatementScanner = (
         const word = firstWord(data, index, final);
         if (word === undefined) return wait(index);
         if (lineStart && (word === "delimiter" || word === "use")) {
+          const before = delimiter;
           const end = clientLine(data, index, word, final);
           if (end === undefined) return wait(index);
           if (end !== "none") {
+            if (pending && stopped === undefined) {
+              // With `--comments`, older clients read this line as SQL that goes on from there.
+              send(index);
+              output.push(before, Uint8Array.of(LF));
+              pending = false;
+            }
             index = end;
             continue;
           }
         }
         lineStart = false;
+        pending = false;
         const action = word === "version-comment" ? "hold" : word === "name" ? "stop" : lastClass;
         if (action === "hold") send(index);
         hasSemicolon = false;

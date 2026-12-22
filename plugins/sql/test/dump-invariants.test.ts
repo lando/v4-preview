@@ -641,16 +641,25 @@ const generate = (random: Random, target: Target & { readonly starts: string }) 
   if (random.chance(4)) add(SANDBOX, "");
   // A saved mode means something only when little happens between saving it and using it.
   const saving = random.chance(4);
+  /** Whether the client holds blanks or a block comment that would hide a line meant for itself. */
+  let pending = false;
   for (let count = 2 + random.below(9); count > 0; count -= 1) {
-    if (random.chance(3)) add(`\n${comment(random)}`);
+    if (random.chance(3)) {
+      const note = comment(random);
+      add(`\n${note}`);
+      pending ||= note.startsWith("/*");
+    }
     const { delimiter } = session;
     const part = (saving && random.chance(2) ? savedMode : statement)(random, target, session);
     if (part.line === true) add("\n");
     placed.push({ part, start: input.length, before: output });
+    if (part.line === true && part.stops === undefined && pending) add("", `${delimiter}\n`);
     const end = part.line === true ? "" : `${delimiter === "//" ? " " : ""}${delimiter}`;
     // The blanks before the delimiter belong to the statement.
     add(part.from + end, part.edit === "replication" ? end.trim() : part.to + end);
-    add(random.pick(["\n", "\r\n", " \n", ""]));
+    const after = random.pick(["\n", "\r\n", " \n", ""]);
+    add(after);
+    pending = part.line === true && after === " \n";
   }
   add("\n-- end\nSELECT 1\n");
   return { input: unmarked(input), masked: unmarked(input, "x"), output: unmarked(output), placed };

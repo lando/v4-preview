@@ -188,6 +188,94 @@ INSERT INTO words VALUES ('${text}');
       }),
   },
   {
+    id: "trigger-code-between-comments",
+    reason:
+      "A dumped trigger keeps the code between its comments through db:import and db:restore, and through the MySQL client with --comments (#3992).",
+    tags: ["sql", "comments"],
+    layer: "e2e",
+    timeout: 600_000,
+    run: (context) =>
+      Effect.gen(function* () {
+        const app = yield* context.fixtures.use("one-db");
+        const landofile = `name: comments-${crypto.randomUUID()}
+services:
+  mysql:
+    type: mysql:8.0
+  mariadb:
+    type: mariadb:11.4
+`;
+        // As mysqldump writes a trigger.
+        const dump = `DROP TABLE IF EXISTS t;
+CREATE TABLE t (v int, w int);
+DELIMITER ;;
+/*!50003 CREATE*/ /*!50017 DEFINER=root@localhost*/ /*!50003 TRIGGER tr BEFORE INSERT ON t FOR EACH ROW SET /* one */ NEW.v = NEW.v + 1, /* two */ NEW.w = 5 */;;
+DELIMITER ;
+`;
+        // As people write one: with a block comment before DELIMITER.
+        const byHand = `/* Adds up. */
+DELIMITER //
+CREATE PROCEDURE total() BEGIN SELECT 1; SELECT 2; END//
+/* Back to normal. */
+DELIMITER ;
+`;
+        yield* Effect.promise(async () => {
+          await Bun.write(join(app, ".lando.yml"), landofile);
+          await Bun.write(join(app, "dump.sql"), dump);
+          await Bun.write(join(app, "by-hand.sql"), byHand);
+        });
+        yield* Effect.addFinalizer(() =>
+          context.runCli("lando destroy --volumes --yes --format=json").pipe(
+            Effect.tap((run) => Effect.sync(() => expect(run.exitCode, run.stderr).toBe(0))),
+            Effect.orDie,
+          ),
+        );
+        const run = (argv: ReadonlyArray<string>) =>
+          context.runCli(argv).pipe(
+            Effect.map((result) => {
+              expect(result.exitCode, result.stdout + result.stderr).toBe(0);
+              return result.stdout.trim();
+            }),
+          );
+        const pipe = (argv: ReadonlyArray<string>, sql: string) =>
+          Effect.gen(function* () {
+            const child = yield* context.startCli(argv, { stdin: "pipe" });
+            yield* child.write(sql);
+            yield* child.closeInput;
+            const piped = yield* child.result;
+            expect(piped.exitCode, piped.stdout + piped.stderr).toBe(0);
+          });
+        yield* run(["start"]);
+        for (const service of ["mysql", "mariadb"]) {
+          const query = (sql: string) => run([service, "-N", "-e", sql]);
+          const body = query(
+            "SELECT ACTION_STATEMENT FROM information_schema.TRIGGERS WHERE TRIGGER_NAME = 'tr'",
+          );
+          const whole = "SET /* one */ NEW.v = NEW.v + 1, /* two */ NEW.w = 5";
+          const target = ["--service", service, "--yes"];
+
+          yield* run(["db:import", "dump.sql", ...target]);
+          expect(yield* body).toBe(whole);
+
+          yield* run(["db:snapshot", "--service", service, "--label", "whole"]);
+          yield* query("DROP TRIGGER tr");
+          yield* run(["db:restore", "whole", ...target]);
+          expect(yield* body).toBe(whole);
+
+          yield* run(["db:import", "by-hand.sql", ...target]);
+          expect(yield* query("CALL total()")).toBe("1\n2");
+          yield* query("DROP PROCEDURE total");
+          yield* pipe([service], byHand);
+          expect(yield* query("CALL total()")).toBe("1\n2");
+        }
+        yield* run(["mysql", "-e", "DROP TABLE t"]);
+        // The client gets the dump as it is, so the app's user would need rights for the definer.
+        yield* pipe(["mysql", "--comments"], dump.replace("/*!50017 DEFINER=root@localhost*/ ", ""));
+        expect(yield* run(["mysql", "-N", "-e", "INSERT INTO t VALUES (1, 1); SELECT v, w FROM t"])).toBe(
+          "2\t5",
+        );
+      }),
+  },
+  {
     id: "collations-between-mysql-and-mariadb",
     reason:
       "Verify dumps load in both directions with the closest collations and without modes the server lacks, and leave row data alone.",

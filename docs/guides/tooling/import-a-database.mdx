@@ -7,7 +7,7 @@ tags: [docs, tooling, database]
 
 # Import a SQL dump
 
-Prefer `lando db:import` from the bundled SQL plugin. It decompresses `.gz` and `.zst` dumps on the host. See [Import and export app databases](./db-import-export.mdx). For a plain SQL file, piping it into the database client works too.
+Prefer `lando db:import` from the bundled SQL plugin. It decompresses `.gz` and `.zst` dumps on the host. See [Import and export app databases](./db-import-export.mdx). For a SQL file you wrote yourself, piping it into the database client works too.
 
 Start the database service, then run these commands from your app directory in a POSIX shell. `dump.sql` is a file on the host. Import executes the dump against the selected database and can change or replace existing data, so export a backup and verify the target before proceeding.
 
@@ -28,20 +28,22 @@ Either way, Lando takes a recovery snapshot before it runs the dump. The stdin f
 
 ## Import into MySQL or MariaDB
 
-The `mysql` and `mariadb` service types ship a client task that already connects to the app database. Feed it the dump:
+The `mysql` and `mariadb` service types ship a client task that already connects to the app database. Feed it a SQL file you wrote yourself:
 
 ```sh
-lando mysql < dump.sql
-lando mariadb < dump.sql
+lando mysql < changes.sql
+lando mariadb < changes.sql
 ```
+
+Load a mysqldump or mariadb-dump file with `lando db:import` instead, because most of these clients remove comments, and with them the code between two comments in a dumped trigger, without an error. If you have to feed the client a dump, add `--comments`, as in `lando mysql --comments < dump.sql`. Leave it out for your own files: with it, most of these clients stop with a syntax error at a `DELIMITER` line that follows a block comment.
 
 To pick the client flags yourself, run it through `lando exec`. The service name is the hostname. Defaults are user `lando`, password `lando`, and database equal to the folder's data name unless you set `creds.database`.
 
 ```sh
-lando exec db -- mysql -u lando -plando myapp < dump.sql
+lando exec db -- mysql -u lando -plando myapp < changes.sql
 ```
 
-Feed the dump on stdin from the host. Recipes do not add a second alias on top of `lando db:import`.
+Feed the file on stdin from the host. Recipes do not add a second alias on top of `lando db:import`.
 
 ## Import into Postgres
 
@@ -77,7 +79,7 @@ tooling:
     cmd: mysql -u lando -plando import-a-database-demo
 ```
 
-Then `lando mysql` runs that client, and `lando mysql < dump.sql` imports through it.
+Then `lando mysql` runs that client, and `lando mysql < changes.sql` runs a SQL file through it.
 
 <Guide>
   <Scenario id="client-alias" render>
