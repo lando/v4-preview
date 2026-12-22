@@ -1,0 +1,84 @@
+[
+  {
+    "id": "hooks-around-install",
+    "environment": { "LANDO_TEST_COMPOSER_HOOKS": "both" },
+    "attempts": [{ "args": ["laravel/laravel"] }],
+    "calls": [
+      "create-project",
+      "run-script post-root-package-install",
+      "install",
+      "run-script post-create-project-cmd"
+    ],
+    "requiredFiles": [
+      "composer.json",
+      "composer.lock",
+      "app/index.php",
+      "public/index.php",
+      "vendor/autoload.php"
+    ],
+    "checkCleanState": true
+  },
+  {
+    "id": "resume-after-install-failure",
+    "environment": {
+      "LANDO_TEST_COMPOSER_HOOKS": "both",
+      "LANDO_TEST_COMPOSER_FAIL_INSTALL": "1"
+    },
+    "attempts": [
+      { "args": ["acme/resumable"], "errorContains": "could not install dependencies" },
+      { "args": ["acme/resumable"], "unsetEnvironment": ["LANDO_TEST_COMPOSER_FAIL_INSTALL"] }
+    ],
+    "calls": [
+      "create-project",
+      "run-script post-root-package-install",
+      "install",
+      "install",
+      "run-script post-create-project-cmd"
+    ],
+    "requiredFiles": [
+      "composer.json",
+      "composer.lock",
+      "app/index.php",
+      "public/index.php",
+      "vendor/autoload.php"
+    ],
+    "checkCleanState": true
+  },
+  {
+    "id": "no-scripts",
+    "environment": {
+      "LANDO_TEST_COMPOSER_HOOKS": "both",
+      "LANDO_TEST_COMPOSER_REQUIRE_NO_SCRIPTS": "1"
+    },
+    "attempts": [{ "args": ["--no-scripts", "craftcms/craft", "^5"] }],
+    "calls": ["create-project", "install"],
+    "requiredFiles": [
+      "composer.json",
+      "composer.lock",
+      "app/index.php",
+      "public/index.php",
+      "vendor/autoload.php"
+    ]
+  },
+  {
+    "id": "existing-composer-json",
+    "existingFiles": { "composer.json": "{}\n" },
+    "attempts": [{ "args": ["laravel/laravel"], "errorContains": "lando composer install" }],
+    "calls": []
+  },
+  {
+    "id": "preserve-authored-files",
+    "existingFiles": { ".lando.yml": "name: fixture\n", "README.md": "user-owned\n" },
+    "existingDirectories": ["public"],
+    "attempts": [{ "args": ["acme/mounted"] }],
+    "calls": ["create-project", "install"],
+    "requiredFiles": [
+      "composer.json",
+      "composer.lock",
+      "app/index.php",
+      "public/index.php",
+      "vendor/autoload.php"
+    ],
+    "expectedFiles": { "app/index.php": "first\n", "public/index.php": "first\n" }
+  }
+]

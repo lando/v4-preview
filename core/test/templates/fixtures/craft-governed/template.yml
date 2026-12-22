@@ -1,0 +1,25 @@
+# Private acceptance fixture. The installer inputs below are synthetic.
+id: craft-governed
+title: Craft governed installation fixture
+description: Install Craft without Composer hooks or installer prompts.
+version: 0.1.0
+lando:
+  recipe: craft
+steps:
+  - id: recipe
+    lando: true
+  - id: start
+    command: app:start
+  - id: project
+    template: composer-project
+    answers:
+      package: craftcms/craft
+      version: ^5
+      scripts: false
+  - id: install
+    task: craft-install
+    flags:
+      email: admin@example.com
+      username: admin
+      password: Aa1-craft-e2e-only
+      site-name: Craft

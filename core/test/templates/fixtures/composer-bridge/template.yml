@@ -1,0 +1,50 @@
+# Inactive candidate. The shared template executor must define the environment
+# and argv fields before this is admitted to the bundled catalog.
+id: composer-project
+title: Composer project
+description: Generate a PHP project from a Composer package.
+version: 0.1.0
+questions:
+  - name: package
+    type: text
+    message: Composer package
+  - name: version
+    type: text
+    message: Package version constraint
+  - name: scripts
+    type: confirm
+    message: Run the project's Composer scripts?
+    default: true
+environments:
+  php:
+    type: php:8.4
+steps:
+  # The shared planner must omit the version operand if no answer was supplied.
+  # A literal argv slot cannot express that by itself.
+  - id: generate-project
+    run:
+      environment: php
+      argv: [composer, create-project, '--no-interaction', '--no-install', '--no-scripts', '--', '{{ answers.package }}', '.', '{{ answers.version }}']
+  # The existing helper supplies the optional hook detection contract.
+  # Hook steps need a project manifest check and skip semantics from the
+  # shared executor. They are intentionally unbound in this fixture.
+  - id: root-hook
+    when: '{{ answers.scripts }}'
+    run:
+      environment: php
+      argv: [composer, run-script, post-root-package-install]
+  - id: install
+    when: '{{ answers.scripts }}'
+    run:
+      environment: php
+      argv: [composer, install, '--no-interaction']
+  - id: install-without-scripts
+    when: '{{ not(answers.scripts) }}'
+    run:
+      environment: php
+      argv: [composer, install, '--no-interaction', '--no-scripts']
+  - id: create-hook
+    when: '{{ answers.scripts }}'
+    run:
+      environment: php
+      argv: [composer, run-script, post-create-project-cmd]
