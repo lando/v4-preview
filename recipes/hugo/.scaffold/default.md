@@ -38,7 +38,7 @@ lando hugo build
 
 The starter archetype sets `draft = false`, so the post publishes right away. Set `draft = true` in its front matter to keep a page out of the build while you work on it. `lando hugo build` writes the same `public/` the running server does, so the two don't produce separate outputs.
 
-For the full day-to-day path, see [Run the Hugo recipe](/guides/recipes/hugo-workflow/).
+For the full day-to-day path, see [Run the Hugo recipe](https://lando.github.io/v4-preview/guides/recipes/hugo-workflow/).
 
 To move the development server, change `port:` on `builder` in `.lando.yml` (default `1313`). The generated command, `hugo server --bind 0.0.0.0 --port {{ service.port }}`, passes that port to Hugo.
 
