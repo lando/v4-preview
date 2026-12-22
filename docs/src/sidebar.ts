@@ -82,6 +82,7 @@ export const sidebar = [
           { label: "Run the WordPress recipe", slug: "guides/recipes/wordpress-workflow" },
           { label: "Run Vite HMR with WordPress", slug: "guides/recipes/wordpress-vite" },
           { label: "Run a WordPress multisite network", slug: "guides/recipes/wordpress-multisite" },
+          { label: "Run a Bedrock WordPress site", slug: "guides/recipes/wordpress-bedrock" },
           { label: "Develop a WordPress plugin or theme", slug: "guides/recipes/wordpress-plugin-workflow" },
           { label: "Run the Drupal recipe", slug: "guides/recipes/drupal-workflow" },
           { label: "Run the Drupal CMS recipe", slug: "guides/recipes/drupal-cms-workflow" },

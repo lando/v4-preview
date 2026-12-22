@@ -11,6 +11,7 @@ the generated tooling or place the application files in the app yourself.
 ## Generated services
 
 - `appserver`: `php:8.4` by default (prompt: `php`), `framework: wordpress`,
+  `allowOverride: true` so Apache reads the `.htaccess` WordPress writes,
   with mysqli and pinned, checksum-verified WP-CLI on stock images,
   with the 512M memory limit and 100 MB upload limit from Lando's stock PHP
   baseline (`conf.d/10-lando-baseline.ini`); set `ini:` on `appserver` to change them.
@@ -20,7 +21,10 @@ the generated tooling or place the application files in the app yourself.
 ## Generated tooling
 
 - `lando wp …`: WP-CLI inside `appserver`, with root tooling enabled.
+- `lando wp-install …`: `wp core install` with the URL Lando publishes.
+- `lando wp-replace-url <old URL>`: Replace an imported site URL with the one Lando publishes.
 - `lando composer …`: Composer inside `appserver`.
+- `lando create-project <package> [<version>]`: Stage a Composer project (for example `roots/bedrock`) outside the app root, promote it into `/app` without overwriting `.lando.yml`, then install `vendor` in place. Add `--no-scripts` to skip the project's hooks.
 
 ## Limitations
 

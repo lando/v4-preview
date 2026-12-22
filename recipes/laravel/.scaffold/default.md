@@ -77,7 +77,7 @@ services:
         user: www-data
 ```
 
-See [Run scheduled jobs](/guides/services/schedule/) for users, timezones, and logs.
+See [Run scheduled jobs](https://lando.github.io/v4-preview/guides/services/schedule/) for users, timezones, and logs.
 
 ## Choose stack options
 
@@ -113,7 +113,7 @@ lando init --recipe laravel --name=my-laravel-app --yes \
 
 To remove containers and networks but keep named data volumes, run `lando destroy --keep-data`. Without `--keep-data`, Lando deletes those volumes, including any databases stored there. See [Keep data across stop, restart, and destroy](https://lando.github.io/v4-preview/guides/tutorial/app-lifecycle/#keep-data-across-stop-restart-and-destroy).
 
-For day-to-day tooling and DB/Redis hosts, see [Run the Laravel recipe](/guides/recipes/laravel-workflow/).
+For day-to-day tooling and DB/Redis hosts, see [Run the Laravel recipe](https://lando.github.io/v4-preview/guides/recipes/laravel-workflow/).
 
 ## 1. scaffold
 

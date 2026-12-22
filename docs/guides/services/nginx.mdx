@@ -127,7 +127,7 @@ services:
     via: fpm
 ```
 
-The nginx service needs a non-empty `backend` and Lando's generated launcher, with no authored `command:` or `entrypoint:`. See [Keep PHP out of upload directories](./php.mdx#keep-php-out-of-upload-directories) for syntax, recipe defaults, Apache support, and how to check or clear the setting.
+The nginx service needs a non-empty `backend` and Lando's generated launcher, with no authored `command:` or `entrypoint:`. Leave the webroot out of each entry: with `webroot: web`, write `app/uploads`, not `web/app/uploads`. See [Keep PHP out of upload directories](./php.mdx#keep-php-out-of-upload-directories) for syntax, recipe defaults, Apache support, and how to check or clear the setting.
 
   <Scenario id="authored-upload-dirs" render>
     <Step name="scaffold">
@@ -140,6 +140,22 @@ The nginx service needs a non-empty `backend` and Lando's generated launcher, wi
     <Step name="cleanup">
       <Cleanup />
     </Step>
+  </Scenario>
+
+  <Scenario id="upload-dirs-repeat-webroot" render={false} reason="An uploadDirs entry that repeats the webroot is a lint warning naming the entry to write instead">
+    <Step name="repeated-webroot">
+      <UseFixture name="nginx-upload-dirs" />
+      <Run command="lando app:config:set services.web.webroot web" />
+      <Run command={`lando app:config:set services.web.uploadDirs '["web2/files","web/app/uploads"]' --type json`} />
+      <Verify command={`lando app:config:lint --jq '[.result.violations[] | select(.rule == "service.settings") | .path | map(tostring) | join(".")] | join(",")'`} expect={{ stdout: "services.web.uploadDirs.1\n" }} />
+      <Verify command="lando app:config:lint --format=json" expect={{ stdout: { regex: "\"reason\":\\s*\"upload-dirs\\.repeats-webroot\",\\s*\"severity\":\\s*\"warning\"[\\s\\S]*web/app/uploads protects /app/web/web/app/uploads[\\s\\S]*\"suggestion\":\\s*\"Write app/uploads instead" } }} />
+      <Verify command="lando app:config:lint --jq .result.valid" expect={{ stdout: "true\n" }} />
+    </Step>
+    <Step name="webroot-relative">
+      <Run command={`lando app:config:set services.web.uploadDirs '["app/uploads"]' --type json`} />
+      <Verify command={`lando app:config:lint --jq '[.result.violations[] | select(.rule == "service.settings") | .path | map(tostring) | join(".")] | join(",")'`} expect={{ stdout: "\n" }} />
+    </Step>
+    <Step name="cleanup"><Cleanup /></Step>
   </Scenario>
 
   <Scenario id="rejects-upload-dirs-injection" render={false} reason="Regression for uploadDirs allowlist">
