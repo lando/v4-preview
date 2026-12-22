@@ -391,7 +391,7 @@ See [Read service logs](../cli/service-logs.mdx#select-a-php-console-alias).
 
 The webroot doesn't move the working directory, which defaults to the app mount (`/app` unless you set `appMount`). If a webroot below the app mount doesn't exist yet, Lando creates it before the service starts, owned by you.
 
-`framework: wordpress` installs pinned, checksum-verified WP-CLI on stock PHP images (Lando downloads it on your host, the [same way as Composer](../tooling/php-composer-workflows.mdx#where-composer-comes-from)), and sets `WP_CLI_ALLOW_ROOT=1` for tooling. It writes no PHP settings of its own: the 512M memory limit comes from [Lando's PHP baseline](./php-customization.mdx#see-the-php-baseline), which every stock PHP service gets. PHP accepts only `framework: wordpress` or `framework: none` (or omit `framework:`); other names such as `drupal` or `laravel` fail planning because PHP recipes configure webroot, `allowOverride`, extensions, and tooling directly. Omit `webroot:` or use `.` to serve the app root at `/app`. To serve a framework public directory, set `webroot: public`, or put nginx in front with `via: fpm`. Relative paths resolve against `/app`; `LANDO_WEBROOT` inside the container is always the resolved absolute path. An absolute value such as `webroot: /srv/site` is allowed when you need a very specific container path outside the usual app layout. To change PHP settings, set them under `ini:`. See [Change PHP settings](./php-settings.mdx). For a whole `php.ini` file of your own, use a read-only mount or a Compose `configs:` grant. See [Customize PHP](./php-customization.mdx#mount-a-custom-phpini) for both forms.
+`framework: wordpress` installs pinned, checksum-verified WP-CLI on stock PHP images (Lando downloads it on your host, the [same way as Composer](../tooling/php-composer-workflows.mdx#where-composer-comes-from)), and sets `WP_CLI_ALLOW_ROOT=1` for tooling. It also sets `PAGER=cat`, so `lando wp help` prints straight to your terminal. When Apache serves the site, Lando also tells WP-CLI that `mod_rewrite` is available, so `lando wp rewrite structure '/%postname%/' --hard` writes `.htaccess`. That setting is in a WP-CLI global config file that `WP_CLI_CONFIG_PATH` points to. Your project's `wp-cli.yml` adds to it, and you can set `WP_CLI_CONFIG_PATH` under `environment:` to use a global config of your own. The preset writes no PHP settings of its own: the 512M memory limit comes from [Lando's PHP baseline](./php-customization.mdx#see-the-php-baseline), which every stock PHP service gets. PHP accepts only `framework: wordpress` or `framework: none` (or omit `framework:`); other names such as `drupal` or `laravel` fail planning because PHP recipes configure webroot, `allowOverride`, extensions, and tooling directly. Omit `webroot:` or use `.` to serve the app root at `/app`. To serve a framework public directory, set `webroot: public`, or put nginx in front with `via: fpm`. Relative paths resolve against `/app`; `LANDO_WEBROOT` inside the container is always the resolved absolute path. An absolute value such as `webroot: /srv/site` is allowed when you need a very specific container path outside the usual app layout. To change PHP settings, set them under `ini:`. See [Change PHP settings](./php-settings.mdx). For a whole `php.ini` file of your own, use a read-only mount or a Compose `configs:` grant. See [Customize PHP](./php-customization.mdx#mount-a-custom-phpini) for both forms.
 
 ## Run Composer
 
@@ -431,7 +431,7 @@ security release usually reaches your app on the next `lando start` or
 `lando restart` after that check is due. `lando rebuild` checks immediately.
 See [Pick up a PHP security release](./php-security-updates.mdx).
 
-  <Scenario id="wordpress-preset" render={false} reason="Stock PHP framework: wordpress installs WP-CLI and sets WP_CLI_ALLOW_ROOT without changing webroot, custom images and framework: none skip it, and unsupported framework names fail lint">
+  <Scenario id="wordpress-preset" render={false} reason="Stock PHP framework: wordpress installs WP-CLI and sets WP_CLI_ALLOW_ROOT and WP_CLI_CONFIG_PATH without changing webroot, custom images and framework: none skip it, and unsupported framework names fail lint">
     <Step name="plan-wordpress-preset">
       <UseFixture name="php-demo" />
       <Run runtime="library" displayCode="# Plan PHP wordpress preset ownership" code={`{
@@ -477,11 +477,14 @@ const wp = plan.services[ServiceName.make("wp")];
 const plain = plan.services[ServiceName.make("plain")];
 const custom = plan.services[ServiceName.make("custom")];
 expect(wp?.environment.WP_CLI_ALLOW_ROOT).toBe("1");
+expect(wp?.environment.PAGER).toBe("cat");
+expect(wp?.mounts.some((mount) => mount.type === "inline" && mount.target === wp.environment.WP_CLI_CONFIG_PATH)).toBe(true);
 expect(wp?.environment.LANDO_WEBROOT).toBe("/app");
 expect(stepIds("wp")).toContain("service-lando.php:wp-cli");
 expect(plain?.environment.WP_CLI_ALLOW_ROOT).toBeUndefined();
 expect(stepIds("plain")).not.toContain("service-lando.php:wp-cli");
 expect(custom?.environment.WP_CLI_ALLOW_ROOT).toBeUndefined();
+expect(custom?.environment.WP_CLI_CONFIG_PATH).toBeUndefined();
 expect(stepIds("custom")).not.toContain("service-lando.php:wp-cli");
 
 yield* Effect.promise(() => fs.writeFile(join(appRoot, ".lando.yml"), [

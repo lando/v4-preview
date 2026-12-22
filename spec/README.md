@@ -145,7 +145,7 @@ If you are looking for a public surface or policy:
 | Canonical service-type catalog and credentials | 06 | §6.12 |
 | Stock Python project environment, mount precedence, and Django and FastAPI recipe contracts | 06 + 08 | §6.4 + §6.5 + §6.12.1 + §8.8.10 |
 | Tomcat catalog configuration and custom-image ownership | 06 | §6.12.1 |
-| PHP resolved runtime policy, default non-root home, custom-image/build ownership, retained explicit tooling, stock Xdebug release selection, `xdebug` and per-service `xdebug:<service>` tasks, PHP baseline (development defaults and security mitigations), the `ini` settings key and its size-limit advice, and Mailpit sender diagnostics | 06 | §6.12.5 |
+| PHP resolved runtime policy, `framework: wordpress` WP-CLI environment and global config, default non-root home, custom-image/build ownership, retained explicit tooling, stock Xdebug release selection, `xdebug` and per-service `xdebug:<service>` tasks, PHP baseline (development defaults and security mitigations), the `ini` settings key and its size-limit advice, and Mailpit sender diagnostics | 06 | §6.12.5 |
 | Primary listen-port authority, native-variable validation, reserved ports, and Lando-owned clients | 06 | §6.2 + §6.12.1 |
 | MinIO console ports and effective Mailpit/MailHog secondary listeners | 06 | §6.12.1 |
 | Explicit MinIO BYO image/build and typed mail wildcard-bind reachability | 06 | §6.12.1 |
@@ -225,7 +225,7 @@ If you are looking for a public surface or policy:
 | `ToolingEngine` and compilation pipeline | 08 | §8.6 + §8.7 |
 | Recipe manifests, prompts, actions, catalog, and errors | 08 | §8.8 |
 | Recipe messages and the removal of recipe-run actions | 08 | §8.8.8 |
-| Bundled recipe stacks, tasks, and web server defaults | 08 | §8.8.10 |
+| Bundled recipe stacks, tasks, and web server defaults, including `wp-config` and the `bedrock` settings split | 08 | §8.8.10 |
 | Single preparation, immutable pre-publication review, and unattended init paths | 08 | §8.8.7 + §8.8.9 |
 | Init sources, source auth, and hoster init | 08 | §8.8.13 |
 | Nested-mount extension recipes and site sync (`drupal-contrib`, `wordpress-plugin`) | 08 | §8.8.10 + §8.8.17 + §8.8.18 |
@@ -311,7 +311,7 @@ If you are looking for a public surface or policy:
 | Unreleased endpoint/filter `kind` vocabulary, declaration wire form, applied/cache bumps, and authored spelling removals; unreleased provider applied-state contract changes for newer-format protection; `HealthcheckTargetUnsupportedError.probeRole`, `mapStreamCause`, `resolveRedactedObjectKey`, `collectSensitiveInputTokens`, `ExecutableCommandFlagSpec.sensitive`/`ExecutableCommandArgSpec.sensitive`, and retirement of the public `HealthcheckRunner` tag and test contract | 16 | §18.1 |
 | Deprecation schema, service, event, and surface matrix | 16 | §18.2 + §18.5 |
 | Deprecation presentation, removal, and gates | 16 | §18.6 + §18.8 |
-| Executable-guide model, components, scenario runtime, and display vs. execute bindings | 17 | §19.2 + §19.4 + §19.5 |
+| Executable-guide model, components, `<Fetch>` route tokens, scenario runtime, and display vs. execute bindings | 17 | §19.2 + §19.4 + §19.5 |
 | Feature home guides, the home-guide map, guide drift, test placement, case files, and background scenario runs | 13 + 17 | §13.1 + §19.1 + §19.4 + §19.7 + §19.9 + §19.10 + §19.12 |
 | Transcripts, shared scenario compiler, source maps, and binding diagnostics | 17 | §19.6 + §19.7 + §19.10 |
 | Recipe scaffold README cells, skips, and single-mode library scenarios | 17 | §19.13 + §19.14 |

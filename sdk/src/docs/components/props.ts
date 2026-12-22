@@ -252,7 +252,7 @@ export const VerifyProps = Schema.Struct({
   });
 export type VerifyProps = typeof VerifyProps.Type;
 
-export const FETCH_ROUTE_TOKEN = /^\{\{route:([a-zA-Z0-9_-]+)\}\}(?=[/?#]|$)/u;
+export const FETCH_ROUTE_TOKEN = /^\{\{route:([a-zA-Z0-9_-]+)(?::([a-zA-Z0-9.-]+))?\}\}(?=[/?#]|$)/u;
 
 const HttpStatus = Schema.Number.check(Schema.isInt(), Schema.isBetween({ minimum: 200, maximum: 599 }));
 const HeaderName = Schema.String.check(Schema.isPattern(/^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/u));
@@ -266,7 +266,7 @@ const FetchUrl = Schema.String.check(
         url !== null &&
         url.username === "" &&
         url.password === "") ||
-      "Use an absolute HTTP(S) URL without credentials or a leading {{route:service}} token."
+      "Use an absolute HTTP(S) URL without credentials or a leading {{route:service}} or {{route:service:hostname}} token."
     );
   }),
 );

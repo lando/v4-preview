@@ -9,9 +9,9 @@ tags: [docs, recipes, wordpress, multisite]
 
 A subdomain network puts every site on its own host, like `blog.wp-network.lndo.site`, so the proxy has to send hostnames you have not invented yet to one Apache. Add a wildcard route and let WP-CLI build the network.
 
-Run the commands in a POSIX-compatible host shell, such as Bash or Zsh. Start with a working Lando setup and [trust the local HTTPS certificates](../subsystems/certificates-mkcert.mdx). This example creates a new network; it does not convert an existing WordPress site.
+Start with a working Lando setup and [trust the local HTTPS certificates](../subsystems/certificates-mkcert.mdx). This example creates a new network; it does not convert an existing WordPress site.
 
-The commands below use `https://wp-network.lndo.site`. If `lando info` shows a port on that URL, such as `:8443`, add the port to every site address in the `lando wp` and `curl` commands. WordPress saves the port in `wp-config.php` and the database, so create the network on the port you plan to keep. [Fallback ports](../subsystems/proxy-traefik.mdx#fallback-ports) explains when Lando picks another port.
+The commands below work on whatever port the router uses. WordPress saves that port in `wp-config.php` and the database, though, so create the network on the port you plan to keep. [Fallback ports](../subsystems/proxy-traefik.mdx#fallback-ports) explains when Lando picks a port other than 443.
 
 ## Route every subdomain to the appserver
 
@@ -42,36 +42,25 @@ lando start
 lando info
 ```
 
-The lint exits clean when the YAML parses and the keys are valid. `lando info` lists `https://wp-network.lndo.site` and the entry `*.wp-network.lndo.site [https pattern]`. That entry reports the wildcard pattern. The host checks below verify that it serves a concrete subdomain. A pattern has no URL of its own. Once the network has a site, open it with `lando open <site>.wp-network.lndo.site`. The proxy issues one certificate that covers both names.
+The lint exits clean when the YAML parses and the keys are valid. `lando info` lists the main site's URL and a `*.wp-network.lndo.site` pattern. A pattern has no URL of its own, so once the network has a site you open it by hostname. The proxy issues one certificate that covers both names.
 
 ## Install the network
 
-Download WordPress, write `wp-config.php` with the database settings, and install the network:
+Download WordPress, write `wp-config.php`, and install the network:
 
 ```sh
 lando wp core download
-lando wp config create \
-  --dbname=wp-network \
-  --dbuser=lando \
-  --dbpass=lando \
-  --dbhost=database \
-  --skip-check
-lando wp core multisite-install --subdomains \
-  --url='https://wp-network.lndo.site' \
-  --title='WP Network' \
-  --admin_user=admin \
-  --admin_email=admin@example.com \
-  --skip-email
+lando wp-config
+lando wp core multisite-install --subdomains --title="WP Network" --admin_user=admin --admin_email=admin@example.com --skip-email
 ```
 
-WP-CLI prints the generated admin password once, so save it. It also writes `MULTISITE`, `SUBDOMAIN_INSTALL`, and `DOMAIN_CURRENT_SITE` into `wp-config.php`. It may warn that wildcard DNS is not configured. WordPress runs that check from inside the `appserver` container, not along your browser's path, so trust the host checks at the end instead.
+`lando wp-config` supplies the database settings and the URL Lando publishes, so the install needs no `--url`. WP-CLI prints the generated admin password once, so save it. It also writes `MULTISITE`, `SUBDOMAIN_INSTALL`, and `DOMAIN_CURRENT_SITE` into `wp-config.php`. It may warn that wildcard DNS is not configured. WordPress runs that check from inside the `appserver` container, not along your browser's path, so trust the checks at the end instead.
 
 ## Add the network rewrite rules
 
-These are the subdomain rules WordPress prints on its Network Setup screen. Write them from the container so file ownership matches the app:
+Create `.htaccess` in the app directory with the subdomain rules WordPress prints on its Network Setup screen:
 
-```sh
-lando exec appserver -- sh -c "cat > .htaccess <<'EOF'
+```apache
 RewriteEngine On
 RewriteRule .* - [E=HTTP_AUTHORIZATION:%{HTTP:Authorization}]
 RewriteBase /
@@ -83,44 +72,40 @@ RewriteRule ^wp-admin$ wp-admin/ [R=301,L]
 RewriteCond %{REQUEST_FILENAME} -f [OR]
 RewriteCond %{REQUEST_FILENAME} -d
 RewriteRule ^ - [L]
-RewriteRule ^(wp-(content|admin|includes).*) \$1 [L]
-RewriteRule ^(.*\.php)$ \$1 [L]
+RewriteRule ^(wp-(content|admin|includes).*) $1 [L]
+RewriteRule ^(.*\.php)$ $1 [L]
 RewriteRule . index.php [L]
-EOF"
 ```
 
-The `\$1` escapes keep the host shell from eating the backreferences. Confirm the file has plain `$1`:
-
-```sh
-lando exec appserver -- cat .htaccess
-```
+Apache reads the file on the next request, so there is nothing to restart.
 
 ## Create a subsite
 
 ```sh
-lando wp site create --slug=blog --title='Team Blog'
+lando wp site create --slug=blog --title="Team Blog"
 ```
 
-WordPress gives new subdomain sites `http://` addresses even when the network runs on HTTPS. Point the new site at HTTPS, using `--url` to pick which site WP-CLI talks to:
+WordPress gives new subdomain sites `http://` addresses even when the network runs on HTTPS. Switch the new site to HTTPS:
 
 ```sh
-lando wp --url=blog.wp-network.lndo.site option update home https://blog.wp-network.lndo.site
-lando wp --url=blog.wp-network.lndo.site option update siteurl https://blog.wp-network.lndo.site
+lando wp search-replace http://blog.wp-network https://blog.wp-network --network --report-changed-only
 lando wp site list --fields=blog_id,url
 ```
 
-The list shows both sites on `https://`. Repeat the two `option update` lines for every site you create.
+The list shows both sites on `https://`. Do the same for every site you create.
 
-## Check the subdomains from your host
+## Check the subdomains
 
 ```sh
-curl -sS https://blog.wp-network.lndo.site/ | grep -o '<title>[^<]*'
-curl -sS -o /dev/null -w '%{http_code} %{redirect_url}\n' https://nope.wp-network.lndo.site/
+lando open blog.wp-network.lndo.site
+lando open nope.wp-network.lndo.site
 ```
 
-If curl reports a certificate error, follow [Trust local HTTPS certificates](../subsystems/certificates-mkcert.mdx). If it cannot resolve the hostname, see [Resolve lndo.site on this machine](../subsystems/host-dns.mdx).
+The first opens the Team Blog home page, and its **Sample Page** link works too. The second lands on `wp-signup.php` on the main site: the unknown subdomain reached WordPress, which has no site by that name.
 
-The first prints `<title>Team Blog`, which proves the wildcard route, the certificate, and WordPress's host lookup all line up. The second returns `302` to `wp-signup.php` on the main site: an unknown subdomain still reached WordPress, which then decided it does not exist. Open `https://wp-network.lndo.site/wp-admin/network/` to manage the network in a browser.
+If the browser reports a certificate error, follow [Trust local HTTPS certificates](../subsystems/certificates-mkcert.mdx). If it cannot find the host, see [Resolve lndo.site on this machine](../subsystems/host-dns.mdx).
+
+To manage the network, open the main site and add `/wp-admin/network/` to its URL.
 
 ## Tear down
 
@@ -148,6 +133,33 @@ lando destroy --keep-data
     </Step>
     <Step name="cleanup">
       <Cleanup />
+    </Step>
+  </Scenario>
+
+  <Scenario id="network-live" layer="e2e" timeout={600000} render={false} reason="Build a subdomain network, then reach a subsite, its inner pages, and an unknown subdomain through the wildcard route">
+    <Step name="start">
+      <UseFixture name="wp-network" />
+      <Run command="lando start" />
+    </Step>
+    <Step name="install-network">
+      <Run command="lando wp core download" />
+      <Run command="lando wp-config" />
+      <Verify command="lando wp core multisite-install --subdomains --title='WP Network' --admin_user=admin --admin_email=admin@example.com --skip-email" expect={{ stdout: { regex: "Success: Network installed" } }} />
+    </Step>
+    <Step name="create-subsite">
+      <Run command="lando wp site create --slug=blog --title='Team Blog'" />
+      <Run command="lando wp search-replace http://blog.wp-network https://blog.wp-network --network --report-changed-only" />
+      <Verify command="lando wp site list --fields=blog_id,url" expect={{ stdout: { regex: "https://wp-network\\.lndo\\.site[\\s\\S]*https://blog\\.wp-network\\.lndo\\.site" } }} />
+    </Step>
+    <Step name="check-subdomains">
+      <Fetch url="{{route:appserver:blog.wp-network.lndo.site}}/" expect={{ status: 200, body: { regex: "<title>Team Blog</title>" } }} />
+      <Fetch url="{{route:appserver:blog.wp-network.lndo.site}}/sample-page/" expect={{ status: 200, body: { regex: "Sample Page[\\s\\S]*Team Blog" } }} />
+      <Fetch url="{{route:appserver:nope.wp-network.lndo.site}}/" expect={{ status: 302, headers: { location: { regex: "^https://wp-network\\.lndo\\.site(?::[0-9]+)?/wp-signup\\.php\\?new=nope" } } }} />
+      <Verify command="lando open blog.wp-network.lndo.site --print" expect={{ stdout: { regex: "\\thttps://blog\\.wp-network\\.lndo\\.site(?::[0-9]+)?/?\\s*$" } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y" />
     </Step>
   </Scenario>
 </Guide>
