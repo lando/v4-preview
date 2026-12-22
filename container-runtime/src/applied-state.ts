@@ -1,7 +1,14 @@
+import { readdir } from "node:fs/promises";
 import { mapFailures } from "@lando/sdk/command-result";
-import { type AppliedStateVersionError, ProviderUnavailableError, StateStoreError } from "@lando/sdk/errors";
+import {
+  type AppliedStateVersionError,
+  ProviderUnavailableError,
+  StateStoreError,
+  isErrnoCode,
+} from "@lando/sdk/errors";
 import type { PluginStateStore } from "@lando/sdk/plugins";
 import {
+  AbsolutePath,
   type AppId,
   type AppPlanBase,
   type AppliedAppPlan,
@@ -14,13 +21,18 @@ import {
   AppPlanSanitizer,
   type PruneAppliedPlanOutcome,
   type PruneAppliedPlanTarget,
+  StateStore,
 } from "@lando/sdk/services";
-import { Effect, Option } from "effect";
+import { makePluginStateStore } from "@lando/state-store/plugin";
+import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
+import * as DiskStateStore from "@lando/state-store/service";
+import { Effect, Option, Result } from "effect";
 
 import { AppliedPlan, AppliedPlans, requireMigrated } from "./applied-state-codec.ts";
 import {
   APPLIED_PLAN_NAMESPACE,
   appliedPlanInventoryFromReads,
+  appliedPlansDir,
   listAppliedPlanInventory,
 } from "./applied-state-inventory.ts";
 import {
@@ -49,6 +61,44 @@ export {
 } from "./applied-state-read.ts";
 
 export type AppliedPlanStoreError = ProviderUnavailableError | AppliedStateVersionError;
+
+const bundledPlanLayouts = [
+  { providerId: "docker", layout: "per-app" },
+  { providerId: "lando", layout: "per-app" },
+  { providerId: "podman", layout: "record" },
+] as const;
+
+/** Disabled providers cannot answer through the registry, but their plans still protect private copies. */
+export const unlistedAppliedPlanProvider = Effect.fnUntraced(function* (
+  providers: ReadonlyArray<ProviderId>,
+  paths: { readonly pluginStateDir: (plugin: string) => string },
+) {
+  for (const { providerId: id, layout } of bundledPlanLayouts) {
+    if (providers.includes(ProviderId.make(id))) continue;
+    const directory = paths.pluginStateDir(`@lando/provider-${id}`);
+    const recorded =
+      layout === "per-app"
+        ? yield* Effect.tryPromise({
+            try: async () =>
+              (await readdir(appliedPlansDir(directory))).some((name) => name.endsWith(".json")),
+            catch: (cause) => cause,
+          }).pipe(Effect.catch((cause) => Effect.succeed(!isErrnoCode(cause, "ENOENT"))))
+        : yield* Effect.gen(function* () {
+            const access = yield* PrivateFileAccessService;
+            const store = makePluginStateStore(yield* StateStore, AbsolutePath.make(directory), access);
+            const inventory = yield* makeAppliedPlanStore({ providerId: id, layout })
+              .listAppliedPlans(store)
+              .pipe(Effect.result);
+            return (
+              Result.isFailure(inventory) ||
+              inventory.success.plans.length > 0 ||
+              inventory.success.unreadable.length > 0
+            );
+          }).pipe(Effect.provide(DiskStateStore.layer), Effect.provide(PrivateFileAccessService.layer));
+    if (recorded) return id;
+  }
+  return undefined;
+});
 
 export const inventoryProtectsApp = (entry: UnreadableAppliedState, appId: string): boolean =>
   entry.appId === undefined || entry.appId === appId;

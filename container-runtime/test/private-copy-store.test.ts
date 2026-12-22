@@ -1,9 +1,13 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync } from "node:fs";
-import { chmod, mkdtemp, readdir, rm, stat, utimes, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readdir, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { PortablePath } from "@lando/sdk/schema";
+import { makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { Effect, Result } from "effect";
 import { type PrivateCopyFs, nodePrivateCopyFs, publishPrivateCopy } from "../src/private-copy-store.ts";
+import { preparePrivateFileMounts } from "../src/private-file-mounts.ts";
 
 const wanted = { contents: new TextEncoder().encode("memory_limit = 1G\n"), mode: 0o444 };
 const TEXT = "memory_limit = 1G\n";
@@ -52,6 +56,32 @@ const chmodIgnoringFs = (overrides: Partial<PrivateCopyFs> = {}): PrivateCopyFs 
 });
 
 describe("private copy publication", () => {
+  test("preparing private mounts refuses an unsafe sweep lock; a plan without them needs no lock", async () => {
+    await using f = await fixture();
+    await mkdir(join(f.root, "file-mode-mounts.lck"));
+    const ctx = { providerId: "lando", remediation: "Retry.", env: {} };
+    const service = makeServicePlanFixture({
+      mounts: [
+        {
+          type: "inline",
+          target: PortablePath.make("/etc/app.conf"),
+          content: TEXT,
+          mode: 0o444,
+          readOnly: true,
+        },
+      ],
+    });
+    const plan = makeExecutableAppPlanFixture({ services: { [service.name]: service } });
+    const failure = await Effect.runPromise(Effect.result(preparePrivateFileMounts(plan, ctx, f.root)));
+    expect(Result.isFailure(failure)).toBe(true);
+    if (Result.isFailure(failure)) {
+      expect(failure.failure._tag).toBe("ServiceStartError");
+      expect(failure.failure.remediation).not.toBe("");
+    }
+    expect(await readdir(f.root)).toEqual(["file-mode-mounts.lck"]);
+    const plain = { ...plan, services: { [service.name]: { ...service, mounts: [] } } };
+    expect(await Effect.runPromise(preparePrivateFileMounts(plain, ctx, f.root))).toBe(plain);
+  });
   test("repairs a damaged copy by renaming a file over it, never removing its path", async () => {
     // Given
     await using f = await fixture();
@@ -194,14 +224,14 @@ describe("private copy publication", () => {
     await utimes(directory, old, old);
     await publishPrivateCopy(f.root, wanted);
     expect((await stat(directory)).mtimeMs).toBeGreaterThan(Date.now() - 60_000);
-    // A host that cannot stamp still publishes.
     const fs: PrivateCopyFs = {
       ...nodePrivateCopyFs,
       utimes: async () => {
         throw Object.assign(new Error("no stamp"), { code: "EPERM" });
       },
     };
-    await expect(publishPrivateCopy(f.root, wanted, fs)).resolves.toMatchObject({ source });
+    await expect(publishPrivateCopy(f.root, wanted, fs)).rejects.toMatchObject({ code: "EPERM" });
+    expect(await Bun.file(source).text()).toBe(TEXT);
   });
 
   test("a failed repair reports its own error, not the cleanup's, and leaves the path in place", async () => {

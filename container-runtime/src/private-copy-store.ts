@@ -2,6 +2,11 @@ import type { Stats } from "node:fs";
 import { chmod, mkdir, open, readFile, rename, rm, stat, utimes } from "node:fs/promises";
 import { join } from "node:path";
 import { sha256Hex } from "@lando/sdk/digest";
+import { AbsolutePath } from "@lando/sdk/schema";
+import { ADVISORY_LOCK_SUFFIX, acquireAdvisoryLockAt } from "@lando/state-store/lock";
+import { resolveStatePath } from "@lando/state-store/paths";
+import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
+import { Effect } from "effect";
 import { ContainerPlanError } from "./container-plan-error.ts";
 
 /** The filesystem operations publication uses; tests inject interleavings and host quirks. */
@@ -155,7 +160,31 @@ const publishDirectory = async (
 };
 
 /** Directory under a user-data root holding every published private copy. */
-export const privateCopyDirectory = (root: string): string => join(root, "file-mode-mounts");
+const PRIVATE_COPY_DIRECTORY = "file-mode-mounts";
+export const privateCopyDirectory = (root: string): string => join(root, PRIVATE_COPY_DIRECTORY);
+
+export const withPrivateCopyLock = Effect.fnUntraced(function* <A, E, R>(
+  root: string,
+  body: Effect.Effect<A, E, R>,
+) {
+  const { file } = yield* resolveStatePath(
+    { path: AbsolutePath.make(root) },
+    undefined,
+    PRIVATE_COPY_DIRECTORY,
+    "private-copies",
+  );
+  return yield* Effect.scoped(
+    Effect.gen(function* () {
+      const access = yield* PrivateFileAccessService;
+      yield* acquireAdvisoryLockAt(`${file}${ADVISORY_LOCK_SUFFIX}`, "private-copies", {
+        wait: "operation",
+        resource: "private file copies",
+        privateFileAccess: access,
+      });
+      return yield* body;
+    }),
+  ).pipe(Effect.provide(PrivateFileAccessService.layer));
+});
 
 /** The content-addressed key naming one copy: `<sha256>-<octal mode>`. */
 export const privateCopyKey = (digest: string, mode: number): string => `${digest}-${mode.toString(8)}`;
@@ -177,9 +206,8 @@ export const parsePrivateCopyKey = (
 /**
  * Publish `contents` as `<root>/file-mode-mounts/<digest>-<mode>/<digest>-<mode>`.
  * The path is a pure function of content and mode, shared by every app and
- * process. Publication stamps the copy directory's mtime, so a garbage sweep
- * can tell a copy a start just claimed from one nothing has needed in a while;
- * the stamp is best-effort and never fails a start.
+ * process. The caller holds the store lock; the stamp protects the copy
+ * until the provider records the applied plan.
  */
 export const publishPrivateCopy = async (
   root: string,
@@ -194,27 +222,14 @@ export const publishPrivateCopy = async (
   const published = join(directory, key);
   const source = join(published, key);
   const paths = { directory, published, source, key };
-  const stamp = async () => {
-    try {
-      await fs.utimes(published, new Date());
-    } catch {
-      // A filesystem that cannot stamp still publishes; the sweep's other
-      // reference checks keep an applied copy either way.
-    }
-  };
-  // Stamp before inspecting or repairing: a sweep must see this claim from
-  // the moment publication starts, not only once it finishes.
-  await stamp();
   const first = await inspectCopy(fs, paths, digest);
-  if (first.kind === "missing" && (await publishDirectory(fs, paths, wanted))) {
-    await stamp();
-    return { source, digest };
+  if (first.kind !== "missing" || !(await publishDirectory(fs, paths, wanted))) {
+    const found = first.kind === "missing" ? await inspectCopy(fs, paths, digest) : first;
+    if (found.kind === "missing")
+      throw new ContainerPlanError("A private file copy vanished during publication.", { path: published });
+    if (!found.digestMatches || found.bits !== permissionBits(wanted.mode))
+      await repairCopy(fs, paths, found, wanted);
   }
-  const found = first.kind === "missing" ? await inspectCopy(fs, paths, digest) : first;
-  if (found.kind === "missing")
-    throw new ContainerPlanError("A private file copy vanished during publication.", { path: published });
-  if (!found.digestMatches || found.bits !== permissionBits(wanted.mode))
-    await repairCopy(fs, paths, found, wanted);
-  await stamp();
+  await fs.utimes(published, new Date());
   return { source, digest };
 };

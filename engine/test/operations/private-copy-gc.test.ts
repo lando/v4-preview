@@ -66,7 +66,8 @@ const fixture = async () => {
     failInventory: () => {
       inventoryFails = true;
     },
-    scan: () => Effect.runPromise(scanPrivateCopies([]).pipe(Effect.provide(layer))),
+    scan: (snapshots: Parameters<typeof scanPrivateCopies>[0] = []) =>
+      Effect.runPromise(scanPrivateCopies(snapshots).pipe(Effect.provide(layer))),
     prune: (confirmed: Parameters<typeof prunePrivateCopies>[0]) =>
       Effect.runPromise(prunePrivateCopies(confirmed, []).pipe(Effect.provide(layer))),
     entries: async () => (await readdir(join(root, "file-mode-mounts")).catch(() => [])).sort(),
@@ -83,6 +84,97 @@ const planWithMounts = (mounts: AppliedAppPlan["services"][ServiceName]["mounts"
     services: { [service.name]: { ...service, mounts } },
   };
 };
+
+const runtime = (
+  runtimeObservation: Parameters<typeof scanPrivateCopies>[0][number]["runtimeObservation"],
+  services: Parameters<typeof scanPrivateCopies>[0][number]["services"] = [],
+) => ({ providerId, runtimeObservation, services, appliedPlans: [], volumes: [] });
+
+const fileModePlan = (source: string) =>
+  planWithMounts([
+    {
+      type: "bind",
+      source,
+      target: PortablePath.make("/etc/config.txt"),
+      readOnly: true,
+      realization: "passthrough",
+      fileMode: 0o600,
+    },
+  ]);
+
+test.each(["missing", "unobserved", "unavailable"] as const)(
+  "does not sweep an old file-mode copy when the provider is not observed (%s)",
+  async (state) => {
+    const f = await fixture();
+    try {
+      const old = await f.publish("old source bytes", 0o600);
+      const source = join(f.root, "config.txt");
+      await writeFile(source, "edited source bytes");
+      f.setPlans([fileModePlan(source)]);
+      const snapshots = state === "missing" ? [] : [runtime({ state })];
+      expect(await f.scan(snapshots)).toMatchObject({ status: "failed", copies: [] });
+      expect(await f.entries()).toContain(old.key);
+    } finally {
+      await f.dispose();
+    }
+  },
+);
+
+test("a running container protects its copy even when the bind source is gone", async () => {
+  const f = await fixture();
+  try {
+    const copy = await f.publish("old source bytes", 0o600);
+    const unrelated = await f.publish("unused bytes", 0o600);
+    const plan = fileModePlan(join(f.root, "deleted.txt"));
+    const service = Object.values(plan.services)[0];
+    if (service === undefined) throw new Error("fixture plan has no service");
+    f.setPlans([plan]);
+    const scan = await f.scan([
+      runtime({ state: "running" }, [
+        {
+          app: plan.id,
+          appRoot: plan.root,
+          service: service.name,
+          providerId,
+          status: "running",
+          containerId: "example",
+          publications: { status: "unknown" },
+          mounts: {
+            status: "present",
+            mounts: [{ type: "bind", source: copy.source, target: PortablePath.make("/etc/config.txt") }],
+          },
+        },
+      ]),
+    ]);
+    expect(scan).toMatchObject({ status: "scanned", copies: [unrelated.key], referenced: 1 });
+    expect(await f.scan([runtime({ state: "idle" })])).toMatchObject({
+      status: "failed",
+      copies: [],
+      message: expect.stringContaining(join(f.root, "deleted.txt")),
+    });
+  } finally {
+    await f.dispose();
+  }
+});
+
+test("a disabled provider's on-disk records prevent the sweep", async () => {
+  const f = await fixture();
+  try {
+    const stale = await f.publish("old source bytes", 0o600);
+    const paths = makeLandoPaths({ userDataRoot: f.root });
+    const directory = join(paths.pluginStateDir("@lando/provider-docker"), "applied-plans");
+    await mkdir(directory, { recursive: true });
+    expect(await f.scan()).toMatchObject({ copies: [stale.key] });
+    await writeFile(join(directory, "app.json"), "unreadable applied state");
+    expect(await f.scan()).toMatchObject({
+      status: "failed",
+      copies: [],
+      message: expect.stringContaining("docker"),
+    });
+  } finally {
+    await f.dispose();
+  }
+});
 
 test("scan offers only unreferenced copies past the grace period; prune removes exactly those", async () => {
   const f = await fixture();
@@ -115,6 +207,7 @@ test("scan offers only unreferenced copies past the grace period; prune removes 
     const result = await f.prune(scan);
     expect(result.outcomes).toEqual([{ entry: stale.key, outcome: "removed" }]);
     expect(result.scan.copies).toEqual([]);
+    expect(result.scan.totalBytes).toBeUndefined();
     expect(await f.entries()).toEqual([recent.key, referenced.key].sort());
   } finally {
     await f.dispose();
@@ -140,7 +233,7 @@ test("a file-mode bind references the copy of its source file's current bytes", 
         },
       ]),
     ]);
-    const scan = await f.scan();
+    const scan = await f.scan([runtime({ state: "idle" })]);
     expect(scan.copies).toEqual([otherMode.key]);
     expect(scan.referenced).toBe(1);
     expect(copy.key).not.toBe(otherMode.key);
@@ -191,6 +284,22 @@ test("stale staging entries are swept; fresh and unknown entries are kept", asyn
   }
 });
 
+test("a stale copy with staging is counted and removed only once", async () => {
+  const f = await fixture();
+  try {
+    const copy = await f.publish("orphan", 0o444);
+    const partial = join(dirname(copy.source), `.${copy.key}.123e4567-e89b-12d3-a456-426614174001`);
+    await writeFile(partial, "partial");
+    await utimes(partial, OLD, OLD);
+    await utimes(dirname(copy.source), OLD, OLD);
+    const scan = await f.scan();
+    expect(scan).toMatchObject({ copies: [copy.key], staging: [], totalBytes: 13 });
+    expect((await f.prune(scan)).outcomes).toEqual([{ entry: copy.key, outcome: "removed" }]);
+  } finally {
+    await f.dispose();
+  }
+});
+
 test("an unreadable applied inventory or bind source deletes nothing", async () => {
   const f = await fixture();
   try {
@@ -228,46 +337,51 @@ test("an unreadable applied inventory or bind source deletes nothing", async () 
   }
 });
 
-test("an observed container mount source keeps its copy", async () => {
-  const f = await fixture();
-  try {
-    const copy = await f.publish("bound by orphan", 0o644);
-    const scan = await Effect.runPromise(
-      scanPrivateCopies([
-        {
-          providerId,
-          runtimeObservation: { state: "running" },
-          appliedPlans: [],
-          services: [
-            {
-              app: AppId.make("orphan"),
-              appRoot: AbsolutePath.make("/missing/orphan"),
-              service: ServiceName.make("web"),
-              providerId,
-              status: "running",
-              publications: { status: "unknown" },
-              mounts: {
-                status: "present",
-                mounts: [
-                  {
-                    type: "bind",
-                    source: copy.source,
-                    target: PortablePath.make("/etc/app.conf"),
-                    readOnly: true,
-                  },
-                ],
+test.each([false, true])(
+  "an observed container keeps its copy across host path translation (%s)",
+  async (translated) => {
+    const f = await fixture();
+    try {
+      const copy = await f.publish("bound by orphan", 0o644);
+      const scan = await Effect.runPromise(
+        scanPrivateCopies([
+          {
+            providerId,
+            runtimeObservation: { state: "running" },
+            appliedPlans: [],
+            services: [
+              {
+                app: AppId.make("orphan"),
+                appRoot: AbsolutePath.make("/missing/orphan"),
+                service: ServiceName.make("web"),
+                providerId,
+                status: "running",
+                publications: { status: "unknown" },
+                mounts: {
+                  status: "present",
+                  mounts: [
+                    {
+                      type: "bind",
+                      source: translated
+                        ? `/engine-host/file-mode-mounts/${copy.key}/${copy.key}`
+                        : copy.source,
+                      target: PortablePath.make("/etc/app.conf"),
+                      readOnly: true,
+                    },
+                  ],
+                },
               },
-            },
-          ],
-          volumes: [],
-        },
-      ]).pipe(Effect.provide(f.layer)),
-    );
-    expect(scan).toMatchObject({ copies: [], referenced: 1 });
-  } finally {
-    await f.dispose();
-  }
-});
+            ],
+            volumes: [],
+          },
+        ]).pipe(Effect.provide(f.layer)),
+      );
+      expect(scan).toMatchObject({ copies: [], referenced: 1 });
+    } finally {
+      await f.dispose();
+    }
+  },
+);
 
 test("prune keeps an entry claimed again after confirmation", async () => {
   const f = await fixture();

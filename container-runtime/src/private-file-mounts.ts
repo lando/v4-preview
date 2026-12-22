@@ -1,12 +1,13 @@
 import { readFileSync } from "node:fs";
+import { mapFailures } from "@lando/sdk/command-result";
 import { sha256Hex } from "@lando/sdk/digest";
-import { ServiceStartError } from "@lando/sdk/errors";
+import { ServiceStartError, StateStoreError } from "@lando/sdk/errors";
 import type { AppPlanBase, BindMountPlan, InlineMountPlan, MountPlan, ServicePlan } from "@lando/sdk/schema";
 import { PathsService } from "@lando/sdk/services";
 import { Effect, Option, Result } from "effect";
 import { ContainerPlanError } from "./container-plan-error.ts";
 import type { ProviderErrorContext } from "./engine-api.ts";
-import { publishPrivateCopy } from "./private-copy-store.ts";
+import { publishPrivateCopy, withPrivateCopyLock } from "./private-copy-store.ts";
 import { ServiceLoweringError } from "./service-lowering-error.ts";
 
 type FileIdentity = { readonly source: string; readonly digest: string };
@@ -81,10 +82,8 @@ const privateCopyRequest = (mount: MountPlan): PrivateCopyRequest | undefined =>
 
 const realizePrivateCopy = async (
   request: PrivateCopyRequest,
-  root: string | undefined,
+  root: string,
 ): Promise<BindMountPlan | InlineMountPlan> => {
-  if (root === undefined)
-    throw new ContainerPlanError("Private file mounts require PathsService or a Lando user-data root.");
   switch (request.kind) {
     case "file-mode": {
       const copy = await publishPrivateCopy(root, {
@@ -118,21 +117,25 @@ const prepareFailure = (
 ): ServiceStartError => {
   const { mount } = request;
   const base = { providerId: ctx.providerId, operation: "bringUp.mounts", service: service.name, cause };
+  const storeError = cause instanceof StateStoreError ? cause : undefined;
+  const detail = storeError === undefined ? "" : ` ${storeError.message}`;
   switch (request.kind) {
     case "file-mode":
       return new ServiceStartError({
         ...base,
-        message: `Cannot prepare file-mode bind for service ${service.name}, target ${mount.target}, source ${request.mount.source}.`,
+        message: `Cannot prepare file-mode bind for service ${service.name}, target ${mount.target}, source ${request.mount.source}.${detail}`,
         details: { service: service.name, target: mount.target, source: request.mount.source },
         remediation:
+          storeError?.remediation ??
           "Ensure the source is a readable file and the Lando user-data directory is writable, then retry.",
       });
     case "inline":
       return new ServiceStartError({
         ...base,
-        message: `Cannot prepare inline file for service ${service.name}, target ${mount.target}.`,
+        message: `Cannot prepare inline file for service ${service.name}, target ${mount.target}.${detail}`,
         details: { service: service.name, target: mount.target },
-        remediation: "Ensure the Lando user-data directory is writable, then retry.",
+        remediation:
+          storeError?.remediation ?? "Ensure the Lando user-data directory is writable, then retry.",
       });
     default:
       return request satisfies never;
@@ -145,32 +148,51 @@ export const preparePrivateFileMounts = Effect.fn("RuntimeProvider.preparePrivat
   ctx: ProviderErrorContext,
   userDataRoot?: string,
 ) {
-  if (
-    !Object.values(plan.services).some((service) =>
-      service.mounts.some((mount) => privateCopyRequest(mount) !== undefined),
-    )
-  )
-    return plan;
+  const first = Object.values(plan.services).reduce<
+    { service: ServicePlan; request: PrivateCopyRequest } | undefined
+  >((found, service) => {
+    if (found !== undefined) return found;
+    for (const mount of service.mounts) {
+      const request = privateCopyRequest(mount);
+      if (request !== undefined) return { service, request };
+    }
+    return undefined;
+  }, undefined);
+  if (first === undefined) return plan;
   const paths = yield* Effect.serviceOption(PathsService);
   const root =
     userDataRoot ?? (Option.isSome(paths) ? paths.value.roots.userDataRoot : ctx.env.LANDO_USER_DATA_ROOT);
-  const services: Record<string, ServicePlan> = {};
-  for (const [name, service] of Object.entries(plan.services)) {
-    const mounts: MountPlan[] = [];
-    for (const mount of service.mounts) {
-      const request = privateCopyRequest(mount);
-      if (request === undefined) {
-        mounts.push(mount);
-        continue;
+  if (root === undefined)
+    return yield* prepareFailure(
+      ctx,
+      first.service,
+      first.request,
+      new ContainerPlanError("Private file mounts need a Lando user-data directory."),
+    );
+  return yield* withPrivateCopyLock(
+    root,
+    Effect.gen(function* () {
+      const services: Record<string, ServicePlan> = {};
+      for (const [name, service] of Object.entries(plan.services)) {
+        const mounts: MountPlan[] = [];
+        for (const mount of service.mounts) {
+          const request = privateCopyRequest(mount);
+          mounts.push(
+            request === undefined
+              ? mount
+              : yield* Effect.tryPromise({
+                  try: () => realizePrivateCopy(request, root),
+                  catch: (cause) => prepareFailure(ctx, service, request, cause),
+                }).pipe(Effect.uninterruptible),
+          );
+        }
+        services[name] = { ...service, mounts };
       }
-      mounts.push(
-        yield* Effect.tryPromise({
-          try: () => realizePrivateCopy(request, root),
-          catch: (cause) => prepareFailure(ctx, service, request, cause),
-        }),
-      );
-    }
-    services[name] = { ...service, mounts };
-  }
-  return { ...plan, services };
+      return { ...plan, services };
+    }),
+  ).pipe(
+    mapFailures((cause) =>
+      cause instanceof StateStoreError ? prepareFailure(ctx, first.service, first.request, cause) : cause,
+    ),
+  );
 });
