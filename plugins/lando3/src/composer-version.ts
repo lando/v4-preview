@@ -99,18 +99,19 @@ const setServiceComposer = (fragment: V4Wire, value: string | false): V4Wire =>
   ]);
 
 export const withRecipeServiceComposer = (
-  fragment: V4Wire,
+  fragments: { readonly generated: V4Wire; readonly current: V4Wire | undefined },
   request: RecipeComposerRequest,
   facts: ComposerFacts | undefined,
 ): { readonly fragment: V4Wire; readonly diagnostic?: ConfigTranslateDiagnostic } => {
+  const { generated, current } = fragments;
   const { value, diagnostic } = translateComposerVersion(request.value, facts, {
     key: "services.appserver.composer.version",
     phpVersion: request.phpVersion,
-    recipeService: { currentVersion: recipeComposerVersion(fragment) },
+    recipeService: { currentVersion: recipeComposerVersion(current ?? generated) },
   });
   const { occurrence } = request;
   return {
-    fragment: value === undefined ? fragment : setServiceComposer(fragment, value),
+    fragment: value === undefined ? generated : setServiceComposer(generated, value),
     ...(diagnostic === undefined
       ? {}
       : {
@@ -124,44 +125,17 @@ export const withRecipeServiceComposer = (
   };
 };
 
-const isAppserverComposerTask = (task: unknown): boolean => {
+export const isAppserverComposerTask = (task: unknown): boolean => {
   if (!isPlainRecord(task) || task.service !== "appserver") return false;
   const command: unknown = task.cmd ?? (Array.isArray(task.cmds) ? task.cmds[0] : undefined);
   const program: unknown = Array.isArray(command) ? command[0] : command;
   return program === "composer" || program === "lando-create-project";
 };
 
-export const recipeComposerTooling = (
-  fragment: V4Wire,
-  off: { readonly inherited: boolean; readonly occurrence: LegacyOccurrence | undefined },
-  established?: V4Wire,
-): { readonly fragment: V4Wire; readonly diagnostic?: ConfigTranslateDiagnostic } => {
+export const withoutComposerTooling = (fragment: V4Wire): V4Wire => {
   const tooling = isPlainRecord(fragment.tooling) ? fragment.tooling : {};
-  const prior = isPlainRecord(established?.tooling) ? established.tooling : {};
-  const retained = Object.entries(prior).filter(
-    ([name, task]) => isAppserverComposerTask(task) || isAppserverComposerTask(tooling[name]),
-  );
-  const taskNames = retained.filter(([, task]) => isAppserverComposerTask(task)).map(([name]) => name);
-  const { occurrence } = off;
   return {
-    fragment: {
-      ...(off.inherited ? setServiceComposer(fragment, false) : fragment),
-      tooling: Object.fromEntries([
-        ...Object.entries(tooling).filter(([, task]) => !isAppserverComposerTask(task)),
-        ...retained,
-      ]),
-    },
-    ...(occurrence === undefined || taskNames.length === 0
-      ? {}
-      : {
-          diagnostic: {
-            kind: "needs-review",
-            sourceId: occurrence.sourceId,
-            keyPath: occurrence.keyPath,
-            ...spanOf(occurrence),
-            message: `Composer is disabled, but conversion kept these tasks from an already converted layer: ${taskNames.join(", ")}.`,
-            remediation: "Review those tasks before running them; remove any tasks that still need Composer.",
-          },
-        }),
+    ...fragment,
+    tooling: Object.fromEntries(Object.entries(tooling).filter(([, task]) => !isAppserverComposerTask(task))),
   };
 };

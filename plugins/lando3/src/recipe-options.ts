@@ -87,11 +87,22 @@ interface MappedOptions {
   >;
   readonly blocked: boolean;
   readonly composer: RecipeComposerRequest | undefined;
-  readonly composerOff:
-    | { readonly inherited: boolean; readonly occurrence: LegacyOccurrence | undefined }
-    | undefined;
+  readonly composerOff: boolean;
+  readonly optionOccurrences: ReadonlyMap<string, LegacyOccurrence>;
   readonly diagnostics: readonly ConfigTranslateDiagnostic[];
 }
+
+/** Historic provenance can contain answers the shipped recipe no longer accepts. */
+export const replayableOptions = (
+  options: Readonly<Record<string, RecipeOptionValue>>,
+  types: RecipeSnapshot["optionTypes"],
+): Readonly<Record<string, RecipeOptionValue>> =>
+  Object.fromEntries(
+    Object.entries(options).filter(([name, value]) => {
+      const type = Object.hasOwn(types, name) ? types[name] : undefined;
+      return type !== undefined && optionValueMatchesDescriptor(type, value);
+    }),
+  );
 
 const coerceOption = (value: unknown, spec: RecipeOptionType): RecipeOptionValue | undefined => {
   if (spec.kind === "optional") return coerceOption(value, spec.inner);
@@ -122,7 +133,6 @@ export const mapConfigOptions = (
   input: {
     readonly metadata: Pick<RecipeSnapshot, "optionTypes" | "defaults">;
     readonly baseOptions: Readonly<Record<string, RecipeOptionValue>> | undefined;
-    readonly establishedComposer: unknown;
     readonly serviceFacts: Lando3TranslatorPorts["serviceFacts"];
   },
 ): MappedOptions => {
@@ -134,6 +144,7 @@ export const mapConfigOptions = (
   const dropped: MappedConfigEntry[] = [];
   const invalid: Array<MappedOptions["invalid"][number]> = [];
   const diagnostics: ConfigTranslateDiagnostic[] = [];
+  const optionOccurrences = new Map<string, LegacyOccurrence>();
   let legacyComposer: { readonly value: unknown; readonly occurrence: LegacyOccurrence } | undefined;
   let composer: MappedOptions["composer"];
   const appserver = authoredAppserver(view);
@@ -157,6 +168,8 @@ export const mapConfigOptions = (
         invalid.push({ legacyKey, occurrences, option, spec });
       } else {
         options[option] = accepted;
+        const occurrence = occurrences.at(-1);
+        if (occurrence !== undefined) optionOccurrences.set(option, occurrence);
       }
     }
   }
@@ -188,31 +201,31 @@ export const mapConfigOptions = (
           option,
         });
         if (translated.diagnostic !== undefined) diagnostics.push({ ...location, ...translated.diagnostic });
-        if (translated.value !== undefined) options.composer = translated.value;
+        if (translated.value !== undefined) {
+          options.composer = translated.value;
+          optionOccurrences.set("composer", occurrence);
+        }
       }
     }
   }
   const serviceVersion = appserver?.get("composer_version");
-  const inherited =
-    serviceVersion === undefined &&
-    legacyComposer === undefined &&
-    optionTypes.composer === undefined &&
-    input.establishedComposer === false;
-  const disabled =
+  const composerOff =
     serviceVersion === undefined
-      ? inherited || composer?.value === false || options.composer === false
+      ? composer?.value === false || options.composer === false
       : mergedToPlain(serviceVersion) === false;
   const occurrence =
     serviceVersion !== undefined
       ? occurrencesAt(view.merged, ["services", "appserver", "composer_version"]).at(-1)
       : (legacyComposer?.occurrence ?? occurrencesAt(config, ["composer"]).at(-1));
+  if (occurrence !== undefined) optionOccurrences.set("composer", occurrence);
   return {
     options,
     dropped,
     invalid,
     blocked: config?.kind === "tagged",
     composer,
-    composerOff: disabled ? { inherited, occurrence } : undefined,
+    composerOff,
+    optionOccurrences,
     diagnostics,
   };
 };

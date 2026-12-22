@@ -366,7 +366,11 @@ lando app:config:translate --from lando3 --file .lando.local.yml --write
 
 `--file <layer>` writes only that layer. The lower layers are read as v4 context. Lando refuses, before writing anything, when doing the job right would need edits to a layer you did not select. The most common case is a `.lando.yml` that is still Lando 3: the error tells you to convert it first or run the full conversion without `--file`.
 
-This is the fix for a shared repo where `.lando.yml` was converted upstream and only your `.lando.local.yml` is still Lando 3.
+Use this when `.lando.yml` was converted upstream and only your `.lando.local.yml` is still Lando 3. Changing a recipe option writes the change to the selected layer without removing services or tooling you added to the converted files. A layer can set just `recipe.options`; it doesn't need to repeat the recipe identity from a lower file.
+
+An explicit service value still takes precedence over a recipe option. If Lando reports that a value no longer follows the option, remove the override to use the recipe setting. Review the preview before writing, especially if the layer switches recipes, the bundled recipe definition has changed, or a retained Composer pin isn't supported by the new PHP version.
+
+After writing, run `lando app:config:lint` to check the combined Landofile.
 
 ## Load before you convert
 
