@@ -222,7 +222,7 @@ export const renderCreateResult = (result: TemplateRunResult) => {
         uiSection("Files", [
           uiDiff(
             result.files.map((f) => ({
-              kind: f.replaced ? ("change" as const) : ("add" as const),
+              kind: "add" as const,
               path: escapeDiagnosticText(f.path),
               after: escapeDiagnosticText(f.action),
             })),

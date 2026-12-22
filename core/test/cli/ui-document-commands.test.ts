@@ -1130,6 +1130,14 @@ describe("planned create result approval", () => {
     expect(plain).not.toContain("[redacted]");
   });
 
+  test("marks every file of a new project as added, even one that replaced an earlier output", () => {
+    const [file] = planned.files;
+    const layered = { ...planned, files: [{ ...file, replaced: true }] };
+    const visible = stripAnsi(renderedText(renderCreateResult(layered), ttyCtx()) ?? "");
+    expect(visible).toContain("+ README.md");
+    expect(visible).not.toContain("~ README.md");
+  });
+
   test("labels an approved creation with consent approved", () => {
     const created = {
       ...planned,
