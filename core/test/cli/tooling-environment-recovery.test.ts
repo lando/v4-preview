@@ -11,6 +11,42 @@ import { Effect } from "effect";
 import { runCli } from "../../src/cli/index.ts";
 import { makeFixture, runSource } from "./subprocess-support";
 
+test("a variant task runs its event and disappears from the command index when disabled", async () => {
+  const fixture = await makeFixture("variant-task");
+  const run = (enabled: string, ...argv: string[]) =>
+    runSource({ ...fixture, env: { ...fixture.env, TASK_ON: enabled } }, [...argv, "--format=json"]);
+  try {
+    await writeFile(
+      join(fixture.root, ".lando.yml"),
+      `name: conditional
+variants:
+  - when: "{{ boolean(env.TASK_ON) }}"
+    config:
+      tooling:
+        variant-task:
+          service: ":host"
+          cmd: echo dispatched
+      events:
+        pre-variant-task:
+          - service: ":host"
+            cmd: echo ran > marker
+`,
+    );
+    const refreshed = await run("1", "app:cache:refresh");
+    expect(refreshed.exitCode, refreshed.stdout + refreshed.stderr).toBe(0);
+    const dispatched = await run("1", "--trust-project", "variant-task");
+    expect(JSON.parse(dispatched.stdout)).toMatchObject({ ok: true, result: { stdout: "dispatched\n" } });
+    expect((await Bun.file(join(fixture.root, "marker")).text()).trim()).toBe("ran");
+    const disabled = await run("0", "--trust-project", "variant-task");
+    expect(JSON.parse(disabled.stdout)).toMatchObject({
+      ok: false,
+      error: { _tag: "UnknownCommandError", commandToken: "variant-task" },
+    });
+  } finally {
+    await fixture.cleanup();
+  }
+}, 30_000);
+
 test.each(["source", "include"] as const)(
   "repairs cached task availability when only the captured %s environment changes",
   async (location) => {
