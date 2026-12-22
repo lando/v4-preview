@@ -85,15 +85,12 @@ export const requiredOptionViews = (
   let previousKey: string | undefined;
   for (const view of folded) {
     if (required.length === 0 && view.recipe === undefined) continue;
-    const appserver =
-      view.config?.kind === "mapping" && view.config.entries.has("composer_version")
-        ? authoredAppserver(view)
-        : undefined;
+    const appserver = authoredAppserver(view);
     const key = JSON.stringify(
       stableKey([
         mergedToPlain(view.recipe),
         mergedToPlain(view.config),
-        appserver?.has("composer_version"),
+        mergedToPlain(appserver?.get("composer_version")),
         mergedToPlain(appserver?.get("type")),
       ]),
     );

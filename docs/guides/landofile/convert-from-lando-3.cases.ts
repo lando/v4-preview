@@ -5,7 +5,61 @@ import type { GuideCase } from "../../../scripts/guides/guide-case.ts";
 
 const preview = "lando app:config:translate --from lando3 --format=json";
 
+const disabledComposerEvent =
+  (settings: string, overlay = false): GuideCase["run"] =>
+  (context) =>
+    Effect.gen(function* () {
+      const recipe = "name: legacy-wordpress\nrecipe: wordpress\n";
+      const event = "events:\n  post-composer:\n    - echo done\n";
+      yield* Effect.promise(() =>
+        Bun.write(join(context.testDir, ".lando.yml"), overlay ? recipe : recipe + settings + event),
+      );
+      if (overlay)
+        yield* Effect.promise(() => Bun.write(join(context.testDir, ".lando.local.yml"), settings + event));
+      const written = yield* context.runCli(`${preview} --write`);
+      expect(written.exitCode, written.stdout).toBe(0);
+      const lint = yield* context.runCli("lando app:config:lint --format=json");
+      expect(lint.exitCode, lint.stdout).toBe(0);
+      expect(JSON.parse(lint.stdout).result.valid).toBe(true);
+      expect(JSON.parse(written.stdout).result.diagnostics).toContainEqual(
+        expect.objectContaining({
+          kind: "dropped",
+          keyPath: ["events", "post-composer"],
+        }),
+      );
+    });
+
+const recipeComposerOff = disabledComposerEvent("config: {composer_version: false}\n");
+const serviceComposerOff = disabledComposerEvent(
+  'services: {appserver: {type: "php:8.4", composer_version: false}}\n',
+);
+const layeredComposerOff = disabledComposerEvent(
+  'services: {appserver: {type: "php:8.4", composer_version: false}}\n',
+  true,
+);
+
 export const cases: readonly GuideCase[] = [
+  {
+    id: "recipe-disabled-composer-event",
+    reason: "Drop a Composer event when the recipe turns Composer off.",
+    tags: ["translate"],
+    layer: "scenario",
+    run: recipeComposerOff,
+  },
+  {
+    id: "service-disabled-composer-event",
+    reason: "Drop a Composer event when the appserver turns Composer off.",
+    tags: ["translate"],
+    layer: "scenario",
+    run: serviceComposerOff,
+  },
+  {
+    id: "overlay-disabled-composer-event",
+    reason: "Only tooling available in the current layer can keep a Composer event.",
+    tags: ["translate"],
+    layer: "scenario",
+    run: layeredComposerOff,
+  },
   {
     id: "composer-one-blocks-recipe-write",
     reason: "A PHP recipe without a Composer option must not silently accept Composer 1.",

@@ -118,13 +118,13 @@ const lowerService = (service: Record<string, unknown>, ctx: ServiceLoweringCont
 
 /** What recipe decomposition and already-converted layers contribute to tooling and events. */
 export interface InheritedAuthoring {
-  readonly tools: ReadonlySet<string>;
+  readonly toolsAt: (layer: LandofileLayer) => ReadonlySet<string>;
   readonly recipeServices: ReadonlyArray<string>;
   /** Recipe-owned service objects. Route ports append to these in place. */
   readonly recipeServiceWires?: ReadonlyMap<string, V4Wire>;
 }
 
-const NOTHING_INHERITED: InheritedAuthoring = { tools: new Set(), recipeServices: [] };
+const NOTHING_INHERITED: InheritedAuthoring = { toolsAt: () => new Set(), recipeServices: [] };
 
 export const lowerServiceViews = (
   folded: ReadonlyArray<LegacyPrefixView>,
@@ -157,7 +157,7 @@ export const lowerServiceViews = (
         legacyPrimary: primaryClaims[0],
         recipeServices: view.recipe === undefined ? [] : inherited.recipeServices,
         tasks: tooling.tasks,
-        inheritedTools: inherited.tools,
+        inheritedTools: inherited.toolsAt(view.targetLayer),
       },
       report,
     );

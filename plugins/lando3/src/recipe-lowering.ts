@@ -15,7 +15,11 @@ import type {
 } from "@lando/sdk/schema";
 import { LandofileAuthoringFragment, LandofileAuthoringFragmentNative } from "@lando/sdk/schema";
 import { Effect, Schema } from "effect";
-import { reconcileRecipeComposerTooling, withRecipeServiceComposer } from "./composer-version.ts";
+import {
+  recipeComposerTooling,
+  recipeComposerVersion,
+  withRecipeServiceComposer,
+} from "./composer-version.ts";
 import type { Lando3TranslatorPorts } from "./contract.ts";
 import {
   dedupeDiagnostics,
@@ -31,14 +35,12 @@ import { replayDecodedDeltas } from "./layer-delta-replay.ts";
 import { equal, record, sorted } from "./layer-delta-values.ts";
 import { occurrencesAt } from "./legacy-merge.ts";
 import { classifyRecipe, mapConfigOptions } from "./recipe-options.ts";
-import { spanOf } from "./service-diagnostics.ts";
 import type { LoweredServicePrefix } from "./service-lowering.ts";
 
 interface LoweredPrefix {
   readonly targetLayer: LandofileLayer;
   readonly sourceIds: ReadonlyArray<ConfigTranslateSourceId>;
   readonly fragment: Readonly<Record<string, unknown>>;
-  readonly generated: boolean;
 }
 interface LoweredRecipes {
   readonly prefixes: ReadonlyArray<LoweredPrefix>;
@@ -87,20 +89,19 @@ export const lowerRecipeViews = Effect.fnUntraced(function* (
 ): Effect.fn.Return<LoweredRecipes, ConfigTranslateError, never> {
   const prefixes: LoweredPrefix[] = [];
   const diagnostics: ConfigTranslateDiagnostic[] = [];
-  const memo = new Map<string, Pick<LoweredPrefix, "fragment" | "generated">>();
+  const memo = new Map<string, LoweredPrefix["fragment"]>();
   let decomposeCalls = 0;
   if (established !== undefined)
-    memo.set(optionMemoKey(established.recipeId, established.options), {
-      fragment: established.fragment,
-      generated: false,
-    });
-  const views =
-    established === undefined
-      ? requiredOptionViews(folded)
-      : folded.filter((view) => view.recipe !== undefined || view.config !== undefined);
+    memo.set(optionMemoKey(established.recipeId, established.options), established.fragment);
+  const views = established === undefined ? requiredOptionViews(folded) : folded;
   for (const view of views) {
     let classification = classifyRecipe(view.recipe);
-    if (classification === undefined && established !== undefined && view.config !== undefined) {
+    const serviceComposer = occurrencesAt(view.merged, ["services", "appserver", "composer_version"]).at(-1);
+    if (
+      classification === undefined &&
+      established !== undefined &&
+      (view.config !== undefined || serviceComposer !== undefined)
+    ) {
       classification = {
         _tag: "supported",
         recipeId: established.recipeId,
@@ -108,7 +109,8 @@ export const lowerRecipeViews = Effect.fnUntraced(function* (
       };
     }
     if (classification === undefined) continue;
-    const occurrence = occurrencesAt(view.recipe, []).at(-1) ?? occurrencesAt(view.config, []).at(-1);
+    const occurrence =
+      occurrencesAt(view.recipe, []).at(-1) ?? occurrencesAt(view.config, []).at(-1) ?? serviceComposer;
     if (occurrence === undefined) continue;
     switch (classification._tag) {
       case "unsupported": {
@@ -142,9 +144,11 @@ export const lowerRecipeViews = Effect.fnUntraced(function* (
         }),
       );
     const composerFacts = ports.serviceFacts.php?.composer;
+    const prior = established?.recipeId === recipeId ? established : undefined;
     const mapped = mapConfigOptions(classification, view, {
       metadata,
-      baseOptions: established?.recipeId === recipeId ? established.options : undefined,
+      baseOptions: prior?.options,
+      establishedComposer: prior === undefined ? undefined : recipeComposerVersion(prior.fragment),
       serviceFacts: ports.serviceFacts,
     });
     if (mapped.blocked)
@@ -215,22 +219,24 @@ export const lowerRecipeViews = Effect.fnUntraced(function* (
             remediation: `Repair the bundled ${recipeId} decomposer to return an authoring mapping.`,
           }),
         );
-      recipe = {
-        fragment: sortFragment({ recipe: decomposed.provenance, ...decomposed.fragment }),
-        generated: true,
-      };
+      recipe = sortFragment({ recipe: decomposed.provenance, ...decomposed.fragment });
       memo.set(key, recipe);
     }
     const composer =
       mapped.composer === undefined
         ? undefined
-        : withRecipeServiceComposer(recipe.fragment, mapped.composer, composerFacts);
+        : withRecipeServiceComposer(recipe, mapped.composer, composerFacts);
     if (composer?.diagnostic !== undefined) diagnostics.push(composer.diagnostic);
+    const fragment = composer?.fragment ?? recipe;
+    const tooling =
+      mapped.composerOff === undefined
+        ? { fragment }
+        : recipeComposerTooling(fragment, mapped.composerOff, prior?.fragment);
+    if (tooling.diagnostic !== undefined) diagnostics.push(tooling.diagnostic);
     prefixes.push({
       targetLayer: view.targetLayer,
       sourceIds: view.sourceIds,
-      fragment: composer?.fragment ?? recipe.fragment,
-      generated: recipe.generated,
+      fragment: tooling.fragment,
     });
     diagnostics.push(generatedRecipe({ recipeId, occurrence }));
   }
@@ -257,10 +263,7 @@ export const recipeLayerOutputs: (
   authored: ReadonlyArray<LoweredServicePrefix> = [],
 ): Effect.fn.Return<RecipeLayerOutputPlan, ConfigTranslateError> {
   let desired: LoweredPrefix["fragment"] = {};
-  let generated = false;
-  let establishedDesired: LoweredPrefix["fragment"] = {};
   let authoredDesired: LoweredPrefix["fragment"] = {};
-  const diagnostics = [...lowered.diagnostics];
   const prefixes: DesiredPrefix[] = [];
   const layers = new Map([
     ...folded.map(({ targetLayer, sourceIds }) => [targetLayer, sourceIds] as const),
@@ -273,48 +276,21 @@ export const recipeLayerOutputs: (
     ([a], [b]) => landofileLayerRank(a) - landofileLayerRank(b),
   )) {
     const known = established.find((item) => item.layer === layer);
-    const recipe = lowered.prefixes.find(({ targetLayer }) => targetLayer === layer);
-    if (known !== undefined) {
-      establishedDesired = mergeLandofiles([establishedDesired, known.fragment]);
-      desired = mergeLandofiles([desired, known.fragment]);
-      generated = false;
-    } else if (recipe !== undefined) {
-      desired = recipe.fragment;
-      generated = recipe.generated;
-    }
+    desired = known
+      ? mergeLandofiles([desired, known.fragment])
+      : (lowered.prefixes.find(({ targetLayer }) => targetLayer === layer)?.fragment ?? desired);
     // A layer with no authored prefix keeps the previous authored services in force,
     // but an established overlay already merged into `desired` must stay on top.
     // A layer that does author services still overrides the recipe fragment.
     const authoredHere = authored.find((prefix) => prefix.targetLayer === layer);
     if (authoredHere !== undefined) authoredDesired = authoredHere.fragment;
-    const effective = mergeLandofiles(
-      authoredHere === undefined ? [authoredDesired, desired] : [desired, authoredDesired],
-    );
-    const tooling =
-      known !== undefined
-        ? undefined
-        : reconcileRecipeComposerTooling(effective, {
-            generated: generated ? desired : undefined,
-            established: establishedDesired,
-            authored: authoredDesired,
-          });
-    if (tooling !== undefined && tooling.retained.length > 0) {
-      const legacy = folded.find(({ targetLayer }) => targetLayer === layer)?.merged;
-      const occurrence =
-        occurrencesAt(legacy, ["services", "appserver", "composer_version"]).at(-1) ??
-        occurrencesAt(legacy, ["config", "composer_version"]).at(-1) ??
-        occurrencesAt(legacy, ["config", "composer"]).at(-1);
-      if (occurrence !== undefined)
-        diagnostics.push({
-          kind: "needs-review",
-          sourceId: occurrence.sourceId,
-          keyPath: occurrence.keyPath,
-          ...spanOf(occurrence),
-          message: `Composer is disabled, but conversion kept these tasks from an already converted layer: ${tooling.retained.join(", ")}.`,
-          remediation: "Review those tasks before running them; remove any tasks that still need Composer.",
-        });
-    }
-    prefixes.push({ layer, sourceIds, desired: tooling?.fragment ?? effective });
+    prefixes.push({
+      layer,
+      sourceIds,
+      desired: mergeLandofiles(
+        authoredHere === undefined ? [authoredDesired, desired] : [desired, authoredDesired],
+      ),
+    });
   }
   const plan = planLayerDeltas(prefixes);
   const replayed = yield* replayDecodedDeltas(prefixes, plan.emitted);
@@ -364,7 +340,7 @@ export const recipeLayerOutputs: (
   }
   return {
     outputs,
-    diagnostics: dedupeDiagnostics([...diagnostics, ...orderOverrides]),
+    diagnostics: dedupeDiagnostics([...lowered.diagnostics, ...orderOverrides]),
     required: [...new Set(outputs.map(({ targetLayer }) => targetLayer))],
   };
 });

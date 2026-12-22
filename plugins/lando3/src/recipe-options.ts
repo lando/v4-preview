@@ -87,6 +87,9 @@ interface MappedOptions {
   >;
   readonly blocked: boolean;
   readonly composer: RecipeComposerRequest | undefined;
+  readonly composerOff:
+    | { readonly inherited: boolean; readonly occurrence: LegacyOccurrence | undefined }
+    | undefined;
   readonly diagnostics: readonly ConfigTranslateDiagnostic[];
 }
 
@@ -119,6 +122,7 @@ export const mapConfigOptions = (
   input: {
     readonly metadata: Pick<RecipeSnapshot, "optionTypes" | "defaults">;
     readonly baseOptions: Readonly<Record<string, RecipeOptionValue>> | undefined;
+    readonly establishedComposer: unknown;
     readonly serviceFacts: Lando3TranslatorPorts["serviceFacts"];
   },
 ): MappedOptions => {
@@ -132,6 +136,7 @@ export const mapConfigOptions = (
   const diagnostics: ConfigTranslateDiagnostic[] = [];
   let legacyComposer: { readonly value: unknown; readonly occurrence: LegacyOccurrence } | undefined;
   let composer: MappedOptions["composer"];
+  const appserver = authoredAppserver(view);
   if (config?.kind === "mapping") {
     for (const [legacyKey, value] of config.entries) {
       const direct = occurrencesAt(config, [legacyKey]);
@@ -158,7 +163,6 @@ export const mapConfigOptions = (
   if (legacyComposer !== undefined) {
     const { value, occurrence } = legacyComposer;
     const location = { sourceId: occurrence.sourceId, keyPath: occurrence.keyPath, ...spanOf(occurrence) };
-    const appserver = authoredAppserver(view);
     if (appserver?.has("composer_version")) {
       diagnostics.push({
         ...location,
@@ -188,5 +192,27 @@ export const mapConfigOptions = (
       }
     }
   }
-  return { options, dropped, invalid, blocked: config?.kind === "tagged", composer, diagnostics };
+  const serviceVersion = appserver?.get("composer_version");
+  const inherited =
+    serviceVersion === undefined &&
+    legacyComposer === undefined &&
+    optionTypes.composer === undefined &&
+    input.establishedComposer === false;
+  const disabled =
+    serviceVersion === undefined
+      ? inherited || composer?.value === false || options.composer === false
+      : mergedToPlain(serviceVersion) === false;
+  const occurrence =
+    serviceVersion !== undefined
+      ? occurrencesAt(view.merged, ["services", "appserver", "composer_version"]).at(-1)
+      : (legacyComposer?.occurrence ?? occurrencesAt(config, ["composer"]).at(-1));
+  return {
+    options,
+    dropped,
+    invalid,
+    blocked: config?.kind === "tagged",
+    composer,
+    composerOff: disabled ? { inherited, occurrence } : undefined,
+    diagnostics,
+  };
 };

@@ -178,10 +178,6 @@ export const makeLando3ConfigTranslator = (ports: Lando3TranslatorPorts): Config
       const prefixes = legacyPrefixViews(sources);
       const folded = foldToTargetLayers(prefixes);
       const lowered = yield* lowerRecipeViews(ports, folded, establishedRecipe(established));
-      const recipeFragments = [
-        ...lowered.prefixes.map(({ fragment }) => fragment),
-        ...established.map(({ fragment }) => fragment),
-      ];
       const recipeServiceWires = new Map<string, V4Wire>();
       const serviceHolders = [
         ...[...established].sort(
@@ -205,12 +201,22 @@ export const makeLando3ConfigTranslator = (ports: Lando3TranslatorPorts): Config
         }
       }
       const authored = lowerServiceViews(folded, ports.serviceFacts, {
-        tools: new Set(
-          recipeFragments.flatMap((fragment) => {
-            const tooling = mergeLandofiles([fragment]).tooling;
-            return isPlainRecord(tooling) ? Object.keys(tooling) : [];
-          }),
-        ),
+        toolsAt: (layer) => {
+          const rank = landofileLayerRank(layer);
+          const recipe = lowered.prefixes.findLast(
+            ({ targetLayer }) => landofileLayerRank(targetLayer) <= rank,
+          );
+          const recipeRank = recipe === undefined ? -1 : landofileLayerRank(recipe.targetLayer);
+          const overlays = established.filter((known) => {
+            const knownRank = landofileLayerRank(known.layer);
+            return knownRank > recipeRank && knownRank <= rank;
+          });
+          const { tooling } = mergeLandofiles([
+            recipe?.fragment ?? {},
+            ...overlays.map(({ fragment }) => fragment),
+          ]);
+          return new Set(isPlainRecord(tooling) ? Object.keys(tooling) : []);
+        },
         recipeServices: [...recipeServiceWires.keys()],
         recipeServiceWires,
       });
