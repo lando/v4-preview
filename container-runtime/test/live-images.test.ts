@@ -20,7 +20,6 @@ const plan = (artifacts: ReadonlyArray<{ kind: "ref"; ref: string } | { kind: "b
                   artifact: {
                     kind: "build" as const,
                     context: AbsolutePath.make("/tmp"),
-                    dockerfile: "Dockerfile",
                   },
                 }),
         }),

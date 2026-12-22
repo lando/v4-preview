@@ -67,14 +67,14 @@ const fixture = async () => {
       inventoryFails = true;
     },
     scan: () => Effect.runPromise(scanPrivateCopies([]).pipe(Effect.provide(layer))),
-    prune: (confirmed: Awaited<ReturnType<typeof scanPrivateCopies>>) =>
+    prune: (confirmed: Parameters<typeof prunePrivateCopies>[0]) =>
       Effect.runPromise(prunePrivateCopies(confirmed, []).pipe(Effect.provide(layer))),
     entries: async () => (await readdir(join(root, "file-mode-mounts")).catch(() => [])).sort(),
     dispose: () => rm(root, { recursive: true, force: true }),
   };
 };
 
-const planWithMounts = (mounts: AppliedAppPlan["services"][string]["mounts"]): AppliedAppPlan => {
+const planWithMounts = (mounts: AppliedAppPlan["services"][ServiceName]["mounts"]): AppliedAppPlan => {
   const base = makeAppliedAppPlanFixture();
   const service = Object.values(base.services)[0];
   if (service === undefined) throw new Error("fixture plan has no service");
@@ -176,7 +176,7 @@ test("stale staging entries are swept; fresh and unknown entries are kept", asyn
     await writeFile(join(f.directory, "not-a-copy"), "unknown");
     await writeFile(join(f.directory, ".staging-foreign"), "not ours");
     const scan = await f.scan();
-    expect(scan.staging.sort()).toEqual(
+    expect([...scan.staging].sort()).toEqual(
       [basename(stagingDir), `${copy.key}/${basename(stagingFile)}`].sort(),
     );
     expect(scan).toMatchObject({ copies: [], referenced: 1, recent: 1, unknown: 2 });
@@ -275,7 +275,10 @@ test("prune keeps an entry claimed again after confirmation", async () => {
     const stale = await f.publish("stale copy", 0o644);
     const scan = await f.scan();
     expect(scan.copies).toEqual([stale.key]);
-    await publishPrivateCopy(f.root, { contents: "stale copy", mode: 0o644 });
+    await publishPrivateCopy(f.root, {
+      contents: new TextEncoder().encode("stale copy"),
+      mode: 0o644,
+    });
     const result = await f.prune(scan);
     expect(result.outcomes).toMatchObject([{ entry: stale.key, outcome: "kept" }]);
     expect(await f.entries()).toContain(stale.key);
