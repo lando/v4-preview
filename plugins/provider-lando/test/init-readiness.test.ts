@@ -4,9 +4,11 @@ import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promis
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { resolveManagedRuntimeDir } from "@lando/container-runtime/podman/managed-runtime-dir";
+import { MANAGED_RUNTIME_BUNDLE_MARKER } from "@lando/container-runtime/podman/managed-status";
 import { stripHostProxyRunLando } from "@lando/engine/subsystems/host-proxy/transport-feature";
 import { sha256Hex } from "@lando/sdk/digest";
-import { ProviderUnavailableError } from "@lando/sdk/errors";
+import { ServiceName } from "@lando/sdk/schema";
+import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { Effect } from "effect";
 import { ensureRuntime } from "../src/ensure-runtime.ts";
 import { makeRuntimeProvider } from "../src/index.ts";
@@ -46,82 +48,93 @@ describe("managed native init readiness", () => {
             runtimeBinDir: paths.runtimeBinDir,
             runtimeConfigDir: paths.configDir,
             podmanCommand: { version: Effect.succeed("podman version 6.0.2") },
-            artifactDownload: () =>
-              Effect.fail(
-                new ProviderUnavailableError({
-                  providerId: "lando",
-                  operation: "setup",
-                  message: "fixture download failed",
-                  remediation: "retry",
-                }),
-              ),
           }),
         ),
       );
       expect(result._tag).toBe("Failure");
       expect(existsSync(join(paths.configDir, "containers.conf"))).toBe(false);
     }));
-  test("setup reinstalls the helper-bearing bundle after its helper is wiped", () =>
-    withRuntime(async (paths) => {
-      const fixture = catatonitFixture();
-      const archive = tarGz([
-        { path: "podman", bytes: Buffer.from("podman") },
-        { path: "catatonit", bytes: fixture.elf },
-        { path: "licenses/catatonit/COPYING", bytes: fixture.licenseBytes },
-      ]);
-      const version = "0.1.8";
-      const provider = await Effect.runPromise(
-        makeRuntimeProvider({
-          sanitizeAppliedPlan: stripHostProxyRunLando,
-          platform: "linux",
-          arch: "x64",
-          runtimeBinDir: paths.runtimeBinDir,
-          runtimeConfigDir: paths.configDir,
-          runtimeRunDir: paths.runRoot,
-          runtimeStorageDir: paths.storageDir,
-          providerSocketPath: paths.socketPath,
-          providerPidPath: paths.pidPath,
-          podmanApi: { ping: Effect.void, info: Effect.succeed({ version: { Version: "6.0.2" } }) },
-          podmanCommand: { version: Effect.succeed("podman version 6.0.2") },
-          runtimeBundleDownloader: {
-            download: Effect.sync(() => ({ bytes: archive, sha256: sha256Hex(archive), version })),
-          },
-          artifactDownload: () => Effect.die("native init helper ships in the bundle"),
-          _catatonitPackage: fixture.pkg,
-          podmanService: {
-            launch: () => Effect.succeed(4567),
-            isAlive: () => Effect.succeed(true),
-            isServiceProcess: () => Effect.succeed(true),
-            terminate: () => Effect.void,
-          },
-          rootlessProbes: {
-            probe: () => ({
-              subidConfigured: true,
-              subidRangeSufficient: true,
-              subidRangesDisjoint: true,
-              hasUidmapTools: true,
-              cgroupsV2Delegated: true,
-              xdgRuntimeDir: {
-                privateRuntimeDir: "/run/user/1000/lando-test",
-                base: "/run/user/1000",
-                rejected: [],
-              },
-            }),
-          },
-        }),
-      );
-      await Effect.runPromise(Effect.scoped(provider.setup({ force: false })));
-      // Wiping the bundled helper makes the same-version install incomplete,
-      // so the next setup reinstalls the bundle instead of downloading a helper.
-      await rm(join(paths.runtimeBinDir, "catatonit"));
-      await Effect.runPromise(Effect.scoped(provider.setup({ force: false })));
-      expect(new Uint8Array(await readFile(join(paths.runtimeBinDir, "catatonit")))).toEqual(
-        new Uint8Array(fixture.elf),
-      );
-      expect(await readFile(join(paths.runtimeBinDir, ".runtime-installed-version"), "utf8")).toContain(
-        version,
-      );
-    }));
+  test.each(["pre-helper", "unmarked", "missing-helper", "broken-notices"] as const)(
+    "setup replaces a %s runtime with the current verified bundle",
+    (damage) =>
+      withRuntime(async (paths) => {
+        const fixture = catatonitFixture();
+        const archive = tarGz([
+          { path: "podman", bytes: Buffer.from("podman") },
+          { path: "catatonit", bytes: fixture.elf },
+          { path: "licenses/catatonit/COPYING", bytes: fixture.licenseBytes },
+        ]);
+        const version = "0.1.8";
+        await installLinuxRuntimeFixture(paths.runtimeBinDir, damage === "pre-helper" ? "0.1.7" : version);
+        const marker = join(paths.runtimeBinDir, MANAGED_RUNTIME_BUNDLE_MARKER);
+        if (damage === "unmarked") await rm(marker);
+        if (damage === "broken-notices") {
+          await installCatatonitFixture(paths.runtimeBinDir, fixture);
+          await rm(join(paths.runtimeBinDir, "licenses"), { recursive: true });
+          await writeFile(join(paths.runtimeBinDir, "licenses"), "not a directory");
+        }
+        const provider = await Effect.runPromise(
+          makeRuntimeProvider({
+            sanitizeAppliedPlan: stripHostProxyRunLando,
+            platform: "linux",
+            arch: "x64",
+            runtimeBinDir: paths.runtimeBinDir,
+            runtimeConfigDir: paths.configDir,
+            runtimeRunDir: paths.runRoot,
+            runtimeStorageDir: paths.storageDir,
+            providerSocketPath: paths.socketPath,
+            providerPidPath: paths.pidPath,
+            podmanApi: { ping: Effect.void, info: Effect.succeed({ version: { Version: "6.0.2" } }) },
+            podmanCommand: { version: Effect.succeed("podman version 6.0.2") },
+            runtimeBundleDownloader: {
+              download: Effect.sync(() => ({ bytes: archive, sha256: sha256Hex(archive), version })),
+            },
+            artifactDownload: () => Effect.die("native init helper ships in the bundle"),
+            _catatonitPackage: fixture.pkg,
+            podmanService: {
+              launch: () => Effect.succeed(4567),
+              isAlive: () => Effect.succeed(true),
+              isServiceProcess: () => Effect.succeed(true),
+              terminate: () => Effect.void,
+            },
+            rootlessProbes: {
+              probe: () => ({
+                subidConfigured: true,
+                subidRangeSufficient: true,
+                subidRangesDisjoint: true,
+                hasUidmapTools: true,
+                cgroupsV2Delegated: true,
+                xdgRuntimeDir: {
+                  privateRuntimeDir: "/run/user/1000/lando-test",
+                  base: "/run/user/1000",
+                  rejected: [],
+                },
+              }),
+            },
+          }),
+        );
+        const web = ServiceName.make("web");
+        const plan = makeAppPlanFixture({
+          services: { [web]: makeServicePlanFixture({ name: web, init: true }) },
+        });
+        const startFailure = await Effect.runPromise(Effect.flip(provider.apply(plan, { reconcile: false })));
+        expect(startFailure._tag).toBe("ProviderUnavailableError");
+        expect(startFailure.remediation).toContain("lando setup");
+        expect(existsSync(join(paths.configDir, "containers.conf"))).toBe(false);
+
+        await Effect.runPromise(Effect.scoped(provider.setup({ force: false })));
+        expect(new Uint8Array(await readFile(join(paths.runtimeBinDir, "catatonit")))).toEqual(
+          new Uint8Array(fixture.elf),
+        );
+        expect(await readFile(join(paths.runtimeBinDir, "licenses/catatonit/COPYING"))).toEqual(
+          Buffer.from(fixture.licenseBytes),
+        );
+        expect((await readFile(marker, "utf8")).trim()).toBe(version);
+        expect(await readFile(paths.podmanBin, "utf8")).toBe("podman");
+        const config = Bun.TOML.parse(await readFile(join(paths.configDir, "containers.conf"), "utf8"));
+        expect(config).toHaveProperty("containers.init_path", join(paths.runtimeBinDir, "catatonit"));
+      }),
+  );
 
   for (const platform of ["linux", "darwin", "win32"] as const) {
     for (const machineRunner of ["default", "injected"] as const) {

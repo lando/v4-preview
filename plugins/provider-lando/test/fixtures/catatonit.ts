@@ -2,7 +2,7 @@ import { chmod, mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { gzipSync } from "node:zlib";
 import { sha256Hex } from "@lando/sdk/digest";
-import { CATATONIT_MANIFEST, type CatatonitPackage } from "../../src/catatonit-provision.ts";
+import type { CatatonitPackage } from "../../src/catatonit-pins.ts";
 
 export const staticElf = (machine = 62, segment = 1): Uint8Array => {
   const elf = Buffer.alloc(120);
@@ -39,14 +39,11 @@ export const tarGz = (
 
 export const catatonitFixture = (elf = staticElf()) => {
   const licenseBytes = new TextEncoder().encode("fixture-catatonit-license\n");
-  const base = CATATONIT_MANIFEST.packages.x64;
   const pkg: CatatonitPackage = {
-    ...base,
     binarySha256: sha256Hex(elf),
     binarySizeBytes: elf.length,
+    elfMachine: 62,
     license: {
-      spdx: base.license.spdx,
-      source: base.license.source,
       texts: [{ file: "COPYING", sha256: sha256Hex(licenseBytes) }],
     },
   };

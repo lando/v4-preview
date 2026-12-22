@@ -4,12 +4,8 @@ import { Schema } from "effect";
 
 import sourceManifestData from "../runtime-bundle-sources.json" with { type: "json" };
 
-/** Installation version marker shared with runtime-extract. */
-export const RUNTIME_INSTALLED_VERSION_MARKER = ".runtime-installed-version" as const;
-
 const Digest = Schema.String.pipe(Schema.check(Schema.isPattern(/^[0-9a-f]{64}$/u)));
 const Size = Schema.Number.pipe(Schema.check(Schema.isInt()), Schema.check(Schema.isGreaterThan(0)));
-const HttpsUrl = Schema.String.pipe(Schema.check(Schema.isPattern(/^https:\/\//u)));
 const SafeName = Schema.String.pipe(Schema.check(Schema.isPattern(/^[A-Za-z0-9][A-Za-z0-9._+-]*$/u)));
 
 const LicenseText = Schema.Struct({
@@ -18,8 +14,6 @@ const LicenseText = Schema.Struct({
 });
 
 const License = Schema.Struct({
-  spdx: Schema.String.pipe(Schema.check(Schema.isMinLength(1))),
-  source: HttpsUrl,
   texts: Schema.Array(LicenseText).pipe(Schema.check(Schema.isMinLength(1))),
 });
 
@@ -33,7 +27,6 @@ const Package = Schema.Struct({
   binarySha256: Digest,
   binarySizeBytes: Size,
   elfMachine: Schema.Literals([62, 183]),
-  version: Schema.String.pipe(Schema.check(Schema.isMinLength(1))),
   license: License,
 });
 
@@ -43,7 +36,6 @@ const BundleGroup = Schema.Struct({
 
 const SourceManifest = Schema.Struct({
   schemaVersion: Schema.Literal(1),
-  runtimeVersion: Schema.String.pipe(Schema.check(Schema.isMinLength(1))),
   bundles: Schema.Struct({
     "linux-x64": BundleGroup,
     "linux-arm64": BundleGroup,
@@ -74,21 +66,10 @@ const packages = {
   arm64: findCatatonitComponent(sourceManifest.bundles["linux-arm64"].components),
 } as const;
 
-export const CATATONIT_MANIFEST = {
-  schemaVersion: 1 as const,
-  toolVersion: packages.x64.version,
-  /** Recipe version that ships catatonit inside the Linux runtime payload. */
-  recipeRuntimeVersion: sourceManifest.runtimeVersion,
-  packages,
-} as const;
-
 export const managedCatatonitPath = (runtimeBinDir: string): string => join(runtimeBinDir, "catatonit");
 
 export const managedCatatonitNoticesDir = (runtimeBinDir: string): string =>
   join(runtimeBinDir, "licenses", "catatonit");
-
-export const runtimeInstalledVersionPath = (runtimeBinDir: string): string =>
-  join(runtimeBinDir, RUNTIME_INSTALLED_VERSION_MARKER);
 
 /** First Linux runtime payload that ships catatonit; every later runtime ships it too. */
 const FIRST_NATIVE_INIT_HELPER_RUNTIME_VERSION = "0.1.8" as const;
@@ -98,7 +79,7 @@ export const runtimeRecipeIncludesNativeInitHelper = (version: string): boolean 
   Bun.semver.satisfies(version, `>=${FIRST_NATIVE_INIT_HELPER_RUNTIME_VERSION}`);
 
 export const catatonitPackageForArch = (arch: string): CatatonitPackage | undefined => {
-  if (arch === "x64" || arch === "amd64") return CATATONIT_MANIFEST.packages.x64;
-  if (arch === "arm64") return CATATONIT_MANIFEST.packages.arm64;
+  if (arch === "x64" || arch === "amd64") return packages.x64;
+  if (arch === "arm64") return packages.arm64;
   return undefined;
 };

@@ -85,7 +85,7 @@ import {
   removeAppliedPlan,
 } from "./applied-state.ts";
 import { declaredProviderLandoCapabilities } from "./capabilities.ts";
-import type { CatatonitPackage } from "./catatonit-provision.ts";
+import type { CatatonitPackage } from "./catatonit-pins.ts";
 import { type DelegatedScopeHost, systemDelegatedScopeHost } from "./delegated-scope.ts";
 import { managedConmonPath, reapLingeringExecConmons } from "./exec-conmon.ts";
 import { makeProviderHostMaintainer } from "./host-maintainer.ts";

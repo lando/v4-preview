@@ -1,14 +1,11 @@
 import { lstat, readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { readManagedBundleMarker } from "@lando/container-runtime/podman/managed-status-io";
 
 import { sha256Hex } from "@lando/sdk/digest";
 import { isErrnoCode } from "@lando/sdk/errors";
 
-import { DebianArchiveError, verifyStaticCatatonit } from "./catatonit-payload.ts";
+import { CatatonitVerificationError, verifyStaticCatatonit } from "./catatonit-payload.ts";
 import { type CatatonitPackage, managedCatatonitNoticesDir } from "./catatonit-pins.ts";
-
-export const readInstalledRuntimeVersion = readManagedBundleMarker;
 
 export const isUsableManagedCatatonit = async (path: string, pkg: CatatonitPackage): Promise<boolean> => {
   try {
@@ -23,7 +20,7 @@ export const isUsableManagedCatatonit = async (path: string, pkg: CatatonitPacka
     verifyStaticCatatonit(new Uint8Array(await readFile(path)), pkg);
     return true;
   } catch (cause) {
-    if (cause instanceof DebianArchiveError || isErrnoCode(cause, "ENOENT")) return false;
+    if (cause instanceof CatatonitVerificationError || isErrnoCode(cause, "ENOENT")) return false;
     throw cause;
   }
 };
@@ -43,7 +40,7 @@ export const verifyManagedCatatonitNotices = async (
     }
     return true;
   } catch (cause) {
-    if (isErrnoCode(cause, "ENOENT")) return false;
+    if (isErrnoCode(cause, "ENOENT") || isErrnoCode(cause, "ENOTDIR")) return false;
     throw cause;
   }
 };

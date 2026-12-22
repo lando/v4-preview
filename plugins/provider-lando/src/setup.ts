@@ -49,7 +49,8 @@ import {
 
 export { IntelMacUnsupportedError, isIntelMacHost } from "./host-support.ts";
 
-import { type CatatonitPackage, ensureManagedCatatonit } from "./catatonit-provision.ts";
+import type { CatatonitPackage } from "./catatonit-pins.ts";
+import { ensureManagedCatatonit } from "./catatonit-provision.ts";
 import { ensureManagedNft } from "./nft-provision.ts";
 import { providerContextForEnv } from "./provider-context.ts";
 import { type ArtifactDownload, ProviderBundleChecksumError } from "./runtime-bundle.ts";
@@ -220,7 +221,6 @@ export interface SetupOptions {
     progress: RuntimeSetupProgress,
   ) => Effect.Effect<void, ProviderError | HostChangeApplyError | StateStoreError>;
   readonly smoke?: boolean;
-  readonly artifactDownload?: ArtifactDownload;
   readonly nftArtifactDownload?: ArtifactDownload;
   readonly nftCacheDir?: string;
   readonly stateDir?: string;

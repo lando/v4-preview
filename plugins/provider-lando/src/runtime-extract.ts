@@ -9,15 +9,14 @@ import { ProviderUnavailableError, isErrnoCode } from "@lando/sdk/errors";
 import { type HostPlatform, hostPlatformFamily } from "@lando/sdk/schema";
 import { Clock, Effect } from "effect";
 
+import { isUsableManagedCatatonit, verifyManagedCatatonitNotices } from "./catatonit-installation.ts";
+import { verifyStaticCatatonit } from "./catatonit-payload.ts";
 import {
   type CatatonitPackage,
   catatonitPackageForArch,
-  isUsableManagedCatatonit,
   managedCatatonitPath,
   runtimeRecipeIncludesNativeInitHelper,
-  verifyManagedCatatonitNotices,
-  verifyStaticCatatonit,
-} from "./catatonit-provision.ts";
+} from "./catatonit-pins.ts";
 
 const PROVIDER_ID = "lando";
 const OPERATION = "setup";

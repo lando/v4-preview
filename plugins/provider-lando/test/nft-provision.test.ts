@@ -673,7 +673,7 @@ describe("setupProviderLando nft helper", () => {
   test("provisions nft into the linux runtime bin during setup", async () => {
     const { setupProviderLando } = await import("../src/setup.ts");
     const { catatonitFixture, installCatatonitFixture } = await import("./fixtures/catatonit.ts");
-    const { CATATONIT_MANIFEST } = await import("../src/catatonit-provision.ts");
+    const { TEST_INSTALLED_RUNTIME_VERSION } = await import("./support/installed-runtime-fixture.ts");
     const helper = catatonitFixture();
     const root = await mkdtemp(join(tmpdir(), "lando-setup-nft-"));
     const runtimeBinDir = join(root, "runtime", "bin");
@@ -688,10 +688,7 @@ describe("setupProviderLando nft helper", () => {
 
     try {
       await mkdir(runtimeBinDir, { recursive: true });
-      await writeFile(
-        join(runtimeBinDir, ".runtime-installed-version"),
-        CATATONIT_MANIFEST.recipeRuntimeVersion,
-      );
+      await writeFile(join(runtimeBinDir, ".runtime-installed-version"), TEST_INSTALLED_RUNTIME_VERSION);
       await installCatatonitFixture(runtimeBinDir, helper);
       await Effect.runPromise(
         setupProviderLando({

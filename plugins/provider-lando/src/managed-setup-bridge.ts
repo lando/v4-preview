@@ -6,7 +6,7 @@ import { type HostPlatform, type ProviderCapabilities, hostPlatformFamily } from
 import type { RuntimeProviderShape } from "@lando/sdk/services";
 import { Effect, Ref } from "effect";
 import packageJson from "../package.json";
-import type { CatatonitPackage } from "./catatonit-provision.ts";
+import type { CatatonitPackage } from "./catatonit-pins.ts";
 import { readRuntimePid } from "./linux-runtime-reaper.ts";
 import { validateManagedSocketPath } from "./managed-runtime-socket-path.ts";
 import { runtimeSchedulesNativeHealth, serviceSchedulesNativeHealth } from "./native-health-runtime.ts";
@@ -184,7 +184,6 @@ export const makeManagedSetupOperations = (
         ...(podmanApi === undefined ? {} : { podmanApi }),
         ...(podmanCommand === undefined ? {} : { podmanCommand }),
         ...(podmanMachine === undefined ? {} : { podmanMachine }),
-        ...(artifactDownload === undefined ? {} : { artifactDownload }),
         ...(shouldManageRuntime && artifactDownload !== undefined && nftCacheDir !== undefined
           ? { nftArtifactDownload: artifactDownload, nftCacheDir }
           : {}),

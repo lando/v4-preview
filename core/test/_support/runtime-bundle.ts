@@ -45,10 +45,7 @@ export const nativeInitHelperFixture = () => {
     binarySha256: sha256Hex(elf),
     binarySizeBytes: elf.length,
     elfMachine: 62,
-    version: "0.2.1-fixture",
     license: {
-      spdx: "GPL-2.0-or-later",
-      source: "https://example.invalid/source.tar.gz",
       texts: [{ file: "COPYING", sha256: sha256Hex(licenseBytes) }],
     },
   };

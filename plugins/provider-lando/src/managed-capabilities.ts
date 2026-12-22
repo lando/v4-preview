@@ -14,7 +14,7 @@ import {
 } from "@lando/sdk/schema";
 import { Effect, Semaphore } from "effect";
 import { inspectProviderEngine, mvpProviderCapabilities, withResourceControl } from "./capabilities.ts";
-import type { CatatonitPackage } from "./catatonit-provision.ts";
+import type { CatatonitPackage } from "./catatonit-pins.ts";
 import type { DelegatedScopeHost } from "./delegated-scope.ts";
 import { ensureRuntime } from "./ensure-runtime.ts";
 import type { RuntimeGenerationStore } from "./linux-runtime-generation.ts";

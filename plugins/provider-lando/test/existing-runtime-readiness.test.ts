@@ -33,100 +33,115 @@ const plan: AppPlan = makeAppPlanFixture({
   },
 });
 
-test("old reachable managed runtime serves rescue requests without repair or extra pings", async () => {
-  // Given an old installation with missing helper and an offline downloader.
-  const root = await mkdtemp(join(tmpdir(), "lando-offline-rescue-"));
-  const bin = join(root, "bin");
-  await mkdir(bin);
-  await writeFile(join(bin, ".runtime-installed-version"), "0.1.7");
-  const requests: string[] = [];
-  const socket = join(root, "api.sock");
-  const server = Bun.serve({
-    unix: socket,
-    fetch(request) {
-      const path = new URL(request.url).pathname;
-      requests.push(`${request.method} ${path}`);
-      if (path.endsWith("/info")) return Response.json({ version: { Version: "6.0.2" } });
-      if (path.endsWith("/logs")) return new Response("rescue log\n");
-      if (path.endsWith("/containers/json"))
-        return Response.json([
-          {
+test.each(["pre-helper", "unmarked", "damaged"] as const)(
+  "reachable %s runtime serves observation, stop and removal without repair",
+  async (damage) => {
+    const root = await mkdtemp(join(tmpdir(), "lando-offline-rescue-"));
+    const bin = join(root, "bin");
+    await installLinuxRuntimeFixture(bin, damage === "pre-helper" ? "0.1.7" : "0.1.8");
+    if (damage === "unmarked") await rm(join(bin, ".runtime-installed-version"));
+    if (damage === "damaged") await writeFile(join(bin, "catatonit"), "corrupt");
+    const initialFiles = (await readdir(bin)).toSorted();
+    const requests: string[] = [];
+    let running = true;
+    const socket = join(root, "api.sock");
+    const server = Bun.serve({
+      unix: socket,
+      fetch(request) {
+        const path = new URL(request.url).pathname;
+        requests.push(`${request.method} ${path}`);
+        if (path.endsWith("/info")) return Response.json({ version: { Version: "6.0.2" } });
+        if (path.endsWith("/logs")) return new Response("rescue log\n");
+        if (path.endsWith("/containers/json"))
+          return Response.json([
+            {
+              Id: "exact-owned-id",
+              State: running ? "running" : "exited",
+              Labels: { "dev.lando.app": app, "dev.lando.app-root": plan.root, "dev.lando.service": service },
+            },
+          ]);
+        if (path.endsWith("/json"))
+          return Response.json({
             Id: "exact-owned-id",
-            State: "exited",
-            Labels: { "dev.lando.app": app, "dev.lando.app-root": plan.root, "dev.lando.service": service },
-          },
-        ]);
-      if (path.endsWith("/json"))
-        return Response.json({
-          Id: "exact-owned-id",
-          Name: "lando-offline-rescue--web",
-          Config: {
-            Labels: { "dev.lando.app": app, "dev.lando.app-root": plan.root, "dev.lando.service": service },
-          },
-          State: { Status: "exited", Running: false, ExitCode: 0 },
-        });
-      if (request.method === "DELETE" || path.endsWith("/stop")) return new Response(null, { status: 204 });
-      if (path.includes("/networks/")) return new Response("{}", { status: 404 });
-      return new Response("[]");
-    },
-  });
-  try {
-    const state = makePluginStateStore(
-      makeTestStateStore().service,
-      AbsolutePath.make(join(root, "state")),
-      ownerOnlyFileAccess,
-    );
-    await Effect.runPromise(persistAppliedPlan(state, plan));
-    const provider = await Effect.runPromise(
-      makeRuntimeProvider({
-        platform: "linux",
-        arch: "x64",
-        runtimeBinDir: bin,
-        runtimeConfigDir: join(root, "config"),
-        runtimeRunDir: join(root, "run"),
-        runtimeStorageDir: join(root, "storage"),
-        providerSocketPath: socket,
-        providerPidPath: join(root, "run", "podman.pid"),
-        appliedPlanState: state,
-        appliedPlanStateDir: join(root, "state"),
-        sanitizeAppliedPlan: stripHostProxyRunLando,
-        artifactDownload: () => Effect.die("rescue must not download"),
-        podmanService: {
-          launch: () => Effect.die("rescue must not launch"),
-          isAlive: () => Effect.succeed(true),
-          terminate: () => Effect.die("rescue must not terminate daemon"),
-        },
-      }),
-    );
-    requests.length = 0;
-    // When real provider operations use the reachable API.
-    expect(await Effect.runPromise(provider.inspect({ app, service, plan }))).toMatchObject({
-      status: "exited",
+            Name: "lando-offline-rescue--web",
+            Config: {
+              Labels: { "dev.lando.app": app, "dev.lando.app-root": plan.root, "dev.lando.service": service },
+            },
+            State: { Status: running ? "running" : "exited", Running: running, ExitCode: 0 },
+          });
+        if (path.endsWith("/stop")) {
+          running = false;
+          return new Response(null, { status: 204 });
+        }
+        if (request.method === "DELETE") return new Response(null, { status: 204 });
+        if (path.includes("/networks/")) return new Response("{}", { status: 404 });
+        return new Response("[]");
+      },
     });
-    expect(
-      await Effect.runPromise(Stream.runCollect(provider.logs({ app, service, plan }, { follow: false }))),
-    ).toBeDefined();
-    expect(await Effect.runPromise(provider.list({ app, includeUnplanned: true }))).toHaveLength(1);
-    expect(
-      await Effect.runPromise(provider.bringDown({ app, plan }, { containers: "remove", volumes: false })),
-    ).toMatchObject({
-      kind: "removed",
-      containers: [{ service, containerId: "exact-owned-id", action: "removed" }],
-      volumesRemoved: { data: 0, cache: 0 },
-      shutdownObservations: [
-        { appId: app, service, containerId: "exact-owned-id", status: "exited", exitCode: 0 },
-      ],
-    });
-    // Then only requested API work happened; no new files or preparation probes.
-    expect(requests.some((request) => request.includes("_ping") || request.endsWith("/info"))).toBe(false);
-    expect(requests.some((request) => request.startsWith("DELETE "))).toBe(true);
-    expect(await readdir(bin)).toEqual([".runtime-installed-version"]);
-    expect((await readdir(root)).toSorted()).toEqual(["api.sock", "bin"]);
-  } finally {
-    await server.stop(true);
-    await rm(root, { recursive: true, force: true });
-  }
-});
+    try {
+      const state = makePluginStateStore(
+        makeTestStateStore().service,
+        AbsolutePath.make(join(root, "state")),
+        ownerOnlyFileAccess,
+      );
+      await Effect.runPromise(persistAppliedPlan(state, plan));
+      const provider = await Effect.runPromise(
+        makeRuntimeProvider({
+          platform: "linux",
+          arch: "x64",
+          runtimeBinDir: bin,
+          runtimeConfigDir: join(root, "config"),
+          runtimeRunDir: join(root, "run"),
+          runtimeStorageDir: join(root, "storage"),
+          providerSocketPath: socket,
+          providerPidPath: join(root, "run", "podman.pid"),
+          appliedPlanState: state,
+          appliedPlanStateDir: join(root, "state"),
+          sanitizeAppliedPlan: stripHostProxyRunLando,
+          artifactDownload: () => Effect.die("rescue must not download"),
+          podmanService: {
+            launch: () => Effect.die("rescue must not launch"),
+            isAlive: () => Effect.succeed(true),
+            terminate: () => Effect.die("rescue must not terminate daemon"),
+          },
+        }),
+      );
+      requests.length = 0;
+      // When real provider operations use the reachable API.
+      expect(await Effect.runPromise(provider.inspect({ app, service, plan }))).toMatchObject({
+        status: "running",
+      });
+      expect(
+        await Effect.runPromise(Stream.runCollect(provider.logs({ app, service, plan }, { follow: false }))),
+      ).toBeDefined();
+      expect(await Effect.runPromise(provider.list({ app, includeUnplanned: true }))).toHaveLength(1);
+      expect(
+        await Effect.runPromise(provider.bringDown({ app, plan }, { containers: "stop", volumes: false })),
+      ).toMatchObject({
+        kind: "stopped",
+        containers: [{ service, containerId: "exact-owned-id", action: "stopped" }],
+      });
+      expect(
+        await Effect.runPromise(provider.bringDown({ app, plan }, { containers: "remove", volumes: false })),
+      ).toMatchObject({
+        kind: "removed",
+        containers: [{ service, containerId: "exact-owned-id", action: "removed" }],
+        volumesRemoved: { data: 0, cache: 0 },
+        shutdownObservations: [
+          { appId: app, service, containerId: "exact-owned-id", status: "exited", exitCode: 0 },
+        ],
+      });
+      // Then only requested API work happened; no new files or preparation probes.
+      expect(requests.some((request) => request.includes("_ping") || request.endsWith("/info"))).toBe(false);
+      expect(requests.some((request) => request.startsWith("DELETE "))).toBe(true);
+      expect((await readdir(bin)).toSorted()).toEqual(initialFiles);
+      expect((await readdir(root)).toSorted()).toEqual(["api.sock", "bin"]);
+    } finally {
+      await server.stop(true);
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+);
 
 test.each(["inspect", "list", "getStatus"] as const)(
   "cold managed %s returns a tagged failure without launching or downloading",

@@ -1052,8 +1052,6 @@ describe("provider-lando setup runtime bundle extraction", () => {
           },
           podmanCommand: podmanCommand("podman version 6.0.2"),
           runtimeBundleDownloader: downloaderFor(archiveBytes, "0.1.8"),
-          artifactDownload: () =>
-            Effect.die("native init helper ships in the bundle and is never downloaded"),
           _catatonitPackage: helper.pkg,
           stateDir,
           runtimeBinDir,

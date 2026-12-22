@@ -3,16 +3,17 @@ import { existsSync } from "node:fs";
 import { chmod, lstat, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { MANAGED_RUNTIME_BUNDLE_MARKER } from "@lando/container-runtime/podman/managed-status";
 import { Effect } from "effect";
 import {
-  CATATONIT_MANIFEST,
-  ensureManagedCatatonit,
   managedCatatonitNoticesDir,
   managedCatatonitPath,
-  runtimeInstalledVersionPath,
   runtimeRecipeIncludesNativeInitHelper,
-} from "../src/catatonit-provision.ts";
+} from "../src/catatonit-pins.ts";
+import { ensureManagedCatatonit } from "../src/catatonit-provision.ts";
+import { RUNTIME_BUNDLE_MANIFEST } from "../src/runtime-bundle.ts";
 import { catatonitFixture, installCatatonitFixture, staticElf } from "./fixtures/catatonit.ts";
+import { TEST_INSTALLED_RUNTIME_VERSION } from "./support/installed-runtime-fixture.ts";
 
 const withRoot = async (run: (root: string) => Promise<void>) => {
   const root = await mkdtemp(join(tmpdir(), "lando-catatonit-"));
@@ -25,7 +26,7 @@ const withRoot = async (run: (root: string) => Promise<void>) => {
 
 const markInstalled = async (runtimeBinDir: string, version: string) => {
   await mkdir(runtimeBinDir, { recursive: true, mode: 0o700 });
-  await writeFile(runtimeInstalledVersionPath(runtimeBinDir), `${version}\n`);
+  await writeFile(join(runtimeBinDir, MANAGED_RUNTIME_BUNDLE_MARKER), `${version}\n`);
 };
 
 describe("verified managed native init", () => {
@@ -36,13 +37,13 @@ describe("verified managed native init", () => {
       true,
       true,
     ]);
-    expect(runtimeRecipeIncludesNativeInitHelper(CATATONIT_MANIFEST.recipeRuntimeVersion)).toBe(true);
+    expect(runtimeRecipeIncludesNativeInitHelper(RUNTIME_BUNDLE_MANIFEST.runtimeVersion)).toBe(true);
   });
 
   test("accepts a helper-bearing installation with verified helper and notices", () =>
     withRoot(async (root) => {
       const fixture = catatonitFixture();
-      await markInstalled(root, CATATONIT_MANIFEST.recipeRuntimeVersion);
+      await markInstalled(root, TEST_INSTALLED_RUNTIME_VERSION);
       await installCatatonitFixture(root, fixture);
       await Effect.runPromise(
         ensureManagedCatatonit({ runtimeBinDir: root, arch: "x64", package: fixture.pkg }),
@@ -56,24 +57,21 @@ describe("verified managed native init", () => {
       await mkdir(join(root, "home"));
       await symlink(join(root, "home"), join(root, "home-link"));
       const runtimeBinDir = join(root, "home-link", "bin");
-      await markInstalled(runtimeBinDir, CATATONIT_MANIFEST.recipeRuntimeVersion);
+      await markInstalled(runtimeBinDir, TEST_INSTALLED_RUNTIME_VERSION);
       await installCatatonitFixture(runtimeBinDir, fixture);
       await Effect.runPromise(ensureManagedCatatonit({ runtimeBinDir, arch: "x64", package: fixture.pkg }));
     }));
 
-  test("a 0.1.7 installation gets an explicit setup-required error and no helper download", () =>
+  test("a 0.1.7 installation requires setup even with a verified helper on disk", () =>
     withRoot(async (root) => {
       const fixture = catatonitFixture();
       await markInstalled(root, "0.1.7");
-      // Even a previously bridged helper on disk does not keep 0.1.7 alive.
       await installCatatonitFixture(root, fixture);
       const result = await Effect.runPromise(
         Effect.result(ensureManagedCatatonit({ runtimeBinDir: root, arch: "x64", package: fixture.pkg })),
       );
       expect(result._tag).toBe("Failure");
       if (result._tag === "Failure") {
-        expect(result.failure.message).toContain("0.1.7");
-        expect(result.failure.message).toContain("lando setup");
         expect(result.failure.remediation).toContain("lando setup");
       }
     }));
@@ -86,12 +84,12 @@ describe("verified managed native init", () => {
         Effect.result(ensureManagedCatatonit({ runtimeBinDir: root, arch: "x64", package: fixture.pkg })),
       );
       expect(unknown._tag).toBe("Failure");
-      await rm(runtimeInstalledVersionPath(root));
+      await rm(join(root, MANAGED_RUNTIME_BUNDLE_MARKER));
       const unmarked = await Effect.runPromise(
         Effect.result(ensureManagedCatatonit({ runtimeBinDir: root, arch: "x64", package: fixture.pkg })),
       );
       expect(unmarked._tag).toBe("Failure");
-      if (unmarked._tag === "Failure") expect(unmarked.failure.message).toContain("lando setup");
+      if (unmarked._tag === "Failure") expect(unmarked.failure.remediation).toContain("lando setup");
       expect(await readdir(root)).toEqual([]);
     }));
 
@@ -105,14 +103,14 @@ describe("verified managed native init", () => {
         ),
       );
       expect(result._tag).toBe("Failure");
-      if (result._tag === "Failure") expect(result.failure.message).toContain("lando setup");
+      if (result._tag === "Failure") expect(result.failure.remediation).toContain("lando setup");
       expect(existsSync(join(root, "runtime"))).toBe(false);
     }));
 
   test("rejects a package pin for the wrong host architecture", () =>
     withRoot(async (root) => {
       const fixture = catatonitFixture(staticElf(183));
-      await markInstalled(root, CATATONIT_MANIFEST.recipeRuntimeVersion);
+      await markInstalled(root, TEST_INSTALLED_RUNTIME_VERSION);
       const result = await Effect.runPromise(
         Effect.result(
           ensureManagedCatatonit({
@@ -129,7 +127,7 @@ describe("verified managed native init", () => {
     test(`helper-bearing ${damage} helper fails setup-required without repair`, () =>
       withRoot(async (root) => {
         const fixture = catatonitFixture();
-        await markInstalled(root, CATATONIT_MANIFEST.recipeRuntimeVersion);
+        await markInstalled(root, TEST_INSTALLED_RUNTIME_VERSION);
         await installCatatonitFixture(root, fixture);
         const target = managedCatatonitPath(root);
         switch (damage) {
@@ -154,7 +152,7 @@ describe("verified managed native init", () => {
           Effect.result(ensureManagedCatatonit({ runtimeBinDir: root, arch: "x64", package: fixture.pkg })),
         );
         expect(result._tag).toBe("Failure");
-        if (result._tag === "Failure") expect(result.failure.message).toContain("lando setup");
+        if (result._tag === "Failure") expect(result.failure.remediation).toContain("lando setup");
         if (damage === "corrupt") expect(await readFile(target, "utf8")).toBe("bad");
         if (damage === "symlink") expect((await lstat(target)).isSymbolicLink()).toBe(true);
       }));
@@ -163,7 +161,7 @@ describe("verified managed native init", () => {
   test("helper-bearing valid helper with missing or tampered notices fails setup-required", () =>
     withRoot(async (root) => {
       const fixture = catatonitFixture();
-      await markInstalled(root, CATATONIT_MANIFEST.recipeRuntimeVersion);
+      await markInstalled(root, TEST_INSTALLED_RUNTIME_VERSION);
       await installCatatonitFixture(root, fixture);
       await rm(managedCatatonitNoticesDir(root), { recursive: true, force: true });
       const missing = await Effect.runPromise(
@@ -176,7 +174,7 @@ describe("verified managed native init", () => {
         Effect.result(ensureManagedCatatonit({ runtimeBinDir: root, arch: "x64", package: fixture.pkg })),
       );
       expect(tampered._tag).toBe("Failure");
-      if (tampered._tag === "Failure") expect(tampered.failure.message).toContain("lando setup");
+      if (tampered._tag === "Failure") expect(tampered.failure.remediation).toContain("lando setup");
     }));
 
   test("refuses a symlinked installation directory", () =>
@@ -184,7 +182,7 @@ describe("verified managed native init", () => {
       const fixture = catatonitFixture();
       const link = join(root, "bin");
       await symlink(root, link);
-      await writeFile(runtimeInstalledVersionPath(root), `${CATATONIT_MANIFEST.recipeRuntimeVersion}\n`);
+      await markInstalled(root, TEST_INSTALLED_RUNTIME_VERSION);
       const result = await Effect.runPromise(
         Effect.result(ensureManagedCatatonit({ runtimeBinDir: link, arch: "x64", package: fixture.pkg })),
       );
