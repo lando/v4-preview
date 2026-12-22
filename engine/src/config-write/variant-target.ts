@@ -1,29 +1,52 @@
 import { dirname } from "node:path";
 import { definesService, inspectReplacementSources } from "@lando/landofile/service";
 import { LandofileWriteValidationError } from "@lando/sdk/errors";
-import { isMergeDirective, isPlainRecord, landofilePolicyPath } from "@lando/sdk/landofile";
-import { type LandoCommandWarning, type ValidationIssuePath, validationIssue } from "@lando/sdk/schema";
+import {
+  isMergeDirective,
+  isPlainRecord,
+  keyValueEntryPath,
+  landofilePolicyPath,
+} from "@lando/sdk/landofile";
+import {
+  type LandoCommandWarning,
+  type ValidationIssuePath,
+  formatValidationIssuePath,
+  validationIssue,
+} from "@lando/sdk/schema";
 import { Effect, Result } from "effect";
 import { scopedLandofileRuntimeInputs } from "../services/landofile-live.ts";
-import { getAtPath, resolveSelector } from "./dot-path.ts";
+import { getAtPath, resolveSelector, unsetAtPath } from "./dot-path.ts";
 
-const shadowsEdit = (config: unknown, key: string) => {
-  const selection = resolveSelector(config, key);
-  if (selection._tag === "Malformed") return false;
+const shadowSelector = (tree: unknown, selector: string) => {
+  const selection = resolveSelector(tree, selector);
+  if (selection._tag === "Malformed") return undefined;
   const path = selection._tag === "Resolved" ? selection.path : selection.list;
-  let node = config;
-  for (const segment of path) {
-    if (isMergeDirective(node)) return true;
+  let node = tree;
+  for (const [index, segment] of path.entries()) {
+    if (isMergeDirective(node)) return selector;
+    if (Array.isArray(node) && typeof segment === "string" && index === path.length - 1) {
+      // List assignments merge by name, but only the authored list is addressable by this prefix.
+      const list = path.slice(0, index);
+      if (!keyValueEntryPath([...list, 0])) return undefined;
+      const assigned = node.some((entry) => {
+        if (typeof entry !== "string") return false;
+        const equal = entry.indexOf("=");
+        return equal < 0 ? list.at(-1) === "labels" && entry === segment : entry.slice(0, equal) === segment;
+      });
+      return assigned ? formatValidationIssuePath(list) : undefined;
+    }
     node = getAtPath(node, [segment]);
   }
-  return selection._tag === "Resolved" ? node !== undefined : isMergeDirective(node);
+  const shadows = selection._tag === "Resolved" ? node !== undefined : isMergeDirective(node);
+  return shadows ? selector : undefined;
 };
 
 /** Undo nested maps created by a redirected set, but never remove the defining service itself. */
 export const variantUnsetPath = (tree: Record<string, unknown>, path: ValidationIssuePath) => {
+  const servicePath = path.slice(0, path.length - landofilePolicyPath(path).length + 2);
+  const service = getAtPath(tree, servicePath);
   let target = path;
-  // Stop at services.<name>.<field>, regardless of the authored variant prefix.
-  while (landofilePolicyPath(target).length > 3) {
+  while (target.length > servicePath.length + 1) {
     const parent = getAtPath(tree, target.slice(0, -1));
     const key = target.at(-1);
     if (
@@ -31,7 +54,8 @@ export const variantUnsetPath = (tree: Record<string, unknown>, path: Validation
       !isPlainRecord(parent) ||
       isMergeDirective(parent) ||
       !Object.hasOwn(parent, key) ||
-      Object.keys(parent).length !== 1
+      Object.keys(parent).length !== 1 ||
+      !definesService(unsetAtPath(service, target.slice(servicePath.length, -1)).next)
     )
       break;
     target = target.slice(0, -1);
@@ -56,7 +80,10 @@ export const variantTarget = Effect.fnUntraced(function* (
     selector: `variants[${index}].config${suffix}`,
   }));
   const matches =
-    path[0] === "services" && typeof path[1] === "string" && !defines(tree)
+    path[0] === "services" &&
+    typeof path[1] === "string" &&
+    getAtPath(tree, key) === undefined &&
+    !defines(tree)
       ? variants.filter(({ config }) => defines(config))
       : [];
   let [match] = matches;
@@ -106,8 +133,10 @@ export const variantTarget = Effect.fnUntraced(function* (
       context: { path: key, selector: match.selector },
       message: `Only one variant defines service ${path[1]}. Editing \`${match.selector}\`.`,
     });
-  for (const { selector, config } of variants) {
-    if (selector === match?.selector || !shadowsEdit(config, key)) continue;
+  for (const variant of variants) {
+    if (variant === match) continue;
+    const selector = shadowSelector(tree, variant.selector);
+    if (selector === undefined) continue;
     warnings.push({
       code: "LANDO_CONFIG_VARIANT_OVERRIDE",
       context: { path: key, selector },

@@ -191,7 +191,7 @@ const reasonSuggestion = (
     case "build.dockerfile-conflict":
       return "Keep exactly one of dockerfile and dockerfile_inline.";
     case "build.empty":
-      return "Remove build or add an image-build or build-script key.";
+      return "Add an image-build key such as context. Only remove build or use build scripts alone if type or image defines the service.";
     case "build.git-locator":
       return "Write the repository's plain HTTPS or SSH clone URL, or its absolute path on your machine.";
     case "build.git-credentials":

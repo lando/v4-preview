@@ -366,9 +366,9 @@ lando app:config get 'variants[0].config.services.web.image' --format=json
 
 `get` reads the field from the Landofile layers, even inside `!override` or when the variant is off. Use the same selector with `unset` to remove the field. If `set` or `unset` refuses an edit under `!override`, edit the block in `.lando.yml` directly. Run `lando app:config describe 'variants[0].config'` to see which fields a variant accepts.
 
-Without an index, `set` and `unset` edit the top level of `.lando.yml` unless the service is defined only in a variant in that file. A definition supplies a `type`, an `image`, or a build that supplies the image. If exactly one variant defines the service, both commands edit it even when it's off and show the selector. If several do, use one of the selectors Lando lists.
+Without an index, `set` and `unset` edit an existing top-level field in `.lando.yml` even if several variants define the service. If the field is missing and only variants in that file define the service, Lando looks for a `type`, an `image`, or a build that supplies the image. If exactly one variant defines the service, both commands edit it even when it's off and show the selector. If several do, use one of the selectors Lando lists.
 
-Check the warnings for variants that set the same field or replace or remove a parent with `!override` or `!reset`. If only a variant that adds settings holds the field, `unset` leaves the file alone and shows you which selector to use.
+Check the warnings for variants that set the same field or replace or remove a parent with `!override` or `!reset`. If only a variant that adds settings holds the field, `unset` leaves the file alone and shows you which selector to use. For a list entry like `MODE=dev`, the warning points to the list.
 
 ## Replace or remove a value with `!override` and `!reset`
 
