@@ -2,25 +2,27 @@
 
 ## Scope
 
-Lando 4 is a local development tool. It is built for developers who work with project repositories, `.lando.yml` files, and plugins or templates they choose to install and trust. Running production workloads and isolating untrusted users from each other on a shared host are outside its threat model.
+Lando 4 is a local development tool. It is built for developers working with project repositories, Landofiles, and plugins or templates they choose to install and trust. It protects a developer's private Lando state, sockets, and secrets from other unprivileged local users on the same host (except where a documented platform limit applies, such as the Windows guest-bridge loopback broker for forwarded SSH and GPG agents). Running production workloads, hosting multi-tenant untrusted code, and sandboxing trusted plugins or approved host code from the user running Lando are outside its threat model.
 
 ## What to report
 
 Please report issues like these:
 
-- Unintended network exposure: the proxy, a published port, or `lando share` making more reachable than you explicitly shared.
-- Unauthorized access to host files, SSH keys, or the values behind `${secret:...}` references.
-- Command injection or privilege escalation caused by an untrusted template, plugin, or other input.
-- Tampering with Lando releases, binaries, or checksums and signatures.
+- Unintended network exposure: the router, a published port, or `lando share` making more reachable than you explicitly shared.
+- Unauthorized access to host files, private sockets, or SSH and GPG keys, or leaking resolved `${secret:...}` values (for example in logs, plan caches, transcripts, or errors).
+- Command injection, privilege escalation, or bypassing trust and approval checks for projects, templates, or plugins.
+- Tampering with Lando releases, binaries, checksums, or signatures.
 
 ## Expected behavior
 
 These are expected and are not vulnerabilities:
 
-- The documented default credentials for local development databases.
-- Commands you wrote under `tooling` or `build` in a `.lando.yml` you trust. Lando runs them as written.
-- A service or the proxy listening on an interface or port you chose to bind, for example with `bindAddress` or `router.bindAddress`.
-- `lando setup` creating a local certificate authority and trusting it on your machine so browsers accept `*.lndo.site` HTTPS.
+- The documented default credentials for local development services, including databases, MinIO, RabbitMQ, and Meilisearch.
+- Commands and code you authored in a project you trust, such as `build` steps, `tooling`, lifecycle `events`, service commands, and approved host scripts or TypeScript Landofiles. Lando runs them as written.
+- A service or the router listening on an interface or port you chose to bind, such as a service port's `host_ip`, an endpoint's `publication.bindAddress`, or global `router.bindAddress`.
+- Services in a started app requesting signatures through the forwarded SSH agent sidecar, your host SSH agent when `sshAgent.sidecar` is `false`, or your host GPG agent when `gpgAgent.forward` is `true`.
+- `lando setup` creating a local certificate authority and trusting it on your machine so browsers accept local HTTPS (such as `*.lndo.site` and configured app domains). Pass `--skip-install-ca` if you do not want Lando to modify host trust stores.
+- Unsigned `v4.0.0-dev.N` alpha prerelease binaries, which currently publish `SHA256SUMS` only (see [Alpha install and bug reports](./docs/alpha-install-and-bug-reports.md#installers-and-update-manifests-not-yet-available)).
 
 ## Third-party apps, plugins, and dependencies
 
