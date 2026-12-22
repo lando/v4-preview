@@ -47,7 +47,7 @@ services:
       post_max_size: 300M
 ```
 
-Use your production limits to catch oversized uploads before you deploy. `post_max_size` caps the whole request, including other form fields, so keep it above `upload_max_filesize`.
+Use your production limits to catch oversized uploads before you deploy. `post_max_size` caps the whole request, including other form fields, so keep it above `upload_max_filesize`. `lando app:config:lint` [warns when it isn't](./php-settings.mdx#keep-size-limits-in-order).
 
 `ini:` settings load after [Lando's PHP baseline](./php-customization.mdx#see-the-php-baseline), so your values win, and the restart doesn't rebuild the image. [Change PHP settings](./php-settings.mdx) covers every other directive.
 
