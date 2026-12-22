@@ -5,6 +5,7 @@ import { type DbCommandResult, DbCommandResult as DbCommandResultSchema } from "
 
 export const spec = {
   id: "db:export",
+  destructive: true,
   namespace: "db",
   bootstrap: "app",
   streamingMode: "live",

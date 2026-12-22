@@ -3,9 +3,9 @@ import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync }
 import { join } from "node:path";
 import { DATABASE_FAMILY_DEFAULT_PORTS } from "@lando/sdk/database-creds";
 import {
+  CommandConfirmationError,
   SnapshotNotFoundError,
   SqlCommandFailedError,
-  SqlConfirmRequiredError,
   SqlDumpNotFoundError,
   SqlRecoveryOperationError,
   SqlRecoveryUnavailableError,
@@ -717,7 +717,7 @@ describe("executeDbCommand", () => {
       environment: { SA_PASSWORD: SECRET },
     });
 
-    const exit = await run(harness.deps, { action: "export", file: "dump.bak", yes: false });
+    const exit = await run(harness.deps, { action: "export", file: "dump.bak", yes: true });
 
     expect(Exit.isSuccess(exit)).toBe(true);
     expect(
@@ -923,10 +923,11 @@ describe("executeDbCommand", () => {
     expect(Exit.isFailure(exit)).toBe(true);
     if (!Exit.isFailure(exit)) throw new Error("expected failure");
     const error = Option.getOrUndefined(Cause.findErrorOption(exit.cause));
-    expect(error).toBeInstanceOf(SqlConfirmRequiredError);
-    if (error instanceof SqlConfirmRequiredError) {
-      expect(error.service).toBe("database");
-      expect(error.steps.some((step) => step.destructive)).toBe(true);
+    expect(error).toBeInstanceOf(CommandConfirmationError);
+    if (error instanceof CommandConfirmationError) {
+      expect(error.reason).toBe("declined");
+      expect(error.message).toContain("database");
+      expect(error.message).toContain("(destructive)");
     }
     expect(harness.transfers()).toEqual([]);
     expect(harness.published()).toEqual([]);

@@ -41,7 +41,7 @@ test.each(["copy.sqlite", "copy.db.gz", "copy.sqlite3.zst", "COPY.DB.GZ", "COPY.
       executeDbCommand(f.deps, {
         action: "export",
         file,
-        yes: false,
+        yes: true,
         ...(name.toLowerCase().endsWith(".gz") || name.toLowerCase().endsWith(".zst")
           ? { compressionLevel: 1 }
           : {}),
@@ -97,7 +97,7 @@ test.each([false, true])(
     const file = join(f.root, "copy.sqlite");
     if (existing) await writeFile(file, "old export");
     const result = await Effect.runPromise(
-      Effect.result(executeSqliteCommand(f.deps, { action: "export", file, yes: false }, f.target)),
+      Effect.result(executeSqliteCommand(f.deps, { action: "export", file, yes: true }, f.target)),
     );
     expect(Result.isFailure(result)).toBe(true);
     if (Result.isFailure(result)) expect(result.failure).toBeInstanceOf(SqlRecoveryUnavailableError);
@@ -111,7 +111,7 @@ test("binary export refuses a hardlink to the live database before capture", asy
   const file = join(f.root, "alias.db");
   await link(f.databasePath, file);
   const result = await Effect.runPromise(
-    Effect.result(executeSqliteCommand(f.deps, { action: "export", file, yes: false }, f.target)),
+    Effect.result(executeSqliteCommand(f.deps, { action: "export", file, yes: true }, f.target)),
   );
   expect(Result.isFailure(result)).toBe(true);
   if (Result.isFailure(result))
@@ -121,4 +121,21 @@ test("binary export refuses a hardlink to the live database before capture", asy
     });
   expect(new Uint8Array(await Bun.file(f.databasePath).arrayBuffer())).toEqual(f.bytes);
   expect(f.commands).toEqual([]);
+});
+
+test("export over an existing file asks first and a decline leaves it untouched", async () => {
+  const f = await sqlitePayloadFixture();
+  const file = join(f.root, "copy.sqlite");
+  await writeFile(file, "old export");
+  const result = await Effect.runPromise(
+    Effect.result(executeSqliteCommand(f.deps, { action: "export", file, yes: false }, f.target)),
+  );
+  expect(Result.isFailure(result)).toBe(true);
+  if (Result.isFailure(result))
+    expect(result.failure).toMatchObject({
+      _tag: "CommandConfirmationError",
+      reason: "declined",
+      message: expect.stringContaining("overwrite the existing file"),
+    });
+  expect(await Bun.file(file).text()).toBe("old export");
 });

@@ -429,13 +429,12 @@ describe("dump files", () => {
   });
 
   describe("ensureExportDestination", () => {
-    test("allows a missing or regular-file destination", async () => {
+    test("allows a missing or regular-file destination and reports overwrite", async () => {
       const existing = join(root, "dump.sql");
       await writeFile(existing, "old");
-      expect(Exit.isSuccess(await Effect.runPromiseExit(ensureExportDestination(existing)))).toBe(true);
-      expect(
-        Exit.isSuccess(await Effect.runPromiseExit(ensureExportDestination(join(root, "new.sql")))),
-      ).toBe(true);
+      // An existing file would be overwritten, so export must confirm first.
+      expect(await Effect.runPromise(ensureExportDestination(existing))).toBe(true);
+      expect(await Effect.runPromise(ensureExportDestination(join(root, "new.sql")))).toBe(false);
     });
 
     test.skipIf(process.getuid?.() === 0 || process.platform === "win32")(
