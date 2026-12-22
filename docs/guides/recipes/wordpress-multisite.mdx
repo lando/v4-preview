@@ -7,7 +7,7 @@ tags: [docs, recipes, wordpress, multisite]
 
 # Run a WordPress multisite network on subdomains
 
-A subdomain network puts every site on its own host, like `blog.wp-network.lndo.site`, so the proxy has to send hostnames you have not invented yet to one Apache. Add a wildcard route, turn on `.htaccess`, and let WP-CLI build the network.
+A subdomain network puts every site on its own host, like `blog.wp-network.lndo.site`, so the proxy has to send hostnames you have not invented yet to one Apache. Add a wildcard route and let WP-CLI build the network.
 
 Run the commands in a POSIX-compatible host shell, such as Bash or Zsh. Start with a working Lando setup and [trust the local HTTPS certificates](../subsystems/certificates-mkcert.mdx). This example creates a new network; it does not convert an existing WordPress site.
 
@@ -22,12 +22,11 @@ lando init --recipe wordpress --name=wp-network --yes
 cd wp-network
 ```
 
-Open `.lando.yml` and add `allowOverride` and a second route under the existing `appserver` service. Keep the recipe's other `appserver` keys as they are:
+Open `.lando.yml` and add a second route under the existing `appserver` service. Keep the recipe's other `appserver` keys as they are:
 
 ```yaml
 services:
   appserver:
-    allowOverride: true
     routes:
       - hostname: "{{ app.name }}.{{ proxy.defaultDomain }}"
         scheme: both
@@ -35,7 +34,7 @@ services:
         scheme: both
 ```
 
-Quote the wildcard hostname, because YAML reads a bare leading `*` as an alias. `allowOverride: true` switches Apache to `AllowOverride All` so WordPress's rewrite rules load; the PHP service already enables `mod_rewrite`. Public DNS answers every `*.lndo.site` name with `127.0.0.1`, subdomains of your app included.
+Quote the wildcard hostname, because YAML reads a bare leading `*` as an alias. Public DNS answers every `*.lndo.site` name with `127.0.0.1`, subdomains of your app included.
 
 ```sh
 lando app:config:lint

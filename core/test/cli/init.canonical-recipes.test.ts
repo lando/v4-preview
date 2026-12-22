@@ -59,7 +59,7 @@ const CANONICAL_CASES: ReadonlyArray<CanonicalCase> = [
       { name: "appserver", type: "php:8.3" },
       { name: "database", type: "mariadb" },
     ],
-    expectedTooling: ["wp", "wp-install", "wp-replace-url", "composer"],
+    expectedTooling: ["wp", "wp-install", "wp-replace-url", "composer", "create-project"],
   },
   {
     recipe: "laravel",

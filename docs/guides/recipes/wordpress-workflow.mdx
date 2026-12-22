@@ -73,14 +73,14 @@ Open the HTTPS URL. A fresh install serves the site title you passed to `core in
 
 ## See what the recipe writes
 
-The appserver sets `uploadDirs: [wp-content/uploads]` to keep PHP out of uploaded files.
+The appserver sets `uploadDirs: [wp-content/uploads]` to keep PHP out of uploaded files. It also sets `allowOverride: true`, so Apache reads the `.htaccess` WordPress writes when you save **Settings > Permalinks**.
 
 | Piece | What you get |
 | --- | --- |
-| `appserver` | `php:8.4`, `framework: wordpress`, WP-CLI and mysqli, Apache on port `80`, depends on `database` (and `cache` with Redis) |
+| `appserver` | `php:8.4`, `framework: wordpress`, WP-CLI and mysqli, Apache on port `80` with `.htaccess` on, depends on `database` (and `cache` with Redis) |
 | `database` | `type: mariadb` (MariaDB 11.4) |
 | `cache` (optional) | `type: redis` with `--answer=redis=true` |
-| Tooling | `lando wp`, `lando wp-install`, `lando wp-replace-url`, and `lando composer` on `appserver`, `lando mariadb` from `database`, `lando redis-cli` when `cache` exists |
+| Tooling | `lando wp`, `lando wp-install`, `lando wp-replace-url`, `lando composer`, and `lando create-project` on `appserver`, `lando mariadb` from `database`, `lando redis-cli` when `cache` exists |
 
 Routes use `{{ app.name }}.{{ proxy.defaultDomain }}` on HTTP and HTTPS. Pass `--answer=php=8.2` when you want PHP 8.2 instead.
 
@@ -270,6 +270,13 @@ Add `node` next to `appserver`, point `lando npm` at the theme with tooling
     <Hidden reason="The cron option's job runs due WP-Cron events as www-data">
       <Step name="run-cron">
         <Verify command="lando schedule:run wp-cron" expect={{ stdout: { regex: "Success: Executed a total of" } }} />
+      </Step>
+    </Hidden>
+    <Hidden reason="Apache reads the .htaccess WordPress writes for a permalink structure">
+      <Step name="permalinks">
+        <Run command={`lando exec appserver -- sh -c 'printf "%s\n" "apache_modules:" "  - mod_rewrite" > wp-cli.yml'`} />
+        <Run command="lando wp rewrite structure '/%postname%/' --hard" />
+        <Fetch url="{{route:appserver}}/sample-page/" expect={{ status: 200, body: { regex: "Sample Page" } }} />
       </Step>
     </Hidden>
     <Step name="replace-imported-url">
