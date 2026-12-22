@@ -102,6 +102,8 @@ const serveTrusted = Effect.fnUntraced(function* (
   return { origin: server.url.origin, env };
 });
 
+const reviewedHugoTitle = "Reviewed Hugo site with a deliberately long title for narrow terminal displays";
+
 /** Make the global config's index a server whose only entry is a reviewed template named `hugo`. */
 const serveReviewedHugo = Effect.fnUntraced(function* (testDir: string) {
   const requests: string[] = [];
@@ -115,7 +117,7 @@ const serveReviewedHugo = Effect.fnUntraced(function* (testDir: string) {
         {
           name: "hugo",
           kind: "template",
-          summary: "Reviewed Hugo site",
+          summary: reviewedHugoTitle,
           locator: { kind: "git", url: `${origin}/reviewed.git`, commit: "a".repeat(40) },
           runnableDigest: "b".repeat(64),
         },
@@ -215,7 +217,15 @@ const templateArgs = ["./starter", "destination"] as const;
 const COMMAND_HANG_MS = 45_000;
 
 const createInTerminal = (
-  { cwd, env }: { readonly cwd: string; readonly env: Readonly<Record<string, string | undefined>> },
+  {
+    cwd,
+    env,
+    columns = 160,
+  }: {
+    readonly cwd: string;
+    readonly env: Readonly<Record<string, string | undefined>>;
+    readonly columns?: number;
+  },
   answers: readonly string[],
   args: readonly string[] = ["create", ...templateArgs],
   question = trustQuestion,
@@ -230,7 +240,7 @@ const createInTerminal = (
       cwd,
       env,
       terminal: {
-        cols: 160,
+        cols: columns,
         rows: 30,
         data: (terminal, chunk) => {
           output += decoder.decode(chunk, { stream: true });
@@ -687,12 +697,20 @@ version: 1.0.0
         expect(list.exit, list.text).toBe(0);
         const { result, warnings } = JSON.parse(list.text);
         expect(result.templates).toContainEqual({ id: "hugo", title: "Hugo site" });
-        expect(result.templates.at(-1)).toEqual({ id: "index:hugo", title: "Reviewed Hugo site" });
+        expect(result.templates.at(-1)).toEqual({ id: "index:hugo", title: reviewedHugoTitle });
         expect(warnings).toEqual([]);
 
-        const picked = yield* createInTerminal(terminal, ["index:hugo\r"], ["create"], "(value or index): ");
-        expect(picked.text).toMatch(/^ +\d+\) Hugo site \(hugo\)\r?$/mu);
-        expect(picked.text).toMatch(/^ +\d+\) Reviewed Hugo site \(index:hugo\)\r?$/mu);
+        const question = "(value or index): ";
+        const picked = yield* createInTerminal(
+          { ...terminal, columns: 40 },
+          ["index:hugo\r"],
+          ["create"],
+          question,
+        );
+        expect(picked.prompts).toBe(1);
+        const beforeChoice = picked.text.split(question, 1).join("");
+        expect(beforeChoice).toMatch(/^ +\d+\) Hugo site \(hugo\)\r?$/mu);
+        expect(beforeChoice).toMatch(/^ +\d+\) index:hugo \(Reviewed Hugo site/mu);
         // The fixture serves no repository, so only a pick of the reviewed source fails here.
         expect(picked.exit, picked.text).toBe(1);
         expect(picked.text).toMatch(/^code: TemplateSourceError\r?$/mu);

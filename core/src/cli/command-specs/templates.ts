@@ -202,7 +202,7 @@ const pickTemplate = Effect.fnUntraced(function* (indexUrl: string | undefined) 
     message: "Pick a template",
     choices: templates.map(({ id, title }) => ({
       value: id,
-      label: escapeDiagnosticText(`${title} (${id})`),
+      label: escapeDiagnosticText(id.startsWith("index:") ? `${id} (${title})` : `${title} (${id})`),
     })),
   });
 });
