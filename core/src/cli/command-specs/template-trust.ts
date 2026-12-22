@@ -60,8 +60,7 @@ const buildTemplateTrustDocument = ({
       title: revokedCount > 0 ? "All template approvals revoked" : "No saved template approvals to revoke",
       tone: revokedCount > 0 ? "ok" : "info",
       variant: "compact",
-      subtitle:
-        revokedCount > 0 ? `Revoked ${approvalCountLabel(revokedCount)}.` : "No saved template approvals.",
+      ...(revokedCount > 0 ? { subtitle: approvalCountLabel(revokedCount) } : {}),
     });
   }
   if (revoked !== undefined && receipts.length === 0) {
@@ -81,7 +80,7 @@ const buildTemplateTrustDocument = ({
       title: "Saved template approvals",
       tone: "info",
       blocks: [buildReceiptRows(receipts)],
-      footer,
+      ...(receipts.length === 0 ? {} : { footer }),
     });
   }
   return uiDocument({

@@ -197,6 +197,8 @@ tree. Command specs and modules never import `@lando/renderer/ui` directly
 (enforced by the `renderer` boundary rule). Closed boxes (`╮`/`╯`), fill dashes,
 and `[OK]`/`[WARN]`/`[FAIL]` status chips are retired.
 
+State each fact once: a section heading should not repeat the panel title, and a detail should add something to its row. Omit empty fields and zero counts unless the absence itself matters, such as when no services are ready.
+
 - **Variants**:
   - **Panel (`variant: "panel"`, default)**: open-right pink rail (`╭─` / `│` / `├─ Next` / `╰─ {footer}`). Counts and summaries belong in `footer` so `╰─` carries the bottom verdict.
   - **Compact (`variant: "compact"`)**: lightweight 1–2 line glyph-led verdict (`✓ {title}  {subtitle}`) with 2-space indented concise body and `↳ {step}` hints — used for quick single-action confirmations (`share:stop`, `plugin:remove`, `plugin:unlink`, `plugin:trust`, `config:set`, `remote:add`, `remote:remove`, `app:trust --revoke`, `scratch:stop`/`destroy`, no-op `stop`/`destroy`) so trivial actions do not open a multi-line frame. Documents with `sections` always render as `panel`.

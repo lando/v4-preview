@@ -190,7 +190,7 @@ export const renderAppConfigMigrateResult = (result: AppConfigMigrateResult, ctx
     uiDocument({
       title: result.mode === "dry-run" ? "Config migration (dry run)" : "Config migration",
       tone: migrateStatusTone(result.status),
-      subtitle: result.mode === "dry-run" ? `${result.status} · nothing written` : result.status,
+      ...(result.mode === "dry-run" ? { subtitle: "nothing written" } : {}),
       blocks: [uiKv(kv)],
       ...(sections.length === 0 ? {} : { sections }),
       ...(nextSteps.length === 0 ? {} : { nextSteps }),

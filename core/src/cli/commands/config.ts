@@ -66,13 +66,12 @@ const presentConfigView = (
     uiDocument({
       title,
       tone: "info",
-      subtitle: sourceLabel,
       blocks: [
         count === 0
           ? uiText("No config entries.", { dim: true })
           : uiCode(formatConfigValueYaml(record), { language: "yaml" }),
       ],
-      footer: `${count} ${count === 1 ? "setting" : "settings"} · ${sourceLabel}`,
+      footer: count === 0 ? sourceLabel : `${count} ${count === 1 ? "setting" : "settings"} · ${sourceLabel}`,
     }),
     () => formatTable(value),
   );
@@ -123,7 +122,6 @@ export const presentConfigResult = (result: ConfigResult): UiDocumentResult | st
         title: "Telemetry config",
         tone: "info",
         blocks: [uiKv(kv)],
-        footer: result.telemetry.enabled ? "telemetry enabled" : "telemetry disabled",
       }),
       () => formatTable(target),
     );

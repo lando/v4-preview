@@ -177,7 +177,6 @@ export const buildScheduleListDocument = (result: ScheduleListResult): UiDocumen
       title: "Scheduled jobs",
       tone: "info",
       blocks: [uiText("No scheduled jobs.", { dim: true })],
-      footer: "0 jobs",
     });
   }
   const tones = result.jobs.map((job) => jobTone(job));

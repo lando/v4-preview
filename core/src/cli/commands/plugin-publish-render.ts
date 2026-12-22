@@ -16,7 +16,7 @@ export const renderPluginPublishResult = (result: PluginPublishResult, ctx?: Ren
           ? `Published ${result.pluginName}`
           : `Publish failed · ${result.pluginName}`,
       tone: result.dryRun ? "info" : result.published ? "ok" : "error",
-      subtitle: outcome,
+      ...(result.dryRun || result.published ? {} : { subtitle: `exit ${result.exitCode}` }),
       kv: [
         { label: "Registry", value: result.registry },
         { label: "Tag", value: result.tag },
