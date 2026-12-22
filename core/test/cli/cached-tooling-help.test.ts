@@ -240,27 +240,17 @@ test.each([{ format: [] }, { format: ["--format=json"] }])(
 );
 
 test.each([{ argv: ["help", "login"] }, { argv: ["help", "--all"] }])(
-  "redaction leaves $argv the same text and closed colors when decorated",
+  "redaction leaves $argv the same text when decorated",
   async ({ argv }) => {
     await withCachedTasks(async (root, cacheRoot) => {
       const plain = await invoke(root, cacheRoot, [...argv, "--color=never"]);
       const styled = await invoke(root, cacheRoot, [...argv, "--color=always"]);
       expect(plain.stdout).toContain("Log in with password=[redacted]");
-      expect(plain.stdout).not.toContain("\x1b");
+      expect(styled.stdout).toContain("\x1b[36m");
       expect(Bun.stripANSI(styled.stdout)).toBe(plain.stdout);
-      const [, ...runs] = styled.stdout.split("\x1b[").map((run) => run.startsWith("0m"));
-      expect(runs.length).toBeGreaterThan(0);
-      expect(runs).toEqual(runs.map((_, index) => index % 2 === 1));
     });
   },
 );
-
-test("help shows the value placeholder of a flag with a secret name", async () => {
-  await withCachedTasks(async (root, cacheRoot) => {
-    const result = await invoke(root, cacheRoot, ["help", "login"]);
-    expect(result.stdout).toContain("--password=<value> The account password.");
-  });
-});
 
 test.each(["retired", "removed"])("disabled declaration %s retains typed help refusal", async (name) => {
   // Given

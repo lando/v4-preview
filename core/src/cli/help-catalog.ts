@@ -15,6 +15,7 @@ import { type ThisAppHelpRow, commonRows, moreRows } from "./cold-help";
 import { type CommandCatalog, type CommandView, buildCommandCatalog } from "./command-catalog";
 import { emitResultLine } from "./compiled-runtime";
 import { publishCommandDiagnostic, publishDiagnosticSummary } from "./diagnostic-report";
+import { reset } from "./help-style";
 import type { PluginCommandListing } from "./plugin-command-catalog";
 import { PluginMetadata } from "./plugin-command-diagnostic";
 import { DEFAULT_RENDERER_MODE, type RendererMode } from "./renderer-selection";
@@ -29,11 +30,12 @@ export const helpRedactor = Effect.gen(function* () {
 }).pipe(Effect.provide(RedactionService.layer));
 
 // biome-ignore lint/suspicious/noControlCharactersInRegex: SGR sequences start with ESC.
-const SGR = /(\x1b\[[0-9;]*m)/u;
+const SGR = /\x1b\[[0-9;]*m/gu;
 
 /**
- * Redact a decorated help page, dropping its decoration unless `styled`. Each styled run is redacted
- * alone so a masked value cannot take the reset that ends it, and both forms mask the same text.
+ * Redact a decorated help page, dropping its decoration unless `styled`. Redaction reads the
+ * undecorated page, so SGR can neither hide a secret nor be masked with one, and both forms show the
+ * same text. A line that masks something is printed undecorated.
  */
 export const redactHelpText = (
   decorated: string,
@@ -41,15 +43,20 @@ export const redactHelpText = (
   context?: CliInvocationContext,
   metadata?: ToolingMetadataStatus,
 ): Promise<string> => {
-  const effect = Effect.map(helpRedactor, (redactor) =>
-    [
-      decorated
-        .split(SGR)
-        .map((part, index) => (index % 2 === 0 ? redactor.redactString(part) : styled ? part : ""))
-        .join(""),
+  const effect = Effect.map(helpRedactor, (redactor) => {
+    const plain = decorated.replace(SGR, "");
+    const redacted = redactor.redactString(plain);
+    const plainLines = plain.split("\n");
+    const decoratedLines = decorated.split("\n");
+    return [
+      ...(styled
+        ? redacted
+            .split("\n")
+            .map((line, index) => (line === plainLines[index] ? decoratedLines[index] : `${reset()}${line}`))
+        : [redacted]),
       ...(metadata === undefined ? [] : toolingMetadataNotice(metadata, redactor.redactString)),
-    ].join("\n"),
-  );
+    ].join("\n");
+  });
   return Effect.runPromise(
     context === undefined ? effect : effect.pipe(Effect.provideService(CliInvocation, context)),
   );

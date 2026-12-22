@@ -524,11 +524,8 @@ export const renderToolingHelp = (
       }`;
   const flagRows = input.flags.map((flag) => {
     const alias = flag.alias === undefined ? "" : `, -${flag.alias}`;
-    // The placeholder is its own run, so redaction does not take it for the value of a secret-named flag.
-    const token = flag.boolean
-      ? style.cyan(`--${flag.name}[=true|false]${alias}`)
-      : `${style.cyan(`--${flag.name}=`)}${style.cyan(`<value>${alias}`)}`;
-    return `  ${token}${style.dim(helpItemMeta(flag))}`;
+    const token = `--${flag.name}${flag.boolean ? "[=true|false]" : "=<value>"}${alias}`;
+    return `  ${style.cyan(token)}${style.dim(helpItemMeta(flag))}`;
   });
   const argRows = input.args.map((arg) => `  ${style.cyan(arg.name)}${style.dim(helpItemMeta(arg))}`);
   const lines = [
