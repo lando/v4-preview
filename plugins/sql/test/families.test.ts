@@ -85,6 +85,7 @@ describe("family command builders", () => {
       mysqlFamilyToolArgv("mariadb", "client", [
         ...flags,
         "--skip-ssl-verify-server-cert",
+        "--default-character-set=utf8mb4",
         "--loose-sandbox",
         "--",
         "appdb",
@@ -93,6 +94,7 @@ describe("family command builders", () => {
     expect(loadCommand("mysql", creds)).toEqual([
       "mysql",
       ...flags,
+      "--default-character-set=utf8mb4",
       "--loose-system-command=OFF",
       "--loose-commands=OFF",
       "--",
@@ -127,6 +129,7 @@ describe("family command builders", () => {
       "43210",
       "-u",
       "alice",
+      "--default-character-set=utf8mb4",
       "--single-transaction",
       "--quick",
       "--set-gtid-purged=OFF",
@@ -146,6 +149,7 @@ describe("family command builders", () => {
         "-u",
         "alice",
         "--skip-ssl-verify-server-cert",
+        "--default-character-set=utf8mb4",
         "--single-transaction",
         "--quick",
         "--no-tablespaces",
@@ -255,6 +259,7 @@ describe("family command builders", () => {
       "43210",
       "-u",
       "alice",
+      "--default-character-set=utf8mb4",
       "-D",
       "appdb",
       "-N",
@@ -313,6 +318,7 @@ describe("family command builders", () => {
       "43210",
       "-u",
       "alice",
+      "--default-character-set=utf8mb4",
       "-e",
       "DROP DATABASE IF EXISTS `appdb`; CREATE DATABASE `appdb`;",
     ]);

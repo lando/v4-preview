@@ -24,14 +24,19 @@ export const DATABASE_FAMILY_DEFAULT_PORTS = {
 
 /**
  * Arguments every Lando-generated client of a family passes before caller arguments when it
- * connects to 127.0.0.1 inside the database container. MariaDB 11.4+ clients disable server
- * certificate verification on their own for a `MYSQL_PWD` login and warn on every run, so
- * MariaDB clients state that choice explicitly; TLS stays available. MySQL clients reject the
- * option, and remote connections keep verifying the server.
+ * connects from inside the database container.
+ *
+ * MySQL and MariaDB clients otherwise pick a character set from the container's locale, which the
+ * images leave unset or which can't hold an emoji, so they state UTF-8. `SET NAMES` in the SQL and a
+ * caller's own option still win.
+ *
+ * MariaDB 11.4+ clients disable server certificate verification on their own for a `MYSQL_PWD`
+ * login and warn on every run, so MariaDB clients state that choice explicitly; TLS stays available.
+ * MySQL clients reject the option, and remote connections keep verifying the server.
  */
 export const DATABASE_FAMILY_LOCAL_CLIENT_ARGS = {
-  mysql: [],
-  mariadb: ["--skip-ssl-verify-server-cert"],
+  mysql: ["--default-character-set=utf8mb4"],
+  mariadb: ["--skip-ssl-verify-server-cert", "--default-character-set=utf8mb4"],
   postgres: [],
   mongodb: [],
   mssql: [],

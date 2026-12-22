@@ -1,4 +1,5 @@
 import {
+  DATABASE_FAMILY_LOCAL_CLIENT_ARGS,
   mysqlFamilyToolArgv,
   mysqlFamilyToolNames,
   mysqlFamilyToolShellWord,
@@ -60,6 +61,8 @@ export const MYSQL_CONFIG_TARGET = PortablePath.make("/etc/mysql/my.cnf");
 // this path unless the author supplied config.server.
 export const MYSQL_CATALOG_SOCKET = "/var/run/mysqld/mysqld.sock";
 
+const LOCAL_CLIENT_ARGS = DATABASE_FAMILY_LOCAL_CLIENT_ARGS.mysql;
+
 const MYSQL_LOG_SOURCES: ReadonlyArray<LogSource> = [
   {
     id: LogSourceId.make("slow-query"),
@@ -110,7 +113,7 @@ const applyMysqlFeature = (ctx: ServiceFeatureContext): void => {
       [
         "sh",
         "-c",
-        `MYSQL_PWD="$MYSQL_PASSWORD" exec ${mysqlFamilyToolShellWord("mysql", "admin")} ping -h 127.0.0.1 -P "$1" -u "$MYSQL_USER" --silent`,
+        `MYSQL_PWD="$MYSQL_PASSWORD" exec ${mysqlFamilyToolShellWord("mysql", "admin")} ping -h 127.0.0.1 -P "$1" -u "$MYSQL_USER" ${LOCAL_CLIENT_ARGS.join(" ")} --silent`,
         "mysql-healthcheck",
         String(port),
       ],
@@ -173,6 +176,7 @@ const mysqlToolingForConnection: NonNullable<ServiceType["toolingForConnection"]
             String(connection.port),
             "-u",
             connection.creds.user,
+            ...LOCAL_CLIENT_ARGS,
             connection.creds.database,
           ]),
           wrapper: true,

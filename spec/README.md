@@ -138,6 +138,7 @@ If you are looking for a public surface or policy:
 | Authored versus resolved service credentials and explicit credential claims | 06 | §6.11 + §6.12.4 |
 | Catalog database credential convergence on activation, managed `lando_admin`, MySQL/MariaDB scoped test-schema grants, native-container-bound writes, `credentialChanges`, `db:creds:apply`, and observe-only doctor | 05 + 06 + 08 + 11 | §5.3 + §6.12.4 + §6.15 + §8.3.1 + §10.7 + §10.9.1 |
 | Credential-free catalog database liveness probes and SQL Server stock process/health | 06 | §6.7 + §6.12.1 |
+| MySQL and MariaDB client environment: `MYSQL_PWD` projection and the UTF-8 client default (`--default-character-set=utf8mb4`) | 06 | §6.12.4 |
 | Default database name, system-database refusal, `service.system-database`, remembered convergence failures, and `LANDO_DATABASE_CREDENTIAL_RETRY_NOT_RECORDED` | 06 + 07 + 08 + 11 + 12 | §6.12.4 + §7.8 + §8.2.1 + §8.11.1 + §10.7 + §12.4 + §12.7.2 |
 | `DatabaseCredentialConvergence` SDK port and `UserAppResolver` | 03 + 09 + 10 | §3.2 + §3.4 + §9.2 + §16.3 |
 | Private database admin seed and unchanged applied-state version | 05 + 12 | §5.5.2 + §12.4 |

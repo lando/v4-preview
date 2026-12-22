@@ -110,6 +110,84 @@ export const cases: readonly GuideCase[] = [
       }),
   },
   {
+    id: "sql-without-set-names-is-utf8",
+    reason:
+      "SQL that names no character set is stored as UTF-8 by db:import and by the client commands, and latin1 text loads once it says so (#3973).",
+    tags: ["sql", "charset"],
+    layer: "e2e",
+    timeout: 600_000,
+    run: (context) =>
+      Effect.gen(function* () {
+        const app = yield* context.fixtures.use("sandbox-dumps");
+        const text = "Café ☕ 日本 🎉";
+        const utf8 = `DROP TABLE IF EXISTS words;
+CREATE TABLE words (word varchar(50) CHARACTER SET utf8mb4);
+INSERT INTO words VALUES ('${text}');
+`;
+        const latin1 = "UPDATE words SET word = 'Café';\n";
+        yield* Effect.promise(async () => {
+          const landofile = join(app, ".lando.yml");
+          const authored = await Bun.file(landofile).text();
+          await Bun.write(
+            landofile,
+            authored.replace("mariadb-sandbox-dumps", `charset-${crypto.randomUUID()}`),
+          );
+          await Bun.write(join(app, "utf8.sql"), utf8);
+          await Bun.write(join(app, "latin1.sql"), Buffer.from(latin1, "latin1"));
+          await Bun.write(
+            join(app, "named-latin1.sql"),
+            Buffer.from(`SET NAMES latin1;\n${latin1}`, "latin1"),
+          );
+        });
+        yield* Effect.addFinalizer(() =>
+          context.runCli("lando destroy --volumes --yes --format=json").pipe(
+            Effect.tap((run) => Effect.sync(() => expect(run.exitCode, run.stderr).toBe(0))),
+            Effect.orDie,
+          ),
+        );
+        const run = (argv: ReadonlyArray<string>) =>
+          context.runCli(argv).pipe(
+            Effect.map((result) => {
+              expect(result.exitCode, result.stdout + result.stderr).toBe(0);
+              return result.stdout.trim();
+            }),
+          );
+        // Hexadecimal, because a client that garbles text on the way in restores it on the way out.
+        const storedBytes = (value: string) =>
+          `${[...value].length}\t${Buffer.from(value).toString("hex").toUpperCase()}`;
+        yield* run(["start"]);
+        for (const { service, client } of [
+          { service: "database", client: "mysql" },
+          { service: "legacy", client: "mariadb" },
+        ]) {
+          const stored = run([client, "-N", "-e", "SELECT CHAR_LENGTH(word), HEX(word) FROM words"]);
+          const load = (file: string) => ["db:import", file, "--service", service, "--yes"];
+
+          yield* run(load("utf8.sql"));
+          expect(yield* stored).toBe(storedBytes(text));
+          expect(yield* run([client, "-N", "-e", `SELECT word FROM words WHERE word = '${text}'`])).toBe(
+            text,
+          );
+
+          yield* run([client, "-e", "DROP TABLE words"]);
+          const child = yield* context.startCli([client], { stdin: "pipe" });
+          yield* child.write(utf8);
+          yield* child.closeInput;
+          const piped = yield* child.result;
+          expect(piped.exitCode, piped.stderr).toBe(0);
+          expect(yield* stored).toBe(storedBytes(text));
+
+          const refused = yield* context.runCli(load("latin1.sql"));
+          expect(refused.exitCode).not.toBe(0);
+          expect(refused.stdout + refused.stderr).toContain("ERROR 1366");
+          expect(yield* stored).toBe(storedBytes(text));
+
+          yield* run(load("named-latin1.sql"));
+          expect(yield* stored).toBe(storedBytes("Café"));
+        }
+      }),
+  },
+  {
     id: "collations-between-mysql-and-mariadb",
     reason:
       "Verify dumps load in both directions with the closest collations and without modes the server lacks, and leave row data alone.",

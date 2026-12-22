@@ -158,7 +158,17 @@ describe("mysql ServiceType", () => {
       description: "Open the MySQL client for this service.",
       dir: PortablePath.make("/"),
       service: "db",
-      cmd: ["mysql", "-h", "127.0.0.1", "-P", "3306", "-u", "alice", "appdb"],
+      cmd: [
+        "mysql",
+        "-h",
+        "127.0.0.1",
+        "-P",
+        "3306",
+        "-u",
+        "alice",
+        "--default-character-set=utf8mb4",
+        "appdb",
+      ],
       env: { MYSQL_PWD: "s3cret" },
     });
     expect(resolution.tooling?.mysql?.cmd).not.toContain("s3cret");
@@ -172,7 +182,7 @@ describe("mysql ServiceType", () => {
       command: [
         "sh",
         "-c",
-        'MYSQL_PWD="$MYSQL_PASSWORD" exec mysqladmin ping -h 127.0.0.1 -P "$1" -u "$MYSQL_USER" --silent',
+        'MYSQL_PWD="$MYSQL_PASSWORD" exec mysqladmin ping -h 127.0.0.1 -P "$1" -u "$MYSQL_USER" --default-character-set=utf8mb4 --silent',
         "mysql-healthcheck",
         "3306",
       ],

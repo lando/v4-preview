@@ -149,6 +149,10 @@ Other modes change how SQL reads or what it computes, so Lando refuses the dump 
 
 Lando reads only a list of names written in the statement itself. A mode set from a variable, an expression, or a number goes to the database as written, so such a dump can fail partway.
 
+### Load a file that isn't UTF-8
+
+Lando's MySQL and MariaDB clients read SQL as UTF-8 unless it names another character set with `SET NAMES`. mysqldump and mariadb-dump write that line, so their dumps need nothing. If a file holds latin1 text and has no such line, make `SET NAMES latin1;` its first line. Otherwise accented letters stop the load with `ERROR 1366: Incorrect string value`.
+
 ### Load a dump the database can't take
 
 Some collations have no close match, such as MySQL's Japanese order `utf8mb4_ja_0900_as_cs` on MariaDB, and some SQL modes can't be left out. Lando then stops with `SqlDumpIncompatibleError` and `reason: "unsupported"`. The error's `feature` is `collation` or `sql-mode`, and `missing` says which one. Nothing was imported and the database is unchanged: Lando takes no recovery snapshot, and a fresh database can still be seeded. If the dump is also cut short, the error names whichever problem Lando reaches first.
@@ -644,7 +648,7 @@ expect(envelope).toMatchObject({ ok: false, error: { _tag: "SqlDumpNotFoundError
       <Run command="lando app:config:set services.database.type mysql:8.4" />
       <Run command="lando start" />
       <Run command="lando db:import dump.sql --yes" />
-      <Verify command="lando mysql -N -e 'SELECT body FROM notes'" expect={{ stdout: { regex: "^さくら\\s*$" } }} />
+      <Verify command="lando mysql -N -e 'SELECT CHAR_LENGTH(body), HEX(body) FROM notes'" expect={{ stdout: { regex: "^3\\s+E38195E3818FE38289\\s*$" } }} />
     </Step>
     <Step name="old-type-keeps-old-data">
       <Run command="lando app:config:set services.database.type mariadb:10.11" />
@@ -655,7 +659,7 @@ expect(envelope).toMatchObject({ ok: false, error: { _tag: "SqlDumpNotFoundError
       <Run command="lando app:config:set services.japanese.type mysql:8.4" />
       <Run command="lando start" />
       <Run command="lando db:import dump.sql --service japanese --yes" />
-      <Verify command="lando mysql -N -e 'SELECT body FROM notes'" expect={{ stdout: { regex: "^さくら\\s*$" } }} />
+      <Verify command="lando mysql -N -e 'SELECT CHAR_LENGTH(body), HEX(body) FROM notes'" expect={{ stdout: { regex: "^3\\s+E38195E3818FE38289\\s*$" } }} />
       <Verify command="lando mariadb -N -e 'SHOW TABLES'" expect={{ stdout: { regex: "^before_dump\\s*$" } }} />
     </Step>
     <Step name="cleanup">

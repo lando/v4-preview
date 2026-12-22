@@ -1,4 +1,8 @@
-import { type MysqlFamily, mysqlFamilyToolShellWord } from "@lando/sdk/database-creds";
+import {
+  DATABASE_FAMILY_LOCAL_CLIENT_ARGS,
+  type MysqlFamily,
+  mysqlFamilyToolShellWord,
+} from "@lando/sdk/database-creds";
 import type { DatabaseConnection } from "@lando/sdk/schema";
 import { containerAddress } from "./container-address.ts";
 import { mongoAdminProof } from "./mongodb-admin-proof.ts";
@@ -32,9 +36,10 @@ printf '%s\n' "$denied" | grep -Fxq "psql: error: connection to server at \\"$ad
 const mysqlFamily = (family: MysqlFamily) =>
   ipv4 +
   `\nclient=${mysqlFamilyToolShellWord(family, "client")}` +
+  `\nclient_args="--batch --raw --skip-column-names --connect-timeout=2 ${DATABASE_FAMILY_LOCAL_CLIENT_ARGS[family].join(" ")}"` +
   String.raw`
-localdb() { "$client" --no-defaults --batch --raw --skip-column-names --connect-timeout=2 --protocol=SOCKET "$@"; }
-remotedb() { "$client" --no-defaults --batch --raw --skip-column-names --connect-timeout=2 --protocol=TCP -h "$addr" -P "$PORT" "$@"; }
+localdb() { "$client" --no-defaults $client_args --protocol=SOCKET "$@"; }
+remotedb() { "$client" --no-defaults $client_args --protocol=TCP -h "$addr" -P "$PORT" "$@"; }
 if [ "$FAMILY" = mysql ]; then
   proof=$(MYSQL_PWD="$ADMIN_PASSWORD" localdb -u lando_admin <<'SQL'
 ${mysqlAdminProofSql}

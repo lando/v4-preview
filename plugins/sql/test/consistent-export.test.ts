@@ -43,6 +43,7 @@ test("omits MySQL-only GTID flags when building a MariaDB export", () => {
       "-u",
       "alice",
       "--skip-ssl-verify-server-cert",
+      "--default-character-set=utf8mb4",
       "--single-transaction",
       "--quick",
       "--no-tablespaces",
