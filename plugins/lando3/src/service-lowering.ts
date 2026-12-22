@@ -134,6 +134,8 @@ export const lowerServiceViews = (
   const prefixes: LoweredServicePrefix[] = [];
   const diagnostics: ConfigTranslateDiagnostic[] = [];
   const expectations = new Map<string, ConfigTranslateExpectation>();
+  // Views accumulate, and a later file can add the task an event brackets, so only the last view decides.
+  let unbracketed: ConfigTranslateDiagnostic[] = [];
   for (const view of folded) {
     const doc = mergedToPlain(view.merged);
     const fallbackSourceId = view.sourceIds.at(-1);
@@ -150,6 +152,7 @@ export const lowerServiceViews = (
     const proxy = lowerProxy(doc.proxy, report);
     const authored = hasPlainObjectPrototype(doc.services) ? doc.services : {};
     const primaryClaims = legacyPrimaryClaims(authored);
+    unbracketed = [];
     const events = lowerEvents(
       doc.events,
       {
@@ -160,6 +163,7 @@ export const lowerServiceViews = (
         inheritedTools: inherited.toolsAt(view.targetLayer),
       },
       report,
+      makeReport(provenance, unbracketed),
     );
     const unknownKeys = decodeLando3Landofile(doc).unknownKeys;
     const appSlug = slugifyAppName(typeof doc.name === "string" ? doc.name : "app");
@@ -252,5 +256,9 @@ export const lowerServiceViews = (
       },
     });
   }
-  return { prefixes, diagnostics: dedupeDiagnostics(diagnostics), expectations: [...expectations.values()] };
+  return {
+    prefixes,
+    diagnostics: dedupeDiagnostics([...diagnostics, ...unbracketed]),
+    expectations: [...expectations.values()],
+  };
 };
