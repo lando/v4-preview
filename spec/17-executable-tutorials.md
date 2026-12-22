@@ -31,7 +31,7 @@ One checked-in home-guide map records each feature, its home guide, and the sour
 
 An executable guide has `GuideFrontmatter`, one top-level `<Guide>`, and one or more `<Scenario>` elements. The engine compiles scenarios, not pages.
 
-`GuideFrontmatter` names `id`, `defaultLayer`, `provider`, `timeout`, `platforms`, `tags`, `skip`, `deprecated`, mutually exclusive `tabs` or `axes`, and per-cell `variants`. `id` is stable; layer selects `scenario` or `e2e`; scenario props MAY override inherited layer, timeout, platforms, and skip, and MAY add tags to the inherited set. `provider` and variant policy (`tabs`, `axes`, `variants`) are frontmatter-only: `provider` does not select the execution layer, and variant cells already refine platforms, tags, and skip.
+`GuideFrontmatter` names `id`, `defaultLayer`, `provider`, `timeout`, `platforms`, `tags`, `skip`, `deprecated`, mutually exclusive `tabs` or `axes`, and per-cell `variants`. `id` is stable; layer selects `scenario` or `e2e`; scenario props MAY override inherited layer, timeout, platforms, and skip, and MAY add tags to the inherited set. `provider` and variant policy (`tabs`, `axes`, `variants`) are frontmatter-only: `provider` does not select the execution layer, and variant cells already refine platforms, tags, and skip. A `platforms` entry names an operating system and MAY add an architecture (`linux-x64`); without one it matches every architecture. WSL hosts also match `linux`.
 
 `ScenarioProps` names the scenario `id`, visibility through `render`, required `reason` for test-only scenarios, a layer override, tags, platforms, timeout, and skip. `diataxis` remains independent editorial metadata; only `tutorial` and `how-to` MAY contain rendered executable scenarios.
 

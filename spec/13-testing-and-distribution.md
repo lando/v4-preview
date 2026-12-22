@@ -147,7 +147,7 @@ Every other test a workflow step runs MUST be a named selection in one catalog, 
 
 Contributor presets use the same runner but confer no ownership. Every preset path MUST match, and only prerequisite-free files already owned by a selection or the unit tier are eligible. Workflows MUST NOT invoke presets; preset runs are not CI evidence.
 
-Podman Desktop fake-client and remediation cases MUST run in unit shards. Real desktop acceptance MUST remain a separate native macOS/Windows suite with an explicit desktop socket prerequisite. The weekly Podman Desktop cell MUST run it when a prepared host supplies that socket and MUST otherwise report a structured skip, which is not acceptance evidence.
+Podman Desktop fake-client and remediation cases MUST run in unit shards. Real desktop acceptance MUST remain a separate native macOS/Windows suite with an explicit desktop socket prerequisite. The Podman Desktop provider-matrix cell MUST run it where that socket is supplied and MUST otherwise report a structured skip, which is not acceptance evidence. The suite stays a listed manual gap until a scheduled job runs on a host with Podman Desktop.
 
 ### 13.2 Schema and documentation gates
 
@@ -222,12 +222,12 @@ CI MUST derive platform build test paths from the selections assigned to `build-
 |---|---|---|
 | Broad CI: platform matrix | All six compile targets: macOS arm64/x64, Linux x64/arm64, Windows x64/arm64 | Portable static gates, builds, relocated-binary smoke (on the four POSIX targets, also native libc binding round trips and the shared-pipe stdio check, §8.11.2), and scenario guides. Compilation alone is not evidence of live-provider readiness. |
 | `runtime` profile: unit and runtime gates | Linux x64 | Sharded unit tests, e2e smoke plus eligible changed-guide e2e (§19.11), and gating performance tests. The platform matrix MUST NOT be reported as full native unit-suite coverage on every target. |
-| Nightly | Linux x64/arm64; macOS arm64 for checks that need no Linux VM | Full e2e against the default managed runtime and all generated e2e guides on both Linux architectures, release-shaped binaries, library publish rehearsal, and gating platform perf. |
+| Nightly | Linux x64/arm64; macOS arm64 for checks that need no Linux VM | Live integration suites against the default managed runtime and all generated e2e guides on both Linux architectures, release-shaped binaries, library publish rehearsal, and gating platform perf. |
 | Weekly | Managed runtime, Docker Desktop/Engine, Podman Desktop/Podman, Lima, OrbStack on applicable hosts | Provider contracts plus full e2e and generated e2e guide scenarios across the provider matrix. |
 
 Scheduled cadences add provider and runtime coverage to the PR gates; a broader compile matrix does not substitute for that live coverage.
 
-Nightly e2e MUST run unconditionally on both Linux architectures. Generated e2e guides MUST run in shards balanced by recorded durations, and the live integration suites MUST run in a job of their own, so a slow or failed guide shard never keeps them from running. GitHub's hosted Apple silicon runners cannot start a Linux VM, so hosted CI MUST NOT claim live e2e on macOS. Live macOS and Windows acceptance runs through the opt-in provider-matrix cells on a prepared host.
+Nightly e2e MUST run unconditionally on both Linux architectures. Generated e2e guides MUST run in shards balanced by recorded durations, and the live integration suites MUST run in a job of their own, so a slow or failed guide shard never keeps them from running. A scenario or suite whose image or host prerequisite exists for one architecture only MUST skip on the other with its reason, and that skip is not acceptance evidence. GitHub's hosted Apple silicon runners cannot start a Linux VM, so hosted CI MUST NOT claim live e2e on macOS. Live macOS and Windows acceptance needs a prepared host, where a maintainer runs the opt-in provider-matrix cell; the scheduled run of that cell on a hosted runner reports a skip.
 
 Each platform build job MUST exercise the authoring kit (§9.10) through a relocated compiled binary without an external Bun, Node.js, TypeScript compiler, or registry dependency. Acceptance covers a fresh scaffold, local source-and-test typecheck, test, build, and dry-run publication, and restoration of a matching checkout's missing kit packages.
 
