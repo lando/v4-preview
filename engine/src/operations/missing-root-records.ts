@@ -1,4 +1,4 @@
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, isAbsolute, join } from "node:path";
 import { isPathWithin } from "@lando/paths";
 import { isErrnoCode } from "@lando/sdk/errno";
 import { AbsolutePath, AppId, ProviderId, appIdentityKey, normalizeAppSlug } from "@lando/sdk/schema";
@@ -6,7 +6,9 @@ import { FileSystem, PathsService, StateStore } from "@lando/sdk/services";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect, Option, Result } from "effect";
 import { appDataIdentityBucketSpecForKey } from "../planner/data-identity.ts";
-import { isOwnerOnlyRecordFile } from "../subsystems/detached-worker/state-file.ts";
+import { isOwnerOnlyRecordFile, readDetachedWorkerRecord } from "../subsystems/detached-worker/state-file.ts";
+import { readWorkerRecordStateAt } from "../subsystems/host-proxy/worker-state-file.ts";
+import { TerminableAgentRelayWorkerRecord } from "../subsystems/ssh-agent/worker-protocol.ts";
 import type { UnreadableRootRecord } from "./missing-app-root-schema.ts";
 
 /**
@@ -39,14 +41,16 @@ const unreadable = (
   path: string,
   kind: UnreadableRootRecord["kind"],
   message: string,
+  advice?: string,
 ): UnreadableRootRecord => ({
   path,
   kind,
   message,
   remediation:
-    kind === "worker-state"
+    advice ??
+    (kind === "worker-state"
       ? "Start or stop the owning app so Lando rewrites its worker state, or remove the directory by hand once no worker is running. The sweep deletes nothing it cannot attribute."
-      : "Restore the record from a backup or repair it with the Lando version that wrote it. The sweep deletes nothing it cannot read.",
+      : "Restore the record from a backup or repair it with the Lando version that wrote it. The sweep deletes nothing it cannot read."),
 });
 
 const readEntries = Effect.fnUntraced(function* (directory: string) {
@@ -71,19 +75,57 @@ const claimableRoot = Effect.fnUntraced(function* (root: string) {
   return root !== paths.globalAppRoot && !isPathWithin(paths.scratchDir, root);
 });
 
-const stringField = (value: unknown, field: string): string | undefined => {
-  if (typeof value !== "object" || value === null || !(field in value)) return undefined;
-  const fieldValue = (value as Record<string, unknown>)[field];
-  return typeof fieldValue === "string" && fieldValue.length > 0 ? fieldValue : undefined;
-};
-
 const workerKindOf = (entry: string): WorkerRootRecord["kind"] =>
   entry.endsWith("-ssh-agent") ? "ssh-agent" : entry.endsWith("-gpg-agent") ? "gpg-agent" : "host-proxy";
+
+type WorkerRecordRead =
+  | { readonly kind: "absent" | "unreadable" | "unattributable" }
+  | {
+      readonly kind: "attributed";
+      readonly root: string;
+      readonly appId: string;
+      readonly providerId?: string;
+    };
+
+// Owners publish records atomically, so reporting reads without waiting on a live worker's lock.
+// Retirement takes the lock through the owner's cleanup operation.
+const readWorker = Effect.fnUntraced(function* (path: string, worker: WorkerRootRecord["kind"]) {
+  if (worker === "host-proxy") {
+    const state = yield* readWorkerRecordStateAt(path);
+    switch (state._tag) {
+      case "absent":
+        return { kind: "absent" } satisfies WorkerRecordRead;
+      case "malformed":
+        return { kind: "unreadable" } satisfies WorkerRecordRead;
+      case "legacy":
+        if (state.appRoot === undefined) return { kind: "unattributable" } satisfies WorkerRecordRead;
+        if (state.appRoot === null) return { kind: "unreadable" } satisfies WorkerRecordRead;
+        return {
+          kind: "attributed",
+          root: state.appRoot,
+          appId: state.record.appId,
+        } satisfies WorkerRecordRead;
+      case "current":
+        return {
+          kind: "attributed",
+          root: state.record.appRoot,
+          appId: state.record.appId,
+          providerId: state.record.providerId,
+        } satisfies WorkerRecordRead;
+    }
+  }
+  const result = yield* readDetachedWorkerRecord(path, TerminableAgentRelayWorkerRecord).pipe(Effect.result);
+  if (Result.isFailure(result)) return { kind: "unreadable" } satisfies WorkerRecordRead;
+  const record = result.success;
+  if (record === undefined) return { kind: "absent" } satisfies WorkerRecordRead;
+  if (`${record.kind}-agent` !== worker) return { kind: "unreadable" } satisfies WorkerRecordRead;
+  return { kind: "attributed", root: record.appRoot, appId: record.appId } satisfies WorkerRecordRead;
+});
 
 const enumerateWorkers = Effect.fnUntraced(function* () {
   const fs = yield* FileSystem;
   const paths = yield* PathsService;
-  const access = yield* Effect.serviceOption(PrivateFileAccessService);
+  const access = yield* PrivateFileAccessService;
   const workers: WorkerRootRecord[] = [];
   const failures: UnreadableRootRecord[] = [];
   let unattributable = 0;
@@ -96,55 +138,55 @@ const enumerateWorkers = Effect.fnUntraced(function* () {
     if (entry === basename(paths.tunnelRunDir)) continue;
     const directory = join(paths.hostProxyRunRoot, entry);
     const info = yield* fs.lstat(directory).pipe(Effect.result);
-    if (Result.isFailure(info) || !info.success.isDirectory || info.success.isSymbolicLink === true) continue;
-    const recordPath = join(directory, "worker.json");
-    const present = yield* fs.exists(recordPath).pipe(Effect.result);
-    if (Result.isFailure(present)) {
-      failures.push(unreadable(recordPath, "worker-state", present.failure.message));
+    if (Result.isFailure(info)) {
+      if (info.failure._tag !== "FileNotFoundError" && !isErrnoCode(info.failure.cause, "ENOTDIR"))
+        failures.push(unreadable(directory, "worker-state", info.failure.message, info.failure.remediation));
       continue;
     }
-    // Stopped apps can retain container-facing run directories without a worker record.
-    if (!present.success) continue;
-    const trusted = Option.isSome(access)
-      ? yield* isOwnerOnlyRecordFile(recordPath, access.value)
-      : yield* fs.lstat(recordPath).pipe(
-          Effect.map(
-            (stat) =>
-              stat.isFile &&
-              stat.isSymbolicLink !== true &&
-              (paths.platform === "win32" || ((stat.mode ?? 0o777) & 0o077) === 0),
-          ),
-          Effect.catch(() => Effect.succeed(false)),
+    if (!info.success.isDirectory || info.success.isSymbolicLink === true) continue;
+    const recordPath = join(directory, "worker.json");
+    const metadata = yield* fs.lstat(recordPath).pipe(Effect.result);
+    if (Result.isFailure(metadata)) {
+      // Stopped apps can retain container-facing run directories without a worker record.
+      if (metadata.failure._tag !== "FileNotFoundError" && !isErrnoCode(metadata.failure.cause, "ENOTDIR"))
+        failures.push(
+          unreadable(recordPath, "worker-state", metadata.failure.message, metadata.failure.remediation),
         );
+      continue;
+    }
+    const trusted =
+      metadata.success.isFile &&
+      metadata.success.isSymbolicLink !== true &&
+      (yield* isOwnerOnlyRecordFile(recordPath, access));
     if (!trusted) {
       failures.push(
         unreadable(recordPath, "worker-state", "The worker record is not an owner-only regular file."),
       );
       continue;
     }
-    const text = yield* fs.readFile(recordPath).pipe(Effect.result);
-    if (Result.isFailure(text)) {
-      failures.push(unreadable(recordPath, "worker-state", text.failure.message));
-      continue;
-    }
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(text.success);
-    } catch {
-      failures.push(unreadable(recordPath, "worker-state", "The worker record is not readable JSON."));
-      continue;
-    }
-    const appId = stringField(parsed, "appId");
-    const appRoot = stringField(parsed, "appRoot");
-    if (appId === undefined) {
-      failures.push(unreadable(recordPath, "worker-state", "The worker record names no app."));
-      continue;
-    }
-    if (appRoot === undefined) {
-      unattributable += 1;
-      continue;
-    }
     const kind = workerKindOf(entry);
+    const record: WorkerRecordRead = yield* readWorker(recordPath, kind);
+    switch (record.kind) {
+      case "absent":
+        continue;
+      case "unreadable":
+        failures.push(
+          unreadable(recordPath, "worker-state", "The worker record is not in a supported format."),
+        );
+        continue;
+      case "unattributable":
+        unattributable += 1;
+        continue;
+      case "attributed":
+        break;
+    }
+    const { appId, root: appRoot, providerId } = record;
+    if (appId.length === 0 || !isAbsolute(appRoot) || providerId === "") {
+      failures.push(
+        unreadable(recordPath, "worker-state", "The worker record names an invalid app identity."),
+      );
+      continue;
+    }
     const expected =
       kind === "host-proxy"
         ? paths.hostProxyRunDir(appId, appRoot)
@@ -160,7 +202,6 @@ const enumerateWorkers = Effect.fnUntraced(function* () {
       continue;
     }
     if (!(yield* claimableRoot(appRoot))) continue;
-    const providerId = kind === "host-proxy" ? stringField(parsed, "providerId") : undefined;
     workers.push({
       root: AbsolutePath.make(appRoot),
       appId: AppId.make(appId),
@@ -188,7 +229,9 @@ const enumerateDataIdentities = Effect.fnUntraced(function* () {
     const bucket = yield* store.value.open(appDataIdentityBucketSpecForKey(key));
     const record = yield* bucket.get.pipe(Effect.result);
     if (Result.isFailure(record)) {
-      failures.push(unreadable(bucket.path, "data-identity", record.failure.message));
+      failures.push(
+        unreadable(bucket.path, "data-identity", record.failure.message, record.failure.remediation),
+      );
       continue;
     }
     if (record.success === null) continue;

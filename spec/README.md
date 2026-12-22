@@ -174,6 +174,8 @@ If you are looking for a public surface or policy:
 | `RuntimeStorageRow` `apps:gc` runtime storage row schema | 08 | §8.2 |
 | `RuntimeStorageItemOutcome` `apps:gc` runtime storage item outcome schema | 08 | §8.2 |
 | `RuntimeStorageOutcome` `apps:gc` runtime storage removal outcome schema | 08 | §8.2 |
+| Private file copy sweep (`apps:gc` `privateCopies` / `privateCopyOutcome`): counts only, never a content digest | 06 + 08 | §6.4 + §8.2 |
+| Missing app roots known only from ownership hints, host workers, or data identity (`apps:gc` `unreadableRecords` / `unattributableRecords`, doctor `missing-app-root`) | 07 + 08 + 12 | §7.4 + §8.2 + §12.7.2 |
 | Early conditional non-root low-port warning without runtime probing | 06 | §6.15 |
 | Service `dotenv`, activation and scratch/global warnings, `ensureBlock`, and Laravel scaffold seeding | 06 + 07 + 08 + 11 | §6.2 + §6.15 + §7.3.1 + §8.8.10 + §10.13 |
 | Framework/recipe test-environment isolation: unset `RAILS_ENV`/`DJANGO_SETTINGS_MODULE`/`FLASK_APP`/`NODE_ENV`, Rails libpq variables and `app_development` default, and Symfony Doctrine test-schema isolation | 06 + 08 | §6.12.2 + §6.12.4 + §8.8.10 |

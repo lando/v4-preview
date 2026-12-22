@@ -7,6 +7,7 @@ import { ProviderUnavailableError } from "@lando/sdk/errors";
 import { AbsolutePath, AppId, ProviderId, appIdentityKey } from "@lando/sdk/schema";
 import { PathsService, RuntimeProviderRegistry, StateStore } from "@lando/sdk/services";
 import { makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import * as DiskStateStore from "@lando/state-store/service";
 import { Effect, Layer } from "effect";
 import { scanMissingAppRoots } from "../../src/operations/missing-app-roots.ts";
@@ -14,6 +15,7 @@ import { recordAppDataIdentity } from "../../src/planner/data-identity.ts";
 import * as BunFileSystem from "../../src/services/file-system.ts";
 
 const providerId = ProviderId.make("lando");
+const hostLayer = Layer.merge(BunFileSystem.layer, PrivateFileAccessService.layer);
 
 const fixture = async () => {
   const base = await mkdtemp(join(tmpdir(), "lando-missing-records-"));
@@ -42,7 +44,7 @@ const fixture = async () => {
     listResourceOwnership: () => Effect.succeed(ownership),
   });
   const layer = Layer.mergeAll(
-    BunFileSystem.layer,
+    hostLayer,
     Layer.succeed(PathsService, paths),
     Layer.succeed(RuntimeProviderRegistry, registry),
     DiskStateStore.layerAt(paths.roots),
@@ -63,7 +65,30 @@ const fixture = async () => {
       JSON.stringify({
         appId,
         appRoot: root,
-        ...(kind === "host-proxy" ? { providerId: "lando" } : {}),
+        ...(kind === "host-proxy"
+          ? {
+              providerId: "lando",
+              protocolVersion: 4,
+              transport: "unix-socket",
+              pid: 2_147_483_647,
+              controlToken: "test-control",
+              shimPath: "test-shim",
+              startedAt: "2026-01-01T00:00:00Z",
+              sessionId: "test-session",
+              token: "test-token",
+              configDigest: "test-digest",
+            }
+          : {
+              kind,
+              protocolVersion: 2,
+              sessionId: "test-session",
+              configDigest: "test-digest",
+              pid: 2_147_483_647,
+              controlToken: "test-control",
+              controlPort: 43210,
+              socketName: "relay.sock",
+              mount: { _tag: "bind-directory", directory: dir },
+            }),
         ...record,
       }),
       { mode: 0o600 },
@@ -212,7 +237,7 @@ test("an unreadable ownership inventory fails its provider scan closed", async (
     scanMissingAppRoots().pipe(
       Effect.provide(
         Layer.mergeAll(
-          BunFileSystem.layer,
+          hostLayer,
           Layer.succeed(PathsService, f.paths),
           Layer.succeed(RuntimeProviderRegistry, registry),
           DiskStateStore.layerAt(f.paths.roots),

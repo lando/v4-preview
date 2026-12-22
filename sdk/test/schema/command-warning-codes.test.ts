@@ -34,6 +34,7 @@ test.each([
   "LANDO_SSH_AGENT_UNAVAILABLE",
   "LANDO_URL_UNREACHABLE",
   "LANDO_VOLUME_REPLACED_BY_APP_MOUNT",
+  "LANDO_WORKER_NOT_STOPPED",
 ])("the public warning code schema accepts %s", (code) => {
   expect(Schema.is(CommandWarningCode)(code)).toBe(true);
 });

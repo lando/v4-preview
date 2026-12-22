@@ -1,3 +1,4 @@
+import { join } from "node:path";
 import type {
   AppPlanBase,
   AppRef,
@@ -11,12 +12,16 @@ import {
   type RuntimeProviderShape,
 } from "@lando/sdk/services";
 import type { TaskTreeController } from "@lando/sdk/task-progress";
-import { Effect, Option } from "effect";
+import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
+import { Effect, Option, Result } from "effect";
 import { routeOwnerFromPlan, routeOwnerFromRoot } from "../lifecycle/route-owner.ts";
 import { settleRoutesTask, withdrawOwnerRoutes } from "../lifecycle/route-withdrawal.ts";
 import { verifyActiveVolumeCoordination } from "../lifecycle/volume-coordination.ts";
+import { publishCommandWarnings } from "../services/command-warnings.ts";
 import { cleanupHostProxyRunLandoState } from "../subsystems/host-proxy/transport.ts";
+import { terminateOwnedHostProxyWorker } from "../subsystems/host-proxy/worker-ownership.ts";
 import { cleanupAgentRelayState } from "../subsystems/ssh-agent/cleanup.ts";
+import { terminateOwnedAgentRelayWorker } from "../subsystems/ssh-agent/worker-state.ts";
 import { UNAVAILABLE_ID } from "../subsystems/unavailable.ts";
 import type { TeardownPlan } from "./destroy-plan.ts";
 import { mergeShutdownObservations } from "./shutdown-observations.ts";
@@ -114,27 +119,46 @@ export const destroyWorkerOwners = (teardown: TeardownPlan): readonly WorkerClea
 
 export const cleanupDestroyWorkers = Effect.fn("AppOperation.cleanupDestroyWorkers")(function* (
   owners: readonly WorkerCleanup[],
-  tree: TaskTreeController,
+  tree?: TaskTreeController,
 ) {
-  if (owners.length === 0) return;
-  yield* tree.startTask("host-proxy");
+  if (owners.length === 0) return false;
+  if (tree !== undefined) yield* tree.startTask("host-proxy");
   const paths = yield* PathsService;
-  const roots = { ...paths.roots, platform: paths.platform };
+  const privateFileAccess = yield* PrivateFileAccessService;
+  const options = { paths: { ...paths.roots, platform: paths.platform }, privateFileAccess };
+  let changed = false;
   for (const owner of owners) {
-    switch (owner.kind) {
-      case "all":
-        yield* cleanupAppWorkers(owner, "retire");
-        break;
-      case "host-proxy":
-        yield* cleanupHostProxyRunLandoState(owner, roots, "retire");
-        break;
-      case "ssh-agent":
-      case "gpg-agent":
-        yield* cleanupAgentRelayState(owner, roots, owner.kind === "ssh-agent" ? "ssh" : "gpg");
-        break;
+    const retained: Array<Exclude<WorkerCleanup["kind"], "all">> = [];
+    for (const kind of ["ssh", "gpg"] as const) {
+      const worker = `${kind}-agent` as const;
+      if (owner.kind !== "all" && owner.kind !== worker) continue;
+      const result = yield* terminateOwnedAgentRelayWorker(owner, { ...options, kind }).pipe(Effect.result);
+      if (Result.isFailure(result)) retained.push(worker);
+      else changed ||= result.success;
     }
+    if (owner.kind === "all" || owner.kind === "host-proxy") {
+      const result = yield* terminateOwnedHostProxyWorker(owner, options);
+      if (result === "retained") retained.push("host-proxy");
+      changed ||= result === "terminated";
+    }
+    yield* publishCommandWarnings(
+      retained.map((worker) => {
+        const directory =
+          worker === "host-proxy"
+            ? paths.hostProxyRunDir(owner.id, owner.root)
+            : paths.agentRelayRunDir(worker === "ssh-agent" ? "ssh" : "gpg", owner.id, owner.root);
+        const record = join(directory, "worker.json");
+        return {
+          code: "LANDO_WORKER_NOT_STOPPED" as const,
+          message: `Could not stop the ${worker} worker for ${owner.id}, so its record was kept.`,
+          remediation: `Run \`lando destroy --root "${owner.root}"\` again. If the warning repeats, end the process named in ${record}.`,
+          context: { app: owner.id, root: owner.root, worker, record },
+        };
+      }),
+    );
   }
-  yield* tree.completeTask("host-proxy");
+  if (tree !== undefined) yield* tree.completeTask("host-proxy");
+  return changed;
 });
 
 /** Destroy withdraws routes for a target, or by canonical root for orphan or inventory evidence. */
@@ -147,13 +171,11 @@ export const destroyRoutesTaskDeclared = (
   router: Option.Option<Pick<RouterServiceShape, "id">>,
 ): boolean => destroyWithdrawsRoutes(teardown) && Option.isSome(router) && router.value.id !== UNAVAILABLE_ID;
 
-export const cleanupDestroyHostState = Effect.fn("AppOperation.cleanupDestroyHostState")(function* (
+export const withdrawDestroyRoutes = Effect.fn("AppOperation.withdrawDestroyRoutes")(function* (
   teardown: TeardownPlan,
-  workerOwners: ReturnType<typeof destroyWorkerOwners>,
   tree: TaskTreeController,
 ) {
   const target = teardown.target;
-  yield* cleanupDestroyWorkers(workerOwners, tree);
   if (!destroyWithdrawsRoutes(teardown)) return;
   const owner =
     target === undefined

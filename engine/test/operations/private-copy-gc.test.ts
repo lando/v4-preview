@@ -12,11 +12,12 @@ import {
   PortablePath,
   ProviderId,
   ServiceName,
+  type UnreadableAppliedState,
 } from "@lando/sdk/schema";
 import { PathsService, RuntimeProviderRegistry } from "@lando/sdk/services";
 import { makeAppliedAppPlanFixture, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import { Effect, Layer } from "effect";
-import { prunePrivateCopies, scanPrivateCopies } from "../../src/operations/private-copy-gc.ts";
+import { scanPrivateCopies } from "../../src/operations/private-copy-gc.ts";
 import * as BunFileSystem from "../../src/services/file-system.ts";
 
 const providerId = ProviderId.make("lando");
@@ -26,21 +27,12 @@ const fixture = async () => {
   const root = await mkdtemp(join(tmpdir(), "lando-private-copy-gc-"));
   const paths = makeLandoPaths({ userDataRoot: AbsolutePath.make(root) });
   let plans: AppliedAppPlan[] = [];
-  let unreadable: Array<{ path: string; reason: "unreadable" }> = [];
-  let inventoryFails = false;
+  let unreadable: readonly UnreadableAppliedState[] = [];
+  let inventoryFailure: ProviderUnavailableError | undefined;
   const registry = makeTestRuntimeProviderRegistry({
     list: Effect.succeed([providerId]),
     appliedStateInventory: () =>
-      inventoryFails
-        ? Effect.fail(
-            new ProviderUnavailableError({
-              providerId,
-              operation: "applied-state",
-              message: "inventory unavailable",
-              remediation: "Repair the provider state.",
-            }),
-          )
-        : Effect.succeed({ plans, unreadable }),
+      inventoryFailure === undefined ? Effect.succeed({ plans, unreadable }) : Effect.fail(inventoryFailure),
   });
   const layer = Layer.mergeAll(
     Layer.succeed(PathsService, paths),
@@ -60,16 +52,22 @@ const fixture = async () => {
     setPlans: (next: AppliedAppPlan[]) => {
       plans = next;
     },
-    setUnreadable: (next: Array<{ path: string; reason: "unreadable" }>) => {
+    setUnreadable: (next: readonly UnreadableAppliedState[]) => {
       unreadable = next;
     },
-    failInventory: () => {
-      inventoryFails = true;
+    failInventory: (message: string) => {
+      inventoryFailure = new ProviderUnavailableError({
+        providerId,
+        operation: "applied-state",
+        message,
+        remediation: "Repair the provider state.",
+      });
     },
-    scan: (snapshots: Parameters<typeof scanPrivateCopies>[0] = []) =>
-      Effect.runPromise(scanPrivateCopies(snapshots).pipe(Effect.provide(layer))),
-    prune: (confirmed: Parameters<typeof prunePrivateCopies>[0]) =>
-      Effect.runPromise(prunePrivateCopies(confirmed, []).pipe(Effect.provide(layer))),
+    prepare: (snapshots: Parameters<typeof scanPrivateCopies>[0] = []) =>
+      Effect.runPromise(scanPrivateCopies(snapshots).pipe(Effect.provide(layer))).then(({ scan, prune }) => ({
+        scan,
+        prune: () => Effect.runPromise(prune(snapshots).pipe(Effect.provide(layer))),
+      })),
     entries: async () => (await readdir(join(root, "file-mode-mounts")).catch(() => [])).sort(),
     dispose: () => rm(root, { recursive: true, force: true }),
   };
@@ -112,7 +110,7 @@ test.each(["missing", "unobserved", "unavailable"] as const)(
       await writeFile(source, "edited source bytes");
       f.setPlans([fileModePlan(source)]);
       const snapshots = state === "missing" ? [] : [runtime({ state })];
-      expect(await f.scan(snapshots)).toMatchObject({ status: "failed", copies: [] });
+      expect((await f.prepare(snapshots)).scan).toMatchObject({ status: "failed", copies: 0 });
       expect(await f.entries()).toContain(old.key);
     } finally {
       await f.dispose();
@@ -124,12 +122,12 @@ test("a running container protects its copy even when the bind source is gone", 
   const f = await fixture();
   try {
     const copy = await f.publish("old source bytes", 0o600);
-    const unrelated = await f.publish("unused bytes", 0o600);
+    await f.publish("unused bytes", 0o600);
     const plan = fileModePlan(join(f.root, "deleted.txt"));
     const service = Object.values(plan.services)[0];
     if (service === undefined) throw new Error("fixture plan has no service");
     f.setPlans([plan]);
-    const scan = await f.scan([
+    const { scan } = await f.prepare([
       runtime({ state: "running" }, [
         {
           app: plan.id,
@@ -146,10 +144,10 @@ test("a running container protects its copy even when the bind source is gone", 
         },
       ]),
     ]);
-    expect(scan).toMatchObject({ status: "scanned", copies: [unrelated.key], referenced: 1 });
-    expect(await f.scan([runtime({ state: "idle" })])).toMatchObject({
+    expect(scan).toMatchObject({ status: "scanned", copies: 1, referenced: 1 });
+    expect((await f.prepare([runtime({ state: "idle" })])).scan).toMatchObject({
       status: "failed",
-      copies: [],
+      copies: 0,
       message: expect.stringContaining(join(f.root, "deleted.txt")),
     });
   } finally {
@@ -160,15 +158,15 @@ test("a running container protects its copy even when the bind source is gone", 
 test("a disabled provider's on-disk records prevent the sweep", async () => {
   const f = await fixture();
   try {
-    const stale = await f.publish("old source bytes", 0o600);
+    await f.publish("old source bytes", 0o600);
     const paths = makeLandoPaths({ userDataRoot: f.root });
     const directory = join(paths.pluginStateDir("@lando/provider-docker"), "applied-plans");
     await mkdir(directory, { recursive: true });
-    expect(await f.scan()).toMatchObject({ copies: [stale.key] });
+    expect((await f.prepare()).scan).toMatchObject({ copies: 1 });
     await writeFile(join(directory, "app.json"), "unreadable applied state");
-    expect(await f.scan()).toMatchObject({
+    expect((await f.prepare()).scan).toMatchObject({
       status: "failed",
-      copies: [],
+      copies: 0,
       message: expect.stringContaining("docker"),
     });
   } finally {
@@ -193,19 +191,19 @@ test("scan offers only unreferenced copies past the grace period; prune removes 
         },
       ]),
     ]);
-    const scan = await f.scan();
+    const { scan, prune } = await f.prepare();
     expect(scan).toMatchObject({
       status: "scanned",
-      copies: [stale.key],
-      staging: [],
+      copies: 1,
+      staging: 0,
       referenced: 1,
       recent: 1,
       unknown: 0,
     });
     expect(await f.entries()).toContain(stale.key);
-    const result = await f.prune(scan);
-    expect(result.outcomes).toEqual([{ entry: stale.key, outcome: "removed" }]);
-    expect(result.scan.copies).toEqual([]);
+    const result = await prune();
+    expect(result.outcome).toEqual({ removed: 1, kept: 0, failed: 0, reasons: [] });
+    expect(result.scan.copies).toBe(0);
     expect(result.scan.totalBytes).toBeUndefined();
     expect(await f.entries()).toEqual([recent.key, referenced.key].sort());
   } finally {
@@ -213,13 +211,12 @@ test("scan offers only unreferenced copies past the grace period; prune removes 
   }
 });
 
-test("a file-mode bind references the copy of its source file's current bytes", async () => {
+test("an idle engine cannot identify a file-mode copy after its source was edited", async () => {
   const f = await fixture();
   try {
     const source = join(f.root, "config.txt");
     await writeFile(source, "bind contents");
-    const copy = await f.publish("bind contents", 0o600);
-    const otherMode = await f.publish("bind contents", 0o644);
+    const copy = await f.publish("original contents", 0o600);
     f.setPlans([
       planWithMounts([
         {
@@ -232,10 +229,9 @@ test("a file-mode bind references the copy of its source file's current bytes", 
         },
       ]),
     ]);
-    const scan = await f.scan([runtime({ state: "idle" })]);
-    expect(scan.copies).toEqual([otherMode.key]);
-    expect(scan.referenced).toBe(1);
-    expect(copy.key).not.toBe(otherMode.key);
+    const { scan } = await f.prepare([runtime({ state: "idle" })]);
+    expect(scan).toMatchObject({ status: "failed", remediation: expect.stringContaining(providerId) });
+    expect(await Bun.file(copy.source).exists()).toBe(true);
   } finally {
     await f.dispose();
   }
@@ -267,17 +263,15 @@ test("stale staging entries are swept; fresh and unknown entries are kept", asyn
     await writeFile(freshStaging, "in flight");
     await writeFile(join(f.directory, "not-a-copy"), "unknown");
     await writeFile(join(f.directory, ".staging-foreign"), "not ours");
-    const scan = await f.scan();
-    expect([...scan.staging].sort()).toEqual(
-      [basename(stagingDir), `${copy.key}/${basename(stagingFile)}`].sort(),
-    );
-    expect(scan).toMatchObject({ copies: [], referenced: 1, recent: 1, unknown: 2 });
-    const result = await f.prune(scan);
-    expect(result.outcomes.map((outcome) => outcome.outcome)).toEqual(["removed", "removed"]);
+    const { scan, prune } = await f.prepare();
+    expect(scan).toMatchObject({ copies: 0, staging: 2, referenced: 1, recent: 1, unknown: 2 });
+    const result = await prune();
+    expect(result.outcome).toEqual({ removed: 2, kept: 0, failed: 0, reasons: [] });
     expect(await f.entries()).toEqual(
       [".staging-foreign", basename(freshStaging), copy.key, "not-a-copy"].sort(),
     );
     expect(await stat(copy.source)).toBeDefined();
+    expect(await Bun.file(stagingFile).exists()).toBe(false);
   } finally {
     await f.dispose();
   }
@@ -291,9 +285,9 @@ test("a stale copy with staging is counted and removed only once", async () => {
     await writeFile(partial, "partial");
     await utimes(partial, OLD, OLD);
     await utimes(dirname(copy.source), OLD, OLD);
-    const scan = await f.scan();
-    expect(scan).toMatchObject({ copies: [copy.key], staging: [], totalBytes: 13 });
-    expect((await f.prune(scan)).outcomes).toEqual([{ entry: copy.key, outcome: "removed" }]);
+    const { scan, prune } = await f.prepare();
+    expect(scan).toMatchObject({ copies: 1, staging: 0, totalBytes: 13 });
+    expect((await prune()).outcome).toEqual({ removed: 1, kept: 0, failed: 0, reasons: [] });
   } finally {
     await f.dispose();
   }
@@ -304,9 +298,9 @@ test("an unreadable applied inventory or bind source deletes nothing", async () 
   try {
     const stale = await f.publish("stale copy", 0o644);
     f.setUnreadable([{ path: "/state/broken", reason: "unreadable" }]);
-    let scan = await f.scan();
-    expect(scan).toMatchObject({ status: "failed", copies: [], staging: [] });
-    expect((await f.prune(scan)).outcomes).toEqual([]);
+    const { scan, prune } = await f.prepare();
+    expect(scan).toMatchObject({ status: "failed", copies: 0, staging: 0 });
+    expect((await prune()).outcome).toEqual({ removed: 0, kept: 0, failed: 0, reasons: [] });
     expect(await f.entries()).toContain(stale.key);
 
     f.setUnreadable([]);
@@ -322,14 +316,17 @@ test("an unreadable applied inventory or bind source deletes nothing", async () 
         },
       ]),
     ]);
-    scan = await f.scan();
-    expect(scan).toMatchObject({ status: "failed", copies: [] });
+    expect((await f.prepare()).scan).toMatchObject({ status: "failed", copies: 0 });
     expect(await f.entries()).toContain(stale.key);
 
     f.setPlans([]);
-    f.failInventory();
-    scan = await f.scan();
-    expect(scan).toMatchObject({ status: "failed", copies: [] });
+    f.failInventory(`Inventory unavailable while accessing ${stale.source}`);
+    const { scan: failedInventory } = await f.prepare();
+    expect(failedInventory).toMatchObject({
+      status: "failed",
+      remediation: "Repair the provider state.",
+    });
+    expect(JSON.stringify(failedInventory)).not.toContain(stale.key);
     expect(await f.entries()).toContain(stale.key);
   } finally {
     await f.dispose();
@@ -342,7 +339,7 @@ test.each([false, true])(
     const f = await fixture();
     try {
       const copy = await f.publish("bound by orphan", 0o644);
-      const scan = await Effect.runPromise(
+      const { scan } = await Effect.runPromise(
         scanPrivateCopies([
           {
             providerId,
@@ -375,7 +372,7 @@ test.each([false, true])(
           },
         ]).pipe(Effect.provide(f.layer)),
       );
-      expect(scan).toMatchObject({ copies: [], referenced: 1 });
+      expect(scan).toMatchObject({ copies: 0, referenced: 1 });
     } finally {
       await f.dispose();
     }
@@ -386,14 +383,14 @@ test("prune keeps an entry claimed again after confirmation", async () => {
   const f = await fixture();
   try {
     const stale = await f.publish("stale copy", 0o644);
-    const scan = await f.scan();
-    expect(scan.copies).toEqual([stale.key]);
+    const { scan, prune } = await f.prepare();
+    expect(scan.copies).toBe(1);
     await publishPrivateCopy(f.root, {
       contents: new TextEncoder().encode("stale copy"),
       mode: 0o644,
     });
-    const result = await f.prune(scan);
-    expect(result.outcomes).toMatchObject([{ entry: stale.key, outcome: "kept" }]);
+    const result = await prune();
+    expect(result.outcome).toMatchObject({ removed: 0, kept: 1, failed: 0 });
     expect(await f.entries()).toContain(stale.key);
   } finally {
     await f.dispose();

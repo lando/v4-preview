@@ -179,7 +179,6 @@ export const buildAppsGcDocument = (report: AppsGcReport): UiDocument => {
   ];
   const hasFailed =
     report.unreadableJournals.length > 0 ||
-    report.unreadableRecords.length > 0 ||
     report.roots.some((root) => root.confirmed && root.outcome === "failed") ||
     report.orphans.some((orphan) => orphan.outcome === "failed") ||
     report.runtimeStorageOutcomes.some(runtimeOutcomeIncomplete) ||

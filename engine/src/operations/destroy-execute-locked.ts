@@ -26,11 +26,11 @@ import { prepareDestroyFileSync } from "./destroy-file-sync.ts";
 import type { TeardownPlan } from "./destroy-plan.ts";
 import { withDestroyProgress } from "./destroy-progress.ts";
 import {
-  cleanupDestroyHostState,
   cleanupDestroyWorkers,
   destroyPlannedProvider,
   destroyRoutesTaskDeclared,
   destroyWorkerOwners,
+  withdrawDestroyRoutes,
 } from "./destroy-provider.ts";
 import { purgeSnapshotLeftovers, removeSnapshots } from "./destroy-snapshots.ts";
 import {
@@ -165,6 +165,10 @@ export const executeLockedTeardown = Effect.fnUntraced(function* (plan: Teardown
   }
   const hasProvider = target !== undefined || plan.groups.length > 0 || plan.inventory.length > 0;
   const workerOwners = destroyWorkerOwners(plan);
+  const targetWorkers = workerOwners.filter(
+    (owner) => owner.id === target?.app.id && owner.root === target.app.root,
+  );
+  const additionalWorkers = workerOwners.filter((owner) => !targetWorkers.includes(owner));
   const purgesSnapshots = plan.snapshots.length > 0 || plan.leftoverRoots.length > 0;
   const result = yield* withDestroyProgress({
     events,
@@ -227,6 +231,7 @@ export const executeLockedTeardown = Effect.fnUntraced(function* (plan: Teardown
         ),
       );
       if (hasProvider) {
+        const retireTarget = cleanupDestroyWorkers(targetWorkers, tree);
         yield* tree.startTask("provider");
         const remove = Effect.gen(function* () {
           if (target !== undefined && provider !== undefined && !targetRetired) {
@@ -285,16 +290,26 @@ export const executeLockedTeardown = Effect.fnUntraced(function* (plan: Teardown
           yield* tree.completeTask("provider");
         }).pipe(
           Effect.tapError(() => tree.failTask("provider")),
-          Effect.onInterrupt(() => cleanupDestroyWorkers(workerOwners, tree)),
+          Effect.onInterrupt(() => retireTarget),
         );
         yield* runAllAndMergeFailures<
           DestroyAppError,
-          Effect.Services<ReturnType<typeof cleanupDestroyHostState>> | RuntimeProviderRegistry
-        >([remove, cleanupDestroyHostState(plan, workerOwners, tree)]);
-      } else {
-        yield* cleanupDestroyWorkers(workerOwners, tree);
+          | Effect.Services<typeof retireTarget>
+          | Effect.Services<ReturnType<typeof withdrawDestroyRoutes>>
+          | RuntimeProviderRegistry
+        >([
+          remove,
+          retireTarget.pipe(
+            Effect.tap((retired) =>
+              Effect.sync(() => {
+                changed ||= retired;
+              }),
+            ),
+            Effect.asVoid,
+          ),
+          withdrawDestroyRoutes(plan, tree),
+        ]);
       }
-      changed ||= plan.workers.length > 0;
       if (fileSync !== undefined && !targetRetired) yield* fileSync.complete;
       if (plan.missingStart !== undefined) {
         const missing = yield* plan.missingStart.removeTargets;
@@ -326,6 +341,11 @@ export const executeLockedTeardown = Effect.fnUntraced(function* (plan: Teardown
             removed.ownedChanged || removed.services.length > 0 || volumesRemovedAny(removed.volumesRemoved);
         }
       }
+      const workersRetired = yield* cleanupDestroyWorkers(
+        hasProvider ? additionalWorkers : workerOwners,
+        hasProvider && targetWorkers.length > 0 ? undefined : tree,
+      );
+      changed ||= workersRetired;
       // Reached only when every removal step succeeded; a failed teardown keeps the leaf material.
       // A provider-scoped destroy keeps it: another provider's realization may still mount it.
       if ((yield* TeardownProvider) === undefined) {

@@ -4,7 +4,7 @@ import type { RootOverrides } from "@lando/paths";
 import { makeLandoPaths, sanitizeAppName } from "@lando/paths";
 import type { AppRef } from "@lando/sdk/schema";
 import type { PrivateFileAccess } from "@lando/state-store/private-file-access";
-import { Effect } from "effect";
+import { Cause, Effect } from "effect";
 import { type WorkerClaim, changeWorkerClaim, withDetachedWorkerLock } from "../detached-worker/claim.ts";
 import { isOwnerOnlyRecordFile } from "../detached-worker/state-file.ts";
 import { resetHostProxyRunDirectory } from "./run-directory.ts";
@@ -90,13 +90,18 @@ export const replaceExistingHostProxyWorker = (
 export const terminateOwnedHostProxyWorker = (
   app: Pick<AppRef, "id" | "root">,
   options: TerminateHostProxyWorkerOptions,
-): Effect.Effect<TerminateOwnershipResult> =>
+): Effect.Effect<TerminateOwnershipResult | "retained"> =>
   withWorkerRecordLock(
     app,
     options.paths,
     (claim) => removeHostProxyClaim(claim, app, options, "retire"),
     options.privateFileAccess,
-  ).pipe(Effect.catch(() => Effect.succeed("absent" as const)));
+  ).pipe(
+    Effect.catch(() => Effect.succeed("retained" as const)),
+    Effect.catchCause((cause) =>
+      Cause.hasInterrupts(cause) ? Effect.failCause(cause) : Effect.succeed("retained" as const),
+    ),
+  );
 
 /** Stops the app's worker and resets its run directory, keeping the container-facing directory. */
 export const stopOwnedHostProxyWorker = (

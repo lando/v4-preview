@@ -27,7 +27,6 @@ import {
 import {
   PrivateCopyOutcome as PrivateCopyOutcomeSchema,
   PrivateCopyScan as PrivateCopyScanSchema,
-  prunePrivateCopies,
   scanPrivateCopies,
 } from "./private-copy-gc.ts";
 import {
@@ -68,7 +67,7 @@ export const AppsGcReport = Schema.Struct({
   privateCopies: Schema.optionalKey(PrivateCopyScanSchema).annotate({
     description: "Unreferenced private file copies a general prune would remove.",
   }),
-  privateCopyOutcomes: Schema.optionalKey(Schema.Array(PrivateCopyOutcomeSchema)),
+  privateCopyOutcome: Schema.optionalKey(PrivateCopyOutcomeSchema),
   unmatchedApprovals: Schema.Array(Schema.String),
   unreadableRecords: Schema.Array(UnreadableRootRecord).annotate({
     description: "Worker-state or data-identity records the sweep could not read or attribute.",
@@ -139,7 +138,7 @@ export const prepareAppsGc = Effect.fn("AppOperation.prepareAppsGc")(function* (
     runtimeStorage: runtimeStorageScan.rows,
     runtimeStorageScans: runtimeStorageScan.scans,
     runtimeStorageOutcomes: [],
-    ...(privateCopies === undefined ? {} : { privateCopies }),
+    ...(privateCopies === undefined ? {} : { privateCopies: privateCopies.scan }),
     unmatchedApprovals: [],
     unreadableRecords: scan.unreadableRecords,
     unattributableRecords: scan.unattributableRecords,
@@ -148,7 +147,11 @@ export const prepareAppsGc = Effect.fn("AppOperation.prepareAppsGc")(function* (
   return {
     report,
     prune: withBuiltImageCleanupBatch(
-      pruneAppsGc(report, scan.identities, options, intent, observedScans),
+      pruneAppsGc(
+        { report, identities: scan.identities, observed: observedScans, pruneCopies: privateCopies?.prune },
+        options,
+        intent,
+      ),
     ).pipe(Effect.map(({ result, builtImages }) => ({ ...result, builtImages }))),
   };
 });
@@ -157,12 +160,16 @@ const evidenceDigest = (record: typeof MissingAppRoot.Type) =>
   digest({ ...record, runtimeObserved: undefined });
 
 const pruneAppsGc = Effect.fn("AppOperation.pruneAppsGc")(function* (
-  confirmed: AppsGcReport,
-  identities: ReadonlyMap<string, string>,
+  confirmation: {
+    readonly report: AppsGcReport;
+    readonly identities: ReadonlyMap<string, string>;
+    readonly observed: ReadonlyArray<ObservedProviderScan>;
+    readonly pruneCopies: Effect.Success<ReturnType<typeof scanPrivateCopies>>["prune"] | undefined;
+  },
   options: DestroyAppOptions,
   intent: AppsGcIntent,
-  observed: ReadonlyArray<ObservedProviderScan>,
 ) {
+  const { report: confirmed, identities, observed, pruneCopies } = confirmation;
   const roots: (typeof RootOutcome.Type)[] = [];
   const orphans: OrphanOutcome[] = [];
   const fs = yield* FileSystem;
@@ -460,9 +467,7 @@ const pruneAppsGc = Effect.fn("AppOperation.pruneAppsGc")(function* (
   }
   const runtimeOutcomes = yield* reclaimPreparedRuntimeStorage(runtimePreparation);
   const privateCopyResult =
-    pruneMissingRoots && confirmed.privateCopies !== undefined
-      ? yield* prunePrivateCopies(confirmed.privateCopies, finalScan.snapshots)
-      : undefined;
+    pruneMissingRoots && pruneCopies !== undefined ? yield* pruneCopies(finalScan.snapshots) : undefined;
   return {
     ...confirmed,
     prune: true,
@@ -479,7 +484,7 @@ const pruneAppsGc = Effect.fn("AppOperation.pruneAppsGc")(function* (
       ? {}
       : {
           privateCopies: privateCopyResult.scan,
-          privateCopyOutcomes: privateCopyResult.outcomes,
+          privateCopyOutcome: privateCopyResult.outcome,
         }),
     unmatchedApprovals: [...unmatched],
     unreadableRecords: [

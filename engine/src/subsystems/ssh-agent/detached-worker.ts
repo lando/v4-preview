@@ -107,7 +107,7 @@ export const startDetachedAgentRelayWorker = Effect.fn("AgentRelay.startDetached
         claim,
         reuse: reuseAgentRelayWorker(options.app, options, input.configDigest),
         publish,
-        replace: replaceAgentRelayWorkerClaim(claim, options.app, options),
+        replace: replaceAgentRelayWorkerClaim(claim, options.app, options).pipe(Effect.asVoid),
         spawn: Effect.tryPromise({
           try: async () => {
             const argv = hostProxyWorkerArgv({ ...entry, appId: options.app.id }).map((arg) =>

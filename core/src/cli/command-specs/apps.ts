@@ -100,9 +100,8 @@ export const appsGcConfirmation = (report: AppsGcReport, options: DestroyAppOpti
   const privateCopyLines: string[] = [];
   const copies = report.privateCopies;
   if (copies?.status === "failed") {
-    privateCopyLines.push(copies.message ?? "Private file copies could not be inventoried and are kept.");
-    if (copies.remediation !== undefined) privateCopyLines.push(copies.remediation);
-  } else if (copies !== undefined && copies.copies.length + copies.staging.length > 0) {
+    privateCopyLines.push(copies.message, copies.remediation);
+  } else if (copies !== undefined && copies.copies + copies.staging > 0) {
     privateCopyLines.push(
       `Also removes ${privateCopyCounts(copies)}; copies an applied plan or observed container references, and copies published in the last hour, are kept.`,
     );
@@ -181,7 +180,6 @@ export const appsGcSpec: LandoCommandSpec<AppsGcReport> = {
     report.prune &&
     (report.unmatchedApprovals.length > 0 ||
       report.unreadableJournals.length > 0 ||
-      report.unreadableRecords.length > 0 ||
       report.orphans.some((orphan) => orphan.outcome === "failed" || orphan.outcome === "retained") ||
       report.runtimeStorageOutcomes.some(runtimeOutcomeIncomplete) ||
       privateCopyIncomplete(report) ||

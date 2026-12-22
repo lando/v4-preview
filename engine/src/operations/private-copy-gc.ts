@@ -11,7 +11,9 @@ import {
   withPrivateCopyLock,
 } from "@lando/container-runtime/private-copy-store";
 import { sha256Hex } from "@lando/sdk/digest";
-import { isErrnoCode } from "@lando/sdk/errno";
+import { errnoCode, isErrnoCode } from "@lando/sdk/errno";
+import { newerStateRemediation } from "@lando/sdk/errors";
+import { REDACTED } from "@lando/sdk/secrets";
 import {
   FileSystem,
   PathsService,
@@ -27,26 +29,31 @@ import { Clock, Effect, Result, Schema } from "effect";
  */
 const PRIVATE_COPY_GRACE_MS = 60 * 60 * 1000;
 
-export const PrivateCopyScan = Schema.Struct({
-  status: Schema.Literals(["scanned", "failed"]),
-  /** Eligible copy keys: unreferenced, past the grace period, and holding only known entries. */
-  copies: Schema.Array(Schema.String),
-  /** Eligible staging entries, relative to the copy directory. */
-  staging: Schema.Array(Schema.String),
+const scanCounts = {
+  copies: Schema.Number,
+  staging: Schema.Number,
   totalBytes: Schema.optionalKey(Schema.Number),
   referenced: Schema.Number,
   recent: Schema.Number,
   unknown: Schema.Number,
-  message: Schema.optionalKey(Schema.String),
-  remediation: Schema.optionalKey(Schema.String),
-  errorTag: Schema.optionalKey(Schema.String),
-});
+};
+export const PrivateCopyScan = Schema.Union([
+  Schema.Struct({ status: Schema.Literal("scanned"), ...scanCounts }),
+  Schema.Struct({
+    status: Schema.Literal("failed"),
+    ...scanCounts,
+    message: Schema.String,
+    remediation: Schema.String,
+    errorTag: Schema.optionalKey(Schema.String),
+  }),
+]);
 export type PrivateCopyScan = typeof PrivateCopyScan.Type;
 
 export const PrivateCopyOutcome = Schema.Struct({
-  entry: Schema.String,
-  outcome: Schema.Literals(["removed", "kept", "failed"]),
-  reason: Schema.optionalKey(Schema.String),
+  removed: Schema.Number,
+  kept: Schema.Number,
+  failed: Schema.Number,
+  reasons: Schema.Array(Schema.String),
 });
 export type PrivateCopyOutcome = typeof PrivateCopyOutcome.Type;
 
@@ -65,18 +72,23 @@ interface PrivateCopyInventory {
 type ReferenceFailure = {
   readonly message: string;
   readonly errorTag?: string;
-  readonly remediation?: string;
+  readonly remediation: string;
 };
+
+const withoutCopyDigests = (message: string): string =>
+  message.replace(/[a-f0-9]{64}(?:-[0-7]+)?/giu, REDACTED);
 
 const failedScan = (failure: ReferenceFailure): PrivateCopyInventory => ({
   scan: {
     status: "failed",
-    copies: [],
-    staging: [],
+    copies: 0,
+    staging: 0,
     referenced: 0,
     recent: 0,
     unknown: 0,
     ...failure,
+    message: withoutCopyDigests(failure.message),
+    remediation: withoutCopyDigests(failure.remediation),
   },
   copies: [],
   staging: [],
@@ -108,6 +120,7 @@ const referencedKeys = Effect.fnUntraced(function* (snapshots: ReadonlyArray<Pro
     return yield* Effect.fail({
       message: `Private file copies were not offered because providers could not be listed: ${providerIds.failure.message}`,
       errorTag: providerIds.failure._tag,
+      remediation: providerIds.failure.remediation,
     });
   const unlisted = yield* unlistedAppliedPlanProvider(providerIds.success, paths);
   if (unlisted !== undefined)
@@ -122,11 +135,21 @@ const referencedKeys = Effect.fnUntraced(function* (snapshots: ReadonlyArray<Pro
       return yield* Effect.fail({
         message: `Private file copies were not offered because ${providerId}'s applied state could not be read: ${inventory.failure.message}`,
         errorTag: inventory.failure._tag,
+        remediation: inventory.failure.remediation,
       });
-    if (inventory.success.unreadable.length > 0)
+    if (inventory.success.unreadable.length > 0) {
+      const advice = new Set(
+        inventory.success.unreadable.map((record) =>
+          record.reason === "newer-version"
+            ? newerStateRemediation(record)
+            : `Repair or restore ${providerId}'s unreadable applied state before running apps:gc again.`,
+        ),
+      );
       return yield* Effect.fail({
         message: `Private file copies were not offered because ${providerId} has ${inventory.success.unreadable.length} unreadable applied-state record(s) that may reference them.`,
+        remediation: [...advice].join(" "),
       });
+    }
     const recordedEngines = new Set(
       inventory.success.plans.flatMap((plan) =>
         plan.engineIdentity !== undefined &&
@@ -137,7 +160,7 @@ const referencedKeys = Effect.fnUntraced(function* (snapshots: ReadonlyArray<Pro
           : [],
       ),
     );
-    if (recordedEngines.size > 0 && (observation?.state === "running" || observation?.state === "idle")) {
+    if (recordedEngines.size > 0 && observation?.state === "running") {
       const selected = yield* registry.select(providerId).pipe(Effect.result);
       const fingerprint = Result.isSuccess(selected)
         ? selected.success.engineIdentity?.fingerprint
@@ -154,17 +177,13 @@ const referencedKeys = Effect.fnUntraced(function* (snapshots: ReadonlyArray<Pro
           if (mount.type === "inline") {
             keys.add(privateCopyKey(sha256Hex(mount.content), mount.mode));
           } else if (mount.type === "bind" && mount.fileMode !== undefined) {
-            if (observation?.state !== "running" && observation?.state !== "idle")
+            if (observation?.state !== "running")
               return yield* Effect.fail({
-                message: `Private file copies were not offered because ${providerId} was not observed and the container copy for ${mount.source} cannot be identified.`,
+                message: `Private file copies were not offered because ${providerId} is not running and the container copy for ${mount.source} cannot be identified.`,
                 remediation: `Start or reconnect ${providerId}, then run apps:gc again.`,
               });
             const digest = yield* hashBindSource(mount.source).pipe(Effect.result);
             if (Result.isSuccess(digest)) keys.add(privateCopyKey(digest.success, mount.fileMode));
-            else if (observation.state !== "running")
-              return yield* Effect.fail({
-                message: `Private file copies were not offered because the file-mode bind source ${mount.source} for ${plan.id}/${service.name} could not be read, so its copy cannot be identified.`,
-              });
           }
         }
       }
@@ -178,6 +197,7 @@ const referencedKeys = Effect.fnUntraced(function* (snapshots: ReadonlyArray<Pro
       )
         return yield* Effect.fail({
           message: `Private file copies were not offered because mount evidence for ${service.app}/${service.service} on ${snapshot.providerId} is unavailable, so a container referencing a copy cannot be ruled out.`,
+          remediation: `Check that ${snapshot.providerId} can inspect its containers, then run apps:gc again.`,
         });
       if (service.mounts?.status !== "present") continue;
       for (const mount of service.mounts.mounts) {
@@ -185,6 +205,7 @@ const referencedKeys = Effect.fnUntraced(function* (snapshots: ReadonlyArray<Pro
         if (mount.source === undefined || mount.source.length === 0)
           return yield* Effect.fail({
             message: `Private file copies were not offered because ${service.app}/${service.service} on ${snapshot.providerId} has a bind with no observed source.`,
+            remediation: `Check that ${snapshot.providerId} can inspect its containers, then run apps:gc again.`,
           });
         // A VM or remote daemon can report the source under a different host prefix.
         const file = win32.basename(mount.source);
@@ -214,6 +235,7 @@ const scanInventory = Effect.fnUntraced(function* (snapshots: ReadonlyArray<Prov
     return failedScan({
       message: `Private file copies were not offered because ${directory} could not be listed: ${entries.failure.message}`,
       errorTag: entries.failure._tag,
+      remediation: entries.failure.remediation,
     });
   const references = yield* (
     entries.names.length === 0 ? Effect.succeed(new Set<string>()) : referencedKeys(snapshots)
@@ -314,8 +336,8 @@ const scanInventory = Effect.fnUntraced(function* (snapshots: ReadonlyArray<Prov
   return {
     scan: {
       status: "scanned" as const,
-      copies: copies.map((copy) => copy.entry),
-      staging: staging.map((entry) => entry.entry),
+      copies: copies.length,
+      staging: staging.length,
       ...(eligible.length === 0
         ? {}
         : { totalBytes: eligible.reduce((total, entry) => total + entry.bytes, 0) }),
@@ -331,20 +353,27 @@ const scanInventory = Effect.fnUntraced(function* (snapshots: ReadonlyArray<Prov
 export const scanPrivateCopies = Effect.fn("PrivateCopyGc.scan")(function* (
   snapshots: ReadonlyArray<ProviderRuntimeSnapshot>,
 ) {
-  return (yield* scanInventory(snapshots)).scan;
+  const inventory = yield* scanInventory(snapshots);
+  return {
+    scan: inventory.scan,
+    prune: (fresh: ReadonlyArray<ProviderRuntimeSnapshot>) => prunePrivateCopies(inventory, fresh),
+  };
 });
 
 /**
  * Remove exactly the confirmed entries that a fresh scan still finds eligible,
  * under the same lock used by publishers.
  */
-export const prunePrivateCopies = Effect.fn("PrivateCopyGc.prune")(function* (
-  confirmed: PrivateCopyScan,
+const prunePrivateCopies = Effect.fn("PrivateCopyGc.prune")(function* (
+  confirmed: PrivateCopyInventory,
   snapshots: ReadonlyArray<ProviderRuntimeSnapshot>,
 ) {
-  const confirmedEntries = new Set([...confirmed.copies, ...confirmed.staging]);
+  const confirmedEntries = new Set([...confirmed.copies, ...confirmed.staging].map(({ entry }) => entry));
   if (confirmedEntries.size === 0)
-    return { scan: yield* scanPrivateCopies(snapshots), outcomes: [] as PrivateCopyOutcome[] };
+    return {
+      scan: confirmed.scan.status === "failed" ? confirmed.scan : (yield* scanInventory(snapshots)).scan,
+      outcome: { removed: 0, kept: 0, failed: 0, reasons: [] },
+    };
   const paths = yield* PathsService;
   const directory = privateCopyDirectory(paths.roots.userDataRoot);
   const locked = yield* withPrivateCopyLock(
@@ -352,25 +381,27 @@ export const prunePrivateCopies = Effect.fn("PrivateCopyGc.prune")(function* (
     Effect.gen(function* () {
       const fs = yield* FileSystem;
       const fresh = yield* scanInventory(snapshots);
-      const outcomes: PrivateCopyOutcome[] = [];
       if (fresh.scan.status === "failed") {
-        for (const entry of confirmedEntries)
-          outcomes.push({
-            entry,
-            outcome: "kept",
-            ...(fresh.scan.message === undefined ? {} : { reason: fresh.scan.message }),
-          });
-        return { scan: fresh.scan, outcomes };
+        return {
+          scan: fresh.scan,
+          outcome: {
+            removed: 0,
+            kept: confirmedEntries.size,
+            failed: 0,
+            reasons: ["Reference scan failed."],
+          },
+        };
       }
       const eligible = new Map([...fresh.copies, ...fresh.staging].map((entry) => [entry.entry, entry]));
+      const removedEntries = new Set<string>();
+      const reasons = new Set<string>();
+      let kept = 0;
+      let failed = 0;
       for (const entry of [...confirmedEntries].sort()) {
         const scanned = eligible.get(entry);
         if (scanned === undefined) {
-          outcomes.push({
-            entry,
-            outcome: "kept",
-            reason: "Evidence changed after confirmation; run apps:gc again.",
-          });
+          kept += 1;
+          reasons.add("Evidence changed after confirmation; run apps:gc again.");
           continue;
         }
         const path = join(directory, scanned.entry);
@@ -380,43 +411,38 @@ export const prunePrivateCopies = Effect.fn("PrivateCopyGc.prune")(function* (
           info.success.isSymbolicLink === true ||
           info.success.mtimeMs !== scanned.mtimeMs
         ) {
-          outcomes.push({
-            entry,
-            outcome: "kept",
-            reason: "The entry changed after it was scanned; run apps:gc again.",
-          });
+          kept += 1;
+          reasons.add("An entry changed after it was scanned; run apps:gc again.");
           continue;
         }
         const removed = yield* Effect.tryPromise({
           try: () => rm(path, { recursive: true, force: true }),
           catch: (cause) => cause,
         }).pipe(Effect.uninterruptible, Effect.result);
-        outcomes.push(
-          Result.isSuccess(removed)
-            ? { entry, outcome: "removed" }
-            : {
-                entry,
-                outcome: "failed",
-                reason: removed.failure instanceof Error ? removed.failure.message : String(removed.failure),
-              },
-        );
+        if (Result.isSuccess(removed)) removedEntries.add(entry);
+        else {
+          failed += 1;
+          reasons.add(errnoCode(removed.failure) ?? "Removal failed.");
+        }
       }
-      const removedEntries = new Set(
-        outcomes.filter((outcome) => outcome.outcome === "removed").map((outcome) => outcome.entry),
-      );
       const copies = fresh.copies.filter(({ entry }) => !removedEntries.has(entry));
       const staging = fresh.staging.filter(({ entry }) => !removedEntries.has(entry));
       const { totalBytes: _previousSize, ...scan } = fresh.scan;
       return {
         scan: {
           ...scan,
-          copies: copies.map(({ entry }) => entry),
-          staging: staging.map(({ entry }) => entry),
+          copies: copies.length,
+          staging: staging.length,
           ...(copies.length + staging.length === 0
             ? {}
             : { totalBytes: [...copies, ...staging].reduce((total, entry) => total + entry.bytes, 0) }),
         },
-        outcomes,
+        outcome: {
+          removed: removedEntries.size,
+          kept,
+          failed,
+          reasons: [...reasons],
+        } satisfies PrivateCopyOutcome,
       };
     }),
   ).pipe(Effect.result);
@@ -427,12 +453,11 @@ export const prunePrivateCopies = Effect.fn("PrivateCopyGc.prune")(function* (
       errorTag: locked.failure._tag,
       remediation: locked.failure.remediation,
     }).scan,
-    outcomes: [...confirmedEntries].sort().map(
-      (entry): PrivateCopyOutcome => ({
-        entry,
-        outcome: "kept",
-        reason: "The sweep lock could not be taken; run apps:gc again.",
-      }),
-    ),
+    outcome: {
+      removed: 0,
+      kept: confirmedEntries.size,
+      failed: 0,
+      reasons: ["The sweep lock could not be taken; run apps:gc again."],
+    },
   };
 });

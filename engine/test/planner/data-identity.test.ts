@@ -6,6 +6,7 @@ import { makeLandoPaths } from "@lando/paths";
 import { AbsolutePath, LandofileShape, ServiceName, appIdentityKey } from "@lando/sdk/schema";
 import { PathsService, StateStore } from "@lando/sdk/services";
 import { TestRuntimeProvider, planWithCapabilities } from "@lando/sdk/test";
+import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import * as DiskStateStore from "@lando/state-store/service";
 import { Effect, Layer, Schema } from "effect";
 import { enumerateRootRecords } from "../../src/operations/missing-root-records.ts";
@@ -54,6 +55,7 @@ test("a real v1 identity keeps its name and gains its root on the next claim", a
           Layer.mergeAll(
             DiskStateStore.layerAt(paths.roots),
             BunFileSystem.layer,
+            PrivateFileAccessService.layer,
             Layer.succeed(PathsService, paths),
           ),
         ),

@@ -2,6 +2,7 @@ import type { Stats } from "node:fs";
 import { chmod, mkdir, open, readFile, rename, rm, stat, utimes } from "node:fs/promises";
 import { join } from "node:path";
 import { sha256Hex } from "@lando/sdk/digest";
+import { errnoCode } from "@lando/sdk/errno";
 import { AbsolutePath } from "@lando/sdk/schema";
 import { ADVISORY_LOCK_SUFFIX, acquireAdvisoryLockAt } from "@lando/state-store/lock";
 import { resolveStatePath } from "@lando/state-store/paths";
@@ -47,10 +48,13 @@ export const nodePrivateCopyFs: PrivateCopyFs = {
   utimes: (path, time) => utimes(path, time, time),
 };
 
-const errorCode = (cause: unknown): unknown =>
-  cause instanceof Error && "code" in cause ? cause.code : undefined;
+const absent = (cause: unknown): boolean => errnoCode(cause) === "ENOENT" || errnoCode(cause) === "ENOTDIR";
 
-const absent = (cause: unknown): boolean => errorCode(cause) === "ENOENT" || errorCode(cause) === "ENOTDIR";
+class PrivateCopyPublicationError extends ContainerPlanError {
+  constructor(readonly code: string | undefined) {
+    super(`Could not publish a private file copy${code === undefined ? "." : ` (${code}).`}`);
+  }
+}
 
 // Windows only maps the owner write bit onto the read-only attribute.
 const permissionBits = (mode: number): number =>
@@ -104,7 +108,7 @@ const replaceFile = async (fs: PrivateCopyFs, from: string, to: string, mode: nu
   try {
     await fs.rename(from, to);
   } catch (cause) {
-    if (process.platform !== "win32" || (errorCode(cause) !== "EPERM" && errorCode(cause) !== "EACCES"))
+    if (process.platform !== "win32" || (errnoCode(cause) !== "EPERM" && errnoCode(cause) !== "EACCES"))
       throw cause;
     await fs.chmod(to, mode | 0o200);
     await fs.rename(from, to);
@@ -154,7 +158,7 @@ const publishDirectory = async (
     return true;
   } catch (cause) {
     await discard(fs, staging);
-    if (errorCode(cause) === "EEXIST" || errorCode(cause) === "ENOTEMPTY") return false;
+    if (errnoCode(cause) === "EEXIST" || errnoCode(cause) === "ENOTEMPTY") return false;
     throw cause;
   }
 };
@@ -212,20 +216,24 @@ export const publishPrivateCopy = async (
 ) => {
   const digest = sha256Hex(wanted.contents);
   const directory = privateCopyDirectory(root);
-  await fs.mkdir(directory, { recursive: true, mode: 0o700 });
-  await fs.chmod(directory, 0o700);
   const key = privateCopyKey(digest, wanted.mode);
   const published = join(directory, key);
   const source = join(published, key);
   const paths = { directory, published, source, key };
-  const first = await inspectCopy(fs, paths, digest);
-  if (first.kind !== "missing" || !(await publishDirectory(fs, paths, wanted))) {
-    const found = first.kind === "missing" ? await inspectCopy(fs, paths, digest) : first;
-    if (found.kind === "missing")
-      throw new ContainerPlanError("A private file copy vanished during publication.", { path: published });
-    if (!found.digestMatches || found.bits !== permissionBits(wanted.mode))
-      await repairCopy(fs, paths, found, wanted);
+  try {
+    await fs.mkdir(directory, { recursive: true, mode: 0o700 });
+    await fs.chmod(directory, 0o700);
+    const first = await inspectCopy(fs, paths, digest);
+    if (first.kind !== "missing" || !(await publishDirectory(fs, paths, wanted))) {
+      const found = first.kind === "missing" ? await inspectCopy(fs, paths, digest) : first;
+      if (found.kind === "missing") throw new PrivateCopyPublicationError("ENOENT");
+      if (!found.digestMatches || found.bits !== permissionBits(wanted.mode))
+        await repairCopy(fs, paths, found, wanted);
+    }
+    await fs.utimes(published, new Date());
+    return { source, digest };
+  } catch (cause) {
+    if (cause instanceof PrivateCopyPublicationError) throw cause;
+    throw new PrivateCopyPublicationError(errnoCode(cause));
   }
-  await fs.utimes(published, new Date());
-  return { source, digest };
 };

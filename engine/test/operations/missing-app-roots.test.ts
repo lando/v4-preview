@@ -18,9 +18,12 @@ import {
   RuntimeProviderRegistry,
 } from "@lando/sdk/services";
 import { makeAppliedAppPlanFixture, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
-import { type Context, Effect } from "effect";
+import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
+import { type Context, Effect, Layer } from "effect";
 import { findMissingAppRoots, scanMissingAppRoots } from "../../src/operations/missing-app-roots.ts";
 import * as BunFileSystem from "../../src/services/file-system.ts";
+
+const hostLayer = Layer.merge(BunFileSystem.layer, PrivateFileAccessService.layer);
 
 const root = AbsolutePath.make("/missing/app");
 const dataRoot = "/missing/test-data-root";
@@ -84,7 +87,7 @@ const run = (
         ),
       );
     }).pipe(
-      Effect.provide(BunFileSystem.layer),
+      Effect.provide(hostLayer),
       Effect.provideService(PathsService, makeLandoPaths({ userDataRoot: dataRoot })),
     ),
   );
@@ -255,7 +258,7 @@ test.each(["none", "plan", "ownership", "unreadable"] as const)(
           }),
         ),
         Effect.provideService(PathsService, makeLandoPaths({ userDataRoot: dataRoot })),
-        Effect.provide(BunFileSystem.layer),
+        Effect.provide(hostLayer),
       ),
     );
     expect(inventory.scans[0]?.recordedState).toBe(source !== "none");
@@ -303,7 +306,7 @@ test.each(["unreadable", "missing"] as const)(
     const { labels: _labels, ...legacy } = service;
     const result = await Effect.runPromise(
       scanMissingAppRoots().pipe(
-        Effect.provide(BunFileSystem.layer),
+        Effect.provide(hostLayer),
         Effect.provideService(PathsService, makeLandoPaths({ userDataRoot: dataRoot })),
         Effect.provideService(
           RuntimeProviderRegistry,
@@ -381,7 +384,7 @@ test("verified adoption receipts keep unlabeled missing-root services", async ()
         ),
       );
     }).pipe(
-      Effect.provide(BunFileSystem.layer),
+      Effect.provide(hostLayer),
       Effect.provideService(PathsService, makeLandoPaths({ userDataRoot: dataRoot })),
     ),
   );
@@ -411,7 +414,7 @@ test.each([
           observeRuntime: Effect.succeed([snapshot({ runtimeObservation: { state: "running" } })]),
         }),
       ),
-      Effect.provide(BunFileSystem.layer),
+      Effect.provide(hostLayer),
       Effect.provideService(PathsService, makeLandoPaths({ userDataRoot: dataRoot })),
     ),
   );

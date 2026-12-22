@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { existsSync } from "node:fs";
 import { chmod, mkdir, mkdtemp, readdir, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { PortablePath } from "@lando/sdk/schema";
 import { makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { Effect, Result } from "effect";
@@ -241,8 +241,8 @@ describe("private copy publication", () => {
     await damage(source);
     const fs: PrivateCopyFs = {
       ...nodePrivateCopyFs,
-      rename: async () => {
-        throw Object.assign(new Error("disk failed"), { code: "EIO" });
+      rename: async (from) => {
+        throw Object.assign(new Error(`disk failed renaming ${from}`), { code: "EIO", path: from });
       },
       rm: async () => {
         throw Object.assign(new Error("busy"), { code: "EBUSY" });
@@ -255,6 +255,8 @@ describe("private copy publication", () => {
     );
     // Then
     expect(outcome).toMatchObject({ code: "EIO" });
+    expect(String(outcome)).not.toContain(basename(source));
+    expect(JSON.stringify(outcome)).not.toContain(basename(source));
     expect(existsSync(source)).toBe(true);
   });
 });

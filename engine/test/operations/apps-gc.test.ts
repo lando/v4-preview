@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { publishPrivateCopy } from "@lando/container-runtime/private-copy-store";
 import { makeLandoPaths } from "@lando/paths";
-import { ProviderUnavailableError } from "@lando/sdk/errors";
+import { FilePermissionError, ProviderUnavailableError } from "@lando/sdk/errors";
 import {
   AbsolutePath,
   AppId,
@@ -27,9 +27,12 @@ import {
   makeAppliedAppPlanFixture,
   makeTestRuntimeProviderRegistry,
 } from "@lando/sdk/test";
+import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import * as DiskStateStore from "@lando/state-store/service";
 import { Cause, Effect, Exit, Layer } from "effect";
 import { prepareAppsGc } from "../../src/operations/apps-gc.ts";
+import { destroyAppAtRoot } from "../../src/operations/destroy.ts";
+import { appDataIdentityBucketSpecForKey } from "../../src/planner/data-identity.ts";
 import { TeardownProvider } from "../../src/providers/app-placement.ts";
 import { EngineRecords } from "../../src/providers/engine-records.ts";
 import {
@@ -89,7 +92,14 @@ const fixture = (names: readonly string[] = ["one", "two"], retainData = false, 
       running = true;
     }),
     cleanupOwnedResources: (root: AbsolutePath, options: { readonly volumes: boolean }) =>
-      Effect.sync(() => {
+      Effect.gen(function* () {
+        if (fail.has(at("gone").id) && root === at("gone").root)
+          return yield* new ProviderUnavailableError({
+            providerId,
+            operation: "destroy",
+            message: "Cleanup failed",
+            remediation: "Repair provider ownership and retry.",
+          });
         for (let index = ownership.length - 1; index >= 0; index -= 1) {
           const hint = ownership[index];
           if (hint === undefined || hint.appRoot !== root) continue;
@@ -186,6 +196,7 @@ const fixture = (names: readonly string[] = ["one", "two"], retainData = false, 
   );
   return {
     layer,
+    events: harness.events,
     paths,
     ownership,
     destroyed,
@@ -270,6 +281,129 @@ test("prune never selects another data root's missing app", async () => {
   const prepared = await Effect.runPromise(prepareAppsGc({}).pipe(Effect.provide(f.layer)));
   await Effect.runPromise(prepared.prune.pipe(Effect.provide(f.layer)));
   expect(f.destroyed).toEqual(["one"]);
+});
+
+const hostWorkerRecord = (root: AbsolutePath) => ({
+  appId: "gone",
+  appRoot: root,
+  providerId,
+  protocolVersion: 4,
+  transport: "unix-socket",
+  socketPath: "unused-test-socket",
+  pid: 2_147_483_647,
+  controlToken: "test-control",
+  shimPath: "unused-test-shim",
+  startedAt: "2026-01-01T00:00:00Z",
+  sessionId: "test-session",
+  token: "test-token",
+  configDigest: "test-digest",
+});
+
+test("failed provider inventory cleanup keeps the recorded worker", async () => {
+  const f = fixture([]);
+  const { root, id } = at("gone");
+  f.ownership.push({
+    appRoot: root,
+    ownerKey: appIdentityKey("owner", root),
+    providerId,
+    appIds: [id],
+    members: [{ kind: "container", nativeName: "gone-web", appId: id }],
+  });
+  f.fail.add(id);
+  const directory = f.paths.hostProxyRunDir(id, root);
+  await mkdir(directory, { recursive: true, mode: 0o700 });
+  const record = join(directory, "worker.json");
+  await writeFile(record, JSON.stringify(hostWorkerRecord(root)), { mode: 0o600 });
+
+  const result = await Effect.runPromise(
+    prepareAppsGc({}, { prune: true }).pipe(
+      Effect.flatMap(({ prune }) => prune),
+      Effect.provide(f.layer),
+    ),
+  );
+  expect(result.roots).toMatchObject([{ root, outcome: "failed" }]);
+  expect(await Bun.file(record).exists()).toBe(true);
+});
+
+test("an unretired worker does not count as a destroy change when the record lock fails", async () => {
+  const f = fixture([]);
+  const { root, id } = at("gone");
+  const directory = f.paths.hostProxyRunDir(id, root);
+  await mkdir(directory, { recursive: true, mode: 0o700 });
+  const record = join(directory, "worker.json");
+  await writeFile(record, JSON.stringify(hostWorkerRecord(root)), { mode: 0o600 });
+
+  const destroyed = await Effect.runPromise(
+    Effect.gen(function* () {
+      const access = yield* PrivateFileAccessService;
+      return yield* destroyAppAtRoot(root, { yes: true }).pipe(
+        Effect.provideService(PrivateFileAccessService, {
+          ...access,
+          verify: async (path, kind) => {
+            if (basename(path).startsWith("host-proxy-worker-")) throw new Error("Worker lock refused");
+            await access.verify(path, kind);
+          },
+        }),
+      );
+    }).pipe(Effect.provide(f.layer)),
+  );
+  expect(destroyed.outcome).toBe("unchanged");
+  expect(await Bun.file(record).exists()).toBe(true);
+  expect(f.events.filter((event) => event._tag === "message.warn")).toMatchObject([
+    { code: "LANDO_WORKER_NOT_STOPPED", context: { app: id, root, worker: "host-proxy", record } },
+  ]);
+});
+
+test("an owner-only worker document without a valid control record cannot claim a root", async () => {
+  const f = fixture([]);
+  const { root, id } = at("gone");
+  const directory = f.paths.hostProxyRunDir(id, root);
+  await mkdir(directory, { recursive: true, mode: 0o700 });
+  const path = join(directory, "worker.json");
+  await writeFile(path, JSON.stringify({ appId: id, appRoot: root }), { mode: 0o600 });
+  const { report } = await Effect.runPromise(prepareAppsGc().pipe(Effect.provide(f.layer)));
+  expect(report.candidates).toEqual([]);
+  expect(report.unreadableRecords).toMatchObject([{ path, kind: "worker-state" }]);
+});
+
+test("a worker directory listed but not searchable is reported unreadable", async () => {
+  const f = fixture([]);
+  const { root, id } = at("gone");
+  const directory = f.paths.hostProxyRunDir(id, root);
+  await mkdir(directory, { recursive: true });
+  const { report } = await Effect.runPromise(
+    Effect.gen(function* () {
+      const fs = yield* FileSystem;
+      return yield* prepareAppsGc().pipe(
+        Effect.provideService(FileSystem, {
+          ...fs,
+          lstat: (path) =>
+            path === directory
+              ? Effect.fail(new FilePermissionError({ path, message: "Directory is not searchable" }))
+              : fs.lstat(path),
+        }),
+      );
+    }).pipe(Effect.provide(f.layer)),
+  );
+  expect(report.unreadableRecords).toMatchObject([{ path: directory, kind: "worker-state" }]);
+});
+
+test("a newer data-identity record carries its writer's upgrade advice", async () => {
+  const f = fixture([]);
+  const layer = Layer.merge(f.layer, DiskStateStore.layerAt(f.paths.roots));
+  const path = await Effect.runPromise(
+    Effect.gen(function* () {
+      const store = yield* StateStore;
+      const key = `${appIdentityKey("owner", at("gone").root)}.json`;
+      return (yield* store.open(appDataIdentityBucketSpecForKey(key))).path;
+    }).pipe(Effect.provide(layer)),
+  );
+  await mkdir(dirname(path), { recursive: true });
+  await writeFile(path, JSON.stringify({ version: 100, writtenBy: "99.0.0", data: {} }));
+  const { report } = await Effect.runPromise(prepareAppsGc().pipe(Effect.provide(layer)));
+  expect(report.unreadableRecords).toMatchObject([
+    { path, kind: "data-identity", remediation: expect.stringContaining("or a newer Lando") },
+  ]);
 });
 
 test.each([false, true])(
@@ -578,7 +712,7 @@ test.each([false, true])(
     const dir = f.paths.hostProxyRunDir("gone", root);
     await mkdir(dir, { recursive: true, mode: 0o700 });
     const record = join(dir, "worker.json");
-    await writeFile(record, JSON.stringify({ appId: "gone", appRoot: root, providerId: "lando" }), {
+    await writeFile(record, JSON.stringify(hostWorkerRecord(root)), {
       mode: 0o600,
     });
     await chmod(record, 0o600);
@@ -599,7 +733,7 @@ test("provider-scoped worker cleanup leaves workers not attributed to that provi
   const host = f.paths.hostProxyRunDir("gone", root);
   const agent = f.paths.agentRelayRunDir("ssh", "gone", root);
   await mkdir(host, { recursive: true, mode: 0o700 });
-  await writeFile(join(host, "worker.json"), JSON.stringify({ appId: "gone", appRoot: root, providerId }), {
+  await writeFile(join(host, "worker.json"), JSON.stringify(hostWorkerRecord(root)), {
     mode: 0o600,
   });
   await mkdir(agent, { recursive: true, mode: 0o700 });
@@ -637,7 +771,7 @@ test("a provider-scoped prune reports and retains the data identity of a root wi
     { root, dataIdentity: true },
   ]);
   expect(result.report.privateCopies).toBeUndefined();
-  expect(result.pruned.privateCopyOutcomes).toBeUndefined();
+  expect(result.pruned.privateCopyOutcome).toBeUndefined();
   expect(result.pruned.roots).toMatchObject([
     { root, outcome: "destroyed", reason: expect.stringContaining("--provider") },
   ]);
@@ -745,9 +879,11 @@ test("prune sweeps unreferenced private file copies; reporting keeps them", asyn
   await utimes(dirname(source), old, old);
   const key = basename(dirname(source));
   const prepared = await Effect.runPromise(prepareAppsGc({}, { prune: true }).pipe(Effect.provide(f.layer)));
-  expect(prepared.report.privateCopies).toMatchObject({ status: "scanned", copies: [key] });
+  expect(JSON.stringify(prepared.report)).not.toContain(key);
+  expect(prepared.report.privateCopies).toMatchObject({ status: "scanned", copies: 1 });
   expect(await stat(source)).toBeDefined();
   const result = await Effect.runPromise(prepared.prune.pipe(Effect.provide(f.layer)));
-  expect(result.privateCopyOutcomes).toEqual([{ entry: key, outcome: "removed" }]);
+  expect(result.privateCopyOutcome).toEqual({ removed: 1, kept: 0, failed: 0, reasons: [] });
+  expect(JSON.stringify(result)).not.toContain(key);
   await expect(stat(source)).rejects.toMatchObject({ code: "ENOENT" });
 });

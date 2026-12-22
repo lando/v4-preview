@@ -240,8 +240,9 @@ If a `post-stop` or `post-destroy` step fails after cleanup, `lando destroy` sti
 If you've deleted or moved app folders before tearing them down, inspect their
 leftovers with `lando apps:gc`. It reports missing folders even when all that
 remains is an ownership record, a host worker, or a record of the app's data
-identity. Unreadable records and older records that name no folder are reported
-and kept. Listing never starts a runtime.
+identity. Lando reports and keeps unreadable worker and data-identity records,
+as well as older records that name no folder. By themselves, these records
+don't make a prune fail. Listing never starts a runtime.
 
 Run `lando apps:gc --prune` to review what Lando will delete or keep. Before
 asking once for confirmation, Lando starts any idle runtime that holds reported
@@ -336,16 +337,19 @@ nonzero. `lando doctor` reports the same reclaimable private runtime storage as
 `reclaimable-runtime-storage` without starting the runtime.
 
 File-mode binds and inline mounts use private file copies. `lando apps:gc`
-lists unused copies and stale staging entries under `result.privateCopies`.
+reports counts and sizes for unused copies and stale staging entries under
+`result.privateCopies`. The prune result counts removed, kept, and failed
+entries under `result.privateCopyOutcome`, without listing their paths or keys.
 `lando apps:gc --prune` includes them in the confirmation, and `--yes` accepts
 them. A run with only `--approve`, or with `--provider`, doesn't remove them.
 
 Lando keeps copies that an applied plan or container still uses, copies
 claimed in the last hour, and entries it doesn't recognize. If it can't
-verify which copy a container might still use, it leaves the store alone.
-For example, a runtime that's currently answering can identify the mounted
-copy even if the original file is gone. A disabled provider with applied
-plans must be enabled again before Lando can verify its copies.
+verify which copy a container might still use, it offers no copies and reports
+what to fix. That diagnostic alone doesn't fail a prune. For a file-mode bind,
+the runtime must be running to identify the copy, even if the original file
+still exists. A disabled provider with applied plans must be enabled again
+before Lando can verify its copies.
 
 ```sh
 lando apps:gc
