@@ -175,7 +175,7 @@ export const globalStart = Effect.fn("GlobalStart.start")(
           : undefined;
         const { provider, replacement, prior, strictPlan } =
           retained === undefined
-            ? yield* prepareGlobalReplacement(loaded.plan, selectedProvider)
+            ? yield* prepareGlobalReplacement(loaded.plan, selectedProvider, "start")
             : { ...retained, prior: retained.recordedPlan };
         const selected = new Set(
           retained?.selectedIds ?? initiallySelected.map((service) => String(service.name)),

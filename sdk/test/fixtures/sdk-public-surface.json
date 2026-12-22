@@ -559,7 +559,7 @@
     "UpdateService": ["id:string"],
     "UrlScanner": [
       "id:string",
-      "scan:(appId:AppId,options:{ plan?:AppPlanBase;urls:ReadonlyArray<{ service:ServiceName;url:string;endpoint?:EndpointRef;}>;/** Observe completed attempts without affecting probe verdicts;detail is redacted and expected is final. */ onAttempt?:(attempt:ScanAttempt) => Effect.Effect<void>;}) => Effect.Effect<ScanResult,ScannerError>"
+      "scan:(appId:AppId,options:{ plan?:AppPlanBase;urls:ReadonlyArray<{ service:ServiceName;url:string;endpoint?:EndpointRef;}>;/** Canonical URL origins the app publishes,regardless of which URLs are selected for probing. */ publishedOrigins?:readonly string[];/** Observe completed attempts without affecting probe verdicts;detail is redacted and expected is final. */ onAttempt?:(attempt:ScanAttempt) => Effect.Effect<void>;}) => Effect.Effect<ScanResult,ScannerError>"
     ],
     "UserAppResolver": [
       "current:Effect.Effect<LoadScopedLandofile,UserLandofileError>",

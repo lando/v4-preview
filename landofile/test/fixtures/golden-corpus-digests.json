@@ -1926,7 +1926,7 @@
     },
     {
       "fixture": "docs/guides/router-and-scanner/fixtures/redirects-and-idle-listener",
-      "digest": "2da783eeb2b1d3fa705e0fe6d208f6959afc637fb2cb5674724b08025fa6e5fc"
+      "digest": "a846ea166c474db98ec25e832c9bbca2c558066401bcf06360be052d1dbec3a0"
     },
     {
       "fixture": "docs/guides/router-and-scanner/fixtures/router-and-scanner-disabled",
@@ -2388,7 +2388,7 @@
     },
     {
       "fixture": "docs/guides/wordpress-multisite/fixtures/wp-network",
-      "digest": "9b28bcec504c195c9e8c25bb79846a817e0c5b8ae5b459fd441bc01976757626"
+      "digest": "edf6f281a0a2fb2adf874d2331268127aa72a28208ffb46ab9a5092cafc16d12"
     },
     {
       "fixture": "docs/guides/wordpress-vite/fixtures/wordpress-vite",

@@ -425,6 +425,39 @@ test("previews a remote plan with an unmasked plan digest and rejects invalid in
   }
 }, 180_000);
 
+test("reviewed index trust failures do not disclose the CA file in MCP", async () => {
+  const f = await fixture();
+  const conf = join(f.root, "conf");
+  await mkdir(conf, { recursive: true });
+  const origin = new URL(f.challengeLocator).origin;
+  await writeFile(join(conf, "config.yml"), `sources:\n  indexUrl: ${origin}/index.json\n`);
+  const session = sessionFor(
+    {
+      ...f,
+      env: { ...f.env, LANDO_NETWORK_CA_CERTS: JSON.stringify([join(f.root, "synthetic-mcp-ca.pem")]) },
+    },
+    ["--allow", "meta:templates:describe"],
+  );
+  try {
+    await session.initialize();
+    const reply = await session.request("tools/call", {
+      name: "meta:templates:describe",
+      arguments: { args: { template: "index:static-site" } },
+    });
+    expect(JSON.stringify(reply)).not.toContain("synthetic-mcp-ca.pem");
+    const { isError, structuredContent } = decodeResponse(reply).result;
+    expect(isError).toBe(true);
+    expect(onlyError(structuredContent)).toMatchObject({
+      _tag: "TemplateSourceError",
+      kind: "index-unavailable",
+      reason: "trust",
+      message: expect.stringContaining("configured CA certificate could not be loaded"),
+    });
+  } finally {
+    await session.finish().catch(() => undefined);
+  }
+}, 180_000);
+
 test("applies only the exact plan digest, with explicit allow, and refuses non-files templates", async () => {
   // Given a session that explicitly allows apply and describe
   const f = await fixture();

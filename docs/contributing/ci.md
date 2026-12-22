@@ -233,7 +233,7 @@ bun run scripts/test-shards.ts --list
 | `UNKNOWN_LOCATION` | A test file sits outside workspace `test/` trees and `scripts/` |
 | `MANUAL_SELECTED`, `MANUAL_STALE` | A `MANUAL_TESTS` entry is also selected, or no longer exists |
 | `EXPECTED_SKIPS_STALE` | An `EXPECTED_SKIPS` entry names a test file that no longer exists |
-| `RESULTS_NOT_UPLOADED` | A job that runs a selection or a unit shard has no `Upload test results` step |
+| `RESULTS_NOT_UPLOADED` | A job that runs a selection, a unit shard, or the guide scenario runner has no `Upload test results` step |
 
 `MANUAL_TESTS` in `scripts/test-ownership.ts` lists the suites no CI job runs, with their prerequisites. A selected file can still skip cases when a prerequisite is missing, so read the skip counts before claiming live coverage. The [CI skip report](#find-tests-that-never-run-in-ci) lists the cases no sampled job ran, and each job's [per-test results](#read-per-test-results) show what it skipped.
 
@@ -252,7 +252,9 @@ In CI, each successful shard uploads `unit-test-timings-<shard>` with per-file w
 
 ### Read per-test results
 
-Every CI job that runs a selection or a unit shard uploads a `test-results-<job>-<index>` artifact: one JUnit XML report per Bun run, named for the selection ID (`unit.xml` for a shard). Each test case carries its file, line, full name, and whether it passed, failed, was skipped, or is a todo. Download a run's reports instead of reading its log:
+Every CI job that runs a selection, a unit shard, or the guide scenario runner uploads a `test-results-<job>-<index>` artifact. Each Bun run writes one JUnit XML report named for the selection ID, `unit.xml` for a unit shard, or `guide-scenarios.xml` for guides. The nightly Linux x64 job keeps its separate Bun Shell smoke run in `bun-shell-smoke/guide-scenarios.xml`. CI attempts the upload even if tests fail and ignores missing files when there's nothing to upload.
+
+Each test case records its file, line, full name, outcome, and duration. A test that the run's name filter left out is recorded as skipped. Guide reports use generated test paths under `test/scenarios/generated/guides/`. Read their outcomes in the XML: the CI skip report does not flag generated scenarios as missing coverage because they are outside the tracked test inventory. Download a run's reports instead of reading its log:
 
 ```bash
 gh run download <run id> --pattern 'test-results-*' --dir results
@@ -264,7 +266,7 @@ Reports from pull request runs are kept for 3 days, and from other runs for 15. 
 GH_REPO=lando/v4-preview bun run scripts/ci-skip-report.ts --run <run id>
 ```
 
-To write the same reports locally, set `LANDO_TEST_RESULTS_DIR` before running a selection or a shard:
+To write the same reports locally, set `LANDO_TEST_RESULTS_DIR` before running a selection, a shard, or `scripts/test-reporters/run-guide-scenarios.ts`:
 
 ```bash
 LANDO_TEST_RESULTS_DIR=$PWD/.local/test-results bun run test:selection library
@@ -278,7 +280,7 @@ GH_REPO=lando/v4-preview bun run scripts/ci-skip-report.ts --results .local/test
 
 It compares the working tree, including untracked files, with its merge base on `origin/main`. It warns only when every selection that owns the file wrote a report, so run the owning selections, or `bun run test:unit` for unit files, first.
 
-`.github/actions/setup-ci` sets the variable in CI, and `.github/actions/upload-test-results` uploads the directory. Add that step after the tests of any new job that runs a selection; `check:test-ownership` reports `RESULTS_NOT_UPLOADED` until you do:
+`.github/actions/setup-ci` sets the variable in CI, and `.github/actions/upload-test-results` uploads the directory. Add that step after the tests of any new job that uses these runners. If a job runs the guide runner twice, point one invocation's `LANDO_TEST_RESULTS_DIR` at a subdirectory of the upload directory so it doesn't overwrite the other report. `check:test-ownership` reports `RESULTS_NOT_UPLOADED` for a job without the upload step:
 
 ```yaml
       - name: Upload test results

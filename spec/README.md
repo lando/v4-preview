@@ -132,7 +132,7 @@ If you are looking for a public surface or policy:
 | Read-only service-type resolution metadata in app-feature declaration and application | 06 | §6.11.4 |
 | Generated companion services: `addClonedService`, `AppFeatureCloneError`, the shell requirement (`extraBuildSteps`, `requiresShell`), shared and non-inherited parent facts, naming, provenance, selection, and removal | 06 | §6.11.4 + §6.11.5 |
 | In-build acquisition of pinned third-party artifacts by Lando-contributed build steps | 06 + 11 | §6.13.3 + §10.3.3 |
-| Final effective feature validation, explicit field claims and structured feature issues | 06 | §6.11.0 + §6.11.4 |
+| Final effective feature validation, explicit field claims, structured feature issues, and `service.settings` lint warnings | 06 | §6.11.0 + §6.11.4 |
 | Service-type configuration issues and service-relative paths | 06 | §6.11 |
 | Explicit webroot declarations, pre-cache diagnostics, and language root context | 06 | §6.11.0 + §6.12.2 |
 | Authored versus resolved service credentials and explicit credential claims | 06 | §6.11 + §6.12.4 |
@@ -145,7 +145,7 @@ If you are looking for a public surface or policy:
 | Canonical service-type catalog and credentials | 06 | §6.12 |
 | Stock Python project environment, mount precedence, and Django and FastAPI recipe contracts | 06 + 08 | §6.4 + §6.5 + §6.12.1 + §8.8.10 |
 | Tomcat catalog configuration and custom-image ownership | 06 | §6.12.1 |
-| PHP resolved runtime policy, default non-root home, custom-image/build ownership, retained explicit tooling, stock Xdebug release selection, `xdebug` and per-service `xdebug:<service>` tasks, PHP baseline (development defaults and security mitigations), the `ini` settings key, and Mailpit sender diagnostics | 06 | §6.12.5 |
+| PHP resolved runtime policy, default non-root home, custom-image/build ownership, retained explicit tooling, stock Xdebug release selection, `xdebug` and per-service `xdebug:<service>` tasks, PHP baseline (development defaults and security mitigations), the `ini` settings key and its size-limit advice, and Mailpit sender diagnostics | 06 | §6.12.5 |
 | Primary listen-port authority, native-variable validation, reserved ports, and Lando-owned clients | 06 | §6.2 + §6.12.1 |
 | MinIO console ports and effective Mailpit/MailHog secondary listeners | 06 | §6.12.1 |
 | Explicit MinIO BYO image/build and typed mail wildcard-bind reachability | 06 | §6.12.1 |
@@ -175,6 +175,8 @@ If you are looking for a public surface or policy:
 | Framework/recipe test-environment isolation: unset `RAILS_ENV`/`DJANGO_SETTINGS_MODULE`/`FLASK_APP`/`NODE_ENV`, Rails libpq variables and `app_development` default, and Symfony Doctrine test-schema isolation | 06 + 08 | §6.12.2 + §6.12.4 + §8.8.10 |
 | User-app admission order, single admission for whole-app restart and rebuild, and the activation applier | 06 + 11 | §6.15 + §10.3 |
 | Pathless console aliases, pipe selection, file followers, and PHP Apache/FPM routing | 06 | §6.10 + §6.14 |
+| Log files a provider cannot read: required-source planning refusal, skipped or refused reads, and the `LANDO_LOG_SOURCES_SKIPPED` warning | 05 + 06 + 08 | §5.2 + §6.14.3 + §8.2 + §8.11.1 |
+| Library log follow (`App.logs`): live delivery, arrival merging, backpressure, provider stream release, and raw lines | 06 + 09 | §6.14.4 + §6.14.5 + §16.3 |
 | Landofile discovery and file forms | 07 | §7.1 |
 | Host-owned SDK and Effect modules for author code | 07 | §7.1.1 |
 | Six-layer Landofile merge, endpoint alias and filter-kind identities, form and kind replacement, empty-list clearing, and effective-only route listener derivation | 07 | §7.2 |
@@ -223,6 +225,7 @@ If you are looking for a public surface or policy:
 | `ToolingEngine` and compilation pipeline | 08 | §8.6 + §8.7 |
 | Recipe manifests, prompts, actions, catalog, and errors | 08 | §8.8 |
 | Recipe messages and the removal of recipe-run actions | 08 | §8.8.8 |
+| Bundled recipe stacks, tasks, and web server defaults | 08 | §8.8.10 |
 | Single preparation, immutable pre-publication review, and unattended init paths | 08 | §8.8.7 + §8.8.9 |
 | Init sources, source auth, and hoster init | 08 | §8.8.13 |
 | Nested-mount extension recipes and site sync (`drupal-contrib`, `wordpress-plugin`) | 08 | §8.8.10 + §8.8.17 + §8.8.18 |
@@ -261,7 +264,7 @@ If you are looking for a public surface or policy:
 | SSH identity, identities, managed key, sidecar and host agent forwarding, applied sidecar readiness, gpg agent, relay reuse | 11 | §10.4 + §10.5.1 |
 | Probe, healthcheck, and app-check contracts, including helper `probe-http`/`probe-tcp` argv and TCP follow-up execution | 06 + 11 | §6.7 + §10.5 |
 | Endpoint-scoped URL scan defaults, explicit override precedence and global disable policy | 06 + 11 | §6.6 + §10.5.3 |
-| `UrlScanner`, `ScanFailureCause`, lifecycle `CheckResult`, and `app:check` (`CheckAppResult`, `AppNotRunningError`, `CheckNotFoundError`) | 06 + 08 + 11 | §6 + §8.2.7 + §10.5.3 |
+| `UrlScanner` (including `publishedOrigins`), `ScanFailureCause`, lifecycle `CheckResult`, and `app:check` (`CheckAppResult`, `AppNotRunningError`, `CheckNotFoundError`) | 06 + 08 + 11 | §6 + §8.2.7 + §10.5.3 |
 | `LANDO_URL_UNREACHABLE` context | 08 + 11 | §8.11.1 + §10.5.3 |
 | File-sync engine and Mutagen implementation | 11 | §10.6 |
 | Scope-aware accelerated-start journal, resume, whole-app stop/destroy from any phase, and selected-stop refusal | 11 + 05 | §10.6.3 + §5.3.1 |
@@ -339,7 +342,7 @@ If you are looking for a public surface or policy:
 | Execution tagged errors | 20 | §22.11 |
 | Templates versus recipes, and the `@lando/scaffold` seam | 21 | §23.1 |
 | `apps:create`, its initial files-only Git scope, `--add`, and the `meta:templates:*` commands (including native-CLI-only `meta:templates:trust`) | 08 + 09 + 11 + 21 | §8.2 + §10.14 + §16.7 + §23.2 |
-| `SourceLocator` grammar, shadowed template claims in the list and picker, and the reviewed source index | 21 | §23.2 + §23.3 |
+| `SourceLocator` grammar, unknown template names, and the reviewed source index with `LANDO_TEMPLATE_INDEX_UNAVAILABLE` | 21 | §23.3 |
 | Template manifest, questions, per-question flags, nested answer addresses, and secret answers | 21 | §23.4 + §23.5 |
 | Suffix rendering, never-overwrite rule, and declared merges | 21 | §23.6 |
 | Step kinds, the `command` step allowlist, and step environments | 21 | §23.7 + §23.8 |

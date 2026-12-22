@@ -229,7 +229,7 @@ jobs:
           test -n "$ca_root" && test -s "$ca_root/rootCA.pem" || exit 1
           smoke_scenario=test/scenarios/generated/guides/bun-shell-scripts/smoke-published-url.test.ts
           smoke_status=0
-          CURL_CA_BUNDLE="$ca_root/rootCA.pem" bun run scripts/test-reporters/run-guide-scenarios.ts "$smoke_scenario" --max-concurrency=1 --test-name-pattern="\[e2e\]" || smoke_status=$?
+          LANDO_TEST_RESULTS_DIR="$LANDO_TEST_RESULTS_DIR/bun-shell-smoke" CURL_CA_BUNDLE="$ca_root/rootCA.pem" bun run scripts/test-reporters/run-guide-scenarios.ts "$smoke_scenario" --max-concurrency=1 --test-name-pattern="\[e2e\]" || smoke_status=$?
           bun run scripts/test-reporters/run-guide-scenarios.ts test/scenarios/generated/guides/** --max-concurrency=1 --test-name-pattern="\[e2e\]" --path-ignore-patterns="$smoke_scenario"
           exit "$smoke_status"
         env:

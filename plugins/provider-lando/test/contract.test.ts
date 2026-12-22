@@ -947,7 +947,18 @@ describe("provider-lando RuntimeProvider contract", () => {
             makeProviderLayer({
               sanitizeAppliedPlan: stripHostProxyRunLando,
               platform: "linux",
-              providerSocketPath: join(base, "runtime", "run", "podman.sock"),
+              // The contract models a set-up Linux host whatever OS runs the test.
+              providerSocketPath: "/unused/podman.sock",
+              rootlessProbes: {
+                probe: () => ({
+                  subidConfigured: true,
+                  subidRangeSufficient: true,
+                  subidRangesDisjoint: true,
+                  hasUidmapTools: true,
+                  cgroupsV2Delegated: true,
+                  xdgRuntimeDir: { base: "/unused", privateRuntimeDir: "/unused/lando", rejected: [] },
+                }),
+              },
               runtimeStorageDir: storageDir,
               podmanApi: fake.api,
             }),

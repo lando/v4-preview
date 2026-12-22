@@ -174,7 +174,7 @@ const indexUrlFlag = () =>
 const templateArg = () =>
   Args.string({
     description:
-      "Bundled or reviewed template ID, local directory, or Git locator with optional ref and subdirectory.",
+      "Template ID from lando templates, local directory, or Git locator with optional ref and subdirectory.",
     ignoreStdin: true,
   });
 
@@ -2243,7 +2243,7 @@ export const TEMPLATE_MCP_META = Object.freeze([
     args: {
       template: Args.string({
         description:
-          "Bundled template ID, reviewed index name, or HTTPS Git locator with optional ref and subdirectory.",
+          "Template ID from meta:templates:list, or HTTPS Git locator with optional ref and subdirectory.",
         required: true,
         ignoreStdin: true,
       }),

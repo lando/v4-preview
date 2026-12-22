@@ -12,13 +12,12 @@ tags: [docs, cli, template, git]
 
 Run `lando create` without a template in a terminal to choose a bundled or reviewed Git template; Lando then asks for a new or empty folder. If you choose a reviewed Git template that you haven't already trusted, Lando prints a bounded summary of the planned files and asks you to choose **Cancel** (the default), **Approve once**, or **Approve and trust this revision**.
 In a script, run `lando templates` to list available template IDs and pass one to `lando create`.
-In this release, Lando looks for a bare ID among bundled templates first, then among reviewed Git templates. Support for templates contributed by installed plugins is deferred.
-Use `index:static-site` to select the reviewed static website starter explicitly. If a bundled template shadows an index name, `lando templates` and the terminal picker still show the reviewed template, under its qualified `index:<name>` ID.
-The `--index-url` flag takes precedence over `sources.indexUrl` in global user configuration. Both accept credential-free HTTPS URLs.
+A plain ID such as `hugo` is a template bundled with Lando. An ID that starts with `index:`, such as `index:static-site`, is a reviewed Git template from Lando's index. If you mistype an ID, the error suggests a close match when there is one. Support for templates contributed by installed plugins is deferred.
+To use another index, set `sources.indexUrl` in global user configuration or pass `--index-url`, which takes precedence. Both accept credential-free HTTPS URLs.
 For example, `lando create index:static-site my-site --dry-run` previews its files. Add `--yes` in a separate invocation for one-time approval, `--trust` to save trust for the exact source revision, or pass the digest from `--dry-run` to `--approve` to apply that exact plan.
 Approve once writes the files without saving approval. Approve and trust this revision saves the source revision for new projects at any destination. Use `lando templates:trust` to list saved approvals and `lando templates:trust --revoke <id>` to revoke one. Approvals saved by earlier releases are ignored.
 Saved trust covers new files-only projects at any destination with any answers for that exact source revision, including its runnable manifest and raw admitted source files. It does not cover another revision, another source kind or subdirectory, changed source files, or an occupied destination.
-The index pins the source commit and runnable manifest. Lando can reuse a verified cached copy offline.
+The index pins the source commit and runnable manifest. When Lando can't reach the index, it uses the last copy it downloaded. If there isn't one, `lando templates` and the terminal picker still offer the bundled templates and warn you why the reviewed ones are missing, for example a proxy or certificate problem. If you passed `--index-url` and Lando has no copy of that index, the command fails instead.
 For example, [create a Hugo site](../../../templates/hugo/README.mdx),
 [create a Drupal module](../../../templates/drupal-module/README.mdx)
 or [start a Lando plugin](../../../templates/plugin/README.mdx) with its own tests and compiler.
@@ -659,7 +658,7 @@ Every `lando create --format=json` result that describes, plans or creates files
 
 `meta:templates:validate` is allowed in the default MCP catalog. To apply plans, start `lando mcp` with `--allow apps:create` or add `apps:create` to `mcp.allow`. Allow `meta:templates:describe` the same way when a client should list a template's questions before validating.
 
-MCP template calls accept a bundled template ID, a reviewed index name (`index:<name>` or a bare name), or an HTTPS Git locator. Local paths are refused. Remote acquisition never uses host Git credentials, so SSH sources and credential-challenged HTTPS origins fail with `TemplateSourceError` kind `auth`. Pass `args.destination` as a path relative to the session directory; Lando refuses absolute paths and paths that resolve outside it. `args.template` and `args.destination` are required for validation and apply, while describe takes only `args.template`.
+MCP template calls accept a bundled template ID, a reviewed template (`index:<name>`), or an HTTPS Git locator. Local paths are refused. Remote acquisition never uses host Git credentials, so SSH sources and credential-challenged HTTPS origins fail with `TemplateSourceError` kind `auth`. Pass `args.destination` as a path relative to the session directory; Lando refuses absolute paths and paths that resolve outside it. `args.template` and `args.destination` are required for validation and apply, while describe takes only `args.template`.
 
 `flags.answers` is an object keyed by question address whose values are strings, numbers, booleans, or arrays of those. Validate a plan first, then apply the exact `result.approval.planDigest`:
 

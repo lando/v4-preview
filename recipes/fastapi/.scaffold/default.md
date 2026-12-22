@@ -34,7 +34,7 @@ Use an existing `requirements.txt`, or install FastAPI and uvicorn with `lando p
 
 To remove containers and networks but keep named data volumes, run `lando destroy --keep-data`. Without `--keep-data`, Lando deletes those volumes, including any databases stored there. See [Keep data across stop, restart, and destroy](https://lando.github.io/v4-preview/guides/tutorial/app-lifecycle/#keep-data-across-stop-restart-and-destroy).
 
-For day-to-day tooling, Postgres/Redis hosts, and serving on every start, see [Run the FastAPI recipe](/guides/recipes/fastapi-workflow/).
+For day-to-day tooling, Postgres/Redis hosts, and serving on every start, see [Run the FastAPI recipe](https://lando.github.io/v4-preview/guides/recipes/fastapi-workflow/).
 
 ## 1. scaffold
 

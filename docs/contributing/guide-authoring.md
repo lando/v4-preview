@@ -159,10 +159,11 @@ A scenario inherits the guide's timeout, platforms, and skip. Set a prop on
   to skip the scenario's tests and omit its public transcript. `until` is
   optional. It notes when to revisit the skip and doesn't end it.
 - On a `render={false}` default-layer scenario, `faults` injects an in-memory
-  failure: `router.apply-routes` fails route publication, and
+  failure: `router.apply-routes` fails route publication,
   `provider.idle-when-stopped` makes the scenario provider report `idle` after
   a stop leaves no running container, refuse `list` while idle, and revive on
-  `ensureReady` or a successful `apply`. `layer="e2e"` scenarios reject
+  `ensureReady` or a successful `apply`, and `provider.no-log-files` makes that
+  provider unable to read log files inside containers. `layer="e2e"` scenarios reject
   `faults`.
 - Use `projectUserMapping="userns-keep-id"` with `render={false}` to test
   project-user mapping with the in-memory provider. It pairs `keep-id` with
@@ -498,8 +499,13 @@ Read the table with these limits in mind:
 - The scaffold's cleanup section hoists the ordered fences from the cleanup
   step and merges only adjacent fences of the same language. That is a
   rendering choice; it does not change what executes.
-- Write relative links and image paths from the recipe's `README.mdx`.
-  The generator adjusts them for the extra `.scaffold/` directory.
+- `lando init` copies the scaffold README into an app, where repository paths
+  don't exist. Link from the recipe's `README.mdx` to a docs source file or a
+  docs page, and the generator writes the published URL. It fails, naming the
+  file and line, on a link it can't resolve. With `scaffoldStrip={false}` it
+  copies your text as is, so use absolute URLs there.
+- Use absolute URLs for images, including reference-style images. The generator
+  rejects relative image paths.
 - Generated tests and both transcript kinds are gitignored. Scaffold READMEs are
   committed, so regenerate them in the same change as the recipe README.
 

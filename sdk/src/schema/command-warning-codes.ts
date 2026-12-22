@@ -407,6 +407,17 @@ export const COMMAND_WARNING_CODES = {
     },
     owner: "@lando/engine",
   },
+  LANDO_LOG_SOURCES_SKIPPED: {
+    summary:
+      "The provider cannot read log files inside containers, so a logs command skipped optional file sources.",
+    remediation:
+      "Make the service write the log to stdout or stderr, or run the app on a provider that can read log files inside containers.",
+    context: {
+      provider: "Provider that cannot read the files.",
+      sources: "Comma-separated `service:source` pairs that were skipped.",
+    },
+    owner: "@lando/engine",
+  },
   LANDO_MACHINE_OWNERSHIP_UNVERIFIED: {
     summary: "Unrecognized provider setup state prevents Lando from proving it created an existing machine.",
     remediation:
@@ -748,6 +759,17 @@ export const COMMAND_WARNING_CODES = {
     context: { question: "Question name." },
     owner: "@lando/core",
   },
+  LANDO_TEMPLATE_INDEX_UNAVAILABLE: {
+    summary:
+      "Lando could not load the reviewed template index, so the list shows the last downloaded copy or only bundled templates.",
+    remediation: "Fix the network, certificate, or `sources.indexUrl` problem the warning names, then retry.",
+    context: {
+      kind: "Kind of index failure, such as index-unavailable, index-response, index-url, or invalid-json.",
+      reason:
+        "Why the fetch failed, such as trust, connection-refused, timeout, or http-status. Absent when the fetch succeeded or never began.",
+    },
+    owner: "@lando/core",
+  },
   LANDO_TOOLING_INVALID: {
     summary: "A tooling task is unavailable while Lando refreshes the app command cache.",
     remediation: "Run `lando app:config:lint`, fix the reported source, then retry your command.",
@@ -884,6 +906,7 @@ type ContextVariants = {
     ContextFor<"LANDO_RECOVERY_SNAPSHOT_RETENTION_FAILED">,
     "operation" | "recoverySnapshot"
   >;
+  LANDO_TEMPLATE_INDEX_UNAVAILABLE: OptionalKeys<ContextFor<"LANDO_TEMPLATE_INDEX_UNAVAILABLE">, "reason">;
   LANDO_SERVICE_RESTARTING: OptionalKeys<
     ContextFor<"LANDO_SERVICE_RESTARTING">,
     "exitCode" | "restartCount" | "logTail"

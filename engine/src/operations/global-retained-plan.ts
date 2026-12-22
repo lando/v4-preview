@@ -30,7 +30,7 @@ import { publishCommandWarnings } from "../services/command-warnings.ts";
 import { serviceInDataRoot } from "./data-root-scope.ts";
 import { composeGlobalRecordedPlan } from "./global-recorded-plan.ts";
 import { selectGlobalPlan } from "./global-selected-plan.ts";
-import { globalSiblingConflicts } from "./global-sibling-conflicts.ts";
+import { globalSiblingConflicts, sharedResourceBindings } from "./global-sibling-conflicts.ts";
 
 export { advanceGlobalRecordedPlan } from "./global-recorded-plan.ts";
 
@@ -42,6 +42,7 @@ export interface GlobalSiblingRemoval {
 export const prepareGlobalReplacement = Effect.fn("GlobalApp.prepareReplacement")(function* (
   desired: AppPlanBase,
   selectedProvider: RuntimeProviderShape,
+  operation: "start" | "rebuild",
 ) {
   const registry = yield* RuntimeProviderRegistry;
   yield* registry.readAppliedPlanStrict(desired);
@@ -57,7 +58,7 @@ export const prepareGlobalReplacement = Effect.fn("GlobalApp.prepareReplacement"
   )
     return yield* Effect.fail(
       new GlobalAppError({
-        operation: "start",
+        operation,
         ...(placed.identity?.dataRoot !== undefined && placed.identity.dataRoot !== desired.identity?.dataRoot
           ? dataRootRefusal({
               kind: "global app",
@@ -66,7 +67,7 @@ export const prepareGlobalReplacement = Effect.fn("GlobalApp.prepareReplacement"
             })
           : {
               message: `Global services have conflicting applied placement at ${placed.root} on ${placed.provider}.`,
-              remediation: "Resolve the recorded global app placement before starting services.",
+              remediation: `Resolve the recorded global app placement before ${operation === "start" ? "starting" : "rebuilding"} services.`,
             }),
       }),
     );
@@ -143,6 +144,7 @@ export const reconcileGlobalSiblings = Effect.fn("GlobalApp.reconcileSiblings")(
   const { prior, provider, replacement, strictPlan } = yield* prepareGlobalReplacement(
     desired,
     selectedProvider,
+    "start",
   );
   const registry = yield* RuntimeProviderRegistry;
   const dataRoot = desired.identity?.dataRoot;
@@ -269,16 +271,18 @@ export const reconcileGlobalSiblings = Effect.fn("GlobalApp.reconcileSiblings")(
   const retained = new Set([...recordedIds].filter((id) => !selected.has(id) && !removedIds.has(id)));
   // Selected services migrating off a shared resource must advance together, however they were selected.
   if (prior !== undefined)
-    for (const observation of owned) {
-      const id = String(observation.service);
-      if (!selected.has(id)) continue;
-      const conflicts = yield* globalSiblingConflicts(selectedPlan, prior, {
-        id,
-        routes: isActiveRunStatus(observation.status) && !disabled.has(id),
-      });
-      if (conflicts.length > 0)
-        bindings.push([...new Set([id, ...conflicts.flatMap((conflict) => conflict.with)])]);
-    }
+    bindings.push(
+      ...(yield* sharedResourceBindings(
+        selectedPlan,
+        prior,
+        owned
+          .filter((observation) => selected.has(String(observation.service)))
+          .map((observation) => ({
+            id: String(observation.service),
+            routes: isActiveRunStatus(observation.status) && !disabled.has(String(observation.service)),
+          })),
+      )),
+    );
   const active = new Set(
     owned
       .filter((observation) => isActiveRunStatus(observation.status))

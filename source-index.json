@@ -4,7 +4,7 @@
     {
       "name": "static-site",
       "kind": "template",
-      "summary": "Create a dependency-free static website.",
+      "summary": "Static website",
       "locator": {
         "kind": "git",
         "url": "https://github.com/lando/v4-preview.git",

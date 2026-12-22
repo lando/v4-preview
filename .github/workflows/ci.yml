@@ -487,6 +487,12 @@ jobs:
         run: |
           echo "::notice title=ci-timing::guide-scenarios-darwin-arm64 completed in $(($(date +%s)-CI_JOB_STARTED_AT))s (timeout cap: 30m)"
 
+      - name: Upload test results
+        if: ${{ !cancelled() }}
+        uses: ./.github/actions/upload-test-results
+        with:
+          job-index: ${{ strategy.job-index }}
+
   guide-scenarios-darwin-x64:
     needs: [selection, static-checks-platform, container-helper-arm64]
     if: ${{ always() && !cancelled() && !failure() && needs.selection.result == 'success' && (needs.selection.outputs.broad == 'true') && needs['static-checks-platform'].result == 'success' && needs['container-helper-arm64'].result == 'success' }}
@@ -529,6 +535,12 @@ jobs:
         run: |
           echo "::notice title=ci-timing::guide-scenarios-darwin-x64/shard ${{ matrix.shard }} completed in $(($(date +%s)-CI_JOB_STARTED_AT))s (timeout cap: 30m)"
 
+      - name: Upload test results
+        if: ${{ !cancelled() }}
+        uses: ./.github/actions/upload-test-results
+        with:
+          job-index: ${{ strategy.job-index }}
+
   guide-scenarios-linux-arm64:
     needs: [selection, static-checks-platform, container-helper-arm64]
     if: ${{ always() && !cancelled() && !failure() && needs.selection.result == 'success' && (needs.selection.outputs.broad == 'true' || ((needs.selection.outputs.merge_queue == 'true' || needs.selection.outputs.arm64_planning_changes == 'true') && (needs.selection.outputs.profile == 'guides' || needs.selection.outputs.profile == 'runtime' || needs.selection.outputs.profile == 'providers'))) && needs['static-checks-platform'].result == 'success' && needs['container-helper-arm64'].result == 'success' }}
@@ -566,6 +578,12 @@ jobs:
         if: always()
         run: |
           echo "::notice title=ci-timing::guide-scenarios-linux-arm64 completed in $(($(date +%s)-CI_JOB_STARTED_AT))s (timeout cap: 30m)"
+
+      - name: Upload test results
+        if: ${{ !cancelled() }}
+        uses: ./.github/actions/upload-test-results
+        with:
+          job-index: ${{ strategy.job-index }}
 
   guide-scenarios-linux-x64-runner:
     needs: [selection, static-checks-platform, container-helper-arm64]
@@ -638,10 +656,6 @@ jobs:
           codegen: 'true'
           download-binary: linux-x64
           download-binary-name: lando
-      - name: Observe host Composer TLS before managed provider setup
-        env:
-          LANDO_CI_COMPOSER_REPORT: ${{ runner.temp }}/lando-composer-tls.log
-        run: bash scripts/test-reporters/composer-tls-observe.sh before-provider-setup >/dev/null 2>&1 || true
       - uses: ./.github/actions/setup-linux-provider
         with:
           bundle-mode: artifact
@@ -659,12 +673,7 @@ jobs:
           # A pull request checks out its merge commit, whose first parent is the current base branch.
           CI_BASE_SHA: ${{ github.event_name == 'pull_request' && 'HEAD^1' || github.event.merge_group.base_sha }}
           CI_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
-        run: |
-          export LANDO_CI_REAL_BINARY="$GITHUB_WORKSPACE/dist/lando"
-          export LANDO_CI_COMPOSER_PROBE="$GITHUB_WORKSPACE/scripts/test-reporters/composer-tls-probe.sh"
-          export LANDO_CI_COMPOSER_REPORT="$RUNNER_TEMP/lando-composer-tls.log"
-          bash scripts/test-reporters/composer-tls-observe.sh after-provider-setup-before-guides >/dev/null 2>&1 || true
-          LANDO_SCENARIO_E2E_BINARY="$GITHUB_WORKSPACE/scripts/test-reporters/composer-tls-launcher.sh" bun run scripts/test-reporters/run-guide-scenarios.ts --smoke-e2e --include-changed --shard=${{ matrix.shard }}/4
+        run: LANDO_SCENARIO_E2E_BINARY="$GITHUB_WORKSPACE/dist/lando" bun run scripts/test-reporters/run-guide-scenarios.ts --smoke-e2e --include-changed --shard=${{ matrix.shard }}/4
 
       - name: Teardown guide e2e provider
         if: always()
@@ -684,9 +693,6 @@ jobs:
         if: failure()
         run: |
           mkdir -p guide-e2e-provider-diagnostics
-          if test -s "$RUNNER_TEMP/lando-composer-tls.log"; then
-            cp "$RUNNER_TEMP/lando-composer-tls.log" guide-e2e-provider-diagnostics/composer-tls.log || true
-          fi
           dist/lando doctor --format json > guide-e2e-provider-diagnostics/doctor.json 2>&1 || true
           journalctl --no-pager --since "-30 minutes" > guide-e2e-provider-diagnostics/journalctl.log 2>&1 || true
 
@@ -712,6 +718,12 @@ jobs:
         if: always()
         run: |
           echo "::notice title=ci-timing::guide-e2e-linux-x64/${{ matrix.runs-on }}/shard ${{ matrix.shard }} completed in $(($(date +%s)-CI_JOB_STARTED_AT))s (timeout cap: 30m)"
+
+      - name: Upload test results
+        if: ${{ !cancelled() }}
+        uses: ./.github/actions/upload-test-results
+        with:
+          job-index: ${{ strategy.job-index }}
 
   guide-scenarios-windows-x64:
     needs: [selection, static-checks-platform, container-helper-arm64]
@@ -755,6 +767,12 @@ jobs:
         run: |
           echo "::notice title=ci-timing::guide-scenarios-windows-x64/shard ${{ matrix.shard }} completed in $(($(date +%s)-CI_JOB_STARTED_AT))s (timeout cap: 30m)"
 
+      - name: Upload test results
+        if: ${{ !cancelled() }}
+        uses: ./.github/actions/upload-test-results
+        with:
+          job-index: ${{ strategy.job-index }}
+
   guide-scenarios-windows-arm64:
     needs: [selection, static-checks-platform, container-helper-arm64]
     if: ${{ always() && !cancelled() && !failure() && needs.selection.result == 'success' && (needs.selection.outputs.broad == 'true') && needs['static-checks-platform'].result == 'success' && needs['container-helper-arm64'].result == 'success' }}
@@ -797,6 +815,12 @@ jobs:
         if: always()
         run: |
           echo "::notice title=ci-timing::guide-scenarios-windows-arm64/shard ${{ matrix.shard }} completed in $(($(date +%s)-CI_JOB_STARTED_AT))s (timeout cap: 30m)"
+
+      - name: Upload test results
+        if: ${{ !cancelled() }}
+        uses: ./.github/actions/upload-test-results
+        with:
+          job-index: ${{ strategy.job-index }}
 
   build-darwin-arm64:
     needs: [selection, static-checks-platform, container-helper-arm64, schema-snapshot, library-and-recipe-tests, container-helper]
