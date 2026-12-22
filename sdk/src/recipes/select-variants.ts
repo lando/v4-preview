@@ -1,6 +1,7 @@
 import { Result } from "effect";
 import { evaluateTemplateEither } from "../expressions/evaluator.ts";
 import { parseExpressionEither } from "../expressions/parser.ts";
+import { normalizeEnvironmentSites } from "../landofile/normalize-environment-sites.ts";
 import { isPlainRecord, mergeLandofiles } from "../landofile/overlay-merge.ts";
 import {
   decodeLandofileSourceValue,
@@ -33,6 +34,19 @@ export const selectRecipeVariants = (
       return Result.fail(`variants[${index}].when must resolve to a boolean.`);
     if (when !== false) layers.push(entry.config);
   }
-  const selected = encodeLandofileSourceValue(mergeLandofiles(layers));
+  const normalized = [];
+  for (const layer of layers) {
+    let error: string | undefined;
+    const { value } = normalizeEnvironmentSites(
+      { value: layer, origins: { source: undefined, deleted: false, children: new Map() } },
+      ({ path, invalid }) => {
+        error ??= `${path.join(".")}[${invalid[0]}] requires a nonreserved KEY=value.`;
+      },
+    );
+    if (error) return Result.fail(error);
+    if (!isPlainRecord(value)) return Result.fail("Expected a recipe mapping.");
+    normalized.push(value);
+  }
+  const selected = encodeLandofileSourceValue(mergeLandofiles(normalized));
   return isPlainRecord(selected) ? Result.succeed(selected) : Result.fail("Expected a recipe mapping.");
 };
