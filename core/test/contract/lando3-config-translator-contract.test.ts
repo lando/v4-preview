@@ -107,6 +107,78 @@ for (const recipe of ["wordpress", "lemp"]) {
   });
 }
 
+test.each([
+  ["wordpress", ""],
+  ["lemp", "config: {composer_version: false}\n"],
+  ["lamp", ""],
+])("removes generated Composer tasks in %s when appserver disables Composer", async (recipe, config) => {
+  const result = await convertRecipe(
+    recipe,
+    `${config}services: {appserver: {type: "php:8.4", composer_version: false}}\n`,
+  );
+  const fragment = result.outputs[0]?.fragment;
+  expect(fragment).toHaveProperty("services.appserver.composer", false);
+  expect(fragment).not.toHaveProperty("tooling.composer");
+  expect(fragment).not.toHaveProperty("tooling.create-project");
+});
+
+test.each([
+  ["wordpress", "2"],
+  ["lemp", "2-latest"],
+])("reports no write when %s already uses Composer %s", async (recipe, requested) => {
+  const result = await convertRecipe(recipe, `config: {composer_version: ${requested}}\n`);
+  expect(result.outputs[0]?.fragment).not.toHaveProperty("services.appserver.composer");
+  const diagnostic = result.diagnostics.find(
+    ({ keyPath }) => keyPath.join(".") === "config.composer_version",
+  );
+  expect(diagnostic?.kind).toBe("rewritten");
+  expect(diagnostic?.message).not.toContain("services.appserver.composer.version");
+  expect(diagnostic?.message).toMatch(/already.*Composer 2/);
+});
+
+test("preserves established Composer tasks and names them for review when a later layer disables Composer", async () => {
+  const first = await convertRecipe("wordpress");
+  const fragment = first.outputs[0]?.fragment;
+  if (typeof fragment !== "object" || fragment === null)
+    throw new Error("Expected converted WordPress fragment.");
+  const composer = { service: "appserver", cmd: ["composer", "--working-dir=/app/custom"] };
+  const createProject = { service: "appserver", cmd: "lando-create-project" };
+  const translator = await loadBundledTranslator();
+  const result = await Effect.runPromise(
+    translator.translate(
+      Schema.decodeUnknownSync(ConfigTranslateInput)({
+        ...translateInput,
+        documents: [
+          document("app:.lando.yml", ".lando.yml", "name: legacy-app\n"),
+          {
+            ...document("app:.lando.local.yml", ".lando.local.yml", "config: {composer_version: false}\n"),
+            layerId: "local",
+          },
+        ],
+        mode: "single-layer",
+        selectedSourceIds: ["app:.lando.local.yml"],
+        writableLayerIds: ["local"],
+        currentLowerV4Fragments: [
+          {
+            layerId: "canonical",
+            fragment: { ...fragment, tooling: { composer, "create-project": createProject } },
+          },
+        ],
+      }),
+    ),
+  );
+  expect(result.outputs.map(({ targetLayer }) => targetLayer)).toEqual(["local"]);
+  expect(result.outputs[0]?.fragment).toHaveProperty("services.appserver.composer", false);
+  expect(result.outputs[0]?.fragment).not.toHaveProperty("tooling.composer");
+  expect(result.outputs[0]?.fragment).not.toHaveProperty("tooling.create-project");
+  const review = result.diagnostics.find(
+    ({ kind, sourceId, keyPath }) =>
+      kind === "needs-review" && sourceId === "app:.lando.local.yml" && keyPath.at(-1) === "composer_version",
+  );
+  expect(review?.message).toContain("composer");
+  expect(review?.message).toContain("create-project");
+});
+
 describe("ConfigTranslator contract — bundled lando3", () => {
   test("the bundled lando3 translator passes the contract suite", async () => {
     const translator = await loadBundledTranslator();

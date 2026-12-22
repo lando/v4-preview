@@ -15,7 +15,7 @@ import type {
 } from "@lando/sdk/schema";
 import { LandofileAuthoringFragment, LandofileAuthoringFragmentNative } from "@lando/sdk/schema";
 import { Effect, Schema } from "effect";
-import { withRecipeServiceComposer } from "./composer-version.ts";
+import { reconcileRecipeComposerTooling, withRecipeServiceComposer } from "./composer-version.ts";
 import type { Lando3TranslatorPorts } from "./contract.ts";
 import {
   dedupeDiagnostics,
@@ -31,12 +31,14 @@ import { replayDecodedDeltas } from "./layer-delta-replay.ts";
 import { equal, record, sorted } from "./layer-delta-values.ts";
 import { occurrencesAt } from "./legacy-merge.ts";
 import { classifyRecipe, mapConfigOptions } from "./recipe-options.ts";
+import { spanOf } from "./service-diagnostics.ts";
 import type { LoweredServicePrefix } from "./service-lowering.ts";
 
 interface LoweredPrefix {
   readonly targetLayer: LandofileLayer;
   readonly sourceIds: ReadonlyArray<ConfigTranslateSourceId>;
   readonly fragment: Readonly<Record<string, unknown>>;
+  readonly generated: boolean;
 }
 interface LoweredRecipes {
   readonly prefixes: ReadonlyArray<LoweredPrefix>;
@@ -85,10 +87,13 @@ export const lowerRecipeViews = Effect.fnUntraced(function* (
 ): Effect.fn.Return<LoweredRecipes, ConfigTranslateError, never> {
   const prefixes: LoweredPrefix[] = [];
   const diagnostics: ConfigTranslateDiagnostic[] = [];
-  const memo = new Map<string, LoweredPrefix["fragment"]>();
+  const memo = new Map<string, Pick<LoweredPrefix, "fragment" | "generated">>();
   let decomposeCalls = 0;
   if (established !== undefined)
-    memo.set(optionMemoKey(established.recipeId, established.options), established.fragment);
+    memo.set(optionMemoKey(established.recipeId, established.options), {
+      fragment: established.fragment,
+      generated: false,
+    });
   const views =
     established === undefined
       ? requiredOptionViews(folded)
@@ -175,8 +180,8 @@ export const lowerRecipeViews = Effect.fnUntraced(function* (
       }
     diagnostics.push(...mapped.diagnostics);
     const key = optionMemoKey(recipeId, mapped.options);
-    let fragment = memo.get(key);
-    if (fragment === undefined) {
+    let recipe = memo.get(key);
+    if (recipe === undefined) {
       const decomposer = factory({ redactor: ports.redactor });
       if (decomposer.producer.recipeId !== recipeId)
         return yield* Effect.fail(
@@ -210,12 +215,23 @@ export const lowerRecipeViews = Effect.fnUntraced(function* (
             remediation: `Repair the bundled ${recipeId} decomposer to return an authoring mapping.`,
           }),
         );
-      fragment = sortFragment({ recipe: decomposed.provenance, ...decomposed.fragment });
-      memo.set(key, fragment);
+      recipe = {
+        fragment: sortFragment({ recipe: decomposed.provenance, ...decomposed.fragment }),
+        generated: true,
+      };
+      memo.set(key, recipe);
     }
-    if (mapped.composer !== undefined)
-      fragment = withRecipeServiceComposer(fragment, mapped.composer, composerFacts);
-    prefixes.push({ targetLayer: view.targetLayer, sourceIds: view.sourceIds, fragment });
+    const composer =
+      mapped.composer === undefined
+        ? undefined
+        : withRecipeServiceComposer(recipe.fragment, mapped.composer, composerFacts);
+    if (composer?.diagnostic !== undefined) diagnostics.push(composer.diagnostic);
+    prefixes.push({
+      targetLayer: view.targetLayer,
+      sourceIds: view.sourceIds,
+      fragment: composer?.fragment ?? recipe.fragment,
+      generated: recipe.generated,
+    });
     diagnostics.push(generatedRecipe({ recipeId, occurrence }));
   }
   return { prefixes, diagnostics, decomposeCalls };
@@ -241,7 +257,10 @@ export const recipeLayerOutputs: (
   authored: ReadonlyArray<LoweredServicePrefix> = [],
 ): Effect.fn.Return<RecipeLayerOutputPlan, ConfigTranslateError> {
   let desired: LoweredPrefix["fragment"] = {};
+  let generated = false;
+  let establishedDesired: LoweredPrefix["fragment"] = {};
   let authoredDesired: LoweredPrefix["fragment"] = {};
+  const diagnostics = [...lowered.diagnostics];
   const prefixes: DesiredPrefix[] = [];
   const layers = new Map([
     ...folded.map(({ targetLayer, sourceIds }) => [targetLayer, sourceIds] as const),
@@ -254,21 +273,48 @@ export const recipeLayerOutputs: (
     ([a], [b]) => landofileLayerRank(a) - landofileLayerRank(b),
   )) {
     const known = established.find((item) => item.layer === layer);
-    desired = known
-      ? mergeLandofiles([desired, known.fragment])
-      : (lowered.prefixes.find(({ targetLayer }) => targetLayer === layer)?.fragment ?? desired);
+    const recipe = lowered.prefixes.find(({ targetLayer }) => targetLayer === layer);
+    if (known !== undefined) {
+      establishedDesired = mergeLandofiles([establishedDesired, known.fragment]);
+      desired = mergeLandofiles([desired, known.fragment]);
+      generated = false;
+    } else if (recipe !== undefined) {
+      desired = recipe.fragment;
+      generated = recipe.generated;
+    }
     // A layer with no authored prefix keeps the previous authored services in force,
     // but an established overlay already merged into `desired` must stay on top.
     // A layer that does author services still overrides the recipe fragment.
     const authoredHere = authored.find((prefix) => prefix.targetLayer === layer);
     if (authoredHere !== undefined) authoredDesired = authoredHere.fragment;
-    prefixes.push({
-      layer,
-      sourceIds,
-      desired: mergeLandofiles(
-        authoredHere === undefined ? [authoredDesired, desired] : [desired, authoredDesired],
-      ),
-    });
+    const effective = mergeLandofiles(
+      authoredHere === undefined ? [authoredDesired, desired] : [desired, authoredDesired],
+    );
+    const tooling =
+      known !== undefined
+        ? undefined
+        : reconcileRecipeComposerTooling(effective, {
+            generated: generated ? desired : undefined,
+            established: establishedDesired,
+            authored: authoredDesired,
+          });
+    if (tooling !== undefined && tooling.retained.length > 0) {
+      const legacy = folded.find(({ targetLayer }) => targetLayer === layer)?.merged;
+      const occurrence =
+        occurrencesAt(legacy, ["services", "appserver", "composer_version"]).at(-1) ??
+        occurrencesAt(legacy, ["config", "composer_version"]).at(-1) ??
+        occurrencesAt(legacy, ["config", "composer"]).at(-1);
+      if (occurrence !== undefined)
+        diagnostics.push({
+          kind: "needs-review",
+          sourceId: occurrence.sourceId,
+          keyPath: occurrence.keyPath,
+          ...spanOf(occurrence),
+          message: `Composer is disabled, but conversion kept these tasks from an already converted layer: ${tooling.retained.join(", ")}.`,
+          remediation: "Review those tasks before running them; remove any tasks that still need Composer.",
+        });
+    }
+    prefixes.push({ layer, sourceIds, desired: tooling?.fragment ?? effective });
   }
   const plan = planLayerDeltas(prefixes);
   const replayed = yield* replayDecodedDeltas(prefixes, plan.emitted);
@@ -318,7 +364,7 @@ export const recipeLayerOutputs: (
   }
   return {
     outputs,
-    diagnostics: dedupeDiagnostics([...lowered.diagnostics, ...orderOverrides]),
+    diagnostics: dedupeDiagnostics([...diagnostics, ...orderOverrides]),
     required: [...new Set(outputs.map(({ targetLayer }) => targetLayer))],
   };
 });

@@ -6,7 +6,7 @@ import type {
   RecipeSnapshot,
 } from "@lando/sdk/schema";
 import { resolveCatalogType } from "./catalog.ts";
-import { translateComposerVersion } from "./composer-version.ts";
+import { type RecipeComposerRequest, translateComposerVersion } from "./composer-version.ts";
 import type { Lando3TranslatorPorts, LegacyOccurrence, MergedLegacyValue } from "./contract.ts";
 import { type LegacyPrefixView, authoredAppserver } from "./effective-views.ts";
 import { mergedToPlain, occurrencesAt } from "./legacy-merge.ts";
@@ -86,7 +86,7 @@ interface MappedOptions {
     MappedConfigEntry & { readonly option: string; readonly spec: RecipeOptionType }
   >;
   readonly blocked: boolean;
-  readonly composer: string | false | undefined;
+  readonly composer: RecipeComposerRequest | undefined;
   readonly diagnostics: readonly ConfigTranslateDiagnostic[];
 }
 
@@ -176,14 +176,16 @@ export const mapConfigOptions = (
           : typeof options.php === "string"
             ? options.php
             : undefined;
-      const translated = translateComposerVersion(value, serviceFacts.php?.composer, {
-        phpVersion,
-        key: option === undefined ? "services.appserver.composer.version" : "recipe.options.composer",
-        ...(option === undefined ? {} : { option }),
-      });
-      if (translated.diagnostic !== undefined) diagnostics.push({ ...location, ...translated.diagnostic });
-      if (option === undefined) composer = translated.value;
-      else if (translated.value !== undefined) options.composer = translated.value;
+      if (option === undefined) composer = { value, phpVersion, occurrence };
+      else {
+        const translated = translateComposerVersion(value, serviceFacts.php?.composer, {
+          phpVersion,
+          key: "recipe.options.composer",
+          option,
+        });
+        if (translated.diagnostic !== undefined) diagnostics.push({ ...location, ...translated.diagnostic });
+        if (translated.value !== undefined) options.composer = translated.value;
+      }
     }
   }
   return { options, dropped, invalid, blocked: config?.kind === "tagged", composer, diagnostics };
