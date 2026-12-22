@@ -296,7 +296,7 @@ export const appPull = Effect.fn("AppOperation.pull")(function* (
 ): Effect.fn.Return<SyncResultType, RemoteSyncCommandError, RemoteSyncServices> {
   const { document, entry, resolvePlan } = yield* syncSnapshot(options, target);
   const source = yield* resolveRemoteSource(entry);
-  const env = options.env?.trim() ? options.env : yield* syncEnvironment("pull", entry, source);
+  const env = options.env?.trim() || (yield* syncEnvironment("pull", entry, source));
   const dataset = yield* Effect.serviceOption(Dataset);
   if (dataset._tag === "None") return yield* Effect.fail(missingDataset());
   const kinds = yield* datasetKinds(source.capabilities.datasets, options.only);
@@ -352,7 +352,7 @@ export const appPush = Effect.fn("AppOperation.push")(function* (
       }),
     );
   }
-  const env = options.env?.trim() ? options.env : yield* syncEnvironment("push", entry, source);
+  const env = options.env?.trim() || (yield* syncEnvironment("push", entry, source));
   const dataset = yield* Effect.serviceOption(Dataset);
   if (dataset._tag === "None") return yield* Effect.fail(missingDataset());
   const kinds = yield* datasetKinds(source.capabilities.datasets, options.only);

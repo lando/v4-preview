@@ -119,3 +119,36 @@ test("an installed source id cannot bypass the app's named remotes", async () =>
     await h.cleanup();
   }
 });
+
+test("a padded environment name still needs force when that environment is protected", async () => {
+  const h = await makeExistingPlanHarness({ document });
+  const actions: string[] = [];
+  const vendor = source(environments, actions);
+  const layer = Layer.mergeAll(
+    h.layer,
+    Layer.succeed(RemoteSource, {
+      ...vendor,
+      capabilities: { ...vendor.capabilities, protectedByDefault: ["live"] },
+    }),
+    Layer.succeed(
+      Dataset,
+      Dataset.of({
+        id: "test",
+        kind: "config",
+        capabilities: { capture: true, apply: true },
+        artifactFormat: { endpoint: "stream" },
+        capture: () => Effect.succeed({ _tag: "stream" as const }),
+        apply: () => Effect.succeed({ changed: true }),
+        localStore: () => Effect.succeed(null),
+      }),
+    ),
+  );
+  try {
+    const push = appPush({ cwd: h.root, env: " live ", yes: true });
+    const failure = await Effect.runPromise(push.pipe(Effect.provide(layer), Effect.flip));
+    expect(failure).toMatchObject({ _tag: "RemoteProtectedEnvError", env: "live" });
+    expect(actions).toEqual([]);
+  } finally {
+    await h.cleanup();
+  }
+});
