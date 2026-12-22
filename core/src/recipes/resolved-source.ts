@@ -3,6 +3,7 @@ import { type FlattenRecipeOptions, flattenRecipe } from "./manifest/flatten";
 import { parseRecipeYaml } from "./manifest/parser";
 import type { ResolvedRecipe } from "./source";
 import { resolveRecipeDeclarationPath } from "./source-declaration-path";
+import { validateRecipeSourceObject } from "./source-parse";
 import { recipeTransportEvidence } from "./source-support";
 
 export const resolveRecipeSource = Effect.fn("RecipeSource.resolve")(function* (
@@ -11,10 +12,9 @@ export const resolveRecipeSource = Effect.fn("RecipeSource.resolve")(function* (
 ) {
   const parsed =
     resolved.authoredSource ??
-    (yield* parseRecipeYaml({
-      source: resolved.source,
-      content: resolved.manifestYaml,
-    }));
+    (yield* parseRecipeYaml({ source: resolved.source, content: resolved.manifestYaml }).pipe(
+      Effect.flatMap((value) => validateRecipeSourceObject(resolved.source, value)),
+    ));
   const transport = recipeTransportEvidence(resolved);
   const resolution = yield* flattenRecipe(resolved.source, parsed, {
     ...context,
