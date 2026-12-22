@@ -48,7 +48,7 @@ const acquireRootSources = Effect.fn("Landofile.acquireSources")(function* (
   appRoot: string,
   inputs?: Pick<LandofileEvaluationInputs, "templates">,
   selection?: {
-    readonly layers: readonly PresentLandofileLayer[];
+    readonly layers?: readonly PresentLandofileLayer[];
     readonly contained: boolean;
     readonly replacement?: LandofileReplacement;
   },
@@ -325,6 +325,25 @@ export const evaluateLandofileRootLayers = Effect.fn("Landofile.evaluateLayers")
   );
   return { ...prepared, merged, scope, session: evaluation.session, documents: merged.provenance.documents };
 });
+
+/** Inspect ownership before candidate validation, using the exact bytes held by the editor. */
+export const inspectReplacementSources = Effect.fn("Landofile.inspectReplacementSources")(function* (
+  replacement: LandofileReplacement,
+  inputs: LandofileRuntimeInputs,
+) {
+  const { appRoot } = replacement;
+  const session = yield* createIncludeResolutionSession({ appRoot, ...inputs, readOnly: true });
+  const { rootDocuments, documents, merged, runtime } = yield* evaluateLandofileRootLayers(appRoot, {
+    session,
+    inputs: { ...inputs, readOnly: true },
+    selection: { contained: false, replacement },
+  });
+  return {
+    documents: [...rootDocuments, ...documents.filter((source) => source.include !== undefined)],
+    value: merged.value,
+    complete: !runtime.recorder?.failures.length,
+  };
+}, Effect.scoped);
 
 export const composeLandofileRootLayers = Effect.fn("Landofile.composeLayers")(function* (
   appRoot: string,

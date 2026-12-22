@@ -1,11 +1,12 @@
-import { type SourceDocument, provenanceOf } from "@lando/landofile/provenance";
+import type { SourceDocument } from "@lando/landofile/provenance";
+import { inspectReplacementSources } from "@lando/landofile/service";
 import { RemoteError } from "@lando/sdk/errors";
 import { isLandofileOverride, isPlainRecord } from "@lando/sdk/landofile";
 import { type AppRemoteMutationResult, RemoteConfig, formatValidationIssuePath } from "@lando/sdk/schema";
 import { Effect, Schema } from "effect";
 import { mutateConfig } from "../config-write/mutation.ts";
 import { runSetVerb, runUnsetVerb } from "../config-write/verbs.ts";
-import { validateLandofileReplacement } from "../services/landofile-live.ts";
+import { scopedLandofileRuntimeInputs } from "../services/landofile-live.ts";
 import { appConfigDocument, appConfigStore, mutationRoot } from "./app-config-write.ts";
 
 type RemoteEdit = { readonly name: string; readonly cwd?: string } & (
@@ -55,20 +56,29 @@ export const writeRemote = Effect.fnUntraced(function* (edit: RemoteEdit) {
     Effect.gen(function* () {
       const document = appConfigDocument(root, file, attempt, verb);
       // Attribute ownership to the same bytes the editor will replace, including on a retry.
-      const loaded = yield* validateLandofileReplacement({
-        appRoot: root,
-        targetFile: file,
-        content: yield* document.readText,
-      });
-      const sources = provenanceOf(loaded)?.documents ?? [];
-      const remotes = remoteMap(sources.find((source) => source.file === file)?.document);
+      const { documents: sources, value } = yield* inspectReplacementSources(
+        {
+          appRoot: root,
+          targetFile: file,
+          content: yield* document.readText,
+        },
+        yield* scopedLandofileRuntimeInputs,
+      );
+      const canonical = sources.find((source) => source.file === file)?.document;
+      if (isPlainRecord(canonical) && isLandofileOverride(canonical.remotes))
+        return yield* new RemoteError({
+          remote: name,
+          message: `Cannot edit ${name} under remotes: !override in ${file}.`,
+          remediation: `Edit remotes directly in ${file}. Keep !override on the mapping to hide lower layers.`,
+        });
+      const remotes = remoteMap(canonical);
       const own = remotes !== undefined && Object.hasOwn(remotes, name);
       if (!own) {
         const refusal = otherOwner(sources, name, file);
         if (refusal) return yield* refusal;
       }
       const key = formatValidationIssuePath(["remotes", name]);
-      const receipt = { app: loaded.document.name ?? "app", remote: name, file };
+      const receipt = { app: typeof value.name === "string" ? value.name : "app", remote: name, file };
       switch (edit.verb) {
         case "set":
           yield* runSetVerb({
@@ -81,18 +91,24 @@ export const writeRemote = Effect.fnUntraced(function* (edit: RemoteEdit) {
           return { ...receipt, config: edit.config } satisfies AppRemoteMutationResult;
         case "unset": {
           const authored = own ? remotes[name] : undefined;
-          const config = Schema.is(RemoteConfig)(authored) ? authored : loaded.document.remotes?.[name];
-          if (!own || config === undefined)
+          const config = Schema.is(RemoteConfig)(authored) ? authored : remoteMap(value)?.[name];
+          if (!own || !Schema.is(RemoteConfig)(config))
             return yield* new RemoteError({
               message: `Remote ${name} is not configured in this Landofile.`,
               remote: name,
               remediation: `Add remote ${name} under remotes: in the Landofile, then retry.`,
             });
-          yield* runUnsetVerb({
+          const result = yield* runUnsetVerb({
             ...document,
             key: Object.keys(remotes).length === 1 ? "remotes" : key,
             dryRun: false,
           });
+          if (!result.changed)
+            return yield* new RemoteError({
+              remote: name,
+              message: `Remote ${name} was not removed from ${file}.`,
+              remediation: `Edit \`${key}\` directly in ${file}.`,
+            });
           return { ...receipt, config } satisfies AppRemoteMutationResult;
         }
         default:

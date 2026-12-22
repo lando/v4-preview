@@ -9,9 +9,14 @@ import { PathsService } from "@lando/sdk/services";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect } from "effect";
 import { appRemoteAdd, appRemoteRemove } from "../../src/operations/remote.ts";
+import { captureCommandWarnings } from "../../src/services/command-warnings.ts";
+import * as Events from "../../src/services/event-service.ts";
 import { makeTestStateStore } from "../../src/testing/state-store.ts";
 
-const write = (root: string, mutation: ReturnType<typeof appRemoteAdd>) =>
+const write = <A, E>(
+  root: string,
+  mutation: Effect.Effect<A, E, Effect.Services<ReturnType<typeof appRemoteAdd>>>,
+) =>
   Effect.runPromise(
     mutation.pipe(
       Effect.provideService(PathsService, makeLandoPaths({ userDataRoot: join(root, "state") })),
@@ -19,6 +24,71 @@ const write = (root: string, mutation: ReturnType<typeof appRemoteAdd>) =>
       Effect.provide(makeTestStateStore().layer),
     ),
   );
+
+test.each(["", "  staging:\n    source: test\n"])(
+  "removing a tagged remote cannot unmask lower remotes or silently leave it in place: %j",
+  async (other) => {
+    const cwd = await mkdtemp(join(tmpdir(), "lando-remote-tag-"));
+    const file = join(cwd, ".lando.yml");
+    const text = `name: demo\nremotes: !override\n  dev:\n    source: test\n${other}`;
+    try {
+      await Bun.write(join(cwd, ".lando.base.yml"), "remotes:\n  hidden:\n    source: test\n");
+      await Bun.write(file, text);
+      await expect(write(cwd, appRemoteRemove({ cwd, name: "dev" }))).rejects.toMatchObject({
+        _tag: "RemoteError",
+        remote: "dev",
+        remediation: expect.stringContaining(".lando.yml"),
+      });
+      expect(await Bun.file(file).text()).toBe(text);
+    } finally {
+      await rm(cwd, { recursive: true, force: true });
+    }
+  },
+);
+
+test("remote edits report unrelated errors and check inactive variants only in enabled includes", async () => {
+  const cwd = await mkdtemp(join(tmpdir(), "lando-remote-errors-"));
+  const file = join(cwd, ".lando.yml");
+  const original = `name: demo
+services:
+  web:
+    image: nginx
+    brokenKey: true
+includes:
+  - source: ./off.yml
+    when: false
+  - source: ./on.yml
+`;
+  try {
+    await Bun.write(file, original);
+    await Bun.write(join(cwd, "off.yml"), "remotes:\n  dev:\n    source: other\n");
+    await Bun.write(
+      join(cwd, "on.yml"),
+      "variants:\n  - when: false\n    config:\n      remotes:\n        prod:\n          source: other\n",
+    );
+    const config = { source: "test" };
+    await expect(write(cwd, appRemoteAdd({ cwd, name: "prod", config }))).rejects.toMatchObject({
+      _tag: "RemoteError",
+      remediation: expect.stringContaining("on.yml"),
+    });
+    for (const operation of [
+      appRemoteAdd({ cwd, name: "dev", config }),
+      appRemoteRemove({ cwd, name: "dev" }),
+    ]) {
+      const { warnings, value } = await write(
+        cwd,
+        captureCommandWarnings(operation).pipe(Effect.provide(Events.layerRuntime)),
+      );
+      expect(value).toMatchObject({ app: "demo", remote: "dev", config });
+      expect(warnings).toMatchObject([
+        { code: "LANDO_CONFIG_PREEXISTING_ISSUES", issues: [{ path: ["services", "web", "brokenKey"] }] },
+      ]);
+    }
+    expect(await Bun.file(file).text()).toBe(original);
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+  }
+});
 
 test("remote mutations preserve conditional overlays and refuse a variant-only remote", async () => {
   const cwd = await mkdtemp(join(tmpdir(), "lando-remote-variants-"));
