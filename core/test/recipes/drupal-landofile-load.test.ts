@@ -11,6 +11,7 @@ import { PortablePath, ServiceName } from "@lando/sdk/schema";
 import type { ConfigTranslatorShape } from "@lando/sdk/services";
 import { Effect } from "effect";
 import { bundledRecipe } from "../_support/bundled-recipe.ts";
+import { simpletestBaseUrl } from "../_support/drupal-testing.ts";
 
 const {
   decomposer: drupalDecomposer,
@@ -164,9 +165,9 @@ describe("the decomposed Drupal CMS Landofile on the native load path", () => {
       },
       async (appRoot) => {
         await writeFile(join(appRoot, ".lando.local.yml"), "recipe:\n  options:\n    testing: true\n");
-        const { document } = await Effect.runPromise(
-          loadLandofileLayers(appRoot, join(appRoot, ".lando.yml")),
-        );
+        const loaded = await Effect.runPromise(loadLandofileLayers(appRoot, join(appRoot, ".lando.yml")));
+        const { document } = loaded;
+        expect(await simpletestBaseUrl(loaded)).toBe("http://edge:80");
         const appserverBuild = document.services?.[ServiceName.make("appserver")]?.build as {
           app?: ReadonlyArray<{ run?: string; user?: string }>;
           artifact?: ReadonlyArray<unknown>;
@@ -188,10 +189,18 @@ describe("the decomposed Drupal CMS Landofile on the native load path", () => {
           "selenium/standalone-chromium:",
         );
         expect(document.services?.[ServiceName.make("appserver")]?.environment).toMatchObject({
-          SIMPLETEST_BASE_URL:
-            '{{ eq(recipe.webserver, "nginx") ? "http://edge" : "http://appserver" }}:{{ eq(recipe.webserver, "nginx") ? services.edge.port : service.port }}',
           BROWSERTEST_OUTPUT_DIRECTORY: "/app/docroot/sites/simpletest/browser_output",
         });
+      },
+      true,
+    );
+  });
+  test("connects PHPUnit directly to Apache without an edge", async () => {
+    await withEncodedApp(
+      { ...drupalCmsDefaults, webserver: "apache", testing: true },
+      async (appRoot) => {
+        const loaded = await Effect.runPromise(loadLandofileLayers(appRoot, join(appRoot, ".lando.yml")));
+        expect(await simpletestBaseUrl(loaded)).toBe("http://appserver:80");
       },
       true,
     );

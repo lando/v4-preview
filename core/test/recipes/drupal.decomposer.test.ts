@@ -1,10 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import { createStandaloneRedactor } from "@lando/redaction/service";
-import { fullRecipeMigratability, renderRecipeSnapshot } from "@lando/sdk/recipes";
+import { fullRecipeMigratability } from "@lando/sdk/recipes";
 import type { RecipeDecomposeInput } from "@lando/sdk/schema";
 import { runRecipeDecomposerContractSuite } from "@lando/sdk/test";
 import { Effect, Result, Schema } from "effect";
 import { bundledRecipe, recompiledBundledDigest, selectedFragment } from "../_support/bundled-recipe.ts";
+import { bundledSimpletestBaseUrl } from "../_support/drupal-testing.ts";
+import { expectResolvedSnapshot } from "../_support/recipe-output.ts";
 
 const {
   decomposer: drupalDecomposer,
@@ -32,13 +34,7 @@ const decompose = (options: Readonly<Record<string, unknown>>) =>
     decomposer.decompose({ producer: drupalProducer, options, secrets: {} } as RecipeDecomposeInput),
   );
 
-const liveAuthoringOf = (options: Readonly<Record<string, unknown>>) => {
-  const { recipe: _recipe, ...authoring } = Schema.decodeUnknownSync(
-    Schema.Record(Schema.String, Schema.Unknown),
-  )(decompose(options).fragment);
-  return authoring;
-};
-const authoringOf = (options: Parameters<typeof liveAuthoringOf>[0]) => {
+const authoringOf = (options: Parameters<typeof decompose>[0]) => {
   const { recipe: _recipe, ...authoring } = selectedFragment(decompose(options).fragment);
   return authoring;
 };
@@ -154,12 +150,12 @@ describe("drupal decomposition", () => {
     });
   });
 
-  test("pins the chosen major and enables testing in the generated scaffold", () => {
-    const authoring = authoringOf({ ...alternatives, testing: true }) as {
+  test("pins the chosen major and enables testing in the generated scaffold", async () => {
+    const options = { ...alternatives, testing: true };
+    const authoring = authoringOf(options) as {
       services: {
         appserver: {
           build: { app: ReadonlyArray<{ run: string; user?: string }> };
-          environment: { SIMPLETEST_BASE_URL: string };
         };
         chrome: { type: string };
         edge: { type: string };
@@ -178,24 +174,23 @@ describe("drupal decomposition", () => {
       user: "www-data",
       wrapper: true,
     });
-    expect(authoring.services.appserver.environment.SIMPLETEST_BASE_URL).toBe(
-      '{{ eq(recipe.webserver, "nginx") ? "http://edge" : "http://appserver" }}:{{ eq(recipe.webserver, "nginx") ? services.edge.port : service.port }}',
-    );
+    expect(await bundledSimpletestBaseUrl("drupal", options)).toBe("http://edge:80");
     expect(authoring.services.edge.type).toBe("nginx");
   });
 
-  test("applies the same testing overlay for Drupal 12", () => {
-    const authoring = authoringOf({
+  test("applies the same testing overlay for Drupal 12", async () => {
+    const options = {
       ...defaults,
       drupal: "12",
       php: "8.5",
-      webserver: "nginx",
+      webserver: "apache",
       testing: true,
-    }) as {
+    };
+    const authoring = authoringOf(options) as {
       services: {
         appserver: {
           build: { app: ReadonlyArray<{ run: string }> };
-          environment: { SIMPLETEST_BASE_URL: string; MINK_DRIVER_ARGS_WEBDRIVER: string };
+          environment: { MINK_DRIVER_ARGS_WEBDRIVER: string };
         };
         chrome: { type: string };
       };
@@ -210,9 +205,7 @@ describe("drupal decomposition", () => {
       "-c",
       '{{ path.resolve("/app", recipe.webroot) }}/core',
     ]);
-    expect(authoring.services.appserver.environment.SIMPLETEST_BASE_URL).toBe(
-      '{{ eq(recipe.webserver, "nginx") ? "http://edge" : "http://appserver" }}:{{ eq(recipe.webserver, "nginx") ? services.edge.port : service.port }}',
-    );
+    expect(await bundledSimpletestBaseUrl("drupal", options)).toBe("http://appserver:80");
     expect(authoring.services.appserver.environment.MINK_DRIVER_ARGS_WEBDRIVER).toContain('"w3c":true');
   });
 
@@ -268,11 +261,7 @@ describe("drupal decomposition", () => {
   });
 
   test.each([defaults, alternatives])(
-    "renders the same authoring data from the snapshot when options are %j",
-    (options) => {
-      expect(Result.getOrThrow(renderRecipeSnapshot(drupalSnapshot, options))).toEqual(
-        liveAuthoringOf(options),
-      );
-    },
+    "resolves the snapshot and generated app identically for %j",
+    (options) => expectResolvedSnapshot(drupalSnapshot, options, decompose(options)),
   );
 });

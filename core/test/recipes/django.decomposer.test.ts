@@ -1,11 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import { createStandaloneRedactor } from "@lando/redaction/service";
-import { mergeLandofiles } from "@lando/sdk/landofile";
-import { fullRecipeMigratability, renderRecipeSnapshot } from "@lando/sdk/recipes";
+import { fullRecipeMigratability } from "@lando/sdk/recipes";
 import type { RecipeDecomposeInput, RecipeOptionValue } from "@lando/sdk/schema";
 import { runRecipeDecomposerContractSuite } from "@lando/sdk/test";
 import { Effect, Result, Schema } from "effect";
 import { bundledRecipe, recompiledBundledDigest, selectedFragment } from "../_support/bundled-recipe.ts";
+import { expectResolvedSnapshot, loadWithLocalRecipe } from "../_support/recipe-output.ts";
 
 const {
   decomposer: djangoDecomposer,
@@ -24,30 +24,44 @@ const decomposer = djangoDecomposer({ redactor: createStandaloneRedactor("secret
 const decompose = (options: Readonly<Record<string, RecipeOptionValue>>) =>
   Effect.runSync(decomposer.decompose({ producer: djangoProducer, options, secrets: {} }));
 
-const liveAuthoringOf = (options: Readonly<Record<string, RecipeOptionValue>>) => {
-  const { recipe: _recipe, ...authoring } = Schema.decodeUnknownSync(
-    Schema.Record(Schema.String, Schema.Unknown),
-  )(decompose(options).fragment);
-  return authoring;
-};
-const authoringOf = (options: Parameters<typeof liveAuthoringOf>[0]) => {
+const authoringOf = (options: Parameters<typeof decompose>[0]) => {
   const { recipe: _recipe, ...authoring } = selectedFragment(decompose(options).fragment);
   return authoring;
 };
 
 describe("django decomposition", () => {
-  test("preserves authored settings on web and worker when a local layer overrides the scaffold", () => {
-    // Given a worker-enabled scaffold and distinct settings modules.
-    const local = {
+  test("preserves authored settings on web and worker when a local layer overrides the scaffold", async () => {
+    const merged = await loadWithLocalRecipe(
+      "django",
+      { ...withWorker, database: "sqlite" },
+      `services:
+  web:
+    environment:
+      DJANGO_SETTINGS_MODULE: project.web_settings
+      DATABASE_URL: sqlite:////app/web.sqlite3
+  worker:
+    environment:
+      DJANGO_SETTINGS_MODULE: project.worker_settings
+      DATABASE_URL: sqlite:////app/worker.sqlite3
+`,
+    );
+    expect(merged).toMatchObject({
       services: {
-        web: { environment: { DJANGO_SETTINGS_MODULE: "project.web_settings" } },
-        worker: { environment: { DJANGO_SETTINGS_MODULE: "project.worker_settings" } },
+        web: {
+          environment: {
+            DJANGO_SETTINGS_MODULE: "project.web_settings",
+            DATABASE_URL: "sqlite:////app/web.sqlite3",
+          },
+        },
+        worker: {
+          type: "python:3.12",
+          environment: {
+            DJANGO_SETTINGS_MODULE: "project.worker_settings",
+            DATABASE_URL: "sqlite:////app/worker.sqlite3",
+          },
+        },
       },
-    };
-    // When the local Landofile layer is applied.
-    const merged = mergeLandofiles([authoringOf(withWorker), local]);
-    // Then both services keep the authored module, not the recipe default.
-    expect(merged).toMatchObject(local);
+    });
   });
 
   test("satisfies the provider-free decomposer contract for valid and invalid inputs", async () => {
@@ -185,11 +199,7 @@ describe("django decomposition", () => {
   });
 
   test.each([defaults, withWorker, { database: "sqlite" }, { database: "sqlite", celery: true }])(
-    "renders the same authoring data from the snapshot when options are %j",
-    (options) => {
-      expect(Result.getOrThrow(renderRecipeSnapshot(djangoSnapshot, options))).toEqual(
-        liveAuthoringOf(options),
-      );
-    },
+    "resolves the snapshot and generated app identically for %j",
+    (options) => expectResolvedSnapshot(djangoSnapshot, options, decompose(options)),
   );
 });

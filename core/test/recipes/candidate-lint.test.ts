@@ -34,9 +34,9 @@ const recipe = async (id: string, body: string, files: Record<string, string> = 
 const web = (extra: string) =>
   `config:\n  runtime: 4\n  services:\n    web:\n      type: lando\n      image: busybox:1.37\n      command: sleep infinity\n${extra}`;
 
-const validate = (path: string, cwd: string) =>
+const validate = (path: string, cwd: string, consent = recipeTsConsent.refuse("caller-not-authorized")) =>
   Effect.runPromise(
-    recipesValidate(path, { cwd, recipeTsConsent: recipeTsConsent.refuse("caller-not-authorized") }).pipe(
+    recipesValidate(path, { cwd, recipeTsConsent: consent }).pipe(
       Effect.provideService(RuntimeCwd, cwd),
       Effect.provideService(
         PathsService,
@@ -181,6 +181,32 @@ test.each([
     lint: { status: "partial", result: { file: join(destination, ".lando.yml") } },
   });
   expect(await readdir(root)).toEqual(["absent"]);
+});
+
+test("a materialized override keeps the generated file location when its source value differs", async () => {
+  const path = join(root, "materialized");
+  await mkdir(path);
+  await writeFile(
+    join(path, "recipe.ts"),
+    `import { override } from "@lando/sdk/landofile";
+    export default {
+      id: "materialized", title: "Materialized", description: "Fixture", version: "1.0.0",
+      config: { runtime: 4, services: { web: { type: "lando", image: "alpine:3.21" } } },
+      variants: [{ when: "{{ true }}", config: { services: {
+        web: override({ type: "lando", image: "busybox:1.37", command: "sleep infinity", webroot: "public" })
+      } } }]
+    };`,
+  );
+  const destination = join(root, "app");
+  const result = await validate(path, destination, recipeTsConsent.granted);
+  if (result.lint.status === "not-checked") throw new Error("Expected a linted candidate");
+  expect(result.lint.result.violations.find(({ path }) => path.at(-1) === "webroot")).toMatchObject({
+    source: {
+      file: join(destination, ".lando.yml"),
+      layer: "canonical",
+      path: ["variants", 0, "config", "services", "web", "webroot"],
+    },
+  });
 });
 
 test("a defaulted optional condition attributes the unchanged value to the parent", async () => {

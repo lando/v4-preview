@@ -3,8 +3,11 @@ import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { plugin } from "@lando/lando4";
+import { loadLandofileLayers } from "@lando/landofile/service";
 import { Effect } from "effect";
 import { prepareRecipeInit } from "../../src/recipes/prepared-init.ts";
+import { ownerOnlyFileAccess } from "../_support/private-file-access.ts";
+import { runRecipeInitPipeline } from "../_support/recipe-pipeline.ts";
 import { compileTestSource, testSource } from "./fixtures/prepared-source.ts";
 
 test.each(["false", false])(
@@ -42,6 +45,17 @@ test.each(["false", false])(
       const selected = typeof value === "string" ? "string" : "boolean";
       expect(prepared.source).toMatchObject({ "x-selected": selected });
       expect(prepared.messages).toEqual([selected]);
+      await Effect.runPromise(
+        runRecipeInitPipeline({
+          prepared,
+          journalRoot: () => join(root, "journals"),
+          privateFileAccess: ownerOnlyFileAccess,
+        }),
+      );
+      const { document } = await Effect.runPromise(
+        loadLandofileLayers(prepared.appRoot, join(prepared.appRoot, ".lando.yml")),
+      );
+      expect(document).toMatchObject({ recipe: { options: { value } }, "x-selected": selected });
     } finally {
       await rm(root, { recursive: true, force: true });
     }

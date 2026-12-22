@@ -1,11 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import { createStandaloneRedactor } from "@lando/redaction/service";
-import { fullRecipeMigratability, renderRecipeSnapshot } from "@lando/sdk/recipes";
+import { fullRecipeMigratability } from "@lando/sdk/recipes";
 import type { RecipeDecomposeInput } from "@lando/sdk/schema";
 import { runRecipeDecomposerContractSuite } from "@lando/sdk/test";
 import { Effect, Result, Schema } from "effect";
 import { MEAN_PACKAGE_JSON_TEMPLATE, MEAN_SERVER_JS } from "../../src/recipes/builtin/mean/scaffold.ts";
 import { bundledRecipe, recompiledBundledDigest, selectedFragment } from "../_support/bundled-recipe.ts";
+import { expectResolvedSnapshot } from "../_support/recipe-output.ts";
 
 const {
   decomposer: meanDecomposer,
@@ -25,11 +26,8 @@ const validInput: RecipeDecomposeInput = { producer: meanProducer, options: defa
 const decomposer = meanDecomposer({ redactor: createStandaloneRedactor("secrets") });
 const decompose = (options: RecipeDecomposeInput["options"]) =>
   Effect.runSync(decomposer.decompose({ producer: meanProducer, options, secrets: {} }));
-const liveAuthoringOf = (options: RecipeDecomposeInput["options"]) => {
-  const { recipe: _recipe, ...authoring } = decompose(options).fragment;
-  return authoring;
-};
-const authoringOf = (options: Parameters<typeof liveAuthoringOf>[0]) => {
+
+const authoringOf = (options: Parameters<typeof decompose>[0]) => {
   const { recipe: _recipe, ...authoring } = selectedFragment(decompose(options).fragment);
   return authoring;
 };
@@ -137,12 +135,8 @@ describe("mean decomposition", () => {
   });
 
   test.each([defaults, { node: "22", redis: false }, { node: "lts", redis: true }])(
-    "renders the same authoring data from the snapshot when options are %j",
-    (options) => {
-      expect(Result.getOrThrow(renderRecipeSnapshot(meanSnapshot, options))).toEqual(
-        liveAuthoringOf(options),
-      );
-    },
+    "resolves the snapshot and generated app identically for %j",
+    (options) => expectResolvedSnapshot(meanSnapshot, options, decompose(options)),
   );
 
   test("preserves neutral scaffold bytes when rendering the probe app", async () => {

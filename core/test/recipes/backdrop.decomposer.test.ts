@@ -3,10 +3,11 @@ import { createStandaloneRedactor } from "@lando/redaction/service";
 import { fullRecipeMigratability, renderRecipeSnapshot } from "@lando/sdk/recipes";
 import type { RecipeDecomposeInput } from "@lando/sdk/schema";
 import { runRecipeDecomposerContractSuite } from "@lando/sdk/test";
-import { Effect, Result, Schema } from "effect";
+import { Effect, Result } from "effect";
 import { backdropSettings } from "../../src/recipes/builtin/backdrop/settings.ts";
 import { createProjectTool } from "../../src/recipes/builtin/source-php.ts";
 import { bundledRecipe, recompiledBundledDigest, selectedFragment } from "../_support/bundled-recipe.ts";
+import { expectResolvedSnapshot } from "../_support/recipe-output.ts";
 
 const {
   decomposer: backdropDecomposer,
@@ -29,13 +30,7 @@ const decompose = (options: Readonly<Record<string, unknown>>) =>
     decomposer.decompose({ producer: backdropProducer, options, secrets: {} } as RecipeDecomposeInput),
   );
 
-const liveAuthoringOf = (options: Readonly<Record<string, unknown>>) => {
-  const { recipe: _recipe, ...authoring } = Schema.decodeUnknownSync(
-    Schema.Record(Schema.String, Schema.Unknown),
-  )(decompose(options).fragment);
-  return authoring;
-};
-const authoringOf = (options: Parameters<typeof liveAuthoringOf>[0]) => {
+const authoringOf = (options: Parameters<typeof decompose>[0]) => {
   const { recipe: _recipe, ...authoring } = selectedFragment(decompose(options).fragment);
   return authoring;
 };
@@ -153,11 +148,7 @@ describe("backdrop decomposition", () => {
   });
 
   test.each([defaults, alternatives, composerDisabled])(
-    "renders the same authoring data from the snapshot when options are %j",
-    (options) => {
-      expect(Result.getOrThrow(renderRecipeSnapshot(backdropSnapshot, options))).toEqual(
-        liveAuthoringOf(options),
-      );
-    },
+    "resolves the snapshot and generated app identically for %j",
+    (options) => expectResolvedSnapshot(backdropSnapshot, options, decompose(options)),
   );
 });
