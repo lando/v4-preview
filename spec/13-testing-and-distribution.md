@@ -88,7 +88,7 @@ All tests run under `bun test` unless a gate names another tool.
 | Machine-output conformance | Every non-interactive canonical command emits schema-valid envelopes or streams with correct ids, status, and redaction. |
 | Agent command completion | Prove one-time completion policy resolution across CLI, lifecycle, and MCP; nonzero process failure with retained typed result/diagnostics; successful negative reports with format-independent exit codes; bounded final output with and without progress tokens; stream owner finalization; and quiet-read cancellation through real local transport and the relocated compiled CLI against an explicitly selected live provider. |
 | Scenario | Public library APIs and in-process CLI commands run end-to-end against `TestRuntimeProvider` without real container, network, or host mutation. |
-| Recipe | Every canonical recipe scaffolds with defaults and representative branches into schema-valid output. |
+| Recipe | For every bundled recipe, load the default scaffold with each combination of variant selectors edited in `recipe.options`. The result MUST be schema-valid and equal both fresh init with those answers and the ordered merge of the matching source layers (§8.8.10). Cover inherited collisions separately (§8.8.15). |
 | Executable guides | §19 MDX generates source-mapped scenario tests and visibility-separated transcripts for every applicable variant. |
 | Deprecation | Every notice records use, publishes `deprecation-used`, warns once, appears in doctor, and obeys `removeIn`. |
 | Perf budget | Compiled-artifact tests enforce §2.1 end-to-end, first-paint, hot-path, concurrency, and runtime-reuse budgets, plus the TTY renderer process-exit overhead gate in §13.6. |

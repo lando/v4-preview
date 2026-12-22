@@ -47,7 +47,7 @@ The implementation must satisfy every item below; binary-shipping criteria remai
 - Tooling defaults to `app:` and may request `topLevelAlias`; plugin namespaces must match id prefixes; all alias collisions fail with remediation.
 - Config translators detect external sources, preview fragments, and write only after validation. `app:cache:refresh` rebuilds app plan, tooling graph, and command index without starting services; dispatch and help run the same rebuild automatically whenever the index is not fresh, except for a token that resolves to a built-in, which never rebuilds (§8.7).
 - `lando app config` edits the user Landofile with schema validation; `lando config` edits `<userConfRoot>/config.yml` with schema validation.
-- `lando apps:init --recipe <id>` is deterministic between interactive defaults and `--no-interactive --answers`; every canonical `recipes/` scaffold validates.
+- `lando apps:init --recipe <id>` is deterministic between interactive defaults and `--no-interactive --answers`; every canonical scaffold validates. For every bundled recipe, editing persisted options and starting or restarting yields the configuration of a fresh init with those answers (§8.8.10).
 - `includes:` supports local, git, and npm fragments, precedence merge, and `.lando.lock.yml` refs/checksums; warm `app:includes:verify` is offline.
 - The canonical service catalog covers PHP, Node, Python, Ruby, Go, nginx, apache, MariaDB, MySQL, PostgreSQL, Redis, Memcached, Valkey, Solr, Elasticsearch, OpenSearch, Meilisearch, Mailpit, Mailhog, RabbitMQ, MinIO, LocalStack, static, and `compose` passthrough. Every catalog Node type (`node` and each explicit version) with a supported Yarn or pnpm declaration selects the exact manager from `packageManager` or `devEngines.packageManager`. Only an image build miss acquires its verified npm source on the host. A warm source cache supports an offline build, and the resulting manager runs offline for any service user. An explicit type's Node version stays in control; a different image or replacement Compose build owns its toolchain. Catalog-owned Node services share npm and pnpm downloads across apps through one cache volume unless `packageCache: false`. Database credentials are authored only under `creds`, with every member optional; database services, Redis, and phpMyAdmin claim the members they read, while every other type rejects `creds`.
 - `app:info` supports service/path filtering, deep, JSON, and table output; `apps:list --all` works outside apps; `app:logs --service` streams one service; restart, stop, and poweroff scopes differ correctly; service-less apps do not crash service-independent commands.
@@ -148,8 +148,8 @@ OCLIF was originally selected for its mature plugin manifest, lazy-loading, inst
 - **Plan cache** — On-disk schema-encoded `AppPlan` for hot paths.
 - **Port** — Service tag and interface on which core depends.
 - **Provider** — `RuntimeProvider` implementation realizing app plans.
-- **Recipe** — Init-time source of a Landofile and its support files, with questions. It runs nothing at init and is not a runtime abstraction; the emitted Landofile can declare service commands and tooling (§8.8).
-- **Recipe suite** — Tests every canonical recipe with default and varied answers.
+- **Recipe** — Source of a Landofile and its support files, with questions. The generated Landofile reads persisted answers and selects overlays without executing the recipe (§8.8).
+- **Recipe suite** — Tests bundled scaffolds, including equivalence between edited options and fresh init (§13.1).
 - **Renderer** — Plugin rendering progress, tables, and messages.
 - **Route** — Host-facing HTTP/TLS mapping to endpoints.
 - **Route filter** — Provider-neutral request/response transformation.
