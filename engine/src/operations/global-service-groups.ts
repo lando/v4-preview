@@ -1,15 +1,21 @@
 import { causeRemediation } from "@lando/sdk/command-result";
+import { canonicalJson } from "@lando/sdk/digest";
 import { GlobalAppError } from "@lando/sdk/errors";
-import type {
-  AppPlan,
-  AppPlanBase,
-  ServiceContainerChange,
-  ServiceName,
+import {
+  type AppPlan,
+  type AppPlanBase,
+  type ServiceContainerChange,
+  type ServiceName,
   ServicePlan,
-  StartedServiceArtifact,
+  type StartedServiceArtifact,
 } from "@lando/sdk/schema";
-import { type ApplyOptions, type BuiltPlan, EnvironmentValueResolver } from "@lando/sdk/services";
-import { Effect, Result } from "effect";
+import {
+  type ApplyOptions,
+  type BuiltPlan,
+  EnvironmentValueResolver,
+  RuntimeProviderRegistry,
+} from "@lando/sdk/services";
+import { Effect, Result, Schema } from "effect";
 import { applyActivation } from "../lifecycle/activation-apply.ts";
 import { settleOrdinaryFailure } from "../lifecycle/failure-compensation.ts";
 import { prepareServiceCertificates } from "../lifecycle/service-certificates.ts";
@@ -19,6 +25,7 @@ import {
   type PreparedDebuggerOverlay,
   prepareDebuggerOverlay,
   projectDebuggerOverlay,
+  stripStartOverlays,
 } from "../subsystems/start-overlay-registry.ts";
 import { withGlobalConsumerReservation } from "./global-consumer-lease.ts";
 import {
@@ -56,6 +63,26 @@ export const serviceGroups = (
   }
   return groups;
 };
+
+const encodeServices = Schema.encodeEffect(Schema.Record(Schema.String, ServicePlan));
+
+/**
+ * Whether the provider's record holds what this group was about to record for each of its services.
+ * Start overlays never reach a record, so neither side is compared with them.
+ */
+const recordHoldsGroup = Effect.fn("GlobalServices.recordHoldsGroup")(function* (
+  candidate: AppPlanBase,
+  names: ReadonlySet<string>,
+) {
+  const saved = yield* (yield* RuntimeProviderRegistry).readAppliedPlanStrict(candidate);
+  const encodeGroup = (plan: AppPlanBase) =>
+    encodeServices(
+      Object.fromEntries(
+        Object.entries(stripStartOverlays(plan).services).filter(([name]) => names.has(name)),
+      ),
+    ).pipe(Effect.map(canonicalJson));
+  return saved !== undefined && (yield* encodeGroup(saved)) === (yield* encodeGroup(candidate));
+});
 
 export const applyGlobalServiceGroups = Effect.fn("GlobalServices.applyGroups")(function* <
   E,
@@ -132,6 +159,10 @@ export const applyGlobalServiceGroups = Effect.fn("GlobalServices.applyGroups")(
                     apply.recordedDisabledIds ?? [],
                     new Set(removalIds),
                   );
+            const advance = () => {
+              recordedPlan = candidateRecordedPlan;
+              appliedServices = candidateServices;
+            };
             const runtimePlan = projectDebuggerOverlay(builtPlan, preparedOverlays);
             const applied = yield* withGlobalConsumerReservation(
               builtPlan,
@@ -156,12 +187,20 @@ export const applyGlobalServiceGroups = Effect.fn("GlobalServices.applyGroups")(
                 }),
               }),
               [...(apply.exclusive ?? []).filter((id) => names.has(id)), ...removalIds],
+            ).pipe(
+              // A provider saves its record before the last steps that can fail, and the next group
+              // must not write older metadata over it. An unreadable record fails that group's apply.
+              Effect.tapError(() =>
+                Effect.gen(function* () {
+                  if (apply.recordedPlan === undefined) return;
+                  if (yield* recordHoldsGroup(candidateRecordedPlan, names)) advance();
+                }).pipe(Effect.ignore),
+              ),
             );
             for (const [name, change] of Object.entries(applied.services ?? {})) changes.set(name, change);
             credentials.push(...(applied.credentialChanges ?? []));
             for (const name of applied.credentialUnready ?? []) credentialUnready.add(name);
-            recordedPlan = candidateRecordedPlan;
-            appliedServices = candidateServices;
+            advance();
           }),
         );
         return { names, result };

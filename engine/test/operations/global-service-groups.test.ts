@@ -2,6 +2,7 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { mergeAppliedPlan } from "@lando/container-runtime/plan";
 import { makeLandoPaths } from "@lando/paths";
 import { mergeFailure } from "@lando/sdk/command-result";
 import { GlobalAppError, ServiceStartError } from "@lando/sdk/errors";
@@ -26,9 +27,15 @@ import {
   EnvironmentValueResolver,
   GlobalAppService,
   PathsService,
+  RuntimeProviderRegistry,
   type RuntimeProviderShape,
 } from "@lando/sdk/services";
-import { TestRuntimeProvider, makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import {
+  TestRuntimeProvider,
+  makeAppPlanFixture,
+  makeServicePlanFixture,
+  makeTestRuntimeProviderRegistry,
+} from "@lando/sdk/test";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Cause, DateTime, Effect, Exit, Layer, Schema } from "effect";
 import { withGlobalMutation } from "../../src/global-app/placement.ts";
@@ -44,6 +51,7 @@ import { prepareProvider } from "../../src/providers/prepared.ts";
 import { CommandWarnings, makeCommandWarnings } from "../../src/services/command-warnings.ts";
 import * as EventServiceLayer from "../../src/services/event-service.ts";
 import * as BunFileSystem from "../../src/services/file-system.ts";
+import { stripStartOverlays } from "../../src/subsystems/start-overlay-registry.ts";
 import { makeTestStateStore } from "../../src/testing/state-store.ts";
 import { testEnvironmentResolverLayer } from "../environment-values.ts";
 
@@ -95,13 +103,14 @@ const applyGlobalServiceGroups = <E, R, AdmissionE = never, AdmissionR = never>(
     readonly provider: RuntimeProviderShape;
   },
   build: Parameters<typeof applyGlobalServiceGroupsEffect<E, R, AdmissionE, AdmissionR>>[2],
+  registry = makeTestRuntimeProviderRegistry(),
 ) =>
   withGlobalMutation(
     Effect.gen(function* () {
       const provider = yield* prepareProvider(apply.provider);
       return yield* applyGlobalServiceGroupsEffect(plan, { ...apply, provider }, build);
     }),
-  ).pipe(Effect.provide(leaseLayer));
+  ).pipe(Effect.provideService(RuntimeProviderRegistry, registry), Effect.provide(leaseLayer));
 
 const globalPlan: AppPlan = makeAppPlanFixture({
   id: AppId.make("global"),
@@ -353,6 +362,73 @@ describe("global service groups", () => {
     expect(outcome.services.map((service) => String(service.name))).toEqual(["working", "later"]);
     expect(outcome.failures).toEqual([{ names: [ServiceName.make("broken")], error }]);
   });
+  // `complete` is what a rebuild asks for; a selected start merges into the record instead.
+  test.each([
+    { complete: true, savedFirst: true, first: "built:first" },
+    { complete: true, savedFirst: false, first: "old:first" },
+    { complete: false, savedFirst: true, first: "built:first" },
+    { complete: false, savedFirst: false, first: "old:first" },
+  ])(
+    "#2312 a later group keeps what a failed group recorded (complete $complete, saved $savedFirst)",
+    async ({ complete, savedFirst, first }) => {
+      const recorded = planWith(
+        [service("first"), service("second")].map((entry) => ({
+          ...entry,
+          artifact: { kind: "ref", ref: `old:${entry.name}` },
+        })),
+      );
+      // A provider never saves this agent socket, so its record is not byte-equal to what it was given.
+      const agent = {
+        ...service("first"),
+        environment: { SSH_AUTH_SOCK: "/run/lando/ssh-agent/agent.sock" },
+      };
+      const plan = planWith([agent, service("second")]);
+      let saved: AppliedAppPlan | undefined = appliedPlanRecord(recorded);
+      let reads = 0;
+      const provider: RuntimeProviderShape = {
+        ...TestRuntimeProvider,
+        apply: (group, options) =>
+          Effect.gen(function* () {
+            const failing = Object.hasOwn(group.services, "first");
+            if (!failing || savedFirst)
+              saved = appliedPlanRecord(
+                stripStartOverlays(mergeAppliedPlan(saved, options.recordedPlan ?? group, { complete })),
+              );
+            if (failing) return yield* Effect.fail(failure("first"));
+            return { changed: true };
+          }),
+      };
+
+      const outcome = await Effect.runPromise(
+        applyGlobalServiceGroups(
+          plan,
+          {
+            provider,
+            services: Object.values(plan.services),
+            recordedPlan: recorded,
+            options: { reconcile: complete, complete },
+          },
+          build,
+          makeTestRuntimeProviderRegistry({
+            readAppliedPlanStrict: () =>
+              Effect.sync(() => {
+                reads += 1;
+                return saved;
+              }),
+          }),
+        ),
+      );
+
+      expect(outcome.failures.map(({ names }) => names)).toEqual([["first"]]);
+      expect(outcome.services.map(({ name }) => String(name))).toEqual(["second"]);
+      expect(saved?.services).toMatchObject({
+        first: { artifact: { ref: first } },
+        second: { artifact: { ref: "built:second" } },
+      });
+      expect(reads).toBe(1);
+    },
+  );
+
   test("an empty selection leaves the plan unchanged without building or applying", async () => {
     // Given a plan with no selected services and callbacks that must not run.
     const plan = planWith([service("unselected")]);
@@ -865,7 +941,10 @@ test("each global group reserves its selected IDs inside provider apply while sh
           options: { reconcile: false },
         },
         build,
-      ).pipe(Effect.provideService(EnvironmentValueResolver, resolver)),
+      ).pipe(
+        Effect.provideService(EnvironmentValueResolver, resolver),
+        Effect.provideService(RuntimeProviderRegistry, makeTestRuntimeProviderRegistry()),
+      ),
     ).pipe(Effect.provide(leaseLayer)),
   );
   expect(sessions).toBe(1);
