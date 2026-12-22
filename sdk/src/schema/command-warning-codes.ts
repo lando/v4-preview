@@ -578,6 +578,12 @@ export const COMMAND_WARNING_CODES = {
     context: { file: "Landofile containing the option.", option: "Recipe option name." },
     owner: "@lando/engine",
   },
+  LANDO_RECIPE_OPTION_UNUSED: {
+    summary: "An edited recipe option has no references in the loaded Landofile.",
+    remediation: "Edit the generated configuration directly.",
+    context: { option: "Recipe option name." },
+    owner: "@lando/engine",
+  },
   LANDO_RECIPE_SOURCE_STALE: {
     summary:
       "Lando could not refresh a git recipe or `extends:` parent on a branch or tag and used the commit it cached earlier.",

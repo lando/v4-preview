@@ -1,10 +1,11 @@
 import { isDeepStrictEqual } from "node:util";
 import { getAtPath, setAtPath, unsetAtPath } from "@lando/engine/config-write/dot-path";
+import { dotPath } from "@lando/engine/landofile/recipe-sites";
 import { parseLandofileValueEither } from "@lando/sdk/expressions";
 import { inertLandofilePath, isPlainRecord } from "@lando/sdk/landofile";
 import type { RecipeMigrationHunk } from "@lando/sdk/schema";
 import { Result } from "effect";
-import { applyServiceMap, dotPath } from "./app-config-recipe-analysis.ts";
+import { applyServiceMap } from "./app-config-recipe-analysis.ts";
 
 /** Compare complete authoring expressions, not a matching substring. */
 export const matchesGenerated = (current: unknown, generated: unknown): boolean => {

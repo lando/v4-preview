@@ -30,7 +30,7 @@ import {
 } from "../services/landofile-live.ts";
 import { withAppMutationLock } from "./app-mutation-lock.ts";
 import { canonicalAppRoot } from "./app-root-identity.ts";
-import { checkRecipeOptionEdit } from "./recipe-options.ts";
+import { checkRecipeOptionEdit, warnUnusedRecipeOption } from "./recipe-options.ts";
 
 export interface AppConfigWriteOptions {
   readonly key?: string;
@@ -87,9 +87,15 @@ export const appConfigDocument = <ERead, EWrite, RRead>(
   file: string,
   attempt: ConfigWriteAttempt<ERead, EWrite, RRead>,
   verb: AppConfigVerb,
+  editedKey?: string,
 ) => {
   const validateText = (content: string) =>
     validateLandofileReplacement({ appRoot, targetFile: file, content }).pipe(
+      Effect.tap((landofile) =>
+        editedKey !== undefined && content !== attempt.text
+          ? warnUnusedRecipeOption(landofile, editedKey, file)
+          : Effect.void,
+      ),
       Effect.map((): Result.Result<undefined, readonly ValidationIssue[]> => Result.succeed(undefined)),
       Effect.catchTag("LandofileWriteValidationError", (error) => Effect.succeed(Result.fail(error.issues))),
     );
@@ -125,7 +131,7 @@ export const appConfigSet = Effect.fn("AppConfig.set")(function* (options: AppCo
         type,
       );
       return yield* runSetVerb({
-        ...appConfigDocument(root, store.file, attempt, "set"),
+        ...appConfigDocument(root, store.file, attempt, "set", dryRun ? undefined : key),
         checkedValue,
         selectTarget: variantTarget,
         key,
@@ -157,7 +163,7 @@ export const appConfigUnset = Effect.fn("AppConfig.unset")(function* (options: A
   const dryRun = options.dryRun === true;
   const outcome = yield* mutateConfig(store, { verb: "unset", dryRun }, (attempt) =>
     runUnsetVerb({
-      ...appConfigDocument(root, store.file, attempt, "unset"),
+      ...appConfigDocument(root, store.file, attempt, "unset", dryRun ? undefined : key),
       selectTarget: variantTarget,
       key,
       dryRun,

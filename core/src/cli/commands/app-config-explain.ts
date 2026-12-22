@@ -1,6 +1,7 @@
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { getAtPath } from "@lando/engine/config-write/dot-path";
+import { collectRecipeSites } from "@lando/engine/landofile/recipe-sites";
 import { parseLandofile } from "@lando/landofile/parser";
 import { type LandofileNotFoundError, LandofileParseError } from "@lando/sdk/errors";
 import { parseLandofileValueEither } from "@lando/sdk/expressions";
@@ -19,7 +20,6 @@ import {
   CANONICAL_LANDOFILE,
   PROGRAMMATIC_LANDOFILE,
   applyServiceMap,
-  collectRecipeSites,
   discoverRecipeAnalysisRoot,
   generatedServiceNames,
   provenanceWithoutServiceMap,
@@ -172,7 +172,7 @@ const compareAgainstSnapshot = (
   }
 
   const takenOver = new Map<string, ExplainTakenOverSite[]>();
-  for (const site of collectRecipeSites(rendered.success, filePath)) {
+  for (const site of collectRecipeSites(rendered.success, filePath).sites) {
     const path = applyServiceMap(site.path, serviceMap);
     const current = getAtPath(document, path);
     if (typeof current === "string") {
@@ -315,7 +315,7 @@ export const appConfigExplain = Effect.fn("AppConfigExplain.explain")(function* 
   const document = (typeof parsed === "object" && parsed !== null ? parsed : {}) as Record<string, unknown>;
 
   const { recipe: recipeField, ...authoring } = document;
-  const currentSites = collectRecipeSites(authoring, landofilePath);
+  const { sites: currentSites } = collectRecipeSites(authoring, landofilePath);
   const read = readProvenance(recipeField);
 
   const includes = document.includes !== undefined;

@@ -6,6 +6,106 @@ import type { GuideCase } from "../../../scripts/guides/guide-case.ts";
 
 export const cases: readonly GuideCase[] = [
   {
+    id: "unused-converted-option",
+    reason: "Only an actual edit to an unreferenced option earns a warning.",
+    tags: ["recipes"],
+    layer: "scenario",
+    run: (context) =>
+      Effect.gen(function* () {
+        yield* Effect.promise(() =>
+          writeFile(
+            join(context.testDir, ".lando.yml"),
+            "name: converted\nrecipe: drupal11\nconfig:\n  via: nginx\n",
+          ),
+        );
+        const convert = yield* context.runCli("lando app:config:translate --from lando3 --write");
+        expect(convert.exitCode, convert.stderr).toBe(0);
+        for (const [edit, warn] of [
+          ["set recipe.options.database postgres:18", false],
+          ["set recipe.options.webserver apache --dry-run", false],
+          ["set recipe.options.webserver apache", true],
+          ["set recipe.options.webserver apache", false],
+          ["unset recipe.options.webserver", true],
+          ["unset recipe.options.webserver", false],
+        ] as const) {
+          const command = yield* context.runCli(`lando app:config:${edit} --format=json`);
+          expect(command.exitCode, command.stdout).toBe(0);
+          const { warnings } = JSON.parse(command.stdout);
+          expect(warnings, edit).toEqual(
+            warn
+              ? [
+                  expect.objectContaining({
+                    code: "LANDO_RECIPE_OPTION_UNUSED",
+                    context: { option: "webserver" },
+                  }),
+                ]
+              : [],
+          );
+        }
+      }),
+  },
+  {
+    id: "authored-option-references",
+    reason: "A read in any authored source counts, including inactive and indirect reads.",
+    tags: ["recipes"],
+    layer: "scenario",
+    run: (context) =>
+      Effect.gen(function* () {
+        const file = join(context.testDir, ".lando.yml");
+        const initial = `name: external
+recipe:
+  id: external
+  version: 1.0.0
+  producer:
+    sourceKind: local
+    packageName: example
+    recipeId: external
+    manifestVersion: 1.0.0
+    contentDigest: sha256:${"0".repeat(64)}
+  options:
+    theme: light
+    other: blue
+services:
+  web:
+    image: alpine
+`;
+        const task = 'tooling:\n  show:\n    service: web\n    cmd: "echo {{ recipe.theme }}"\n';
+        const inactive =
+          'variants:\n  - when: false\n    config:\n      services:\n        web:\n          environment:\n            THEME: "{{ recipe.theme }}"\n';
+        yield* Effect.promise(() => writeFile(join(context.testDir, "extra.yml"), task));
+        for (const [source, warn] of [
+          [task.replace("recipe.theme", "recipe.other"), true],
+          [task, false],
+          [inactive, false],
+          [inactive.replace("recipe.theme", "recipe"), false],
+          [inactive.replace("recipe.theme", "recipe[env.SELECTOR]"), false],
+          [
+            "variants:\n  - when: '{{ eq(recipe.theme, \"other\") }}'\n    config:\n      services:\n        worker:\n          image: alpine\n",
+            false,
+          ],
+          ["includes:\n  - source: ./extra.yml\n", false],
+          ["includes:\n  - source: ./extra.yml\n    kind: tooling\n    namespace: tools\n", false],
+          ["", false],
+        ] as const) {
+          yield* Effect.promise(() => writeFile(file, initial + source));
+          if (source === "")
+            yield* Effect.promise(() => writeFile(join(context.testDir, ".lando.local.yml"), task));
+          const set = yield* context.runCli("lando app:config:set recipe.options.theme dark --format=json");
+          expect(set.exitCode, set.stdout).toBe(0);
+          expect(JSON.parse(set.stdout).warnings, source).toEqual(
+            warn
+              ? [
+                  expect.objectContaining({
+                    code: "LANDO_RECIPE_OPTION_UNUSED",
+                    context: { option: "theme" },
+                  }),
+                ]
+              : [],
+          );
+        }
+      }),
+  },
+  {
     id: "check-only-the-edited-option",
     reason: "An older bundled producer uses today's choices, even under a local override.",
     tags: ["recipes"],

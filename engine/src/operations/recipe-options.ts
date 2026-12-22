@@ -1,6 +1,7 @@
 import { type LandofileReplacement, attributeLintIssue } from "@lando/landofile/lint";
 import { type SourceDocument, provenanceOf } from "@lando/landofile/provenance";
 import { inspectReplacementRecipe } from "@lando/landofile/service";
+import { detectTemplateDirective } from "@lando/landofile/template-render";
 import { LandofileWriteValidationError } from "@lando/sdk/errors";
 import { isLandofileOverride, isLandofileReset, isPlainRecord } from "@lando/sdk/landofile";
 import {
@@ -9,10 +10,11 @@ import {
   type ValidationIssuePath,
   validationIssue,
 } from "@lando/sdk/schema";
-import { Effect, Option, Schema } from "effect";
+import { Effect, Option, Result, Schema } from "effect";
 import { getAtPath } from "../config-write/dot-path.ts";
 import { parseConfigPath } from "../config-write/selector.ts";
 import { type ValueType, parseConfigValue } from "../config-write/write-core.ts";
+import { collectRecipeSites } from "../landofile/recipe-sites.ts";
 import { publishCommandWarnings } from "../services/command-warnings.ts";
 import { scopedLandofileRuntimeInputs } from "../services/landofile-live.ts";
 import { RecipeOptionCheck } from "../services/recipe-option-check.ts";
@@ -93,6 +95,27 @@ export const recipeOptionFindings = Effect.fnUntraced(function* (
   }
   return findings;
 });
+
+export const warnUnusedRecipeOption = (landofile: LoadScopedLandofile, key: string, file: string) => {
+  if (typeof landofile.document.recipe !== "object") return Effect.void;
+  const parsed = parseConfigPath(key, file);
+  const name = Result.isSuccess(parsed) ? optionName(parsed.success) : undefined;
+  const sources = provenanceOf(landofile)?.documents;
+  if (name === undefined || !sources?.length) return Effect.void;
+  for (const source of sources) {
+    if (source.form !== "yaml" || detectTemplateDirective(source.content)) return Effect.void;
+    const { sites, analyzable } = collectRecipeSites(source.document, source.file);
+    if (!analyzable || sites.some((site) => site.options.has(name))) return Effect.void;
+  }
+  return publishCommandWarnings([
+    {
+      code: "LANDO_RECIPE_OPTION_UNUSED",
+      context: { option: name },
+      message: `Changing recipe.options.${name} has no effect. The option was only used at init; nothing in this Landofile reads recipe.${name}.`,
+      remediation: "Edit the generated configuration directly.",
+    },
+  ]);
+};
 
 export const publishRecipeOptionWarnings = Effect.fnUntraced(function* (landofile: LoadScopedLandofile) {
   const findings = yield* recipeOptionFindings(

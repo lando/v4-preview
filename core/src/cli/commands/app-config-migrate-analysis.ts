@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 import { getAtPath, setAtPath, unsetAtPath } from "@lando/engine/config-write/dot-path";
+import { collectRecipeSites } from "@lando/engine/landofile/recipe-sites";
 import {
   classifyHunk,
   renderRecipeSnapshot,
@@ -20,7 +21,7 @@ import {
   renameAfterStateMatches,
   renameMigrationService,
 } from "./app-config-migrate-rename.ts";
-import { applyServiceMap, collectRecipeSites } from "./app-config-recipe-analysis.ts";
+import { applyServiceMap } from "./app-config-recipe-analysis.ts";
 
 export type RecipeMigrationAnalysisInput = {
   readonly document: Record<string, unknown>;
@@ -76,7 +77,9 @@ export const analyzeRecipeMigration = (input: RecipeMigrationAnalysisInput): Rec
     const renderedOld = blocked ? undefined : renderRecipeSnapshot(edge.fromSnapshot, options);
     const sites =
       renderedOld !== undefined && Result.isSuccess(renderedOld)
-        ? new Map(collectRecipeSites(renderedOld.success, ".lando.yml").map((site) => [site.path, site]))
+        ? new Map(
+            collectRecipeSites(renderedOld.success, ".lando.yml").sites.map((site) => [site.path, site]),
+          )
         : new Map();
     for (const hunk of edge.hunks) {
       const mappedPath = applyServiceMap(hunk.path, serviceMap);
