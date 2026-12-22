@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { Effect } from "effect";
 import type { GuideCase } from "../../../scripts/guides/guide-case.ts";
 
-const recipeSwitch = `name: switches
+const recipeOptions = `name: switches
 recipe:
   id: lamp
   version: "0.1.0"
@@ -17,7 +17,8 @@ recipe:
     testing: false
     workers: 1
     label: "false"
-variants:
+`;
+const recipeSwitch = `${recipeOptions}variants:
   - when: "{{ recipe.testing }}"
     config:
       services:
@@ -26,6 +27,44 @@ variants:
 `;
 
 export const cases: readonly GuideCase[] = [
+  {
+    id: "condition-source-and-value",
+    reason:
+      "A local text override must point back to the authored condition without printing private values.",
+    tags: ["landofile"],
+    layer: "scenario",
+    run: (context) =>
+      Effect.gen(function* () {
+        const file = join(context.testDir, ".lando.yml");
+        const local = join(context.testDir, ".lando.local.yml");
+        yield* Effect.promise(() =>
+          Bun.write(local, 'recipe:\n  options:\n    testing: "true"\n    token: private-example\n'),
+        );
+        for (const [key, document] of [
+          ["variants", recipeSwitch],
+          [
+            "includes",
+            `${recipeOptions}includes:\n  - source: ./extra.yml\n    when: "{{ recipe.testing }}"\n`,
+          ],
+        ] as const) {
+          yield* Effect.promise(() => Bun.write(file, document));
+          const result = yield* context.runCli("lando app:config --format=json");
+          expect(result.exitCode).toBe(1);
+          const { error } = JSON.parse(result.stdout);
+          expect(error).toMatchObject({
+            _tag: "ConfigExpressionError",
+            path: [key, 0, "when"],
+            expression: "{{ recipe.testing }}",
+          });
+          expect(error.message).toContain(`${key}[0].when`);
+          expect(error.message).toMatch(/recipe\.testing.*text.*"true"/);
+        }
+        yield* Effect.promise(() => Bun.write(file, recipeSwitch.replace("recipe.testing", "recipe.token")));
+        const secret = yield* context.runCli("lando app:config --format=json");
+        expect(JSON.parse(secret.stdout).error.expression).toBe("{{ recipe.token }}");
+        expect(secret.stdout).not.toContain("private-example");
+      }),
+  },
   {
     id: "edit-recipe-option-kinds",
     reason: "A bare CLI argument must not turn a recorded switch into text before selection.",
