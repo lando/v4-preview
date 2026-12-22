@@ -196,7 +196,7 @@ With `--format=json`, each line's `source` is `build` or `build:<step id>`. To r
 
 When the provider cannot apply a service, Lando tries to capture its console logs for the failure report, including in non-interactive runs. Containers stay in place so you can inspect any available logs afterward with `lando logs`, or `lando logs -s <service>` for one of them. A container that was created but never started may have no logs.
 
-That includes a service you just added to an app that started before. Until a start succeeds, `lando logs` reads only that service's console output, not the log files it declares. You can keep reading it after you rename the app or break the Landofile, because Lando finds the container by its labels. `lando list` shows the service, and `lando stop -s <service>` stops it.
+That includes a service you just added to an app that started before. Until a start succeeds, `lando logs` reads only that service's console output, not the log files it declares. You can keep reading it after you rename the app or break the Landofile, because Lando finds the container by its labels. `lando list` and `lando info` show the service, and `lando stop -s <service>` stops it. If your Landofile no longer defines the service or doesn't load, `lando info` reports its type as `unknown` and shows only what the container itself records, such as its state, image, and restart count.
 
 The snapshot holds at most 50 lines and 4,000 characters, so it isn't always the whole log. Lando keeps lines marked as errors first, then fills the rest with the newest lines, and prints them in the order the service wrote them. That way a fatal line followed by dozens of shutdown messages still shows up when it is within the lines Lando captured. When the service's container exited, Lando draws the snapshot from up to 200 lines of that last run. Otherwise it uses the newest 50 lines, which can include output from earlier restarts. A line counts as an error when its structured level says so, such as MongoDB's `"s":"F"`, a JSON `level` of `error` or `50`, or logfmt `level=error`, or when it carries a level word such as `ERROR`, `FATAL`, `PANIC`, `CRITICAL`, `SEVERE`, or a bracketed `[error]` or `[core:emerg]`. Error lines use at most half of the snapshot, so the newest lines always get room.
 
@@ -273,10 +273,24 @@ Known secrets and credential patterns are redacted before Lando picks and cuts l
       <Verify command="lando logs" expect={{ stdout: { regex: "added-job-output" } }} />
       <Verify command="lando logs -s job" expect={{ stdout: { regex: "added-job-output" } }} />
       <Verify command="lando stop -s job" expect={{ stdout: { regex: "already stopped: job; still running: base" } }} />
+      <Verify command="lando info -s job --format=json" expect={{ stdout: { regex: "\"service\":\\s*\"job\"[\\s\\S]*\"type\":\\s*\"unknown\"[\\s\\S]*\"status\":\\s*\"stopped\"" } }} />
     </Step>
     <Step name="cleanup-added-service">
       <Cleanup />
       <Run command="lando destroy -y --volumes" />
+    </Step>
+  </Scenario>
+
+  <Scenario id="failed-scratch-logs" layer="e2e" timeout={180000} render={false} reason="Check that a kept scratch app whose only service exited still has its logs">
+    <Step name="read-failed-scratch">
+      <UseFixture name="start-failure-tail" />
+      <Run command="lando scratch:start --fork --name failed-scratch-logs --keep-on-failure --detach --format=json" expectExit={1} />
+      <Verify command="lando scratch:logs failed-scratch-logs" expect={{ stdout: { regex: "migration refused" } }} />
+      <Verify command="lando scratch:logs failed-scratch-logs -s worker" expect={{ stdout: { regex: "migration refused" } }} />
+    </Step>
+    <Step name="cleanup-failed-scratch">
+      <Cleanup />
+      <Run command="lando scratch:destroy failed-scratch-logs -y" />
     </Step>
   </Scenario>
 

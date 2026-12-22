@@ -42,6 +42,19 @@ export const labelsProveOwner = (
   });
 
 /**
+ * The containers a selected operation may act on: a recorded service's own, and any other service's
+ * only when its labels prove ownership, because no record vouches for it.
+ */
+export const actionableContainers = (
+  owner: ContainerOwner,
+  recorded: AppPlanBase["services"],
+  observed: ReadonlyArray<ServiceRuntimeInfo>,
+): ReadonlyArray<OwnedContainer> =>
+  ownedContainers(owner, observed).filter(
+    (container) => Object.hasOwn(recorded, container.service) || labelsProveOwner(owner, container),
+  );
+
+/**
  * This app's containers for services its plan does not name, by service name. Only a completed start
  * is recorded, so a start that failed partway leaves some, as does a service the Landofile dropped
  * before its removal finished. They can be shown and stopped; they never join the plan.
@@ -52,8 +65,8 @@ export const listLeftovers = (
 ) =>
   provider.list({ app: owner.id, includeUnplanned: true, includeScratch: true }).pipe(
     Effect.map((observed) =>
-      ownedContainers(owner, observed)
-        .filter((row) => !Object.hasOwn(owner.services, row.service) && labelsProveOwner(owner, row))
+      actionableContainers(owner, owner.services, observed)
+        .filter(({ service }) => !Object.hasOwn(owner.services, service))
         .sort((left, right) => left.service.localeCompare(right.service)),
     ),
   );

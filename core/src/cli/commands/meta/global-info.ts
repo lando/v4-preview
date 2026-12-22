@@ -6,15 +6,19 @@ import {
 } from "@lando/engine/global-app/catalog";
 import { selectGlobalServices } from "@lando/engine/operations/global-common";
 import { infoForPlan } from "@lando/engine/operations/info";
-import { listLeftovers } from "@lando/engine/operations/owned-containers";
+import {
+  infoLeftovers,
+  selectInfoProvider,
+  unnamedInfoLeftovers,
+} from "@lando/engine/operations/info-leftovers";
 import type { InfoAppError } from "@lando/sdk/app";
 import type {
   ComposeKeyRejectedError,
   LandofileLoadExpressionError,
   ToolingExecError,
 } from "@lando/sdk/errors";
-import type { AppPlanBase, InfoAppResult } from "@lando/sdk/schema";
-import { RuntimeProviderRegistry } from "@lando/sdk/services";
+import type { AppPlanBase, InfoAppResult, ServicePlan } from "@lando/sdk/schema";
+import type { RuntimeProviderRegistry, RuntimeProviderShape } from "@lando/sdk/services";
 import { Effect } from "effect";
 import type { RenderContext } from "../../renderer-boundary";
 import { renderInfoAppResult } from "../info-render";
@@ -36,44 +40,26 @@ export type GlobalInfoServices = LoadGlobalPlanServices | RuntimeProviderRegistr
 export const renderGlobalInfoResult = (result: GlobalInfoResult, ctx?: RenderContext): string =>
   renderInfoAppResult(result, ctx, false);
 
-const selectPlanForServices = (
+/** The leftovers this request can show; a name outside the plan needs them before it is accepted. */
+const requestedLeftovers = (
   plan: AppPlanBase,
-  requested: ReadonlyArray<string> | undefined,
-): Effect.Effect<AppPlanBase, ToolingExecError> => {
-  if (requested === undefined || requested.length === 0) return Effect.succeed(plan);
-  return selectGlobalServices({
-    commandId: "meta:global:info",
-    services: plan.services,
-    requested,
-    expandDependencies: false,
-  }).pipe(
-    Effect.map((selected) => ({
-      ...plan,
-      services: Object.fromEntries(
-        Object.entries(plan.services).filter(([, service]) => selected.includes(service)),
-      ),
-    })),
-  );
+  provider: RuntimeProviderShape,
+  requested: ReadonlyArray<string>,
+) => {
+  if (requested.length === 0) return unnamedInfoLeftovers(plan, provider);
+  return requested.every((name) => Object.hasOwn(plan.services, name))
+    ? Effect.succeed([])
+    : infoLeftovers(plan, provider);
 };
 
-/** Services with a container that the last completed start did not record, as configured now. */
-const unrecordedServices = Effect.fnUntraced(function* (plan: AppPlanBase) {
-  const registry = yield* RuntimeProviderRegistry;
-  const leftovers = yield* registry.select(plan).pipe(
-    Effect.flatMap((provider) => listLeftovers(plan, provider)),
-    Effect.catch(() => Effect.succeed([])),
+/** The current configuration of these services, or none when it does not plan. */
+const configuredServices = Effect.fnUntraced(function* (names: ReadonlyArray<string>) {
+  if (names.length === 0) return {};
+  const desired = yield* loadGlobalPlan({ purpose: "existing", services: names }).pipe(
+    Effect.catch(() => Effect.succeed({ materialized: false as const })),
   );
-  if (leftovers.length === 0) return {};
-  const desired = yield* loadGlobalPlan({
-    purpose: "existing",
-    services: leftovers.map(({ service }) => service),
-  }).pipe(Effect.catch(() => Effect.succeed({ materialized: false as const })));
   if (!desired.materialized) return {};
-  return Object.fromEntries(
-    Object.entries(desired.plan.services).filter(([name]) =>
-      leftovers.some(({ service }) => service === name),
-    ),
-  );
+  return Object.fromEntries(Object.entries(desired.plan.services).filter(([name]) => names.includes(name)));
 });
 
 export const globalInfo = Effect.fn("GlobalInfo.info")(function* (
@@ -81,11 +67,40 @@ export const globalInfo = Effect.fn("GlobalInfo.info")(function* (
 ): Effect.fn.Return<GlobalInfoResult, GlobalInfoError, GlobalInfoServices> {
   const loaded = yield* loadObservedGlobalPlan();
   if (!loaded.materialized) return { app: "global", services: [] };
-  const added = yield* unrecordedServices(loaded.plan);
+  const requested = options.services ?? [];
+  const provider = yield* selectInfoProvider(loaded.plan, "global");
+  const leftovers = yield* requestedLeftovers(loaded.plan, provider, requested);
+  const configured = yield* configuredServices(leftovers.map(({ service }) => service));
   const combined: AppPlanBase = {
     ...loaded.plan,
-    services: { ...loaded.plan.services, ...added },
+    services: { ...loaded.plan.services, ...configured },
   };
-  const plan = yield* selectPlanForServices(combined, options.services);
-  return yield* infoForPlan(plan, combined, { kind: "global", desiredOnly: new Set(Object.keys(added)) });
+  const unconfigured = leftovers.filter(({ service }) => !Object.hasOwn(configured, service));
+  const selected = new Set(
+    (yield* selectGlobalServices<{ readonly name: string; readonly dependsOn: ServicePlan["dependsOn"] }>({
+      commandId: "meta:global:info",
+      services: {
+        ...combined.services,
+        ...Object.fromEntries(unconfigured.map(({ service }) => [service, { name: service, dependsOn: [] }])),
+      },
+      requested,
+      expandDependencies: false,
+    })).map(({ name }) => name),
+  );
+  const plan =
+    requested.length === 0
+      ? combined
+      : {
+          ...combined,
+          services: Object.fromEntries(
+            Object.entries(combined.services).filter(([name]) => selected.has(name)),
+          ),
+        };
+  return yield* infoForPlan(plan, combined, {
+    kind: "global",
+    desiredOnly: new Set(Object.keys(configured)),
+    resolvedApplied: loaded.recorded ? loaded.plan : null,
+    provider,
+    leftovers: () => Effect.succeed(unconfigured.filter(({ service }) => selected.has(service))),
+  });
 });

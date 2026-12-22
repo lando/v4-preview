@@ -19,6 +19,11 @@ test.each([
         containerId: "cid-other",
         appRoot: AbsolutePath.make(`${applied.root}-other`),
       }),
+      container("worker", {
+        status: "running",
+        containerId: "cid-other-lando",
+        dataRoot: "/lando-data/theirs",
+      }),
     ],
     {
       onStop: ({ containerId }) => {

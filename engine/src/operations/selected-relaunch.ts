@@ -35,7 +35,7 @@ import { fileSyncBundle } from "./file-sync-bundle.ts";
 import { sameFileSyncSessionSpec } from "./file-sync-paths.ts";
 import { withGlobalConsumerAdmission } from "./global-consumer-admission.ts";
 import { verifyGlobalConsumerAdmission } from "./global-consumer-lease.ts";
-import { ownedContainers } from "./owned-containers.ts";
+import { actionableContainers } from "./owned-containers.ts";
 import { scanAppUrls } from "./scan-app-urls.ts";
 import { refuseParkedDependencies } from "./selected-relaunch-dependencies.ts";
 import { selectedAppliedRecord } from "./selected-relaunch-record.ts";
@@ -215,8 +215,9 @@ export const relaunchSelectedServices = Effect.fnUntraced(function* (
               provider,
               events,
               signal,
-              rows: ownedContainers(
+              rows: actionableContainers(
                 target.plan,
+                appliedPlan?.services ?? {},
                 yield* provider.list({ app: target.plan.id, includeUnplanned: true }),
               ),
               disposition: "stop",

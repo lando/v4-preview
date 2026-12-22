@@ -81,8 +81,9 @@ export const validateRequested = (
 export const selectInfoPlan = <P extends AppPlanBase>(
   plan: P,
   requested: ReadonlyArray<ServiceName> | undefined,
+  leftovers?: ReadonlyArray<string>,
 ): Effect.Effect<P, ServiceNotFoundError> =>
-  validateRequested(plan, requested).pipe(
+  validateRequested(plan, requested, leftovers).pipe(
     Effect.map((unique) =>
       unique.length === 0
         ? plan

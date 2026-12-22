@@ -710,7 +710,8 @@ export const makeAppliedPlanServiceList = (
       return snapshots;
     }
 
-    const discovered = yield* discoverLabeledContainers(options.api, options.ctx);
+    // The engine filters by app far faster than it describes every container on the host.
+    const discovered = yield* discoverLabeledContainers(options.api, options.ctx, filter.app);
     const merged = mergeDiscoveredContainers(snapshots, discovered, filter.includeScratch === true);
     const plannedIds = new Set(snapshots.flatMap((snapshot) => snapshot.containerId ?? []));
     const scoped =

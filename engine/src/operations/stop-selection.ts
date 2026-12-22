@@ -25,7 +25,7 @@ import { republishRetainedRoutes } from "../lifecycle/route-withdrawal.ts";
 import { publishCommandWarnings } from "../services/command-warnings.ts";
 import { type PendingStart, recordedStartCommand } from "./accelerated-start-record.ts";
 import { preflightSelectedStopFileSync, quiesceSelectedStopFileSync } from "./file-sync.ts";
-import { labelsProveOwner, ownedContainers } from "./owned-containers.ts";
+import { actionableContainers, ownedContainers } from "./owned-containers.ts";
 import { withShutdownObservations } from "./shutdown-observations.ts";
 import { retireUnusedGpgAgentWorker } from "./start-gpg-agent.ts";
 import { retireUnusedHostProxyWorker } from "./start-host-proxy.ts";
@@ -166,10 +166,7 @@ export const stopSelectedAppServices = Effect.fn("AppOperation.stopSelection")(f
   if (runtimeState === "idle") return unchanged;
 
   const observed = yield* provider.list({ app: plan.id, includeUnplanned: true });
-  const isPlanned = (name: string) => Object.hasOwn(plan.services, name);
-  const owned = ownedContainers(plan, observed).filter(
-    (container) => isPlanned(container.service) || labelsProveOwner(plan, container),
-  );
+  const owned = actionableContainers(plan, plan.services, observed);
   if (!applied) {
     const refusal = selectedStopRefusal({
       journal: undefined,
@@ -191,7 +188,7 @@ export const stopSelectedAppServices = Effect.fn("AppOperation.stopSelection")(f
   const receipts: ContainerBringDownReceipt[] = [];
   const observationSources: Array<readonly ServiceShutdownObservation[] | undefined> = [];
   const stopOrder = [
-    ...services.filter((name) => !isPlanned(name)),
+    ...services.filter((name) => !Object.hasOwn(plan.services, name)),
     ...Object.values(plan.services)
       .map(({ name }) => name)
       .filter((name) => selected.has(name))

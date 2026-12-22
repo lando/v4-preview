@@ -1,11 +1,7 @@
 import type { InfoAppError, InfoAppOptions, InfoAppResult } from "@lando/sdk/app";
 import { type AppPlanBase, ServiceInfoConsistent, serviceAppMount } from "@lando/sdk/schema";
-import {
-  RuntimeProviderRegistry,
-  type RuntimeProviderShape,
-  type ServiceRuntimeInfo,
-} from "@lando/sdk/services";
-import { DateTime, Effect, Option } from "effect";
+import { RuntimeProviderRegistry, type RuntimeProviderShape } from "@lando/sdk/services";
+import { Effect } from "effect";
 import { routerEnabled } from "../config/router-config.ts";
 import { requireOwningEngine } from "../providers/app-placement.ts";
 import { hostProxyPlanExtension } from "../subsystems/host-proxy/plan-extension.ts";
@@ -14,10 +10,11 @@ import { collectObservedConnections, collectPlanObservations } from "./connectio
 import { isSameInfoAppliedStateFailure, observeInfoAppliedState } from "./info-applied-state.ts";
 import { type InfoCreateConfigSource, projectCreateConfig } from "./info-create-config.ts";
 import { projectFileSyncInfo } from "./info-file-sync.ts";
+import { leftoverInfoRow, observedStartedAt } from "./info-leftovers.ts";
 import { projectServiceObservation } from "./info-probes.ts";
 import { serviceInfoMetadata } from "./info-service-metadata.ts";
 import { projectServiceMounts } from "./info-storage.ts";
-import { labelsProveOwner } from "./owned-containers.ts";
+import { type OwnedContainer, labelsProveOwner } from "./owned-containers.ts";
 import { primaryRouteUrl } from "./service-routes.ts";
 import { selectInfoPlan, validateRequested } from "./service-selection.ts";
 
@@ -27,15 +24,16 @@ const unknownFileSyncPolicy = {
   services: [] as const,
 };
 
-const observedStartedAt = (runtime: Pick<ServiceRuntimeInfo, "lastStartedAt">): string | undefined =>
-  runtime.lastStartedAt === undefined
-    ? undefined
-    : Option.getOrUndefined(Option.map(DateTime.make(runtime.lastStartedAt), DateTime.formatIso));
-
 export interface InfoForPlanOptions {
   readonly plannedPolicy?: AppPlanBase | null;
   readonly appName?: string;
   readonly desiredOnly?: ReadonlySet<string>;
+  /** Containers to report for services neither plan names. */
+  readonly leftovers?: (
+    provider: RuntimeProviderShape,
+  ) => Effect.Effect<ReadonlyArray<OwnedContainer>, InfoAppError>;
+  /** The provider the caller already selected for this plan. */
+  readonly provider?: RuntimeProviderShape | undefined;
   readonly removedFromLandofile?: ReadonlySet<string>;
   readonly requested?: InfoAppOptions["services"];
   readonly kind?: "user" | "global";
@@ -65,7 +63,7 @@ export const observeInfoForPlan = Effect.fn("AppOperation.infoForPlan")(function
     kind,
     options.resolvedApplied,
   );
-  const provider = yield* registry.select(plan);
+  const provider = options.provider ?? (yield* registry.select(plan));
   yield* requireOwningEngine(provider, kind, [applied]);
   const describingProvider =
     createConfig === undefined ||
@@ -93,7 +91,13 @@ export const observeInfoForPlan = Effect.fn("AppOperation.infoForPlan")(function
               ),
             ),
         };
-  const observations = yield* collectPlanObservations(plan, completionPlan, observingProvider);
+  const [observations, leftovers] = yield* Effect.all(
+    [
+      collectPlanObservations(plan, completionPlan, observingProvider),
+      options.leftovers?.(provider) ?? Effect.succeed([]),
+    ],
+    { concurrency: "unbounded" },
+  );
   const absentRemoved = new Set(
     observations
       .filter((observed) => removedFromLandofile?.has(observed.name) && observed.runtime.status === "absent")
@@ -118,6 +122,7 @@ export const observeInfoForPlan = Effect.fn("AppOperation.infoForPlan")(function
         ),
       },
       options.requested,
+      leftovers.map(({ service }) => service),
     );
   }
   const rows = yield* collectObservedConnections(
@@ -128,7 +133,7 @@ export const observeInfoForPlan = Effect.fn("AppOperation.infoForPlan")(function
   // unreadable applied state leaves that unknown, and a disabled router publishes no URL.
   const urlPlan = appliedStateIssue === undefined ? (applied ?? plan) : undefined;
   const urlRoutes = urlPlan !== undefined && routerEnabled(urlPlan) ? urlPlan.routes : [];
-  const services = rows.map((row) => {
+  const plannedRows = rows.map((row) => {
     const service = Object.values(plan.services).find((service) => String(service.name) === row.name);
     if (service === undefined) throw new TypeError(`Missing service plan for ${row.name}`);
     const observed = observations.find((candidate) => candidate.name === row.name);
@@ -165,6 +170,14 @@ export const observeInfoForPlan = Effect.fn("AppOperation.infoForPlan")(function
         : { createConfig: projectCreateConfig(createConfig, describingProvider, row.name) }),
     });
   });
+  // Only a Landofile that plans can say it no longer defines a service.
+  const landofileOmits = options.plannedPolicy !== undefined && options.plannedPolicy !== null;
+  const services = [
+    ...plannedRows,
+    ...leftovers.map((leftover) =>
+      leftoverInfoRow(leftover, provider.capabilities.serviceHealth, landofileOmits),
+    ),
+  ];
 
   const hostProxy =
     hostProxyEligibleServices(plan).length === 0
@@ -183,11 +196,12 @@ export const observeInfoForPlan = Effect.fn("AppOperation.infoForPlan")(function
           pendingChange: false,
         }
       : projectFileSyncInfo(plannedPolicy ?? undefined, applied, selectedServices);
-  const exited = new Set(
-    observations
+  const exited = new Set([
+    ...observations
       .filter(({ name, runtime }) => runtime.status === "exited" && desiredOnly?.has(name) !== true)
       .map(({ name }) => name),
-  );
+    ...leftovers.filter(({ status }) => status === "exited").map(({ service }) => String(service)),
+  ]);
   return {
     result: {
       app: appName,
