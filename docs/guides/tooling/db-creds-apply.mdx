@@ -243,7 +243,7 @@ Lando uses its own `lando_admin` account for routine changes. If the warning say
     </Step>
   </Scenario>
 
-  <Scenario id="mssql-sa-and-database-name" layer="e2e" platforms={["linux"]} render={false} reason="SQL Server has the configured database before a waiting service boots, rotates sa, and leaves the original database intact">
+  <Scenario id="mssql-sa-and-database-name" layer="e2e" platforms={["linux-x64"]} render={false} reason="SQL Server has the configured database before a waiting service boots, rotates sa, and leaves the original database intact">
     <Step name="start-and-seed">
       <UseFixture name="mssql" />
       <Run command={`lando bun -e 'await Bun.write(".lando.user.yml", Bun.file("gated-client.lando.user.yml"))'`} />
@@ -269,7 +269,7 @@ Lando uses its own `lando_admin` account for routine changes. If the warning say
     </Step>
   </Scenario>
 
-  <Scenario id="fallback-admin-password" layer="e2e" platforms={["linux"]} render={false} reason="Repair after activation cannot authenticate with any known SQL Server login">
+  <Scenario id="fallback-admin-password" layer="e2e" platforms={["linux-x64"]} render={false} reason="Repair after activation cannot authenticate with any known SQL Server login">
     <Step name="start-seed-and-simulate-drift">
       <UseFixture name="mssql" />
       <Verify command="lando start --format=json" expect={{ stdout: { regex: "\"ok\":\\s*true", not: { regex: "LANDO_DATABASE_CREDENTIAL_CONVERGENCE_FAILED" } } }} />

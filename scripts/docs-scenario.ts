@@ -10,7 +10,7 @@ import {
   emitPublicTranscripts,
   generatedScenarioPath,
   resolveGeneratedGuideTestRoot,
-  resolveHostGuidePlatform,
+  resolveGuideHost,
   variantsOf,
 } from "./build-guide-scenarios.ts";
 import { runGuideTests, writeMapped } from "./guides/dev-guides-pipeline.ts";
@@ -165,7 +165,7 @@ const main = async (): Promise<void> => {
       process.stdout.write(`${planLines(selected).join("\n")}\n`);
       return;
     }
-    const host = resolveHostGuidePlatform();
+    const host = resolveGuideHost();
     const variants = variantsOf(guide);
     const dispositions = scenarios.flatMap((scenario) =>
       variants.map((variant) => scenarioDisposition(guide, scenario, variant, host)),

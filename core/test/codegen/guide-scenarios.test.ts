@@ -12,7 +12,7 @@ import {
   emitPublicTranscripts,
   parseGuideScenarioAst,
   publicTranscriptVariantSuffix,
-  resolveHostGuidePlatform,
+  resolveGuideHost,
   variantsOf,
 } from "../../../scripts/build-guide-scenarios.ts";
 import { encodeVariantPair, encodeVariantString, variantFileSuffix } from "../../src/docs/variant.ts";
@@ -401,16 +401,35 @@ describe("build-guide-scenarios MDX walker", () => {
     }
   });
 
-  test("resolves the guide scenario host platform from override, WSL env, and process platform", () => {
-    expect(resolveHostGuidePlatform({ LANDO_GUIDE_SCENARIO_PLATFORM: "darwin" })).toBe("darwin");
-    expect(
-      resolveHostGuidePlatform({ LANDO_GUIDE_SCENARIO_PLATFORM: "wsl", WSL_DISTRO_NAME: "Ubuntu" }),
-    ).toBe("wsl");
-    expect(resolveHostGuidePlatform({ WSL_DISTRO_NAME: "Ubuntu" }, "linux")).toBe("wsl");
-    expect(resolveHostGuidePlatform({ WSL_INTEROP: "/run/WSL/1_interop" }, "linux")).toBe("wsl");
-    expect(resolveHostGuidePlatform({}, "win32")).toBe("win32");
-    expect(resolveHostGuidePlatform({}, "darwin")).toBe("darwin");
-    expect(resolveHostGuidePlatform({}, "freebsd")).toBe("linux");
+  test("resolves the guide host from the override, WSL env, and process", () => {
+    const override = (value: string) =>
+      resolveGuideHost({ LANDO_GUIDE_SCENARIO_PLATFORM: value, WSL_DISTRO_NAME: "Ubuntu" }, "linux", "arm64");
+    expect(override("darwin")).toEqual({ platform: "darwin", arch: "arm64" });
+    expect(override("wsl")).toEqual({ platform: "wsl", arch: "arm64" });
+    expect(override("linux-x64")).toEqual({ platform: "linux", arch: "x64" });
+    expect(resolveGuideHost({ WSL_DISTRO_NAME: "Ubuntu" }, "linux", "x64")).toEqual({
+      platform: "wsl",
+      arch: "x64",
+    });
+    expect(resolveGuideHost({ WSL_INTEROP: "/run/WSL/1_interop" }, "linux", "x64").platform).toBe("wsl");
+    expect(resolveGuideHost({}, "win32", "x64")).toEqual({ platform: "win32", arch: "x64" });
+    expect(resolveGuideHost({}, "darwin", "arm64")).toEqual({ platform: "darwin", arch: "arm64" });
+    expect(resolveGuideHost({}, "freebsd", "x64").platform).toBe("linux");
+  });
+
+  test.each(["freebsd", "linux-riscv64", "linux-", "linux-x64-musl", "windows-x64"])(
+    "rejects the guide host override %s",
+    (value) => {
+      expect(() => resolveGuideHost({ LANDO_GUIDE_SCENARIO_PLATFORM: value }, "linux", "x64")).toThrow(value);
+    },
+  );
+
+  test("rejects a host architecture guides cannot name unless the override supplies one", () => {
+    expect(() => resolveGuideHost({}, "linux", "riscv64")).toThrow("riscv64");
+    expect(resolveGuideHost({ LANDO_GUIDE_SCENARIO_PLATFORM: "linux-x64" }, "linux", "riscv64")).toEqual({
+      platform: "linux",
+      arch: "x64",
+    });
   });
 
   test("emits platform-excluded scenario tests as skipped with a visible reason", async () => {
@@ -434,7 +453,7 @@ describe("build-guide-scenarios MDX walker", () => {
         "",
       ].join("\n");
 
-      await withGuideScenarioPlatform("win32", async () => {
+      await withGuideScenarioPlatform("win32-x64", async () => {
         const asts = [parseGuideScenarioAst("docs/guides/platform-guide.mdx", content)];
         await emitGuideScenarioTests(asts, root);
       });
@@ -444,7 +463,7 @@ describe("build-guide-scenarios MDX walker", () => {
       ).text();
       expect(generated).toContain("// @platforms: linux,darwin");
       expect(generated).toContain(
-        'test.skip("platform-guide:main (skipped on win32: requires platform [linux,darwin])"',
+        'test.skip("platform-guide:main (skipped on win32-x64: requires platform [linux,darwin])"',
       );
       expect(generated).not.toContain("(e2eGateEnabled ? test : test.skip)");
     } finally {
@@ -536,7 +555,7 @@ describe("build-guide-scenarios MDX walker", () => {
       const linuxGuide = makeGuide("wsl-linux-guide", "[darwin, linux, win32]");
       const windowsGuide = makeGuide("wsl-windows-guide", "[win32]");
 
-      await withGuideScenarioPlatform("wsl", async () => {
+      await withGuideScenarioPlatform("wsl-x64", async () => {
         await emitGuideScenarioTests(
           [
             parseGuideScenarioAst("docs/guides/wsl-linux-guide.mdx", linuxGuide),
@@ -556,7 +575,7 @@ describe("build-guide-scenarios MDX walker", () => {
       expect(linuxGenerated).toContain('test("wsl-linux-guide:main"');
       expect(linuxGenerated).not.toContain("skipped on wsl");
       expect(windowsGenerated).toContain(
-        'test.skip("wsl-windows-guide:main (skipped on wsl: requires platform [win32])"',
+        'test.skip("wsl-windows-guide:main (skipped on wsl-x64: requires platform [win32])"',
       );
     } finally {
       await rm(root, { force: true, recursive: true });
@@ -591,7 +610,7 @@ describe("build-guide-scenarios MDX walker", () => {
         "",
       ].join("\n");
 
-      await withGuideScenarioPlatform("win32", async () => {
+      await withGuideScenarioPlatform("win32-x64", async () => {
         const asts = [parseGuideScenarioAst("docs/guides/variant-platform-guide.mdx", content)];
         await emitGuideScenarioTests(asts, root);
       });
@@ -606,7 +625,7 @@ describe("build-guide-scenarios MDX walker", () => {
         join(root, "test/scenarios/generated/guides/variant-platform-guide/inherited.default=alpha.test.ts"),
       ).text();
       expect(alpha).toContain(
-        'test.skip("variant-platform-guide:main (default=alpha) (skipped on win32: requires platform [darwin])"',
+        'test.skip("variant-platform-guide:main (default=alpha) (skipped on win32-x64: requires platform [darwin])"',
       );
       expect(alpha).toContain("// @platforms: darwin");
       expect(beta).toContain('test("variant-platform-guide:main (default=beta)"');

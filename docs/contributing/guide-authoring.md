@@ -155,6 +155,12 @@ A scenario inherits the guide's timeout, platforms, and skip. Set a prop on
 - Set `platforms={["linux", "darwin"]}` to run only on the hosts you list.
   The accepted values are `darwin`, `linux`, `win32`, and `wsl`. A WSL host
   also matches `linux`. Use `platforms={[]}` to allow every host.
+- To require a CPU architecture, add `-x64` or `-arm64` to a platform. For
+  example, `platforms={["linux-x64"]}` fits a scenario whose image is published
+  only for x86-64. On a Linux arm64 host its test is skipped, and the test name
+  says why. A platform without a suffix matches both architectures. To see what
+  another host would run, set `LANDO_GUIDE_SCENARIO_PLATFORM=linux-arm64` when
+  you generate the guide tests with `bun run codegen:guide-scenarios`.
 - Set `skip={{ reason: "Waiting for a provider fix", until: "Next release" }}`
   to skip the scenario's tests and omit its public transcript. `until` is
   optional. It notes when to revisit the skip and doesn't end it.

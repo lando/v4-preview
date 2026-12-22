@@ -518,7 +518,12 @@ test("a companion-only edit selects its owner and one eligible live case, then d
     const head = gitIn(root, "rev-parse", "HEAD");
     const changed = gitIn(root, "diff", "--name-only", base, head).split("\n");
     expect(changed).toEqual([companion]);
-    const affected = await selectAffectedGuides({ root, changed, entries, hostPlatform: "linux" });
+    const affected = await selectAffectedGuides({
+      root,
+      changed,
+      entries,
+      host: { platform: "linux", arch: "x64" },
+    });
     expect(affected.diagnostics).toEqual([]);
     expect(affected.guides.map((g) => g.guide)).toEqual([guide]);
     await buildGuideScenarioTests(root, undefined, { onlyGuides: ["sample"] });

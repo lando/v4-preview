@@ -1139,7 +1139,7 @@ Nightly runs every generated `[e2e]` guide scenario and the live integration sui
 
 One failing cell does not cancel the others. Every cell downloads the container helper and the runtime bundle built for its commit, compiles `dist/lando` for its platform, prepares the managed `lando` provider with `lando setup`, requires a passing `lando doctor`, and pre-pulls images.
 
-`--e2e` selects every generated file on the e2e layer, with or without `@smoke`, and requires `LANDO_GUIDE_E2E=1`. A scenario that declares other platforms still skips itself. Both platforms use the same shard plan, which is balanced on Linux x64 timings. ARM64 images can differ from their x86-64 builds (`cypress/included` ships no Edge there), and Apple Silicon hosts pull them, so a scenario can fail on arm64 alone.
+`--e2e` selects every generated file on the e2e layer, with or without `@smoke`, and requires `LANDO_GUIDE_E2E=1`. A scenario that declares other platforms still skips itself. On arm64, scenarios and live suites that need an image published only for x86-64 skip with a reason; today that is SQL Server. Both platforms use the same shard plan, which is balanced on Linux x64 timings. ARM64 images can differ from their x86-64 builds (`cypress/included` ships no Edge there), and Apple Silicon hosts pull them, so a scenario can fail on arm64 alone.
 
 CI setup passes `--skip-install-ca`, so host `curl` does not trust Lando's certificates. The guide job sets `CURL_CA_BUNDLE` to a file that joins the system certificates with Lando's root, because `bun-shell-scripts:smoke-published-url` calls host `curl` on a local HTTPS route.
 

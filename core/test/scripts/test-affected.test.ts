@@ -844,7 +844,7 @@ const guideIdsFor = async (root: string, changed: readonly string[]): Promise<re
   const selection = await selectAffectedGuides({
     root,
     changed,
-    hostPlatform: "linux",
+    host: { platform: "linux", arch: "x64" },
     entries: demoEntries,
   });
   expect(selection.diagnostics).toEqual([]);
@@ -1022,7 +1022,7 @@ test("lists each variant with the compiler's skip kind for this host", async () 
   const selection = await selectAffectedGuides({
     root,
     changed: ["pkg/src/covered.ts", "pkg/src/uncovered.ts"],
-    hostPlatform: "linux",
+    host: { platform: "linux", arch: "x64" },
     entries: demoEntries,
   });
   const plan = affectedGuideRunPlan(selection, {});
@@ -1072,7 +1072,7 @@ test.each([6, 7])(
       root,
       changed: [guide],
       entries: demoEntries,
-      hostPlatform: "win32",
+      host: { platform: "win32", arch: "x64" },
     });
     expect(selection.diagnostics).toEqual([]);
     const plan = affectedGuideRunPlan(selection, {});
@@ -1099,12 +1099,44 @@ test.each([6, 7])(
   },
 );
 
+test("PR CI admission on an arm64 Linux host is judged for Linux x64", async () => {
+  const root = await guideRepository();
+  const guide = "docs/guides/live-demo.mdx";
+  await put(
+    root,
+    guide,
+    guideFile(
+      "live-demo",
+      [
+        scenario("x64-only", ' layer="e2e" platforms={["linux-x64"]}'),
+        scenario("arm64-only", ' layer="e2e" platforms={["linux-arm64"]}'),
+      ].join("\n"),
+    ),
+  );
+  const selection = await selectAffectedGuides({
+    root,
+    changed: [guide],
+    entries: demoEntries,
+    host: { platform: "linux", arch: "arm64" },
+  });
+  expect(selection.diagnostics).toEqual([]);
+  const skips = selection.guides[0]?.variants.map(({ scenarioId, skip, prCiSkip }) => [
+    scenarioId,
+    skip?.kind,
+    prCiSkip?.kind,
+  ]);
+  expect(skips).toEqual([
+    ["x64-only", "platform", undefined],
+    ["arm64-only", undefined, "platform"],
+  ]);
+});
+
 test("e2e variants count as not admitted until the caller sets LANDO_GUIDE_E2E=1", async () => {
   const root = await guideRepository();
   const selection = await selectAffectedGuides({
     root,
     changed: ["pkg/src/covered.ts"],
-    hostPlatform: "linux",
+    host: { platform: "linux", arch: "x64" },
     entries: demoEntries,
   });
   const notAdmitted = summarizeAffectedGuides(selection, {});
@@ -1122,7 +1154,7 @@ test("an e2e-only selection has no guide command until the caller admits e2e", a
   const selection = await selectAffectedGuides({
     root,
     changed: ["pkg/src/live.ts"],
-    hostPlatform: "linux",
+    host: { platform: "linux", arch: "x64" },
     entries: demoEntries,
   });
 
@@ -1159,7 +1191,7 @@ test("the run plan invokes dev:guides once with the caller's environment", async
   const selection = await selectAffectedGuides({
     root,
     changed: ["pkg/src/covered.ts"],
-    hostPlatform: "linux",
+    host: { platform: "linux", arch: "x64" },
     entries: demoEntries,
   });
   const env = { LANDO_GUIDE_E2E: undefined as string | undefined };
@@ -1189,7 +1221,7 @@ test("the run plan has no command when every variant is skipped", async () => {
   const selection = await selectAffectedGuides({
     root,
     changed: ["pkg/src/skipped.ts"],
-    hostPlatform: "linux",
+    host: { platform: "linux", arch: "x64" },
     entries: [
       { feature: "skips-only", guide: "docs/guides/skips-only.mdx", sources: ["pkg/src/skipped.ts"] },
     ],
@@ -1205,7 +1237,7 @@ test("the e2e command uses the caller's binary and socket and names every e2e-be
   const selection = await selectAffectedGuides({
     root,
     changed: ["pkg/src/covered.ts", "pkg/src/live.ts"],
-    hostPlatform: "linux",
+    host: { platform: "linux", arch: "x64" },
     entries: demoEntries,
   });
   const plan = affectedGuideRunPlan(selection, {
@@ -1227,7 +1259,7 @@ test("the e2e command uses a built core/dist/lando and only the socket path need
   const selection = await selectAffectedGuides({
     root,
     changed: ["pkg/src/covered.ts"],
-    hostPlatform: "linux",
+    host: { platform: "linux", arch: "x64" },
     entries: demoEntries,
   });
   const plan = affectedGuideRunPlan(selection, {});
@@ -1243,7 +1275,7 @@ test("the e2e command still names core/dist/lando when it is not built, plus the
   const selection = await selectAffectedGuides({
     root,
     changed: ["pkg/src/covered.ts"],
-    hostPlatform: "linux",
+    host: { platform: "linux", arch: "x64" },
     entries: demoEntries,
   });
   const plan = affectedGuideRunPlan(selection, {});
@@ -1315,7 +1347,7 @@ test("a deleted path that matches two features' globs selects both guides", asyn
   const selection = await selectAffectedGuides({
     root,
     changed: ["pkg/src/x.ts"],
-    hostPlatform: "linux",
+    host: { platform: "linux", arch: "x64" },
     entries: [
       { feature: "flat-sources", guide: "docs/guides/other.mdx", sources: ["pkg/src/*.ts"] },
       { feature: "nested-sources", guide: "docs/guides/demo.mdx", sources: ["pkg/**/x.ts"] },
@@ -1333,7 +1365,7 @@ test("reasons accumulate when a path is both a covered source and a guide", asyn
   const selection = await selectAffectedGuides({
     root,
     changed: ["recipes/demo/README.mdx"],
-    hostPlatform: "linux",
+    host: { platform: "linux", arch: "x64" },
     entries: [
       { feature: "recipe-demo", guide: "docs/guides/other.mdx", sources: ["recipes/demo/README.mdx"] },
     ],
@@ -1352,7 +1384,7 @@ test("shell-quotes e2e values and guide paths only when they need it", async () 
   const selection = await selectAffectedGuides({
     root,
     changed: ["docs/guides/with space.mdx"],
-    hostPlatform: "linux",
+    host: { platform: "linux", arch: "x64" },
     entries: demoEntries,
   });
   const plan = affectedGuideRunPlan(selection, {
@@ -1373,7 +1405,7 @@ test("prints a single-quotable command for a path containing a quote", async () 
   const selection = await selectAffectedGuides({
     root,
     changed: ["docs/guides/it's here.mdx"],
-    hostPlatform: "linux",
+    host: { platform: "linux", arch: "x64" },
     entries: demoEntries,
   });
   const plan = affectedGuideRunPlan(selection, {});
@@ -1385,7 +1417,7 @@ test("the closing report also names variants skipped by rule", async () => {
   const selection = await selectAffectedGuides({
     root,
     changed: ["pkg/src/covered.ts"],
-    hostPlatform: "linux",
+    host: { platform: "linux", arch: "x64" },
     entries: demoEntries,
   });
   const plan = affectedGuideRunPlan(selection, {});
@@ -1401,7 +1433,7 @@ test("a map with a missing guide reports diagnostics instead of crashing selecti
   const selection = await selectAffectedGuides({
     root,
     changed: ["pkg/src/covered.ts"],
-    hostPlatform: "linux",
+    host: { platform: "linux", arch: "x64" },
     entries: [{ feature: "gone", guide: "docs/guides/gone.mdx", sources: ["pkg/src/covered.ts"] }],
   });
 
@@ -1417,7 +1449,7 @@ test("a map with an unparseable guide reports diagnostics instead of crashing se
   const selection = await selectAffectedGuides({
     root,
     changed: ["pkg/src/covered.ts"],
-    hostPlatform: "linux",
+    host: { platform: "linux", arch: "x64" },
     entries: [{ feature: "broken", guide: "docs/guides/broken.mdx", sources: ["pkg/src/covered.ts"] }],
   });
 
@@ -1434,7 +1466,7 @@ test("a fixture edit still selects its guide when an unrelated guide has invalid
   const selection = await selectAffectedGuides({
     root,
     changed: ["docs/guides/known/fixtures/app/.lando.yml"],
-    hostPlatform: "linux",
+    host: { platform: "linux", arch: "x64" },
     entries: [{ feature: "known", guide: "docs/guides/known.mdx", sources: ["pkg/src/covered.ts"] }],
   });
 
@@ -1449,7 +1481,7 @@ test("a selected guide that fails to parse is a diagnostic naming its path", asy
   const selection = await selectAffectedGuides({
     root,
     changed: ["docs/guides/broken.mdx"],
-    hostPlatform: "linux",
+    host: { platform: "linux", arch: "x64" },
     entries: demoEntries,
   });
 
@@ -1475,7 +1507,7 @@ test("the unit child drops live-test opt-ins while the guide child keeps them", 
   const selection = await selectAffectedGuides({
     root,
     changed: ["pkg/src/live.ts"],
-    hostPlatform: "linux",
+    host: { platform: "linux", arch: "x64" },
     entries: demoEntries,
   });
   const plan = affectedGuideRunPlan(selection, caller);
@@ -1493,7 +1525,7 @@ test("renders a PowerShell e2e command on win32", async () => {
   const selection = await selectAffectedGuides({
     root,
     changed: ["pkg/src/live.ts"],
-    hostPlatform: "linux",
+    host: { platform: "linux", arch: "x64" },
     entries: demoEntries,
   });
   const plan = affectedGuideRunPlan(selection, {}, "win32");
@@ -1518,7 +1550,7 @@ test("quotes spaces and apostrophes in both e2e renderings", async () => {
   const selection = await selectAffectedGuides({
     root,
     changed: ["pkg/src/live.ts"],
-    hostPlatform: "linux",
+    host: { platform: "linux", arch: "x64" },
     entries: demoEntries,
   });
 
@@ -1543,7 +1575,7 @@ test("quotes spaces and apostrophes in both e2e renderings", async () => {
   const quotedSelection = await selectAffectedGuides({
     root,
     changed: ["docs/guides/it's here.mdx"],
-    hostPlatform: "linux",
+    host: { platform: "linux", arch: "x64" },
     entries: demoEntries,
   });
   expect(affectedGuideRunPlan(quotedSelection, {}, "win32").e2eCommand).toContain(

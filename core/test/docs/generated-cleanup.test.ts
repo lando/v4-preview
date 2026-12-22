@@ -100,7 +100,10 @@ timeout: 10000
         );
         const [scenario] = guide.scenarios;
         if (scenario === undefined) throw new Error("Missing regression scenario");
-        await Bun.write(file, renderScenarioTest(guide, scenario, undefined, "linux"));
+        await Bun.write(
+          file,
+          renderScenarioTest(guide, scenario, undefined, { platform: "linux", arch: "x64" }),
+        );
         const proc = Bun.spawn([process.execPath, "test", file], {
           cwd: repo,
           env: {

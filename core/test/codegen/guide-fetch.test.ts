@@ -51,7 +51,7 @@ test("Fetch emits an e2e context request and only public request metadata", () =
   const ast = parseGuideScenarioAst(source, guide(step(fetchStep)));
   const [scenario] = ast.scenarios;
   if (!scenario) throw new Error("Missing parsed scenario");
-  const code = renderScenarioTest(ast, scenario, undefined, "linux");
+  const code = renderScenarioTest(ast, scenario, undefined, { platform: "linux", arch: "x64" });
   expect(code).toContain("ScenarioContextFactory.e2e(");
   expect(code).toContain(
     'yield* context.fetch({"url":"{{route:web}}/login?token=private-query","method":"HEAD","headers":{"Authorization":"private-header"}})',

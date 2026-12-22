@@ -1,6 +1,6 @@
 import { appendFile } from "node:fs/promises";
 import { join } from "node:path";
-import { resolveHostGuidePlatform } from "../build-guide-scenarios.ts";
+import { resolveGuideHost } from "../build-guide-scenarios.ts";
 import { GitChangeError, discoverChanges } from "../git-changes.ts";
 import { selectAffectedGuides } from "../guides/affected-guides.ts";
 import { planChangedE2eAdmission } from "../guides/changed-e2e-admission.ts";
@@ -69,7 +69,7 @@ export const collectChangedNonSmokeE2eFiles = async (
   const selection = await selectAffectedGuides({
     root,
     changed: changed.paths,
-    hostPlatform: resolveHostGuidePlatform(env),
+    host: resolveGuideHost(env),
     ...(options.entries === undefined ? {} : { entries: options.entries }),
   });
   if (selection.diagnostics.length > 0) {
