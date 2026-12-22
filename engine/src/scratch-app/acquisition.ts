@@ -1,10 +1,17 @@
+import { DEPENDENCY_GATE_OPERATION } from "@lando/container-runtime/start-failure";
 import { failureOutcomeFromCause, mapFailures, normalizeDefect } from "@lando/sdk/command-result";
-import { LandofileVersionConstraintError, ScratchAppError, ServiceNotReadyError } from "@lando/sdk/errors";
+import {
+  LandofileVersionConstraintError,
+  ScratchAppError,
+  ServiceNotReadyError,
+  ServiceStartError,
+} from "@lando/sdk/errors";
 import type { AbsolutePath, AppPlanBase } from "@lando/sdk/schema";
 import type { EventService, FileSystem } from "@lando/sdk/services";
 import { type Cause, Effect } from "effect";
 import { compensateFailure } from "../lifecycle/failure-compensation.ts";
 import { HeldAppLockKeys } from "../operations/app-mutation-lock.ts";
+import { withRemediation } from "../operations/tooling-start-advice.ts";
 import { publishCommandWarnings } from "../services/command-warnings.ts";
 import type { ScratchReapResult, makeScratchReaper } from "./destroy.ts";
 import { ScratchForkPolicyChanged } from "./fork-policy.ts";
@@ -26,6 +33,19 @@ interface AcquisitionServices {
   readonly retainedIds: ReadonlySet<string>;
   readonly withLock: Effect.Success<typeof makeScratchLifecycleLock>;
 }
+
+const NOT_RETAINED_REMEDIATION =
+  "Correct the source Landofile and retry scratch acquisition. Use --keep-on-failure to retain a failing instance for inspection.";
+
+/**
+ * When this scratch's own service or dependency stopped, the cause advises reading logs that cleanup
+ * removes. Reports print the advice of the whole cause chain, so the cause itself is corrected.
+ */
+const withoutRemovedLogs = (cause: unknown, plan: AppPlanBase | undefined): unknown =>
+  (cause instanceof ServiceNotReadyError && cause.app === plan?.name) ||
+  (cause instanceof ServiceStartError && cause.operation === DEPENDENCY_GATE_OPERATION)
+    ? withRemediation(cause, NOT_RETAINED_REMEDIATION)
+    : cause;
 
 export const withScratchAcquisition = <A, E, R>(
   { entry, instanceRoot, keepOnFailure }: AcquisitionRequest,
@@ -68,16 +88,14 @@ export const withScratchAcquisition = <A, E, R>(
           mapFailures((error) => {
             if (!(error instanceof ScratchAppError)) return error;
             const readiness = error.cause instanceof ServiceNotReadyError ? error.cause : undefined;
-            if (readiness === undefined && !retain) return error;
+            const cause = retain ? error.cause : withoutRemovedLogs(error.cause, plan);
+            if (readiness === undefined && !retain && cause === error.cause) return error;
             return new ScratchAppError({
               operation: error.operation,
               message: readiness === undefined ? error.message : `${error.message} ${readiness.message}`,
-              remediation:
-                readiness !== undefined && !retain
-                  ? "Correct the source Landofile and retry scratch acquisition. Use --keep-on-failure to retain a failing instance for inspection."
-                  : error.remediation,
+              remediation: cause === error.cause ? error.remediation : NOT_RETAINED_REMEDIATION,
               ...(retain ? { scratchId: id } : {}),
-              cause: error.cause,
+              cause,
             });
           }),
         );

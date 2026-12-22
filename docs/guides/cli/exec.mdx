@@ -170,6 +170,8 @@ The fixture's `app` service is `node:22`, and the Landofile sets `primary: app`,
 
 `app:exec` sets its own command exit code to the executed command's `exitCode`. A non-zero result is mirrored onto the CLI process, so `lando exec` propagates the target command's failure to the shell.
 
+If the service isn't running, the command never starts and `lando exec` fails with `ServiceExecError`. After `lando stop`, run `lando start` and retry. When the service's own command failed, the error also names its exit code and the logs command to run before you start the app again. With `--format=json`, `error.details.exitCode` carries the code in either case. See [Inspect a failed start](../services/wait-for-your-app.mdx#inspect-a-failed-start).
+
 If the service's container stops or restarts while the command runs, the command dies with it. That covers a crash the service's `restart:` policy recovers from and `lando stop -s <service>`. Lando reports exit status `137`, the status of a process killed with `SIGKILL`, and `lando exec` exits `137`. Lando also adds a `LANDO_EXEC_CONTAINER_ENDED` warning naming the service and the container state the provider observed (`context.service` and `context.state`), and its remediation tells you to run `lando logs -s <service>` to see why the container stopped or restarted. The same warning applies to `lando ssh`, `lando shell --service`, `lando run`, and container tooling and event steps. Check what the command changed before you rerun it.
 
 A command killed with `SIGKILL` inside a container that keeps running, such as `sh -c 'kill -9 $$'`, also exits `137`, but no container run ended under it, so Lando adds no warning.

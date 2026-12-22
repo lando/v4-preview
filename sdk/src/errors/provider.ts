@@ -205,18 +205,21 @@ export class ServiceParkError extends Schema.TaggedError<ServiceParkError>()("Se
   remediation: Remediation,
 }) {}
 
-/** Post-apply readiness failure; the applied app remains available for diagnosis. */
+/** A service that did not become or stay ready, including a command that stopped while the app was being applied. */
 export class ServiceNotReadyError extends Schema.TaggedError<ServiceNotReadyError>()("ServiceNotReadyError", {
-  message: Schema.String.annotate({ description: "Human-readable post-apply readiness failure." }),
+  message: Schema.String.annotate({ description: "What happened to the service, in plain words." }),
   app: Schema.String.annotate({ description: "Name of the app whose service failed readiness." }),
   service: Schema.String.annotate({ description: "Planned service that failed readiness." }),
-  providerId: Schema.String.annotate({ description: "Provider responsible for the applied service." }),
+  providerId: Schema.String.annotate({ description: "Provider responsible for the service." }),
   reason: Schema.Literals([
     "not-running",
     "inspect-failed",
     "healthcheck-failed",
     "healthcheck-timeout",
-  ]).annotate({ description: "Lifecycle, observation, or healthcheck failure classification." }),
+  ]).annotate({
+    description:
+      "Why the service is not ready: its command stopped (`not-running`), Lando could not inspect it, or its healthcheck failed or ran out of time.",
+  }),
   remediation: Remediation.annotate({ description: "App-kind-specific diagnosis and recovery commands." }),
   exitCode: Schema.optional(
     Schema.Number.annotate({ description: "Observed terminal process exit code, when available." }),

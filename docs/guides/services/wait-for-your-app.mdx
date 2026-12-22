@@ -340,12 +340,15 @@ lando start
 
 An exhausted readiness probe stays fatal even if the service has a restart policy. To skip the readiness gate and keep process supervision, set `readiness: false`.
 
-When a service's own command exits during start and its restart policy doesn't allow that, start fails and Lando keeps the stopped container. The error includes the log lines Lando captured, if any. Its type, and where `--format=json` puts a known exit code, depend on when Lando notices the exit:
+When a service's own command exits during start and its restart policy doesn't allow that, start fails and Lando keeps the stopped container. The message names the service and the code its command exited with:
 
-- `ServiceStartError`: the command had already exited when Lando checked the container right after starting it. The code is in `error.details.startFailure.exitCode`.
-- `ServiceNotReadyError`: Lando noticed the exit later, while it waited for the app to be ready. The code is in `error.exitCode`.
+```text
+Service web stopped: its command exited with code 4.
+```
 
-The same service can report either one from run to run.
+The error includes the log lines Lando captured, if any. With `--format=json` it's a `ServiceNotReadyError` whose `error.reason` is `not-running`. The code is in `error.exitCode` and the log lines are in `error.logTail.lines`. If the runtime reported no code, the message says the command is no longer running and `error.exitCode` is absent.
+
+`lando info` shows the code next to the service's status, such as `stopped (exit code 4)`, and `lando exec` names it when you run a command in the stopped service.
 
 If the service can be parked, the remediation also suggests `lando start -s <service> --park`. That starts the container without the command so you can install or debug inside it, for example when the command needs dependencies you haven't installed yet; see [Park a service](./park-a-service.mdx). Lando doesn't suggest it for a database or a run-to-completion job, which can't be parked.
 
@@ -372,10 +375,12 @@ Info never executes probes or reports a durable last-readiness proof. `not-obser
       <Run command="lando destroy -y --volumes" />
     </Step>
   </Scenario>
-  <Scenario id="command-exits" layer="e2e" render={false} reason="Check that a service whose own command exits reports its exit code and log lines from either start error and keeps its container">
+  <Scenario id="command-exits" layer="e2e" render={false} reason="Check that a service whose own command exits reports one error with its exit code and log lines, and that info and exec name the code">
     <Step name="observe-command-exit">
       <UseFixture name="command-exits" />
-      <Verify command={`lando start --jq '.error | [._tag, .details.startFailure.exitCode, .exitCode, .logTail.lines[0]] | join(",")'`} expectExit={1} expect={{ stdout: { anyOf: ["ServiceStartError,4,,command-exits-fixture\n", "ServiceNotReadyError,,4,command-exits-fixture\n"] } }} />
+      <Verify command={`lando start --jq '.error | [._tag, .reason, .state, .exitCode, .message, .logTail.lines[0]] | join("|")'`} expectExit={1} expect={{ stdout: "ServiceNotReadyError|not-running|exited|4|Service web stopped: its command exited with code 4.|command-exits-fixture\n" }} />
+      <Verify command={`lando info --jq '.result.services[] | select(.service == "web") | .exitCode'`} expect={{ stdout: "4\n" }} />
+      <Verify command={`lando exec web --jq '.error | [.message, .remediation] | join("|")' -- true`} expectExit={1} expect={{ stdout: "Service web is not running: its command exited with code 4.|Run `lando logs -s web` to see why its command exited, then run `lando start` and retry.\n" }} />
       <Verify command="lando logs -s web" expect={{ stdout: { regex: "command-exits-fixture" } }} />
     </Step>
     <Step name="cleanup-command-exits">

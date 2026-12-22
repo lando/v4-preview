@@ -52,6 +52,7 @@ const fixture = (
   startFailure?: ServiceStartError | "command-exits",
   execDetails?: { readonly containerState: "absent" | "created" | "exited" | "dead" },
   initiallyParked: ReadonlyArray<ServiceName> = [],
+  plannedApp: AppPlan = appPlan,
 ) => {
   const observed = new Map<ServiceName, ServiceRunStatus>();
   const parked = new Set<ServiceName>(initiallyParked);
@@ -61,7 +62,7 @@ const fixture = (
   const executed: Array<{ readonly service: string; readonly user?: string }> = [];
   let record: AppliedAppPlan | undefined;
   const fixture = makeHarness({
-    plannedApp: appPlan,
+    plannedApp,
     readAppliedPlanStrict: ({ id }) => Effect.sync(() => (id === appPlan.id ? record : undefined)),
     resolveAppliedPlan: () => Effect.sync(() => record),
     buildResult: (selected) => ({
@@ -467,16 +468,17 @@ const parkAdvice = (fix: string) =>
   `If \`lando install\` sets up what appserver's command needs, ${fix}, then run \`lando install\` again. Otherwise run \`lando logs -s appserver\` to see why appserver's command exited.`;
 
 test.each([
-  ["readiness sees it stop", "command-exits", "ServiceNotReadyError"],
-  ["the provider sees it exit", exitedOnStart, "ServiceStartError"],
+  ["readiness sees it stop", "command-exits"],
+  ["the provider sees it exit", exitedOnStart],
 ] as const)(
   "a Landofile task whose service stops on its own command when %s says how the task can park it",
-  async (_label, failure, tag) => {
+  async (_label, failure) => {
     const f = fixture("exited", failure);
     expect(await run(f)).toMatchObject({
       _tag: "Failure",
       failure: {
-        _tag: tag,
+        _tag: "ServiceNotReadyError",
+        reason: "not-running",
         remediation: parkAdvice(
           "set `tooling.install.whenStopped: park` so Lando starts appserver parked for it",
         ),
@@ -512,8 +514,7 @@ test("a service type's task whose service stops on its own command says to park 
   });
 });
 
-test("a service that cannot be parked keeps the provider's advice", async () => {
-  const f = fixture("exited", exitedOnStart);
+test("a service that cannot be parked keeps the start's own advice", async () => {
   const database: AppPlan = {
     ...appPlan,
     services: {
@@ -522,10 +523,15 @@ test("a service that cannot be parked keeps the provider's advice", async () => 
         ...web,
         name: appserver,
         dependsOn: [dependency],
-        connection: { family: "postgres", port: PortNumber.make(5432), creds: { user: "lando" } },
+        connection: {
+          family: "postgres",
+          port: PortNumber.make(5432),
+          creds: { user: "lando", password: "lando", database: "app" },
+        },
       },
     },
   };
+  const f = fixture("exited", exitedOnStart, undefined, [], database);
   const result = await Effect.runPromise(
     compileTestLandofile({ name: appPlan.name, tooling: { install: body } }, appPlan.root).pipe(
       Effect.flatMap((landofile) =>
@@ -537,7 +543,11 @@ test("a service that cannot be parked keeps the provider's advice", async () => 
   );
   expect(result).toMatchObject({
     _tag: "Failure",
-    failure: { _tag: "ServiceStartError", remediation: providerFailure.remediation },
+    failure: {
+      _tag: "ServiceNotReadyError",
+      remediation:
+        "Run `lando logs -s appserver` to diagnose the service and fix it. Then retry `lando start`.",
+    },
   });
 });
 
@@ -604,22 +614,29 @@ test("a person who declines gets the advice to park it", async () => {
 });
 
 test.each([
-  ["a task that states whenStopped", { ...body, whenStopped: "start" }, exitedOnStart],
+  [
+    "a task that states whenStopped",
+    { ...body, whenStopped: "start" },
+    exitedOnStart,
+    "ServiceNotReadyError",
+  ],
   [
     "a step that states whenStopped",
     { cmds: [{ cmd: "install", service: appserver, whenStopped: "start" }] },
     exitedOnStart,
+    "ServiceNotReadyError",
   ],
   [
     "a start that failed for another reason",
     body,
     new ServiceStartError({ ...providerFailure, operation: "apply", message: "Start failed." }),
+    "ServiceStartError",
   ],
-] as const)("nobody is asked for %s", async (_label, task, failure) => {
+] as const)("nobody is asked for %s", async (_label, task, failure, tag) => {
   const f = fixture("exited", failure);
   const { result, questions } = await runAsking(f, task, true);
   expect(questions).toEqual([]);
-  expect(result).toMatchObject({ _tag: "Failure", failure: { _tag: "ServiceStartError" } });
+  expect(result).toMatchObject({ _tag: "Failure", failure: { _tag: tag } });
   expect(f.appliedPlans).toHaveLength(1);
 });
 

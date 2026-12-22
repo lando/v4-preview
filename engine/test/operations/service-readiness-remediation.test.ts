@@ -59,7 +59,7 @@ test.each(["user", "global", "scratch"])("%s readiness includes observed listene
     kind === "global"
       ? "lando global:logs"
       : kind === "scratch"
-        ? "lando scratch logs scratch-demo"
+        ? "lando scratch:logs scratch-demo -s web"
         : `lando logs -s ${web.name}`,
   );
 });
@@ -148,7 +148,7 @@ test("collects listener evidence and logs concurrently without delaying the orig
 test.each([
   { kind: "user", logs: "lando logs -s web", retry: "lando start" },
   { kind: "global", logs: "lando global:logs -s web", retry: "lando global:start" },
-  { kind: "scratch", logs: "lando scratch logs scratch-demo", retry: undefined },
+  { kind: "scratch", logs: "lando scratch:logs scratch-demo -s web", retry: undefined },
 ])("$kind readiness remediation addresses the owning app", async ({ kind, logs, retry }) => {
   const plannedApp = {
     ...plan,
@@ -185,7 +185,11 @@ const startedAt = DateTime.toDate(DateTime.makeUnsafe(failedStart));
 test.each([
   { kind: "user", logs: "lando logs -s web", recovery: "lando db:export dump.sql.gz --service web" },
   { kind: "global", logs: "lando global:logs -s web", recovery: "lando global:destroy --volumes" },
-  { kind: "scratch", logs: "lando scratch logs scratch-demo", recovery: "scratch source configuration" },
+  {
+    kind: "scratch",
+    logs: "lando scratch:logs scratch-demo -s web",
+    recovery: "scratch source configuration",
+  },
 ])(
   "$kind readiness classifies a database refusal that the display cap drops",
   async ({ kind, logs, recovery }) => {

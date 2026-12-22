@@ -4,11 +4,13 @@ import {
   ServiceExecError,
   ServiceNotFoundError,
 } from "@lando/sdk/errors";
+import type { AppPlanBase } from "@lando/sdk/schema";
 import type { ServiceSelector } from "@lando/sdk/services";
 import { Effect } from "effect";
 
+import { startupLogsCommand, startupRetryCommand } from "./data-version-diagnostic.ts";
 import type { EngineHttpRequest, EngineHttpResponse, ProviderErrorContext } from "./engine-api.ts";
-import type { NotRunningState } from "./exec-refusal.ts";
+import type { NotRunningContainer } from "./exec-refusal.ts";
 import { redactDetails, redactResponseDetails, redactString, redactorFor, withApiReason } from "./redact.ts";
 import { ContainerTransportError } from "./transport.ts";
 
@@ -33,20 +35,32 @@ export const missingService = (ctx: ProviderErrorContext, target: ServiceSelecto
     remediation: `Add service ${target.service} to the Landofile or correct the service name, then re-run the command.`,
   });
 
-/** A stopped, created, or absent service container cannot run a command until the app starts. */
+/**
+ * A stopped, created, or absent service container cannot run a command until the app starts. One
+ * whose command failed would stop again, so its logs come before the retry.
+ */
 export const serviceNotRunning = (
   ctx: ProviderErrorContext,
-  service: ServiceSelector["service"],
-  containerState: "absent" | NotRunningState,
-) =>
-  new ServiceExecError({
+  { plan, service }: { readonly plan: AppPlanBase; readonly service: ServiceSelector["service"] },
+  { failed, ...observed }: NotRunningContainer,
+) => {
+  const start = startupRetryCommand(plan);
+  const logs = `Run \`${startupLogsCommand(plan, service)}\` to see why its command exited`;
+  const newScratch = `A stopped scratch app can't be started again. Create a new one with \`lando scratch:start\`, and remove this one with \`lando scratch:destroy ${plan.id}\`.`;
+  return new ServiceExecError({
     providerId: ctx.providerId,
     operation: "exec",
     service,
-    message: `Service ${service} is not running.`,
-    details: { containerState },
-    remediation: "Run `lando start`, then retry.",
+    message: `Service ${service} is not running${failed ? `: its command exited with code ${observed.exitCode}` : ""}.`,
+    details: observed,
+    remediation:
+      start === undefined
+        ? `${failed ? `${logs}. ` : ""}${newScratch}`
+        : failed
+          ? `${logs}, then run \`${start}\` and retry.`
+          : `Run \`${start}\`, then retry.`,
   });
+};
 
 export const missingRequest = (ctx: ProviderErrorContext, operation: string, message: string) =>
   new ProviderInternalError({ providerId: ctx.providerId, operation, message, remediation: ctx.remediation });

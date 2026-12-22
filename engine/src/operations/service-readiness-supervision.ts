@@ -1,3 +1,4 @@
+import { startupLogsCommand } from "@lando/container-runtime/data-version-diagnostic";
 import { completionIntentServices } from "@lando/container-runtime/dependency-gates";
 import { isSupervisedService, restartVerdict } from "@lando/container-runtime/supervision";
 import type { HealthcheckTargetUnsupportedError, ServiceNotReadyError } from "@lando/sdk/errors";
@@ -14,7 +15,6 @@ import {
   inspectReadinessRuntime,
   inspectServiceRunning,
   isSupervisedTarget,
-  readinessCommands,
   readinessFailureNotice,
   readinessFailureRuntime,
   readinessIncarnation,
@@ -66,7 +66,7 @@ const warnRestarting = Effect.fn("ServiceReadiness.warnRestarting")(function* (
   restartCount: number | undefined,
 ) {
   const redactor = yield* redactorForReadiness;
-  const remediation = readinessCommands(target).logs;
+  const logs = startupLogsCommand(target.plan, target.service);
   const tail = readinessFailureNotice(error)?.lines.join("\n") ?? "";
   const count = restartCount === undefined || restartCount === 0 ? "" : `; restart count ${restartCount}`;
   const message = redactor.redactString(
@@ -76,7 +76,7 @@ const warnRestarting = Effect.fn("ServiceReadiness.warnRestarting")(function* (
     {
       code: "LANDO_SERVICE_RESTARTING",
       message,
-      remediation: `Run \`${remediation}\`.`,
+      remediation: `Run \`${logs}\`.`,
       context: {
         service: error.service,
         reason: error.reason,

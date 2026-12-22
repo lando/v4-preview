@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { observedStopSignalName, parseStopSignal } from "../src/stop-signal.ts";
+import { exitedByFailure, observedStopSignalName, parseStopSignal } from "../src/stop-signal.ts";
 
 describe("parseStopSignal", () => {
   test.each([
@@ -80,5 +80,31 @@ describe("observedStopSignalName", () => {
 
   test.each(["", "0", "65", "SIGBANANA", "RTMIN+99"])("does not name %p", (text) => {
     expect(observedStopSignalName(text)).toBeUndefined();
+  });
+});
+
+describe("exitedByFailure", () => {
+  test.each([
+    { exit: "success", run: { exitCode: 0 }, failed: false },
+    { exit: "no reported code", run: {}, failed: false },
+    { exit: "a command error", run: { exitCode: 4 }, failed: true },
+    { exit: "the default stop signal", run: { exitCode: 143 }, failed: false },
+    { exit: "the kill after the grace period", run: { exitCode: 137 }, failed: false },
+    { exit: "an out-of-memory kill", run: { exitCode: 137, oomKilled: true }, failed: true },
+    { exit: "an abort", run: { exitCode: 134 }, failed: true },
+    { exit: "a segmentation fault", run: { exitCode: 139 }, failed: true },
+    { exit: "SIGQUIT nobody configured", run: { exitCode: 131 }, failed: true },
+    { exit: "a named custom stop signal", run: { exitCode: 131, stopSignal: "SIGQUIT" }, failed: false },
+    { exit: "a numeric custom stop signal", run: { exitCode: 165, stopSignal: "37" }, failed: false },
+    { exit: "a host shutdown", run: { exitCode: 143, stopSignal: "SIGQUIT" }, failed: false },
+    {
+      exit: "a crash beside a custom stop signal",
+      run: { exitCode: 139, stopSignal: "SIGQUIT" },
+      failed: true,
+    },
+    { exit: "an abort configured as the stop", run: { exitCode: 134, stopSignal: "SIGABRT" }, failed: false },
+    { exit: "an unreadable stop signal", run: { exitCode: 4, stopSignal: "SIGBANANA" }, failed: true },
+  ] as const)("$exit: $failed", ({ run, failed }) => {
+    expect(exitedByFailure(run)).toBe(failed);
   });
 });
