@@ -181,7 +181,6 @@ describe("command help page", () => {
 
     // Then FLAGS lists command flags only
     const rows = flagRows(help);
-    expect(rows.some((row) => row.startsWith("--force"))).toBe(true);
     expect(rows.some((row) => row.startsWith("--trust"))).toBe(true);
     expect(rows.some((row) => row.startsWith("--format"))).toBe(false);
     expect(rows.some((row) => row.startsWith("--json"))).toBe(false);

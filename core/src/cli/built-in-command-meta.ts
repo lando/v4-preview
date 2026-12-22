@@ -1816,7 +1816,6 @@ const RAW_BUILT_IN_COMMAND_META = [
         description: "Allow host code for this install. For npm only, also save that trust by package name.",
         default: false,
       }),
-      force: Flags.boolean({ description: "Re-install even if already present.", default: false }),
     },
   },
   {
@@ -1867,6 +1866,10 @@ const RAW_BUILT_IN_COMMAND_META = [
       name: Args.string({ description: "Plugin name.", required: false }),
     },
     flags: {
+      "revoke-trust": Flags.boolean({
+        description: "Also revoke any saved trust grant for this plugin.",
+        default: false,
+      }),
       yes: nonPromptingYesFlag,
     },
   },
@@ -1881,7 +1884,7 @@ const RAW_BUILT_IN_COMMAND_META = [
   {
     id: "meta:plugin:trust",
     namespace: "meta",
-    summary: "Manage trusted plugin postinstall entries.",
+    summary: "Manage trusted npm plugins and authoring roots.",
     bootstrap: "minimal",
     topLevelAlias: true,
     args: {

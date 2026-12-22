@@ -2,6 +2,7 @@ import { afterEach, expect, spyOn, test } from "bun:test";
 import { mkdir, mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { InteractionService } from "@lando/sdk/services";
 import { Effect } from "effect";
 import { loadRecipeEncoder, prepareInitApp } from "../../src/cli/commands/init-preparation.ts";
 import * as decomposer from "../../src/recipes/compiled-decomposer.ts";
@@ -68,29 +69,33 @@ files:
       privateFileAccess: ownerOnlyFileAccess,
       ...(supplied ? { answers: { flavor: "final" } } : {}),
       interaction: {
-        promptAll: async (_prompts, options) => {
-          expect(encoderSpy).toHaveBeenCalledTimes(0);
-          expect(decomposeSpy).toHaveBeenCalledTimes(0);
-          expect(assetSpy).toHaveBeenCalledTimes(0);
-          await Bun.write(join(recipe, "asset"), "first observation");
-          return {
-            ...options?.answers,
-            name: "ordered",
-            flavor: "final",
-            ...(secret ? { token: "${secret:ORDER_FIXTURE_TOKEN}" } : {}),
-          };
-        },
-        confirm: async () => false,
-        select: async () => {
-          throw new Error("Unexpected selection");
-        },
+        id: "test-order",
+        isInteractive: Effect.succeed(true),
+        prompt: () => Effect.die("Unexpected prompt"),
+        promptAll: (_prompts, options) =>
+          Effect.promise(async () => {
+            expect(encoderSpy).toHaveBeenCalledTimes(0);
+            expect(decomposeSpy).toHaveBeenCalledTimes(0);
+            expect(assetSpy).toHaveBeenCalledTimes(0);
+            await Bun.write(join(recipe, "asset"), "first observation");
+            return {
+              ...options?.answers,
+              name: "ordered",
+              flavor: "final",
+              ...(secret ? { token: "${secret:ORDER_FIXTURE_TOKEN}" } : {}),
+            };
+          }),
+        confirm: () => Effect.succeed(false),
+        select: () => Effect.die(new Error("Unexpected selection")),
+        secret: () => Effect.die("Unexpected secret"),
       },
-      onPrepared: async (review) => {
-        reviews++;
-        const output = review.outputs.find(({ destination }) => destination === ".lando.yml");
-        approved = output?.digest ?? "";
-        await Bun.write(join(recipe, "asset"), "changed during review");
-      },
+      onPrepared: (review) =>
+        Effect.promise(async () => {
+          reviews++;
+          const output = review.outputs.find(({ destination }) => destination === ".lando.yml");
+          approved = output?.digest ?? "";
+          await Bun.write(join(recipe, "asset"), "changed during review");
+        }),
     });
     // Then
     expect(encoderSpy).toHaveBeenCalledTimes(1);
@@ -125,21 +130,24 @@ test("does not observe recipe assets when questionnaire cancellation rejects", a
   const sentinel = new TypeError("cancel");
   const assetSpy = spyOn(assets, "readAuxiliaryScaffoldContent");
   // When
-  const completion = prepareInitApp({
-    recipeTsConsent: recipeTsConsent.refuse("caller-not-authorized"),
-    cwd: root,
-    recipe,
-    privateFileAccess: ownerOnlyFileAccess,
-    interaction: {
-      promptAll: async () => {
-        throw sentinel;
-      },
-      confirm: async () => false,
-      select: async () => {
-        throw new Error("Unexpected selection");
-      },
-    },
-  });
+  const completion = Effect.runPromise(
+    prepareInitApp({
+      recipeTsConsent: recipeTsConsent.refuse("caller-not-authorized"),
+      cwd: root,
+      recipe,
+      privateFileAccess: ownerOnlyFileAccess,
+    }).pipe(
+      Effect.provideService(InteractionService, {
+        id: "test-cancel",
+        isInteractive: Effect.succeed(true),
+        prompt: () => Effect.die("Unexpected prompt"),
+        promptAll: () => Effect.die(sentinel),
+        confirm: () => Effect.succeed(false),
+        select: () => Effect.die(new Error("Unexpected selection")),
+        secret: () => Effect.die("Unexpected secret"),
+      }),
+    ),
+  );
   // Then
   try {
     await expect(completion).rejects.toBe(sentinel);
