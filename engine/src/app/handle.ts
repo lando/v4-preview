@@ -56,7 +56,7 @@ export const makeAppHandle = (
   lifecycle: AppLifecycle,
 ): App => {
   const { plan, app: ref, root } = target;
-  const remotes = makeRemoteSnapshot(target, lifecycle);
+  const remotes = makeRemoteSnapshot(target);
   const provide = <A, E, R>(program: Effect.Effect<A, E, R>) => provideRuntime(program, runtime);
   const stageReplacement = Effect.fnUntraced(function* () {
     const current = yield* lifecycle.current;

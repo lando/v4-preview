@@ -1,11 +1,11 @@
 import { join } from "node:path";
 import { LandofileValidationError, RemoteError } from "@lando/sdk/errors";
-import { Effect, Result } from "effect";
+import { Effect, Result, Semaphore } from "effect";
 import { type ResolvedAppTarget, reloadAppTarget } from "../landofile/app-resolution.ts";
-import type { AppLifecycle } from "./lifecycle.ts";
 
 /** Remote reads and transfers share the same generation, including effects constructed before an edit. */
-export const makeRemoteSnapshot = (initial: ResolvedAppTarget, lifecycle: AppLifecycle) => {
+export const makeRemoteSnapshot = (initial: ResolvedAppTarget) => {
+  const serialize = Semaphore.makeUnsafe(1).withPermits(1);
   let current: ResolvedAppTarget | undefined = initial;
   const unavailable = () =>
     new LandofileValidationError({
@@ -16,12 +16,12 @@ export const makeRemoteSnapshot = (initial: ResolvedAppTarget, lifecycle: AppLif
       remediation: "Check the Landofile and reopen the app before using remotes again.",
     });
 
-  const read = Effect.fnUntraced(function* <A, E, R>(
-    run: (target: ResolvedAppTarget) => Effect.Effect<A, E, R>,
-  ) {
-    if (!current) return yield* unavailable();
-    return yield* run(current);
-  }, lifecycle.serialize);
+  // A confirmation callback can re-enter this handle. Only snapshot acquisition waits for edits.
+  const snapshot = serialize(
+    Effect.suspend(() => (current ? Effect.succeed(current) : Effect.fail(unavailable()))),
+  );
+  const read = <A, E, R>(run: (target: ResolvedAppTarget) => Effect.Effect<A, E, R>) =>
+    Effect.flatMap(snapshot, run);
 
   const select = <A, E, R>(run: (target: ResolvedAppTarget) => Effect.Effect<A, E, R>) =>
     read((target): Effect.Effect<A, E | RemoteError, R> => {
@@ -64,7 +64,7 @@ export const makeRemoteSnapshot = (initial: ResolvedAppTarget, lifecycle: AppLif
       return yield* unavailable();
     current = refreshed.success;
     return receipt;
-  }, lifecycle.serialize);
+  }, serialize);
 
   return { read, select, edit };
 };

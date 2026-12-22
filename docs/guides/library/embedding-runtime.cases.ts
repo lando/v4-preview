@@ -1,10 +1,11 @@
 import { expect } from "bun:test";
 import { readdir } from "node:fs/promises";
 import { join } from "node:path";
-import { openLandoRuntime } from "@lando/core";
+import { openLandoRuntime, resolveApp } from "@lando/core";
 import { ServiceName, type TunnelTarget } from "@lando/core/schema";
 import {
   Dataset,
+  InteractionService,
   PathsService,
   RemoteSource,
   RuntimeProviderRegistry,
@@ -13,6 +14,7 @@ import {
 import {
   TestRuntimeProvider,
   makeTestDataset,
+  makeTestInteractionService,
   makeTestRemoteSource,
   makeTestRuntimeProviderRegistry,
   makeTestTunnelService,
@@ -115,6 +117,46 @@ const checkForeground = Effect.fnUntraced(function* (cwd: string, end: "close" |
 });
 
 export const cases: readonly GuideCase[] = [
+  {
+    id: "pending-remote-confirmation",
+    reason: "A pending sync confirmation must not block remote listing or stopping the same app.",
+    tags: ["library"],
+    layer: "scenario",
+    run: (context) =>
+      Effect.gen(function* () {
+        const prompting = yield* Deferred.make<void>();
+        const answer = yield* Deferred.make<boolean>();
+        const remote = yield* makeTestRemoteSource();
+        const { dataset } = yield* makeTestDataset();
+        const { runtime } = yield* openTestApp(context.testDir, {
+          webYaml: "remotes:\n  test:\n    source: test\n",
+          layers: [withService(RemoteSource, remote.source), withService(Dataset, dataset)],
+        });
+        const app = yield* runtime.run(
+          resolveApp().pipe(
+            Effect.provideService(InteractionService, {
+              ...makeTestInteractionService().service,
+              confirm: () =>
+                Deferred.succeed(prompting, undefined).pipe(Effect.andThen(Deferred.await(answer))),
+            }),
+          ),
+        );
+        const push = yield* app
+          .push({ env: remote.supportedEnv, only: [dataset.kind] })
+          .pipe(Effect.forkChild);
+        yield* Effect.raceFirst(
+          Deferred.await(prompting),
+          Fiber.join(push).pipe(Effect.andThen(Effect.die("Push skipped confirmation"))),
+        );
+        const [entries, stopped] = yield* Effect.all([app.remote.list(), app.stop()], {
+          concurrency: "unbounded",
+        }).pipe(Effect.timeout("3 seconds"));
+        expect(entries.map(({ name }) => name)).toEqual(["test"]);
+        expect(stopped.outcome).toBe("unchanged");
+        yield* Deferred.succeed(answer, true);
+        expect((yield* Fiber.join(push)).remote).toBe("test");
+      }),
+  },
   {
     id: "remote-handle-edits",
     reason:
