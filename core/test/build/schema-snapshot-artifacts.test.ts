@@ -9,7 +9,8 @@ import {
 } from "@lando/sdk/schema";
 import * as Schema from "effect/Schema";
 import { buildSchemaSnapshot } from "../../../scripts/build-schema-snapshot.ts";
-import { BUILT_IN_COMMAND_IDS } from "../../src/cli/built-in-command-meta.ts";
+import { loadAllBuiltInCommandSpecs } from "../../src/cli/built-in-command-registry.ts";
+import { BUNDLED_COMMAND_DESCRIPTORS } from "../../src/cli/generated/bundled-command-descriptors.ts";
 import { BUNDLED_PLUGIN_MODULES } from "../../src/plugins/generated/bundled.ts";
 import { authoredSchemaNames } from "./fixtures/authored-schema-names.ts";
 
@@ -36,10 +37,11 @@ test("bundled plugin fixture lists every in-binary manifest", async () => {
 
 test("command schema index maps each canonical command to a separate draft 2020-12 schema", async () => {
   const paths = await commandPaths();
-  const bundledPluginCommandIds = BUNDLED_PLUGIN_MODULES.flatMap((plugin) => [
-    ...(plugin.commands?.keys() ?? []),
-  ]);
-  const ids = [...BUILT_IN_COMMAND_IDS, ...bundledPluginCommandIds, "cli:help"].sort();
+  const ids = [
+    ...(await loadAllBuiltInCommandSpecs()).map(({ spec }) => spec.id),
+    ...BUNDLED_COMMAND_DESCRIPTORS.map(({ id }) => id),
+    "cli:help",
+  ].sort();
   expect(Object.keys(paths).sort()).toEqual(ids);
   expect(new Set(Object.values(paths)).size).toBe(ids.length);
   for (const [id, path] of Object.entries(paths)) {
