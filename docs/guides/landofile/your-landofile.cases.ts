@@ -3,7 +3,66 @@ import { join } from "node:path";
 import { Effect } from "effect";
 import type { GuideCase } from "../../../scripts/guides/guide-case.ts";
 
+const recipeSwitch = `name: switches
+recipe:
+  id: lamp
+  version: "0.1.0"
+  producer:
+    sourceKind: bundled
+    packageName: "@lando/recipe-lamp"
+    recipeId: lamp
+    manifestVersion: "0.1.0"
+    contentDigest: sha256:${"0".repeat(64)}
+  options:
+    testing: false
+    workers: 1
+    label: "false"
+variants:
+  - when: "{{ recipe.testing }}"
+    config:
+      services:
+        browser:
+          image: selenium/standalone-chromium
+`;
+
 export const cases: readonly GuideCase[] = [
+  {
+    id: "edit-recipe-option-kinds",
+    reason: "A bare CLI argument must not turn a recorded switch into text before selection.",
+    tags: ["landofile"],
+    layer: "scenario",
+    run: (context) =>
+      Effect.gen(function* () {
+        const file = join(context.testDir, ".lando.yml");
+        yield* Effect.promise(() => Bun.write(file, recipeSwitch));
+        const invalid = yield* context.runCli(
+          "lando app:config set recipe.options.testing maybe --format=json",
+        );
+        expect(invalid.exitCode).toBe(1);
+        const { error } = JSON.parse(invalid.stdout);
+        expect(error).toMatchObject({
+          _tag: "LandofileWriteValidationError",
+          path: "recipe.options.testing",
+        });
+        expect(error.message).toContain("boolean");
+        expect(error.remediation).toMatch(/true.*false/);
+        expect(yield* Effect.promise(() => Bun.file(file).text())).toBe(recipeSwitch);
+        for (const [input, value] of [
+          ["testing true", true],
+          ["workers 3", 3],
+          ["label true", "true"],
+          ["extra 42", "42"],
+          ["workers 2 --type string", "2"],
+        ] as const) {
+          const written = yield* context.runCli(`lando app:config set recipe.options.${input} --format=json`);
+          expect(written.exitCode, written.stdout).toBe(0);
+          expect(JSON.parse(written.stdout).result.value).toBe(value);
+        }
+        const read = yield* context.runCli("lando app:config get services.browser.image --format=json");
+        expect(read.exitCode, read.stdout).toBe(0);
+        expect(JSON.parse(read.stdout).result.value).toBe("selenium/standalone-chromium");
+      }),
+  },
   {
     id: "variant-edits-and-raw-secrets",
     reason:
