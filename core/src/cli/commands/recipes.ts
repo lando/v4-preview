@@ -17,7 +17,7 @@ import {
   uiText,
 } from "@lando/sdk/ui";
 import type { SourceSession } from "@lando/source-acquisition";
-import { Effect, Option, Result, Schema, Tuple } from "effect";
+import { Effect, Option, Result, Schema } from "effect";
 import { getRecipeCatalog } from "../../recipes/catalog";
 import { renderRecipeCatalog } from "../../recipes/catalog-render";
 import { compileResolvedRecipe } from "../../recipes/compiled-source";
@@ -72,21 +72,7 @@ export const RecipesPromptSchema = Schema.Struct({
   default: Schema.optionalKey(Schema.String),
   choices: Schema.optionalKey(Schema.Array(Schema.String)),
 });
-const conflictPathsDescription = "Paths relative to the current directory that block initialization.";
-const readinessDescription = "Whether initialization can proceed with default answers in this directory.";
-const RecipeReadiness = Schema.Union([
-  Schema.Struct({
-    ...RecipeReadinessFields,
-    readiness: Schema.Literal("conflict").annotate({ description: readinessDescription }),
-    conflicts: Schema.NonEmptyArray(Schema.String).annotate({ description: conflictPathsDescription }),
-  }),
-  Schema.Struct({
-    ...RecipeReadinessFields,
-    readiness: Schema.Literals(["requires-input", "ready"]).annotate({ description: readinessDescription }),
-    conflicts: Schema.Tuple([]).annotate({ description: conflictPathsDescription }),
-  }),
-]);
-const DescribeFields = {
+export const RecipesDescribeResultSchema = Schema.Struct({
   id: Schema.String,
   title: Schema.String,
   description: Schema.String,
@@ -95,10 +81,8 @@ const DescribeFields = {
   tags: Schema.Array(Schema.String),
   prompts: Schema.Array(RecipesPromptSchema),
   files: Schema.Array(Schema.String),
-};
-export const RecipesDescribeResultSchema = RecipeReadiness.mapMembers(
-  Tuple.map(Schema.fieldsAssign(DescribeFields)),
-);
+  ...RecipeReadinessFields,
+});
 export type RecipesDescribeResult = typeof RecipesDescribeResultSchema.Type;
 /** The directory is for the human validate hint, not part of the machine result. */
 type RecipesDescribeInspection = RecipesDescribeResult & { readonly localRecipeDirectory?: string };
@@ -116,7 +100,7 @@ const VariantLint = Schema.Union([
   CandidateLint,
   Schema.Struct({ status: Schema.Literal("blocked"), answers: Answers, stage: Schema.String }),
 ]);
-const ValidateFields = {
+export const RecipesValidateResultSchema = Schema.Struct({
   valid: Schema.Boolean.annotate({ description: "No variant errors." }),
   id: Schema.String,
   source: Schema.String,
@@ -126,10 +110,8 @@ const ValidateFields = {
   variants: Schema.Array(VariantLint),
   fixedOptions: Schema.Array(Schema.String),
   truncated: Schema.Boolean,
-};
-export const RecipesValidateResultSchema = RecipeReadiness.mapMembers(
-  Tuple.map(Schema.fieldsAssign(ValidateFields)),
-);
+  ...RecipeReadinessFields,
+});
 export type RecipesValidateResult = typeof RecipesValidateResultSchema.Type;
 
 const inspectionRef = (ref: string, cwd: string, pathOnly: boolean): string => {
@@ -167,15 +149,14 @@ const inspectWithSources = Effect.fn("Recipes.inspectWithSources")(function* (
   };
   const preparation = yield* prepareRecipeInit({ ...request, answers: {} });
   const prepared = preparation.status === "ready" ? preparation : undefined;
-  const [conflict, ...otherConflicts] = preparation.conflicts;
-  const readiness: typeof RecipeReadiness.Type = {
+  const blocked = preparation.conflicts.length > 0;
+  const readiness: Pick<RecipesDescribeResult, keyof typeof RecipeReadinessFields> = {
     initializable: true,
-    historyEligible: compiled.historyEligible,
+    readiness: blocked ? "conflict" : preparation.status,
+    conflicts: preparation.conflicts,
     missingAnswers: preparation.status === "requires-input" ? preparation.missing : [],
+    historyEligible: compiled.historyEligible,
     ...(prepared === undefined ? {} : { preview: prepared.preview }),
-    ...(conflict === undefined
-      ? { readiness: prepared === undefined ? "requires-input" : "ready", conflicts: [] }
-      : { readiness: "conflict", conflicts: [conflict, ...otherConflicts] }),
   };
   return { manifest: compiled.manifest, source: resolved.source, readiness, request, resolution, prepared };
 });
@@ -293,7 +274,10 @@ export const recipesValidate = Effect.fn("Recipes.validate")(function* (
     lint,
   } satisfies RecipesValidateResult;
 });
-const readinessText = (result: typeof RecipeReadiness.Type, displayPath = (path: string) => path): string => {
+const readinessText = (
+  result: Pick<RecipesDescribeResult, "readiness" | "conflicts">,
+  displayPath = (path: string) => path,
+): string => {
   switch (result.readiness) {
     case "conflict": {
       const landofiles = result.conflicts.length === 1 ? "Landofile" : "Landofiles";
@@ -303,7 +287,7 @@ const readinessText = (result: typeof RecipeReadiness.Type, displayPath = (path:
     case "ready":
       return result.readiness;
     default:
-      return result satisfies never;
+      return result.readiness satisfies never;
   }
 };
 
