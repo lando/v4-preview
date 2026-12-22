@@ -14,7 +14,7 @@ type AskedArg = UnansweredToolingInput["args"][number];
 interface Question {
   readonly group: "flags" | "args";
   readonly name: string;
-  /** How the caller passes the value instead of answering. */
+  /** How the caller passes the value instead of answering. With `=`, redaction masks `<value>` for a flag named like a secret. */
   readonly spelling: string;
   readonly spec: PromptSpec;
 }
@@ -57,7 +57,7 @@ const flagQuestion = (flag: AskedFlag): Question => {
   return {
     group: "flags",
     name: flag.name,
-    spelling: `--${flag.name}=<value>`,
+    spelling: `--${flag.name} <value>`,
     spec: flag.sensitive ? secretSpec(flag.required, base) : valueSpec(flag, base),
   };
 };

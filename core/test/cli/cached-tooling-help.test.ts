@@ -40,7 +40,10 @@ const withCachedTasks = async (run: (root: string, cacheRoot: string) => Promise
           login: {
             cmd: "echo",
             description: "Log in with password=hunter2",
-            flags: { password: { description: "The account password." } },
+            flags: {
+              password: { description: "The account password." },
+              query: { description: "Send token=hunter2.", default: "api_key=hunter2" },
+            },
           },
           broken: { cmd: "echo", flags: { first: { alias: "q" }, second: { alias: "q" } } },
         },
@@ -239,18 +242,32 @@ test.each([{ format: [] }, { format: ["--format=json"] }])(
   },
 );
 
-test.each([{ argv: ["help", "login"] }, { argv: ["help", "--all"] }])(
-  "redaction leaves $argv the same text when decorated",
-  async ({ argv }) => {
-    await withCachedTasks(async (root, cacheRoot) => {
-      const plain = await invoke(root, cacheRoot, [...argv, "--color=never"]);
-      const styled = await invoke(root, cacheRoot, [...argv, "--color=always"]);
-      expect(plain.stdout).toContain("Log in with password=[redacted]");
-      expect(styled.stdout).toContain("\x1b[36m");
-      expect(Bun.stripANSI(styled.stdout)).toBe(plain.stdout);
-    });
-  },
-);
+test.each([
+  { argv: ["help", "login"] },
+  { argv: ["login", "--help"] },
+  { argv: ["help"] },
+  { argv: ["help", "--all"] },
+])("$argv masks authored secrets and reads the same with color", async ({ argv }) => {
+  await withCachedTasks(async (root, cacheRoot) => {
+    const plain = await invoke(root, cacheRoot, [...argv, "--color=never"]);
+    const styled = await invoke(root, cacheRoot, [...argv, "--color=always"]);
+    expect(plain.stdout).toContain("Log in with password=[redacted]");
+    expect(plain.stdout).not.toContain("hunter2");
+    expect(styled.stdout).toContain("\x1b[36m");
+    // A source checkout reads its version from git, which another process can move between the runs.
+    const withoutVersion = (text: string) => text.replace(/^Lando {2}\S+/u, "Lando");
+    expect(withoutVersion(Bun.stripANSI(styled.stdout))).toBe(withoutVersion(plain.stdout));
+  });
+});
+
+test("help for a task with a password flag shows how to pass it", async () => {
+  await withCachedTasks(async (root, cacheRoot) => {
+    const { stdout } = await invoke(root, cacheRoot, ["login", "--help"]);
+    expect(stdout).toContain("\n  lando login [flags]\n");
+    expect(stdout).toContain("\n  --password <value>  The account password. [sensitive]\n");
+    expect(stdout).toContain("\n  --query <value>     Send token=[redacted]");
+  });
+});
 
 test.each(["retired", "removed"])("disabled declaration %s retains typed help refusal", async (name) => {
   // Given

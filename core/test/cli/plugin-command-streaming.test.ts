@@ -12,13 +12,14 @@ import { Context, Effect, Layer, Option, Schema, Stream } from "effect";
 import { type ResultFormat, commandResultFormats } from "../../src/cli/format-flags.ts";
 import { BUNDLED_COMMAND_DESCRIPTORS } from "../../src/cli/generated/bundled-command-descriptors.ts";
 import { tryPluginCommandHelp } from "../../src/cli/help-dispatch.ts";
+import { renderHelpPage } from "../../src/cli/help-page.ts";
 import { specOwnerPolicy, splitCommandTokens } from "../../src/cli/invocation-parse.ts";
 import { DEFAULT_CLI_OUTPUT_SELECTION } from "../../src/cli/invocation-selections.ts";
 import { createPluginCommandCatalog } from "../../src/cli/plugin-command-catalog.ts";
 import { runCli } from "../../src/cli/run.ts";
 import {
+  pluginCommandHelpPage,
   pluginFlagDefinitions,
-  renderPluginOwnedCommandHelp,
   tryPluginOwnedCommand,
 } from "../../src/cli/run-plugin-owned-command.ts";
 import type { CliInvocationContext } from "../../src/runtime/invocation-context.ts";
@@ -132,8 +133,10 @@ describe("plugin command live streaming", () => {
   });
 
   test("help advertises ndjson only for a command that streams live", () => {
-    expect(renderPluginOwnedCommandHelp(liveSpec())).toContain("--format (text, json, yaml, ndjson)");
-    const collected = renderPluginOwnedCommandHelp(collectedSpec());
+    const help = (spec: ExecutableCommandSpec) =>
+      renderHelpPage(pluginCommandHelpPage(spec), { styled: false });
+    expect(help(liveSpec())).toContain("--format (text, json, yaml, ndjson)");
+    const collected = help(collectedSpec());
     expect(collected).toContain("--format (text, json, yaml)");
     expect(collected).not.toContain("ndjson");
   });

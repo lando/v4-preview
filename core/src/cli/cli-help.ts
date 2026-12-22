@@ -10,7 +10,7 @@ import {
 import { Schema } from "effect";
 import type { TypeableName } from "./cold-help";
 import { argStdioDescription } from "./command-input";
-import { type HelpStyle, helpStyle } from "./help-style";
+import type { HelpPage, HelpRow, HelpSection } from "./help-page";
 import { commandOwnedLandoFlags, specOwnerPolicy } from "./invocation-parse";
 import { LANDO_FLAGS, type LandoFlag, type LandoFlagMatch, landoFlagFooterLabels } from "./lando-flags";
 import { PluginCommandDiagnostic } from "./plugin-command-diagnostic";
@@ -310,13 +310,9 @@ export type CommandHelpSpec = {
 };
 
 export type CommandHelpOptions = {
-  readonly styled?: boolean;
-  /** One line saying what the typed token runs and why, printed under the summary. */
+  /** One line saying what the typed token runs and why. */
   readonly resolution?: string | undefined;
 };
-
-const resolutionLines = (options: CommandHelpOptions | undefined): ReadonlyArray<string> =>
-  options?.resolution === undefined ? [] : [options.resolution, ""];
 
 export type ToolingHelpEntry = {
   readonly id: string;
@@ -372,183 +368,179 @@ export const selectionOwnershipHint = (match: LandoFlagMatch, taskName: string):
   return `\`${spelling}\` after \`${taskName}\` is read by Lando. To pass it to the command, run \`lando ${taskName} -- ${typed}\`, declare a \`${spelling.replace(/^-+/u, "")}\` flag on the task, or set \`wrapper: true\` if the task wraps one CLI tool.${landoPlacement}`;
 };
 
-export const helpFlagToken = (name: string, definition: AdvertisedFlagDefinition): string => {
+const helpFlagToken = (
+  name: string,
+  definition: Omit<AdvertisedFlagDefinition, "description" | "options">,
+): string => {
   const attached = attachedValueSuffix(definition);
-  const long = `--${definition.name ?? name}${attached}`;
+  const boolean = definition.type === "boolean";
+  // Lando has no `--no-<flag>`, so a switch that starts on, or must be answered, needs its false form.
+  const choice = boolean && (definition.default === true || definition.required === true);
+  const long = `--${definition.name ?? name}${attached}${choice ? "[=true|false]" : ""}`;
   const short = definition.char === undefined ? "" : `, -${definition.char}${attached}`;
   const value =
-    definition.type === "boolean" || attached !== ""
-      ? ""
-      : definition.valueType === "integer"
-        ? " <integer>"
-        : " <value>";
+    boolean || attached !== "" ? "" : definition.valueType === "integer" ? " <integer>" : " <value>";
   return `${long}${short}${value}`;
 };
 
-export const helpArgToken = (name: string, definition: CliArgDefinition, repeatable: boolean): string => {
+const helpArgToken = (name: string, required: boolean, repeatable = false): string => {
   const label = `${name.toUpperCase()}${repeatable ? "..." : ""}`;
-  return definition.required === true ? `<${label}>` : `[${label}]`;
+  return required ? `<${label}>` : `[${label}]`;
 };
 
-export const renderCommandUsage = (
+const helpUsage = (name: string, flags: readonly HelpRow[], args: readonly string[]): string =>
+  ["lando", name, ...(flags.length === 0 ? [] : ["[flags]"]), ...args].join(" ");
+
+const commandUsage = (
   name: string,
   command: Pick<CommandHelpSpec, "args" | "strict" | "usage">,
+  flags: readonly HelpRow[],
 ): string => {
-  if (command.usage !== undefined && command.usage.length > 0) return `${name} ${command.usage}`;
+  if (command.usage !== undefined && command.usage.length > 0) return `lando ${name} ${command.usage}`;
   const definitions = Object.entries(command.args ?? {});
   const repeatable = command.strict === false && definitions.length === 1;
-  const args = definitions.map(([argName, definition]) => helpArgToken(argName, definition, repeatable));
-  return args.length === 0 ? name : `${name} ${args.join(" ")}`;
+  return helpUsage(
+    name,
+    flags,
+    definitions.map(([argName, definition]) =>
+      helpArgToken(argName, definition.required === true, repeatable),
+    ),
+  );
 };
-
-const renderCommandHelpFlags = (
-  command: {
-    readonly flags?: CommandHelpSpec["flags"];
-    readonly rendersTable?: true;
-    readonly rendersNdjson?: true;
-    readonly advertisedFormats?: ReadonlyArray<OptInResultFormat>;
-  },
-  style: HelpStyle,
-): ReadonlyArray<string> => {
-  const entries = Object.entries(formatFlagDefsForCommand(command))
-    .filter(([name]) => !UNIVERSAL_FORMAT_FLAG_NAMES.has(name))
-    .sort(([left], [right]) => left.localeCompare(right));
-  if (entries.length === 0) return [];
-  const lines = ["", style.dim("FLAGS")];
-  for (const [name, definition] of entries) {
-    const options = definition.options === undefined ? "" : ` (${definition.options.join(", ")})`;
-    const description = definition.description === undefined ? "" : ` ${definition.description}`;
-    lines.push(`  ${style.cyan(helpFlagToken(name, definition))}${style.dim(description + options)}`);
-  }
-  return lines;
-};
-
-const aliasLines = (extras: ReadonlyArray<string>, style: HelpStyle): ReadonlyArray<string> =>
-  extras.length === 0 ? [] : ["", style.dim("ALIASES"), `  ${style.cyan(extras.join(", "))}`];
-
-const exampleLines = (
-  examples: ReadonlyArray<string> | undefined,
-  style: HelpStyle,
-): ReadonlyArray<string> =>
-  examples === undefined || examples.length === 0
-    ? []
-    : ["", style.dim("EXAMPLES"), ...examples.map((example) => `  ${style.cyan(example)}`)];
 
 type HelpItemMeta = {
-  readonly description?: string;
-  readonly choices?: readonly string[];
+  readonly description?: string | undefined;
+  readonly choices?: readonly string[] | undefined;
   readonly default?: string | boolean;
-  readonly required: boolean;
-  readonly sensitive: boolean;
+  readonly required?: boolean;
+  readonly sensitive?: boolean;
 };
 
-const helpItemMeta = (item: HelpItemMeta): string => {
-  const description = item.description === undefined ? "" : ` ${item.description}`;
-  const choices =
-    item.choices === undefined || item.choices.length === 0 ? "" : ` (${item.choices.join(", ")})`;
-  const defaultText = item.default === undefined ? "" : ` [default: ${String(item.default)}]`;
-  const requiredText = item.required ? " [required]" : "";
-  return `${description}${choices}${defaultText}${requiredText}${item.sensitive ? " [sensitive]" : ""}`;
+const helpItemRow = (term: string, item: HelpItemMeta): HelpRow => {
+  const summary = [
+    ...(item.description === undefined ? [] : [item.description]),
+    ...(item.choices === undefined || item.choices.length === 0 ? [] : [`(${item.choices.join(", ")})`]),
+    ...(item.default === undefined ? [] : [`[default: ${String(item.default)}]`]),
+    ...(item.required === true ? ["[required]"] : []),
+    ...(item.sensitive === true ? ["[sensitive]"] : []),
+  ].join(" ");
+  return summary === "" ? { term } : { term, summary };
 };
 
-const helpSection = (title: string, rows: readonly string[], style: HelpStyle): readonly string[] =>
-  rows.length === 0 ? [] : ["", style.dim(title), ...rows];
+const commandFlagRows = (command: CommandHelpSpec): readonly HelpRow[] =>
+  Object.entries(formatFlagDefsForCommand(command))
+    .filter(([name]) => !UNIVERSAL_FORMAT_FLAG_NAMES.has(name))
+    .sort(([left], [right]) => left.localeCompare(right))
+    .map(([name, definition]) =>
+      helpItemRow(helpFlagToken(name, definition), {
+        description: definition.description,
+        choices: definition.options,
+      }),
+    );
 
-/** Render a command's help; `names` are the spellings that reach it, from the command namespace. */
-export const renderCommandHelp = (
+const rowSection = (title: string, rows: readonly HelpRow[]): readonly HelpSection[] =>
+  rows.length === 0 ? [] : [{ title, rows }];
+
+const aliasSection = (extras: readonly string[]): readonly HelpSection[] =>
+  rowSection("ALIASES", extras.length === 0 ? [] : [{ term: extras.join(", ") }]);
+
+const resolutionField = (options: CommandHelpOptions | undefined): Pick<HelpPage, "resolution"> =>
+  options?.resolution === undefined ? {} : { resolution: options.resolution };
+
+/** A command's help page; `names` are the spellings that reach it, from the command namespace. */
+export const commandHelpPage = (
   spec: CommandHelpSpec,
   names: TypeableName,
   options?: CommandHelpOptions,
-): string => {
-  const style = helpStyle(options?.styled === true);
+): HelpPage => {
   const policy = specOwnerPolicy(spec, formatFlagDefsForCommand(spec));
-  const owned = commandOwnedLandoFlags(policy);
-  const usage = renderCommandUsage(names.primary, spec);
-  const sharedLine = sharedFlagLine(owned, names.primary);
-  const argRows = Object.entries(spec.args ?? {}).map(([name, arg]) => {
-    const description = argStdioDescription(arg);
-    const meta = helpItemMeta({
-      ...(description === undefined ? {} : { description }),
-      ...(arg.options === undefined ? {} : { choices: arg.options }),
+  const sharedLine = sharedFlagLine(commandOwnedLandoFlags(policy), names.primary);
+  const flags = commandFlagRows(spec);
+  const args = Object.entries(spec.args ?? {}).map(([name, arg]) =>
+    helpItemRow(name, {
+      description: argStdioDescription(arg),
+      choices: arg.options,
       required: arg.required === true,
-      sensitive: false,
-    });
-    return `  ${style.cyan(name)}${style.dim(meta)}`;
-  });
-  const statusLines =
-    spec.unavailable === undefined ? [] : ["", style.dim("STATUS"), `  ${spec.unavailable.summary}`];
-  return [
-    style.dim(spec.summary),
-    "",
-    ...resolutionLines(options),
-    style.dim("USAGE"),
-    `  ${style.cyan(`lando ${usage}`)}`,
-    ...aliasLines(names.extras, style),
-    ...statusLines,
-    ...renderCommandHelpFlags(spec, style),
-    ...helpSection("ARGUMENTS", argRows, style),
-    ...exampleLines(spec.examples, style),
-    "",
-    placementFooter(policy.tail, spec, names.primary),
-    ...(sharedLine === undefined ? [] : ["", sharedLine]),
-  ].join("\n");
+    }),
+  );
+  return {
+    summary: spec.summary,
+    ...resolutionField(options),
+    usage: commandUsage(names.primary, spec, flags),
+    sections: [
+      ...aliasSection(names.extras),
+      ...(spec.unavailable === undefined
+        ? []
+        : [{ title: "STATUS", intro: spec.unavailable.summary, rows: [] }]),
+      ...rowSection("FLAGS", flags),
+      ...rowSection("ARGUMENTS", args),
+      ...rowSection(
+        "EXAMPLES",
+        (spec.examples ?? []).map((term) => ({ term })),
+      ),
+    ],
+    footer: [
+      placementFooter(policy.tail, spec, names.primary),
+      ...(sharedLine === undefined ? [] : [sharedLine]),
+    ],
+  };
 };
 
-export const renderToolingHelp = (
+export const toolingHelpPage = (
   entry: ToolingHelpEntry,
   options: CommandHelpOptions & { readonly names: TypeableName },
-): string => {
+): HelpPage => {
   const availability = entry.availability;
   switch (availability._tag) {
     case "Disabled":
-      return `Tooling command ${entry.id} is disabled.`;
+      return { sections: [], footer: [], notices: [`Tooling command ${entry.id} is disabled.`] };
     case "Unavailable":
-      return availability.diagnostic.message;
+      return { sections: [], footer: [], notices: [availability.diagnostic.message] };
     case "Ready":
       break;
     default:
       return availability satisfies never;
   }
-  const style = helpStyle(options.styled === true);
-  const names = options.names;
+  const { primary, extras } = options.names;
   const input = availability.input;
   const acceptsRawArguments = input.acceptsArguments && input.flags.length + input.args.length === 0;
-  const usage = acceptsRawArguments
-    ? `lando ${names.primary} [args...]`
-    : `lando ${names.primary}${input.flags.length === 0 ? "" : " [flags]"}${
-        input.args.length === 0
-          ? ""
-          : ` ${input.args
-              .map((arg) => (arg.required ? `<${arg.name.toUpperCase()}>` : `[${arg.name.toUpperCase()}]`))
-              .join(" ")}`
-      }`;
-  const flagRows = input.flags.map((flag) => {
-    const alias = flag.alias === undefined ? "" : `, -${flag.alias}`;
-    const token = `--${flag.name}${flag.boolean ? "[=true|false]" : "=<value>"}${alias}`;
-    return `  ${style.cyan(token)}${style.dim(helpItemMeta(flag))}`;
-  });
-  const argRows = input.args.map((arg) => `  ${style.cyan(arg.name)}${style.dim(helpItemMeta(arg))}`);
-  const lines = [
-    style.dim(entry.summary),
-    "",
-    ...resolutionLines(options),
-    style.dim("USAGE"),
-    `  ${style.cyan(usage)}`,
-    ...aliasLines(names.extras, style),
-    ...helpSection("FLAGS", flagRows, style),
-    ...helpSection("ARGUMENTS", argRows, style),
-  ];
-  if (availability.runs !== undefined) lines.push("", toolingRunHelp(availability.runs));
-  const sharedFlags = sharedFlagHint(input, names.primary);
-  if (sharedFlags !== undefined) lines.push("", sharedFlags);
-  if (acceptsRawArguments)
-    lines.push(
-      "",
-      availability.wrapper
-        ? `Arguments and flags after \`${names.primary}\` go to the command. Put Lando's own flags before it, as in \`lando --verbose ${names.primary}\`. Run \`lando help ${names.primary}\` to see this page.`
-        : entry.source === "bun-script"
-          ? `Run \`lando ${names.primary} -- --help\` to pass --help to the script.`
-          : `Run \`lando ${names.primary} -- --help\` to pass --help to the command, or set wrapper: true if the task wraps a CLI tool.`,
-    );
-  return lines.join("\n");
+  const flags = input.flags.map(({ alias, boolean, ...flag }) =>
+    helpItemRow(
+      helpFlagToken(flag.name, {
+        type: boolean ? "boolean" : "string",
+        required: flag.required,
+        ...(alias === undefined ? {} : { char: alias }),
+        ...(flag.default === undefined ? {} : { default: flag.default }),
+      }),
+      flag,
+    ),
+  );
+  const sharedFlags = sharedFlagHint(input, primary);
+  const rawArgumentsHint = availability.wrapper
+    ? `Arguments and flags after \`${primary}\` go to the command. Put Lando's own flags before it, as in \`lando --verbose ${primary}\`. Run \`lando help ${primary}\` to see this page.`
+    : entry.source === "bun-script"
+      ? `Run \`lando ${primary} -- --help\` to pass --help to the script.`
+      : `Run \`lando ${primary} -- --help\` to pass --help to the command, or set wrapper: true if the task wraps a CLI tool.`;
+  return {
+    summary: entry.summary,
+    ...resolutionField(options),
+    usage: helpUsage(
+      primary,
+      flags,
+      acceptsRawArguments ? ["[args...]"] : input.args.map((arg) => helpArgToken(arg.name, arg.required)),
+    ),
+    sections: [
+      ...aliasSection(extras),
+      ...rowSection("FLAGS", flags),
+      ...rowSection(
+        "ARGUMENTS",
+        input.args.map((arg) => helpItemRow(arg.name, arg)),
+      ),
+    ],
+    footer: [
+      ...(availability.runs === undefined ? [] : [toolingRunHelp(availability.runs)]),
+      ...(sharedFlags === undefined ? [] : [sharedFlags]),
+      ...(acceptsRawArguments ? [rawArgumentsHint] : []),
+    ],
+  };
 };
