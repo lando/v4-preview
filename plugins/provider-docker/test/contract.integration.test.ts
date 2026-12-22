@@ -1,13 +1,14 @@
 import { describe, expect, test } from "bun:test";
 import { createServer as createHttpServer } from "node:http";
 import { makeTestStateStore } from "@lando/engine/testing/state-store";
-import { PLAIN_DOCKER_TRANSPORT, makeDockerApiClient } from "@lando/provider-docker";
+import { makeDockerApiClient } from "@lando/provider-docker";
 import { AbsolutePath, AppId, type AppPlan } from "@lando/sdk/schema";
 import { RuntimeProvider } from "@lando/sdk/services";
 import { makeExecutableAppPlanFixture, makeServicePlanFixture, runProviderContract } from "@lando/sdk/test";
 import { Effect, References } from "effect";
 import { providerId, serviceName } from "./support/contract-plan.ts";
 import { makeProviderLayer } from "./support/contract-provider-layer.ts";
+import { liveDockerEndpoint } from "./support/live-endpoint.ts";
 
 const makeAliasProbePlan = (): AppPlan =>
   makeExecutableAppPlanFixture({
@@ -74,7 +75,7 @@ describe("provider-docker RuntimeProvider contract", () => {
           Effect.provide(
             makeProviderLayer({
               platform: "linux",
-              dockerApi: makeDockerApiClient({ host: dockerHost ?? "", transport: PLAIN_DOCKER_TRANSPORT }),
+              dockerApi: makeDockerApiClient(liveDockerEndpoint(dockerHost ?? "")),
             }),
           ),
         ),
@@ -101,7 +102,7 @@ describe("provider-docker RuntimeProvider contract", () => {
           Effect.provide(
             makeProviderLayer({
               platform: "win32",
-              dockerApi: makeDockerApiClient({ host: dockerHost ?? "", transport: PLAIN_DOCKER_TRANSPORT }),
+              dockerApi: makeDockerApiClient(liveDockerEndpoint(dockerHost ?? "")),
             }),
           ),
         ),
@@ -130,7 +131,7 @@ describe("provider-docker RuntimeProvider contract", () => {
           Effect.provide(
             makeProviderLayer({
               platform: "win32",
-              dockerApi: makeDockerApiClient({ host: dockerHost ?? "", transport: PLAIN_DOCKER_TRANSPORT }),
+              dockerApi: makeDockerApiClient(liveDockerEndpoint(dockerHost ?? "")),
             }),
           ),
         ),

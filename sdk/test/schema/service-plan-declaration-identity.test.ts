@@ -12,6 +12,7 @@ test.each([{}, { nonSqlCreds: { user: "default", password: "secret", database: "
       serviceTypeId: "derived-postgres",
       provider: "test",
       environment: {},
+      processUser: { source: "image" as const },
       mounts: [],
       endpoints: [],
       routes: [],

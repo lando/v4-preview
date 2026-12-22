@@ -20,6 +20,7 @@ import { selectedDoctorFileSyncEngine } from "./doctor-file-sync";
 import { hostProxyTransportDoctorChecks } from "./doctor-host-proxy";
 import { HostProxyDoctorFileSystem } from "./doctor-host-proxy-filesystem";
 import { collectOomDoctorChecks } from "./doctor-oom";
+import { pluginCatalogChecks } from "./doctor-plugin-catalog";
 import {
   isRelevantContribution,
   mapPluginDoctorCheck,
@@ -84,6 +85,7 @@ export const doctor = Effect.fn("Doctor.collect")(
     const sectionBudget = doctorSectionBudgetMs(sourceEnv);
     const probeBudget = probeBudgetMs(sectionBudget);
     const selfFindings: DoctorSelfFinding[] = [];
+    const catalogFindings: DoctorFinding[] = [];
 
     const probeOutcome = <A, E, SR>(
       id: string,
@@ -122,10 +124,11 @@ export const doctor = Effect.fn("Doctor.collect")(
     const userDataRootRaw = yield* configService.get("userDataRoot");
     const userDataRoot =
       typeof userDataRootRaw === "string" && userDataRootRaw.length > 0 ? userDataRootRaw : undefined;
+    const disablePlugins = (yield* configService.get("disablePlugins")) ?? [];
     if (userDataRoot !== undefined) {
       const metadataFindings = yield* probe(
         "plugin-metadata",
-        installedPluginMetadataSelfChecks(paths.pluginsDir, redact),
+        installedPluginMetadataSelfChecks(paths.pluginsDir, redact, disablePlugins),
         [],
       );
       selfFindings.push(...metadataFindings);
@@ -143,6 +146,12 @@ export const doctor = Effect.fn("Doctor.collect")(
       execPath: options.execPath ?? process.execPath,
     });
     const graph = yield* Effect.serviceOption(PluginContributionGraph);
+    if (Option.isSome(graph))
+      catalogFindings.push(
+        ...pluginCatalogChecks(graph.value, redact, {
+          userManifestCovered: userDataRoot !== undefined,
+        }),
+      );
     const enabledModules =
       modules ??
       (Option.isSome(graph)
@@ -181,7 +190,7 @@ export const doctor = Effect.fn("Doctor.collect")(
       findings: ReadonlyArray<DoctorFinding>,
       skipped?: ReadonlyArray<DoctorSkipInput>,
     ) => ({
-      checks: [...findings, ...selfFindings],
+      checks: [...findings, ...catalogFindings, ...selfFindings],
       ...(skipped === undefined || skipped.length === 0 ? {} : { skipped }),
     });
 

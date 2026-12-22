@@ -58,7 +58,7 @@ export type McpCommandEntry = {
  * `.args` are keyed by name; each value is interpreted as this shape.
  */
 export interface McpInputMemberView {
-  readonly type?: "string" | "boolean" | "number" | "option";
+  readonly type?: "string" | "boolean" | "number" | "option" | "record";
   readonly description?: string;
   readonly required?: boolean;
   readonly multiple?: boolean;
@@ -76,15 +76,11 @@ export type JsonSchemaObject = Record<string, unknown>;
 const asView = (value: unknown): McpInputMemberView =>
   Predicate.isObjectOrArray(value) ? (value as McpInputMemberView) : {};
 
-const memberType = (view: McpInputMemberView): "string" | "boolean" | "number" | "integer" => {
+const memberType = (view: McpInputMemberView): "string" | "boolean" | "number" | "integer" | "object" => {
   if (view.valueType === "integer") return "integer";
+  if (view.type === "record") return "object";
   if (view.type === "option") return "string";
   return view.type ?? "string";
-};
-
-const jsonTypeFor = (view: McpInputMemberView): string => {
-  const base = memberType(view);
-  return view.multiple === true ? "array" : base;
 };
 
 const optionEnum = (view: McpInputMemberView): JsonSchemaObject => {
@@ -92,7 +88,29 @@ const optionEnum = (view: McpInputMemberView): JsonSchemaObject => {
   return { enum: [...view.options] };
 };
 
+const promptAnswerSchema = (): JsonSchemaObject => ({
+  anyOf: [
+    { type: "string" },
+    { type: "number" },
+    { type: "boolean" },
+    { type: "array", items: { anyOf: [{ type: "string" }, { type: "number" }, { type: "boolean" }] } },
+  ],
+});
+
 const memberSchema = (view: McpInputMemberView): JsonSchemaObject => {
+  let description = view.description;
+  if (view.stdio !== undefined) {
+    const sentence = "A filesystem path is required; - is CLI-only.";
+    description = description ? `${description} ${sentence}` : sentence;
+  }
+  if (view.type === "record") {
+    const base: JsonSchemaObject = {
+      type: "object",
+      additionalProperties: promptAnswerSchema(),
+      ...(view.sensitive === true ? { writeOnly: true } : {}),
+    };
+    return description === undefined ? base : { ...base, description };
+  }
   const scalar: JsonSchemaObject = {
     type: memberType(view),
     ...optionEnum(view),
@@ -103,11 +121,6 @@ const memberSchema = (view: McpInputMemberView): JsonSchemaObject => {
     ...(view.multiple === true ? { type: "array", items: scalar } : scalar),
     ...(view.sensitive === true ? { writeOnly: true } : {}),
   };
-  let description = view.description;
-  if (view.stdio !== undefined) {
-    const sentence = "A filesystem path is required; - is CLI-only.";
-    description = description ? `${description} ${sentence}` : sentence;
-  }
   return description === undefined ? base : { ...base, description };
 };
 
@@ -163,6 +176,18 @@ const scalarTypeMatches = (view: McpInputMemberView, value: unknown): boolean =>
   }
 };
 
+const promptAnswerValueMatches = (value: unknown): boolean =>
+  typeof value === "string" ||
+  typeof value === "boolean" ||
+  (typeof value === "number" && Number.isFinite(value)) ||
+  (Array.isArray(value) &&
+    value.every(
+      (item) =>
+        typeof item === "string" ||
+        typeof item === "boolean" ||
+        (typeof item === "number" && Number.isFinite(item)),
+    ));
+
 const typeMatches = (view: McpInputMemberView, value: unknown): boolean => {
   if (view.multiple === true)
     return Array.isArray(value) && value.every((item) => scalarTypeMatches(view, item));
@@ -183,6 +208,26 @@ const valuesMatchOptions = (view: McpInputMemberView, value: unknown): boolean =
     return Array.isArray(value) && value.every((item) => optionMatches(view, item));
   }
   return optionMatches(view, value);
+};
+
+const validateRecord = (toolId: string, group: "flags" | "args", name: string, value: unknown): void => {
+  if (!Predicate.isObject(value)) {
+    throw new McpToolInputError({
+      message: `Invalid type for ${group}.${name} on tool ${toolId}; expected object.`,
+      toolId,
+      path: `${group}.${name}`,
+      remediation: `Provide ${group}.${name} as an object whose values are strings, numbers, booleans, or arrays of those.`,
+    });
+  }
+  for (const [key, item] of Object.entries(value)) {
+    if (promptAnswerValueMatches(item)) continue;
+    throw new McpToolInputError({
+      message: `Invalid value for ${group}.${name}.${key} on tool ${toolId}; expected a string, number, boolean, or array of those.`,
+      toolId,
+      path: `${group}.${name}.${key}`,
+      remediation: `Provide ${group}.${name}.${key} as a string, finite number, boolean, or array of those.`,
+    });
+  }
 };
 
 const validateGroup = (
@@ -211,12 +256,14 @@ const validateGroup = (
         remediation: `Provide args.${name} as a filesystem path, or use - with the CLI.`,
       });
     }
-    if (!typeMatches(view, value)) {
+    if (view.type === "record") validateRecord(toolId, group, name, value);
+    else if (!typeMatches(view, value)) {
+      const expected = view.multiple === true ? "array" : memberType(view);
       throw new McpToolInputError({
-        message: `Invalid type for ${group}.${name} on tool ${toolId}; expected ${jsonTypeFor(view)}.`,
+        message: `Invalid type for ${group}.${name} on tool ${toolId}; expected ${expected}.`,
         toolId,
         path: `${group}.${name}`,
-        remediation: `Provide ${group}.${name} as a ${jsonTypeFor(view)} value.`,
+        remediation: `Provide ${group}.${name} as a ${expected} value.`,
       });
     }
     if (view.attachedValue !== undefined && (Array.isArray(value) ? value.includes("") : value === "")) {

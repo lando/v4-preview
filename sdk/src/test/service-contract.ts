@@ -394,6 +394,9 @@ const makeRecordingServiceFeatureContext = (input: ServiceFeatureContractHarness
     setWorkingDirectory(path) {
       recorded.settings.workingDirectory = path;
     },
+    setDocumentRoot(path) {
+      recorded.settings.documentRoot = path;
+    },
   };
 
   const proxiedContext = new Proxy(context, {

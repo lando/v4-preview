@@ -2,6 +2,7 @@
 import { availableParallelism } from "node:os";
 import { join } from "node:path";
 import { MissingLiveTestBinaryError, type TrackTestChild, runWithLiveTestRoots } from "../live-test-roots.ts";
+import { withLiveTestAdmission } from "../test-live-environment.ts";
 import { withRunnerOwnedTestRoots } from "../test-preload-roots.ts";
 import {
   type ExpandGuideSelectionOptions,
@@ -271,9 +272,10 @@ const main = async (): Promise<never> => {
     },
   });
   const live = process.env.LANDO_GUIDE_E2E === "1";
+  const env = withLiveTestAdmission(process.env, isE2eRun(args, process.env));
   let exitCode = 1;
   try {
-    exitCode = await withRunnerOwnedTestRoots({ env: process.env, live }, (env) =>
+    exitCode = await withRunnerOwnedTestRoots({ env, live }, (env) =>
       runWithLiveTestRoots({ live, cwd, env }, (childEnv, track) => runTests(args, childEnv, track)),
     );
   } catch (error) {

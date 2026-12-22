@@ -8,6 +8,7 @@ import { resolve } from "node:path";
 import { GitChangeError, discoverChanges } from "./git-changes.ts";
 import { affectedGuideRunPlan } from "./guides/affected-guide-run.ts";
 import { selectAffectedGuides } from "./guides/affected-guides.ts";
+import { rerunInScope } from "./heavy-command.ts";
 import { formatSourceOwnershipReport, printGuides, printUnitSelection } from "./test-affected-report.ts";
 import { runAffectedChildren } from "./test-affected-run.ts";
 import { selectAffectedTests } from "./test-affected-selection.ts";
@@ -33,6 +34,8 @@ const parseArgs = (args: readonly string[]): { base: string; files: string[]; ru
 
 const main = async (): Promise<void> => {
   const args = parseArgs(process.argv.slice(2));
+  // Listing stays instant; a run holds a heavy-command reservation for its whole duration.
+  if (args.run) await rerunInScope("test-affected");
   const changed = args.files.length
     ? args.files
     : (await discoverChanges(ROOT, { kind: "working-tree", baseRef: args.base })).paths;

@@ -94,6 +94,7 @@ const service = (name: string) => ({
   type: "compose",
   provider: ProviderId.make("test"),
   environment: {},
+  processUser: { source: "image" as const },
   mounts: [],
   endpoints: [],
   routes: [],

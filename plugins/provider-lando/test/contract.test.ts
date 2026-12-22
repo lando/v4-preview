@@ -1,5 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
+import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type {
   EngineHttpRequest,
   EngineHttpResponse,
@@ -198,8 +201,13 @@ const pulledImageInspect = (
   };
 };
 
-const makeFakeApi = () => {
+const makeFakeApi = (
+  options: { readonly info?: unknown; readonly reclaimableVolumes?: ReadonlyArray<string> } = {},
+) => {
   const networks = new Map<string, object>();
+  const reclaimableVolumes = new Map(
+    (options.reclaimableVolumes ?? []).map((name) => [name, { Name: name, Anonymous: true, Labels: {} }]),
+  );
   const configs = new Map<string, unknown>();
   const containerIds = new Map<string, string>();
   let createGeneration = 0;
@@ -212,12 +220,28 @@ const makeFakeApi = () => {
   const pulledImages = new Set<string>();
 
   const api: PodmanApiClient = {
-    info: Effect.succeed({}),
+    info: Effect.succeed(options.info ?? {}),
     ping: Effect.succeed(undefined),
     request: (request) =>
       Effect.sync((): EngineHttpResponse => {
         calls.push(request);
 
+        if (request.method === "GET" && request.path.startsWith("/libpod/volumes/json?")) {
+          return { status: 200, body: JSON.stringify([...reclaimableVolumes.values()]) };
+        }
+        if (
+          request.method === "GET" &&
+          request.path.startsWith("/libpod/volumes/") &&
+          request.path.endsWith("/json")
+        ) {
+          const name = decodeURIComponent(request.path.slice("/libpod/volumes/".length, -"/json".length));
+          const volume = reclaimableVolumes.get(name);
+          return { status: volume === undefined ? 404 : 200, body: JSON.stringify(volume ?? {}) };
+        }
+        if (request.method === "DELETE" && request.path.startsWith("/libpod/volumes/")) {
+          const name = decodeURIComponent(request.path.slice("/libpod/volumes/".length));
+          return { status: reclaimableVolumes.delete(name) ? 204 : 404, body: "" };
+        }
         const image = pulledImageInspect(pulledImages, request);
         if (image !== undefined) return image;
         if (request.path === "/info" && request.method === "GET") return engineInfoResponse();
@@ -387,7 +411,7 @@ const makeFakeApi = () => {
   };
 
   installSupervisedExecFixture(api);
-  return { api, calls };
+  return { api, calls, reclaimableVolumes };
 };
 
 const makeFakeApiWithHooks = () => {
@@ -905,6 +929,52 @@ describe("provider-lando RuntimeProvider contract", () => {
     );
     expect(fake.calls.some((call) => call.path === "/networks/create")).toBe(true);
     expect(fake.calls.some((call) => call.path === "/networks/lando-myapp")).toBe(true);
+  });
+
+  test("passes the SDK provider contract on a verified managed Linux socket", async () => {
+    const base = await mkdtemp(join(tmpdir(), "lando-contract-managed-"));
+    try {
+      const storageDir = join(base, "runtime", "storage");
+      await mkdir(storageDir, { recursive: true });
+      const graphRoot = await realpath(storageDir);
+      const fake = makeFakeApi({
+        info: { host: { hostname: "linux-host" }, store: { graphRoot } },
+        reclaimableVolumes: ["contract-reclaim-approved", "contract-reclaim-retained"],
+      });
+      const provider = await Effect.runPromise(
+        RuntimeProvider.pipe(
+          Effect.provide(
+            makeProviderLayer({
+              sanitizeAppliedPlan: stripHostProxyRunLando,
+              platform: "linux",
+              // The contract models a set-up Linux host whatever OS runs the test.
+              providerSocketPath: "/unused/podman.sock",
+              rootlessProbes: {
+                probe: () => ({
+                  subidConfigured: true,
+                  subidRangeSufficient: true,
+                  subidRangesDisjoint: true,
+                  hasUidmapTools: true,
+                  cgroupsV2Delegated: true,
+                  xdgRuntimeDir: { base: "/unused", privateRuntimeDir: "/unused/lando", rejected: [] },
+                }),
+              },
+              runtimeStorageDir: storageDir,
+              podmanApi: fake.api,
+            }),
+          ),
+        ),
+      );
+      expect(provider.capabilities.privateStorageReclaim).toBe(true);
+      expect(provider.inspectReclaimableStorage).toBeDefined();
+      expect(provider.removeReclaimableStorage).toBeDefined();
+      await Effect.runPromise(
+        runProviderContract(provider, undefined, { privateStorageReclaim: "verified" }),
+      );
+      expect([...fake.reclaimableVolumes.keys()]).toEqual(["contract-reclaim-retained"]);
+    } finally {
+      await rm(base, { recursive: true, force: true });
+    }
   });
 
   test("runs the provider start-retention contract through the managed Podman API", async () => {

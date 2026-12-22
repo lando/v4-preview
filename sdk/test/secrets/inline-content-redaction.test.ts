@@ -35,6 +35,7 @@ const preStart = Schema.decodeUnknownSync(PreStartEvent)({
         type: "php",
         provider: "lando",
         environment: {},
+        processUser: { source: "image" as const },
         mounts: [inlineMount],
         endpoints: [],
         routes: [],

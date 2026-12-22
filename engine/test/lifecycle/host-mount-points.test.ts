@@ -100,6 +100,38 @@ test("maps the working directory and every nested mount point through the app bi
   expect(directories.every((directory) => directory.service === "app")).toBe(true);
 });
 
+test("maps a document root below the app mount and dedupes it with the working directory", () => {
+  const directories = hostMountDirectories([
+    service({
+      workingDirectory: "/app/web",
+      documentRoot: "/app/web",
+      mounts: [appBind()],
+    }),
+    {
+      name: "distinct",
+      workingDirectory: "/app",
+      documentRoot: "/app/public",
+      mounts: [appBind()],
+    },
+  ]);
+
+  expect(directories.map(({ path, target }) => ({ path, target }))).toEqual([
+    { path: "/host/app/web", target: "/app/web" },
+    { path: "/host/app/public", target: "/app/public" },
+  ]);
+});
+
+test("ignores a document root equal to, outside, or escaping the app mount", () => {
+  const directories = hostMountDirectories([
+    service({ documentRoot: "/app", mounts: [appBind()] }),
+    service({ name: "outside", documentRoot: "/var/www", mounts: [appBind()] }),
+    service({ name: "escape", documentRoot: "/app/../escape", mounts: [appBind()] }),
+    service({ name: "nested-escape", documentRoot: "/app/web/../../etc", mounts: [appBind()] }),
+  ]);
+
+  expect(directories).toEqual([]);
+});
+
 test("ignores a working directory and mounts outside the app bind", () => {
   const directories = hostMountDirectories([
     service({
@@ -164,6 +196,27 @@ test("creates the working directory and mount points as the host user", async ()
       expect(info.isDirectory()).toBe(true);
       expect(`${info.uid}:${info.gid}`).toBe(`${process.getuid?.()}:${process.getgid?.()}`);
     }
+  });
+});
+
+test("creates a missing document root as the host user", async () => {
+  await withRoot(async (root) => {
+    const plan = {
+      services: {
+        app: service({ documentRoot: "/app/public", mounts: [appBind({ source: root })] }),
+      },
+    };
+
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const hostMountPoints = yield* HostMountPoints;
+        yield* hostMountPoints.prepare(plan);
+      }).pipe(Effect.provide(HostMountPoints.layer)),
+    );
+
+    const info = await stat(join(root, "public"));
+    expect(info.isDirectory()).toBe(true);
+    expect(`${info.uid}:${info.gid}`).toBe(`${process.getuid?.()}:${process.getgid?.()}`);
   });
 });
 

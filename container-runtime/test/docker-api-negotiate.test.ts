@@ -7,6 +7,7 @@ import { isDockerWaitRequest, peekDockerApiPrefix } from "../src/docker/api-pref
 import { isDockerApiVersionError } from "../src/docker/api-version.ts";
 
 const ctx = { providerId: "docker", remediation: "Start Docker.", env: {} } as const;
+const PLAIN = { kind: "plain" } as const;
 
 beforeEach(resetDockerApiPrefixCache);
 afterEach(resetDockerApiPrefixCache);
@@ -128,7 +129,7 @@ const withFakeDaemon = async <A>(
 describe("Docker API fake-daemon negotiation", () => {
   test("stays on 1.43 for a 1.43-only daemon", async () => {
     await withFakeDaemon({ apiVersion: "1.43" }, async ({ host, requests }) => {
-      const client = makeDockerApiClient(host, ctx);
+      const client = makeDockerApiClient({ host: host, transport: PLAIN }, ctx);
       const info = await Effect.runPromise(client.info);
       await Effect.runPromise(client.info);
       expect(info).toEqual({ Architecture: "x86_64" });
@@ -140,7 +141,7 @@ describe("Docker API fake-daemon negotiation", () => {
     await withFakeDaemon(
       { minApiVersion: "1.44", apiVersion: "1.51", rejectBelowMin: true },
       async ({ host, requests }) => {
-        const client = makeDockerApiClient(host, ctx);
+        const client = makeDockerApiClient({ host: host, transport: PLAIN }, ctx);
         const info = await Effect.runPromise(client.info);
         await Effect.runPromise(client.info);
         expect(info).toEqual({ Architecture: "x86_64" });
@@ -151,7 +152,7 @@ describe("Docker API fake-daemon negotiation", () => {
 
   test("keeps 1.43 when the daemon publishes a wider compatible range", async () => {
     await withFakeDaemon({ minApiVersion: "1.24", apiVersion: "1.45" }, async ({ host, requests }) => {
-      const client = makeDockerApiClient(host, ctx);
+      const client = makeDockerApiClient({ host: host, transport: PLAIN }, ctx);
       await Effect.runPromise(client.info);
       expect(requests.map((entry) => entry.path)).toEqual(["/v1.43/info"]);
     });
@@ -159,7 +160,7 @@ describe("Docker API fake-daemon negotiation", () => {
 
   test("treats a missing MinAPIVersion as no minimum", async () => {
     await withFakeDaemon({ apiVersion: "1.45" }, async ({ host, requests }) => {
-      const client = makeDockerApiClient(host, ctx);
+      const client = makeDockerApiClient({ host: host, transport: PLAIN }, ctx);
       await Effect.runPromise(client.info);
       expect(requests.map((entry) => entry.path)).toEqual(["/v1.43/info"]);
     });
@@ -176,7 +177,7 @@ describe("Docker API fake-daemon negotiation", () => {
         }),
       },
       async ({ host, requests }) => {
-        const client = makeDockerApiClient(host, ctx);
+        const client = makeDockerApiClient({ host: host, transport: PLAIN }, ctx);
         const info = await Effect.runPromise(client.info);
         await Effect.runPromise(client.info);
         expect(info).toEqual({ Architecture: "amd64", ServerVersion: "4.9.3" });
@@ -189,7 +190,7 @@ describe("Docker API fake-daemon negotiation", () => {
     await withFakeDaemon(
       { minApiVersion: "1.44", apiVersion: "1.52", rejectBelowMin: true, omitMinHeaderOnSuccess: true },
       async ({ host, requests }) => {
-        const client = makeDockerApiClient(host, ctx);
+        const client = makeDockerApiClient({ host: host, transport: PLAIN }, ctx);
         await Effect.runPromise(client.info);
         await Effect.runPromise(client.info);
         expect(requests.map((entry) => entry.path)).toEqual(["/v1.43/info", "/v1.44/info", "/v1.44/info"]);
@@ -201,7 +202,7 @@ describe("Docker API fake-daemon negotiation", () => {
     await withFakeDaemon(
       { minApiVersion: "1.50", apiVersion: "1.55", rejectBelowMin: true },
       async ({ host, requests }) => {
-        const client = makeDockerApiClient(host, ctx);
+        const client = makeDockerApiClient({ host: host, transport: PLAIN }, ctx);
         const failure = await Effect.runPromise(client.info.pipe(Effect.flip));
         expect(isDockerApiVersionError(failure)).toBe(true);
         expect(failure.message).toContain("1.43-1.44");
@@ -218,7 +219,7 @@ describe("Docker API fake-daemon negotiation", () => {
         const previous = process.env.DOCKER_API_VERSION;
         process.env.DOCKER_API_VERSION = "1.44";
         try {
-          const client = makeDockerApiClient(host, ctx);
+          const client = makeDockerApiClient({ host: host, transport: PLAIN }, ctx);
           await Effect.runPromise(client.info);
           expect(requests.map((entry) => entry.path)).toEqual(["/v1.44/info"]);
         } finally {
@@ -236,7 +237,7 @@ describe("Docker API fake-daemon negotiation", () => {
         const previous = process.env.DOCKER_API_VERSION;
         process.env.DOCKER_API_VERSION = "1.43";
         try {
-          const client = makeDockerApiClient(`${host}/v1.44`, ctx);
+          const client = makeDockerApiClient({ host: `${host}/v1.44`, transport: PLAIN }, ctx);
           await Effect.runPromise(client.info);
           expect(requests.map((entry) => entry.path)).toEqual(["/v1.44/info"]);
         } finally {
@@ -251,7 +252,7 @@ describe("Docker API fake-daemon negotiation", () => {
     await withFakeDaemon(
       { minApiVersion: "1.44", apiVersion: "1.52", rejectBelowMin: true, omitMinHeaderOnSuccess: true },
       async ({ host, requests }) => {
-        const client = makeDockerApiClient(host, ctx);
+        const client = makeDockerApiClient({ host: host, transport: PLAIN }, ctx);
         const request = client.request;
         if (request === undefined) throw new Error("expected request client");
         await Effect.runPromise(client.info);
@@ -282,7 +283,7 @@ describe("Docker API fake-daemon negotiation", () => {
         infoBody: JSON.stringify({ Architecture: "amd64", ServerVersion: "4.9.3" }),
       },
       async ({ host, requests }) => {
-        const client = makeDockerApiClient(host, ctx);
+        const client = makeDockerApiClient({ host: host, transport: PLAIN }, ctx);
         const request = client.request;
         if (request === undefined) throw new Error("expected request client");
         await Effect.runPromise(client.info);
@@ -305,7 +306,7 @@ describe("Docker API fake-daemon negotiation", () => {
     await withFakeDaemon(
       { minApiVersion: "1.44", apiVersion: "1.52", rejectBelowMin: true },
       async ({ host, requests }) => {
-        const client = makeDockerApiClient(host, ctx);
+        const client = makeDockerApiClient({ host: host, transport: PLAIN }, ctx);
         await Promise.all([
           Effect.runPromise(client.info),
           Effect.runPromise(client.info),
@@ -320,7 +321,7 @@ describe("Docker API fake-daemon negotiation", () => {
   test("clears a cached prefix on a later version-shaped 400", async () => {
     const policy: DaemonPolicy = { apiVersion: "1.43" };
     await withFakeDaemon(policy, async ({ host, requests }) => {
-      const client = makeDockerApiClient(host, ctx);
+      const client = makeDockerApiClient({ host: host, transport: PLAIN }, ctx);
       await Effect.runPromise(client.info);
       expect(peekDockerApiPrefix(dockerApiEndpointKey(host))?.prefix).toBe("/v1.43");
       Object.assign(policy, { minApiVersion: "1.44", apiVersion: "1.52", rejectBelowMin: true });
@@ -334,7 +335,7 @@ describe("Docker API fake-daemon negotiation", () => {
     const previous = process.env.DOCKER_API_VERSION;
     process.env.DOCKER_API_VERSION = "1.51";
     try {
-      const client = makeDockerApiClient("http://127.0.0.1:9", ctx);
+      const client = makeDockerApiClient({ host: "http://127.0.0.1:9", transport: PLAIN }, ctx);
       const failure = await Effect.runPromise(client.info.pipe(Effect.flip));
       expect(isDockerApiVersionError(failure)).toBe(true);
       expect(failure.message).toContain("1.51");
@@ -356,7 +357,7 @@ describe("Docker API fake-daemon negotiation", () => {
     await withFakeDaemon(
       { minApiVersion: "1.44", apiVersion: "1.52", rejectBelowMin: true },
       async ({ host, requests }) => {
-        const client = makeDockerApiClient(host, ctx);
+        const client = makeDockerApiClient({ host: host, transport: PLAIN }, ctx);
         const request = client.request;
         if (request === undefined) throw new Error("expected request client");
         const wait = await Effect.runPromise(request({ method: "POST", path: "/containers/abc/wait" }));
@@ -411,7 +412,7 @@ describe("Docker API fake-daemon negotiation", () => {
     const port = await listen(server);
     try {
       const host = `http://127.0.0.1:${port}`;
-      const client = makeDockerApiClient(host, ctx);
+      const client = makeDockerApiClient({ host: host, transport: PLAIN }, ctx);
       const request = client.request;
       if (request === undefined) throw new Error("expected request client");
 

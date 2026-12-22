@@ -22,6 +22,7 @@ import {
 } from "@lando/container-runtime/dialect";
 import {
   type DockerApiClient,
+  type DockerClientEndpoint,
   isDockerApiVersionError,
   makeDockerApiClient as makeRuntimeDockerApiClient,
 } from "@lando/container-runtime/docker/api-client";
@@ -77,12 +78,14 @@ import {
 } from "./docker-endpoint.ts";
 import { dockerEndpointCheck } from "./docker-endpoint-check.ts";
 import { makeIptablesForwardCheck } from "./iptables-forward-check.ts";
+import { plaintextEndpointWarning } from "./plaintext-endpoint.ts";
 import { dockerRuntimeForEndpoint, unreachableDockerRemediation } from "./runtime-hint.ts";
 
 export type {
   DockerApiClient,
   DockerHttpRequest,
   DockerHttpResponse,
+  DockerTransport,
 } from "@lando/container-runtime/docker/api-client";
 export type { DockerTlsMaterial } from "@lando/container-runtime/docker/tls";
 export { scratchLabelsForPlan } from "@lando/container-runtime/podman/bring-up";
@@ -95,12 +98,7 @@ export {
   pruneAppliedPlan,
   removeAppliedPlan,
 } from "./applied-state.ts";
-export {
-  type DockerEndpoint,
-  type DockerTransport,
-  PLAIN_DOCKER_TRANSPORT,
-  resolveDockerHost,
-} from "./docker-endpoint.ts";
+export { type DockerEndpoint, resolveDockerHost } from "./docker-endpoint.ts";
 
 export const PLUGIN_NAME = "@lando/provider-docker" as const;
 
@@ -304,20 +302,14 @@ export const introspectProviderCapabilities = (
   dockerHost?: string,
 ) => inspectEngine(api, platform, dockerHost).pipe(Effect.map(({ capabilities }) => capabilities));
 
-type ClientEndpoint = Pick<DockerEndpoint, "host" | "transport">;
-
 const dockerApiFor = (
-  endpoint: ClientEndpoint,
+  endpoint: DockerClientEndpoint,
   ctx: ProviderErrorContext,
   env?: ProviderErrorContext["env"],
-): DockerApiClient =>
-  makeRuntimeDockerApiClient(endpoint.host, ctx, {
-    ...(env === undefined ? {} : { env }),
-    ...(endpoint.transport.kind === "tls" ? { tls: endpoint.transport.material } : {}),
-  });
+): DockerApiClient => makeRuntimeDockerApiClient(endpoint, ctx, env === undefined ? undefined : { env });
 
-/** A client for a resolved endpoint: a TLS endpoint cannot be reached without its material. */
-export const makeDockerApiClient = (endpoint: ClientEndpoint): DockerApiClient =>
+/** A client for a resolved endpoint; it connects exactly as the endpoint's transport says. */
+export const makeDockerApiClient = (endpoint: DockerClientEndpoint): DockerApiClient =>
   dockerApiFor(endpoint, dockerContextForEnv({ ...process.env }));
 
 const unsupportedEndpointUnavailable = (error: UnsupportedDockerEndpointError) =>
@@ -393,6 +385,7 @@ const makeRuntimeProviderWithContext = (
   });
   if (Result.isFailure(endpoint)) return Effect.fail(unsupportedEndpointUnavailable(endpoint.failure));
   const resolvedDockerHost = endpoint.success.host;
+  const plaintextAdvisory = plaintextEndpointWarning(endpoint.success);
   const DOCKER_CTX: ProviderErrorContext = {
     ...diagnosticCtx,
     unreachableRemediation: unreachableDockerRemediation(resolvedDockerHost, platform),
@@ -461,6 +454,7 @@ const makeRuntimeProviderWithContext = (
       platform,
       runtimeIdentity: resolvedDockerHost,
       ...(engineIdentity === undefined ? {} : { engineIdentity }),
+      ...(plaintextAdvisory === undefined ? {} : { advisories: [plaintextAdvisory] }),
       capabilities: assembled.capabilities,
       ...(agentSocketDelivery(platform, resolvedDockerHost) === "volume-relay"
         ? {

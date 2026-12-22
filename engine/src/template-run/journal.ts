@@ -2,7 +2,7 @@ import { basename, dirname, join } from "node:path";
 import { isPathWithin } from "@lando/paths";
 import { mapFailures } from "@lando/sdk/command-result";
 import { sha256Hex } from "@lando/sdk/digest";
-import { StateStoreError } from "@lando/sdk/errors";
+import { StateStoreError, TemplateRunStateError } from "@lando/sdk/errors";
 import { AbsolutePath, appIdentityKey } from "@lando/sdk/schema";
 import { FileSystem, PathsService, StateStore, type StateWrite } from "@lando/sdk/services";
 import { resolveStatePath } from "@lando/state-store/paths";
@@ -30,7 +30,6 @@ import {
   type RunVersion,
   TEMPLATE_RUN_JOURNAL_VERSION,
   TemplateRunJournal,
-  TemplateRunStateError,
   heldPublicationError,
   isExportDocument,
   isExportEmptyDirectory,
@@ -729,6 +728,3 @@ export const withTemplateRunJournal = Effect.fnUntraced(function* <A, E, R>(
     }),
   );
 });
-
-/** @public Names the journal error in inferred declarations emitted by Core's template commands. */
-export { TemplateRunStateError } from "./journal-state.ts";

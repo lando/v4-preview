@@ -32,6 +32,13 @@ import { DateTime } from "effect";
 /** A feature's ownership declaration for one mounted tree. */
 export type StorageOwnership = DataStoreOwnershipIntent & { readonly target: string };
 
+/** The composed plan before project-user resolution stamps the required process identity. */
+export type PreFinalizationServicePlan = ServicePlan extends infer Plan
+  ? Plan extends unknown
+    ? Omit<Plan, "processUser">
+    : never
+  : never;
+
 export interface BaseSeed {
   readonly name: ServicePlan["name"];
   readonly type: ServicePlan["type"];
@@ -56,6 +63,7 @@ export const DRAFT_OPTIONAL_PASS_THROUGH_KEYS = [
   "init",
   "user",
   "workingDirectory",
+  "documentRoot",
   "healthcheck",
   "readiness",
   "readinessSource",
@@ -144,6 +152,7 @@ export interface DraftServicePlan {
   sqlite?: ServicePlan["sqlite"];
   user?: string;
   workingDirectory?: ServicePlan["workingDirectory"];
+  documentRoot?: ServicePlan["documentRoot"];
   appMount?: ServiceAppMountIntent;
   mounts: ServiceMountIntent[];
   featureIds?: ReadonlyArray<string>;

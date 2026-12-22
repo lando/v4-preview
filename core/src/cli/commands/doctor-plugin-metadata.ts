@@ -23,12 +23,17 @@ const PLUGIN_REGISTRY_REMEDIATION: DoctorSolution = {
 export const installedPluginMetadataSelfChecks = (
   pluginsRoot: string,
   redact: (value: string) => string,
+  disablePlugins: readonly string[] = [],
 ): Effect.Effect<ReadonlyArray<DoctorSelfFinding>> =>
   Effect.promise(async () => {
+    const disabled = new Set(disablePlugins);
     const inspection = await inspectInstalledPluginRegistry(pluginsRoot);
     const failures: Array<{ failure: InstalledPluginRegistryFailure; registry: boolean }> =
-      inspection.failures.map((failure) => ({ failure, registry: true }));
+      inspection.failures
+        .filter((failure) => !disabled.has(failure.pluginId))
+        .map((failure) => ({ failure, registry: true }));
     for (const entry of Object.values(inspection.registry)) {
+      if (disabled.has(entry.name)) continue;
       try {
         await loadInstalledPluginManifest(entry.path);
       } catch (cause) {

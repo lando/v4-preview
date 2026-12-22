@@ -360,6 +360,10 @@ export const GlobalConfig = Schema.Struct({
   systemPluginRoot: Schema.optionalKey(AbsolutePath).annotate({
     description: "Root for system-installed plugins.",
   }),
+  disablePlugins: Schema.optionalKey(Schema.Array(Schema.String)).annotate({
+    description:
+      "Plugin names removed before plugin resolution; applies to bundled, system, user, and app plugins alike.",
+  }),
   defaultProviderId: Schema.optionalKey(Schema.Union([ProviderId, Schema.Null])).annotate({
     description: "Default container provider contribution id.",
   }),

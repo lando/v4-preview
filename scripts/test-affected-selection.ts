@@ -42,6 +42,8 @@ export interface Selection {
   readonly broadReason?: string;
   /** Workspace manifest -> its changed top-level fields, for manifest changes selected by their readers only. */
   readonly manifestFields: ReadonlyMap<string, readonly string[]>;
+  /** Typecheck-only tsconfig changes; their reader tests are selected, run `bun run typecheck` for the rest. */
+  readonly tsconfigPaths: readonly string[];
 }
 
 export const selectAffectedTests = async (options: {
@@ -238,6 +240,20 @@ export const selectAffectedTests = async (options: {
       if (preloads.roots.includes(witness[witness.length - 2] ?? "")) sharedPreloadTests.add(path);
     }
   }
+  // Tests that read tsconfigs as data observe a typecheck-only change even
+  // when no literal names the exact file (globs, directory walks).
+  const TSCONFIG_READER_TESTS = [
+    "core/test/build/tsconfig-paths.test.ts",
+    "core/test/build/tsconfig-test-graph.test.ts",
+    "core/test/build/typecheck-coverage.test.ts",
+    "core/test/build/landofile-package-seam.test.ts",
+    "core/test/build/typescript-toolchain.test.ts",
+  ];
+  for (const path of config.tsconfigPaths) {
+    matched.add(path);
+    for (const test of TSCONFIG_READER_TESTS)
+      if (eligibleSet.has(test) && !witnesses.has(test)) witnesses.set(test, [path, test]);
+  }
   if (broadReason) {
     const trigger = preloads.error ? "bunfig.toml" : (config.broadPath ?? "bunfig.toml");
     for (const test of eligible) witnesses.set(test, [trigger, test]);
@@ -259,6 +275,7 @@ export const selectAffectedTests = async (options: {
     unmatched,
     uncertain: sorted(uncertain),
     manifestFields: config.manifestFields,
+    tsconfigPaths: config.tsconfigPaths,
     ...(broadReason ? { broadReason } : {}),
   };
 };

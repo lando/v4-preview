@@ -26,6 +26,8 @@ const NUMERIC_PAIR = /^([0-9]+):([0-9]+)$/u;
 export interface ResolvedProjectUser {
   readonly projectUser?: ServiceProjectUser;
   readonly explanation?: ProjectUserExplanation;
+  /** The custom image's numeric user before substitution with host ids. */
+  readonly numericCreateSubstitution?: { readonly uid: number; readonly gid: number };
 }
 
 export interface ResolveProjectUserInput {
@@ -254,7 +256,10 @@ const resolveImageRenumber = (
           false,
           "This engine can map a custom image only when a numeric process user is configured, so the service keeps the container identity.",
         );
-  return { projectUser: { name: String(host.uid), uid: host.uid, gid: host.gid } };
+  return {
+    projectUser: { name: String(host.uid), uid: host.uid, gid: host.gid },
+    numericCreateSubstitution: { uid: namedNumeric.uid, gid: namedNumeric.gid },
+  };
 };
 
 /**

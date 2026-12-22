@@ -1,11 +1,12 @@
 import { describe, expect, test } from "bun:test";
-import { ProviderId, ServiceName, type ServicePlan } from "@lando/sdk/schema";
+import { ProviderId, ServiceName } from "@lando/sdk/schema";
 import type { ServiceFeatureDefinition, ServiceTypeHostFacts } from "@lando/sdk/services";
 import { serviceFeatures } from "@lando/service-lando";
 import { Cause, Effect, Option, Schema } from "effect";
 
 import { L337_BASE_DEFAULT_FEATURE_IDS } from "../../src/services/base/l337.ts";
 import { LANDO_BASE_DEFAULT_FEATURE_IDS } from "../../src/services/base/lando.ts";
+import type { PreFinalizationServicePlan } from "../../src/services/draft.ts";
 import { type BaseSeed, type ComposeServiceInput, composeService } from "../../src/services/feature.ts";
 
 const DIGEST = "a".repeat(64);
@@ -59,7 +60,7 @@ const inputFor = (
   features: [],
 });
 
-const compose = (input: ComposeServiceInput): Promise<ServicePlan> =>
+const compose = (input: ComposeServiceInput): Promise<PreFinalizationServicePlan> =>
   Effect.runPromise(composeService(input));
 
 describe("lando base composition", () => {

@@ -1,5 +1,6 @@
 import { scanMissingAppRoots } from "@lando/engine/operations/missing-app-roots";
 import { scanOrphanedDataRoots } from "@lando/engine/operations/orphaned-data-roots";
+import { inspectReclaimableRuntimeStorage } from "@lando/engine/operations/reclaimable-storage";
 import { FileSystem, RuntimeProviderRegistry } from "@lando/sdk/services";
 import { Effect, Option, Result } from "effect";
 import { warnCheck } from "./doctor-check-builders";
@@ -54,6 +55,9 @@ export const missingAppRootsDoctor = Effect.fnUntraced(function* (redact: (text:
   const orphanScan = yield* scanOrphanedDataRoots(inventory.success.scans).pipe(
     Effect.provideService(RuntimeProviderRegistry, registry.value),
   );
+  const reclaimableScan = yield* inspectReclaimableRuntimeStorage(inventory.success.scans).pipe(
+    Effect.provideService(RuntimeProviderRegistry, registry.value),
+  );
   const orphanChecks: DoctorFinding[] = [
     ...orphanScan.rows.map(
       (row): DoctorFinding =>
@@ -98,6 +102,46 @@ export const missingAppRootsDoctor = Effect.fnUntraced(function* (redact: (text:
         });
       }),
   ];
+  const reclaimableChecks: DoctorFinding[] = reclaimableScan.rows
+    .filter((row) => row.counts.anonymousVolume > 0 || row.counts.danglingImage > 0)
+    .map((row) => {
+      const anonymous = row.counts.anonymousVolume;
+      const images = row.counts.danglingImage;
+      const parts = [
+        anonymous > 0 ? `${anonymous} dangling anonymous volume${anonymous === 1 ? "" : "s"}` : undefined,
+        images > 0 ? `${images} untagged image${images === 1 ? "" : "s"}` : undefined,
+      ].filter((part): part is string => part !== undefined);
+      const reportOnly =
+        row.reportOnlyVolumes.length === 0
+          ? ""
+          : ` Named volumes without Lando's owner label are reported only and kept: ${row.reportOnlyVolumes.join(", ")}.`;
+      const message = row.message === undefined ? "" : ` ${row.message}.`;
+      return warnCheck({
+        name: "reclaimable-runtime-storage",
+        recovery: "manual",
+        subject: redact(row.provider),
+        context: {
+          provider: redact(row.provider),
+          endpoint: redact(row.engine.endpoint),
+          anonymousVolumes: String(anonymous),
+          danglingImages: String(images),
+          ...(row.reportOnlyVolumes.length === 0
+            ? {}
+            : { reportOnlyVolumes: row.reportOnlyVolumes.map(redact) }),
+          ...(row.message === undefined ? {} : { message: redact(row.message) }),
+        },
+        solutions: [
+          {
+            kind: "manual",
+            command: redact("lando apps:gc"),
+            description: redact(
+              `Lando's private managed runtime holds ${parts.join(" and ")} that it can reclaim. Run lando apps:gc to review the items and get an approval command, then run lando apps:gc --prune --approve <token> to remove them.${reportOnly}${message}`,
+            ),
+          },
+        ],
+      });
+    });
+
   return [
     ...scanChecks,
     ...inventory.success.candidates.map((record): DoctorFinding => {
@@ -135,5 +179,6 @@ export const missingAppRootsDoctor = Effect.fnUntraced(function* (redact: (text:
       });
     }),
     ...orphanChecks,
+    ...reclaimableChecks,
   ];
 });

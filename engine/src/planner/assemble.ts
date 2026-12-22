@@ -21,6 +21,7 @@ import {
   CacheService,
   type PluginRegistry,
   type ProviderSelectionError,
+  type ServiceTypeHostFacts,
 } from "@lando/sdk/services";
 import { DateTime, Effect, Option } from "effect";
 import { deriveAppPlanCacheKey, readAppPlanSourceFingerprint, readCachedAppPlan } from "../cache/app-plan.ts";
@@ -70,7 +71,7 @@ import {
 import { verifyComposedExtraArgs } from "./extra-args.ts";
 import { attributePlanningFailure } from "./failure-attribution.ts";
 import { fileSyncCacheInput } from "./file-sync-cache-input.ts";
-import { planGlobalNetworkTrust } from "./global-network-trust.ts";
+import { networkTrustCacheInput, planGlobalNetworkTrust } from "./global-network-trust.ts";
 import { checkHostEventsShell } from "./host-shell-issues.ts";
 import { type PlanningInputUnavailableError, PlanningInputs } from "./input-availability.ts";
 import { attachCompiledInvocationPlan, compilePlanInvocationSites } from "./invocation-authority.ts";
@@ -99,6 +100,8 @@ interface AssembleInput {
   readonly mode?: "validate";
   readonly readOnly?: boolean;
   readonly purpose: AppPlanPurpose;
+  /** Host facts to plan with; defaults to the invoking host. */
+  readonly host?: ServiceTypeHostFacts | undefined;
 }
 export interface PlanAppInput extends AssembleInput {
   /** Capabilities of the provider planning settles on, asked once. */
@@ -175,6 +178,7 @@ function* assemblePlan(
   });
   const { networkPlan, globalCas } = yield* planGlobalNetworkTrust({
     network: globalConfig?.network,
+    env: authoredLandofile.context.env,
     appRoot,
     landofilePath,
   });
@@ -259,6 +263,7 @@ function* assemblePlan(
             serviceName: name,
             security: pinnedService.security,
             network: globalConfig?.network,
+            env: authoredLandofile.context.env,
             networkPlan,
             globalCas,
             fileSystem,
@@ -336,7 +341,7 @@ function* assemblePlan(
   });
   const eventContext = { landofile, primary, hostEvents, skipHostEvents, invocationSites: executableSites };
   const { sshAgent: _sshAgent, gpgAgent: _gpgAgent, ...cacheLandofile } = landofile;
-  const host = resolveHostFacts();
+  const host = input.host ?? resolveHostFacts();
   const cacheKey = deriveAppPlanCacheKey({
     dataRoot: input.identity?.dataRoot,
     dataName: input.dataName ?? appName,
@@ -362,6 +367,7 @@ function* assemblePlan(
       fileSyncPolicy: fileSyncCacheInput(fileSyncPolicy, providerCapabilities, policyOwner.candidates),
       pendingSites: authoredLandofile.pendingSites,
       environment: environmentCacheInput(authoredLandofile),
+      networkTrust: networkTrustCacheInput(networkPlan, globalCas, globalConfig?.network),
       invocationSites: executableSites,
       landofile: landofile.services ?? {},
       composition: {

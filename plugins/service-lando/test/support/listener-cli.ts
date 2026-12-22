@@ -1,7 +1,12 @@
 import { expect } from "bun:test";
 import { mkdir } from "node:fs/promises";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { httpJsonFetch } from "@lando/engine/services/json-fetch";
+import {
+  markTempRootDirectory,
+  retireTempRoots,
+  tempPodmanRootEnv,
+} from "@lando/engine/testing/temp-root-retirement";
 import { emitLandofileYaml } from "@lando/sdk/landofile";
 import { runProbe } from "@lando/sdk/probe";
 import {
@@ -51,6 +56,7 @@ export const listenerCli = (args: {
 
 export const acquireListenerApp = Effect.fnUntraced(function* (socketPath: string) {
   const directory = yield* acquireTempAppRoot("lando-listener-");
+  yield* Effect.promise(() => markTempRootDirectory(directory));
   const root = join(directory, "app");
   yield* Effect.promise(() => mkdir(root));
   const name = `listener-${crypto.randomUUID().slice(0, 12)}`;
@@ -60,15 +66,27 @@ export const acquireListenerApp = Effect.fnUntraced(function* (socketPath: strin
         ([key]) => key !== "BUN_BE_BUN" && !key.startsWith("LANDO_CONFIG__"),
       ),
     ),
-    LANDO_USER_CONF_ROOT: join(directory, "config"),
-    LANDO_USER_DATA_ROOT: join(directory, "data"),
-    LANDO_USER_CACHE_ROOT: join(directory, "cache"),
-    LANDO_SYSTEM_PLUGIN_ROOT: join(directory, "system-plugins"),
-    LANDO_PROVIDER: "podman",
-    DOCKER_HOST: `unix://${socketPath}`,
-    LANDO_CONFIG__TELEMETRY__ENABLED: "0",
-    LANDO_CONFIG__default_provider_id: "podman",
+    ...tempPodmanRootEnv(directory, socketPath),
   };
+  const binary = process.env.LANDO_SCENARIO_E2E_BINARY;
+  const retirementCommand =
+    binary === undefined
+      ? ([process.execPath, resolve(import.meta.dir, "../../../../core/bin/lando.ts")] as const)
+      : ([binary] as const);
+  yield* Effect.addFinalizer(() =>
+    Effect.promise(async () => {
+      const retirement = await retireTempRoots({
+        directory,
+        endpoint: socketPath,
+        env,
+        command: retirementCommand,
+      });
+      expect(
+        [...retirement.retained, ...retirement.failed],
+        JSON.stringify({ directory, endpoint: socketPath, ...retirement }),
+      ).toEqual([]);
+    }),
+  );
   const cli = (argv: readonly string[], expectedExit = 0) => listenerCli({ root, env, argv, expectedExit });
   const prepare = Effect.fnUntraced(function* (config: Pick<typeof LandofileShape.Encoded, "services">) {
     yield* Effect.promise(() =>

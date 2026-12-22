@@ -37,7 +37,10 @@ export const storageLifecycleClient = (input: StorageLifecycleInput): EngineApiC
   assert.ok(input.socket.trim(), "An explicit socket is required; managed-runtime fallback is forbidden");
   switch (input.provider) {
     case "docker":
-      return makeDockerApiClient(input.socket, contextFor(input.provider));
+      return makeDockerApiClient(
+        { host: input.socket, transport: { kind: "socket" } },
+        contextFor(input.provider),
+      );
     case "podman":
       return makePodmanApiClient(input.socket, contextFor(input.provider));
     default: {

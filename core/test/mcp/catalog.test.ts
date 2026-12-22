@@ -4,6 +4,7 @@ import { buildCatalog, computeEffectiveAllowlist } from "@lando/mcp/catalog";
 import { type McpDispatchDeps, dispatchTool } from "@lando/mcp/dispatch";
 import {
   type McpCommandEntry,
+  type McpCommandSpec,
   appPathInputSchema,
   deriveToolInputSchema,
   validateToolInput,
@@ -140,6 +141,69 @@ describe("deriveToolInputSchema", () => {
         },
       },
     });
+  });
+
+  test("projects a record flag with prompt-answer values", () => {
+    const recordSpec: McpCommandSpec = {
+      id: "apps:create",
+      summary: "Create",
+      flags: { answers: { type: "record", description: "Typed answers by address." } },
+      resultSchema: EmptyResultSchema,
+      run: () => Effect.succeed({}),
+    };
+    const schema = deriveToolInputSchema(recordSpec);
+    expect(schema).toMatchObject({
+      properties: {
+        flags: {
+          properties: {
+            answers: {
+              type: "object",
+              description: "Typed answers by address.",
+              additionalProperties: {
+                anyOf: [
+                  { type: "string" },
+                  { type: "number" },
+                  { type: "boolean" },
+                  {
+                    type: "array",
+                    items: { anyOf: [{ type: "string" }, { type: "number" }, { type: "boolean" }] },
+                  },
+                ],
+              },
+            },
+          },
+        },
+      },
+    });
+    expect(
+      validateToolInput(recordSpec, {
+        flags: { answers: { title: "Welcome", count: 2, confirmed: true, tags: ["a", 2] } },
+      }).flags,
+    ).toEqual({ answers: { title: "Welcome", count: 2, confirmed: true, tags: ["a", 2] } });
+  });
+
+  test("rejects a record with nested objects or non-finite values at the value path", () => {
+    const recordSpec: McpCommandSpec = {
+      id: "apps:create",
+      summary: "Create",
+      flags: { answers: { type: "record" } },
+      resultSchema: EmptyResultSchema,
+      run: () => Effect.succeed({}),
+    };
+    for (const [answers, path] of [
+      [{ nested: {} }, "flags.answers.nested"],
+      [{ list: [null] }, "flags.answers.list"],
+      [{ count: Number.POSITIVE_INFINITY }, "flags.answers.count"],
+      [[], "flags.answers"],
+    ] as const) {
+      try {
+        validateToolInput(recordSpec, { flags: { answers } });
+        throw new Error(`Expected rejection at ${path}`);
+      } catch (error) {
+        expect(error).toBeInstanceOf(McpToolInputError);
+        expect((error as McpToolInputError).path).toBe(path);
+      }
+    }
   });
 
   test("a command with no flags/args gets empty closed groups", () => {

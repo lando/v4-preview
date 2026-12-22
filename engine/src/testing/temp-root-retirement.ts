@@ -300,7 +300,7 @@ const resourceScope = (
   const api =
     engineApi ??
     (providerId === "docker"
-      ? makeDockerApiClient(endpoint, context)
+      ? makeDockerApiClient({ host: endpoint, transport: { kind: "socket" } }, context)
       : makePodmanApiClient(endpoint, context));
   return { api, context, dataRoot, store };
 };

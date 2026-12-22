@@ -236,6 +236,18 @@ export const COMMAND_WARNING_CODES = {
     context: { service: "Service left running.", dependencies: "Comma-separated stopped dependencies." },
     owner: "@lando/engine",
   },
+  LANDO_DOCKER_PLAINTEXT_ENDPOINT: {
+    summary:
+      "The Docker provider reaches its engine over unencrypted TCP at an address other than localhost or a loopback IP, so anyone who can reach that address controls the engine.",
+    remediation:
+      "Use a local socket, or connect with TLS: set DOCKER_TLS_VERIFY=1 and DOCKER_CERT_PATH, or select a Docker context that stores the engine's CA and a client certificate.",
+    context: {
+      endpoint: "Engine endpoint, without credentials or a proxy prefix.",
+      source: "What selected the endpoint: DOCKER_HOST, option, context, or a test socket variable.",
+      contextName: "Docker context name, when a context selected the endpoint.",
+    },
+    owner: "@lando/provider-docker",
+  },
   LANDO_DOTENV_NOT_WRITTEN: {
     summary:
       "A scratch or global app declares a dotenv file, but Lando writes service dotenv files only for user apps.",
@@ -460,6 +472,18 @@ export const COMMAND_WARNING_CODES = {
       service: "PHP service whose environment shadows the test setting.",
       name: "Environment variable name that both the service and PHPUnit set.",
       file: "PHPUnit file Lando read.",
+    },
+    owner: "@lando/engine",
+  },
+  LANDO_PROCESS_USER_CHANGED: {
+    summary:
+      "An applied service starts its main process as the realized project user instead of the image's default user.",
+    remediation:
+      "If the command needs root, set services.<name>.user: root. For a scheduled job, set the job's user: instead; for a derived worker, the source's user: (which changes both) or a standalone service.",
+    context: {
+      service: "Service whose main process identity changed.",
+      from: "Previous process identity source (image).",
+      to: "New project user, as an account name or numeric <uid>:<gid> pair.",
     },
     owner: "@lando/engine",
   },
@@ -724,6 +748,17 @@ export const COMMAND_WARNING_CODES = {
     context: { question: "Question name." },
     owner: "@lando/core",
   },
+  LANDO_TEMPLATE_INDEX_UNAVAILABLE: {
+    summary:
+      "Lando could not load the reviewed template index, so the list shows the last downloaded copy or only bundled templates.",
+    remediation: "Fix the network, certificate, or `sources.indexUrl` problem the warning names, then retry.",
+    context: {
+      kind: "Kind of index failure, such as index-unavailable, index-response, index-url, or invalid-json.",
+      reason:
+        "Why the fetch failed, such as trust, connection-refused, timeout, or http-status. Absent when the fetch succeeded or never began.",
+    },
+    owner: "@lando/core",
+  },
   LANDO_TOOLING_INVALID: {
     summary: "A tooling task is unavailable while Lando refreshes the app command cache.",
     remediation: "Run `lando app:config:lint`, fix the reported source, then retry your command.",
@@ -855,10 +890,12 @@ type ContextVariants = {
     "kind" | "mutation" | "completed"
   >;
   LANDO_DATA_VOLUME_RECREATED: OptionalKeys<ContextFor<"LANDO_DATA_VOLUME_RECREATED">, "recordedEngine">;
+  LANDO_DOCKER_PLAINTEXT_ENDPOINT: OptionalKeys<ContextFor<"LANDO_DOCKER_PLAINTEXT_ENDPOINT">, "contextName">;
   LANDO_RECOVERY_SNAPSHOT_RETENTION_FAILED: OptionalKeys<
     ContextFor<"LANDO_RECOVERY_SNAPSHOT_RETENTION_FAILED">,
     "operation" | "recoverySnapshot"
   >;
+  LANDO_TEMPLATE_INDEX_UNAVAILABLE: OptionalKeys<ContextFor<"LANDO_TEMPLATE_INDEX_UNAVAILABLE">, "reason">;
   LANDO_SERVICE_RESTARTING: OptionalKeys<
     ContextFor<"LANDO_SERVICE_RESTARTING">,
     "exitCode" | "restartCount" | "logTail"

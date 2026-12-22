@@ -1,0 +1,151 @@
+import { expect, test } from "bun:test";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { makeLandoPaths } from "@lando/paths";
+import { createBufferedRendererIO } from "@lando/renderer/io";
+import { layerAt } from "@lando/state-store";
+import { Deferred, Effect, Fiber, Layer } from "effect";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
+import { TestClock } from "effect/testing";
+import { compiledCommandInputFromArgv } from "../../src/cli/command-input.ts";
+import { listSpec } from "../../src/cli/command-specs/templates.ts";
+import { loadReviewedIndex } from "../../src/cli/templates/reviewed-index.ts";
+import { acquireTemplate, locateTemplate } from "../../src/cli/templates/source.ts";
+import { CliInvocation } from "../../src/runtime/invocation-context.ts";
+
+const entry = (name: string) => ({
+  name,
+  kind: "template",
+  summary: `Reviewed ${name}`,
+  locator: { kind: "git", url: "https://example.invalid/reviewed.git", commit: "a".repeat(40) },
+  runnableDigest: "b".repeat(64),
+});
+const reviewed = JSON.stringify({
+  schemaVersion: 1,
+  entries: [entry("static-site"), entry("hugo"), { ...entry("team-recipe"), kind: "recipe" }],
+});
+const indexUrl = "https://index.invalid/index.json";
+
+const respond = HttpClient.make((request) =>
+  Effect.succeed(HttpClientResponse.fromWeb(request, new Response(reviewed))),
+);
+const refuse = HttpClient.make(() => Effect.die(new Error("Unexpected HTTP request")));
+
+async function fixture() {
+  const root = await mkdtemp(join(tmpdir(), "lando-reviewed-index-"));
+  const env = {
+    LANDO_USER_CONF_ROOT: join(root, "conf"),
+    LANDO_USER_CACHE_ROOT: join(root, "cache"),
+    LANDO_USER_DATA_ROOT: join(root, "data"),
+  };
+  const { roots } = makeLandoPaths({
+    userConfRoot: env.LANDO_USER_CONF_ROOT,
+    userCacheRoot: env.LANDO_USER_CACHE_ROOT,
+    userDataRoot: env.LANDO_USER_DATA_ROOT,
+  });
+  const withClient = (client: HttpClient.HttpClient) => {
+    const invocation = { cwd: root, env, io: createBufferedRendererIO(), setExitCode: () => undefined };
+    // A command spec erases its requirements, so the test vouches for the services these effects use.
+    const services = Layer.mergeAll(
+      Layer.succeed(HttpClient.HttpClient, client),
+      Layer.succeed(CliInvocation, invocation),
+      layerAt(roots),
+    ) as Layer.Layer<unknown>;
+    return <A, E, R>(effect: Effect.Effect<A, E, R>) => effect.pipe(Effect.provide(services));
+  };
+  return {
+    cacheFile: join(env.LANDO_USER_CACHE_ROOT, "source-index.json"),
+    withClient,
+    cache: () => Effect.runPromise(withClient(respond)(loadReviewedIndex(undefined, () => false))),
+    [Symbol.asyncDispose]: () => rm(root, { recursive: true, force: true }),
+  };
+}
+
+const list = (...argv: string[]) =>
+  Effect.asVoid(listSpec.run(compiledCommandInputFromArgv("meta:templates:list", argv)));
+const acquire = (name: string) =>
+  Effect.asVoid(
+    acquireTemplate(
+      { kind: "index", name },
+      { cwd: tmpdir(), home: tmpdir(), indexUrl: undefined, caller: "native-cli" },
+    ),
+  ).pipe(Effect.scoped);
+
+test.each([
+  { name: "a list that can show bundled templates", run: list(), seconds: 3 },
+  { name: "a cached index that has the template", run: acquire("static-site"), cached: true, seconds: 3 },
+  { name: "a cached index that lacks the template", run: acquire("newer"), cached: true, seconds: 15 },
+  { name: "nothing to fall back on", run: acquire("static-site"), seconds: 15 },
+  { name: "a list of an index the user named", run: list("--index-url", indexUrl), seconds: 15 },
+])("waits $seconds seconds for a silent server with $name", async ({ run, seconds, cached = false }) => {
+  await using site = await fixture();
+  if (cached) await site.cache();
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      const requested = yield* Deferred.make<void>();
+      const abandoned = yield* Deferred.make<void>();
+      const silent = HttpClient.make(() =>
+        Deferred.succeed(requested, undefined).pipe(
+          Effect.andThen(Effect.never),
+          Effect.onInterrupt(() => Deferred.succeed(abandoned, undefined)),
+        ),
+      );
+      const fiber = yield* Effect.forkChild(
+        Effect.exit(site.withClient(silent)<void, unknown, unknown>(run)),
+      );
+      yield* Deferred.await(requested);
+      yield* TestClock.adjust(seconds * 1000 - 1);
+      expect(yield* Deferred.isDone(abandoned)).toBe(false);
+      yield* TestClock.adjust(1);
+      yield* Deferred.await(abandoned);
+      yield* Fiber.interrupt(fiber);
+    }).pipe(Effect.provide(TestClock.layer())),
+  );
+});
+
+test("a temporary server error uses the cached index and otherwise reports the status", async () => {
+  await using site = await fixture();
+  const overloaded = HttpClient.make((request) =>
+    Effect.succeed(HttpClientResponse.fromWeb(request, new Response("busy", { status: 503 }))),
+  );
+  const loading = site.withClient(overloaded)(loadReviewedIndex(undefined, () => false));
+  const error = await Effect.runPromise(Effect.flip(loading));
+  expect(error).toMatchObject({ kind: "index-unavailable", reason: "http-status" });
+  expect(error.message).toContain("HTTP 503");
+  await site.cache();
+  const { index } = await Effect.runPromise(loading);
+  expect(index.lookup("static-site").status).toBe("found");
+});
+
+test.each([
+  { name: "HUGO", suggests: "Did you mean hugo or index:hugo?" },
+  { name: "Static_Site", suggests: "Did you mean index:static-site?" },
+  { name: "wordpress", suggests: "`lando init --recipe=wordpress`" },
+  { name: "team-recipe", suggests: undefined },
+  { name: "café", suggests: undefined },
+])("an unknown template named $name gets a working suggestion from the disk", async ({ name, suggests }) => {
+  await using site = await fixture();
+  await site.cache();
+  const error = await Effect.runPromise(
+    Effect.flip(site.withClient(refuse)(locateTemplate(name, undefined))),
+  );
+  expect(error).toMatchObject({ _tag: "TemplateSourceError", kind: "unknown-template" });
+  expect(error.message).toContain(`"${name}"`);
+  expect(error.remediation).toContain("`lando templates`");
+  if (suggests === undefined) expect(error.remediation).not.toContain("Did you mean");
+  else expect(error.remediation).toContain(suggests);
+});
+
+test("an unusable cached index only drops its suggestions", async () => {
+  await using site = await fixture();
+  await site.cache();
+  await writeFile(site.cacheFile, "not a cache");
+  const locate = (name: string, url?: string) =>
+    Effect.runPromise(Effect.flip(site.withClient(refuse)(locateTemplate(name, url))));
+  for (const error of [await locate("hugoo"), await locate("hugoo", "http://not-https.invalid/")]) {
+    expect(error.kind).toBe("unknown-template");
+    expect(error.remediation).toContain("Did you mean hugo?");
+  }
+});

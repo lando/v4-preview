@@ -79,12 +79,25 @@ describe("family command builders", () => {
     }
   });
 
-  test("loadCommand runs the family's client and mysql runs mysql directly", () => {
+  test("loadCommand runs the family's client, refusing client commands, and mysql runs mysql directly", () => {
     const flags = ["-h", "127.0.0.1", "-P", "43210", "-u", "alice"];
     expect(loadCommand("mariadb", creds)).toEqual(
-      mysqlFamilyToolArgv("mariadb", "client", [...flags, "--skip-ssl-verify-server-cert", "--", "appdb"]),
+      mysqlFamilyToolArgv("mariadb", "client", [
+        ...flags,
+        "--skip-ssl-verify-server-cert",
+        "--loose-sandbox",
+        "--",
+        "appdb",
+      ]),
     );
-    expect(loadCommand("mysql", creds)).toEqual(["mysql", ...flags, "--", "appdb"]);
+    expect(loadCommand("mysql", creds)).toEqual([
+      "mysql",
+      ...flags,
+      "--loose-system-command=OFF",
+      "--loose-commands=OFF",
+      "--",
+      "appdb",
+    ]);
   });
 
   test("loadCommand never puts the password on argv", () => {
@@ -177,17 +190,9 @@ describe("family command builders", () => {
   });
 
   test("mysql load uses mysql -u without -p", () => {
-    expect(loadCommand("mysql", creds)).toEqual([
-      "mysql",
-      "-h",
-      "127.0.0.1",
-      "-P",
-      "43210",
-      "-u",
-      "alice",
-      "--",
-      "appdb",
-    ]);
+    const argv = loadCommand("mysql", creds);
+    expect(argv.slice(argv.indexOf("-u"), argv.indexOf("-u") + 2)).toEqual(["-u", "alice"]);
+    expect(argv.filter((part) => /^(?:-p|--password)/u.test(part))).toEqual([]);
   });
 
   test("postgres load ignores startup files and stops on the first SQL error", () => {

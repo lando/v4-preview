@@ -1,24 +1,15 @@
 import { Effect, Schema } from "effect";
 
+import { FetchFailureReason } from "./fetch-failure-reason.ts";
 import { HttpTrustErrorKind } from "./http-client.ts";
 
 export class DownloadFetchError extends Schema.TaggedError<DownloadFetchError>()("DownloadFetchError", {
   message: Schema.String,
   urlOrigin: Schema.String,
   reason: Schema.optional(
-    Schema.Literals([
-      "connection-reset",
-      "connection-refused",
-      "timeout",
-      "dns-temporary",
-      "host-not-found",
-      "network-unreachable",
-      "tls-handshake",
-      "trust",
-      "redirect",
-      "http-status",
-      "transport",
-    ]).annotate({ description: "Observed download failure category; absent means transport." }),
+    FetchFailureReason.annotate({
+      description: "Observed download failure category; absent means transport.",
+    }),
   ),
   transportCode: Schema.optional(
     Schema.String.annotate({

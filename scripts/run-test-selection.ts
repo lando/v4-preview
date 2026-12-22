@@ -1,5 +1,6 @@
 #!/usr/bin/env bun
 import { runWithLiveTestRoots } from "./live-test-roots.ts";
+import { withLiveTestAdmission } from "./test-live-environment.ts";
 import { withRunnerOwnedTestRoots } from "./test-preload-roots.ts";
 import { testResultsFlags } from "./test-results.ts";
 import { TEST_ROOT, collectTestFiles, resolveTestSelection } from "./test-selection-files.ts";
@@ -50,7 +51,8 @@ export const runTestSelection = async (
         : resolveTestSelection({ ...selection, paths: [selector] }, files).map((path) => `./${path}`),
     ) ?? files.map((path) => `./${path}`);
   const live = selection?.usesInheritedLivePodmanRoots === true;
-  return withRunnerOwnedTestRoots({ env: process.env, live }, (runnerEnv) =>
+  const runnerInput = withLiveTestAdmission(process.env, selection?.liveProvider === true);
+  return withRunnerOwnedTestRoots({ env: runnerInput, live }, (runnerEnv) =>
     runWithLiveTestRoots({ live, cwd: root, env: runnerEnv }, (env, track) => {
       const child = Bun.spawn(
         [

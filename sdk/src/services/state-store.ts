@@ -57,24 +57,43 @@ interface StateBucketFields<A, I> {
 export interface DurableStateBucketSpec<A, I> extends StateBucketFields<A, I> {
   readonly root: DurableStateRoot;
   readonly onCorrupt?: "discard" | "quarantine" | "fail";
-  readonly onVersionMismatch?: "discard" | StateMigrator<A>;
+  readonly onVersionMismatch?: "discard" | "fail" | StateMigrator<A>;
   /** Defaults to fail. Only use discard for regenerable state. */
   readonly onNewerVersion?: "fail" | "discard";
   readonly default?: NoInfer<A>;
 }
 
-/**
- * Contents must be regenerable. The user cache root can disappear between any
- * two operations, so a cache read must tolerate absence and corruption.
- */
-export interface CacheStateBucketSpec<A, I> extends StateBucketFields<A, I> {
+interface CacheStateBucketCommon<A, I> extends StateBucketFields<A, I> {
   readonly root: "userCache";
   readonly default: NoInfer<A>;
+}
+
+interface DefaultCacheStateBucketSpec<A, I> extends CacheStateBucketCommon<A, I> {
+  readonly strict?: undefined;
   readonly onCorrupt?: "discard" | "quarantine";
   readonly onVersionMismatch?: "discard";
-  /** Newer envelopes always read as absent in a cache bucket. */
+  /** Newer envelopes read as absent by default. */
   readonly onNewerVersion?: "discard";
 }
+
+interface StrictCacheStateBucketSpec<A, I> extends CacheStateBucketCommon<A, I> {
+  /**
+   * Strict read-only verification: corruption and either envelope-version
+   * mismatch fail instead of returning the declared default. Cannot be
+   * combined with explicit read policies.
+   */
+  readonly strict: true;
+  readonly onCorrupt?: never;
+  readonly onVersionMismatch?: never;
+  readonly onNewerVersion?: never;
+}
+
+/**
+ * Contents must be regenerable. The user cache root can disappear between any
+ * two operations, so a cache read must tolerate absence and corruption unless
+ * the caller opts into strict verification.
+ */
+export type CacheStateBucketSpec<A, I> = DefaultCacheStateBucketSpec<A, I> | StrictCacheStateBucketSpec<A, I>;
 
 export type StateBucketSpec<A, I> = DurableStateBucketSpec<A, I> | CacheStateBucketSpec<A, I>;
 

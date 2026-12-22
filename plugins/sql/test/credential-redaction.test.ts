@@ -167,6 +167,7 @@ test("authored whole-token password masks whole tokens only, not compound paths"
           creds: { user: "wp", database: "wp", password, rootPassword: "root-secret" },
         },
         environment: { MYSQL_USER: "wp", MYSQL_DATABASE: "wp" },
+        processUser: { source: "image" },
         mounts: [],
         endpoints: [],
         routes: [],

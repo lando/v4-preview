@@ -4,8 +4,10 @@ type LowPortWarning = Extract<LandoCommandWarning, { code: "LANDO_NONROOT_LOW_PO
 
 export const selectLowPortWarnings = (plan: AppPlanBase): readonly LowPortWarning[] =>
   Object.values(plan.services).flatMap((service) => {
-    const user = service.user;
-    if (user === undefined || user.length === 0 || /^(?:root|0+)(?::|$)/u.test(user)) return [];
+    const identity = service.processUser;
+    if (identity.source === "image") return [];
+    const user = identity.user;
+    if (user.length === 0 || /^(?:root|0+)(?::|$)/u.test(user)) return [];
     const ports = new Set(groupLogicalEndpoints(service.endpoints).map((endpoint) => endpoint.port));
     return [...ports]
       .filter((port) => port < 1024)

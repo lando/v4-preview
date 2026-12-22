@@ -394,7 +394,7 @@ describe("LiveRegionController", () => {
     const fixture = makeFixture();
     const probe = makeSpoolProbe();
     const controller = await createLiveRegionController(
-      { stdout: process.stdout, width: 80, height: 24 },
+      { stdout: createCapturingStdout([]), width: 80, height: 24 },
       {
         loadModule: async () => fixture.module,
         createRenderer: async () => fixture.renderer,

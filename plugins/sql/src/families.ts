@@ -6,6 +6,7 @@ import {
   quoteMysqlIdentifier,
   quotePostgresIdentifier,
 } from "@lando/sdk/database-creds";
+import { type DumpAdjuster, makeMysqlDumpAdjuster } from "./dump-adjustments.ts";
 // allow: SIZE_OK — Declarative family switches keep client commands and dump policies together; streaming mechanics live in separate modules.
 import {
   type DumpCompletenessRule,
@@ -37,6 +38,30 @@ export const dumpCompleteness = (family: SqlFamily): DumpCompletenessRule | unde
       return assertNever(family);
   }
 };
+
+/** What an import changes in the target family's dumps; see `dump-adjustments.ts`. */
+export const dumpAdjuster = (family: SqlFamily): (() => DumpAdjuster) | undefined => {
+  switch (family) {
+    case "mysql":
+    case "mariadb":
+      return makeMysqlDumpAdjuster;
+    case "postgres":
+    case "mongodb":
+    case "mssql":
+      return undefined;
+    default:
+      return assertNever(family);
+  }
+};
+
+/**
+ * Import clients refuse the client commands a dump could use to reach the container (`\!`,
+ * `source`, `tee`, `pager`). `--loose-` makes a client too old for an option warn and go on.
+ */
+const IMPORT_CLIENT_RESTRICTIONS = {
+  mysql: ["--loose-system-command=OFF", "--loose-commands=OFF"],
+  mariadb: ["--loose-sandbox"],
+} as const satisfies Record<MysqlFamily, ReadonlyArray<string>>;
 
 export type SqlCommandCreds = {
   readonly user: string;
@@ -178,7 +203,7 @@ export const loadCommand = (
   switch (family) {
     case "mysql":
     case "mariadb":
-      return mysqlClient(family, creds, ["--", creds.database]);
+      return mysqlClient(family, creds, [...IMPORT_CLIENT_RESTRICTIONS[family], "--", creds.database]);
     case "postgres":
       return postgresClient(creds, []);
     case "mongodb":

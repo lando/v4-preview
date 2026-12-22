@@ -1308,7 +1308,15 @@ describe("meta:uninstall", () => {
       const runningAppsStep = result.steps.find((step) => step.id === "running-apps");
       expect(runningAppsStep?.status).toBe("owned");
       expect(runningAppsStep?.outcome).toBe("completed");
-      expect(runningAppsStep?.detail).toContain("no engine answered at /unreachable.sock");
+      expect(runningAppsStep?.detail).not.toContain("no engine answered at /unreachable.sock");
+      expect(result.engines).toEqual([
+        {
+          provider: "podman",
+          endpoint: "/unreachable.sock",
+          scope: "data-root",
+          inspection: { status: "skipped", reason: "Connection refused" },
+        },
+      ]);
       expect(existsSync(userDataRoot)).toBe(false);
       expect(existsSync(userCacheRoot)).toBe(false);
       expect(existsSync(userConfRoot)).toBe(false);

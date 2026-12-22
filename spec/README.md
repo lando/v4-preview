@@ -95,7 +95,7 @@ If you are looking for a public surface or policy:
 | Container create-config identity and ordinary apply recreate | 05 | §5.3.2 |
 | Shutdown observations: `ServiceShutdownObservation`, `FileSyncQuiesceResult`, optional `shutdownObservations` on teardown receipts, no graceful/forced verdict | 05 | §5.3.3 |
 | Durable ownership manifest and verified teardown cleanup | 05 + 12 | §5.3.1 + §12.4.2 |
-| `AppPlan` and `ServicePlan` schema families; applied-state v1–v21 readers, v7-to-v8 `kind` migration, v9 `keepAlive` intent, v10 `RouteText` environments, v11 event-intent removal, v12 planned ports, v13 route-fact members, v14 optional database version intent, v15 `publicPort` and `scheme` members, v16 service dotenv intent, v17 plan-level `primaryService` replacing per-service `primary` flag, v18 `inline` mount members, v19 optional parked services (v17 and v18 frames decode unchanged, keeping `primaryService`), v20 bind `syncOwner` and `generated-job` file-sync reason, v21 `VolumeMountPlan.initialization` for provider fresh-volume root initialization, strict applied-map writers, newer-format protection on the stamp alone (`AppliedStateVersionError`), required contribution and registry inventory and targeted strict read | 05 | §5.3.1 + §5.5 + §5.5.2 |
+| `AppPlan` and `ServicePlan` schema families; applied-state v1–v23 readers, v7-to-v8 `kind` migration, v9 `keepAlive` intent, v10 `RouteText` environments, v11 event-intent removal, v12 planned ports, v13 route-fact members, v14 optional database version intent, v15 `publicPort` and `scheme` members, v16 service dotenv intent, v17 plan-level `primaryService` replacing per-service `primary` flag, v18 `inline` mount members, v19 optional parked services (v17 and v18 frames decode unchanged, keeping `primaryService`), v20 bind `syncOwner` and `generated-job` file-sync reason, v21 `VolumeMountPlan.initialization` for provider fresh-volume root initialization, v22 required `ServicePlan.processUser` main-process identity projected from older records, v23 optional `ServicePlan.documentRoot`, strict applied-map writers, newer-format protection on the stamp alone (`AppliedStateVersionError`), required contribution and registry inventory and targeted strict read | 05 | §5.3.1 + §5.5 + §5.5.2 |
 | Runtime-owned helper creation mount, logical/applied-plan exclusion, non-root cache permissions, and file-log delivery | 05 + 06 + 12 | §5.5 + §6.2.1 + §6.4 + §6.14.3 + §12.1 |
 | Environment values and executable-plan eligibility | 05 + 07 | §5.5.2 + §7.3.1 |
 | Provider extensions and error family, including `AppliedStateVersionError`, `ServiceStartError.publishRefusal`, and `mapStreamCause` | 05 | §5.6 + §5.7 |
@@ -103,8 +103,9 @@ If you are looking for a public surface or policy:
 | Service bases and common service schema, including `extraArgs` | 06 | §6.1 + §6.2 |
 | Native container init: one authored `init` key, canonical `ServicePlan.init`, base default, opt-out, `serviceInit` capability, signal guarantees, and command supervision eligibility (including derived workers) | 06 | §6.2.1 |
 | Scheduled jobs: per-service `schedule`, schedule text and cadence, clock changes, per-job overlap, the helper scheduler (`schedule-serve`) and manual-run client (`schedule-run`) contracts, the state directory and run record with output tails, timezone and built-in zone data, identity, sidecar grouping and naming, and the `schedule:list` (bound copy-out, host-side tail redaction) / `schedule:run` commands | 01 + 05 + 06 + 08 + 11 + 15 | §1.4 + §5.3 + §6.2.2 + §8.2.8 + §10.14 + §17.3 |
+| Project user, main process user, and user-command execution identity | 05 + 06 + 08 | §5.3.2 + §5.5 + §6.2.3 + §6.10 + §8.12 |
 | App primary service: top-level `primary` over sole-service and `web` defaults, `unknown-primary-service` validation, and desired or observed `ServiceInfo.primary` projection | 06 | §6.2.5 |
-| Authored derived services: `from`, process replacement, command supervision with the source's stop settings, shared builds and mounted dependencies, and independent service selection | 06 | §6.2.1 + §6.2.7 |
+| Authored derived services: `from`, process replacement, command supervision, stop-setting inheritance and overrides, shared builds and mounted dependencies, and independent service selection | 06 | §6.2.1 + §6.2.7 |
 | Artifact build contract and authored versus decoded inline Dockerfile spelling | 06 | §6.3 |
 | App mounts and mount realization | 06 | §6.4 |
 | File-sync eligibility, shared policy, and provider prepared-volume support | 04 + 05 | §4.3 + §4.4 + §5.4 |
@@ -160,6 +161,15 @@ If you are looking for a public surface or policy:
 | `OrphanedDataRoot` `apps:gc` orphaned data-root row schema | 05 + 08 | §5.3.1 + §8.2 |
 | `OrphanScan` `apps:gc` orphan scan status schema | 08 | §8.2 |
 | `OrphanOutcome` `apps:gc` orphan reclaim outcome schema | 08 | §8.2 |
+| Private runtime storage reclaim (`apps:gc` `runtimeStorage` / `--approve`, `privateStorageReclaim`, `inspectReclaimableStorage` / `removeReclaimableStorage`, doctor `reclaimable-runtime-storage`) | 05 + 08 + 11 | §5.3 + §5.4 + §8.2 + §10.9 |
+| `ReclaimableStorageItem` provider schema for one dangling private runtime item | 05 | §5.3 + §5.4 |
+| `ReclaimableStorageInventory` provider private runtime storage inventory schema | 05 | §5.3 + §5.4 |
+| `ReclaimableStorageItemOutcome` provider schema for one runtime storage item removal outcome | 05 | §5.3 + §5.4 |
+| `ReclaimableStorageRemoval` provider private runtime storage removal outcome schema | 05 | §5.3 + §5.4 |
+| `ReclaimableStorageScan` `apps:gc` runtime storage scan status schema | 08 | §8.2 |
+| `RuntimeStorageRow` `apps:gc` runtime storage row schema | 08 | §8.2 |
+| `RuntimeStorageItemOutcome` `apps:gc` runtime storage item outcome schema | 08 | §8.2 |
+| `RuntimeStorageOutcome` `apps:gc` runtime storage removal outcome schema | 08 | §8.2 |
 | Early conditional non-root low-port warning without runtime probing | 06 | §6.15 |
 | Service `dotenv`, activation and scratch/global warnings, `ensureBlock`, and Laravel scaffold seeding | 06 + 07 + 08 + 11 | §6.2 + §6.15 + §7.3.1 + §8.8.10 + §10.13 |
 | Framework/recipe test-environment isolation: unset `RAILS_ENV`/`DJANGO_SETTINGS_MODULE`/`FLASK_APP`/`NODE_ENV`, Rails libpq variables and `app_development` default, and Symfony Doctrine test-schema isolation | 06 + 08 | §6.12.2 + §6.12.4 + §8.8.10 |
@@ -329,7 +339,7 @@ If you are looking for a public surface or policy:
 | Execution tagged errors | 20 | §22.11 |
 | Templates versus recipes, and the `@lando/scaffold` seam | 21 | §23.1 |
 | `apps:create`, its initial files-only Git scope, `--add`, and the `meta:templates:*` commands (including native-CLI-only `meta:templates:trust`) | 08 + 09 + 11 + 21 | §8.2 + §10.14 + §16.7 + §23.2 |
-| `SourceLocator` grammar and the reviewed source index | 21 | §23.3 |
+| `SourceLocator` grammar, unknown template names, and the reviewed source index with `LANDO_TEMPLATE_INDEX_UNAVAILABLE` | 21 | §23.3 |
 | Template manifest, questions, per-question flags, nested answer addresses, and secret answers | 21 | §23.4 + §23.5 |
 | Suffix rendering, never-overwrite rule, and declared merges | 21 | §23.6 |
 | Step kinds, the `command` step allowlist, and step environments | 21 | §23.7 + §23.8 |
@@ -360,7 +370,7 @@ If you are looking for a public surface or policy:
 ## Conventions
 
 - Cross-references use stable `§N` section numbers, not file numbers; section numbers are independent of part numbers.
-- Schemas are named in the spec and published canonically from `@lando/sdk` and `@lando/core/schema` (§7.8).
+- Schemas are named in the spec and published canonically from `@lando/sdk` and `@lando/core/schema` (§7.8), including `ServiceProjectUser` and `ServiceProcessUser` (§6.2.3).
 - **MUST**, **MUST NOT**, **SHOULD**, and **MAY** carry RFC 2119 weight.
 - Status words keep fixed meanings. **Stable** or **frozen** means a published shape is compatibility-governed (§18); building the runtime behind a stable contract needs no contract change. **Deferred** or **not yet implemented** means specified but not built: it is in scope whenever a task asks for it, built to the contract, with any missing design authored in the owning part first. Only §14.1 and the part-level non-goal sections put work out of scope. Release stages never change these meanings.
 

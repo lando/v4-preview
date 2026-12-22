@@ -15,7 +15,12 @@ import { makeMemoryLogFileAccess } from "@lando/sdk/log-follow";
 import { ProviderCapabilities } from "@lando/sdk/schema";
 import { Cause, Effect } from "effect";
 
-const UNDECLARED_COMPOSE_CAPABILITY_FIELDS = ["composePreservedPaths", "agentSocket", "fileSyncTargets"];
+const UNDECLARED_COMPOSE_CAPABILITY_FIELDS = [
+  "composePreservedPaths",
+  "agentSocket",
+  "fileSyncTargets",
+  "privateStorageReclaim",
+];
 
 const EXPECTED_CAPABILITY_FIELDS = Object.keys(ProviderCapabilities.fields)
   .filter((field) => !UNDECLARED_COMPOSE_CAPABILITY_FIELDS.includes(field))

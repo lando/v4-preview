@@ -25,6 +25,7 @@ describe("ScanPlan", () => {
       type: "test",
       provider: "docker",
       environment: {},
+      processUser: { source: "image" as const },
       mounts: [],
       endpoints: [],
       routes: [],
