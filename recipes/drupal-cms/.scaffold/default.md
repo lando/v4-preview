@@ -85,7 +85,7 @@ To remove containers and networks but keep named data volumes, run `lando destro
 
 Pass `--answer=cron=true` at init to run project-local Drush cron hourly as `www-data`. Scheduled cron is off by default. After installing Drupal CMS, `lando schedule:run drupal-cron` runs the job once. Successful hourly runs keep Drupal's last cron timestamp within the default three-hour Automated Cron interval.
 
-For day-to-day tooling and database hosts, see [Run the Drupal CMS recipe](/guides/recipes/drupal-cms-workflow/).
+For day-to-day tooling and database hosts, see [Run the Drupal CMS recipe](https://lando.github.io/v4-preview/guides/recipes/drupal-cms-workflow/).
 
 ## 1. init
 

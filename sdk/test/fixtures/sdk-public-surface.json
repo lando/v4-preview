@@ -463,7 +463,7 @@
       "pullArtifact:(spec:ArtifactPullSpec) => Effect.Effect<ProviderArtifactRef,ProviderError>",
       "quiesceForFileSync?:(target:AppSelector) => Effect.Effect<FileSyncQuiesceResult,ProviderError>",
       "quiesceRetainedFileSync?:(plan:AppPlanBase) => Effect.Effect<RetainedFileSyncQuiescence,ProviderError>",
-      "readAppEnvironment:(target:AppSelector,names:Readonly<Record<string,ReadonlyArray<string>>>) => Effect.Effect<ReadonlyArray<Redacted.Redacted<string>>,ProviderError>",
+      "readAppEnvironment:(target:AppSelector&Pick<LogTarget,\"containerId\">&{ readonly knownLiterals?:ReadonlySet<string> },names:Readonly<Record<string,ReadonlyArray<string>>>) => Effect.Effect<ReadonlyArray<Redacted.Redacted<string>>,ProviderError>",
       "reconcileAppNetworks?:(target:ServiceSelector,apps:ReadonlyArray<AppPlanBase>,aliases:ReadonlyArray<string>) => Effect.Effect<AppNetworkReconcile,ProviderError>",
       "removeArtifact:(request:ArtifactRemovalRequest) => Effect.Effect<ArtifactRemoval,ProviderError>",
       "removeDataRootResource?:(resource:DataRootResource,stillOrphaned:Effect.Effect<boolean>) => Effect.Effect<DataRootResourceRemoval,ProviderError>",
@@ -559,7 +559,7 @@
     "UpdateService": ["id:string"],
     "UrlScanner": [
       "id:string",
-      "scan:(appId:AppId,options:{ plan?:AppPlanBase;urls:ReadonlyArray<{ service:ServiceName;url:string;endpoint?:EndpointRef;}>;/** Observe completed attempts without affecting probe verdicts;detail is redacted and expected is final. */ onAttempt?:(attempt:ScanAttempt) => Effect.Effect<void>;}) => Effect.Effect<ScanResult,ScannerError>"
+      "scan:(appId:AppId,options:{ plan?:AppPlanBase;urls:ReadonlyArray<{ service:ServiceName;url:string;endpoint?:EndpointRef;}>;/** Canonical URL origins the app publishes,regardless of which URLs are selected for probing. */ publishedOrigins?:readonly string[];/** Observe completed attempts without affecting probe verdicts;detail is redacted and expected is final. */ onAttempt?:(attempt:ScanAttempt) => Effect.Effect<void>;}) => Effect.Effect<ScanResult,ScannerError>"
     ],
     "UserAppResolver": [
       "current:Effect.Effect<LoadScopedLandofile,UserLandofileError>",

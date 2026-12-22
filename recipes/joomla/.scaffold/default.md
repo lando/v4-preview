@@ -32,7 +32,7 @@ lando init --recipe joomla --name=my-joomla-mysql --yes \
 
 To remove containers and networks but keep named data volumes, run `lando destroy --keep-data`. Without `--keep-data`, Lando deletes those volumes, including any databases stored there. See [Keep data across stop, restart, and destroy](https://lando.github.io/v4-preview/guides/tutorial/app-lifecycle/#keep-data-across-stop-restart-and-destroy).
 
-For day-to-day tooling and database hosts, see [Run the Joomla recipe](/guides/recipes/joomla-workflow/).
+For day-to-day tooling and database hosts, see [Run the Joomla recipe](https://lando.github.io/v4-preview/guides/recipes/joomla-workflow/).
 
 ## 1. scaffold
 

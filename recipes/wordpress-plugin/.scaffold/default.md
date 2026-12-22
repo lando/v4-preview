@@ -92,10 +92,10 @@ WordPress and your plugin or theme support.
 
 ## Next
 
-[Develop a WordPress plugin or theme](../../../docs/guides/recipes/wordpress-plugin-workflow.mdx)
-picks up from here: [edit code and reload](../../../docs/guides/recipes/wordpress-plugin-workflow.mdx#edit-code-and-reload),
-[run your PHPUnit tests](../../../docs/guides/recipes/wordpress-plugin-workflow.mdx#run-the-phpunit-tests),
-and [apply Composer, WordPress version, slug, or database changes](../../../docs/guides/recipes/wordpress-plugin-workflow.mdx#apply-a-change).
+[Develop a WordPress plugin or theme](https://lando.github.io/v4-preview/guides/recipes/wordpress-plugin-workflow/)
+picks up from here: [edit code and reload](https://lando.github.io/v4-preview/guides/recipes/wordpress-plugin-workflow/#edit-code-and-reload),
+[run your PHPUnit tests](https://lando.github.io/v4-preview/guides/recipes/wordpress-plugin-workflow/#run-the-phpunit-tests),
+and [apply Composer, WordPress version, slug, or database changes](https://lando.github.io/v4-preview/guides/recipes/wordpress-plugin-workflow/#apply-a-change).
 
 `lando destroy --keep-data` removes containers and networks but keeps named data
 volumes, including the WordPress site at `/app`.
