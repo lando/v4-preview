@@ -18,6 +18,7 @@ import type * as HttpClientError from "effect/http/HttpClientError";
 
 import { type DownloadSource, fetchFailure } from "./downloader-failure.ts";
 import { withoutFetchVerboseHint } from "./fetch-message.ts";
+import { CaPemLoadError, NetworkTrustResolutionError } from "./network-trust.ts";
 import { transportReason } from "./transport-failure.ts";
 
 export type DownloadError =
@@ -81,6 +82,11 @@ export const mapHttpClientError = (
     ...(remediation === undefined ? {} : { remediation }),
     ...(status === undefined ? {} : { status }),
     ...(trust === undefined ? {} : { trustCause: trust.kind, remediation: trust.remediation }),
+    // Unusable trust settings stop the request before any TLS handshake, so name the setting.
+    ...(trust !== undefined &&
+    (trust.cause instanceof NetworkTrustResolutionError || trust.cause instanceof CaPemLoadError)
+      ? { detail: trust.message }
+      : {}),
     ...(redirect === undefined ? {} : { detail: redirect.message, remediation: redirect.remediation }),
     ...(classified.reason === "transport"
       ? { detail: withoutFetchVerboseHint(cause instanceof Error ? cause.message : error.message) }

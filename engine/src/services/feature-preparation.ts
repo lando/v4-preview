@@ -135,7 +135,7 @@ export const declarePreparedServiceEndpoints = Effect.fnUntraced(function* (
               feature: feature.id,
               message: `Feature ${feature.id} returned an invalid effective validation result.`,
               remediation:
-                "Return ServiceFeatureValidationResult with handledServiceFields; report findings through ServiceFeatureError.issues.",
+                "Return ServiceFeatureValidationResult with handledServiceFields and optional warnings; report errors through ServiceFeatureError.issues.",
             }),
           );
         }

@@ -12,7 +12,7 @@
   },
   "type": "module",
   "private": true,
-  "engines": { "bun": ">=1.4.5" },
+  "engines": { "bun": ">=1.5.0" },
   "main": "./src/index.ts",
   "types": "./src/index.ts",
   "exports": {
@@ -29,6 +29,6 @@
   "scripts": {
     "build": "tsc -b",
     "clean": "rm -rf dist .tsbuildinfo",
-    "typecheck": "tsc -b"
+    "typecheck": "bun check --no-script -b -i"
   }
 }

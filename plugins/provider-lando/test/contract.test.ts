@@ -387,7 +387,7 @@ const makeFakeApi = (
       if (request.path.includes("/logs?")) {
         const name = decodeURIComponent(
           request.path.slice("/containers/".length, request.path.indexOf("/logs?")),
-        );
+        ).replace(/-id$/u, "");
         if (!existing.has(name)) return missingContainerStream("lando", request, name);
         if (createsParkHolder(configs.get(name))) return Stream.empty;
         return Stream.fromIterable([
@@ -947,7 +947,18 @@ describe("provider-lando RuntimeProvider contract", () => {
             makeProviderLayer({
               sanitizeAppliedPlan: stripHostProxyRunLando,
               platform: "linux",
-              providerSocketPath: join(base, "runtime", "run", "podman.sock"),
+              // The contract models a set-up Linux host whatever OS runs the test.
+              providerSocketPath: "/unused/podman.sock",
+              rootlessProbes: {
+                probe: () => ({
+                  subidConfigured: true,
+                  subidRangeSufficient: true,
+                  subidRangesDisjoint: true,
+                  hasUidmapTools: true,
+                  cgroupsV2Delegated: true,
+                  xdgRuntimeDir: { base: "/unused", privateRuntimeDir: "/unused/lando", rejected: [] },
+                }),
+              },
               runtimeStorageDir: storageDir,
               podmanApi: fake.api,
             }),

@@ -169,7 +169,9 @@ describe("logsForPlan", () => {
       if (!(error instanceof ToolingExecError)) return;
       expect(error.message).toContain("missing");
       expect(error.message).toContain("database");
-      expect(error.remediation).toBe("Example: lando logs --service database");
+      expect(error.remediation).toBe(
+        "Choose one of: database, web. If you just added missing to the Landofile, run `lando start` first.",
+      );
     }
     expect(calls).toEqual([]);
   });

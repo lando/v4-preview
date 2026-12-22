@@ -726,7 +726,9 @@ const makeRuntimeProviderWithContext = (options: ProviderLayerOptions, LANDO_CTX
                 containerIds: new Set([observed.containerId]),
               }),
         resolveBringDownPlan: (target, { resolvePlan }) =>
-          freshPlanFor(target, false, resolvePlan).pipe(Effect.map((plan) => ({ plan }))),
+          freshPlanFor(target, false, resolvePlan).pipe(
+            Effect.map((plan) => ({ plan, ...(plan === undefined ? {} : { recordedPlan: plan }) })),
+          ),
       },
       serviceOverrides: {
         exec: (baseExec) => (plan, target, command) =>

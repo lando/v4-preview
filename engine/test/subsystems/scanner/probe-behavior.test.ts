@@ -160,25 +160,47 @@ describe("makeUrlScanner probe behavior", () => {
   });
 
   test.each([
-    ["/admin/", [], "ready"],
-    ["https://localhost:8443/admin/", [], "ready"],
-    ["https://localhost/admin/", [], "app-error"],
-    ["http://localhost:8443/admin/", [], "app-error"],
-    ["//production.example/admin/", [], "app-error"],
-    ["https://[", [], "app-error"],
-    [undefined, [], "app-error"],
-    ["https://production.example/admin/", [302], "ready"],
+    ["https://localhost:8443/", "/admin/", [], "ready"],
+    ["https://localhost:8443/", "https://localhost:8443/admin/", [], "ready"],
+    ["http://localhost:8080/", "https://localhost:8443/admin/", [], "ready"],
+    ["http://localhost:8080/", "https://localhost/admin/", [], "app-error"],
+    ["http://localhost:8080/", "http://localhost:8443/admin/", [], "app-error"],
+    ["https://localhost:8443/", "http://localhost:8443/admin/", [], "app-error"],
+    ["https://localhost:8443/", "http://localhost:8080/admin/", [], "app-error"],
+    ["http://localhost:8080/", "https://other.test/admin/", [], "app-error"],
+    ["https://localhost:8443/", "//production.example/admin/", [], "app-error"],
+    ["https://localhost:8443/", "https://[", [], "app-error"],
+    ["https://localhost:8443/", undefined, [], "app-error"],
+    ["https://localhost:8443/", "https://production.example/admin/", [302], "ready"],
   ] as const)(
-    "classifies Location %s with okCodes %j as %s without following",
-    async (location, okCodes, verdict) => {
+    "classifies a redirect from %s to %s with okCodes %j as %s without following",
+    async (url, location, okCodes, verdict) => {
       const http = requestSequence([httpStatus(302, location === undefined ? {} : { location })]);
       const scanner = makeUrlScanner({ http: http.http }, { okCodes });
-      const url = "https://localhost:8443/";
-      const result = await drive(scanner.scan(appId, { urls: [{ service: web, url }] }));
+      const options = {
+        urls: [{ service: web, url }],
+        publishedOrigins: ["http://localhost:8080", "https://localhost:8443", "https://other.test"],
+      };
+      const result = await drive(scanner.scan(appId, options));
       expect(result.endpoints[0]).toMatchObject({ statusCode: 302, verdict });
       expect(http.requests).toEqual([{ url, method: "GET", redirect: "manual", callerId: "url-scanner" }]);
     },
   );
+
+  test("reports the redacted full destination of an HTTP upgrade", async () => {
+    const http = requestSequence([
+      httpStatus(302, { location: "https://localhost:8443/admin/?token=query-secret&view=full#section" }),
+    ]);
+    const scanner = makeUrlScanner({ http: http.http });
+    const options = { ...webUrls, publishedOrigins: ["https://localhost:8443"] };
+
+    const result = await drive(scanner.scan(appId, options));
+
+    expect(result.endpoints[0]).toMatchObject({
+      verdict: "ready",
+      detail: "302 → https://localhost:8443/admin/?token=[redacted]&view=full#section",
+    });
+  });
 
   test.each(["/admin/", "//user:credential@production.example/admin/"])(
     "redacts Location %s in attempts and results",
