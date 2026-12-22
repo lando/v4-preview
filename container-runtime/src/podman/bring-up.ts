@@ -19,7 +19,7 @@ import {
   ServiceStartError,
   type ServiceStartLogTail,
 } from "@lando/sdk/errors";
-import { PostServiceStartEvent, PreServiceStartEvent } from "@lando/sdk/events";
+import { PostServiceStartEvent, PreServiceStartEvent, commandWarningEvent } from "@lando/sdk/events";
 import { runProbeDetailed } from "@lando/sdk/probe";
 import {
   type AppPlanBase,
@@ -121,7 +121,6 @@ import {
   isSharedNetwork,
   verifiedNativeId,
 } from "../native-ownership.ts";
-import { NativeVolumeSchema } from "../native-volume-identity.ts";
 import { parkedDependencyFinding } from "../parking.ts";
 import {
   fingerprintInspectPublishPorts,
@@ -175,6 +174,14 @@ import {
 } from "../start-failure.ts";
 import { restartVerdict } from "../supervision.ts";
 import { volumeCreationFact, volumeCreationLabels } from "../volume-creation.ts";
+import {
+  type VolumeWarning,
+  authorChoosesStorage,
+  authorMapsImageVolumes,
+  createdVolumeWarnings,
+  predecessorVolumes,
+  replacedVolumeWarnings,
+} from "../volume-lifetime.ts";
 import { coherentVolumeOwnership, isGlobalCacheStore, volumeOwnershipLabels } from "../volume-ownership.ts";
 import { initializeFreshVolumeRoots } from "../volume-root-init.ts";
 import { waitNativeContainer } from "../wait-for-exit.ts";
@@ -373,6 +380,8 @@ interface BringUpDeps {
   readonly redactor: ReturnType<typeof redactorFor>;
   /** Services whose artifact image has already been ensured during this bringUp. */
   readonly ensuredImages: Set<string>;
+  /** Service and path pairs this bringUp already warned about. */
+  readonly warnedVolumes: Set<string>;
 }
 
 const creationEligibility = (plan: AppPlanBase, service?: ServicePlan) =>
@@ -799,20 +808,32 @@ interface PreparedCreateImage {
   readonly config: ImageConfig | undefined;
 }
 
+interface PreparedServiceImage extends PreparedCreateImage {
+  /** The image's VOLUME paths; empty when nobody would be warned about them. */
+  readonly volumes: ReadonlyArray<string>;
+}
+
+const readImageConfig = (
+  deps: BringUpDeps,
+  service: ServicePlan,
+): Effect.Effect<ImageConfig | undefined, ProviderError> =>
+  service.artifact?.kind !== "ref" || deps.api.request === undefined
+    ? Effect.succeed(undefined)
+    : inspectImageConfig({
+        baseRef: service.artifact.ref,
+        providerId: deps.options.ctx.providerId,
+        request: deps.api.request,
+        operation: "bringUp.create",
+        subject: "service image",
+      });
+
 const createImageConfig = (
   deps: BringUpDeps,
   service: ServicePlan,
-): Effect.Effect<ImageConfig | undefined, ProviderError> => {
-  if (!readsImageUser(service) && !inheritsImageEntrypoint(service)) return Effect.succeed(undefined);
-  if (service.artifact?.kind !== "ref" || deps.api.request === undefined) return Effect.succeed(undefined);
-  return inspectImageConfig({
-    baseRef: service.artifact.ref,
-    providerId: deps.options.ctx.providerId,
-    request: deps.api.request,
-    operation: "bringUp.create",
-    subject: "service image",
-  });
-};
+): Effect.Effect<ImageConfig | undefined, ProviderError> =>
+  readsImageUser(service) || inheritsImageEntrypoint(service)
+    ? readImageConfig(deps, service)
+    : Effect.succeed(undefined);
 
 const prepareCreateImage = (
   deps: BringUpDeps,
@@ -829,6 +850,47 @@ const prepareCreateImage = (
     }
     return { config: yield* createImageConfig(deps, service) };
   });
+
+const warnsAboutVolumes = (deps: BringUpDeps, plan: AppPlanBase, service: ServicePlan): boolean =>
+  deps.options.eventService !== undefined && authorChoosesStorage(plan, service);
+
+/** Adds the VOLUME paths, reading the image only when the create did not have to. Never fails a create. */
+const withImageVolumes = Effect.fnUntraced(function* (
+  deps: BringUpDeps,
+  plan: AppPlanBase,
+  service: ServicePlan,
+  image: PreparedCreateImage,
+): Effect.fn.Return<PreparedServiceImage> {
+  if (!warnsAboutVolumes(deps, plan, service) || !authorMapsImageVolumes(plan, service))
+    return { ...image, volumes: [] };
+  const config = image.config ?? Option.getOrUndefined(yield* Effect.option(readImageConfig(deps, service)));
+  return { ...image, volumes: config?.volumes ?? [] };
+});
+
+const prepareServiceImage = (
+  deps: BringUpDeps,
+  plan: AppPlanBase,
+  service: ServicePlan,
+): Effect.Effect<PreparedServiceImage, ProviderError> =>
+  prepareCreateImage(deps, service).pipe(
+    Effect.flatMap((image) => withImageVolumes(deps, plan, service, image)),
+  );
+
+/** Publishes each warning once per service and path. An advisory never stops the apply. */
+const warnAboutVolumes = Effect.fnUntraced(function* (
+  deps: BringUpDeps,
+  plan: AppPlanBase,
+  service: ServicePlan,
+  warnings: ReadonlyArray<VolumeWarning>,
+) {
+  if (!warnsAboutVolumes(deps, plan, service)) return;
+  for (const warning of warnings) {
+    const key = JSON.stringify([service.name, warning.context.target]);
+    if (deps.warnedVolumes.has(key)) continue;
+    deps.warnedVolumes.add(key);
+    yield* publish(deps, commandWarningEvent(warning, yield* DateTime.now)).pipe(Effect.ignore);
+  }
+});
 
 const buildCreateRequest = Effect.fn("RuntimeProvider.buildCreateRequest")(function* (
   deps: BringUpDeps,
@@ -966,7 +1028,7 @@ interface CreateContainerResult {
   readonly endpoints: ReadonlyArray<EndpointPlan>;
   readonly identity?: string;
   /** The image facts the successful create used, after any forced pull. */
-  readonly prepared: PreparedCreateImage;
+  readonly prepared: PreparedServiceImage;
 }
 
 const createContainer = Effect.fnUntraced(function* (
@@ -976,10 +1038,10 @@ const createContainer = Effect.fnUntraced(function* (
   name: string,
   endpoints: ReadonlyArray<EndpointPlan>,
   reassign: (exclude: ReadonlySet<number>) => Effect.Effect<ReadonlyArray<EndpointPlan>, BringUpError>,
-  prepared?: PreparedCreateImage,
+  prepared?: PreparedServiceImage,
 ): Effect.fn.Return<CreateContainerResult, BringUpError> {
   yield* prepareCreationEnvironment(deps, plan, service);
-  let preparedImage = prepared ?? (yield* prepareCreateImage(deps, service));
+  let preparedImage = prepared ?? (yield* prepareServiceImage(deps, plan, service));
   let createRequest = yield* buildCreateRequest(deps, plan, service, name, endpoints, preparedImage);
   const createIdentity = (response: EngineHttpResponse) =>
     identityFromCreateResponse(deps, plan, service, name, response).pipe(
@@ -987,6 +1049,7 @@ const createContainer = Effect.fnUntraced(function* (
         response.status === 409 ? Effect.void : seedEnvironmentForStart(deps, service, identity),
       ),
     );
+  yield* warnAboutVolumes(deps, plan, service, createdVolumeWarnings(service, preparedImage.volumes));
   const response = yield* request(deps, { method: "POST", ...createRequest });
   if (response.status === 201 || response.status === 200 || response.status === 409) {
     const identity = yield* createIdentity(response);
@@ -1007,7 +1070,10 @@ const createContainer = Effect.fnUntraced(function* (
     }
     yield* deps.options.ensureImage({ service, ref: service.artifact.ref, force: true });
     // A forced pull can replace the image configuration.
-    preparedImage = { config: yield* createImageConfig(deps, service) };
+    preparedImage = yield* withImageVolumes(deps, plan, service, {
+      config: yield* createImageConfig(deps, service),
+    });
+    yield* warnAboutVolumes(deps, plan, service, createdVolumeWarnings(service, preparedImage.volumes));
     const retry = yield* request(deps, {
       method: "POST",
       ...(yield* buildCreateRequest(deps, plan, service, name, endpoints, preparedImage)),
@@ -1180,40 +1246,24 @@ const publish = (
         ),
       );
 
-const ENGINE_GENERATED_VOLUME_NAME = /^[0-9a-f]{64}$/u;
-
 /**
- * Inspect engine-named candidates before removal, which may delete the volumes.
- * A hex-shaped name alone does not distinguish a Lando store from an anonymous volume.
+ * Reads the volumes the container about to be removed has, warns about the ones whose files may go
+ * with it, and returns the proven anonymous paths no planned mount covers.
  */
-const anonymousVolumePaths = Effect.fnUntraced(function* (
+const reviewPredecessorVolumes = Effect.fnUntraced(function* (
   deps: BringUpDeps,
+  plan: AppPlanBase,
   service: ServicePlan,
   body: unknown,
-): Effect.fn.Return<readonly string[]> {
-  if (typeof body !== "object" || body === null) return [];
-  const mounts = Reflect.get(body, "Mounts");
-  if (!Array.isArray(mounts)) return [];
+) {
+  const predecessor = yield* predecessorVolumes({
+    plan,
+    body,
+    request: (volumeRequest) => request(deps, volumeRequest),
+  });
+  yield* warnAboutVolumes(deps, plan, service, replacedVolumeWarnings(plan, service, predecessor));
   const planned = new Set<string>(service.mounts.map((mount) => mount.target));
-  const paths: string[] = [];
-  for (const mount of mounts) {
-    if (typeof mount !== "object" || mount === null) continue;
-    if (Reflect.get(mount, "Type") !== "volume") continue;
-    const destination = Reflect.get(mount, "Destination");
-    if (typeof destination !== "string" || planned.has(destination)) continue;
-    const name = Reflect.get(mount, "Name");
-    if (typeof name !== "string" || !ENGINE_GENERATED_VOLUME_NAME.test(name)) continue;
-    const observed = yield* Effect.option(
-      request(deps, { method: "GET", path: `/volumes/${encodeURIComponent(name)}` }),
-    );
-    if (Option.isNone(observed) || observed.value.status !== 200) continue;
-    const volume = Schema.decodeUnknownOption(Schema.fromJsonString(NativeVolumeSchema))(observed.value.body);
-    if (Option.isNone(volume) || volume.value.Name !== name) continue;
-    const labels = volume.value.Labels;
-    if (labels?.[VOLUME_INSTANCE_LABEL] !== undefined || labels?.[PROVIDER_LABEL] !== undefined) continue;
-    paths.push(destination);
-  }
-  return paths;
+  return predecessor.anonymous.filter((path) => !planned.has(path));
 });
 
 const startService = Effect.fnUntraced(function* (
@@ -1285,14 +1335,14 @@ const startService = Effect.fnUntraced(function* (
   let anonymousVolumes: readonly string[] = [];
   let before = inspected;
   let startedIdentity: string | undefined = before.exists ? existingId : undefined;
-  let preparedCreateImage: PreparedCreateImage | undefined;
+  let preparedCreateImage: PreparedServiceImage | undefined;
   if (replacing) {
     yield* prepareCreationEnvironment(deps, plan, service);
     // Keep the predecessor if image inspection fails.
-    preparedCreateImage = yield* prepareCreateImage(deps, service);
+    preparedCreateImage = yield* prepareServiceImage(deps, plan, service);
     if (existingId !== undefined) {
+      anonymousVolumes = yield* reviewPredecessorVolumes(deps, plan, service, inspected.body);
       yield* stopContainerSilent(deps, existingId);
-      anonymousVolumes = yield* anonymousVolumePaths(deps, service, inspected.body);
       yield* removeContainer(deps, service, existingId);
       replacedReason = deps.options.reconcile === true ? "reconcile" : recreateReasons[0];
     }
@@ -1371,7 +1421,7 @@ const startService = Effect.fnUntraced(function* (
       if (isHostPortBindRejection(response) && assigned.size > 0) {
         yield* prepareCreationEnvironment(deps, plan, service);
         // Keep the container this recovery replaces if image inspection fails.
-        preparedCreateImage ??= yield* prepareCreateImage(deps, service);
+        preparedCreateImage ??= yield* prepareServiceImage(deps, plan, service);
         const recoveryId =
           startedIdentity ??
           (yield* inspectOwnedNativeId(
@@ -1385,10 +1435,10 @@ const startService = Effect.fnUntraced(function* (
             deps.options.ctx,
           ));
         if (recoveryId !== undefined) {
-          yield* stopContainerSilent(deps, recoveryId);
           if (existedBefore && replacedReason === undefined) {
-            anonymousVolumes = yield* anonymousVolumePaths(deps, service, inspected.body);
+            anonymousVolumes = yield* reviewPredecessorVolumes(deps, plan, service, inspected.body);
           }
+          yield* stopContainerSilent(deps, recoveryId);
           yield* removeContainer(deps, service, recoveryId);
           // Preserve the original replacement reason if bind recovery recreates it again.
           if (existedBefore) replacedReason ??= "host-port";
@@ -1895,6 +1945,7 @@ export const bringUp = Effect.fn("RuntimeProvider.bringUp")(function* (
     startExits: new Map(),
     redactor: redactorFor(options.ctx),
     ensuredImages: new Set(),
+    warnedVolumes: new Set(),
   };
 
   const networkNames = new Set(
@@ -2547,6 +2598,7 @@ export const prepareEphemeralServiceRun = Effect.fn("RuntimeProvider.prepareEphe
     startExits: new Map(),
     redactor: redactorFor(options.ctx),
     ensuredImages: new Set(),
+    warnedVolumes: new Set(),
   };
   const mounted = new Set(service.mounts.flatMap((mount) => (mount.type === "volume" ? [mount.store] : [])));
   const mountedStores = plan.stores.filter((store) => mounted.has(store.name));

@@ -138,6 +138,8 @@ const targetList = (mounts: ReadonlyArray<ServiceInfoMount>): string =>
  * explicitly. Neither promises a migration: data in the runtime volume is not
  * moved. A volume at a target whose planned mount is merely unconfirmed gets
  * no advice, because the evidence cannot say whether it is the declared store.
+ * Nor does any volume of a service whose type added its own store: the type has
+ * already decided where the data lives, so the text only says what is kept.
  */
 export const storageRemedy = (service: InfoAppService): string | undefined => {
   const mounts = service.mounts ?? [];
@@ -145,7 +147,12 @@ export const storageRemedy = (service: InfoAppService): string | undefined => {
     mounts.filter((mount) => mount.origin === "planned").map((mount) => [mount.target, mount]),
   );
   const runtimeVolumes = mounts.filter((mount) => mount.origin === "runtime" && mount.type === "volume");
-  const undeclared = runtimeVolumes.filter((mount) => !plannedByTarget.has(mount.target));
+  const unmatched = runtimeVolumes.filter((mount) => !plannedByTarget.has(mount.target));
+  const typeStores = [...plannedByTarget.values()].filter(
+    (mount) => mount.type === "volume" && mount.provenance === "service",
+  );
+  const undeclared = typeStores.length === 0 ? unmatched : [];
+  const kept = unmatched.length === 0 ? [] : typeStores.filter((mount) => mount.observation === "present");
   const stale = runtimeVolumes.filter(
     (mount) => plannedByTarget.get(mount.target)?.observation === "missing",
   );
@@ -153,7 +160,12 @@ export const storageRemedy = (service: InfoAppService): string | undefined => {
     ...(undeclared.length === 0
       ? []
       : [
-          `To keep ${targetList(undeclared)} across container replacement, declare persistent storage for ${undeclared.length === 1 ? "it" : "them"} under this service's \`storage:\` in your Landofile. Declaring does not move existing data.`,
+          `To keep ${targetList(undeclared)} across container replacement, declare persistent storage for ${undeclared.length === 1 ? "it" : "them"} under this service's \`storage:\` in your Landofile (for a service with \`from:\`, under the service it names). Declaring does not move existing data.`,
+        ]),
+    ...(kept.length === 0
+      ? []
+      : [
+          `Lando keeps the data in ${targetList(kept)} when it replaces the container. Anything else in ${targetList(unmatched)} may be lost.`,
         ]),
     ...(stale.length === 0
       ? []
