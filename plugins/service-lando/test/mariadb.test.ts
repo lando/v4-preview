@@ -196,6 +196,7 @@ describe("mariadb ServiceType", () => {
         "-u",
         authoredCreds.user,
         "--skip-ssl-verify-server-cert",
+        "--default-character-set=utf8mb4",
         authoredCreds.database,
       ]),
       env: { MYSQL_PWD: authoredCreds.password },
@@ -215,7 +216,7 @@ describe("mariadb ServiceType", () => {
       command: [
         "sh",
         "-c",
-        `MYSQL_PWD="$MYSQL_PASSWORD" exec ${mysqlFamilyToolShellWord("mariadb", "admin")} ping -h 127.0.0.1 -P "$1" -u "$MYSQL_USER" --skip-ssl-verify-server-cert --silent`,
+        `MYSQL_PWD="$MYSQL_PASSWORD" exec ${mysqlFamilyToolShellWord("mariadb", "admin")} ping -h 127.0.0.1 -P "$1" -u "$MYSQL_USER" --skip-ssl-verify-server-cert --default-character-set=utf8mb4 --silent`,
         "mariadb-healthcheck",
         "3306",
       ],

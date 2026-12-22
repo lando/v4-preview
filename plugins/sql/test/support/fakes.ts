@@ -32,6 +32,7 @@ import { familyFromServiceType } from "../../src/families.ts";
 import type { SqlCommandDeps } from "../../src/run.ts";
 import type { SqlLandofile, SqlPlan } from "../../src/views.ts";
 import { FakeRestoreError, FakeStartError } from "./errors.ts";
+import { MARIADB_10_11, MYSQL_8_4 } from "./mysql-servers.ts";
 import {
   type RecordedExec,
   type RecordedSnapshot,
@@ -128,8 +129,8 @@ export const makeSqlTestDeps = (options: SqlTestOptions): SqlTestHarness => {
     services,
   };
 
-  writeFileSync(join(plan.root, "dump.sql.gz"), gzipSync(Buffer.from("x")));
-  writeFileSync(join(plan.root, "dump.sql"), "x");
+  writeFileSync(join(plan.root, "dump.sql.gz"), gzipSync(Buffer.from("SELECT 1;\n")));
+  writeFileSync(join(plan.root, "dump.sql"), "SELECT 1;\n");
   writeFileSync(join(plan.root, "dump.bak"), "x");
 
   const deps: SqlCommandDeps = {
@@ -301,6 +302,14 @@ export const makeSqlTestDeps = (options: SqlTestOptions): SqlTestHarness => {
       }),
     exec: (_service, command, env) => {
       const joined = command.join(" ");
+      if (joined.includes("COLLATION_CHARACTER_SET_APPLICABILITY"))
+        return sqlResult({
+          exitCode: 0,
+          stdout:
+            options.serverAnswer ??
+            ((options.type ?? "mysql:8.0").startsWith("mariadb") ? MARIADB_10_11 : MYSQL_8_4),
+          stderr: "",
+        });
       const isVersion =
         joined.includes("SELECT VERSION()") ||
         joined.includes("SHOW server_version") ||

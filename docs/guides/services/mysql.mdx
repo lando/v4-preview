@@ -88,10 +88,12 @@ The readiness probe pings the server without requiring a working application log
 
 The generated client supplies its password for each invocation. Lando scopes the client-only `MYSQL_PWD` variable to client and healthcheck processes, not the database server's initialization environment.
 
-Import a dump with `lando db:import`. See [Import and export app databases](../tooling/db-import-export.mdx). You can also pipe a plain SQL file directly into the client. This executes the dump's statements against the database, so back up any data you need first:
+Import a dump with `lando db:import`. See [Import and export app databases](../tooling/db-import-export.mdx). Don't pipe a mysqldump file into the client on MySQL 8.0: that client removes comments, and with them the code between two comments in a dumped trigger, without an error.
+
+A SQL file you wrote yourself can go straight into the client. This runs its statements against the database, so back up any data you need first:
 
 ```sh
-lando mysql < dump.sql
+lando mysql < changes.sql
 ```
 
 ## Add server config

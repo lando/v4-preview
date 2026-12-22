@@ -85,7 +85,7 @@ test.each([
     expectedCommand: [
       "sh",
       "-c",
-      'MYSQL_PWD="$MYSQL_PASSWORD" exec mysqladmin ping -h 127.0.0.1 -P "$1" -u "$MYSQL_USER" --silent',
+      'MYSQL_PWD="$MYSQL_PASSWORD" exec mysqladmin ping -h 127.0.0.1 -P "$1" -u "$MYSQL_USER" --default-character-set=utf8mb4 --silent',
       "mysql-healthcheck",
       "3306",
     ],
@@ -97,7 +97,7 @@ test.each([
     expectedCommand: [
       "sh",
       "-c",
-      'MYSQL_PWD="$MYSQL_PASSWORD" exec mysqladmin ping -h 127.0.0.1 -P "$1" -u "$MYSQL_USER" --silent',
+      'MYSQL_PWD="$MYSQL_PASSWORD" exec mysqladmin ping -h 127.0.0.1 -P "$1" -u "$MYSQL_USER" --default-character-set=utf8mb4 --silent',
       "mysql-healthcheck",
       "3306",
     ],

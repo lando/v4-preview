@@ -1,6 +1,11 @@
 import { isProviderError } from "@lando/redaction/provider-error";
 import { mapFailures } from "@lando/sdk/command-result";
-import { DataTransferError, SqlCommandFailedError, SqlRecoveryOperationError } from "@lando/sdk/errors";
+import {
+  DataTransferError,
+  SqlCommandFailedError,
+  SqlDumpIncompatibleError,
+  SqlRecoveryOperationError,
+} from "@lando/sdk/errors";
 import { commandWarningEvent } from "@lando/sdk/events";
 import { SnapshotId, type SnapshotMetadata } from "@lando/sdk/schema";
 import { DateTime, Effect, Exit, Option, absurd } from "effect";
@@ -127,6 +132,18 @@ export const runPhysicalOperation = <A, E>(input: SqlPhysicalOperation<A, E>) =>
                   recoverySnapshotId: recovery.id,
                   remediation: `${failure.remediation ?? "Resolve the command failure."} Use lando db:restore ${recovery.id} after resolving the failure if recovery is needed.`,
                   ...(failure.cause === undefined ? {} : { cause: failure.cause }),
+                });
+              case "SqlDumpIncompatibleError":
+                return new SqlDumpIncompatibleError({
+                  message: failure.message,
+                  service: failure.service,
+                  feature: failure.feature,
+                  missing: failure.missing,
+                  reason: failure.reason,
+                  exitCode: failure.exitCode,
+                  stderrTail: failure.stderrTail,
+                  recoverySnapshotId: recovery.id,
+                  remediation: `First run \`lando db:restore ${recovery.id} --service ${input.serviceName}\` to return to the data from before the import. ${failure.remediation}`,
                 });
               default:
                 return absurd(failure);

@@ -34,7 +34,7 @@ const TABLE = "CREATE TABLE t (id int);\nINSERT INTO t VALUES (1);\n";
 
 /** A dump with the sandbox line, a replication statement, and a view owned by another account. */
 const AS_WRITTEN = `${SANDBOX}${HEADER}SET @@SESSION.SQL_LOG_BIN= 0;\n${TABLE}${VIEW_AS_WRITTEN}${TRAILER}`;
-const ADJUSTED = `${HEADER}${TABLE}${VIEW_ADJUSTED}${TRAILER}`;
+const ADJUSTED = `${HEADER};\n${TABLE}${VIEW_ADJUSTED}${TRAILER}`;
 const ADJUSTMENTS: ReadonlyArray<DumpAdjustment> = [
   { kind: "sandbox-line", count: 1 },
   { kind: "definer", count: 1 },
@@ -60,7 +60,7 @@ describe("prepareServiceDump with a family adjuster", () => {
     const exit = await Effect.runPromiseExit(
       readServiceDump(join(root, "staging"), {
         completeness: dumpCompleteness(family),
-        adjuster: dumpAdjuster(family)?.(),
+        adjuster: dumpAdjuster(family),
         file: input.file,
         ...(input.stdin === undefined ? {} : { stdin: input.stdin }),
       }),
@@ -83,7 +83,7 @@ describe("prepareServiceDump with a family adjuster", () => {
     const path = join(root, "tail.sql");
     await writeFile(path, `${TABLE}SET @@SESSION.SQL_LOG_BIN = @MYSQLDUMP_TEMP_LOG_BIN;`);
     const prepared = await prepare({ file: path });
-    expect(prepared.bytes).toEqual(encode(TABLE));
+    expect(prepared.bytes).toEqual(encode(`${TABLE};`));
     expect(prepared.adjustments).toEqual([{ kind: "replication", count: 1 }]);
   });
 

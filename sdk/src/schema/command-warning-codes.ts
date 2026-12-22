@@ -258,6 +258,33 @@ export const COMMAND_WARNING_CODES = {
     },
     owner: "@lando/engine",
   },
+  LANDO_DUMP_ADJUSTMENTS_STOPPED: {
+    summary:
+      "Lando stopped adjusting a MySQL or MariaDB dump at a statement it cannot follow, so that statement and everything after it go to the server as written.",
+    remediation:
+      "Nothing to do if the load succeeds. If it fails on a DEFINER clause, a replication statement, a collation, or a SQL mode after that byte, fix it in the dump. Then restore the snapshot the failure names, if any, and load the dump with lando db:import.",
+    context: {
+      service: "Database service name.",
+      reason:
+        "unknown-statement, session-change, unknown-charset, ambiguous-quote, dollar-quote, client-command, or statement-too-large.",
+      byte: "Position of the statement in the uncompressed dump, counted from 1.",
+    },
+    owner: "@lando/sql",
+  },
+  LANDO_DUMP_COLLATION_REPLACED: {
+    summary:
+      "A MySQL or MariaDB dump names a collation the target server does not have, so Lando loads it with the closest one it knows there. Some text can sort or compare differently.",
+    remediation:
+      "Check sorting and unique keys on text columns if the app depends on them, or import into a database that has the original collation.",
+    context: {
+      service: "Database service name.",
+      from: "Collation named in the dump.",
+      to: "Collation used instead.",
+      basis: "alias when MariaDB maps one name to the other, otherwise approximation.",
+      count: "Number of places changed.",
+    },
+    owner: "@lando/sql",
+  },
   LANDO_ENGINE_RECORDS_FORGOTTEN: {
     summary: "Lando forgot an app's records for an engine without removing resources from that engine.",
     remediation: "Check the reported engine for any listed resources before removing them manually.",
