@@ -1,11 +1,43 @@
 import { dirname } from "node:path";
 import { definesService, inspectReplacementSources } from "@lando/landofile/service";
 import { LandofileWriteValidationError } from "@lando/sdk/errors";
-import { isPlainRecord } from "@lando/sdk/landofile";
+import { isMergeDirective, isPlainRecord, landofilePolicyPath } from "@lando/sdk/landofile";
 import { type LandoCommandWarning, type ValidationIssuePath, validationIssue } from "@lando/sdk/schema";
 import { Effect, Result } from "effect";
 import { scopedLandofileRuntimeInputs } from "../services/landofile-live.ts";
-import { getAtPath } from "./dot-path.ts";
+import { getAtPath, resolveSelector } from "./dot-path.ts";
+
+const shadowsEdit = (config: unknown, key: string) => {
+  const selection = resolveSelector(config, key);
+  if (selection._tag === "Malformed") return false;
+  const path = selection._tag === "Resolved" ? selection.path : selection.list;
+  let node = config;
+  for (const segment of path) {
+    if (isMergeDirective(node)) return true;
+    node = getAtPath(node, [segment]);
+  }
+  return selection._tag === "Resolved" ? node !== undefined : isMergeDirective(node);
+};
+
+/** Undo nested maps created by a redirected set, but never remove the defining service itself. */
+export const variantUnsetPath = (tree: Record<string, unknown>, path: ValidationIssuePath) => {
+  let target = path;
+  // Stop at services.<name>.<field>, regardless of the authored variant prefix.
+  while (landofilePolicyPath(target).length > 3) {
+    const parent = getAtPath(tree, target.slice(0, -1));
+    const key = target.at(-1);
+    if (
+      typeof key !== "string" ||
+      !isPlainRecord(parent) ||
+      isMergeDirective(parent) ||
+      !Object.hasOwn(parent, key) ||
+      Object.keys(parent).length !== 1
+    )
+      break;
+    target = target.slice(0, -1);
+  }
+  return target;
+};
 
 /** Target the authored file on this write attempt, independent of today's conditions. */
 export const variantTarget = Effect.fnUntraced(function* (
@@ -61,7 +93,7 @@ export const variantTarget = Effect.fnUntraced(function* (
         ...validationIssue(
           ["variants", index, "config", ...service],
           `This variant defines ${path[1]}.`,
-          `Set \`${selector}\`.`,
+          `Use \`${selector}\`.`,
         ),
         reason: "ambiguous-selector",
         displayPath: selector,
@@ -75,11 +107,11 @@ export const variantTarget = Effect.fnUntraced(function* (
       message: `Only one variant defines service ${path[1]}. Editing \`${match.selector}\`.`,
     });
   for (const { selector, config } of variants) {
-    if (selector === match?.selector || getAtPath(config, key) === undefined) continue;
+    if (selector === match?.selector || !shadowsEdit(config, key)) continue;
     warnings.push({
       code: "LANDO_CONFIG_VARIANT_OVERRIDE",
       context: { path: key, selector },
-      message: `\`${selector}\` overrides \`${key}\` when that variant applies.`,
+      message: `\`${selector}\` overrides \`${key}\` when that variant applies, either directly or through a parent key.`,
     });
   }
   return { key: match?.selector ?? key, warnings };

@@ -75,6 +75,75 @@ variants:
   });
 });
 
+for (const lower of ["own", "include"]) {
+  test.each([
+    { base: { A: "1" }, overlay: { B: "2" } },
+    { base: { A: "1" }, overlay: ["B=2"] },
+    { base: ["A=1"], overlay: { B: "2" } },
+    { base: ["A=1"], overlay: ["B=2"] },
+  ])(
+    `variant merges environment and labels by name over ${lower}: $base then $overlay`,
+    async ({ base, overlay }) => {
+      const settings = { services: { web: { image: "alpine", environment: base, labels: base } } };
+      if (lower === "include") await write(emitLandofileYaml(settings), "base.yml");
+      await write(
+        emitLandofileYaml({
+          name: "demo",
+          ...(lower === "own" ? settings : { includes: ["base.yml"] }),
+          variants: [{ config: { services: { web: { environment: overlay, labels: overlay } } } }],
+        }),
+      );
+      expect((await load()).document.services?.[ServiceName.make("web")]).toMatchObject({
+        environment: { A: "1", B: "2" },
+        labels: { A: "1", B: "2" },
+      });
+    },
+  );
+}
+
+test("an override list still replaces and an inactive malformed list is not normalized", async () => {
+  await write(`name: demo
+services:
+  web:
+    image: alpine
+    environment: [A=1]
+variants:
+  - config:
+      services:
+        web:
+          environment: !override [B=2]
+  - when: false
+    config:
+      services:
+        web:
+          environment: [BAD]
+`);
+  expect((await load()).document.services?.[ServiceName.make("web")]?.environment).toEqual({ B: "2" });
+});
+
+test("an invalid assignment points to the selected variant in the original file", async () => {
+  await write(`name: demo
+variants:
+  - config:
+      services:
+        web:
+          image: alpine
+          environment:
+            - BAD
+`);
+  const path = ["variants", 0, "config", "services", "web", "environment", 0];
+  const issue = {
+    path,
+    reason: "environment.bare-entry",
+    line: 8,
+    column: 13,
+    source: { file: join(root, ".lando.yml"), path },
+  };
+  await expect(load()).rejects.toMatchObject({ _tag: "LandofileValidationError", issues: [issue] });
+  const { result } = await Effect.runPromise(lintLandofileSnapshot({ cwd: root }, inputs()));
+  expect(result.violations).toMatchObject([{ ...issue, scopes: ["fragment", "effective"] }]);
+});
+
 test("retains the winning pending site's authored identity and rebases only its destination", async () => {
   await write(
     emitLandofileYaml({

@@ -131,6 +131,44 @@ const editMode = () =>
     ).pipe(Effect.provide(Events.layerRuntime)),
   );
 
+const unsetMode = () =>
+  run(
+    captureCommandWarnings(appConfigUnset({ cwd: app, key: "services.edge.environment.MODE" })).pipe(
+      Effect.provide(Events.layerRuntime),
+    ),
+  );
+
+test.each([true, false])("set then unset restores the sole variant's bytes with when: %s", async (when) => {
+  const file = join(app, ".lando.yml");
+  const text = `${original}variants:\n  - when: ${when}\n    config:\n      services:\n        edge:\n          image: alpine # keep\n`;
+  await writeFile(file, text);
+  await editMode();
+  const { value, warnings } = await unsetMode();
+  const selector = "variants[0].config.services.edge.environment.MODE";
+  expect(value).toMatchObject({ changed: true, key: selector });
+  expect(warnings).toMatchObject([{ code: "LANDO_CONFIG_VARIANT_TARGET", context: { selector } }]);
+  expect(await Bun.file(file).text()).toBe(text);
+});
+
+test.each([true, false])(
+  "unset warns about a settings-only variant with top-level key present: %s",
+  async (present) => {
+    const file = join(app, ".lando.yml");
+    const top = present ? "services:\n  edge:\n    image: alpine\n    environment:\n      MODE: old\n" : "";
+    const text = `${original}${top}variants:\n${variant(false).replace("          image: nginx\n", "")}`;
+    await writeFile(file, text);
+    const { value, warnings } = await unsetMode();
+    expect(value).toMatchObject({ changed: present, key: "services.edge.environment.MODE" });
+    expect(warnings).toMatchObject([
+      {
+        code: "LANDO_CONFIG_VARIANT_OVERRIDE",
+        context: { selector: "variants[0].config.services.edge.environment.MODE" },
+      },
+    ]);
+    if (!present) expect(await Bun.file(file).text()).toBe(text);
+  },
+);
+
 test.each([true, false])("set follows the sole variant service even with when: %s", async (when) => {
   const file = join(app, ".lando.yml");
   await writeFile(file, `${original}variants:\n${variant(when)}`);
@@ -189,18 +227,36 @@ test("a build defines the service, but a second settings-only variant can shadow
   ]);
 });
 
-test("set warns about a service replaced by a variant", async () => {
+test.each([
+  [
+    "services:\n        web: !override\n          image: nginx\n          environment:\n            MODE: variant",
+    true,
+  ],
+  ["services: !override\n        other:\n          image: nginx", true],
+  ["services:\n        web: !override\n          image: nginx", true],
+  ["services:\n        web: !reset", true],
+  ["services:\n        web:\n          image: nginx", false],
+] as const)("set detects a shadowing variant for %s", async (overlay, shadows) => {
+  const key = "services.web.environment.MODE";
   await writeFile(
     join(app, ".lando.yml"),
-    `${original}services:\n  edge:\n    image: alpine\nvariants:\n${variant(true).replace("edge:", "edge: !override")}`,
+    `${original}services:\n  web:\n    image: alpine\nvariants:\n  - config:\n      ${overlay}\n`,
   );
-  const { warnings } = await editMode();
-  expect(warnings).toMatchObject([
-    {
-      code: "LANDO_CONFIG_VARIANT_OVERRIDE",
-      context: { selector: "variants[0].config.services.edge.environment.MODE" },
-    },
-  ]);
+  const { warnings } = await run(
+    captureCommandWarnings(appConfigSet({ cwd: app, key, value: "edited" })).pipe(
+      Effect.provide(Events.layerRuntime),
+    ),
+  );
+  expect(warnings).toMatchObject(
+    shadows
+      ? [
+          {
+            code: "LANDO_CONFIG_VARIANT_OVERRIDE",
+            context: { path: key, selector: `variants[0].config.${key}` },
+          },
+        ]
+      : [],
+  );
 });
 
 test("set refuses multiple variant owners; indexed set and unset edit only that owner", async () => {
@@ -210,6 +266,13 @@ test("set refuses multiple variant owners; indexed set and unset edit only that 
   const first = "variants[0].config.services.edge.environment.MODE";
   const second = "variants[1].config.services.edge.environment.MODE";
   await expect(editMode()).rejects.toMatchObject({
+    _tag: "LandofileWriteValidationError",
+    issues: [
+      expect.objectContaining({ displayPath: first }),
+      expect.objectContaining({ displayPath: second }),
+    ],
+  });
+  await expect(unsetMode()).rejects.toMatchObject({
     _tag: "LandofileWriteValidationError",
     issues: [
       expect.objectContaining({ displayPath: first }),

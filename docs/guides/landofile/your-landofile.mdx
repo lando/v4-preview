@@ -231,7 +231,7 @@ layer, then run the command again to check the remaining configuration.
 
 Maps deep-merge and scalars use the later value. Collection rules come from each field's schema, not the properties of its entries. Included Landofiles follow the same rules.
 
-These are authored values: Lando merges before interpreting shorthand or adding defaults. A local `appMount: /site` replaces an inherited app-mount object, including its `excludes`. Changing `environment` or `labels` between a list and a map also replaces the earlier value. Use maps when you want individual keys to merge. Literal `false` under `healthcheck` or `readiness` discards that policy's inherited probe before later layers; disabled object spellings still participate in ordinary map merging. Disabling native health does not disable explicit or contributed readiness, while disabled readiness blocks fallback to native health.
+These are authored values: Lando merges before interpreting shorthand or adding defaults. A local `appMount: /site` replaces an inherited app-mount object, including its `excludes`. Across root layers such as `.lando.yml` and `.lando.local.yml`, a list or a change between list and map forms of `environment` or `labels` replaces the earlier value. Use maps in both layers to merge individual keys. Literal `false` under `healthcheck` or `readiness` discards that policy's inherited probe before later layers; disabled object spellings still participate in ordinary map merging. Disabling native health does not disable explicit or contributed readiness, while disabled readiness blocks fallback to native health.
 
 The same rule applies to tooling: `tooling.lint: echo local` or `tooling.lint: false` replaces an inherited task wholesale, including its `service`, `cmds`, and flags. Lando interprets those shorthands only after composing the layers. The bare string `disabled` is rejected; use `false` to disable a task.
 
@@ -346,8 +346,10 @@ Lando applies settings in this order:
 
 1. The files you include.
 2. The file's own settings, such as `services.web.image`.
-3. Every matching variant in list order. A later match wins for the same scalar. Maps and lists follow the [usual layer rules](#override-a-list-in-a-local-layer).
+3. Every matching variant in list order. A later match wins for the same scalar.
 4. Higher layers. For example, `.lando.local.yml` can override a variant in `.lando.yml`.
+
+Within one file, matching variants merge `environment`, `labels`, `build.args` and tooling environment entries by name, just like included fragments. If the file sets `A=1` and a variant sets `B=2`, you get both, whether you use lists or maps. Use `!override` to replace the whole value. The [root layer rules](#override-a-list-in-a-local-layer) still apply between files such as `.lando.yml` and `.lando.local.yml`.
 
 Keep `name`, `runtime`, `lando`, and `recipe` at the top level. Put another variant beside the first one, not inside `config`. To switch a separate file on or off, put [`when` on the include](./includes-and-lockfile.mdx#include-a-fragment-only-when-a-condition-holds) instead of putting `includes`, `include`, or `toolingIncludes` inside `config`.
 
@@ -364,7 +366,9 @@ lando app:config get 'variants[0].config.services.web.image' --format=json
 
 `get` reads the field from the Landofile layers, even inside `!override` or when the variant is off. Use the same selector with `unset` to remove the field. If `set` or `unset` refuses an edit under `!override`, edit the block in `.lando.yml` directly. Run `lando app:config describe 'variants[0].config'` to see which fields a variant accepts.
 
-Without an index, `set` edits the top level of `.lando.yml` unless the service is defined only in a variant in that file. A definition supplies a `type`, an `image`, or a build that supplies the image. If exactly one variant defines the service, `set` edits it even when it's off and shows the selector. If several do, use one of the selectors Lando lists. Check the warnings for other variants that can override the field.
+Without an index, `set` and `unset` edit the top level of `.lando.yml` unless the service is defined only in a variant in that file. A definition supplies a `type`, an `image`, or a build that supplies the image. If exactly one variant defines the service, both commands edit it even when it's off and show the selector. If several do, use one of the selectors Lando lists.
+
+Check the warnings for variants that set the same field or replace or remove a parent with `!override` or `!reset`. If only a variant that adds settings holds the field, `unset` leaves the file alone and shows you which selector to use.
 
 ## Replace or remove a value with `!override` and `!reset`
 
@@ -756,7 +760,13 @@ lando info
     <Step name="inspect-the-image">
       <UseFixture name="conditional-image" />
       <Run command="lando app:config get services.web.image --format=json" />
+      <Verify command="lando app:config get services.web.image --format=json" expect={{ stdout: { regex: "\"value\":\\s*\"nginx:stable\"" } }} />
     </Step>
+    <Hidden reason="Check the trial image before changing it.">
+      <Step name="verify-trial-image">
+        <Verify command="lando app:config get services.web.image --format=json" env={{ TRY_NGINX: "1" }} expect={{ stdout: { regex: "\"value\":\\s*\"nginx:mainline\"" } }} />
+      </Step>
+    </Hidden>
     <Step name="change-only-the-trial-image">
       <Run command="lando app:config set 'variants[0].config.services.web.image' nginx:mainline-alpine" />
       <Run command="lando app:config get 'variants[0].config.services.web.image' --format=json" />

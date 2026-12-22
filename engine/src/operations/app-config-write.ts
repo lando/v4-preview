@@ -148,6 +148,7 @@ export const appConfigUnset = Effect.fn("AppConfig.unset")(function* (options: A
   const outcome = yield* mutateConfig(store, { verb: "unset", dryRun }, (attempt) =>
     runUnsetVerb({
       ...appConfigDocument(root, store.file, attempt, "unset"),
+      selectTarget: variantTarget,
       key,
       dryRun,
     }),
@@ -155,7 +156,7 @@ export const appConfigUnset = Effect.fn("AppConfig.unset")(function* (options: A
   return {
     subcommand: "unset" as const,
     affectedPaths: outcome.affectedPaths,
-    key,
+    key: outcome.key,
     filePath: store.file,
     changed: outcome.changed,
     dryRun: outcome.dryRun,

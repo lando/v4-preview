@@ -1,6 +1,7 @@
 import { mapFailures } from "@lando/sdk/command-result";
 import {
   VARIANT_EXCLUDED_FIELDS,
+  type ValueWithOrigins,
   isLandofileOverride,
   isPlainRecord,
   valueOriginAt,
@@ -10,7 +11,8 @@ import { Effect, Result, Schema } from "effect";
 import { type IncludeMaterializationContext, materializeConditions } from "./include-conditions.ts";
 import { resolveLandofileLoadExpressions } from "./load-expression.ts";
 import { createLoadFailureRecorder, finishLoadStage, loadPathBlocked } from "./load-failures.ts";
-import { type PreparedOverlay, prepareOverlay } from "./pipeline/prepare.ts";
+import { normalizeEnvironmentSites } from "./normalize-environment-sites.ts";
+import { prepareOverlay } from "./pipeline/prepare.ts";
 import { type AuthoredDocument, type AuthoredOrigin, normalizeReferencedFiles } from "./provenance.ts";
 import { detectTemplateDirective } from "./template-render.ts";
 import { landofileValidationError, validationErrorFromCause } from "./validation.ts";
@@ -42,7 +44,7 @@ export const selectVariants = Effect.fnUntraced(function* (
   source: AuthoredDocument,
   context: IncludeMaterializationContext,
 ) {
-  const overlays: PreparedOverlay[] = [];
+  const overlays: ValueWithOrigins<AuthoredOrigin>[] = [];
   if (!Object.hasOwn(source.value, "variants")) return { document: source, overlays };
   const { variants, ...value } = source.value;
   const { origins, documents } = source.provenance;
@@ -127,7 +129,8 @@ export const selectVariants = Effect.fnUntraced(function* (
     if (context.onRelaxedRead !== undefined)
       for (const read of resolved.relaxedReads)
         yield* context.onRelaxedRead({ ...read, sourcePath: file, appRoot: context.source.appRoot });
-    overlays.push(yield* prepareOverlay(resolved.value, origin.source, entry.config, wholeFileLando));
+    const prepared = yield* prepareOverlay(resolved.value, origin.source, entry.config, wholeFileLando);
+    overlays.push(normalizeEnvironmentSites({ ...prepared, recorder, documents }));
   }
   if (context.scope.recorder === undefined) yield* finishLoadStage(file, recorder);
   return {
