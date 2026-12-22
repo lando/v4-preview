@@ -60,11 +60,11 @@ Records use of a deprecated public surface. Consumed from the runtime event bus 
 - **Trigger:** `core/src/cli/templates/lifecycle.ts:observeTemplatePublication`
 - **Scope:** CLI-only
 
-Records the outcome of a native CLI attempt to write template files. Previewing, describing, or validating a template does not record this event. Neither does declining consent before writing begins. It lists file or Lando fragment writes only when the publication confirms them. Failed and interrupted attempts do not list step kinds. The payload excludes paths, answers, file contents, and error text.
+Records the outcome of a CLI or MCP attempt to write template files. Previewing, describing, or validating a template does not record this event. Stopping before writing begins, such as declining consent, failing a policy check, or missing a requirement, does not record it either. It lists file or Lando part writes only when the publication confirms them. Failed, interrupted, and recovered attempts do not list step kinds. The payload excludes paths, answers, file contents, and error text.
 
 | Field | Type | Allowed values | Description |
 | --- | --- | --- | --- |
 | `sourceKind` | string | `bundled`, `local`, `git`, `npm`, `archive`, `plugin`, `index` | Template source category. |
-| `stepKinds` | string[] | `files`, `lando` | Kinds of writes confirmed by this publication: files and Lando fragments. Empty when none are confirmed. |
+| `stepKinds` | string[] | `files`, `lando` | Kinds of writes confirmed by this publication: files and Lando parts. Empty when none are confirmed. |
 | `outcome` | string | `success`, `failure`, `interrupted` | Terminal publication outcome. |
-| `templateId` | string | `drupal-module`, `hugo`, `mean`, `plugin` | Known packaged template ID, present only for a bundled source. |
+| `templateId` | string | `drupal-module`, `hugo`, `mean`, `plugin`, `rails` | Known packaged template ID, present only for a bundled source. |
