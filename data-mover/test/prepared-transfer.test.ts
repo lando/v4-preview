@@ -17,8 +17,12 @@ const command = { _tag: "serviceCmd", app, service, command: ["load"] } as const
 const encode = (text: string) => new TextEncoder().encode(text);
 const PAYLOAD = "INSERT INTO t VALUES (1);\n".repeat(4000);
 
+/** Staged payloads, without the lock file that claims each one. */
+const stagedNames = async (directory: string): Promise<ReadonlyArray<string>> =>
+  (await readdir(directory).catch(() => [])).filter((name) => !name.endsWith(".lck"));
+
 const stagedBytes = async (directory: string): Promise<number> => {
-  const names = await readdir(directory).catch(() => []);
+  const names = await stagedNames(directory);
   const sizes = await Promise.all(names.map(async (name) => (await stat(join(directory, name))).size));
   return sizes.reduce((total, size) => total + size, 0);
 };
@@ -155,7 +159,7 @@ const changes: ReadonlyArray<readonly [string, StageChange]> = [
   ],
   ["is gone", (path) => rm(path)],
 ];
-const onlyStage = async (directory: string) => join(directory, (await readdir(directory))[0] ?? "");
+const onlyStage = async (directory: string) => join(directory, (await stagedNames(directory))[0] ?? "");
 
 describe.each([
   ["command", command],

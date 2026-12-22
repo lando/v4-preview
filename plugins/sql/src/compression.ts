@@ -178,7 +178,7 @@ export const acquireStagedDump = (parent: string): Effect.Effect<string, DataTra
     catch: (cause) => dumpTransferError("stage", parent, cause),
   });
 
-export const releaseStagedDump = (path: string): Effect.Effect<void> =>
+const releaseStagedDump = (path: string): Effect.Effect<void> =>
   Effect.promise(() => rm(path, { recursive: true, force: true }));
 
 /** Exports through a staged plaintext file beside the destination, then compresses into place. */

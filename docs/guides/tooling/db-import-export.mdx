@@ -576,14 +576,24 @@ expect(envelope).toMatchObject({ ok: false, error: { _tag: "SqlDumpNotFoundError
     </Step>
   </Scenario>
 
-  <Scenario id="stream-client-output" layer="e2e" timeout={180000} render={false} reason="Live db commands on a real database end their frames in one result frame, and a dash export keeps the dump on stdout.">
+  <Scenario id="stream-client-output" layer="e2e" timeout={180000} render={false} reason="Live db commands on a real database end their frames in one result frame, an import deletes the dump a killed import left staged, and a dash export keeps the dump on stdout.">
     <Step name="start">
       <UseFixture name="one-db" />
       <Verify command="lando start --format=json" expect={{ stdout: { regex: "\"ok\":true" } }} />
     </Step>
-    <Step name="stream-frames">
+    <Step name="export-frames">
       <Verify command="lando db:export backups/app.sql.gz --service database --format=ndjson" expect={{ stdout: { regex: "(^|\\n)[{]\"_tag\":\"result\",\"envelope\":[{]\"apiVersion\":\"v4\",\"command\":\"db:export\",\"ok\":true[^\\n]*\\n?$" } }} />
+    </Step>
+    <Step name="import-frames-and-cleans-up">
+      <Run command="lando config get userCacheRoot --format=json" capture={{ name: "cacheRoot", json: "value" }} />
+      <Verify
+        command={`lando bun -e 'const fs = require("fs"); const dir = process.argv.at(-1) + "/transfer-staging"; const file = dir + "/.lando-stage-sql-dump-11111111-1111-4111-8111-111111111111"; fs.mkdirSync(dir, { recursive: true, mode: 0o700 }); fs.writeFileSync(file + ".lck", "", { mode: 0o600 }); fs.writeFileSync(file, "partial dump", { mode: 0o600 }); fs.writeFileSync("abandoned.txt", file); console.log("planted", fs.existsSync(file), fs.existsSync(file + ".lck"))' {{capture:cacheRoot}}`}
+        expect={{ stdout: { regex: "planted true true" } }}
+      />
       <Verify command="lando db:import backups/app.sql.gz --service database --yes --format=ndjson" expect={{ stdout: { regex: "(^|\\n)[{]\"_tag\":\"result\",\"envelope\":[{]\"apiVersion\":\"v4\",\"command\":\"db:import\",\"ok\":true[^\\n]*\\n?$" } }} />
+      <Verify command={`lando bun -e 'const fs = require("fs"); const file = fs.readFileSync("abandoned.txt", "utf8"); console.log("left", fs.existsSync(file), fs.existsSync(file + ".lck"))'`} expect={{ stdout: { regex: "left false false" } }} />
+    </Step>
+    <Step name="export-stdout">
       <Verify command="lando db:export - --format=ndjson" expect={{ stdout: { regex: "^-- MySQL dump" }, stderr: { regex: "(^|\\n)[{]\"_tag\":\"result\",\"envelope\":[{]\"apiVersion\":\"v4\",\"command\":\"db:export\",\"ok\":true" } }} />
     </Step>
     <Step name="cleanup">
