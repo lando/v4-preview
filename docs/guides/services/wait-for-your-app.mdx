@@ -348,7 +348,7 @@ Service web stopped: its command exited with code 4.
 
 The error includes the log lines Lando captured, if any. With `--format=json` it's a `ServiceNotReadyError` whose `error.reason` is `not-running`. The code is in `error.exitCode` and the log lines are in `error.logTail.lines`. If the runtime reported no code, the message says the command is no longer running and `error.exitCode` is absent. You get this error even when a readiness check fails first because the command stopped.
 
-If the container was restarted or replaced while Lando waited, `error.reason` is also `not-running`, but the message says that instead and `error.state` is `running` if the service is up again. Run `lando start` to wait for the current container.
+If the container was restarted or replaced while Lando waited, `error.reason` is also `not-running`, but the message says that instead and `error.state` is `running` if the service is up again. Run `lando start` to wait for the current container. If a readiness check fails first and Lando then finds a new run of the service, `error.reason` stays `healthcheck-failed` or `healthcheck-timeout`.
 
 `lando info` shows the code next to the service's status, such as `stopped (exit code 4)`, and `lando exec` names it when you run a command in the stopped service.
 
@@ -377,12 +377,10 @@ Info never executes probes or reports a durable last-readiness proof. `not-obser
       <Run command="lando destroy -y --volumes" />
     </Step>
   </Scenario>
-  <Scenario id="command-exits" layer="e2e" render={false} reason="Check that a service whose own command exits reports one error with its exit code and log lines, and that info and exec name the code">
+  <Scenario id="command-exits" layer="e2e" render={false} reason="Check that a service whose own command exits reports one error with its exit code and log lines">
     <Step name="observe-command-exit">
       <UseFixture name="command-exits" />
       <Verify command={`lando start --jq '.error | [._tag, .reason, .state, .exitCode, .message, .logTail.lines[0]] | join("|")'`} expectExit={1} expect={{ stdout: "ServiceNotReadyError|not-running|exited|4|Service web stopped: its command exited with code 4.|command-exits-fixture\n" }} />
-      <Verify command={`lando info --jq '.result.services[] | select(.service == "web") | .exitCode'`} expect={{ stdout: "4\n" }} />
-      <Verify command={`lando exec web --jq '.error | [.message, .remediation] | join("|")' -- true`} expectExit={1} expect={{ stdout: "Service web is not running: its command exited with code 4.|Run `lando logs -s web` to see why its command exited, then run `lando start` and retry.\n" }} />
       <Verify command="lando logs -s web" expect={{ stdout: { regex: "command-exits-fixture" } }} />
     </Step>
     <Step name="cleanup-command-exits">

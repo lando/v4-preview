@@ -48,19 +48,30 @@ interface NotReadyEvidence extends StartLogFindings {
   readonly logTail?: ServiceNotReadyError["logTail"];
 }
 
+/** Only a terminal state shows that a command stopped, or no state, when the provider could only say "not running". */
+export const commandStopped = ({
+  reason,
+  state,
+}: Pick<ServiceNotReadyError, "reason"> & { readonly state?: string | undefined }): boolean =>
+  reason === "not-running" && (state === undefined || state === "exited" || state === "dead");
+
 const notReadyMessage = (
   { plan, service }: FailedService,
-  { reason, state, exitCode, replaced }: NotReadyEvidence,
+  evidence: NotReadyEvidence,
   finding: string | undefined,
 ): string => {
-  if (reason === "not-running" && state === "running")
-    return replaced === true
-      ? `Service ${service} was restarted or replaced while Lando waited for it to be ready.`
-      : `Service ${service} is still running, but Lando expected its command to finish.`;
-  if (reason === "not-running")
+  const { reason, state, exitCode, replaced } = evidence;
+  if (commandStopped(evidence))
     return exitCode === undefined
       ? `Service ${service} stopped: its command is no longer running.`
       : `Service ${service} stopped: its command exited with code ${exitCode}.`;
+  if (reason === "not-running") {
+    if (replaced === true)
+      return `Service ${service} was restarted or replaced while Lando waited for it to be ready.`;
+    return state === "running"
+      ? `Service ${service} is still running, but Lando expected its command to finish.`
+      : `Service ${service} is not running (container state: ${state}).`;
+  }
   const retained =
     plan.extensions["@lando/core/scratch"] === undefined ? " The applied app has been retained." : "";
   return `Service ${service} is not ready (${reason})${finding === undefined ? "" : `: ${finding}`}.${retained}`;
@@ -89,8 +100,7 @@ export const serviceNotReady = (
   // A user service whose own command exits can still be entered parked, unless parking it is refused.
   const parkable =
     retry === "lando start" &&
-    reason === "not-running" &&
-    evidence.state !== "running" &&
+    commandStopped(evidence) &&
     service !== undefined &&
     service.parked !== true &&
     parkRefusal(plan, service) === undefined;

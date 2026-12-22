@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { ProviderUnavailableError } from "@lando/sdk/errors";
 import {
   AbsolutePath,
   AppId,
@@ -258,6 +259,42 @@ describe("assembleContainerRuntimeProvider", () => {
     );
 
     expect([...chunks].map((chunk) => chunk.line)).toEqual(["hello from unplanned container"]);
+  });
+
+  test("logs of one container by id keep since and tail, and a removed container has none", async () => {
+    const requested: string[] = [];
+    const api: EngineHttpApi = {
+      request: () => Effect.succeed({ status: 404, body: "" }),
+      stream: (req) => {
+        requested.push(req.path);
+        return req.path.startsWith("/containers/cid-stopped/logs")
+          ? Stream.make(dockerLogFrame("stopped line\n"))
+          : Stream.fail(
+              new ProviderUnavailableError({
+                providerId: String(providerId),
+                operation: "logs",
+                message: "no such container",
+                remediation: "Start the service.",
+                details: { status: 404 },
+              }),
+            );
+      },
+    };
+    const assembled = assemble(api);
+    const read = (containerId: string) =>
+      Effect.runPromise(
+        Stream.runCollect(
+          assembled.operations.logs(
+            { app: AppId.make("app"), service: ServiceName.make("web"), containerId },
+            { follow: false, tail: 200, since: "1791590400", sources: [] },
+          ),
+        ),
+      );
+
+    expect((await read("cid-stopped")).map(({ line }) => line)).toEqual(["stopped line"]);
+    expect(await read("cid-removed")).toEqual([]);
+    const query = new URL(requested[0] ?? "", "http://engine").searchParams;
+    expect([query.get("tail"), query.get("since")]).toEqual(["200", "1791590400"]);
   });
 
   test("applies lifecycle.wrap, beforeRestart, and afterRestart uniformly on restart", async () => {

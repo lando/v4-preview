@@ -208,6 +208,47 @@ test.each([
   });
 });
 
+const notStopped = ["created", "restarting", "paused", "removing", "absent", "unknown"] as const;
+
+test.each(notStopped)("a replacement seen as %s is not described as stopped", async (status) => {
+  const provider = {
+    ...TestRuntimeProvider,
+    logs,
+    inspect: () =>
+      Effect.map(Clock.currentTimeMillis, (now) =>
+        runtime(now >= 250 ? { containerId: "replacement", status } : {}),
+      ),
+  } satisfies RuntimeProviderShape;
+  const timed = await runExitUnderClock(
+    waitForServiceReadiness({ provider, plan, services: [web.name] }),
+    "250 millis",
+  );
+  expect(readinessError(timed.exit)).toMatchObject({
+    reason: "not-running",
+    state: status,
+    message: "Service web was restarted or replaced while Lando waited for it to be ready.",
+    remediation: "Run `lando logs -s web` to diagnose the service and fix it. Then retry `lando start`.",
+  });
+});
+
+test.each(notStopped)("a service first seen as %s is not described as stopped", async (status) => {
+  const provider = {
+    ...TestRuntimeProvider,
+    logs,
+    inspect: () => Effect.succeed(runtime({ status })),
+  } satisfies RuntimeProviderShape;
+  const timed = await runExitUnderClock(
+    waitForServiceReadiness({ provider, plan, services: [web.name] }),
+    "0 millis",
+  );
+  expect(readinessError(timed.exit)).toMatchObject({
+    reason: "not-running",
+    state: status,
+    message: `Service web is not running (container state: ${status}).`,
+    remediation: "Run `lando logs -s web` to diagnose the service and fix it. Then retry `lando start`.",
+  });
+});
+
 test("a replacement that also stopped is reported by its own exit", async () => {
   const provider = {
     ...TestRuntimeProvider,

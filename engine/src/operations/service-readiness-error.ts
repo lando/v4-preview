@@ -73,7 +73,7 @@ export const failReadiness = Effect.fn("ServiceReadiness.fail")(function* (
     (runtime?.status === "exited" || runtime?.status === "dead") &&
     runtime.containerId !== undefined &&
     runtime.lastStartedAt !== undefined
-      ? { runtime, since: runtime.lastStartedAt }
+      ? { runtime, containerId: runtime.containerId, since: runtime.lastStartedAt }
       : undefined;
   const contract = service?.dataVersion;
   const tail = startupFailureLogLookback(terminal === undefined ? "newest" : "incarnation");
@@ -90,13 +90,13 @@ export const failReadiness = Effect.fn("ServiceReadiness.fail")(function* (
           )
         : Effect.succeed(undefined),
       Stream.runCollect(
-        target.provider.logs(logTarget, {
-          follow: false,
-          tail,
-          ...(terminal === undefined
-            ? {}
-            : { since: incarnationLogSince(terminal.since.getTime()), sources: [] }),
-        }),
+        terminal === undefined
+          ? target.provider.logs(logTarget, { follow: false, tail })
+          : target.provider.logs(
+              // By name, a replacement's lines could answer for the container that stopped.
+              { ...logTarget, containerId: terminal.containerId },
+              { follow: false, tail, since: incarnationLogSince(terminal.since.getTime()), sources: [] },
+            ),
       ).pipe(
         Effect.flatMap(
           Effect.fnUntraced(function* (chunks) {

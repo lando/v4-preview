@@ -1,6 +1,7 @@
 import { parkRefusal } from "@lando/container-runtime/parking";
 import { ServiceNotReadyError, ServiceStartError } from "@lando/sdk/errors";
 import type { AppPlanBase, ServiceName, ToolingTaskShape } from "@lando/sdk/schema";
+import { commandStopped } from "./service-not-ready.ts";
 
 /** The task a tooling step belongs to, as advice about starting its service needs it. */
 export interface ToolingStepTask {
@@ -35,10 +36,7 @@ export const commandStoppedStart = (
   error: { readonly _tag: string },
   service: ServiceName,
 ): error is ServiceNotReadyError =>
-  error instanceof ServiceNotReadyError &&
-  error.service === service &&
-  error.reason === "not-running" &&
-  error.state !== "running";
+  error instanceof ServiceNotReadyError && error.service === service && commandStopped(error);
 
 export const parkable = (plan: AppPlanBase, service: ServiceName): boolean => {
   const planned = plan.services[service];

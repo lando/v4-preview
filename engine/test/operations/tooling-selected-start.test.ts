@@ -49,10 +49,11 @@ const body = { service: appserver, cmd: "install" } satisfies ToolingTaskShape;
 const fixture = (
   status: ServiceRunStatus | "inspect-failed",
   /**
-   * A provider failure, `command-exits`: apply succeeds, then appserver's own command stops it, or
-   * `replaced`: another container answers for appserver at every inspection.
+   * A provider failure, `command-exits`: apply succeeds, then appserver's own command stops it,
+   * `replaced`: another container answers for appserver at every inspection, or `not-started`: apply
+   * succeeds, but appserver's container is only created.
    */
-  startFailure?: ServiceStartError | "command-exits" | "replaced",
+  startFailure?: ServiceStartError | "command-exits" | "replaced" | "not-started",
   execDetails?: { readonly containerState: "absent" | "created" | "exited" | "dead" },
   initiallyParked: ReadonlyArray<ServiceName> = [],
   plannedApp: AppPlan = appPlan,
@@ -119,7 +120,9 @@ const fixture = (
                     name,
                     startFailure === "command-exits" && name === appserver && held !== true
                       ? "exited"
-                      : "running",
+                      : startFailure === "not-started" && name === appserver
+                        ? "created"
+                        : "running",
                   );
                   if (held === true) parked.add(name);
                   else parked.delete(name);
@@ -640,6 +643,7 @@ test.each([
     "ServiceStartError",
   ],
   ["a service that was replaced but still runs", body, "replaced", "ServiceNotReadyError"],
+  ["a service whose container has not started", body, "not-started", "ServiceNotReadyError"],
 ] as const)("nobody is asked for %s", async (_label, task, failure, tag) => {
   const f = fixture("exited", failure);
   const { result, questions } = await runAsking(f, task, true);

@@ -414,3 +414,45 @@ test.each([
     expect(error.logTail?.lines.at(-1)).toBe(lines.at(-1));
   },
 );
+
+test.each(["replaced", "vanished"] as const)(
+  "a stopped container's error never shows another container's log lines (%s)",
+  async (after) => {
+    const provider = {
+      ...TestRuntimeProvider,
+      logs: (target: Parameters<typeof TestRuntimeProvider.logs>[0]) => {
+        const line =
+          target.containerId === undefined
+            ? "replacement line"
+            : target.containerId === "failed-container" && after === "replaced"
+              ? "failed line"
+              : undefined;
+        return line === undefined
+          ? Stream.empty
+          : Stream.make({ service: target.service, stream: "stderr" as const, line, timestamp: startedAt });
+      },
+    };
+    const error = await Effect.runPromise(
+      Effect.flip(
+        failReadiness(
+          { plan, service: web.name, provider },
+          {
+            reason: "not-running",
+            runtime: {
+              app: plan.id,
+              service: web.name,
+              providerId: plan.provider,
+              status: "exited",
+              exitCode: 4,
+              publications: { status: "unknown" },
+              containerId: "failed-container",
+              lastStartedAt: startedAt,
+            },
+          },
+        ),
+      ),
+    );
+    expect(error.exitCode).toBe(4);
+    expect(error.logTail?.lines).toEqual(after === "replaced" ? ["failed line"] : undefined);
+  },
+);

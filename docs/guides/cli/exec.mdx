@@ -141,7 +141,7 @@ lando exec appserver -- tar -x -I zstd -f - -C /app/web/sites/default/files < fi
     </Step>
   </Scenario>
 
-  <Scenario id="container-restarts-mid-command" layer="e2e" timeout={300000} render={false} reason="A command whose service container restarts under it exits 137, not with a provider error (#3641)">
+  <Scenario id="container-restarts-mid-command" layer="e2e" timeout={300000} render={false} reason="A command whose service container restarts under it exits 137, not with a provider error (#3641), and a command for a service that already failed names its exit code">
     <Step name="start-worker">
       <UseFixture name="exec-restart" />
       <Verify command="lando start --format=json" expect={{ stdout: { regex: "\"ok\":\\s*true" } }} />
@@ -156,6 +156,11 @@ lando exec appserver -- tar -x -I zstd -f - -C /app/web/sites/default/files < fi
     <Step name="json-warning">
       <Verify command="lando start --format=json" expect={{ stdout: { regex: "\"ok\":\\s*true" } }} />
       <Verify command={`lando exec worker --format=json -- sh -c 'echo started; (sleep 1; pkill -KILL -f "^sleep 3600") & sleep 30'`} expectExit={137} expect={{ stdout: { regex: "^(?![\\s\\S]*(ServiceExecError|ProviderUnavailableError))(?=[\\s\\S]*\"code\":\"LANDO_EXEC_CONTAINER_ENDED\")(?=[\\s\\S]*\"context\":\\{[^}]*\"service\":\"worker\"[^}]*\\})(?=[\\s\\S]*\"state\":\"(?:running|restarting|exited|dead|created|removing|paused|unknown)\")[\\s\\S]*\"exitCode\":137" } }} />
+    </Step>
+    <Step name="service-already-failed">
+      <Run command="lando app:config:set services.crash '{type: compose, image: docker.io/library/busybox:1.37, appMount: false, command: [sh, -c, exit 4]}' --type yaml" />
+      <Run command="lando start -s crash" expectExit={1} />
+      <Verify command={`lando exec crash --jq '.error | [.message, .remediation] | join("|")' -- true`} expectExit={1} expect={{ stdout: "Service crash is not running: its command exited with code 4.|Run `lando logs -s crash` to see why its command exited, then run `lando start` and retry.\n" }} />
     </Step>
     <Step name="cleanup-worker">
       <Cleanup />
