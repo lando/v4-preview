@@ -31,6 +31,12 @@ const makePrivate = async (access: PrivateFileAccess, path: string): Promise<voi
   await access.verify(path);
 };
 
+/** Write options that make a file owner-only before its first payload byte, Windows ACL included. */
+export const ownerOnlyWrite = (access: PrivateFileAccess) => ({
+  mode: 0o600,
+  beforeWrite: (path: string): Promise<void> => makePrivate(access, path),
+});
+
 const stagingFailure = (location: "directory" | "file", cause: FileIoError, detail = "") =>
   new DataTransferError({
     operation: "stage",

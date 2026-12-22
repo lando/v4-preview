@@ -22,6 +22,7 @@
     "./host-tree-copy-guard": "./src/host-tree-copy-guard.ts",
     "./orphaned-snapshots": "./src/orphaned-snapshots.ts",
     "./service": "./src/service.ts",
+    "./snapshot-captures": "./src/snapshot-captures.ts",
     "./snapshot-paths": "./src/snapshot-paths.ts",
     "./staged-stream": "./src/staged-stream.ts",
     "./testing": "./src/testing.ts"

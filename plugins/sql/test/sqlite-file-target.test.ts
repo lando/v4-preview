@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, statSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { sqliteHelperImage } from "@lando/container-runtime/data-plane";
+import { sqliteSnapshotStore } from "@lando/data-mover/snapshot-paths";
 import {
   SqlCommandFailedError,
   SqlDumpIncompleteError,
@@ -29,7 +30,7 @@ import {
   sqliteContainerPath,
   sqliteHelperUser,
 } from "../src/sqlite-mount.ts";
-import { sqliteSidecarPaths, sqliteSnapshotStore } from "../src/sqlite-path.ts";
+import { sqliteSidecarPaths } from "../src/sqlite-path.ts";
 import { sqliteSnapshotVolume, sqliteSnapshotsCompatible } from "../src/sqlite-snapshot.ts";
 import type { SqlPlanService } from "../src/views.ts";
 import { cleanupSqlTestDeps, makeSqlTestDeps } from "./support/fakes.ts";

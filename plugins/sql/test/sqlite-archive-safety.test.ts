@@ -2,8 +2,8 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-
 import { encodeUstarHeader } from "@lando/container-runtime/tar";
+import { sqliteSnapshotStore } from "@lando/data-mover/snapshot-paths";
 import { makeLandoPaths } from "@lando/paths";
 import { SqlRecoveryUnavailableError, StateStoreError } from "@lando/sdk/errors";
 import { AbsolutePath, AppId, type SnapshotInfo, planAppIdentity } from "@lando/sdk/schema";
@@ -17,7 +17,6 @@ import {
   unpackSqliteTar,
   unpackSqliteTarFile,
 } from "../src/sqlite-archive.ts";
-import { sqliteSnapshotStore } from "../src/sqlite-path.ts";
 import { persistSqliteSnapshot } from "../src/sqlite-snapshot.ts";
 import { copySqliteSnapshotArchive, stageVerifiedSqliteImport } from "../src/sqlite-snapshot-transfer.ts";
 

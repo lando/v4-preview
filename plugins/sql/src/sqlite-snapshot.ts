@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { mkdir } from "node:fs/promises";
-import { snapshotArchivePath, snapshotPaths } from "@lando/data-mover/snapshot-paths";
+import { withSnapshotCaptureLock } from "@lando/data-mover/snapshot-captures";
+import { snapshotArchivePath, snapshotPaths, sqliteSnapshotStore } from "@lando/data-mover/snapshot-paths";
 
 import { mapFailures } from "@lando/sdk/command-result";
 import { SqlRecoveryUnavailableError, StateStoreError } from "@lando/sdk/errors";
@@ -17,7 +18,6 @@ import { DateTime, Effect, Schema } from "effect";
 
 import { packSqliteTarFile } from "./sqlite-archive.ts";
 import { type SqliteHelperDeps, requireSqliteDatabaseHeader } from "./sqlite-helper.ts";
-import { sqliteSnapshotStore } from "./sqlite-path.ts";
 import type { SqlFileTarget } from "./target.ts";
 import { type SqlPlan, sqlPlanDataId, sqlPlanIdentity } from "./views.ts";
 
@@ -144,49 +144,68 @@ export const persistSqliteSnapshot = Effect.fn("Sql.persistSqliteSnapshot")(func
       sqliteSnapshotCatalogFailure(target.name, "Cannot resolve the SQLite snapshot archive.", cause),
     ),
   );
-  const packed = yield* Effect.tryPromise({
-    try: () => packSqliteTarFile(stagedHost, archivePath),
-    catch: (cause) =>
-      sqliteSnapshotCatalogFailure(target.name, "Cannot write the SQLite snapshot archive.", cause),
-  });
-  const catalogWriteFailure = (cause: unknown) =>
-    new SqlRecoveryUnavailableError({
-      message: `SQLite recovery archive ${id} was captured but could not be cataloged.`,
-      service: target.name,
-      reason: cause instanceof StateStoreError ? cause.reason : String(cause),
-      ...(cause instanceof StateStoreError && cause.reason === "newer-version" ? { cause } : {}),
-      recoveryFile: archivePath,
-      remediation: storeErrorRemediation(
-        cause,
-        `Preserve ${archivePath}, which contains only ${target.path} on ${target.name}. The snapshot is not cataloged, so db:restore cannot resolve its ID yet. Resolve snapshot-store access before retrying.`,
-      ),
-    });
-  const info: typeof SqliteSnapshotInfo.Type = {
-    owner,
-    id,
-    store,
-    digest: packed.digest,
-    sizeBytes: packed.sizeBytes,
-    createdAt,
-    format: "tar",
-    ...(options.label === undefined ? {} : { label: options.label }),
-    metadata: sqliteSnapshotMetadata({
-      service: target.name,
-      path: target.path,
-      version,
-      recoveryReason: options.recoveryReason ?? "manual",
-    }),
-  };
-  const bucket = yield* deps.stateStore
-    .open({
-      root: { path: AbsolutePath.make(directory) },
-      key: `${id}.json`,
-      schema: SqliteSnapshotInfo,
-      version: SNAPSHOT_INFO_VERSION,
-      codec: "json",
-      onCorrupt: "fail",
-    })
-    .pipe(mapFailures(catalogWriteFailure));
-  yield* bucket.set(info).pipe(mapFailures(catalogWriteFailure));
-  return snapshotHandle(info);
+  // `destroy --purge` deletes an archive that has no sidecar, so hold its lock out until this one does.
+  return yield* withSnapshotCaptureLock(
+    deps.stateStore,
+    { ownerKey: owner.ownerKey, store: store.store },
+    () =>
+      Effect.gen(function* () {
+        const packed = yield* Effect.tryPromise({
+          try: () => packSqliteTarFile(stagedHost, archivePath),
+          catch: (cause) =>
+            sqliteSnapshotCatalogFailure(target.name, "Cannot write the SQLite snapshot archive.", cause),
+        }).pipe(Effect.uninterruptible);
+        const catalogWriteFailure = (cause: unknown) =>
+          new SqlRecoveryUnavailableError({
+            message: `SQLite recovery archive ${id} was captured but could not be cataloged.`,
+            service: target.name,
+            reason: cause instanceof StateStoreError ? cause.reason : String(cause),
+            ...(cause instanceof StateStoreError && cause.reason === "newer-version" ? { cause } : {}),
+            recoveryFile: archivePath,
+            remediation: storeErrorRemediation(
+              cause,
+              `Preserve ${archivePath}, which contains only ${target.path} on ${target.name}. The snapshot is not cataloged, so db:restore cannot resolve its ID yet. Resolve snapshot-store access before retrying.`,
+            ),
+          });
+        const info: typeof SqliteSnapshotInfo.Type = {
+          owner,
+          id,
+          store,
+          digest: packed.digest,
+          sizeBytes: packed.sizeBytes,
+          createdAt,
+          format: "tar",
+          ...(options.label === undefined ? {} : { label: options.label }),
+          metadata: sqliteSnapshotMetadata({
+            service: target.name,
+            path: target.path,
+            version,
+            recoveryReason: options.recoveryReason ?? "manual",
+          }),
+        };
+        const bucket = yield* deps.stateStore
+          .open({
+            root: { path: AbsolutePath.make(directory) },
+            key: `${id}.json`,
+            schema: SqliteSnapshotInfo,
+            version: SNAPSHOT_INFO_VERSION,
+            codec: "json",
+            onCorrupt: "fail",
+          })
+          .pipe(mapFailures(catalogWriteFailure));
+        yield* bucket.set(info).pipe(mapFailures(catalogWriteFailure));
+        return snapshotHandle(info);
+      }),
+  ).pipe(
+    mapFailures((cause) =>
+      cause instanceof StateStoreError
+        ? new SqlRecoveryUnavailableError({
+            message: "Cannot get exclusive access to the SQLite snapshot catalog.",
+            service: target.name,
+            reason: cause.reason,
+            remediation: cause.remediation,
+          })
+        : cause,
+    ),
+  );
 });

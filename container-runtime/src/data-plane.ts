@@ -53,6 +53,7 @@ import {
   volumeSnapshotCaptureCommand,
   volumeSnapshotExtractCommand,
 } from "./volume-archive.ts";
+import { VolumeArchiveCompleteness } from "./volume-archive-completeness.ts";
 import { VolumeArchiveGate } from "./volume-archive-gate.ts";
 import { VOLUME_REPLACED_PREFIX } from "./volume-archive-reserved.ts";
 import {
@@ -1826,6 +1827,7 @@ export const makeProviderDataPlane = (input: ProviderDataPlaneOptions) => {
             const nativeName = volumeName(ref.store);
             yield* ensureHelperImage(options, "exportVolume", dataHelperImage);
             const stderr = { text: "" };
+            const completeness = new VolumeArchiveCompleteness(ref.store);
             return runByteStream(options, {
               image: dataHelperImage.ref,
               command: volumeArchiveExportCommand(),
@@ -1834,19 +1836,31 @@ export const makeProviderDataPlane = (input: ProviderDataPlaneOptions) => {
             }).pipe(
               Stream.flatMap((chunk): Stream.Stream<Uint8Array, ProviderError> => {
                 if ("kind" in chunk) {
-                  if (chunk.kind === "stdout") return Stream.make(chunk.chunk);
+                  if (chunk.kind === "stdout") {
+                    completeness.push(chunk.chunk);
+                    return Stream.make(chunk.chunk);
+                  }
                   stderr.text = appendStderrTail(stderr.text, chunk.chunk);
                   return Stream.empty;
                 }
-                return chunk.exitCode === 0
-                  ? Stream.empty
-                  : Stream.fail(
-                      archiveFailure(options, "exportVolume", "extract", helperFailureMessage.extract, {
-                        exitCode: chunk.exitCode,
-                        stderr: stderr.text,
-                        store: ref.store,
-                      }),
-                    );
+                const incomplete = chunk.exitCode === 0 ? completeness.finish() : undefined;
+                if (chunk.exitCode === 0 && incomplete === undefined) return Stream.empty;
+                return Stream.fail(
+                  archiveFailure(
+                    options,
+                    "exportVolume",
+                    "extract",
+                    incomplete === undefined
+                      ? helperFailureMessage.extract
+                      : `Lando could not read a complete copy of the volume: ${incomplete.message}`,
+                    {
+                      exitCode: chunk.exitCode,
+                      stderr: stderr.text,
+                      store: ref.store,
+                      ...(incomplete === undefined ? {} : { cause: incomplete }),
+                    },
+                  ),
+                );
               }),
             );
           }),

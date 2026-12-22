@@ -14,7 +14,7 @@ import { Effect, Result } from "effect";
 import type { ResolvedAppTarget } from "../landofile/app-resolution.ts";
 import { pendingStartDisposal, readDiscardableStart } from "./accelerated-start-disposal.ts";
 import type { TeardownResolution } from "./applied-state-target.ts";
-import { ownedSnapshots } from "./destroy-snapshots.ts";
+import { ownedSnapshots, snapshotLeftoverRoots } from "./destroy-snapshots.ts";
 import { type LandofileEventPlan, resolveLandofileEventPlan } from "./landofile-events.ts";
 import { prepareMissingRootStartDisposal } from "./missing-root-start-disposal.ts";
 import type { RetirementReceipt } from "./superseded-realizations.ts";
@@ -37,6 +37,8 @@ export type TeardownPlan = {
   readonly groups: ReadonlyArray<AppliedOrphanGroup>;
   readonly inventory: ReadonlyArray<ResourceOwnership>;
   readonly snapshots: ReadonlyArray<SnapshotInfo>;
+  /** Roots whose uncataloged snapshot archives a purge deletes too. */
+  readonly leftoverRoots: ReadonlyArray<AbsolutePath>;
   readonly followUpOrphans: boolean;
   readonly options: DestroyAppOptions;
   readonly retire?: Effect.Effect<RetirementReceipt | undefined, DestroyAppError>;
@@ -54,6 +56,8 @@ export const planUserTeardown = Effect.fn("AppOperation.planUserTeardown")(funct
     readonly desired: Effect.Effect<ResolvedAppTarget | undefined, E, R>;
     readonly snapshotRoots?: ReadonlyArray<AbsolutePath>;
     readonly missingRoot?: boolean;
+    /** Only snapshots can be removed, so an unfinished start is another teardown's work. */
+    readonly snapshotsOnly?: boolean;
   },
 ) {
   let applied: ResolvedAppTarget | undefined;
@@ -88,8 +92,9 @@ export const planUserTeardown = Effect.fn("AppOperation.planUserTeardown")(funct
       return unreachable;
     }
   }
-  const snapshots =
-    options.purgeSnapshots === true ? yield* ownedSnapshots(request.snapshotRoots ?? [root]) : [];
+  const snapshotPurgeRoots = options.purgeSnapshots === true ? (request.snapshotRoots ?? [root]) : [];
+  const snapshots = yield* ownedSnapshots(snapshotPurgeRoots);
+  const leftoverRoots = yield* snapshotLeftoverRoots(snapshotPurgeRoots);
   const recorded = uniqueDestroyRefs([
     ...(applied === undefined ? [] : [applied.app]),
     ...groups.map((group): AppRef => ({ kind: "user", id: group.appId, root })),
@@ -109,7 +114,8 @@ export const planUserTeardown = Effect.fn("AppOperation.planUserTeardown")(funct
     ...(desired === undefined ? [] : [desired.app]),
   ]);
   // The accelerated-start journal is keyed by app root, so read it once per distinct root.
-  const journalRoots = [...new Map(journalRefs.map((ref) => [ref.root, ref])).values()];
+  const journalRoots =
+    request.snapshotsOnly === true ? [] : [...new Map(journalRefs.map((ref) => [ref.root, ref])).values()];
   const pending = yield* Effect.forEach(journalRoots, (app) =>
     readDiscardableStart(app).pipe(Effect.map(({ pending }) => ({ app, pending }))),
   );
@@ -154,18 +160,23 @@ export const planUserTeardown = Effect.fn("AppOperation.planUserTeardown")(funct
     }
     yield* pendingStartDisposal(retained.app, retained.plan);
   }
-  if (desiredResult !== undefined && Result.isFailure(desiredResult) && !landofilePresent)
+  if (
+    desiredResult !== undefined &&
+    Result.isFailure(desiredResult) &&
+    !landofilePresent &&
+    leftoverRoots.length === 0
+  )
     return yield* Effect.fail(desiredResult.failure);
   const authored =
     applied !== undefined && retained === undefined ? yield* resolveLandofileEventPlan(applied) : undefined;
   if (desired !== undefined) yield* registry.readAppliedPlanStrict(desired.plan);
   const target = retained ?? applied;
-  const refs = uniqueDestroyRefs([
+  const evidenceRefs = uniqueDestroyRefs([
     ...recorded,
     ...(retained === undefined ? [] : [retained.app]),
     ...(missingStart === undefined ? [] : [missingStart.app]),
   ]);
-  if (inventory.length > 0 && refs.length === 0)
+  if (inventory.length > 0 && evidenceRefs.length === 0)
     return yield* Effect.fail(
       new AppResolveError({
         reason: "mismatch",
@@ -174,6 +185,13 @@ export const planUserTeardown = Effect.fn("AppOperation.planUserTeardown")(funct
         remediation: "Repair the provider ownership inventory, then run the same command again.",
       }),
     );
+  // An uncataloged archive records no app, so its bracket names the desired app, else the root.
+  const refs =
+    evidenceRefs.length > 0
+      ? evidenceRefs
+      : leftoverRoots.map(
+          (owner): AppRef => desired?.app ?? { kind: "user", id: AppId.make(owner), root: owner },
+        );
   return {
     evidence:
       retained !== undefined || missingStart !== undefined
@@ -184,7 +202,7 @@ export const planUserTeardown = Effect.fn("AppOperation.planUserTeardown")(funct
             ? "orphans"
             : inventory.length > 0
               ? "inventory"
-              : snapshots.length > 0
+              : snapshots.length > 0 || leftoverRoots.length > 0
                 ? "snapshots"
                 : undefined,
     root,
@@ -198,6 +216,7 @@ export const planUserTeardown = Effect.fn("AppOperation.planUserTeardown")(funct
     groups,
     inventory,
     snapshots,
+    leftoverRoots,
     followUpOrphans: request.missingRoot === true && applied !== undefined,
     options,
     ...(missingStart === undefined ? {} : { missingStart }),
