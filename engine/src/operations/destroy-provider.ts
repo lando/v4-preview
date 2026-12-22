@@ -97,8 +97,8 @@ type WorkerCleanup = Pick<AppRef, "id" | "root"> & {
 };
 
 export const destroyWorkerOwners = (teardown: TeardownPlan): readonly WorkerCleanup[] => {
-  const recorded = teardown.workers.map(({ appId: id, root, kind }) => ({ id, root, kind }));
-  if (teardown.recordedWorkersOnly) return recorded;
+  if (teardown.recordedWorkersOnly)
+    return teardown.workers.map(({ appId: id, root, kind }) => ({ id, root, kind }));
   const owners = [
     ...(teardown.target === undefined ? [] : [teardown.target.app]),
     ...teardown.groups.map((group) => ({ id: group.appId, root: teardown.root })),

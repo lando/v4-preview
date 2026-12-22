@@ -18,25 +18,21 @@ const defaultContext = (): ProviderErrorContext => {
   };
 };
 
-const planImageRefs = (plan: Pick<AppPlan, "services">): ReadonlyArray<string> => [
-  ...new Set(
-    Object.values(plan.services).flatMap((service) =>
-      service.artifact?.kind === "ref" && !isProducedArtifact(service) ? [service.artifact.ref] : [],
-    ),
-  ),
-];
-
 type AcquirePlanImagesOptions<E = never> = Partial<Omit<PullImageOptions<E>, "policy">>;
 
-/** Pulls each distinct registry image a plan needs with policy `missing`; built artifacts are skipped. */
 export const acquirePlanImages = <E = never>(
   plan: Pick<AppPlan, "services">,
   api: EngineHttpApi,
   options: AcquirePlanImagesOptions<E> = {},
 ): Effect.Effect<void, ProviderUnavailableError | ProviderConfigError | ProviderInternalError | E> => {
   const { ctx = defaultContext(), dialect = libpodPullDialect, ...pullOptions } = options;
+  const refs = new Set(
+    Object.values(plan.services).flatMap((service) =>
+      service.artifact?.kind === "ref" && !isProducedArtifact(service) ? [service.artifact.ref] : [],
+    ),
+  );
   return Effect.forEach(
-    planImageRefs(plan),
+    [...refs],
     (ref) => pullImage(api, ref, { ...pullOptions, ctx, dialect, policy: "missing" }),
     { discard: true },
   );

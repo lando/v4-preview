@@ -159,7 +159,6 @@ const publishDirectory = async (
   }
 };
 
-/** Directory under a user-data root holding every published private copy. */
 const PRIVATE_COPY_DIRECTORY = "file-mode-mounts";
 export const privateCopyDirectory = (root: string): string => join(root, PRIVATE_COPY_DIRECTORY);
 
@@ -186,14 +185,11 @@ export const withPrivateCopyLock = Effect.fnUntraced(function* <A, E, R>(
   ).pipe(Effect.provide(PrivateFileAccessService.layer));
 });
 
-/** The content-addressed key naming one copy: `<sha256>-<octal mode>`. */
 export const privateCopyKey = (digest: string, mode: number): string => `${digest}-${mode.toString(8)}`;
 
-/** Whether a name is a staging entry this store creates beside or inside a copy. */
 export const isPrivateCopyStagingName = (name: string): boolean =>
   /^\.[a-f0-9]{64}-[0-7]+\.[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u.test(name);
 
-/** Parse a copy key, or undefined when the name is not one this store published. */
 export const parsePrivateCopyKey = (
   name: string,
 ): { readonly digest: string; readonly mode: number } | undefined => {

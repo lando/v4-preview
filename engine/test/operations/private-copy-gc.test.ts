@@ -202,7 +202,6 @@ test("scan offers only unreferenced copies past the grace period; prune removes 
       recent: 1,
       unknown: 0,
     });
-    // Reporting removes nothing.
     expect(await f.entries()).toContain(stale.key);
     const result = await f.prune(scan);
     expect(result.outcomes).toEqual([{ entry: stale.key, outcome: "removed" }]);

@@ -9,10 +9,8 @@ import { Effect, Option, Schema } from "effect";
 import { CORE_VERSION } from "../version.ts";
 
 /**
- * The folder's first data name. `appRoot` names the folder the record belongs to so a
- * missing-root sweep can attribute it; records written before it was recorded carry no
- * root and stay unattributable until the folder's next claim backfills it. The owner key
- * in the filename is a one-way hash of the root, so it cannot substitute.
+ * The owner key in the filename is a one-way hash. A missing-root sweep needs `appRoot`
+ * to attribute the record; only a claim from that root can backfill it.
  */
 export const AppDataIdentityRecord = Schema.Struct({
   name: Schema.String,
@@ -104,10 +102,7 @@ const transitionAppDataIdentity = (
     mapFailures((cause) => identityFailure(identity, cause)),
   );
 
-/**
- * Claim the folder's data name when absent; the first claim wins. A record that
- * predates root attribution gains its root here without changing the claimed name.
- */
+/** Backfilling the root never changes the first claimant's data name. */
 export const recordAppDataIdentity = Effect.fn("AppDataIdentity.record")(function* (
   identity: AppIdentity,
   name: string,

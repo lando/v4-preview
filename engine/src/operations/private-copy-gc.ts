@@ -11,6 +11,7 @@ import {
   withPrivateCopyLock,
 } from "@lando/container-runtime/private-copy-store";
 import { sha256Hex } from "@lando/sdk/digest";
+import { isErrnoCode } from "@lando/sdk/errno";
 import {
   FileSystem,
   PathsService,
@@ -205,13 +206,7 @@ const scanInventory = Effect.fnUntraced(function* (snapshots: ReadonlyArray<Prov
       Effect.succeed({
         names: [] as string[],
         failure:
-          error._tag === "FileNotFoundError" ||
-          (typeof error.cause === "object" &&
-            error.cause !== null &&
-            "code" in error.cause &&
-            error.cause.code === "ENOTDIR")
-            ? undefined
-            : error,
+          error._tag === "FileNotFoundError" || isErrnoCode(error.cause, "ENOTDIR") ? undefined : error,
       }),
     ),
   );

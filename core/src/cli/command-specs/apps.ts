@@ -7,6 +7,7 @@ import { builtInMeta } from "../built-in-command-meta";
 import { buildAppsGcDocument, renderPlainAppsGcReport } from "../commands/apps-gc";
 import {
   formatStorageBytes,
+  privateCopyCounts,
   privateCopyIncomplete,
   runtimeOutcomeIncomplete,
 } from "../commands/apps-gc-rows";
@@ -96,6 +97,16 @@ export const appsGcConfirmation = (report: AppsGcReport, options: DestroyAppOpti
       ...(root.runtimeObserved ? [] : ["  Runtime not observed; live holdings are unknown."]),
     ].join("\n");
   });
+  const privateCopyLines: string[] = [];
+  const copies = report.privateCopies;
+  if (copies?.status === "failed") {
+    privateCopyLines.push(copies.message ?? "Private file copies could not be inventoried and are kept.");
+    if (copies.remediation !== undefined) privateCopyLines.push(copies.remediation);
+  } else if (copies !== undefined && copies.copies.length + copies.staging.length > 0) {
+    privateCopyLines.push(
+      `Also removes ${privateCopyCounts(copies)}; copies an applied plan or observed container references, and copies published in the last hour, are kept.`,
+    );
+  }
   return [
     `Delete ${deleted.join(", ")} for these missing app roots?${kept.length === 0 ? "" : ` Keep ${kept.join(", ")}.`}`,
     ...candidates,
@@ -106,18 +117,7 @@ export const appsGcConfirmation = (report: AppsGcReport, options: DestroyAppOpti
           `Also removes ${report.orphanedDataRoots.reduce((total, row) => total + row.containers.length, 0)} container(s) and ${report.orphanedDataRoots.reduce((total, row) => total + row.networks.length, 0)} network(s) left by Lando data roots that no longer exist (${report.orphanedDataRoots.map((row) => row.dataRoot).join(", ")}), with those containers' anonymous volumes. Named volumes are kept. Lando cannot tell a deleted data root from one on an unmounted disk or one that belongs to another WSL distro, container, or machine sharing this engine.`,
         ]),
     ...runtimeStorageConfirmationLines(report),
-    ...(report.privateCopies === undefined
-      ? []
-      : report.privateCopies.status === "failed"
-        ? [
-            report.privateCopies.message ?? "Private file copies could not be inventoried and are kept.",
-            ...(report.privateCopies.remediation === undefined ? [] : [report.privateCopies.remediation]),
-          ]
-        : report.privateCopies.copies.length + report.privateCopies.staging.length === 0
-          ? []
-          : [
-              `Also removes ${report.privateCopies.copies.length} unreferenced private file ${report.privateCopies.copies.length === 1 ? "copy" : "copies"} and ${report.privateCopies.staging.length} stale staging ${report.privateCopies.staging.length === 1 ? "entry" : "entries"}${report.privateCopies.totalBytes === undefined ? "" : ` (${formatStorageBytes(report.privateCopies.totalBytes)})`}; copies an applied plan or observed container references, and copies published in the last hour, are kept.`,
-            ]),
+    ...privateCopyLines,
     `Snapshots are not inventoried here; ${options.purgeSnapshots ? "delete candidate roots' snapshots" : "keep snapshots"}.`,
     ...report.scans
       .filter((scan) => !scan.complete && (scan.recordedState || scan.errorTag !== undefined))

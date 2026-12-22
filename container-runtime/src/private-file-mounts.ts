@@ -148,25 +148,26 @@ export const preparePrivateFileMounts = Effect.fn("RuntimeProvider.preparePrivat
   ctx: ProviderErrorContext,
   userDataRoot?: string,
 ) {
-  const first = Object.values(plan.services).reduce<
-    { service: ServicePlan; request: PrivateCopyRequest } | undefined
-  >((found, service) => {
-    if (found !== undefined) return found;
+  let first: { readonly service: ServicePlan; readonly request: PrivateCopyRequest } | undefined;
+  services: for (const service of Object.values(plan.services)) {
     for (const mount of service.mounts) {
       const request = privateCopyRequest(mount);
-      if (request !== undefined) return { service, request };
+      if (request !== undefined) {
+        first = { service, request };
+        break services;
+      }
     }
-    return undefined;
-  }, undefined);
+  }
   if (first === undefined) return plan;
+  const { service: firstService, request: firstRequest } = first;
   const paths = yield* Effect.serviceOption(PathsService);
   const root =
     userDataRoot ?? (Option.isSome(paths) ? paths.value.roots.userDataRoot : ctx.env.LANDO_USER_DATA_ROOT);
   if (root === undefined)
     return yield* prepareFailure(
       ctx,
-      first.service,
-      first.request,
+      firstService,
+      firstRequest,
       new ContainerPlanError("Private file mounts need a Lando user-data directory."),
     );
   return yield* withPrivateCopyLock(
@@ -192,7 +193,7 @@ export const preparePrivateFileMounts = Effect.fn("RuntimeProvider.preparePrivat
     }),
   ).pipe(
     mapFailures((cause) =>
-      cause instanceof StateStoreError ? prepareFailure(ctx, first.service, first.request, cause) : cause,
+      cause instanceof StateStoreError ? prepareFailure(ctx, firstService, firstRequest, cause) : cause,
     ),
   );
 });

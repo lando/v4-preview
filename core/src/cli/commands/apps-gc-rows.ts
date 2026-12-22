@@ -185,19 +185,27 @@ export const runtimeStoragePlainLines = (report: AppsGcReport): readonly string[
   ];
 };
 
+export const privateCopyCounts = ({
+  copies,
+  staging,
+  totalBytes,
+}: NonNullable<AppsGcReport["privateCopies"]>): string => {
+  const size = totalBytes === undefined ? "" : ` (${formatStorageBytes(totalBytes)})`;
+  return `${copies.length} unreferenced private file ${copies.length === 1 ? "copy" : "copies"} and ${staging.length} stale staging ${staging.length === 1 ? "entry" : "entries"}${size}`;
+};
+
 const privateCopySummary = (report: AppsGcReport): string | undefined => {
   const scan = report.privateCopies;
   if (scan === undefined) return undefined;
   if (scan.status === "failed") return [scan.message, scan.remediation].filter(Boolean).join(" ");
   const eligible = scan.copies.length + scan.staging.length;
   if (eligible === 0 && scan.referenced + scan.recent + scan.unknown === 0) return undefined;
-  const size = scan.totalBytes === undefined ? "" : ` (${formatStorageBytes(scan.totalBytes)})`;
   const kept = [
     ...(scan.referenced === 0 ? [] : [`${scan.referenced} referenced`]),
     ...(scan.recent === 0 ? [] : [`${scan.recent} recently published`]),
     ...(scan.unknown === 0 ? [] : [`${scan.unknown} unknown`]),
   ];
-  return `${scan.copies.length} unreferenced private file ${scan.copies.length === 1 ? "copy" : "copies"} and ${scan.staging.length} stale staging ${scan.staging.length === 1 ? "entry" : "entries"}${size}${kept.length === 0 ? "" : `; kept: ${kept.join(", ")}`}.`;
+  return `${privateCopyCounts(scan)}${kept.length === 0 ? "" : `; kept: ${kept.join(", ")}`}.`;
 };
 
 export const privateCopySections = (report: AppsGcReport) => {

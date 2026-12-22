@@ -44,7 +44,7 @@ test.each([
   ["lando", "per-app"],
   ["podman", "record"],
 ] as const)(
-  "finds disabled %s plans in the provider's real store, not an empty directory",
+  "reports a disabled %s provider with applied plans and ignores its empty store",
   async (id, layout) => {
     const root = await mkdtemp(join(tmpdir(), "lando-retained-provider-"));
     try {

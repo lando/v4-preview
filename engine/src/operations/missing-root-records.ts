@@ -1,5 +1,6 @@
 import { basename, dirname, join } from "node:path";
 import { isPathWithin } from "@lando/paths";
+import { isErrnoCode } from "@lando/sdk/errno";
 import { AbsolutePath, AppId, ProviderId, appIdentityKey, normalizeAppSlug } from "@lando/sdk/schema";
 import { FileSystem, PathsService, StateStore } from "@lando/sdk/services";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
@@ -21,16 +22,16 @@ export interface WorkerRootRecord {
   readonly kind: "host-proxy" | "ssh-agent" | "gpg-agent";
 }
 
-export interface DataIdentityRootRecord {
+interface DataIdentityRootRecord {
   readonly root: AbsolutePath;
   readonly appId: AppId;
 }
 
-export interface RootRecordInventory {
+interface RootRecordInventory {
   readonly workers: ReadonlyArray<WorkerRootRecord>;
   readonly dataIdentities: ReadonlyArray<DataIdentityRootRecord>;
   readonly unreadable: ReadonlyArray<UnreadableRootRecord>;
-  /** Records with no recorded root (written before roots were recorded); they prove nothing. */
+  /** Records without a root cannot authorize cleanup. */
   readonly unattributable: number;
 }
 
@@ -48,13 +49,6 @@ const unreadable = (
       : "Restore the record from a backup or repair it with the Lando version that wrote it. The sweep deletes nothing it cannot read.",
 });
 
-const missingDirectory = (error: { readonly _tag: string; readonly cause?: unknown }): boolean =>
-  error._tag === "FileNotFoundError" ||
-  (typeof error.cause === "object" &&
-    error.cause !== null &&
-    "code" in error.cause &&
-    error.cause.code === "ENOTDIR");
-
 const readEntries = Effect.fnUntraced(function* (directory: string) {
   const fs = yield* FileSystem;
   return yield* fs.readDir(directory).pipe(
@@ -62,7 +56,10 @@ const readEntries = Effect.fnUntraced(function* (directory: string) {
     Effect.catch((error) =>
       Effect.succeed({
         entries: [] as string[],
-        failure: missingDirectory(error) ? undefined : error.message,
+        failure:
+          error._tag === "FileNotFoundError" || isErrnoCode(error.cause, "ENOTDIR")
+            ? undefined
+            : error.message,
       }),
     ),
   );
@@ -106,8 +103,7 @@ const enumerateWorkers = Effect.fnUntraced(function* () {
       failures.push(unreadable(recordPath, "worker-state", present.failure.message));
       continue;
     }
-    // A run directory without a record (a stopped app keeps its container-facing
-    // directory) names no root, so it is left exactly as it is.
+    // Stopped apps can retain container-facing run directories without a worker record.
     if (!present.success) continue;
     const trusted = Option.isSome(access)
       ? yield* isOwnerOnlyRecordFile(recordPath, access.value)
@@ -228,7 +224,6 @@ export const enumerateRootRecords = Effect.fn("MissingRootRecords.enumerate")(fu
   } satisfies RootRecordInventory;
 });
 
-/** Worker records naming one root, for teardown that must clean state no plan describes. */
 export const workerRecordsForRoot = Effect.fnUntraced(function* (root: AbsolutePath) {
   const { workers } = yield* enumerateWorkers();
   return workers.filter((worker) => worker.root === root);

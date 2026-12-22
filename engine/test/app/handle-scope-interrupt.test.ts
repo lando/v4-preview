@@ -14,11 +14,6 @@ const plan = makeAppPlanFixture({
   services: {},
 });
 
-/**
- * Wraps a real lifecycle so the first staged fork pauses at a gate after the
- * fork, letting a test land an interrupt between fork and record/discard.
- * Every staged scope records its close through a finalizer.
- */
 const gatedLifecycle = Effect.fnUntraced(function* (handleScope: Scope.Scope, secondForkFailure?: Error) {
   const real = yield* makeAppLifecycle(handleScope);
   const firstForked = yield* Deferred.make<void>();
@@ -57,7 +52,6 @@ const handleWith = (lifecycle: AppLifecycle, ops: AppOperations) =>
     lifecycle,
   );
 
-/** Interrupts `fiber` while it is parked at the gate, then releases the gate. */
 const interruptAtGate = Effect.fnUntraced(function* (
   fiber: Fiber.Fiber<unknown, unknown>,
   firstForked: Deferred.Deferred<void>,
@@ -109,7 +103,7 @@ test("a defect in the second restart fork discards the first scope before the ha
   );
 });
 
-test("an interrupt between fork and record in a selected rebuild records the staged scope", async () => {
+test("an interrupted selected rebuild leaves its new scope owned by the handle", async () => {
   const ops: AppOperations = {
     ...appOperations,
     rebuildApp: () => Effect.never,
@@ -123,8 +117,6 @@ test("an interrupt between fork and record in a selected rebuild records the sta
         const handle = handleWith(lifecycle, ops);
         const fiber = yield* Effect.forkChild(handle.rebuild({ services: [ServiceName.make("web")] }));
         yield* interruptAtGate(fiber, firstForked, release);
-        // The staged scope was recorded as current before the interrupt was
-        // delivered, so it is owned (not orphaned) and still open.
         expect(staged).toHaveLength(1);
         expect(yield* lifecycle.current).toBe(staged[0]);
         expect(closed).toHaveLength(0);
