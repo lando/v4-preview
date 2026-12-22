@@ -350,10 +350,11 @@ describe("build-guide-scenarios MDX walker", () => {
       expect(skipped).toContain("test.skip(");
       expect(skipped).not.toContain("e2eGateEnabled ? test : test.skip");
       expect(gated).toContain("(e2eGateEnabled ? test : test.skip)");
-      expect(skipped).toContain("}, 120000);");
-      expect(gated).toContain("}, 120000);");
+      // Bun's limit adds the 10 seconds a failed scenario may spend reading its service logs.
+      expect(skipped).toContain("}, 130000);");
+      expect(gated).toContain("}, 130000);");
       expect(gated).toContain("}, 90000);");
-      expect(overridden).toContain("}, 900000);");
+      expect(overridden).toContain("}, 910000);");
       expect(overridden).toContain("}, 780000);");
     } finally {
       await rm(root, { force: true, recursive: true });

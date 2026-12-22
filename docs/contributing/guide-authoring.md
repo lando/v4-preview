@@ -498,7 +498,8 @@ Read the table with these limits in mind:
   runs, or the passing generated test. E2e scenarios on a real provider
   capture real output there. When an e2e scenario fails, its transcript also
   has a `logs` frame with the last 500 log lines of each service in the app it
-  was working in, taken before cleanup removes the containers.
+  was working in, taken before cleanup removes the containers. Reading them
+  can take up to 10 seconds on top of the scenario's timeout.
 - A scaffold README exists for every declared legal variant cell, including
   cells whose execution is skipped on the current host. The README shows the
   displayed commands in order, so a command appearing there is not proof it
