@@ -51,7 +51,7 @@ const missingKey = (verb: string) =>
 
 type AppConfigVerb = "set" | "unset" | "edit";
 
-const appConfigStore = (root: string, verb: AppConfigVerb) => {
+export const appConfigStore = (root: string, verb: AppConfigVerb) => {
   const file = join(root, ".lando.yml");
   return configStore({
     file,
@@ -81,7 +81,7 @@ const appConfigStore = (root: string, verb: AppConfigVerb) => {
   );
 };
 
-const appConfigDocument = <ERead, EWrite, RRead>(
+export const appConfigDocument = <ERead, EWrite, RRead>(
   appRoot: string,
   file: string,
   attempt: ConfigWriteAttempt<ERead, EWrite, RRead>,
@@ -105,7 +105,7 @@ const appConfigDocument = <ERead, EWrite, RRead>(
   };
 };
 
-const mutationRoot = (cwd: string | undefined) =>
+export const mutationRoot = (cwd: string | undefined) =>
   findDiscoveredLandofilePath(cwd).pipe(Effect.flatMap(({ appRoot }) => canonicalAppRoot(appRoot)));
 
 export const appConfigSet = Effect.fn("AppConfig.set")(function* (options: AppConfigWriteOptions) {

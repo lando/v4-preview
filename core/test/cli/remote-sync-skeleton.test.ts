@@ -23,6 +23,11 @@ import { currentTestPlan } from "../_support/value-contracts.ts";
 
 type RemoteConfigInput = { readonly source: string } & Readonly<Record<string, unknown>>;
 
+const write = <A, E>(
+  dir: string,
+  operation: Effect.Effect<A, E, Layer.Success<ReturnType<typeof TestLandofile.appConfigWriteTestLayer>>>,
+) => Effect.runPromise(operation.pipe(Effect.provide(TestLandofile.appConfigWriteTestLayer(dir))));
+
 interface RemoteOperations {
   readonly appPull: (options: {
     readonly cwd?: string;
@@ -168,14 +173,16 @@ describe("remote sync command skeleton", () => {
     await withTempRemoteApp(async (dir) => {
       const operations = await requireRemoteOperations();
 
-      await Effect.runPromise(
+      await write(
+        dir,
         operations.appRemoteAdd({
           cwd: dir,
           name: "stage",
           config: { source: "local", url: "https://example.test/site" },
         }),
       );
-      await Effect.runPromise(
+      await write(
+        dir,
         operations.appRemoteAdd({
           cwd: dir,
           name: "prod",
@@ -205,7 +212,7 @@ describe("remote sync command skeleton", () => {
     await withTempRemoteApp(async (dir) => {
       const operations = await requireRemoteOperations();
 
-      const exit = await Effect.runPromiseExit(operations.appRemoteRemove({ cwd: dir, name: "stage" }));
+      const exit = await write(dir, Effect.exit(operations.appRemoteRemove({ cwd: dir, name: "stage" })));
 
       expect(exit._tag).toBe("Failure");
       if (exit._tag === "Failure") {
@@ -222,7 +229,8 @@ describe("remote sync command skeleton", () => {
     await withTempRemoteApp(async (dir) => {
       const operations = await requireRemoteOperations();
 
-      const added = await Effect.runPromise(
+      const added = await write(
+        dir,
         operations.appRemoteAdd({ cwd: dir, name: "stage", config: TestRemoteSource.config }),
       );
       const remotes = await Effect.runPromise(
@@ -257,9 +265,7 @@ describe("remote sync command skeleton", () => {
   test("pull uses the supplied confirmation callback without acquiring InteractionService", async () => {
     await withTempRemoteApp(async (dir) => {
       const operations = await import("@lando/core/cli/operations");
-      await Effect.runPromise(
-        operations.appRemoteAdd({ cwd: dir, name: "test", config: TestRemoteSource.config }),
-      );
+      await write(dir, operations.appRemoteAdd({ cwd: dir, name: "test", config: TestRemoteSource.config }));
 
       const snapshots: string[] = [];
       const dataMover: DataMoverShape = DataMover.of({
@@ -340,9 +346,7 @@ describe("remote sync command skeleton", () => {
   test("push command spec composes confirmation through the sdk InteractionService", async () => {
     await withTempRemoteApp(async (dir) => {
       const operations = await import("@lando/core/cli/operations");
-      await Effect.runPromise(
-        operations.appRemoteAdd({ cwd: dir, name: "test", config: TestRemoteSource.config }),
-      );
+      await write(dir, operations.appRemoteAdd({ cwd: dir, name: "test", config: TestRemoteSource.config }));
       const plan = currentTestPlan(TestDataset.context.plan);
       let confirms = 0;
       const interaction: InteractionServiceShape = InteractionService.of({
@@ -396,7 +400,8 @@ describe("remote sync command skeleton", () => {
   test("pull uses the remote default environment and deduplicates selected datasets", async () => {
     await withTempRemoteApp(async (dir) => {
       const operations = await import("@lando/core/cli/operations");
-      await Effect.runPromise(
+      await write(
+        dir,
         operations.appRemoteAdd({ cwd: dir, name: "default-env", config: { source: "default-env" } }),
       );
       const plan = currentTestPlan(TestDataset.context.plan);
@@ -457,9 +462,7 @@ describe("remote sync command skeleton", () => {
   test("pull fails with RemoteProviderUnavailableError when no RemoteSource is installed", async () => {
     await withTempRemoteApp(async (dir) => {
       const operations = await requireRemoteOperations();
-      await Effect.runPromise(
-        operations.appRemoteAdd({ cwd: dir, name: "stage", config: { source: "local" } }),
-      );
+      await write(dir, operations.appRemoteAdd({ cwd: dir, name: "stage", config: { source: "local" } }));
 
       const exit = await Effect.runPromiseExit(
         operations
@@ -477,9 +480,7 @@ describe("remote sync command skeleton", () => {
   test("pull and push report missing Dataset as a dataset error", async () => {
     await withTempRemoteApp(async (dir) => {
       const operations = await import("@lando/core/cli/operations");
-      await Effect.runPromise(
-        operations.appRemoteAdd({ cwd: dir, name: "test", config: TestRemoteSource.config }),
-      );
+      await write(dir, operations.appRemoteAdd({ cwd: dir, name: "test", config: TestRemoteSource.config }));
       const plan = currentTestPlan(TestDataset.context.plan);
       const target = {
         plan,
@@ -527,9 +528,7 @@ describe("remote sync command skeleton", () => {
   test("pull and push reject invalid or empty dataset selections", async () => {
     await withTempRemoteApp(async (dir) => {
       const operations = await import("@lando/core/cli/operations");
-      await Effect.runPromise(
-        operations.appRemoteAdd({ cwd: dir, name: "test", config: TestRemoteSource.config }),
-      );
+      await write(dir, operations.appRemoteAdd({ cwd: dir, name: "test", config: TestRemoteSource.config }));
       const plan = currentTestPlan(TestDataset.context.plan);
       const target = {
         plan,
@@ -574,9 +573,7 @@ describe("remote sync command skeleton", () => {
   test("default multi-kind sync fails before partial transfer when a Dataset is missing", async () => {
     await withTempRemoteApp(async (dir) => {
       const operations = await import("@lando/core/cli/operations");
-      await Effect.runPromise(
-        operations.appRemoteAdd({ cwd: dir, name: "multi", config: { source: "multi" } }),
-      );
+      await write(dir, operations.appRemoteAdd({ cwd: dir, name: "multi", config: { source: "multi" } }));
       const plan = currentTestPlan(TestDataset.context.plan);
       const target = {
         plan,
@@ -643,9 +640,7 @@ describe("remote sync command skeleton", () => {
   test("pull fails closed when confirmation is required but no InteractionService is available", async () => {
     await withTempRemoteApp(async (dir) => {
       const operations = await import("@lando/core/cli/operations");
-      await Effect.runPromise(
-        operations.appRemoteAdd({ cwd: dir, name: "test", config: TestRemoteSource.config }),
-      );
+      await write(dir, operations.appRemoteAdd({ cwd: dir, name: "test", config: TestRemoteSource.config }));
       const plan = currentTestPlan(TestDataset.context.plan);
 
       const exit = await Effect.runPromiseExit(
@@ -687,9 +682,7 @@ describe("remote sync command skeleton", () => {
   test("push and remote test fail with RemoteProviderUnavailableError when no RemoteSource is installed", async () => {
     await withTempRemoteApp(async (dir) => {
       const operations = await requireRemoteOperations();
-      await Effect.runPromise(
-        operations.appRemoteAdd({ cwd: dir, name: "stage", config: { source: "local" } }),
-      );
+      await write(dir, operations.appRemoteAdd({ cwd: dir, name: "stage", config: { source: "local" } }));
 
       const pushExit = await Effect.runPromiseExit(
         operations
@@ -714,10 +707,9 @@ describe("remote sync command skeleton", () => {
   test("push enforces source capabilities and protected environments", async () => {
     await withTempRemoteApp(async (dir) => {
       const operations = await import("@lando/core/cli/operations");
-      await Effect.runPromise(
-        operations.appRemoteAdd({ cwd: dir, name: "test", config: TestRemoteSource.config }),
-      );
-      await Effect.runPromise(
+      await write(dir, operations.appRemoteAdd({ cwd: dir, name: "test", config: TestRemoteSource.config }));
+      await write(
+        dir,
         operations.appRemoteAdd({ cwd: dir, name: "no-push", config: { source: "test-no-push" } }),
       );
       const plan = currentTestPlan(TestDataset.context.plan);
@@ -807,9 +799,7 @@ describe("remote sync command skeleton", () => {
   test("pull honors no-snapshot and renderer json mode", async () => {
     await withTempRemoteApp(async (dir) => {
       const operations = await import("@lando/core/cli/operations");
-      await Effect.runPromise(
-        operations.appRemoteAdd({ cwd: dir, name: "test", config: TestRemoteSource.config }),
-      );
+      await write(dir, operations.appRemoteAdd({ cwd: dir, name: "test", config: TestRemoteSource.config }));
       let snapshotCalls = 0;
       const dataMover: DataMoverShape = DataMover.of({
         transfer: () => Effect.die("external transfer is not used by the orchestration skeleton"),

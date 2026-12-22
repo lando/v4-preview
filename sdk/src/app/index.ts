@@ -23,6 +23,8 @@ import type {
   CaError,
   CacheError,
   CommandAliasConflictError,
+  ConfigError,
+  ConfigWriteConflictError,
   DebuggerHostUnavailableError,
   EventError,
   FileSyncDriftError,
@@ -51,6 +53,7 @@ import type {
   LandofileTimeoutError,
   LandofileValidationError,
   LandofileVersionConstraintError,
+  LandofileWriteValidationError,
   ManagedFileError,
   ManagedFileTransactionError,
   NoProviderInstalledError,
@@ -192,7 +195,7 @@ import type {
   ToolingEngine,
   TunnelError,
 } from "../services/index.ts";
-import type { UserLandofileError } from "../services/landofile.ts";
+import type { LandofileServiceError, UserLandofileError } from "../services/landofile.ts";
 import type { AppPlannerError, BuildAppError, BuildError } from "../services/planner.ts";
 import type { LogChunk, ProviderError, ProviderSelectionError } from "../services/provider.ts";
 import type { ScratchAcquireInput, ScratchAppService, ScratchHandle } from "../services/scratch.ts";
@@ -613,17 +616,23 @@ export interface AppRemoteSetupOptions extends AppRemoteTestOptions {
   readonly force?: boolean;
 }
 
+type RemoteMutationError =
+  | LandofileServiceError
+  | AppLockTimeoutError
+  | StateStoreError
+  | ConfigError
+  | ConfigWriteConflictError
+  | LandofileWriteValidationError
+  | RemoteError;
+
 export interface AppRemoteApi {
   readonly list: () => Effect.Effect<ReadonlyArray<AppRemoteEntry>, UserLandofileError>;
   readonly add: (
     options: AppRemoteMutationOptions,
-  ) => Effect.Effect<AppRemoteMutationResult, LandofileNotFoundError | LandofileParseError>;
+  ) => Effect.Effect<AppRemoteMutationResult, RemoteMutationError>;
   readonly remove: (
     options: AppRemoteRemoveOptions,
-  ) => Effect.Effect<
-    AppRemoteMutationResult,
-    LandofileNotFoundError | LandofileParseError | RemoteError | RemoteProviderUnavailableError
-  >;
+  ) => Effect.Effect<AppRemoteMutationResult, RemoteMutationError>;
   readonly test: (options?: AppRemoteTestOptions) => Effect.Effect<RemoteTestResult, RemoteSyncError>;
   readonly setup: (options?: AppRemoteSetupOptions) => Effect.Effect<RemoteTestResult, RemoteSyncError>;
   readonly env: {

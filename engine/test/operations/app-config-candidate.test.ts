@@ -12,6 +12,7 @@ import { Effect } from "effect";
 import { installEngineComposition } from "../../src/composition.ts";
 import { appConfigEdit, appConfigSet, appConfigUnset } from "../../src/operations/app-config-write.ts";
 import { withAppMutationLock } from "../../src/operations/app-mutation-lock.ts";
+import { appRemoteAdd, appRemoteRemove } from "../../src/operations/remote.ts";
 import { captureCommandWarnings } from "../../src/services/command-warnings.ts";
 import * as Events from "../../src/services/event-service.ts";
 import { loadLandofileLayers } from "../../src/services/landofile-live.ts";
@@ -401,6 +402,49 @@ const externalSaves = (file: string, contents: (check: number) => string | undef
       if (content !== undefined) await writeFile(file, content);
     });
 };
+
+test("remote add and remove preserve the original Landofile bytes and string settings", async () => {
+  const file = join(app, ".lando.yml");
+  const text = "# team notes\nname: demo\nruntime: 4\nservices:\n  web: # my server\n    type: nginx\n";
+  await writeFile(file, text);
+  const target = { cwd: app, name: "prod.us" };
+  const config = { source: "ssh", host: "example.com", port: "22", enabled: "true" };
+  await run(appRemoteAdd({ ...target, config }));
+  expect((await run(loadLandofileLayers(app, file))).document.remotes).toEqual({ "prod.us": config });
+  await run(appRemoteRemove(target));
+  expect(await Bun.file(file).text()).toBe(text);
+});
+
+test.each([".lando.dist.yml", "fragment.yml", ".lando.local.yml"])(
+  "remote edits identify the owner in %s without shadowing it",
+  async (owner) => {
+    const file = join(app, ".lando.yml");
+    const text = original + (owner === "fragment.yml" ? "includes: [fragment.yml]\n" : "");
+    await writeFile(file, text);
+    await writeFile(join(app, owner), "remotes:\n  prod:\n    source: ssh\n");
+    const target = { cwd: app, name: "prod" };
+    for (const operation of [
+      appRemoteAdd({ ...target, config: { source: "test" } }),
+      appRemoteRemove(target),
+    ]) {
+      await expect(run(operation)).rejects.toMatchObject({
+        _tag: "RemoteError",
+        remediation: expect.stringContaining(owner),
+      });
+    }
+    expect(await Bun.file(file).text()).toBe(text);
+  },
+);
+
+test("remote removal retries against an editor save rather than dropping the new sibling", async () => {
+  const file = join(app, ".lando.yml");
+  const before = `${original}remotes:\n  prod:\n    source: ssh\n`;
+  await writeFile(file, before);
+  const added = "  stage: # keep\n    source: test\n";
+  externalSaves(file, (check) => (check === 2 ? before + added : undefined));
+  await run(appRemoteRemove({ cwd: app, name: "prod" }));
+  expect(await Bun.file(file).text()).toBe(`${original}remotes:\n${added}`);
+});
 
 test("edit merges again with an external save observed during candidate validation", async () => {
   const file = join(app, ".lando.yml");
