@@ -170,6 +170,7 @@ export const lowerRecipeViews = Effect.fnUntraced(function* (
     const mapped = mapConfigOptions(classification, view, {
       metadata,
       baseOptions: current?.provenance.id === recipeId ? oldOptions : undefined,
+      established: current?.fragment,
       serviceFacts: ports.serviceFacts,
     });
     if (mapped.blocked)

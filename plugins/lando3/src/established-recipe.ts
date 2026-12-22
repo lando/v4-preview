@@ -4,15 +4,12 @@ import {
   parseLandofileValueEither,
 } from "@lando/sdk/expressions";
 import { isMergeDirective, isPlainRecord, mergeLandofiles } from "@lando/sdk/landofile";
-import {
-  type ConfigTranslateDiagnostic,
-  LandofileRecipeProvenance,
-  type RecipeOptionValue,
-} from "@lando/sdk/schema";
+import { type ConfigTranslateDiagnostic, LandofileRecipeProvenance } from "@lando/sdk/schema";
 import { Schema } from "effect";
 import {
   isAppserverComposerTask,
   recipeComposerVersion,
+  recipePhpVersion,
   withoutComposerTooling,
 } from "./composer-version.ts";
 import type { ComposerFacts, LegacyOccurrence } from "./contract.ts";
@@ -114,12 +111,6 @@ const recipeReaders = (fragment: V4Wire, options: ReadonlySet<string>, shadowedB
   };
   visit(fragment, []);
   return readers;
-};
-
-const effectivePhp = (fragment: V4Wire, options: Readonly<Record<string, RecipeOptionValue>>) => {
-  const type = at(fragment, ["services", "appserver", "type"]);
-  if (type === "php:{{ recipe.php }}") return options.php;
-  return typeof type === "string" ? /^php:(\d+\.\d+)$/.exec(type)?.[1] : undefined;
 };
 
 export const reconcileEstablishedRecipe = (input: {
@@ -233,12 +224,12 @@ export const reconcileEstablishedRecipe = (input: {
   }
   const composer = recipeComposerVersion(fragment);
   const pin = composer === "{{ recipe.composer }}" ? options.composer : composer;
-  const php = effectivePhp(fragment, options);
+  const php = recipePhpVersion(fragment, options);
   if (
     typeof pin === "string" &&
     /^\d+\.\d+\.\d+$/.test(pin) &&
-    typeof php === "string" &&
-    php !== effectivePhp(established.fragment, established.provenance.options) &&
+    php !== undefined &&
+    php !== recipePhpVersion(established.fragment, established.provenance.options) &&
     composerFacts !== undefined &&
     !composerFacts.exactVersionsFor(php).includes(pin) &&
     composer === establishedComposer &&

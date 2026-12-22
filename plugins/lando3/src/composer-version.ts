@@ -1,6 +1,6 @@
 import { isPlainRecord, mergeLandofiles } from "@lando/sdk/landofile";
 import { optionValueMatchesDescriptor } from "@lando/sdk/recipes";
-import type { ConfigTranslateDiagnostic, RecipeOptionType } from "@lando/sdk/schema";
+import type { ConfigTranslateDiagnostic, RecipeOptionType, RecipeOptionValue } from "@lando/sdk/schema";
 import type { ComposerFacts, LegacyOccurrence } from "./contract.ts";
 import type { V4Wire } from "./lowering-contract.ts";
 import { spanOf } from "./service-diagnostics.ts";
@@ -45,6 +45,11 @@ export const translateComposerVersion = (
     };
   }
   const pins = facts.exactVersionsFor(target.phpVersion).filter(accepts);
+  const blockedByPhp =
+    target.phpVersion !== undefined &&
+    !pins.includes(requested) &&
+    accepts(requested) &&
+    facts.exactVersionsFor(undefined).includes(requested);
   const narrowed = suffix !== undefined && !pins.includes(requested);
   const value = suffix === undefined || narrowed ? major : requested;
   const keepCurrent =
@@ -56,7 +61,9 @@ export const translateComposerVersion = (
       value: keepCurrent ? undefined : value,
       diagnostic: {
         kind: "needs-review",
-        message: `Composer was pinned to "${requested}"; conversion selects major "${major}" instead.`,
+        message: blockedByPhp
+          ? `Composer "${requested}" isn't available for PHP ${target.phpVersion}; conversion selects major "${major}" instead.`
+          : `Composer was pinned to "${requested}"; conversion selects major "${major}" instead.`,
         remediation:
           pins.length === 0
             ? "Review the Composer version before starting the app."
@@ -86,9 +93,24 @@ export type RecipeComposerRequest = {
   readonly occurrence: LegacyOccurrence;
 };
 
+const appserverOf = (fragment: V4Wire) =>
+  isPlainRecord(fragment.services) && isPlainRecord(fragment.services.appserver)
+    ? fragment.services.appserver
+    : undefined;
+
+/** The PHP version the appserver runs, whether or not its type still follows the recipe option. */
+export const recipePhpVersion = (
+  fragment: V4Wire | undefined,
+  options: Readonly<Record<string, RecipeOptionValue>>,
+): string | undefined => {
+  const type = fragment === undefined ? undefined : appserverOf(fragment)?.type;
+  if (fragment === undefined || type === "php:{{ recipe.php }}")
+    return typeof options.php === "string" ? options.php : undefined;
+  return typeof type === "string" ? /^php:(\d+\.\d+)$/.exec(type)?.[1] : undefined;
+};
+
 export const recipeComposerVersion = (fragment: V4Wire): unknown => {
-  const appserver = isPlainRecord(fragment.services) ? fragment.services.appserver : undefined;
-  const composer = isPlainRecord(appserver) ? appserver.composer : undefined;
+  const composer = appserverOf(fragment)?.composer;
   return isPlainRecord(composer) ? composer.version : composer;
 };
 

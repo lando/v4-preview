@@ -6,10 +6,15 @@ import type {
   RecipeSnapshot,
 } from "@lando/sdk/schema";
 import { resolveCatalogType } from "./catalog.ts";
-import { type RecipeComposerRequest, translateComposerVersion } from "./composer-version.ts";
+import {
+  type RecipeComposerRequest,
+  recipePhpVersion,
+  translateComposerVersion,
+} from "./composer-version.ts";
 import type { Lando3TranslatorPorts, LegacyOccurrence, MergedLegacyValue } from "./contract.ts";
 import { type LegacyPrefixView, authoredAppserver } from "./effective-views.ts";
 import { mergedToPlain, occurrencesAt } from "./legacy-merge.ts";
+import type { V4Wire } from "./lowering-contract.ts";
 import { spanOf } from "./service-diagnostics.ts";
 
 const LEGACY_RECIPE_IDS: ReadonlySet<string> = new Set([
@@ -133,11 +138,12 @@ export const mapConfigOptions = (
   input: {
     readonly metadata: Pick<RecipeSnapshot, "optionTypes" | "defaults">;
     readonly baseOptions: Readonly<Record<string, RecipeOptionValue>> | undefined;
+    readonly established: V4Wire | undefined;
     readonly serviceFacts: Lando3TranslatorPorts["serviceFacts"];
   },
 ): MappedOptions => {
   const { config } = view;
-  const { metadata, baseOptions, serviceFacts } = input;
+  const { metadata, baseOptions, established, serviceFacts } = input;
   const { recipeId, pinned } = recipe;
   const { optionTypes, defaults } = metadata;
   const options = { ...defaults, ...pinned, ...baseOptions };
@@ -190,9 +196,7 @@ export const mapConfigOptions = (
       const phpVersion =
         resolution?._tag === "resolved" && resolution.id === "php"
           ? resolution.version
-          : typeof options.php === "string"
-            ? options.php
-            : undefined;
+          : recipePhpVersion(established, options);
       if (option === undefined) composer = { value, phpVersion, occurrence };
       else {
         const translated = translateComposerVersion(value, serviceFacts.php?.composer, {

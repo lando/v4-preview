@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { makePluginCapabilityIndex } from "@lando/engine/plugins/module-set";
 import * as lando3 from "@lando/lando3";
-import { isPlainRecord } from "@lando/sdk/landofile";
+import { isPlainRecord, mergeLandofiles } from "@lando/sdk/landofile";
 import type { LandoPluginModule } from "@lando/sdk/plugins";
 import {
   ConfigTranslateDetectInput,
@@ -360,6 +360,38 @@ test.each(["wordpress", "lemp"])(
     expect(result.diagnostics.filter(({ kind }) => kind === "needs-review")).toEqual([]);
   },
 );
+
+test.each(["wordpress", "lamp"])(
+  "checks a later Composer pin against the PHP version edited in the converted %s file",
+  async (recipe) => {
+    const { outputs } = await convertRecipe(recipe, 'config: {php: "8.3"}\n');
+    const fragment = mergeLandofiles([
+      Schema.decodeUnknownSync(Schema.Record(Schema.String, Schema.Unknown))(outputs[0]?.fragment),
+      { services: { appserver: { type: "php:8.5" } } },
+    ]);
+    const result = await convertOverlay('config: {composer_version: "2.7.7"}\n', [
+      { layerId: "canonical", fragment },
+    ]);
+    expect(JSON.stringify(result.outputs)).not.toContain("2.7.7");
+    expect(result.diagnostics).toContainEqual(
+      expect.objectContaining({
+        kind: "needs-review",
+        keyPath: ["config", "composer_version"],
+        message: expect.stringContaining("PHP 8.5"),
+      }),
+    );
+  },
+);
+
+test("replaces a later layer that changes nothing", async () => {
+  const { outputs } = await convertRecipe("wordpress", 'config: {php: "8.3"}\n');
+  const result = await convertOverlay('config: {php: "8.3"}\n', [
+    { layerId: "canonical", fragment: outputs[0]?.fragment },
+  ]);
+  expect(result.outputs.map(({ targetLayer, fragment }) => ({ targetLayer, fragment }))).toEqual([
+    { targetLayer: "local", fragment: {} },
+  ]);
+});
 
 test("keeps Composer tooling disabled when a later layer only changes PHP", async () => {
   const { outputs } = await convertRecipe("wordpress", 'config: {php: "8.3", composer_version: false}\n');
