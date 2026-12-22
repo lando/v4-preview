@@ -177,15 +177,14 @@ export const makeAppHandle = (
     shareList: () => ops.appShareList({ cwd: root }, target).pipe(provide),
     shareStop: (options: ShareStopAppOptions) => ops.appShareStop({ cwd: root, ...options }).pipe(provide),
     remote: {
-      list: () => ops.appRemoteList({ cwd: root }).pipe(provide),
+      list: () => ops.appRemoteList({}, target).pipe(provide),
       add: (options: AppRemoteMutationOptions) => ops.appRemoteAdd({ cwd: root, ...options }).pipe(provide),
       remove: (options: AppRemoteRemoveOptions) =>
         ops.appRemoteRemove({ cwd: root, ...options }).pipe(provide),
-      test: (options?: AppRemoteTestOptions) => ops.appRemoteTest({ cwd: root, ...options }).pipe(provide),
-      setup: (options?: AppRemoteSetupOptions) => ops.appRemoteSetup({ cwd: root, ...options }).pipe(provide),
+      test: (options?: AppRemoteTestOptions) => ops.appRemoteTest(options, target).pipe(provide),
+      setup: (options?: AppRemoteSetupOptions) => ops.appRemoteSetup(options, target).pipe(provide),
       env: {
-        list: (options?: AppRemoteTestOptions) =>
-          ops.appRemoteEnvList({ cwd: root, ...options }).pipe(provide),
+        list: (options?: AppRemoteTestOptions) => ops.appRemoteEnvList(options, target).pipe(provide),
       },
     },
     storage: {

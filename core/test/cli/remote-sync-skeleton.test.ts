@@ -12,6 +12,7 @@ import {
   RuntimeProviderRegistry,
 } from "@lando/core/services";
 import { TestDataset, TestRemoteSource } from "@lando/core/testing";
+import { loadLandofileLayers } from "@lando/landofile/service";
 import { SnapshotNotFoundError } from "@lando/sdk/errors";
 import { type SyncResult, SyncResult as SyncResultSchema, appIdentityKey } from "@lando/sdk/schema";
 import type { DataMoverShape, InteractionServiceShape, RemoteSourceShape } from "@lando/sdk/services";
@@ -397,7 +398,7 @@ describe("remote sync command skeleton", () => {
     });
   });
 
-  test("pull uses the remote default environment and deduplicates selected datasets", async () => {
+  test("retained pull uses the captured default environment and deduplicates datasets without rediscovery", async () => {
     await withTempRemoteApp(async (dir) => {
       const operations = await import("@lando/core/cli/operations");
       await write(
@@ -405,8 +406,12 @@ describe("remote sync command skeleton", () => {
         operations.appRemoteAdd({ cwd: dir, name: "default-env", config: { source: "default-env" } }),
       );
       const plan = currentTestPlan(TestDataset.context.plan);
+      const file = join(dir, ".lando.yml");
+      const landofile = await Effect.runPromise(loadLandofileLayers(dir, file));
+      await writeFile(file, "name: changed\nremotes:\n  other:\n    source: different\n");
       const target = {
         plan,
+        landofile,
         root: AbsolutePath.make(dir),
         app: { kind: "user" as const, id: plan.id, root: plan.root },
       };
@@ -433,24 +438,25 @@ describe("remote sync command skeleton", () => {
       });
 
       const result = (await Effect.runPromise(
-        operations
-          .appPull({ cwd: dir, remote: "default-env", only: ["database", "database"], yes: true }, target)
-          .pipe(
-            Effect.provide(
-              Layer.mergeAll(
-                Layer.succeed(RemoteSource, defaultEnvSource),
-                Layer.succeed(Dataset, Dataset.of(TestDataset.dataset)),
-                TestLandofile.layer,
-                Layer.succeed(AppPlanner, AppPlanner.of({ plan: () => Effect.succeed(plan) })),
-                Layer.succeed(
-                  RuntimeProviderRegistry,
-                  makeTestRuntimeProviderRegistry({
-                    select: () => Effect.die("target supplies the plan"),
-                  }),
-                ),
+        operations.appPull({ only: ["database", "database"], yes: true }, target).pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              Layer.succeed(RemoteSource, defaultEnvSource),
+              Layer.succeed(Dataset, Dataset.of(TestDataset.dataset)),
+              TestLandofile.layer,
+              Layer.succeed(
+                AppPlanner,
+                AppPlanner.of({ plan: () => Effect.die("retained plan was replaced") }),
+              ),
+              Layer.succeed(
+                RuntimeProviderRegistry,
+                makeTestRuntimeProviderRegistry({
+                  select: () => Effect.die("target supplies the plan"),
+                }),
               ),
             ),
-          ) as Effect.Effect<unknown, unknown, never>,
+          ),
+        ) as Effect.Effect<unknown, unknown, never>,
       )) as SyncResult;
 
       expect(result.env).toBe("stage");

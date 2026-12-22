@@ -595,8 +595,8 @@ export type RemoteSyncError =
   | DataMoverError
   | InteractionError;
 
-export type PullAppError = RemoteSyncError;
-export type PushAppError = RemoteSyncError | RemoteProtectedEnvError | RemoteProviderUnavailableError;
+export type PullAppError = RemoteSyncError | AppPlanResolutionError | AppResolveError | StateStoreError;
+export type PushAppError = PullAppError | RemoteProtectedEnvError | RemoteProviderUnavailableError;
 
 export interface AppRemoteMutationOptions {
   readonly name: string;

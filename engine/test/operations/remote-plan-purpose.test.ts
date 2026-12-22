@@ -37,6 +37,7 @@ variants:
 `,
   });
   const secret = "resolved-remote-private-canary";
+  const transfers: { direction: string; endpoint: string | undefined; env: string }[] = [];
   const remote = RemoteSource.of({
     id: "test",
     capabilities: { environments: true, push: true, datasets: ["config"] },
@@ -50,9 +51,17 @@ variants:
       ]),
     test: (config) =>
       Effect.succeed({ ok: config.endpoint === secret, message: `checked ${config.endpoint}` }),
-    resolve: (_config, env) => Effect.succeed({ remote: "test", env, dataset: "config" }),
-    fetch: () => Effect.succeed({ _tag: "stream" as const }),
-    send: () => Effect.void,
+    resolve: (config, env) =>
+      Effect.succeed({ remote: "test", env, dataset: "config", endpoint: String(config.endpoint) }),
+    fetch: ({ endpoint, env }) =>
+      Effect.sync(() => {
+        transfers.push({ direction: "pull", endpoint, env });
+        return { _tag: "stream" as const };
+      }),
+    send: ({ endpoint, env }) =>
+      Effect.sync(() => {
+        transfers.push({ direction: "push", endpoint, env });
+      }),
   });
   const dataset = Dataset.of({
     id: "test",
@@ -97,6 +106,13 @@ variants:
           for (const sync of [appPull, appPush]) {
             const result = yield* sync({ cwd: h.root, remote: name, yes: true });
             expect(result).toMatchObject({ remote: name, env, changed: true });
+            expect(transfers.splice(0)).toEqual([
+              {
+                direction: sync === appPull ? "pull" : "push",
+                endpoint: name === "conditional" ? secret : env,
+                env,
+              },
+            ]);
           }
         }
       }).pipe(
@@ -111,6 +127,34 @@ variants:
         Effect.provide(h.layer),
       ),
     );
+  } finally {
+    await h.cleanup();
+  }
+});
+
+test("an unnamed operation cannot pick an included remote before the app's own remote", async () => {
+  const h = await makeExistingPlanHarness({
+    document: { name: "unused" },
+    yaml: "name: layered\nincludes: [base.yml]\nremotes:\n  dev:\n    source: test\n",
+  });
+  try {
+    await Bun.write(join(h.root, "base.yml"), "remotes:\n  prod:\n    source: test\n");
+    const options = { cwd: h.root };
+    for (const operation of [
+      Effect.asVoid(appPull(options)),
+      Effect.asVoid(appPush(options)),
+      Effect.asVoid(appRemoteTest(options)),
+      Effect.asVoid(appRemoteSetup(options)),
+      Effect.asVoid(appRemoteEnvList(options)),
+    ]) {
+      await expect(
+        Effect.runPromise(operation.pipe(Effect.provide(layerDefault), Effect.provide(h.layer))),
+      ).rejects.toMatchObject({
+        _tag: "RemoteError",
+        message: expect.stringMatching(/2.*dev.*prod/),
+        remediation: expect.stringContaining("--remote=dev"),
+      });
+    }
   } finally {
     await h.cleanup();
   }
