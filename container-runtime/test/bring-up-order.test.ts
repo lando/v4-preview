@@ -13,9 +13,10 @@ import { Cause, Deferred, Duration, Effect, Exit, Fiber, Option, Result, Schema,
 import { TestClock } from "effect/testing";
 import type { EngineHttpRequest, PodmanApiClient } from "../src/engine-api.ts";
 import { PARKED_LABEL } from "../src/labels.ts";
+import { DEPENDENCY_GATE_OPERATION } from "../src/start-failure.ts";
 import { ownedNetworkInspection } from "./network-inspection-fixture.ts";
 import { installSupervisedExecFixture, supervisedExecFixtureOptions } from "./support/exec-supervision.ts";
-import { bringUp, commonContainerLabels, withServiceStartLogTail } from "./support/service-creation.ts";
+import { bringUp, commonContainerLabels, withServiceStartLogs } from "./support/service-creation.ts";
 
 const providerId = ProviderId.make("lando");
 
@@ -37,7 +38,10 @@ test("log-tail enrichment preserves listener evidence", () => {
     listener,
   });
   expect(
-    withServiceStartLogTail(error, { service: "db", lines: ["failure"], truncated: false }).listener,
+    withServiceStartLogs(error, {
+      logTail: { service: "db", lines: ["failure"], truncated: false },
+      findings: {},
+    }).listener,
   ).toEqual(listener);
 });
 const ctx = { providerId: "podman", remediation: "Run `lando setup` and retry.", env: {} } as const;
@@ -540,6 +544,7 @@ for (const { scenario, policy, host, terminal, unavailable } of healthyObservati
       expect(result).toMatchObject({
         failure: {
           _tag: "ServiceStartError",
+          operation: DEPENDENCY_GATE_OPERATION,
           service: "web",
           details: { dependencyUnavailable: { service: "db", gate: "db:healthy", reason: unavailable } },
         },
@@ -552,6 +557,7 @@ for (const { scenario, policy, host, terminal, unavailable } of healthyObservati
           `Expected an exited dependency to block startup with ServiceStartError, got ${Result.isFailure(result) ? result.failure : "success"}`,
         );
       }
+      expect(result.failure.operation).toBe(DEPENDENCY_GATE_OPERATION);
       expect(result.failure.details).toEqual({
         dependencyExit: {
           service: "db",
@@ -879,7 +885,11 @@ test("retains a pre-existing stopped container when a required gate fails", asyn
 test.each([
   { kind: "user", logs: "lando logs -s db", retry: "lando start" },
   { kind: "global", logs: "lando global:logs -s db", retry: "lando global:start" },
-  { kind: "scratch", logs: "lando scratch logs bring-up-order-app", retry: "retry the scratch command" },
+  {
+    kind: "scratch",
+    logs: "lando scratch:logs bring-up-order-app -s db",
+    retry: "retry the scratch command",
+  },
 ] as const)("healthy-gate remediation names the dependency for $kind apps", async ({ kind, logs, retry }) => {
   // Given: a required healthy gate whose dependency never becomes healthy.
   const base = planWithDependency(dependentNames.web, true);
@@ -1631,7 +1641,7 @@ test("a stopped unselected dependency on a scratch app prescribes the scratch re
     _tag: "ServiceStartError",
     details: { dependencyStopped: { service: "db" } },
   });
-  expect(error.remediation).toContain("lando scratch logs bring-up-order-app");
+  expect(error.remediation).toContain("lando scratch:logs bring-up-order-app -s db");
   expect(error.remediation).toContain("retry the scratch command");
   expect(error.remediation).not.toContain("`lando start");
 });

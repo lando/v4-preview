@@ -40,6 +40,26 @@ export type DataMoverError =
   | VolumeNotFoundError
   | ArchiveFormatError;
 
+/** A service endpoint that receives a prepared payload: a command's stdin, or a file in the service. */
+export type ServiceTransferTarget = Extract<DataEndpoint, { readonly _tag: "serviceCmd" | "servicePath" }>;
+
+export interface ServiceTransferInput<E = never, R = never> {
+  /** Where the bytes came from. It labels events and errors; `body` is the only payload read. */
+  readonly from: Extract<DataEndpoint, { readonly _tag: "hostPath" | "stream" }>;
+  readonly body: Stream.Stream<Uint8Array, E, R>;
+  readonly to: ServiceTransferTarget;
+  readonly overwrite?: boolean;
+}
+
+/** A verified payload held for one service destination until the scope that prepared it closes. */
+export interface PreparedServiceTransfer {
+  readonly sizeBytes: number;
+  /** SHA-256 of the prepared bytes. */
+  readonly digest: string;
+  /** Sends the payload. It runs once; a second run, or one after the scope closes, fails. */
+  readonly deliver: Effect.Effect<DataTransferResult, DataMoverError>;
+}
+
 export class DataMover extends Context.Service<
   DataMover,
   {
@@ -49,6 +69,14 @@ export class DataMover extends Context.Service<
     readonly transfer: (
       spec: DataTransferSpec,
     ) => Effect.Effect<DataTransferResult, DataMoverError, Scope.Scope>;
+    /**
+     * Read `body` to its end into one private, verified copy, and return the action that delivers
+     * that copy to `to`. A failed body prepares nothing, and nothing reaches the service until
+     * `deliver` runs, so callers can finish checks, snapshots, and claims in between.
+     */
+    readonly prepareServiceTransfer: <E = never, R = never>(
+      input: ServiceTransferInput<E, R>,
+    ) => Effect.Effect<PreparedServiceTransfer, E | DataMoverError, Scope.Scope | R>;
     /** Transfer while reporting progress events only (started, then completed); no bytes flow through this stream. Use `read` for source bytes. */
     readonly transferWithProgress: (
       spec: DataTransferSpec,

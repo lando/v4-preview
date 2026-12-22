@@ -2,6 +2,7 @@
 import type { StopAppResult } from "@lando/sdk/app";
 import { type UiDocument, uiVerdict } from "@lando/sdk/ui";
 import { type RenderContext, renderUiResult } from "../renderer-boundary";
+import { countLabel } from "./panel-counts";
 import { lifecycleLine, teardownLine, unchangedLine } from "./service-summary";
 import { shutdownServiceRows } from "./shutdown-summary";
 
@@ -13,9 +14,8 @@ export const buildStopAppDocument = (result: StopAppResult): UiDocument => {
       title: `Unchanged · ${result.app}`,
       tone: "info",
       variant: "compact",
-      subtitle: "runtime idle · nothing was running",
+      subtitle: "nothing was running",
       notes,
-      footer: "0 services stopped",
     });
   }
   if (result.outcome === "unchanged") {
@@ -36,7 +36,6 @@ export const buildStopAppDocument = (result: StopAppResult): UiDocument => {
         value: "already stopped",
       })),
       notes: alreadyStopped.length === 0 ? ["Nothing was running.", ...notes] : notes,
-      footer: "0 services stopped",
     });
   }
   const rows = shutdownServiceRows(result.servicesStopped, result.shutdownObservations, result.containers);
@@ -45,7 +44,7 @@ export const buildStopAppDocument = (result: StopAppResult): UiDocument => {
     tone: "ok",
     rows: rows.map((label) => ({ label, tone: "ok", value: "stopped" })),
     notes,
-    footer: `${result.servicesStopped.length} ${result.servicesStopped.length === 1 ? "service" : "services"} stopped`,
+    footer: `${countLabel(result.servicesStopped.length, "service")} stopped`,
   });
 };
 

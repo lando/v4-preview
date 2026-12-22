@@ -4,9 +4,9 @@ Use this contract when changing the bundled `lando` renderer's TTY surfaces —
 both live task trees and static command output (summaries, tables, key-value
 cards, lists, and verdicts). Every decorated surface shares one visual language:
 the open-right Lando-pink left rail (`╭─` / `│` / `├─` / `╰─`), single-cell
-status glyphs, and a dim footer verdict. It is a terminal surface, not a web
-interface; plain, JSON, verbose, non-TTY, and raw/scriptable commands stay
-undecorated.
+status glyphs, and a dim footer verdict. [Rich prompts](#prompt-frame) are the
+one exception. It is a terminal surface, not a web interface; plain, JSON,
+verbose, non-TTY, and raw/scriptable commands stay undecorated.
 
 ## 0. Research Log
 
@@ -134,6 +134,18 @@ chrome budget so it does not displace the minimum list or preview.
 When validation leaves too few rows, remove the panel's blank gaps before
 reducing the space for choices. Count wrapped validation lines at the current width.
 
+### Help
+
+`lando --help`, topic pages, and command help print without a rail. The Lando version line is bold; commands, arguments, flags, usage, and examples are cyan. The page summary and every description keep the default foreground, because descriptions are what the reader came for and dim text is hard to read on light terminals. Section headings, alternate names such as `(app:start)`, the line saying what a token runs, and footers are dim. Error and unavailable notices keep the default foreground. Undecorated help has the same text and spacing.
+
+Each section starts its descriptions in one column, two spaces after its longest term. A term wider than 28 columns, or than a third of a narrower terminal, does not move that column: on a terminal its description starts on the next line. A terminal wraps descriptions at its width, and below 50 columns puts each one under its term with a four-space indent. A URL, flag, or code span that fits on a line is never broken. When stdout is not a terminal, nothing wraps, so every row is one line.
+
+Pages are data (`HelpPage` in `core/src/cli/help-page.ts`), redacted field by field and then drawn by `renderHelpPage`, the only help layout code. It paints with the dependency-free SGR helpers in `core/src/cli/help-style.ts`, because the cold path must not load a renderer.
+
+### Prompt frame
+
+A rich prompt draws a closed rounded box (`╭─` / `│` / `╰─` with a right border), unlike every other surface. The box marks the region that owns the keyboard and holds its choices, validation, and key hints. Finished output never uses it: summaries and task trees keep the open-right rail, and standalone decision confirmations stay inline.
+
 ### Questionnaire boolean prompts and multi-step wizards
 
 Boolean questionnaire options (`confirm` prompts inside a prompt batch, such as recipe options or tooling switches) render as a horizontal `Yes` / `No` tab-select with a `▬` underline under the active tab so selection remains legible under `NO_COLOR`. Left/Right, Up/Down, and Tab toggle; `y` and `n` submit immediately; Enter submits the highlighted tab. Optional boolean and select prompts prepend a `Skip` choice (`s` hotkey on confirm) that omits the answer instead of downgrading the batch to line input. Standalone decision confirmations (`InteractionService.confirm`) stay inline beside their preceding terminal context.
@@ -185,13 +197,15 @@ tree. Command specs and modules never import `@lando/renderer/ui` directly
 (enforced by the `renderer` boundary rule). Closed boxes (`╮`/`╯`), fill dashes,
 and `[OK]`/`[WARN]`/`[FAIL]` status chips are retired.
 
+State each fact once: a section heading should not repeat the panel title, and a detail should add something to its row. Omit empty fields and zero counts unless the absence itself matters, such as when no services are ready.
+
 - **Variants**:
-  - **Panel (`variant: "panel"`, default)**: open-right pink rail (`╭─` / `│` / `├─ next` / `╰─ {footer}`). Counts and summaries belong in `footer` so `╰─` carries the bottom verdict.
+  - **Panel (`variant: "panel"`, default)**: open-right pink rail (`╭─` / `│` / `├─ Next` / `╰─ {footer}`). Counts and summaries belong in `footer` so `╰─` carries the bottom verdict.
   - **Compact (`variant: "compact"`)**: lightweight 1–2 line glyph-led verdict (`✓ {title}  {subtitle}`) with 2-space indented concise body and `↳ {step}` hints — used for quick single-action confirmations (`share:stop`, `plugin:remove`, `plugin:unlink`, `plugin:trust`, `config:set`, `remote:add`, `remote:remove`, `app:trust --revoke`, `scratch:stop`/`destroy`, no-op `stop`/`destroy`) so trivial actions do not open a multi-line frame. Documents with `sections` always render as `panel`.
 - **Frame (`panel`)**:
-  - Header: `╭─ {title}` — pink `╭─`, bold default title (or tone-bold when the document carries a verdict `tone`). Optional dim subtitle directly beneath under `│ `.
-  - Body: optional top-level `blocks`, followed by zero or more titled `sections` (separated by a blank `│` rail line and a `├─ {title}` branch with pink `├─`, dim section title, and optional tone glyph).
-  - Next steps: `├─ next` divider (pink `├─`, dim `next`), followed by cyan command lines (`│ {step}`).
+  - Header: `╭─ {title}` — pink `╭─`, bold default title (or tone-bold when the document carries a verdict `tone`). `info` is not a verdict: lists, configuration views, and empty states keep the bold default title. Optional dim subtitle directly beneath under `│ `.
+  - Body: optional top-level `blocks`, followed by zero or more titled `sections` (separated by a blank `│` rail line and a `├─ {title}` branch with pink `├─`, dim section title, and optional tone glyph). Section titles use sentence case (`Route patterns`), except names, identifiers, and acronyms, which keep their own spelling: `lando doctor` titles a section `lando-roots` because `--section` takes that value.
+  - Next steps: `├─ Next` divider (pink `├─`, dim `Next`), followed by cyan command lines (`│ {step}`).
   - Footer: `╰─ {footer}` (pink `╰─`, dim footer wrapped cleanly without overflowing width; bare `╰─` when omitted).
 - **Blocks** (composable inside document `blocks` or any `section.blocks`):
   - **Status rows (`rows`)**: single-cell status glyphs (`✓` ok, `!` warn, `✗` error, `·` info, `◌` pending, `–` skipped) plus label and optional dim value (keeping the two-space gap and dim value styling even when the value wraps onto continuation lines). Optional `fields` render either packed (`a: 1 · b: 2`, default) or column-aligned (`label : value`, `fieldLayout: "aligned"`). Optional dim `detail`, hanging `↳ {remedy}` with cyan backtick code spans, OSC 8 `href`, and `muted` rows.
@@ -287,7 +301,7 @@ Strategy: borders-only, and only the left rail.
 | Body | `│` | Rows and details |
 | Footer | `╰─` | Verdict |
 
-No right `╮` / `╯`, no fill dashes, no boxed panels.
+No right `╮` / `╯`, no fill dashes, no boxed panels, except the [prompt frame](#prompt-frame).
 
 ## 8. Accessibility Constraints & Accepted Debt
 

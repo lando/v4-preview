@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { stripAnsi } from "@lando/renderer/console-layout";
 import { createBufferedRendererIO } from "@lando/renderer/io";
 import { Effect, Layer } from "effect";
 import { metaDoctorSpec } from "../../src/cli/command-specs/meta-doctor";
@@ -222,6 +223,25 @@ describe("bounded doctor text", () => {
     expect(text).not.toContain("/apps/accelerated-364");
   });
 
+  test("only --all repeats matching provider inputs, even when another flag expands the checks", () => {
+    const value = report([check()]);
+    const render = (flags: Record<string, unknown>) =>
+      stripAnsi(renderedText(metaDoctorSpec.render?.(value, { flags }, tty), tty) ?? "").replace(
+        /[\s│]+/gu,
+        " ",
+      );
+    for (const flags of [{}, { status: "pass" }, { limit: 1 }]) {
+      const text = render(flags);
+      expect(text).toContain("runtime 6.0.0 ready");
+      expect(text).toContain("defaultProviderId");
+      expect(text).not.toContain("defaultProviderId: lando");
+      expect(text).not.toContain("default: lando");
+    }
+    const full = render({ all: true });
+    expect(full).toContain("defaultProviderId: lando");
+    expect(full).toContain("default: lando");
+  });
+
   test.each([undefined, tty])(
     "always shows skipped sections, each self failure, and deprecations on surface %j",
     (context) => {
@@ -254,10 +274,16 @@ describe("bounded doctor text", () => {
         ],
         { skipped: [{ section: "app-listeners", reason: "Runtime idle" }] },
       );
-      const text = renderDoctorReport(value, context);
+      const text = stripAnsi(renderDoctorReport(value, context));
       expect(text).toContain("global-config");
       expect(text).toContain("fail");
-      expect(text).toContain("SKIPPED");
+      if (context === undefined) {
+        expect(text).toContain("app-listeners: SKIPPED");
+      } else {
+        expect(text).toContain("├─ Skipped");
+        expect(text).toContain("– app-listeners");
+        expect(text).not.toContain("SKIPPED");
+      }
       expect(text).toContain("Runtime idle");
       expect(text).toContain("legacy");
       for (const message of ["first", "second", "third", "fourth"]) expect(text).toContain(message);

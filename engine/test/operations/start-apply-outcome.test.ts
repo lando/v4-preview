@@ -50,16 +50,18 @@ describe("apply outcome notices", () => {
     expect(noticeBodies(harness)).toEqual([notice]);
   });
 
-  test("a start replacement names the anonymous volumes that went with it", async () => {
+  test("a start replacement names its reason and the volumes left behind without storage advice", async () => {
     const harness = makeHarness({
       applyOutcome: outcome({
         web: { action: "replaced", reason: "publish-port", anonymousVolumes: ["/a", "/b"] },
       }),
     });
     await runStart(harness);
-    expect(noticeBodies(harness)).toEqual([
-      "Lando replaced web's container because its published ports changed. Its anonymous volumes at /a and /b went with it; declare those paths under storage: to keep their data.",
-    ]);
+    const [notice, ...others] = noticeBodies(harness);
+    expect(others).toEqual([]);
+    expect(notice).toContain("because its published ports changed");
+    expect(notice).toContain("/a and /b");
+    expect(notice).not.toContain("storage:");
   });
 
   test("an ordinary start does not announce a created container", async () => {

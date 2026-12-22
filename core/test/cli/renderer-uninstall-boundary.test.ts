@@ -91,7 +91,7 @@ describe("uninstall output flows through the renderer seam", () => {
       expect(plain).toContain("╭─ Uninstall plan");
       expect(plain).toContain("dry-run");
       expect(plain).toContain("– ");
-      expect(plain).toContain("├─ next");
+      expect(plain).toContain("├─ Next");
       for (const line of plain.split("\n").filter((l) => l.length > 0)) {
         expect(displayWidth(line)).toBeLessThanOrEqual(80);
         expect(line).not.toMatch(/[╮╯┤]/u);

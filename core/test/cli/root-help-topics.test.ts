@@ -1,13 +1,14 @@
 import { expect, test } from "bun:test";
 import { join, resolve } from "node:path";
 import ts from "@typescript/typescript6";
-import { pluginTopicRows, renderColdRootHelp } from "../../src/cli/cold-help.ts";
+import { pluginTopicRows, rootHelpPage } from "../../src/cli/cold-help.ts";
 import { BUNDLED_PLUGIN_MANIFESTS } from "../../src/cli/generated/bundled-command-descriptors.ts";
+import { renderHelpPage } from "../../src/cli/help-page.ts";
 import { createCatalogFixture } from "./fixtures/catalog-fixture.ts";
 
 test("cold root MORE uses the bundled plugin manifest description", () => {
   const sql = BUNDLED_PLUGIN_MANIFESTS.find((manifest) => manifest.name === "@lando/sql");
-  const help = renderColdRootHelp(undefined, { style: false });
+  const help = renderHelpPage(rootHelpPage(), { styled: false });
   expect(sql).toBeDefined();
   expect(
     help

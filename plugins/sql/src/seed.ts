@@ -12,7 +12,7 @@ import {
 } from "@lando/sdk/schema";
 import { Effect, Exit } from "effect";
 
-import { type SqlExec, runImport } from "./actions.ts";
+import { type PreparedSqlTransfer, type SqlExec, runImport } from "./actions.ts";
 import { checkedSqlExecution } from "./checked-execution.ts";
 import { parseCount } from "./command-input.ts";
 import { registerSqlCredentials, resolveSqlEnvironment } from "./environment.ts";
@@ -25,9 +25,10 @@ import type { SqlPlan } from "./views.ts";
 export const executeSeed = Effect.fn("Sql.seed")(function* (
   deps: SqlRecoveryDeps & { readonly exec: SqlExec },
   context: SqlRecoveryContext,
-  input: Omit<Parameters<typeof runImport>[2], "file" | "expectedDigest"> & {
+  input: Omit<Parameters<typeof runImport>[1], "prepared"> & {
+    readonly plan: SqlPlan;
     readonly source:
-      | { readonly kind: "dump"; readonly file: string; readonly expectedDigest: string }
+      | { readonly kind: "dump"; readonly prepared: PreparedSqlTransfer }
       | { readonly kind: "snapshot"; readonly snapshot: SnapshotInfo }
       | {
           readonly kind: "app";
@@ -102,7 +103,7 @@ export const executeSeed = Effect.fn("Sql.seed")(function* (
           });
         }
         return yield* source.kind === "dump"
-          ? runImport(deps, deps.exec, { ...input, file: source.file, expectedDigest: source.expectedDigest })
+          ? runImport(deps.exec, { ...input, prepared: source.prepared })
           : Effect.gen(function* () {
               if (context.running) yield* context.suspend;
               yield* context.verifyVolume;

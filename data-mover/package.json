@@ -23,6 +23,7 @@
     "./orphaned-snapshots": "./src/orphaned-snapshots.ts",
     "./service": "./src/service.ts",
     "./snapshot-paths": "./src/snapshot-paths.ts",
+    "./staged-stream": "./src/staged-stream.ts",
     "./testing": "./src/testing.ts"
   },
   "files": ["./src", "./dist", "!./dist/**/*.tsbuildinfo"],

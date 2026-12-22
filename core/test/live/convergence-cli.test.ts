@@ -4,7 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runProbe } from "@lando/sdk/probe";
 import { Duration, Effect, Fiber } from "effect";
-import { FIXTURE_CLI_TIMEOUT_MS, decodeInfoCliEnvelope, runFixtureCli } from "./convergence-cli.ts";
+import { decodeInfoCliEnvelope, runFixtureCli } from "./convergence-cli.ts";
+import { databaseCliTimeout } from "./database-transfer-fixture.ts";
 import { expectMssqlTransferPhaseSuccess } from "./mssql-transfer-evidence.ts";
 
 const alive = (pid: number) => {
@@ -81,7 +82,7 @@ test.each([
     const message = (failure as Error).message;
     expect(message).toContain(`MSSQL_TRANSFER_FAILURE {"phase":"${phase}","exitCode":${exitCode}`);
     expect(message).toMatch(/"elapsedMs":\d+/u);
-    expect(message).toContain(`"timeoutMs":${FIXTURE_CLI_TIMEOUT_MS}`);
+    expect(message).toContain(`"timeoutMs":${databaseCliTimeout}`);
     expect(message).toContain(`"errorTag":"${tag}"`);
     for (const canary of [outputCanary, argsCanary, envCanary, "UnlistedCredentialCanary"]) {
       expect(message).not.toContain(canary);

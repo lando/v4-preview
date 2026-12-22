@@ -7,7 +7,7 @@ import { RedactionService } from "@lando/redaction/service";
 import { SqlCommandFailedError } from "@lando/sdk/errors";
 import type { Environment } from "@lando/sdk/schema";
 import { type ExecChunk, StreamFrameSink } from "@lando/sdk/services";
-import { Effect, Option, type Stream } from "effect";
+import { type Duration, Effect, Option, type Stream } from "effect";
 import { type SqlCredentialSecrets, resolveSqlEnvironment } from "./environment.ts";
 
 export const sqlCommandFailure = (
@@ -41,6 +41,10 @@ export const checkedSqlExecution = Effect.fnUntraced(function* <E, R>(
     readonly stdout?: "discard";
     /** The database client's work is the user's to watch: stream its stderr to a live sink. */
     readonly live?: true;
+    /** Largest stdout to accept, for a query whose answer outgrows the default. */
+    readonly stdoutLimit?: number;
+    /** Give up when the command has not finished by then. */
+    readonly deadline?: Duration.Input;
   },
 ) {
   // Resolution triggers credential registration before reading the secret tiers.
@@ -54,12 +58,19 @@ export const checkedSqlExecution = Effect.fnUntraced(function* <E, R>(
     yield* redaction.value.registerValues(secrets.wholeToken, { match: "whole-token" });
   }
   const sink = context.live === true ? yield* Effect.serviceOption(StreamFrameSink) : Option.none();
-  return yield* captureCommandOutput(execution, {
-    stdoutLimit: CONTROL_STDOUT_LIMIT,
+  const captured = captureCommandOutput(execution, {
+    stdoutLimit: context.stdoutLimit ?? CONTROL_STDOUT_LIMIT,
     stdout: context.stdout === "discard" ? "discard" : "forward",
     ...(Option.isSome(sink) ? { live: { sink: sink.value, service: context.service } } : {}),
     // Failure-tail tokens are substring-only.
     authoritativeTokens: secrets.substring,
     failure: (evidence) => sqlCommandFailure(context.service, context.command, evidence),
   });
+  if (context.deadline === undefined) return yield* captured;
+  return yield* captured.pipe(
+    Effect.timeoutOrElse({
+      duration: context.deadline,
+      orElse: () => Effect.fail(sqlCommandFailure(context.service, context.command, { reason: "timeout" })),
+    }),
+  );
 });

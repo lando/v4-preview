@@ -93,7 +93,7 @@ export const runtimeStorageSections = (report: AppsGcReport) => {
     ...(report.runtimeStorage.length === 0
       ? []
       : [
-          uiSection("private runtime storage", [
+          uiSection("Private runtime storage", [
             uiRows(
               report.runtimeStorage.filter(reportableRuntimeStorage).map((row) => {
                 const detail = runtimeStorageDetail(row);
@@ -112,7 +112,7 @@ export const runtimeStorageSections = (report: AppsGcReport) => {
     ...(report.runtimeStorageOutcomes.length === 0
       ? []
       : [
-          uiSection("private runtime storage results", [
+          uiSection("Private runtime storage results", [
             uiRows(
               report.runtimeStorageOutcomes.map((row) => {
                 const removed = row.outcomes.filter((outcome) => outcome.outcome === "removed").length;
@@ -135,7 +135,7 @@ export const runtimeStorageSections = (report: AppsGcReport) => {
     ...(scans.length === 0
       ? []
       : [
-          uiSection("runtime storage scans", [
+          uiSection("Runtime storage scans", [
             uiRows(
               scans.map((scan) => ({
                 label: scan.provider,

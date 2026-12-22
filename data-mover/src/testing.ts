@@ -1,4 +1,4 @@
-import { SnapshotNotFoundError } from "@lando/sdk/errors";
+import { DataTransferError, SnapshotNotFoundError } from "@lando/sdk/errors";
 import {
   AbsolutePath,
   type AppIdentity,
@@ -7,7 +7,9 @@ import {
   planAppIdentity,
 } from "@lando/sdk/schema";
 import { DataMover, type DataMoverShape } from "@lando/sdk/services";
+import { collectVerifiedStream, mapVerifiedStreamFailures } from "@lando/sdk/verified-stream";
 import { Effect, Stream } from "effect";
+import { singleDelivery } from "./single-delivery.ts";
 
 export interface TestDataMoverHandle {
   readonly service: DataMoverShape;
@@ -29,6 +31,26 @@ export const makeTestDataMover = (
         transfers.push(spec);
         return { accelerated: false, sizeBytes: 0 };
       }),
+    prepareServiceTransfer: ({ body, ...spec }) =>
+      collectVerifiedStream({ body }).pipe(
+        mapVerifiedStreamFailures(
+          (error) =>
+            new DataTransferError({
+              message: error.message,
+              operation: "stage",
+              cause: error,
+              remediation: error.remediation,
+            }),
+        ),
+        Effect.flatMap(({ sizeBytes, sha256 }) =>
+          singleDelivery(
+            Effect.sync(() => {
+              transfers.push(spec);
+              return { accelerated: true, sizeBytes, digest: sha256 };
+            }),
+          ).pipe(Effect.map((deliver) => ({ sizeBytes, digest: sha256, deliver }))),
+        ),
+      ),
     transferWithProgress: (spec) =>
       Stream.suspend(() => {
         streams.push(spec);

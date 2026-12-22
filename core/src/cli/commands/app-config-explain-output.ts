@@ -14,6 +14,7 @@ import {
 } from "@lando/sdk/ui";
 import { Schema } from "effect";
 import { type RenderContext, renderUiResult } from "../renderer-boundary";
+import { countLabel } from "./panel-counts";
 
 /**
  * Why semantic comparison against generated authoring data is unavailable.
@@ -157,11 +158,15 @@ export const renderAppConfigExplainResult = (result: AppConfigExplainResult, ctx
   const blocks: UiBlock[] = [uiKv(kv)];
   if (result.bounds._tag === "truncated") {
     const omitted = result.bounds.omitted;
+    const counts = [];
+    if (omitted.services) counts.push(countLabel(omitted.services, "service"));
+    if (omitted.options) counts.push(countLabel(omitted.options, "option"));
+    if (omitted.references) counts.push(countLabel(omitted.references, "reference"));
+    if (omitted.takenOver) counts.push(countLabel(omitted.takenOver, "taken-over site"));
     blocks.push(
-      uiText(
-        `Report truncated: ${omitted.services} services, ${omitted.options} options, ${omitted.references} references, ${omitted.takenOver} taken-over sites omitted.`,
-        { tone: "warn" },
-      ),
+      uiText(counts.length === 0 ? "Report truncated." : `Report truncated: ${counts.join(", ")} omitted.`, {
+        tone: "warn",
+      }),
     );
   }
   const sections: UiSection[] = [];
@@ -179,12 +184,8 @@ export const renderAppConfigExplainResult = (result: AppConfigExplainResult, ctx
     const fields: UiField[] = [];
     if (option.default !== undefined) fields.push({ label: "default", value: formatValue(option.default) });
     if (option.status !== undefined) fields.push({ label: "status", value: option.status });
-    if (option.references.length === 0) {
-      fields.push({ label: "references", value: "none" });
-    } else {
-      for (const reference of option.references) {
-        fields.push({ label: "reference", value: `${reference.path} = ${reference.expression}` });
-      }
+    for (const reference of option.references) {
+      fields.push({ label: "reference", value: `${reference.path} = ${reference.expression}` });
     }
     for (const site of option.takenOver) {
       fields.push({
@@ -205,11 +206,6 @@ export const renderAppConfigExplainResult = (result: AppConfigExplainResult, ctx
     uiDocument({
       title: "Config explain",
       tone: result.comparison.status === "matched" ? "ok" : "warn",
-      ...(result.recipe === undefined
-        ? {}
-        : {
-            subtitle: `${result.recipe.id}${result.recipe.version === undefined ? "" : ` ${result.recipe.version}`}`,
-          }),
       blocks,
       sections,
     }),

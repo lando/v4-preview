@@ -1,5 +1,14 @@
 import { afterEach, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { sqliteHelperImage } from "@lando/container-runtime/data-plane";
@@ -14,6 +23,7 @@ import {
 import { AbsolutePath, ServiceName, type ServicePlan } from "@lando/sdk/schema";
 import type { EphemeralRunSpec } from "@lando/sdk/services";
 import { makeServicePlanFixture } from "@lando/sdk/test";
+import { PrivateFileAccessError } from "@lando/state-store/private-file-access";
 import { Cause, Effect, Exit, Option } from "effect";
 import {
   prepareSqliteHelper,
@@ -108,6 +118,30 @@ test("borrows the inspected accelerated app mounts and binds only private scratc
   expect(statSync(join(helper.scratchHost, "..")).mode & 0o777).toBe(0o700);
   expect(statSync(join(helper.scratchHost, "../..")).mode & 0o777).toBe(0o700);
   await Effect.runPromise(removeSqliteHelperScratch(helper.scratchHost));
+});
+
+test.each([
+  [Object.assign(new Error("secret"), { code: "EROFS" }), "read-only"],
+  [new PrivateFileAccessError("/secret"), "not-private"],
+] as const)("scratch that cannot be made private is a staging failure (%#)", async (failure, reason) => {
+  const f = setup();
+  const enforce = async (path: string) => {
+    if (path !== join(f.root, "sqlite-helper")) throw failure;
+  };
+  const error = await Effect.runPromise(
+    prepareSqliteHelper(
+      { ...f.deps, privateFileAccess: { enforce, verify: async () => undefined } },
+      f.service,
+      f.target,
+    ).pipe(Effect.flip),
+  );
+  expect(error).toMatchObject({
+    _tag: "DataTransferError",
+    operation: "stage",
+    cause: { _tag: "FileIoError", operation: "stage", reason },
+  });
+  expect(JSON.stringify(error)).not.toContain("secret");
+  expect(readdirSync(join(f.root, "sqlite-helper"))).toEqual([]);
 });
 
 test("creates a new database inside the service container's user namespace", async () => {

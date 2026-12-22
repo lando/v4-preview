@@ -17,7 +17,7 @@ export const spec = {
     compression: {
       type: "string",
       options: ["gzip", "zstd", "none"],
-      default: "gzip",
+      default: "zstd",
       description: "Snapshot compression format.",
     },
   },

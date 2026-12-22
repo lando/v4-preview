@@ -14,9 +14,12 @@ import { type RenderContext, renderUiResult } from "../renderer-boundary";
 import type { DoctorCheck, DoctorReport, DoctorSolution } from "./doctor-contract";
 import { DOCTOR_SECTION_IDS, DOCTOR_SELF_CHECK_NAME } from "./doctor-contract";
 import { capabilitiesSection, providerHeader, skippedSection } from "./doctor-render-metadata";
+import { countLabel } from "./panel-counts";
 
 export interface DoctorRenderOptions {
   readonly all?: boolean | undefined;
+  /** A status or page view expands the checks but does not request every selection input. */
+  readonly allSelectionInputs?: boolean;
   /** CLI arguments that reproduce the run's selection, repeated in the paging continuation. */
   readonly selection?: ReadonlyArray<string> | undefined;
 }
@@ -176,16 +179,17 @@ const doctorNextSteps = (
   return [...commands];
 };
 
-const countsFooter = (report: DoctorReport, options: DoctorRenderOptions): string => {
+const countsFooter = (report: DoctorReport, options: DoctorRenderOptions, plain = false): string => {
   const { summary } = report;
+  const checks = plain ? `${summary.checks} checks` : countLabel(summary.checks, "check");
   const totals =
     summary.failed === 0 && summary.warned === 0
-      ? `${summary.checks} checks passed`
-      : summary.warned === 0
-        ? `${summary.checks} checks · ${summary.failed} failed`
-        : `${summary.checks} checks · ${summary.failed} failed · ${summary.warned} ${
-            summary.warned === 1 ? "warning" : "warnings"
-          }`;
+      ? `${checks} passed`
+      : [
+          checks,
+          ...(plain || summary.failed > 0 ? [`${summary.failed} failed`] : []),
+          ...(summary.warned > 0 ? [countLabel(summary.warned, "warning")] : []),
+        ].join(" · ");
   return options.all === true || summary.passed === 0
     ? totals
     : `${totals} · lando doctor --all lists every check`;
@@ -219,7 +223,8 @@ export const buildDoctorReportSummary = (
     if (capabilities !== undefined) sections.push(capabilities);
   }
   const tone = doctorTone(report);
-  const header = [`version: ${report.version}`, ...providerHeader(report)];
+  const showInputs = options.allSelectionInputs ?? options.all;
+  const header = [`Lando ${report.version}`, ...providerHeader(report, showInputs ? "all" : "summary")];
   const steps = [...doctorNextSteps(report.checks, options)];
   if (report.page?.next !== undefined) {
     const args = [
@@ -238,7 +243,7 @@ export const buildDoctorReportSummary = (
     subtitle: header.join(" · "),
     sections,
     ...(steps.length === 0 ? {} : { nextSteps: steps }),
-    footer: countsFooter(report, options),
+    ...(report.summary.checks === 0 ? {} : { footer: countsFooter(report, options) }),
   };
 };
 
@@ -252,13 +257,13 @@ export const renderDoctorReport = (
     document,
     ctx,
     () => {
-      const lines = [`version: ${report.version}`, ...providerHeader(report)];
+      const lines = [`version: ${report.version}`, ...providerHeader(report, "plain")];
       for (const section of document.sections ?? []) {
         lines.push(`${section.title}:`);
         for (const block of section.blocks) {
           if (block._tag === "rows") {
             for (const row of block.rows) {
-              lines.push(`${row.label}: ${row.value ?? ""}`);
+              lines.push(`${row.label}: ${row.tone === "skipped" ? "SKIPPED" : (row.value ?? "")}`);
               for (const field of row.fields ?? []) lines.push(`${field.label}: ${field.value}`);
               if (row.remedy !== undefined) lines.push(row.remedy);
             }
@@ -268,7 +273,7 @@ export const renderDoctorReport = (
         }
       }
       if (document.nextSteps !== undefined) lines.push("next steps:", ...document.nextSteps);
-      if (document.footer !== undefined) lines.push(document.footer);
+      lines.push(countsFooter(report, options, true));
       return lines.join("\n");
     },
     { leadingNewline: true },

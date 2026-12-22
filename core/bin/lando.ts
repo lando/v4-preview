@@ -205,18 +205,20 @@ const main = async (): Promise<void> => {
       landoControlRole(argv[0] ?? "") === "help" &&
       !appAliasContext
     ) {
-      const { renderColdRootHelp } = await import("../src/cli/cold-help");
+      const { rootHelpPage } = await import("../src/cli/cold-help");
+      const { renderHelpPage } = await import("../src/cli/help-page");
       const { helpColorMode, shouldStyleHelp } = await import("../src/cli/help-style");
-      const style = shouldStyleHelp({
-        isTTY: process.stdout.isTTY === true,
+      const isTTY = process.stdout.isTTY === true;
+      const styled = shouldStyleHelp({
+        isTTY,
         colorMode: helpColorMode(capturedEnv, configGlobals?.color),
         rendererMode: undefined,
       });
       await writeLine(
         "stdout",
-        renderColdRootHelp(undefined, {
-          style,
-          ...(globalAliases === undefined ? {} : { aliasPolicy: globalAliases }),
+        renderHelpPage(rootHelpPage(globalAliases === undefined ? {} : { aliasPolicy: globalAliases }), {
+          styled,
+          width: isTTY ? process.stdout.columns : undefined,
         }),
       );
       return;

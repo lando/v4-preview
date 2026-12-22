@@ -121,3 +121,21 @@ export const observedStopSignalName = (text: string): string | undefined => {
   const number = signalNumber(text);
   return number === undefined ? undefined : canonical(number).name;
 };
+
+/**
+ * Whether an exited command failed rather than finished or was stopped. A stop sends the container's
+ * own stop signal (SIGTERM when it configures none, and from a host shutting down), then SIGKILL
+ * once the grace period ends; a command one of those ends exits with 128 plus its number. An
+ * out-of-memory kill is a SIGKILL nobody asked for, so the engine's flag decides that code. It decides
+ * no other: the engine also sets it when a child process ran out of memory and the command lived on.
+ */
+export const exitedByFailure = (run: {
+  readonly exitCode?: number | undefined;
+  readonly oomKilled?: boolean | undefined;
+  readonly stopSignal?: string | undefined;
+}): boolean => {
+  if (run.exitCode === undefined || run.exitCode === 0) return false;
+  const signal = run.exitCode - 128;
+  if (signal === signalNumber("SIGKILL")) return run.oomKilled === true;
+  return signal !== signalNumber("SIGTERM") && signal !== signalNumber(run.stopSignal ?? "");
+};

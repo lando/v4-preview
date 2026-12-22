@@ -5,7 +5,7 @@ import { Effect } from "effect";
 
 import type { BoundDbCommandInput } from "./command-paths.ts";
 import type { SqlCommandDeps } from "./command-types.ts";
-import { ensureDumpFile, prepareImportDump } from "./dump-file.ts";
+import { ensureDumpFile, prepareDumpFile } from "./dump-file.ts";
 import { ensureExportDestination } from "./export-destination.ts";
 import { confirmOrFail, publishTree } from "./progress.ts";
 import { DEFAULT_SNAPSHOT_KEEP_LATEST } from "./snapshot-retention.ts";
@@ -141,12 +141,10 @@ export const prepareSqliteCommand = Effect.fn("Sql.prepareSqliteCommand")(functi
   const progress = yield* publishTree(deps.publish, `db:${input.action}`, steps);
   const dump =
     input.action === "import"
-      ? yield* prepareImportDump({
+      ? yield* prepareDumpFile({
           file: input.dump.path,
-          appRoot: deps.plan.root,
           stagingDir: deps.stagingDir,
           privateFileAccess: deps.privateFileAccess,
-          completeness: undefined,
           ...(input.dump.stdio?._tag === "stdin" ? { stdin: input.dump.stdio.stream } : {}),
         })
       : undefined;

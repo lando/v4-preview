@@ -109,7 +109,7 @@ test("missing answers are readiness and false defaults remain typed", async () =
     }),
   );
   // Then
-  expect(missing).toEqual({ status: "requires-input", missing: ["required"] });
+  expect(missing).toEqual({ status: "requires-input", missing: ["required"], conflicts: [] });
   expect(ready).toMatchObject({ status: "ready", answers: { enabled: false, required: "answer" } });
   expect(await readdir(f.root)).toEqual(["source"]);
 });

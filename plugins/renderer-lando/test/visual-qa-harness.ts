@@ -302,7 +302,7 @@ export const SUMMARY_FIXTURES: ReadonlyArray<SummaryFixture> = [
       tone: "warn",
       subtitle: "dry-run · keep-data",
       sections: [
-        uiSection("toolchain", [
+        uiSection("Toolchain", [
           uiRows([
             {
               label: "managed provider runtime",
@@ -315,7 +315,7 @@ export const SUMMARY_FIXTURES: ReadonlyArray<SummaryFixture> = [
             { label: "installed binary", tone: "ok", value: "owned by Lando" },
           ]),
         ]),
-        uiSection("data", [
+        uiSection("Data", [
           uiRows([
             { label: "user data roots", tone: "skipped", value: "preserved" },
             { label: "owned caches", tone: "pending", value: "rerun with --purge" },
@@ -336,14 +336,14 @@ export const SUMMARY_FIXTURES: ReadonlyArray<SummaryFixture> = [
       tone: "info",
       subtitle: "myapp · running",
       sections: [
-        uiSection("services", [
+        uiSection("Services", [
           uiRows([
             { label: "你好世界-appserver", tone: "ok", value: "running" },
             { label: "데이터베이스-primary", tone: "warn", value: "starting" },
             { label: "キャッシュ-redis", tone: "ok", value: "running" },
           ]),
         ]),
-        uiSection("urls", [
+        uiSection("URLs", [
           uiRows([
             {
               label: "appserver",
@@ -366,7 +366,7 @@ export const SUMMARY_FIXTURES: ReadonlyArray<SummaryFixture> = [
       tone: "error",
       subtitle: "provider · podman",
       sections: [
-        uiSection("steps", [
+        uiSection("Steps", [
           uiRows([
             { label: "runtime bundle", tone: "ok", value: "verified" },
             {
@@ -416,7 +416,7 @@ export const SUMMARY_FIXTURES: ReadonlyArray<SummaryFixture> = [
         uiList(["First note", { text: "Warning note", tone: "warn" }], { style: "bullet" }),
         uiText("Inspect with `lando info --format=json`.", { dim: true, codeSpans: true }),
       ],
-      sections: [uiSection("snippet", [uiCode("name: alpha\nservices:\n  web:\n    type: php")])],
+      sections: [uiSection("Snippet", [uiCode("name: alpha\nservices:\n  web:\n    type: php")])],
       nextSteps: ["lando start", "lando info"],
       footer: "gallery · 7 block kinds",
     },

@@ -23,6 +23,7 @@ import {
 import { presentConfigKeyDescription } from "../config-key-render";
 import { presentConfigWriteResult } from "../config-write-render";
 import { formatResolvedLandofileYaml } from "../config-yaml";
+import { countFooter } from "../panel-counts";
 import {
   compileGlobalConfigDocument,
   globalConfigDocument,
@@ -233,15 +234,13 @@ export const presentGlobalConfigResult = (
     const yaml = formatResolvedLandofileYaml(result.landofile);
     if (yaml.length > 0) sections.push(uiSection("Landofile", [uiCode(yaml, { language: "yaml" })]));
   }
-  const serviceCount = `${services.length} ${services.length === 1 ? "service" : "services"}`;
   return uiDocumentResult(
     uiDocument({
       title: "Global config",
       tone: "info",
-      subtitle: `${result.app} · ${sourceLabel}`,
       blocks: [uiKv(kv)],
       ...(sections.length === 0 ? {} : { sections }),
-      footer: `${serviceCount} · ${sourceLabel}`,
+      ...countFooter(services.length, "service"),
     }),
     () =>
       [

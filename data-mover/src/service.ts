@@ -25,8 +25,6 @@ import {
   errnoCode,
 } from "@lando/sdk/errors";
 import {
-  DataTransferProgressEvent,
-  type LandoEvent,
   PostDataTransferEvent,
   PostVolumeSnapshotEvent,
   PreDataTransferEvent,
@@ -37,7 +35,6 @@ import {
   type AppId,
   type AppPlanBase,
   type DataEndpoint,
-  type DataTransferProgress,
   type DataTransferResult,
   type DataTransferSpec,
   ProviderId,
@@ -92,7 +89,14 @@ import { hostSourceIsDirectory, transferHostTree } from "./host-tree-copy.ts";
 import { HostTreeCopyGuard } from "./host-tree-copy-guard.ts";
 import { legacySnapshotReferences, orphanedSnapshotMethods } from "./orphaned-snapshots.ts";
 import { providerFailure } from "./provider-failure.ts";
-import { checkedServiceCommand, serviceCommandStdout } from "./service-command-redaction.ts";
+import { serviceCommandStdout } from "./service-command-redaction.ts";
+import {
+  deliverStagedToService,
+  prepareServiceTransfer,
+  providerCommandSpec,
+  requireServiceDelivery,
+  stageForService,
+} from "./service-delivery.ts";
 import {
   type SnapshotPersistence,
   findSnapshotInfo,
@@ -111,14 +115,17 @@ import { snapshotArchivePath, stateFailure } from "./snapshot-paths.ts";
 import { removeCatalogSnapshot } from "./snapshot-removal.ts";
 import { requireSnapshotSeedTarget } from "./snapshot-seed.ts";
 import { stageVerifiedStream } from "./staged-stream.ts";
-import { endpointName, hostReadError, mapVerifiedError } from "./transfer-errors.ts";
+import { endpointName, failUnsupported, hostReadError, mapVerifiedError } from "./transfer-errors.ts";
+import {
+  type DataMoverEvents,
+  appFromEndpoint,
+  failureDetail,
+  publishTransferred,
+  serviceFromEndpoint,
+  withTransferEvents,
+} from "./transfer-events.ts";
 import { sharedVolumeInitialization } from "./volume-initialization.ts";
 import { withVolumeTransaction, withVolumeTransactions } from "./volume-transaction.ts";
-
-interface DataMoverEvents {
-  readonly redactText: (text: string) => string;
-  readonly publish: (event: LandoEvent) => Effect.Effect<void>;
-}
 
 type DataMoverTransferError =
   | ArchiveFormatError
@@ -129,20 +136,6 @@ type DataMoverTransferError =
 
 const absolutePath = (path: string) => Schema.decodeUnknownSync(AbsolutePath)(path);
 const providerId = (id: string) => Schema.decodeUnknownSync(ProviderId)(id);
-
-const appFromEndpoint = (endpoint: DataEndpoint) => {
-  switch (endpoint._tag) {
-    case "volume":
-    case "servicePath":
-    case "serviceCmd":
-      return endpoint.app;
-    default:
-      return undefined;
-  }
-};
-
-const serviceFromEndpoint = (endpoint: DataEndpoint) =>
-  endpoint._tag === "servicePath" || endpoint._tag === "serviceCmd" ? endpoint.service : undefined;
 
 const makeEvents = (
   eventService: Option.Option<Context.Service.Shape<typeof EventService>>,
@@ -158,18 +151,6 @@ const makeEvents = (
     : Effect.succeed(createStandaloneRedactor("secrets", options));
   return redactor.pipe(Effect.map((redactor) => ({ redactText: redactor.redactString, publish })));
 };
-
-const unsupported = (from: DataEndpoint, to: DataEndpoint, reason: string): DataEndpointUnsupportedError =>
-  new DataEndpointUnsupportedError({
-    message: `Data transfer from ${from._tag} to ${to._tag} is not supported: ${reason}.`,
-    fromEndpoint: endpointName(from),
-    toEndpoint: endpointName(to),
-    remediation:
-      "Use a provider with the matching data-plane capability or choose a different endpoint pair.",
-  });
-
-const failUnsupported = (from: DataEndpoint, to: DataEndpoint, reason: string) =>
-  Effect.fail(unsupported(from, to, reason));
 
 const octal = (value: number, width: number): string => {
   const text = value.toString(8);
@@ -324,14 +305,6 @@ const unarchivePayloadWithCap = (
 };
 
 export const __testOnlyUnarchivePayloadWithCap = unarchivePayloadWithCap;
-
-const providerCommandSpec = (
-  command: string | ReadonlyArray<string>,
-  env: Readonly<Record<string, string>> | undefined,
-): { readonly command: ReadonlyArray<string>; readonly env?: Readonly<Record<string, string>> } => ({
-  command: typeof command === "string" ? ["sh", "-c", command] : command,
-  ...(env === undefined ? {} : { env }),
-});
 
 const realpathNearestExisting = async (path: string): Promise<string> => {
   const found = await findRealpathAncestor(path, (candidate) =>
@@ -862,37 +835,12 @@ const writeStreamToEndpoint = Effect.fnUntraced(function* (
         digest: staged.verified.sha256,
       };
     }
-    case "servicePath": {
+    case "servicePath":
+    case "serviceCmd": {
       const provider = yield* selectedProvider;
-      if (provider.capabilities.serviceFileCopy !== "native")
-        return yield* failUnsupported(spec.from, target, "native service file copy is unavailable");
-      {
-        const staged = yield* stageVerifiedStream({
-          body,
-          ...staging,
-          prefix: "service",
-          ...(spec.expectedDigest === undefined ? {} : { expectedSha256: spec.expectedDigest }),
-        }).pipe(
-          mapFailures((error) =>
-            error instanceof VerifiedStreamError ? mapVerifiedError(error, spec) : error,
-          ),
-        );
-        yield* provider
-          .copyToService(
-            { app: target.app, service: target.service },
-            {
-              sourcePath: absolutePath(staged.path),
-              targetPath: target.path,
-              ...(spec.overwrite === undefined ? {} : { overwrite: spec.overwrite }),
-            },
-          )
-          .pipe(mapFailures((cause) => providerFailure("copyToService", cause)));
-        return {
-          accelerated: true,
-          sizeBytes: staged.verified.sizeBytes,
-          digest: staged.verified.sha256,
-        };
-      }
+      yield* requireServiceDelivery(provider, spec.from, target);
+      const staged = yield* stageForService({ ...staging, body, spec: { ...spec, to: target } });
+      return yield* deliverStagedToService({ provider, target, staged, overwrite: spec.overwrite });
     }
     case "volume": {
       const provider = yield* selectedProvider;
@@ -975,30 +923,6 @@ const writeStreamToEndpoint = Effect.fnUntraced(function* (
         };
       }
     }
-    case "serviceCmd": {
-      const provider = yield* selectedProvider;
-      const staged = yield* stageVerifiedStream({
-        body,
-        ...staging,
-        prefix: "command",
-        ...(spec.expectedDigest === undefined ? {} : { expectedSha256: spec.expectedDigest }),
-      }).pipe(
-        mapFailures((error) =>
-          error instanceof VerifiedStreamError ? mapVerifiedError(error, spec) : error,
-        ),
-      );
-      const stdinStream = yield* Stream.toAsyncIterableEffect(byteStreamFromHost(staged.path));
-      const command = { ...providerCommandSpec(target.command, target.env), stdinStream };
-      yield* checkedServiceCommand(
-        provider.execStream({ app: target.app, service: target.service }, command),
-        target,
-      );
-      return {
-        accelerated: true,
-        sizeBytes: staged.verified.sizeBytes,
-        digest: staged.verified.sha256,
-      };
-    }
     case "stream":
       return yield* failUnsupported(
         spec.from,
@@ -1007,14 +931,6 @@ const writeStreamToEndpoint = Effect.fnUntraced(function* (
       );
   }
 });
-
-const failureDetail = (cause: Cause.Cause<unknown>): string => {
-  const failure = Option.getOrUndefined(Cause.findErrorOption(cause));
-  if (typeof failure === "object" && failure !== null && "_tag" in failure)
-    return String((failure as { _tag: string })._tag);
-  if (Cause.hasInterrupts(cause)) return "interrupted";
-  return "error";
-};
 
 export const makeDataMoverService = (
   selectedProvider: DataProvider,
@@ -1026,19 +942,8 @@ export const makeDataMoverService = (
       sharedVolumeInitialization(persistence.stateStore, identity),
     ),
     transfer: Effect.fn("DataMover.transfer")(function* (spec) {
-      const startedAt = yield* Clock.currentTimeMillis;
       const fromEndpoint = events.redactText(endpointName(spec.from));
       const toEndpoint = events.redactText(endpointName(spec.to));
-      const app = appFromEndpoint(spec.from) ?? appFromEndpoint(spec.to);
-      const service = serviceFromEndpoint(spec.from) ?? serviceFromEndpoint(spec.to);
-      const pre = PreDataTransferEvent.make({
-        eventName: "pre-data-transfer",
-        fromEndpoint,
-        toEndpoint,
-        ...(app === undefined ? {} : { app }),
-        ...(service === undefined ? {} : { service }),
-        timestamp: yield* DateTime.now,
-      });
 
       const run = Effect.gen(function* () {
         if (
@@ -1083,21 +988,7 @@ export const makeDataMoverService = (
           privateFileAccess: persistence.privateFileAccess,
         });
         const adjusted = nativeServiceCopy ? { ...result, accelerated: true } : result;
-        const progress: DataTransferProgress = {
-          phase: "completed",
-          transferredBytes: adjusted.sizeBytes ?? 0,
-          ...(adjusted.digest === undefined ? {} : { digest: adjusted.digest }),
-        };
-        yield* events.publish(
-          DataTransferProgressEvent.make({
-            eventName: "data-transfer-progress",
-            fromEndpoint,
-            toEndpoint,
-            transferredBytes: progress.transferredBytes,
-            ...(progress.digest === undefined ? {} : { digest: progress.digest }),
-            timestamp: yield* DateTime.now,
-          }),
-        );
+        yield* publishTransferred(events, spec, adjusted);
         return adjusted;
       });
 
@@ -1113,43 +1004,18 @@ export const makeDataMoverService = (
             ),
           )
         : run;
-      return yield* events.publish(pre).pipe(
-        Effect.andThen(lockedRun),
-        Effect.tap(
-          Effect.fnUntraced(function* (result) {
-            yield* events.publish(
-              PostDataTransferEvent.make({
-                eventName: "post-data-transfer",
-                fromEndpoint,
-                toEndpoint,
-                outcome: "success",
-                accelerated: result.accelerated,
-                ...(result.sizeBytes === undefined ? {} : { sizeBytes: result.sizeBytes }),
-                ...(result.digest === undefined ? {} : { digest: result.digest }),
-                durationMs: (yield* Clock.currentTimeMillis) - startedAt,
-                timestamp: yield* DateTime.now,
-              }),
-            );
-          }),
-        ),
-        Effect.tapCause(
-          Effect.fnUntraced(function* (cause) {
-            yield* events.publish(
-              PostDataTransferEvent.make({
-                eventName: "post-data-transfer",
-                fromEndpoint,
-                toEndpoint,
-                outcome: "failure",
-                accelerated: false,
-                failureDetail: events.redactText(failureDetail(cause)),
-                durationMs: (yield* Clock.currentTimeMillis) - startedAt,
-                timestamp: yield* DateTime.now,
-              }),
-            );
-          }),
-        ),
-      );
+      return yield* withTransferEvents(events, spec, lockedRun);
     }),
+    prepareServiceTransfer: (input) =>
+      prepareServiceTransfer(
+        {
+          selectedProvider,
+          events,
+          transferStagingDir: persistence.paths.transferStagingDir,
+          privateFileAccess: persistence.privateFileAccess,
+        },
+        input,
+      ),
     transferWithProgress: (spec) =>
       Stream.concat(
         Stream.make({ phase: "started" as const, transferredBytes: 0 }),
@@ -1268,6 +1134,10 @@ export const makeDataMoverService = (
           }),
         );
       }
+      const useNative =
+        opts?.volumeSnapshot === "native" ||
+        (opts?.volumeSnapshot !== "copy" && provider.capabilities.volumeSnapshot === "native");
+      const format = opts?.format ?? "tar.zst";
       const volumeLock = yield* volumeLockRequestFor(provider, store);
       const snapshotId = randomUUID();
       let rollbackNative: VolumeSnapshotRef | undefined;
@@ -1290,7 +1160,7 @@ export const makeDataMoverService = (
             PreVolumeSnapshotEvent.make({
               eventName: "pre-volume-snapshot",
               volume: store,
-              ...(opts?.format === undefined ? {} : { format: opts.format }),
+              ...(useNative ? {} : { format }),
               timestamp: yield* DateTime.now,
             }),
           );
@@ -1316,10 +1186,6 @@ export const makeDataMoverService = (
               }),
             );
           }
-          const useNative =
-            opts?.volumeSnapshot === "native" ||
-            (opts?.volumeSnapshot !== "copy" && provider.capabilities.volumeSnapshot === "native");
-          const format = opts?.format ?? "tar";
           const archivePath = yield* snapshotArchivePath(persistence.paths, {
             owner,
             store,
@@ -1814,6 +1680,7 @@ export const layerWithPrivateFileAccess: Layer.Layer<
       return DataMover.of({
         transfer: (spec) =>
           service(appFromEndpoint(spec.from) === undefined ? spec.to : spec.from).transfer(spec),
+        prepareServiceTransfer: (input) => service(input.to).prepareServiceTransfer(input),
         volumeInitialization: Effect.fn("DataMover.volumeInitialization")((identity) =>
           sharedVolumeInitialization(stateStore, identity),
         ),

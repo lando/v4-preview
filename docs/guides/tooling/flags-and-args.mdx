@@ -43,6 +43,8 @@ The help page lists the declared input and ends with one sentence that says what
 ```
 Greet a target environment
 
+lando greet runs app:greet (this app's tooling task).
+
 USAGE
   lando greet [flags] <TARGET>
 
@@ -50,14 +52,16 @@ ALIASES
   app:greet
 
 FLAGS
-  --name=<value>, -n Who to greet [default: world]
-  --loud[=true|false] Shout the greeting
+  --name, -n <value>  Who to greet [default: world]
+  --loud              Shout the greeting
 
 ARGUMENTS
-  target Environment to greet (dev, prod) [required]
+  target  Environment to greet (dev, prod) [required]
 
 Runs `echo` on the host.
 ```
+
+A value flag accepts `--name team` or `--name=team`. A boolean flag shows as `--loud`, or as `--loud[=true|false]` when it defaults to true or is required, because then you may need to pass `--loud=false`. On a terminal, long descriptions wrap to its width. In a pipe or a file, each flag stays on one line so you can search it.
 
 The program name appears only when the task is a single step whose command is one simple program: the first item of an argv list, or the first word of shell text after any leading `NAME=value` assignments, as long as nothing in the text could start a second command (an unquoted operator such as `&&` or `|`, `$(...)`, backticks, or a line break). Quoted arguments are fine, so `echo "version {{ vars.VERSION }}"` still reports `echo`. Otherwise the sentence describes the shape instead: `Runs a command on the host.`, `Runs a command in the service named by --service.`, `Runs 2 commands in web and on the host.`, or `Runs .lando/scripts/deploy.bun.sh on the host.` for a script. `lando help greet --format=json` carries the same data as `result.target.runs`: `{ "kind": "commands", "steps": 1, "targets": [{ "kind": "service", "name": "web" }], "program": "echo" }`, where a target is a named `service`, `host`, `flag` (with the flag name), `primary`, or `dynamic`, and a script reports `{ "kind": "script", "path": ".lando/scripts/deploy.bun.sh" }`. Help never runs the task, and it redacts this data like the rest of the page.
 
@@ -805,8 +809,8 @@ expect(JSON.parse(lastRun.stdout).result.value).toEqual([":node-install-run", "s
       <Run command="lando start" />
     </Step>
     <Step name="greet-help">
-      <Verify command="lando greet --help" expect={{ stdout: { regex: "--name" } }} />
-      <Verify command="lando greet --help" expect={{ stdout: { regex: "target" } }} />
+      <Verify command="lando greet --help" expect={{ stdout: { regex: "\\n  lando greet \\[flags\\] <TARGET>\\n[\\s\\S]*\\n  --name, -n <value>  Who to greet \\[default: world\\]\\n  --loud              Shout the greeting\\n" } }} />
+      <Verify command="lando greet --help" expect={{ stdout: { regex: "\\n  target  Environment to greet \\(dev, prod\\) \\[required\\]\\n" } }} />
       <Verify command="lando greet --help" expect={{ stdout: { regex: "Runs `echo` on the host\\." } }} />
       <Verify command="lando deploy --help" expect={{ stdout: { regex: "Runs `echo` in the service named by --service\\." } }} />
       <Verify command="lando help greet --format=json" expect={{ stdout: { regex: "\"runs\":\\s*\\{\"kind\":\"commands\",\"steps\":1,\"targets\":\\[\\{\"kind\":\"host\"\\}\\],\"program\":\"echo\"\\}" } }} />

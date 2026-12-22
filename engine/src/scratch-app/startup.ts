@@ -44,6 +44,13 @@ export const applyScratchStartup = Effect.fn("ScratchApp.applyStartup")(function
   },
 ) {
   const { id, plan } = request;
+  const startFailure = (fallback: string) => (cause: { readonly _tag: string }) =>
+    new ScratchAppError({
+      operation: "start",
+      message: `Unable to start scratch app ${id}.`,
+      cause,
+      remediation: causeRemediation(cause) ?? fallback,
+    });
   const preparedOverlays = request.preparedOverlays ?? (yield* prepareDebuggerOverlay(plan));
   const runtimePlan = projectDebuggerOverlay(plan, preparedOverlays);
   if (request.admitRuntimePlan !== undefined) yield* request.admitRuntimePlan(runtimePlan);
@@ -78,17 +85,7 @@ export const applyScratchStartup = Effect.fn("ScratchApp.applyStartup")(function
     }).pipe(
       Effect.provideService(EnvironmentValueResolver, services.environmentResolver),
       Effect.provideService(StateStore, services.stateStore),
-      mapFailures(
-        (cause) =>
-          new ScratchAppError({
-            operation: "start",
-            message: `Unable to start scratch app ${id}.`,
-            cause,
-            remediation:
-              causeRemediation(cause) ??
-              "Run `lando doctor`, fix the provider failure, then retry scratch start.",
-          }),
-      ),
+      mapFailures(startFailure("Run `lando doctor`, fix the provider failure, then retry scratch start.")),
     );
     yield* completeStartup({
       policy: "scratch",
@@ -107,14 +104,7 @@ export const applyScratchStartup = Effect.fn("ScratchApp.applyStartup")(function
         cause instanceof RouteUrlBindingError ||
         cause instanceof ScratchAppError
           ? cause
-          : new ScratchAppError({
-              operation: "start",
-              message: `Unable to ready scratch app ${id}.`,
-              cause,
-              remediation:
-                causeRemediation(cause) ??
-                "Wait for services to become healthy, or run `lando doctor` and retry.",
-            }),
+          : startFailure("Wait for services to become healthy, or run `lando doctor` and retry.")(cause),
       ),
     );
     return applied.credentialChanges;

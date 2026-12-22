@@ -39,15 +39,22 @@ export const unnamedInfoLeftovers = (plan: AppPlanBase, provider: RuntimeProvide
 /** What a container's own inspection reports about its run; a fact it does not report is omitted. */
 export const containerRunFacts = ({
   stop,
+  exitCode,
+  oomKilled,
   restartCount,
   lastStartedAt,
-}: ServiceRuntimeInfo): Pick<InfoAppService, "stop" | "restartCount" | "startedAt"> => {
+}: ServiceRuntimeInfo): Pick<
+  InfoAppService,
+  "stop" | "exitCode" | "oomKilled" | "restartCount" | "startedAt"
+> => {
   const startedAt =
     lastStartedAt === undefined
       ? undefined
       : Option.getOrUndefined(Option.map(DateTime.make(lastStartedAt), DateTime.formatIso));
   return {
     ...(stop === undefined ? {} : { stop }),
+    ...(exitCode === undefined ? {} : { exitCode }),
+    ...(oomKilled === undefined ? {} : { oomKilled }),
     ...(restartCount === undefined ? {} : { restartCount }),
     ...(startedAt === undefined ? {} : { startedAt }),
   };

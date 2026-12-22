@@ -111,6 +111,7 @@ for (const failBuild of [false, true]) {
               health: _health,
               healthCheckedAt: _healthCheckedAt,
               exitCode: _exitCode,
+              oomKilled: _oomKilled,
               parked: _parked,
               ...runtime
             }) => ({

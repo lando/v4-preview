@@ -166,7 +166,9 @@ const createExec = Effect.fnUntraced(function* (
   // A container that does not exist answers 404. A stopped one is refused with 409 by Docker and
   // 500 by Podman, so only its observed state tells it apart from any other refusal.
   if (response.status === 404)
-    return yield* Effect.fail(serviceNotRunning(session.ctx, session.service.name, "absent"));
+    return yield* Effect.fail(
+      serviceNotRunning(session.ctx, { plan, service: session.service.name }, { containerState: "absent" }),
+    );
   if (!isSuccessStatus(response.status)) {
     const observed = yield* observeExecTarget(
       session.api,
@@ -175,7 +177,7 @@ const createExec = Effect.fnUntraced(function* (
     switch (observed._tag) {
       case "not-running":
         return yield* Effect.fail(
-          serviceNotRunning(session.ctx, session.service.name, observed.containerState),
+          serviceNotRunning(session.ctx, { plan, service: session.service.name }, observed.container),
         );
       case "inconclusive":
         return yield* Effect.fail(

@@ -15,14 +15,15 @@ import {
 import type { DataTransferResult, SnapshotFilter, SnapshotId, SnapshotInfo } from "@lando/sdk/schema";
 import { snapshotHandle, snapshotInPruneBucket } from "@lando/sdk/schema";
 import type { SqlExec } from "./actions.ts";
-import { requireVolume, runExport, runImport, runReset } from "./actions.ts";
+import { importTarget, requireVolume, runExport, runImport, runReset } from "./actions.ts";
 import { requireAppliedSqliteTargets } from "./applied-sqlite.ts";
 import { checkedSqlExecution } from "./checked-execution.ts";
 import { parseCount, resolveDumpStdio, secretTokens, validateExportCompression } from "./command-input.ts";
 import { bindDbCommandPaths } from "./command-paths.ts";
 import type { DbCommandInput, SqlCommandDeps } from "./command-types.ts";
 import { currentAppliedDatabaseConnection, resolveSqlCreds } from "./creds.ts";
-import { ensureDumpFile, prepareImportDump } from "./dump-file.ts";
+import { ensureDumpFile, prepareServiceDump } from "./dump-file.ts";
+import { readDumpTarget, warnAboutDump } from "./dump-target.ts";
 import {
   SqlEnvironmentSession,
   protectSqlEnvironment,
@@ -281,19 +282,6 @@ export const executeDbCommand = Effect.fn("Sql.executeDbCommand")(function* (
 
     const progress = yield* publishTree(deps.publish, `db:${action}`, steps);
 
-    // The whole dump is read (stdin, decompression, completeness, digest) after confirmation and
-    // before the recovery snapshot, so a bad dump fails without touching the database.
-    const prepared = readsDump
-      ? yield* prepareImportDump({
-          file: dump.path,
-          appRoot: deps.plan.root,
-          stagingDir: deps.stagingDir,
-          privateFileAccess: deps.privateFileAccess,
-          completeness: dumpCompleteness(target.family),
-          adjuster: dumpAdjuster(target.family),
-          ...(dump.stdio?._tag === "stdin" ? { stdin: dump.stdio.stream } : {}),
-        })
-      : undefined;
     const io = {
       plan: deps.plan,
       service: target.name,
@@ -302,6 +290,23 @@ export const executeDbCommand = Effect.fn("Sql.executeDbCommand")(function* (
       env,
       secrets: protectedEnvironment.secrets,
     };
+
+    const dumpTarget =
+      readsDump && (target.family === "mysql" || target.family === "mariadb")
+        ? yield* readDumpTarget(deps.exec, { ...io, family: target.family })
+        : undefined;
+    // The whole dump is read (stdin, decompression, completeness, digest) after confirmation and
+    // before the recovery snapshot, so a bad dump fails without touching the database.
+    const prepared = readsDump
+      ? yield* prepareServiceDump(deps, {
+          file: dump.path,
+          completeness: dumpCompleteness(target.family),
+          adjuster: dumpAdjuster(target.family, dumpTarget),
+          to: yield* importTarget(io),
+          ...(dump.stdio?._tag === "stdin" ? { stdin: dump.stdio.stream } : {}),
+        })
+      : undefined;
+    if (prepared !== undefined) yield* warnAboutDump(deps.publish, target.name, prepared);
     let snapshotId: string | undefined;
     let nextStep: string | undefined;
     let restoreOutcome:
@@ -360,7 +365,7 @@ export const executeDbCommand = Effect.fn("Sql.executeDbCommand")(function* (
         transfer = yield* runPhysical({
           reason: "import",
           body: () =>
-            runImport(deps, deps.exec, { ...io, file: prepared.path, expectedDigest: prepared.digest }).pipe(
+            runImport(deps.exec, { ...io, dumpTarget, prepared: prepared.transfer }).pipe(
               Effect.provideService(SqlEnvironmentSession, session),
             ),
           resumeAfterSnapshot: true,
@@ -473,7 +478,7 @@ export const executeDbCommand = Effect.fn("Sql.executeDbCommand")(function* (
               ? { kind: "snapshot" as const, snapshot: restoreSource }
               : prepared === undefined
                 ? undefined
-                : { kind: "dump" as const, file: prepared.path, expectedDigest: prepared.digest };
+                : { kind: "dump" as const, prepared: prepared.transfer };
         if (source === undefined) return yield* Effect.die("Seed source was not prepared.");
         transfer = yield* withPhysicalVolumeLock({
           deps: recoveryDeps,
@@ -486,6 +491,7 @@ export const executeDbCommand = Effect.fn("Sql.executeDbCommand")(function* (
           body: (context) =>
             executeSeed(recoveryDeps, context, {
               ...io,
+              dumpTarget,
               store: context.volume,
               failedSeedResetTarget: deps.failedSeedResetTarget?.(target.name, context.volume.store),
               source,
