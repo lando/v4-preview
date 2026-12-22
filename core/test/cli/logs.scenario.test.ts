@@ -34,6 +34,7 @@ import {
   recordArtifactBuildResult,
 } from "@lando/engine/services/build-artifact-results";
 import { BuildOwner } from "@lando/engine/services/build-results";
+import * as LandoEventService from "@lando/engine/services/event-service";
 import * as BunFileSystem from "@lando/engine/services/file-system";
 import { outputRegisteredTestProvider } from "@lando/engine/testing/output-provider";
 import { makeLandoPaths } from "@lando/paths";
@@ -319,9 +320,11 @@ describe("lando logs", () => {
   test("bound-target logs preserve the requested follow option", async () => {
     const harness = makeLogsLayer();
     await Effect.runPromise(
-      logsAppForTarget(
-        { follow: true, services: [ServiceName.make("web")] },
-        { plan, root: plan.root, app: { kind: "user", id: plan.id, root: plan.root } },
+      Stream.runDrain(
+        logsAppForTarget(
+          { follow: true, services: [ServiceName.make("web")] },
+          { plan, root: plan.root, app: { kind: "user", id: plan.id, root: plan.root } },
+        ),
       ).pipe(Effect.provide(harness.layer)),
     );
 
@@ -531,13 +534,63 @@ describe("lando logs", () => {
       const failure = Cause.findErrorOption(exit.cause);
       expect(failure._tag).toBe("Some");
       if (failure._tag === "Some") {
-        const error = failure.value as { _tag: string; message: string };
-        expect(error._tag).toBe("ToolingExecError");
+        const error = failure.value as { _tag: string; message: string; capability: string };
+        expect(error._tag).toBe("CapabilityError");
         expect(error.message).toContain("app-file");
-        expect(error.message).toContain("serviceLogSources");
+        expect(error.capability).toBe("serviceLogSources");
       }
     }
   });
+
+  test.each([
+    ["snapshot JSON", {}, "json"],
+    ["followed JSON", { follow: true }, "json"],
+    ["snapshot text", {}, "text"],
+    ["followed text", { follow: true }, "text"],
+  ] as const)(
+    "%s reports a skipped file source once and still prints the console",
+    async (_label, flags, format) => {
+      // Given a service with an optional log file the provider cannot read.
+      const appFile = Schema.decodeUnknownSync(LogSource)({
+        id: "app-file",
+        path: "/app/logs/app.log",
+        stream: "stdout",
+        strategy: "follow",
+      });
+      const harness = makeLogsLayer({ appPlan: withWebSources([appFile]), serviceLogSources: false });
+      const io = createBufferedRendererIO({ isTTY: false });
+      const input = { flags: { service: "web", ...flags } };
+
+      // When the logs command runs through the CLI boundary.
+      await runWithRendererHandling(logsSpec.run(input), {
+        runtime: Layer.merge(harness.layer, LandoEventService.layerRuntime) as Layer.Layer<unknown>,
+        rendererMode: format === "json" ? "json" : "plain",
+        resultFormat: format,
+        command: logsSpec.id,
+        resultSchema: LogsAppResult,
+        streaming: StreamFrame,
+        ...("follow" in flags ? { streamingMode: "live" as const } : {}),
+        ...(logsSpec.streamFrames === undefined ? {} : { streamFrames: logsSpec.streamFrames }),
+        render: (result, context) => logsSpec.render?.(result, input, context),
+        formatError: ({ error }) => String(error),
+        io,
+      });
+
+      // Then the console lines arrive and the skipped source is reported once.
+      expect(io.stdout()).toContain("web line 1");
+      if (format === "json") {
+        const terminal = Schema.decodeUnknownSync(StreamFrame)(JSON.parse(io.stdoutLines().at(-1) ?? "null"));
+        if (terminal._tag !== "result") throw new Error("expected terminal result frame");
+        expect(terminal.envelope.ok).toBe(true);
+        expect(terminal.envelope.warnings).toMatchObject([
+          { code: "LANDO_LOG_SOURCES_SKIPPED", context: { provider: "lando", sources: "web:app-file" } },
+        ]);
+      } else {
+        expect(io.stderr().split("app-file (/app/logs/app.log)")).toHaveLength(2);
+        expect(io.stderr()).toContain("--source console");
+      }
+    },
+  );
 
   test("--source with an unknown id fails listing known sources and never calls the provider", async () => {
     const appFile = Schema.decodeUnknownSync(LogSource)({

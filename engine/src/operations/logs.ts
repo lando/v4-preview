@@ -12,8 +12,6 @@ import {
   BuildPrepareJob,
   DEPENDENCY_ENVIRONMENT_EXTENSION_KEY,
   DependencyEnvironmentJob,
-  LogSourceId,
-  RESERVED_LOG_SOURCE_ID,
   type ServiceName,
   type ServicePlan,
 } from "@lando/sdk/schema";
@@ -23,6 +21,7 @@ import {
   type LandofileService,
   type LogChunk,
   type LogOptions,
+  type ProviderError,
   RuntimeProviderRegistry,
   type RuntimeProviderShape,
   StreamFrameSink,
@@ -32,6 +31,7 @@ import { type ResolvedAppTarget, planExistingApp } from "../landofile/app-resolu
 import { observedAppPlan, requireOwningEngine } from "../providers/app-placement.ts";
 import { SCRATCH_EXTENSION_KEY } from "../scratch-app/identity.ts";
 import { resolveAppliedLogsTarget } from "./applied-state-target.ts";
+import { type ReadableServiceLogs, selectReadableLogs } from "./log-source-availability.ts";
 
 export type LogsAppError = SdkLogsAppError | ComposeKeyRejectedError | LandofileLoadExpressionError;
 export type { LogsAppOptions } from "@lando/sdk/app";
@@ -104,47 +104,6 @@ export const selectLogServices = (
   return Effect.succeed(services.filter((service) => requested.includes(String(service.name))));
 };
 
-const knownSourceIds = (services: ReadonlyArray<ServicePlan>): ReadonlyArray<string> => {
-  const ids = new Set<string>([RESERVED_LOG_SOURCE_ID]);
-  for (const service of services) {
-    for (const source of service.logSources ?? []) ids.add(String(source.id));
-  }
-  return [...ids].sort();
-};
-
-const validateSource = (
-  requested: string | undefined,
-  services: ReadonlyArray<ServicePlan>,
-  serviceLogSources: boolean,
-): Effect.Effect<void, ToolingExecError> => {
-  if (requested === undefined) return Effect.void;
-  const known = knownSourceIds(services);
-  if (!known.includes(requested)) {
-    return Effect.fail(
-      new ToolingExecError({
-        message: `logs: unknown log source "${requested}" (available: ${known.join(", ")}).`,
-        tool: "app:logs",
-        remediation: `Pass --source with one of: ${known.join(", ")}.`,
-      }),
-    );
-  }
-  if (requested === RESERVED_LOG_SOURCE_ID || serviceLogSources) return Effect.void;
-  const hasConsoleSource = services.some((service) =>
-    (service.logSources ?? []).some(
-      (source) => String(source.id) === requested && source.strategy !== "follow",
-    ),
-  );
-  if (hasConsoleSource) return Effect.void;
-  return Effect.fail(
-    new ToolingExecError({
-      message: `logs: log source "${requested}" is unavailable because the runtime provider does not advertise serviceLogSources.`,
-      tool: "app:logs",
-      remediation:
-        "Use a provider that advertises serviceLogSources, or omit --source / use --source console.",
-    }),
-  );
-};
-
 const SINCE_DURATION = /^(\d+)(s|m|h|d)$/u;
 const SINCE_TIMESTAMP = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/u;
 
@@ -206,7 +165,7 @@ const servicesForPlan = Effect.fnUntraced(function* (
   options: LogsAppOptions,
   recorded: AppPlanBase = plan,
 ): Effect.fn.Return<
-  { readonly services: ReadonlyArray<ServicePlan>; readonly provider: RuntimeProviderShape },
+  { readonly services: ReadonlyArray<ReadableServiceLogs>; readonly provider: RuntimeProviderShape },
   SdkLogsAppError,
   RuntimeProviderRegistry
 > {
@@ -243,16 +202,7 @@ const servicesForPlan = Effect.fnUntraced(function* (
   }
 
   const services = yield* selectLogServices(plan, options.services);
-  yield* validateSource(options.source, services, provider.capabilities.serviceLogSources);
-  return {
-    services: services.filter(
-      (service) =>
-        options.source === undefined ||
-        options.source === RESERVED_LOG_SOURCE_ID ||
-        (service.logSources ?? []).some((source) => String(source.id) === options.source),
-    ),
-    provider,
-  };
+  return { services: yield* selectReadableLogs(plan, provider, services, options.source), provider };
 });
 
 /**
@@ -288,7 +238,7 @@ const resolvePlanServices = Effect.fnUntraced(function* (
 ): Effect.fn.Return<
   {
     readonly plan: AppPlanBase;
-    readonly services: ReadonlyArray<ServicePlan>;
+    readonly services: ReadonlyArray<ReadableServiceLogs>;
     readonly provider: RuntimeProviderShape;
   },
   LogsAppError,
@@ -324,23 +274,6 @@ const logOptionsFor = (
   ...(since === undefined ? {} : { since: String(since.epochSeconds) }),
 });
 
-const logOptionsForService = (
-  logOptions: LogOptions,
-  service: ServicePlan,
-  serviceLogSources: boolean,
-  requestedSource: string | undefined,
-): LogOptions => {
-  const serviceSources = service.logSources ?? [];
-  const capable = serviceSources.filter((source) => serviceLogSources || source.strategy !== "follow");
-  if (requestedSource === undefined) return { ...logOptions, sources: capable };
-  if (requestedSource === RESERVED_LOG_SOURCE_ID) return { ...logOptions, sources: [] };
-  return {
-    ...logOptions,
-    sources: capable.filter((source) => String(source.id) === requestedSource),
-    source: LogSourceId.make(requestedSource),
-  };
-};
-
 const waitForAbort = (signal: AbortSignal): Effect.Effect<void> =>
   Effect.callback<void>((resume) => {
     if (signal.aborted) {
@@ -352,77 +285,64 @@ const waitForAbort = (signal: AbortSignal): Effect.Effect<void> =>
     return Effect.sync(() => signal.removeEventListener("abort", onAbort));
   });
 
-const collectLogLines = Effect.fnUntraced(function* (
+/** Every service's chunks: merged by arrival while following, one service after another otherwise. */
+const serviceLogStream = (
   plan: AppPlanBase,
-  services: ReadonlyArray<ServicePlan>,
+  services: ReadonlyArray<ReadableServiceLogs>,
   provider: RuntimeProviderShape,
   logOptions: LogOptions,
-  requestedSource: string | undefined,
-): Effect.fn.Return<CollectedLogsAppResult, SdkLogsAppError, never> {
-  const perService = yield* Effect.forEach(services, (service) =>
-    provider
-      .logs(
-        { app: plan.id, service: service.name, plan },
-        logOptionsForService(logOptions, service, provider.capabilities.serviceLogSources, requestedSource),
-      )
-      .pipe(Stream.runCollect),
+): Stream.Stream<LogChunk, ProviderError> =>
+  Stream.mergeAll(
+    services.map(({ service, selection }) =>
+      provider.logs({ app: plan.id, service: service.name, plan }, { ...logOptions, ...selection }),
+    ),
+    { concurrency: logOptions.follow ? "unbounded" : 1 },
   );
 
-  const lines: LogsAppLine[] = [];
-  for (const chunk of perService) {
-    for (const entry of chunk as Iterable<LogChunk>) {
-      lines.push({
-        service: String(entry.service),
-        stream: entry.stream,
-        line: entry.line,
-        ...(entry.source === undefined ? {} : { source: String(entry.source) }),
-        ...(entry.timestamp === undefined ? {} : { timestamp: entry.timestamp.getTime() }),
-      });
-    }
-  }
-
-  return { app: plan.name, lines };
+const toLogsAppLine = (chunk: LogChunk): LogsAppLine => ({
+  service: String(chunk.service),
+  stream: chunk.stream,
+  line: chunk.line,
+  ...(chunk.source === undefined ? {} : { source: String(chunk.source) }),
+  ...(chunk.timestamp === undefined ? {} : { timestamp: chunk.timestamp.getTime() }),
 });
+
+const collectLogLines = (
+  plan: AppPlanBase,
+  services: ReadonlyArray<ReadableServiceLogs>,
+  provider: RuntimeProviderShape,
+  logOptions: LogOptions,
+): Effect.Effect<CollectedLogsAppResult, SdkLogsAppError> =>
+  serviceLogStream(plan, services, provider, logOptions).pipe(
+    Stream.map(toLogsAppLine),
+    Stream.runCollect,
+    Effect.map((lines) => ({ app: plan.name, lines })),
+  );
 
 const drainLogFollow = Effect.fnUntraced(function* (
   plan: AppPlanBase,
-  services: ReadonlyArray<ServicePlan>,
+  services: ReadonlyArray<ReadableServiceLogs>,
   provider: RuntimeProviderShape,
   logOptions: LogOptions,
-  requestedSource: string | undefined,
   options: Pick<FollowLogsAppOptions, "signal" | "timestamps">,
 ): Effect.fn.Return<LogsAppResult, SdkLogsAppError> {
   const sink = yield* Effect.serviceOption(StreamFrameSink);
   const lines: LogsAppLine[] = [];
-  const streams = services.map((service) =>
-    provider.logs(
-      { app: plan.id, service: service.name, plan },
-      logOptionsForService(logOptions, service, provider.capabilities.serviceLogSources, requestedSource),
-    ),
-  );
-  const drain = Stream.runForEach(
-    Stream.mergeAll(streams, { concurrency: "unbounded" }),
-    (chunk: LogChunk) =>
-      Option.isSome(sink)
-        ? sink.value.emit({
-            kind: "record",
-            _tag: chunk.stream,
-            chunk: chunk.line,
-            service: String(chunk.service),
-            ...(chunk.source === undefined ? {} : { source: String(chunk.source) }),
-            ...(options.timestamps === true && chunk.timestamp !== undefined
-              ? { timestamp: chunk.timestamp.getTime() }
-              : {}),
-          })
-        : Effect.sync(() => {
-            lines.push({
-              service: String(chunk.service),
-              stream: chunk.stream,
-              line: chunk.line,
-              ...(chunk.source === undefined ? {} : { source: String(chunk.source) }),
-              ...(chunk.timestamp === undefined ? {} : { timestamp: chunk.timestamp.getTime() }),
-            });
-          }),
+  const drain = Stream.runForEach(serviceLogStream(plan, services, provider, logOptions), (chunk) =>
+    Option.isSome(sink)
+      ? sink.value.emit({
+          kind: "record",
+          _tag: chunk.stream,
+          chunk: chunk.line,
+          service: String(chunk.service),
+          ...(chunk.source === undefined ? {} : { source: String(chunk.source) }),
+          ...(options.timestamps === true && chunk.timestamp !== undefined
+            ? { timestamp: chunk.timestamp.getTime() }
+            : {}),
+        })
+      : Effect.sync(() => {
+          lines.push(toLogsAppLine(chunk));
+        }),
   );
 
   const stop = (yield* CommandStop).requested;
@@ -435,27 +355,13 @@ const drainLogFollow = Effect.fnUntraced(function* (
   return { app: plan.name, ...(Option.isSome(sink) ? {} : { lines }) };
 });
 
-const collectLogsForPlan = Effect.fnUntraced(function* (
-  plan: AppPlanBase,
-  options: LogsAppOptions,
-  follow: boolean,
-): Effect.fn.Return<CollectedLogsAppResult, SdkLogsAppError, RuntimeProviderRegistry> {
-  const since = yield* validateSince(options.since);
-  const { services, provider } = yield* servicesForPlan(plan, options);
-  return yield* collectLogLines(
-    plan,
-    services,
-    provider,
-    logOptionsFor(options, follow, since),
-    options.source,
-  );
-});
-
 export const logsForPlan = Effect.fn("AppOperation.logsForPlan")(function* (
   plan: AppPlanBase,
   options: LogsAppOptions = {},
 ): Effect.fn.Return<CollectedLogsAppResult, SdkLogsAppError, RuntimeProviderRegistry> {
-  return yield* collectLogsForPlan(plan, options, false);
+  const since = yield* validateSince(options.since);
+  const { services, provider } = yield* servicesForPlan(plan, options);
+  return yield* collectLogLines(plan, services, provider, logOptionsFor(options, false, since));
 });
 
 export const followLogsForPlan = Effect.fn("AppOperation.followLogsForPlan")(function* (
@@ -464,14 +370,7 @@ export const followLogsForPlan = Effect.fn("AppOperation.followLogsForPlan")(fun
 ): Effect.fn.Return<LogsAppResult, SdkLogsAppError, RuntimeProviderRegistry> {
   const since = yield* validateSince(options.since);
   const { services, provider } = yield* servicesForPlan(plan, options);
-  return yield* drainLogFollow(
-    plan,
-    services,
-    provider,
-    logOptionsFor(options, true, since),
-    options.source,
-    options,
-  );
+  return yield* drainLogFollow(plan, services, provider, logOptionsFor(options, true, since), options);
 });
 
 export const logsApp = Effect.fn("AppOperation.logs")(function* (
@@ -485,18 +384,26 @@ export const logsApp = Effect.fn("AppOperation.logs")(function* (
     services,
     provider,
     logOptionsFor(options, options.follow ?? false, since),
-    options.source,
   );
 });
 
-export const logsAppForTarget = Effect.fn("AppOperation.logsForTarget")(function* (
-  options: LogsAppOptions | undefined,
+const openLogsForTarget = Effect.fn("AppOperation.logsForTarget")(function* (
+  options: LogsAppOptions,
   target: ResolvedAppTarget,
-): Effect.fn.Return<CollectedLogsAppResult, SdkLogsAppError, RuntimeProviderRegistry> {
+): Effect.fn.Return<Stream.Stream<LogChunk, ProviderError>, SdkLogsAppError, RuntimeProviderRegistry> {
   // The handle carries the desired plan, which names no engine; judge the record it resolves to.
   const plan = yield* observedAppPlan(target.plan);
-  return yield* collectLogsForPlan(plan, options ?? {}, options?.follow ?? false);
+  const since = yield* validateSince(options.since);
+  const { services, provider } = yield* servicesForPlan(plan, options);
+  return serviceLogStream(plan, services, provider, logOptionsFor(options, options.follow ?? false, since));
 });
+
+/** A library handle's log stream: raw provider chunks, emitted as they arrive. */
+export const logsAppForTarget = (
+  options: LogsAppOptions | undefined,
+  target: ResolvedAppTarget,
+): Stream.Stream<LogChunk, SdkLogsAppError, RuntimeProviderRegistry> =>
+  Stream.unwrap(openLogsForTarget(options ?? {}, target));
 
 export const followLogsApp = Effect.fn("AppOperation.followLogs")(function* (
   options: FollowLogsAppOptions = {},
@@ -504,12 +411,5 @@ export const followLogsApp = Effect.fn("AppOperation.followLogs")(function* (
 ): Effect.fn.Return<LogsAppResult, LogsAppError, LogsAppServices> {
   const since = yield* validateSince(options.since);
   const { plan, services, provider } = yield* resolvePlanServices(options, target);
-  return yield* drainLogFollow(
-    plan,
-    services,
-    provider,
-    logOptionsFor(options, true, since),
-    options.source,
-    options,
-  );
+  return yield* drainLogFollow(plan, services, provider, logOptionsFor(options, true, since), options);
 });

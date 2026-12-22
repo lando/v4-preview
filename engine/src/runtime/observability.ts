@@ -8,7 +8,17 @@
  * installed (recorded in `LandoLogDefaults`), so a nested Lando layer still
  * replaces an enclosing Lando default rather than treating it as a host choice.
  */
-import { Context, Effect, ErrorReporter, type LogLevel, type Logger, References, Tracer } from "effect";
+import {
+  Cause,
+  Context,
+  Effect,
+  ErrorReporter,
+  type LogLevel,
+  type Logger,
+  References,
+  Stream,
+  Tracer,
+} from "effect";
 
 interface LandoLogDefaults {
   readonly loggers?: ReadonlySet<Logger.Logger<unknown, unknown>> | undefined;
@@ -74,6 +84,14 @@ export const runtimeServiceContext = <Services>(
   return hasHostLogLevel(services) ? Context.omit(References.MinimumLogLevel)(loggers) : loggers;
 };
 
+/** The retained services under `host`'s observability, marked as inside a Lando boundary. */
+const boundaryContext = <Services>(host: Context.Context<never>, runtime: Context.Context<Services>) => {
+  const services = runtimeServiceContext(runtime);
+  const loggers = hasHostLoggers(host) ? Context.omit(References.CurrentLoggers)(services) : services;
+  const context = hasHostLogLevel(host) ? Context.omit(References.MinimumLogLevel)(loggers) : loggers;
+  return Context.add(context, InsideErrorBoundary, true);
+};
+
 /**
  * Runs `program` with the retained runtime services under the caller's
  * observability: call-time host loggers and level win over the runtime's
@@ -85,13 +103,26 @@ export const provideRuntime = <A, E, R, Services>(
   runtime: Context.Context<Services>,
 ): Effect.Effect<A, E, Exclude<R, Exclude<Services, Tracer.ParentSpan>>> =>
   Effect.contextWith((host: Context.Context<never>) => {
-    const services = runtimeServiceContext(runtime);
-    const loggers = hasHostLoggers(host) ? Context.omit(References.CurrentLoggers)(services) : services;
-    const context = hasHostLogLevel(host) ? Context.omit(References.MinimumLogLevel)(loggers) : loggers;
-    if (Context.get(host, InsideErrorBoundary)) {
-      return Effect.provide(program, context);
-    }
-    return Effect.provide(program, Context.add(context, InsideErrorBoundary, true)).pipe(
-      Effect.withErrorReporting({ defectsOnly: true }),
-    );
+    const provided = Effect.provide(program, boundaryContext(host, runtime));
+    return Context.get(host, InsideErrorBoundary)
+      ? provided
+      : provided.pipe(Effect.withErrorReporting({ defectsOnly: true }));
   });
+
+/** `provideRuntime` for a stream: the boundary covers the whole consumption, not just its start. */
+export const provideRuntimeStream = <A, E, R, Services>(
+  stream: Stream.Stream<A, E, R>,
+  runtime: Context.Context<Services>,
+): Stream.Stream<A, E, Exclude<R, Exclude<Services, Tracer.ParentSpan>>> =>
+  Stream.unwrap(
+    Effect.contextWith((host: Context.Context<never>) => {
+      const provided = Stream.provideContext(stream, boundaryContext(host, runtime));
+      return Effect.succeed(
+        Context.get(host, InsideErrorBoundary)
+          ? provided
+          : provided.pipe(
+              Stream.tapCause((cause) => (Cause.hasDies(cause) ? ErrorReporter.report(cause) : Effect.void)),
+            ),
+      );
+    }),
+  );

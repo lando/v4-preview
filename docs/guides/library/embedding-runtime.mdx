@@ -23,12 +23,22 @@ construction.
 Run the following program from a project directory, with a provider already set
 up for that app. It starts the app, reads its information, then stops it.
 
+Any program that works with apps needs a runtime provider, and Lando's providers
+are bundled plugins. The `@lando/core/bundled-plugins` import makes those plugins
+available, and `policy: "bundled-only"` tells the runtime to load them.
+[Embedding defaults](./embedding-defaults.mdx#library-overrides) covers this
+default and the other overrides.
+
 ```ts
 import { Effect } from "effect";
 import { openLandoRuntime } from "@lando/core";
+import "@lando/core/bundled-plugins";
 
 const program = Effect.gen(function* () {
-  const runtime = yield* openLandoRuntime({ cwd: process.cwd() });
+  const runtime = yield* openLandoRuntime({
+    cwd: process.cwd(),
+    plugins: { policy: "bundled-only" },
+  });
   const app = yield* runtime.app();
   yield* app.start();
   const info = yield* app.info();
@@ -56,6 +66,41 @@ example `app.logs({ services: [ServiceName.make("web")] })`. Import `ServiceName
 from `@lando/sdk/schema`. Omit `services` to read all services. If you used the
 singular `service` option in an earlier preview, switch to `services`: the old
 option now fails rather than silently reading every service.
+
+By default `app.logs()` reads what each service has already written, one service
+after another, and ends. Pass `follow: true` to keep reading. Each line reaches
+you as the provider emits it, and lines from several services arrive interleaved:
+
+```ts
+import { Console, Effect, Stream } from "effect";
+import { openLandoRuntime } from "@lando/core";
+import "@lando/core/bundled-plugins";
+
+const followLogs = Effect.gen(function* () {
+  const runtime = yield* openLandoRuntime({
+    cwd: process.cwd(),
+    plugins: { policy: "bundled-only" },
+  });
+  const app = yield* runtime.app();
+  yield* app.logs({ follow: true, tail: 20 }).pipe(
+    Stream.runForEach((chunk) => Console.log(`${chunk.service}: ${chunk.line}`)),
+  );
+});
+
+await Effect.runPromise(Effect.scoped(followLogs));
+```
+
+A follow runs until you stop it. Interrupt the fiber that reads it, or end the
+stream yourself with an operator such as `Stream.take`, and Lando closes every
+service's log stream. If your code reads slowly, Lando reads from the provider
+more slowly too instead of holding the backlog in memory. Lines are raw: Lando
+does not mask secrets in them, so redact before you store or display them.
+
+If the provider cannot read a service's optional log files, the stream skips
+them and publishes one `message.warn` event with the code
+`LANDO_LOG_SOURCES_SKIPPED`. Subscribe with `app.events.subscribe("message.warn")`
+to see it. [When a source is missing](../cli/service-logs.mdx#when-a-source-is-missing)
+covers what is skipped and what fails.
 
 `app.start()` keeps start-state resources (such as file-sync sessions) alive on a
 managed scope between calls; `app.stop()`, `app.restart()`, `app.destroy()`, and
@@ -196,10 +241,14 @@ fails with `ScratchAppError` before Lando registers a scratch.
 ```ts
 import { Effect } from "effect";
 import { openLandoRuntime } from "@lando/core";
+import "@lando/core/bundled-plugins";
 import { ScratchAppService } from "@lando/core/services";
 
 const program = Effect.gen(function* () {
-  const runtime = yield* openLandoRuntime({ cwd: "/work/my-app/src" });
+  const runtime = yield* openLandoRuntime({
+    cwd: "/work/my-app/src",
+    plugins: { policy: "bundled-only" },
+  });
   const handle = yield* runtime.scratch({
     source: { kind: "fork" },
     detached: true,
@@ -249,10 +298,6 @@ const providerLayers = [
     appliedPlansFor: (root) => Effect.sync(() => [...appliedPlans.values()].filter((plan) => plan.root === root)),
     select: () => Effect.succeed(provider),
     resolveAppliedPlan: (root) => Effect.sync(() => appliedPlans.get(root)),
-    resolveTeardownEvidence: (root) => Effect.sync(() => {
-      const plan = appliedPlans.get(root);
-      return plan === undefined ? { kind: "absent" as const } : { kind: "applied" as const, plan };
-    }),
     readAppliedPlanStrict: ({ id }) =>
       Effect.sync(() => [...appliedPlans.values()].find((plan) => plan.id === id)),
   })),
@@ -282,8 +327,12 @@ expect(lifecycle.started.servicesStarted.map((service) => service.name)).toConta
 expect(lifecycle.stopped.servicesStopped).toContain("cache");`}
         displayCode={`import { Effect } from "effect";
 import { openLandoRuntime } from "@lando/core";
+import "@lando/core/bundled-plugins";
 
-const program = openLandoRuntime({ cwd: process.cwd() }).pipe(
+const program = openLandoRuntime({
+  cwd: process.cwd(),
+  plugins: { policy: "bundled-only" },
+}).pipe(
   Effect.flatMap((runtime) => runtime.app()),
   Effect.flatMap((app) =>
     app.start().pipe(
@@ -342,10 +391,6 @@ const providerLayers = [
     appliedPlansFor: (root) => Effect.sync(() => [...appliedPlans.values()].filter((plan) => plan.root === root)),
     select: () => Effect.succeed(provider),
     resolveAppliedPlan: (root) => Effect.sync(() => [...appliedPlans.values()].findLast((plan) => plan.root === root)),
-    resolveTeardownEvidence: (root) => Effect.sync(() => {
-      const plan = [...appliedPlans.values()].findLast((plan) => plan.root === root);
-      return plan === undefined ? { kind: "absent" as const } : { kind: "applied" as const, plan };
-    }),
     readAppliedPlanStrict: ({ id }) => Effect.sync(() => appliedPlans.get(id)),
   })),
   routerLayer,
@@ -405,7 +450,7 @@ expect(String(appliedPlans.get(fork.id)?.root)).toBe(join(realpathSync.native(jo
 expect(appliedPlans.get(fork.id)?.requires?.globalServices).toEqual(["traefik"]);
 expect(canonical(cwdBindSource(fork.id))).toBe(canonical(nested));
 expect(bindSources(fork.id)).not.toContain(String(appliedPlans.get(fork.id)?.root));`}
-        displayCode={`const runtime = yield* openLandoRuntime({ cwd: "/work/my-app/src" });
+        displayCode={`const runtime = yield* openLandoRuntime({ cwd: "/work/my-app/src", plugins: { policy: "bundled-only" } });
 const handle = yield* runtime.scratch({ source: { kind: "fork" }, detached: true, cwdMountTarget: "/cwd" });`}
       />
     </Step>
@@ -460,10 +505,6 @@ const providerLayers = [
     appliedPlansFor: (root) => Effect.sync(() => [...appliedPlans.values()].filter((plan) => plan.root === root)),
     select: () => Effect.succeed(provider),
     resolveAppliedPlan: (root) => Effect.sync(() => [...appliedPlans.values()].findLast((plan) => plan.root === root)),
-    resolveTeardownEvidence: (root) => Effect.sync(() => {
-      const plan = [...appliedPlans.values()].findLast((plan) => plan.root === root);
-      return plan === undefined ? { kind: "absent" as const } : { kind: "applied" as const, plan };
-    }),
     readAppliedPlanStrict: ({ id }) => Effect.sync(() => appliedPlans.get(id)),
   })),
   routerLayer,
@@ -501,7 +542,7 @@ yield* Effect.scoped(Effect.gen(function* () {
   expect(releases).toBe(0);
 }));
 expect(releases).toBe(1);`}
-        displayCode={`const runtime = yield* openLandoRuntime({ cwd: "/work/my-app/src" });
+        displayCode={`const runtime = yield* openLandoRuntime({ cwd: "/work/my-app/src", plugins: { policy: "bundled-only" } });
 const failure = yield* Effect.flip(runtime.scratch({ source: { kind: "fork" }, detached: true }));`}
       />
     </Step>
@@ -546,10 +587,6 @@ const providerLayers = [
     appliedPlansFor: (root) => Effect.sync(() => [...appliedPlans.values()].filter((plan) => plan.root === root)),
     select: () => Effect.succeed(provider),
     resolveAppliedPlan: (root) => Effect.sync(() => [...appliedPlans.values()].findLast((plan) => plan.root === root)),
-    resolveTeardownEvidence: (root) => Effect.sync(() => {
-      const plan = [...appliedPlans.values()].findLast((plan) => plan.root === root);
-      return plan === undefined ? { kind: "absent" as const } : { kind: "applied" as const, plan };
-    }),
     readAppliedPlanStrict: ({ id }) => Effect.sync(() => appliedPlans.get(id)),
   })),
   routerLayer,
@@ -639,7 +676,7 @@ expect(canonical(cwdBindSource(explicitFork.id))).toBe(canonical(nested));
 expect(bindSources(explicitFork.id)).toContain(String(appliedPlans.get(explicitFork.id)?.root));
 expect(canonical(cwdBindSource(recipe.id))).toBe(canonical(nested));
 expect(yield* Effect.promise(() => Bun.file(importMarker).exists())).toBe(false);`}
-        displayCode={`const runtime = yield* openLandoRuntime({ cwd: "/work/my-app/src" });
+        displayCode={`const runtime = yield* openLandoRuntime({ cwd: "/work/my-app/src", plugins: { policy: "bundled-only" } });
 const handle = yield* runtime.scratch({ source: { kind: "fork", path: "../../other" }, detached: true, cwdMountTarget: "/cwd" });`}
       />
     </Step>
@@ -688,10 +725,6 @@ const providerLayers = [
     appliedPlansFor: (root) => Effect.sync(() => [...appliedPlans.values()].filter((plan) => plan.root === root)),
     select: () => Effect.succeed(provider),
     resolveAppliedPlan: (root) => Effect.sync(() => [...appliedPlans.values()].findLast((plan) => plan.root === root)),
-    resolveTeardownEvidence: (root) => Effect.sync(() => {
-      const plan = [...appliedPlans.values()].findLast((plan) => plan.root === root);
-      return plan === undefined ? { kind: "absent" as const } : { kind: "applied" as const, plan };
-    }),
     readAppliedPlanStrict: ({ id }) => Effect.sync(() => appliedPlans.get(id)),
   })),
   routerLayer,
@@ -731,7 +764,7 @@ yield* Effect.scoped(Effect.gen(function* () {
   expect(releases).toBe(0);
 }).pipe(Effect.provide(scratchLayer)));
 expect(releases).toBe(1);`}
-        displayCode={`const scratchLayer = makeLandoRuntime({ cwd: "/work/my-app/src", bootstrap: "scratch" });
+        displayCode={`const scratchLayer = makeLandoRuntime({ cwd: "/work/my-app/src", bootstrap: "scratch", plugins: { policy: "bundled-only" } });
 const handle = yield* ScratchAppService.pipe(Effect.flatMap((scratch) => scratch.acquire({ source: { kind: "fork" }, detached: true })));`}
       />
     </Step>
@@ -763,10 +796,6 @@ const providerLayers = [
       return provider;
     }),
     resolveAppliedPlan: (root) => Effect.sync(() => [...appliedPlans.values()].findLast((plan) => plan.root === root)),
-    resolveTeardownEvidence: (root) => Effect.sync(() => {
-      const plan = [...appliedPlans.values()].findLast((plan) => plan.root === root);
-      return plan === undefined ? { kind: "absent" as const } : { kind: "applied" as const, plan };
-    }),
     readAppliedPlanStrict: ({ id }) => Effect.sync(() => appliedPlans.get(id)),
   })),
   LandoTesting.withService(RouterService, RouterService.of({ ...makeTestRouterService(), id: "traefik" })),
@@ -1006,10 +1035,6 @@ const providerLayers = [
     appliedPlansFor: (appRoot) => Effect.sync(() => [...appliedPlans.values()].filter((plan) => plan.root === appRoot)),
     select: () => Effect.succeed(provider),
     resolveAppliedPlan: (appRoot) => Effect.sync(() => appliedPlans.get(appRoot)),
-    resolveTeardownEvidence: (appRoot) => Effect.sync(() => {
-      const plan = appliedPlans.get(appRoot);
-      return plan === undefined ? { kind: "absent" } : { kind: "applied", plan };
-    }),
     readAppliedPlanStrict: ({ id }) => Effect.sync(() => [...appliedPlans.values()].find((plan) => plan.id === id)),
     list: Effect.succeed([ProviderId.make("test")]),
   })),
@@ -1138,10 +1163,6 @@ const providerLayers = [
       id: typeof target === "string" ? target : target?.provider ?? provider.id,
     }),
     resolveAppliedPlan: (appRoot) => Effect.sync(() => appliedPlans.get(appRoot)),
-    resolveTeardownEvidence: (appRoot) => Effect.sync(() => {
-      const plan = appliedPlans.get(appRoot);
-      return plan === undefined ? { kind: "absent" } : { kind: "applied", plan };
-    }),
     readAppliedPlanStrict: ({ id }) => Effect.sync(() => [...appliedPlans.values()].find((plan) => plan.id === id)),
     list: Effect.succeed([ProviderId.make("test")]),
   })),
