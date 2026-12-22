@@ -60,7 +60,7 @@ export const renderRecipesListResult = (result: RecipesListResult, ctx?: RenderC
           { empty: "No recipes available." },
         ),
       ],
-      footer: `${result.recipes.length} ${result.recipes.length === 1 ? "recipe" : "recipes"}`,
+      footer: countLabel(result.recipes.length, "recipe"),
     }),
     ctx,
     () => renderRecipeCatalog(result.recipes),

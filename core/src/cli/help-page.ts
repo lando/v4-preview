@@ -69,7 +69,7 @@ type Line = { readonly indent: number; readonly words: readonly Word[] };
 const INDENT = 2;
 const GAP = 2;
 const HANGING_INDENT = 4;
-/** Fits every built-in term but four; a longer one would push its whole section to the right. */
+/** Fits nearly every built-in term; a longer one would push its whole section to the right. */
 const MAX_TERM_WIDTH = 28;
 const MIN_COLUMNS_WIDTH = 50;
 

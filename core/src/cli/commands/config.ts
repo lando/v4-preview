@@ -11,6 +11,7 @@ import {
 import { presentConfigKeyDescription } from "./config-key-render";
 import { presentConfigWriteResult } from "./config-write-render";
 import { formatConfigValueYaml, pruneConfigValue } from "./config-yaml";
+import { countLabel } from "./panel-counts";
 
 const flattenTableEntries = (value: Record<string, unknown>): ReadonlyArray<readonly [string, string]> => {
   const flat: Array<[string, string]> = [];
@@ -71,7 +72,7 @@ const presentConfigView = (
           ? uiText("No config entries.", { dim: true })
           : uiCode(formatConfigValueYaml(record), { language: "yaml" }),
       ],
-      footer: count === 0 ? sourceLabel : `${count} ${count === 1 ? "setting" : "settings"} · ${sourceLabel}`,
+      footer: count === 0 ? sourceLabel : `${countLabel(count, "setting")} · ${sourceLabel}`,
     }),
     () => formatTable(value),
   );
