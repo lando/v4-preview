@@ -166,10 +166,13 @@ while staging and output files need a writable location.
 
 The reason distinguishes permissions (`permission-denied`), a read-only
 filesystem (`read-only`), exhausted storage (`no-space`), account quota
-(`quota-exceeded`), a missing path (`not-found`), and an invalid path
-(`invalid-path`). Storage includes filesystem space and available inodes. Other
+(`quota-exceeded`), a missing path (`not-found`), an invalid path
+(`invalid-path`), and a staging path that Lando couldn't limit to your account
+(`not-private`). Storage includes filesystem space and available inodes. Other
 I/O failures use `io` or `unknown`. Use the reported path and remediation to
-identify what needs to change.
+identify what needs to change. For a SQLite file, failing to create Lando's
+private working directory reports this same `stage` failure, while failing to
+save or read a recovery snapshot reports `SqlRecoveryUnavailableError`.
 
 `SqlDumpCompressionError` means the compression or decompression itself failed,
 such as corrupt gzip or zstd input. A staging-directory failure stops the export

@@ -152,6 +152,7 @@ for (const failure of ["directory-enforce", "directory-verify", "file-enforce", 
         ).pipe(Effect.provide(layerWithPrivateFileAccess.pipe(Layer.provide(dependencies))), Effect.flip),
       );
       expect(error).toBeInstanceOf(DataTransferError);
+      expect(error).toMatchObject({ cause: { _tag: "FileIoError", reason: "not-private" } });
       expect(await readdir(paths.transferStagingDir)).toEqual([]);
       expect(await Bun.file(target).exists()).toBe(false);
       if (failure.startsWith("file-")) expect(checkedSize).toBe(0);

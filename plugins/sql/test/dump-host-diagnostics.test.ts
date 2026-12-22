@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import * as fs from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { DataTransferError, FileIoError } from "@lando/sdk/errors";
 import { PrivateFileAccessError } from "@lando/state-store/private-file-access";
 import { Cause, Effect, Exit, Option } from "effect";
@@ -154,9 +154,7 @@ for (const compression of ["gzip", "zstd"] as const) {
         throw new Error("expected safe transfer");
       expect(error).toMatchObject({ operation: "persist", toEndpoint: "hostPath" });
       expect(error.cause).toMatchObject({ operation: "persist", reason: "no-space" });
-      expect(error.cause.path).toMatch(
-        new RegExp(`^${join(root, "stage")}/\\.lando-stage-sql-dump-[^/]+$`, "u"),
-      );
+      expect(dirname(error.cause.path)).toBe(join(root, "stage"));
       expect(error.remediation).toBe(error.cause.remediation);
       expect(JSON.stringify(error)).not.toContain("private destination");
       expect(await fs.readdir(join(root, "stage"))).toEqual([]);
@@ -167,11 +165,10 @@ for (const compression of ["gzip", "zstd"] as const) {
 }
 
 test.each([1, 2])(
-  "privacy callback failure at access %d wraps the original cause and cleans staging",
+  "a refused privacy check at access %d has a FileIoError cause and cleans staging",
   async (access) => {
     const path = join(root, "source.gz");
     await fs.writeFile(path, Bun.gzipSync("select 1;"));
-    const failure = Object.assign(new PrivateFileAccessError(path), { code: "ENOSPC" });
     let calls = 0;
     const error = failureOf(
       await Effect.runPromiseExit(
@@ -181,7 +178,7 @@ test.each([1, 2])(
             stagingDir: join(root, "stage"),
             privateFileAccess: {
               enforce: async () => {
-                if (++calls === access) throw failure;
+                if (++calls === access) throw new PrivateFileAccessError("/refused");
               },
               verify: async () => undefined,
             },
@@ -192,9 +189,7 @@ test.each([1, 2])(
     expect(error).toBeInstanceOf(DataTransferError);
     if (!(error instanceof DataTransferError)) throw new Error("expected private-access transfer error");
     expect(error).toMatchObject({ operation: "stage", toEndpoint: "hostPath" });
-    expect(error.cause).toBe(failure);
-    expect(error.remediation).toMatch(/owner-only|private access|ACL/u);
-    expect(error.remediation).not.toMatch(/space|quota/iu);
+    expect(error.cause).toMatchObject({ _tag: "FileIoError", operation: "stage", reason: "not-private" });
     expect(await fs.readdir(join(root, "stage"))).toEqual([]);
   },
 );

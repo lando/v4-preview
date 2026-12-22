@@ -21,11 +21,15 @@ export const FILE_IO_REASONS = [
   "quota-exceeded",
   "not-found",
   "invalid-path",
+  "not-private",
   "io",
   "unknown",
 ] as const;
 
-/** Classify a failure already identified as filesystem I/O by its owner; never infer its origin. */
+/**
+ * Classify a failure already identified as filesystem I/O by its owner; never infer its origin.
+ * It never returns `not-private`, which has no errno: only the owner of an access check can report it.
+ */
 export const fileIoReason = (cause: unknown): (typeof FILE_IO_REASONS)[number] => {
   switch (errnoCode(cause)) {
     case "EACCES":
