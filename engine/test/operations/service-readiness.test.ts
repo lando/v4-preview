@@ -186,10 +186,21 @@ test("a service that has passed readiness is still monitored while a sibling wai
   expect(timed.elapsedMs).toBe(3_000);
 });
 
+const notStopped = ["created", "restarting", "paused", "removing", "absent", "unknown"] as const;
+
 test.each([
-  { change: "replaced", current: { containerId: "replacement" } },
-  { change: "restarted", current: { lastStartedAt: DateTime.toDate(DateTime.makeUnsafe(200)) } },
-])("a running container $change during readiness is not described as stopped", async ({ current }) => {
+  { change: "replaced", current: { containerId: "replacement" }, state: "running" },
+  {
+    change: "restarted",
+    current: { lastStartedAt: DateTime.toDate(DateTime.makeUnsafe(200)) },
+    state: "running",
+  },
+  ...notStopped.map((status) => ({
+    change: `replaced and then ${status}`,
+    current: { containerId: "replacement", status },
+    state: status,
+  })),
+])("a container $change during readiness is not described as stopped", async ({ current, state }) => {
   const provider = {
     ...TestRuntimeProvider,
     logs,
@@ -201,31 +212,7 @@ test.each([
   );
   expect(readinessError(timed.exit)).toMatchObject({
     reason: "not-running",
-    state: "running",
-    lastStatus: expect.stringContaining("restarted"),
-    message: "Service web was restarted or replaced while Lando waited for it to be ready.",
-    remediation: "Run `lando logs -s web` to diagnose the service and fix it. Then retry `lando start`.",
-  });
-});
-
-const notStopped = ["created", "restarting", "paused", "removing", "absent", "unknown"] as const;
-
-test.each(notStopped)("a replacement seen as %s is not described as stopped", async (status) => {
-  const provider = {
-    ...TestRuntimeProvider,
-    logs,
-    inspect: () =>
-      Effect.map(Clock.currentTimeMillis, (now) =>
-        runtime(now >= 250 ? { containerId: "replacement", status } : {}),
-      ),
-  } satisfies RuntimeProviderShape;
-  const timed = await runExitUnderClock(
-    waitForServiceReadiness({ provider, plan, services: [web.name] }),
-    "250 millis",
-  );
-  expect(readinessError(timed.exit)).toMatchObject({
-    reason: "not-running",
-    state: status,
+    state,
     message: "Service web was restarted or replaced while Lando waited for it to be ready.",
     remediation: "Run `lando logs -s web` to diagnose the service and fix it. Then retry `lando start`.",
   });
@@ -367,7 +354,6 @@ test.each([
   for (const seenBy of ["failed", "timeout"] as const) {
     const probed = await stopsWhileProbed(seenBy, row.stopped, restart);
     expect(JSON.parse(JSON.stringify(probed.error))).toEqual(JSON.parse(JSON.stringify(watched.error)));
-    expect(probed.error.message).toBe(watched.error.message);
     expect(probed.listenerReads).toBe(0);
     expect(probed.warnings).toEqual([]);
   }

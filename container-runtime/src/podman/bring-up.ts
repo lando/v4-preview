@@ -246,11 +246,9 @@ export const dependencyGateRemediation = (plan: AppPlanBase, dependency: string)
   const prepare = plan.services[ServiceName.make(dependency)]?.extensions[BUILD_PREPARE_JOB_EXTENSION_KEY];
   if (Schema.is(BuildPrepareJob)(prepare))
     return `Run \`${logs}\` to see which services.${prepare.consumer}.build.prepare step failed, fix it, then ${retry}.`;
-  if (plan.id === "global")
-    return `Run \`lando global:logs -s ${dependency}\` to diagnose dependency ${dependency}, fix it, then run \`lando global:start\`.`;
-  if (isScratchPlan(plan))
-    return `Run \`${logs}\` to diagnose dependency ${dependency}, fix it, then retry the scratch command.`;
-  return `Run \`lando logs -s ${dependency}\` to diagnose dependency ${dependency}, fix it, then run \`lando start\`; it reuses what this attempt created.`;
+  if (plan.id === "global" || isScratchPlan(plan))
+    return `Run \`${logs}\` to diagnose dependency ${dependency}, fix it, then ${retry}.`;
+  return `Run \`${logs}\` to diagnose dependency ${dependency}, fix it, then run \`lando start\`; it reuses what this attempt created.`;
 };
 
 /** A container from before data-root labels: `startService` replaces it. */

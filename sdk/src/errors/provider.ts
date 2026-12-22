@@ -208,8 +208,8 @@ export class ServiceParkError extends Schema.TaggedError<ServiceParkError>()("Se
 /** A service that did not become or stay ready, including a command that stopped while the app was being applied. */
 export class ServiceNotReadyError extends Schema.TaggedError<ServiceNotReadyError>()("ServiceNotReadyError", {
   message: Schema.String.annotate({ description: "What happened to the service, in plain words." }),
-  app: Schema.String.annotate({ description: "Name of the app whose service failed readiness." }),
-  service: Schema.String.annotate({ description: "Planned service that failed readiness." }),
+  app: Schema.String.annotate({ description: "Name of the app whose service is not ready." }),
+  service: Schema.String.annotate({ description: "Planned service that is not ready." }),
   providerId: Schema.String.annotate({ description: "Provider responsible for the service." }),
   reason: Schema.Literals([
     "not-running",

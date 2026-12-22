@@ -275,7 +275,7 @@ That direct signal goes out once. A process that starts after it gets no signal 
 
 If your command had already exited on its own before the stop, the code is that command's.
 
-After a stop, `lando info` and `lando exec` don't treat `143`, `137`, or 128 plus your `stop_signal` number as a failed command. If your program can also end with that signal by crashing, for example with `stop_signal: SIGABRT`, check its logs to tell the two apart.
+After a stop, `lando info` and `lando exec` don't treat `143`, `137`, or 128 plus your `stop_signal` number as a failed command. The exception is a `137` from running out of memory, which they report as a failure. If your program can also end with that signal by crashing, for example with `stop_signal: SIGABRT`, check its logs to tell the two apart.
 
 `lando stop` also shows how long each service took to stop, next to its grace period, for example `worker (exit 0, 6.3 s of 10 s grace)`. A service that used the whole grace period still had something running when it ended; give it more time with `stop_grace_period` or make sure your program handles the signal.
 

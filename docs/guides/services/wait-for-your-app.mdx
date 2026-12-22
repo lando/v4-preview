@@ -348,7 +348,7 @@ Service web stopped: its command exited with code 4.
 
 The error includes the log lines Lando captured, if any. With `--format=json` it's a `ServiceNotReadyError` whose `error.reason` is `not-running`. The code is in `error.exitCode` and the log lines are in `error.logTail.lines`. If the runtime reported no code, the message says the command is no longer running and `error.exitCode` is absent. You get this error even when a readiness check fails first because the command stopped.
 
-If the container was restarted or replaced while Lando waited, `error.reason` is also `not-running`, but the message says that instead and `error.state` is `running` if the service is up again. Run `lando start` to wait for the current container. If a readiness check fails first and Lando then finds a new run of the service, `error.reason` stays `healthcheck-failed` or `healthcheck-timeout`.
+If the container was restarted or replaced while Lando waited and hasn't stopped again, `error.reason` is also `not-running`, but the message says that instead and `error.state` is the current container's state, such as `running`. Run `lando start` to wait for the current container. If a readiness check fails first and Lando then finds a new run of the service, `error.reason` stays `healthcheck-failed` or `healthcheck-timeout`.
 
 `lando info` shows the code next to the service's status, such as `stopped (exit code 4)`, and `lando exec` names it when you run a command in the stopped service.
 

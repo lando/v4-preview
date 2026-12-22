@@ -44,7 +44,6 @@ export const applyScratchStartup = Effect.fn("ScratchApp.applyStartup")(function
   },
 ) {
   const { id, plan } = request;
-  // A stopped command reads the same whether apply or the readiness wait noticed it.
   const startFailure = (fallback: string) => (cause: { readonly _tag: string }) =>
     new ScratchAppError({
       operation: "start",
