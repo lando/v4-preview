@@ -5,14 +5,16 @@ import { decodeResultFrameEnvelope } from "./convergence-cli.ts";
 import {
   databaseJourneyTimeout,
   databaseTransferFixture,
-  mssqlLiveEnabled,
-  mssqlSkipNote,
   mssqlTransferLandofile,
+  mssqlUnsupported,
 } from "./database-transfer-fixture.ts";
+import { liveEnabled } from "./scanner-live-fixture.ts";
+
+if (mssqlUnsupported !== undefined) console.log("MSSQL_TRANSFER_SKIP", mssqlUnsupported);
 
 for (const version of ["2019", "2022"] as const) {
-  test.skipIf(!mssqlLiveEnabled)(
-    `MSSQL ${version} canonical consumer credentials survive backup restore and warm startup${mssqlSkipNote}`,
+  test.skipIf(!liveEnabled || mssqlUnsupported !== undefined)(
+    `MSSQL ${version} canonical consumer credentials survive backup restore and warm startup`,
     async () => {
       const fixture = await databaseTransferFixture(`mssql-${version}-roundtrip`);
       const { root, lando, marker } = fixture;
