@@ -2,6 +2,7 @@ import { Schema } from "effect";
 
 import { AbsolutePath } from "../schema/primitives.ts";
 import { ValidationIssue } from "../schema/validation-issue.ts";
+import { FetchFailureReason } from "./fetch-failure-reason.ts";
 
 const Remediation = Schema.NonEmptyString.check(Schema.isPattern(/\S/u));
 
@@ -20,6 +21,7 @@ export class TemplateSourceError extends Schema.TaggedError<TemplateSourceError>
   remediation: Remediation,
   kind: Schema.Literals([
     "invalid-locator",
+    "unknown-template",
     "plugin-template-unavailable",
     "read",
     "missing-executable",
@@ -40,6 +42,11 @@ export class TemplateSourceError extends Schema.TaggedError<TemplateSourceError>
     "index-missing",
     "index-mismatch",
   ]),
+  reason: Schema.optionalKey(
+    FetchFailureReason.annotate({
+      description: "Why the reviewed template index could not be fetched; absent for other failures.",
+    }),
+  ),
 }) {}
 
 export class TemplateConflictError extends Schema.TaggedError<TemplateConflictError>()(

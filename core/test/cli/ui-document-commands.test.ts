@@ -980,8 +980,7 @@ const surfaces: ReadonlyArray<{
   },
   {
     name: "meta:templates:list",
-    render: (ctx) =>
-      renderedText(templatesListSpec.render?.({ templates: [], shadowed: [] }, undefined, ctx), ctx) ?? "",
+    render: (ctx) => renderedText(templatesListSpec.render?.({ templates: [] }, undefined, ctx), ctx) ?? "",
   },
   {
     name: "meta:snapshots:gc",

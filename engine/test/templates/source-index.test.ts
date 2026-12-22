@@ -1,4 +1,6 @@
 import { describe, expect, test } from "bun:test";
+import { existsSync } from "node:fs";
+import { join, resolve } from "node:path";
 import { taggedErrorJson } from "@lando/sdk/command-result";
 import { describeFailure } from "@lando/sdk/renderer";
 import { Effect } from "effect";
@@ -260,5 +262,24 @@ describe("reviewed source index", () => {
       expect(error.kind).toBe("invalid-index");
       expect(error.issues.length).toBeGreaterThan(0);
     }
+  });
+
+  test("published summaries match the titles of the templates they pin", async () => {
+    const root = resolve(import.meta.dirname, "../../..");
+    const index = await Effect.runPromise(
+      decodeSourceIndex(await Bun.file(join(root, "source-index.json")).text()),
+    );
+    const titles: Record<string, unknown> = {};
+    const summaries: Record<string, string> = {};
+    for (const { name, summary, locator } of index.entries) {
+      if (locator.kind !== "git" || locator.url !== "https://github.com/lando/v4-preview.git") continue;
+      const manifest = join(root, locator.subdir ?? "", "template.yml");
+      if (!existsSync(manifest)) continue;
+      const { title } = Bun.YAML.parse(await Bun.file(manifest).text()) as { readonly title: unknown };
+      titles[name] = title;
+      summaries[name] = summary;
+    }
+    expect(Object.keys(summaries)).not.toEqual([]);
+    expect(summaries as Record<string, unknown>).toEqual(titles);
   });
 });

@@ -872,7 +872,7 @@ Recipe references use the `SourceLocator` grammar (§23.3). This table states wh
 
 | Reference | Resolution |
 |---|---|
-| bare id | Bundled recipe, then a plugin-shipped recipe, then a reviewed-index recipe entry (§23.3) |
+| bare id | Bundled recipe only (§23.3) |
 | relative or absolute path | Local directory |
 | Git locator (§23.3) | Recipe at the root or selected subdirectory of `<userCacheRoot>/sources/git/<commit>/` (§12.8); the same rules apply to Git `extends:` parents |
 | `npm:` | Published tarball as source-store entry `<userCacheRoot>/sources/archive/<sha256>/`, indexed by registry and `name@version`; the registry MUST publish a usable `dist.integrity` (first SRI token, supported algorithm) or legacy sha1 `dist.shasum` (§12.8.2) |

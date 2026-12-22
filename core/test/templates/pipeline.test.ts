@@ -6,6 +6,7 @@ import { makeLandoPaths } from "@lando/paths";
 import { createBufferedRendererIO } from "@lando/renderer/io";
 import { makePlainRenderer } from "@lando/renderer/runtime";
 import { InteractionService, PathsService, Renderer, StateStore } from "@lando/sdk/services";
+import { layerAt } from "@lando/state-store";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { makeStateStore } from "@lando/state-store/service";
 import { Effect } from "effect";
@@ -95,7 +96,7 @@ test("refuses remote create for an embedded caller at locate", async () => {
         indexUrl: undefined,
         exportCheckpoint: false,
       }),
-    ),
+    ).pipe(Effect.provide(layerAt(makeLandoPaths().roots))),
   );
   expect(result).toMatchObject({
     _tag: "Failure",
