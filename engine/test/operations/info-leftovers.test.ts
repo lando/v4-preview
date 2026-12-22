@@ -12,6 +12,8 @@ import { infoApp } from "../../src/operations/info.ts";
 import { applied, brokenLandofile, container, leftoverHarness, strangers } from "./leftover-support.ts";
 
 const crash = {
+  exitCode: 4,
+  oomKilled: true as const,
   imageIdentity: "sha256:worker-image",
   restartCount: 3,
   lastStartedAt: new Date("2026-12-21T10:00:00.000Z"),
@@ -50,13 +52,16 @@ test.each([
   const worker = await workerInfo(container("worker", { ...crash, ...stranger }));
 
   expect(worker).toMatchObject({ status: "unknown" });
-  for (const field of ["stop", "restartCount", "startedAt"]) expect(worker).not.toHaveProperty(field);
+  for (const field of ["stop", "exitCode", "oomKilled", "restartCount", "startedAt"])
+    expect(worker).not.toHaveProperty(field);
 });
 
 test("info shows what the unrecorded container of a declared service reports about its run", async () => {
   expect(await workerInfo(crashed)).toMatchObject({
     status: "stopped",
     stop: { signal: "SIGTERM", gracePeriodSeconds: 10 },
+    exitCode: 4,
+    oomKilled: true,
     restartCount: 3,
     startedAt: "2026-12-21T10:00:00.000Z",
   });
@@ -101,6 +106,8 @@ describe("info for a leftover the Landofile does not define", () => {
     type: "unknown",
     primary: false,
     status: "stopped",
+    exitCode: 4,
+    oomKilled: true,
     artifact: { kind: "ref", ref: "sha256:worker-image" },
     restartCount: 3,
     startedAt: "2026-12-21T10:00:00.000Z",

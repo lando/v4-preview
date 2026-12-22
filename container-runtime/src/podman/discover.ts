@@ -154,6 +154,7 @@ export const observeUnplannedContainer = Effect.fn("RuntimeProvider.observeUnpla
   const {
     status: _status,
     exitCode: _exitCode,
+    oomKilled: _oomKilled,
     health: _health,
     healthCheckedAt: _healthCheckedAt,
     parked: _parked,
