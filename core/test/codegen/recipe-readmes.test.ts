@@ -501,7 +501,7 @@ provider: test
     const sourcePath = "recipes/library-cleanup-recipe/README.mdx";
     const guide = parseGuideScenarioAst(sourcePath, mdx);
     for (const scenario of guide.scenarios) {
-      renderScenarioTest(guide, scenario, undefined, "linux");
+      renderScenarioTest(guide, scenario, undefined, { platform: "linux", arch: "x64" });
     }
 
     const [output] = stripRecipeReadme(sourcePath, mdx);

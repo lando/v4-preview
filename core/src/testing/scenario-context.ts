@@ -49,6 +49,7 @@ import { ScenarioOwnershipError, checkScenarioOwnership, isPermissionDenied } fr
 import { errorTagFromStderr, scenarioChild, startScenarioProcess } from "./scenario-process";
 import { ScenarioProcessError } from "./scenario-process-error";
 import { makeScenarioProvider } from "./scenario-provider.ts";
+import { SERVICE_LOGS_TIMEOUT_MS } from "./scenario-service-logs";
 import { sanitizeTranscriptValue } from "./scenario-transcript-sanitizer.ts";
 import { type TestRuntime, makeTestRuntime } from "./test-runtime";
 
@@ -1135,6 +1136,10 @@ const removeScenarioDir = (dir: string) =>
     await rm(dir, { recursive: true, force: true });
   });
 
+// Cleanup removes the app's containers, so a failed scenario records their logs in its transcript first.
+const recordServiceLogs = (context: ScenarioContext) =>
+  Effect.exit(context.runCli(["logs", "--tail=500"], { timeoutMs: SERVICE_LOGS_TIMEOUT_MS }));
+
 const withScenarioContextInternal = <A, E, R, WorkspaceError = never>(
   options: WithScenarioContextOptions,
   runner: {
@@ -1181,7 +1186,12 @@ const withScenarioContextInternal = <A, E, R, WorkspaceError = never>(
           // (running `addFinalizer` callbacks that push cleanup frames) before
           // the ownership check and transcript persistence.
           return yield* Effect.scoped(
-            body(context).pipe(Effect.provideService(ScenarioContext, context)),
+            body(context).pipe(
+              Effect.provideService(ScenarioContext, context),
+              Effect.onExit((exit) =>
+                runner.kind === "e2e" && Exit.isFailure(exit) ? recordServiceLogs(context) : Effect.void,
+              ),
+            ),
           ).pipe(
             Effect.onExit(() => runner.checkWorkspace?.(testDir) ?? Effect.void),
             Effect.onExit((exit) =>

@@ -155,6 +155,12 @@ A scenario inherits the guide's timeout, platforms, and skip. Set a prop on
 - Set `platforms={["linux", "darwin"]}` to run only on the hosts you list.
   The accepted values are `darwin`, `linux`, `win32`, and `wsl`. A WSL host
   also matches `linux`. Use `platforms={[]}` to allow every host.
+- To require a CPU architecture, add `-x64` or `-arm64` to a platform. For
+  example, `platforms={["linux-x64"]}` fits a scenario whose image is published
+  only for x86-64. On a Linux arm64 host its test is skipped, and the test name
+  says why. A platform without a suffix matches both architectures. To see what
+  another host would run, set `LANDO_GUIDE_SCENARIO_PLATFORM=linux-arm64` when
+  you generate the guide tests with `bun run codegen:guide-scenarios`.
 - Set `skip={{ reason: "Waiting for a provider fix", until: "Next release" }}`
   to skip the scenario's tests and omit its public transcript. `until` is
   optional. It notes when to revisit the skip and doesn't end it.
@@ -490,7 +496,10 @@ Read the table with these limits in mind:
   says the guide compiled, not that anything ran.
 - Execution evidence is the internal transcript a scenario writes when it
   runs, or the passing generated test. E2e scenarios on a real provider
-  capture real output there.
+  capture real output there. When an e2e scenario fails, its transcript also
+  has a `logs` frame with the last 500 log lines of each service in the app it
+  was working in, taken before cleanup removes the containers. Reading them
+  can take up to 10 seconds on top of the scenario's timeout.
 - A scaffold README exists for every declared legal variant cell, including
   cells whose execution is skipped on the current host. The README shows the
   displayed commands in order, so a command appearing there is not proof it

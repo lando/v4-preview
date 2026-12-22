@@ -1,6 +1,6 @@
 import { appendFile } from "node:fs/promises";
 import { join } from "node:path";
-import { resolveHostGuidePlatform } from "../build-guide-scenarios.ts";
+import { resolveGuideHost } from "../build-guide-scenarios.ts";
 import { GitChangeError, discoverChanges } from "../git-changes.ts";
 import { selectAffectedGuides } from "../guides/affected-guides.ts";
 import { planChangedE2eAdmission } from "../guides/changed-e2e-admission.ts";
@@ -69,7 +69,7 @@ export const collectChangedNonSmokeE2eFiles = async (
   const selection = await selectAffectedGuides({
     root,
     changed: changed.paths,
-    hostPlatform: resolveHostGuidePlatform(env),
+    host: resolveGuideHost(env),
     ...(options.entries === undefined ? {} : { entries: options.entries }),
   });
   if (selection.diagnostics.length > 0) {
@@ -121,9 +121,9 @@ export const collectChangedNonSmokeE2eFiles = async (
   }
   return {
     files: run.map(({ file }) => file),
-    // Optional live guides must budget one full authored timeout per admitted scenario,
-    // including cap-deferred ones, because PR CI's quarter-timeout weight fits only
-    // scenarios already under the 10-minute PR cap.
+    // Used only for scenarios CI has not timed yet. Optional live guides budget the full
+    // authored timeout, including for cap-deferred ones, because PR CI's quarter-timeout
+    // weight fits only scenarios already under the 10-minute PR cap.
     weights: new Map(
       run.map(({ file, timeoutMs }) => [file, includeDeferred ? timeoutMs : Math.round(timeoutMs / 4)]),
     ),
