@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import * as Schema from "effect/Schema";
 import { buildGuideScenarioTests } from "../build-guide-scenarios.ts";
 import { selectAffectedGuides } from "../guides/affected-guides.ts";
-import { GUIDE_E2E_TIMINGS_FILE, parseTestTimings } from "../test-timing-data.ts";
+import { GUIDE_E2E_TIMINGS_FILE, medianTiming, parseTestTimings } from "../test-timing-data.ts";
 import {
   INCLUDE_CHANGED_FLAG,
   INCLUDE_DEFERRED_FLAG,
@@ -18,128 +18,7 @@ import {
   guideScenarioTestArgs,
   isSmokeE2eScenario,
   liveOutputEnabled,
-  verifyScheduledGuideReport,
 } from "./run-guide-scenarios.ts";
-
-test("scheduled e2e shards cover the generated inventory once while reusing the arm64 browser job", async () => {
-  const root = await mkdtemp(join(tmpdir(), "lando-scheduled-e2e-"));
-  const directory = "test/scenarios/generated/guides";
-  const browsers = ["node-cypress", "node-playwright", "desktop"];
-  const rest = ["bun-shell-scripts", "node-cypress-extra", "php", "python"];
-  const env = { LANDO_GUIDE_E2E: "1" };
-  try {
-    await writeFile(join(root, GUIDE_E2E_TIMINGS_FILE), JSON.stringify({ version: 1, files: {} }));
-    for (const id of [...browsers, ...rest]) {
-      const guide = join(root, directory, id);
-      await mkdir(guide, { recursive: true });
-      await writeFile(join(guide, "live.test.ts"), "// @generated\n// @layer: e2e\n\n");
-      await writeFile(join(guide, "scenario.test.ts"), "// @generated\n// @guide: test\n\n");
-    }
-    const all = await expandGuideSelection(["--scheduled-e2e"], root, env);
-    expect(all.filter((arg) => arg.startsWith("./")).sort()).toEqual(
-      [...browsers, ...rest].map((id) => `./${directory}/${id}/live.test.ts`).sort(),
-    );
-    const shards = await Promise.all(
-      [1, 2, 3, 4].map((index) =>
-        expandGuideSelection(["--scheduled-e2e", "--exclude-browser-e2e", `--shard=${index}/4`], root, env),
-      ),
-    );
-    expect(
-      shards
-        .flat()
-        .filter((arg) => arg.startsWith("./"))
-        .sort(),
-    ).toEqual(rest.sort().map((id) => `./${directory}/${id}/live.test.ts`));
-    await expect(expandGuideSelection(["--scheduled-e2e"], root, {})).rejects.toThrow("LANDO_GUIDE_E2E=1");
-    await expect(
-      expandGuideSelection(["--scheduled-e2e", "--exclude-browser-e2e", "--shard=1/5"], root, env),
-    ).rejects.toThrow("found 4 files for 5 shards");
-  } finally {
-    await rm(root, { recursive: true, force: true });
-  }
-});
-
-test("nightly arm64 shards and the actual browser job partition the generated e2e inventory", async () => {
-  const root = join(import.meta.dir, "../..");
-  const workflow = Schema.decodeUnknownSync(
-    Schema.Struct({
-      jobs: Schema.Struct({
-        "browser-guides-e2e-linux-arm64": Schema.Struct({
-          steps: Schema.Array(Schema.Struct({ run: Schema.optional(Schema.String) })),
-        }),
-        "remaining-guide-e2e-linux-arm64": Schema.Struct({
-          strategy: Schema.Struct({ matrix: Schema.Struct({ shard: Schema.Array(Schema.Number) }) }),
-        }),
-      }),
-    }),
-  )(Bun.YAML.parse(await Bun.file(join(root, ".github/workflows/nightly.yml")).text()));
-  const job = workflow.jobs["browser-guides-e2e-linux-arm64"];
-  const command = job.steps.find(({ run }) => run?.includes("run-guide-scenarios.ts"))?.run ?? "";
-  expect(command).toContain('--test-name-pattern="\\[e2e\\]"');
-  const browserDirs = command.match(/test\/scenarios\/generated\/guides\/[a-z0-9-]+/gu) ?? [];
-  expect(browserDirs).toHaveLength(3);
-  const env = { LANDO_GUIDE_E2E: "1" };
-  const files = (args: readonly string[]) =>
-    args.filter((arg) => arg.startsWith("./")).map((arg) => arg.slice(2));
-  const inventory = files(await expandGuideSelection(["--scheduled-e2e"], root, env));
-  const browser = inventory.filter((file) =>
-    browserDirs.some((directory) => file.startsWith(`${directory}/`)),
-  );
-  expect(browserDirs.every((directory) => browser.some((file) => file.startsWith(`${directory}/`)))).toBe(
-    true,
-  );
-  const indices = workflow.jobs["remaining-guide-e2e-linux-arm64"].strategy.matrix.shard;
-  const legs = await Promise.all(
-    indices.map(async (index) =>
-      files(
-        await expandGuideSelection(
-          ["--scheduled-e2e", "--exclude-browser-e2e", `--shard=${index}/${indices.length}`],
-          root,
-          env,
-        ),
-      ),
-    ),
-  );
-  expect(legs.every((leg) => leg.length > 0)).toBe(true);
-  expect([...legs.flat(), ...browser].sort()).toEqual([...inventory].sort());
-});
-
-test("scheduled guide JUnit distinguishes pass, authored skip, platform skip, and missing evidence", async () => {
-  const root = await mkdtemp(join(tmpdir(), "lando-scheduled-guide-proof-"));
-  const files = [
-    "pass.test.ts",
-    "authored.test.ts",
-    "platform.test.ts",
-    "unexpected.test.ts",
-    "missing.test.ts",
-  ];
-  try {
-    await Promise.all(
-      files.map((file) =>
-        writeFile(
-          join(root, file),
-          file.startsWith("authored")
-            ? "// @variant-skip: authored fixture\n\n"
-            : file.startsWith("platform")
-              ? "// @platforms: darwin\n\n"
-              : "// @layer: e2e\n\n",
-        ),
-      ),
-    );
-    const report = `<testsuites>
-      <testcase file="pass.test.ts" name="pass [e2e]"/>
-      <testcase file="authored.test.ts" name="authored [e2e]"><skipped/></testcase>
-      <testcase file="platform.test.ts" name="platform [e2e]"><skipped/></testcase>
-      <testcase file="unexpected.test.ts" name="unexpected [e2e]"><skipped/></testcase>
-    </testsuites>`;
-    expect(await verifyScheduledGuideReport(files, report, root, "linux")).toEqual({
-      passed: 1,
-      incomplete: ["unexpected.test.ts", "missing.test.ts"],
-    });
-  } finally {
-    await rm(root, { recursive: true, force: true });
-  }
-});
 
 test("guide scenarios use CPU-sized isolated workers and preserve a caller's test concurrency", () => {
   expect(guideScenarioTestArgs(["generated.test.ts"], {}, 4)).toEqual([
@@ -231,7 +110,7 @@ test("drainStream tees every chunk as it arrives and returns the full decoded te
 });
 
 const header = (tags: string, layer: string): string =>
-  `// @generated\n// @source: docs/guides/x.mdx:1\n// @scenario: s\n// @variant:\n// @tags: ${tags}\n${layer}\n`;
+  `// @generated\n// @source: docs/guides/x.mdx:1\n// @scenario: s\n// @variant:\n// @tags: ${tags}\n${layer}\n\n`;
 
 test.each([
   { tags: "docs,node,@smoke", layer: "// @layer: e2e", smokeE2e: true },
@@ -363,6 +242,7 @@ test("the CI smoke shards split the eligible files by recorded duration and keep
   const laravel = `${guides}laravel-testing/laravel-tests.test.ts`;
   const statamic = `${guides}statamic-workflow/statamic-site.test.ts`;
   const untimed = `${guides}new/untimed.test.ts`;
+  const nonSmoke = `${guides}new/non-smoke.test.ts`;
   const shard = async (spec: string) =>
     (await expandGuideSelection(["--smoke-e2e", spec, "--bail"], root)).filter((arg) => arg.startsWith("./"));
   try {
@@ -370,8 +250,9 @@ test("the CI smoke shards split the eligible files by recorded duration and keep
       await mkdir(dirname(join(root, path)), { recursive: true });
       await writeFile(join(root, path), header("docs,@smoke", "// @layer: e2e"));
     }
-    await writeFile(join(root, guides, "new/non-smoke.test.ts"), header("docs", "// @layer: e2e"));
-    // Laravel and Statamic plan as one 110 s unit; the untimed file weighs the 110 s median.
+    await writeFile(join(root, nonSmoke), header("docs", "// @layer: e2e"));
+    // Laravel and Statamic plan as one 110 s unit; the untimed file weighs the 100 s
+    // median of the smoke recordings, not the long scenario only nightly runs.
     await writeFile(
       join(root, ".guide-e2e-timings.json"),
       timingsFile({
@@ -380,6 +261,7 @@ test("the CI smoke shards split the eligible files by recorded duration and keep
         [node]: 100_000,
         [laravel]: 60_000,
         [statamic]: 50_000,
+        [nonSmoke]: 900_000,
       }),
     );
 
@@ -410,16 +292,70 @@ test("the CI smoke shards split the eligible files by recorded duration and keep
       "found 6 @smoke [e2e] scenarios for 7 shards",
     );
 
-    await writeFile(join(root, statamic), header("docs", "// @layer: e2e"));
+    await rm(join(root, statamic));
     await expect(expandGuideSelection(["--smoke-e2e", "--shard=1/2"], root)).rejects.toThrow(
-      `Timed scenarios missing from the @smoke [e2e] inventory: ${statamic}.`,
+      `Timed scenarios missing from the [e2e] inventory: ${statamic}.`,
     );
     await writeFile(
       join(root, ".guide-e2e-timings.json"),
       timingsFile({ [heavy]: 300_000, [adminer]: 100_000, [node]: 100_000, [laravel]: 60_000 }),
     );
     await expect(expandGuideSelection(["--smoke-e2e", "--shard=2/2"], root)).rejects.toThrow(
-      `Co-located scenarios missing from the @smoke [e2e] inventory: ${statamic}.`,
+      `Co-located scenarios missing from the [e2e] inventory: ${statamic}.`,
+    );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("--e2e shards run every e2e scenario once, smoke or not, and fail closed", async () => {
+  const root = await mkdtemp(join(tmpdir(), "guide-e2e-shards-"));
+  const guides = "test/scenarios/generated/guides/";
+  const smoke = `${guides}adminer/browse.test.ts`;
+  const live = `${guides}craft/install.test.ts`;
+  const untimed = `${guides}new/untimed.test.ts`;
+  const laravel = `${guides}laravel-testing/laravel-tests.test.ts`;
+  const statamic = `${guides}statamic-workflow/statamic-site.test.ts`;
+  const e2e = [smoke, live, untimed, laravel, statamic];
+  const env = { LANDO_GUIDE_E2E: "1" };
+  const expand = (args: readonly string[], runEnv: Readonly<Record<string, string>> = env) =>
+    expandGuideSelection(["--e2e", ...args], root, runEnv);
+  const files = (args: readonly string[]) =>
+    args.filter((arg) => arg.startsWith("./")).map((arg) => arg.slice(2));
+  try {
+    await expect(expand([])).rejects.toThrow("found no [e2e] scenarios");
+
+    await writeFiles(root, {
+      ...Object.fromEntries(e2e.map((path) => [path, header("docs", "// @layer: e2e")])),
+      [smoke]: header("docs,@smoke", "// @layer: e2e"),
+      [`${guides}craft/plan.test.ts`]: header("docs,@smoke", ""),
+      [GUIDE_E2E_TIMINGS_FILE]: timingsFile({ [smoke]: 100_000, [live]: 300_000, [laravel]: 60_000 }),
+    });
+
+    expect(await expand(["--bail"])).toEqual([
+      ...e2e.map((path) => `./${path}`).sort(),
+      "--test-name-pattern=\\[e2e\\]",
+      "--bail",
+    ]);
+    const legs = [
+      await expand(["--shard=1/3"]),
+      await expand(["--shard=2/3"]),
+      await expand(["--shard=3/3"]),
+    ];
+    expect(legs.flatMap(files).sort()).toEqual([...e2e].sort());
+    expect(legs.every((leg) => leg.includes("--test-name-pattern=\\[e2e\\]"))).toBe(true);
+    expect(legs.map(files).find((leg) => leg.includes(statamic))).toContain(laravel);
+
+    await expect(expand([], {})).rejects.toThrow("requires LANDO_GUIDE_E2E=1");
+    await expect(expand(["--smoke-e2e"])).rejects.toThrow("cannot be combined");
+    await expect(expand(["--non-live"])).rejects.toThrow("cannot be combined");
+    await expect(expand([INCLUDE_CHANGED_FLAG])).rejects.toThrow("can only be used with --smoke-e2e");
+    await expect(expand(["--shard=4/3"])).rejects.toThrow("--shard=<i>/<n>");
+    await expect(expand(["--shard=1/6"])).rejects.toThrow("found 5 [e2e] scenarios for 6 shards");
+
+    await rm(join(root, live));
+    await expect(expand(["--shard=1/3"])).rejects.toThrow(
+      `Timed scenarios missing from the [e2e] inventory: ${live}.`,
     );
   } finally {
     await rm(root, { recursive: true, force: true });
@@ -456,44 +392,62 @@ test("an untimed member of a co-located group weighs the median, not zero", asyn
   }
 });
 
-test("the committed timings split the current @smoke [e2e] inventory into balanced CI legs under the job cap", async () => {
-  // Outside the scenario step, a leg spends at most 4.5 min provisioning the provider and tearing it down.
-  const setupMinutes = 4.5;
-  const repoRoot = join(import.meta.dir, "../..");
-  const ciWorkflow = await Bun.file(join(repoRoot, ".github/workflows/ci.yml")).text();
-  const { jobs } = Schema.decodeUnknownSync(
-    Schema.Struct({
-      jobs: Schema.Struct({
-        "guide-e2e-linux-x64-runner": Schema.Struct({
-          "timeout-minutes": Schema.Number,
-          strategy: Schema.Struct({ matrix: Schema.Struct({ shard: Schema.Array(Schema.Number) }) }),
-        }),
+// Minutes a leg spends outside the scenario step, provisioning the provider and tearing it down.
+test.each([
+  { workflow: "ci.yml", job: "guide-e2e-linux-x64-runner", selection: "--smoke-e2e", setupMinutes: 4.5 },
+  { workflow: "nightly.yml", job: "guide-e2e", selection: "--e2e", setupMinutes: 6 },
+])(
+  "the committed timings split the $selection inventory into balanced $workflow legs under the job cap",
+  async ({ workflow, job: jobId, selection, setupMinutes }) => {
+    const repoRoot = join(import.meta.dir, "../..");
+    const { jobs } = Schema.decodeUnknownSync(
+      Schema.Struct({
+        jobs: Schema.Record(
+          Schema.String,
+          Schema.Struct({
+            "timeout-minutes": Schema.optional(Schema.Number),
+            strategy: Schema.optional(
+              Schema.Struct({
+                matrix: Schema.Struct({ shard: Schema.optional(Schema.Array(Schema.Unknown)) }),
+              }),
+            ),
+            steps: Schema.Array(Schema.Struct({ run: Schema.optional(Schema.String) })),
+          }),
+        ),
       }),
-    }),
-  )(Bun.YAML.parse(ciWorkflow));
-  const job = jobs["guide-e2e-linux-x64-runner"];
-  const count = job.strategy.matrix.shard.length;
-  const paths = (args: ReadonlyArray<string>) =>
-    args.filter((arg) => arg.startsWith("./")).map((arg) => arg.slice(2));
-  const inventory = paths(await expandGuideSelection(["--smoke-e2e"], repoRoot));
-  const legs = await Promise.all(
-    job.strategy.matrix.shard.map(async (index) =>
-      paths(await expandGuideSelection(["--smoke-e2e", `--shard=${index}/${count}`], repoRoot)),
-    ),
-  );
-  const timings = parseTestTimings(
-    await Bun.file(join(repoRoot, GUIDE_E2E_TIMINGS_FILE)).json(),
-    GUIDE_E2E_TIMINGS_FILE,
-  );
-  const minutes = legs.map(
-    (leg) => leg.reduce((total, file) => total + (timings.get(file) ?? 0), 0) / 60_000,
-  );
+    )(Bun.YAML.parse(await Bun.file(join(repoRoot, ".github/workflows", workflow)).text()));
+    const job = jobs[jobId];
+    const command = job?.steps.flatMap(
+      ({ run }) => /run-guide-scenarios\.ts (.+)/.exec(run ?? "")?.[1] ?? [],
+    );
+    const cap = job?.["timeout-minutes"];
+    if (command?.length !== 1 || cap === undefined) throw new Error(`${workflow} ${jobId} runs no guides`);
+    const expand = async (args: readonly string[]) =>
+      (await expandGuideSelection(args, repoRoot, { LANDO_GUIDE_E2E: "1" }))
+        .filter((arg) => arg.startsWith("./"))
+        .map((arg) => arg.slice(2));
+    const inventory = await expand([selection]);
+    // Run each leg's own arguments, so a shard count that disagrees with the matrix leaves files out.
+    const legs = await Promise.all(
+      (job?.strategy?.matrix.shard ?? []).map((index) =>
+        expand((command[0] ?? "").replace("${{ matrix.shard }}", String(index)).split(" ")),
+      ),
+    );
+    const timings = parseTestTimings(
+      await Bun.file(join(repoRoot, GUIDE_E2E_TIMINGS_FILE)).json(),
+      GUIDE_E2E_TIMINGS_FILE,
+    );
+    const median = medianTiming(inventory, timings);
+    const minutes = legs.map(
+      (leg) => leg.reduce((total, file) => total + (timings.get(file) ?? median), 0) / 60_000,
+    );
 
-  expect(legs.flat().sort()).toEqual(inventory);
-  expect(Math.max(...minutes)).toBeLessThanOrEqual(Math.min(...minutes) * 1.05);
-  // Keep a tenth of the cap free for runner variance.
-  expect(Math.max(...minutes)).toBeLessThanOrEqual(job["timeout-minutes"] * 0.9 - setupMinutes);
-});
+    expect(legs.flat().sort()).toEqual(inventory);
+    expect(Math.max(...minutes)).toBeLessThanOrEqual(Math.min(...minutes) * 1.05);
+    // Keep a tenth of the cap free for runner variance.
+    expect(Math.max(...minutes)).toBeLessThanOrEqual(cap * 0.9 - setupMinutes);
+  },
+);
 
 const gitIn = (cwd: string, ...args: string[]): string => {
   const result = Bun.spawnSync(
@@ -900,12 +854,12 @@ test("--include-changed validates flag pairing and SHA env vars and includes aff
       expandGuideSelection(["--smoke-e2e", INCLUDE_CHANGED_FLAG], root, env, { entries }),
     ).rejects.toThrow(`missing on disk: ${extraLive}`);
 
-    // Restoring extraLive and removing @smoke from a timed file still fails stale-timing validation.
+    // A changed-guide extra does not hide a recorded scenario that no longer exists.
     await writeFile(join(root, extraLive), header("docs", "// @layer: e2e"));
-    await writeFile(join(root, smokeB), header("docs", "// @layer: e2e"));
+    await rm(join(root, smokeB));
     await expect(
       expandGuideSelection(["--smoke-e2e", INCLUDE_CHANGED_FLAG, "--shard=1/2"], root, env, { entries }),
-    ).rejects.toThrow(`Timed scenarios missing from the @smoke [e2e] inventory: ${smokeB}.`);
+    ).rejects.toThrow(`Timed scenarios missing from the [e2e] inventory: ${smokeB}.`);
   } finally {
     await rm(root, { recursive: true, force: true });
   }
@@ -1047,8 +1001,24 @@ test("--include-deferred admits cap-deferred scenarios into shards and keeps nig
     expect([...shard1, ...shard2].sort()).toEqual(
       [smokeA, smokeB, timeout, eligible, laravel, statamic].map((path) => `./${path}`).sort(),
     );
-    expect(shard1.length).toBeGreaterThan(0);
-    expect(shard2.length).toBeGreaterThan(0);
+    // Untimed, the 900 s authored timeout fills a shard.
+    expect(shard1).toEqual([`./${timeout}`]);
+
+    // A recorded duration replaces that guess.
+    await writeFile(
+      join(root, ".guide-e2e-timings.json"),
+      timingsFile({
+        [smokeA]: 200_000,
+        [smokeB]: 100_000,
+        [laravel]: 60_000,
+        [statamic]: 50_000,
+        [timeout]: 1_000,
+      }),
+    );
+    expect(await shardFiles("--shard=1/2")).toEqual([smokeB, eligible].map((path) => `./${path}`));
+    expect(await shardFiles("--shard=2/2")).toEqual(
+      [smokeA, timeout, laravel, statamic].map((path) => `./${path}`),
+    );
   } finally {
     await rm(root, { recursive: true, force: true });
   }

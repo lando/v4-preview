@@ -252,7 +252,7 @@ In CI, each successful shard uploads `unit-test-timings-<shard>` with per-file w
 
 ### Read per-test results
 
-Every CI job that runs a selection, a unit shard, or the guide scenario runner uploads a `test-results-<job>-<index>` artifact. Each Bun run writes one JUnit XML report named for the selection ID, `unit.xml` for a unit shard, or `guide-scenarios.xml` for guides. The nightly Linux x64 job keeps its separate Bun Shell smoke run in `bun-shell-smoke/guide-scenarios.xml`. CI attempts the upload even if tests fail and ignores missing files when there's nothing to upload.
+Every CI job that runs a selection, a unit shard, or the guide scenario runner uploads a `test-results-<job>-<index>` artifact. Each Bun run writes one JUnit XML report named for the selection ID, `unit.xml` for a unit shard, or `guide-scenarios.xml` for guides. CI attempts the upload even if tests fail and ignores missing files when there's nothing to upload.
 
 Each test case records its file, line, full name, outcome, and duration. A test that the run's name filter left out is recorded as skipped. Guide reports use generated test paths under `test/scenarios/generated/guides/`. Read their outcomes in the XML: the CI skip report does not flag generated scenarios as missing coverage because they are outside the tracked test inventory. Download a run's reports instead of reading its log:
 
@@ -1095,15 +1095,15 @@ The e2e `@smoke` scenarios run in `guide-e2e-linux-x64-runner`, so the generated
 
 To keep PR shards inside the 30-minute job cap, PR CI defers scenarios to nightly if their authored timeout exceeds 10 minutes (`600000` ms) or they require nightly-only host setup (such as `bun-shell-scripts:smoke-published-url`'s `CURL_CA_BUNDLE`). If more than 6 extra scenarios qualify, PR CI defers all of them and runs only `@smoke` scenarios. The warning and job summary point to [Request live guides before review](#request-live-guides-before-review): optional Live guides passes `--include-deferred`, admits the timeout- and count-deferred scenarios, weights each admitted scenario at its full authored timeout, and raises that job's cap to 90 minutes. Nightly-only host setup deferrals stay deferred. Check `bun run test:affected` before you push. In CI, look for the `guide-e2e-changed` warning and the list of deferred scenarios and reasons in the first shard's job summary. Deferrals do not fail the job. If comparison history cannot be resolved, the wrapper warns and falls back to `@smoke` only. Non-git failures and missing generated files still fail closed.
 
-With `--shard=<i>/<n>`, the wrapper splits scenarios the way the unit shards are split: longest first, by the median CI duration recorded in `.guide-e2e-timings.json`, each file going to the shard with the lowest estimated total. An untimed `@smoke` file uses the median of the recorded `@smoke` ones, and an extra changed-guide scenario weighs at least that median or a quarter of its authored timeout in PR CI, or its full authored timeout when admitted with `--include-deferred` in optional Live guides, so slower scenarios balance onto lighter shards. The Laravel testing and Statamic scenarios stay on one shard, because Statamic reuses the Laravel recipe's PHP image and Composer cache and takes about twice as long without them. The wrapper refuses to shard if the timing file names a scenario that is not in the `@smoke` e2e set (extra changed scenarios never mask a stale timing entry); regenerate guides or refresh the file. Nightly runs every `[e2e]` scenario, including those outside the smoke shards, above the timeout ceiling, or above the PR cap.
+With `--shard=<i>/<n>`, the wrapper splits scenarios the way the unit shards are split: longest first, by the median Linux x64 duration recorded in `.guide-e2e-timings.json`, each file going to the shard with the lowest estimated total. The same planner and timing file serve PR CI's `--smoke-e2e` shards and [nightly's `--e2e` shards](#nightly-provider-lando-e2e). A scenario with no recording uses the median of the recorded scenarios in its selection. A changed-guide scenario with no recording weighs at least that median: a quarter of its authored timeout in PR CI, or the full authored timeout when admitted with `--include-deferred` in optional Live guides. Once CI has timed it, the recording replaces that estimate. The Laravel testing and Statamic scenarios stay on one shard, because Statamic reuses the Laravel recipe's PHP image and Composer cache and takes about twice as long without them. The wrapper refuses to shard if the timing file names a scenario that is not a generated `[e2e]` scenario; regenerate guides or refresh the file. Nightly runs every `[e2e]` scenario, including those outside the smoke shards, above the timeout ceiling, or above the PR cap.
 
-Refresh `.guide-e2e-timings.json` from the guide e2e job logs of recent `ci.yml` runs (the last 30 by default), then commit it:
+Refresh `.guide-e2e-timings.json` from the Linux x64 guide e2e job logs, then commit it. `--runs` sets how many recent runs of `ci.yml` and of `nightly.yml` to read (30 of each by default). Nightly is the only regular source for scenarios without `@smoke`:
 
 ```bash
 bun run scripts/update-guide-e2e-timings.ts --runs=30
 ```
 
-The script needs an authenticated `gh` CLI. A scenario that no fetched log ran keeps its committed value. A unit test fails when either leg's recorded total, plus 4.5 minutes of provider setup, leaves less than a tenth of the job's 30-minute limit free; add a shard when that happens.
+The script needs an authenticated `gh` CLI. A scenario that no fetched log ran keeps its committed value. A unit test in `scripts/test-reporters/run-guide-scenarios.test.ts` reads the shard count and job limit from each workflow. It fails when a leg's estimated total plus provider setup (4.5 minutes in `ci.yml`, 6 in `nightly.yml`) leaves less than a tenth of the limit free. Add a shard when that happens.
 
 With an explicit `LANDO_TEST_PODMAN_SOCKET`, guide runs with `LANDO_GUIDE_E2E=1` and test selections that opt into runner-owned Podman roots use one temporary directory for the data, config, cache, and system-plugin roots. An `[e2e]` name filter alone does not enable guide e2e or allocate roots. The runner allocates roots only if none of the four root variables is set and `LANDO_TEST_USE_REAL_ROOTS` is not `1`. A root variable that names its platform default, as `lando shellenv` exports, counts as unset here too, so the runner and the test preload agree on which roots you chose. Before allocating or purging, it checks that the compiled CLI (`core/dist/lando`, or `LANDO_SCENARIO_E2E_BINARY` when set) exists and is executable. If not, it stops with that path and `(cd core && bun run build)` on POSIX or `bun --cwd=core run build` on Windows, and the `retire` command exits 2 without touching the directory. Before the tests run, it runs `lando setup` in those roots for the Podman provider and the local CA tooling, so routed scenarios can issue certificates. It skips the router helper, shell integration, the file-sync engine, and trust-store changes, which belong to your installation. If that setup fails, the runner skips the tests and still retires the roots. Selections that need an existing managed installation use the job's or caller's roots instead. The runner never retires those roots. A fixture that supplies its own temporary roots retires them itself.
 
@@ -1117,7 +1117,7 @@ LANDO_TEST_PODMAN_SOCKET=<socket> bun scripts/live-test-roots.ts retire <directo
 
 Use the same `LANDO_SCENARIO_E2E_BINARY` if the original run did not use `core/dist/lando`. The runner marks each directory it allocates, and `retire` fails closed for an empty argument, a filesystem or home directory, the current directory or an ancestor, a Git repository or worktree, a directory without a recognized Lando root or valid marker, or a directory containing unexpected entries beside the roots. On `SIGINT` or `SIGTERM`, the runner forwards the signal, reaps the child, and attempts retirement before exiting with status 130 or 143, respectively. `SIGKILL` cannot be handled and can prevent cleanup.
 
-Run the whole subset locally, or add `--shard=1/3` to run the first CI shard:
+Run the whole subset locally, or add `--shard=1/4` to run the first CI shard:
 
 ```bash
 LANDO_GUIDE_E2E=1 \
@@ -1130,28 +1130,28 @@ A failing shard uploads its guide internal transcripts and `guide-e2e-provider-d
 
 ## Nightly provider-lando e2e
 
-The nightly workflow keeps host-mutating provider-lando e2e coverage out of the per-PR gate. The `provider-lando-e2e-linux-x64` job runs `bun run codegen`, installs Podman on `ubuntu-24.04`, sets `net.ipv4.ip_unprivileged_port_start=0` for rootless low-port binds, provisions a private Podman socket, builds the Linux x64 compiled binary, then runs every generated `[e2e]` guide scenario (smoke or not) against that binary, followed by the `core/test/live` integration suites:
+Nightly runs every generated `[e2e]` guide scenario and the live integration suites on Linux x64 (`ubuntu-26.04`) and Linux arm64 (`ubuntu-24.04-arm`). Pull requests run only [part of the guide scenarios](#guide-e2e-smoke-subset). Two matrix jobs in `nightly.yml` cover the full set:
+
+| Job | Cells | Runs | Limit per cell |
+| --- | --- | --- | --- |
+| `guide-e2e` | Each platform, four shards | `run-guide-scenarios.ts --e2e --shard=<n>/4` | 60 minutes |
+| `provider-lando-e2e` | Each platform | `test:selection nightly-provider-e2e`, plus `test:selection ca-mkcert-homebrew-trust-live` on Linux x64 | 90 minutes |
+
+One failing cell does not cancel the others. Every cell downloads the container helper and the runtime bundle built for its commit, compiles `dist/lando` for its platform, prepares the managed `lando` provider with `lando setup`, requires a passing `lando doctor`, and pre-pulls images.
+
+`--e2e` selects every generated file on the e2e layer, with or without `@smoke`, and requires `LANDO_GUIDE_E2E=1`. A scenario that declares other platforms still skips itself. Both platforms use the same shard plan, which is balanced on Linux x64 timings. ARM64 images can differ from their x86-64 builds (`cypress/included` ships no Edge there), and Apple Silicon hosts pull them, so a scenario can fail on arm64 alone.
+
+CI setup passes `--skip-install-ca`, so host `curl` does not trust Lando's certificates. The guide job sets `CURL_CA_BUNDLE` to a file that joins the system certificates with Lando's root, because `bun-shell-scripts:smoke-published-url` calls host `curl` on a local HTTPS route.
+
+To reproduce a cell, build `dist/lando`, then prepare the managed provider and export `LANDO_TEST_PODMAN_SOCKET` as shown in [Provider integration](#provider-integration). On an arm64 host, use `--platform linux-arm64` there. That setup installs Lando's root in your trust stores, so you don't need `CURL_CA_BUNDLE`. Replace `1` with the failing shard:
 
 ```bash
-sudo sysctl net.ipv4.ip_unprivileged_port_start=0
-podman system service --time=0 unix:///tmp/podman.sock > /tmp/podman-service.log 2>&1 &
-export LANDO_TEST_PODMAN_SOCKET=/tmp/podman.sock
-export LANDO_CONFIG__default_provider_id=lando
-LANDO_GUIDE_E2E=1 LANDO_GUIDE_SCENARIO_LIVE_OUTPUT=1 LANDO_SCENARIO_E2E_BINARY="$PWD/core/dist/lando" bun run scripts/test-reporters/run-guide-scenarios.ts test/scenarios/generated/guides/** --max-concurrency=1 --test-name-pattern="\[e2e\]"
-LANDO_TEST_PODMAN_SOCKET=/tmp/podman.sock bun run test:selection nightly-provider-e2e
+export LANDO_SCENARIO_E2E_BINARY="$PWD/dist/lando"
+LANDO_GUIDE_E2E=1 bun run scripts/test-reporters/run-guide-scenarios.ts --e2e --shard=1/4
+bun run test:selection nightly-provider-e2e
 ```
 
-Failures upload `provider-lando-e2e-diagnostics-linux-x64` with the Podman service log, the guide internal transcripts, and recent journal output. The job has a 90-minute timeout, including room for six additional Composer install scenarios at about three minutes each.
-
-The `browser-guides-e2e-linux-arm64` job runs the `[e2e]` scenarios of the `node-cypress`, `node-playwright`, and `desktop` guides on a native `ubuntu-24.04-arm` runner with the managed `lando` provider and the arm64 runtime bundle. ARM64 browser images differ from their x86-64 builds (`cypress/included` ships no Edge there), and Apple Silicon hosts pull them, so these guides need a run on that architecture. Failures upload `browser-guides-e2e-diagnostics-linux-arm64`. Run the same scenarios locally with:
-
-```bash
-LANDO_GUIDE_E2E=1 LANDO_SCENARIO_E2E_BINARY="$PWD/core/dist/lando" bun run scripts/test-reporters/run-guide-scenarios.ts test/scenarios/generated/guides/node-cypress test/scenarios/generated/guides/node-playwright test/scenarios/generated/guides/desktop --max-concurrency=1 --test-name-pattern="\[e2e\]"
-```
-
-Nightly Linux arm64 has two extra jobs behind `LANDO_NIGHTLY_LINUX_ARM64_E2E=1`. They run only on scheduled runs from protected upstream `main`. One job runs the managed CLI suite; the other runs four guide shards and excludes the three guides already covered by the browser job above. The five jobs have 45-minute timeouts, for a combined maximum of 225 hosted runner-minutes per enabled night. This is a limit, not a measured runtime.
-
-The additional coverage is off by default. It has not yet been verified on a hosted arm64 run. Nightly macOS arm64 and weekly Podman Desktop coverage are unchanged.
+A failed cell uploads `guide-e2e-diagnostics-<platform>-shard<n>` or `provider-lando-e2e-diagnostics-<platform>` with the `lando doctor` report, the Podman service log, Lando's logs, and recent journal output. Guide cells also include the internal transcripts.
 
 On scheduled runs on `main`, the `report-failure` job in `nightly.yml` waits for every other job and reports any result other than `success` or `skipped`, even when other dependencies were skipped. It lists a timeout as `(timed out or cancelled)` and a lost runner as `(abandoned)`. It files nothing if no job failed, the whole run was cancelled, the run was dispatched manually, or it ran on another branch.
 
@@ -1167,9 +1167,17 @@ The `provider-matrix` workflow runs weekly, on manual dispatch, on pull request 
 
 Pull requests build the container helper and run `provider-contracts-docker-latest`, not the full matrix. Changes to `.github/actions/setup-ci/action.yml` also trigger these jobs because both use that action. The Docker job selects the `docker-engine-linux-latest` cell to test exec file permissions against the current Docker Engine. The job-level `if` filters by event name, not `matrix.cell`, because GitHub evaluates it before expanding the matrix.
 
-Cells cover Docker Desktop, Docker Engine, Podman Desktop, Podman, Lima, and OrbStack surfaces, plus the Lando-managed Podman 6 runtime. Native machine lifecycle cells separately cover managed Lando and system Podman machines on macOS and Windows. The matrix is structured provider acceptance, not advisory contract-only coverage. Each cell writes a JSON report with a `passed`, `failed`, or `skipped` outcome; release-blocking cells fail the workflow when they fail or skip. Advisory desktop-only cells still emit a `::notice` skip on GitHub-hosted runners so maintainers can mirror them on prepared self-hosted runners.
+Cells cover Docker Desktop, Docker Engine, Podman Desktop, Podman, Lima, and OrbStack surfaces, plus the Lando-managed Podman 6 runtime. Native machine lifecycle cells separately cover managed Lando and system Podman machines on macOS and Windows. The matrix is structured provider acceptance, not advisory contract-only coverage. Each cell writes a JSON report with a `passed`, `failed`, or `skipped` outcome; release-blocking cells fail the workflow when they fail or skip. The Docker Desktop, Lima, and OrbStack cells have no checks: they always record a skip and emit a `::notice`.
 
 The native machine cells are advisory because GitHub-hosted macOS and Windows runners do not provide a dependable nested-virtualization contract. Prepared runners opt in with `LANDO_TEST_PROVIDER_LANDO_MACHINE_LIFECYCLE=1` or `LANDO_TEST_PROVIDER_PODMAN_MACHINE_LIFECYCLE=1`; `LANDO_TEST_PODMAN_COMMAND` may select the prepared Podman binary. Missing opt-in, unsupported hosts, and absent Podman tooling produce structured skips. Once opted in with tooling present, start/stop/restart/destroy failures are recorded as failed cells, never passes. The Docker Engine, Lando-managed Linux, and system Podman 6 Linux cells remain release-blocking.
+
+The `podman-desktop-macos` cell is advisory too, because GitHub-hosted macOS runners don't have Podman Desktop. It runs the provider contract in `plugins/provider-podman/test/desktop.integration.test.ts` when `LANDO_TEST_PODMAN_DESKTOP_SOCKET` names a socket on the runner. The workflow reads that value from the repository variable of the same name. If it is unset or is not a socket, the cell records a skip with the reason. To run it on a Mac with Podman Desktop running, find the socket and pass it to the cell:
+
+```bash
+LANDO_TEST_PODMAN_DESKTOP_SOCKET="$(podman machine inspect --format '{{.ConnectionInfo.PodmanSocket.Path}}')" bun run scripts/provider-matrix-acceptance.ts --cell podman-desktop-macos
+```
+
+Read the outcome in `provider-matrix-reports/podman-desktop-macos.json`; an advisory cell exits 0 even when it fails.
 
 Every cell regenerates derived sources before acceptance so plugin tests can import generated bundled modules. The system Podman 6 Linux cell installs Podman from the Homebrew `podman` formula (Podman >= 6.0.0 with Netavark v2, Aardvark-dns v2, `passt`/pasta, `crun`, and `conmon`) because Ubuntu 24.04 apt ships Podman 4.9.x. The install and `podman --version` floor assertion steps live in `.github/workflows/provider-matrix.yml`. The cell starts the API service with an `oom_score_adj` floor of 100, matching the systemd user manager that runs `podman.socket`. This makes CI catch exec regressions that only appear under that floor, such as crun 1.31 with Podman before 6.2.1. The `docker-engine-linux-latest` cell runs on `ubuntu-26.04` and installs unpinned `docker-ce` from Docker's apt repository. It then asserts that its feature checks `exec-umask-mode` and `health-start-interval` passed: a missing, skipped, or failed check fails the job even though the cell is not marked release-blocking. Keep this cell out of required status checks until it has a record of passing on `main`.
 
@@ -1292,7 +1300,7 @@ Compile smoke is not acceptance. Live readiness and journey checks currently run
 - The Drupal canonical journey runs in `drupal-journey`.
 - The Rails canonical journey runs in `rails-journey`.
 
-macOS and Windows self-hosted runner coverage is deferred until those runners exist. See [the CI tier table](#choose-the-ci-tier) for hosted coverage. Nightly cron owns full provider-lando e2e on Linux x64. The weekly provider matrix owns cross-engine acceptance coverage.
+macOS and Windows self-hosted runner coverage is deferred until those runners exist. See [the CI tier table](#choose-the-ci-tier) for hosted coverage. Nightly cron owns full provider-lando e2e on Linux x64 and Linux arm64. The weekly provider matrix owns cross-engine acceptance coverage.
 
 ## Docs build
 

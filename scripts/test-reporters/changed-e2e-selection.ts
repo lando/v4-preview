@@ -121,9 +121,9 @@ export const collectChangedNonSmokeE2eFiles = async (
   }
   return {
     files: run.map(({ file }) => file),
-    // Optional live guides must budget one full authored timeout per admitted scenario,
-    // including cap-deferred ones, because PR CI's quarter-timeout weight fits only
-    // scenarios already under the 10-minute PR cap.
+    // Used only for scenarios CI has not timed yet. Optional live guides budget the full
+    // authored timeout, including for cap-deferred ones, because PR CI's quarter-timeout
+    // weight fits only scenarios already under the 10-minute PR cap.
     weights: new Map(
       run.map(({ file, timeoutMs }) => [file, includeDeferred ? timeoutMs : Math.round(timeoutMs / 4)]),
     ),

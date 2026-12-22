@@ -29,7 +29,7 @@ export const MANUAL_TESTS: Readonly<Record<string, string>> = {
   "engine/test/runtime/managed-provider-machine.integration.test.ts":
     "LANDO_TEST_PODMAN_MACHINE_TEARDOWN=1; destructive machine teardown",
   "plugins/provider-podman/test/desktop.integration.test.ts":
-    "Native darwin/win32 and LANDO_TEST_PODMAN_DESKTOP_SOCKET",
+    "Native darwin/win32 and LANDO_TEST_PODMAN_DESKTOP_SOCKET; the opt-in podman-desktop-macos matrix cell runs it",
   "plugins/proxy-traefik/test/router-bind-network.integration.test.ts":
     "Isolated host networking and LANDO_TEST_ROUTER_BIND_NETWORK=1",
   "plugins/sql/test/sqlite.integration.test.ts":
