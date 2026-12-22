@@ -89,7 +89,9 @@ const applyRedisFeature = (ctx: ServiceFeatureContext): void => {
       password === undefined ? command : ["sh", "-ec", AUTH_START, "redis-auth", ...command.slice(1)];
     ctx.setCommand(launcher, extraArgsCommandOptions(redisExtraArgsRules(service)));
   }
-  if (service.persist !== false)
+  // The image declares a VOLUME here, so without a mount the engine would still keep files on disk.
+  if (service.persist === false) ctx.addMount({ type: "tmpfs", target: DATA_TARGET, readOnly: false });
+  else
     ctx.addStorage({
       store: ctx.serviceStoreName("redis-data"),
       target: DATA_TARGET,

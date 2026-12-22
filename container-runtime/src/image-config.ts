@@ -4,6 +4,7 @@ import { Effect, Result, Schema } from "effect";
 
 import { tryParseJson } from "./engine-json.ts";
 import type { ContainerBuildHttpApi } from "./image-build-http.ts";
+import { imageVolumePaths } from "./volume-lifetime.ts";
 
 export type ImageConfigInspectionInput = {
   readonly baseRef: string;
@@ -19,6 +20,7 @@ const ImageInspect = Schema.Struct({
   Config: Schema.Struct({
     User: Schema.optionalKey(Schema.String),
     Entrypoint: Schema.optionalKey(Schema.NullOr(Schema.Array(Schema.String))),
+    Volumes: Schema.optionalKey(Schema.Unknown),
   }),
 });
 
@@ -26,6 +28,8 @@ export interface ImageConfig {
   readonly user: string | undefined;
   /** The image's own ENTRYPOINT; absent and null both mean none. */
   readonly entrypoint: ReadonlyArray<string> | undefined;
+  /** Container paths the image declares with VOLUME; malformed metadata reads as none. */
+  readonly volumes: ReadonlyArray<string>;
 }
 
 const remediation = (input: ImageConfigInspectionInput): string =>
@@ -89,6 +93,7 @@ export const inspectImageConfig = (
           ? Effect.succeed({
               user: decoded.success.Config.User,
               entrypoint: decoded.success.Config.Entrypoint ?? undefined,
+              volumes: imageVolumePaths(decoded.success.Config.Volumes),
             })
           : Effect.fail(
               configError(

@@ -863,6 +863,11 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     sources: ["plugins/service-lando/src/services/go.ts"],
   },
   {
+    feature: "service-image-volumes",
+    guide: "docs/guides/tutorial/app-lifecycle.mdx",
+    sources: ["container-runtime/src/volume-lifetime.ts"],
+  },
+  {
     feature: "service-localstack",
     guide: "docs/guides/services/localstack.mdx",
     sources: ["plugins/service-lando/src/services/localstack.ts"],

@@ -2,6 +2,7 @@ import { expect } from "bun:test";
 import { ok } from "node:assert/strict";
 import { chmod, mkdtemp, readdir, realpath, stat } from "node:fs/promises";
 import { join } from "node:path";
+import type { ScenarioContext } from "@lando/core/testing";
 import { Duration, Effect, Schema } from "effect";
 import type { GuideCase } from "../../../scripts/guides/guide-case.ts";
 
@@ -11,6 +12,50 @@ const reports = (cache: string) =>
       .filter((path) => path.endsWith(".html"))
       .map((path) => join(cache, path)),
   );
+
+const StartResult = Schema.Struct({
+  result: Schema.Struct({
+    servicesStarted: Schema.Array(
+      Schema.Struct({ name: Schema.String, container: Schema.Struct({ action: Schema.String }) }),
+    ),
+  }),
+  warnings: Schema.Array(
+    Schema.Struct({ code: Schema.String, context: Schema.optionalKey(Schema.JsonObject) }),
+  ),
+});
+const decodeFrame = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.JsonObject));
+const decodeStart = Schema.decodeUnknownSync(StartResult);
+
+/** What a start, restart, or rebuild did to each container, and every image volume warning it gave. */
+const activate = Effect.fnUntraced(function* (context: ScenarioContext, command: string) {
+  const run = yield* context.runCli(`${command} --format=json`);
+  expect(run.exitCode, run.stderr).toBe(0);
+  const last = decodeFrame(run.stdout.trimEnd().split("\n").at(-1) ?? "");
+  // A streaming command wraps its envelope in the last frame; `restart` prints only the envelope.
+  const envelope = decodeStart(last.envelope ?? last);
+  return {
+    actions: Object.fromEntries(
+      envelope.result.servicesStarted.map(({ name, container }) => [name, container.action]),
+    ),
+    volumeWarnings: envelope.warnings
+      .filter(({ code }) => code === "LANDO_IMAGE_VOLUME_UNMAPPED")
+      .map((warning) => warning.context),
+  };
+});
+
+const destroyAfter = (context: ScenarioContext) =>
+  Effect.addFinalizer(() =>
+    context.runCli("lando destroy --volumes --yes --format=json").pipe(
+      Effect.tap((run) => Effect.sync(() => expect(run.exitCode, run.stderr).toBe(0))),
+      Effect.orDie,
+    ),
+  );
+
+const execOutput = Effect.fnUntraced(function* (context: ScenarioContext, command: string) {
+  const run = yield* context.runCli(`lando exec ${command}`);
+  expect(run.exitCode, run.stderr).toBe(0);
+  return run.stdout.trim();
+});
 
 export const cases: readonly GuideCase[] = [
   {
@@ -141,12 +186,7 @@ export const cases: readonly GuideCase[] = [
         };
 
         yield* context.fixtures.use("app-lifecycle-restarts");
-        yield* Effect.addFinalizer(() =>
-          context.runCli("lando destroy --volumes --yes --format=json").pipe(
-            Effect.tap((run) => Effect.sync(() => expect(run.exitCode, run.stderr).toBe(0))),
-            Effect.orDie,
-          ),
-        );
+        yield* destroyAfter(context);
         const started = yield* context.runCli("lando start --format=json");
         expect(started.exitCode, started.stderr).toBe(0);
 
@@ -208,6 +248,74 @@ export const cases: readonly GuideCase[] = [
         expect(Date.parse(afterStart.startedAt ?? "")).toBeGreaterThan(
           Date.parse(crashedAgain.startedAt ?? ""),
         );
+      }),
+  },
+  {
+    id: "image-volume-warnings",
+    reason:
+      "Lando warns before image VOLUME data can be lost, stays quiet otherwise, and declared storage keeps it.",
+    tags: ["cli", "lifecycle"],
+    layer: "e2e",
+    platforms: ["linux"],
+    timeout: 600_000,
+    run: (context) =>
+      Effect.gen(function* () {
+        yield* Effect.promise(() =>
+          Bun.write(
+            join(context.testDir, ".lando.yml"),
+            `name: app-lifecycle-image-volumes
+primary: cache
+services:
+  cache:
+    type: compose
+    image: docker.io/library/redis:7-alpine
+    appMount: false
+  saved:
+    type: compose
+    image: docker.io/library/redis:7-alpine
+    appMount: false
+    storage:
+      - "/data"
+`,
+          ),
+        );
+        yield* destroyAfter(context);
+        const mark = Effect.fnUntraced(function* (service: string) {
+          yield* execOutput(context, `${service} -- sh -c 'echo kept > /data/marker'`);
+        });
+        const marker = (service: string) => execOutput(context, `${service} -- cat /data/marker`);
+        const cacheAtRisk = (action: string) => [{ service: "cache", target: "/data", action }];
+
+        const first = yield* activate(context, "lando start");
+        expect(first.volumeWarnings).toEqual(cacheAtRisk("created"));
+        yield* mark("cache");
+        yield* mark("saved");
+
+        const unchanged = yield* activate(context, "lando start");
+        expect(unchanged).toEqual({ actions: { cache: "kept", saved: "kept" }, volumeWarnings: [] });
+        const restarted = yield* activate(context, "lando restart");
+        expect(restarted).toEqual({ actions: { cache: "started", saved: "started" }, volumeWarnings: [] });
+        expect(yield* marker("cache")).toBe("kept");
+
+        const rebuilt = yield* activate(context, "lando rebuild -y");
+        expect(rebuilt.volumeWarnings).toEqual(cacheAtRisk("replaced"));
+        expect(yield* execOutput(context, "cache -- ls /data")).not.toContain("marker");
+        expect(yield* marker("saved")).toBe("kept");
+
+        yield* Effect.promise(() =>
+          Bun.write(
+            join(context.testDir, ".lando.local.yml"),
+            'services:\n  cache:\n    storage:\n      - "/data"\n',
+          ),
+        );
+        const declared = yield* activate(context, "lando start");
+        expect(declared).toEqual({
+          actions: { cache: "replaced", saved: "kept" },
+          volumeWarnings: cacheAtRisk("replaced"),
+        });
+        yield* mark("cache");
+        expect((yield* activate(context, "lando rebuild -y")).volumeWarnings).toEqual([]);
+        expect(yield* marker("cache")).toBe("kept");
       }),
   },
   {

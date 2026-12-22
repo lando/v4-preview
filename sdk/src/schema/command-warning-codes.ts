@@ -389,6 +389,19 @@ export const COMMAND_WARNING_CODES = {
     context: { path: "Configuration path of the host command." },
     owner: "@lando/engine",
   },
+  LANDO_IMAGE_VOLUME_UNMAPPED: {
+    summary:
+      "A service has a volume that lasts only as long as its container, usually because its image declares a VOLUME path that neither your Landofile nor the service type gives storage. Files there can be lost when the container is replaced or removed.",
+    remediation:
+      "If the warning shows a `storage:` entry, add it to your Landofile before you store anything important. Adding it doesn't move existing files. If the data can be recreated, change nothing.",
+    context: {
+      service: "Affected service.",
+      target: "Path inside the container.",
+      action:
+        "What Lando was about to do: created when the service's new container will keep files at the path only for its own lifetime, or replaced when the container being removed had such a volume.",
+    },
+    owner: "@lando/container-runtime",
+  },
   LANDO_LOCAL_CA_UNTRUSTED: {
     summary:
       "The system trust store does not include the local CA; browsers may warn on the app's HTTPS URLs.",
@@ -872,6 +885,9 @@ type ContextVariants = {
         readonly source?: never;
         readonly index?: never;
       });
+  LANDO_IMAGE_VOLUME_UNMAPPED: ContextFor<"LANDO_IMAGE_VOLUME_UNMAPPED"> & {
+    readonly action: "created" | "replaced";
+  };
   LANDO_RESOURCES_SKIPPED:
     | (Omit<ContextFor<"LANDO_RESOURCES_SKIPPED">, "resources"> & { readonly resources?: never })
     | (Pick<ContextFor<"LANDO_RESOURCES_SKIPPED">, "app" | "provider" | "resources"> & {
