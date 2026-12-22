@@ -81,7 +81,7 @@ Some statements can change how the rest of the dump reads, and Lando can't alway
 tail -c +5120 dump.sql | head -n 5
 ```
 
-If the load succeeds, there's nothing to do. If it fails on a `DEFINER=` clause, a replication statement, a collation, or a SQL mode after that position, fix it in the dump. Then restore the snapshot the failure names, if there is one, and load the dump with `lando db:import`.
+If the load succeeds, there's nothing to do. If it fails on a `DEFINER=` clause, a replication statement, a collation, or a SQL mode after that position, fix it in the dump. If it fails with `ERROR 1064` at a `DELIMITER` line that follows a block comment (`/* ... */`), remove that comment. Then restore the snapshot the failure names, if there is one, and load the dump with `lando db:import`.
 
 The import client also refuses client commands, the instructions such as `\!` (run a shell command) and `source` (read a file) that the client carries out itself instead of sending them to the server. A dump that contains one stops with an error before Lando runs anything it asks for. MariaDB clients run with `--sandbox`, and MySQL clients with `--commands=OFF` and `--system-command=OFF`. A client too old for one of these options prints an unknown-option warning and runs the dump without that restriction. Both also run with `--comments`, because without it many clients damage a dumped trigger that has two comments in its body. With it, most clients misread a `DELIMITER` or `USE` line after a block comment or a line of spaces, so Lando ends the open statement with an extra delimiter there. Piping a dump straight into the client, as in `lando mysql < dump.sql`, hands it over byte for byte and skips all of this.
 

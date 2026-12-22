@@ -16,6 +16,9 @@ export type SqlToken = {
 const TOKEN =
   /([ \t\r\n\f\v]+|--(?=[\0-\x20\x7f]|$)[^\n]*|#[^\n]*)|(\/\*(?:!(\d{5,6})?|M!(\d{5,6})?)?)|(\*\/)|([A-Za-z0-9_$\x80-\xff]+)|(['"`])|([\s\S])/gy;
 
+/** What the server reads as one name right after an `@`: a user variable's, or the host of an account. */
+const AFTER_AT = /[A-Za-z0-9_$.\x80-\xff]+/y;
+
 /** Where MySQL 5.7 starts numbering syntax of its own, which MariaDB leaves alone. */
 const MYSQL_ONLY_VERSION = 50_700;
 /** Every MariaDB release a service can run is at least this. */
@@ -136,7 +139,14 @@ export const tokenizeStatement = (
       continue;
     }
     if (quote === undefined) {
+      const before = tokens.at(-1);
       tokens.push({ kind: "symbol", text: match[0], start, end: TOKEN.lastIndex });
+      if (match[0] !== "@" || (isSymbol(before, "@") && before?.end === start)) continue;
+      AFTER_AT.lastIndex = start + 1;
+      const [name] = AFTER_AT.exec(text) ?? [];
+      if (name === undefined) continue;
+      TOKEN.lastIndex = AFTER_AT.lastIndex;
+      tokens.push({ kind: "word", text: name.toLowerCase(), start: start + 1, end: TOKEN.lastIndex });
       continue;
     }
     let close = start + 1;
@@ -475,14 +485,32 @@ export type SetAssignment =
   | { readonly _tag: "names"; readonly charset: SqlToken; readonly collation?: SqlToken };
 
 /** The lower-case name a token spells, unless a server could read it as another one. */
-export const plainName = (token: SqlToken | undefined): string | undefined =>
+const plainName = (token: SqlToken | undefined): string | undefined =>
   token !== undefined && token.kind !== "symbol" && /^[\w$]+$/u.test(token.text)
     ? token.text.toLowerCase()
     : undefined;
 
+/**
+ * The user variable that `text` starts with, given from just after its `@`, in lower case. It is
+ * `undefined` when the name could be another variable's too: a server can take `é` for `e`, and drop a
+ * blank at the end.
+ */
+export const variableName = (text: string): string | undefined => {
+  const [, bare, , quoted] =
+    /^(?:([\w$.]{1,64})(?![\w$.\x80-\xff])|(['"`])([\w$.]{1,64})\2(?!\2))/u.exec(text) ?? [];
+  return (bare ?? quoted)?.toLowerCase();
+};
+
+const variableAt = (tokens: ReadonlyArray<SqlToken>, at: number): string | undefined => {
+  const name = tokens[at + 1];
+  if (name === undefined || name.start !== tokens[at]?.end) return undefined;
+  const { text, quote = "" } = name;
+  return variableName(quote + text + quote);
+};
+
 /** The user variable `tokens` spell and nothing else, as in `@a`. */
 export const userVariable = (tokens: ReadonlyArray<SqlToken>): string | undefined =>
-  tokens.length === 2 && isSymbol(tokens[0], "@") ? plainName(tokens[1]) : undefined;
+  tokens.length === 2 && isSymbol(tokens[0], "@") ? variableAt(tokens, 0) : undefined;
 
 /** The session setting `tokens` name and nothing else, as in `@@a`, `@@session.a`, or `SESSION a`. */
 export const sessionSetting = (tokens: ReadonlyArray<SqlToken>): string | undefined => {
@@ -632,7 +660,10 @@ export const isReplicationSetting = (tokens: ReadonlyArray<SqlToken>): boolean =
     REPLICATION_SETTINGS.some(([where, setting]) => isWord(scope, where) && isWord(name, setting)) &&
     (userVariable(value) !== undefined ||
       // Two strings are the `'+'` that mysqldump writes for MySQL 8.0, and the set after it.
-      (value.length > 0 && value.every(({ kind, text }) => kind === "quoted" || /^\d+$/u.test(text))))
+      (value.length > 0 &&
+        value.every(
+          ({ kind, text }) => kind === "quoted" || /^(?:\d+|on|off|true|false|default)$/u.test(text),
+        )))
   );
 };
 
@@ -650,7 +681,7 @@ export const userVariables = (tokens: ReadonlyArray<SqlToken>): ReadonlyArray<st
     // `@@name` is a setting, and an `@` right after a quote belongs to an account, as in `'app'@'%'`.
     if (isSymbol(next, "@")) index += 1;
     else if (next === undefined || (before?.kind === "quoted" && before.end === at.start)) continue;
-    else names.push(isSymbol(tokens[index + 2], ".") ? undefined : plainName(next));
+    else names.push(variableAt(tokens, index));
   }
   return names;
 };

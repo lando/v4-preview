@@ -47,8 +47,15 @@ const DELIMITER_LIMIT = 15;
 const LINE_LIMIT = 64;
 /** Longer than every first word that means something here. */
 const WORD_LIMIT = 16;
+/** Longer than a user variable's name with its quotes, and the start of a delimiter after it. */
+const VARIABLE_LIMIT = 96;
 /** How far to look for a closing quote byte by byte before searching natively. */
 const NEAR = 64;
+/**
+ * A version comment that reads the same whether or not the server runs it, as in the rows of MySQL's
+ * Sakila sample: `/*!50705 0x0000,*\/`.
+ */
+const INERT_COMMENT = /^\/\*M?![A-Za-z0-9 \t-\r,.()+]*\*\//u;
 /** Statements longer than this pass through unchanged after a look at their head. */
 const HELD_LIMIT = 4 * 1024 * 1024;
 
@@ -110,8 +117,8 @@ export type StatementHandler = {
   readonly settle: (statement: Uint8Array) => Settled;
   /** Judges a statement too long to hold by its start. It goes through unchanged either way. */
   readonly passOversized: (head: Uint8Array) => StopReason | undefined;
-  /** Tells that a statement let through unread names a user variable. */
-  readonly namesVariable: () => void;
+  /** Tells that a statement let through unread names a user variable, given what follows its `@`. */
+  readonly namesVariable: (text: string) => void;
   /** Tells that the dump picks a database with `USE`. */
   readonly picksDatabase: () => void;
   /** Judges the dump's first line, given when it starts with a comment; true drops it. */
@@ -135,7 +142,7 @@ type Quote = typeof SINGLE_QUOTE | typeof DOUBLE_QUOTE | typeof BACKTICK;
 type Lexeme = "code" | "line-comment" | "block-comment" | Quote;
 
 /** Index at which reading ended for want of bytes, or where the delimiter or an unsafe byte stands. */
-type Walk = { readonly at: number; readonly end: "input" | "delimiter" | StopReason };
+type Walk = { readonly at: number; readonly end: "input" | "delimiter" | "semicolon" | StopReason };
 
 const concat = (parts: ReadonlyArray<Uint8Array>): Uint8Array =>
   parts.length === 1 && parts[0] !== undefined ? parts[0] : Buffer.concat(parts);
@@ -168,6 +175,10 @@ export const makeStatementScanner = (
   let heldLength = 0;
   /** Whether the held statement has a semicolon in code, so that it could be several. */
   let hasSemicolon = false;
+  /** Whether the statement being passed was held first and grew too long, so that it may be a program. */
+  let oversized = false;
+  /** Whether the client still holds an earlier statement that only the server ends, at a semicolon. */
+  let joined = false;
   /** The byte before the current input. */
   let previous = LF;
   /** Bytes consumed before the current input. */
@@ -238,6 +249,10 @@ export const makeStatementScanner = (
       if (data[star + 1] === SLASH) return star + 2;
     return -1;
   };
+
+  /** The text at `index` as far as `limit`; `undefined` when more bytes are needed. */
+  const ahead = (data: Uint8Array, index: number, limit: number, final: boolean): string | undefined =>
+    final || index + limit <= data.length ? byteText(data.subarray(index, index + limit)) : undefined;
 
   /** Reads through a comment. Returns where to go on, keeping a final `*` for the next chunk. */
   const passComment = (data: Uint8Array, from: number, final: boolean): number => {
@@ -398,7 +413,13 @@ export const makeStatementScanner = (
         // After a quote it belongs to an account, as in `'app'@'%'`.
         const before = index === 0 ? previous : data[index - 1];
         const account = before === SINGLE_QUOTE || before === DOUBLE_QUOTE || before === BACKTICK;
-        if (phase === "skip" && !account) handler.namesVariable();
+        if (phase === "skip" && !account) {
+          const text = ahead(data, index + 1, VARIABLE_LIMIT, final);
+          if (text === undefined) return { at: index, end: "input" };
+          // The client looks for a delimiter such as `go` or `$$` inside a bare name too.
+          const [bare = ""] = text.split(byteText(delimiter), 1);
+          handler.namesVariable(/^['"`]/u.test(text) ? text : bare);
+        }
         index += 1;
       } else if (byte === DOLLAR) {
         const opens = opensDollarQuote(data, index, final);
@@ -407,15 +428,23 @@ export const makeStatementScanner = (
         index += 1;
       } else if (byte === SEMICOLON) {
         // The server ends a statement here even when the client does not.
-        if (phase === "skip") return { at: index, end: "unknown-statement" };
+        if (phase === "skip") return { at: index, end: oversized ? "unknown-statement" : "semicolon" };
         hasSemicolon = true;
         index += 1;
       } else {
         const comment = commentAt(data, index, final);
         if (comment === undefined) return { at: index, end: "input" };
-        // A quote inside a version comment means nothing to a server that skips it.
-        if (comment === "unclear" || (comment === "version" && phase === "skip"))
-          return { at: index, end: "ambiguous-quote" };
+        if (comment === "version" && phase === "skip") {
+          // A quote inside a version comment means nothing to a server that skips it.
+          const text = ahead(data, index, HEAD_LIMIT, final);
+          if (text === undefined) return { at: index, end: "input" };
+          const [inert] = INERT_COMMENT.exec(text) ?? [];
+          if (inert === undefined || delimiter.some((part) => inert.includes(String.fromCharCode(part))))
+            return { at: index, end: "ambiguous-quote" };
+          index += inert.length;
+          continue;
+        }
+        if (comment === "unclear") return { at: index, end: "ambiguous-quote" };
         if (comment === "line") lexeme = "line-comment";
         else if (comment === "block") lexeme = "block-comment";
         index += comment === "none" || comment === "line" ? 1 : 2;
@@ -519,6 +548,7 @@ export const makeStatementScanner = (
       const statement = concat(held);
       release();
       phase = "skip";
+      oversized = true;
       const head = statement.subarray(0, HEAD_LIMIT);
       const reason = hasSemicolon ? "unknown-statement" : handler.passOversized(head);
       if (reason === undefined) return;
@@ -585,7 +615,8 @@ export const makeStatementScanner = (
         const word = firstWord(data, index, final);
         if (word === undefined) return wait(index);
         if (word === "use") handler.picksDatabase();
-        if (lineStart && (word === "delimiter" || word === "use")) {
+        // The client takes no command while it holds SQL.
+        if (lineStart && !joined && (word === "delimiter" || word === "use")) {
           const before = delimiter;
           const end = clientLine(data, index, word, final);
           if (end === undefined) return wait(index);
@@ -605,6 +636,7 @@ export const makeStatementScanner = (
         const action = word === "version-comment" ? "hold" : word === "name" ? "stop" : lastClass;
         if (action === "hold") send(index);
         hasSemicolon = false;
+        oversized = false;
         if (action === "stop") stop("unknown-statement");
         else phase = action;
         continue;
@@ -613,6 +645,12 @@ export const makeStatementScanner = (
       if (end === "input") return wait(at);
       if (phase === "hold") hold(at);
       lineStart = false;
+      joined = end === "semicolon";
+      if (end === "semicolon") {
+        index = at + 1;
+        phase = "between";
+        continue;
+      }
       if (end !== "delimiter") {
         index = at;
         if (phase === "hold") release();

@@ -18,6 +18,7 @@ import {
   ddlCollationSlots,
   definerSlots,
   isReplicationSetting,
+  isSymbol,
   isWord,
   mayChangeSession,
   quotedSql,
@@ -27,6 +28,7 @@ import {
   tokenizeStatement,
   userVariable,
   userVariables,
+  variableName,
 } from "./mysql-statement-tokens.ts";
 import type { DumpAdjustment } from "./schemas.ts";
 
@@ -116,16 +118,17 @@ const makeSession = (server: MysqlServer | undefined) => {
     return verdict?._tag === "drop" ? verdict.value : value;
   };
 
+  /** Stops trusting a user variable for good, or all of them when its name cannot be read. */
+  const distrustVariable = (name: string | undefined): void => {
+    if (name === undefined) distrustAll = true;
+    else distrusted.add(name);
+  };
+
   const variable = (name: string): KnownValue =>
     distrustAll || distrusted.has(name) ? UNKNOWN : (variables.get(name) ?? UNKNOWN);
 
   /** Stops trusting every user variable these tokens name, for good. */
-  const distrust = (tokens: ReadonlyArray<SqlToken>): void => {
-    for (const name of userVariables(tokens)) {
-      if (name === undefined) distrustAll = true;
-      else distrusted.add(name);
-    }
-  };
+  const distrust = (tokens: ReadonlyArray<SqlToken>): void => userVariables(tokens).forEach(distrustVariable);
 
   /**
    * Reads a value written in one of the ways dumps write them, and nothing else; `written` has the
@@ -139,10 +142,12 @@ const makeSession = (server: MysqlServer | undefined) => {
     }
     const shape = value.map(({ kind, text }) => ({ word: "w", quoted: "q", symbol: text })[kind]).join("");
     // `IF(@supported, 'SET ...', 'SELECT 0')`, which Percona Server's mysqldump prepares.
-    if (isWord(first, "if") && shape === "w(@w,q,q)")
+    if (isWord(first, "if") && /^w\(@[wq],q,q\)$/u.test(shape))
       return { text: undefined, statements: [value[5], value[7]].map((token) => token && quotedSql(token)) };
     // `IFNULL(@OLD_SQL_MODE, '')`, which HeidiSQL restores settings with: a known value is not NULL.
-    const name = userVariable(isWord(first, "ifnull") && shape === "w(@w,q)" ? value.slice(2, 4) : value);
+    const name = userVariable(
+      isWord(first, "ifnull") && /^w\(@[wq],q\)$/u.test(shape) ? value.slice(2, 4) : value,
+    );
     if (name !== undefined) return written.has(`@${name}`) ? UNKNOWN : variable(name);
     const setting = sessionSetting(value);
     if (setting === undefined) distrust(value);
@@ -210,18 +215,16 @@ const makeSession = (server: MysqlServer | undefined) => {
     assign,
     preparesHarmless,
     distrust,
-    distrustAll: (): void => {
-      distrustAll = true;
-    },
+    distrustVariable,
     /** How quotes read now, or why that is not known. */
     rules: (): QuoteRules | StopReason => {
       const name = charset?.toLowerCase();
       if (name === undefined || sqlMode === undefined) return "session-change";
       if (!QUOTE_SAFE_CHARSETS.has(name)) return "unknown-charset";
       const modes = sqlMode.toUpperCase().split(",");
-      // A number is a bit mask whose meaning differs between servers; names such as DB2 and MYSQL40 are
+      // A number other than 0 is a bit mask whose meaning differs between servers; names such as DB2 and MYSQL40 are
       // not. MSSQL makes `[name]` a quoted name, on MariaDB.
-      if (!modes.every((mode) => /^(?:[A-Z_][A-Z0-9_]*)?$/u.test(mode) && mode !== "MSSQL"))
+      if (!modes.every((mode) => /^(?:0|[A-Z_][A-Z0-9_]*)?$/u.test(mode) && mode !== "MSSQL"))
         return "session-change";
       return {
         backslashEscapes: !modes.includes("NO_BACKSLASH_ESCAPES"),
@@ -339,10 +342,13 @@ export const makeMysqlDumpAdjuster = (
   const follow = (text: string): Edit | { readonly stop: StopReason } => {
     const statement = tokenize(text, false);
     if (statement === undefined) return { stop: "ambiguous-quote" };
-    const { tokens, certain } = statement;
-    const allCertain = certain === tokens.length;
-    const stop = afterSemicolon(tokens);
+    const stop = afterSemicolon(statement.tokens);
     if (stop !== undefined) return { stop };
+    // People write `;` before a delimiter of their own, too.
+    const last = statement.tokens.findLastIndex((token) => !isSymbol(token, ";"));
+    const tokens = statement.tokens.slice(0, last + 1);
+    const certain = Math.min(statement.certain, tokens.length);
+    const allCertain = statement.certain === statement.tokens.length;
     // Its head is certain, and nothing but a plain value follows even where another server may skip.
     if (certain > 6 && tokens[0]?.start === 0 && isReplicationSetting(tokens)) return "drop";
     const word = certain > 0 && tokens[0]?.kind === "word" ? tokens[0].text : undefined;
@@ -382,7 +388,10 @@ export const makeMysqlDumpAdjuster = (
         );
       case "execute":
         // `EXECUTE name`, and not `EXECUTE IMMEDIATE`, which prepares a statement of its own.
-        return isKnown(tokens.length === 2);
+        session.distrust(tokens);
+        return isKnown(
+          !isWord(tokens[1], "immediate") && (tokens.length === 2 || isWord(tokens[2], "using")),
+        );
       case "begin":
         // MariaDB's `BEGIN NOT ATOMIC` runs a whole program.
         return isKnown(tokens.length === 1 || (tokens.length === 2 && isWord(tokens[1], "work")));
@@ -404,7 +413,7 @@ export const makeMysqlDumpAdjuster = (
 
   /** A statement too long to hold may define or load anything, as long as it changes no setting. */
   const passOversized = (head: Uint8Array): StopReason | undefined => {
-    session.distrustAll();
+    session.distrustVariable(undefined);
     const statement = tokenize(byteText(head), true);
     const first = statement !== undefined && statement.certain > 0 ? statement.tokens[0] : undefined;
     return first?.kind === "word" && NEUTRAL_WORDS.has(first.text) ? undefined : "statement-too-large";
@@ -417,7 +426,7 @@ export const makeMysqlDumpAdjuster = (
     },
     settle,
     passOversized,
-    namesVariable: session.distrustAll,
+    namesVariable: (text) => session.distrustVariable(variableName(text)),
     picksDatabase: () => {
       picksDatabase = true;
     },

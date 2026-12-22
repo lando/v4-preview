@@ -196,9 +196,12 @@ type Session = {
   escapes: boolean;
   ansi: boolean;
   delimiter: string;
-  /** What `@m` holds: a mode saved earlier, or something the dump does not show. */
+  /** The user variable that saves the mode, and one whose name only starts or ends like it. */
+  readonly variable: string;
+  readonly other: string;
+  /** What it holds: a mode saved earlier, or something the dump does not show. */
   saved: { readonly escapes: boolean; readonly ansi: boolean } | undefined;
-  /** Whether something other than a plain `SET` named `@m`, which Lando then never trusts again. */
+  /** Whether something other than a plain `SET` named it, which Lando then never trusts again. */
   distrusted: boolean;
 };
 const EDITS = ["collation", "database-name", "definer", "replication", "sql-mode"] as const;
@@ -283,12 +286,17 @@ const insert = (random: Random, target: Target, session: Session): Part => {
       () => quotedName(random),
       () => "\\N",
       () => "4--'1'",
+      () => `@${session.other}`,
+      () => `@\`${session.other}\``,
+      () => "/*!50705 0x0001, */ 2",
       () => comment(random),
     ])(),
   );
   const text = `INSERT INTO ${quotedName(random)} VALUES (${values.join(gap(random, target))})`;
-  // A row goes through unread, and a quote in such a comment would mean nothing to the server.
-  const versioned = (target.client === "mysql" ? /\/\*!/u : /\/\*M?!/u).test(text);
+  // A row goes through unread, and a quote in a version comment would mean nothing to a server that skips
+  // it. Letters and digits read the same either way, unless the delimiter could stand in the comment.
+  const judged = session.delimiter === "//" ? text : text.replaceAll(/\/\*M?![\w ,]*\*\//gu, "");
+  const versioned = (target.client === "mysql" ? /\/\*!/u : /\/\*M?!/u).test(judged);
   return versioned ? same(text, "must") : wrapped(random, target, same(text));
 };
 
@@ -407,6 +415,7 @@ const object = (random: Random, target: Target, session: Session): Part => {
 const mode = (random: Random, target: Target, session: Session): Part => {
   session.escapes = random.chance(2);
   session.ansi = random.chance(3);
+  if (session.escapes && !session.ansi && random.chance(4)) return same("SET sql_mode=0");
   const value = ["STRICT_TRANS_TABLES"];
   if (!session.escapes) value.push("NO_BACKSLASH_ESCAPES");
   if (session.ansi) value.push("ANSI_QUOTES");
@@ -454,30 +463,37 @@ const unclear = (random: Random, target: Target, session: Session): Part => {
 
 /** Saves the SQL mode, changes the saved value out of sight, or brings it back. */
 const savedMode = (random: Random, target: Target, session: Session): Part => {
-  const { saved } = session;
+  const { saved, variable, other } = session;
   switch (random.below(4)) {
     case 0:
     case 1:
       session.saved = { escapes: session.escapes, ansi: session.ansi };
-      return wrapped(random, target, same("SET @M=@@sql_mode"));
+      return wrapped(random, target, same(`SET @${variable.toUpperCase()}=@@sql_mode`));
     case 2:
-      if (random.chance(2)) return same(`SET @other=${literal(random, session)}`);
+      if (random.chance(2))
+        return same(
+          random.pick([
+            `SET @other=${literal(random, session)}`,
+            `SELECT 1 INTO @${other}`,
+            `SET @${other}=1`,
+          ]),
+        );
       session.saved = undefined;
       session.distrusted = true;
       return same(
         random.pick([
-          `CREATE TABLE u${random.pick(["", " COLLATE=utf8mb4_bin"])} AS SELECT (@m:='ANSI') AS a`,
+          `CREATE TABLE u${random.pick(["", " COLLATE=utf8mb4_bin"])} AS SELECT (@${variable}:='ANSI') AS a`,
           "SELECT 'ANSI' INTO @'\\m'",
-          "INSERT INTO t SELECT @m := 'NO_BACKSLASH_ESCAPES'",
-          "SELECT 'ANSI' INTO @`m`",
-          "SET @x = (@m := 'ANSI')",
+          `INSERT INTO t SELECT @${variable} := 'NO_BACKSLASH_ESCAPES'`,
+          `SELECT 'ANSI' INTO @\`${variable}\``,
+          `SET @x = (@${variable} := 'ANSI')`,
         ]),
       );
     default: {
       const restore = random.pick([
-        "SET sql_mode = @m",
-        "SET SQL_MODE=IFNULL(@M, '')",
-        "SET sql_mode=IFNULL( @m ,'ANSI')",
+        `SET sql_mode = @${variable}`,
+        `SET SQL_MODE=IFNULL(@\`${variable.toUpperCase()}\`, '')`,
+        `SET sql_mode=IFNULL( @${variable} ,'ANSI')`,
       ]);
       if (saved === undefined) return same(restore, "must");
       session.escapes = saved.escapes;
@@ -498,16 +514,38 @@ const governed = (random: Random, session: Session): Part => {
 /** What the client sends as one statement and the server runs as several. */
 const several = (random: Random, session: Session): Part => {
   if (session.delimiter === ";") return same("DROP TABLE IF EXISTS t");
+  // `;;;` would leave the client with a semicolon that hides a command after it.
+  const last = session.delimiter.includes(";") ? "" : random.pick(["", " ;", ";\n"]);
+  if (random.chance(2)) {
+    // What goes through unread has no body, so each semicolon ends a statement.
+    const first = random.pick([
+      `INSERT INTO t VALUES (${literal(random, session)})`,
+      "DROP TABLE IF EXISTS t",
+    ]);
+    const note = comment(random);
+    switch (random.below(3)) {
+      case 0:
+        return same(`${first}${last}`);
+      case 1:
+        return {
+          from: `${first};\n${note}CREATE DEFINER=a@b VIEW v AS SELECT 1${last}`,
+          to: `${first};\n${note}CREATE VIEW v AS SELECT 1${last}`,
+          edit: "definer",
+        };
+      default:
+        session.escapes = false;
+        session.ansi = false;
+        return same(`${first}; SET sql_mode='NO_BACKSLASH_ESCAPES'${last}`);
+    }
+  }
   const first = random.pick([
     "SET @@SESSION.SQL_LOG_BIN=0",
     "SET NAMES utf8mb4",
-    `INSERT INTO t VALUES (${literal(random, session)})`,
     "CREATE DEFINER=a@b VIEW v AS SELECT 1",
     "CREATE PROCEDURE p() BEGIN SELECT 1; END",
     "ALTER DATABASE `src` CHARACTER SET utf8mb4 COLLATE utf8mb4_bin",
     "CREATE TABLE begin (a int)",
     "CREATE VIEW v AS SELECT 'x' package, 1 AS begin",
-    "SELECT 1",
   ]);
   const second = random.pick([
     "SET sql_mode='NO_BACKSLASH_ESCAPES'",
@@ -515,7 +553,7 @@ const several = (random: Random, session: Session): Part => {
     // After a stored program this looks like the end of its body, and it changes nothing.
     first.includes("PROCEDURE") ? "EXECUTE s" : "SELECT CASE WHEN 1 THEN 2 END",
   ]);
-  return same(`${first}; ${second}${random.pick(["", ";"])}`.replace(/;$/u, " ;"), "must");
+  return same(`${first}; ${second}${last}`, "must");
 };
 
 /** What the client and the server, or two servers, read in different ways. */
@@ -526,7 +564,7 @@ const disputed = (random: Random, session: Session): Part =>
       `INSERT INTO t VALUES (1 --\0${literal(random, session)}\n)`,
       "SET @'\\m'='ANSI'",
       "SET @`m\xe9`='ANSI'",
-      "SET @m.m='ANSI'",
+      "SET @m\xe9='ANSI'",
       'SET @"a b"=1',
       "SET [sql_mode]='ANSI'",
     ]),
@@ -567,6 +605,7 @@ const statement = (random: Random, target: Target, session: Session): Part => {
       return {
         from: random.pick([
           "SET @@SESSION.SQL_LOG_BIN= 0",
+          "SET @@SESSION.SQL_LOG_BIN=OFF",
           `SET @@GLOBAL.GTID_PURGED=/*!80000 '+'*/ ${literal(random, session)}`,
         ]),
         to: "",
@@ -600,6 +639,7 @@ const statement = (random: Random, target: Target, session: Session): Part => {
             "DROP TABLE IF EXISTS t",
             "SET SESSION TRANSACTION ISOLATION LEVEL READ COMMITTED",
             "SET TRANSACTION READ ONLY",
+            `EXECUTE s USING @${session.other}`,
           ]),
         );
       return same(
@@ -638,6 +678,10 @@ const generate = (random: Random, target: Target & { readonly starts: string }) 
     escapes: !target.starts.includes("NO_BACKSLASH_ESCAPES"),
     ansi: target.starts.includes("ANSI"),
     delimiter: ";",
+    ...random.pick([
+      { variable: "m", other: "m.s" },
+      { variable: "m.s", other: "m" },
+    ]),
     saved: undefined,
     distrusted: false,
   };

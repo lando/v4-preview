@@ -321,8 +321,7 @@ describe("where reading stops", () => {
     // The server ends a statement at `;` whatever the client's delimiter is.
     ["unknown-statement", "SET @@SESSION.SQL_LOG_BIN=0; INSERT INTO t VALUES (99)"],
     ["unknown-statement", `SET NAMES utf8mb4; ${quiet}`],
-    ["unknown-statement", `SELECT 1; ${quiet}`],
-    ["unknown-statement", `INSERT INTO t VALUES (1); ${quiet}`],
+    ["unknown-statement", `${quiet}; SELECT 1`],
     ["unknown-statement", `CREATE TABLE u (begin int); ${quiet}`],
     ["unknown-statement", `CREATE TRIGGER r BEFORE INSERT ON t FOR EACH ROW SET NEW.a = 1; ${quiet}`],
     ["unknown-statement", `CREATE TABLE begin (a int); ${quiet}`],
@@ -340,6 +339,10 @@ describe("where reading stops", () => {
     ["unknown-statement", "PREPARE s FROM @unknown"],
     // A quote in such a comment means nothing to a server that skips it.
     ["ambiguous-quote", `INSERT INTO t VALUES ('x', 'y' /*!99999 ' */); ${quiet}; -- '\n`],
+    ["ambiguous-quote", "INSERT INTO t VALUES (1 /*!50705 -- */\n)"],
+    ["ambiguous-quote", "INSERT INTO t VALUES (1 /*!50705 , @m := 2 */)"],
+    ["ambiguous-quote", "INSERT INTO t VALUES (1 /*!50705 /* */ , 2 */)"],
+    ["ambiguous-quote", `INSERT INTO t VALUES (1 /*!50705 ${"0".repeat(2000)} */)`],
     ["unknown-statement", `/*!50003 CREATE PROCEDURE p() IF 1 THEN SELECT 1; END IF */; ${quiet}`],
     // Only the server takes a comment to start here.
     ["ambiguous-quote", "SET sql_mode='' --\x01 , sql_mode='NO_BACKSLASH_ESCAPES'"],
@@ -347,7 +350,7 @@ describe("where reading stops", () => {
     // The server reads these names in a way of its own.
     ["session-change", "SET @'\\m'='NO_BACKSLASH_ESCAPES'"],
     ["session-change", "SET @`caf\u00e9`='NO_BACKSLASH_ESCAPES'"],
-    ["session-change", "SET @a.b=1"],
+    ["session-change", "SET @a\u00e9='NO_BACKSLASH_ESCAPES'"],
     ["session-change", "SET sql_mode='MSSQL'"],
     ["unknown-statement", `EXECUTE IMMEDIATE '${quiet.replaceAll("'", "''")}'`],
     ["unknown-statement", "EXECUTE immediate USING @a"],
@@ -381,6 +384,55 @@ describe("where reading stops", () => {
       text: `${dump.replace("DEFINER=a@b ", "")}CREATE VIEW v AS SELECT 1;\n`,
       stopped: undefined,
     });
+  });
+
+  test.each([
+    ["the default delimiter", ";", "INSERT INTO t VALUES (1 /*!50705 ; */)"],
+    ["a word for a delimiter", "go", "INSERT INTO t VALUES (1 /*!50705 , go */)"],
+    ["a delimiter that ends the comment", "*/", "INSERT INTO t VALUES (1 /*!50705 , 2 "],
+  ])("stops at a version comment that could hold %s", (_, delimiter, statement) => {
+    const dump = `DELIMITER ${delimiter}\n${statement} ${delimiter}\n${definer("1")}`;
+    for (const chunks of ["one", "bytes"] as const)
+      expect(load(dump, MYSQL_8_4, chunks)).toMatchObject({
+        text: dump,
+        stopped: { reason: "ambiguous-quote", byte: dump.indexOf("INSERT") + 1 },
+      });
+  });
+
+  test("goes on after a version comment that reads the same run or skipped, as in Sakila's rows", () => {
+    const rows = [
+      "(1,'a',/*!50705 0x0000000001010000003E0A325D63345CC0,*/'x')",
+      "(2,'b' /*!80000 , f(1.5) +\r\n2 */, 'y')",
+      "(3 /*M!100100 , 4 */)",
+    ];
+    const dump = `INSERT INTO address VALUES ${rows.join(",\n")};\n`;
+    for (const answer of [MYSQL_8_4, MARIADB_10_11, undefined])
+      for (const chunks of ["one", "bytes"] as const)
+        expect(load(dump + definer("1"), answer, chunks)).toMatchObject({
+          text: `${dump}CREATE VIEW v AS SELECT 1;\n`,
+          stopped: undefined,
+        });
+  });
+
+  test("follows the statements the server finds in one the client sends whole", () => {
+    // People write `;` and the delimiter after a statement, or change the delimiter one statement early.
+    const dump = (clause: string) =>
+      "DELIMITER $$\nDROP PROCEDURE IF EXISTS p;$$\nSET SQL_MODE=0;$$\nDROP VIEW IF EXISTS w;\nUSE app;\n-- Next\n" +
+      `CREATE ${clause}PROCEDURE p() BEGIN SELECT 1; END;\n$$\nDELIMITER ;\n`;
+    for (const chunks of ["one", "bytes"] as const) {
+      expect(load(dump("DEFINER=a@b ") + definer("1"), MYSQL_8_4, chunks)).toMatchObject({
+        text: `${dump("")}CREATE VIEW v AS SELECT 1;\n`,
+        stopped: undefined,
+      });
+      // The client takes `DELIMITER` for SQL here, and `CALL` hides nothing by coming second.
+      for (const statement of ["DELIMITER ;\n", "CALL p()$$\nDELIMITER ;\n"]) {
+        const unsafe = `DELIMITER $$\nSELECT 1;\n${statement}${definer("1")}`;
+        expect(load(unsafe, MYSQL_8_4, chunks)).toMatchObject({
+          text: unsafe,
+          stopped: { reason: "unknown-statement", byte: unsafe.indexOf(statement) + 1 },
+        });
+      }
+    }
   });
 
   test("goes on after a MariaDB package", () => {
@@ -465,6 +517,14 @@ describe("where reading stops", () => {
     }
   });
 
+  test("a replication setting written with a word goes too", () => {
+    for (const value of ["OFF", "on", "FALSE", "DEFAULT"])
+      expect(load(`SET @@SESSION.SQL_LOG_BIN=${value};\n`, MYSQL_8_4)).toMatchObject({
+        text: ";\n",
+        adjustments: [{ kind: "replication", count: 1 }],
+      });
+  });
+
   test("a replication setting with a value of its own making stays", () => {
     const dump = "SET @@SESSION.SQL_LOG_BIN=LAST_INSERT_ID(1);\nSET @@GLOBAL.GTID_PURGED=@a:=1;\n";
     expect(load(dump, MARIADB_10_11)).toMatchObject({ text: dump, adjustments: [], stopped: undefined });
@@ -513,6 +573,51 @@ describe("text that only looks like it touches the session", () => {
         });
   });
 
+  test.each([
+    ["@m", "INSERT INTO t VALUES (@m := 'x')"],
+    ["@m", "SELECT 'NO_BACKSLASH_ESCAPES' INTO @m"],
+    ["@m", "SELECT 'NO_BACKSLASH_ESCAPES' INTO @`M`"],
+    ["@m", "EXECUTE s USING @m := 'NO_BACKSLASH_ESCAPES'"],
+    ["@a.b", "SELECT 'NO_BACKSLASH_ESCAPES' INTO @A.b"],
+    ["@a.b", "INSERT INTO t VALUES (@`a.b` := 'x')"],
+    ["@`a.b`", "CREATE TRIGGER r BEFORE INSERT ON t FOR EACH ROW SET @a.b = 'x'"],
+    // The name can be spelled in ways Lando does not read, so it could be any.
+    ["@m", "SELECT 'NO_BACKSLASH_ESCAPES' INTO @'\\m'"],
+    ["@m", "SELECT 'NO_BACKSLASH_ESCAPES' INTO @`m `"],
+    ["@cafe", "SELECT 'NO_BACKSLASH_ESCAPES' INTO @caf\u00e9"],
+    ["@m", `SELECT 1 INTO @${"m".repeat(65)}`],
+  ])("a mode saved in %s is not trusted after %s", (variable, statement) => {
+    const restore = `SET sql_mode=${variable};\n`;
+    const dump = `SET ${variable}=@@sql_mode;\n${statement};\n${restore}${definer("1")}`;
+    for (const chunks of ["one", "bytes"] as const)
+      expect(load(dump, MARIADB_10_11, chunks)).toMatchObject({
+        text: dump,
+        stopped: { reason: "session-change", byte: Buffer.from(dump).indexOf(restore) + 1 },
+      });
+  });
+
+  test("a mode saved in a variable with dots comes back, and a plain SET of it is followed", () => {
+    const dump =
+      "SET @a.b=@@sql_mode, sql_mode='';\nSET sql_mode=@`A.B`;\nSET @`a.b`='NO_BACKSLASH_ESCAPES';\n";
+    const rest = "SET sql_mode=IFNULL(@a.b, '');\nINSERT INTO t VALUES ('\\');\n";
+    for (const chunks of ["one", "bytes"] as const)
+      expect(load(dump + rest + definer("1"), MARIADB_10_11, chunks)).toMatchObject({
+        text: `${dump}${rest}CREATE VIEW v AS SELECT 1;\n`,
+        stopped: undefined,
+      });
+  });
+
+  test("a delimiter right after a variable is not part of its name", () => {
+    for (const delimiter of ["$$", "go"]) {
+      const dump = `SET @m=@@sql_mode;\nDELIMITER ${delimiter}\nSELECT 'x' INTO @m${delimiter}\nSET sql_mode=@m${delimiter}\nSELECT 1${delimiter}\n`;
+      for (const chunks of ["one", "bytes"] as const)
+        expect(load(dump, MARIADB_10_11, chunks).stopped).toEqual({
+          reason: "session-change",
+          byte: dump.indexOf("SET sql_mode") + 1,
+        });
+    }
+  });
+
   test("a HeidiSQL dump restores its settings without a stop", async () => {
     // HeidiSQL ends its lines as Windows does.
     const dump = (
@@ -536,6 +641,13 @@ describe("text that only looks like it touches the session", () => {
     "/*!80000 SET @other='sql_mode names CALL' */",
     "/*!80000 SET @other=('sql_mode' = 'names') */",
     "ALTER USER 'app'@'caf\u00e9' ACCOUNT LOCK",
+    // Another variable, in a statement that goes through unread and in one that is held.
+    "INSERT INTO c VALUES (@pid, 'x'), (@`p.id`, @'m.m'), (@m2, @m$)",
+    "SELECT MAX(id), 1 INTO @x, @m.m FROM t",
+    "SELECT @n := @n + 1 FROM t",
+    "CREATE TRIGGER r BEFORE INSERT ON t FOR EACH ROW SET NEW.who = IFNULL(@app.user, @m.m)",
+    "SET @m.m='x', @`m.x`=1",
+    "EXECUTE s USING @x, @m.m",
   ])("a saved mode survives %s", (statement) => {
     const dump = `SET @m=@@sql_mode;\n${statement};\nSET sql_mode=@m;\n`;
     for (const chunks of ["one", "bytes"] as const)
