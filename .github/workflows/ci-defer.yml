@@ -236,3 +236,9 @@ jobs:
         if: always()
         run: |
           echo "::notice title=ci-timing::guide-e2e-linux-x64/${{ matrix.runs-on }}/shard ${{ matrix.shard }} completed in $(($(date +%s)-CI_JOB_STARTED_AT))s (timeout cap: 90m)"
+
+      - name: Upload test results
+        if: ${{ !cancelled() }}
+        uses: ./.github/actions/upload-test-results
+        with:
+          job-index: ${{ strategy.job-index }}
