@@ -117,7 +117,9 @@ describe("managed native init readiness", () => {
         const plan = makeAppPlanFixture({
           services: { [web]: makeServicePlanFixture({ name: web, init: true }) },
         });
-        const startFailure = await Effect.runPromise(Effect.flip(provider.apply(plan, { reconcile: false })));
+        const startFailure = await Effect.runPromise(
+          Effect.scoped(Effect.flip(provider.apply(plan, { reconcile: false }))),
+        );
         expect(startFailure._tag).toBe("ProviderUnavailableError");
         expect(startFailure.remediation).toContain("lando setup");
         expect(existsSync(join(paths.configDir, "containers.conf"))).toBe(false);

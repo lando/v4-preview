@@ -116,7 +116,7 @@ test.each(["pre-helper", "unmarked", "damaged"] as const)(
       ).toBeDefined();
       expect(await Effect.runPromise(provider.list({ app, includeUnplanned: true }))).toHaveLength(1);
       expect(
-        await Effect.runPromise(provider.bringDown({ app, plan }, { containers: "stop", volumes: false })),
+        await Effect.runPromise(provider.bringDown({ app, plan }, { containers: "stop" })),
       ).toMatchObject({
         kind: "stopped",
         containers: [{ service, containerId: "exact-owned-id", action: "stopped" }],

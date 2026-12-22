@@ -66,7 +66,7 @@ test.each([
               : makeAppliedPlanStore({ providerId: id, layout });
           expect(yield* unlistedAppliedPlanProvider([], paths)).toBeUndefined();
           yield* plans.persistAppliedPlan(store, plan);
-          expect(yield* unlistedAppliedPlanProvider([], paths)).toBe(provider);
+          expect(yield* unlistedAppliedPlanProvider([], paths)).toBe(id);
           expect(yield* unlistedAppliedPlanProvider([provider], paths)).toBeUndefined();
           yield* plans.removeAppliedPlan(store, plan.id);
           expect(yield* unlistedAppliedPlanProvider([], paths)).toBeUndefined();
