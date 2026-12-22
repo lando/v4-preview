@@ -2,10 +2,78 @@ import { describe, expect, test } from "bun:test";
 import { access, readFile, readdir, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Effect } from "effect";
+import { extractArchive } from "../src/archive.ts";
+import { archiveRecords } from "../src/archive-records.ts";
+import { checkNpmPackageDistIntegrity } from "../src/integrity.ts";
 import { withTestSources } from "../src/testing.ts";
-import { makeFakeArchiveTransport, makeTar, makeTarGz, sha256Of } from "./support.ts";
+import {
+  makeFakeArchiveTransport,
+  makeTar,
+  makeTarGz,
+  packageTarball,
+  sha256Of,
+  sriSha512,
+} from "./support.ts";
 
 describe("source-acquisition archive", () => {
+  test("delivers bounded declared records from an integrity-verified npm buffer", () => {
+    const manifest = '{"name":"fixture","version":"1.0.0","template":"starter.yml"}';
+    const template = "id: fixture\n";
+    const bytes = packageTarball({
+      "package.json": manifest,
+      "starter.yml": template,
+      "README.md": "Not selected",
+    });
+    const dist = { tarball: "https://registry.test/fixture.tgz", integrity: sriSha512(bytes) };
+    expect(checkNpmPackageDistIntegrity(bytes, dist)).toEqual({ status: "verified" });
+
+    const selected = new Map<string, string>();
+    let remaining = 128;
+    for (const record of archiveRecords(bytes, { maxDecompressedBytes: 4096 })) {
+      if (record.kind !== "file" || !["package/package.json", "package/starter.yml"].includes(record.path))
+        continue;
+      remaining -= record.bytes.byteLength;
+      expect(remaining).toBeGreaterThanOrEqual(0);
+      selected.set(record.path, new TextDecoder().decode(record.bytes));
+    }
+    expect([...selected]).toEqual([
+      ["package/package.json", manifest],
+      ["package/starter.yml", template],
+    ]);
+  });
+
+  test("delivers ordered archive records and extracts the same bytes and directories", async () => {
+    const first = Uint8Array.of(0, 127, 255);
+    const second = Uint8Array.of(42, 10);
+    const bytes = makeTarGz([
+      { name: "z.bin", bytes: first },
+      { name: "empty/", bytes: new Uint8Array(), typeflag: 0x35 },
+      { name: "nested/a.bin", bytes: second },
+    ]);
+    expect([...archiveRecords(bytes)]).toEqual([
+      { kind: "file", path: "z.bin", bytes: Buffer.from(first) },
+      { kind: "directory", path: "empty" },
+      { kind: "file", path: "nested/a.bin", bytes: Buffer.from(second) },
+    ]);
+
+    await withTestSources({}, ({ root }) =>
+      Effect.promise(async () => {
+        const destination = join(root, "parity");
+        await extractArchive(bytes, destination);
+        expect((await readdir(destination)).sort()).toEqual(["empty", "nested", "z.bin"]);
+        expect(await readdir(join(destination, "empty"))).toEqual([]);
+        expect(await readFile(join(destination, "z.bin"))).toEqual(Buffer.from(first));
+        expect(await readFile(join(destination, "nested/a.bin"))).toEqual(Buffer.from(second));
+        if (process.platform === "linux" || process.platform === "darwin") {
+          const file = await stat(join(destination, "z.bin"));
+          const directory = await stat(join(destination, "empty"));
+          expect(file.mode & 0o777).toBe(0o666 & ~process.umask());
+          expect(directory.mode & 0o777).toBe(0o755 & ~process.umask());
+        }
+      }),
+    );
+  });
+
   test("checksum hit skips download on second acquire", async () => {
     const archive = makeFakeArchiveTransport();
     const bytes = makeTarGz([{ name: "hello.txt", bytes: new TextEncoder().encode("hello\n") }]);
