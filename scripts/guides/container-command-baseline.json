@@ -166,10 +166,7 @@
     "lando eleventy --version",
     "lando npm --version"
   ],
-  "docs/guides/recipes/extending-recipes.mdx": [
-    "lando meta recipes describe ./ --format=json",
-    "lando meta recipes validate ./ --format=json"
-  ],
+  "docs/guides/recipes/extending-recipes.mdx": ["lando meta recipes validate ./ --format=json"],
   "docs/guides/recipes/fastapi-workflow.mdx": [
     "lando db:export dump.sql.gz",
     "lando db:import dump.sql.gz --yes",
