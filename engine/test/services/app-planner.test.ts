@@ -1872,7 +1872,7 @@ describe("AppPlannerLayer.layer", () => {
           Effect.provide(Layer.succeed(PluginRegistry, registryWithServiceType(serviceType))),
         ),
       );
-      // Then the log-source refusal stands, because a plan field depends on it
+      // Then the log-source refusal stands, because planning refuses it for every purpose
       const failure = expectSomeFailure(exit);
       expect(failure).toBeInstanceOf(CapabilityError);
       if (failure instanceof CapabilityError)
@@ -1885,7 +1885,7 @@ describe("AppPlannerLayer.layer", () => {
     });
   });
 
-  test("records unavailable non-required follow log sources without mutating resolved sources", async () => {
+  test("plans an optional follow log source on a provider that cannot read log files", async () => {
     await withTempCwd(async () => {
       const serviceType = followLogSourceServiceType(false);
       const appPlan = await Effect.runPromise(
@@ -1909,16 +1909,6 @@ describe("AppPlannerLayer.layer", () => {
       expect(
         worker?.logSources?.map((source) => ({ id: String(source.id), strategy: source.strategy })),
       ).toEqual([{ id: "worker-file", strategy: "follow" }]);
-      expect(worker?.extensions["@lando/core/log-sources"]).toEqual({
-        unavailableFollow: [
-          {
-            id: "worker-file",
-            path: "/var/log/worker.log",
-            reason:
-              "This provider cannot follow log files. Set `strategy: redirect` on this source to view it with `lando logs`.",
-          },
-        ],
-      });
     });
   });
 
