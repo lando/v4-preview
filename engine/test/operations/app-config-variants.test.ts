@@ -63,6 +63,21 @@ for (const verb of ["set", "unset"] as const) {
     else expect(Bun.YAML.parse(saved)).not.toHaveProperty(key);
   });
 
+  test.each([1, 2])(
+    `${verb} refuses a name held in a top-level list with %d variant definers`,
+    async (count) => {
+      const file = Bun.file(join(cwd, ".lando.yml"));
+      const source = `name: app\nservices:\n  web:\n    environment: [KEEP=1, MODE=old]\nvariants:\n${definer.repeat(count)}`;
+      await Bun.write(file, source);
+      await expect(edit(verb, key)).rejects.toMatchObject({
+        _tag: "LandofileWriteValidationError",
+        path: key,
+        remediation: expect.stringContaining("services.web.environment[0]"),
+      });
+      expect(await file.text()).toBe(source);
+    },
+  );
+
   test(`${verb} warns about the variant list that assigns the same name`, async () => {
     const file = Bun.file(join(cwd, ".lando.yml"));
     const source = `name: app

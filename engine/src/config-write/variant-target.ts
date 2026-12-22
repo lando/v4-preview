@@ -17,26 +17,32 @@ import { Effect, Result } from "effect";
 import { scopedLandofileRuntimeInputs } from "../services/landofile-live.ts";
 import { getAtPath, resolveSelector, unsetAtPath } from "./dot-path.ts";
 
+/** The authored list that assigns this name. Its entries merge by name but are only addressable by index. */
+const assignmentList = (tree: unknown, path: ValidationIssuePath) => {
+  const list = path.slice(0, -1);
+  const name = path.at(-1);
+  const entries = getAtPath(tree, list);
+  if (!Array.isArray(entries) || typeof name !== "string" || !keyValueEntryPath([...list, 0]))
+    return undefined;
+  const assigned = entries.some((entry) => {
+    if (typeof entry !== "string") return false;
+    const equal = entry.indexOf("=");
+    return equal < 0 ? list.at(-1) === "labels" && entry === name : entry.slice(0, equal) === name;
+  });
+  return assigned ? list : undefined;
+};
+
 const shadowSelector = (tree: unknown, selector: string) => {
   const selection = resolveSelector(tree, selector);
   if (selection._tag === "Malformed") return undefined;
   const path = selection._tag === "Resolved" ? selection.path : selection.list;
   let node = tree;
-  for (const [index, segment] of path.entries()) {
+  for (const segment of path) {
     if (isMergeDirective(node)) return selector;
-    if (Array.isArray(node) && typeof segment === "string" && index === path.length - 1) {
-      // List assignments merge by name, but only the authored list is addressable by this prefix.
-      const list = path.slice(0, index);
-      if (!keyValueEntryPath([...list, 0])) return undefined;
-      const assigned = node.some((entry) => {
-        if (typeof entry !== "string") return false;
-        const equal = entry.indexOf("=");
-        return equal < 0 ? list.at(-1) === "labels" && entry === segment : entry.slice(0, equal) === segment;
-      });
-      return assigned ? formatValidationIssuePath(list) : undefined;
-    }
     node = getAtPath(node, [segment]);
   }
+  const list = assignmentList(tree, path);
+  if (list !== undefined) return formatValidationIssuePath(list);
   const shadows = selection._tag === "Resolved" ? node !== undefined : isMergeDirective(node);
   return shadows ? selector : undefined;
 };
@@ -83,6 +89,7 @@ export const variantTarget = Effect.fnUntraced(function* (
     path[0] === "services" &&
     typeof path[1] === "string" &&
     getAtPath(tree, key) === undefined &&
+    assignmentList(tree, path) === undefined &&
     !defines(tree)
       ? variants.filter(({ config }) => defines(config))
       : [];
