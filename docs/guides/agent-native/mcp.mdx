@@ -632,10 +632,11 @@ break a working task, read the resource, and the tool leaves the list and gains
 a record. When a read changes the catalog, the server sends
 `notifications/tools/list_changed`.
 
-The session keeps the environment it started with. Editing a source file can
-take effect through a resource read, but changing a variable in your shell
-does not change a running server's environment. Start a new MCP session when
-you need it to use a different environment.
+Refreshing the catalog does not reload global configuration. A running
+`lando mcp` server keeps the global settings it read at startup. After you edit
+`config.yml`, run `lando config set`, or change a Lando environment variable,
+restart the Lando server from your MCP client so the next session uses the
+new settings.
 
 The records cover only commands this session is allowed to expose:
 
