@@ -24,8 +24,12 @@ export const conforms = (schema: Schema.Json, value: Schema.Json): boolean => {
       throw new TypeError(`Unsupported MCP schema keyword: ${key}`);
     }
   }
-  if (schema.additionalProperties !== undefined && schema.additionalProperties !== false)
-    throw new TypeError("Only closed objects are supported for additionalProperties");
+  if (
+    schema.additionalProperties !== undefined &&
+    schema.additionalProperties !== false &&
+    !isObject(schema.additionalProperties)
+  )
+    throw new TypeError("additionalProperties must be false or a schema object");
   if (Array.isArray(schema.anyOf) && !schema.anyOf.some((branch) => conforms(branch, value))) return false;
   if (
     Array.isArray(schema.enum) &&
@@ -68,7 +72,11 @@ export const conforms = (schema: Schema.Json, value: Schema.Json): boolean => {
       return false;
     for (const [key, field] of Object.entries(value)) {
       const child = Object.hasOwn(properties, key) ? properties[key] : undefined;
-      if (child === undefined ? schema.additionalProperties === false : !conforms(child, field)) return false;
+      if (child === undefined) {
+        if (schema.additionalProperties === false) return false;
+        if (isObject(schema.additionalProperties) && !conforms(schema.additionalProperties, field))
+          return false;
+      } else if (!conforms(child, field)) return false;
     }
   }
   if (

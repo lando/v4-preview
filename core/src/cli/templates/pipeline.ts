@@ -4,13 +4,14 @@ import { CORE_VERSION } from "@lando/engine/version";
 import { satisfiesRange } from "@lando/landofile/version-constraint";
 import { incompatibleLandoVersion } from "@lando/scaffold/template";
 import { sha256Hex } from "@lando/sdk/digest";
-import { TemplateTargetError } from "@lando/sdk/errors";
-import type { PromptMode, TemplateDescription, TemplatePlanResult } from "@lando/sdk/schema";
+import { TemplatePolicyError, TemplateSourceError, TemplateTargetError } from "@lando/sdk/errors";
+import type { PromptAnswer, PromptMode, TemplateDescription, TemplatePlanResult } from "@lando/sdk/schema";
 import { InteractionService } from "@lando/sdk/services";
+import { parseGitLocator } from "@lando/source-acquisition/locator";
 import type { TemplatePublicationSource, TemplatePublicationStepKind } from "@lando/telemetry/events";
 import { Effect, Option } from "effect";
 import { PluginGraphRefresh } from "../plugin-graph-refresh";
-import { TEMPLATE_CAPABILITIES } from "./capabilities";
+import { TEMPLATE_CAPABILITIES, type TemplateCaller } from "./capabilities";
 import {
   type ConsentRequirement,
   approvalSummary,
@@ -18,7 +19,12 @@ import {
   consentRequired,
   consentRequirement,
 } from "./consent";
-import { type OccupiedDestinationPolicy, resolveDestination, verifyDestination } from "./destination";
+import {
+  type OccupiedDestinationPolicy,
+  requireMcpDestination,
+  resolveDestination,
+  verifyDestination,
+} from "./destination";
 import {
   type LoadedTemplate,
   checkOutputPath,
@@ -46,7 +52,6 @@ import { installTemplatePlugins, missingPlugin, missingTemplatePlugins } from ".
 import { type TemplateLocation, acquireTemplate, locateTemplate, templateProvenance } from "./source";
 
 export type TemplateOperation = "create" | "describe" | "validate";
-type TemplateCaller = "native-cli" | "embedded";
 
 const locatedBrand: unique symbol = Symbol("TemplatePipeline.Located");
 const acquiredBrand: unique symbol = Symbol("TemplatePipeline.Acquired");
@@ -58,6 +63,7 @@ interface Located {
   readonly commandId: TemplateCommandId;
   readonly caller: TemplateCaller;
   readonly indexUrl: string | undefined;
+  readonly sessionCwd: string | undefined;
 }
 
 type DescribedQuestions = Effect.Success<ReturnType<typeof describeTemplateQuestions>>;
@@ -68,6 +74,7 @@ interface Acquired {
   readonly commandId: TemplateCommandId;
   readonly caller: TemplateCaller;
   readonly cwd: string;
+  readonly sessionCwd: string | undefined;
   readonly template: LoadedTemplate;
   readonly questions: DescribedQuestions;
   readonly landoCompatibility: TemplateDescription["landoCompatibility"] | undefined;
@@ -93,21 +100,46 @@ const publicationSource = (template: LoadedTemplate, id: string): TemplatePublic
   }
 };
 
+const mcpSourceError = (message: string) =>
+  new TemplateSourceError({
+    kind: "invalid-locator",
+    message,
+    remediation: "Use a bundled template ID, a reviewed index name, or a credential-free HTTPS Git locator.",
+  });
+
+const isMcpGitLocator = (locator: string): boolean => {
+  const parsed = parseGitLocator(locator);
+  if (parsed === undefined) return true;
+  return (
+    /^https:\/\//iu.test(parsed.url) ||
+    /^(?:ssh|git\+ssh|ssh\+git):\/\//iu.test(parsed.url) ||
+    /^[\w.~][\w.~-]*@(?:\[[^\]]+\]|[^:/@]+):/u.test(parsed.url)
+  );
+};
+
 interface LocateRequest {
   readonly operation: TemplateOperation;
   readonly commandId: TemplateCommandId;
   readonly caller: TemplateCaller;
   readonly ref: string;
   readonly indexUrl?: string | undefined;
+  readonly sessionCwd?: string | undefined;
   readonly exportCheckpoint: boolean;
 }
 
-/** Resolve a template reference without acquiring it, refusing remote create for a non-native caller. */
 export const locate = Effect.fnUntraced(function* (request: LocateRequest) {
   const location = yield* locateTemplate(request.ref);
+  if (request.caller === "mcp") {
+    if (location.kind === "local")
+      return yield* mcpSourceError("Local template paths are not available through MCP.");
+    if (location.kind === "git" && !isMcpGitLocator(location.locator))
+      return yield* mcpSourceError(
+        "MCP template acquisition accepts only bundled IDs, reviewed index names, and HTTPS Git locators.",
+      );
+  }
   const remote = location.kind === "git" || location.kind === "index";
-  if (remote && request.caller !== "native-cli" && request.operation === "create")
-    return yield* consentRequired("caller-not-authorized");
+  if (remote && request.operation === "create" && request.caller === "embedded")
+    return yield* consentRequired("caller-not-authorized", [], request.caller);
   if (remote && request.exportCheckpoint)
     return yield* templateUsageError(
       request.commandId,
@@ -120,6 +152,7 @@ export const locate = Effect.fnUntraced(function* (request: LocateRequest) {
     commandId: request.commandId,
     caller: request.caller,
     indexUrl: request.indexUrl,
+    sessionCwd: request.sessionCwd,
   } satisfies Located;
 });
 
@@ -140,6 +173,7 @@ export const acquire = Effect.fnUntraced(function* (
       cwd,
       home,
       indexUrl: located.indexUrl,
+      caller: located.caller,
     }),
   );
   const { requires } = template.source;
@@ -156,6 +190,7 @@ export const acquire = Effect.fnUntraced(function* (
     commandId: located.commandId,
     caller: located.caller,
     cwd,
+    sessionCwd: located.sessionCwd,
     template,
     questions,
     landoCompatibility,
@@ -208,7 +243,7 @@ export interface TemplatePlanInput {
   readonly destination: string | undefined;
   readonly name: string | undefined;
   readonly picked: boolean;
-  readonly answers: Readonly<Record<string, string>>;
+  readonly answers: Readonly<Record<string, PromptAnswer>>;
   readonly interaction: TemplatePlanInteraction;
   readonly approval: { readonly yes: boolean; readonly trust: boolean; readonly approve?: string };
   readonly dryRun: boolean;
@@ -251,12 +286,13 @@ const occupiedPolicy = (intent: PublicationIntent, dryRun: boolean): OccupiedDes
 };
 
 export const plan = Effect.fn("Template.plan")(function* (acquired: Acquired, input: TemplatePlanInput) {
-  const { operation, commandId, caller, cwd, template } = acquired;
+  const { operation, commandId, caller, cwd, sessionCwd, template } = acquired;
   const mode = "new" as const;
   const { source } = template;
   const { id, title, description, version, target, values } = source;
   const capabilities = TEMPLATE_CAPABILITIES[template.kind];
   if (target === "existing") return yield* templateTargetError();
+  if (caller === "mcp") yield* requireMcpDestination(input.destination, cwd, sessionCwd);
   const { questions, mapped } = acquired.questions;
   for (const answer of Object.keys(input.answers)) {
     const step = mapped.get(answer);
@@ -515,12 +551,24 @@ export const plan = Effect.fn("Template.plan")(function* (acquired: Acquired, in
     }
   });
   const apply = Effect.gen(function* () {
+    if (
+      caller === "mcp" &&
+      (publication.kind !== "files" ||
+        source.lando !== undefined ||
+        steps.some((step) => step.active && step.kind !== "files" && step.kind !== "message"))
+    )
+      return yield* new TemplatePolicyError({
+        message: "MCP template apply supports only files-only templates with no Lando part.",
+        remediation:
+          "Run `lando create` from the native CLI to apply this template, or choose a files-only template without a Lando part.",
+      });
     const consent = yield* authorize(
       requirement,
       {
         yes: input.approval.yes,
         trust: input.approval.trust,
         noPrompt: input.interaction.noPrompt,
+        caller,
         ...(input.approval.approve === undefined ? {} : { approve: input.approval.approve }),
         ...(planDigest === undefined ? {} : { planDigest }),
       },

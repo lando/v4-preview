@@ -13,7 +13,11 @@ import { stripAnsi } from "@lando/renderer/console-layout";
 import { createBufferedRendererIO } from "@lando/renderer/io";
 import { makePlainRenderer } from "@lando/renderer/runtime";
 import { compileTemplateSource } from "@lando/scaffold/template";
-import { InteractionCancelledError, InteractionUnavailableError } from "@lando/sdk/errors";
+import {
+  InteractionCancelledError,
+  InteractionUnavailableError,
+  TemplateConsentRequiredError,
+} from "@lando/sdk/errors";
 import {
   InteractionService,
   type InteractionServiceShape,
@@ -23,7 +27,7 @@ import {
   type StateStoreShape,
 } from "@lando/sdk/services";
 import { makeTestStateStore } from "@lando/state-store/testing";
-import { Effect, Result } from "effect";
+import { Effect, Result, Schema } from "effect";
 import { approvalSummary, authorize } from "../../src/cli/templates/consent.ts";
 import { remoteConsentScope } from "../../src/cli/templates/consent-evidence.ts";
 import { renderTemplateConsentReview } from "../../src/cli/templates/consent-review.ts";
@@ -309,6 +313,72 @@ test("--approve on an exempt plan says no approval is needed instead of pointing
     reason: "approve-not-needed",
     trustReasons: [],
   });
+  expect(opened).toEqual([]);
+});
+
+test("an MCP caller requires an exact digest and never reads receipts or honors yes", async () => {
+  const { template, destination, plan } = await remote();
+  const { scope, evidence } = await Effect.runPromise(remoteConsentScope(template, destination, plan));
+  const opened: string[] = [];
+  const approveWith = (options: Parameters<typeof authorize>[1]) =>
+    runAuthorize(authorize({ kind: "required", scope, evidence }, options, contextFor(plan)), {
+      stateStore: dyingStateStore(opened),
+    });
+  const digest = `v1:${"a".repeat(64)}`;
+
+  const missing = Schema.decodeUnknownSync(TemplateConsentRequiredError)(
+    Result.getOrThrow(
+      Result.flip(await approveWith({ yes: true, trust: false, noPrompt: false, caller: "mcp" })),
+    ),
+  );
+  expect(missing.reason).toBe("consent-required");
+  expect(missing.remediation).toContain("meta:templates:validate");
+  expect(missing.remediation).toContain("flags.approve");
+
+  const mismatched = Result.getOrThrow(
+    Result.flip(
+      await approveWith({
+        yes: true,
+        trust: false,
+        noPrompt: true,
+        caller: "mcp",
+        approve: `v1:${"b".repeat(64)}`,
+        planDigest: digest,
+      }),
+    ),
+  );
+  expect(mismatched).toMatchObject({
+    _tag: "TemplateConsentRequiredError",
+    reason: "plan-changed",
+  });
+
+  for (const options of [
+    { yes: true, trust: false, noPrompt: true, caller: "mcp" as const },
+    { yes: false, trust: false, noPrompt: true, caller: "mcp" as const, approve: digest },
+  ]) {
+    const exempt = Schema.decodeUnknownSync(TemplateConsentRequiredError)(
+      Result.getOrThrow(
+        Result.flip(
+          await runAuthorize(authorize({ kind: "exempt" }, options, contextFor(plan)), {
+            stateStore: dyingStateStore(opened),
+          }),
+        ),
+      ),
+    );
+    expect(exempt.reason).toBe("caller-not-authorized");
+    expect(exempt.remediation).toContain("preview");
+    expect(exempt.remediation).toContain("lando create");
+  }
+
+  const approved = await approveWith({
+    yes: false,
+    trust: false,
+    noPrompt: false,
+    caller: "mcp",
+    approve: digest,
+    planDigest: digest,
+  });
+  expect(Result.getOrThrow(approved)).toBe("approved");
   expect(opened).toEqual([]);
 });
 

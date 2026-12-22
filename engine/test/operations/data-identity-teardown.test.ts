@@ -50,6 +50,7 @@ test("provider-scoped teardown cannot clear a sibling provider's data identity",
   );
   expect(await Effect.runPromise(readAppDataIdentity(identity).pipe(Effect.provide(store.layer)))).toEqual({
     name: "original",
+    appRoot: root,
   });
 });
 
@@ -79,7 +80,7 @@ test.each([
     ),
   );
   expect(await Effect.runPromise(readAppDataIdentity(identity).pipe(Effect.provide(store.layer)))).toEqual(
-    clear ? null : { name: "original" },
+    clear ? null : { name: "original", appRoot: root },
   );
 });
 
@@ -181,7 +182,7 @@ test.each([
       destroyAppForTarget(options, identityTarget(plan)).pipe(Effect.provide(harness.layer)),
     );
     expect(await Effect.runPromise(readAppDataIdentity(identity).pipe(Effect.provide(store.layer)))).toEqual(
-      clear ? null : { name: "original" },
+      clear ? null : { name: "original", appRoot: root },
     );
   },
 );
@@ -224,6 +225,6 @@ test.each([
     ),
   );
   expect(await Effect.runPromise(readAppDataIdentity(identity).pipe(Effect.provide(store.layer)))).toEqual(
-    clear ? null : { name: "original" },
+    clear ? null : { name: "original", appRoot: root },
   );
 });

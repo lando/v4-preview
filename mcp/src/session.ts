@@ -159,6 +159,7 @@ export const serveSession = Effect.fnUntraced(
               const target: McpCallTarget = {
                 toolId,
                 cwd: appPath === undefined ? sessionCwd : cwdAt(appPath, sessionCwd),
+                sessionCwd,
                 hostEnvironment: session.config.env,
                 explicit: appPath !== undefined,
                 advertised,

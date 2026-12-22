@@ -29,6 +29,7 @@ test("record keeps the first name and clear removes the file", async () => {
     await Effect.runPromise(recordAppDataIdentity(identity, "renamed").pipe(Effect.provide(store.layer)));
     expect(await Effect.runPromise(readAppDataIdentity(identity).pipe(Effect.provide(store.layer)))).toEqual({
       name: "original",
+      appRoot: identity.appRoot,
     });
 
     await Effect.runPromise(clearAppDataIdentity(identity).pipe(Effect.provide(store.layer)));
