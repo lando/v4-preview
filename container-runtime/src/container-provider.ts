@@ -611,8 +611,13 @@ export const assembleContainerRuntimeProvider = (options: ContainerProviderAssem
     logs: (
       target: Parameters<RuntimeProviderShape["logs"]>[0],
       logOptions: Parameters<RuntimeProviderShape["logs"]>[1],
-    ) =>
-      Stream.unwrap(
+    ) => {
+      if (target.containerId !== undefined && api !== undefined)
+        return containerConsoleLogs(api, ctx, target.containerId, target.service, {
+          ...logOptions,
+          sources: [],
+        });
+      return Stream.unwrap(
         appliedPlans.resolvePlan(target.app).pipe(
           Effect.map((recorded) => target.plan ?? recorded),
           Effect.map((plan) => {
@@ -630,7 +635,8 @@ export const assembleContainerRuntimeProvider = (options: ContainerProviderAssem
             return fallbackLogs(target, logOptions);
           }),
         ),
-      ),
+      );
+    },
   } satisfies Pick<
     RuntimeProviderShape,
     | Exclude<keyof typeof resolvedOps, "exactVolumeTeardown">

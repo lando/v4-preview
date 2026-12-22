@@ -5,5 +5,4 @@ services:
   base:
     type: compose
     image: docker.io/library/busybox:1.37
-    appMount: false
     command: [sleep, "600"]

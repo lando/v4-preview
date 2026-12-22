@@ -440,7 +440,13 @@ export interface VolumeArchiveImportSpec<E, R> {
   readonly beforeCommit: Effect.Effect<void, E, R>;
 }
 
-export interface LogTarget extends ServiceSelector {}
+export interface LogTarget extends ServiceSelector {
+  /**
+   * Read this listed container's console instead of resolving the service through a plan. Only the
+   * console is available, and a container that no longer exists has no lines.
+   */
+  readonly containerId?: string;
+}
 
 export interface LogOptions {
   readonly follow: boolean;

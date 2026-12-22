@@ -377,6 +377,11 @@ const makeHarness = async (
           (service) => filter.app === undefined || service.app === filter.app,
         );
       }),
+    // This double's own containers, which the shared test provider does not know.
+    logs: (target, logOptions) =>
+      target.containerId === undefined
+        ? TestRuntimeProvider.logs(target, logOptions)
+        : Stream.make({ service: target.service, stream: "stdout" as const, line: "ready" }),
     apply: (plan, applyOptions) =>
       Effect.gen(function* () {
         yield* options.beforeApply ?? Effect.void;
@@ -4291,7 +4296,7 @@ describe("meta:global command effects", () => {
     });
   });
 
-  test("logs reads a requested service whose first global start failed", async () => {
+  test("logs and info show a service whose first global start failed", async () => {
     await withHarness(
       async (harness) => {
         await Effect.runPromise(globalStart({ services: ["proxy"] }).pipe(Effect.provide(harness.layer)));
@@ -4299,14 +4304,25 @@ describe("meta:global command effects", () => {
           globalStart({ services: ["mail"] }).pipe(Effect.provide(harness.layer)),
         );
         expect(failureOf(failed)).toMatchObject({ _tag: "ServiceStartError", service: "mail" });
+        const run = <A, E>(effect: Effect.Effect<A, E, Layer.Success<typeof harness.layer>>) =>
+          Effect.runPromise(effect.pipe(Effect.provide(harness.layer)));
 
-        const result = await Effect.runPromise(
-          globalLogs({ services: [ServiceName.make("mail")] }).pipe(Effect.provide(harness.layer)),
-        );
-
-        expect(result.lines).toEqual([{ service: "mail", stream: "stdout", line: "ready" }]);
+        expect((await run(globalLogs())).lines?.map(({ service }) => service)).toEqual(["proxy", "mail"]);
+        expect((await run(globalLogs({ services: [ServiceName.make("mail")] }))).lines).toEqual([
+          { service: "mail", stream: "stdout", line: "ready" },
+        ]);
+        expect((await run(globalInfo())).services.map(({ service }) => service)).toEqual(["proxy", "mail"]);
+        expect(
+          (await run(globalInfo({ services: ["mail"] }))).services.map(
+            ({ service, connections, routes }) => ({
+              service,
+              connections,
+              routes,
+            }),
+          ),
+        ).toEqual([{ service: "mail", connections: [], routes: [] }]);
       },
-      { failApply: ["mail"] },
+      { failApply: ["mail"], unplannedServices: ["mail"] },
     );
   });
 

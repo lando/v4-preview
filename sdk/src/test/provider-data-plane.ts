@@ -768,6 +768,19 @@ export const makeTestRuntimeProvider = (options: TestProviderVolumesOptions = {}
         line,
       }));
 
+      if (target.containerId !== undefined)
+        return Stream.unwrap(
+          containers
+            .list({ app: target.app })
+            .pipe(
+              Effect.map((rows) =>
+                rows.some((row) => row.containerId === target.containerId)
+                  ? Stream.fromIterable(consoleChunks)
+                  : Stream.empty,
+              ),
+            ),
+        );
+
       const sources = options.sources ?? [];
       const followSources = sources.filter((source) => source.strategy === "follow");
       const fs = makeMemoryLogFileAccess();

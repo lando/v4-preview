@@ -25,6 +25,32 @@ export const waitForProviderFixture = (provider: RuntimeProviderShape, target: L
   );
 };
 
+/** A caller that lists containers reads one no plan names by its id. */
+const checkContainerLogs = Effect.fnUntraced(function* (provider: RuntimeProviderShape, plan: AppPlan) {
+  const rows = yield* provider
+    .list({ app: plan.id, includeUnplanned: true })
+    .pipe(providerContractStep("list reports the running fixture"));
+  yield* requireContract(Array.isArray(rows), "list returns an array of service runtime snapshots", rows);
+  const containerId = rows.find((row) => row.service === TEST_SERVICE_NAME)?.containerId;
+  yield* requireContract(containerId !== undefined, "list reports the fixture's container id", rows);
+  const read = (id: string) =>
+    provider
+      .logs({ app: plan.id, service: TEST_SERVICE_NAME, containerId: id }, { follow: false })
+      .pipe(Stream.runCollect, providerContractStep("logs reads one container by id"));
+  const lines = yield* read(String(containerId));
+  yield* requireContract(
+    lines.length > 0 && lines.every((chunk) => chunk.service === TEST_SERVICE_NAME),
+    "logs reads the named container's console",
+    Array.from(lines),
+  );
+  const absent = yield* read("0".repeat(64));
+  yield* requireContract(
+    absent.length === 0,
+    "logs stream no lines for a container id that does not exist",
+    Array.from(absent),
+  );
+});
+
 export const checkProviderFixtureLogs = Effect.fnUntraced(function* (
   provider: RuntimeProviderShape,
   plan: AppPlan,
@@ -69,4 +95,5 @@ export const checkProviderFixtureLogs = Effect.fnUntraced(function* (
     );
     yield* requireContract(typeof chunk.line === "string", "log chunk includes a line", chunk);
   }
+  yield* checkContainerLogs(provider, plan);
 });

@@ -1,0 +1,96 @@
+import {
+  AbsolutePath,
+  type AppPlan,
+  LANDO_DATA_ROOT_LABEL,
+  ServiceName,
+  type ServicePlan,
+  appliedPlanRecord,
+} from "@lando/sdk/schema";
+import type { ServiceRuntimeInfo } from "@lando/sdk/services";
+import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { Effect } from "effect";
+import { plan as base, makeHarness, web } from "./start-progress-topology-support.ts";
+
+const DATA_ROOT = "/lando-data/mine";
+
+export const serviceNamed = (name: string, overrides: Partial<ServicePlan> = {}): ServicePlan =>
+  makeServicePlanFixture({ ...web, name: ServiceName.make(name), endpoints: [], ...overrides });
+
+/** What the last completed start recorded: `web` alone. */
+export const applied: AppPlan = makeAppPlanFixture({
+  ...base,
+  identity: { ...base.identity, dataRoot: DATA_ROOT } as NonNullable<AppPlan["identity"]>,
+});
+
+/** The Landofile now also has `worker`; the start that added it failed. */
+export const desired: AppPlan = makeAppPlanFixture({
+  ...applied,
+  services: { ...applied.services, [ServiceName.make("worker")]: serviceNamed("worker") },
+  primaryService: applied.primaryService,
+});
+
+/** A container of `applied`'s app as a provider lists it, labels included. */
+export const container = (
+  service: string,
+  overrides: Partial<ServiceRuntimeInfo> & { readonly dataRoot?: string } = {},
+): ServiceRuntimeInfo => {
+  const { dataRoot = DATA_ROOT, ...fields } = overrides;
+  const appRoot = fields.appRoot ?? AbsolutePath.make(applied.identity?.appRoot ?? applied.root);
+  return {
+    app: applied.id,
+    service: ServiceName.make(service),
+    providerId: applied.provider,
+    containerId: `cid-${service}`,
+    status: "exited",
+    publications: { status: "unknown" },
+    labels: {
+      "dev.lando.app": String(fields.app ?? applied.id),
+      "dev.lando.app-root": appRoot,
+      "dev.lando.service": service,
+      [LANDO_DATA_ROOT_LABEL]: dataRoot,
+    },
+    ...fields,
+    appRoot,
+  } as ServiceRuntimeInfo;
+};
+
+/** Containers that carry the app's own ids and service names but belong to something else. */
+export const strangers = [
+  container("elsewhere", { appRoot: AbsolutePath.make(`${applied.root}-other`), status: "running" }),
+  container("other-lando", { dataRoot: "/lando-data/theirs", status: "running" }),
+];
+
+type HarnessOptions = Omit<
+  NonNullable<Parameters<typeof makeHarness>[0]>,
+  "appliedState" | "appliedPlans" | "divergent" | "resolveAppliedPlan" | "resolveTeardownEvidence"
+> & {
+  /** What the last completed start recorded; `null` when no start ever completed. */
+  readonly record?: AppPlan | null;
+};
+
+/** The recorded app, plus whatever containers `observed` holds. `listed` counts inventory reads. */
+export const leftoverHarness = (
+  observed: ReadonlyArray<ServiceRuntimeInfo>,
+  { record = applied, ...options }: HarnessOptions = {},
+) => {
+  const listed: unknown[] = [];
+  const applies: string[] = [];
+  const harness = makeHarness({
+    plannedApp: desired,
+    resolveAppliedPlan: () => Effect.succeed(record === null ? undefined : appliedPlanRecord(record)),
+    appliedPlans: record === null ? [] : [appliedPlanRecord(record)],
+    onApply: () => {
+      applies.push("apply");
+    },
+    ...options,
+    providerOverrides: {
+      list: (filter) =>
+        Effect.sync(() => {
+          listed.push(filter);
+          return filter.includeUnplanned === true ? observed : [];
+        }),
+      ...options.providerOverrides,
+    },
+  });
+  return { ...harness, listed, applies };
+};

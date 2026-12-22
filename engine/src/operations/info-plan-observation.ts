@@ -17,6 +17,7 @@ import { projectFileSyncInfo } from "./info-file-sync.ts";
 import { projectServiceObservation } from "./info-probes.ts";
 import { serviceInfoMetadata } from "./info-service-metadata.ts";
 import { projectServiceMounts } from "./info-storage.ts";
+import { labelsProveOwner } from "./owned-containers.ts";
 import { primaryRouteUrl } from "./service-routes.ts";
 import { selectInfoPlan, validateRequested } from "./service-selection.ts";
 
@@ -145,7 +146,10 @@ export const observeInfoForPlan = Effect.fn("AppOperation.infoForPlan")(function
       ...projectServiceObservation(service, observed, provider.capabilities.serviceHealth),
       ...(observed.runtime.parked === true ? { parked: true as const } : {}),
       ...(removedFromLandofile?.has(row.name) ? { removedFromLandofile: true as const } : {}),
-      ...(plannedOnly && observed.state === "stopped" && observed.runtime.status !== "absent"
+      ...(plannedOnly &&
+      observed.state === "stopped" &&
+      observed.runtime.status !== "absent" &&
+      !labelsProveOwner(plan, observed.runtime)
         ? { status: "unknown" as const }
         : {}),
       connections: plannedOnly ? [] : row.connections,

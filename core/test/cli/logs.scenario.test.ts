@@ -1144,7 +1144,7 @@ describe("lando logs", () => {
     expect(Cause.findErrorOption(exit.cause)).toMatchObject({
       value: {
         _tag: "ToolingExecError",
-        message: "logs: service nope is not in the app plan (available: cache, database, web).",
+        message: "logs: no logs to read for service nope (available: cache, database, web).",
       },
     });
   });

@@ -278,7 +278,9 @@ describe("buildLogsApp", () => {
       expect(error).toBeInstanceOf(ToolingExecError);
       if (!(error instanceof ToolingExecError)) return;
       expect(error.message).toContain("database");
-      expect(error.remediation).toBe("Example: lando logs --service web");
+      expect(error.remediation).toBe(
+        "Choose one of: web. If you just added database to the Landofile, run `lando start` first.",
+      );
     });
   });
 

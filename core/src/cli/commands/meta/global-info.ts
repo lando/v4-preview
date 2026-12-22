@@ -1,10 +1,12 @@
 import {
   type LoadGlobalPlanServices,
   type LoadObservedGlobalPlanError,
+  loadGlobalPlan,
   loadObservedGlobalPlan,
 } from "@lando/engine/global-app/catalog";
 import { selectGlobalServices } from "@lando/engine/operations/global-common";
 import { infoForPlan } from "@lando/engine/operations/info";
+import { listLeftovers } from "@lando/engine/operations/owned-containers";
 import type { InfoAppError } from "@lando/sdk/app";
 import type {
   ComposeKeyRejectedError,
@@ -12,7 +14,7 @@ import type {
   ToolingExecError,
 } from "@lando/sdk/errors";
 import type { AppPlanBase, InfoAppResult } from "@lando/sdk/schema";
-import type { RuntimeProviderRegistry } from "@lando/sdk/services";
+import { RuntimeProviderRegistry } from "@lando/sdk/services";
 import { Effect } from "effect";
 import type { RenderContext } from "../../renderer-boundary";
 import { renderInfoAppResult } from "../info-render";
@@ -54,11 +56,36 @@ const selectPlanForServices = (
   );
 };
 
+/** Services with a container that the last completed start did not record, as configured now. */
+const unrecordedServices = Effect.fnUntraced(function* (plan: AppPlanBase) {
+  const registry = yield* RuntimeProviderRegistry;
+  const leftovers = yield* registry.select(plan).pipe(
+    Effect.flatMap((provider) => listLeftovers(plan, provider)),
+    Effect.catch(() => Effect.succeed([])),
+  );
+  if (leftovers.length === 0) return {};
+  const desired = yield* loadGlobalPlan({
+    purpose: "existing",
+    services: leftovers.map(({ service }) => service),
+  }).pipe(Effect.catch(() => Effect.succeed({ materialized: false as const })));
+  if (!desired.materialized) return {};
+  return Object.fromEntries(
+    Object.entries(desired.plan.services).filter(([name]) =>
+      leftovers.some(({ service }) => service === name),
+    ),
+  );
+});
+
 export const globalInfo = Effect.fn("GlobalInfo.info")(function* (
   options: GlobalInfoOptions = {},
 ): Effect.fn.Return<GlobalInfoResult, GlobalInfoError, GlobalInfoServices> {
   const loaded = yield* loadObservedGlobalPlan();
   if (!loaded.materialized) return { app: "global", services: [] };
-  const plan = yield* selectPlanForServices(loaded.plan, options.services);
-  return yield* infoForPlan(plan, loaded.plan, { kind: "global" });
+  const added = yield* unrecordedServices(loaded.plan);
+  const combined: AppPlanBase = {
+    ...loaded.plan,
+    services: { ...loaded.plan.services, ...added },
+  };
+  const plan = yield* selectPlanForServices(combined, options.services);
+  return yield* infoForPlan(plan, combined, { kind: "global", desiredOnly: new Set(Object.keys(added)) });
 });

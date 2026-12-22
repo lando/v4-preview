@@ -23,7 +23,7 @@ To read several services and leave the rest out, repeat the flag. Replace `datab
 lando logs -s appserver -s database
 ```
 
-A snapshot prints the services you name in the app's own service order, whichever order you name them in, and reads a service named twice once. A name the app doesn't define fails before Lando reads any logs, and the error lists the services you can pick.
+A snapshot prints the services you name in the app's own service order, whichever order you name them in, and reads a service named twice once. A name with no logs to read fails before Lando reads anything, and the error lists the services you can pick. When your app has already started, a service you add to the Landofile has none until you run `lando start` again.
 
 Keep Lando's help and version flags separate: `lando logs -fv` is an unknown flag error, not a request for Lando's version.
 
@@ -169,7 +169,7 @@ lando scratch:logs <id> --tail 50
 lando scratch:logs <id> -s <service> --since 15m
 ```
 
-`lando scratch:logs` looks up the registry entry and that root's recorded plan. An id no registry entry names fails with `ScratchAppNotFoundError`. A scratch whose plan is no longer recorded prints no lines; Lando validates `--since` first, so a malformed duration fails the same way it does for an app.
+An id that isn't in that list fails with `ScratchAppNotFoundError`. If a scratch app's start failed and you kept it with `--keep-on-failure`, `lando scratch:logs` still reads the containers it left. A scratch app with no containers prints no lines. A malformed `--since` fails the same way it does for an app.
 
 ## Print build output
 
@@ -194,7 +194,9 @@ With `--format=json`, each line's `source` is `build` or `build:<step id>`. To r
 
 ## Read a start-failure log tail
 
-When the provider cannot apply a service, Lando tries to capture its console logs for the failure report, including in non-interactive runs. Containers stay in place so you can inspect any available logs afterward with `lando logs -s <service>`, including for a service you just added to an app that started before. Name that service: plain `lando logs` leaves it out until a start succeeds. A container that was created but never started may have no logs.
+When the provider cannot apply a service, Lando tries to capture its console logs for the failure report, including in non-interactive runs. Containers stay in place so you can inspect any available logs afterward with `lando logs`, or `lando logs -s <service>` for one of them. A container that was created but never started may have no logs.
+
+That includes a service you just added to an app that started before. Until a start succeeds, `lando logs` reads only that service's console output, not the log files it declares. You can keep reading it after you rename the app or break the Landofile, because Lando finds the container by its labels. `lando list` shows the service, and `lando stop -s <service>` stops it.
 
 The snapshot holds at most 50 lines and 4,000 characters, so it isn't always the whole log. Lando keeps lines marked as errors first, then fills the rest with the newest lines, and prints them in the order the service wrote them. That way a fatal line followed by dozens of shutdown messages still shows up when it is within the lines Lando captured. When the service's container exited, Lando draws the snapshot from up to 200 lines of that last run. Otherwise it uses the newest 50 lines, which can include output from earlier restarts. A line counts as an error when its structured level says so, such as MongoDB's `"s":"F"`, a JSON `level` of `error` or `50`, or logfmt `level=error`, or when it carries a level word such as `ERROR`, `FATAL`, `PANIC`, `CRITICAL`, `SEVERE`, or a bracketed `[error]` or `[core:emerg]`. Error lines use at most half of the snapshot, so the newest lines always get room.
 
@@ -229,7 +231,7 @@ Known secrets and credential patterns are redacted before Lando picks and cuts l
     </Step>
     <Hidden reason="An attached short value reaches service selection, not unknown-flag validation">
       <Step name="attached-short-service">
-        <Verify command="lando logs -sweb --format=json" expectExit={1} expect={{ stdout: { regex: "service web is not in the app plan" } }} />
+        <Verify command="lando logs -sweb --format=json" expectExit={1} expect={{ stdout: { regex: "no logs to read for service web" } }} />
       </Step>
       <Step name="reject-bundled-version">
         <Verify command="lando logs -fv --format=json" expectExit={2} expect={{ stdout: { regex: "\"_tag\":\"UnknownCliFlagError\"[\\s\\S]*\"flag\":\"-v\"" } }} />
@@ -248,7 +250,7 @@ Known secrets and credential patterns are redacted before Lando picks and cuts l
     </Step>
   </Scenario>
 
-  <Scenario id="added-service-fails" layer="e2e" timeout={180000} render={false} reason="Check that logs reads a service whose first start failed after an earlier start of the same app succeeded">
+  <Scenario id="added-service-fails" layer="e2e" timeout={180000} render={false} reason="Check that every command knows a service whose first start failed after an earlier start of the same app succeeded, even once the Landofile no longer parses">
     <Step name="add-failing-job">
       <UseFixture name="added-service-fails" />
       <Run command="lando start --format=json" />
@@ -256,9 +258,21 @@ Known secrets and credential patterns are redacted before Lando picks and cuts l
       <Run command={`lando app:config:set services.web '{type: compose, image: "docker.io/library/busybox:1.37", appMount: false, command: [sleep, "600"], depends_on: {job: {condition: service_completed_successfully}}}' --type yaml`} />
       <Verify command="lando start --format=json" expectExit={1} expect={{ stdout: { regex: "(?=.*\"_tag\":\"ServiceStartError\")(?=.*lando logs -s job)" } }} />
     </Step>
-    <Step name="read-added-job">
+    <Step name="find-added-job">
+      <Verify command="lando list" expect={{ stdout: { regex: "added-service-fails\\s+active\\s+\\S+\\s+base,job\\s" } }} />
+      <Verify command="lando logs" expect={{ stdout: { regex: "added-job-output" } }} />
       <Verify command="lando logs -s job" expect={{ stdout: { regex: "added-job-output" } }} />
-      <Verify command="lando logs" expect={{ stdout: { not: { regex: "added-job-output" } } }} />
+      <Verify command="lando logs -s nope" expectExit={1} expect={{ stderr: { regex: "available: base, job\\)" } }} />
+      <Verify command="lando stop -s job" expect={{ stdout: { regex: "already stopped: job; still running: base" } }} />
+      <Verify command="lando info --format=json" expect={{ stdout: { regex: "\"service\":\\s*\"job\"(?:(?!\"service\":)[\\s\\S])*\"status\":\\s*\"stopped\"" } }} />
+    </Step>
+    <Step name="find-added-job-without-a-landofile">
+      <Run command={`lando exec base -- sh -c 'echo "broken: [" >> /app/.lando.yml'`} />
+      <Verify command="lando app:config --format=json" expectExit={1} expect={{ stdout: { regex: "\"_tag\":\"LandofileParseError\"" } }} />
+      <Verify command="lando list" expect={{ stdout: { regex: "added-service-fails\\s+active\\s+\\S+\\s+base,job\\s" } }} />
+      <Verify command="lando logs" expect={{ stdout: { regex: "added-job-output" } }} />
+      <Verify command="lando logs -s job" expect={{ stdout: { regex: "added-job-output" } }} />
+      <Verify command="lando stop -s job" expect={{ stdout: { regex: "already stopped: job; still running: base" } }} />
     </Step>
     <Step name="cleanup-added-service">
       <Cleanup />
@@ -276,7 +290,7 @@ Known secrets and credential patterns are redacted before Lando picks and cuts l
       <Verify command="lando logs -sdatabase -s database -t --format=json" expect={{ stdout: { not: { regex: "\"service\":\\s*\"(appserver|cache)\"" } } }} />
     </Step>
     <Step name="reject-unknown-among-several">
-      <Verify command="lando logs -s appserver -s nope --format=json" expectExit={1} expect={{ stdout: { regex: "service nope is not in the app plan \\(available: appserver, cache, database\\)" } }} />
+      <Verify command="lando logs -s appserver -s nope --format=json" expectExit={1} expect={{ stdout: { regex: "no logs to read for service nope \\(available: appserver, cache, database\\)" } }} />
     </Step>
     <Step name="reject-build-with-timestamps">
       <Verify command="lando logs --build --timestamps --format=json" expectExit={2} expect={{ stdout: { regex: "--build cannot be combined with --timestamps" } }} />

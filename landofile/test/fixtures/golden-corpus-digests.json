@@ -2082,7 +2082,7 @@
     },
     {
       "fixture": "docs/guides/service-logs/fixtures/added-service-fails",
-      "digest": "954e3ba220ad05466124f2ad3688189c769db5bc1c726a7429bbefee4454ede9"
+      "digest": "c4e2b5f8a2fd4c7c4b0804156b4df9984d4f3480d0a368a0870379ec5bf4c203"
     },
     {
       "fixture": "docs/guides/service-logs/fixtures/declared-source",
