@@ -96,8 +96,9 @@ test("start supplies a canonical redactor with registered plan secrets to provid
   const harness = makeHarness({
     plannedApp,
     applyEffect: Effect.gen(function* () {
-      const redactor = Option.getOrThrow(yield* Effect.serviceOption(StartFailureLogRedactor));
-      captured = redactor.redactString(`failed with ${password}`);
+      const redactorFor = Option.getOrThrow(yield* Effect.serviceOption(StartFailureLogRedactor));
+      const redactor = yield* redactorFor(["log-pass"]);
+      captured = redactor.redactString(`failed with ${password}, log-pass`);
       return { changed: true };
     }),
   });
@@ -113,7 +114,7 @@ test("start supplies a canonical redactor with registered plan secrets to provid
     ).pipe(Effect.provide(registryLayerFor(harness)), Effect.provide(harness.layer)),
   );
 
-  expect(captured).toBe("failed with [redacted]");
+  expect(captured).toBe("failed with [redacted], [redacted]");
 });
 
 test("selected provider apply redacts new plan and resolved environment secrets without start", async () => {
@@ -122,8 +123,9 @@ test("selected provider apply redacts new plan and resolved environment secrets 
   let captured: string | undefined;
   const harness = makeHarness({
     applyEffect: Effect.gen(function* () {
-      const redactor = Option.getOrThrow(yield* Effect.serviceOption(StartFailureLogRedactor));
-      captured = redactor.redactString(`failed with ${password} and ${resolved}`);
+      const redactorFor = Option.getOrThrow(yield* Effect.serviceOption(StartFailureLogRedactor));
+      const redactor = yield* redactorFor(["log-pass"]);
+      captured = redactor.redactString(`failed with ${password} and ${resolved}, log-pass`);
       return { changed: true };
     }),
   });
@@ -149,5 +151,5 @@ test("selected provider apply redacts new plan and resolved environment secrets 
     }).pipe(Effect.provide(registryLayerFor(harness)), Effect.provide(harness.layer)),
   );
 
-  expect(captured).toBe("failed with [redacted] and [redacted]");
+  expect(captured).toBe("failed with [redacted] and [redacted], [redacted]");
 });

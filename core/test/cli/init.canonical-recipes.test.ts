@@ -59,6 +59,16 @@ const CANONICAL_CASES: ReadonlyArray<CanonicalCase> = [
       { name: "appserver", type: "php:8.3" },
       { name: "database", type: "mariadb" },
     ],
+    expectedTooling: ["wp", "wp-config", "wp-install", "wp-replace-url", "composer", "create-project"],
+  },
+  {
+    recipe: "bedrock",
+    answers: { name: "bedrock-app", php: "8.3", redis: "true" },
+    expectedServices: [
+      { name: "appserver", type: "php:8.3" },
+      { name: "database", type: "mariadb" },
+      { name: "cache", type: "redis" },
+    ],
     expectedTooling: ["wp", "wp-install", "wp-replace-url", "composer", "create-project"],
   },
   {
@@ -297,6 +307,7 @@ describe("BUILTIN_RECIPE_DECOMPOSERS — bundled set", () => {
     const required = [
       "node-postgres",
       "wordpress",
+      "bedrock",
       "laravel",
       "symfony",
       "lamp",

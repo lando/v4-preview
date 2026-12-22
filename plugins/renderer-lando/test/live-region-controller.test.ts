@@ -611,7 +611,9 @@ describe("LiveRegionController", () => {
       { loadModule: async () => Promise.reject(loadCause) },
     );
     const loaded = await loadFailure;
-    expect(loaded.enterFullTail()).rejects.toEqual(new OpenTuiLiveRegionUnavailableError("load", loadCause));
+    await expect(loaded.enterFullTail()).rejects.toEqual(
+      new OpenTuiLiveRegionUnavailableError("load", loadCause),
+    );
     const initFailure = await createLiveRegionController(
       { stdout: process.stdout, width: 80, height: 24 },
       {
@@ -619,7 +621,7 @@ describe("LiveRegionController", () => {
         createRenderer: async () => Promise.reject(initCause),
       },
     );
-    expect(initFailure.enterFullTail()).rejects.toEqual(
+    await expect(initFailure.enterFullTail()).rejects.toEqual(
       new OpenTuiLiveRegionUnavailableError("initialize", initCause),
     );
   });

@@ -17,6 +17,14 @@ test("a route token uses the assigned inactive exact route rather than an earlie
   ).toBeInstanceOf(ScenarioFetchError);
 });
 
+test("a route token with a hostname requests that host on the exact route's scheme and port", async () => {
+  const info = Effect.succeed(JSON.stringify(infoFixture));
+  const resolved = await Effect.runPromise(
+    resolveFetchUrl("{{route:app:blog.php-demo.lndo.site}}/about/", info),
+  );
+  expect(resolved.href).toBe("https://blog.php-demo.lndo.site:38443/about/");
+});
+
 test("a route token fails when its only assigned host routes are patterns", async () => {
   const services = infoFixture.result.services.map((service) => ({
     ...service,

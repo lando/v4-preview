@@ -1,20 +1,15 @@
 import { expect, test } from "bun:test";
-import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { resolve } from "node:path";
+import { dirname, resolve } from "node:path";
 
-import { SHARD_RUNTIME_FLAGS } from "../../../scripts/test-shards.ts";
+import { parseTestTimings } from "../../../scripts/test-timing-data.ts";
 import { refreshTestTimings } from "../../../scripts/update-test-timings.ts";
 
-const firstFile = "core/test/first.test.ts";
+const firstFile = "core/test/first file.test.ts";
 const secondFile = "sdk/test/second.test.ts";
 const files = [firstFile, secondFile];
 const validCandidate = JSON.stringify({ version: 1, files: { [firstFile]: 0, [secondFile]: 12 } });
-const timingPath = (cmd: ReadonlyArray<string>): string => {
-  const flag = cmd.find((arg) => arg.startsWith("--timings="));
-  if (flag === undefined) throw new Error("missing timing candidate path");
-  return flag.slice("--timings=".length);
-};
 
 const withTempRoot = async (run: (root: string) => Promise<void>): Promise<void> => {
   const root = await mkdtemp(resolve(tmpdir(), "lando-test-timings-"));
@@ -28,33 +23,33 @@ const withTempRoot = async (run: (root: string) => Promise<void>): Promise<void>
 
 test("promotes a complete fresh timing candidate after the test command succeeds", async () => {
   await withTempRoot(async (root) => {
-    const exitCode = await refreshTestTimings({
-      files,
-      repoRoot: root,
-      runTests: async (cmd, cwd) => {
-        expect(cwd).toBe(root);
-        expect(cmd.slice(0, 3)).toEqual([process.execPath, "--no-orphans", "test"]);
-        expect(cmd.slice(3, 3 + SHARD_RUNTIME_FLAGS.length)).toEqual([...SHARD_RUNTIME_FLAGS]);
-        expect(cmd.slice(-3)).toEqual(["--update-timings", ...files.map((path) => `./${path}`)]);
-        const candidate = timingPath(cmd);
-        expect(candidate).toStartWith(resolve(root, ".bun-test-timings-"));
-        await writeFile(candidate, validCandidate);
-        return 0;
-      },
-    });
+    for (const path of [...files, `docs/test/${firstFile}`]) {
+      const absolute = resolve(root, path);
+      await mkdir(dirname(absolute), { recursive: true });
+      // The selected fixture must exceed Bun's default 5s timeout to exercise the runner's override.
+      const body =
+        path === firstFile
+          ? "await Bun.sleep(5200);"
+          : path === secondFile
+            ? ""
+            : 'throw new Error("matched an unselected suffix");';
+      await writeFile(absolute, `import { test } from "bun:test"; test("fixture", async () => { ${body} });`);
+    }
+    const exitCode = await refreshTestTimings({ files, repoRoot: root });
     expect(exitCode).toBe(0);
-    expect(await readFile(resolve(root, ".bun-test-timings.json"), "utf8")).toBe(validCandidate);
-    expect(await readdir(root)).toEqual([".bun-test-timings.json"]);
+    const baseline = resolve(root, ".bun-test-timings.json");
+    expect([...parseTestTimings(await Bun.file(baseline).json(), baseline).keys()].sort()).toEqual(files);
+    expect((await readdir(root)).sort()).toEqual([".bun-test-timings.json", "core", "docs", "sdk"]);
   });
-});
+}, 30_000);
 
 test("a failed test command cannot promote a plausible partial candidate", async () => {
   await withTempRoot(async (root) => {
     const exitCode = await refreshTestTimings({
       files,
       repoRoot: root,
-      runTests: async (cmd) => {
-        await writeFile(timingPath(cmd), validCandidate);
+      runTests: async (_, { timingsPath }) => {
+        await writeFile(timingsPath, validCandidate);
         return 7;
       },
     });
@@ -80,9 +75,9 @@ for (const [name, contents] of [
         refreshTestTimings({
           files,
           repoRoot: root,
-          runTests: async (cmd) => {
+          runTests: async (_, { timingsPath }) => {
             if (contents !== undefined) {
-              await writeFile(timingPath(cmd), contents);
+              await writeFile(timingsPath, contents);
             }
             return 0;
           },

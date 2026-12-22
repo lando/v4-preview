@@ -21,14 +21,16 @@ the generated tooling or place the application files in the app yourself.
 ## Generated tooling
 
 - `lando wp …`: WP-CLI inside `appserver`, with root tooling enabled.
+- `lando wp-config …`: Create `wp-config.php` with the app's database settings and the URL Lando publishes. With `cron` on it also sets `DISABLE_WP_CRON`. Pass `--force` to replace an existing file.
 - `lando wp-install …`: `wp core install` with the URL Lando publishes.
 - `lando wp-replace-url <old URL>`: Replace an imported site URL with the one Lando publishes.
 - `lando composer …`: Composer inside `appserver`.
-- `lando create-project <package> [<version>]`: Stage a Composer project (for example `roots/bedrock`) outside the app root, promote it into `/app` without overwriting `.lando.yml`, then install `vendor` in place. Add `--no-scripts` to skip the project's hooks.
+- `lando create-project <package> [<version>]`: Stage a Composer project outside the app root, promote it into `/app` without overwriting `.lando.yml`, then install `vendor` in place. Add `--no-scripts` to skip the project's hooks.
 
 ## Limitations
 
 - No WordPress source bootstrap. The recipe writes a Landofile only and does
   not fetch WordPress or run a package install after init. Install WordPress
-  with `lando wp core download` after `lando start`, or add the files yourself.
+  with `lando wp core download`, `lando wp-config`, and `lando wp-install` after
+  `lando start`, or add the files yourself. For Bedrock, use the `bedrock` recipe.
 - The recipe does not configure WordPress multisite or install WP-CLI plugins for you; to run a subdomain network, follow the [WordPress multisite guide](../../../../../docs/guides/recipes/wordpress-multisite.mdx). Its default route supports HTTP and HTTPS through Lando's proxy; complete local CA trust setup for browser-trusted HTTPS.

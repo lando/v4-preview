@@ -167,7 +167,7 @@ Schema publication MUST gate field descriptions on the registered Landofile auth
 
 ### 13.3 Type gates
 
-`bun run typecheck` (`tsc -b` over the workspace project-reference graph, including the aggregate non-docs test project and the repository scripts project) and `bun run docs:check` MUST pass on every PR. Each non-docs test tree has an editor-only `test/tsconfig.json` inheriting the aggregate test project’s compiler options and exclusions, with its own narrow include. These editor projects MUST NOT be referenced as additional gate projects. Type-only tests under `test/types/` use `expectTypeOf` to protect inferred schema types, public exports, and Effect requirement narrowing.
+Two type gates cover the workspace project-reference graph, including the aggregate non-docs test project and the repository scripts project: `bun run typecheck`, a fast native check for everyday use, and `bun run typecheck:tsc`, the TypeScript compiler's build over the same graph, which is the merge and release authority. Both, and `bun run docs:check`, MUST pass on every PR. The local pre-PR gate MUST run the authoritative one. Each non-docs test tree has an editor-only `test/tsconfig.json` inheriting the aggregate test project’s compiler options and exclusions, with its own narrow include. These editor projects MUST NOT be referenced as additional gate projects. Type-only tests under `test/types/` use `expectTypeOf` to protect inferred schema types, public exports, and Effect requirement narrowing.
 
 ### 13.4 Quality gates
 
@@ -175,7 +175,7 @@ Every PR runs the static gates (typecheck, lint, codegen drift, test ownership a
 
 Each selected per-platform static job MUST run the source two-process native lock suite, proving exclusive contention and timeout, shared coexistence and exclusive exclusion, release after holder death, and interruption of a waiter. Each selected binary-build job MUST run a compiled two-process lock check on its target. The broad profile MUST cover all release targets; an in-memory store is not evidence for native locking (§12.7.1).
 
-- `bun test`, `bun run typecheck`, `bun run docs:check`, and Biome checks pass.
+- `bun test`, both type gates (§13.3), `bun run docs:check`, and the lint and format checks pass.
 - Codegen pure drift, schema compatibility, schema/docs generation, and the Starlight build pass.
 - Provider, plugin-abstraction, library API, machine-output, deprecation, redaction, managed-file, coexistence, scenario, recipe, executable-guide, and applicable renderer/OpenTUI contracts pass.
 - `lint:guides`, guide coverage, guide drift, public transcript, source-mapper, and guide component-schema gates pass (§19.10).

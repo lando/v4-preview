@@ -1,0 +1,8 @@
+name: added-service-fails
+router:
+  enabled: false
+services:
+  base:
+    type: compose
+    image: docker.io/library/busybox:1.37
+    command: [sleep, "600"]

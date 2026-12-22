@@ -44,6 +44,7 @@ const dispatchProgram = Effect.fn("HostProxy.dispatchProgram")(function* (
   response: ServerResponse,
   options: HandlerOptions,
   callId: string,
+  watchDisconnect: Effect.Effect<void>,
 ) {
   const headers = messageHeaders(request, options);
   yield* validateWireRequest(
@@ -53,11 +54,10 @@ const dispatchProgram = Effect.fn("HostProxy.dispatchProgram")(function* (
     0,
     options.concurrency,
   );
-  const body = yield* Effect.tryPromise({
-    try: () => bodyText(request, options.bodyReadTimeoutMs),
-    catch: () => new TypeError("Invalid host-proxy request."),
-  });
-  const decoded = Schema.decodeUnknownResult(Schema.fromJsonString(HostProxyRequest))(body);
+  const body = yield* Effect.promise(() => bodyText(request, options.bodyReadTimeoutMs));
+  if (body.outcome !== "complete") return { outcome: body.outcome };
+  yield* watchDisconnect;
+  const decoded = Schema.decodeUnknownResult(Schema.fromJsonString(HostProxyRequest))(body.text);
   if (decoded._tag === "Failure" || requestPathname(request) !== `/${decoded.success._tag}`)
     return { outcome: "invalid" as const };
   const target = decoded.success;
@@ -163,13 +163,27 @@ export const makeHostProxyRunLandoHandler =
       options.slots.count--;
     };
     const entryRef: { current?: HostProxyInFlightRequest } = {};
+    const onClose = () => {
+      if (!response.writableFinished && entryRef.current !== undefined)
+        void Effect.runPromise(Fiber.interrupt(entryRef.current.fiber));
+    };
+    // Starts once the body is complete: until then `bodyText` decides what a closed connection means.
+    const watchDisconnect = Effect.suspend(() => {
+      response.once("close", onClose);
+      request.once("aborted", onClose);
+      request.socket.once("close", onClose);
+      return response.destroyed || request.socket.destroyed ? Effect.interrupt : Effect.void;
+    });
     const program = Effect.gen(function* () {
       const exit = yield* Effect.exit(
-        dispatchProgram(request, response, options, callId).pipe(Effect.provide(options.runtimeContext)),
+        dispatchProgram(request, response, options, callId, watchDisconnect).pipe(
+          Effect.provide(options.runtimeContext),
+        ),
       );
       if (Exit.isSuccess(exit)) {
         if (exit.value.outcome === "invalid")
           writeTransportResponse(response, 400, invalidRequestResponse, { close: true });
+        if (exit.value.outcome === "cancelled") response.destroy();
         diagnostic(exit.value.outcome, "exitCode" in exit.value ? exit.value.exitCode : undefined);
         return;
       }
@@ -208,16 +222,10 @@ export const makeHostProxyRunLandoHandler =
         }),
       ),
     );
-    const onClose = () => {
-      if (!response.writableFinished && entryRef.current !== undefined)
-        void Effect.runPromise(Fiber.interrupt(entryRef.current.fiber));
-    };
-    response.once("close", onClose);
-    request.once("aborted", onClose);
-    request.socket.once("close", onClose);
     const fiber = Effect.runFork(program);
+    // A call refused before its first async step has already run its cleanup.
+    if (released) return;
     const entry = { fiber, response, releaseSlot };
     entryRef.current = entry;
     options.inFlight.add(entry);
-    if (response.destroyed) onClose();
   };

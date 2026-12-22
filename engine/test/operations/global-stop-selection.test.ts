@@ -6,6 +6,7 @@ import {
   ServiceName,
   appIdentityKey,
 } from "@lando/sdk/schema";
+import type { ServiceRuntimeInfo } from "@lando/sdk/services";
 import { Effect } from "effect";
 import { resolveGlobalStopSelection } from "../../src/operations/global-teardown.ts";
 import { type Resolved, harness, id, root } from "./global-stop-selection-fixture.ts";
@@ -205,4 +206,68 @@ test("selecting every applied service stops containers and publishes an empty ro
   });
   expect(h.removed).toEqual([]);
   expect(h.published).toEqual([[]]);
+});
+
+// `mail`, `database` and `sibling` are recorded; the start that added `adminer` failed.
+const leftover = (
+  overrides: { readonly status?: "running" | "exited"; readonly dataRoot?: string } = {},
+): ServiceRuntimeInfo => ({
+  app: id,
+  appRoot: root,
+  providerId: ProviderId.make("lando"),
+  service: ServiceName.make("adminer"),
+  status: overrides.status ?? "running",
+  containerId: "adminer-container",
+  publications: { status: "unknown" },
+  labels: {
+    "dev.lando.app": id,
+    "dev.lando.app-root": root,
+    "dev.lando.service": "adminer",
+    ...(overrides.dataRoot === undefined ? {} : { [LANDO_DATA_ROOT_LABEL]: overrides.dataRoot }),
+  },
+});
+
+test.each([
+  { status: "running", changed: true, services: ["adminer"], action: "stopped" },
+  { status: "exited", changed: false, services: [], action: "already-stopped" },
+] as const)(
+  "selected stop reports a leftover that is $status as $action",
+  async ({ status, ...expected }) => {
+    const h = harness({ observations: [...harness().observed(), leftover({ status })] });
+    h.states.set("adminer", status);
+
+    const result = await h.run(["adminer"]);
+
+    expect(result).toMatchObject({
+      changed: expected.changed,
+      services: [...expected.services],
+      containers: [{ service: "adminer", containerId: "adminer-container", action: expected.action }],
+    });
+    expect(h.published).toEqual([]);
+  },
+);
+
+test("selected stop refuses a name whose only container belongs to another Lando data root", async () => {
+  const h = harness({ observations: [...harness().observed(), leftover({ dataRoot: "/tmp/peer" })] });
+
+  const result = await Effect.runPromise(
+    resolveGlobalStopSelection(h.resolved, ["adminer"]).pipe(Effect.provide(h.layer), Effect.result),
+  );
+
+  expect(result).toMatchObject({ _tag: "Failure", failure: { _tag: "ToolingExecError" } });
+});
+
+test("selected stop offers leftovers among the choices for an unknown name", async () => {
+  const h = harness({ observations: [...harness().observed(), leftover()] });
+
+  const result = await Effect.runPromise(
+    resolveGlobalStopSelection(h.resolved, ["typo"]).pipe(Effect.provide(h.layer), Effect.result),
+  );
+
+  expect(result).toMatchObject({
+    failure: {
+      message:
+        "meta:global:stop: service typo is not in the global app plan (available: adminer, database, mail, sibling).",
+    },
+  });
 });

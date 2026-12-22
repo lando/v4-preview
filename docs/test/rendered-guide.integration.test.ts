@@ -22,7 +22,7 @@ const MISSING_PAGE = join(DOCS_DIST, "guides", "tutorial", "app-lifecycle", "ind
 let capturedHtml = "";
 let missingHtml = "";
 let allHtml = "";
-let buildExitCode = -1;
+let buildExitCode: number | null = -1;
 let transcriptBytes: Uint8Array | undefined;
 
 /** Captured-output chrome only — Inspect's target label lives outside these blocks. */

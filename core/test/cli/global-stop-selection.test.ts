@@ -22,12 +22,12 @@ test("global stop rejects an unknown selection before teardown or lifecycle even
         Effect.result,
       ),
     );
-    // Then validation fails without mutating resources or publishing lifecycle events.
+    // Then validation only looks for leftovers: nothing is changed and no lifecycle event publishes.
     expect(result).toMatchObject({
       _tag: "Failure",
       failure: { _tag: "ToolingExecError", tool: "meta:global:stop" },
     });
-    expect(harness.calls).toEqual([]);
+    expect(harness.calls).toEqual(["list"]);
   } finally {
     await rm(dataRoot, { recursive: true, force: true });
   }

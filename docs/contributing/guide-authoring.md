@@ -213,7 +213,7 @@ the fixture app. Include a cleanup step that destroys the app.
 
 | Field | What it does |
 | --- | --- |
-| `url` | Absolute HTTP(S) URL without credentials, or a URL beginning with `{{route:<service>}}`. The token reads the service's `routes` in `lando info --format=json`: the first assigned HTTPS route with `hostMatch: "exact"`, or the first such HTTP route if there is no HTTPS route. Wildcard pattern routes are skipped because they have no URL. Its URL retains the router's bound port and path prefix. Use an absolute URL to choose a different route. |
+| `url` | Absolute HTTP(S) URL without credentials, or a URL beginning with `{{route:<service>}}`. The token reads the service's `routes` in `lando info --format=json`: the first assigned HTTPS route with `hostMatch: "exact"`, or the first such HTTP route if there is no HTTPS route. Wildcard pattern routes are skipped because they have no URL. Its URL retains the router's bound port and path prefix. To request a host that a wildcard route serves, name it after the service: `{{route:appserver:blog.my-app.lndo.site}}` keeps the same scheme, port, and prefix. Use an absolute URL to choose a different route. |
 | `method` | `GET` by default, or `HEAD`. |
 | `headers` | Optional request header names and string values. The request's `Host` comes from the URL. |
 | `expect.status` | Required final response status, or a nonempty list of accepted statuses. |

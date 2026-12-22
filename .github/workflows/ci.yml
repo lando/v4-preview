@@ -69,6 +69,13 @@ jobs:
         if: matrix.platform == 'linux-x64'
         run: bun run typecheck
 
+      # tsc sometimes hangs here (#3849). The timeout fails it long before the job's, and --verbose
+      # prints a line as each project starts, so the log ends at the project it stopped on.
+      - name: Typecheck with tsc
+        if: matrix.platform == 'linux-x64'
+        timeout-minutes: 10
+        run: bun run typecheck:tsc --verbose
+
       - name: Native Windows private-file ACL tests
         if: startsWith(matrix.platform, 'windows-')
         run: bun run test:selection windows-private-file-access
@@ -119,7 +126,7 @@ jobs:
 
       - name: Static scope notice for portable static matrix
         run: |
-          echo "::notice title=static-checks-scope::${{ matrix.platform }} on ${{ matrix.runs-on }} runs portable static gates and applicable host checks. Only the linux-x64 cell runs typecheck; unit-tests-linux-x64-shard runs separately on ubuntu-26.04. Full cross-platform static test portability remains a follow-up portability effort."
+          echo "::notice title=static-checks-scope::${{ matrix.platform }} on ${{ matrix.runs-on }} runs portable static gates and applicable host checks. Only the linux-x64 cell runs typecheck and typecheck:tsc; unit-tests-linux-x64-shard runs separately on ubuntu-26.04. Full cross-platform static test portability remains a follow-up portability effort."
 
       - name: Report job timing
         if: always()

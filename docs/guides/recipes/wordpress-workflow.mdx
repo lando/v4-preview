@@ -12,13 +12,12 @@ Create a local WordPress site with PHP and MariaDB. Run these commands from your
 ```sh
 lando init --recipe wordpress --name=wp-demo --yes
 cd wp-demo
-lando app:config:set services.appserver.environment.WP_HOME '{{ services.appserver.url }}'
 lando start
 ```
 
 The named init creates `wp-demo/` and writes only `.lando.yml` there. Change into it before app commands. `--yes` keeps PHP 8.4 and skips Redis. Start builds `appserver` with mysqli and checksum-verified WP-CLI, then brings up Apache and MariaDB. Confirm the tools below, then install WordPress.
 
-The `app:config:set` line gives `appserver` a `WP_HOME` variable. `{{ services.appserver.url }}` is the URL the router publishes for `appserver`, the same one `lando info` prints, and Lando fills it in when it creates the container. WordPress reads its address from that variable.
+The recipe gives `appserver` a `WP_HOME` variable holding the URL the router publishes for it, the same one `lando info` prints. WordPress reads its address from that variable.
 
 The recipe's `wp-install` and `wp-replace-url` tasks pass the same URL to WP-CLI, so you never type the site address. `lando wp-install` runs `wp core install --url=<site URL>` followed by the options you give it, and `lando wp-replace-url <old URL>` rewrites an imported database to the local address. Lando fills in the URL each time a task runs, from the routes the last `lando start` published, so both need a started app. See [Use the URL in tooling and events](../landofile/expressions.mdx#use-the-url-in-tooling-and-events).
 
@@ -42,18 +41,10 @@ lando mariadb -e 'SELECT 1 AS ok;'
 
 ```sh
 lando wp core download
-lando wp config create --dbname=wp-demo --dbuser=lando --dbpass=lando --dbhost=database --skip-check
-lando wp config set WP_HOME "getenv('WP_HOME')" --raw
-lando wp config set WP_SITEURL "getenv('WP_HOME')" --raw
+lando wp-config
 ```
 
-The two `config set` lines add `define( 'WP_HOME', getenv('WP_HOME') );` and its `WP_SITEURL` twin to `wp-config.php`. WordPress uses those constants instead of the addresses stored in the database, so the site follows the router: when it moves to another port, the next `lando start` recreates `appserver` with the new URL and WordPress picks it up.
-
-If you initialized with `--answer=cron=true`, also run this command to stop page loads from spawning WP-Cron:
-
-```sh
-lando wp config set DISABLE_WP_CRON true --raw
-```
+`lando wp-config` runs `wp config create` with the app's database settings, so there are no credentials to type. It also makes `WP_HOME` and `WP_SITEURL` read the `WP_HOME` variable. WordPress uses those constants instead of the addresses stored in the database, so the site follows the router: when it moves to another port, the next `lando start` recreates `appserver` with the new URL and WordPress picks it up. The command stops if `wp-config.php` already exists. Add `--force` to replace it, and any other `wp config create` option, such as `--dbprefix=site_`.
 
 `core install` still needs `--url`, and the `wp-install` task supplies it. Leave `--admin_password` off: WP-CLI generates one and prints it once on an `Admin password:` line, so save it in your password manager.
 
@@ -71,16 +62,24 @@ lando mariadb -e 'SHOW TABLES;'
 
 Open the HTTPS URL. A fresh install serves the site title you passed to `core install`.
 
+## Turn on pretty permalinks
+
+```sh
+lando wp rewrite structure '/%postname%/' --hard
+```
+
+Open `/sample-page/` on your site to check it. `--hard` writes the rewrite rules to `.htaccess`, the same file **Settings > Permalinks** writes.
+
 ## See what the recipe writes
 
-The appserver sets `uploadDirs: [wp-content/uploads]` to keep PHP out of uploaded files. It also sets `allowOverride: true`, so Apache reads the `.htaccess` WordPress writes when you save **Settings > Permalinks**.
+The appserver sets `uploadDirs: [wp-content/uploads]` to keep PHP out of uploaded files. It also sets `allowOverride: true`, so Apache reads the `.htaccess` WordPress writes for [pretty permalinks](#turn-on-pretty-permalinks).
 
 | Piece | What you get |
 | --- | --- |
 | `appserver` | `php:8.4`, `framework: wordpress`, WP-CLI and mysqli, Apache on port `80` with `.htaccess` on, depends on `database` (and `cache` with Redis) |
 | `database` | `type: mariadb` (MariaDB 11.4) |
 | `cache` (optional) | `type: redis` with `--answer=redis=true` |
-| Tooling | `lando wp`, `lando wp-install`, `lando wp-replace-url`, `lando composer`, and `lando create-project` on `appserver`, `lando mariadb` from `database`, `lando redis-cli` when `cache` exists |
+| Tooling | `lando wp`, `lando wp-config`, `lando wp-install`, `lando wp-replace-url`, `lando composer`, and `lando create-project` on `appserver`, `lando mariadb` from `database`, `lando redis-cli` when `cache` exists |
 
 Routes use `{{ app.name }}.{{ proxy.defaultDomain }}` on HTTP and HTTPS. Pass `--answer=php=8.2` when you want PHP 8.2 instead.
 
@@ -94,7 +93,7 @@ Routes use `{{ app.name }}.{{ proxy.defaultDomain }}` on HTTP and HTTPS. Pass `-
 | Password | `lando` |
 | Port | `3306` |
 
-Put host `database` in `wp-config.php` (or in `config create --dbhost`). Do not use `127.0.0.1` or `localhost`. Root password is generated. `lando info` redacts it, and the `database` container holds it as `MARIADB_ROOT_PASSWORD` when you need it.
+`lando wp-config` writes these values to `wp-config.php`. If you write that file yourself, use host `database`, not `127.0.0.1` or `localhost`. Root password is generated. `lando info` redacts it, and the `database` container holds it as `MARIADB_ROOT_PASSWORD` when you need it.
 
 Add Redis at init with `--answer=redis=true`. That adds a `cache` service on `redis`. Wire an object cache plugin to host `cache` on port `6379` when you want it. Add `pecl install redis` and `docker-php-ext-enable redis` as root artifact steps if your object cache plugin needs the extension.
 
@@ -136,24 +135,37 @@ services:
         user: www-data
 ```
 
-Scheduled cron is off by default. The job runs as `www-data`, the user the site's PHP runs as. Follow the [download and install steps](#download-and-install-wordpress), including setting `DISABLE_WP_CRON`, to keep page loads from spawning WP-Cron as well. After installation, `lando schedule:run wp-cron` runs the due events right away. See [Run scheduled jobs](../services/schedule.mdx).
+Scheduled cron is off by default. The job runs as `www-data`, the user the site's PHP runs as. Follow the [download and install steps](#download-and-install-wordpress), and `lando wp-config` also sets `DISABLE_WP_CRON`, so page loads stop spawning WP-Cron. After installation, `lando schedule:run wp-cron` runs the due events right away. See [Run scheduled jobs](../services/schedule.mdx).
 
 ## Start from an existing site
 
-Run init in the directory that holds `wp-config.php`. The `.` writes `.lando.yml` there instead of a new directory:
+Run init in the directory that holds your WordPress files. The `.` writes `.lando.yml` there instead of a new directory:
 
 ```sh
 lando init . --recipe wordpress --name=my-site --yes
+lando start
 ```
 
-Then start, [confirm the tools](#confirm-the-tools), and point WordPress at MariaDB:
+If your checkout leaves `wp-config.php` out of Git, create one:
 
 ```sh
-lando start
+lando wp-config
+```
+
+If it already has one, keep the file and point it at MariaDB:
+
+```sh
 lando wp config set DB_HOST database
 lando wp config set DB_NAME my-site
 lando wp config set DB_USER lando
 lando wp config set DB_PASSWORD lando
+```
+
+To make that file follow the URL Lando publishes, add the constants `lando wp-config` would have written:
+
+```sh
+lando wp config set WP_HOME "getenv('WP_HOME')" --raw
+lando wp config set WP_SITEURL "getenv('WP_HOME')" --raw
 ```
 
 Bring your data over with [Import a database](#import-a-database). `lando wp-replace-url` already targets the URL Lando publishes for `my-site`.
@@ -213,7 +225,6 @@ Add `node` next to `appserver`, point `lando npm` at the theme with tooling
     <Step name="scaffold">
       <Variable name="appName" value="wp-demo" display="wp-demo" />
       <Run command="lando init --recipe wordpress --name={{appName}} --yes" />
-      <Run command={`lando app:config:set services.appserver.environment.WP_HOME '{{ services.appserver.url }}'`} />
     </Step>
     <Step name="confirm-defaults">
       <Verify command="lando app:config:lint --format=json" expect={{ stdout: { regex: "\"valid\":\\s*true", not: { regex: "\"rule\":\\s*\"landofile[.]tooling\"" } } }} />
@@ -224,7 +235,7 @@ Add `node` next to `appserver`, point `lando npm` at the theme with tooling
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"framework\":\\s*\"wordpress\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"database\":\\s*\\{[^}]*\"type\":\\s*\"mariadb\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"wp\":\\s*\\{[^}]*\"service\":\\s*\"appserver\"" } }} />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"WP_HOME\":\\s*\"\\{\\{ services\\.appserver\\.url \\}\\}\"" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"WP_HOME\":\\s*\"\\{\\{ service\\.url \\}\\}\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"composer\":\\s*\\{[^}]*\"service\":\\s*\"appserver\"" } }} />
     </Step>
     <Step name="start">
@@ -255,27 +266,58 @@ Add `node` next to `appserver`, point `lando npm` at the theme with tooling
   <Scenario id="install-path" layer="e2e" timeout={600000} render={false} reason="Install WordPress and replace an imported URL using the published site URL">
     <Step name="start">
       <Run command="lando init --recipe wordpress --name=wp-demo --yes --answer=cron=true" />
-      <Run command={`lando app:config:set services.appserver.environment.WP_HOME '{{ services.appserver.url }}'`} />
       <Run command="lando start --format=json" />
       <Verify command="lando exec appserver -- printenv WP_HOME" expect={{ stdout: { regex: "^https://wp-demo\\.lndo\\.site(?::[0-9]+)?/?\\s*$" } }} />
     </Step>
     <Step name="install-wordpress">
       <Run command="lando wp core download --locale=en_US" />
-      <Run command="lando wp config create --dbname=wp-demo --dbuser=lando --dbpass=lando --dbhost=database" />
-      <Run command={`lando wp config set WP_HOME "getenv('WP_HOME')" --raw`} />
-      <Run command={`lando wp config set WP_SITEURL "getenv('WP_HOME')" --raw`} />
-      <Run command="lando wp config set DISABLE_WP_CRON true --raw" />
+      <Run command="lando wp-config" />
       <Verify command={`lando wp-install --title="WP Demo" --admin_user=admin --admin_email=admin@example.com --skip-email`} expect={{ stdout: { regex: "Success: WordPress installed successfully" } }} />
     </Step>
-    <Hidden reason="The cron option's job runs due WP-Cron events as www-data">
+    <Step name="permalinks">
+      <Run command="lando wp rewrite structure '/%postname%/' --hard" />
+      <Fetch url="{{route:appserver}}/sample-page/" expect={{ status: 200, body: { regex: "Sample Page" } }} />
+    </Step>
+    <Hidden reason="The cron option's job runs due WP-Cron events as www-data, and page loads no longer spawn them">
       <Step name="run-cron">
+        <Verify command={`lando wp eval 'echo DISABLE_WP_CRON ? "cron:off" : "cron:on";'`} expect={{ stdout: { regex: "cron:off" } }} />
         <Verify command="lando schedule:run wp-cron" expect={{ stdout: { regex: "Success: Executed a total of" } }} />
       </Step>
     </Hidden>
-    <Hidden reason="Apache reads the .htaccess WordPress writes for a permalink structure">
-      <Step name="permalinks">
-        <Run command={`lando exec appserver -- sh -c 'printf "%s\n" "apache_modules:" "  - mod_rewrite" > wp-cli.yml'`} />
-        <Run command="lando wp rewrite structure '/%postname%/' --hard" />
+    <Hidden reason="A second wp-config keeps the existing file, and wp config create options pass through">
+      <Step name="rerun-wp-config">
+        <Verify command="lando wp-config" expectExit={1} />
+        <Verify command="lando wp-config --force --dbprefix=site_" expect={{ stdout: { regex: "Success: Generated" } }} />
+        <Verify command="lando wp config get table_prefix" expect={{ stdout: { regex: "site_" } }} />
+        <Run command="lando wp-config --force" />
+        <Verify command="lando wp core is-installed" />
+      </Step>
+    </Hidden>
+    <Hidden reason="A secret-store password with shell characters reaches wp-config.php and never the terminal">
+      <Step name="wp-config-secret-password">
+        <Run command="lando app:config:set services.database.creds.password '${secret:WP_DEMO_DB}'" />
+        <Verify command="lando wp-config --force --skip-check" env={{ LANDO_SECRET_WP_DEMO_DB: "s3cret $HOME & 100%" }} expect={{ stdout: { regex: "Success: Generated", not: { regex: "s3cret" } }, stderr: { not: { regex: "s3cret" } } }} />
+        <Verify command={`lando exec appserver -- sh -c 'test "$(grep -cF "s3cret \\$HOME & 100%" wp-config.php)" = 1'`} env={{ LANDO_SECRET_WP_DEMO_DB: "s3cret $HOME & 100%" }} />
+        <Run command="lando app:config:unset services.database.creds.password" />
+        <Run command="lando wp-config --force" />
+        <Verify command="lando wp core is-installed" />
+      </Step>
+    </Hidden>
+    <Hidden reason="The image has no less, so WP-CLI help must not depend on a pager">
+      <Step name="wp-help">
+        <Verify command="lando wp help core version" expect={{ stdout: { regex: "Displays the WordPress version" } }} />
+      </Step>
+    </Hidden>
+    <Hidden reason="An existing wp-config.php takes the database settings and URL constants one at a time">
+      <Step name="point-existing-wp-config">
+        <Run command="lando exec appserver -- rm wp-config.php" />
+        <Run command="lando wp config create --dbname=old --dbuser=old --dbpass=old --dbhost=localhost --skip-check" />
+        <Run command="lando wp config set DB_HOST database" />
+        <Run command="lando wp config set DB_NAME wp-demo" />
+        <Run command="lando wp config set DB_USER lando" />
+        <Run command="lando wp config set DB_PASSWORD lando" />
+        <Run command={`lando wp config set WP_HOME "getenv('WP_HOME')" --raw`} />
+        <Run command={`lando wp config set WP_SITEURL "getenv('WP_HOME')" --raw`} />
         <Fetch url="{{route:appserver}}/sample-page/" expect={{ status: 200, body: { regex: "Sample Page" } }} />
       </Step>
     </Hidden>
