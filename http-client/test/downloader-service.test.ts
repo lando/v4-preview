@@ -12,6 +12,7 @@ import * as HttpClientError from "effect/http/HttpClientError";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 import { layer as DownloaderLayer } from "../src/downloader.ts";
+import { CaPemLoadError } from "../src/network-trust.ts";
 import { RequestPolicy, type RequestPolicyShape } from "../src/policy.ts";
 
 const sha256Hex = (bytes: Uint8Array): string => createHash("sha256").update(bytes).digest("hex");
@@ -655,26 +656,40 @@ describe("Downloader layer", () => {
     });
   });
 
-  test("a refused proxy tunnel is not reported as a certificate problem", async () => {
-    const url = "https://example.test/tunnel.bin";
+  test.each([
+    {
+      name: "a refused proxy tunnel",
+      trustCause: "proxy-tunnel-refused",
+      cause: undefined,
+      message: /\bproxy\b.*\brefused\b/iu,
+    },
+    {
+      name: "an unreadable CA file",
+      trustCause: "missing-custom-ca",
+      cause: new CaPemLoadError({
+        path: "/certs/team.pem",
+        message: "Could not read /certs/team.pem",
+        remediation: "Check the path.",
+      }),
+      message: /\/certs\/team\.pem/u,
+    },
+  ] as const)("$name is not reported as a certificate problem", async ({ trustCause, cause, message }) => {
+    const url = "https://example.test/trust.bin";
     const fake = makeFakeHttpClient({
       bodies: {
         [url]: {
           kind: "fail-open",
           cause: new HttpTrustError({
-            message: "Proxy answered 403",
+            message: cause?.message ?? "Proxy answered 403",
             urlOrigin: "https://example.test",
-            kind: "proxy-tunnel-refused",
-            remediation: "Check proxy credentials.",
+            kind: trustCause,
+            remediation: "Fix the setting.",
+            cause,
           }),
         },
       },
     });
     const error = expectLeft(await download({ url, destination: { kind: "memory" } }, fake.layer));
-    expect(error).toMatchObject({
-      reason: "trust",
-      trustCause: "proxy-tunnel-refused",
-      message: expect.stringMatching(/\bproxy\b.*\brefused\b/iu),
-    });
+    expect(error).toMatchObject({ reason: "trust", trustCause, message: expect.stringMatching(message) });
   });
 });
