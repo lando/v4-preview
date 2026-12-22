@@ -407,6 +407,17 @@ export const COMMAND_WARNING_CODES = {
     },
     owner: "@lando/engine",
   },
+  LANDO_LOG_SOURCES_SKIPPED: {
+    summary:
+      "The provider cannot read log files inside containers, so a logs command skipped optional file sources.",
+    remediation:
+      "Make the service write the log to stdout or stderr, or run the app on a provider that can read log files inside containers.",
+    context: {
+      provider: "Provider that cannot read the files.",
+      sources: "Comma-separated `service:source` pairs that were skipped.",
+    },
+    owner: "@lando/engine",
+  },
   LANDO_MACHINE_OWNERSHIP_UNVERIFIED: {
     summary: "Unrecognized provider setup state prevents Lando from proving it created an existing machine.",
     remediation:

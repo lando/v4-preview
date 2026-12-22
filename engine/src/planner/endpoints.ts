@@ -30,7 +30,7 @@ import {
   serviceAppMount,
 } from "@lando/sdk/schema";
 import type { FileSystem, ServiceTypeHostFacts } from "@lando/sdk/services";
-import { type Context, Effect, Predicate, Schema } from "effect";
+import { type Context, Effect, Schema } from "effect";
 import { type SelectedFileSyncPolicy, serviceFileSyncPolicy } from "../plugins/file-sync-policy.ts";
 import { finalizeDataVersion } from "../services/data-version.ts";
 import { validateServiceDependencies } from "../services/dependency-validation.ts";
@@ -49,7 +49,7 @@ import { createDependencyEnvironments } from "./dependency-environments.ts";
 import { inheritDerivedBuildInputs } from "./derived-build-inputs.ts";
 import { derivedServiceSource } from "./derived-source.ts";
 import { endpointsForRoutes, resolveRoute } from "./endpoint-routes.ts";
-import { LOG_SOURCES_EXTENSION_KEY, servicePlanFromDraft } from "./extensions.ts";
+import { servicePlanFromDraft } from "./extensions.ts";
 import { collectFileSyncEntries, plannedFileSyncPolicy } from "./file-sync.ts";
 import { type GitHostCheck, readGitDirectories, worktreeGitMounts } from "./git-host-checks.ts";
 import { applyServiceHome, homeIntentForArtifact } from "./home.ts";
@@ -142,35 +142,15 @@ export const finalizeServices = Effect.fn("AppPlanner.finalizeServices")(functio
       routes: authoredRoutes,
       extensions,
     } = entry;
-    const followLogSources = runtimeFollowLogSources(logSources);
-    const providerSupportsLogSources = input.providerCapabilities.serviceLogSources === true;
-    const requiredFollowSource = followLogSources.find((source) => source.required === true);
+    const requiredFollowSource = runtimeFollowLogSources(logSources).find(
+      (source) => source.required === true,
+    );
     const logSourceError = requiredLogSourceCapabilityError(input.provider, input.providerCapabilities, {
       name,
       ...(requiredFollowSource === undefined ? {} : { id: String(requiredFollowSource.id) }),
     });
     if (logSourceError !== undefined) yield* Effect.fail(logSourceError);
 
-    const unavailableFollowSources = providerSupportsLogSources
-      ? []
-      : followLogSources.filter((source) => source.required !== true);
-    const extensionsForPlan: ServicePlan["extensions"] =
-      unavailableFollowSources.length === 0
-        ? extensions
-        : {
-            ...extensions,
-            [LOG_SOURCES_EXTENSION_KEY]: {
-              ...(Predicate.isObject(extensions[LOG_SOURCES_EXTENSION_KEY])
-                ? extensions[LOG_SOURCES_EXTENSION_KEY]
-                : {}),
-              unavailableFollow: unavailableFollowSources.map((source) => ({
-                id: String(source.id),
-                path: String(source.path),
-                reason:
-                  "This provider cannot follow log files. Set `strategy: redirect` on this source to view it with `lando logs`.",
-              })),
-            },
-          };
     const storeOwner = entry.storeOwner ?? name;
     const context = {
       appRoot: input.appRoot,
@@ -181,7 +161,7 @@ export const finalizeServices = Effect.fn("AppPlanner.finalizeServices")(functio
     };
     const preparedMounts = prepareServiceMounts({
       context,
-      servicePlan: servicePlanFromDraft(draft, [], input.metadata, extensionsForPlan),
+      servicePlan: servicePlanFromDraft(draft, [], input.metadata, extensions),
       normalizedConfig: draft.normalizedConfig,
       storage: authoredStorage,
     });
@@ -274,7 +254,7 @@ export const finalizeServices = Effect.fn("AppPlanner.finalizeServices")(functio
     const extensionsForService = stampCommandSupervision({
       draft,
       authoredCommand: entry.authoredCommand,
-      extensions: { ...extensionsForPlan, ...projectUserMapping },
+      extensions: { ...extensions, ...projectUserMapping },
     });
     const engine =
       appMount !== undefined &&
