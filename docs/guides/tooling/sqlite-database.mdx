@@ -61,6 +61,8 @@ lando db:snapshots --service appserver
 
 A snapshot belongs to this app folder, service, and database path. It contains the selected database file, including committed WAL content, and nothing else from that directory. Lando records the SQLite version for information and verifies each archive against its recorded digest and size before using it.
 
+Lando compresses snapshots with zstd, including the recovery snapshots it takes for you. Pass `--compression gzip` or `--compression none` to `db:snapshot` to store that snapshot in a different format. Older uncompressed snapshots still restore.
+
 ## Import a dump or database file
 
 **Import replaces the selected database's contents.** Lando accepts a SQL dump or a raw SQLite database file, detected from the file header rather than the suffix, plus `.gz` and `.zst` input decompressed on the host. `-` reads stdin and requires `--yes`.
@@ -202,6 +204,12 @@ expect(JSON.parse(pruned.stdout)).toMatchObject({ ok: true, result: { retentionA
     </Step>
     <Step name="snapshot">
       <Verify command="lando db:snapshot --format=json" expect={{ stdout: { regex: "\"ok\":true.*\"snapshotId\":" } }} />
+      <Verify command="lando db:snapshots --format=json" expect={{ stdout: { regex: "\"format\":\"tar\\.zst\"", not: { regex: "\"format\":\"tar\"" } } }} />
+      <Verify command="lando db:snapshot --compression none --label plain --format=json" expect={{ stdout: { regex: "\"ok\":true.*\"snapshotId\":" } }} />
+      <Verify command="lando db:snapshots --format=json" expect={{ stdout: { regex: "\"format\":\"tar\"" } }} />
+      <Verify command="lando db:reset --yes --format=json" expect={{ stdout: { regex: "\"ok\":true" } }} />
+      <Verify command="lando db:restore plain --yes --format=json" expect={{ stdout: { regex: "\"ok\":true" } }} />
+      <Verify command={`lando exec appserver --format=json -- php -r '$db = new PDO("sqlite:data/site.sqlite"); echo "rows=" . $db->query("SELECT group_concat(id) FROM (SELECT id FROM items ORDER BY id)")->fetchColumn() . PHP_EOL;'`} expect={{ stdout: { regex: "rows=1,2,3[\\s\\S]*\"ok\":true" } }} />
     </Step>
     <Step name="prune-recovery">
       <Verify command="lando db:snapshots:prune --recovery --keep-latest 0 --yes --format=json" expect={{ stdout: { regex: "\"prunedSnapshotIds\":\\[\"" } }} />

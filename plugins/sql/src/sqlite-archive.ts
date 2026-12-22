@@ -1,28 +1,46 @@
-import { randomUUID } from "node:crypto";
-import { chmod, open, rename, rm } from "node:fs/promises";
 import { dirname } from "node:path";
 import { END_OF_ARCHIVE, TAR_BLOCK_SIZE, encodeUstarHeader, padToBlock } from "@lando/container-runtime/tar";
+import { ArchiveFormatError, type DataTransferError, type SqlDumpCompressionError } from "@lando/sdk/errors";
+import { ArchiveFormat } from "@lando/sdk/schema";
+import { mapVerifiedStreamFailures, persistVerifiedStream } from "@lando/sdk/verified-stream";
 import { syncDirectory } from "@lando/state-store/atomic";
+import { Effect, Schema, type Scope, Stream } from "effect";
 
-import { isSqliteDatabaseHeader } from "./sqlite-header.ts";
+import { type DumpCompression, readHostFile, transformDumpStream } from "./compression.ts";
+import { dumpTransferError } from "./dump-transfer-error.ts";
+import { SQLITE_HEADER_BYTES, isSqliteDatabaseHeader } from "./sqlite-header.ts";
 
 const SQLITE_ARCHIVE_NAME = "database.sqlite";
 
-export const packSqliteTar = (payload: Uint8Array): Uint8Array => {
-  const header = encodeUstarHeader({
-    name: SQLITE_ARCHIVE_NAME,
-    size: payload.byteLength,
-    mode: 0o644,
-    typeflag: "0",
+const archiveCompression = {
+  tar: "none",
+  "tar.gz": "gzip",
+  "tar.zst": "zstd",
+} as const satisfies Record<ArchiveFormat, DumpCompression>;
+
+/** The formats a SQLite snapshot can be stored in, and so the only ones a restore accepts. */
+export const isSqliteArchiveFormat = Schema.is(ArchiveFormat);
+
+type ArchiveCodecError = ArchiveFormatError | DataTransferError | SqlDumpCompressionError;
+
+const archiveError = (message: string) =>
+  new ArchiveFormatError({
+    message,
+    remediation: "Use a matching SQLite snapshot created by lando db:snapshot.",
   });
-  const padding = padToBlock(payload.byteLength);
-  const archive = new Uint8Array(
-    header.byteLength + payload.byteLength + padding + END_OF_ARCHIVE.byteLength,
-  );
-  archive.set(header);
-  archive.set(payload, header.byteLength);
-  archive.set(END_OF_ARCHIVE, header.byteLength + payload.byteLength + padding);
-  return archive;
+
+/** Name the file and the underlying I/O reason; callers report only this failure's message. */
+const persistFailure = (path: string) =>
+  mapVerifiedStreamFailures((error) => dumpTransferError("persist", path, error.cause ?? error));
+
+const throughCodec = (
+  body: Stream.Stream<Uint8Array, ArchiveCodecError>,
+  path: string,
+  format: ArchiveFormat,
+  operation: "compress" | "decompress",
+): Stream.Stream<Uint8Array, ArchiveCodecError> => {
+  const compression = archiveCompression[format];
+  return compression === "none" ? body : transformDumpStream(body, { path, compression, operation });
 };
 
 const tarText = (bytes: Uint8Array): string => new TextDecoder().decode(bytes).replace(/\0.*$/su, "");
@@ -56,95 +74,107 @@ const sqliteTarSize = (header: Uint8Array): number | undefined => {
 const archiveLength = (size: number): number =>
   TAR_BLOCK_SIZE + size + padToBlock(size) + END_OF_ARCHIVE.byteLength;
 
-export const unpackSqliteTar = (archive: Uint8Array): Uint8Array | undefined => {
-  const size = sqliteTarSize(archive.subarray(0, TAR_BLOCK_SIZE));
-  if (size === undefined || archive.byteLength !== archiveLength(size)) return undefined;
-  const end = TAR_BLOCK_SIZE + size;
-  if (archive.subarray(end).some((byte) => byte !== 0)) return undefined;
-  const payload = archive.subarray(TAR_BLOCK_SIZE, end);
-  return isSqliteDatabaseHeader(payload) ? payload : undefined;
-};
+/** Enough of the archive to reject a wrong entry or a non-SQLite payload before emitting any of it. */
+const ARCHIVE_LEAD_BYTES = TAR_BLOCK_SIZE + SQLITE_HEADER_BYTES;
 
-export const packSqliteTarFile = async (
+/**
+ * Emits the database from an uncompressed archive. The header fixes the exact archive length, so a
+ * body that runs past it fails on the first extra byte and one that ends early fails at its end.
+ */
+const sqliteTarPayload = <E, R>(archive: Stream.Stream<Uint8Array, E, R>) =>
+  Stream.suspend(() => {
+    let lead: Uint8Array = new Uint8Array();
+    let size: number | undefined;
+    let position = 0;
+    const accept = (chunk: Uint8Array): Uint8Array | ArchiveFormatError => {
+      let bytes = chunk;
+      if (size === undefined) {
+        lead = Buffer.concat([lead, chunk]);
+        if (lead.byteLength < ARCHIVE_LEAD_BYTES) return new Uint8Array();
+        size = sqliteTarSize(lead.subarray(0, TAR_BLOCK_SIZE));
+        if (
+          size === undefined ||
+          size < SQLITE_HEADER_BYTES ||
+          !isSqliteDatabaseHeader(lead.subarray(TAR_BLOCK_SIZE, ARCHIVE_LEAD_BYTES))
+        )
+          return archiveError("The archive is missing a SQLite payload.");
+        bytes = lead;
+      }
+      const start = position;
+      position += bytes.byteLength;
+      if (position > archiveLength(size))
+        return archiveError("The archive is longer than its header declares.");
+      const payloadEnd = Math.max(0, TAR_BLOCK_SIZE + size - start);
+      if (bytes.subarray(payloadEnd).some((byte) => byte !== 0))
+        return archiveError("The archive has data after its SQLite payload.");
+      return bytes.subarray(Math.max(0, TAR_BLOCK_SIZE - start), payloadEnd);
+    };
+    return archive.pipe(
+      Stream.mapEffect((chunk) => {
+        const accepted = accept(chunk);
+        return accepted instanceof ArchiveFormatError ? Effect.fail(accepted) : Effect.succeed(accepted);
+      }),
+      Stream.concat(
+        Stream.suspend(() =>
+          size !== undefined && position === archiveLength(size)
+            ? Stream.empty
+            : Stream.fail(archiveError("The archive is shorter than its header declares.")),
+        ),
+      ),
+    );
+  });
+
+/** The payload must keep the size its tar header already recorded. */
+const unchangedPayload = (path: string, size: number) =>
+  Stream.suspend(() => {
+    const changed = archiveError("SQLite snapshot payload changed while archiving.");
+    let copied = 0;
+    return readHostFile(path).pipe(
+      Stream.mapEffect((chunk) => {
+        copied += chunk.byteLength;
+        return copied > size ? Effect.fail(changed) : Effect.succeed(chunk);
+      }),
+      Stream.concat(Stream.suspend(() => (copied === size ? Stream.empty : Stream.fail(changed)))),
+    );
+  });
+
+/** Archives a database at `archivePath`; the digest and size describe the stored, compressed bytes. */
+export const packSqliteTarFile = Effect.fn("Sql.packSqliteTarFile")(function* (
   payloadPath: string,
   archivePath: string,
-): Promise<{ readonly digest: string; readonly sizeBytes: number }> => {
+  format: ArchiveFormat,
+): Effect.fn.Return<{ readonly digest: string; readonly sizeBytes: number }, ArchiveCodecError, Scope.Scope> {
   const size = Bun.file(payloadPath).size;
-  if (typeof size !== "number" || !Number.isFinite(size) || size < 0) {
-    throw new Error("Cannot read SQLite snapshot payload size.");
-  }
-  const header = encodeUstarHeader({
-    name: SQLITE_ARCHIVE_NAME,
-    size,
-    mode: 0o644,
-    typeflag: "0",
+  const header = yield* Effect.try({
+    try: () => encodeUstarHeader({ name: SQLITE_ARCHIVE_NAME, size, mode: 0o644, typeflag: "0" }),
+    catch: (cause) => archiveError(`Cannot archive the SQLite database: ${String(cause)}`),
   });
-  const padding = padToBlock(size);
-  const hasher = new Bun.CryptoHasher("sha256");
-  const tempPath = `${archivePath}.tmp-${randomUUID()}`;
-  const writer = Bun.file(tempPath).writer();
-  const write = (bytes: Uint8Array) => {
-    hasher.update(bytes);
-    writer.write(bytes);
-  };
-  try {
-    try {
-      write(header);
-      let copied = 0;
-      for await (const chunk of Bun.file(payloadPath).stream()) {
-        copied += chunk.byteLength;
-        if (copied > size) throw new Error("SQLite snapshot payload changed while archiving.");
-        write(chunk);
-      }
-      if (copied !== size) throw new Error("SQLite snapshot payload changed while archiving.");
-      if (padding > 0) write(new Uint8Array(padding));
-      write(END_OF_ARCHIVE);
-    } finally {
-      await writer.end();
-    }
-    const archiveHandle = await open(tempPath, "r+");
-    try {
-      await archiveHandle.chmod(0o600);
-      await archiveHandle.sync();
-    } finally {
-      await archiveHandle.close();
-    }
-    await rename(tempPath, archivePath);
-    await syncDirectory(dirname(archivePath));
-    return {
-      digest: hasher.digest("hex"),
-      sizeBytes: archiveLength(size),
-    };
-  } finally {
-    await rm(tempPath, { force: true });
-  }
-};
+  const tar = Stream.make(header).pipe(
+    Stream.concat(unchangedPayload(payloadPath, size)),
+    Stream.concat(Stream.make(new Uint8Array(padToBlock(size)), END_OF_ARCHIVE)),
+  );
+  const stored = yield* persistVerifiedStream({
+    body: throughCodec(tar, archivePath, format, "compress"),
+    destinationPath: archivePath,
+    mode: 0o600,
+  }).pipe(persistFailure(archivePath));
+  yield* Effect.tryPromise({
+    try: () => syncDirectory(dirname(archivePath)),
+    catch: (cause) => dumpTransferError("persist", archivePath, cause),
+  });
+  return { digest: stored.sha256, sizeBytes: stored.sizeBytes };
+}, Effect.scoped);
 
-export const unpackSqliteTarFile = async (archivePath: string, destPath: string): Promise<boolean> => {
-  const archive = Bun.file(archivePath);
-  if (archive.size < TAR_BLOCK_SIZE) return false;
-  const header = new Uint8Array(await archive.slice(0, TAR_BLOCK_SIZE).arrayBuffer());
-  const size = sqliteTarSize(header);
-  if (size === undefined || size < 16) return false;
-  const start = TAR_BLOCK_SIZE;
-  const end = start + size;
-  if (archive.size !== archiveLength(size)) return false;
-  const trailer = new Uint8Array(await archive.slice(end).arrayBuffer());
-  if (trailer.some((byte) => byte !== 0)) return false;
-  const prefix = new Uint8Array(await archive.slice(start, start + 16).arrayBuffer());
-  if (!isSqliteDatabaseHeader(prefix)) return false;
-  const tempPath = `${destPath}.tmp-${randomUUID()}`;
-  try {
-    const writer = Bun.file(tempPath).writer();
-    try {
-      for await (const chunk of archive.slice(start, end).stream()) writer.write(chunk);
-    } finally {
-      await writer.end();
-    }
-    await chmod(tempPath, 0o644);
-    await rename(tempPath, destPath);
-    return true;
-  } finally {
-    await rm(tempPath, { force: true });
-  }
-};
+/** Extracts a verified archive, leaving `destPath` untouched unless the whole archive is well formed. */
+export const unpackSqliteTarFile = Effect.fn("Sql.unpackSqliteTarFile")(function* (
+  archivePath: string,
+  destPath: string,
+  format: ArchiveFormat,
+): Effect.fn.Return<void, ArchiveCodecError, Scope.Scope> {
+  yield* persistVerifiedStream({
+    body: sqliteTarPayload(throughCodec(readHostFile(archivePath), archivePath, format, "decompress")),
+    destinationPath: destPath,
+    // The database uid reads this inside its private helper scratch, and can differ from the host user.
+    mode: 0o644,
+  }).pipe(persistFailure(destPath));
+}, Effect.scoped);

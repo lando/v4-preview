@@ -1,6 +1,6 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
 import * as fs from "node:fs/promises";
-import { mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { removeSnapshotLeftovers } from "@lando/data-mover/snapshot-captures";
@@ -40,6 +40,7 @@ const setup = async () => {
     stateStore,
     persist,
     purge: removeSnapshotLeftovers({ paths, stateStore }, ownerKey),
+    directory,
     files: () => readdir(directory),
   };
 };
@@ -62,10 +63,52 @@ test("a purge waits for a SQLite snapshot that is not cataloged yet", async () =
       yield* Deferred.succeed(finish, undefined);
       const { id } = yield* Fiber.join(capture);
       yield* Fiber.join(purge);
-      expect((yield* Effect.promise(f.files)).sort()).toEqual([`${id}.json`, `${id}.tar`]);
+      expect((yield* Effect.promise(f.files)).sort()).toEqual([`${id}.json`, `${id}.tar.zst`]);
     }),
   );
 });
+
+test("cancelling a capture while it is being cataloged never strands its archive", async () => {
+  const f = await setup();
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      const packed = yield* Deferred.make<void>();
+      const finish = yield* Deferred.make<void>();
+      const open: StateStoreShape["open"] = (spec) =>
+        Deferred.succeed(packed, undefined).pipe(
+          Effect.andThen(Deferred.await(finish)),
+          Effect.andThen(f.stateStore.open(spec)),
+        );
+      const capture = yield* Effect.forkChild(f.persist({ ...f.stateStore, open }));
+      yield* Deferred.await(packed);
+      const cancel = yield* Effect.forkChild(Fiber.interrupt(capture));
+      yield* Effect.sleep("50 millis");
+      yield* Deferred.succeed(finish, undefined);
+      yield* Fiber.join(cancel);
+    }),
+  );
+  const ids = (extension: string) => (names: ReadonlyArray<string>) =>
+    names.filter((name) => name.endsWith(extension)).map((name) => name.slice(0, -extension.length));
+  const files = await f.files();
+  expect(ids(".tar.zst")(files)).toEqual(ids(".json")(files));
+});
+
+test.skipIf(process.getuid?.() === 0 || process.platform === "win32")(
+  "a capture that fails after publishing its archive removes it and names the I/O problem",
+  async () => {
+    const f = await setup();
+    await mkdir(f.directory, { recursive: true });
+    // Writable but unreadable: the rename succeeds and syncing the directory does not.
+    await chmod(f.directory, 0o300);
+    const error = await Effect.runPromise(f.persist(f.stateStore).pipe(Effect.flip));
+    await chmod(f.directory, 0o700);
+    expect(await f.files()).toEqual([]);
+    expect(error).toMatchObject({
+      message: "Cannot write the SQLite snapshot archive.",
+      remediation: expect.stringContaining("permission"),
+    });
+  },
+);
 
 test("a purge deletes a SQLite recovery file that was never cataloged", async () => {
   const f = await setup();
@@ -86,10 +129,10 @@ test("interrupting a SQLite snapshot keeps a purge out until its archive has sto
   const resume = Promise.withResolvers<void>();
   const open = fs.open;
   const gated = spyOn(fs, "open").mockImplementation(async (...args: Parameters<typeof fs.open>) => {
-    if (String(args[0]).includes(".tar.tmp-")) {
+    if (String(args[0]).includes(".tar.zst.tmp-")) {
+      const handle = await open(...args);
       packing.resolve();
       await resume.promise;
-      const handle = await open(...args);
       order.push("packed");
       return handle;
     }

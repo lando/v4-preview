@@ -21,6 +21,7 @@ import { checkedSqlExecution } from "./checked-execution.ts";
 import { parseCount, resolveDumpStdio, secretTokens, validateExportCompression } from "./command-input.ts";
 import { bindDbCommandPaths } from "./command-paths.ts";
 import type { DbCommandInput, SqlCommandDeps } from "./command-types.ts";
+import { snapshotArchiveFormat } from "./compression.ts";
 import { currentAppliedDatabaseConnection, resolveSqlCreds } from "./creds.ts";
 import { ensureDumpFile, prepareServiceDump } from "./dump-file.ts";
 import { readDumpTarget, warnAboutDump } from "./dump-target.ts";
@@ -336,12 +337,7 @@ export const executeDbCommand = Effect.fn("Sql.executeDbCommand")(function* (
         creds,
         env,
         ...(input.label === undefined ? {} : { label: input.label }),
-        ...(input.compression === undefined
-          ? {}
-          : {
-              format:
-                input.compression === "gzip" ? "tar.gz" : input.compression === "zstd" ? "tar.zst" : "tar",
-            }),
+        ...(input.compression === undefined ? {} : { format: snapshotArchiveFormat[input.compression] }),
         publish: deps.publish,
       }).pipe(
         Effect.map(({ result, recoverySnapshotId }) => {
