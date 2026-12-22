@@ -56,25 +56,30 @@ func (s *scaffold) drupalTestDirectoryFailures(intent drupalSiteIntent, existing
 
 func (s *scaffold) prepareDrupalTestDir(relativePath string, existingSite bool) (string, error) {
 	component := filepath.Clean(s.appRoot)
+	path := filepath.Join(component, relativePath)
 	exists := true
 	for _, part := range strings.Split(relativePath, string(filepath.Separator)) {
 		component = filepath.Join(component, part)
 		info, err := os.Lstat(component)
 		if errors.Is(err, fs.ErrNotExist) {
-			exists = false
-			break
+			if err := os.Mkdir(component, 0o755); err != nil {
+				return component, err
+			}
+			if component == path {
+				exists = false
+			} else if existingSite && os.Geteuid() == 0 {
+				// Composer runs as the project user and needs to write into these parents.
+				if err := s.drupalPermissionCommand("chown", "-h", "--", "www-data", component); err != nil {
+					return component, fmt.Errorf("could not give the Drupal project user access: %w", err)
+				}
+			}
+			continue
 		}
 		if err != nil {
 			return component, err
 		}
 		if !info.IsDir() {
 			return component, errors.New("not a real directory")
-		}
-	}
-	path := filepath.Join(s.appRoot, relativePath)
-	if !exists {
-		if err := os.MkdirAll(path, 0o755); err != nil {
-			return path, err
 		}
 	}
 	if os.Geteuid() != 0 {

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"os"
 	"path/filepath"
 	"strings"
 )
@@ -84,7 +85,7 @@ func (s *scaffold) executeDrupalSite(intent drupalSiteIntent, generate func(stri
 				if receipt != nil {
 					return s.checkDrupalReceipt(intent, *receipt.Intent)
 				}
-				return s.reportDrupalAdoption(intent)
+				return s.reportDrupalAdoption(intent, "")
 			}
 		}
 	}
@@ -150,7 +151,7 @@ func (s *scaffold) executeDrupalSiteLocked(intent drupalSiteIntent, generate fun
 			return err
 		}
 		if adopted {
-			return s.reportDrupalAdoption(intent)
+			return s.reportDrupalAdoption(intent, "")
 		}
 		if err := intent.validateGenerationRoot(); err != nil {
 			return err
@@ -174,6 +175,10 @@ func (m *scaffoldManifest) promotionStarted() bool {
 }
 
 func (s *scaffold) checkDrupalReceipt(intent, recorded drupalSiteIntent) error {
+	if _, err := os.Lstat(filepath.Join(s.appRoot, "vendor")); errors.Is(err, fs.ErrNotExist) &&
+		isRegularFile(filepath.Join(s.appRoot, "composer.json")) {
+		return s.reportDrupalAdoption(intent, recorded.Major)
+	}
 	missing, err := intent.missingOutputs(s.appRoot)
 	if err != nil {
 		return err
@@ -208,14 +213,14 @@ func (s *scaffold) existingDrupalSite(intent drupalSiteIntent) (bool, error) {
 	return drupalCoreExists(webroot)
 }
 
-func (s *scaffold) reportDrupalAdoption(intent drupalSiteIntent) error {
+func (s *scaffold) reportDrupalAdoption(intent drupalSiteIntent, recordedMajor string) error {
 	if intent.Testing {
 		webroot := intent.webrootAt(s.appRoot)
 		hasCore, err := drupalCoreExists(webroot)
 		if err != nil {
 			s.warnDrupalTestDirectory(webroot, err)
 		}
-		if err := s.prepareExistingDrupalTesting(intent, "", hasCore); err != nil {
+		if err := s.prepareExistingDrupalTesting(intent, recordedMajor, hasCore || s.declaresDrupalProject()); err != nil {
 			return err
 		}
 	}

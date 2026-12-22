@@ -30,7 +30,7 @@ Editing `recipe.options.testing` after init doesn't change the generated Chrome 
 
 ## Add testing to an existing checkout
 
-If your Landofile was generated with `testing=true`, start the app and run `lando phpunit --version`. This applies to a fresh clone of a teammate's app and to an existing checkout you initialized with testing on. The build step prepares the test directories, but doesn't change your Composer files or install anything. If PHPUnit is missing, follow the build's hint: run `lando composer install` when the project already declares `drupal/core-dev`, or add it with `lando composer require --dev drupal/core-dev -W`. Once PHPUnit reports its version, skip to [Run a Kernel test](#run-a-kernel-test).
+If your Landofile was generated with `testing=true`, start the app and run `lando phpunit --version`. On a fresh clone, run `lando composer install` after `lando start` to restore the dependencies your team committed to `composer.lock`. Lando prepares the test directories on the first start, even before Drupal core is installed. It doesn't change your Composer files or install anything on an existing checkout. If your project doesn't declare `drupal/core-dev`, add it with `lando composer require --dev drupal/core-dev -W`. Once PHPUnit reports its version, skip to [Run a Kernel test](#run-a-kernel-test).
 
 If your Landofile was generated with testing off, add the dependencies and test settings by hand. From the app directory on your host, install the development dependencies. `-W` allows Composer to update related locked packages, so review the changes to `composer.json` and `composer.lock` before committing:
 

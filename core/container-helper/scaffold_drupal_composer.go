@@ -12,6 +12,40 @@ import (
 	"strings"
 )
 
+type drupalComposerDependencies struct {
+	Require    map[string]string `json:"require"`
+	RequireDev map[string]string `json:"require-dev"`
+}
+
+func (s *scaffold) drupalComposerDependencies() *drupalComposerDependencies {
+	manifest := filepath.Join(s.appRoot, "composer.json")
+	if !isRegularFile(manifest) {
+		return nil
+	}
+	data, err := os.ReadFile(manifest)
+	if err != nil {
+		return nil
+	}
+	var dependencies *drupalComposerDependencies
+	if err := json.Unmarshal(data, &dependencies); err != nil {
+		return nil
+	}
+	return dependencies
+}
+
+func (s *scaffold) declaresDrupalProject() bool {
+	dependencies := s.drupalComposerDependencies()
+	if dependencies == nil {
+		return false
+	}
+	for _, name := range []string{"drupal/core", "drupal/core-recommended", "drupal/cms", "drupal/drupal_cms_starter"} {
+		if _, declared := dependencies.Require[name]; declared {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *scaffold) reportMissingDrupalPHPUnit(recordedMajor, requestedMajor string) error {
 	phpunit, err := scaffoldOutputExists(filepath.Join(s.appRoot, "vendor", "bin", "phpunit"), fs.FileMode.IsRegular)
 	if err != nil || phpunit {
@@ -21,19 +55,8 @@ func (s *scaffold) reportMissingDrupalPHPUnit(recordedMajor, requestedMajor stri
 	if cmp.Or(installedDrupalCoreMajor(s.appRoot), recordedMajor, requestedMajor) == "12" {
 		return nil
 	}
-	manifest := filepath.Join(s.appRoot, "composer.json")
-	if !isRegularFile(manifest) {
-		return nil
-	}
-	data, err := os.ReadFile(manifest)
-	if err != nil {
-		return nil
-	}
-	var dependencies *struct {
-		Require    map[string]string `json:"require"`
-		RequireDev map[string]string `json:"require-dev"`
-	}
-	if err := json.Unmarshal(data, &dependencies); err != nil || dependencies == nil {
+	dependencies := s.drupalComposerDependencies()
+	if dependencies == nil {
 		return nil
 	}
 	const coreDev = "drupal/core-dev"
