@@ -289,7 +289,13 @@ export const appRemoteEnvList = Effect.fn("AppOperation.remoteEnvList")(function
   const loaded = yield* loadRemoteLandofile(options.cwd);
   const entry = yield* chooseRemote(loaded.document, options.remote);
   const source = yield* resolveRemoteSource(entry);
-  return yield* source.listEnvironments(entry.config);
+  const environments = yield* source.listEnvironments(entry.config);
+  const redactor = yield* outputRedactor("secrets");
+  return environments.map((environment) => ({
+    ...environment,
+    id: redactor.redactString(environment.id),
+    ...(environment.label === undefined ? {} : { label: redactor.redactString(environment.label) }),
+  }));
 });
 
 export const appRemoteTest = Effect.fn("AppOperation.remoteTest")(function* (
@@ -298,13 +304,22 @@ export const appRemoteTest = Effect.fn("AppOperation.remoteTest")(function* (
   const loaded = yield* loadRemoteLandofile(options.cwd);
   const entry = yield* chooseRemote(loaded.document, options.remote);
   const source = yield* resolveRemoteSource(entry);
-  if (source.test !== undefined) return yield* source.test(entry.config, options.env);
+  const redactor = yield* outputRedactor("secrets");
+  if (source.test !== undefined) {
+    const result = yield* source.test(entry.config, options.env);
+    return {
+      ok: result.ok,
+      ...(result.env === undefined ? {} : { env: redactor.redactString(result.env) }),
+      ...(result.message === undefined ? {} : { message: redactor.redactString(result.message) }),
+      ...(result.remediation === undefined ? {} : { remediation: redactor.redactString(result.remediation) }),
+    };
+  }
   const environments = yield* source.listEnvironments(entry.config);
   const env =
     options.env ?? environments.find((candidate) => candidate.default === true)?.id ?? environments[0]?.id;
   return {
     ok: env !== undefined,
-    ...(env === undefined ? {} : { env }),
+    ...(env === undefined ? {} : { env: redactor.redactString(env) }),
     message: "RemoteSource resolved.",
   };
 });

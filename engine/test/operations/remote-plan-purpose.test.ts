@@ -2,7 +2,14 @@ import { expect, test } from "bun:test";
 import { join } from "node:path";
 import { Dataset, RemoteSource } from "@lando/sdk/services";
 import { Effect, Layer, Schema } from "effect";
-import { appPull, appPush, appRemoteList } from "../../src/operations/remote.ts";
+import {
+  appPull,
+  appPush,
+  appRemoteEnvList,
+  appRemoteList,
+  appRemoteSetup,
+  appRemoteTest,
+} from "../../src/operations/remote.ts";
 import { HostExecutionDefaults } from "../../src/services/host-execution-context.ts";
 import { layerDefault } from "../../src/services/landofile-live.ts";
 import { makeExistingPlanHarness, supervisedStopDocument } from "./existing-plan-purpose-support.ts";
@@ -35,7 +42,14 @@ variants:
     capabilities: { environments: true, push: true, datasets: ["config"] },
     configSchema: Schema.String,
     listEnvironments: (config) =>
-      Effect.succeed([{ id: config.endpoint === secret ? "private" : String(config.endpoint) }]),
+      Effect.succeed([
+        {
+          id: config.endpoint === secret ? "private" : String(config.endpoint),
+          label: String(config.endpoint),
+        },
+      ]),
+    test: (config) =>
+      Effect.succeed({ ok: config.endpoint === secret, message: `checked ${config.endpoint}` }),
     resolve: (_config, env) => Effect.succeed({ remote: "test", env, dataset: "config" }),
     fetch: () => Effect.succeed({ _tag: "stream" as const }),
     send: () => Effect.void,
@@ -67,6 +81,14 @@ variants:
           config: { source: "test", endpoint: "[redacted]" },
         });
         expect(entries.map(({ name }) => name).sort()).toEqual(["conditional", "included", "local"]);
+        const conditional = { cwd: h.root, remote: "conditional" };
+        expect(yield* appRemoteEnvList(conditional)).toEqual([{ id: "private", label: "[redacted]" }]);
+        for (const check of [appRemoteTest, appRemoteSetup]) {
+          const result = yield* check(conditional);
+          expect(result.ok).toBe(true);
+          expect(result.message).not.toContain(secret);
+          expect(result.message).toContain("[redacted]");
+        }
         for (const [name, env] of Object.entries({
           conditional: "private",
           included: "dev",
