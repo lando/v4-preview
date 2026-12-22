@@ -24,7 +24,11 @@ import {
   isAppConfigMcpUnsafeId,
   isMcpNeverAllowed,
 } from "@lando/mcp/allowlist";
-import { APP_CONFIG_MCP_META, BUILT_IN_COMMAND_META } from "../core/src/cli/built-in-command-meta.ts";
+import {
+  APP_CONFIG_MCP_META,
+  BUILT_IN_COMMAND_META,
+  TEMPLATE_MCP_META,
+} from "../core/src/cli/built-in-command-meta.ts";
 import { BUNDLED_COMMAND_DESCRIPTORS } from "../core/src/cli/generated/bundled-command-descriptors.ts";
 import { writeFormattedOutput } from "./_codegen-output.ts";
 
@@ -47,11 +51,14 @@ const renderModule = (ids: ReadonlyArray<string>): string => {
 };
 
 const main = async (): Promise<void> => {
-  const builtInSpecs = BUILT_IN_COMMAND_META.flatMap((meta) => {
+  const builtInSpecs = BUILT_IN_COMMAND_META.flatMap<
+    Parameters<typeof computeMcpDefaultAllowlist>[0][number]
+  >((meta) => {
     if (isMcpNeverAllowed(meta.id)) return [];
     assertMcpAllowlistSafe(meta);
     if (isAppConfigMcpUnsafeId(meta.id) && meta.id !== "app:config") return [];
-    if (meta.id === "app:config") return [...APP_CONFIG_MCP_META];
+    if (meta.id === "app:config") return APP_CONFIG_MCP_META;
+    if (meta.id === "meta:templates:validate") return TEMPLATE_MCP_META;
     return [meta];
   });
   const ids = computeMcpDefaultAllowlist([...builtInSpecs, ...BUNDLED_COMMAND_DESCRIPTORS]);

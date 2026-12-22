@@ -1,14 +1,16 @@
 import { homedir } from "node:os";
 import { resolve } from "node:path";
 import { withTemplateRunJournal } from "@lando/engine/template-run/journal";
-import { CommandInputValidationError, InteractionRequiredError } from "@lando/sdk/errors";
+import type { McpRunInput } from "@lando/mcp/dispatch";
+import type { McpCommandSpec } from "@lando/mcp/registry";
+import { CommandInputValidationError, InteractionRequiredError, McpToolInputError } from "@lando/sdk/errors";
 import { escapeDiagnosticText } from "@lando/sdk/renderer";
-import { CreateResult, TemplateDescription, TemplatePlanResult } from "@lando/sdk/schema";
-import { InteractionService, Renderer } from "@lando/sdk/services";
+import { CreateResult, PromptAnswer, TemplateDescription, TemplatePlanResult } from "@lando/sdk/schema";
+import { InteractionService, Renderer, RuntimeCwd } from "@lando/sdk/services";
 import { uiDocument, uiList, uiSection, uiTable } from "@lando/sdk/ui";
 import { Effect, Predicate, Schema } from "effect";
 import { CliInvocation } from "../../runtime/invocation-context";
-import { builtInMeta } from "../built-in-command-meta";
+import { TEMPLATE_MCP_META, builtInMeta } from "../built-in-command-meta";
 import { renderCreateResult, renderTemplateDescription } from "../commands/create";
 import { isMachineResultFormat } from "../format-flags";
 import type { LandoCommandSpec } from "../spec/command-spec";
@@ -426,3 +428,138 @@ export const validateSpec: LandoCommandSpec<TemplatePlanResult> = {
     ),
   render: renderCreateResult,
 };
+
+const mcpArg = (
+  args: Readonly<Record<string, unknown>>,
+  key: "template" | "destination",
+  toolId: TemplateCommandId,
+): Effect.Effect<string, McpToolInputError> => {
+  const value = args[key];
+  return typeof value === "string" && value.length > 0
+    ? Effect.succeed(value)
+    : Effect.fail(
+        new McpToolInputError({
+          toolId,
+          path: `args.${key}`,
+          message: `Missing required argument "${key}" for tool ${toolId}.`,
+          remediation: `Provide args.${key} as a non-empty string.`,
+        }),
+      );
+};
+
+const mcpAnswers = (
+  flags: Readonly<Record<string, unknown>>,
+  toolId: TemplateCommandId,
+): Effect.Effect<Readonly<Record<string, PromptAnswer>>, McpToolInputError> => {
+  const raw = flags.answers;
+  if (raw === undefined) return Effect.succeed({});
+  if (!Predicate.isObject(raw))
+    return Effect.fail(
+      new McpToolInputError({
+        toolId,
+        path: "flags.answers",
+        message: `Template answers for tool ${toolId} must be an object.`,
+        remediation: "Provide flags.answers as an object of typed answers by question address.",
+      }),
+    );
+  const entries: [string, PromptAnswer][] = [];
+  for (const [address, value] of Object.entries(raw)) {
+    if (!Schema.is(PromptAnswer)(value) || (typeof value === "number" && !Number.isFinite(value)))
+      return Effect.fail(
+        new McpToolInputError({
+          toolId,
+          path: `flags.answers.${address}`,
+          message: `Invalid answer for flags.answers.${address} on tool ${toolId}.`,
+          remediation: "Provide a string, finite number, boolean, or array of those as the answer value.",
+        }),
+      );
+    entries.push([address, value]);
+  }
+  return Effect.succeed(Object.fromEntries(entries));
+};
+
+const prepareMcpTemplate = Effect.fnUntraced(function* (
+  input: McpRunInput,
+  operation: TemplateOperation,
+  commandId: TemplateCommandId,
+) {
+  const args = specArgsOf(input);
+  const flags = specFlagsOf(input);
+  const ref = yield* mcpArg(args, "template", commandId);
+  const destination = operation === "describe" ? undefined : yield* mcpArg(args, "destination", commandId);
+  const name = yield* projectName(flags);
+  const answers = yield* mcpAnswers(flags, commandId);
+  const callCwd = yield* RuntimeCwd;
+  const located = yield* locate({
+    operation,
+    commandId,
+    caller: "mcp",
+    ref,
+    indexUrl: undefined,
+    sessionCwd: input.sessionCwd,
+    exportCheckpoint: false,
+  });
+  const acquired = yield* acquire(located, {
+    cwd: callCwd,
+    home: homedir(),
+    describing: operation === "describe",
+  });
+  return { acquired, destination, name, answers };
+});
+
+const runMcpDescribe = Effect.fnUntraced(function* (input: McpRunInput) {
+  const { acquired } = yield* prepareMcpTemplate(input, "describe", "meta:templates:describe");
+  return describe(acquired);
+});
+
+const runMcpPlan = Effect.fnUntraced(function* (input: McpRunInput, operation: "create" | "validate") {
+  const dryRun = operation === "validate";
+  const flags = dryRun ? undefined : specFlagsOf(input);
+  if (flags !== undefined) yield* validateApprove(flags);
+  const commandId = dryRun ? "meta:templates:validate" : "apps:create";
+  const { acquired, destination, name, answers } = yield* prepareMcpTemplate(input, operation, commandId);
+  const approve = flags === undefined ? undefined : stringFlag(flags, "approve");
+  const run = yield* plan(acquired, {
+    destination,
+    name,
+    picked: false,
+    answers,
+    interaction: { noPrompt: true, mode: "non-interactive", yes: false },
+    approval: { yes: false, trust: false, ...(approve === undefined ? {} : { approve }) },
+    dryRun,
+  });
+  return dryRun ? run.planned : yield* run.apply;
+});
+
+export const templateMcpSpecs: ReadonlyArray<McpCommandSpec> = [
+  {
+    id: "meta:templates:describe",
+    summary: builtInMeta("meta:templates:describe").summary,
+    args: { template: TEMPLATE_MCP_META[0].args.template },
+    run: runMcpDescribe,
+    resultSchema: TemplateDescription,
+  },
+  {
+    id: TEMPLATE_MCP_META[0].id,
+    summary: TEMPLATE_MCP_META[0].summary,
+    mcpAllowed: true,
+    args: TEMPLATE_MCP_META[0].args,
+    flags: TEMPLATE_MCP_META[0].flags,
+    run: (input) => runMcpPlan(input, "validate"),
+    resultSchema: TemplatePlanResult,
+  },
+  {
+    id: "apps:create",
+    summary: builtInMeta("apps:create").summary,
+    args: TEMPLATE_MCP_META[0].args,
+    flags: {
+      ...TEMPLATE_MCP_META[0].flags,
+      approve: {
+        type: "string",
+        description: "Exact approval.planDigest from meta:templates:validate that this apply must match.",
+      },
+    },
+    run: (input) => runMcpPlan(input, "create"),
+    resultSchema: CreateResult,
+  },
+];

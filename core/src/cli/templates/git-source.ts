@@ -1,6 +1,7 @@
 import { lstat, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { templateRunnableDigest } from "@lando/engine/templates/consent-policy";
+import type { GitHostAccessApproval } from "@lando/git/transport";
 import { LANDOFILE_BASENAMES } from "@lando/landofile/traversal-policy";
 import { compileTemplateDeclarations, parseTemplateSource } from "@lando/scaffold/template";
 import { mapFailures } from "@lando/sdk/command-result";
@@ -197,6 +198,7 @@ export const templateSourceFailure = (error: SourceAcquisitionError): TemplateSo
 export const acquireGitTemplate = Effect.fn("Template.acquireGit")(function* (
   session: SourceSession,
   locator: string,
+  authorizeHostAccess?: GitHostAccessApproval,
 ): Effect.fn.Return<RemoteTemplate, Effect.Error<ReturnType<typeof inspectTemplate>> | TemplateSourceError> {
   const git = parseGitLocator(locator);
   if (!git) {
@@ -208,7 +210,10 @@ export const acquireGitTemplate = Effect.fn("Template.acquireGit")(function* (
   }
   const { url, ref, subdir } = git;
   const snapshot = yield* session
-    .acquireGit({ url, ...(ref === undefined ? {} : { ref }) })
+    .acquireGit(
+      { url, ...(ref === undefined ? {} : { ref }) },
+      authorizeHostAccess === undefined ? {} : { authorizeHostAccess },
+    )
     .pipe(mapFailures(templateSourceFailure));
   return {
     kind: "remote",
