@@ -3,8 +3,8 @@
  * mutate selected sibling services across an app plan when a triggering
  * service is present. Where {@link ServiceFeatureDefinition} mutates a
  * single service draft, an `AppFeature` runs once per app after the entire
- * per-service phase, selects a set of resolved service drafts, and applies the
- * same intent mutators to each selected draft.
+ * per-service phase, selects a set of resolved service drafts it may read,
+ * and applies intent mutators to the subset its `mutates` declaration covers.
  */
 import type { Effect, Schema } from "effect";
 
@@ -36,9 +36,10 @@ export interface AppFeatureActivation {
 }
 
 /**
- * Chooses which resolved service drafts an activated app-feature mutates.
- * Selectors use immutable resolved facts shared by declarations and application,
- * never raw user config or the finalized `AppPlan`.
+ * Chooses resolved service drafts by immutable resolved facts shared by
+ * declarations and application, never raw user config or the finalized
+ * `AppPlan`. Used for both `selectors` (the services a feature may read) and
+ * `mutates` (the subset of those it may write).
  */
 export interface AppFeatureSelectors {
   readonly types?: ReadonlyArray<string>;
@@ -163,10 +164,11 @@ export interface AppFeatureContext {
 
 /**
  * A composable app-scoped feature. `activatedBy` gates whether it runs;
- * `selectors` chooses which resolved service drafts it mutates; `apply` emits
- * provider-neutral intent to each selected draft. `requires.globalServices`
- * declares global Lando-app services the planner ensures are running in the
- * user app's `pre-start` phase.
+ * `selectors` chooses which resolved service drafts it may read (absent
+ * selects every service); `mutates` narrows which of the selected drafts
+ * `apply` may write; `apply` emits provider-neutral intent.
+ * `requires.globalServices` declares global Lando-app services the planner
+ * ensures are running in the user app's `pre-start` phase.
  */
 export interface AppFeatureDefinition {
   readonly id: string;
@@ -174,6 +176,19 @@ export interface AppFeatureDefinition {
   readonly priority: number;
   readonly activatedBy?: AppFeatureActivation;
   readonly selectors?: AppFeatureSelectors;
+  /**
+   * The subset of the selected services `apply` may write to, resolved with
+   * the same selector clauses as `selectors`. Declare it when a feature reads
+   * more services than it writes: mutation-cycle detection follows declared
+   * writes, so reading a service that triggers another feature is not a
+   * cycle, and a write to a selected service outside this set fails planning
+   * with a typed error. Absent means `apply` may write every selected
+   * service. Matching a service `selectors` did not select is a typed
+   * selector error. Endpoint declarations and clone requests are not writes
+   * to a selected draft and are not bounded by this declaration: a clone's
+   * parent must be selected, but need not be in `mutates`.
+   */
+  readonly mutates?: AppFeatureSelectors;
   /** Declare listeners for selected services without applying mutations or acquiring resources. */
   readonly declareEndpoints?: (
     ctx: AppEndpointDeclarationContext,

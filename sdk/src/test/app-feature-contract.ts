@@ -1,8 +1,21 @@
 import { Cause, Effect, Exit, Result } from "effect";
 
-import { selectAppFeatureServices, triggeredAppFeatureServices } from "../app-features/index.ts";
+import {
+  type AppFeatureMutatorRefusal,
+  type AppFeatureSelectionInput,
+  type AppFeatureSubject,
+  appFeatureMutatorRefusal,
+  selectAppFeatureServices,
+  triggeredAppFeatureServices,
+  writableAppFeatureServices,
+} from "../app-features/index.ts";
 import { canonicalJson } from "../digest/index.ts";
-import { ServiceFeatureError } from "../errors/index.ts";
+import {
+  AppFeatureCloneError,
+  AppFeatureMutationConflictError,
+  AppFeatureUndeclaredMutationError,
+  ServiceFeatureError,
+} from "../errors/index.ts";
 import { ContractFailure, isNonEmptyString } from "./_shared.ts";
 import {
   type AppFeatureContractHarness,
@@ -29,26 +42,64 @@ const appFeatureFailure = (assertion: string, details?: unknown): ContractFailur
 const requireAppFeature = (condition: boolean, assertion: string, details?: unknown) =>
   condition ? Effect.void : Effect.fail(appFeatureFailure(assertion, details));
 
+const selectionInput = (
+  input: AppFeatureContractHarness,
+  services: AppFeatureSelectionInput["services"],
+  env: AppFeatureContractHarness["env"],
+): AppFeatureSelectionInput => ({
+  appName: input.appName,
+  appRoot: input.appRoot ?? "/srv/apps/myapp",
+  services,
+  env: env ?? {},
+});
+
+const featureSubject = (
+  input: AppFeatureContractHarness,
+  config: AppFeatureContractHarness["config"],
+): AppFeatureSubject => ({
+  featureId: input.feature.id,
+  selectors: input.feature.selectors,
+  mutates: input.feature.mutates,
+  config,
+});
+
+/** The contract assertion a mutator refusal fails, by refusal kind. */
+const refusalFailure = (refusal: AppFeatureMutatorRefusal): ContractFailure => {
+  if (refusal instanceof AppFeatureUndeclaredMutationError)
+    return appFeatureFailure(
+      "app feature writes only services its mutates declaration covers",
+      refusal.message,
+    );
+  if (refusal instanceof AppFeatureCloneError)
+    return appFeatureFailure("app feature clones only selected services", refusal.message);
+  if (refusal instanceof AppFeatureMutationConflictError)
+    return appFeatureFailure("app feature mutations are idempotent (no divergent writes)", refusal.message);
+  return refusal satisfies never;
+};
+
 const verifyRejectedCase = Effect.fnUntraced(function* (
   input: AppFeatureContractHarness,
   rejected: AppFeatureContractRejection,
 ): Effect.fn.Return<void, ContractFailure> {
   const rejectedServices = appFeatureServiceViews(rejected.services);
   const rejectedConfig = rejected.config ?? input.config;
-  const rejectedSelection = yield* Effect.result(
-    selectAppFeatureServices(
-      { featureId: input.feature.id, selectors: input.feature.selectors, config: rejectedConfig },
-      {
-        appName: input.appName,
-        appRoot: input.appRoot ?? "/srv/apps/myapp",
-        services: rejectedServices,
-        env: rejected.env ?? input.env ?? {},
-      },
-    ),
-  );
+  const rejectedSubject = featureSubject(input, rejectedConfig);
+  const rejectedInput = selectionInput(input, rejectedServices, rejected.env ?? input.env);
+  const rejectedSelection = yield* Effect.result(selectAppFeatureServices(rejectedSubject, rejectedInput));
   if (Result.isFailure(rejectedSelection)) {
     return yield* Effect.fail(
       appFeatureFailure(`rejected case "${rejected.label}" selects services`, rejectedSelection.failure),
+    );
+  }
+  const rejectedWritable = yield* Effect.result(
+    writableAppFeatureServices(rejectedSubject, rejectedSelection.success, rejectedInput),
+  );
+  if (Result.isFailure(rejectedWritable)) {
+    return yield* Effect.fail(
+      appFeatureFailure(
+        `rejected case "${rejected.label}" mutates only selected services`,
+        rejectedWritable.failure,
+      ),
     );
   }
   const rejectedContext = makeRecordingAppFeatureContext({
@@ -59,6 +110,7 @@ const verifyRejectedCase = Effect.fnUntraced(function* (
     },
     services: rejectedServices,
     selectedNames: rejectedSelection.success,
+    writableNames: rejectedWritable.success,
   });
   const rejectedExit = yield* Effect.exit(input.feature.apply(rejectedContext.context));
   if (Exit.isSuccess(rejectedExit)) {
@@ -102,7 +154,8 @@ const verifyRejectedCase = Effect.fnUntraced(function* (
 /**
  * Run the app-feature contract: a feature exposes a stable id/priority/apply
  * hook; its selectors choose resolved service drafts through the same shared
- * implementation planning uses; `apply` mutates each selected draft
+ * implementation planning uses; `apply` writes only drafts its `mutates`
+ * declaration covers and mutates each such draft
  * idempotently (a divergent write is a conflict), never inspects provider
  * capabilities, and surfaces its `requires.globalServices` declarations.
  * `outcome` states what the seeded services must make the feature do.
@@ -150,17 +203,9 @@ export const runAppFeatureContract = Effect.fnUntraced(function* (
     { activatedBy: feature.activatedBy },
   );
 
-  const selection = yield* Effect.result(
-    selectAppFeatureServices(
-      { featureId: feature.id, selectors: feature.selectors, config: input.config },
-      {
-        appName: input.appName,
-        appRoot: input.appRoot ?? "/srv/apps/myapp",
-        services,
-        env: input.env ?? {},
-      },
-    ),
-  );
+  const subject = featureSubject(input, input.config);
+  const selectionFacts = selectionInput(input, services, input.env);
+  const selection = yield* Effect.result(selectAppFeatureServices(subject, selectionFacts));
   if (Result.isFailure(selection))
     return yield* Effect.fail(
       appFeatureFailure("app feature selectors evaluate to service names", {
@@ -176,16 +221,30 @@ export const runAppFeatureContract = Effect.fnUntraced(function* (
   );
 
   const selectedNames = selection.success;
+  const writable = yield* Effect.result(writableAppFeatureServices(subject, selectedNames, selectionFacts));
+  if (Result.isFailure(writable))
+    return yield* Effect.fail(
+      appFeatureFailure("app feature mutates only selected services", {
+        message: writable.failure.message,
+        remediation: writable.failure.remediation,
+      }),
+    );
+  const writableNames = writable.success;
   const recording = (): ReturnType<typeof makeRecordingAppFeatureContext> =>
-    makeRecordingAppFeatureContext({ harness: input, services, selectedNames });
+    makeRecordingAppFeatureContext({ harness: input, services, selectedNames, writableNames });
 
   const first = recording();
   const declarations = yield* appEndpointDeclarations(feature, first.context);
 
   const applyExit = yield* Effect.exit(feature.apply(first.context));
+  // A refusal apply caught and swallowed still fails the contract, as it
+  // fails planning; one it let escape arrives as a defect or typed failure.
+  const recordedRefusal = first.firstRefusal();
+  if (recordedRefusal !== undefined) return yield* Effect.fail(refusalFailure(recordedRefusal));
   if (Exit.isFailure(applyExit)) {
-    yield* Effect.fail(appFeatureFailure("app feature apply succeeds", Cause.pretty(applyExit.cause)));
-    return;
+    const refusal = appFeatureMutatorRefusal(applyExit.cause);
+    if (refusal !== undefined) return yield* Effect.fail(refusalFailure(refusal));
+    return yield* Effect.fail(appFeatureFailure("app feature apply succeeds", Cause.pretty(applyExit.cause)));
   }
 
   yield* requireAppFeature(
@@ -215,6 +274,9 @@ export const runAppFeatureContract = Effect.fnUntraced(function* (
     "app feature apply is replay-safe",
     Exit.isFailure(replayExit) ? Cause.pretty(replayExit.cause) : undefined,
   );
+  const replayRefusal = replay.firstRefusal();
+  if (replayRefusal !== undefined && !(replayRefusal instanceof AppFeatureMutationConflictError))
+    return yield* Effect.fail(refusalFailure(replayRefusal));
   yield* requireAppFeature(
     replay.conflicts.length === 0,
     "app feature mutations are idempotent (no divergent writes)",

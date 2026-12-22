@@ -194,6 +194,7 @@ export const phpMyAdminWireFeature: AppFeatureDefinition = {
   priority: 100,
   activatedBy: { services: { type: "phpmyadmin" } },
   selectors: { types: ["phpmyadmin", ...DB_TYPES] },
+  mutates: { types: ["phpmyadmin"] },
   apply: Effect.fn("PhpMyAdminWireFeature.apply")(function* (ctx) {
     const needsDiscovery = ctx.selected.some(
       (view) => view.serviceType === "phpmyadmin" && authoredHosts(view.normalizedConfig) === undefined,
