@@ -3,9 +3,17 @@ import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { openLandoRuntime } from "@lando/core";
 import { ServiceName, type TunnelTarget } from "@lando/core/schema";
-import { PathsService, RuntimeProviderRegistry, TunnelService } from "@lando/core/services";
+import {
+  Dataset,
+  PathsService,
+  RemoteSource,
+  RuntimeProviderRegistry,
+  TunnelService,
+} from "@lando/core/services";
 import {
   TestRuntimeProvider,
+  makeTestDataset,
+  makeTestRemoteSource,
   makeTestRuntimeProviderRegistry,
   makeTestTunnelService,
   withService,
@@ -19,7 +27,9 @@ const openTestApp = Effect.fnUntraced(function* (
   cwd: string,
   options: {
     readonly provider?: typeof TestRuntimeProvider;
-    readonly layers?: ReadonlyArray<Layer.Layer<TunnelService>>;
+    readonly layers?: ReadonlyArray<
+      Layer.Layer<TunnelService> | Layer.Layer<RemoteSource> | Layer.Layer<Dataset>
+    >;
     readonly webYaml?: string;
   },
 ) {
@@ -105,6 +115,52 @@ const checkForeground = Effect.fnUntraced(function* (cwd: string, end: "close" |
 });
 
 export const cases: readonly GuideCase[] = [
+  {
+    id: "retained-remote-snapshot",
+    reason: "A retained push uses the same remote, binding and service plan after the Landofile changes.",
+    tags: ["library"],
+    layer: "scenario",
+    run: (context) =>
+      Effect.gen(function* () {
+        const remote = yield* makeTestRemoteSource();
+        const { dataset } = yield* makeTestDataset();
+        const captures: { service: string | undefined; services: string[] }[] = [];
+        const { app } = yield* openTestApp(context.testDir, {
+          webYaml: `variants:
+  - config:
+      remotes:
+        dev:
+          source: test
+      sync:
+        database:
+          service: web
+`,
+          layers: [
+            withService(RemoteSource, remote.source),
+            withService(Dataset, {
+              ...dataset,
+              capture: (ctx) => {
+                captures.push({
+                  service: ctx.service,
+                  services: Object.keys(ctx.plan.services),
+                });
+                return dataset.capture(ctx);
+              },
+            }),
+          ],
+        });
+        yield* Effect.promise(() =>
+          Bun.write(
+            join(context.testDir, ".lando.yml"),
+            "name: changed\nremotes:\n  prod:\n    source: other\n",
+          ),
+        );
+        expect((yield* app.remote.list()).map((entry) => entry.name)).toEqual(["dev"]);
+        const result = yield* app.push({ yes: true, env: remote.supportedEnv, only: ["database"] });
+        expect(result.remote).toBe("dev");
+        expect(captures).toEqual([{ service: "web", services: ["web"] }]);
+      }),
+  },
   {
     id: "foreground-share-scope-close",
     reason: "Closing the caller scope releases a foreground share while the app and runtime stay usable.",

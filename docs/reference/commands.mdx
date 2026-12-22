@@ -370,7 +370,7 @@ Flags:
 | `--no-interactive` | Disable interactive confirmation prompts. |
 | `--no-snapshot` | Skip the safety snapshot before applying pulled data. Has no effect on push. |
 | `--only` | Comma-separated dataset kinds. |
-| `--remote` | Remote name. |
+| `--remote` | Select a remote. With several configured, name one here or in the selector. |
 | `--yes, -y` | Answer yes to confirmation prompts. |
 
 ## `lando app:push`
@@ -393,7 +393,7 @@ Flags:
 | `--no-interactive` | Disable interactive confirmation prompts. |
 | `--no-snapshot` | Skip the safety snapshot before applying pulled data. Has no effect on push. |
 | `--only` | Comma-separated dataset kinds. |
-| `--remote` | Remote name. |
+| `--remote` | Select a remote. With several configured, name one here or in the selector. |
 | `--yes, -y` | Answer yes to confirmation prompts. |
 
 ## `lando app:rebuild`
@@ -437,7 +437,7 @@ Flags:
 
 | Flag | Description |
 | --- | --- |
-| `--remote` | Remote name. |
+| `--remote` | Remote name. Required when several remotes are configured. |
 
 ## `lando app:remote:list`
 
@@ -484,7 +484,7 @@ Flags:
 | Flag | Description |
 | --- | --- |
 | `--force` | Force remote setup checks. |
-| `--remote` | Remote name. |
+| `--remote` | Select a remote. With several configured, name one here or in the selector. |
 
 ## `lando app:remote:test`
 
@@ -501,7 +501,7 @@ Flags:
 
 | Flag | Description |
 | --- | --- |
-| `--remote` | Remote name. |
+| `--remote` | Select a remote. With several configured, name one here or in the selector. |
 
 ## `lando app:restart`
 

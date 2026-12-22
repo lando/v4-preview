@@ -91,12 +91,13 @@ The returned opaque, SDK-published `App` handle captures app identity and runtim
 | `pull`, `push`, `switch`, `remote` | Remote-sync contract over source/Dataset plugins (including bundled `dotenv`) and core `CodeSync`. Code changes invalidate old plans/handles even with `noPull`; all selected bindings MUST be re-resolved (§10.12). |
 | `config`, `events` | App-scoped configuration and lifecycle access. |
 
-`start`, `restart`, `rebuild`, `tooling`, and the hook resolution of `stop` and `destroy` execute authored intent, so they never run from an applied record. A desired handle uses its captured plan and Landofile for every operation. An applied-only handle reads the current Landofile for the operations that need authored intent, and what each operation reads is fixed:
+`start`, `restart`, `rebuild`, `tooling`, `pull`, `push`, and the hook resolution of `stop` and `destroy` execute authored intent, so they never run from an applied record alone. A desired handle uses its captured plan and Landofile for every operation. An applied-only handle reads the current Landofile for the operations that need authored intent, and what each operation reads is fixed:
 
 | Operation | Applied-only handle |
 |---|---|
 | `start`, `restart`, `rebuild` | Replan the Landofile at the recorded root before any mutation. A missing or invalid file fails with the loader's or planner's tagged error; one that names another app, or a recorded root that now resolves elsewhere, fails with `AppResolveError`; one that only selects another provider reaches placement and fails with `AppPlacementError`, whose remediation names the recorded provider. |
 | `tooling` | Replan the Landofile at the recorded root as an `existing`-purpose plan and compile the tasks from that same snapshot. Another app or root fails with `AppResolveError`; a provider-only change does not fail it, because host-only tasks need no provider and container steps keep the owning-engine check. |
+| `pull`, `push` | Replan at the recorded root for `existing` containers. Select the remote and `sync` bindings from the same Landofile that produced that plan. Another app or root fails with `AppResolveError` before transfer. Desired handles use their captured Landofile and plan without rediscovery (§10.12). |
 | `stop`, `destroy` hook resolution | Read the Landofile at the recorded root. A missing, unloadable, or mismatched file reports `landofileEvents: { status: "skipped", reason }` and never fails the teardown for that reason. |
 | `exec` | Run against the recorded plan, and load the Landofile at the root for its authored context, so a missing or unreadable file fails `exec` without changing the plan. |
 | `info` | Report the recorded plan; deep `info` loads and replans the current Landofile for the desired view; a missing or unloadable Landofile fails with the loader's error, and only a planning failure falls back to the applied rows. |
