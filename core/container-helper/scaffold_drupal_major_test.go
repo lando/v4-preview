@@ -1,10 +1,78 @@
 package main
 
 import (
+	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 )
+
+func TestDrupalExistingSitePHPUnitAdviceUsesCoreMajor(t *testing.T) {
+	for _, tc := range []struct {
+		name, command, option, recorded, installed string
+		wantHint                                   bool
+	}{
+		{"Drupal 12 receipt", "drupal-scaffold", "12", "12", "", false},
+		{"Drupal 12 receipt and install after requesting 11", "drupal-scaffold", "11", "12", "12.0.0.0", false},
+		{"Drupal upgraded to installed 12", "drupal-scaffold", "11", "11", "12.0.0.0", false},
+		{"Drupal installed 11 overrides receipt 12", "drupal-scaffold", "12", "12", "11.4.0.0", true},
+		{"Drupal receipt 12 overrides request 11", "drupal-scaffold", "11", "12", "", false},
+		{"Drupal receipt 11 overrides request 12", "drupal-scaffold", "12", "11", "", true},
+		{"Drupal option without installed metadata", "drupal-scaffold", "12", "", "", false},
+		{"Drupal adopted on installed 12", "drupal-scaffold", "11", "", "12.0.0.0", false},
+		{"Drupal adopted on installed 11", "drupal-scaffold", "12", "", "11.4.0.0", true},
+		{"CMS receipt with installed 12", "drupal-cms-scaffold", "", "2", "12.0.0.0", false},
+		{"CMS adopted on installed 12", "drupal-cms-scaffold", "", "", "12.0.0.0", false},
+		{"CMS adopted on installed 11", "drupal-cms-scaffold", "", "", "11.4.0.0", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			recipe := "drupal"
+			if tc.command == "drupal-cms-scaffold" {
+				recipe = "cms"
+			}
+			f := newScaffoldFixture(t, map[string]string{"LANDO_TEST_COMPOSER_RECIPE": recipe})
+			args := []string{"web", "--testing=true"}
+			if tc.option != "" {
+				args = append([]string{tc.option}, args...)
+			}
+			if tc.recorded != "" {
+				scaffoldArgs := []string{"web", "--testing=false"}
+				if recipe == "drupal" {
+					scaffoldArgs = append([]string{tc.recorded}, scaffoldArgs...)
+				}
+				if f.run(t, tc.command, scaffoldArgs...) != 0 {
+					t.Fatalf("first scaffold failed: %s", f.stderr.String())
+				}
+				fakeDrupalWorker(t, f)
+			} else {
+				writeDrupalComposerManifest(t, f, `{}`)
+			}
+			calls := f.calls(t)
+			seedExistingDrupalOutput(t, filepath.Join(f.appRoot, "vendor", "autoload.php"))
+			if tc.installed != "" {
+				metadata := filepath.Join(f.appRoot, "vendor", "composer", "installed.json")
+				seedExistingDrupalOutput(t, metadata)
+				data := fmt.Sprintf(`{"packages":[{"name":"drupal/core","version_normalized":%q}]}`, tc.installed)
+				if err := os.WriteFile(metadata, []byte(data), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if f.run(t, tc.command, args...) != 0 {
+				t.Fatalf("existing site could not start: %s", f.stderr.String())
+			}
+			output := f.stdout.String() + f.stderr.String()
+			if tc.wantHint {
+				if !strings.Contains(output, "lando composer require --dev drupal/core-dev -W") {
+					t.Errorf("missing PHPUnit advice: %q", output)
+				}
+			} else if strings.Contains(output, "lando composer require") || strings.Contains(output, "lando composer install") {
+				t.Errorf("Drupal 12 unexpectedly got PHPUnit advice: %q", output)
+			}
+			mustEqualStrings(t, f.calls(t), calls)
+		})
+	}
+}
 
 func writeFakePHP(t *testing.T, fixture *scaffoldFixture, version string) {
 	t.Helper()

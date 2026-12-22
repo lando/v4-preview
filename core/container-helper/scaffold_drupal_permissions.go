@@ -4,41 +4,112 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"iter"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
-func (s *scaffold) prepareDrupalTestDirs(webroot string) error {
-	sites := filepath.Join(s.appRoot, webroot, "sites")
-	for _, subdir := range []string{"simpletest", "simpletest/browser_output", "default/files", "default/files/simpletest"} {
-		path := filepath.Join(sites, subdir)
-		for component := path; component != s.appRoot; component = filepath.Dir(component) {
-			info, err := os.Lstat(component)
-			if errors.Is(err, fs.ErrNotExist) {
-				continue
+func (s *scaffold) prepareExistingDrupalTesting(intent drupalSiteIntent, recordedMajor string, complete bool) error {
+	if !intent.Testing {
+		return nil
+	}
+	if complete {
+		warned := make(map[string]bool)
+		for path, err := range s.drupalTestDirectoryFailures(intent, true) {
+			if !warned[path] {
+				s.warnDrupalTestDirectory(path, err)
+				warned[path] = true
 			}
-			if err != nil {
-				return err
-			}
-			if !info.IsDir() {
-				return fmt.Errorf("Drupal test path %s is not a real directory", component)
-			}
-		}
-		if err := os.MkdirAll(path, 0o755); err != nil {
-			return err
-		}
-		if os.Geteuid() != 0 {
-			if err := s.runCommand(s.appRoot, "sh", "-ec", `test "$(id -u)" = "$(id -u www-data)" && test -w "$1"`, "lando-drupal-test-access", path); err != nil {
-				return fmt.Errorf("Drupal test worker cannot write %s: %w", path, err)
-			}
-			continue
-		}
-		if err := s.runCommand(s.appRoot, "chown", "-h", "--", "www-data", path); err != nil {
-			return fmt.Errorf("could not give the Drupal test worker access to %s: %w", path, err)
-		}
-		if err := s.runCommand(s.appRoot, "runuser", "-u", "www-data", "--", "test", "-w", path); err != nil {
-			return fmt.Errorf("Drupal test worker cannot write %s: %w", path, err)
 		}
 	}
-	return nil
+	return s.reportMissingDrupalPHPUnit(recordedMajor, intent.Major)
+}
+
+func (s *scaffold) warnDrupalTestDirectory(path string, err error) {
+	fmt.Fprintf(s.streams.stderr, "Warning: could not prepare Drupal test directory %q: %s. Browser tests may fail until it is writable. After fixing it, run lando rebuild.\n",
+		path, strings.Join(strings.Fields(err.Error()), " "))
+}
+
+func (s *scaffold) drupalTestDirectoryFailures(intent drupalSiteIntent, existingSite bool) iter.Seq2[string, error] {
+	return func(yield func(string, error) bool) {
+		appRoot := filepath.Clean(s.appRoot)
+		webroot := filepath.Clean(intent.webrootAt(appRoot))
+		rel, err := filepath.Rel(appRoot, webroot)
+		if err != nil || !filepath.IsLocal(rel) {
+			yield(webroot, errors.New("recipe.options.webroot leaves the app root"))
+			return
+		}
+		first, _, _ := strings.Cut(rel, string(filepath.Separator))
+		if first == "vendor" {
+			yield(webroot, errors.New("recipe.options.webroot is inside vendor"))
+			return
+		}
+		for _, subdir := range []string{"simpletest", "simpletest/browser_output", "default/files", "default/files/simpletest"} {
+			path, err := s.prepareDrupalTestDir(filepath.Join(rel, "sites", subdir), existingSite)
+			if err != nil && !yield(path, err) {
+				return
+			}
+		}
+	}
+}
+
+func (s *scaffold) prepareDrupalTestDir(relativePath string, existingSite bool) (string, error) {
+	component := filepath.Clean(s.appRoot)
+	exists := true
+	for _, part := range strings.Split(relativePath, string(filepath.Separator)) {
+		component = filepath.Join(component, part)
+		info, err := os.Lstat(component)
+		if errors.Is(err, fs.ErrNotExist) {
+			exists = false
+			break
+		}
+		if err != nil {
+			return component, err
+		}
+		if !info.IsDir() {
+			return component, errors.New("not a real directory")
+		}
+	}
+	path := filepath.Join(s.appRoot, relativePath)
+	if !exists {
+		if err := os.MkdirAll(path, 0o755); err != nil {
+			return path, err
+		}
+	}
+	if os.Geteuid() != 0 {
+		err := s.drupalPermissionCommand("sh", "-ec", `test "$(id -u)" = "$(id -u www-data)" && test -w "$1"`, "lando-drupal-test-access", path)
+		if err != nil {
+			return path, fmt.Errorf("Drupal test worker cannot write: %w", err)
+		}
+		return path, nil
+	}
+	workerCanWrite := func() error {
+		return s.drupalPermissionCommand("runuser", "-u", "www-data", "--", "test", "-w", path)
+	}
+	if exists && existingSite && workerCanWrite() == nil {
+		return path, nil
+	}
+	if err := s.drupalPermissionCommand("chown", "-h", "--", "www-data", path); err != nil {
+		return path, fmt.Errorf("could not give the Drupal test worker access: %w", err)
+	}
+	if err := workerCanWrite(); err != nil {
+		return path, fmt.Errorf("Drupal test worker cannot write: %w", err)
+	}
+	return path, nil
+}
+
+func (s *scaffold) drupalPermissionCommand(name string, args ...string) error {
+	command, err := s.scaffoldCommand(s.appRoot, name, args...)
+	if err != nil {
+		return err
+	}
+	command.Stdout, command.Stderr = nil, nil
+	output, err := command.CombinedOutput()
+	if err != nil {
+		if detail := strings.TrimSpace(string(output)); detail != "" {
+			return fmt.Errorf("%w: %s", err, detail)
+		}
+	}
+	return err
 }
