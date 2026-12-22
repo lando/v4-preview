@@ -41,7 +41,7 @@ export const AppPlanCachePayloadPlan = CurrentExecutableAppPlan;
 export const APP_PLAN_CACHE_MAGIC = Buffer.from("LCAP");
 export const APP_PLAN_CACHE_HEADER_BYTES = 44;
 // Bump for serialized-shape or planner-output semantic changes, independently of the package version.
-export const APP_PLAN_CACHE_SCHEMA_VERSION = 92n;
+export const APP_PLAN_CACHE_SCHEMA_VERSION = 93n;
 
 interface AppPlanCachePayload {
   readonly schemaVersion: number;
@@ -166,14 +166,16 @@ const compareManifests = (
   compareFingerprintText(a.name, b.name) || compareFingerprintText(a.version, b.version) || a.api - b.api;
 
 /**
- * The provider capabilities a plan DERIVES a field from.
+ * The provider capabilities whose answer decides whether a cached plan still applies.
  *
- * Every capability a planner reads lands in one of two places:
+ * Every capability a planner reads lands in one of three places:
  *
- * - Derivation input: the read changes a plan field (a service's environment, aliases, log-source
- *   availability, a project-user mapping, a generated job's Compose knobs, the host-proxy
- *   extension). It belongs here, so a reader whose provider answers differently misses the cache
- *   and plans again, instead of receiving a field its provider cannot realize.
+ * - Derivation input: the read changes a plan field (a service's environment, aliases, a
+ *   project-user mapping, a generated job's Compose knobs, the host-proxy extension). It belongs
+ *   here, so a reader whose provider answers differently misses the cache and plans again, instead
+ *   of receiving a field its provider cannot realize.
+ * - Planning refusal: `serviceLogSources` changes no field, but planning refuses a required log file
+ *   for either purpose and nothing re-runs that refusal for a cached plan. It belongs here too.
  * - Admission only: the read refuses a plan the provider cannot create. It stays out of the key,
  *   because plan content does not depend on it, and `assertPlanCreateAdmission` re-runs it for
  *   every plan, cached or fresh.

@@ -120,12 +120,16 @@ and `lando rebuild -s` check only the services they relaunched. Services with
 `scanner: false` get no scan row, and an app with no scan targets gets no empty tree.
 
 Lando doesn't follow redirects. A redirect such as `302 → /admin/` counts as
-`ready` because it stays on the same origin (scheme, host, and port). If the app
-redirects to the same host but changes the scheme or drops a fallback port such
-as `:8443`, set its base URL to the URL Lando lists. If the redirect names
-another host, check the app's configured domain. For example, an imported
-WordPress database may still redirect to the production domain. These redirects
-are `app-error` unless you explicitly accept their status in `okCodes`.
+`ready` because it stays on the same origin (scheme, host, and port). A redirect
+from HTTP to HTTPS also counts as `ready` if it keeps the same hostname and uses
+an HTTPS port Lando publishes and checks for the app. Lando checks the HTTPS URL
+separately, so any error there still shows up.
+
+Every other redirect is `app-error` unless you accept its status in `okCodes`. If
+the redirect goes back to HTTP or drops an HTTPS fallback port like `:8443`, set
+the app's base URL to the URL Lando lists. If it names another host, check the
+app's configured domain. For example, an imported WordPress database may still
+redirect to the production domain.
 Use `lando start --format=json` to read each verdict in `checks`.
 
 The scanner skips `tcp://`, `udp://`, and database connections; `lando info` still lists them. A Compose port mapping such as `9080:9080` describes the transport, not the application protocol, so Lando reports it as `tcp` rather than guessing HTTP. If you know that port serves HTTP and you want it routed and scanned, declare an authoritative listener list:
@@ -265,10 +269,10 @@ for individual exceptions. This keeps an app's configuration from silently
 re-enabling requests you disabled for the whole machine.
 
 <Guide>
-  <Scenario id="redirects-and-idle-listener" layer="e2e" render={false} reason="Real routed responses distinguish same-origin redirects, other hosts, and the idle Node listener">
+  <Scenario id="redirects-and-idle-listener" layer="e2e" render={false} reason="Real routed responses distinguish same-origin redirects, HTTPS upgrades, other hosts, and the idle Node listener">
     <Step name="classify-checks">
       <UseFixture name="redirects-and-idle-listener" />
-      <Verify command="lando start --format=json" expect={{ stdout: { regex: "^(?=[\\s\\S]*\"url\":\"https://redirects[.]scan-verdicts[.]lndo[.]site(?::[0-9]+)?/local/\",\"verdict\":\"ready\",\"statusCode\":302)(?=[\\s\\S]*\"url\":\"https://redirects[.]scan-verdicts[.]lndo[.]site(?::[0-9]+)?/external/\",\"verdict\":\"app-error\",\"statusCode\":302)(?=[\\s\\S]*\"verdict\":\"expected\")[\\s\\S]+$" } }} />
+      <Verify command="lando start --format=json" expect={{ stdout: { regex: "^(?=[\\s\\S]*\"url\":\"https://redirects[.]scan-verdicts[.]lndo[.]site(?::[0-9]+)?/local/\",\"verdict\":\"ready\",\"statusCode\":302)(?=[\\s\\S]*\"url\":\"https://redirects[.]scan-verdicts[.]lndo[.]site(?::[0-9]+)?/external/\",\"verdict\":\"app-error\",\"statusCode\":302)(?=[\\s\\S]*\"url\":\"http://upgrade[.]scan-verdicts[.]lndo[.]site(?::[0-9]+)?/\",\"verdict\":\"ready\",\"statusCode\":302)(?=[\\s\\S]*\"url\":\"https://upgrade[.]scan-verdicts[.]lndo[.]site(?::[0-9]+)?/\",\"verdict\":\"ready\",\"statusCode\":200)(?=[\\s\\S]*\"verdict\":\"expected\")[\\s\\S]+$" } }} />
       <Verify command={`lando start --jq '[.result.checks[] | select(.verdict == "expected") | .detail + " | " + .next][0]'`} expect={{ stdout: { regex: "^\\s*nothing is listening on port [0-9]+ yet \\| Start your server or set `command:` in your Landofile[.]\\s*$" } }} />
     </Step>
     <Step name="warn-for-unresolvable-route">

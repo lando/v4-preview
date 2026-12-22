@@ -3,7 +3,12 @@ import { RedactionService } from "@lando/redaction/service";
 import { SecretReferenceInvalidError } from "@lando/sdk/errors";
 import type { AppPlanBase } from "@lando/sdk/schema";
 import { HOST_PROXY_CREDENTIAL_ENV_NAMES } from "@lando/sdk/secrets";
-import { type AppSelector, PathsService, type RuntimeProviderShape } from "@lando/sdk/services";
+import {
+  type AppSelector,
+  type LogTarget,
+  PathsService,
+  type RuntimeProviderShape,
+} from "@lando/sdk/services";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect, Option, Redacted } from "effect";
 import { registerPlanRedaction } from "../services/plan-redaction.ts";
@@ -38,7 +43,7 @@ export const appOutputEnvironmentNames = (
 };
 
 export const registerProviderOutput = Effect.fnUntraced(function* (input: {
-  readonly target: AppSelector;
+  readonly target: AppSelector & Pick<LogTarget, "containerId">;
   readonly provider: RuntimeProviderShape;
   readonly appliedPlans: ReadonlyArray<AppPlanBase>;
 }) {
@@ -49,7 +54,11 @@ export const registerProviderOutput = Effect.fnUntraced(function* (input: {
     ...(target.plan === undefined ? [] : [target.plan]),
     ...input.appliedPlans.filter((plan) => plan.id === target.app),
   ];
-  for (const plan of plans) yield* registerPlanRedaction(plan);
+  const knownLiterals = new Set<string>();
+  for (const plan of plans) {
+    const { wholeToken, publicValues } = yield* registerPlanRedaction(plan);
+    for (const value of [...wholeToken, ...publicValues]) knownLiterals.add(value);
+  }
   const paths = yield* Effect.serviceOption(PathsService);
   const access = yield* Effect.serviceOption(PrivateFileAccessService);
   if (Option.isSome(paths) && Option.isSome(access)) {
@@ -88,4 +97,11 @@ export const registerProviderOutput = Effect.fnUntraced(function* (input: {
   }
   const secrets = yield* provider.readAppEnvironment({ app: target.app }, appOutputEnvironmentNames(plans));
   yield* register(secrets.map((value) => Redacted.value(value)));
+  // No plan may describe a container read by id, so it also names its own secrets.
+  if (target.containerId === undefined) return;
+  const own = yield* provider.readAppEnvironment(
+    { app: target.app, containerId: target.containerId, knownLiterals },
+    {},
+  );
+  yield* register(own.map((value) => Redacted.value(value)));
 });

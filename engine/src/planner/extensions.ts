@@ -15,7 +15,6 @@ import { pickDraftOptionalServicePlanFields, sortRecord } from "../services/draf
 import { readStorageOwnership } from "../services/storage-ownership.ts";
 
 export const SERVICE_FEATURES_EXTENSION_KEY = "@lando/core/service-features";
-export const LOG_SOURCES_EXTENSION_KEY = "@lando/core/log-sources";
 
 type NormalizedBuildStep = Exclude<ArtifactBuildScriptStep, string>;
 

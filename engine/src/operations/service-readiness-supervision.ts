@@ -1,3 +1,4 @@
+import { startupLogsCommand } from "@lando/container-runtime/data-version-diagnostic";
 import { completionIntentServices } from "@lando/container-runtime/dependency-gates";
 import { isSupervisedService, restartVerdict } from "@lando/container-runtime/supervision";
 import type { HealthcheckTargetUnsupportedError, ServiceNotReadyError } from "@lando/sdk/errors";
@@ -14,7 +15,6 @@ import {
   inspectReadinessRuntime,
   inspectServiceRunning,
   isSupervisedTarget,
-  readinessCommands,
   readinessFailureNotice,
   readinessFailureRuntime,
   readinessIncarnation,
@@ -32,8 +32,8 @@ const inspectSameIncarnation = (target: ReadinessTarget, initial: ServiceRuntime
     ),
   );
 
-/** A fresh observation keeps the restarting row unless it shows an exit the planned policy does not expect. */
-const supervisedRuntimeAllowed = (service: ServicePlan, runtime: ServiceRuntimeInfo): boolean =>
+/** True unless the observation shows an exit the planned restart policy does not bring back. */
+export const runningOrRestartExpected = (service: ServicePlan, runtime: ServiceRuntimeInfo): boolean =>
   (runtime.status !== "exited" && runtime.status !== "dead") ||
   restartVerdict({ source: "planned", service, state: runtime.status, exitCode: runtime.exitCode }) ===
     "expected";
@@ -44,7 +44,7 @@ const inspectSupervisedRuntime = (target: ReadinessTarget, initial: ServiceRunti
       const service = target.plan.services[target.service];
       if (service === undefined)
         return Effect.die("Supervised readiness service is absent from its full plan.");
-      return supervisedRuntimeAllowed(service, runtime)
+      return runningOrRestartExpected(service, runtime)
         ? Effect.succeed(runtime)
         : failReadiness(target, { reason: "not-running", runtime });
     }),
@@ -66,7 +66,7 @@ const warnRestarting = Effect.fn("ServiceReadiness.warnRestarting")(function* (
   restartCount: number | undefined,
 ) {
   const redactor = yield* redactorForReadiness;
-  const remediation = readinessCommands(target).logs;
+  const logs = startupLogsCommand(target.plan, target.service);
   const tail = readinessFailureNotice(error)?.lines.join("\n") ?? "";
   const count = restartCount === undefined || restartCount === 0 ? "" : `; restart count ${restartCount}`;
   const message = redactor.redactString(
@@ -76,7 +76,7 @@ const warnRestarting = Effect.fn("ServiceReadiness.warnRestarting")(function* (
     {
       code: "LANDO_SERVICE_RESTARTING",
       message,
-      remediation: `Run \`${remediation}\`.`,
+      remediation: `Run \`${logs}\`.`,
       context: {
         service: error.service,
         reason: error.reason,

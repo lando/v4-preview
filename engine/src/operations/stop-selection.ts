@@ -25,6 +25,7 @@ import { republishRetainedRoutes } from "../lifecycle/route-withdrawal.ts";
 import { publishCommandWarnings } from "../services/command-warnings.ts";
 import { type PendingStart, recordedStartCommand } from "./accelerated-start-record.ts";
 import { preflightSelectedStopFileSync, quiesceSelectedStopFileSync } from "./file-sync.ts";
+import { actionableContainers, ownedContainers } from "./owned-containers.ts";
 import { withShutdownObservations } from "./shutdown-observations.ts";
 import { retireUnusedGpgAgentWorker } from "./start-gpg-agent.ts";
 import { retireUnusedHostProxyWorker } from "./start-host-proxy.ts";
@@ -74,17 +75,6 @@ export const selectedStopRefusal = (
     });
   return undefined;
 };
-
-/** Containers of this app on this provider, matched by the plan's identity. */
-/** Observed containers of this app at its root on its provider, each addressable by native id. */
-export const ownedContainers = (plan: AppPlanBase, observed: ReadonlyArray<ServiceRuntimeInfo>) =>
-  observed.filter(
-    (service) =>
-      service.app === plan.id &&
-      service.appRoot === (plan.identity?.appRoot ?? plan.root) &&
-      service.providerId === plan.provider &&
-      service.containerId !== undefined,
-  );
 
 /**
  * Planned services with no writer left: no owned container, or one that is provably not executing.
@@ -150,8 +140,9 @@ const retireWorkersForRemaining = Effect.fnUntraced(function* (
 });
 
 /**
- * Stop only the validated selected services' containers and keep them. Sibling containers, named
- * volumes, networking, and applied state stay. `applied` says whether the target has an applied record.
+ * Stop only the validated selected services' containers and keep them, leftovers first because a
+ * recorded service never depends on one. Sibling containers, named volumes, networking, and applied
+ * state stay. `applied` says whether the target has an applied record.
  */
 export const stopSelectedAppServices = Effect.fn("AppOperation.stopSelection")(function* (
   services: ReadonlyArray<ServiceName>,
@@ -175,7 +166,7 @@ export const stopSelectedAppServices = Effect.fn("AppOperation.stopSelection")(f
   if (runtimeState === "idle") return unchanged;
 
   const observed = yield* provider.list({ app: plan.id, includeUnplanned: true });
-  const owned = ownedContainers(plan, observed);
+  const owned = actionableContainers(plan, plan.services, observed);
   if (!applied) {
     const refusal = selectedStopRefusal({
       journal: undefined,
@@ -196,20 +187,26 @@ export const stopSelectedAppServices = Effect.fn("AppOperation.stopSelection")(f
 
   const receipts: ContainerBringDownReceipt[] = [];
   const observationSources: Array<readonly ServiceShutdownObservation[] | undefined> = [];
-  for (const service of Object.values(plan.services).reverse()) {
-    if (!selected.has(String(service.name))) continue;
-    const containers = owned.filter((observation) => observation.service === service.name);
+  const stopOrder = [
+    ...services.filter((name) => !Object.hasOwn(plan.services, name)),
+    ...Object.values(plan.services)
+      .map(({ name }) => name)
+      .filter((name) => selected.has(name))
+      .reverse(),
+  ];
+  for (const name of stopOrder) {
+    const containers = owned.filter((observation) => observation.service === name);
     // A container with no process left has nothing to stop, so a repeated stop changes nothing.
     const idle = containers.filter((observation) => isIdleRunStatus(observation.status));
     for (const container of idle)
       receipts.push({
-        service: service.name,
-        ...(container.containerId === undefined ? {} : { containerId: container.containerId }),
+        service: name,
+        containerId: container.containerId,
         action: "already-stopped",
       });
     const live = containers.filter((observation) => !isIdleRunStatus(observation.status));
     if (live.length === 0) continue;
-    const lifecycle = { appRef: ref, serviceName: service.name, providerId: plan.provider };
+    const lifecycle = { appRef: ref, serviceName: name, providerId: plan.provider };
     yield* events.publish(
       PreServiceStopEvent.make({
         eventName: "pre-service-stop",
@@ -252,7 +249,7 @@ export const stopSelectedAppServices = Effect.fn("AppOperation.stopSelection")(f
         outcome: servicesStopped.length > 0 ? ("stopped" as const) : ("unchanged" as const),
         runtimeState,
         servicesStopped,
-        servicesKeptRunning: [...keptRunning].sort(),
+        servicesKeptRunning: [...up].filter((name) => !selected.has(name)).sort(),
       },
       receipts,
     ),

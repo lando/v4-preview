@@ -1,3 +1,4 @@
+import { mapFailures } from "@lando/sdk/command-result";
 import type { AppPlan, AppPlanBase, VolumeCreationFact } from "@lando/sdk/schema";
 import {
   EnvironmentValueResolver,
@@ -7,6 +8,8 @@ import {
 } from "@lando/sdk/services";
 import { Effect, Option } from "effect";
 import { selectProcessUserChangedWarnings } from "../operations/process-user-warning.ts";
+import { commandStoppedDuringApply } from "../operations/service-not-ready.ts";
+import { redactorForReadiness } from "../operations/service-readiness-error.ts";
 import { recheckProjectExposure } from "../project-approval/exposure.ts";
 import type { PreparedRuntimeProvider } from "../providers/prepared.ts";
 import { publishProviderAdvisories } from "../providers/provider-advisories.ts";
@@ -99,23 +102,37 @@ export const applyActivation = Effect.fn("Activation.apply")(
             if (request.verifyWorkspaceMounts !== undefined) yield* request.verifyWorkspaceMounts(plan);
             yield* recheckProjectExposure(plan);
             yield* publishCommandWarnings(selectProcessUserChangedWarnings(plan, request.previousPlan));
-            const apply = request.provider.apply(plan, {
-              reconcile: request.reconcile,
-              ...(request.complete === undefined ? {} : { complete: request.complete }),
-              ...(recordedPlan === undefined ? {} : { recordedPlan }),
-              ...(request.completionPlan === undefined ? {} : { completionPlan: request.completionPlan }),
-              ...(request.signal === undefined ? {} : { signal: request.signal }),
-              resolveServiceEnvironment: (service) => session.resolveEnvironment(service.environment),
-              ...(credentials === undefined || request.provider.healthyDependencyContinuation !== true
-                ? {}
-                : { continueHealthyDependency: credentials.continueHealthyDependency }),
-              // The caller's tap runs first: a receipt that cannot be persisted must not hide a
-              // volume that was created, while the typed receipt failure still fails the apply.
-              onVolumeCreated: (fact) =>
-                (request.onVolumeCreated?.(fact) ?? Effect.void).pipe(
-                  Effect.andThen(recordVolumeCreation(fact)),
+            const redactor = yield* redactorForReadiness;
+            const failedPlan = request.completionPlan ?? plan;
+            const apply = request.provider
+              .apply(plan, {
+                reconcile: request.reconcile,
+                ...(request.complete === undefined ? {} : { complete: request.complete }),
+                ...(recordedPlan === undefined ? {} : { recordedPlan }),
+                ...(request.completionPlan === undefined ? {} : { completionPlan: request.completionPlan }),
+                ...(request.signal === undefined ? {} : { signal: request.signal }),
+                resolveServiceEnvironment: (service) => session.resolveEnvironment(service.environment),
+                ...(credentials === undefined || request.provider.healthyDependencyContinuation !== true
+                  ? {}
+                  : { continueHealthyDependency: credentials.continueHealthyDependency }),
+                // The caller's tap runs first: a receipt that cannot be persisted must not hide a
+                // volume that was created, while the typed receipt failure still fails the apply.
+                onVolumeCreated: (fact) =>
+                  (request.onVolumeCreated?.(fact) ?? Effect.void).pipe(
+                    Effect.andThen(recordVolumeCreation(fact)),
+                  ),
+              })
+              .pipe(
+                mapFailures((error) =>
+                  error._tag === "ServiceStartError"
+                    ? (commandStoppedDuringApply(
+                        { provider: request.provider, plan: failedPlan },
+                        redactor,
+                        error,
+                      ) ?? error)
+                    : error,
                 ),
-            });
+              );
             const journal = request.applyJournal;
             if (journal === undefined) return yield* apply;
             yield* journal.recordIntent;

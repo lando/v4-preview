@@ -157,8 +157,8 @@ export const loadObservedGlobalPlan = Effect.fn("GlobalApp.loadObservedPlan")(fu
   const globalApp = yield* GlobalAppService;
   const paths = yield* globalApp.paths;
   const { plan } = yield* resolveGlobalPlacement();
-  if (plan !== undefined) return { materialized: true as const, paths, plan };
-  return yield* loadGlobalPlan({ purpose: "existing" });
+  if (plan !== undefined) return { materialized: true as const, recorded: true, paths, plan };
+  return { ...(yield* loadGlobalPlan({ purpose: "existing" })), recorded: false };
 });
 
 export type LoadObservedGlobalPlanError = Effect.Error<ReturnType<typeof loadObservedGlobalPlan>>;
