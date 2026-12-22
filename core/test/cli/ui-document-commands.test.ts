@@ -820,6 +820,7 @@ const surfaces: ReadonlyArray<{
           files: ["lando.yml"],
           initializable: true,
           readiness: "ready",
+          conflicts: [],
           missingAnswers: [],
           historyEligible: true,
         },
