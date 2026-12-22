@@ -1,15 +1,20 @@
-import { basename } from "node:path";
+import { constants } from "node:fs";
+import { open } from "node:fs/promises";
+import { basename, dirname, join } from "node:path";
 import { assertNoTemplateRun, withTemplateRunJournal } from "@lando/engine/template-run/journal";
 import { CORE_VERSION } from "@lando/engine/version";
+import { probeGit } from "@lando/git/repository";
 import { satisfiesRange } from "@lando/landofile/version-constraint";
+import { checkAnonymousStaging } from "@lando/managed-file/anonymous-create";
 import { incompatibleLandoVersion } from "@lando/scaffold/template";
 import { sha256Hex } from "@lando/sdk/digest";
 import { TemplatePolicyError, TemplateSourceError, TemplateTargetError } from "@lando/sdk/errors";
 import type { PromptAnswer, PromptMode, TemplateDescription, TemplatePlanResult } from "@lando/sdk/schema";
-import { InteractionService } from "@lando/sdk/services";
+import { InteractionService, ProcessRunner } from "@lando/sdk/services";
 import { parseGitLocator } from "@lando/source-acquisition/locator";
 import type { TemplatePublicationSource, TemplatePublicationStepKind } from "@lando/telemetry/events";
-import { Effect, Option } from "effect";
+import { Effect, Option, Redacted } from "effect";
+import { readAuxiliaryScaffoldContent } from "../../recipes/init-pipeline/files";
 import { PluginGraphRefresh } from "../plugin-graph-refresh";
 import { TEMPLATE_CAPABILITIES, type TemplateCaller } from "./capabilities";
 import {
@@ -29,6 +34,7 @@ import {
   type LoadedTemplate,
   checkOutputPath,
   conflict,
+  inventory,
   observeDestination,
   publish,
   publishInPlace,
@@ -38,10 +44,12 @@ import {
 } from "./files";
 import { TEMPLATE_LANDOFILE } from "./lando-part";
 import { observeTemplateAcquire, observeTemplatePublication } from "./lifecycle";
+import { mergeContent } from "./merges";
 import { planFiles } from "./plan";
 import { templatePlanDigest } from "./plan-digest";
 import { planPluginFiles, publishPluginFiles } from "./plugin";
 import { templateProjectContext } from "./project";
+import { protectedFixture } from "./protected-fixture-context";
 import {
   type TemplateCommandId,
   describeTemplateQuestions,
@@ -79,6 +87,20 @@ interface Acquired {
   readonly questions: DescribedQuestions;
   readonly landoCompatibility: TemplateDescription["landoCompatibility"] | undefined;
 }
+
+export const hasProtectedDeclarations = (template: LoadedTemplate): boolean =>
+  template.source.questions.some(({ type }) => type === "secret") ||
+  template.source.rules.some(({ secret }) => secret === true) ||
+  template.source.merges.some(({ secret }) => secret === true) ||
+  ("children" in template &&
+    Array.from(template.children.values()).some(({ template: child }) => hasProtectedDeclarations(child)));
+
+const protectedRefusal = () =>
+  new TemplatePolicyError({
+    message: "Protected template creation was refused.",
+    remediation:
+      "Use the approved disposable Linux fixture with an ignored, untracked file in an empty root.",
+  });
 
 export const templateTargetError = () =>
   new TemplateTargetError({
@@ -176,6 +198,11 @@ export const acquire = Effect.fnUntraced(function* (
       caller: located.caller,
     }),
   );
+  if (
+    hasProtectedDeclarations(template) &&
+    (protectedFixture() === undefined || located.caller !== "native-cli" || template.kind !== "local")
+  )
+    return yield* protectedRefusal();
   const { requires } = template.source;
   const landoCompatibility =
     requires?.lando === undefined
@@ -234,6 +261,7 @@ export const describe = ({ template, questions, landoCompatibility }: Acquired):
 
 interface TemplatePlanInteraction {
   readonly noPrompt: boolean;
+  readonly protectedTerminal?: boolean;
   readonly mode: PromptMode;
   readonly yes: boolean;
   readonly editorCwd?: string;
@@ -285,8 +313,240 @@ const occupiedPolicy = (intent: PublicationIntent, dryRun: boolean): OccupiedDes
   }
 };
 
+const planProtectedFixture = Effect.fnUntraced(function* (acquired: Acquired, input: TemplatePlanInput) {
+  const { template, cwd } = acquired;
+  const fixtureScope = protectedFixture();
+  const approved = fixtureScope?.root;
+  if (
+    approved === undefined ||
+    acquired.caller !== "native-cli" ||
+    template.kind !== "local" ||
+    template.parent !== undefined ||
+    template.children.size !== 0 ||
+    input.destination === undefined ||
+    input.picked ||
+    input.exportCheckpoint !== undefined ||
+    input.approval.yes ||
+    input.approval.trust ||
+    input.approval.approve !== undefined ||
+    Object.keys(input.answers).length !== 0 ||
+    process.platform !== "linux" ||
+    process.arch !== "x64"
+  )
+    return yield* protectedRefusal();
+  const { source } = template;
+  const [question] = source.questions;
+  const [rule] = source.rules;
+  const [merge] = source.merges;
+  if (
+    source.target !== "new" ||
+    source.lando !== undefined ||
+    source.requires !== undefined ||
+    source.detect !== undefined ||
+    (source.conflicts?.length ?? 0) !== 0 ||
+    (source.checks?.length ?? 0) !== 0 ||
+    Object.keys(source.values).length !== 0 ||
+    source.steps.length !== 1 ||
+    source.merges.length > 1 ||
+    !source.steps.every(
+      (step) =>
+        "files" in step &&
+        step.files.directory === "files" &&
+        Object.keys(step.files).length === 1 &&
+        !step.when,
+    ) ||
+    source.questions.length !== 1 ||
+    question?.type !== "secret" ||
+    (merge === undefined
+      ? source.rules.length !== 1 ||
+        rule?.secret !== true ||
+        Object.keys(rule).some((key) => key !== "match" && key !== "secret")
+      : source.rules.length !== 0)
+  )
+    return yield* protectedRefusal();
+
+  const paths = yield* inventory(template.root, "files", false);
+  const [path] = paths;
+  if (
+    paths.length !== 1 ||
+    path === undefined ||
+    (merge === undefined
+      ? path !== rule?.match || !/^[a-zA-Z0-9][a-zA-Z0-9_-]*\.private\.tmpl$/u.test(path)
+      : !/^[a-zA-Z0-9][a-zA-Z0-9_-]*\.private$/u.test(path))
+  )
+    return yield* protectedRefusal();
+  const leaf = merge === undefined ? path.slice(0, -".tmpl".length) : path;
+  const reference = `{{ answers.${question.name} }}`;
+  if (
+    merge !== undefined &&
+    (merge.secret !== true ||
+      merge.path !== leaf ||
+      merge.format !== "text" ||
+      merge.block !== reference ||
+      source.assignments[0] !== 0)
+  )
+    return yield* protectedRefusal();
+  const { target } = yield* resolveDestination(cwd, input.destination, {
+    fallback: source.id,
+    picking: false,
+    policy: "strict",
+    onOccupied: "refuse",
+  });
+  const { root: destination, identity } = target;
+  if (fixtureScope === undefined || destination !== approved) return yield* protectedRefusal();
+  const { device, inode } = fixtureScope;
+  const missing = fixtureScope.missing === true;
+  if (
+    missing
+      ? target.occupancy !== "missing" ||
+        target.anchor.path !== dirname(destination) ||
+        BigInt(target.anchor.dev) !== device ||
+        BigInt(target.anchor.ino) !== inode
+      : target.occupancy !== "empty" || identity?.dev !== device || identity?.ino !== inode
+  )
+    return yield* protectedRefusal();
+  const runner = yield* Effect.serviceOption(ProcessRunner);
+  if (Option.isNone(runner)) return yield* protectedRefusal();
+  const git = probeGit(runner.value, dirname(destination));
+  const verifyPolicy = Effect.gen(function* () {
+    const repo = (yield* git(["rev-parse", "--show-toplevel"]))?.trim();
+    if (!repo || repo === destination) return yield* protectedRefusal();
+    const output = join(destination, leaf);
+    const listed = yield* git(["--literal-pathspecs", "ls-files", "-z", "--cached", "--", output]);
+    const ignored = yield* git(["check-ignore", "-z", "--stdin"], `${output}\0`);
+    if (listed !== "" || ignored !== `${output}\0`) return yield* protectedRefusal();
+  });
+  yield* verifyPolicy;
+  const action = merge === undefined ? "render" : "merge";
+  const common = {
+    template: {
+      id: source.id,
+      version: source.version,
+      title: source.title,
+      description: source.description,
+    },
+    source: { kind: "local" as const },
+    mode: "new" as const,
+    destination,
+    instance: basename(destination),
+    answers: {},
+    files: [
+      {
+        path: leaf,
+        action,
+        mode: "0600",
+        replaced: false,
+        secret: true as const,
+      },
+    ] satisfies TemplatePlanResult["files"],
+    messages: [],
+  };
+  const planned: TemplatePlanResult = {
+    ...common,
+    status: "planned",
+    steps: [{ id: "files", kind: "files", status: "planned" }],
+    approval: { requirement: "exempt", trustReasons: [], items: [] },
+  };
+  const apply = Effect.gen(function* () {
+    const interaction = yield* InteractionService;
+    if (
+      (input.interaction.noPrompt && !input.interaction.protectedTerminal) ||
+      !process.stdin.isTTY ||
+      !process.stderr.isTTY ||
+      !(yield* interaction.isInteractive)
+    )
+      return yield* protectedRefusal();
+    const pattern = yield* Effect.tryPromise({
+      try: async () => {
+        const content = await readAuxiliaryScaffoldContent({
+          sourceRoot: template.root,
+          file: { src: `files/${path}`, dest: leaf },
+        });
+        return typeof content === "string"
+          ? content
+          : new TextDecoder("utf-8", { fatal: true }).decode(content);
+      },
+      catch: protectedRefusal,
+    });
+    if (merge === undefined && pattern !== reference && pattern !== `${reference}\n`)
+      return yield* protectedRefusal();
+    yield* withTemplateRunJournal(destination, (journal) =>
+      Effect.gen(function* () {
+        yield* verifyDestination(target);
+        yield* verifyPolicy;
+        if ((yield* journal.read) !== null) return yield* protectedRefusal();
+        const inputs = {
+          mode: "new" as const,
+          templateDigest: sha256Hex(JSON.stringify(common.template)),
+          planDigest: sha256Hex(JSON.stringify(common.files)),
+          answerDigest: sha256Hex("protected-no-resume"),
+        };
+        yield* journal.startProtected({ inputs, steps: [{ id: "files" }] });
+        yield* Effect.tryPromise({
+          try: async () => {
+            const root = await open(
+              missing ? dirname(destination) : destination,
+              constants.O_DIRECTORY | constants.O_NOFOLLOW,
+            );
+            try {
+              const observed = await root.stat({ bigint: true });
+              if (observed.dev !== device || observed.ino !== inode) throw protectedRefusal();
+              await checkAnonymousStaging(root.fd);
+            } finally {
+              await root.close();
+            }
+          },
+          catch: protectedRefusal,
+        });
+        const answer = yield* interaction.secret({ message: question.message, mode: "interactive" });
+        const value = Redacted.value(answer);
+        const content =
+          merge === undefined
+            ? value + (pattern.endsWith("\n") ? "\n" : "")
+            : yield* mergeContent({ ...merge, block: value }, pattern, `${source.id}:${common.instance}`);
+        const bytes = new TextEncoder().encode(content);
+        yield* Effect.gen(function* () {
+          yield* verifyDestination(target);
+          yield* verifyPolicy;
+          const rootIdentity = missing
+            ? yield* journal.provisionProtectedRoot({ device, inode }, fixtureScope.checkpoint)
+            : { device, inode };
+          const checkpoint = yield* journal.next({ kind: "resume", inputs });
+          if (checkpoint.kind !== "checkpoint") return yield* protectedRefusal();
+          const captured = yield* journal.captureCheckpoint(checkpoint.observed, []);
+          const step = yield* journal.next({ kind: "resume", inputs, checkpoint: captured.ticket });
+          if (step.kind !== "execute-step") return yield* protectedRefusal();
+          yield* journal.publishProtectedCreate(
+            step.token,
+            leaf,
+            bytes,
+            rootIdentity,
+            verifyPolicy,
+            fixtureScope?.checkpoint,
+          );
+        }).pipe(
+          Effect.ensuring(
+            Effect.sync(() => {
+              bytes.fill(0);
+            }),
+          ),
+        );
+      }),
+    );
+    return {
+      ...common,
+      status: "created" as const,
+      steps: [{ id: "files", kind: "files" as const, status: "completed" as const }],
+      consent: "exempt" as const,
+      started: false as const,
+    };
+  });
+  return { planned, dryRun: input.dryRun, apply };
+});
+
 export const plan = Effect.fn("Template.plan")(function* (acquired: Acquired, input: TemplatePlanInput) {
   const { operation, commandId, caller, cwd, sessionCwd, template } = acquired;
+  if (hasProtectedDeclarations(template)) return yield* planProtectedFixture(acquired, input);
   const mode = "new" as const;
   const { source } = template;
   const { id, title, description, version, target, values } = source;

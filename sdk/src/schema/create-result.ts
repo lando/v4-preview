@@ -161,18 +161,27 @@ export const TemplateDescription = Schema.Union([
 ]).annotate({ description: "A template's questions, steps and approval, without a destination." });
 export type TemplateDescription = typeof TemplateDescription.Type;
 
-const TemplateFileEntry = Schema.Struct({
+const fileEntryFields = {
   path: Schema.String.annotate({ description: "Destination-relative output path." }),
   action: Schema.Literals(["copy", "render", "merge"]).annotate({
     description: "Whether the file is copied, rendered, or merged into an earlier output.",
   }),
-  digest: Schema.String.annotate({ description: "SHA-256 hex digest of the planned bytes." }),
-  byteLength: Schema.Number.annotate({ description: "Size of the planned bytes." }),
   mode: Schema.String.annotate({ description: "Effective file mode as four octal digits, such as 0644." }),
   replaced: Schema.Boolean.annotate({
     description: "Whether it replaced an earlier output of the same run.",
   }),
-}).annotate({ description: "One planned output file." });
+} as const;
+const TemplateFileEntry = Schema.Union([
+  Schema.Struct({
+    ...fileEntryFields,
+    digest: Schema.String.annotate({ description: "SHA-256 hex digest of the planned bytes." }),
+    byteLength: Schema.Number.annotate({ description: "Size of the planned bytes." }),
+  }),
+  Schema.Struct({
+    ...fileEntryFields,
+    secret: Schema.Literal(true),
+  }),
+]).annotate({ description: "One planned output file." });
 
 const stepEntry = <const S extends readonly [string, ...string[]]>(statuses: S) =>
   Schema.Struct({

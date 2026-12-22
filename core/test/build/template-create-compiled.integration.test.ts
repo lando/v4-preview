@@ -3028,3 +3028,456 @@ lando:
   expect(result.exitCode, result.stdout + result.stderr).toBe(0);
   expect(JSON.parse(result.stdout).result.value).toBe(label);
 }, 60_000);
+
+async function inspectProtectedFixture(site: Pick<Awaited<ReturnType<typeof fixture>>, "root" | "env">) {
+  const command = [process.execPath, resolve(import.meta.dir, "fixtures/protected-inspect-run.ts")];
+  const result = await runCaptured(command, site.root, site.env);
+  expect(result.exitCode).toBe(0);
+  return JSON.parse(result.stdout);
+}
+
+test
+  .skipIf(process.platform !== "linux" || process.arch !== "x64" || suppliedBinary !== undefined)
+  .each(["render", "merge"] as const)(
+  "publishes a masked fresh local fixture and previews only its structure (%s)",
+  async (action) => {
+    const projections = [];
+    const applied = [];
+    const fixtureCli = [process.execPath, resolve(import.meta.dir, "fixtures/protected-create-cli.ts")];
+    for (const marker of ["inert-short", "inert-considerably-longer-fixture"]) {
+      await using site = await fixture();
+      if (action === "merge" && marker === "inert-short") {
+        const ordinary = await runCaptured([...cli, "inspect-held-run"], site.root, site.env);
+        expect(ordinary.exitCode).not.toBe(0);
+        expect(await inspectProtectedFixture(site)).toEqual({ status: "unknown" });
+        await expect(lstat(site.destination)).rejects.toMatchObject({ code: "ENOENT" });
+        await expect(lstat(site.dataRoot)).rejects.toMatchObject({ code: "ENOENT" });
+      }
+      await mkdir(site.destination);
+      if (action === "merge" && marker === "inert-short") {
+        expect(await inspectProtectedFixture(site)).toEqual({ status: "unknown" });
+        expect(await readdir(site.destination)).toEqual([]);
+        await expect(lstat(site.dataRoot)).rejects.toMatchObject({ code: "ENOENT" });
+      }
+      const questions = `questions:
+  - name: token
+    type: secret
+    message: Enter fixture value
+`;
+      const merge = `merges:
+  - path: token.private
+    format: text
+    block: "{{ answers.token }}"
+    secret: true
+`;
+      if (action === "merge") {
+        await site.file("token.private", "fixture header\n");
+        await site.manifest(questions + merge);
+      } else {
+        await site.file("token.private.tmpl", "{{ answers.token }}\n");
+        await site.manifest(
+          questions +
+            `rules:
+  - match: token.private.tmpl
+    secret: true
+`,
+        );
+      }
+      const expected =
+        action === "merge"
+          ? `fixture header\n# >>> lando:starter:site-news >>>\n${marker}\n# <<< lando:starter:site-news <<<\n`
+          : `${marker}\n`;
+      const git = Bun.spawnSync(["git", "init", "--quiet", "--template="], {
+        cwd: site.root,
+        env: {
+          PATH: process.env.PATH,
+          HOME: site.root,
+          GIT_CONFIG_NOSYSTEM: "1",
+          GIT_CONFIG_GLOBAL: "/dev/null",
+        },
+      });
+      expect(git.exitCode).toBe(0);
+      await writeFile(join(site.root, ".gitignore"), "/site-news/token.private\n");
+      const env = site.env;
+      const formerActivationEnv = {
+        ...env,
+        NODE_ENV: "test",
+        LANDO_INTERNAL_PROTECTED_CREATE_FIXTURE_ROOT: site.destination,
+      };
+      const args = ["create", "./starter", "site-news"];
+      const ordinary = await runCaptured(
+        [...cli, ...args, "--interactive", "--format=json"],
+        site.root,
+        formerActivationEnv,
+      );
+      expect(JSON.parse(ordinary.stdout).ok).toBe(false);
+      expect(ordinary.stdout + ordinary.stderr).not.toContain("Enter fixture value");
+      expect(await readdir(site.destination)).toEqual([]);
+      if (action === "merge") {
+        await site.manifest(merge.replace("{{ answers.token }}", "inert marked block"));
+        const markedOnly = await runCaptured([...cli, ...args, "--format=json"], site.root, env);
+        expect(JSON.parse(markedOnly.stdout).error._tag).toBe("TemplatePolicyError");
+        expect(await readdir(site.destination)).toEqual([]);
+        await site.manifest(questions + merge);
+      }
+      for (const denied of [
+        [...args, "--answer", "token=inert-argv-sentinel"],
+        [...args, "--answers", "not-read.yml"],
+        [...args, "--no-interactive"],
+      ]) {
+        const refusal = await runCaptured([...fixtureCli, ...denied, "--format=json"], site.root, env);
+        expect(JSON.parse(refusal.stdout).ok).toBe(false);
+        expect(refusal.stdout + refusal.stderr).not.toContain("inert-argv-sentinel");
+        expect(await readdir(site.destination)).toEqual([]);
+      }
+      await writeFile(join(site.root, ".gitignore"), "/site-news/*\n!/site-news/token.private\n");
+      const negated = await runCaptured(
+        [...fixtureCli, ...args, "--dry-run", "--format=json"],
+        site.root,
+        env,
+      );
+      expect(JSON.parse(negated.stdout).ok).toBe(false);
+      expect(await readdir(site.destination)).toEqual([]);
+      await writeFile(join(site.root, ".gitignore"), "/site-news/token.private\n");
+      if (action === "merge") {
+        for (const unsupported of [
+          merge.replace("path: token.private", "path: other.private"),
+          merge.replace(
+            'format: text\n    block: "{{ answers.token }}"',
+            'format: json\n    set: { key: "{{ answers.token }}" }',
+          ),
+        ]) {
+          await site.manifest(questions + unsupported);
+          const refused = await runCaptured(
+            [...fixtureCli, ...args, "--dry-run", "--format=json"],
+            site.root,
+            env,
+          );
+          expect(JSON.parse(refused.stdout).ok).toBe(false);
+          expect(await readdir(site.destination)).toEqual([]);
+        }
+        await site.manifest(questions + merge);
+      }
+      const occupant = join(site.destination, "token.private");
+      await writeFile(occupant, "inert unrelated occupant", { mode: 0o640 });
+      const before = await lstat(occupant);
+      const occupied = await runCaptured([...fixtureCli, ...args, "--format=json"], site.root, env);
+      expect(JSON.parse(occupied.stdout).ok).toBe(false);
+      expect(await lstat(occupant)).toMatchObject({ ino: before.ino, mode: before.mode });
+      expect(await readFile(occupant, "utf8")).toBe("inert unrelated occupant");
+      await rm(occupant);
+      const desc = await runCaptured([...fixtureCli, ...args, "--describe", "--format=json"], site.root, env);
+      expect(JSON.parse(desc.stdout).ok, desc.stdout + desc.stderr).toBe(true);
+      expect(JSON.parse(desc.stdout).result.questions).toEqual([
+        { name: "token", address: "token", type: "secret", message: "Enter fixture value" },
+      ]);
+      const preview = await runCaptured(
+        [...fixtureCli, ...args, "--dry-run", "--format=json"],
+        site.root,
+        env,
+      );
+      expect(preview.exitCode, preview.stdout + preview.stderr).toBe(0);
+      expect(JSON.parse(preview.stdout).result.files).toEqual([
+        { path: "token.private", action, secret: true, mode: "0600", replaced: false },
+      ]);
+      expect(preview.stdout + preview.stderr).not.toContain("Enter fixture value");
+      expect(await readdir(site.destination)).toEqual([]);
+
+      if (marker === "inert-considerably-longer-fixture") {
+        await rm(site.destination, { recursive: true });
+        const missingPreview = await runCaptured(
+          [...fixtureCli, ...args, "--dry-run", "--format=json"],
+          site.root,
+          env,
+        );
+        expect(JSON.parse(missingPreview.stdout).result.files).toEqual(
+          JSON.parse(preview.stdout).result.files,
+        );
+        await expect(lstat(site.destination)).rejects.toMatchObject({ code: "ENOENT" });
+      }
+      let output = "";
+      const decoder = new TextDecoder();
+      const child = Bun.spawn({
+        cmd: [
+          "bash",
+          "-c",
+          'exec "$@" > result.json',
+          "fixture",
+          ...fixtureCli,
+          ...args,
+          "--interactive",
+          "--format=json",
+        ],
+        cwd: site.root,
+        env: {
+          ...env,
+          TERM: "xterm-256color",
+          LANDO_NO_OPENTUI_PROMPTS: "1",
+          LANDO_TEST_CAPTURE_PROTECTED_EVENTS: "1",
+        },
+        signal: AbortSignal.timeout(20_000),
+        terminal: {
+          data: (_terminal, data) => {
+            output += decoder.decode(data, { stream: true });
+          },
+        },
+      });
+      try {
+        for (
+          let index = 0;
+          index < 400 && child.exitCode === null && !output.includes("Enter fixture value");
+          index++
+        )
+          await Bun.sleep(20);
+        expect(output).toContain("Enter fixture value");
+        child.terminal?.write(`${marker}\r`);
+        expect(await child.exited, Bun.stripANSI(output)).toBe(0);
+        expect(output).not.toContain(marker);
+      } finally {
+        if (child.exitCode === null) child.kill();
+        child.terminal?.close();
+      }
+      const outputPath = join(site.destination, "token.private");
+      expect(await readdir(site.destination)).toEqual(["token.private"]);
+      expect(await readFile(outputPath, "utf8")).toBe(expected);
+      expect((await lstat(outputPath)).mode & 0o777).toBe(0o600);
+      const journalPath = join(
+        site.dataRoot,
+        "template-runs",
+        appIdentityKey("owner", site.destination),
+        "journal.json",
+      );
+      const journal = await readFile(journalPath, "utf8");
+      if (action === "merge") {
+        const original = await lstat(outputPath);
+        expect(await inspectProtectedFixture(site)).toEqual({
+          status: "settled",
+          output: "receipt-matches-observation",
+        });
+        expect(await lstat(outputPath)).toMatchObject({ ino: original.ino, mode: original.mode });
+        expect(await readdir(site.destination)).toEqual(["token.private"]);
+        expect(await readFile(journalPath, "utf8")).toBe(journal);
+      }
+      const machine = await readFile(join(site.root, "result.json"), "utf8");
+      const result = JSON.parse(machine);
+      expect(result.ok, machine).toBe(true);
+      expect(result.result.status).toBe("created");
+      expect(result.result.files).toEqual(JSON.parse(preview.stdout).result.files);
+      const logs = await Promise.all(
+        Array.from(new Bun.Glob("cache/logs/**/*").scanSync({ cwd: site.root, onlyFiles: true })).map(
+          (path) => readFile(join(site.root, path), "utf8"),
+        ),
+      );
+      const events = await readFile(join(site.root, "fixture-events.ndjson"), "utf8");
+      expect(
+        events
+          .trim()
+          .split("\n")
+          .map((line) => JSON.parse(line)).length,
+      ).toBeGreaterThan(0);
+      expect(Array.isArray(result.warnings)).toBe(true);
+      for (const surface of [machine, output, journal, events, ...logs]) {
+        expect(surface).not.toContain(marker);
+        expect(surface).not.toContain(sha256Hex(expected));
+        expect(surface).not.toContain("byteLength");
+      }
+      applied.push({ ...result.result, destination: "<fixture-root>" });
+      projections.push(JSON.parse(preview.stdout).result.files);
+    }
+    expect(projections[0]).toEqual(projections[1]);
+    expect(applied[0]).toEqual(applied[1]);
+  },
+  90_000,
+);
+
+test.skipIf(process.platform !== "linux" || process.arch !== "x64" || suppliedBinary !== undefined).each([
+  ["render", "before-link"],
+  ["render", "after-link"],
+  ["render", "before-root"],
+  ["render", "after-root"],
+  ["render", "destination-appeared"],
+  ["merge", "before-link"],
+  ["merge", "after-link"],
+] as const)(
+  "holds an interrupted protected CLI publication (%s, %s)",
+  async (action, point) => {
+    await using site = await fixture();
+    const appeared = point === "destination-appeared";
+    if (!appeared && !point.endsWith("-root")) await mkdir(site.destination);
+    const questions = `questions:
+  - name: token
+    type: secret
+    message: Enter fixture value
+`;
+    if (action === "merge") {
+      await site.manifest(
+        questions +
+          `merges:
+  - path: token.private
+    format: text
+    block: "{{ answers.token }}"
+    secret: true
+`,
+      );
+      await site.file("token.private", "fixture header\n");
+    } else {
+      await site.manifest(
+        questions +
+          `rules:
+  - match: token.private.tmpl
+    secret: true
+`,
+      );
+      await site.file("token.private.tmpl", "{{ answers.token }}\n");
+    }
+    const git = Bun.spawnSync(["git", "init", "--quiet", "--template="], {
+      cwd: site.root,
+      env: {
+        PATH: process.env.PATH,
+        HOME: site.root,
+        GIT_CONFIG_NOSYSTEM: "1",
+        GIT_CONFIG_GLOBAL: "/dev/null",
+      },
+    });
+    expect(git.exitCode).toBe(0);
+    await writeFile(join(site.root, ".gitignore"), "/site-news/token.private\n");
+    const fixtureCli = [process.execPath, resolve(import.meta.dir, "fixtures/protected-create-cli.ts")];
+    const args = ["create", "./starter", "site-news"];
+    const env = {
+      ...site.env,
+      TERM: "xterm-256color",
+      LANDO_NO_OPENTUI_PROMPTS: "1",
+      ...(action === "merge" ? { LANDO_TEST_CAPTURE_PROTECTED_EVENTS: "1" } : {}),
+    };
+    const marker = "synthetic-interruption-marker";
+    const expected =
+      action === "merge"
+        ? `fixture header\n# >>> lando:starter:site-news >>>\n${marker}\n# <<< lando:starter:site-news <<<\n`
+        : `${marker}\n`;
+    const path = join(site.destination, "token.private");
+    const journalPath = join(
+      site.dataRoot,
+      "template-runs",
+      appIdentityKey("owner", site.destination),
+      "journal.json",
+    );
+    let output = "";
+    const decoder = new TextDecoder();
+    const child = Bun.spawn({
+      cmd: [...fixtureCli, ...args],
+      cwd: site.root,
+      env: { ...env, LANDO_TEST_PROTECTED_INTERRUPT: point },
+      signal: AbortSignal.timeout(25_000),
+      terminal: {
+        data: (_terminal, data) => {
+          output += decoder.decode(data, { stream: true });
+        },
+      },
+    });
+    try {
+      for (let n = 0; n < 400 && child.exitCode === null && !output.includes("Enter fixture value"); n++)
+        await Bun.sleep(20);
+      expect(output).toContain("Enter fixture value");
+      if (appeared) {
+        await mkdir(site.destination);
+        await writeFile(path, "inert unrelated occupant", { mode: 0o640 });
+      }
+      const occupant = appeared ? await lstat(path) : undefined;
+      child.terminal?.write(`${marker}\r`);
+      const exit = await child.exited;
+      if (occupant !== undefined) {
+        expect(exit).toBe(1);
+        expect(await lstat(path)).toMatchObject({ ino: occupant.ino, mode: occupant.mode });
+        expect(await readFile(path, "utf8")).toBe("inert unrelated occupant");
+        const retained = await readFile(journalPath, "utf8");
+        expect(JSON.parse(retained).data).toMatchObject({
+          protectedStart: "files-v1",
+          revision: 0,
+          state: { phase: "planned" },
+        });
+        expect(retained).not.toContain(marker);
+        expect(output).not.toContain(marker);
+        expect(await inspectProtectedFixture(site)).toEqual({ status: "held", output: "unknown" });
+        expect(await readFile(journalPath, "utf8")).toBe(retained);
+        expect(await lstat(path)).toMatchObject({ ino: occupant.ino, mode: occupant.mode });
+        return;
+      }
+      expect(child.signalCode).toBe("SIGKILL");
+    } finally {
+      if (child.exitCode === null && child.signalCode === null) child.kill();
+      child.terminal?.close();
+    }
+    const before = await readFile(journalPath, "utf8");
+    const held = JSON.parse(before).data;
+    expect(held).toMatchObject(
+      point.endsWith("-root")
+        ? { protectedStart: "files-v1", protectedRoot: expect.any(Object), state: { phase: "planned" } }
+        : {
+            protectedStart: "files-v1",
+            state: { phase: "running", protectedCreate: { leaf: "token.private" } },
+          },
+    );
+    expect(held).not.toHaveProperty("protectedCompletion");
+    const visible = point === "after-link";
+    const checkDestination = async () => {
+      if (point === "before-root")
+        await expect(lstat(site.destination)).rejects.toMatchObject({ code: "ENOENT" });
+      else expect(await readdir(site.destination)).toEqual(visible ? ["token.private"] : []);
+    };
+    await checkDestination();
+    const inode = visible ? await lstat(path) : undefined;
+    if (inode !== undefined) {
+      expect(inode.mode & 0o777).toBe(0o600);
+      expect(await readFile(path, "utf8")).toBe(expected);
+    }
+    if (action === "merge") {
+      expect(await inspectProtectedFixture(site)).toEqual({
+        status: "held",
+        output: visible ? "present" : "missing",
+      });
+      expect(await readFile(journalPath, "utf8")).toBe(before);
+      await checkDestination();
+      if (inode !== undefined) expect(await lstat(path)).toMatchObject({ ino: inode.ino, mode: inode.mode });
+    }
+    let retryOutput = "";
+    const retry = Bun.spawn({
+      cmd: [...fixtureCli, ...args],
+      cwd: site.root,
+      env,
+      signal: AbortSignal.timeout(15_000),
+      terminal: {
+        data: (_terminal, data) => {
+          retryOutput += new TextDecoder().decode(data);
+        },
+      },
+    });
+    try {
+      expect(await retry.exited).toBe(1);
+      expect(retryOutput).not.toContain("Enter fixture value");
+    } finally {
+      if (retry.exitCode === null && retry.signalCode === null) retry.kill();
+      retry.terminal?.close();
+    }
+    expect(await readFile(journalPath, "utf8")).toBe(before);
+    const surfaces = [before, output, retryOutput];
+    if (action === "merge") {
+      const events = await readFile(join(site.root, "fixture-events.ndjson"), "utf8");
+      expect(events.trim()).not.toBe("");
+      surfaces.push(events);
+      for (const log of new Bun.Glob("cache/logs/**/*").scanSync({ cwd: site.root, onlyFiles: true }))
+        surfaces.push(await readFile(join(site.root, log), "utf8"));
+    }
+    const digest = sha256Hex(expected);
+    for (const surface of surfaces) {
+      expect(surface).not.toContain(marker);
+      expect(surface).not.toContain(digest);
+      expect(surface).not.toContain("byteLength");
+    }
+    await checkDestination();
+    if (inode !== undefined) {
+      expect(await lstat(path)).toMatchObject({ ino: inode.ino, mode: inode.mode });
+      expect(await readFile(path, "utf8")).toBe(expected);
+    }
+  },
+  45_000,
+);

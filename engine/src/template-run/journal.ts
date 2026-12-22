@@ -1,4 +1,11 @@
+import { constants } from "node:fs";
+import { lstat, open, readdir } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
+import {
+  AnonymousCreateError,
+  publishAnonymousFile,
+  publishProtectedRoot,
+} from "@lando/managed-file/anonymous-create";
 import { isPathWithin } from "@lando/paths";
 import { mapFailures } from "@lando/sdk/command-result";
 import { sha256Hex } from "@lando/sdk/digest";
@@ -6,7 +13,7 @@ import { StateStoreError, TemplateRunStateError } from "@lando/sdk/errors";
 import { AbsolutePath, appIdentityKey } from "@lando/sdk/schema";
 import { FileSystem, PathsService, StateStore, type StateWrite } from "@lando/sdk/services";
 import { resolveStatePath } from "@lando/state-store/paths";
-import { Effect, Result, SynchronizedRef } from "effect";
+import { Effect, Result, Schema, SynchronizedRef } from "effect";
 import {
   HeldAppLockKeys,
   canonicalAppRoot,
@@ -24,6 +31,7 @@ import {
   type Checkpoint,
   type EffectAction,
   type EffectReceipt,
+  type ProtectedCreateIntent,
   type RunInputs,
   type RunRequest,
   type RunStart,
@@ -208,6 +216,71 @@ export const assertNoTemplateRun = Effect.fn("TemplateRun.assertNoRun")(function
     });
 });
 
+async function observeProtectedLeaf(
+  destination: string,
+  intent: ProtectedCreateIntent,
+): Promise<"unknown" | "missing" | "present" | "matches-receipt"> {
+  if (process.platform !== "linux" || process.getuid === undefined) return "unknown";
+  try {
+    const directory = await open(destination, constants.O_DIRECTORY | constants.O_NOFOLLOW);
+    try {
+      const held = await directory.stat({ bigint: true });
+      if (String(held.dev) !== intent.rootDevice || String(held.ino) !== intent.rootInode) return "unknown";
+      const anchor = `/proc/self/fd/${directory.fd}`;
+      const projected = await lstat(`${anchor}/.`, { bigint: true });
+      if (projected.dev !== held.dev || projected.ino !== held.ino) return "unknown";
+      const leaf = await lstat(`${anchor}/${intent.leaf}`, { bigint: true }).catch((error: unknown) => {
+        if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+        throw error;
+      });
+      const current = await lstat(destination, { bigint: true });
+      if (!current.isDirectory() || current.dev !== held.dev || current.ino !== held.ino) return "unknown";
+      if (leaf === undefined) return "missing";
+      return leaf.isFile() &&
+        String(leaf.dev) === intent.device &&
+        String(leaf.ino) === intent.inode &&
+        leaf.uid === BigInt(process.getuid()) &&
+        leaf.nlink === 1n &&
+        (leaf.mode & 0o7777n) === 0o600n
+        ? "matches-receipt"
+        : "present";
+    } finally {
+      await directory.close();
+    }
+  } catch {
+    return "unknown";
+  }
+}
+
+/** Private fixture observation. A matching receipt establishes no retry or cleanup authority. */
+export const inspectProtectedTemplateRun = Effect.fnUntraced(
+  function* (destination: string) {
+    const canonical = AbsolutePath.make(yield* canonicalMissingAppRoot(destination));
+    if (canonical !== destination) return { status: "unknown" } as const;
+    const bucket = yield* openJournal(appIdentityKey("owner", canonical));
+    const read = bucket.get.pipe(mapFailures(journalFailure));
+    const record = yield* read;
+    if (record === null || record.destination !== canonical || record.protectedStart === undefined)
+      return { status: "unknown" } as const;
+    const intent =
+      record.protectedCompletion ??
+      (record.state.phase === "running" ? record.state.protectedCreate : undefined);
+    const observed =
+      intent === undefined ? "unknown" : yield* Effect.promise(() => observeProtectedLeaf(canonical, intent));
+    const current = yield* read;
+    if (current === null || !sameVersion(record, current)) return { status: "unknown" } as const;
+    if (record.protectedCompletion !== undefined)
+      return observed === "matches-receipt"
+        ? ({ status: "settled", output: "receipt-matches-observation" } as const)
+        : ({ status: "unknown" } as const);
+    return {
+      status: "held",
+      output: observed === "matches-receipt" ? "present" : observed,
+    } as const;
+  },
+  Effect.catch(() => Effect.succeed({ status: "unknown" } as const)),
+);
+
 interface ReceiptToken extends RunVersion {
   readonly action: EffectAction["kind"];
 }
@@ -234,6 +307,8 @@ const needsReceipt = (action: Review): action is EffectAction =>
 
 /** A claimed action is scoped to this handle and can be settled once. */
 class LockedTemplateRun {
+  private protectedStartRunId?: string;
+  private protectedRootBound = false;
   private observation:
     | {
         readonly action: "checkpoint";
@@ -303,14 +378,26 @@ class LockedTemplateRun {
   }
 
   start(input: RunStart) {
+    return this.startRun(input);
+  }
+
+  startProtected(input: RunStart) {
+    return this.startRun(input, "files-v1");
+  }
+
+  private startRun(input: RunStart, protectedStart?: "files-v1") {
     return SynchronizedRef.modifyEffect(this.session, (session) =>
       Effect.gen({ self: this }, function* () {
         if (session.kind !== "open")
           return yield* Effect.fail(
             runError(this.destination, "The journal cannot start a run in this session."),
           );
-        const record = newRun(this.destination, crypto.randomUUID(), input);
+        const record = {
+          ...newRun(this.destination, crypto.randomUUID(), input),
+          ...(protectedStart === undefined ? {} : { protectedStart }),
+        };
         yield* this.write(null, { operation: "start", next: record });
+        if (protectedStart !== undefined) this.protectedStartRunId = record.runId;
         return [record, session] as const;
       }),
     );
@@ -341,8 +428,21 @@ class LockedTemplateRun {
           const current = yield* this.read;
           // Locked checkpoint inspection always reports unverified recovery until
           // Lando can establish path ownership. Leave the planner's evidence absent.
+          const protectedRoot = current?.protectedRoot;
+          const protectedStart = current?.protectedStart;
+          const planningRecord =
+            current !== null &&
+            protectedStart !== undefined &&
+            current.runId === this.protectedStartRunId &&
+            (protectedRoot === undefined || this.protectedRootBound) &&
+            current.state.phase === "planned" &&
+            request.kind === "resume"
+              ? (({ protectedRoot: _protectedRoot, protectedStart: _protectedStart, ...record }) => record)(
+                  current,
+                )
+              : current;
           const decision = planNext(
-            current,
+            planningRecord,
             request.kind === "abort"
               ? request
               : {
@@ -375,7 +475,18 @@ class LockedTemplateRun {
               runError(this.destination, "The journal cannot claim an action for a missing run."),
             );
 
-          if (change !== undefined) yield* this.write(current, change);
+          if (change !== undefined)
+            yield* this.write(current, {
+              ...change,
+              next:
+                change.next === null
+                  ? null
+                  : {
+                      ...change.next,
+                      ...(protectedStart === undefined ? {} : { protectedStart }),
+                      ...(protectedRoot === undefined ? {} : { protectedRoot }),
+                    },
+            });
           this.observation = undefined;
           const token: ReceiptToken = Object.freeze({
             runId: record.runId,
@@ -672,6 +783,270 @@ class LockedTemplateRun {
       (claim) => claim.release ?? Effect.void,
     );
   });
+
+  provisionProtectedRoot(
+    expectedParent: { readonly device: bigint; readonly inode: bigint },
+    checkpoint?: (point: "before-root" | "after-root") => void,
+  ) {
+    return Effect.uninterruptible(
+      SynchronizedRef.modifyEffect(this.session, (session) =>
+        Effect.gen({ self: this }, function* () {
+          const current = yield* this.read;
+          if (
+            session.kind !== "open" ||
+            current === null ||
+            current.protectedStart === undefined ||
+            current.runId !== this.protectedStartRunId ||
+            current.revision !== 0 ||
+            current.state.phase !== "planned" ||
+            current.inputs.mode !== "new" ||
+            current.steps.length !== 1 ||
+            current.steps[0]?.id !== "files"
+          )
+            return yield* runError(this.destination, "Protected root creation requires a fresh journal.");
+          const parentPath = dirname(this.destination);
+          const result = yield* Effect.tryPromise({
+            try: async () => {
+              const parent = await open(parentPath, constants.O_DIRECTORY | constants.O_NOFOLLOW);
+              let retained: Awaited<ReturnType<typeof publishProtectedRoot>> | undefined;
+              try {
+                const actual = await parent.stat({ bigint: true });
+                const verifyParent = async () => {
+                  const observed = await lstat(parentPath, { bigint: true });
+                  if (
+                    !observed.isDirectory() ||
+                    observed.dev !== actual.dev ||
+                    observed.ino !== actual.ino ||
+                    actual.dev !== expectedParent.device ||
+                    actual.ino !== expectedParent.inode
+                  )
+                    throw new AnonymousCreateError("admission");
+                };
+                await verifyParent();
+                const identity = await publishProtectedRoot(
+                  parent.fd,
+                  basename(this.destination),
+                  async (stage, root) => {
+                    await Effect.runPromise(
+                      this.write(current, {
+                        operation: "record-protected-root",
+                        next: {
+                          ...current,
+                          revision: 1,
+                          protectedRoot: {
+                            version: 1,
+                            stage,
+                            parentDevice: String(actual.dev),
+                            parentInode: String(actual.ino),
+                            device: String(root.device),
+                            inode: String(root.inode),
+                          },
+                        },
+                      }),
+                    );
+                    await verifyParent();
+                    checkpoint?.("before-root");
+                  },
+                );
+                retained = identity;
+                checkpoint?.("after-root");
+                await verifyParent();
+                const root = await lstat(this.destination, { bigint: true });
+                if (!root.isDirectory() || root.dev !== identity.device || root.ino !== identity.inode)
+                  throw new AnonymousCreateError("visible-unsettled");
+              } catch (error) {
+                await parent.close().catch(() => {});
+                await retained?.directory.close().catch(() => {});
+                throw error;
+              }
+              try {
+                await parent.close();
+              } catch (error) {
+                await retained.directory.close().catch(() => {});
+                throw error;
+              }
+              return retained;
+            },
+            catch: () =>
+              new TemplateRunStateError({
+                destination: this.destination,
+                message: "Protected root creation did not settle.",
+                remediation: "Preserve the destination and journal for inspection.",
+              }),
+          });
+          yield* Effect.addFinalizer(() =>
+            Effect.promise(() => result.directory.close()).pipe(Effect.ignore),
+          );
+          this.protectedRootBound = true;
+          return [{ device: result.device, inode: result.inode }, session] as const;
+        }),
+      ),
+    );
+  }
+
+  recordProtectedCreateIntent(token: ReceiptToken, intent: ProtectedCreateIntent) {
+    return SynchronizedRef.modifyEffect(this.session, (session) =>
+      Effect.gen({ self: this }, function* () {
+        if (session.kind !== "claimed" || session.token !== token || token.action !== "execute-step")
+          return yield* runError(this.destination, "Protected creation requires the live files claim.");
+        const current = yield* this.read;
+        if (current === null || !sameVersion(current, token) || current.state.phase !== "running")
+          return yield* runError(this.destination, "The protected creation claim is stale.");
+        const next = {
+          ...current,
+          revision: current.revision + 1,
+          state: { ...current.state, protectedCreate: intent },
+        };
+        const root = current.protectedRoot;
+        if (
+          current.protectedStart === undefined ||
+          current.runId !== this.protectedStartRunId ||
+          current.state.protectedCreate !== undefined ||
+          (root !== undefined &&
+            (!this.protectedRootBound ||
+              root.device !== intent.rootDevice ||
+              root.inode !== intent.rootInode)) ||
+          !Schema.is(TemplateRunJournal)(next)
+        )
+          return yield* runError(this.destination, "This claim cannot record protected creation.");
+        yield* this.write(current, { operation: "record-protected-create-intent", next });
+        const updated = Object.freeze({ ...token, revision: next.revision });
+        return [updated, { kind: "claimed", token: updated } as const] as const;
+      }),
+    );
+  }
+
+  readonly inspectProtectedCreate = Effect.fnUntraced(function* (this: LockedTemplateRun) {
+    const record = yield* this.read;
+    const intent = record?.state.phase === "running" ? record.state.protectedCreate : undefined;
+    if (intent === undefined) return "unavailable" as const;
+    const output = yield* Effect.promise(() => observeProtectedLeaf(this.destination, intent));
+    if (output === "missing") return "not-visible" as const;
+    return output === "unknown" ? ("unavailable" as const) : ("ambiguous-visible" as const);
+  });
+
+  publishProtectedCreate<R>(
+    token: ReceiptToken,
+    leaf: string,
+    bytes: Uint8Array,
+    expectedRoot: { readonly device: bigint; readonly inode: bigint },
+    verifyPolicy: Effect.Effect<void, unknown, R>,
+    checkpoint?: (point: "before-link" | "after-link") => void,
+  ) {
+    return Effect.uninterruptible(
+      Effect.gen({ self: this }, function* () {
+        const context = yield* Effect.context<R>();
+        const session = yield* SynchronizedRef.get(this.session);
+        if (session.kind !== "claimed" || session.token !== token || token.action !== "execute-step")
+          return yield* runError(this.destination, "Protected creation requires the live files claim.");
+        let updated: ReceiptToken | undefined;
+        yield* Effect.tryPromise({
+          try: async () => {
+            const directory = await open(this.destination, constants.O_DIRECTORY | constants.O_NOFOLLOW);
+            try {
+              const identity = await directory.stat({ bigint: true });
+              if (identity.dev !== expectedRoot.device || identity.ino !== expectedRoot.inode)
+                throw new AnonymousCreateError("admission");
+              const verifyRoot = async () => {
+                const current = await lstat(this.destination, { bigint: true });
+                if (
+                  !current.isDirectory() ||
+                  current.dev !== identity.dev ||
+                  current.ino !== identity.ino ||
+                  (await readdir(this.destination)).length !== 0
+                )
+                  throw new AnonymousCreateError("admission");
+              };
+              await verifyRoot();
+              await Effect.runPromise(verifyPolicy.pipe(Effect.provide(context)));
+              await publishAnonymousFile(
+                directory.fd,
+                leaf,
+                bytes,
+                async ({ device, inode }) => {
+                  updated = await Effect.runPromise(
+                    this.recordProtectedCreateIntent(token, {
+                      version: 1,
+                      leaf,
+                      rootDevice: String(identity.dev),
+                      rootInode: String(identity.ino),
+                      device: String(device),
+                      inode: String(inode),
+                    }),
+                  );
+                  await Effect.runPromise(verifyPolicy.pipe(Effect.provide(context)));
+                  await verifyRoot();
+                  checkpoint?.("before-link");
+                },
+                async ({ device, inode }) => {
+                  checkpoint?.("after-link");
+                  const linked = await lstat(`/proc/self/fd/${directory.fd}/${leaf}`, { bigint: true });
+                  const root = await lstat(this.destination, { bigint: true });
+                  if (
+                    !root.isDirectory() ||
+                    root.dev !== identity.dev ||
+                    root.ino !== identity.ino ||
+                    !linked.isFile() ||
+                    linked.dev !== device ||
+                    linked.ino !== inode ||
+                    linked.nlink !== 1n ||
+                    linked.uid !== BigInt(process.getuid?.() ?? -1) ||
+                    (linked.mode & 0o7777n) !== 0o600n ||
+                    updated === undefined
+                  )
+                    throw new AnonymousCreateError("visible-unsettled");
+                  await Effect.runPromise(this.finishProtectedCreate(updated, leaf, device, inode));
+                },
+              );
+            } finally {
+              await directory.close();
+            }
+          },
+          catch: () =>
+            new TemplateRunStateError({
+              destination: this.destination,
+              message: "Protected publication did not settle.",
+              remediation: "Preserve the destination and journal for inspection.",
+            }),
+        });
+        return yield* this.read;
+      }),
+    );
+  }
+
+  private finishProtectedCreate(token: ReceiptToken, leaf: string, device: bigint, inode: bigint) {
+    return SynchronizedRef.modifyEffect(this.session, (live) =>
+      Effect.gen({ self: this }, function* () {
+        const current = yield* this.read;
+        const intent = current?.state.phase === "running" ? current.state.protectedCreate : undefined;
+        if (
+          live.kind !== "claimed" ||
+          live.token !== token ||
+          current === null ||
+          !sameVersion(current, token) ||
+          intent?.leaf !== leaf ||
+          intent.device !== String(device) ||
+          intent.inode !== String(inode) ||
+          (current.protectedRoot !== undefined &&
+            (!this.protectedRootBound ||
+              current.protectedRoot.device !== intent.rootDevice ||
+              current.protectedRoot.inode !== intent.rootInode))
+        )
+          return yield* runError(
+            this.destination,
+            "The protected publication claim changed before settlement.",
+          );
+        const next = {
+          ...current,
+          revision: current.revision + 1,
+          state: { phase: "completed" as const },
+          protectedCompletion: intent,
+        };
+        yield* this.write(current, { operation: "finish-protected-create", next });
+        return [next, { kind: "open" } as const] as const;
+      }),
+    );
+  }
 
   settle(token: ReceiptToken, receipt: EffectReceipt) {
     return SynchronizedRef.modifyEffect(this.session, (session) =>

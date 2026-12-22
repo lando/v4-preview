@@ -149,6 +149,20 @@ describe("createStdioPromptIO on a terminal", () => {
       Promise.resolve([]),
     );
 
+  test("masks the terminal before secret prompt output and restores it on failure", async () => {
+    const { io, stdin, rawModes } = terminal();
+    const refusal = new Error("inert prompt refusal");
+    await expect(
+      io.withSecretInput?.(async () => {
+        expect(stdin.isRaw).toBe(true);
+        await io.write("Protected fixture: ");
+        throw refusal;
+      }),
+    ).rejects.toThrow(refusal);
+    expect(stdin.isRaw).toBe(false);
+    expect(rawModes).toEqual([true, false]);
+  });
+
   test("a secret answer typed ahead after a text answer reaches the masked question", async () => {
     // Given: both answers arrive in one chunk before either question reads.
     const { io, rawModes } = terminal(["bird\ns3cr3t\r"]);

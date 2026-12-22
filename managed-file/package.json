@@ -20,6 +20,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./service": "./src/service.ts",
+    "./anonymous-create": "./src/anonymous-create.ts",
     "./publish": "./src/publish-index.ts",
     "./batch": "./src/batch.ts",
     "./batch-journal": "./src/batch-journal.ts",

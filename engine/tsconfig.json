@@ -14,6 +14,9 @@
       "path": "../sdk"
     },
     {
+      "path": "../managed-file"
+    },
+    {
       "path": "../paths"
     },
     {

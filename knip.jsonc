@@ -18,7 +18,12 @@
     },
     // The library API and `@lando/core/testing` are contracts for embedding hosts.
     "core": {
-      "entry": ["test/**/*.test.ts"],
+      // This fixture is spawned by path in the protected create PTY tests.
+      "entry": [
+        "test/**/*.test.ts",
+        "test/build/fixtures/protected-create-cli.ts",
+        "test/build/fixtures/protected-inspect-run.ts"
+      ],
       "project": ["bin/**/*.ts", "src/**/*.{ts,tsx}", "test/**/*.{ts,tsx,mdx}"],
       "includeEntryExports": false
     },

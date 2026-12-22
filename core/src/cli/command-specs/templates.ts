@@ -21,6 +21,7 @@ import {
   type TemplatePlanInput,
   acquire,
   describe,
+  hasProtectedDeclarations,
   locate,
   plan,
   templateTargetError,
@@ -218,7 +219,6 @@ const prepareCommand = Effect.fnUntraced(function* (input: unknown, operation: T
   const { flags, tokens } = options;
   const commandId = commandIds[operation];
   if (flags.add === true) return yield* templateTargetError();
-  const inline = yield* inlineTemplateAnswers(flags, commandId);
   const name = yield* projectName(flags);
   const caller =
     Predicate.isObject(input) && "hostIo" in input && input.hostIo === "cli" ? "native-cli" : "embedded";
@@ -250,8 +250,14 @@ const prepareCommand = Effect.fnUntraced(function* (input: unknown, operation: T
   });
   const { cwd } = yield* CliInvocation;
   const describing = operation === "describe" || flags.describe === true;
-  const fromFile = describing ? {} : yield* templateAnswersFile(flags, cwd, commandId);
   const acquired = yield* acquire(located, { cwd, home: homedir(), describing });
+  if (
+    hasProtectedDeclarations(acquired.template) &&
+    (flags.answers !== undefined || flags.answer !== undefined)
+  )
+    return yield* templateUsageError(commandId, "Protected templates do not accept supplied answers.");
+  const inline = yield* inlineTemplateAnswers(flags, commandId);
+  const fromFile = describing ? {} : yield* templateAnswersFile(flags, cwd, commandId);
   const { destination, named } = yield* bindTemplateTokens(acquired.questions.known, tokens, commandId);
   const dryRun = operation === "validate" || flags["dry-run"] === true;
   const approve = stringFlag(flags, "approve");
@@ -269,6 +275,7 @@ const prepareCommand = Effect.fnUntraced(function* (input: unknown, operation: T
     answers: { ...fromFile, ...inline, ...named },
     interaction: {
       noPrompt,
+      protectedTerminal: flags.interactive === true && flags["no-interactive"] !== true,
       mode: noPrompt ? "non-interactive" : flags.interactive === true ? "interactive" : "auto",
       yes: flags.yes === true,
       ...(dryRun || noPrompt || caller !== "native-cli" ? {} : { editorCwd: cwd }),

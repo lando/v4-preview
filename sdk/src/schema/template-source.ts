@@ -26,8 +26,17 @@ const { exists: _, ...validationFields } = PromptValidate.fields;
 
 export const TemplateQuestion = Schema.Struct({
   name: identifier.annotate({ description: "Unique answer name." }),
-  type: Schema.Literals(["text", "select", "multiselect", "confirm", "number", "path", "editor"]).annotate({
-    description: "Supported nonsecret prompt control.",
+  type: Schema.Literals([
+    "text",
+    "select",
+    "multiselect",
+    "confirm",
+    "number",
+    "path",
+    "editor",
+    "secret",
+  ]).annotate({
+    description: "Supported prompt control.",
   }),
   message: text.annotate({ description: "Human-facing question." }),
   default: PromptSpec.fields.default,
@@ -41,6 +50,14 @@ export const TemplateQuestion = Schema.Struct({
   ),
   flag: Schema.optionalKey(identifier.annotate({ description: "Override the per-question flag name." })),
 }).check(
+  Schema.makeFilter(
+    (question) =>
+      question.type !== "secret" ||
+      Object.keys(question).every((key) => ["name", "type", "message", "address"].includes(key))
+        ? undefined
+        : { path: ["type"], issue: "A secret question may declare only name, type and message." },
+    { toJsonSchema: () => ({}) },
+  ),
   Schema.makeFilter(
     ({ choices, choicesFrom }) =>
       choices === undefined || choicesFrom === undefined
@@ -59,6 +76,7 @@ const TemplateCheck = Schema.Struct({
 const mergeFields = {
   path: text.annotate({ description: "Destination-relative merge target." }),
   step: Schema.optionalKey(text.annotate({ description: "ID of the files step that owns this merge." })),
+  secret: Schema.optionalKey(Schema.Literal(true)),
 };
 const TemplateMergeSchema = Schema.Union([
   Schema.Struct({
@@ -220,6 +238,7 @@ export const TemplateSource = Schema.Struct({
         render: Schema.optionalKey(Schema.Union([Schema.Literal(false), text])),
         mode: Schema.optionalKey(fileMode),
         replace: Schema.optionalKey(Schema.Boolean),
+        secret: Schema.optionalKey(Schema.Literal(true)),
         when: Schema.optionalKey(text),
       }),
     ).annotate({ description: "File rendering, permissions, and replacement rules." }),
