@@ -1450,18 +1450,6 @@ export const setupProviderLando = Effect.fn("ProviderLando.setup")(function* (
             });
       const nativeInit = ensureManagedCatatonit({
         runtimeBinDir,
-        download:
-          options.artifactDownload ??
-          (() =>
-            Effect.fail(
-              new ProviderUnavailableError({
-                providerId: "lando",
-                operation: "setup",
-                message: "Native init setup requires the verified artifact downloader.",
-                remediation: "Run `lando setup` through the standard runtime provider registry.",
-              }),
-            )),
-        cacheDir: options.nftCacheDir ?? `${runtimeBinDir}/.init-downloads`,
         arch: arch ?? process.arch,
         ...(options._catatonitPackage === undefined ? {} : { package: options._catatonitPackage }),
       }).pipe(

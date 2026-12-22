@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
 import { serviceContainerName } from "@lando/container-runtime/plan";
+import { acquirePlanImages } from "@lando/container-runtime/testing/live-images";
 import { makeTestStateStore } from "@lando/engine/testing/state-store";
 import { bringDown, bringUp, exec, logs, makePodmanApiClient, pullImage } from "@lando/provider-lando";
 import { type AppPlan, ServiceName } from "@lando/sdk/schema";
@@ -69,21 +70,13 @@ export const defaultLiveAppLifecycle: LiveAppLifecycle = {
       }
     }
   }),
-  bringUp: (plan, api) => {
-    const refs = [
-      ...new Set(
-        Object.values(plan.services).flatMap((service) =>
-          service.artifact?.kind === "ref" ? [service.artifact.ref] : [],
-        ),
-      ),
-    ];
-    return Effect.asVoid(
+  bringUp: (plan, api) =>
+    Effect.asVoid(
       Effect.andThen(
-        Effect.forEach(refs, (ref) => pullImage(api, ref, { policy: "missing" }), { discard: true }),
+        acquirePlanImages(plan, (ref) => pullImage(api, ref, { policy: "missing" })),
         bringUp(plan, { api }),
       ),
-    );
-  },
+    ),
   bringDown: (plan, api, options) =>
     Effect.asVoid(
       // Volume deletion holds the physical-volume lock, which the runtime's StateStore provides.

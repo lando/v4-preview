@@ -96,10 +96,10 @@ export const cleanupDestroyWorkers = Effect.fn("AppOperation.cleanupDestroyWorke
   teardown: TeardownPlan,
   tree: TaskTreeController,
 ) {
-  const target = teardown.target;
-  if (target === undefined) return;
+  const refs = [...new Map(teardown.refs.map((ref) => [`${ref.id}\0${ref.root}`, ref])).values()];
+  if (refs.length === 0) return;
   yield* tree.startTask("host-proxy");
-  yield* cleanupAppWorkers(target.app, "retire");
+  for (const ref of refs) yield* cleanupAppWorkers(ref, "retire");
   yield* tree.completeTask("host-proxy");
 });
 

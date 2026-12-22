@@ -101,7 +101,7 @@ import { resolveTopLevelAliases } from "../../src/cli/spec/command-spec.ts";
 import { CliInvocation, processInvocationDefaults } from "../../src/runtime/invocation-context.ts";
 import { compileCliTo } from "../_support/compiled-cli.ts";
 import { renderedText } from "../_support/rendered-text.ts";
-import { buildRuntimeTarGz, nativeInitBridgeFixture } from "../_support/runtime-bundle.ts";
+import { buildRuntimeTarGz, nativeInitHelperFixture } from "../_support/runtime-bundle.ts";
 import { withEnvVar } from "../_support/temp-cwd.ts";
 import { stubContainerHelperDir } from "../build/fixtures/container-helper-stubs.ts";
 
@@ -3465,11 +3465,13 @@ describe("meta:setup command", () => {
     const stateDir = await mkdtemp(join(tmpdir(), "lando-provider-setup-command-state-"));
     const runtimeRoot = await mkdtemp(join(tmpdir(), "lando-provider-setup-command-runtime-"));
     const runtimeBinDir = join(runtimeRoot, "runtime", "bin");
-    const helper = nativeInitBridgeFixture();
+    const helper = nativeInitHelperFixture();
     const encoder = new TextEncoder();
     const bundleBytes = buildRuntimeTarGz([
       { path: "podman", bytes: encoder.encode("podman") },
       { path: "gvproxy", bytes: encoder.encode("gvproxy") },
+      { path: "catatonit", bytes: helper.elf },
+      { path: "licenses/catatonit/COPYING", bytes: helper.licenseBytes },
     ]);
     const provider = await Effect.runPromise(
       makeRuntimeProvider({

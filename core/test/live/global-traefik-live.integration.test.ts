@@ -1,8 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import { runHealthcheckProbe } from "@lando/container-runtime/healthcheck-probe";
 import { containerHelperTestOptions } from "@lando/container-runtime/testing/exec-supervision";
+import { acquirePlanImages } from "@lando/container-runtime/testing/live-images";
 import { resolveLiveProviderSocket } from "@lando/core/testing";
-import { bringDown, bringUp, exec, makePodmanApiClient } from "@lando/provider-lando";
+import { bringDown, bringUp, exec, makePodmanApiClient, pullImage } from "@lando/provider-lando";
 import { TRAEFIK_DYNAMIC_CONFIG_DIR, TRAEFIK_IMAGE, globalServices } from "@lando/proxy-traefik";
 import {
   AbsolutePath,
@@ -181,9 +182,15 @@ describe("global Traefik routing — live integration", () => {
       await Effect.runPromise(Effect.result(bringDown(shopPlan, { api })));
 
       try {
+        await Effect.runPromise(
+          acquirePlanImages(shopPlan, (ref) => pullImage(api, ref, { policy: "missing" })),
+        );
         const shopApplied = await Effect.runPromise(bringUp(shopPlan, { api, ...helperOptions }));
         expect(shopApplied.changed).toBe(true);
 
+        await Effect.runPromise(
+          acquirePlanImages(traefikPlan, (ref) => pullImage(api, ref, { policy: "missing" })),
+        );
         const traefikApplied = await Effect.runPromise(bringUp(traefikPlan, { api, ...helperOptions }));
         expect(traefikApplied.changed).toBe(true);
 

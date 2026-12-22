@@ -106,6 +106,7 @@
     "./podman/exec-umask": "./src/podman/exec-umask.ts",
     "./podman/crun-exec-oom-score-adj": "./src/podman/crun-exec-oom-score-adj.ts",
     "./testing/exec-supervision": "./test/support/exec-supervision.ts",
+    "./testing/live-images": "./test/support/live-images.ts",
     "./podman/logs": "./src/podman/logs.ts",
     "./podman/machine-ssh-bridge": "./src/podman/machine-ssh-bridge.ts",
     "./podman/managed-invocation": "./src/podman/managed-invocation.ts",
@@ -122,7 +123,8 @@
     "./provider-assembly": "./src/provider-assembly.ts",
     "./container-provider": "./src/container-provider.ts",
     "./project-user-realization": "./src/project-user-realization.ts",
-    "./purge-placement": "./src/purge-placement.ts"
+    "./purge-placement": "./src/purge-placement.ts",
+    "./private-copy-store": "./src/private-copy-store.ts"
   },
   "files": ["./src", "./dist", "!./dist/**/*.tsbuildinfo"],
   "keywords": ["lando", "container-runtime", "provider"],

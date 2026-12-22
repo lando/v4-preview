@@ -10,13 +10,20 @@ import {
 } from "@lando/sdk/schema";
 import { makeAppPlanFixture, makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { Deferred, Effect, Fiber, Stream } from "effect";
-import { dockerLifecycleDialect, libpodLifecycleDialect } from "../src/dialect.ts";
+import {
+  dockerLifecycleDialect,
+  dockerPullDialect,
+  libpodLifecycleDialect,
+  libpodPullDialect,
+} from "../src/dialect.ts";
 import { makeDockerApiClient } from "../src/docker/api-client.ts";
 import { buildContainerRemoveRequest } from "../src/engine-api.ts";
+import { pullImage } from "../src/image-pull.ts";
 import { serviceContainerName } from "../src/plan.ts";
 import { makePodmanApiClient } from "../src/podman/api-client.ts";
 import { bringUp } from "../src/podman/bring-up.ts";
 import { containerHelperTestOptions } from "./support/exec-supervision.ts";
+import { acquirePlanImages } from "./support/live-images.ts";
 
 const socket = process.env.LANDO_TEST_PODMAN_SOCKET;
 const docker = process.env.LANDO_TEST_DOCKER_SOCKET ?? process.env.DOCKER_HOST;
@@ -136,6 +143,13 @@ for (const target of [
               ),
             );
             const fresh = changedCommand(["sh", "-c", "echo prepare-failed; exit 23"]);
+            yield* acquirePlanImages(fresh, (ref) =>
+              pullImage(api, ref, {
+                ctx,
+                dialect: target.kind === "lando" ? libpodPullDialect : dockerPullDialect,
+                policy: "missing",
+              }),
+            );
             const failed = yield* Effect.result(bringUp(fresh, { api, ctx, dialect, ...helper }));
             expect(failed).toMatchObject({
               _tag: "Failure",

@@ -12,11 +12,7 @@ import { ensureRuntime } from "../src/ensure-runtime.ts";
 import { makeRuntimeProvider } from "../src/index.ts";
 import { buildPodmanServiceArgs } from "../src/podman-service-args.ts";
 import { type PodmanMachineRunner, makeSystemPodmanMachineRunner, setupProviderLando } from "../src/setup.ts";
-import {
-  LEGACY_NATIVE_INIT_BRIDGE_VERSION,
-  catatonitFixture,
-  singleFileTarGz,
-} from "./fixtures/catatonit.ts";
+import { catatonitFixture, installCatatonitFixture, tarGz } from "./fixtures/catatonit.ts";
 import { installLinuxRuntimeFixture } from "./support/installed-runtime-fixture.ts";
 
 const withRuntime = async (run: (paths: ReturnType<typeof runtimePaths>) => Promise<void>) => {
@@ -65,11 +61,15 @@ describe("managed native init readiness", () => {
       expect(result._tag).toBe("Failure");
       expect(existsSync(join(paths.configDir, "containers.conf"))).toBe(false);
     }));
-  test("setup re-provisions native init after replacing the published-bundle layout", () =>
+  test("setup reinstalls the helper-bearing bundle after its helper is wiped", () =>
     withRuntime(async (paths) => {
       const fixture = catatonitFixture();
-      const archive = singleFileTarGz(Buffer.from("podman"), "podman");
-      const version = LEGACY_NATIVE_INIT_BRIDGE_VERSION;
+      const archive = tarGz([
+        { path: "podman", bytes: Buffer.from("podman") },
+        { path: "catatonit", bytes: fixture.elf },
+        { path: "licenses/catatonit/COPYING", bytes: fixture.licenseBytes },
+      ]);
+      const version = "0.1.8";
       const provider = await Effect.runPromise(
         makeRuntimeProvider({
           sanitizeAppliedPlan: stripHostProxyRunLando,
@@ -86,7 +86,7 @@ describe("managed native init readiness", () => {
           runtimeBundleDownloader: {
             download: Effect.sync(() => ({ bytes: archive, sha256: sha256Hex(archive), version })),
           },
-          artifactDownload: fixture.download,
+          artifactDownload: () => Effect.die("native init helper ships in the bundle"),
           _catatonitPackage: fixture.pkg,
           podmanService: {
             launch: () => Effect.succeed(4567),
@@ -111,19 +111,15 @@ describe("managed native init readiness", () => {
         }),
       );
       await Effect.runPromise(Effect.scoped(provider.setup({ force: false })));
-      // Simulate published-bundle replace wiping helper while keeping the bridge identity.
+      // Wiping the bundled helper makes the same-version install incomplete,
+      // so the next setup reinstalls the bundle instead of downloading a helper.
       await rm(join(paths.runtimeBinDir, "catatonit"));
-      await writeFile(
-        join(paths.runtimeBinDir, ".runtime-installed-version"),
-        `${LEGACY_NATIVE_INIT_BRIDGE_VERSION}\n`,
-      );
       await Effect.runPromise(Effect.scoped(provider.setup({ force: false })));
       expect(new Uint8Array(await readFile(join(paths.runtimeBinDir, "catatonit")))).toEqual(
         new Uint8Array(fixture.elf),
       );
-      expect(fixture.downloads()).toBe(3);
       expect(await readFile(join(paths.runtimeBinDir, ".runtime-installed-version"), "utf8")).toContain(
-        LEGACY_NATIVE_INIT_BRIDGE_VERSION,
+        version,
       );
     }));
 
@@ -178,7 +174,7 @@ describe("managed native init readiness", () => {
         }));
     }
   }
-  test("repairs helper and config under the lock before reusing a warm owned daemon", () =>
+  test("verifies helper and repairs config under the lock before reusing a warm owned daemon", () =>
     withRuntime(async (paths) => {
       const fixture = catatonitFixture();
       let locked = false;
@@ -188,21 +184,16 @@ describe("managed native init readiness", () => {
       await writeFile(`${paths.pidPath}.launch.json`, JSON.stringify({ pid: 4321, env: spec.env }));
       await mkdir(paths.configDir);
       await writeFile(join(paths.configDir, "containers.conf"), "broken");
-      await installLinuxRuntimeFixture(paths.runtimeBinDir, LEGACY_NATIVE_INIT_BRIDGE_VERSION);
+      await installLinuxRuntimeFixture(paths.runtimeBinDir);
+      await installCatatonitFixture(paths.runtimeBinDir, fixture);
       await Effect.runPromise(
         ensureRuntime({
           ...paths,
           platform: "linux",
           catatonitProvision: {
             runtimeBinDir: paths.runtimeBinDir,
-            cacheDir: paths.root,
             package: fixture.pkg,
             arch: "x64",
-            download: (request) =>
-              Effect.suspend(() => {
-                expect(locked).toBe(true);
-                return fixture.download(request);
-              }),
           },
           podmanApi: {
             info: Effect.succeed({}),
@@ -234,7 +225,6 @@ describe("managed native init readiness", () => {
             ),
         }),
       );
-      expect(fixture.downloads()).toBe(2);
       expect(await readFile(paths.pidPath, "utf8")).toBe("4321");
     }));
 
@@ -246,7 +236,8 @@ describe("managed native init readiness", () => {
         buildPodmanServiceArgs({ ...paths, privateRuntimeDir }).env ?? {};
       await writeFile(paths.pidPath, "4321");
       await writeFile(`${paths.pidPath}.launch.json`, JSON.stringify({ pid: 4321, env: oldEnv }));
-      await installLinuxRuntimeFixture(paths.runtimeBinDir, LEGACY_NATIVE_INIT_BRIDGE_VERSION);
+      await installLinuxRuntimeFixture(paths.runtimeBinDir);
+      await installCatatonitFixture(paths.runtimeBinDir, fixture);
       const sentinel = join(paths.runRoot, "container-state");
       await writeFile(sentinel, "preserve");
       let marker: string | null = null;
@@ -257,10 +248,8 @@ describe("managed native init readiness", () => {
         platform: "linux" as const,
         catatonitProvision: {
           runtimeBinDir: paths.runtimeBinDir,
-          cacheDir: paths.root,
           package: fixture.pkg,
           arch: "x64",
-          download: fixture.download,
         },
         podmanApi: { info: Effect.succeed({}), ping: Effect.void },
         serviceRunner: {
@@ -294,7 +283,6 @@ describe("managed native init readiness", () => {
       expect<string | null>(marker).toBe("boot-current\npid:[1]");
       await Effect.runPromise(ensureRuntime(deps));
       expect(actions).toEqual(["terminate:4321", "launch"]);
-      expect(fixture.downloads()).toBe(2);
     }));
 
   for (const platform of ["darwin", "win32"] as const) {
@@ -329,8 +317,6 @@ describe("managed native init readiness", () => {
               },
               catatonitProvision: {
                 runtimeBinDir: paths.runtimeBinDir,
-                cacheDir: paths.root,
-                download: () => Effect.die("host download"),
               },
             }),
           );

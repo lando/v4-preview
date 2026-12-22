@@ -65,10 +65,10 @@ export const projectEndpoints = Effect.fnUntraced(function* (input: {
   }
   for (const seed of input.services) {
     const { resolution, name, serviceType } = seed;
-    const loaded = yield* loadServiceFeatures(
-      input.pluginRegistry,
-      declaredServiceFeatures(resolution, input.gpgForward),
-    ).pipe(
+    const loaded = yield* loadServiceFeatures(input.pluginRegistry, {
+      ...declaredServiceFeatures(resolution, input.gpgForward),
+      serviceTypeId: serviceType.id,
+    }).pipe(
       mapFailures((error) => servicePlanError({ appRoot: input.appRoot, serviceName: name, cause: error })),
       Effect.result,
     );

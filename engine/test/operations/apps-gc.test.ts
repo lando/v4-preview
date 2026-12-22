@@ -1,7 +1,8 @@
 import { expect, test } from "bun:test";
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
+import { publishPrivateCopy } from "@lando/container-runtime/private-copy-store";
 import { makeLandoPaths } from "@lando/paths";
 import { ProviderUnavailableError } from "@lando/sdk/errors";
 import {
@@ -66,6 +67,13 @@ const fixture = (names: readonly string[] = ["one", "two"], retainData = false, 
   let launches = 0;
   let running = true;
   let imageSweeps = 0;
+  const ownership: Array<{
+    appRoot: AbsolutePath;
+    ownerKey: string;
+    providerId: ProviderId;
+    appIds: AppId[];
+    members: Array<{ kind: "volume" | "container"; nativeName: string; appId: AppId }>;
+  }> = [];
   const provider = {
     ...TestRuntimeProvider,
     id: providerId,
@@ -79,6 +87,20 @@ const fixture = (names: readonly string[] = ["one", "two"], retainData = false, 
       launches++;
       running = true;
     }),
+    cleanupOwnedResources: (root: AbsolutePath, options: { readonly volumes: boolean }) =>
+      Effect.sync(() => {
+        for (let index = ownership.length - 1; index >= 0; index -= 1) {
+          const hint = ownership[index];
+          if (hint === undefined || hint.appRoot !== root) continue;
+          hint.members = options.volumes ? [] : hint.members.filter((member) => member.kind === "volume");
+          if (hint.members.length === 0) ownership.splice(index, 1);
+        }
+        return {
+          servicesRemoved: [],
+          networksRemoved: 0,
+          volumesRemoved: { data: options.volumes ? 1 : 0, cache: 0 },
+        };
+      }),
     bringDown: (target: Parameters<typeof TestRuntimeProvider.bringDown>[0]) =>
       Effect.suspend(() => {
         if (interrupt.has(target.app)) return Effect.interrupt;
@@ -107,10 +129,15 @@ const fixture = (names: readonly string[] = ["one", "two"], retainData = false, 
     appliedState: (root) =>
       Effect.sync(() => {
         const applied = plans.find((plan) => plan.root === root);
-        return applied === undefined
+        if (applied !== undefined) return { kind: "applied" as const, plan: applied };
+        const hints = ownership.filter((hint) => hint.appRoot === root);
+        return hints.length === 0
           ? { kind: "absent" as const }
-          : { kind: "applied" as const, plan: applied };
+          : { kind: "owned" as const, ownership: hints };
       }),
+    listResourceOwnership: () => Effect.sync(() => ownership),
+    resourceOwnership: (_id: ProviderId, root: AbsolutePath) =>
+      Effect.sync(() => ownership.find((hint) => hint.appRoot === root)),
     observeRuntime: Effect.sync((): readonly ProviderRuntimeSnapshot[] => [
       {
         providerId,
@@ -158,6 +185,8 @@ const fixture = (names: readonly string[] = ["one", "two"], retainData = false, 
   );
   return {
     layer,
+    paths,
+    ownership,
     destroyed,
     fail,
     interrupt,
@@ -454,6 +483,20 @@ test("an owner that cannot start does not block another owner's confirmation", a
             running = true;
           })
         : Effect.fail(launchFailure),
+    cleanupOwnedResources: (root: AbsolutePath, options: { readonly volumes: boolean }) =>
+      Effect.sync(() => {
+        for (let index = ownership.length - 1; index >= 0; index -= 1) {
+          const hint = ownership[index];
+          if (hint === undefined || hint.appRoot !== root) continue;
+          hint.members = options.volumes ? [] : hint.members.filter((member) => member.kind === "volume");
+          if (hint.members.length === 0) ownership.splice(index, 1);
+        }
+        return {
+          servicesRemoved: [],
+          networksRemoved: 0,
+          volumesRemoved: { data: options.volumes ? 1 : 0, cache: 0 },
+        };
+      }),
     bringDown: (target: Parameters<typeof TestRuntimeProvider.bringDown>[0]) =>
       Effect.sync(() => {
         plans = plans.filter((plan) => plan.id !== target.app);
@@ -519,4 +562,96 @@ test("an owner that cannot start does not block another owner's confirmation", a
     { root: at("one").root, outcome: "destroyed" },
     { root: at("two").root, outcome: "failed", error: { message: "Runtime cannot start." } },
   ]);
+});
+
+test("prune retires worker state that is a missing root's only record", async () => {
+  const f = fixture([]);
+  const root = at("gone").root;
+  const dir = f.paths.hostProxyRunDir("gone", root);
+  await mkdir(dir, { recursive: true, mode: 0o700 });
+  const record = join(dir, "worker.json");
+  await writeFile(record, JSON.stringify({ appId: "gone", appRoot: root, providerId: "lando" }), {
+    mode: 0o600,
+  });
+  await chmod(record, 0o600);
+  const prepared = await Effect.runPromise(prepareAppsGc({}, { prune: true }).pipe(Effect.provide(f.layer)));
+  expect(prepared.report.candidates).toMatchObject([{ root, workerState: true }]);
+  const result = await Effect.runPromise(prepared.prune.pipe(Effect.provide(f.layer)));
+  expect(result.roots).toMatchObject([{ root, outcome: "destroyed" }]);
+  await expect(stat(dir)).rejects.toMatchObject({ code: "ENOENT" });
+});
+
+test.each([false, true])(
+  "prune keeps a data-identity record with kept data and clears it with volumes: %s",
+  async (volumes) => {
+    const f = fixture([]);
+    const root = at("gone").root;
+    const layer = Layer.merge(f.layer, DiskStateStore.layerAt(f.paths.roots));
+    const { recordAppDataIdentity } = await import("../../src/planner/data-identity.ts");
+    await Effect.runPromise(
+      recordAppDataIdentity({ appRoot: root, ownerKey: appIdentityKey("owner", root) }, "gone").pipe(
+        Effect.provide(layer),
+      ),
+    );
+    const prepared = await Effect.runPromise(
+      prepareAppsGc({ volumes }, { prune: true }).pipe(Effect.provide(layer)),
+    );
+    expect(prepared.report.candidates).toMatchObject([{ root, dataIdentity: true }]);
+    const result = await Effect.runPromise(prepared.prune.pipe(Effect.provide(layer)));
+    if (volumes) {
+      expect(result.roots).toMatchObject([{ root, outcome: "unchanged" }]);
+      const again = await Effect.runPromise(prepareAppsGc().pipe(Effect.provide(layer)));
+      expect(again.report.candidates).toEqual([]);
+    } else {
+      expect(result.roots[0]?.reason).toContain("data-identity record because --volumes was not set");
+      const again = await Effect.runPromise(prepareAppsGc().pipe(Effect.provide(layer)));
+      expect(again.report.candidates).toMatchObject([{ root, dataIdentity: true }]);
+    }
+  },
+);
+
+test.each([false, true])(
+  "prune reports ownership-only roots and keeps volume records with kept data: %s",
+  async (volumes) => {
+    const f = fixture([]);
+    const root = at("gone").root;
+    f.ownership.push({
+      appRoot: root,
+      ownerKey: appIdentityKey("owner", root),
+      providerId,
+      appIds: [AppId.make("gone")],
+      members: [{ kind: "volume", nativeName: "gone-data", appId: AppId.make("gone") }],
+    });
+    const prepared = await Effect.runPromise(
+      prepareAppsGc({ volumes }, { prune: true }).pipe(Effect.provide(f.layer)),
+    );
+    expect(prepared.report.candidates).toMatchObject([
+      { root, ownershipMembers: ["volume:gone-data"], appliedState: false },
+    ]);
+    const result = await Effect.runPromise(prepared.prune.pipe(Effect.provide(f.layer)));
+    if (volumes) {
+      expect(f.ownership).toEqual([]);
+      expect(result.roots).toMatchObject([{ root, outcome: "destroyed" }]);
+    } else {
+      expect(f.ownership).toHaveLength(1);
+      expect(result.roots[0]?.reason).toContain("ownership records for kept volumes (gone-data)");
+    }
+  },
+);
+
+test("prune sweeps unreferenced private file copies; reporting keeps them", async () => {
+  const f = fixture([]);
+  const { source } = await publishPrivateCopy(f.paths.roots.userDataRoot, {
+    contents: "orphaned copy",
+    mode: 0o644,
+  });
+  const old = new Date(Date.now() - 2 * 60 * 60 * 1000);
+  await utimes(dirname(source), old, old);
+  const key = basename(dirname(source));
+  const prepared = await Effect.runPromise(prepareAppsGc({}, { prune: true }).pipe(Effect.provide(f.layer)));
+  expect(prepared.report.privateCopies).toMatchObject({ status: "scanned", copies: [key] });
+  expect(await stat(source)).toBeDefined();
+  const result = await Effect.runPromise(prepared.prune.pipe(Effect.provide(f.layer)));
+  expect(result.privateCopyOutcomes).toEqual([{ entry: key, outcome: "removed" }]);
+  await expect(stat(source)).rejects.toMatchObject({ code: "ENOENT" });
 });

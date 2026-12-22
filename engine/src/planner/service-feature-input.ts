@@ -18,14 +18,19 @@ export const declaredServiceFeatures = (resolution: ServiceTypeResolution, gpgFo
 
 export const loadServiceFeatures = Effect.fnUntraced(function* (
   registry: Context.Service.Shape<typeof PluginRegistry>,
-  input: { readonly baseDefaultIds: readonly string[]; readonly featureRefs: readonly FeatureRef[] },
+  input: {
+    readonly baseDefaultIds: readonly string[];
+    readonly featureRefs: readonly FeatureRef[];
+    readonly serviceTypeId?: string;
+  },
 ) {
+  const loadFeature = (id: string) => registry.loadServiceFeature(id, input.serviceTypeId);
   const configured = input.featureRefs.filter(
     (ref) => !input.baseDefaultIds.includes(ref.id) || ref.config !== undefined,
   );
   const configuredIds = new Set(configured.map((ref) => ref.id));
   const features = yield* Effect.forEach(configured, (ref) =>
-    registry.loadServiceFeature(ref.id).pipe(
+    loadFeature(ref.id).pipe(
       Effect.map(
         (definition): ComposeServiceFeature => ({
           id: ref.id,
@@ -37,7 +42,7 @@ export const loadServiceFeatures = Effect.fnUntraced(function* (
   );
   const defaultFeatures = yield* Effect.forEach(
     input.baseDefaultIds.filter((id) => !configuredIds.has(id)),
-    (id) => registry.loadServiceFeature(id),
+    (id) => loadFeature(id),
   );
   return { features, defaultFeatures };
 });

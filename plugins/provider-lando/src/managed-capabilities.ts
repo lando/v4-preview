@@ -57,7 +57,6 @@ export interface ManagedRuntimeLifecycleDeps {
   readonly runtimeGenerationStore?: RuntimeGenerationStore;
   readonly readinessPolicy?: RetryPolicy;
   readonly artifactDownload?: ArtifactDownload;
-  readonly missingArtifactDownload: ArtifactDownload;
   readonly nftCacheDir?: string;
   readonly _catatonitPackage?: CatatonitPackage;
 }
@@ -105,7 +104,6 @@ export const makeManagedRuntimeEnsure = (deps: ManagedRuntimeLifecycleDeps): Man
     runtimeGenerationStore,
     readinessPolicy,
     artifactDownload,
-    missingArtifactDownload,
     nftCacheDir,
     _catatonitPackage,
   } = deps;
@@ -178,8 +176,6 @@ export const makeManagedRuntimeEnsure = (deps: ManagedRuntimeLifecycleDeps): Man
             ? {
                 catatonitProvision: {
                   runtimeBinDir,
-                  download: artifactDownload ?? missingArtifactDownload,
-                  cacheDir: nftCacheDir ?? `${runtimeBinDir}/.init-downloads`,
                   arch,
                   ...(_catatonitPackage === undefined ? {} : { package: _catatonitPackage }),
                 },

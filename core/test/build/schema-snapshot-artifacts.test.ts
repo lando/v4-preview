@@ -36,7 +36,10 @@ test("bundled plugin fixture lists every in-binary manifest", async () => {
 
 test("command schema index maps each canonical command to a separate draft 2020-12 schema", async () => {
   const paths = await commandPaths();
-  const ids = [...BUILT_IN_COMMAND_IDS, "cli:help"].sort();
+  const bundledPluginCommandIds = BUNDLED_PLUGIN_MODULES.flatMap((plugin) => [
+    ...(plugin.commands?.keys() ?? []),
+  ]);
+  const ids = [...BUILT_IN_COMMAND_IDS, ...bundledPluginCommandIds, "cli:help"].sort();
   expect(Object.keys(paths).sort()).toEqual(ids);
   expect(new Set(Object.values(paths)).size).toBe(ids.length);
   for (const [id, path] of Object.entries(paths)) {

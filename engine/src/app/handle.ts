@@ -105,20 +105,25 @@ export const makeAppHandle = (
           .startApp(options, target, undefined, { beforeStart: lifecycle.closeCurrent })
           .pipe(provide);
       }
-      const scope = yield* lifecycle.stageFresh;
-      return yield* ops
-        .startApp(
-          options,
-          target,
-          { scope },
-          {
-            beforeStart: lifecycle.replaceCurrent(scope),
-          },
-        )
-        .pipe(
-          provide,
-          Effect.onError(() => lifecycle.discardStaged(scope)),
-        );
+      // Fork and attach the discard in one uninterruptible region: an interrupt
+      // landing between them would orphan the staged scope under the handle scope.
+      return yield* Effect.uninterruptibleMask((restore) =>
+        Effect.gen(function* () {
+          const scope = yield* lifecycle.stageFresh;
+          return yield* restore(
+            ops
+              .startApp(
+                options,
+                target,
+                { scope },
+                {
+                  beforeStart: lifecycle.replaceCurrent(scope),
+                },
+              )
+              .pipe(provide),
+          ).pipe(Effect.onError(() => lifecycle.discardStaged(scope)));
+        }),
+      );
     }, lifecycle.serialize),
     // A selected stop leaves the managed scope open: running siblings still hold its workers and sessions.
     stop: (options?: StopAppOptions) =>
@@ -135,19 +140,38 @@ export const makeAppHandle = (
       if (options?.services !== undefined && options.services.length > 0) {
         return yield* ops.restartApp(options, target).pipe(provide);
       }
-      const { managed, discardUnused } = yield* stageReplacement();
-      return yield* ops.restartApp(options, target, managed).pipe(provide, Effect.ensuring(discardUnused));
+      return yield* Effect.uninterruptibleMask((restore) =>
+        Effect.gen(function* () {
+          const { managed, discardUnused } = yield* stageReplacement();
+          return yield* restore(ops.restartApp(options, target, managed).pipe(provide)).pipe(
+            Effect.ensuring(discardUnused),
+          );
+        }),
+      );
     }, lifecycle.serialize),
     rebuild: Effect.fn("App.rebuild")(function* (options?: RebuildAppOptions) {
       if (options?.services !== undefined && options.services.length > 0) {
         // A worker a selected rebuild starts belongs to the handle's current managed scope.
-        const current = yield* lifecycle.current;
-        const scope = current ?? (yield* lifecycle.stageFresh);
-        if (current === undefined) yield* lifecycle.replaceCurrent(scope);
+        // Fork and record in one uninterruptible region so an interrupt between
+        // them cannot orphan the staged scope.
+        const scope = yield* Effect.uninterruptible(
+          Effect.gen(function* () {
+            const current = yield* lifecycle.current;
+            const staged = current ?? (yield* lifecycle.stageFresh);
+            if (current === undefined) yield* lifecycle.replaceCurrent(staged);
+            return staged;
+          }),
+        );
         return yield* ops.rebuildApp(options, target, { scope }).pipe(provide);
       }
-      const { managed, discardUnused } = yield* stageReplacement();
-      return yield* ops.rebuildApp(options, target, managed).pipe(provide, Effect.ensuring(discardUnused));
+      return yield* Effect.uninterruptibleMask((restore) =>
+        Effect.gen(function* () {
+          const { managed, discardUnused } = yield* stageReplacement();
+          return yield* restore(ops.rebuildApp(options, target, managed).pipe(provide)).pipe(
+            Effect.ensuring(discardUnused),
+          );
+        }),
+      );
     }, lifecycle.serialize),
     destroy: (options?: DestroyAppOptions) =>
       lifecycle.serialize(ops.destroyApp(options, target, lifecycle.closeCurrent).pipe(provide)),
@@ -214,11 +238,17 @@ export const makeAppHandle = (
         const current = yield* lifecycle.current;
         if (current !== undefined)
           return yield* ops.resetAppStorage(options, target, { scope: current }).pipe(provide);
-        const scope = yield* lifecycle.stageFresh;
-        const beforeStart = yield* Effect.cached(lifecycle.replaceCurrent(scope));
-        return yield* ops
-          .resetAppStorage(options, target, { scope, resume: { scope, beforeStart } }, { beforeStart })
-          .pipe(provide, Effect.ensuring(lifecycle.discardStaged(scope)));
+        return yield* Effect.uninterruptibleMask((restore) =>
+          Effect.gen(function* () {
+            const scope = yield* lifecycle.stageFresh;
+            const beforeStart = yield* Effect.cached(lifecycle.replaceCurrent(scope));
+            return yield* restore(
+              ops
+                .resetAppStorage(options, target, { scope, resume: { scope, beforeStart } }, { beforeStart })
+                .pipe(provide),
+            ).pipe(Effect.ensuring(lifecycle.discardStaged(scope)));
+          }),
+        );
       }, lifecycle.serialize),
     },
     config: {

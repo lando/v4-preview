@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { podmanVolumeCreationLabels } from "@lando/container-runtime/podman/bring-up";
 import { containerHelperTestOptions } from "@lando/container-runtime/testing/exec-supervision";
+import { acquirePlanImages } from "@lando/container-runtime/testing/live-images";
 import * as PluginRegistryLayer from "@lando/engine/plugins/registry";
 import * as BunFileSystem from "@lando/engine/services/file-system";
 import { loadLandofileFile } from "@lando/engine/services/landofile-live";
@@ -17,6 +18,7 @@ import {
   introspectProviderCapabilities,
   makePodmanApiClient,
   providerLandoCapabilitiesForPlatform,
+  pullImage,
 } from "@lando/provider-lando";
 import { CapabilityError } from "@lando/sdk/errors";
 import {
@@ -283,6 +285,7 @@ const runFixture = async (fixture: FixtureCase): Promise<void> => {
       }
     }
     const helperOptions = await Effect.runPromise(containerHelperTestOptions(api));
+    await Effect.runPromise(acquirePlanImages(plan, (ref) => pullImage(api, ref, { policy: "missing" })));
     await Effect.runPromise(bringUp(plan, { api, ...helperOptions }));
 
     const containerName = landoServiceContainerName(plan.slug, fixture.service);

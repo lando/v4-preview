@@ -99,7 +99,7 @@ If you are looking for a public surface or policy:
 | Runtime-owned helper creation mount, logical/applied-plan exclusion, non-root cache permissions, and file-log delivery | 05 + 06 + 12 | §5.5 + §6.2.1 + §6.4 + §6.14.3 + §12.1 |
 | Environment values and executable-plan eligibility | 05 + 07 | §5.5.2 + §7.3.1 |
 | Provider extensions and error family, including `AppliedStateVersionError`, `ServiceStartError.publishRefusal`, and `mapStreamCause` | 05 | §5.6 + §5.7 |
-| Bundled providers (managed init helper ownership, `0.1.7` bridge, existing-runtime rescue) and multi-provider non-goal | 05 | §5.8 + §5.9 |
+| Bundled providers (managed init helper ownership, retired `0.1.7` bridge, existing-runtime rescue) and multi-provider non-goal | 05 | §5.8 + §5.9 |
 | Service bases and common service schema, including `extraArgs` | 06 | §6.1 + §6.2 |
 | Native container init: one authored `init` key, canonical `ServicePlan.init`, base default, opt-out, `serviceInit` capability, signal guarantees, and command supervision eligibility (including derived workers) | 06 | §6.2.1 |
 | Scheduled jobs: per-service `schedule`, schedule text and cadence, clock changes, per-job overlap, the helper scheduler (`schedule-serve`) and manual-run client (`schedule-run`) contracts, the state directory and run record with output tails, timezone and built-in zone data, identity, sidecar grouping and naming, and the `schedule:list` (bound copy-out, host-side tail redaction) / `schedule:run` commands | 01 + 05 + 06 + 08 + 11 + 15 | §1.4 + §5.3 + §6.2.2 + §8.2.8 + §10.14 + §17.3 |

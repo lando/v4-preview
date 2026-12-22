@@ -12,10 +12,11 @@ import {
   fixtureHelperProfileStubBind,
   resolveBuiltContainerHelperForTest,
 } from "@lando/container-runtime/testing/exec-supervision";
+import { acquirePlanImages } from "@lando/container-runtime/testing/live-images";
 import { stripHostProxyRunLando } from "@lando/engine/subsystems/host-proxy/transport-feature";
 import { resolveLiveProviderSocket } from "@lando/engine/testing/live-provider-socket";
 import { makeTestStateStore } from "@lando/engine/testing/state-store";
-import { makePodmanApiClient } from "@lando/provider-lando";
+import { makePodmanApiClient, pullImage } from "@lando/provider-lando";
 import type { ServiceStartError } from "@lando/sdk/errors";
 import {
   AbsolutePath,
@@ -920,6 +921,7 @@ describe("provider-lando bringUp", () => {
       }
       try {
         const helper = await Effect.runPromise(containerHelperTestOptions(api));
+        await Effect.runPromise(acquirePlanImages(plan, (ref) => pullImage(api, ref, { policy: "missing" })));
         const result = await Effect.runPromise(bringUp(plan, { api, ...helper }));
         expect(result.changed).toBe(true);
 

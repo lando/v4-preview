@@ -279,6 +279,11 @@ export const executeLockedTeardown = Effect.fnUntraced(function* (plan: Teardown
           DestroyAppError,
           Effect.Services<ReturnType<typeof cleanupDestroyHostState>> | RuntimeProviderRegistry
         >([remove, cleanupDestroyHostState(plan, tree)]);
+      } else if (plan.refs.length > 0) {
+        // Recorded host state with no provider holdings (worker state, snapshots):
+        // retiring the workers is still destroy's job.
+        yield* cleanupDestroyWorkers(plan, tree);
+        changed = true;
       }
       if (fileSync !== undefined && !targetRetired) yield* fileSync.complete;
       if (plan.missingStart !== undefined) {

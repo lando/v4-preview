@@ -1,5 +1,5 @@
 import type { Stats } from "node:fs";
-import { chmod, mkdir, open, readFile, rename, rm, stat } from "node:fs/promises";
+import { chmod, mkdir, open, readFile, rename, rm, stat, utimes } from "node:fs/promises";
 import { join } from "node:path";
 import { sha256Hex } from "@lando/sdk/digest";
 import { ContainerPlanError } from "./container-plan-error.ts";
@@ -20,6 +20,7 @@ export interface PrivateCopyFs {
     path: string,
     options: { readonly recursive: boolean; readonly force: boolean },
   ) => Promise<void>;
+  readonly utimes: (path: string, time: Date) => Promise<void>;
 }
 
 export const nodePrivateCopyFs: PrivateCopyFs = {
@@ -38,6 +39,7 @@ export const nodePrivateCopyFs: PrivateCopyFs = {
   chmod,
   rename,
   rm,
+  utimes: (path, time) => utimes(path, time, time),
 };
 
 const errorCode = (cause: unknown): unknown =>
@@ -152,10 +154,32 @@ const publishDirectory = async (
   }
 };
 
+/** Directory under a user-data root holding every published private copy. */
+export const privateCopyDirectory = (root: string): string => join(root, "file-mode-mounts");
+
+/** The content-addressed key naming one copy: `<sha256>-<octal mode>`. */
+export const privateCopyKey = (digest: string, mode: number): string => `${digest}-${mode.toString(8)}`;
+
+/** Whether a name is a staging entry this store creates beside or inside a copy. */
+export const isPrivateCopyStagingName = (name: string): boolean =>
+  /^\.[a-f0-9]{64}-[0-7]+\.[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u.test(name);
+
+/** Parse a copy key, or undefined when the name is not one this store published. */
+export const parsePrivateCopyKey = (
+  name: string,
+): { readonly digest: string; readonly mode: number } | undefined => {
+  const match = /^([a-f0-9]{64})-([0-7]+)$/u.exec(name);
+  return match?.[1] === undefined || match[2] === undefined
+    ? undefined
+    : { digest: match[1], mode: Number.parseInt(match[2], 8) };
+};
+
 /**
  * Publish `contents` as `<root>/file-mode-mounts/<digest>-<mode>/<digest>-<mode>`.
  * The path is a pure function of content and mode, shared by every app and
- * process, and once published it never disappears.
+ * process. Publication stamps the copy directory's mtime, so a garbage sweep
+ * can tell a copy a start just claimed from one nothing has needed in a while;
+ * the stamp is best-effort and never fails a start.
  */
 export const publishPrivateCopy = async (
   root: string,
@@ -163,19 +187,34 @@ export const publishPrivateCopy = async (
   fs: PrivateCopyFs = nodePrivateCopyFs,
 ) => {
   const digest = sha256Hex(wanted.contents);
-  const directory = join(root, "file-mode-mounts");
+  const directory = privateCopyDirectory(root);
   await fs.mkdir(directory, { recursive: true, mode: 0o700 });
   await fs.chmod(directory, 0o700);
-  const key = `${digest}-${wanted.mode.toString(8)}`;
+  const key = privateCopyKey(digest, wanted.mode);
   const published = join(directory, key);
   const source = join(published, key);
   const paths = { directory, published, source, key };
+  const stamp = async () => {
+    try {
+      await fs.utimes(published, new Date());
+    } catch {
+      // A filesystem that cannot stamp still publishes; the sweep's other
+      // reference checks keep an applied copy either way.
+    }
+  };
+  // Stamp before inspecting or repairing: a sweep must see this claim from
+  // the moment publication starts, not only once it finishes.
+  await stamp();
   const first = await inspectCopy(fs, paths, digest);
-  if (first.kind === "missing" && (await publishDirectory(fs, paths, wanted))) return { source, digest };
+  if (first.kind === "missing" && (await publishDirectory(fs, paths, wanted))) {
+    await stamp();
+    return { source, digest };
+  }
   const found = first.kind === "missing" ? await inspectCopy(fs, paths, digest) : first;
   if (found.kind === "missing")
     throw new ContainerPlanError("A private file copy vanished during publication.", { path: published });
   if (!found.digestMatches || found.bits !== permissionBits(wanted.mode))
     await repairCopy(fs, paths, found, wanted);
+  await stamp();
   return { source, digest };
 };

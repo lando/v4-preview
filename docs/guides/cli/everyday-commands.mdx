@@ -244,7 +244,12 @@ root, marks which categories are kept or deleted, and includes the completed
 start-journal sweep. Before the prompt, Lando starts any idle runtime that holds
 reported resources, so the prompt lists its containers and volumes; reporting
 without `--prune` never starts a runtime. Snapshots are not inventoried in this
-preview. Lando revalidates roots and ownership before
+preview. A root is also reported when the only state it leaves is a provider
+ownership inventory, host-proxy or agent worker state, or its data-identity
+record. Ownership records for volumes you keep and the data-identity record
+stay until you prune with `--volumes`; worker state is retired with the root.
+Records Lando cannot read, and older records that name no app folder, are
+reported and kept rather than guessed at. Lando revalidates roots and ownership before
 deleting anything; changed evidence is retained for another review.
 If the report says Lando cannot remove a provider's file-sync copies of a deleted
 app yet, run `lando apps:gc --prune` without `--volumes`. It removes everything
@@ -325,6 +330,17 @@ non-interactive run passes `--approve <token>` from the report. A token that
 matches no row appears in `unmatchedApprovals` and makes the command exit
 nonzero. `lando doctor` reports the same reclaimable private runtime storage as
 `reclaimable-runtime-storage` without starting the runtime.
+
+File-mode bind mounts and inline files bind an immutable, content-addressed
+private copy of the file. `lando apps:gc` reports the copies no applied plan
+or observed container references, plus stale staging entries left by an
+interrupted publication, under `result.privateCopies`. A general
+`apps:gc --prune` removes the reported entries in the same confirmation;
+`--approve` alone and provider-scoped runs leave them untouched. Copies
+published in the last hour are kept, because a start claims its copy before
+its plan is applied, and when Lando cannot read an applied-state inventory or
+a file-mode bind source, no copies are offered at all. Unknown entries in the
+copy store are reported and kept.
 
 ```sh
 lando apps:gc

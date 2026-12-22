@@ -6,6 +6,7 @@ import { type HostPlatform, type ProviderCapabilities, hostPlatformFamily } from
 import type { RuntimeProviderShape } from "@lando/sdk/services";
 import { Effect, Ref } from "effect";
 import packageJson from "../package.json";
+import type { CatatonitPackage } from "./catatonit-provision.ts";
 import { readRuntimePid } from "./linux-runtime-reaper.ts";
 import { validateManagedSocketPath } from "./managed-runtime-socket-path.ts";
 import { runtimeSchedulesNativeHealth, serviceSchedulesNativeHealth } from "./native-health-runtime.ts";
@@ -55,6 +56,7 @@ export interface ManagedSetupBridgeDeps {
   readonly runtimeBundleDownloader?: RuntimeBundleDownloader;
   readonly artifactDownload?: ArtifactDownload;
   readonly missingArtifactDownload: ArtifactDownload;
+  readonly _catatonitPackage?: CatatonitPackage;
   readonly smokeRetryPolicy?: RetryPolicy;
   readonly eventService?: BringUpOptions["eventService"];
   readonly withLaunchLock: <A, E>(body: Effect.Effect<A, E>) => Effect.Effect<A, E | StateStoreError>;
@@ -102,6 +104,7 @@ export const makeManagedSetupOperations = (
     runtimeBundleDownloader,
     artifactDownload,
     missingArtifactDownload,
+    _catatonitPackage,
     smokeRetryPolicy,
     eventService,
     withLaunchLock,
@@ -257,6 +260,7 @@ export const makeManagedSetupOperations = (
             }
           : { readinessCheck: ensureEffect }),
         ...(eventService === undefined ? {} : { eventService }),
+        ...(_catatonitPackage === undefined ? {} : { _catatonitPackage }),
       });
       yield* Ref.set(versionsRef, {
         ...(result.podmanVersion === undefined ? {} : { runtimeVersion: result.podmanVersion }),

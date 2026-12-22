@@ -59,6 +59,7 @@ const STORE_WIRE_FIXTURES: Readonly<Record<string, unknown>> = {
   },
   "app-data-identity": {
     name: "demo",
+    appRoot: "/tmp/app",
   },
   "credential-convergence-failures": {
     services: ["database"],

@@ -5,7 +5,11 @@ import { ProviderId } from "@lando/sdk/schema";
 import { Effect } from "effect";
 import { builtInMeta } from "../built-in-command-meta";
 import { buildAppsGcDocument, renderPlainAppsGcReport } from "../commands/apps-gc";
-import { formatStorageBytes, runtimeOutcomeIncomplete } from "../commands/apps-gc-rows";
+import {
+  formatStorageBytes,
+  privateCopyIncomplete,
+  runtimeOutcomeIncomplete,
+} from "../commands/apps-gc-rows";
 import {
   APPS_LIST_STATUSES,
   AppsListResultSchema,
@@ -80,6 +84,13 @@ export const appsGcConfirmation = (report: AppsGcReport, options: DestroyAppOpti
       `  ${options.volumes && root.fileSyncCopiesRemovable ? "Delete" : "Keep"} file-sync copies: ${targets.join(", ") || "none recorded"}${root.fileSyncCopiesRemovable ? "" : "; Lando cannot remove this provider's file-sync copies of a deleted app yet. Rerun without --volumes to remove everything else."}`,
       `  ${options.purgeCaches ? "Delete" : "Keep"} cache volumes: ${root.cacheVolumes.join(", ") || "none observed"}`,
       `  Recorded applied state: ${root.appliedState ? "yes" : "no"}; unfinished journals: ${root.journals.length}`,
+      ...((root.ownershipMembers?.length ?? 0) === 0
+        ? []
+        : [`  Ownership records: ${(root.ownershipMembers ?? []).join(", ")}`]),
+      ...(root.workerState === true ? ["  Worker state: host-proxy or agent worker records"] : []),
+      ...(root.dataIdentity === true
+        ? [`  Data-identity record: ${options.volumes ? "delete" : "keep with data volumes"}`]
+        : []),
       ...(root.runtimeObserved ? [] : ["  Runtime not observed; live holdings are unknown."]),
     ].join("\n");
   });
@@ -93,11 +104,25 @@ export const appsGcConfirmation = (report: AppsGcReport, options: DestroyAppOpti
           `Also removes ${report.orphanedDataRoots.reduce((total, row) => total + row.containers.length, 0)} container(s) and ${report.orphanedDataRoots.reduce((total, row) => total + row.networks.length, 0)} network(s) left by Lando data roots that no longer exist (${report.orphanedDataRoots.map((row) => row.dataRoot).join(", ")}), with those containers' anonymous volumes. Named volumes are kept. Lando cannot tell a deleted data root from one on an unmounted disk or one that belongs to another WSL distro, container, or machine sharing this engine.`,
         ]),
     ...runtimeStorageConfirmationLines(report),
+    ...(report.privateCopies === undefined
+      ? []
+      : report.privateCopies.status === "failed"
+        ? [report.privateCopies.message ?? "Private file copies could not be inventoried and are kept."]
+        : report.privateCopies.copies.length + report.privateCopies.staging.length === 0
+          ? []
+          : [
+              `Also removes ${report.privateCopies.copies.length} unreferenced private file ${report.privateCopies.copies.length === 1 ? "copy" : "copies"} and ${report.privateCopies.staging.length} stale staging ${report.privateCopies.staging.length === 1 ? "entry" : "entries"}${report.privateCopies.totalBytes === undefined ? "" : ` (${formatStorageBytes(report.privateCopies.totalBytes)})`}; copies an applied plan or observed container references, and copies published in the last hour, are kept.`,
+            ]),
     `Snapshots are not inventoried here; ${options.purgeSnapshots ? "delete candidate roots' snapshots" : "keep snapshots"}.`,
     ...report.scans
       .filter((scan) => !scan.complete && (scan.recordedState || scan.errorTag !== undefined))
       .map((scan) => `${scan.providerId}: ${scan.message}`),
     "Remove completed accelerated-start journal documents (revalidated during the sweep).",
+    ...((report.unreadableRecords?.length ?? 0) === 0
+      ? []
+      : [
+          `${report.unreadableRecords?.length} worker-state or data-identity record(s) could not be read and are kept.`,
+        ]),
     "Revalidate each root and its ownership before deletion; changed evidence is retained.",
   ].join("\n");
 };
@@ -148,8 +173,10 @@ export const appsGcSpec: LandoCommandSpec<AppsGcReport> = {
     report.prune &&
     (report.unmatchedApprovals.length > 0 ||
       report.unreadableJournals.length > 0 ||
+      (report.unreadableRecords?.length ?? 0) > 0 ||
       report.orphans.some((orphan) => orphan.outcome === "failed" || orphan.outcome === "retained") ||
       report.runtimeStorageOutcomes.some(runtimeOutcomeIncomplete) ||
+      privateCopyIncomplete(report) ||
       report.roots.some(
         (root) => root.confirmed && (root.outcome === "failed" || root.outcome === "retained"),
       ))

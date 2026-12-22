@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync } from "node:fs";
-import { chmod, mkdtemp, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, mkdtemp, readdir, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { type PrivateCopyFs, nodePrivateCopyFs, publishPrivateCopy } from "../src/private-copy-store.ts";
@@ -75,6 +75,7 @@ describe("private copy publication", () => {
       chmod: checked("chmod", nodePrivateCopyFs.chmod),
       rename: checked("rename", nodePrivateCopyFs.rename),
       rm: checked("rm", nodePrivateCopyFs.rm),
+      utimes: checked("utimes", nodePrivateCopyFs.utimes),
     };
     // When
     const repaired = await publishPrivateCopy(f.root, wanted, fs);
@@ -183,6 +184,24 @@ describe("private copy publication", () => {
     const result = await publishPrivateCopy(f.root, wanted, fs);
     // Then
     expect(await Bun.file(result.source).text()).toBe(TEXT);
+  });
+
+  test("republishing stamps the copy directory so a sweep can tell it was just claimed", async () => {
+    await using f = await fixture();
+    const { source } = await publishPrivateCopy(f.root, wanted);
+    const directory = dirname(source);
+    const old = new Date(Date.now() - 86_400_000);
+    await utimes(directory, old, old);
+    await publishPrivateCopy(f.root, wanted);
+    expect((await stat(directory)).mtimeMs).toBeGreaterThan(Date.now() - 60_000);
+    // A host that cannot stamp still publishes.
+    const fs: PrivateCopyFs = {
+      ...nodePrivateCopyFs,
+      utimes: async () => {
+        throw Object.assign(new Error("no stamp"), { code: "EPERM" });
+      },
+    };
+    await expect(publishPrivateCopy(f.root, wanted, fs)).resolves.toMatchObject({ source });
   });
 
   test("a failed repair reports its own error, not the cleanup's, and leaves the path in place", async () => {

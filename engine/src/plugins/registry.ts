@@ -17,6 +17,7 @@ import {
   discoverInstalledPlugins,
   ensureScopedAppFeature,
   externalAppFeature,
+  findExternalServiceFeature,
   findExternalServiceType,
   mergeDiscoveredPlugins,
   systemPluginsFromModules,
@@ -43,11 +44,17 @@ interface PluginRegistryInput {
   readonly fallbackUserDataRoot?: string;
 }
 
-const serviceFeatureMissing = (id: string) =>
+const serviceFeatureMissing = (id: string, requestedBy?: string) =>
   new PluginLoadError({
-    message: `Bundled service feature ${id} is not registered.`,
+    message:
+      requestedBy === undefined
+        ? `Service feature ${id} is not registered.`
+        : `Service feature ${id} requested by service type ${requestedBy} is not registered.`,
     pluginName: "@lando/core",
-    remediation: `Enable bundled plugins that contribute service feature ${id}, or remove the feature from the Landofile.`,
+    remediation:
+      requestedBy === undefined
+        ? `Install or enable a plugin that contributes service feature ${id}, then retry.`
+        : `Install or enable a plugin that contributes service feature ${id} for service type ${requestedBy}, then retry.`,
   });
 
 const makePluginRegistry = (
@@ -148,16 +155,18 @@ const makePluginRegistry = (
         ),
       );
     }),
-    loadServiceFeature: (id) => {
-      if (discovery.bundled === false) {
-        return Effect.fail(notRegistered("serviceFeatures", id, serviceFeatureMissing(id)));
+    loadServiceFeature: Effect.fn("PluginRegistry.loadServiceFeature")(function* (id, requestedBy) {
+      if (discovery.bundled !== false) {
+        const serviceFeature = capabilities.serviceFeatures.get(id);
+        if (serviceFeature !== undefined) return serviceFeature;
       }
 
-      const serviceFeature = capabilities.serviceFeatures.get(id);
-      if (serviceFeature !== undefined) return Effect.succeed(serviceFeature);
+      const plugins = yield* discoverPlugins;
+      const serviceFeature = findExternalServiceFeature(plugins, id);
+      if (serviceFeature !== undefined) return serviceFeature;
 
-      return Effect.fail(notRegistered("serviceFeatures", id, serviceFeatureMissing(id)));
-    },
+      return yield* Effect.fail(notRegistered("serviceFeatures", id, serviceFeatureMissing(id, requestedBy)));
+    }),
     loadAppFeature: Effect.fn("PluginRegistry.loadAppFeature")(function* (id) {
       if (discovery.bundled !== false) {
         const appFeature = capabilities.appFeatures.get(id);

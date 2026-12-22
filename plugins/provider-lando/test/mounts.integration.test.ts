@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { serviceContainerName } from "@lando/container-runtime/plan";
 import { containerHelperTestOptions } from "@lando/container-runtime/testing/exec-supervision";
+import { acquirePlanImages } from "@lando/container-runtime/testing/live-images";
 import { resolveLiveProviderSocket } from "@lando/engine/testing/live-provider-socket";
 import { bringUp, exec, makePodmanApiClient, pullImage } from "@lando/provider-lando";
 import {
@@ -129,7 +130,7 @@ test.skipIf(socket === undefined)(
       );
     const container = serviceContainerName(plan, service.name);
     try {
-      await Effect.runPromise(pullImage(api, "docker.io/library/alpine:3.20", { policy: "missing" }));
+      await Effect.runPromise(acquirePlanImages(plan, (ref) => pullImage(api, ref, { policy: "missing" })));
       // When
       await Effect.runPromise(bringUp(plan, { api, ...helperOptions, userDataRoot: join(root, "data") }));
       const response = await Effect.runPromise(

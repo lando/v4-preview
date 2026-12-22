@@ -52,6 +52,7 @@ type DestroyAppServices =
   | AppPlanner
   | DataMover
   | EventService
+  | FileSystem
   | LandofileService
   | PathsService
   | PrivateFileAccessService

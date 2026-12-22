@@ -470,3 +470,36 @@ test("GC completion reports private runtime storage outcomes and incomplete remo
   expect(appsGcSpec.completion?.(changed, undefined)).toEqual({ ok: false, exitCode: 1 });
   expect(buildAppsGcDocument(changed).tone).toBe("error");
 });
+
+test("GC reports private file copies in confirmation, text, and completion", () => {
+  const withCopies: AppsGcReport = {
+    ...report,
+    privateCopies: {
+      status: "scanned",
+      copies: ["abc-644"],
+      staging: [".staging-old"],
+      totalBytes: 12,
+      referenced: 2,
+      recent: 1,
+      unknown: 0,
+    },
+  };
+  expect(appsGcConfirmation(withCopies, {})).toContain(
+    "Also removes 1 unreferenced private file copy and 1 stale staging entry",
+  );
+  expect(renderAppsGcReport(withCopies)).toContain("Private file copies: 1 unreferenced");
+  const failed: AppsGcReport = {
+    ...report,
+    prune: true,
+    privateCopies: {
+      status: "failed",
+      copies: [],
+      staging: [],
+      referenced: 0,
+      recent: 0,
+      unknown: 0,
+      message: "Private file copies were not offered because inventory could not be read.",
+    },
+  };
+  expect(appsGcSpec.completion?.(failed)).toEqual({ ok: false, exitCode: 1 });
+});

@@ -6,7 +6,7 @@ import { dirname, join } from "node:path";
 import { deflateRawSync, gzipSync } from "node:zlib";
 import { Cause, Effect, Exit } from "effect";
 
-import { CATATONIT_MANIFEST, LEGACY_NATIVE_INIT_BRIDGE_VERSION } from "../src/catatonit-provision.ts";
+import { CATATONIT_MANIFEST } from "../src/catatonit-provision.ts";
 import {
   type ExtractEntries,
   ProviderRuntimeExtractError,
@@ -946,21 +946,18 @@ describe("installRuntimeBundle", () => {
     }
   });
 
-  test("legacy 0.1.7 same-version install does not require a bundled helper", async () => {
+  test("pre-helper 0.1.7 same-version install does not require a bundled helper", async () => {
     const { root, runtimeBinDir } = await makeTempRuntimeBinDir();
     try {
       await mkdir(runtimeBinDir, { recursive: true });
-      await writeFile(
-        join(runtimeBinDir, ".runtime-installed-version"),
-        `${LEGACY_NATIVE_INIT_BRIDGE_VERSION}\n`,
-      );
+      await writeFile(join(runtimeBinDir, ".runtime-installed-version"), "0.1.7\n");
       await writeFile(join(runtimeBinDir, "podman"), "podman");
       await chmod(join(runtimeBinDir, "podman"), 0o755);
       let calls = 0;
       const result = await Effect.runPromise(
         installRuntimeBundle({
           archiveBytes: new Uint8Array([1]),
-          version: LEGACY_NATIVE_INIT_BRIDGE_VERSION,
+          version: "0.1.7",
           runtimeBinDir,
           platform: "linux",
           extractImpl: () => {
@@ -972,7 +969,7 @@ describe("installRuntimeBundle", () => {
       expect(result).toEqual({
         installed: false,
         runtimeBinDir,
-        version: LEGACY_NATIVE_INIT_BRIDGE_VERSION,
+        version: "0.1.7",
       });
       expect(calls).toBe(0);
     } finally {

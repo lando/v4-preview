@@ -16,6 +16,7 @@ import { pendingStartDisposal, readDiscardableStart } from "./accelerated-start-
 import type { TeardownResolution } from "./applied-state-target.ts";
 import { ownedSnapshots } from "./destroy-snapshots.ts";
 import { type LandofileEventPlan, resolveLandofileEventPlan } from "./landofile-events.ts";
+import { workerRecordsForRoot } from "./missing-root-records.ts";
 import { prepareMissingRootStartDisposal } from "./missing-root-start-disposal.ts";
 import type { RetirementReceipt } from "./superseded-realizations.ts";
 
@@ -90,6 +91,14 @@ export const planUserTeardown = Effect.fn("AppOperation.planUserTeardown")(funct
   }
   const snapshots =
     options.purgeSnapshots === true ? yield* ownedSnapshots(request.snapshotRoots ?? [root]) : [];
+  // Worker state can be the only record a missing root leaves; its refs let
+  // teardown retire the workers no plan or inventory describes.
+  const workerRefs =
+    request.missingRoot === true
+      ? (yield* workerRecordsForRoot(root).pipe(Effect.catch(() => Effect.succeed([])))).map(
+          (worker): AppRef => ({ kind: "user", id: worker.appId, root }),
+        )
+      : [];
   const recorded = uniqueDestroyRefs([
     ...(applied === undefined ? [] : [applied.app]),
     ...groups.map((group): AppRef => ({ kind: "user", id: group.appId, root })),
@@ -97,6 +106,7 @@ export const planUserTeardown = Effect.fn("AppOperation.planUserTeardown")(funct
       hint.appIds.map((id): AppRef => ({ kind: "user", id, root: hint.appRoot })),
     ),
     ...snapshots.map((info): AppRef => ({ kind: "user", id: info.store.app, root: info.owner.appRoot })),
+    ...workerRefs,
   ]);
   const desiredResult =
     recorded.length === 0 && request.missingRoot !== true
@@ -182,7 +192,7 @@ export const planUserTeardown = Effect.fn("AppOperation.planUserTeardown")(funct
           ? "applied"
           : groups.length > 0
             ? "orphans"
-            : inventory.length > 0
+            : inventory.length > 0 || workerRefs.length > 0
               ? "inventory"
               : snapshots.length > 0
                 ? "snapshots"

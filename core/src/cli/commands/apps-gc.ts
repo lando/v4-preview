@@ -8,6 +8,9 @@ import {
   orphanHoldings,
   orphanOutcomeDetail,
   outcomeTone,
+  privateCopyIncomplete,
+  privateCopyPlainLines,
+  privateCopySections,
   runtimeOutcomeIncomplete,
   runtimeStoragePlainLines,
   runtimeStorageSections,
@@ -89,6 +92,7 @@ export const buildAppsGcDocument = (report: AppsGcReport): UiDocument => {
           ]),
         ]),
     ...runtimeStorageSections(report),
+    ...privateCopySections(report),
     ...(orphanScans.length === 0
       ? []
       : [
@@ -118,6 +122,30 @@ export const buildAppsGcDocument = (report: AppsGcReport): UiDocument => {
                 remedy: journal.remediation,
               })),
             ),
+          ]),
+        ]),
+    ...((report.unreadableRecords?.length ?? 0) === 0
+      ? []
+      : [
+          uiSection("unreadable records", [
+            uiRows(
+              (report.unreadableRecords ?? []).map((record) => ({
+                label: record.path,
+                tone: "error" as const,
+                value: record.kind,
+                detail: record.message,
+                remedy: record.remediation,
+              })),
+            ),
+          ]),
+        ]),
+    ...((report.unattributableRecords ?? 0) === 0
+      ? []
+      : [
+          uiSection("unattributable records", [
+            uiList([
+              `${report.unattributableRecords} record(s) written before roots were recorded name no app folder, so they are kept. Starting the owning app once lets a later sweep attribute them.`,
+            ]),
           ]),
         ]),
     ...(explained.length === 0 && unobserved.length === 0
@@ -151,9 +179,11 @@ export const buildAppsGcDocument = (report: AppsGcReport): UiDocument => {
   ];
   const hasFailed =
     report.unreadableJournals.length > 0 ||
+    (report.unreadableRecords?.length ?? 0) > 0 ||
     report.roots.some((root) => root.confirmed && root.outcome === "failed") ||
     report.orphans.some((orphan) => orphan.outcome === "failed") ||
-    report.runtimeStorageOutcomes.some(runtimeOutcomeIncomplete);
+    report.runtimeStorageOutcomes.some(runtimeOutcomeIncomplete) ||
+    privateCopyIncomplete(report);
   const nextSteps = appsGcNextSteps(report);
   return uiDocument({
     title: report.prune ? "Apps garbage collection" : "Missing app roots",
@@ -184,6 +214,14 @@ export const renderPlainAppsGcReport = (report: AppsGcReport): string => {
       (journal) =>
         `Unreadable journal ${journal.path}: ${journal._tag}: ${journal.message} ${journal.remediation}`,
     ),
+    ...(report.unreadableRecords ?? []).map(
+      (record) => `Unreadable ${record.kind} record ${record.path}: ${record.message} ${record.remediation}`,
+    ),
+    ...((report.unattributableRecords ?? 0) === 0
+      ? []
+      : [
+          `${report.unattributableRecords} record(s) written before roots were recorded name no app folder, so they are kept. Starting the owning app once lets a later sweep attribute them.`,
+        ]),
     ...explained.map((scan) => `${scan.providerId}: ${scan.message}`),
     ...(unobserved.length === 0
       ? []
@@ -214,6 +252,7 @@ export const renderPlainAppsGcReport = (report: AppsGcReport): string => {
         ]),
     ...(orphanScans.length === 0 ? [] : [`Orphan scans: ${orphanScans.map(gcScanLine).join("; ")}`]),
     ...runtimeStoragePlainLines(report),
+    ...privateCopyPlainLines(report),
     ...report.candidates
       .filter((root) => !root.fileSyncCopiesRemovable)
       .map(

@@ -1,8 +1,7 @@
 import { sha256Hex } from "@lando/sdk/digest";
 
 import type { CatatonitPackage } from "./catatonit-pins.ts";
-import { DebianArchiveError, parseArMembers, parseTarEntries } from "./debian-archive.ts";
-import { decompressDebDataTar } from "./debian-decompress.ts";
+import { DebianArchiveError } from "./debian-archive.ts";
 
 export { DebianArchiveError };
 
@@ -40,26 +39,4 @@ export const verifyStaticCatatonit = (
     if (type === 1) load = true;
   }
   if (!load) throw new DebianArchiveError("Catatonit has no ELF load segment.");
-};
-
-export const extractCatatonit = async (
-  deb: Uint8Array,
-  pkg: CatatonitPackage,
-  signal?: AbortSignal,
-): Promise<Uint8Array> => {
-  const data = parseArMembers(deb).filter((member) => member.name.startsWith("data.tar"));
-  const member = data[0];
-  if (data.length !== 1 || member === undefined)
-    throw new DebianArchiveError("Expected exactly one Debian data archive.");
-  const tar = await decompressDebDataTar(member.name, member.bytes, {
-    maxDecompressedBytes: 4 * 1024 ** 2,
-    ...(signal === undefined ? {} : { signal }),
-  });
-  const wanted = pkg.member.replace(/^\.\//u, "");
-  const matches = parseTarEntries(tar).filter((entry) => entry.name.replace(/^\.\//u, "") === wanted);
-  const binary = matches[0];
-  if (matches.length !== 1 || binary?.kind !== "file" || binary.bytes === undefined) {
-    throw new DebianArchiveError(`Expected one regular /${wanted} payload, not an archive link.`);
-  }
-  return binary.bytes;
 };

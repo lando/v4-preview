@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { containerHelperTestOptions } from "@lando/container-runtime/testing/exec-supervision";
+import { acquirePlanImages } from "@lando/container-runtime/testing/live-images";
 import { resolveLiveProviderSocket } from "@lando/core/testing";
-import { bringDown, bringUp, makePodmanApiClient } from "@lando/provider-lando";
+import { bringDown, bringUp, makePodmanApiClient, pullImage } from "@lando/provider-lando";
 import { TRAEFIK_DYNAMIC_CONFIG_DIR, TRAEFIK_IMAGE, renderTraefikDynamicConfig } from "@lando/proxy-traefik";
 import {
   AbsolutePath,
@@ -188,8 +189,14 @@ describe("route filters — live integration", () => {
       await Effect.runPromise(Effect.result(bringDown(proxyPlan, { api })));
       await Effect.runPromise(Effect.result(bringDown(backendPlan, { api })));
       try {
+        await Effect.runPromise(
+          acquirePlanImages(backendPlan, (ref) => pullImage(api, ref, { policy: "missing" })),
+        );
         const backendApplied = await Effect.runPromise(bringUp(backendPlan, { api, ...helperOptions }));
         expect(backendApplied.changed).toBe(true);
+        await Effect.runPromise(
+          acquirePlanImages(proxyPlan, (ref) => pullImage(api, ref, { policy: "missing" })),
+        );
         const traefikApplied = await Effect.runPromise(bringUp(proxyPlan, { api, ...helperOptions }));
         expect(traefikApplied.changed).toBe(true);
 

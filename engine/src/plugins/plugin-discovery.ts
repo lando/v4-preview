@@ -4,14 +4,19 @@
  * Walks the user/app installed-plugin registries (loading each package through
  * {@link loadInstalledPlugin}), tolerates and logs per-plugin failures, and
  * merges sources with last-source-wins override semantics. Also holds the
- * predicates/finders that resolve a service type or app feature from a bundled
+ * predicates/finders that resolve a service type, service feature, or app feature from a bundled
  * or external plugin's imported module.
  */
 
 import { PluginLoadError, PluginManifestError } from "@lando/sdk/errors";
 import type { LandoPluginModule } from "@lando/sdk/plugins";
 import type { PluginManifest } from "@lando/sdk/schema";
-import type { AppFeatureDefinition, Logger, ServiceType } from "@lando/sdk/services";
+import type {
+  AppFeatureDefinition,
+  Logger,
+  ServiceFeatureDefinition,
+  ServiceType,
+} from "@lando/sdk/services";
 import { type Context, Effect } from "effect";
 
 import { type ExternalPluginModule, loadInstalledPlugin } from "./installed-plugin-loader.ts";
@@ -26,15 +31,19 @@ export interface DiscoveredPlugin {
   readonly module?: ExternalPluginModule | LandoPluginModule;
 }
 
+const hasStringId = (value: unknown): value is { readonly id: string } =>
+  typeof value === "object" && value !== null && "id" in value && typeof value.id === "string";
+
+const hasFinitePriority = (value: { readonly id: string }): boolean =>
+  "priority" in value && typeof value.priority === "number" && Number.isFinite(value.priority);
+
+const optionalFunction = (value: object, key: string): boolean =>
+  !(key in value) ||
+  (value as Record<string, unknown>)[key] === undefined ||
+  typeof (value as Record<string, unknown>)[key] === "function";
+
 const isAppFeature = (value: unknown): value is AppFeatureDefinition =>
-  typeof value === "object" &&
-  value !== null &&
-  "id" in value &&
-  typeof value.id === "string" &&
-  "priority" in value &&
-  typeof value.priority === "number" &&
-  "apply" in value &&
-  typeof value.apply === "function";
+  hasStringId(value) && hasFinitePriority(value) && "apply" in value && typeof value.apply === "function";
 
 /**
  * An app feature must declare at least one of `activatedBy` or `selectors`.
@@ -57,41 +66,62 @@ export const ensureScopedAppFeature = (
         }),
       );
 
-export const externalAppFeature = (
+/**
+ * One contribution lookup for every kind: the module map entry registered
+ * under `id`, accepted only when its own declared id matches that key, so a
+ * plugin cannot register one contribution under another's name. First plugin
+ * in discovery order wins, matching service-type and app-feature lookup.
+ */
+const externalContribution = <T extends { readonly id: string }>(
   plugin: DiscoveredPlugin,
+  kind: "appFeatures" | "serviceTypes" | "serviceFeatures",
   id: string,
-): AppFeatureDefinition | undefined => {
-  const appFeatures = plugin.module?.appFeatures;
-  if (!(appFeatures instanceof Map)) return undefined;
-  const feature = appFeatures.get(id);
-  return isAppFeature(feature) ? feature : undefined;
+  guard: (value: unknown) => value is T,
+): T | undefined => {
+  const contributions = plugin.module?.[kind];
+  if (!(contributions instanceof Map)) return undefined;
+  const contribution: unknown = contributions.get(id);
+  return guard(contribution) && contribution.id === id ? contribution : undefined;
 };
+
+const findExternalContribution = <T extends { readonly id: string }>(
+  plugins: ReadonlyArray<DiscoveredPlugin>,
+  kind: "appFeatures" | "serviceTypes" | "serviceFeatures",
+  id: string,
+  guard: (value: unknown) => value is T,
+): T | undefined => {
+  for (const plugin of plugins) {
+    const contribution = externalContribution(plugin, kind, id, guard);
+    if (contribution !== undefined) return contribution;
+  }
+  return undefined;
+};
+
+export const externalAppFeature = (plugin: DiscoveredPlugin, id: string): AppFeatureDefinition | undefined =>
+  externalContribution(plugin, "appFeatures", id, isAppFeature);
 
 const isServiceType = (value: unknown): value is ServiceType =>
-  typeof value === "object" &&
-  value !== null &&
-  "id" in value &&
-  typeof value.id === "string" &&
-  "resolve" in value &&
-  typeof value.resolve === "function";
-
-const externalServiceType = (plugin: DiscoveredPlugin, id: string): ServiceType | undefined => {
-  const serviceTypes = plugin.module?.serviceTypes;
-  if (!(serviceTypes instanceof Map)) return undefined;
-  const serviceType = serviceTypes.get(id);
-  return isServiceType(serviceType) ? serviceType : undefined;
-};
+  hasStringId(value) && "resolve" in value && typeof value.resolve === "function";
 
 export const findExternalServiceType = (
   plugins: ReadonlyArray<DiscoveredPlugin>,
   id: string,
-): ServiceType | undefined => {
-  for (const plugin of plugins) {
-    const serviceType = externalServiceType(plugin, id);
-    if (serviceType !== undefined) return serviceType;
-  }
-  return undefined;
-};
+): ServiceType | undefined => findExternalContribution(plugins, "serviceTypes", id, isServiceType);
+
+const isServiceFeature = (value: unknown): value is ServiceFeatureDefinition =>
+  hasStringId(value) &&
+  hasFinitePriority(value) &&
+  "apply" in value &&
+  typeof value.apply === "function" &&
+  optionalFunction(value, "validateEffective") &&
+  optionalFunction(value, "declareEndpoints") &&
+  (!("requires" in value) || value.requires === undefined || Array.isArray(value.requires));
+
+export const findExternalServiceFeature = (
+  plugins: ReadonlyArray<DiscoveredPlugin>,
+  id: string,
+): ServiceFeatureDefinition | undefined =>
+  findExternalContribution(plugins, "serviceFeatures", id, isServiceFeature);
 
 const warnPluginDiscoveryFailure = (
   logger: Context.Service.Shape<typeof Logger> | undefined,
