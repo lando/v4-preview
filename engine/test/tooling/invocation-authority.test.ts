@@ -280,6 +280,8 @@ test("captures typed secret bindings in mixed runtime environment expressions", 
 test.each([
   ["prefix {{event.missing}} suffix", "event.missing"],
   ["prefix {{event.use ? 'enabled' : env.MISSING}} suffix", "env.MISSING"],
+  ["prefix {{services.web.url}} suffix", "services.web.url"],
+  ['prefix {{services["api-web"].url}} suffix', 'services["api-web"].url'],
 ])("reports the authored missing read in %s", async (expression, missingValue) => {
   // Given
   const plan = await compile({ name: "authority", events: { "pre-start": [expression] } });

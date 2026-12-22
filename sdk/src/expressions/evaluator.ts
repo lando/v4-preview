@@ -24,6 +24,7 @@ import {
   isEnvironmentBinding,
 } from "./bindings.ts";
 import type { ExpressionContext } from "./context.ts";
+import { isExpressionIdentifier } from "./identifier.ts";
 
 /** Opt-in limits for one evaluation, shared across all template interpolations. */
 export interface EvaluationBudget {
@@ -195,7 +196,7 @@ const pathText = (path: PathExpressionNode): string | undefined => {
         text += `.${part.name}`;
         break;
       case "key":
-        text += `[${JSON.stringify(part.key)}]`;
+        text += isExpressionIdentifier(part.key) ? `.${part.key}` : `[${JSON.stringify(part.key)}]`;
         break;
       case "index":
         text += `[${numberText(part.index)}]`;
@@ -207,18 +208,30 @@ const pathText = (path: PathExpressionNode): string | undefined => {
   return text;
 };
 
+const missingInvocationInput = (
+  path: PathExpressionNode | undefined,
+  context: ExpressionContext,
+): string | undefined => {
+  if (path?.head !== "flags" && path?.head !== "args") return undefined;
+  const [first] = path.segments;
+  if (first === undefined || first.type === "dynamic") return path.head;
+  const name = first.type === "prop" ? first.name : first.type === "key" ? first.key : String(first.index);
+  return Object.hasOwn(context[path.head] ?? {}, name) ? undefined : `${path.head}.${name}`;
+};
+
 const missingError = (value: ResolvedValue, state: EvaluationState): LandofileExpressionEvalError => {
   const { options } = state;
   const path = missingRead(value, state)?.path;
   const authored =
     path === undefined || options.authoredPath === undefined ? path : options.authoredPath(path);
   const reference = authored === undefined ? undefined : pathText(authored);
+  const missingInput = missingInvocationInput(authored, state.context);
   const [member] = authored?.segments ?? [];
   const envName =
     authored?.head === "env" && authored.segments.length === 1
       ? member?.type === "prop"
         ? member.name
-        : member?.type === "key" && /^[A-Za-z_][A-Za-z0-9_]*$/u.test(member.key)
+        : member?.type === "key" && isExpressionIdentifier(member.key)
           ? member.key
           : undefined
       : undefined;
@@ -232,6 +245,7 @@ const missingError = (value: ResolvedValue, state: EvaluationState): LandofileEx
           : `${reference} is not set.`,
     ...optionalFilePath(options),
     missingValue: reference ?? null,
+    ...(missingInput === undefined ? {} : { missingInput }),
     remediation:
       envName === undefined
         ? EVAL_REMEDIATION

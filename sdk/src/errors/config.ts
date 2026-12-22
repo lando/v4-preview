@@ -114,6 +114,9 @@ export class ConfigExpressionError extends Schema.TaggedError<ConfigExpressionEr
     missingValue: Schema.optional(Schema.NullOr(Schema.String)).annotate({
       description: "The missing expression reference as authored, or null when it cannot be named.",
     }),
+    missingInput: Schema.optional(Schema.String).annotate({
+      description: "The omitted invocation input, or its scope for a computed key.",
+    }),
     source: Schema.optional(ValidationIssueSource).annotate({
       description: "Authored expression location, preserving literal path keys and the declaring layer.",
     }),

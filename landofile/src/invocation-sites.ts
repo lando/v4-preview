@@ -112,6 +112,7 @@ export const evaluateInvocationSite = (site: InvocationSite, context: Expression
     throw new ConfigExpressionError({
       message: result.failure.message,
       ...("missingValue" in result.failure ? { missingValue: result.failure.missingValue } : {}),
+      ...("missingInput" in result.failure ? { missingInput: result.failure.missingInput } : {}),
       path: site.source.path,
       expression: site.expression,
       filePath: "file" in site.source ? site.source.file : "<invocation>",

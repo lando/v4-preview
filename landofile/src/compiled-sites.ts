@@ -226,6 +226,7 @@ export const consumeSites = (input: {
         new ConfigExpressionError({
           message: evaluated.failure.message,
           ...("missingValue" in evaluated.failure ? { missingValue: evaluated.failure.missingValue } : {}),
+          ...("missingInput" in evaluated.failure ? { missingInput: evaluated.failure.missingInput } : {}),
           path: site.path,
           source: site.source,
           expression: siteExpression(site, input.document, input.pathPrefix?.length),

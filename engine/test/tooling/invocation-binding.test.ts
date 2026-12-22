@@ -79,8 +79,33 @@ test("renders numeric invocation argv and environment as decimal text", async ()
 test.each([
   ["{{ true ? args.word : flags.name }}", { _tag: "ToolingInputError", field: "args.word" }],
   ["{{ eq(event.notSet, flags.name) }}", { _tag: "ConfigExpressionError", missingValue: "event.notSet" }],
+  [
+    "{{ eq(default(flags[vars.key], 'fallback'), event.notSet) }}",
+    { _tag: "ConfigExpressionError", missingValue: "event.notSet" },
+  ],
 ])("classifies the missing read in %s, not an unrelated omitted input", async (source, expected) => {
-  await expect(resolve(`echo ${source}`, {})).rejects.toMatchObject(expected);
+  await expect(resolve(`echo ${source}`, { vars: { key: "hidden-input" } })).rejects.toMatchObject(expected);
+});
+
+test.each([
+  ["args.files[0]", "args.files", {}],
+  ['args["files"][0]', "args.files", { args: {} }],
+  ["flags.opts.name", "flags.opts", { flags: {} }],
+  ["flags[vars.key]", "flags", { flags: {} }],
+])("reports an omitted invocation input in %s", async (source, field, inputs) => {
+  const key = "private-input-canary";
+  await expect(resolve(`echo {{ ${source} }}`, { ...inputs, vars: { key } })).rejects.toMatchObject({
+    _tag: "ToolingInputError",
+    field,
+    message: expect.not.stringContaining(key),
+    remediation: expect.stringContaining("Pass the input"),
+  });
+});
+
+test("does not report a supplied input as omitted when a deeper index is unavailable", async () => {
+  await expect(resolve("echo {{ args.files[3] }}", { args: { files: "a" } })).rejects.toMatchObject({
+    _tag: "ConfigExpressionError",
+  });
 });
 
 test.each(["{{ flags.value }}", '"{{ flags.value }}"', "'{{ flags.value }}'"])(

@@ -11,6 +11,7 @@ import type {
   ObjectLiteralExpressionNode,
   PathSegment,
 } from "./ast.ts";
+import { isIdentifierPart, isIdentifierStart } from "./identifier.ts";
 import { matchLiteralEscape } from "./literal-escapes.ts";
 import { decodeExpressionEscape } from "./string-escape.ts";
 import { scanInterpolationEnd, scanLiteralExpressionEnd, startsWithBlockKeyword } from "./tag-scanner.ts";
@@ -36,8 +37,6 @@ interface ParserContext {
   readonly bareShellParameters: "evaluate" | "preserve";
 }
 
-const IDENTIFIER_START = /^[A-Za-z_]$/;
-const IDENTIFIER_PART = /^[A-Za-z0-9_]$/;
 const NUMBER_START = /^\d$/;
 const NAMESPACES = new Set(["path", "fs", "url", "semver"]);
 const REMEDIATION = "Fix the {{ }} expression, or write {{{{ to keep {{ as text.";
@@ -46,10 +45,6 @@ const SHELL_PARAMETER_REMEDIATION =
 const UNTERMINATED_LITERAL_EXPRESSION = "Unterminated literal expression.";
 const UNSUPPORTED_NULLISH_OPERATOR = "The ?? operator is not supported in Landofile expressions.";
 
-const isIdentifierStart = (char: string | undefined): boolean =>
-  char !== undefined && IDENTIFIER_START.test(char);
-const isIdentifierPart = (char: string | undefined): boolean =>
-  char !== undefined && IDENTIFIER_PART.test(char);
 const isNumberStart = (char: string | undefined): boolean => char !== undefined && NUMBER_START.test(char);
 const isNamespace = (name: string): boolean => NAMESPACES.has(name);
 const LITERAL_WORDS = new Set(["true", "false", "null"]);
