@@ -356,6 +356,10 @@ describe("where reading stops", () => {
     ["unknown-statement", "EXECUTE immediate USING @a"],
     // A value that does something itself is not one the dump tools write.
     ["session-change", "SET @@SESSION.SQL_LOG_BIN=LAST_INSERT_ID(1), sql_mode=@x"],
+    // MariaDB's client runs `USE` itself and drops what follows the name.
+    ["unknown-statement", `USE app ; ${quiet}`],
+    // Both clients drop the line break after such a line, which makes a comment of `-` and `-` here.
+    ["session-change", `${quiet}, @a = (SELECT 1 AS\ndelimiter) -\n- 1, sql_mode = '';`],
   ] as const)("%s, because the server could read it differently: %s", (reason, statement) => {
     const start = "PREPARE immediate FROM 'SELECT 1'//\nSET @m=@@sql_mode//\n";
     const dump = `DELIMITER //\n${start}${statement} //\nDELIMITER ;\n${definer("1")}`;
@@ -432,6 +436,18 @@ describe("where reading stops", () => {
           stopped: { reason: "unknown-statement", byte: unsafe.indexOf(statement) + 1 },
         });
       }
+    }
+  });
+
+  test("a semicolon before a delimiter that looks like a comment stops the reading", () => {
+    for (const delimiter of ["##", "#", "--"]) {
+      const statement = `DROP PROCEDURE IF EXISTS p;${delimiter} ${quiet}${delimiter}\n`;
+      const dump = `DELIMITER ${delimiter}\n${statement}DELIMITER ;\n${definer("1")}`;
+      for (const chunks of ["one", "bytes"] as const)
+        expect(load(dump, MYSQL_8_4, chunks)).toMatchObject({
+          text: dump,
+          stopped: { reason: "unknown-statement", byte: dump.indexOf("DROP") + 1 },
+        });
     }
   });
 

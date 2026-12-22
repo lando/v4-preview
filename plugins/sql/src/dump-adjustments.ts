@@ -222,8 +222,8 @@ const makeSession = (server: MysqlServer | undefined) => {
       if (name === undefined || sqlMode === undefined) return "session-change";
       if (!QUOTE_SAFE_CHARSETS.has(name)) return "unknown-charset";
       const modes = sqlMode.toUpperCase().split(",");
-      // A number other than 0 is a bit mask whose meaning differs between servers; names such as DB2 and MYSQL40 are
-      // not. MSSQL makes `[name]` a quoted name, on MariaDB.
+      // A number other than 0 is a bit mask whose meaning differs between servers; names such as DB2 and
+      // MYSQL40 are not. MSSQL makes `[name]` a quoted name, on MariaDB.
       if (!modes.every((mode) => /^(?:0|[A-Z_][A-Z0-9_]*)?$/u.test(mode) && mode !== "MSSQL"))
         return "session-change";
       return {
@@ -377,6 +377,14 @@ export const makeMysqlDumpAdjuster = (
         // The server runs nothing of a statement made of comments.
         return isKnown(tokens.length === 0);
       case "set":
+        // The clients drop the line break after such a line, which can turn what follows into a comment.
+        if (
+          tokens.some(
+            ({ kind, text: name, start }) =>
+              kind === "word" && name.startsWith("delimiter") && text[start - 1] === "\n",
+          )
+        )
+          return { stop: "session-change" };
         return (
           session.assign(tokens)?.flatMap((assignment) => sessionSlots(assignment, quotes.ansiQuotes)) ?? {
             stop: "session-change",

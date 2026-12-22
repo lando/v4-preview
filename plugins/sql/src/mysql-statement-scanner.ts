@@ -175,8 +175,12 @@ export const makeStatementScanner = (
   let heldLength = 0;
   /** Whether the held statement has a semicolon in code, so that it could be several. */
   let hasSemicolon = false;
-  /** Whether the statement being passed was held first and grew too long, so that it may be a program. */
-  let oversized = false;
+  /**
+   * Whether a semicolon stops the reading when the client's delimiter is another one: in a statement too
+   * long to hold, which may be a program; after `USE`, because MariaDB's client drops what follows the
+   * name; and before a delimiter such as `##`, which would read as a comment there.
+   */
+  let semicolonStops = false;
   /** Whether the client still holds an earlier statement that only the server ends, at a semicolon. */
   let joined = false;
   /** The byte before the current input. */
@@ -428,7 +432,7 @@ export const makeStatementScanner = (
         index += 1;
       } else if (byte === SEMICOLON) {
         // The server ends a statement here even when the client does not.
-        if (phase === "skip") return { at: index, end: oversized ? "unknown-statement" : "semicolon" };
+        if (phase === "skip") return { at: index, end: semicolonStops ? "unknown-statement" : "semicolon" };
         hasSemicolon = true;
         index += 1;
       } else {
@@ -548,7 +552,7 @@ export const makeStatementScanner = (
       const statement = concat(held);
       release();
       phase = "skip";
-      oversized = true;
+      semicolonStops = true;
       const head = statement.subarray(0, HEAD_LIMIT);
       const reason = hasSemicolon ? "unknown-statement" : handler.passOversized(head);
       if (reason === undefined) return;
@@ -636,7 +640,7 @@ export const makeStatementScanner = (
         const action = word === "version-comment" ? "hold" : word === "name" ? "stop" : lastClass;
         if (action === "hold") send(index);
         hasSemicolon = false;
-        oversized = false;
+        semicolonStops = (word === "use" && !joined) || delimiter[0] === HASH || delimiter[0] === DASH;
         if (action === "stop") stop("unknown-statement");
         else phase = action;
         continue;
