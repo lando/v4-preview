@@ -1,8 +1,10 @@
 import { expect, spyOn, test } from "bun:test";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createBufferedRendererIO } from "@lando/renderer/io";
+import { listBundledTemplates } from "@lando/scaffold/bundled-templates";
+import { BUNDLED_TELEMETRY_TEMPLATE_IDS } from "@lando/telemetry/inventory";
 import * as TelemetryLayer from "@lando/telemetry/service";
 import { type TelemetryRecord, TelemetrySinks } from "@lando/telemetry/service";
 import { Cause, Deferred, Effect, Exit, Fiber, Layer } from "effect";
@@ -23,9 +25,26 @@ const captureSink = () => {
   return { records, sinks };
 };
 
-test("native create sends only coarse completion data through the opted-in transport", async () => {
+// A local template can use a packaged ID, but that does not make it bundled.
+const LOCAL_METADATA =
+  "id: drupal-module\ntitle: Synthetic local title\ndescription: Synthetic local description\nversion: 1.0.0\n";
+
+const withCliTelemetryFixture = async (
+  body: (fixture: {
+    readonly root: string;
+    readonly manifest: string;
+    readonly records: TelemetryRecord[];
+    readonly transport: ReturnType<typeof spyOn<typeof TelemetryLayer, "layer">>;
+    readonly invoke: (
+      enabled: boolean,
+      ...argv: string[]
+    ) => Promise<{ readonly exit: number; readonly io: ReturnType<typeof createBufferedRendererIO> }>;
+    readonly run: (enabled: boolean, ...argv: string[]) => Promise<void>;
+  }) => Promise<void>,
+) => {
   const root = await mkdtemp(join(tmpdir(), "lando-template-telemetry-"));
   const conf = join(root, "conf");
+  const manifest = join(root, "fixture", "template.yml");
   const { records, sinks } = captureSink();
   const makeTransport = TelemetryLayer.layer;
   // Supply only the sink dependency. CLI bootstrap still chooses the effective policy.
@@ -35,13 +54,9 @@ test("native create sends only coarse completion data through the opted-in trans
   try {
     await mkdir(conf);
     await mkdir(join(root, "fixture", "files"), { recursive: true });
-    // A local template can use a packaged ID, but that does not make it bundled.
-    const manifest = join(root, "fixture", "template.yml");
-    const metadata =
-      "id: drupal-module\ntitle: Synthetic local title\ndescription: Synthetic local description\nversion: 1.0.0\n";
-    await writeFile(manifest, metadata);
+    await writeFile(manifest, LOCAL_METADATA);
     await writeFile(join(root, "fixture", "files", "private-seed.txt"), "synthetic fixture content");
-    const run = async (enabled: boolean, ...argv: string[]) => {
+    const invoke = async (enabled: boolean, ...argv: string[]) => {
       await writeFile(join(conf, "config.yml"), `telemetry:\n  enabled: ${enabled}\n`);
       const io = createBufferedRendererIO({ stdin: "" });
       let exit = 0;
@@ -64,17 +79,54 @@ test("native create sends only coarse completion data through the opted-in trans
           },
         },
       });
+      return { exit, io };
+    };
+    const run = async (enabled: boolean, ...argv: string[]) => {
+      const { exit, io } = await invoke(enabled, ...argv);
       expect(exit, io.stdout() + io.stderr()).toBe(0);
     };
+    await body({ root, manifest, records, transport, invoke, run });
+  } finally {
+    transport.mockRestore();
+    await rm(root, { recursive: true, force: true });
+  }
+};
 
+test("read-only template commands and local policy refusal emit no completion telemetry", async () => {
+  await withCliTelemetryFixture(async ({ root, manifest, records, invoke, run }) => {
+    await run(true, "create", "./fixture", "--describe");
     await run(true, "create", "./fixture", "preview", "--dry-run");
+    await run(true, "templates:validate", "./fixture", "validated");
+    await expect(lstat(join(root, "preview"))).rejects.toMatchObject({ code: "ENOENT" });
+    await expect(lstat(join(root, "validated"))).rejects.toMatchObject({ code: "ENOENT" });
     expect(records).toEqual([]);
+
+    await writeFile(
+      manifest,
+      `${LOCAL_METADATA}lando:\n  fragment:\n    toolingDefaults:\n      service: ":host"\n`,
+    );
+    const refused = await invoke(true, "create", "./fixture", "refused-result");
+    expect(refused.exit, refused.io.stdout() + refused.io.stderr()).toBe(1);
+    expect(JSON.parse(refused.io.stdout())).toMatchObject({
+      error: { _tag: "TemplatePolicyError" },
+    });
+    await expect(lstat(join(root, "refused-result"))).rejects.toMatchObject({ code: "ENOENT" });
+    expect(records).toEqual([]);
+  });
+});
+
+test("native create sends only coarse completion data through the opted-in transport", async () => {
+  await withCliTelemetryFixture(async ({ root, manifest, records, run }) => {
     await run(true, "create", "./fixture", "local-result");
     expect(await readFile(join(root, "local-result", "private-seed.txt"), "utf8")).toBe(
       "synthetic fixture content",
     );
     await run(true, "create", "drupal-module", "bundled-result", "--answer", "project=synthetic_answer");
-    await writeFile(manifest, `${metadata}lando:\n  fragment:\n    agentEnv: false\n`);
+    await run(true, "create", "rails", "rails-result");
+    expect(await Bun.file(join(root, "rails-result", "Gemfile")).exists()).toBe(true);
+    expect(await Bun.file(join(root, "rails-result", ".lando.yml")).exists()).toBe(true);
+
+    await writeFile(manifest, `${LOCAL_METADATA}lando:\n  fragment:\n    agentEnv: false\n`);
     await run(true, "create", "./fixture", "composed-result");
     expect(await readFile(join(root, "composed-result", ".lando", "composed-result.yml"), "utf8")).toBe(
       "agentEnv: false\n",
@@ -82,16 +134,27 @@ test("native create sends only coarse completion data through the opted-in trans
     expect(await readFile(join(root, "composed-result", "private-seed.txt"), "utf8")).toBe(
       "synthetic fixture content",
     );
+
     const skippedFiles = 'steps:\n  - files: {}\n    when: "{{ false }}"\n';
-    await writeFile(manifest, `${metadata}${skippedFiles}lando:\n  fragment:\n    agentEnv: false\n`);
+    await writeFile(manifest, `${LOCAL_METADATA}${skippedFiles}lando:\n  fragment:\n    agentEnv: false\n`);
     await run(true, "create", "./fixture", "fragment-result");
     expect(await readFile(join(root, "fragment-result", ".lando", "fragment-result.yml"), "utf8")).toBe(
       "agentEnv: false\n",
     );
     expect(await Bun.file(join(root, "fragment-result", "private-seed.txt")).exists()).toBe(false);
-    await writeFile(manifest, `${metadata}${skippedFiles}`);
+
+    await writeFile(
+      manifest,
+      `${LOCAL_METADATA}${skippedFiles}lando:\n  recipe: node-api\n  options:\n    framework: fastify\n    database: none\n`,
+    );
+    await run(true, "create", "./fixture", "recipe-result");
+    expect(await readFile(join(root, "recipe-result", ".lando.yml"), "utf8")).toContain("recipeId: node-api");
+    expect(await Bun.file(join(root, "recipe-result", "private-seed.txt")).exists()).toBe(false);
+
+    await writeFile(manifest, `${LOCAL_METADATA}${skippedFiles}`);
     await run(true, "create", "./fixture", "no-op-result");
     expect(await Bun.file(join(root, "no-op-result", "private-seed.txt")).exists()).toBe(false);
+
     expect(records).toEqual([
       {
         event: "template-completion",
@@ -108,7 +171,20 @@ test("native create sends only coarse completion data through the opted-in trans
       },
       {
         event: "template-completion",
+        data: {
+          sourceKind: "bundled",
+          stepKinds: ["files", "lando"],
+          outcome: "success",
+          templateId: "rails",
+        },
+      },
+      {
+        event: "template-completion",
         data: { sourceKind: "local", stepKinds: ["files", "lando"], outcome: "success" },
+      },
+      {
+        event: "template-completion",
+        data: { sourceKind: "local", stepKinds: ["lando"], outcome: "success" },
       },
       {
         event: "template-completion",
@@ -116,26 +192,54 @@ test("native create sends only coarse completion data through the opted-in trans
       },
       { event: "template-completion", data: { sourceKind: "local", stepKinds: [], outcome: "success" } },
     ]);
-    await writeFile(manifest, metadata);
-    records.length = 0;
-    transport.mockClear();
+  });
+});
+
+test.skipIf(process.platform === "win32")(
+  "export-checkpoint create records confirmed files stepKind",
+  async () => {
+    await withCliTelemetryFixture(async ({ root, records, run }) => {
+      const existing = join(root, "checkpoint-site");
+      await mkdir(existing);
+      const existingReadme = join(existing, "README.md");
+      await writeFile(existingReadme, "# existing\n", { mode: 0o644 });
+      await chmod(existingReadme, 0o644);
+      await run(
+        true,
+        "create",
+        "./fixture",
+        "./checkpoint-site",
+        "--checkpoint-for-export",
+        "--approve-export-file",
+        "README.md",
+      );
+      expect(await readFile(join(existing, "private-seed.txt"), "utf8")).toBe("synthetic fixture content");
+      expect(records).toEqual([
+        {
+          event: "template-completion",
+          data: { sourceKind: "local", stepKinds: ["files"], outcome: "success" },
+        },
+      ]);
+    });
+  },
+);
+
+test("disabled telemetry writes files without recording completion events", async () => {
+  await withCliTelemetryFixture(async ({ root, records, transport, run }) => {
     await run(false, "create", "./fixture", "disabled-result");
     expect(transport.mock.calls).toContainEqual([false]);
     expect(await readFile(join(root, "disabled-result", "private-seed.txt"), "utf8")).toBe(
       "synthetic fixture content",
     );
     expect(records).toEqual([]);
-  } finally {
-    transport.mockRestore();
-    await rm(root, { recursive: true, force: true });
-  }
+  });
 });
 
 test("a failed publication retains its error and records only the coarse outcome", async () => {
   const { records, sinks } = captureSink();
   const error = new Error("synthetic path and content details");
   const exit = await Effect.runPromise(
-    observeTemplatePublication({ sourceKind: "git" }, Effect.fail(error), ["files"]).pipe(
+    observeTemplatePublication({ sourceKind: "git" }, Effect.fail(error)).pipe(
       Effect.provide(TelemetryLayer.layer(true).pipe(Layer.provide(sinks))),
       Effect.exit,
     ),
@@ -152,9 +256,7 @@ test("an interrupted publication preserves interruption and reports one terminal
     Effect.gen(function* () {
       const entered = yield* Deferred.make<void>();
       const publish = Deferred.succeed(entered, undefined).pipe(Effect.andThen(Effect.never));
-      const fiber = yield* Effect.forkChild(
-        observeTemplatePublication({ sourceKind: "index" }, publish, ["files"]),
-      );
+      const fiber = yield* Effect.forkChild(observeTemplatePublication({ sourceKind: "index" }, publish));
       yield* Deferred.await(entered);
       yield* Fiber.interrupt(fiber);
       return yield* Fiber.await(fiber);
@@ -170,7 +272,6 @@ test("an interrupted publication preserves interruption and reports one terminal
 });
 
 test("publication returns before a captured sink is released", async () => {
-  const publication = { committed: true };
   await Effect.runPromise(
     Effect.gen(function* () {
       const started = yield* Deferred.make<void>();
@@ -185,14 +286,21 @@ test("publication returns before a captured sink is released", async () => {
       yield* Effect.gen(function* () {
         const result = yield* observeTemplatePublication(
           { sourceKind: "local" },
-          Effect.succeed(publication),
-          ["files"],
+          Effect.succeed(["files"] as const),
         );
-        expect(result).toBe(publication);
+        expect(result).toEqual(["files"]);
         yield* Deferred.await(started);
         expect(yield* Deferred.isDone(release)).toBe(false);
         yield* Deferred.succeed(release, undefined);
       }).pipe(Effect.timeout("1 second"), Effect.provide(transport));
     }),
   );
+});
+
+test("bundled template telemetry allowlist covers every packaged template", () => {
+  expect(
+    listBundledTemplates()
+      .map(({ id }) => id)
+      .sort(),
+  ).toEqual([...BUNDLED_TELEMETRY_TEMPLATE_IDS].sort());
 });
