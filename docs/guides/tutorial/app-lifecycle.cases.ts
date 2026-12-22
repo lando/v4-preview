@@ -319,6 +319,86 @@ services:
       }),
   },
   {
+    id: "stock-postgres-storage",
+    reason:
+      "PostgreSQL 18 keeps its data below the image VOLUME, so Lando never asks for storage at the parent path.",
+    tags: ["cli", "lifecycle"],
+    layer: "e2e",
+    platforms: ["linux"],
+    timeout: 600_000,
+    run: (context) =>
+      Effect.gen(function* () {
+        const InfoResult = Schema.Struct({
+          result: Schema.Struct({
+            services: Schema.Array(
+              Schema.Struct({
+                mounts: Schema.Array(
+                  Schema.Struct({
+                    target: Schema.String,
+                    origin: Schema.String,
+                    observation: Schema.String,
+                    lifetime: Schema.String,
+                  }),
+                ),
+              }),
+            ),
+          }),
+        });
+        yield* Effect.promise(() =>
+          Bun.write(
+            join(context.testDir, ".lando.yml"),
+            `name: app-lifecycle-stock-postgres
+services:
+  db:
+    type: postgres:18
+    appMount: false
+`,
+          ),
+        );
+        yield* destroyAfter(context);
+        const sql = (statement: string) =>
+          execOutput(context, `db -- psql -U lando -d app-lifecycle-stock-postgres -Atc "${statement}"`);
+
+        expect((yield* activate(context, "lando start")).volumeWarnings).toEqual([]);
+        yield* sql("create table kept as select 42 as answer");
+
+        const json = yield* context.runCli("lando info --format=json");
+        expect(json.exitCode, json.stderr).toBe(0);
+        const mounts = Schema.decodeUnknownSync(Schema.fromJsonString(InfoResult))(
+          json.stdout,
+        ).result.services.flatMap((service) => service.mounts);
+        expect(mounts).toContainEqual({
+          target: "/var/lib/postgresql/data",
+          origin: "planned",
+          observation: "present",
+          lifetime: "retained",
+        });
+        expect(mounts).toContainEqual({
+          target: "/var/lib/postgresql",
+          origin: "runtime",
+          observation: "present",
+          lifetime: "unknown",
+        });
+        const human = yield* context.runCli("lando info");
+        expect(human.exitCode, human.stderr).toBe(0);
+        expect(human.stdout).toContain("/var/lib/postgresql/data");
+        expect(human.stdout).not.toContain("storage:");
+
+        yield* Effect.promise(() =>
+          Bun.write(
+            join(context.testDir, ".lando.local.yml"),
+            'services:\n  db:\n    environment:\n      GUIDE_DRIFT: "yes"\n',
+          ),
+        );
+        expect(yield* activate(context, "lando start")).toEqual({
+          actions: { db: "replaced" },
+          volumeWarnings: [],
+        });
+        expect(yield* sql("show data_directory")).toBe("/var/lib/postgresql/data");
+        expect(yield* sql("select answer from kept")).toBe("42");
+      }),
+  },
+  {
     id: "web-machine-output",
     reason: "Reject machine formats before starting any service or writing a web report.",
     tags: ["cli", "lifecycle"],

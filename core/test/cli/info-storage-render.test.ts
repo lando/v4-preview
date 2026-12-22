@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
-
 import { stripAnsi } from "@lando/renderer/console-layout";
+import type { ServiceInfoMount } from "@lando/sdk/schema";
 
 import { buildInfoSummary, renderInfoAppResult } from "../../src/cli/commands/info-render.ts";
 import {
@@ -140,6 +140,46 @@ describe("storage remediation", () => {
     expect(sectionNotes(docSections(summary)[0])).toEqual([
       "Run `lando info --format=json` for mount sources.",
     ]);
+  });
+
+  const remedyFor = (mounts: ReadonlyArray<ServiceInfoMount>): string =>
+    sectionRows(docSections(buildInfoSummary(result(service("db", mounts))))[0])[0]?.remedy ?? "";
+  const store = (
+    provenance: "authored" | "service",
+    observation: "present" | "missing" | "unknown" = "present",
+  ) =>
+    planned({
+      type: "volume",
+      target: "/data/db",
+      source: "data",
+      lifetime: "retained",
+      observation,
+      provenance,
+    });
+
+  test.each(["present", "missing", "unknown"] as const)(
+    "gives no storage advice when the service type added a store that is %s",
+    (observation) => {
+      const remedy = remedyFor([
+        store("service", observation),
+        runtimeVolume("/data/configdb", HEX_VOLUME),
+        runtimeVolume("/data", HEX_VOLUME),
+      ]);
+      expect(remedy).not.toContain("storage:");
+      for (const path of ["/data/db", "/data/configdb"])
+        expect(remedy.includes(path)).toBe(observation === "present");
+    },
+  );
+
+  test("asks to declare the parent of a store the author nested below it", () => {
+    const remedy = remedyFor([store("authored"), runtimeVolume("/data", HEX_VOLUME)]);
+    expect(remedy).toContain("/data ");
+    expect(remedy).toContain("storage:");
+    expect(remedy).not.toContain("/data/db");
+  });
+
+  test("says nothing about a type's store when no other volume exists", () => {
+    expect(remedyFor([store("service")])).toBe("");
   });
 
   test("points at `lando start` when an unplanned volume sits where a declared mount is missing", () => {

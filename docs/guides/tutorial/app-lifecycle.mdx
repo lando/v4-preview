@@ -740,7 +740,7 @@ services:
 
 The human view labels each retained mount by its role, so a persisted home reads `/home/node (home)` beside the stores you declared, and the JSON carries the same fact as `services[].home` with a `state` of `persisted`, `authored`, `disabled`, or `unknown`. A service whose home Lando can't place gets a `home` row in the human view that says why and names the `home.path` key to set. See [Keep a service home across rebuilds](../services/home-and-host.mdx#check-what-lando-keeps).
 
-A runtime-only volume with `lifetime: unknown` is unverified, not proven anonymous. Lando does not infer lifetime from a volume name, so decide from the image: if the path is an image `VOLUME` you have not declared, declare it as above. The agent-forwarding and host-proxy mounts Lando adds for its own SSH, GPG, and `lando` integration are not user data and need no declaration.
+A runtime-only volume with `lifetime: unknown` is unverified, not proven anonymous. Lando does not infer lifetime from a volume name, so decide from the image: if the path is an image `VOLUME` you have not declared, declare it as above. When the service type set up its own storage, as `postgres` and `mongodb` do, don't declare the other paths: `lando info` names what Lando keeps and says other files may be lost. The agent-forwarding and host-proxy mounts Lando adds for its own SSH, GPG, and `lando` integration are not user data and need no declaration.
 
 ## See the container Lando will create
 

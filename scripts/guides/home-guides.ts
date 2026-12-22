@@ -865,7 +865,7 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
   {
     feature: "service-image-volumes",
     guide: "docs/guides/tutorial/app-lifecycle.mdx",
-    sources: ["container-runtime/src/volume-lifetime.ts"],
+    sources: ["container-runtime/src/volume-lifetime.ts", "core/src/cli/commands/info-storage-render.ts"],
   },
   {
     feature: "service-localstack",
