@@ -204,7 +204,7 @@ test.each([
   "questions:\n  - name: title\n    type: text\n    message: Title\n    flag: '{{ answers.other }}'\n",
   "questions:\n  - name: password\n    type: secret\n    message: Password\n",
   "questions:\n  - name: a\n    type: text\n    message: First\n  - name: a\n    type: text\n    message: Second\n",
-  "target: existing\n",
+  "target: existing\nchecks: []\n",
   "version: 1.2.3\n",
   "__proto__: {}\n",
 ])("rejects unsupported or ambiguous manifest content: %s", async (extra) => {
@@ -213,6 +213,15 @@ test.each([
   expect(await Effect.runPromise(Effect.result(inspectTemplate(root, "starter")))).toMatchObject({
     _tag: "Failure",
     failure: { _tag: "TemplateManifestError" },
+  });
+});
+
+test("refuses a valid existing-project Git target with a target error", async () => {
+  const { root, files } = await fixture("target: existing\n");
+  await Bun.write(join(files, "readme"), "starter");
+  expect(await Effect.runPromise(Effect.result(inspectTemplate(root, "starter")))).toMatchObject({
+    _tag: "Failure",
+    failure: { _tag: "TemplateTargetError" },
   });
 });
 
