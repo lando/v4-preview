@@ -5,8 +5,11 @@ import { join, resolve } from "node:path";
 import { DestroyAppResult } from "@lando/sdk/schema";
 import { Effect, Schema } from "effect";
 import { decodeInfoCliEnvelope, runFixtureCli } from "./convergence-cli.ts";
+import { liveEnabled } from "./scanner-live-fixture.ts";
 
 export const databaseJourneyTimeout = 30 * 120_000 + 60_000;
+/** Microsoft publishes SQL Server images for x86-64 only. */
+export const mssqlLiveEnabled = liveEnabled && process.arch === "x64";
 const cliEntry = resolve(import.meta.dir, "../../bin/lando.ts");
 
 // The shared child runner owns process cleanup; this fixture adds database-only

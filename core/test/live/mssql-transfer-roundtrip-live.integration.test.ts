@@ -5,12 +5,12 @@ import { decodeResultFrameEnvelope } from "./convergence-cli.ts";
 import {
   databaseJourneyTimeout,
   databaseTransferFixture,
+  mssqlLiveEnabled,
   mssqlTransferLandofile,
 } from "./database-transfer-fixture.ts";
-import { liveEnabled } from "./scanner-live-fixture.ts";
 
 for (const version of ["2019", "2022"] as const) {
-  test.skipIf(!liveEnabled)(
+  test.skipIf(!mssqlLiveEnabled)(
     `MSSQL ${version} canonical consumer credentials survive backup restore and warm startup`,
     async () => {
       const fixture = await databaseTransferFixture(`mssql-${version}-roundtrip`);
