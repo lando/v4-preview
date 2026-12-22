@@ -170,13 +170,13 @@ const syncSnapshot = Effect.fnUntraced(function* (options: RemoteSyncOptions, ta
     target?.phase === "applied"
       ? yield* reloadAppliedTargetAsDesired(target, { capabilities: "available", purpose: "existing" })
       : target;
-  const loaded = yield* loadRemoteLandofile(options.cwd, desired);
-  const entry = yield* chooseRemote(loaded.document, options.remote);
-  const plan =
+  const snapshot = yield* loadRemoteLandofile(options.cwd, desired);
+  const entry = yield* chooseRemote(snapshot.document, options.remote);
+  const resolvePlan =
     desired && hasCapturedLandofile(desired)
       ? Effect.succeed(desired.plan)
-      : AppPlanner.use((planner) => planner.plan(loaded, { purpose: "existing" }));
-  return { loaded, entry, plan };
+      : AppPlanner.use((planner) => planner.plan(snapshot, { purpose: "existing" }));
+  return { document: snapshot.document, entry, resolvePlan };
 });
 
 const validDatasetKinds = [
@@ -362,7 +362,7 @@ export const appPull = Effect.fn("AppOperation.pull")(function* (
   target?: ResolvedAppTarget,
   confirm?: RemoteSyncConfirmation,
 ): Effect.fn.Return<SyncResultType, RemoteSyncCommandError, RemoteSyncServices> {
-  const { loaded, entry, plan: resolvePlan } = yield* syncSnapshot(options, target);
+  const { document, entry, resolvePlan } = yield* syncSnapshot(options, target);
   const source = yield* resolveRemoteSource(entry);
   const dataset = yield* Effect.serviceOption(Dataset);
   if (dataset._tag === "None") return yield* Effect.fail(missingDataset());
@@ -381,7 +381,7 @@ export const appPull = Effect.fn("AppOperation.pull")(function* (
       source.fetch(locator, options.force === undefined ? {} : { force: options.force }),
     );
     artifacts.push(artifact);
-    const ctx = datasetContext(plan, kind, loaded.document);
+    const ctx = datasetContext(plan, kind, document);
     const localStore = yield* dataset.value.localStore(ctx);
     const snapshot = yield* snapshotBeforeApply(localStore, options);
     if (snapshot !== undefined) snapshots.push(snapshot);
@@ -409,7 +409,7 @@ export const appPush = Effect.fn("AppOperation.push")(function* (
   target?: ResolvedAppTarget,
   confirm?: RemoteSyncConfirmation,
 ): Effect.fn.Return<SyncResultType, RemoteSyncCommandError, RemoteSyncServices> {
-  const { loaded, entry, plan: resolvePlan } = yield* syncSnapshot(options, target);
+  const { document, entry, resolvePlan } = yield* syncSnapshot(options, target);
   const source = yield* resolveRemoteSource(entry);
   if (!source.capabilities.push) {
     return yield* Effect.fail(
@@ -440,7 +440,7 @@ export const appPush = Effect.fn("AppOperation.push")(function* (
   const artifacts: DataEndpoint[] = [];
   yield* confirmDestructive(`Push ${kinds.join(", ")} to ${entry.name}@${env}?`, options, confirm);
   for (const kind of kinds) {
-    const ctx = datasetContext(plan, kind, loaded.document);
+    const ctx = datasetContext(plan, kind, document);
     const artifact = yield* Effect.scoped(dataset.value.capture(ctx));
     artifacts.push(artifact);
     const locator = yield* source.resolve(entry.config, env, kind);

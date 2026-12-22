@@ -78,15 +78,14 @@ export const writeRemote = Effect.fnUntraced(function* (edit: RemoteEdit) {
         if (refusal) return yield* refusal;
       }
       const key = formatValidationIssuePath(["remotes", name]);
+      const options = { ...document, key, dryRun: false };
       const receipt = { app: typeof value.name === "string" ? value.name : "app", remote: name, file };
       switch (edit.verb) {
         case "set":
           yield* runSetVerb({
-            ...document,
-            key,
+            ...options,
             raw: JSON.stringify(edit.config),
             type: "json",
-            dryRun: false,
           });
           return { ...receipt, config: edit.config } satisfies AppRemoteMutationResult;
         case "unset": {
@@ -99,9 +98,8 @@ export const writeRemote = Effect.fnUntraced(function* (edit: RemoteEdit) {
               remediation: `Add remote ${name} under remotes: in the Landofile, then retry.`,
             });
           const result = yield* runUnsetVerb({
-            ...document,
+            ...options,
             key: Object.keys(remotes).length === 1 ? "remotes" : key,
-            dryRun: false,
           });
           if (!result.changed)
             return yield* new RemoteError({

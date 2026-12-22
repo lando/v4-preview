@@ -17,17 +17,18 @@ export const variantTarget = Effect.fnUntraced(function* (
   if (!Array.isArray(tree.variants) || path[0] === "variants") return { key, warnings };
   const service = path.slice(0, 2);
   const defines = (config: unknown) => definesService(getAtPath(config, service));
-  const variants = tree.variants.map((entry, index) => {
-    const config = getAtPath(entry, ["config"]);
-    const prefix = `variants[${index}].config`;
-    return { config, index, selector: `${prefix}${key.startsWith("[") ? "" : "."}${key}` };
-  });
+  const suffix = key.startsWith("[") ? key : `.${key}`;
+  const variants = tree.variants.map((entry, index) => ({
+    config: getAtPath(entry, ["config"]),
+    index,
+    selector: `variants[${index}].config${suffix}`,
+  }));
   const matches =
     path[0] === "services" && typeof path[1] === "string" && !defines(tree)
       ? variants.filter(({ config }) => defines(config))
       : [];
-  let redirect = false;
-  if (matches.length) {
+  let [match] = matches;
+  if (match !== undefined) {
     const inspection = yield* Effect.result(
       inspectReplacementSources(
         { appRoot: dirname(file), targetFile: file, content: source },
@@ -35,46 +36,44 @@ export const variantTarget = Effect.fnUntraced(function* (
       ),
     );
     // Incomplete ownership evidence is not permission to redirect an edit.
-    redirect =
-      Result.isSuccess(inspection) &&
-      inspection.success.complete &&
-      !inspection.success.documents.some(({ file: owner, document }) => {
-        if (owner === file) return false;
-        if (defines(document)) return true;
-        return (
-          isPlainRecord(document) &&
-          Array.isArray(document.variants) &&
-          document.variants.some((entry) => defines(getAtPath(entry, ["config"])))
-        );
-      });
+    if (
+      Result.isFailure(inspection) ||
+      !inspection.success.complete ||
+      inspection.success.documents.some(
+        ({ file: owner, document }) =>
+          owner !== file &&
+          (defines(document) ||
+            (isPlainRecord(document) &&
+              Array.isArray(document.variants) &&
+              document.variants.some((entry) => defines(getAtPath(entry, ["config"]))))),
+      )
+    )
+      match = undefined;
   }
-  const match = redirect ? matches[0] : undefined;
-  if (match) {
-    if (matches.length > 1) {
-      const selectors = matches.map(({ selector }) => `\`${selector}\``).join(", ");
-      return yield* new LandofileWriteValidationError({
-        file,
-        path: key,
-        message: `Several variants define ${path[1]}. Choose one of ${selectors}.`,
-        remediation: `Set one selector explicitly: ${selectors}.`,
-        issues: matches.map(({ index, selector }) => ({
-          ...validationIssue(
-            ["variants", index, "config", ...service],
-            `This variant defines ${path[1]}.`,
-            `Set \`${selector}\`.`,
-          ),
-          reason: "ambiguous-selector",
-          displayPath: selector,
-        })),
-      });
-    }
-    const { selector } = match;
-    warnings.push({
-      code: "LANDO_CONFIG_VARIANT_TARGET",
-      context: { path: key, selector },
-      message: `Only one variant defines ${path[1]}. The edit targets \`${selector}\`.`,
+  if (match !== undefined && matches.length > 1) {
+    const selectors = matches.map(({ selector }) => `\`${selector}\``).join(", ");
+    return yield* new LandofileWriteValidationError({
+      file,
+      path: key,
+      message: `Several variants define service ${path[1]}.`,
+      remediation: `Use one of these selectors: ${selectors}.`,
+      issues: matches.map(({ index, selector }) => ({
+        ...validationIssue(
+          ["variants", index, "config", ...service],
+          `This variant defines ${path[1]}.`,
+          `Set \`${selector}\`.`,
+        ),
+        reason: "ambiguous-selector",
+        displayPath: selector,
+      })),
     });
   }
+  if (match !== undefined)
+    warnings.push({
+      code: "LANDO_CONFIG_VARIANT_TARGET",
+      context: { path: key, selector: match.selector },
+      message: `Only one variant defines service ${path[1]}. Editing \`${match.selector}\`.`,
+    });
   for (const { selector, config } of variants) {
     if (selector === match?.selector || getAtPath(config, key) === undefined) continue;
     warnings.push({

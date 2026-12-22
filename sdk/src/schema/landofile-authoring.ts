@@ -99,8 +99,6 @@ export type AuthoringRootEncoded<T extends object> = {
 };
 const slotFor = (kind: AuthoringExpressionExpectedType, admitSecrets = false): AST.AST =>
   authoringExpressionSlot(kind, { admitSecrets }).ast;
-const nativeSlotFor = (kind: AuthoringExpressionExpectedType, admitSecrets = false): AST.AST =>
-  authoringExpressionSlot(kind, { admitSecrets }).ast;
 // Variants are authoring syntax, not fields of the resolved Landofile. Only their
 // config is partial: each entry still requires a mapping, even in a fragment.
 const landofileAst = (options: DeriveAuthoringOptions) => {
@@ -190,7 +188,7 @@ export const LandofileAuthoringFragmentNative: Schema.Codec<typeof LandofileAuth
     landofileAst({
       partial: true,
       rootExpression: false,
-      slotFor: nativeSlotFor,
+      slotFor,
       directives: true,
       nativeDirectives: true,
     }),
