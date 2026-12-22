@@ -44,6 +44,7 @@ import {
   landoExternalNetworkNames,
   landoServiceNetworkAttachments,
 } from "@lando/sdk/schema";
+import { createRedactor } from "@lando/sdk/secrets";
 import type {
   ApplyOptions,
   ApplyResult,
@@ -66,6 +67,7 @@ import {
   Schema,
   Stream,
 } from "effect";
+import { readContainerSecrets } from "../app-environment.ts";
 import { serviceProcessIntent } from "../command-supervision.ts";
 import { prepareContainerHelperMounts, wantsServiceEnvironmentSnapshot } from "../container-helper-mount.ts";
 import { removeRuntimeContainer } from "../container-removal.ts";
@@ -1721,22 +1723,23 @@ const captureServiceLogTail = Effect.fnUntraced(
     const startedAtMillis = startedAtIsoMillis(since);
     const contract = service.dataVersion;
     const tail = startupFailureLogLookback(since === undefined ? "newest" : "incarnation");
+    const container = exit?.containerId ?? containerName(plan, service);
+    // A container kept from an earlier start can hold secrets this start never resolved. When they
+    // cannot be read the capture fails, which omits the tail.
+    const own = createRedactor("secrets", {
+      values: yield* readContainerSecrets(deps.api, deps.options.ctx, container),
+    });
     const collected = yield* Stream.runCollect(
-      containerConsoleLogs(
-        deps.api,
-        deps.options.ctx,
-        exit?.containerId ?? containerName(plan, service),
-        service.name,
-        {
-          follow: false,
-          tail,
-          sources: [],
-          ...(startedAt === undefined ? {} : { since: incarnationLogSince(startedAt) }),
-        },
-      ),
+      containerConsoleLogs(deps.api, deps.options.ctx, container, service.name, {
+        follow: false,
+        tail,
+        sources: [],
+        ...(startedAt === undefined ? {} : { since: incarnationLogSince(startedAt) }),
+      }),
     );
     const provided = yield* Effect.serviceOption(StartFailureLogRedactor);
-    const redactor = Option.isSome(provided) ? provided.value : deps.redactor;
+    const operation = Option.isSome(provided) ? provided.value : deps.redactor;
+    const redactor = { redactString: (text: string) => operation.redactString(own.redactString(text)) };
     // With `since`, display the same incarnation-filtered lines classification reads.
     const shown =
       startedAt === undefined

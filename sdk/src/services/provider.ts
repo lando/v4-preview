@@ -866,10 +866,15 @@ export class RuntimeProvider extends Context.Service<
     /**
      * Read only requested environment names from existing service containers. Absent containers,
      * missing names and empty values contribute nothing. Never start a runtime or mutate resources.
+     *
+     * With `containerId`, read that one container instead and ignore `names`: return every secret
+     * value it was created with, judged from the container alone because no plan may describe it.
+     * That is each value a secret reference supplied, each host-proxy credential, and each value
+     * under a secret-named variable or in a proxy URL's credentials.
      * Failures must be typed, sanitized ProviderErrors without response bodies.
      */
     readonly readAppEnvironment: (
-      target: AppSelector,
+      target: AppSelector & Pick<LogTarget, "containerId">,
       names: Readonly<Record<string, ReadonlyArray<string>>>,
     ) => Effect.Effect<ReadonlyArray<Redacted.Redacted<string>>, ProviderError>;
     readonly exec: (target: ExecTarget, command: CommandSpec) => Effect.Effect<ExecResult, ProviderError>;

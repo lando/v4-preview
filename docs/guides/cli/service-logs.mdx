@@ -254,18 +254,18 @@ Known secrets and credential patterns are redacted before Lando picks and cuts l
     </Step>
   </Scenario>
 
-  <Scenario id="added-service-fails" layer="e2e" timeout={180000} render={false} reason="Check that every command knows a service whose first start failed after an earlier start of the same app succeeded, even once the Landofile no longer parses">
+  <Scenario id="added-service-fails" layer="e2e" timeout={180000} render={false} reason="Check that every command knows a service whose first start failed after an earlier start of the same app succeeded, even once the Landofile no longer parses, and that its logs never print its secret">
     <Step name="add-failing-job">
       <UseFixture name="added-service-fails" />
       <Run command="lando start --format=json" />
-      <Run command={`lando app:config:set services.job '{type: compose, image: "docker.io/library/busybox:1.37", appMount: false, command: [sh, -c, "echo added-job-output; exit 7"]}' --type yaml`} />
+      <Run command={`lando app:config:set services.job '{type: compose, image: "docker.io/library/busybox:1.37", appMount: false, environment: {SALUTE: "\${secret:ADDED_JOB}"}, command: [sh, -c, "echo added-job-output; printenv SALUTE; exit 7"]}' --type yaml`} />
       <Run command={`lando app:config:set services.web '{type: compose, image: "docker.io/library/busybox:1.37", appMount: false, command: [sleep, "600"], depends_on: {job: {condition: service_completed_successfully}}}' --type yaml`} />
-      <Verify command="lando start --format=json" expectExit={1} expect={{ stdout: { regex: "(?=.*\"_tag\":\"ServiceStartError\")(?=.*lando logs -s job)" } }} />
+      <Verify command="lando start --format=json" env={{ LANDO_SECRET_ADDED_JOB: "cedar-violin-6614" }} expectExit={1} expect={{ stdout: { regex: "(?=.*\"_tag\":\"ServiceStartError\")(?=.*lando logs -s job)" } }} />
     </Step>
     <Step name="find-added-job">
       <Verify command="lando list" expect={{ stdout: { regex: "added-service-fails\\s+active\\s+\\S+\\s+base,job\\s" } }} />
-      <Verify command="lando logs" expect={{ stdout: { regex: "added-job-output" } }} />
-      <Verify command="lando logs -s job" expect={{ stdout: { regex: "added-job-output" } }} />
+      <Verify command="lando logs" expect={{ stdout: { regex: "^(?![\\s\\S]*cedar-violin-6614)[\\s\\S]*added-job-output[\\s\\S]*\\[redacted\\]" } }} />
+      <Verify command="lando logs -s job" expect={{ stdout: { regex: "^(?![\\s\\S]*cedar-violin-6614)[\\s\\S]*added-job-output[\\s\\S]*\\[redacted\\]" } }} />
       <Verify command="lando logs -s nope" expectExit={1} expect={{ stderr: { regex: "available: base, job\\)" } }} />
       <Verify command="lando stop -s job" expect={{ stdout: { regex: "already stopped: job; still running: base" } }} />
       <Verify command="lando info --format=json" expect={{ stdout: { regex: "\"service\":\\s*\"job\"(?:(?!\"service\":)[\\s\\S])*\"status\":\\s*\"stopped\"" } }} />
@@ -274,8 +274,8 @@ Known secrets and credential patterns are redacted before Lando picks and cuts l
       <Run command={`lando exec base -- sh -c 'echo "broken: [" >> /app/.lando.yml'`} />
       <Verify command="lando app:config --format=json" expectExit={1} expect={{ stdout: { regex: "\"_tag\":\"LandofileParseError\"" } }} />
       <Verify command="lando list" expect={{ stdout: { regex: "added-service-fails\\s+active\\s+\\S+\\s+base,job\\s" } }} />
-      <Verify command="lando logs" expect={{ stdout: { regex: "added-job-output" } }} />
-      <Verify command="lando logs -s job" expect={{ stdout: { regex: "added-job-output" } }} />
+      <Verify command="lando logs" expect={{ stdout: { regex: "^(?![\\s\\S]*cedar-violin-6614)[\\s\\S]*added-job-output[\\s\\S]*\\[redacted\\]" } }} />
+      <Verify command="lando logs -s job" expect={{ stdout: { regex: "^(?![\\s\\S]*cedar-violin-6614)[\\s\\S]*added-job-output[\\s\\S]*\\[redacted\\]" } }} />
       <Verify command="lando stop -s job" expect={{ stdout: { regex: "already stopped: job; still running: base" } }} />
       <Verify command="lando info -s job --format=json" expect={{ stdout: { regex: "\"service\":\\s*\"job\"[\\s\\S]*\"type\":\\s*\"unknown\"[\\s\\S]*\"status\":\\s*\"stopped\"" } }} />
     </Step>

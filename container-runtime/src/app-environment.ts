@@ -1,11 +1,13 @@
+import { classifyLoweredEnvRedaction } from "@lando/redaction/plan-values";
 import { mapFailures } from "@lando/sdk/command-result";
 import { ProviderInternalError, ProviderUnavailableError } from "@lando/sdk/errors";
 import { planAppIdentity } from "@lando/sdk/schema";
-import type { AppSelector, ProviderError } from "@lando/sdk/services";
+import { HOST_PROXY_CREDENTIAL_ENV_NAMES } from "@lando/sdk/secrets";
+import type { AppSelector, LogTarget, ProviderError } from "@lando/sdk/services";
 import { Effect, Redacted, Schema } from "effect";
 import type { EngineHttpApi, EngineHttpRequest, ProviderErrorContext } from "./engine-api.ts";
 import { missingApi } from "./engine-errors.ts";
-import { APP_LABEL, APP_ROOT_LABEL, SERVICE_LABEL } from "./labels.ts";
+import { APP_LABEL, APP_ROOT_LABEL, REDACTED_ENV_LABEL, SERVICE_LABEL } from "./labels.ts";
 
 const Containers = Schema.Array(
   Schema.Struct({
@@ -14,43 +16,25 @@ const Containers = Schema.Array(
   }),
 );
 const Container = Schema.Struct({
-  Config: Schema.Struct({ Env: Schema.NullOr(Schema.Array(Schema.String)) }),
+  Config: Schema.Struct({
+    Env: Schema.NullOr(Schema.Array(Schema.String)),
+    Labels: Schema.optionalKey(Schema.NullOr(Schema.Record(Schema.String, Schema.String))),
+  }),
 });
+const RedactedEnvNames = Schema.fromJsonString(Schema.Array(Schema.String));
 
-// Container environments are immutable; a fresh list evicts removed identities for this provider/app.
-const environments = new Map<
-  string,
-  { readonly app: string; readonly provider: string; readonly env: ReadonlyArray<string> }
->();
+const malformedEnvironment = (ctx: ProviderErrorContext) =>
+  new ProviderInternalError({
+    providerId: ctx.providerId,
+    operation: "readAppEnvironment",
+    message: "Container engine returned invalid app environment metadata.",
+    remediation: ctx.remediation,
+  });
 
-export const readAppEnvironment = Effect.fn("RuntimeProvider.readAppEnvironment")(function* (
-  target: AppSelector,
-  names: Readonly<Record<string, ReadonlyArray<string>>>,
-  options: { readonly api: EngineHttpApi | undefined; readonly ctx: ProviderErrorContext },
-): Effect.fn.Return<ReadonlyArray<Redacted.Redacted<string>>, ProviderError> {
-  const { ctx } = options;
-  const request = options.api?.request;
-  if (request === undefined) return yield* Effect.fail(missingApi(ctx, "readAppEnvironment"));
-  const evict = (keep: ReadonlySet<string>) => {
-    for (const [id, entry] of environments) {
-      if (entry.app === target.app && entry.provider === ctx.providerId && !keep.has(id))
-        environments.delete(id);
-    }
-  };
-  // A read that requests nothing needs no engine read; dropping every cached entry for the app
-  // keeps the skip from retaining a removed container's environment.
-  if (Object.values(names).every((keys) => keys.length === 0)) {
-    evict(new Set());
-    return [];
-  }
-  const malformed = () =>
-    new ProviderInternalError({
-      providerId: ctx.providerId,
-      operation: "readAppEnvironment",
-      message: "Container engine returned invalid app environment metadata.",
-      remediation: ctx.remediation,
-    });
-  const get = (path: EngineHttpRequest["path"]) =>
+/** Parsed body of one engine read, or `undefined` when the engine has no such object. */
+const engineReader =
+  (request: NonNullable<EngineHttpApi["request"]>, ctx: ProviderErrorContext) =>
+  (path: EngineHttpRequest["path"]) =>
     request({ method: "GET", path }).pipe(
       mapFailures(
         () =>
@@ -72,9 +56,79 @@ export const readAppEnvironment = Effect.fn("RuntimeProvider.readAppEnvironment"
               remediation: ctx.remediation,
             }),
           );
-        return Effect.try({ try: (): unknown => JSON.parse(response.body), catch: malformed });
+        return Effect.try({
+          try: (): unknown => JSON.parse(response.body),
+          catch: () => malformedEnvironment(ctx),
+        });
       }),
     );
+
+const environmentEntries = (env: ReadonlyArray<string>): ReadonlyArray<readonly [string, string]> =>
+  env.flatMap((entry) => {
+    const split = entry.indexOf("=");
+    return split > 0 && entry.length > split + 1 ? [[entry.slice(0, split), entry.slice(split + 1)]] : [];
+  });
+
+/**
+ * The secret values one container was created with, judged from the container alone: the variables
+ * its label names, the host-proxy credentials, and what the environment itself gives away. A
+ * container that no longer exists has none.
+ */
+export const readContainerSecrets = Effect.fnUntraced(function* (
+  api: EngineHttpApi | undefined,
+  ctx: ProviderErrorContext,
+  container: string,
+): Effect.fn.Return<ReadonlyArray<string>, ProviderError> {
+  if (api?.request === undefined) return yield* Effect.fail(missingApi(ctx, "readAppEnvironment"));
+  const malformed = () => malformedEnvironment(ctx);
+  const inspected = yield* engineReader(
+    api.request,
+    ctx,
+  )(`/containers/${encodeURIComponent(container)}/json`);
+  if (inspected === undefined) return [];
+  const { Config } = yield* Schema.decodeUnknownEffect(Container)(inspected).pipe(mapFailures(malformed));
+  const named = yield* Schema.decodeUnknownEffect(RedactedEnvNames)(
+    Config.Labels?.[REDACTED_ENV_LABEL] ?? "[]",
+  ).pipe(mapFailures(malformed));
+  const names = new Set([...named, ...HOST_PROXY_CREDENTIAL_ENV_NAMES]);
+  const entries = environmentEntries(Config.Env ?? []);
+  const values = new Set(entries.flatMap(([name, value]) => (names.has(name) ? [value] : [])));
+  for (const value of classifyLoweredEnvRedaction(Object.fromEntries(entries)).substring) values.add(value);
+  return [...values];
+});
+
+// Container environments are immutable; a fresh list evicts removed identities for this provider/app.
+const environments = new Map<
+  string,
+  { readonly app: string; readonly provider: string; readonly env: ReadonlyArray<string> }
+>();
+
+export const readAppEnvironment = Effect.fn("RuntimeProvider.readAppEnvironment")(function* (
+  target: AppSelector & Pick<LogTarget, "containerId">,
+  names: Readonly<Record<string, ReadonlyArray<string>>>,
+  options: { readonly api: EngineHttpApi | undefined; readonly ctx: ProviderErrorContext },
+): Effect.fn.Return<ReadonlyArray<Redacted.Redacted<string>>, ProviderError> {
+  const { ctx } = options;
+  if (target.containerId !== undefined)
+    return (yield* readContainerSecrets(options.api, ctx, target.containerId)).map((value) =>
+      Redacted.make(value),
+    );
+  const request = options.api?.request;
+  if (request === undefined) return yield* Effect.fail(missingApi(ctx, "readAppEnvironment"));
+  const get = engineReader(request, ctx);
+  const malformed = () => malformedEnvironment(ctx);
+  const evict = (keep: ReadonlySet<string>) => {
+    for (const [id, entry] of environments) {
+      if (entry.app === target.app && entry.provider === ctx.providerId && !keep.has(id))
+        environments.delete(id);
+    }
+  };
+  // A read that requests nothing needs no engine read; dropping every cached entry for the app
+  // keeps the skip from retaining a removed container's environment.
+  if (Object.values(names).every((keys) => keys.length === 0)) {
+    evict(new Set());
+    return [];
+  }
   const query = new URLSearchParams({
     all: "true",
     filters: JSON.stringify({ label: [`${APP_LABEL}=${target.app}`] }),
@@ -105,11 +159,7 @@ export const readAppEnvironment = Effect.fn("RuntimeProvider.readAppEnvironment"
       environments.set(container.Id, cached);
     }
     const keys = new Set(requested);
-    for (const entry of cached.env) {
-      const split = entry.indexOf("=");
-      if (split > 0 && keys.has(entry.slice(0, split)) && entry.length > split + 1)
-        values.add(entry.slice(split + 1));
-    }
+    for (const [name, value] of environmentEntries(cached.env)) if (keys.has(name)) values.add(value);
   }
   return [...values].map((value) => Redacted.make(value));
 });

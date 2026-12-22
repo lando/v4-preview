@@ -119,6 +119,9 @@ const makeApi = (options: {
   readonly dieLogs?: boolean;
   readonly onLogs?: () => void;
   readonly abortOnHealthcheck?: AbortController;
+  /** What every container was created with. */
+  readonly env?: ReadonlyArray<string>;
+  readonly extraLabels?: Readonly<Record<string, string>>;
 }) => {
   const requests: string[] = [];
   const containers = new Set<string>();
@@ -163,7 +166,7 @@ const makeApi = (options: {
                 status: 200,
                 body: JSON.stringify({
                   Id: `id-${name}`,
-                  Config: { Labels: labels },
+                  Config: { Labels: { ...labels, ...options.extraLabels }, Env: options.env ?? [] },
                   ...(restartCount === undefined ? {} : { RestartCount: restartCount }),
                   State: {
                     Running: false,
@@ -181,7 +184,7 @@ const makeApi = (options: {
               status: 200,
               body: JSON.stringify({
                 Id: `id-${name}`,
-                Config: { Labels: labels },
+                Config: { Labels: { ...labels, ...options.extraLabels }, Env: options.env ?? [] },
                 State: { StartedAt: "2026-10-09T00:00:00Z", ...options.stateAfterStart },
               }),
             };
@@ -191,7 +194,7 @@ const makeApi = (options: {
                 status: 200,
                 body: JSON.stringify({
                   Id: `id-${name}`,
-                  Config: { Labels: labels },
+                  Config: { Labels: { ...labels, ...options.extraLabels }, Env: options.env ?? [] },
                   State: { Running: running.has(name) },
                 }),
               }
@@ -874,6 +877,37 @@ describe("bringUp start-failure log tail", () => {
     const tail = expectServiceStartError(error).logTail;
     expect(tail?.truncated).toBe(true);
     expect(tail?.lines).toEqual([`[redacted]${"x".repeat(990)}${LOG_LINE_TRUNCATED_MARKER}`]);
+  });
+
+  test("masks the secrets a container was created with, which this start never resolved", async () => {
+    // Given a container kept from an earlier start: only its own label and environment know its secrets.
+    const plan = standalonePlan();
+    const web = serviceContainerName(plan, "web");
+    const { api } = makeApi({
+      failedStarts: [web],
+      env: ["SALUTE=walnut-harp", "API_TOKEN=otter-lamp", "NODE_ENV=production"],
+      extraLabels: { "dev.lando.redacted-env": '["SALUTE"]' },
+      logsFor: { [web]: [rawConsole("walnut-harp"), rawConsole("otter-lamp"), rawConsole("production")] },
+    });
+
+    const error = expectServiceStartError(await flipBringUp(plan, api));
+
+    expect(error.logTail?.lines).toEqual(["[redacted]", "[redacted]", "production"]);
+  });
+
+  test("omits the tail when the container's secrets cannot be read", async () => {
+    const plan = standalonePlan();
+    const web = serviceContainerName(plan, "web");
+    const { api } = makeApi({
+      failedStarts: [web],
+      extraLabels: { "dev.lando.redacted-env": "not a list of names" },
+      logsFor: { [web]: [rawConsole("walnut-harp")] },
+    });
+
+    const error = expectServiceStartError(await flipBringUp(plan, api));
+
+    expect(error).toMatchObject({ service: "web", operation: "bringUp.start" });
+    expect(error.logTail).toBeUndefined();
   });
 
   test("keeps at most 50 entries, markers included, and survives provider redaction unchanged", async () => {
