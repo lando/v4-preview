@@ -599,6 +599,25 @@ describe("recipe option parity", () => {
     });
   });
 
+  test("bedrock --yes fills php 8.4, webroot web, mariadb, and no cache", async () => {
+    await withTempCwd(async (dir) => {
+      const result = await initApp({
+        cwd: dir,
+        recipe: "bedrock",
+        nonInteractive: true,
+        yes: true,
+        answers: { name: "bedrock-defaults" },
+      });
+      const landofile = await discoverFrom(result.directory);
+      const appserver = landofile.services?.[ServiceName.make("appserver")];
+      expect(appserver?.type).toBe("php:8.4");
+      expect(String(appserver?.webroot ?? "")).toBe("web");
+      expect(appserver?.uploadDirs).toEqual(["app/uploads"]);
+      expect(landofile.services?.[ServiceName.make("database")]?.type).toBe("mariadb");
+      expect(landofile.services?.[ServiceName.make("cache")]).toBeUndefined();
+    });
+  });
+
   test("craft --yes fills php 8.4, webroot web, mysql dotenv, and craft cli", async () => {
     await withTempCwd(async (dir) => {
       const result = await initApp({

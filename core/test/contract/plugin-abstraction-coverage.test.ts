@@ -137,6 +137,7 @@ const COVERAGE_MANIFEST: ReadonlyArray<CoverageEntry> = [
       "core/test/recipes/lamp.decomposer.test.ts",
       "core/test/recipes/lemp.decomposer.test.ts",
       "core/test/recipes/wordpress.decomposer.test.ts",
+      "core/test/recipes/bedrock.decomposer.test.ts",
       "core/test/recipes/laravel.decomposer.test.ts",
       "core/test/recipes/symfony.decomposer.test.ts",
       "core/test/recipes/drupal.decomposer.test.ts",

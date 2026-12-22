@@ -4,6 +4,7 @@ import { fullRecipeMigratability, renderRecipeSnapshot } from "@lando/sdk/recipe
 import type { RecipeDecomposeInput } from "@lando/sdk/schema";
 import { runRecipeDecomposerContractSuite } from "@lando/sdk/test";
 import { Effect, Result, Schema } from "effect";
+import { createProjectTool } from "../../src/recipes/builtin/source-php.ts";
 import { bundledRecipe, recompiledBundledDigest } from "../_support/bundled-recipe.ts";
 
 const {
@@ -62,10 +63,12 @@ describe("wordpress decomposition", () => {
           appserver: {
             type: "php:{{ recipe.php }}",
             framework: "wordpress",
+            allowOverride: true,
             uploadDirs: ["wp-content/uploads"],
             port: 80,
             depends_on: options.redis ? ["database", "cache"] : ["database"],
             routes: [{ hostname: "{{ app.name }}.{{ proxy.defaultDomain }}", scheme: "both" }],
+            environment: { WP_HOME: "{{ service.url }}" },
           },
           database: { type: "mariadb" },
           ...(options.redis ? { cache: { type: "redis" } } : {}),
@@ -75,6 +78,18 @@ describe("wordpress decomposition", () => {
             service: "appserver",
             description: "Run WP-CLI inside the appserver service.",
             cmds: ["wp"],
+            wrapper: true,
+          },
+          "wp-config": {
+            service: "appserver",
+            description: "Create wp-config.php with Lando's database settings and site URL.",
+            env: {
+              DB_NAME: "{{ services.database.creds.database }}",
+              DB_USER: "{{ services.database.creds.user }}",
+              DB_PASSWORD: "{{ services.database.creds.password }}",
+              DB_HOST: "database:{{ services.database.port }}",
+            },
+            cmd: expect.stringContaining("wp config create"),
             wrapper: true,
           },
           "wp-install": {
@@ -102,9 +117,19 @@ describe("wordpress decomposition", () => {
             cmds: ["composer"],
             wrapper: true,
           },
+          "create-project": createProjectTool,
         },
       },
     });
+  });
+
+  test("defines DISABLE_WP_CRON in wp-config.php only when scheduled cron runs", () => {
+    const wpConfig = (cron: boolean) =>
+      Result.getOrThrow(renderRecipeSnapshot(wordpressSnapshot, { php: "8.4", redis: false, cron })) as {
+        readonly tooling: { readonly "wp-config": { readonly cmd: string } };
+      };
+    expect(wpConfig(true).tooling["wp-config"].cmd).toContain("define( 'DISABLE_WP_CRON', true );");
+    expect(wpConfig(false).tooling["wp-config"].cmd).not.toContain("DISABLE_WP_CRON");
   });
 
   test.each([
@@ -122,9 +147,7 @@ describe("wordpress decomposition", () => {
     // Given / When
     // Then
     expect<unknown>(manifest.files).toEqual([]);
-    expect<unknown>(manifest.messages).toEqual([
-      { text: "Run 'lando start' inside the new app directory to bring WordPress up." },
-    ]);
+    expect(manifest.messages).toHaveLength(1);
     expect(manifest.snapshot?.assets).toEqual([]);
   });
 

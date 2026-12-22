@@ -24,3 +24,24 @@ test.each([0, undefined])("adds no restart row when the count is %j", (restartCo
   const info = result(service("web", undefined, restartCount === undefined ? {} : { restartCount }));
   expect(renderInfoAppResult(info)).not.toContain("\trestarts\t");
 });
+
+test.each([
+  { end: "a failed command", facts: { exitCode: 4 }, status: "stopped (exit code 4)" },
+  {
+    end: "an out-of-memory kill",
+    facts: { exitCode: 137, oomKilled: true },
+    status: "stopped (exit code 137)",
+  },
+  { end: "SIGTERM", facts: { exitCode: 143 }, status: "stopped" },
+  { end: "the kill after the grace period", facts: { exitCode: 137 }, status: "stopped" },
+  {
+    end: "its own stop signal",
+    facts: { exitCode: 131, stop: { signal: "SIGQUIT" } },
+    status: "stopped",
+  },
+  { end: "a finished command", facts: { exitCode: 0 }, status: "stopped" },
+] as const)("a service stopped by $end reads `$status` on both human surfaces", ({ facts, status }) => {
+  const info = result(service("web", undefined, { status: "stopped", ...facts }));
+  expect(sectionRows(docSections(buildInfoSummary(info))[0])[0]?.value).toBe(status);
+  expect(renderInfoAppResult(info)).toContain(`web\t${status}\t`);
+});

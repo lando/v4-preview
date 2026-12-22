@@ -102,6 +102,38 @@ const serveTrusted = Effect.fnUntraced(function* (
   return { origin: server.url.origin, env };
 });
 
+const reviewedHugoTitle = "Reviewed Hugo site with a deliberately long title for narrow terminal displays";
+
+/** Make the global config's index a server whose only entry is a reviewed template named `hugo`. */
+const serveReviewedHugo = Effect.fnUntraced(function* (testDir: string) {
+  const requests: string[] = [];
+  const { origin, env } = yield* serveTrusted(testDir, (request) => {
+    const { pathname, origin } = new URL(request.url);
+    requests.push(pathname);
+    if (pathname !== "/index.json") return new Response(null, { status: 404 });
+    return Response.json({
+      schemaVersion: 1,
+      entries: [
+        {
+          name: "hugo",
+          kind: "template",
+          summary: reviewedHugoTitle,
+          locator: { kind: "git", url: `${origin}/reviewed.git`, commit: "a".repeat(40) },
+          runnableDigest: "b".repeat(64),
+        },
+      ],
+    });
+  });
+  yield* Effect.promise(async () => {
+    await mkdir(env.LANDO_USER_CONF_ROOT, { recursive: true });
+    await writeFile(
+      join(env.LANDO_USER_CONF_ROOT, "config.yml"),
+      `sources:\n  indexUrl: ${origin}/index.json\n`,
+    );
+  });
+  return { env, requests };
+});
+
 const requiredPluginFixture = Effect.fnUntraced(function* (
   { testDir }: ScenarioContext,
   plugins: readonly RegistryPlugin[] = [{ name: requiredPlugin }],
@@ -181,8 +213,19 @@ steps:
 
 const templateArgs = ["./starter", "destination"] as const;
 
+/** Report a hung command's output before the case's 60 s limit. A slow Intel Mac runner needs over 20 s for one. */
+const COMMAND_HANG_MS = 45_000;
+
 const createInTerminal = (
-  { cwd, env }: { readonly cwd: string; readonly env: Readonly<Record<string, string | undefined>> },
+  {
+    cwd,
+    env,
+    columns = 160,
+  }: {
+    readonly cwd: string;
+    readonly env: Readonly<Record<string, string | undefined>>;
+    readonly columns?: number;
+  },
   answers: readonly string[],
   args: readonly string[] = ["create", ...templateArgs],
   question = trustQuestion,
@@ -197,7 +240,7 @@ const createInTerminal = (
       cwd,
       env,
       terminal: {
-        cols: 160,
+        cols: columns,
         rows: 30,
         data: (terminal, chunk) => {
           output += decoder.decode(chunk, { stream: true });
@@ -211,7 +254,7 @@ const createInTerminal = (
       },
     });
     const timedOut = Promise.withResolvers<"timeout">();
-    const deadline = setTimeout(() => timedOut.resolve("timeout"), 20_000);
+    const deadline = setTimeout(() => timedOut.resolve("timeout"), COMMAND_HANG_MS);
     try {
       const exit = await Promise.race([
         Promise.all([child.exited, drained.promise]).then(([code]) => code),
@@ -271,7 +314,7 @@ const createGitConsentInTerminal = (input: {
       },
     });
     const timedOut = Promise.withResolvers<"timeout">();
-    const deadline = setTimeout(() => timedOut.resolve("timeout"), 20_000);
+    const deadline = setTimeout(() => timedOut.resolve("timeout"), COMMAND_HANG_MS);
     try {
       const exit = await Promise.race([
         Promise.all([child.exited, drained.promise]).then(([code]) => code),
@@ -643,51 +686,100 @@ version: 1.0.0
     tags: ["cli", "template"],
     layer: "scenario",
     platforms: ["linux", "darwin"],
-    id: "picker-offers-shadowed-index-template",
-    reason: "List and pick a reviewed template whose name a bundled template already uses.",
+    id: "index-template-beside-bundled-name",
+    reason: "List and pick a reviewed template that has the same name as a bundled one.",
     run: ({ testDir }) =>
       Effect.gen(function* () {
-        const requests: string[] = [];
-        const { origin, env } = yield* serveTrusted(testDir, (request) => {
-          const { pathname, origin } = new URL(request.url);
-          requests.push(pathname);
-          if (pathname !== "/index.json") return new Response(null, { status: 404 });
-          const locator = { kind: "git", url: `${origin}/reviewed.git`, commit: "a".repeat(40) };
-          return Response.json({
-            schemaVersion: 1,
-            entries: [
-              {
-                name: "hugo",
-                kind: "template",
-                summary: "Reviewed Hugo site",
-                locator,
-                runnableDigest: "b".repeat(64),
-              },
-            ],
-          });
-        });
-        const indexUrl = `--index-url=${origin}/index.json`;
+        const { env, requests } = yield* serveReviewedHugo(testDir);
         const terminal = { cwd: testDir, env };
 
-        const list = yield* createInTerminal(terminal, [], ["templates", indexUrl, "--format=json"]);
+        const list = yield* createInTerminal(terminal, [], ["templates", "--format=json"]);
         expect(list.exit, list.text).toBe(0);
-        expect(JSON.parse(list.text).result.shadowed).toEqual([
-          { id: "index:hugo", title: "Reviewed Hugo site", shadowedBy: "hugo" },
-        ]);
-        expect(requests).toEqual(["/index.json"]);
+        const { result, warnings } = JSON.parse(list.text);
+        expect(result.templates).toContainEqual({ id: "hugo", title: "Hugo site" });
+        expect(result.templates.at(-1)).toEqual({ id: "index:hugo", title: reviewedHugoTitle });
+        expect(warnings).toEqual([]);
 
+        const question = "(value or index): ";
         const picked = yield* createInTerminal(
-          terminal,
+          { ...terminal, columns: 40 },
           ["index:hugo\r"],
-          ["create", indexUrl],
-          "(value or index): ",
+          ["create"],
+          question,
         );
-        expect(picked.text).toMatch(/^ +\d+\) Hugo site \(hugo\)\r?$/mu);
-        expect(picked.text).toMatch(/^ +\d+\) index:hugo \(Reviewed Hugo site\)\r?$/mu);
+        expect(picked.prompts).toBe(1);
+        const beforeChoice = picked.text.split(question, 1).join("");
+        expect(beforeChoice).toMatch(/^ +\d+\) Hugo site \(hugo\)\r?$/mu);
+        expect(beforeChoice).toMatch(/^ +\d+\) index:hugo \(Reviewed Hugo site/mu);
         // The fixture serves no repository, so only a pick of the reviewed source fails here.
         expect(picked.exit, picked.text).toBe(1);
         expect(picked.text).toMatch(/^code: TemplateSourceError\r?$/mu);
         expect(requests.some((path) => path.startsWith("/reviewed.git/"))).toBe(true);
+      }),
+  },
+  {
+    tags: ["cli", "template"],
+    layer: "scenario",
+    platforms: ["linux", "darwin"],
+    id: "mistyped-template-name",
+    reason: "Suggest a working ID for a mistyped name without contacting the reviewed index.",
+    run: ({ testDir }) =>
+      Effect.gen(function* () {
+        const { env, requests } = yield* serveReviewedHugo(testDir);
+        const { exit, text } = yield* createInTerminal(
+          { cwd: testDir, env },
+          [],
+          ["create", "hugoo", "site", "--format=json"],
+        );
+        expect(exit, text).toBe(1);
+        const { error } = JSON.parse(text);
+        expect(error).toMatchObject({ _tag: "TemplateSourceError", kind: "unknown-template" });
+        expect(error.remediation).toContain("Did you mean hugo?");
+        expect(requests).toEqual([]);
+        yield* expectMissing(join(testDir, "site"));
+      }),
+  },
+  {
+    tags: ["cli", "template"],
+    layer: "scenario",
+    platforms: ["linux", "darwin"],
+    id: "template-index-unavailable",
+    reason: "List bundled templates and warn why the reviewed index could not be loaded.",
+    run: ({ testDir }) =>
+      Effect.gen(function* () {
+        const { env, requests } = yield* serveReviewedHugo(testDir);
+        // A conf root without `sources.indexUrl` selects the default index, which the proxy serves.
+        const refused = yield* createInTerminal(
+          {
+            cwd: testDir,
+            env: {
+              ...env,
+              LANDO_USER_CONF_ROOT: join(testDir, "default-conf"),
+              HTTPS_PROXY: "http://user:hunter2@127.0.0.1:9",
+            },
+          },
+          [],
+          ["templates", "--format=json"],
+        );
+        expect(refused.exit, refused.text).toBe(0);
+        expect(refused.text).not.toContain("hunter2");
+        const { result, warnings } = JSON.parse(refused.text);
+        expect(result.templates).toContainEqual({ id: "hugo", title: "Hugo site" });
+        expect(warnings).toHaveLength(1);
+        expect(warnings[0]).toMatchObject({
+          code: "LANDO_TEMPLATE_INDEX_UNAVAILABLE",
+          context: { kind: "index-unavailable", reason: "connection-refused" },
+        });
+        expect(warnings[0].message).toContain("the connection was refused");
+
+        const { LANDO_NETWORK_CA_CERTS: _trusted, ...untrusted } = env;
+        const human = yield* createInTerminal({ cwd: testDir, env: untrusted }, [], ["templates"]);
+        expect(human.exit, human.text).toBe(0);
+        expect(human.text.replaceAll(/\s+/gu, " ")).toContain(
+          "Supply the issuer CA through network.ca.certs or LANDO_NETWORK_CA_CERTS.",
+        );
+        expect(human.text).toContain("Hugo site");
+        expect(requests).toEqual([]);
       }),
   },
   {

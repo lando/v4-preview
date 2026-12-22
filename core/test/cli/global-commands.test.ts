@@ -5,6 +5,8 @@ import { dirname, join, resolve } from "node:path";
 import { publicationObservationFromInspect } from "@lando/container-runtime/podman/inspect";
 import { invokeOperation } from "@lando/core/cli/operations";
 import {
+  AppResolveError,
+  ArtifactBuildError,
   GlobalAppError,
   NoProviderInstalledError,
   ProviderUnavailableError,
@@ -80,7 +82,7 @@ import * as AppPlannerLayer from "@lando/engine/services/planner";
 import { noRouterInstalled } from "@lando/engine/subsystems/proxy/api";
 import { parseLandofile } from "@lando/landofile/parser";
 import { RedactionService } from "@lando/redaction/service";
-import { PreAppStartEvent } from "@lando/sdk/events";
+import { PreAppStartEvent, PreGlobalRebuildEvent } from "@lando/sdk/events";
 import { StreamFrameSink } from "@lando/sdk/services";
 import {
   makeAppPlanFixture,
@@ -177,9 +179,13 @@ interface HarnessOptions {
   readonly failRouteRemoval?: boolean;
   readonly missingRouteObservation?: boolean;
   readonly failApply?: ReadonlyArray<string>;
+  readonly failBuild?: ReadonlyArray<string>;
   readonly serviceNames?: ReadonlyArray<string>;
   readonly serviceDependencies?: Readonly<Record<string, ReadonlyArray<string>>>;
   readonly unplannedServices?: ReadonlyArray<string>;
+  /** The record names one engine and the provider now answers from another. */
+  readonly movedEngine?: boolean;
+  readonly onList?: () => void;
   readonly routerId?: string;
   readonly revalidateStartup?: Effect.Effect<void, RouterWatcherError>;
   readonly timeline?: Array<string>;
@@ -266,6 +272,8 @@ const writeGlobalServiceModule = async (moduleRoot: string, router = false): Pro
   return modulePath;
 };
 
+const engineNamed = (host: string) => ({ fingerprint: host, endpoint: `unix:///${host}/podman.sock` });
+
 const makeHarness = async (
   dataRoot: string,
   moduleRoot: string,
@@ -323,6 +331,7 @@ const makeHarness = async (
   const provider: RuntimeProviderShape = {
     ...TestRuntimeProvider,
     id: String(providerId),
+    ...(options.movedEngine ? { engineIdentity: engineNamed("second") } : {}),
     capabilities: { ...TestRuntimeProvider.capabilities, sharedCrossAppNetwork: true },
     getStatus: Effect.suspend(() =>
       options.offline
@@ -341,7 +350,9 @@ const makeHarness = async (
     ),
     list: (filter) =>
       Effect.sync(() => {
-        const plan = appliedPlan;
+        options.onList?.();
+        // A first start that failed records nothing, but its containers still carry the plan's identity.
+        const plan = appliedPlan ?? (options.unplannedServices ? calls.apply.at(-1)?.plan : undefined);
         const globalServices =
           plan === undefined
             ? []
@@ -377,6 +388,11 @@ const makeHarness = async (
           (service) => filter.app === undefined || service.app === filter.app,
         );
       }),
+    // This double's own containers, which the shared test provider does not know.
+    logs: (target, logOptions) =>
+      target.containerId === undefined
+        ? TestRuntimeProvider.logs(target, logOptions)
+        : Stream.make({ service: target.service, stream: "stdout" as const, line: "ready" }),
     apply: (plan, applyOptions) =>
       Effect.gen(function* () {
         yield* options.beforeApply ?? Effect.void;
@@ -412,6 +428,8 @@ const makeHarness = async (
                     services: { ...appliedPlan?.services, ...plan.services },
                   },
                 );
+                if (options.movedEngine)
+                  appliedPlan = { ...appliedPlan, engineIdentity: engineNamed("first") };
                 if (options.legacyBridge)
                   appliedPlan = {
                     ...appliedPlan,
@@ -456,7 +474,8 @@ const makeHarness = async (
               runningServices.clear();
               return { kind: "stopped" as const, containers };
             }
-            runningServices.clear();
+            for (const service of Object.values(target.plan?.services ?? {}))
+              runningServices.delete(service.name);
             if (destroyOptions.removeState) appliedPlan = undefined;
             return {
               kind: "removed" as const,
@@ -541,11 +560,23 @@ const makeHarness = async (
     loadAppFeature: () => Effect.die("not used"),
   });
   const buildOrchestrator = BuildOrchestrator.of({
-    build: <P extends AppPlanBase>(plan: P, options?: BuildOptions) =>
-      Effect.sync(() => {
+    build: <P extends AppPlanBase>(plan: P, buildOptions?: BuildOptions) =>
+      Effect.gen(function* () {
         calls.actions.push("build");
         calls.build.push(plan);
-        calls.buildOptions.push(options);
+        calls.buildOptions.push(buildOptions);
+        const failed = Object.values(plan.services).find((service) =>
+          options.failBuild?.includes(service.name),
+        );
+        if (failed !== undefined)
+          return yield* Effect.fail(
+            new ArtifactBuildError({
+              providerId,
+              operation: "build",
+              message: `Unable to build ${failed.name}`,
+              remediation: "Repair the build.",
+            }),
+          );
         return {
           plan: {
             ...plan,
@@ -704,6 +735,22 @@ const makeHarness = async (
           Effect.sync(() => (options.missingAppliedState || appliedPlan === undefined ? [] : [appliedPlan])),
         list: Effect.succeed([providerId]),
         select: () => Effect.succeed(provider),
+        ...(options.unplannedServices === undefined
+          ? {}
+          : {
+              // As the real registry does, refuse containers at the root that no record describes.
+              resolveAppliedPlan: () =>
+                appliedPlan !== undefined || calls.apply.length === 0
+                  ? Effect.succeed(appliedPlan)
+                  : Effect.fail(
+                      new AppResolveError({
+                        message: "Containers exist that no applied app state describes.",
+                        reason: "mismatch",
+                        detail: "provider-resources",
+                        remediation: "Reconcile them.",
+                      }),
+                    ),
+            }),
       }),
     ),
     Layer.succeed(
@@ -1550,11 +1597,9 @@ describe("meta:global command effects", () => {
         expect(harness.calls.routesRemoved).toEqual([]);
         expect(harness.events.map((event) => event._tag)).not.toContain("post-global-rebuild");
         const recorded = harness.calls.apply[2]?.options.recordedPlan;
-        if (recorded === undefined) throw new Error("expected full recorded plan");
-        expect(artifactRefs(recorded)).toEqual(
-          independentGlobalServices.map((name) =>
-            name === "ssh-agent" ? "lando-global-service:test" : `built:${name}`,
-          ),
+        if (recorded === undefined) throw new Error("expected a recorded plan");
+        expect(artifactRefs(recorded).toSorted()).toEqual(
+          independentGlobalServices.filter((name) => name !== "ssh-agent").map((name) => `built:${name}`),
         );
       },
       {
@@ -4207,6 +4252,161 @@ describe("meta:global command effects", () => {
     },
   );
 
+  const appliedGlobalRecord = (harness: Harness) =>
+    Effect.runPromise(
+      RuntimeProviderRegistry.pipe(
+        Effect.flatMap((registry) =>
+          registry.appliedPlansFor(AbsolutePath.make(join(harness.dataRoot, "global"))),
+        ),
+        // Drops the in-memory symbols a persisted record never has.
+        Effect.map((plans) => structuredClone(plans[0])),
+        Effect.provide(harness.layer),
+      ),
+    );
+  const runningGlobalServices = (harness: Harness) =>
+    Effect.runPromise(
+      RuntimeProviderRegistry.pipe(
+        Effect.flatMap((registry) => registry.select()),
+        Effect.flatMap((provider) => provider.list({ app: AppId.make("global") })),
+        Effect.map((rows) => rows.map((row) => String(row.service)).sort()),
+        Effect.provide(harness.layer),
+      ),
+    );
+  /** The plan the last rebuild announced, with the artifacts the fake builder resolves. */
+  const lastRebuiltPlan = (harness: Harness) => {
+    const event = harness.events.findLast(Schema.is(PreGlobalRebuildEvent));
+    if (event === undefined) throw new Error("Expected a global rebuild");
+    return structuredClone(
+      appliedPlanRecord({
+        ...event.plan,
+        services: Object.fromEntries(
+          Object.values(event.plan.services).map((service) => [
+            service.name,
+            { ...service, artifact: { kind: "ref" as const, ref: `built:${service.name}` } },
+          ]),
+        ),
+      }),
+    );
+  };
+  const writeGlobalServices = async (harness: Harness, services: string) => {
+    await mkdir(join(harness.dataRoot, "global"), { recursive: true });
+    await writeFile(join(harness.dataRoot, "global", ".lando.local.yml"), `services:\n${services}`);
+  };
+
+  for (const stage of ["build", "apply"] as const) {
+    test(`#2312 rebuild keeps the previous record of a later group whose ${stage} fails, and a retry converges`, async () => {
+      const options = {
+        serviceNames: ["first", "later"],
+        failBuild: [] as string[],
+        failApply: [] as string[],
+        unplannedServices: [] as string[],
+      };
+      await withHarness(async (harness) => {
+        const settings = (version: string) =>
+          ["first", "later", ...(version === "new" ? ["unstarted"] : [])]
+            .map(
+              (name) =>
+                `  ${name}:\n    environment:\n      VERSION: ${version}\n    routes: [${version}.${name}.test]\n`,
+            )
+            .join("");
+        await writeGlobalServices(harness, settings("old"));
+        await Effect.runPromise(globalStart().pipe(Effect.provide(harness.layer)));
+        options.serviceNames = ["first", "later", "unstarted"];
+        await writeGlobalServices(harness, settings("new"));
+        harness.calls.routes.length = 0;
+        options[stage === "build" ? "failBuild" : "failApply"] = ["later", "unstarted"];
+
+        const failed = await Effect.runPromiseExit(globalRebuild().pipe(Effect.provide(harness.layer)));
+
+        expect(failureOf(failed)).toBeInstanceOf(GlobalAppError);
+        const partial = await appliedGlobalRecord(harness);
+        expect(
+          Object.values(partial?.services ?? {}).map((service) => [
+            String(service.name),
+            service.environment.VERSION,
+            service.routes.map((ref) => partial?.routes[ref.index]?.hostname),
+          ]),
+        ).toEqual([
+          ["first", "new", ["new.first.test"]],
+          ["later", "old", ["old.later.test"]],
+        ]);
+        expect(harness.calls.routes).toEqual([]);
+
+        options.failBuild = [];
+        options.failApply = [];
+        // The failed attempt left a container for the service the record never gained.
+        options.unplannedServices = ["unstarted"];
+        await Effect.runPromise(globalRebuild().pipe(Effect.provide(harness.layer)));
+
+        expect(harness.calls.removed).toEqual(["unstarted"]);
+        expect(await appliedGlobalRecord(harness)).toEqual(lastRebuiltPlan(harness));
+        expect(harness.calls.routes.map(({ hostnames }) => hostnames.toSorted())).toEqual([
+          ["new.first.test", "new.later.test", "new.unstarted.test"],
+        ]);
+      }, options);
+    });
+  }
+
+  test.each([[["mail"]], [[]]])(
+    "#2312 rebuild tears down a recorded service its new plan drops (remaining: %p)",
+    async (remaining) => {
+      const options: { serviceNames: string[] } = { serviceNames: ["mail", "proxy"] };
+      await withHarness(async (harness) => {
+        await Effect.runPromise(globalStart().pipe(Effect.provide(harness.layer)));
+        options.serviceNames = remaining;
+
+        await Effect.runPromise(globalRebuild().pipe(Effect.provide(harness.layer)));
+
+        expect(await runningGlobalServices(harness)).toEqual(remaining);
+        expect(
+          harness.calls.destroy.map(({ target, options }) => [
+            Object.keys(target.plan?.services ?? {}).sort(),
+            options.volumes,
+          ]),
+        ).toEqual([[["mail", "proxy"], false]]);
+        expect(await appliedGlobalRecord(harness)).toEqual(
+          remaining.length === 0 ? undefined : lastRebuiltPlan(harness),
+        );
+        expect(harness.calls.publishedRoutes.at(-1)?.hostnames).toEqual(
+          remaining.map((name) => `${name}.global.lndo.site`),
+        );
+      }, options);
+    },
+  );
+
+  test("#2312 rebuild moves a hostname between services that would otherwise rebuild separately", async () => {
+    await withHarness(async (harness) => {
+      await writeGlobalServices(
+        harness,
+        "  mail:\n    routes: [mail.global.test]\n  proxy:\n    routes: [taken.global.test]\n",
+      );
+      await Effect.runPromise(globalStart().pipe(Effect.provide(harness.layer)));
+      await writeGlobalServices(
+        harness,
+        "  mail:\n    routes: [taken.global.test]\n  proxy:\n    routes: [proxy.global.test]\n",
+      );
+
+      await Effect.runPromise(globalRebuild().pipe(Effect.provide(harness.layer)));
+
+      expect(await appliedGlobalRecord(harness)).toEqual(lastRebuiltPlan(harness));
+    });
+  });
+
+  test("#2312 a rebuild whose teardown fails keeps the record it started from", async () => {
+    const options = { serviceNames: ["mail", "proxy"], failDestroy: false };
+    await withHarness(async (harness) => {
+      await Effect.runPromise(globalStart().pipe(Effect.provide(harness.layer)));
+      const recorded = await appliedGlobalRecord(harness);
+      options.serviceNames = ["mail"];
+      options.failDestroy = true;
+
+      const failed = await Effect.runPromiseExit(globalRebuild().pipe(Effect.provide(harness.layer)));
+
+      expect(failureOf(failed)).toMatchObject({ _tag: "ProviderUnavailableError", operation: "destroy" });
+      expect(await appliedGlobalRecord(harness)).toEqual(recorded);
+    }, options);
+  });
+
   test("rebuild publishes pre/post-global-rebuild only after successful apply and inspect", async () => {
     await withHarness(async (harness) => {
       await Effect.runPromise(globalRebuild({}).pipe(Effect.provide(harness.layer)));
@@ -4289,6 +4489,93 @@ describe("meta:global command effects", () => {
       expect(result.app).toBe("global");
       expect(result.lines).toEqual([{ service: "proxy", stream: "stdout", line: "ready" }]);
     });
+  });
+
+  test("logs and info show a service whose first global start failed", async () => {
+    await withHarness(
+      async (harness) => {
+        await Effect.runPromise(globalStart({ services: ["proxy"] }).pipe(Effect.provide(harness.layer)));
+        const failed = await Effect.runPromiseExit(
+          globalStart({ services: ["mail"] }).pipe(Effect.provide(harness.layer)),
+        );
+        expect(failureOf(failed)).toMatchObject({ _tag: "ServiceStartError", service: "mail" });
+        const run = <A, E>(effect: Effect.Effect<A, E, Layer.Success<typeof harness.layer>>) =>
+          Effect.runPromise(effect.pipe(Effect.provide(harness.layer)));
+
+        expect((await run(globalLogs())).lines?.map(({ service }) => service)).toEqual(["proxy", "mail"]);
+        expect((await run(globalLogs({ services: [ServiceName.make("mail")] }))).lines).toEqual([
+          { service: "mail", stream: "stdout", line: "ready" },
+        ]);
+        expect((await run(globalInfo())).services.map(({ service }) => service)).toEqual(["proxy", "mail"]);
+        expect(
+          (await run(globalInfo({ services: ["mail"] }))).services.map(
+            ({ service, connections, routes }) => ({
+              service,
+              connections,
+              routes,
+            }),
+          ),
+        ).toEqual([{ service: "mail", connections: [], routes: [] }]);
+      },
+      { failApply: ["mail"], unplannedServices: ["mail"] },
+    );
+  });
+
+  test("info shows what the first global start left when it failed", async () => {
+    await withHarness(
+      async (harness) => {
+        const failed = await Effect.runPromiseExit(
+          globalStart({ services: ["mail"] }).pipe(Effect.provide(harness.layer)),
+        );
+        expect(failureOf(failed)).toMatchObject({ _tag: "ServiceStartError", service: "mail" });
+
+        const { services } = await Effect.runPromise(
+          globalInfo({ services: ["mail"] }).pipe(Effect.provide(harness.layer)),
+        );
+
+        expect(services).toMatchObject([{ service: "mail", type: "lando", status: "running" }]);
+      },
+      { failApply: ["mail"], unplannedServices: ["mail"] },
+    );
+  });
+
+  test.each([
+    { config: "no longer declares it", unplannedServices: ["ghost"], broken: false },
+    { config: "does not load", unplannedServices: ["mail"], broken: true },
+  ])("info shows a leftover when the global configuration $config", async ({ unplannedServices, broken }) => {
+    await withHarness(
+      async (harness) => {
+        await Effect.runPromise(globalStart({ services: ["proxy"] }).pipe(Effect.provide(harness.layer)));
+        if (broken) await writeFile(join(harness.dataRoot, "global", ".lando.yml"), "services: [\n");
+        const [name = ""] = unplannedServices;
+
+        const whole = await Effect.runPromise(globalInfo().pipe(Effect.provide(harness.layer)));
+        const selected = await Effect.runPromise(
+          globalInfo({ services: [name] }).pipe(Effect.provide(harness.layer)),
+        );
+
+        expect(whole.services.map(({ service }) => service)).toEqual(["proxy", name]);
+        expect(selected.services).toEqual(whole.services.slice(1));
+        expect(selected.services).toMatchObject([
+          { service: name, type: "unknown", status: "running", connections: [], routes: [] },
+        ]);
+      },
+      { unplannedServices },
+    );
+  });
+
+  test("info refuses another engine's record before it lists containers", async () => {
+    let listed = 0;
+    await withHarness(
+      async (harness) => {
+        await Effect.runPromise(globalStart({ services: ["proxy"] }).pipe(Effect.provide(harness.layer)));
+        listed = 0;
+        const exit = await Effect.runPromiseExit(globalInfo().pipe(Effect.provide(harness.layer)));
+        expect(failureOf(exit)).toMatchObject({ _tag: "AppPlacementError" });
+        expect(listed).toBe(0);
+      },
+      { movedEngine: true, onList: () => (listed += 1) },
+    );
   });
 
   test("logs returns an empty success when the global app is not installed", async () => {

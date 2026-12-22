@@ -3,7 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import * as Schema from "effect/Schema";
-import { localUnitTestCommand, runUnitTestCommand } from "../../../scripts/test-shards.ts";
+import { runUnitTestFiles } from "../../../scripts/test-shards.ts";
 import { parseTestTimings } from "../../../scripts/test-timing-data.ts";
 import { runMeasuredUnitShard, shardTimingWarnings } from "../../../scripts/unit-shard-timings.ts";
 
@@ -53,7 +53,7 @@ test.each([
     const output = { path, revision: "8".repeat(40), runner: "fixture" };
 
     const code = await runMeasuredUnitShard(
-      (timingsPath) => runUnitTestCommand(localUnitTestCommand([file], timingsPath), root),
+      (timingsPath) => runUnitTestFiles([file], { cwd: root, timingsPath }),
       new Map([["not-chosen.test.ts", 9_000]]),
       output,
     );

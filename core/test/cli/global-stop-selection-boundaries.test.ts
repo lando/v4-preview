@@ -22,9 +22,9 @@ for (const argv of [["--service", ""], ["--service", "ssh-agent", "-s", ""], ["-
       const result = await Effect.runPromise(
         globalStop(globalStopOptionsFromInput(parsed)).pipe(Effect.provide(harness.layer), Effect.result),
       );
-      // Then the whole request fails before mutation or lifecycle events.
+      // Then the whole request fails after looking for leftovers, before mutation or lifecycle events.
       expect(result).toMatchObject({ _tag: "Failure", failure: { _tag: "ToolingExecError" } });
-      expect(harness.calls).toEqual([]);
+      expect(harness.calls).toEqual(["list"]);
     } finally {
       await rm(dataRoot, { recursive: true, force: true });
     }

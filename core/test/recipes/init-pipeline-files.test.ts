@@ -34,7 +34,7 @@ test("rejects a relative auxiliary source that escapes the recipe root", async (
   const outside = join(await temporary(), "outside.txt");
   await Bun.write(outside, "outside");
 
-  expect(
+  await expect(
     readAuxiliaryScaffoldContent({
       file: { src: relative(sourceRoot, outside), dest: "outside.txt" },
       sourceRoot,
@@ -47,7 +47,7 @@ test("rejects an absolute auxiliary source outside the recipe root", async () =>
   const outside = join(await temporary(), "outside.txt");
   await Bun.write(outside, "outside");
 
-  expect(
+  await expect(
     readAuxiliaryScaffoldContent({
       file: { src: outside, dest: "outside.txt" },
       sourceRoot,
@@ -59,7 +59,7 @@ test("rejects a disk auxiliary source without a recipe root or content source", 
   const source = join(await temporary(), "source.txt");
   await Bun.write(source, "source");
 
-  expect(
+  await expect(
     readAuxiliaryScaffoldContent({
       file: { src: source, dest: "source.txt" },
     }),
@@ -71,7 +71,7 @@ test("does not follow a relative auxiliary source symlink", async () => {
   await Bun.write(join(sourceRoot, "target.txt"), "target");
   await symlink("target.txt", join(sourceRoot, "link.txt"));
 
-  expect(
+  await expect(
     readAuxiliaryScaffoldContent({
       file: { src: "link.txt", dest: "link.txt" },
       sourceRoot,
@@ -103,10 +103,10 @@ test("rejects a source when its validated parent is replaced before open", async
   });
 
   // Then no replacement bytes are accepted and the rejected handle is closed.
-  expect(result).rejects.toThrow("changed during open");
+  await expect(result).rejects.toThrow("changed during open");
   expect(openedHandle).toBeDefined();
   if (openedHandle === undefined) throw new TypeError("Expected the injected source opener to run.");
-  expect(openedHandle.stat()).rejects.toThrow();
+  await expect(openedHandle.stat()).rejects.toThrow();
 });
 
 test("rejects a source below an in-tree parent symlink", async () => {
@@ -116,7 +116,7 @@ test("rejects a source below an in-tree parent symlink", async () => {
   await Bun.write(join(sourceRoot, "real/asset"), "bytes");
   await symlink(join(sourceRoot, "real"), join(sourceRoot, "linked"));
   // When acquiring its bytes, then the parent link is rejected even inside the root.
-  expect(
+  await expect(
     readAuxiliaryScaffoldContent({
       sourceRoot,
       file: { src: "linked/asset", dest: "asset" },
@@ -130,7 +130,7 @@ test("rejects a regular source replaced between validation and open", async () =
   const path = join(sourceRoot, "asset");
   await Bun.write(path, "trusted");
   // When the pathname is replaced with a different regular file before open.
-  expect(
+  await expect(
     readAuxiliaryScaffoldContent({
       sourceRoot,
       file: { src: "asset", dest: "asset" },
