@@ -1,6 +1,7 @@
 import { type PluginAddResult, PluginAddResultSchema } from "@lando/engine/operations/plugin-install";
 import { commandCompletionFromExitCode } from "@lando/sdk/command-result";
-import { NotImplementedError } from "@lando/sdk/errors";
+import { CommandInputValidationError } from "@lando/sdk/errors";
+import { Renderer } from "@lando/sdk/services";
 import { Effect, Predicate } from "effect";
 import { CliInvocation } from "../../runtime/invocation-context";
 import { builtInMeta } from "../built-in-command-meta";
@@ -58,9 +59,10 @@ import {
   pluginUnlink,
   renderPluginUnlinkResult,
 } from "../commands/plugin-unlink";
+import { isMachineResultFormat } from "../format-flags";
 import { resolveNonInteractive } from "../prompts/answer-flags";
 import type { LandoCommandSpec } from "../spec/command-spec";
-import { specArgsOf, specFlagsOf, stringFlag } from "../spec/input-coercion";
+import { commandResultFormat, specArgsOf, specFlagsOf, stringFlag } from "../spec/input-coercion";
 
 export const pluginAddSpec: LandoCommandSpec<PluginAddResult> = {
   ...builtInMeta("meta:plugin:add"),
@@ -71,18 +73,27 @@ export const pluginAddSpec: LandoCommandSpec<PluginAddResult> = {
     const spec = stringFlag(args, "spec") ?? "";
     if (spec === "") {
       return yield* Effect.fail(
-        new NotImplementedError({
+        new CommandInputValidationError({
+          target: "meta:plugin:add",
+          field: "spec",
+          kind: "arg",
+          reason: "required",
           message: "meta:plugin:add requires a plugin spec argument.",
-          commandId: "meta:plugin:add",
           remediation: "Pass an npm package spec or a Git repository, e.g. `lando plugin:add owner/repo`.",
         }),
       );
     }
     const cli = Predicate.isObject(input) && "hostIo" in input && input.hostIo === "cli";
+    const format = commandResultFormat(input);
+    const renderer = yield* Renderer;
     return yield* pluginAdd({
       spec,
       trust: cli && flags.trust === true,
-      nonInteractive: !cli || resolveNonInteractive({ isTTY: (yield* CliInvocation).io.stdinIsTTY === true }),
+      nonInteractive:
+        !cli ||
+        isMachineResultFormat(format) ||
+        renderer.id === "json" ||
+        resolveNonInteractive({ isTTY: (yield* CliInvocation).io.stdinIsTTY === true }),
     });
   }),
   render: (result, _input, ctx) => renderPluginAddResult(result, ctx),
@@ -135,16 +146,20 @@ export const pluginRemoveSpec: LandoCommandSpec<PluginRemoveResult> = {
   resultSchema: PluginRemoveResultSchema,
   run: Effect.fn("PluginRemoveCommand.run")(function* (input: unknown) {
     const name = stringFlag(specArgsOf(input), "name") ?? "";
+    const flags = specFlagsOf(input);
     if (name === "") {
       return yield* Effect.fail(
-        new NotImplementedError({
+        new CommandInputValidationError({
+          target: "meta:plugin:remove",
+          field: "name",
+          kind: "arg",
+          reason: "required",
           message: "meta:plugin:remove requires a plugin name argument.",
-          commandId: "meta:plugin:remove",
           remediation: "Pass the plugin name, e.g. `lando plugin:remove @lando/plugin-php`.",
         }),
       );
     }
-    return yield* pluginRemove({ name });
+    return yield* pluginRemove({ name, revokeTrust: flags["revoke-trust"] === true });
   }),
   render: (result, _input, ctx) => renderPluginRemoveResult(result, ctx),
 };
@@ -172,8 +187,26 @@ export const pluginTrustSpec: LandoCommandSpec<PluginTrustCommandResult> = {
     const args = specArgsOf(input);
     const action = stringFlag(args, "action") ?? "";
     const name = stringFlag(args, "name") ?? "";
-    if (action === "list") return pluginTrustList();
     if (action === "revoke") return pluginTrustRevoke({ name });
+    if (name !== "") {
+      return Effect.fail(
+        new CommandInputValidationError({
+          target: "meta:plugin:trust",
+          field: "name",
+          kind: "arg",
+          reason: "invalid",
+          message:
+            action === "list"
+              ? `Unexpected argument "${name}" for \`lando plugin:trust list\`.`
+              : `Unexpected extra argument "${name}". \`lando plugin:trust\` accepts one plugin name at a time.`,
+          remediation:
+            action === "list"
+              ? "Run `lando plugin:trust list` with no extra arguments."
+              : "Trust one plugin package per command, e.g. `lando plugin:trust @lando/plugin-php`.",
+        }),
+      );
+    }
+    if (action === "list") return pluginTrustList();
     return pluginTrust({ name: action });
   },
   render: (result, _input, ctx) => {

@@ -64,6 +64,8 @@ The unreleased `HealthcheckTargetUnsupportedError.role` field is renamed to requ
 
 `ServicePlan.processUser` is required (§6.2.3). Applied state advances to v22 and projects the historical create user when reading either older layout (§5.5.2). The desired app-plan cache advances to version 91 after the authored-process project-user default changed, and the scratch plan envelope to version 9.
 
+Plugin install, remove, and link operations refine unreleased contracts without aliases or a deprecation cycle (§8.2.4, §9.6, §9.10). `@lando/sdk/errors` adds `PluginOperationError` and promotes `PluginLinkConflictError` and `PluginUnlinkNotLinkedError`. `PluginAddResult` replaces `trusted` and `"session"` trust with `trustSource` (`flag`, `persistent`, `prompt`) and `trustScope` (`persistent`, `install-only`); `PluginRemoveResult` adds `trustStatus` (`none`, `retained`, `revoked`); `meta:plugin:remove` adds `--revoke-trust`; and the unused `--force` flag is removed from `meta:plugin:add`. These updates refresh public-surface fixtures, schema artifacts, and the generated command reference.
+
 ### 18.2 The `DeprecationNotice` schema
 
 `DeprecationNotice` is an Effect Schema in `@lando/sdk`, re-exported by `@lando/core/schema`, and published through the §13.2 artifact set.

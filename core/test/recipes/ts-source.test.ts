@@ -3,7 +3,7 @@ import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { InteractionService } from "@lando/sdk/services";
-import { Effect } from "effect";
+import { Cause, Effect, Exit } from "effect";
 import { parseResolvedRecipe } from "../../src/recipes/acquire";
 import { resolveRecipeSource } from "../../src/recipes/resolved-source";
 import { resolveRecipeRef } from "../../src/recipes/source";
@@ -259,14 +259,17 @@ test("cancels a pending inherited TypeScript authorization during init acquisiti
     );
     const entered = Promise.withResolvers<void>();
     const controller = new AbortController();
-    const result = parseResolvedRecipe(child, {
-      signal: controller.signal,
-      recipeTsConsent: terminal(Effect.sync(() => entered.resolve()).pipe(Effect.andThen(Effect.never))),
-    });
+    const result = Effect.runPromiseExit(
+      parseResolvedRecipe(child, {
+        signal: controller.signal,
+        recipeTsConsent: terminal(Effect.sync(() => entered.resolve()).pipe(Effect.andThen(Effect.never))),
+      }),
+    );
     try {
       await Effect.runPromise(Effect.promise(() => entered.promise).pipe(Effect.timeout("1 second")));
       controller.abort();
-      await expect(result).rejects.toMatchObject({ _tag: "InteractionCancelledError" });
+      const exit = await result;
+      expect(Exit.isFailure(exit) && Cause.hasInterrupts(exit.cause)).toBe(true);
     } finally {
       controller.abort();
     }

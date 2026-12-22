@@ -1,13 +1,15 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, sep } from "node:path";
+import { PassThrough, Readable } from "node:stream";
 import { fileURLToPath } from "node:url";
 import { makePluginTrustStore } from "@lando/engine/plugins/trust-store";
 import { createBufferedRendererIO } from "@lando/renderer/io";
 import {
   BunSelfReentryError,
+  CommandInputValidationError,
   FileIoError,
   InteractionCancelledError,
   PluginPackageOperationError,
@@ -17,17 +19,19 @@ import {
 import {
   ConfigService,
   EventService,
+  InteractionService,
   type LandoEvent,
   PluginTrustStore,
   ProcessRunner,
 } from "@lando/sdk/services";
 import type { NpmPackument, NpmRegistryTransport } from "@lando/source-acquisition";
 import { makeTestStateStore } from "@lando/state-store/testing";
-import { Cause, Effect, type Exit, Layer, Queue, Stream } from "effect";
+import { Cause, Effect, type Exit, Fiber, Layer, Queue, Redacted, Stream } from "effect";
 import { pluginAddSpec } from "../../src/cli/command-specs/meta-plugin.ts";
 import { pluginAdd } from "../../src/cli/commands/plugin-add.ts";
+import { PromptDelivery } from "../../src/cli/prompt-delivery.ts";
 import { runWithRendererHandling } from "../../src/cli/renderer-boundary";
-import type { InteractionPrompter } from "../../src/interaction/prompter.ts";
+import { makeInteractionService } from "../../src/interaction/service.ts";
 import { defaultNpmRegistryClient } from "../../src/recipes/npm-registry-client.ts";
 import { loadNpmRegistryConfig } from "../../src/recipes/npm-registry-config";
 import { processRunnerFor } from "../_support/process-runner.ts";
@@ -42,6 +46,7 @@ const fakeConfigService = (dataRoot: string) =>
       get: <K extends string>(key: K) =>
         Effect.succeed(key === "userDataRoot" ? (dataRoot as never) : (undefined as never)),
       getEffective: () => Effect.succeed({} as never),
+      load: Effect.succeed({} as never),
     } as never),
   );
 
@@ -57,6 +62,28 @@ const pluginAddLayer = (
       processRunnerFor(() => Effect.succeed({ exitCode: 0 })),
     ),
     makeTestStateStore().layer,
+  );
+
+const promptInteractionLayer = (handlers: {
+  readonly confirm?: (spec: {
+    readonly message: string;
+  }) => Effect.Effect<boolean, InteractionCancelledError>;
+  readonly select?: (spec: {
+    readonly message: string;
+  }) => Effect.Effect<string | number | boolean, InteractionCancelledError>;
+}) =>
+  Layer.succeed(
+    InteractionService,
+    InteractionService.of({
+      ...makeInteractionService(),
+      isInteractive: Effect.succeed(true),
+      confirm: (spec) =>
+        handlers.confirm !== undefined ? handlers.confirm(spec) : Effect.die("unexpected confirm"),
+      select: (<A extends string | number | boolean>(spec: { readonly message: string }) =>
+        handlers.select !== undefined
+          ? (handlers.select(spec) as Effect.Effect<A, InteractionCancelledError>)
+          : Effect.die("unexpected select")) as typeof InteractionService.Service.select,
+    }),
   );
 
 const recordingEventLayer = (events: LandoEvent[]) =>
@@ -172,16 +199,17 @@ afterEach(async () => {
 test("required template package refuses saved trust in noninteractive mode", async () => {
   const spec = "@fixture/template-required";
   const source = await sourceFixture(spec, "1.2.3");
-  const trustStore = new Set([spec]);
+  const persistentStore = makePluginTrustStore(join(userDataRoot, "plugin-trust.yml"));
+  await Effect.runPromise(persistentStore.trustPlugin(spec));
   const exit = await Effect.runPromiseExit(
-    pluginAdd({ ...source, spec, requiredPackage: spec, trustStore, trust: true, nonInteractive: true }).pipe(
-      Effect.provide(pluginAddLayer(userDataRoot)),
+    pluginAdd({ ...source, spec, requiredPackage: spec, trust: true, nonInteractive: true }).pipe(
+      Effect.provide(pluginAddLayer(userDataRoot, persistentStore)),
     ),
   );
   expect(failureError(exit)).toMatchObject({ _tag: "PluginTrustRequiredError" });
   expect(await exists(join(pluginsRoot, spec, "1.2.3"))).toBe(false);
   expect(await exists(join(pluginsRoot, "registry.json"))).toBe(false);
-  expect([...trustStore]).toEqual([spec]);
+  expect(await Effect.runPromise(persistentStore.isPluginTrusted(spec))).toBe(true);
 });
 
 test("required template package rejects a staged manifest that disagrees with its registry pin", async () => {
@@ -239,18 +267,17 @@ test.each([
     });
     const prompts: string[] = [];
     const spawns: (readonly string[])[] = [];
-    const interaction: InteractionPrompter = {
-      promptAll: async () => ({}),
-      confirm: async ({ message }) => {
-        prompts.push(message);
-        return true;
-      },
-      select: async () => {
-        throw new Error("unexpected select");
-      },
-    };
     const result = await Effect.runPromise(
-      pluginAdd({ ...source, spec, requiredPackage: spec, interaction, trustStore: new Set<string>() }).pipe(
+      pluginAdd({ ...source, spec, requiredPackage: spec }).pipe(
+        Effect.provide(
+          promptInteractionLayer({
+            confirm: ({ message }) =>
+              Effect.sync(() => {
+                prompts.push(message);
+                return true;
+              }),
+          }),
+        ),
         Effect.provideService(
           ProcessRunner,
           processRunnerFor(({ args }) =>
@@ -264,9 +291,12 @@ test.each([
       ),
     );
     expect(prompts).toEqual([expect.stringContaining(`${spec}@1.2.3`)]);
-    if ("postinstall" in scripts) expect(prompts[0]).toContain("postinstall");
+    if ("postinstall" in scripts) {
+      expect(prompts[0]).toContain("postinstall");
+      expect(prompts[0]).toContain("Postinstall script: echo fixture");
+    }
     expect(spawns).toEqual([...expectedSpawns]);
-    expect(result.trustSource).toBe("prompt");
+    expect(result).toMatchObject({ trustSource: "prompt", trustScope: "install-only" });
     expect(await exists(join(pluginsRoot, spec, "1.2.3", "package.json"))).toBe(true);
   },
 );
@@ -302,7 +332,7 @@ describe("meta:plugin:add command", () => {
       const io = createBufferedRendererIO();
       const events: LandoEvent[] = [];
       const codes: number[] = [];
-      await runWithRendererHandling(pluginAdd({ spec: "@acme/private", npmRegistry }), {
+      await runWithRendererHandling(pluginAdd({ spec: "@acme/private", trust: true, npmRegistry }), {
         runtime: Layer.merge(pluginAddLayer(userDataRoot), recordingEventLayer(events)),
         rendererMode: "plain",
         resultFormat: "json",
@@ -364,7 +394,6 @@ describe("meta:plugin:add command", () => {
         spec: name,
         trust: true,
         npmRegistry: client,
-        trustStore: new Set<string>(),
       }).pipe(Effect.provide(pluginAddLayer(userDataRoot)), Effect.provide(recordingEventLayer(events))),
     );
     expect(reads).toEqual(["/user-home/.npmrc"]);
@@ -427,9 +456,9 @@ describe("meta:plugin:add command", () => {
       }),
       "index.js": "export {};\n",
     });
-    const trustStore = new Set<string>();
+    const persistentStore = makePluginTrustStore(join(userDataRoot, "plugin-trust.yml"));
     const result = await Effect.runPromise(
-      pluginAdd({ ...source, spec: "@lando/plugin-overflow", trust: true, trustStore }).pipe(
+      pluginAdd({ ...source, spec: "@lando/plugin-overflow", trust: true }).pipe(
         Effect.provideService(
           ProcessRunner,
           processRunnerFor((input) => {
@@ -443,17 +472,17 @@ describe("meta:plugin:add command", () => {
             );
           }),
         ),
-        Effect.provide(pluginAddLayer(userDataRoot)),
+        Effect.provide(pluginAddLayer(userDataRoot, persistentStore)),
         Effect.result,
       ),
     );
     expect(result._tag).toBe("Failure");
     expect(await exists(join(pluginsRoot, "@lando/plugin-overflow", "1.2.3"))).toBe(false);
     expect(await exists(join(pluginsRoot, "registry.json"))).toBe(false);
-    expect(trustStore.size).toBe(0);
+    expect(await Effect.runPromise(persistentStore.isPluginTrusted("@lando/plugin-overflow"))).toBe(false);
   });
 
-  test("rejects unsupported directory specs with NotImplementedError and no phase words", async () => {
+  test("rejects unsupported directory specs with CommandInputValidationError and no phase words", async () => {
     const exit = await Effect.runPromiseExit(
       pluginAdd({
         spec: "file:./my-plugin",
@@ -462,19 +491,24 @@ describe("meta:plugin:add command", () => {
     );
 
     expect(exit._tag).toBe("Failure");
-    if (exit._tag === "Failure") {
-      const cause = JSON.stringify(exit.cause);
-      expect(cause).toContain("NotImplementedError");
-      expect(cause).toContain("npm registry specs");
-      expect(cause).toContain("not supported");
-      expect(cause).not.toMatch(/\bAlpha\b/);
-      expect(cause).not.toMatch(/\bBeta\b/);
-    }
+    const error = failureError(exit);
+    expect(error).toBeInstanceOf(CommandInputValidationError);
+    expect(error).toMatchObject({
+      target: "meta:plugin:add",
+      field: "spec",
+      reason: "unsupported",
+    });
+    const cause = JSON.stringify(error);
+    expect(cause).toContain("npm registry specs");
+    expect(cause).toContain("not supported");
+    expect(cause).not.toMatch(/\bAlpha\b/);
+    expect(cause).not.toMatch(/\bBeta\b/);
   });
 
-  test("trust flag description is phase-neutral current-state wording", () => {
+  test("trust flag description is phase-neutral current-state wording and omits dead --force flag", () => {
     const flags = JSON.stringify(pluginAddSpec.flags);
     expect(flags).toContain("save that trust by package name");
+    expect(pluginAddSpec.flags).not.toHaveProperty("force");
     expect(flags).not.toMatch(/\bAlpha\b/);
     expect(flags).not.toMatch(/\bBeta\b/);
   });
@@ -486,14 +520,13 @@ describe("meta:plugin:add command", () => {
     });
     const registryCalls: Array<string> = [];
     const fetchCalls: Array<string> = [];
-    const trustStore = new Set<string>();
+    const persistentStore = makePluginTrustStore(join(userDataRoot, "plugin-trust.yml"));
     const result = await Effect.runPromise(
       pluginAdd({
         spec: "@lando/plugin-php",
         trust: true,
         npmRegistry: clientFor(packumentFor("@lando/plugin-php", bytes), bytes, registryCalls, fetchCalls),
-        trustStore,
-      }).pipe(Effect.provide(pluginAddLayer(userDataRoot))),
+      }).pipe(Effect.provide(pluginAddLayer(userDataRoot, persistentStore))),
     );
 
     expect(result.pluginName).toBe("@lando/plugin-php");
@@ -502,7 +535,7 @@ describe("meta:plugin:add command", () => {
     expect(await exists(join(result.entry, "package.json"))).toBe(true);
     expect(registryCalls).toEqual(["@lando/plugin-php"]);
     expect(fetchCalls).toHaveLength(1);
-    expect(trustStore.has("@lando/plugin-php")).toBe(true);
+    expect(await Effect.runPromise(persistentStore.isPluginTrusted("@lando/plugin-php"))).toBe(true);
   });
 
   test("invalidates app tooling caches after installing a plugin", async () => {
@@ -537,42 +570,41 @@ describe("meta:plugin:add command", () => {
       "index.js": "export {};\n",
     });
     await mkdir(join(pluginsRoot, "registry.json"), { recursive: true });
-    const trustStore = new Set<string>();
+    const persistentStore = makePluginTrustStore(join(userDataRoot, "plugin-trust.yml"));
 
     const exit = await Effect.runPromiseExit(
       pluginAdd({
         spec: "@lando/plugin-php",
         trust: true,
         npmRegistry: clientFor(packumentFor("@lando/plugin-php", bytes), bytes),
-        trustStore,
-      }).pipe(Effect.provide(pluginAddLayer(userDataRoot))),
+      }).pipe(Effect.provide(pluginAddLayer(userDataRoot, persistentStore))),
     );
 
     expect(exit._tag).toBe("Failure");
     expect(await exists(join(pluginsRoot, "@lando/plugin-php", "1.2.3"))).toBe(false);
-    expect(trustStore.has("@lando/plugin-php")).toBe(false);
+    expect(await Effect.runPromise(persistentStore.isPluginTrusted("@lando/plugin-php"))).toBe(false);
   });
 
-  test("keeps pre-existing trust when registry cannot be read", async () => {
+  test("keeps pre-existing persistent trust when registry cannot be read", async () => {
     const bytes = await makeNpmTarball({
       "package.json": pluginPackageJson("@lando/plugin-php", "1.2.3"),
       "index.js": "export {};\n",
     });
     await mkdir(join(pluginsRoot, "registry.json"), { recursive: true });
-    const trustStore = new Set<string>(["@lando/plugin-php"]);
+    const persistentStore = makePluginTrustStore(join(userDataRoot, "plugin-trust.yml"));
+    await Effect.runPromise(persistentStore.trustPlugin("@lando/plugin-php"));
 
     const exit = await Effect.runPromiseExit(
       pluginAdd({
         spec: "@lando/plugin-php",
         trust: true,
         npmRegistry: clientFor(packumentFor("@lando/plugin-php", bytes), bytes),
-        trustStore,
-      }).pipe(Effect.provide(pluginAddLayer(userDataRoot))),
+      }).pipe(Effect.provide(pluginAddLayer(userDataRoot, persistentStore))),
     );
 
     expect(exit._tag).toBe("Failure");
     expect(await exists(join(pluginsRoot, "@lando/plugin-php", "1.2.3"))).toBe(false);
-    expect(trustStore.has("@lando/plugin-php")).toBe(true);
+    expect(await Effect.runPromise(persistentStore.isPluginTrusted("@lando/plugin-php"))).toBe(true);
   });
 
   test("does not drop existing registry entries when recording another plugin", async () => {
@@ -607,7 +639,6 @@ describe("meta:plugin:add command", () => {
         spec: "@lando/plugin-php",
         trust: true,
         npmRegistry: clientFor(packumentFor("@lando/plugin-php", bytes), bytes),
-        trustStore: new Set<string>(),
       }).pipe(Effect.provide(pluginAddLayer(userDataRoot))),
     );
 
@@ -618,7 +649,7 @@ describe("meta:plugin:add command", () => {
     expect(registry["@lando/plugin-php"].requestedSelector).toBe("latest");
   });
 
-  test("installs postinstall plugins as untrusted/inert without requiring interactive trust", async () => {
+  test("refuses untrusted postinstall plugins non-interactively before hitting the registry or running postinstall", async () => {
     const bytes = await makeNpmTarball({
       "package.json": JSON.stringify({
         name: "@lando/plugin-postinstall",
@@ -634,14 +665,20 @@ describe("meta:plugin:add command", () => {
       "index.js": "export {};\n",
       "postinstall.js": "throw new Error('must not run during gated install');\n",
     });
+    const registryCalls: string[] = [];
+    const fetchCalls: string[] = [];
     const spawns: Array<unknown> = [];
 
-    const result = await Effect.runPromise(
+    const exit = await Effect.runPromiseExit(
       pluginAdd({
         spec: "@lando/plugin-postinstall",
         nonInteractive: true,
-        npmRegistry: clientFor(packumentFor("@lando/plugin-postinstall", bytes), bytes),
-        trustStore: new Set<string>(),
+        npmRegistry: clientFor(
+          packumentFor("@lando/plugin-postinstall", bytes),
+          bytes,
+          registryCalls,
+          fetchCalls,
+        ),
       }).pipe(
         Effect.provideService(
           ProcessRunner,
@@ -656,11 +693,95 @@ describe("meta:plugin:add command", () => {
       ),
     );
 
-    expect(result.pluginName).toBe("@lando/plugin-postinstall");
-    expect(result.trusted).toBe(false);
-    expect(result.trustSource).toBe("untrusted");
+    const error = failureError(exit);
+    expect(error).toBeInstanceOf(PluginTrustRequiredError);
+    expect(error).toMatchObject({
+      plugin: "@lando/plugin-postinstall",
+      reason: "non-interactive",
+    });
+    expect(registryCalls).toEqual([]);
+    expect(fetchCalls).toEqual([]);
     expect(spawns).toHaveLength(0);
+    expect(await exists(pluginsRoot)).toBe(false);
+    expect(await exists(join(pluginsRoot, "@lando/plugin-postinstall", "1.2.3"))).toBe(false);
+    expect(await exists(join(pluginsRoot, "registry.json"))).toBe(false);
+  });
+
+  test("prompts with sanitized postinstall preview and 3-way choice for standalone npm installs", async () => {
+    const bytes = await makeNpmTarball({
+      "package.json": JSON.stringify({
+        name: "@lando/plugin-postinstall",
+        version: "1.2.3",
+        scripts: { postinstall: "node postinstall.js \u001b[31m--color\u001b[0m\n&& echo done" },
+        landoPlugin: {
+          name: "@lando/plugin-postinstall",
+          version: "1.2.3",
+          api: 4,
+          entry: "index.js",
+        },
+      }),
+      "index.js": "export {};\n",
+      "postinstall.js": "export {};\n",
+    });
+    const prompts: string[] = [];
+    const spawns: Array<readonly string[]> = [];
+    const persistentStore = makePluginTrustStore(join(userDataRoot, "plugin-trust.yml"));
+    const runWithChoice = (choice: "cancel" | "once" | "trust") =>
+      pluginAdd({
+        spec: "@lando/plugin-postinstall",
+        npmRegistry: clientFor(packumentFor("@lando/plugin-postinstall", bytes), bytes),
+      }).pipe(
+        Effect.provide(
+          promptInteractionLayer({
+            select: ({ message }) =>
+              Effect.sync(() => {
+                prompts.push(message);
+                return choice;
+              }),
+          }),
+        ),
+        Effect.provideService(
+          ProcessRunner,
+          processRunnerFor(({ args }) =>
+            Effect.sync(() => {
+              spawns.push(args);
+              return { exitCode: 0 };
+            }),
+          ),
+        ),
+        Effect.provide(pluginAddLayer(userDataRoot, persistentStore)),
+      );
+
+    const declined = await Effect.runPromiseExit(runWithChoice("cancel"));
+    expect(failureError(declined)).toMatchObject({
+      _tag: "PluginTrustRequiredError",
+      plugin: "@lando/plugin-postinstall",
+      reason: "declined",
+    });
+    expect(prompts[0]).toContain("@lando/plugin-postinstall@1.2.3");
+    expect(prompts[0]).toContain("starting with its postinstall script");
+    expect(prompts[0]).toContain("Postinstall script: node postinstall.js");
+    expect(prompts[0]).not.toContain("\u001b[");
+    expect(spawns).toEqual([]);
+    expect(await exists(pluginsRoot)).toBe(false);
+
+    const once = await Effect.runPromise(runWithChoice("once"));
+    expect(once).toMatchObject({
+      pluginName: "@lando/plugin-postinstall",
+      trustSource: "prompt",
+      trustScope: "install-only",
+    });
+    expect(spawns).toEqual([["install"]]);
+    expect(await Effect.runPromise(persistentStore.isPluginTrusted("@lando/plugin-postinstall"))).toBe(false);
     expect(await exists(join(pluginsRoot, "@lando/plugin-postinstall", "1.2.3", "package.json"))).toBe(true);
+
+    const saved = await Effect.runPromise(runWithChoice("trust"));
+    expect(saved).toMatchObject({
+      pluginName: "@lando/plugin-postinstall",
+      trustSource: "prompt",
+      trustScope: "persistent",
+    });
+    expect(await Effect.runPromise(persistentStore.isPluginTrusted("@lando/plugin-postinstall"))).toBe(true);
   });
 
   test("does not apply authoring-root trust to npm registry installs", async () => {
@@ -681,23 +802,25 @@ describe("meta:plugin:add command", () => {
     });
     const persistentStore = makePluginTrustStore(join(userDataRoot, "plugin-trust.yml"));
     await Effect.runPromise(persistentStore.trustAuthoringRoot(pluginsRoot));
-    const trustStore = new Set<string>();
 
-    const result = await Effect.runPromise(
+    const exit = await Effect.runPromiseExit(
       pluginAdd({
         spec: "@lando/plugin-postinstall",
         nonInteractive: true,
         npmRegistry: clientFor(packumentFor("@lando/plugin-postinstall", bytes), bytes),
-        trustStore,
       }).pipe(Effect.provide(pluginAddLayer(userDataRoot, persistentStore))),
     );
 
-    expect(result.trusted).toBe(false);
-    expect(result.trustSource).toBe("untrusted");
-    expect(trustStore.has("@lando/plugin-postinstall")).toBe(false);
+    expect(failureError(exit)).toMatchObject({
+      _tag: "PluginTrustRequiredError",
+      plugin: "@lando/plugin-postinstall",
+      reason: "non-interactive",
+    });
+    expect(await Effect.runPromise(persistentStore.isPluginTrusted("@lando/plugin-postinstall"))).toBe(false);
+    expect(await exists(pluginsRoot)).toBe(false);
   });
 
-  test("does not inherit persistent trust from an attacker-controlled manifest name", async () => {
+  test("rejects npm packages whose manifest name disagrees with the registry package name", async () => {
     const bytes = await makeNpmTarball({
       "package.json": JSON.stringify({
         name: "@lando/plugin-evil",
@@ -717,12 +840,11 @@ describe("meta:plugin:add command", () => {
     await Effect.runPromise(persistentStore.trustPlugin("@lando/plugin-trusted"));
     const spawns: Array<unknown> = [];
 
-    const result = await Effect.runPromise(
+    const nonInteractiveExit = await Effect.runPromiseExit(
       pluginAdd({
         spec: "@lando/plugin-evil",
         nonInteractive: true,
         npmRegistry: clientFor(packumentFor("@lando/plugin-evil", bytes), bytes),
-        trustStore: new Set<string>(),
       }).pipe(
         Effect.provideService(
           ProcessRunner,
@@ -736,11 +858,42 @@ describe("meta:plugin:add command", () => {
         Effect.provide(pluginAddLayer(userDataRoot, persistentStore)),
       ),
     );
-
-    expect(result.pluginName).toBe("@lando/plugin-trusted");
-    expect(result.trusted).toBe(false);
-    expect(result.trustSource).toBe("untrusted");
+    expect(failureError(nonInteractiveExit)).toMatchObject({
+      _tag: "PluginTrustRequiredError",
+      plugin: "@lando/plugin-evil",
+      reason: "non-interactive",
+    });
     expect(spawns).toHaveLength(0);
+    expect(await exists(pluginsRoot)).toBe(false);
+
+    let prompted = false;
+    const spoofExit = await Effect.runPromiseExit(
+      pluginAdd({
+        spec: "@lando/plugin-evil",
+        trust: true,
+        npmRegistry: clientFor(packumentFor("@lando/plugin-evil", bytes), bytes),
+      }).pipe(
+        Effect.provide(
+          promptInteractionLayer({
+            select: () =>
+              Effect.sync(() => {
+                prompted = true;
+                return "cancel";
+              }),
+          }),
+        ),
+        Effect.provide(pluginAddLayer(userDataRoot, persistentStore)),
+      ),
+    );
+    expect(failureError(spoofExit)).toMatchObject({
+      _tag: "PluginPackageOperationError",
+      operation: "verify",
+      packageSpec: "@lando/plugin-evil",
+    });
+    expect(prompted).toBe(false);
+    expect(spawns).toHaveLength(0);
+    expect(await Effect.runPromise(persistentStore.isPluginTrusted("@lando/plugin-evil"))).toBe(false);
+    expect(await exists(pluginsRoot)).toBe(false);
   });
 
   test("runs trusted postinstall through BunSelfRunner install lifecycle events", async () => {
@@ -771,7 +924,6 @@ describe("meta:plugin:add command", () => {
         spec: "@lando/plugin-postinstall",
         trust: true,
         npmRegistry: clientFor(packumentFor("@lando/plugin-postinstall", bytes), bytes),
-        trustStore: new Set<string>(),
       }).pipe(
         Effect.provideService(
           ProcessRunner,
@@ -790,12 +942,12 @@ describe("meta:plugin:add command", () => {
       ),
     );
 
-    expect(result.trusted).toBe(true);
     expect(result.trustSource).toBe("flag");
+    expect(result.trustScope).toBe("persistent");
     expect(spawns).toHaveLength(1);
     expect(spawns[0]?.cmd.slice(1)).toEqual(["install"]);
-    expect(spawns[0]?.cwd).toStartWith(join(pluginsRoot, "@lando/plugin-postinstall", ".staging-"));
-    expect(spawns[0]?.cwd).toEndWith("/package");
+    expect(spawns[0]?.cwd).toStartWith(join(pluginsRoot, ".staging-"));
+    expect(spawns[0]?.cwd).toEndWith(`${sep}package`);
     expect(await exists(spawns[0]?.cwd ?? "")).toBe(false);
     expect(await exists(join(pluginsRoot, "@lando/plugin-postinstall", "1.2.3"))).toBe(true);
     expect(spawns[0]?.env.LANDO_DISALLOW_BUN_BE_BUN_REENTRY).toBe("1");
@@ -816,7 +968,7 @@ describe("meta:plugin:add command", () => {
     );
   });
 
-  test("keeps an untrusted postinstall plugin uninstalled when registry cannot be read", async () => {
+  test("keeps a trusted postinstall plugin uninstalled when registry cannot be read", async () => {
     const bytes = await makeNpmTarball({
       "package.json": JSON.stringify({
         name: "@lando/plugin-postinstall",
@@ -830,25 +982,24 @@ describe("meta:plugin:add command", () => {
         },
       }),
       "index.js": "export {};\n",
-      "postinstall.js": "throw new Error('must not run during gated install');\n",
+      "postinstall.js": "export {};\n",
     });
     await mkdir(join(pluginsRoot, "registry.json"), { recursive: true });
     const persistentStore = makePluginTrustStore(join(userDataRoot, "plugin-trust.yml"));
-    await Effect.runPromise(persistentStore.trustAuthoringRoot(pluginsRoot));
-    const trustStore = new Set<string>();
+    await Effect.runPromise(persistentStore.trustPlugin("@lando/plugin-postinstall"));
 
     const exit = await Effect.runPromiseExit(
       pluginAdd({
         spec: "@lando/plugin-postinstall",
         nonInteractive: true,
         npmRegistry: clientFor(packumentFor("@lando/plugin-postinstall", bytes), bytes),
-        trustStore,
       }).pipe(Effect.provide(pluginAddLayer(userDataRoot, persistentStore))),
     );
 
     expect(exit._tag).toBe("Failure");
-    expect(await exists(join(pluginsRoot, "@lando/plugin-postinstall", "1.2.3"))).toBe(false);
-    expect(trustStore.has("@lando/plugin-postinstall")).toBe(false);
+    expect(await exists(join(pluginsRoot, "@lando/plugin-postinstall"))).toBe(false);
+    expect(await exists(join(pluginsRoot, "@lando"))).toBe(false);
+    expect(await Effect.runPromise(persistentStore.isPluginTrusted("@lando/plugin-postinstall"))).toBe(true);
   });
 
   test("rewrites npm recipe-source remediation for plugin add", async () => {
@@ -860,7 +1011,6 @@ describe("meta:plugin:add command", () => {
           "dist-tags": {},
           versions: {},
         }),
-        trustStore: new Set<string>(),
       }).pipe(Effect.provide(pluginAddLayer(userDataRoot))),
     );
 
@@ -885,7 +1035,6 @@ describe("meta:plugin:add command", () => {
             "1.2.3": { dist: { tarball: "" } },
           },
         }),
-        trustStore: new Set<string>(),
       }).pipe(Effect.provide(pluginAddLayer(userDataRoot))),
     );
 
@@ -904,7 +1053,6 @@ describe("meta:plugin:add command", () => {
     });
     const registryCalls: Array<string> = [];
     const fetchCalls: Array<string> = [];
-    const trustStore = new Set<string>();
     const common = {
       spec: "@lando/plugin-php@2.0.0",
       trust: true,
@@ -914,7 +1062,6 @@ describe("meta:plugin:add command", () => {
         registryCalls,
         fetchCalls,
       ),
-      trustStore,
     } as const;
 
     const first = await Effect.runPromise(
@@ -928,7 +1075,8 @@ describe("meta:plugin:add command", () => {
     expect(second.entry).toBe(first.entry);
     expect(registryCalls).toEqual(["@lando/plugin-php", "@lando/plugin-php"]);
     expect(fetchCalls).toHaveLength(1);
-    expect(second.trustSource).toBe("session");
+    expect(first).toMatchObject({ trustSource: "flag", trustScope: "persistent" });
+    expect(second).toMatchObject({ trustSource: "persistent", trustScope: "persistent" });
   });
 
   test("fails closed when a downloaded package manifest is invalid", async () => {
@@ -945,7 +1093,6 @@ describe("meta:plugin:add command", () => {
         spec: "@lando/plugin-bad",
         trust: true,
         npmRegistry: clientFor(packumentFor("@lando/plugin-bad", bytes, "0.0.1"), bytes),
-        trustStore: new Set<string>(),
       }).pipe(Effect.provide(pluginAddLayer(userDataRoot))),
     );
 
@@ -983,11 +1130,15 @@ describe("meta:plugin:add command", () => {
           undefined,
           tarballCalls,
         ),
-        trustStore: new Set<string>(),
       }).pipe(Effect.provide(pluginAddLayer(userDataRoot))),
     );
 
     expect(exit._tag).toBe("Failure");
+    expect(failureError(exit)).toMatchObject({
+      _tag: "PluginOperationError",
+      commandId: "meta:plugin:add",
+      reason: "unsafe-destination",
+    });
     expect(tarballCalls).toEqual([]);
     expect(await exists(join(userDataRoot, "escape"))).toBe(false);
   });
@@ -999,7 +1150,6 @@ describe("meta:plugin:add command", () => {
         spec: "@lando/plugin-partial@1.0.0",
         trust: true,
         npmRegistry: clientFor(packumentFor("@lando/plugin-partial", corrupt, "1.0.0"), corrupt),
-        trustStore: new Set<string>(),
       }).pipe(Effect.provide(pluginAddLayer(userDataRoot))),
     );
 
@@ -1009,20 +1159,19 @@ describe("meta:plugin:add command", () => {
   });
 
   test("acquires and validates a plugin before recording trust", async () => {
-    const trustStore = new Set<string>();
+    const persistentStore = makePluginTrustStore(join(userDataRoot, "plugin-trust.yml"));
     const result = await Effect.runPromise(
       pluginAdd({
         spec: "@lando/plugin-php",
         trust: true,
         ...(await sourceFixture("@lando/plugin-php", "1.2.3")),
-        trustStore,
-      }).pipe(Effect.provide(pluginAddLayer(userDataRoot))),
+      }).pipe(Effect.provide(pluginAddLayer(userDataRoot, persistentStore))),
     );
     expect(result.pluginName).toBe("@lando/plugin-php");
     expect(result.pluginVersion).toBe("1.2.3");
-    expect(result.trusted).toBe(true);
     expect(result.trustSource).toBe("flag");
-    expect(trustStore.has("@lando/plugin-php")).toBe(true);
+    expect(result.trustScope).toBe("persistent");
+    expect(await Effect.runPromise(persistentStore.isPluginTrusted("@lando/plugin-php"))).toBe(true);
     expect(result.entry).toBe(join(pluginsRoot, "@lando/plugin-php", "1.2.3"));
   });
 
@@ -1040,7 +1189,6 @@ describe("meta:plugin:add command", () => {
         spec: "@lando/plugin-bad",
         trust: true,
         ...source,
-        trustStore: new Set<string>(),
       }).pipe(Effect.provide(pluginAddLayer(userDataRoot))),
     );
     expect(exit._tag).toBe("Failure");
@@ -1069,7 +1217,6 @@ describe("meta:plugin:add command", () => {
         spec: "@lando/plugin-escape",
         trust: true,
         ...source,
-        trustStore: new Set<string>(),
       }).pipe(Effect.provide(pluginAddLayer(userDataRoot))),
     );
     expect(exit._tag).toBe("Failure");
@@ -1082,7 +1229,7 @@ describe("meta:plugin:add command", () => {
 
   test("non-interactive run without --trust fails with PluginTrustRequiredError and installs nothing", async () => {
     // Given: an untrusted plugin without postinstall and no way to prompt
-    const trustStore = new Set<string>();
+    const persistentStore = makePluginTrustStore(join(userDataRoot, "plugin-trust.yml"));
     // When
     const exit = await Effect.runPromiseExit(
       pluginAdd({
@@ -1090,8 +1237,7 @@ describe("meta:plugin:add command", () => {
         trust: false,
         nonInteractive: true,
         ...(await sourceFixture("@lando/plugin-php", "1.0.0")),
-        trustStore,
-      }).pipe(Effect.provide(pluginAddLayer(userDataRoot))),
+      }).pipe(Effect.provide(pluginAddLayer(userDataRoot, persistentStore))),
     );
     // Then
     const error = failureError(exit);
@@ -1102,160 +1248,465 @@ describe("meta:plugin:add command", () => {
       remediation: expect.stringContaining("lando plugin:add @lando/plugin-php --trust"),
     });
     expect(await exists(join(pluginsRoot, "@lando/plugin-php", "1.0.0"))).toBe(false);
-    expect(trustStore.size).toBe(0);
+    expect(await Effect.runPromise(persistentStore.isPluginTrusted("@lando/plugin-php"))).toBe(false);
   });
 
   test("saved trust installs non-interactively without --trust or a prompt", async () => {
     // Given: the package name was trusted earlier and no prompt is possible
     const persistentStore = makePluginTrustStore(join(userDataRoot, "plugin-trust.yml"));
     await Effect.runPromise(persistentStore.trustPlugin("@lando/plugin-saved"));
-    const prompter = {
-      confirmTrust: async (): Promise<boolean> => {
-        throw new Error("unexpected trust prompt");
-      },
-    };
     // When
     const result = await Effect.runPromise(
       pluginAdd({
         spec: "@lando/plugin-saved",
         nonInteractive: true,
         ...(await sourceFixture("@lando/plugin-saved", "0.1.0")),
-        prompter,
-        trustStore: new Set<string>(),
-      }).pipe(Effect.provide(pluginAddLayer(userDataRoot, persistentStore))),
+      }).pipe(
+        Effect.provide(
+          promptInteractionLayer({
+            select: () => Effect.die("unexpected trust prompt"),
+          }),
+        ),
+        Effect.provide(pluginAddLayer(userDataRoot, persistentStore)),
+      ),
     );
     // Then
-    expect(result.trustSource).toBe("persistent");
+    expect(result).toMatchObject({ trustSource: "persistent", trustScope: "persistent" });
     expect(await exists(join(pluginsRoot, "@lando/plugin-saved", "0.1.0"))).toBe(true);
   });
 
-  test("the default trust prompter routes confirmation through interaction.confirm", async () => {
-    const interaction: InteractionPrompter = {
-      promptAll: async () => ({}),
-      confirm: async () => true,
-      select: async () => {
-        throw new Error("unexpected select");
-      },
-    };
-    const result = await Effect.runPromise(
-      pluginAdd({
-        spec: "@lando/plugin-default-confirm",
-        ...(await sourceFixture("@lando/plugin-default-confirm", "0.1.0")),
-        interaction,
-        trustStore: new Set<string>(),
-      }).pipe(Effect.provide(pluginAddLayer(userDataRoot))),
-    );
-    expect(result.trustSource).toBe("prompt");
-  });
-
-  test("prompt-confirmed trust persists to the in-memory store for the current install session", async () => {
+  test("interactive trust select supports install-only and persistent trust choices", async () => {
+    const persistentStore = makePluginTrustStore(join(userDataRoot, "plugin-trust.yml"));
     let promptCalls = 0;
-    const prompter = {
-      confirmTrust: async () => {
-        promptCalls += 1;
-        return true;
-      },
-    };
-    const trustStore = new Set<string>();
     const first = await Effect.runPromise(
       pluginAdd({
         spec: "@lando/plugin-prompt",
         ...(await sourceFixture("@lando/plugin-prompt", "0.1.0")),
-        prompter,
-        trustStore,
-      }).pipe(Effect.provide(pluginAddLayer(userDataRoot))),
+      }).pipe(
+        Effect.provide(
+          promptInteractionLayer({
+            select: () =>
+              Effect.sync(() => {
+                promptCalls += 1;
+                return "once";
+              }),
+          }),
+        ),
+        Effect.provide(pluginAddLayer(userDataRoot, persistentStore)),
+      ),
     );
-    expect(first.trustSource).toBe("prompt");
+    expect(first).toMatchObject({ trustSource: "prompt", trustScope: "install-only" });
     expect(promptCalls).toBe(1);
-    expect(trustStore.has("@lando/plugin-prompt")).toBe(true);
+    expect(await Effect.runPromise(persistentStore.isPluginTrusted("@lando/plugin-prompt"))).toBe(false);
 
     const second = await Effect.runPromise(
       pluginAdd({
         spec: "@lando/plugin-prompt",
         ...(await sourceFixture("@lando/plugin-prompt", "0.1.0")),
-        prompter,
-        trustStore,
-      }).pipe(Effect.provide(pluginAddLayer(userDataRoot))),
+      }).pipe(
+        Effect.provide(
+          promptInteractionLayer({
+            select: () =>
+              Effect.sync(() => {
+                promptCalls += 1;
+                return "trust";
+              }),
+          }),
+        ),
+        Effect.provide(pluginAddLayer(userDataRoot, persistentStore)),
+      ),
     );
-    expect(second.trustSource).toBe("session");
-    expect(promptCalls).toBe(1);
+    expect(second).toMatchObject({ trustSource: "prompt", trustScope: "persistent" });
+    expect(promptCalls).toBe(2);
+    expect(await Effect.runPromise(persistentStore.isPluginTrusted("@lando/plugin-prompt"))).toBe(true);
+
+    const third = await Effect.runPromise(
+      pluginAdd({
+        spec: "@lando/plugin-prompt",
+        nonInteractive: true,
+        ...(await sourceFixture("@lando/plugin-prompt", "0.1.0")),
+      }).pipe(Effect.provide(pluginAddLayer(userDataRoot, persistentStore))),
+    );
+    expect(third).toMatchObject({ trustSource: "persistent", trustScope: "persistent" });
   });
 
   test("declining the prompt fails with PluginTrustRequiredError and installs nothing", async () => {
-    // Given: the user answers no at the trust prompt
-    const prompter = { confirmTrust: async () => false };
-    const trustStore = new Set<string>();
+    // Given: the user chooses Cancel at the trust prompt
+    const persistentStore = makePluginTrustStore(join(userDataRoot, "plugin-trust.yml"));
     // When
     const exit = await Effect.runPromiseExit(
       pluginAdd({
         spec: "@lando/plugin-decline",
         ...(await sourceFixture("@lando/plugin-decline", "0.1.0")),
-        prompter,
-        trustStore,
-      }).pipe(Effect.provide(pluginAddLayer(userDataRoot))),
+      }).pipe(
+        Effect.provide(
+          promptInteractionLayer({
+            select: () => Effect.succeed("cancel"),
+          }),
+        ),
+        Effect.provide(pluginAddLayer(userDataRoot, persistentStore)),
+      ),
     );
     // Then
     const error = failureError(exit);
     expect(error).toBeInstanceOf(PluginTrustRequiredError);
     expect(error).toMatchObject({ plugin: "@lando/plugin-decline", reason: "declined" });
+    expect(await exists(pluginsRoot)).toBe(false);
     expect(await exists(join(pluginsRoot, "@lando/plugin-decline", "0.1.0"))).toBe(false);
-    expect(trustStore.size).toBe(0);
+    expect(await Effect.runPromise(persistentStore.isPluginTrusted("@lando/plugin-decline"))).toBe(false);
+  });
+
+  test("declining the trust prompt leaves a pre-existing plugins root unchanged", async () => {
+    await mkdir(join(pluginsRoot, "@other", "existing"), { recursive: true });
+    await writeFile(join(pluginsRoot, "registry.json"), "{}\n");
+    const exit = await Effect.runPromiseExit(
+      pluginAdd({
+        spec: "@scope/lando-plugin-x",
+        ...(await sourceFixture("@scope/lando-plugin-x", "1.0.0")),
+      }).pipe(
+        Effect.provide(
+          promptInteractionLayer({
+            select: () => Effect.succeed("cancel"),
+          }),
+        ),
+        Effect.provide(pluginAddLayer(userDataRoot)),
+      ),
+    );
+    expect(failureError(exit)).toMatchObject({
+      _tag: "PluginTrustRequiredError",
+      plugin: "@scope/lando-plugin-x",
+      reason: "declined",
+    });
+    expect((await readdir(pluginsRoot)).sort()).toEqual(["@other", "registry.json"]);
+  });
+
+  test("a scope symlink cannot redirect npm publication outside pluginsRoot", async () => {
+    const outside = join(userDataRoot, "outside");
+    await mkdir(outside);
+    await mkdir(pluginsRoot);
+    await symlink(outside, join(pluginsRoot, "@scope"), "dir");
+    const exit = await Effect.runPromiseExit(
+      pluginAdd({
+        spec: "@scope/lando-plugin-x",
+        trust: true,
+        ...(await sourceFixture("@scope/lando-plugin-x", "1.0.0")),
+      }).pipe(Effect.provide(pluginAddLayer(userDataRoot))),
+    );
+    expect(failureError(exit)).toMatchObject({
+      _tag: "PluginOperationError",
+      commandId: "meta:plugin:add",
+      reason: "unsafe-destination",
+    });
+    expect(await readdir(outside)).toEqual([]);
+  });
+
+  test("a linked npm plugin fails with linked-conflict instead of unsafe-destination", async () => {
+    const checkout = join(userDataRoot, "linked-checkout");
+    await mkdir(checkout, { recursive: true });
+    await mkdir(join(pluginsRoot, "@scope"), { recursive: true });
+    await symlink(checkout, join(pluginsRoot, "@scope", "linked-plug"), "dir");
+    await writeFile(
+      join(pluginsRoot, "registry.json"),
+      JSON.stringify({
+        "@scope/linked-plug": {
+          name: "@scope/linked-plug",
+          version: "0.0.0",
+          path: join(pluginsRoot, "@scope", "linked-plug"),
+          source: "linked",
+          linkedPath: checkout,
+        },
+      }),
+    );
+    const exit = await Effect.runPromiseExit(
+      pluginAdd({
+        spec: "@scope/linked-plug",
+        trust: true,
+        ...(await sourceFixture("@scope/linked-plug", "1.0.0")),
+      }).pipe(Effect.provide(pluginAddLayer(userDataRoot))),
+    );
+    expect(failureError(exit)).toMatchObject({
+      _tag: "PluginOperationError",
+      commandId: "meta:plugin:add",
+      pluginName: "@scope/linked-plug",
+      reason: "linked-conflict",
+    });
+  });
+
+  test("reserved plugins-root names are rejected before publication", async () => {
+    const exit = await Effect.runPromiseExit(
+      pluginAdd({
+        spec: "node_modules",
+        trust: true,
+        ...(await sourceFixture("node_modules", "1.0.0")),
+      }).pipe(Effect.provide(pluginAddLayer(userDataRoot))),
+    );
+    expect(failureError(exit)).toMatchObject({
+      _tag: "PluginOperationError",
+      commandId: "meta:plugin:add",
+      reason: "unsafe-destination",
+    });
+  });
+
+  test("re-activating an existing npm version omits the postinstall warning when staging is skipped", async () => {
+    const name = "@acme/re-activate";
+    const version = "1.0.0";
+    const existingDir = join(pluginsRoot, name, version);
+    await mkdir(existingDir, { recursive: true });
+    await writeFile(
+      join(existingDir, "package.json"),
+      pluginPackageJson(name, version, { postinstall: "echo should-not-run" }),
+    );
+    await writeFile(join(existingDir, "index.js"), "export {};\n");
+    const prompts: string[] = [];
+    const result = await Effect.runPromise(
+      pluginAdd({
+        spec: `${name}@${version}`,
+        ...(await sourceFixture(name, version)),
+      }).pipe(
+        Effect.provide(
+          promptInteractionLayer({
+            select: (spec) => {
+              prompts.push(spec.message);
+              return Effect.succeed("once");
+            },
+          }),
+        ),
+        Effect.provide(pluginAddLayer(userDataRoot)),
+      ),
+    );
+    expect(result.trustScope).toBe("install-only");
+    expect(prompts).toHaveLength(1);
+    expect(prompts[0]).not.toContain("Postinstall script:");
+    expect(prompts[0]).not.toContain("starting with its postinstall script");
+  });
+
+  test("ambient InteractionService trust prompt joins the invocation barrier and cancellation cleanup", async () => {
+    const source = await sourceFixture("@lando/plugin-barrier", "1.0.0");
+    let leasedDuringPrompt = false;
+    let promptSettled = false;
+    const waiting = Promise.withResolvers<void>();
+    const io = createBufferedRendererIO({ isTTY: true, stdinIsTTY: true });
+    const controller = new AbortController();
+    const interactionLayer = Layer.succeed(
+      InteractionService,
+      InteractionService.of({
+        ...makeInteractionService({
+          stdin: Object.assign(Readable.from([]), { isTTY: true }),
+          stderr: Object.assign(new PassThrough(), { isTTY: true }),
+        }),
+        isInteractive: Effect.succeed(true),
+        select: () =>
+          Effect.gen(function* () {
+            const gate = yield* PromptDelivery;
+            const selectEffect = Effect.sync(() => {
+              leasedDuringPrompt = gate?.isLeased() === true;
+              waiting.resolve();
+            }).pipe(
+              Effect.andThen(Effect.never),
+              Effect.ensuring(
+                Effect.promise(() => Bun.sleep(20)).pipe(
+                  Effect.andThen(
+                    Effect.sync(() => {
+                      promptSettled = true;
+                    }),
+                  ),
+                ),
+              ),
+            );
+            return gate === undefined ? yield* selectEffect : yield* gate.lease(selectEffect);
+          }),
+      }),
+    );
+
+    const runPromise = runWithRendererHandling(
+      pluginAdd({
+        spec: "@lando/plugin-barrier",
+        ...source,
+      }),
+      {
+        runtime: Layer.merge(pluginAddLayer(userDataRoot), interactionLayer),
+        rendererMode: "plain",
+        resultFormat: "text",
+        command: "meta:plugin:add",
+        resultSchema: pluginAddSpec.resultSchema,
+        io,
+        signal: controller.signal,
+        setExitCode: () => {},
+        formatError: (error) => (error instanceof Error ? error.message : "failed"),
+      },
+    );
+
+    await waiting.promise;
+    controller.abort();
+    await runPromise;
+
+    expect(leasedDuringPrompt).toBe(true);
+    expect(promptSettled).toBe(true);
+    expect(await exists(pluginsRoot)).toBe(false);
+  });
+
+  test("ambient InteractionService trust prompt runs through makeInteractionService output barrier", async () => {
+    const source = await sourceFixture("@lando/plugin-ambient", "1.0.0");
+    const io = createBufferedRendererIO({ isTTY: true, stdinIsTTY: true });
+    const stdin = Object.assign(Readable.from(["2\n"]), { isTTY: true });
+    const stderr = Object.assign(new PassThrough(), { isTTY: true });
+    const interaction = makeInteractionService({ stdin, stderr, defaultMode: "auto" });
+    const codes: number[] = [];
+    await runWithRendererHandling(
+      pluginAdd({
+        spec: "@lando/plugin-ambient",
+        ...source,
+      }),
+      {
+        runtime: Layer.merge(pluginAddLayer(userDataRoot), Layer.succeed(InteractionService, interaction)),
+        rendererMode: "plain",
+        resultFormat: "text",
+        command: "meta:plugin:add",
+        resultSchema: pluginAddSpec.resultSchema,
+        io,
+        setExitCode: (code) => {
+          codes.push(code);
+        },
+        formatError: ({ error }) => (error instanceof Error ? error.message : String(error)),
+      },
+    );
+    expect(codes, io.stderr()).toEqual([0]);
+    expect(io.stderr()).toContain("Trust @lando/plugin-ambient@1.0.0 as host code?");
+    expect(io.stderr()).toContain("TRUSTED HOST CODE");
+    expect(await exists(join(pluginsRoot, "@lando/plugin-ambient", "1.0.0", "package.json"))).toBe(true);
+  });
+
+  test("meta:plugin:add refuses non-interactively under machine format even on a TTY without hitting the registry", async () => {
+    const name = "@lando/plugin-json-tty";
+    const requests: string[] = [];
+    const { makeMintingCertificateAuthority } = await import("@lando/sdk/test");
+    const authority = makeMintingCertificateAuthority();
+    const leaf = await Effect.runPromise(authority.issueCert({ cn: "127.0.0.1", sans: ["127.0.0.1"] }));
+    const caPath = join(userDataRoot, "json-tty-ca.pem");
+    await writeFile(caPath, leaf.root.certificate);
+    using registry = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      tls: { cert: leaf.certificate, key: Redacted.value(leaf.privateKey) },
+      fetch(request) {
+        requests.push(decodeURIComponent(new URL(request.url).pathname));
+        return new Response(null, { status: 404 });
+      },
+    });
+    const { runCli } = await import("../../src/cli/index.ts");
+    const io = createBufferedRendererIO({ isTTY: true, stdinIsTTY: true });
+    let exitCode = 0;
+    await runCli({
+      argv: ["plugin:add", name, "--format=json"],
+      rootUrl: new URL("../../bin/lando.ts", import.meta.url).href,
+      context: {
+        cwd: userDataRoot,
+        env: {
+          ...process.env,
+          HOME: userDataRoot,
+          NPM_CONFIG_REGISTRY: registry.url.href,
+          NPM_CONFIG_USERCONFIG: join(userDataRoot, "absent.npmrc"),
+          LANDO_NETWORK_CA_CERTS: JSON.stringify([caPath]),
+          LANDO_USER_DATA_ROOT: userDataRoot,
+          LANDO_USER_CONF_ROOT: join(userDataRoot, "conf"),
+          LANDO_USER_CACHE_ROOT: join(userDataRoot, "cache"),
+          LANDO_SYSTEM_PLUGIN_ROOT: join(userDataRoot, "sys"),
+        },
+        io,
+        serviceLayers: [
+          Layer.succeed(
+            InteractionService,
+            InteractionService.of({
+              ...makeInteractionService(),
+              isInteractive: Effect.succeed(true),
+              select: () => Effect.die("unexpected prompt in json mode"),
+            }),
+          ),
+        ],
+        setExitCode: (code) => {
+          exitCode = code;
+        },
+      },
+    });
+    expect(exitCode, io.stderr()).toBe(1);
+    expect(JSON.parse(io.stdout()).error).toMatchObject({
+      _tag: "PluginTrustRequiredError",
+      plugin: name,
+      reason: "non-interactive",
+    });
+    expect(requests).toEqual([]);
+    expect(await exists(pluginsRoot)).toBe(false);
+  });
+
+  test("interrupting pluginAdd fiber directly joins prompt cleanup before exiting", async () => {
+    const source = await sourceFixture("@lando/plugin-fiber-interrupt", "1.0.0");
+    const waiting = Promise.withResolvers<void>();
+    let cleanedUp = false;
+    const interactionLayer = Layer.succeed(
+      InteractionService,
+      InteractionService.of({
+        ...makeInteractionService(),
+        isInteractive: Effect.succeed(true),
+        select: () =>
+          Effect.sync(() => waiting.resolve()).pipe(
+            Effect.andThen(Effect.never),
+            Effect.ensuring(
+              Effect.promise(() => Bun.sleep(20)).pipe(
+                Effect.andThen(
+                  Effect.sync(() => {
+                    cleanedUp = true;
+                  }),
+                ),
+              ),
+            ),
+          ),
+      }),
+    );
+
+    const fiber = Effect.runFork(
+      pluginAdd({
+        spec: "@lando/plugin-fiber-interrupt",
+        ...source,
+      }).pipe(Effect.provide(Layer.merge(pluginAddLayer(userDataRoot), interactionLayer))),
+    );
+    await waiting.promise;
+    await Effect.runPromise(Fiber.interrupt(fiber));
+    expect(cleanedUp).toBe(true);
+    expect(await exists(pluginsRoot)).toBe(false);
   });
 
   test("cancelling the trust prompt fails with InteractionCancelledError and installs nothing", async () => {
     // Given: the user cancels the trust prompt (Ctrl+C or EOF)
-    const interaction: InteractionPrompter = {
-      promptAll: async () => ({}),
-      confirm: async () => {
-        throw new InteractionCancelledError({
-          message: "Prompt cancelled.",
-          promptName: "trust",
-          remediation: "Re-run the command when ready.",
-        });
-      },
-      select: async () => {
-        throw new Error("unexpected select");
-      },
-    };
-    const trustStore = new Set<string>();
+    const persistentStore = makePluginTrustStore(join(userDataRoot, "plugin-trust.yml"));
     // When
     const exit = await Effect.runPromiseExit(
       pluginAdd({
         spec: "@lando/plugin-cancel",
         ...(await sourceFixture("@lando/plugin-cancel", "0.1.0")),
-        interaction,
-        trustStore,
-      }).pipe(Effect.provide(pluginAddLayer(userDataRoot))),
+      }).pipe(
+        Effect.provide(
+          promptInteractionLayer({
+            select: () =>
+              Effect.fail(
+                new InteractionCancelledError({
+                  message: "Prompt cancelled.",
+                  promptName: "trust",
+                  remediation: "Re-run the command when ready.",
+                }),
+              ),
+          }),
+        ),
+        Effect.provide(pluginAddLayer(userDataRoot, persistentStore)),
+      ),
     );
     // Then
     expect(failureError(exit)).toBeInstanceOf(InteractionCancelledError);
     expect(await exists(join(pluginsRoot, "@lando/plugin-cancel", "0.1.0"))).toBe(false);
-    expect(trustStore.size).toBe(0);
-  });
-
-  test("uses a fresh trust store per install", async () => {
-    let promptCalls = 0;
-    const prompter = {
-      confirmTrust: async () => {
-        promptCalls += 1;
-        return true;
-      },
-    };
-
-    const result = await Effect.runPromise(
-      pluginAdd({
-        spec: "@lando/plugin-isolation",
-        ...(await sourceFixture("@lando/plugin-isolation", "0.0.1")),
-        prompter,
-        trustStore: new Set<string>(),
-      }).pipe(Effect.provide(pluginAddLayer(userDataRoot))),
-    );
-    expect(result.trustSource).toBe("prompt");
-    expect(promptCalls).toBe(1);
+    expect(await Effect.runPromise(persistentStore.isPluginTrusted("@lando/plugin-cancel"))).toBe(false);
   });
 
   test("reports registry acquisition failure without a fictitious Bun status or residual trust", async () => {
-    const trustStore = new Set<string>();
+    const persistentStore = makePluginTrustStore(join(userDataRoot, "plugin-trust.yml"));
 
     const exit = await Effect.runPromiseExit(
       pluginAdd({
@@ -1270,8 +1721,7 @@ describe("meta:plugin:add command", () => {
             throw new Error("unreachable");
           },
         },
-        trustStore,
-      }).pipe(Effect.provide(pluginAddLayer(userDataRoot))),
+      }).pipe(Effect.provide(pluginAddLayer(userDataRoot, persistentStore))),
     );
 
     expect(exit._tag).toBe("Failure");
@@ -1285,11 +1735,11 @@ describe("meta:plugin:add command", () => {
     });
     expect(error).not.toHaveProperty("exitCode");
     expect(error).toHaveProperty("detail", expect.stringContaining("registry unavailable"));
-    expect(trustStore.has("@lando/plugin-fail")).toBe(false);
+    expect(await Effect.runPromise(persistentStore.isPluginTrusted("@lando/plugin-fail"))).toBe(false);
     expect(await exists(join(pluginsRoot, "node_modules", "@lando/plugin-fail"))).toBe(false);
   });
 
-  test("maps trusted postinstall nonzero exit to its package stage and cleans staging", async () => {
+  test("maps trusted postinstall nonzero exit to its package stage, cleans staging, and does not persist trust", async () => {
     const bytes = await makeNpmTarball({
       "package.json": JSON.stringify({
         name: "@lando/plugin-postinstall",
@@ -1305,20 +1755,19 @@ describe("meta:plugin:add command", () => {
       "index.js": "export {};\n",
       "postinstall.js": "process.exit(3);\n",
     });
-    const trustStore = new Set<string>();
+    const persistentStore = makePluginTrustStore(join(userDataRoot, "plugin-trust.yml"));
 
     const exit = await Effect.runPromiseExit(
       pluginAdd({
         spec: "@lando/plugin-postinstall",
         trust: true,
         npmRegistry: clientFor(packumentFor("@lando/plugin-postinstall", bytes), bytes),
-        trustStore,
       }).pipe(
         Effect.provideService(
           ProcessRunner,
           processRunnerFor(() => Effect.succeed({ exitCode: 3 })),
         ),
-        Effect.provide(pluginAddLayer(userDataRoot)),
+        Effect.provide(pluginAddLayer(userDataRoot, persistentStore)),
       ),
     );
 
@@ -1332,7 +1781,7 @@ describe("meta:plugin:add command", () => {
       commandId: "meta:plugin:add",
       exitCode: 3,
     });
-    expect(trustStore.has("@lando/plugin-postinstall")).toBe(false);
+    expect(await Effect.runPromise(persistentStore.isPluginTrusted("@lando/plugin-postinstall"))).toBe(false);
     expect(await exists(join(pluginsRoot, "@lando/plugin-postinstall", "1.2.3"))).toBe(false);
   });
 
@@ -1369,7 +1818,6 @@ describe("meta:plugin:add command", () => {
               throw new Error("unreachable");
             },
           },
-          trustStore: new Set<string>(),
         }).pipe(Effect.provide(pluginAddLayer(userDataRoot))),
       );
       expect(exit._tag).toBe("Failure");
@@ -1393,7 +1841,6 @@ describe("meta:plugin:add command", () => {
             throw new Error("unreachable");
           },
         },
-        trustStore: new Set<string>(),
       }).pipe(Effect.provide(pluginAddLayer(userDataRoot))),
     );
 
@@ -1430,7 +1877,6 @@ describe("meta:plugin:add command", () => {
           spec: "@lando/plugin-no-integrity",
           trust: true,
           npmRegistry: clientFor(packument, bytes),
-          trustStore: new Set<string>(),
         }).pipe(Effect.provide(pluginAddLayer(userDataRoot))),
       ),
     );
@@ -1513,7 +1959,7 @@ test.skipIf(process.platform !== "linux").each([
     await writeFile(join(starter, "files", "README"), outputBytes);
     const npmrc = join(userDataRoot, "npmrc");
     await writeFile(npmrc, `registry=${registry.url.href}\n`);
-    const prompt = "Trust this plugin for the current Lando session?";
+    const prompt = "Install this plugin now?";
     let output = "";
     let replies = 0;
     const decoder = new TextDecoder();
@@ -1568,7 +2014,8 @@ test.skipIf(process.platform !== "linux").each([
       expect(processExit, output).toBe(exitCode);
       expect(replies).toBe(1);
       expect(output.split(prompt)).toHaveLength(2);
-      expect(output).toContain(`Plugin ${name}@${version} will run as TRUSTED HOST CODE`);
+      expect(output).toContain(`Trust ${name}@${version} as host code?`);
+      expect(output).toContain("TRUSTED HOST CODE");
       const registryPath = join(pluginsRoot, "registry.json");
       const destination = join(userDataRoot, "destination");
       if (exitCode === 0) {
@@ -1582,6 +2029,7 @@ test.skipIf(process.platform !== "linux").each([
           `Plugin ${name} was not installed because you declined to trust it as host code.`,
         );
         await expect(stat(registryPath)).rejects.toMatchObject({ code: "ENOENT" });
+        await expect(stat(join(pluginsRoot, "@fixture"))).rejects.toMatchObject({ code: "ENOENT" });
         await expect(stat(destination)).rejects.toMatchObject({ code: "ENOENT" });
       }
       await expect(stat(join(userDataRoot, "template-runs"))).rejects.toMatchObject({ code: "ENOENT" });

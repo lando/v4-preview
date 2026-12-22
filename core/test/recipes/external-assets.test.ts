@@ -2,7 +2,6 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdtemp, readdir, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { makePromiseInteractionPrompter } from "../../src/interaction/prompter.ts";
 import { makeTestInteractionService } from "../../src/testing/interaction.ts";
 import { initAppWithOwnerOnlyFileAccess as initApp } from "../_support/private-file-access.ts";
 import { externalRecipeSource, externalRecipeYaml } from "./fixtures/external-source.ts";
@@ -127,7 +126,7 @@ test("raw secret answers block the Landofile commit", async () => {
       ...options,
       recipe,
       nonInteractive: false,
-      interaction: makePromiseInteractionPrompter(interaction.service),
+      interaction: interaction.service,
     }),
   ).rejects.toMatchObject({
     _tag: "RecipePromptValidationError",

@@ -6,24 +6,19 @@ import {
   assertInsidePluginsRoot,
   isPluginLinkConflictCause,
 } from "@lando/engine/operations/plugin-link";
-import { type LandoCommandError, NotImplementedError, PluginManifestError } from "@lando/sdk/errors";
+import {
+  type ConfigError,
+  type LandoCommandError,
+  PluginLinkConflictError,
+  PluginManifestError,
+  PluginOperationError,
+} from "@lando/sdk/errors";
 import type { ConfigService } from "@lando/sdk/services";
 import { uiVerdict } from "@lando/sdk/ui";
 import { Effect, Schema } from "effect";
 import { CliInvocation } from "../../runtime/invocation-context";
 import { type RenderContext, renderUiResult } from "../renderer-boundary";
 import { resolvePluginToolingCacheRoot, resolvePluginsRoot } from "./plugin-roots";
-
-export class PluginLinkConflictError extends Schema.TaggedError<PluginLinkConflictError>()(
-  "PluginLinkConflictError",
-  {
-    message: Schema.String,
-    commandId: Schema.Literal("meta:plugin:link"),
-    pluginName: Schema.String,
-    existingPath: Schema.String,
-    remediation: Schema.NonEmptyString.check(Schema.isPattern(/\S/u)),
-  },
-) {}
 
 export interface PluginLinkOptions {
   readonly path?: string;
@@ -52,10 +47,10 @@ export const pluginLink = Effect.fn("PluginLink.link")(function* (
   options: PluginLinkOptions = {},
 ): Effect.fn.Return<
   PluginLinkResult,
-  LandoCommandError | NotImplementedError | PluginManifestError | PluginLinkConflictError,
+  ConfigError | LandoCommandError | PluginManifestError | PluginLinkConflictError | PluginOperationError,
   ConfigService
 > {
-  const pluginsRoot = yield* resolvePluginsRoot(options, "meta:plugin:link");
+  const pluginsRoot = yield* resolvePluginsRoot(options);
   const cwd = options.cwd ?? (yield* CliInvocation).cwd;
   const linkedPath = resolve(cwd, options.path ?? ".");
   const { manifest } = yield* Effect.tryPromise({
@@ -97,7 +92,13 @@ export const pluginLink = Effect.fn("PluginLink.link")(function* (
         version: manifest.version,
       }),
     catch: (cause) => {
-      if (cause instanceof PluginLinkConflictError || cause instanceof PluginManifestError) return cause;
+      if (
+        cause instanceof PluginOperationError ||
+        cause instanceof PluginLinkConflictError ||
+        cause instanceof PluginManifestError
+      ) {
+        return cause;
+      }
       if (isPluginLinkConflictCause(cause)) {
         return new PluginLinkConflictError({
           message: cause.message,
@@ -107,9 +108,11 @@ export const pluginLink = Effect.fn("PluginLink.link")(function* (
           remediation: conflictRemediation,
         });
       }
-      return new NotImplementedError({
+      return new PluginOperationError({
         message: `Plugin link failed for ${manifest.name}: ${String(cause)}`,
         commandId: "meta:plugin:link",
+        pluginName: manifest.name,
+        reason: "io",
         remediation: "Check the plugin authoring path and retry.",
       });
     },

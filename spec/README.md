@@ -65,7 +65,7 @@ If you are looking for a public surface or policy:
 | Open and deferred decisions | 01 | §14.2 |
 | Bun policies and performance budgets | 02 | §2.1 |
 | Private Bun self-execution over `ProcessRunner`, recursion guard, child completion, single machine envelope, output caps, and stdin policy | 02 + 03 + 08 | §2.1 + §3.4 + §8.2.4 |
-| `PluginPackageOperationError` operations and the failed-operation mutation boundary | 08 + 10 | §8.2.4 + §9.6 |
+| `PluginPackageOperationError`, `PluginOperationError`, and the failed-operation mutation boundary | 08 + 10 | §8.2.4 + §9.6 |
 | TypeScript policy | 02 | §2.2 |
 | Native command dispatcher choice | 02 | §2.3 |
 | Effect runtime, schema validation, compiled decoders, logging, and docs rules | 02 | §2.4 + §2.5 |
@@ -250,10 +250,10 @@ If you are looking for a public surface or policy:
 | Library compatibility and non-goals | 09 | §16.9 + §16.10 |
 | Plugin identity, discovery, and manifest schema | 10 | §9.1 + §9.4 |
 | Plugin contribution surfaces | 10 | §9.5 |
-| Plugin install, loading, trust, Git commit pins and source-preserving updates | 10 | §9.6 + §9.7 |
+| Plugin install, loading, trust (`trustSource`, `trustScope`, `trustStatus`, `meta:plugin:remove --revoke-trust`), Git commit pins, and source-preserving updates | 10 | §9.6 + §9.7 |
 | `LandoPluginContext` capabilities | 10 | §9.8 |
 | Durable `lando` grants, scope-local `lando-session`, and 1Password references | 10 | §9.5.1 |
-| Plugin authoring commands | 10 | §9.10 |
+| Plugin authoring commands (`PluginLinkConflictError`, `PluginUnlinkNotLinkedError`) | 10 | §9.10 |
 | Networking, same-provider routes, provider mismatch rejection, tunnels, and host ports | 11 | §10.1 + §10.2 |
 | Router fallback notices, port occupancy, `RouterPortsExhausted` holder diagnostics (`RouterPortHolder`, `RouterPortFailure`), unresolved helper warnings, and `RouterService.portSelection` (`refusedBy`) | 11 | §10.2 + §10.2.3 |
 | macOS loopback forwarder, LaunchAgent ownership, setup consent, doctor, and uninstall | 08 + 11 | §8 + §10.2.3 + §10.8 |

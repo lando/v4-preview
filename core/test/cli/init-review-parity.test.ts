@@ -65,19 +65,21 @@ variants:
       userDataRoot: join(root, "state"),
       recipe,
       interaction: {
-        promptAll: async () => ({ name: "summary-app", insecure: true, scheme: "http", path: "/final" }),
-        confirm: async () => {
-          throw new TypeError("Unexpected clean-path approval");
-        },
-        select: async () => {
-          throw new TypeError("Unexpected recipe selection");
-        },
+        id: "test-parity",
+        isInteractive: Effect.succeed(true),
+        prompt: () => Effect.die("Unexpected prompt"),
+        promptAll: () =>
+          Effect.succeed({ name: "summary-app", insecure: true, scheme: "http", path: "/final" }),
+        confirm: () => Effect.die(new TypeError("Unexpected clean-path approval")),
+        select: () => Effect.die(new TypeError("Unexpected recipe selection")),
+        secret: () => Effect.die("Unexpected secret"),
       },
-      onPrepared: async (review) => {
-        displayed = projectInitReviewRoutes(review, {
-          proxy: { defaultDomain: "custom.test" },
-        }).candidates.map(({ url }) => url);
-      },
+      onPrepared: (review) =>
+        Effect.sync(() => {
+          displayed = projectInitReviewRoutes(review, {
+            proxy: { defaultDomain: "custom.test" },
+          }).candidates.map(({ url }) => url);
+        }),
     });
 
     const file = join(result.directory, ".lando.yml");

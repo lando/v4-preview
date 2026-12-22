@@ -1,3 +1,4 @@
+import { mapFailures } from "@lando/sdk/command-result";
 import { sha256Hex } from "@lando/sdk/digest";
 import { Effect } from "effect";
 import { extractArchive } from "./archive.ts";
@@ -18,6 +19,10 @@ export const archiveTransport = (options: SourceStoreOptions, url: string) =>
         }),
       )
     : Effect.succeed(options.transports.archive);
+
+const isUnverifiedEffect = (
+  value: ReturnType<NonNullable<ArchiveAcquisitionOptions["onUnverified"]>>,
+): value is Effect.Effect<void, unknown> => Effect.isEffect(value);
 
 export const archiveAcquisition = (options: SourceStoreOptions, storage: Storage) => {
   const openArchive = (sha256: string) =>
@@ -80,11 +85,23 @@ export const archiveAcquisition = (options: SourceStoreOptions, storage: Storage
             "Verify the --checksum value or re-download the tarball; the archive was not extracted.",
         }),
       );
-    if (expected === undefined && acquisition.onUnverified !== undefined)
-      yield* Effect.tryPromise({
-        try: async () => acquisition.onUnverified?.(sha256),
+    if (expected === undefined && acquisition.onUnverified !== undefined) {
+      const hook = acquisition.onUnverified;
+      const hookResult = yield* Effect.try({
+        try: () => hook(sha256),
         catch: (cause) => acquisitionError("checksum-mismatch", locator.url, cause),
       });
+      if (isUnverifiedEffect(hookResult)) {
+        yield* hookResult.pipe(
+          mapFailures((cause) => acquisitionError("checksum-mismatch", locator.url, cause)),
+        );
+      } else if (hookResult !== undefined) {
+        yield* Effect.tryPromise({
+          try: () => Promise.resolve(hookResult),
+          catch: (cause) => acquisitionError("checksum-mismatch", locator.url, cause),
+        });
+      }
+    }
     if (!acquisition.repair) {
       const snapshot = yield* storage.open(
         { kind: "archive", sha256 },

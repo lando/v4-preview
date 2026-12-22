@@ -64,7 +64,7 @@ const lando = resolve(import.meta.dirname, "../../../core/bin/lando.ts");
 const requiredPlugin = "@fixture/template-required";
 const secondPlugin = "@fixture/template-second";
 const pluginVersion = "1.2.3";
-const trustQuestion = "Trust this plugin for the current Lando session?";
+const trustQuestion = "Install this plugin now?";
 const installedPluginMessage = `Installed plugin ${requiredPlugin}@${pluginVersion}, which this template requires.`;
 const templateMessage = "Starter files are ready.";
 
@@ -395,7 +395,8 @@ export const cases: readonly GuideCase[] = [
         const { exit, prompts, text } = yield* createInTerminal(fixture, ["y\r"]);
         expect(exit, text).toBe(0);
         expect(prompts, text).toBe(1);
-        expect(text).toContain(`Plugin ${requiredPlugin}@${pluginVersion} will run as TRUSTED HOST CODE`);
+        expect(text).toContain(`Trust ${requiredPlugin}@${pluginVersion} as host code?`);
+        expect(text).toContain("TRUSTED HOST CODE");
         expect(text.replaceAll("\r\n", "\n")).toContain(`${installedPluginMessage}\n${templateMessage}`);
         expect(yield* Effect.promise(() => Bun.file(join(fixture.destination, "README")).text())).toBe(
           "created\n",
@@ -425,6 +426,8 @@ export const cases: readonly GuideCase[] = [
         yield* expectMissing(
           fixture.destination,
           fixture.registry,
+          fixture.pluginsRoot,
+          join(fixture.pluginsRoot, requiredPlugin),
           join(fixture.pluginsRoot, requiredPlugin, pluginVersion),
         );
       }),
@@ -533,6 +536,8 @@ export const cases: readonly GuideCase[] = [
         yield* expectMissing(
           fixture.destination,
           fixture.registry,
+          fixture.pluginsRoot,
+          join(fixture.pluginsRoot, requiredPlugin),
           join(fixture.pluginsRoot, requiredPlugin, pluginVersion),
         );
       }),
@@ -595,7 +600,8 @@ export const cases: readonly GuideCase[] = [
         const { exit, prompts, text } = yield* createInTerminal(fixture, ["y\r", "\r"]);
         expect(exit, text).toBe(1);
         expect(prompts, text).toBe(2);
-        expect(text).toContain(`Plugin ${secondPlugin}@${pluginVersion} will run as TRUSTED HOST CODE`);
+        expect(text).toContain(`Trust ${secondPlugin}@${pluginVersion} as host code?`);
+        expect(text).toContain("TRUSTED HOST CODE");
         expect(text).toMatch(/^code: PluginTrustRequiredError\r?$/mu);
         expect(text.split(/\r?\n/u)).toContain(`plugin: ${secondPlugin}`);
         expect(text).toMatch(/^reason: declined\r?$/mu);
@@ -620,6 +626,7 @@ export const cases: readonly GuideCase[] = [
         expect(exit, text).toBe(0);
         expect(prompts, text).toBe(1);
         expect(text).toContain("starting with its postinstall script");
+        expect(text).toContain("Postinstall script: echo ran > postinstall-ran");
         expect(text.replaceAll("\r\n", "\n")).toContain(`${installedPluginMessage}\n${templateMessage}`);
         const marker = join(fixture.pluginsRoot, requiredPlugin, pluginVersion, "postinstall-ran");
         expect(yield* Effect.promise(() => Bun.file(marker).text())).toBe("ran\n");

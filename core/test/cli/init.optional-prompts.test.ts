@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Effect } from "effect";
 import { prepareInitApp } from "../../src/cli/commands/init-preparation.ts";
 import { recipeTsConsent } from "../../src/recipes/ts-consent.ts";
 import { ownerOnlyFileAccess } from "../_support/private-file-access.ts";
@@ -35,16 +36,18 @@ config:
 `,
       );
       // When
-      const result = await prepareInitApp({
-        recipeTsConsent: recipeTsConsent.refuse("caller-not-authorized"),
-        cwd: root,
-        recipe,
-        destination: join(root, "output"),
-        name: "optional-example",
-        nonInteractive: true,
-        answers,
-        privateFileAccess: ownerOnlyFileAccess,
-      });
+      const result = await Effect.runPromise(
+        prepareInitApp({
+          recipeTsConsent: recipeTsConsent.refuse("caller-not-authorized"),
+          cwd: root,
+          recipe,
+          destination: join(root, "output"),
+          name: "optional-example",
+          nonInteractive: true,
+          answers,
+          privateFileAccess: ownerOnlyFileAccess,
+        }),
+      );
       // Then
       expect(result.prepared.status).toBe("ready");
       expect(result.publicAnswers).toEqual({ name: "optional-example", ...answers });

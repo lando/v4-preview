@@ -1,7 +1,6 @@
 import { EventService, Renderer } from "@lando/sdk/services";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect, Result } from "effect";
-import { makeInteractionPrompter } from "../../interaction/prompter";
 import { retainedRecipeSourceStore } from "../../recipes/runtime-sources";
 import { recipeTsConsent } from "../../recipes/ts-consent";
 import type { CliInvocationContext } from "../../runtime/invocation-context";
@@ -84,7 +83,6 @@ export const initSpec: LandoCommandSpec<typeof InitAppResultSchema.Type> = {
         const { trust, ...options } = initOptionsFromInput(input, context);
         const renderer = yield* Renderer;
         const nonInteractive = options.nonInteractive === true || initUsesMachineOutput(format, renderer.id);
-        const interaction = yield* makeInteractionPrompter(signal);
         const consent = yield* recipeTsConsent.forAuthority(trust ? "granted" : "ask", {
           yes: options.yes === true,
           nonInteractive,
@@ -103,14 +101,17 @@ export const initSpec: LandoCommandSpec<typeof InitAppResultSchema.Type> = {
           registryClient,
           ...options,
           nonInteractive,
-          interaction,
           ...(onPrepared === undefined
             ? {}
             : {
-                onPrepared: async (review, reviewContext) => {
-                  await onPrepared(review, reviewContext);
-                  reviewed = true;
-                },
+                onPrepared: (review) =>
+                  onPrepared(review).pipe(
+                    Effect.tap(() =>
+                      Effect.sync(() => {
+                        reviewed = true;
+                      }),
+                    ),
+                  ),
               }),
           ...(signal === undefined ? {} : { signal }),
           onWarn,

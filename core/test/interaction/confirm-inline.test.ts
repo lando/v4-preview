@@ -2,12 +2,10 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { PassThrough, Writable } from "node:stream";
 import { RendererHost } from "@lando/renderer/io";
 import { loadInteractivePromptDriver } from "@lando/renderer-lando";
-import { InteractionCancelledError } from "@lando/sdk/errors";
 import { InteractionService } from "@lando/sdk/services";
-import { Effect } from "effect";
+import { Cause, Effect, Exit } from "effect";
 import { requireConfirmation } from "../../src/cli/require-confirmation";
 import { resetInteractivePromptDegradationForTest } from "../../src/interaction/interactive-driver.ts";
-import { makePromiseInteractionPrompter } from "../../src/interaction/prompter.ts";
 import {
   makeDefaultResolveInteractionDriver,
   makeInteractionService,
@@ -45,7 +43,8 @@ const fixture = (signal?: AbortSignal) => {
     writes,
     notices,
     waiting,
-    prompter: makePromiseInteractionPrompter(service, signal),
+    service,
+    signal,
   };
 };
 
@@ -131,19 +130,27 @@ describe("rich-driver confirmations use the shared inline reader", () => {
     const h = fixture();
     h.stdin.end(`questionnaire-value\n${spec.answer}\n`);
     try {
-      await h.prompter.promptAll([{ name: "token", type: "secret", message: "QUESTIONNAIRE_TOKEN" }], {
-        mode: "interactive",
-      });
+      await Effect.runPromise(
+        Effect.scoped(
+          h.service.promptAll([{ name: "token", type: "secret", message: "QUESTIONNAIRE_TOKEN" }], {
+            mode: "interactive",
+          }),
+        ),
+      );
       h.stderr.write("\nPREPARED_CONTEXT\n");
       const before = h.writes.join("");
 
       // When the same service asks a rich-driver confirmation.
-      const answer = await h.prompter.confirm({
-        name: "decision",
-        message: "CONFIRM_TOKEN",
-        mode: "interactive",
-        ...(spec.default === undefined ? {} : { default: spec.default }),
-      });
+      const answer = await Effect.runPromise(
+        Effect.scoped(
+          h.service.confirm({
+            name: "decision",
+            message: "CONFIRM_TOKEN",
+            mode: "interactive",
+            ...(spec.default === undefined ? {} : { default: spec.default }),
+          }),
+        ),
+      );
 
       // Then the buffered decision wins without a new reader, repaint, or degradation notice.
       expect(answer).toBe(spec.expected);
@@ -161,20 +168,26 @@ describe("rich-driver confirmations use the shared inline reader", () => {
     // Given the actual rich driver and a confirmation waiting on line input.
     const controller = new AbortController();
     const h = fixture(controller.signal);
-    const answer = h.prompter.confirm({
-      name: "decision",
-      message: "CONFIRM_TOKEN",
-      default: false,
-      mode: "interactive",
-    });
+    const answer = Effect.runPromiseExit(
+      Effect.scoped(
+        h.service.confirm({
+          name: "decision",
+          message: "CONFIRM_TOKEN",
+          default: false,
+          mode: "interactive",
+        }),
+      ),
+      { signal: controller.signal },
+    );
     try {
       await h.waiting.promise;
 
       // When the invocation is cancelled.
       controller.abort();
 
-      // Then cancellation remains typed and the shared stdin listener is released.
-      await expect(answer).rejects.toBeInstanceOf(InteractionCancelledError);
+      // Then cancellation interrupts cleanly and the shared stdin listener is released.
+      const exit = await answer;
+      expect(Exit.isFailure(exit) && Cause.hasInterrupts(exit.cause)).toBe(true);
       expect(h.stdin.listenerCount("data")).toBe(0);
       expect(h.notices).toEqual([]);
     } finally {
@@ -211,18 +224,26 @@ describe("rich-driver confirmations use the shared inline reader", () => {
         },
       }),
     });
-    const prompter = makePromiseInteractionPrompter(service);
     stdin.end("n\n");
     try {
       // Questionnaire batch (matching Drupal CMS's text + select + confirm mix) uses the rich driver
-      const answers = await prompter.promptAll(
-        [
-          { name: "name", type: "text", message: "App name" },
-          { name: "webserver", type: "select", message: "Web server", choices: ["apache", "nginx"] },
-          { name: "testing", type: "confirm", message: "Add PHPUnit and browser testing?", default: false },
-          { name: "cron", type: "confirm", message: "Run Drupal cron every hour?", default: false },
-        ],
-        { mode: "interactive" },
+      const answers = await Effect.runPromise(
+        Effect.scoped(
+          service.promptAll(
+            [
+              { name: "name", type: "text", message: "App name" },
+              { name: "webserver", type: "select", message: "Web server", choices: ["apache", "nginx"] },
+              {
+                name: "testing",
+                type: "confirm",
+                message: "Add PHPUnit and browser testing?",
+                default: false,
+              },
+              { name: "cron", type: "confirm", message: "Run Drupal cron every hour?", default: false },
+            ],
+            { mode: "interactive" },
+          ),
+        ),
       );
       expect(answers).toEqual({ name: "my-drupal-cms", webserver: "apache", testing: true, cron: true });
       expect(driverAsked).toEqual(["name", "webserver", "testing", "cron"]);
@@ -230,12 +251,16 @@ describe("rich-driver confirmations use the shared inline reader", () => {
 
       // Standalone decision confirmation immediately afterward stays inline on stderr
       stderr.write("REVIEW_SUMMARY\n");
-      const proceed = await prompter.confirm({
-        name: "decision",
-        message: "Create only the Landofile?",
-        default: false,
-        mode: "interactive",
-      });
+      const proceed = await Effect.runPromise(
+        Effect.scoped(
+          service.confirm({
+            name: "decision",
+            message: "Create only the Landofile?",
+            default: false,
+            mode: "interactive",
+          }),
+        ),
+      );
       expect(proceed).toBe(false);
       expect(driverAsked).toEqual(["name", "webserver", "testing", "cron"]);
       expect(writes.join("")).toContain("REVIEW_SUMMARY\nCreate only the Landofile?");
