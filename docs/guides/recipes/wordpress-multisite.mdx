@@ -139,6 +139,9 @@ lando destroy --keep-data
   <Scenario id="network-live" layer="e2e" timeout={600000} render={false} reason="Build a subdomain network, then reach a subsite, its inner pages, and an unknown subdomain through the wildcard route">
     <Step name="start">
       <UseFixture name="wp-network" />
+      {/* On port 443 the installer's wildcard DNS check loads wp-config.php through Apache before the
+          multisite constants are in it. PHP would then serve that copy for two more seconds. */}
+      <Run command="lando app:config:set services.appserver.ini '{opcache.revalidate_freq: 0}' --type yaml" />
       <Run command="lando start" />
     </Step>
     <Step name="install-network">
