@@ -196,19 +196,29 @@ test.each([
   },
 );
 
-test("a provider stream defect reaches the host's error reporter once", async () => {
+test.each<readonly [string, Logs, string]>([
+  ["stream", () => Stream.die("provider-log-defect"), "provider-log-defect"],
+  [
+    "cleanup",
+    ({ service: name }) =>
+      Stream.concat(Stream.make(line(name, "ready")), Stream.never).pipe(
+        Stream.ensuring(Effect.die("provider-cleanup-defect")),
+      ),
+    "provider-cleanup-defect",
+  ],
+])("a provider %s defect reaches the host's error reporter once", async (_label, logs, defect) => {
   const reports: Array<Cause.Cause<unknown>> = [];
   const reporter: ErrorReporter.ErrorReporter = {
     [ErrorReporter.TypeId]: ErrorReporter.TypeId,
     report: ({ cause }) => void reports.push(cause),
   };
   const exit = await Effect.runPromise(
-    withHandle(
-      () => Stream.die("provider-log-defect"),
-      (handle) =>
-        Effect.exit(Stream.runDrain(handle.logs({ follow: true, services: [ServiceName.make("web")] }))),
+    withHandle(logs, (handle) =>
+      handle
+        .logs({ follow: true, services: [ServiceName.make("web")] })
+        .pipe(Stream.take(1), Stream.runDrain, Effect.exit),
     ).pipe(Effect.provideService(ErrorReporter.CurrentErrorReporters, new Set([reporter]))),
   );
   expect(Exit.isFailure(exit)).toBe(true);
-  expect(reports.map(Cause.squash)).toEqual(["provider-log-defect"]);
+  expect(reports.map(Cause.squash)).toEqual([defect]);
 });

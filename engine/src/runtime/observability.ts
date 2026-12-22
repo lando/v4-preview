@@ -15,7 +15,10 @@ import {
   ErrorReporter,
   type LogLevel,
   type Logger,
+  Pull,
   References,
+  Result,
+  Scope,
   Stream,
   Tracer,
 } from "effect";
@@ -109,7 +112,34 @@ export const provideRuntime = <A, E, R, Services>(
       : provided.pipe(Effect.withErrorReporting({ defectsOnly: true }));
   });
 
-/** `provideRuntime` for a stream: the boundary covers the whole consumption, not just its start. */
+/** Reports a pull's defects without the end-of-stream marker its cause carries when cleanup dies at a normal end. */
+const reportPullDefects = <A, E, R>(pull: Pull.Pull<A, E, void, R>): Pull.Pull<A, E, void, R> =>
+  Effect.onError(pull, (cause) => {
+    const failure = Pull.filterDone(cause);
+    return Result.isFailure(failure) && Cause.hasDies(failure.failure)
+      ? ErrorReporter.report(failure.failure)
+      : Effect.void;
+  });
+
+/**
+ * Reports defects from pulling `stream` and from closing it. The stream gets its own scope because a
+ * consumer that stops early closes it without another pull, where no stream operator sees the cause.
+ */
+const reportStreamDefects = <A, E, R>(stream: Stream.Stream<A, E, R>): Stream.Stream<A, E, R> =>
+  Stream.unwrap(
+    Effect.gen(function* () {
+      const scope = yield* Effect.acquireRelease(Scope.make(), (scope, exit) =>
+        Scope.close(scope, exit).pipe(
+          Effect.provideService(InsideErrorBoundary, true),
+          Effect.withErrorReporting({ defectsOnly: true }),
+        ),
+      );
+      const pull = yield* Scope.provide(Stream.toPull(stream), scope);
+      return Stream.fromPull(Effect.succeed(reportPullDefects(pull)));
+    }),
+  );
+
+/** `provideRuntime` for a stream: the boundary covers the whole consumption and its cleanup. */
 export const provideRuntimeStream = <A, E, R, Services>(
   stream: Stream.Stream<A, E, R>,
   runtime: Context.Context<Services>,
@@ -118,11 +148,7 @@ export const provideRuntimeStream = <A, E, R, Services>(
     Effect.contextWith((host: Context.Context<never>) => {
       const provided = Stream.provideContext(stream, boundaryContext(host, runtime));
       return Effect.succeed(
-        Context.get(host, InsideErrorBoundary)
-          ? provided
-          : provided.pipe(
-              Stream.tapCause((cause) => (Cause.hasDies(cause) ? ErrorReporter.report(cause) : Effect.void)),
-            ),
+        Context.get(host, InsideErrorBoundary) ? provided : reportStreamDefects(provided),
       );
     }),
   );
