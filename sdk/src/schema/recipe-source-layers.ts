@@ -37,20 +37,36 @@ import { parseValidationIssuePath } from "./validation-issue.ts";
 // A condition reads only recipe options, but names any Landofile scope so a misplaced read says so.
 const CONDITION_SCOPES: ReadonlyArray<string> = [...LANDOFILE_EXPRESSION_SCOPES, "options"];
 
-const canBeBoolean = (node: ExpressionNode, source: RecipeSource, scope: string): boolean => {
-  if (node.kind === "Literal") return typeof node.value === "boolean";
+const nonBooleanOperand = (node: ExpressionNode, source: RecipeSource, scope: string): string | undefined => {
   if (node.kind === "Path" && node.segments.length === 1) {
     const [name] = expressionScopeMembers(node, scope).members;
     const type = name === undefined ? undefined : source.options?.[name]?.type;
-    if (!type || type.kind === "secret") return false;
-    return optionValueMatchesDescriptor(type, true) || optionValueMatchesDescriptor(type, false);
+    if (
+      !type ||
+      type.kind === "secret" ||
+      optionValueMatchesDescriptor(type, true) ||
+      optionValueMatchesDescriptor(type, false)
+    )
+      return undefined;
+    return `${scope}.${name}`;
   }
   if (node.kind === "Conditional")
-    return canBeBoolean(node.consequent, source, scope) || canBeBoolean(node.alternate, source, scope);
-  if (node.kind === "Call" && ["and", "or", "default"].includes(node.callee))
-    return node.args.some((arg) => canBeBoolean(arg, source, scope));
+    return (
+      nonBooleanOperand(node.consequent, source, scope) ?? nonBooleanOperand(node.alternate, source, scope)
+    );
+  if (node.kind === "Call") {
+    if (["and", "or", "not"].includes(node.callee)) return undefined;
+    if (node.callee === "default") {
+      for (const arg of node.args) {
+        const invalid = nonBooleanOperand(arg, source, scope);
+        if (invalid !== undefined) return invalid;
+      }
+      return undefined;
+    }
+  }
   const { kind } = analyzeExpression(node);
-  return kind === "unknown" || kind === "boolean";
+  if (kind === "unknown" || kind === "boolean") return undefined;
+  return node.kind === "Call" ? `${node.callee}(...)` : `${kind} literal`;
 };
 
 export const conditionIssue = (
@@ -107,8 +123,12 @@ export const conditionIssue = (
         `Declare a default or use default(${scope}.${name}, false).`,
       );
   }
-  if (!canBeBoolean(single.expression, source, scope))
-    return fail("Condition cannot resolve to a boolean.", "Compare the option with a value using eq(...).");
+  const invalid = nonBooleanOperand(single.expression, source, scope);
+  if (invalid !== undefined)
+    return fail(
+      `Condition operand '${invalid}' cannot resolve to a boolean.`,
+      "Compare the option with a value using eq(...).",
+    );
   if (scope === "recipe") return undefined;
   const reason = collectSnapshotTemplateViolations(single.expression)[0]?.reason;
   switch (reason) {

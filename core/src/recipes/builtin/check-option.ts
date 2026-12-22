@@ -39,6 +39,28 @@ export const checkOption: RecipeOptionCheck["Service"]["check"] = (producer, nam
     : type.kind === "string" && type.pattern
       ? `Enter text matching ${type.pattern}.`
       : `Enter a valid ${type.kind} value.`;
+  const option = `recipe.options.${name}`;
+  if (
+    typeof input === "number" &&
+    (type.kind === "string" ||
+      (type.kind === "enum" && type.values.some((value) => typeof value === "string")))
+  ) {
+    const text = String(input);
+    return Effect.succeed({
+      accepted: false,
+      message: `Lando read the number ${input} for ${option}, but this option takes text.`,
+      suggestion:
+        checkedOption(descriptor, text, "authored") === undefined
+          ? `Put the value in quotes. ${expected}`
+          : `Put the value in quotes: ${name}: "${text}"`,
+    });
+  }
+  if (type.kind === "boolean" && (input === "true" || input === "false"))
+    return Effect.succeed({
+      accepted: false,
+      message: `Lando read text for ${option}, but this option takes a boolean.`,
+      suggestion: `${expected} Remove the quotes: ${name}: ${input}`,
+    });
   return Effect.succeed({
     accepted: false,
     message: `The bundled ${producer.recipeId} recipe does not accept this value for recipe.options.${name}.`,

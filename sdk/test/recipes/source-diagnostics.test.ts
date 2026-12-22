@@ -5,6 +5,49 @@ import { compileRecipeSource } from "@lando/sdk/recipes";
 const context = { sourceKind: "local", packageName: "example", assets: [] } as const;
 const base = { id: "example", title: "Example", description: "Example", version: "1.0.0", config: {} };
 
+const condition = (expression: string) =>
+  compileRecipeSource(
+    {
+      ...base,
+      options: {
+        first: { type: { kind: "string" } },
+        second: { type: { kind: "string" } },
+        flag: { type: { kind: "boolean" } },
+      },
+      variants: [{ when: `{{ ${expression} }}`, config: {} }],
+    },
+    context,
+  );
+
+test.each([
+  "and(recipe.first, recipe.second)",
+  "or(recipe.first, recipe.second)",
+  "not(recipe.first)",
+  "default(fromJson(recipe.first), false)",
+])("admits logical conditions and unknown results: %s", (expression) => {
+  expect(condition(expression)._tag).toBe("Success");
+});
+
+test.each([
+  ["default(recipe.first, false)", "recipe.first"],
+  ["default(recipe.flag, recipe.second)", "recipe.second"],
+  ["recipe.flag ? recipe.first : false", "recipe.first"],
+  ["recipe.flag ? true : default(recipe.flag, recipe.second)", "recipe.second"],
+])("names the non-boolean result in %s", (expression, operand) => {
+  expect(condition(expression)).toMatchObject({
+    _tag: "Failure",
+    failure: {
+      issues: [
+        {
+          path: ["variants", 0, "when"],
+          reason: "condition-invalid",
+          message: expect.stringContaining(operand),
+        },
+      ],
+    },
+  });
+});
+
 test("keeps the authored list index when materialization consumes an earlier reset", () => {
   const config = encodeLandofileSourceValue({ "x-values": [reset(), "{{ args.name }}"] });
   expect(compileRecipeSource({ ...base, config }, context)).toMatchObject({

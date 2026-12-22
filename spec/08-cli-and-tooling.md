@@ -228,7 +228,7 @@ Persistence MUST NOT overwrite a change the workflow did not read. One shared wr
 | `explain` | Read-only recipe provenance; `--format json` |
 | `migrate` | Ordered migration proposals; `--yes`, `--dry-run`, `--format json` |
 
-When `recipe.producer` names a bundled recipe, the running Lando's definition of that recipe describes `recipe.options`, even if the recorded digest is older. `set` MUST refuse a value or option name `init` would refuse, before writing, and name the choices. It MUST check only the option being set, so another unlisted value does not block the edit. Lint (`landofile.recipe-option`) and app activation (`LANDO_RECIPE_OPTION_UNLISTED`) MUST warn about such an entry in the root layer that holds it and MUST NOT fail because of it. Other recipes get no check, and checking MUST NOT use the network. Neither path prints the rejected value.
+When `recipe.producer` names a bundled recipe, the running Lando's definition of that recipe describes `recipe.options`, even if the recorded digest is older. `set` MUST refuse a value or option name `init` would refuse, before writing, and name the choices. It MUST check only the option being set, so another unlisted value does not block the edit. Lint (`landofile.recipe-option`) and app activation (`LANDO_RECIPE_OPTION_UNLISTED`) MUST warn about such an entry in the root layer that holds it. The warning itself MUST NOT fail lint or activation. If the value also prevents loading (for example, text in a boolean `when`), the load error naming the option and fix suffices; no second warning is required. Other recipes get no check, and checking MUST NOT use the network. Diagnostics may show a misread number or the corrected spelling of a declared choice but MUST NOT print secret values.
 
 When `set` or `unset` changes an option that no expression reads, including expressions in every root layer, loaded fragment, tooling entry and variant, the command MUST warn that the change has no effect (`LANDO_RECIPE_OPTION_UNUSED`), with `--dry-run` too. A read of the whole `recipe`, a computed member, an expression that cannot be analyzed, or an include skipped by its condition counts as a use.
 
@@ -877,10 +877,12 @@ The pure SDK compiler `compileRecipeSource` processes layers in declaration orde
 | Unknown or dropped option | `condition-invalid` | `Condition reads undeclared option '<name>'.` Suggest the closest declared option. |
 | Secret read | `condition-invalid` | `Condition reads secret option '<name>'.` |
 | Required read of an optional option with no default | `condition-invalid` | `Condition reads optional option '<name>' without a default.` Declare a default or guard the read with `default(recipe.<name>, false)` (`options` for files and messages). |
-| Provably non-boolean result | `condition-invalid` | `Condition cannot resolve to a boolean.` Compare the option with a value using `eq(...)`. |
+| Provably non-boolean result | `condition-invalid` | `Condition operand '<operand>' cannot resolve to a boolean.` Compare the option with a value using `eq(...)`. |
 | Root-only key in a conditional layer | `config-invalid` | `A variant cannot declare <key>.` For `name`, `runtime`, `lando`, or `recipe`: `Declare <key> in base config; it cannot be conditional.` For `include`, `includes`, or `toolingIncludes`: `Declare the include in base config with when: "{{ recipe.<option> }}" on the entry.` For `variants`: `Add a separate entry to the recipe's variants list.` |
 | `variants` inside base `config` | `config-invalid` | `Recipe config cannot declare variants.` Add a separate entry to the recipe's `variants` list. |
 | Secret binding to a service absent from the root but present in an overlay | `secret-invalid` | `Secret binding targets service '<service>' defined only by a variant.` Declare the service in base config. |
+
+For boolean possibility, the compiler accepts unknown results and does not reject `and`, `or` or `not` based on their operands, but rejects and names any provably non-boolean result operand of `default(...)` or either result branch of `? :`.
 
 Compilation reports independent failures together. A failed source or context decode stops all later checks. Otherwise:
 

@@ -274,14 +274,46 @@ services:
 `,
           ),
         );
+        const local = join(context.testDir, ".lando.local.yml");
         yield* Effect.promise(() =>
-          writeFile(join(context.testDir, ".lando.local.yml"), "recipe:\n  options:\n    webserver: ngnix\n"),
+          writeFile(
+            local,
+            'recipe:\n  options:\n    webserver: ngnix\n    drupal: 12\n    php: 8.0\n    testing: "true"\n',
+          ),
         );
+        const lint = yield* context.runCli("lando app:config:lint --format=json");
+        expect(lint.exitCode, lint.stdout).toBe(0);
+        const { violations } = JSON.parse(lint.stdout).result;
+        const mistakes = [
+          [4, "drupal", /number 12.*text/, /quotes.*drupal: "12"/],
+          [5, "php", /number 8\b.*text/, /"8.1".*"8.6"/],
+          [6, "testing", /text.*boolean/, /Remove the quotes.*testing: true/],
+        ] as const;
+        for (const [line, name, message, fix] of mistakes)
+          expect(violations).toContainEqual(
+            expect.objectContaining({
+              line,
+              path: ["recipe", "options", name],
+              source: expect.objectContaining({ file: local }),
+              message: expect.stringMatching(message),
+              suggestion: expect.stringMatching(fix),
+            }),
+          );
         for (const verb of ["start", "restart", "rebuild --yes"]) {
           const run = yield* context.runCli(`lando ${verb} --format=json`);
           expect(run.exitCode, run.stderr || run.stdout).toBe(0);
           const last = JSON.parse(run.stdout.trimEnd().split("\n").at(-1) ?? "");
           const { warnings } = last.envelope ?? last;
+          for (const [line, , message, fix] of mistakes)
+            expect(warnings).toContainEqual(
+              expect.objectContaining({
+                code: "LANDO_RECIPE_OPTION_UNLISTED",
+                message: expect.stringMatching(
+                  new RegExp(`\\.lando\\.local\\.yml:${line}: .*${message.source}`),
+                ),
+                remediation: expect.stringMatching(fix),
+              }),
+            );
           expect(warnings).toContainEqual(
             expect.objectContaining({
               code: "LANDO_RECIPE_OPTION_UNLISTED",
