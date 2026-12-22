@@ -744,8 +744,9 @@ const createScenarioRunCli = (
     });
 };
 
+// This is an executable path, not a module for Knip to follow.
 const compiledBinaryPath = (env: Readonly<Record<string, string | undefined>>): string =>
-  resolve(env.LANDO_SCENARIO_E2E_BINARY ?? fileURLToPath(new URL("../../dist/lando", import.meta.url)));
+  resolve(env.LANDO_SCENARIO_E2E_BINARY ?? join(dirname(fileURLToPath(import.meta.url)), "../../dist/lando"));
 
 const compiledLauncher = async (env: Readonly<Record<string, string | undefined>>) => {
   const binary = compiledBinaryPath(env);
