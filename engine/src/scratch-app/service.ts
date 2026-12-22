@@ -98,7 +98,7 @@ import { withBuildProvider } from "../services/build-orchestrator.ts";
 import { scopedLandofileRuntimeInputs } from "../services/landofile-live.ts";
 import { prepareDebuggerOverlay } from "../subsystems/start-overlay-registry.ts";
 import { withScratchAcquisition } from "./acquisition.ts";
-import { excludeScratchFromBackup } from "./backup-exclusion.ts";
+import { excludeFromTimeMachine } from "./backup-exclusion.ts";
 import {
   type ScratchConfigWorkspace,
   admitScratchConfigSource,
@@ -838,8 +838,7 @@ const makeScratchRuntime = Effect.fnUntraced(function* (
           PreScratchMaterializeEvent.make({ ...payload, timestamp: DateTime.nowUnsafe() }),
         );
         yield* materializeDir(request.instanceRoot);
-        // Best-effort and darwin-only: keep the scratch copy out of Time Machine.
-        yield* Effect.sync(() => excludeScratchFromBackup(String(request.instanceRoot)));
+        yield* Effect.sync(() => excludeFromTimeMachine(request.instanceRoot));
         yield* materializeDir(AbsolutePath.make(request.entry.rootPath));
         const startup = yield* prepare;
         const planned = { ...payload, app: { ...payload.app, root: startup.plan.root }, plan: startup.plan };

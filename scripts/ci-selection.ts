@@ -158,6 +158,7 @@ const NATIVE_LOCK_SOURCE = /^state-store\/src\/(?:native-)?lock(?:-[a-z]+)?\.ts$
 
 const affectsPlatformBuild = (path: string): boolean =>
   path === "engine/src/runtime/libc.ts" ||
+  path === "engine/src/scratch-app/backup-exclusion.ts" ||
   path === "engine/src/operations/plugin-scaffold.ts" ||
   path.startsWith("core/src/plugins/authoring-kit/") ||
   /^core\/src\/cli\/templates\/(?:files|pipeline|plan|plugin)\.ts$/u.test(path) ||
