@@ -503,7 +503,9 @@ const resolveNodeValue = (node: ExpressionNode, state: EvaluationState): Resolve
       return resolvePath(node, state);
     case "Access": {
       const target = resolveNode(node.target, state);
-      return trackMissingRead(resolveSegments(target, node.segments, state), node, state);
+      const value = trackMissingRead(resolveSegments(target, node.segments, state), node, state);
+      // A computed target that was already missing is the value to name, not the member after it.
+      return value === MISSING && missingRead(target, state) !== undefined ? target : value;
     }
     case "Call":
       return evaluateCall(node.callee, node.args, state);

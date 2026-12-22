@@ -91,6 +91,14 @@ test.each(["vars.settings[vars.key].user", "get(vars.settings, vars.key)"])(
   },
 );
 
+test("names the missing input chosen by a conditional before a further member access", () => {
+  const error = evaluateExpressionFailure("{{ (vars.primary ? flags.first : flags.second).name }}", {
+    vars: { primary: false },
+    flags: {},
+  });
+  expect(error).toMatchObject({ missingValue: "flags.second", missingInput: "flags.second" });
+});
+
 test("names an unavailable credential path without suggesting a fallback", () => {
   const error = evaluateTemplateFailure("user={{ services.db.creds.user }}", { services: {} });
   expect(error).toMatchObject({
