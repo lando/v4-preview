@@ -150,6 +150,28 @@ services:
           ],
         });
         expect(yield* Effect.promise(() => readFile(file, "utf8"))).toBe(older);
+        const options = { php: "8.4", composer: false, webroot: ".", database: "mysql:8.4" };
+        for (const [name, value] of [
+          ["database", "postgres:18"],
+          ["databse", "mysql:8.4"],
+          ["php", 8.4],
+        ] as const) {
+          const map = JSON.stringify({ ...options, [name]: value });
+          const invalid = yield* context.runCli(
+            `lando app:config:set recipe.options '${map}' --type json --format=json`,
+          );
+          expect(invalid.exitCode, invalid.stdout).toBe(1);
+          expect(JSON.parse(invalid.stdout).error).toMatchObject({
+            _tag: "LandofileWriteValidationError",
+            issues: [{ path: ["recipe", "options", name] }],
+          });
+          expect(yield* Effect.promise(() => readFile(file, "utf8"))).toBe(older);
+        }
+        const valid = yield* context.runCli(
+          `lando app:config:set recipe.options '${JSON.stringify(options)}' --type json --format=json`,
+        );
+        expect(valid.exitCode, valid.stdout).toBe(0);
+        expect(JSON.parse(valid.stdout).result.value).toEqual(options);
         const typo = yield* context.runCli(
           "lando app:config:set recipe.options.databse mysql:8.0 --format=json",
         );

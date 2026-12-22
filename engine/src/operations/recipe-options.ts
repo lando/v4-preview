@@ -4,12 +4,7 @@ import { inspectReplacementRecipe } from "@lando/landofile/service";
 import { detectTemplateDirective } from "@lando/landofile/template-render";
 import { LandofileWriteValidationError } from "@lando/sdk/errors";
 import { isLandofileOverride, isLandofileReset, isPlainRecord } from "@lando/sdk/landofile";
-import {
-  type LoadScopedLandofile,
-  RecipeProducer,
-  type ValidationIssuePath,
-  validationIssue,
-} from "@lando/sdk/schema";
+import { type LoadScopedLandofile, RecipeProducer, type ValidationIssuePath } from "@lando/sdk/schema";
 import { Effect, Option, Result, Schema } from "effect";
 import { getAtPath } from "../config-write/dot-path.ts";
 import { parseConfigPath } from "../config-write/selector.ts";
@@ -38,22 +33,40 @@ export const checkRecipeOptionEdit = Effect.fnUntraced(function* (
   const file = replacement.targetFile;
   const path = yield* Effect.fromResult(parseConfigPath(key, file, "set"));
   const name = optionName(path);
-  if (name === undefined) return;
+  const wholeMap = path.length === 2 && path[0] === "recipe" && path[1] === "options";
+  if (name === undefined && !wholeMap) return;
   const port = yield* Effect.serviceOption(RecipeOptionCheck);
   if (Option.isNone(port)) return;
   const producer = bundledProducer(
     yield* inspectReplacementRecipe(replacement, yield* scopedLandofileRuntimeInputs),
   );
   if (!producer) return;
-  const value = type === undefined ? raw : yield* Effect.fromResult(parseConfigValue(raw, type, file));
-  const result = yield* port.value.check(producer, name, value, type === undefined ? "answer" : "authored");
-  if (!result || result.accepted) return result?.value;
+  const implicit = name !== undefined && type === undefined;
+  const value = implicit ? raw : yield* Effect.fromResult(parseConfigValue(raw, type ?? "yaml", file));
+  const options = name === undefined ? value : { [name]: value };
+  if (!isPlainRecord(options)) return;
+  const issues = [];
+  for (const [option, entry] of Object.entries(options)) {
+    const result = yield* port.value.check(producer, option, entry, implicit ? "answer" : "authored");
+    if (!result) return;
+    if (result.accepted) {
+      if (!wholeMap) return result.value;
+      continue;
+    }
+    issues.push({
+      path: ["recipe", "options", option],
+      message: result.message,
+      suggestion: result.suggestion,
+    });
+  }
+  const first = issues[0];
+  if (!first) return value;
   return yield* new LandofileWriteValidationError({
     file,
     path: key,
-    message: result.message,
-    remediation: result.suggestion,
-    issues: [validationIssue(path, result.message, result.suggestion)],
+    message: first.message,
+    remediation: first.suggestion,
+    issues,
   });
 });
 
