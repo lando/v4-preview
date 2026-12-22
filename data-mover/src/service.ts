@@ -1268,6 +1268,10 @@ export const makeDataMoverService = (
           }),
         );
       }
+      const useNative =
+        opts?.volumeSnapshot === "native" ||
+        (opts?.volumeSnapshot !== "copy" && provider.capabilities.volumeSnapshot === "native");
+      const format = opts?.format ?? "tar.zst";
       const volumeLock = yield* volumeLockRequestFor(provider, store);
       const snapshotId = randomUUID();
       let rollbackNative: VolumeSnapshotRef | undefined;
@@ -1290,7 +1294,7 @@ export const makeDataMoverService = (
             PreVolumeSnapshotEvent.make({
               eventName: "pre-volume-snapshot",
               volume: store,
-              ...(opts?.format === undefined ? {} : { format: opts.format }),
+              ...(useNative ? {} : { format }),
               timestamp: yield* DateTime.now,
             }),
           );
@@ -1316,10 +1320,6 @@ export const makeDataMoverService = (
               }),
             );
           }
-          const useNative =
-            opts?.volumeSnapshot === "native" ||
-            (opts?.volumeSnapshot !== "copy" && provider.capabilities.volumeSnapshot === "native");
-          const format = opts?.format ?? "tar";
           const archivePath = yield* snapshotArchivePath(persistence.paths, {
             owner,
             store,

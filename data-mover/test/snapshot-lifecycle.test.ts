@@ -125,7 +125,7 @@ test.each(["copy", "native"] as const)("ambiguous %s sidecar write preserves its
     expect(listed).toHaveLength(1);
     expect(f.removals).toEqual([]);
     expect(f.artifacts.size).toBe(mode === "native" ? 1 : 0);
-    expect((await f.files()).filter((name) => name.endsWith(".tar")).length).toBe(mode === "copy" ? 1 : 0);
+    expect((await f.files()).filter((name) => name.includes(".tar")).length).toBe(mode === "copy" ? 1 : 0);
   }),
 );
 

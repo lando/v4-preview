@@ -79,7 +79,7 @@ export const runPhysicalOperation = <A, E>(input: SqlPhysicalOperation<A, E>) =>
         Effect.gen(function* () {
           const captured = yield* restore(
             input.deps.snapshot(context.volume, {
-              format: input.format ?? "tar.gz",
+              ...(input.format === undefined ? {} : { format: input.format }),
               ...(input.label === undefined ? {} : { label: input.label }),
               ...(context.owner.repoGroupKey === undefined
                 ? {}

@@ -1433,6 +1433,31 @@ describe("BunDataMover.layer", () => {
     expect(capture.events()[1]?.snapshotId).not.toBe("snap-one");
   });
 
+  test.each([
+    ["the default archive format", undefined, "none", "tar.zst"],
+    ["a requested archive format", { format: "tar.gz" }, "none", "tar.gz"],
+    ["no archive format for a native image", { format: "tar.gz" }, "native", undefined],
+  ] as const)("announces %s before a snapshot", async (_label, options, volumeSnapshot, format) => {
+    const capture = captureEvents();
+
+    await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const dataMover = yield* DataMover;
+          yield* dataMover.snapshot({ app, store: "data" }, options);
+        }),
+      ).pipe(
+        Effect.provide(BunDataMover.layer),
+        Effect.provide(providerLayer({ capabilities: dataPlaneCapabilities({ volumeSnapshot }) })),
+        Effect.provide(Layer.merge(capture.layer, redactionLayer)),
+      ),
+    );
+
+    const [announced] = capture.events();
+    expect(announced?.eventName).toBe("pre-volume-snapshot");
+    expect(announced?.format).toBe(format);
+  });
+
   test("publishes the generated snapshot id when snapshot creation fails", async () => {
     const capture = captureEvents();
     let providerSnapshotId: string | undefined;
