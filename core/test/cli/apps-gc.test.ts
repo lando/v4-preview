@@ -24,6 +24,9 @@ const report: AppsGcReport = {
   orphanedDataRoots: [],
   orphanScans: [],
   orphans: [],
+  runtimeStorage: [],
+  runtimeStorageScans: [],
+  runtimeStorageOutcomes: [],
   unmatchedApprovals: [],
   candidates: ["/missing/first", "/missing/second"].map((root) => ({
     root: AbsolutePath.make(root),
@@ -381,4 +384,89 @@ test("GC lists orphaned data roots with their approve command and skipped orphan
   const document = buildAppsGcDocument({ ...withOrphan, candidates: [] });
   expect(document.nextSteps).toEqual([`lando apps:gc --prune --approve ${approval}`]);
   expect(document.nextSteps).not.toContain("lando apps:gc --prune --volumes");
+});
+
+test("GC confirmation and report list private runtime storage counts, bytes, and approvals", () => {
+  const approval = `v1:${"c".repeat(32)}`;
+  const message = "Protection diagnostic from the inventory.";
+  const withRuntime: AppsGcReport = {
+    ...report,
+    candidates: [],
+    runtimeStorage: [
+      {
+        provider: ProviderId.make("lando"),
+        engine: { fingerprint: "fp", endpoint: "/run/podman.sock" },
+        items: [
+          { kind: "anonymous-volume", id: "anon", name: "anon", sizeBytes: 1024 },
+          { kind: "untagged-image", id: "leaf", name: "leaf", sizeBytes: 1024 },
+        ],
+        totalBytes: 2048,
+        sizesPartial: true,
+        reportOnlyVolumes: ["legacy"],
+        message,
+        approval,
+        approveCommand: `lando apps:gc --prune --approve ${approval}`,
+      },
+    ],
+    runtimeStorageScans: [{ provider: ProviderId.make("podman"), status: "skipped", reason: "unsupported" }],
+  };
+  const confirmation = appsGcConfirmation(withRuntime, {});
+  expect(confirmation).toContain("1 dangling anonymous volume");
+  expect(confirmation).toContain("1 untagged image");
+  expect(confirmation).toContain("at least 2.0 KiB");
+  expect(confirmation).toContain("/run/podman.sock");
+  expect(confirmation).toMatch(/kept[^\n]*\blegacy\b/u);
+  expect(confirmation).toContain(message);
+  const output = renderAppsGcReport(withRuntime);
+  expect(output).toContain(message);
+  expect(output).toContain("/run/podman.sock");
+  expect(output).toContain("1 dangling anonymous volume");
+  expect(output).toContain("1 untagged image");
+  expect(output).toContain("at least 2.0 KiB");
+  expect(output).toMatch(/kept[^\n]*\blegacy\b/u);
+  expect(output).toMatch(/\bpodman\b[^\n]*\bunsupported\b/u);
+  const document = buildAppsGcDocument(withRuntime);
+  expect(document.nextSteps).toEqual([`lando apps:gc --prune --approve ${approval}`]);
+  expect(document.sections?.some((section) => section.title === "private runtime storage")).toBe(true);
+});
+
+test("GC completion reports private runtime storage outcomes and incomplete removals", () => {
+  const approval = `v1:${"d".repeat(32)}`;
+  const base: AppsGcReport = {
+    ...report,
+    prune: true,
+    runtimeStorage: [],
+  };
+  const removed = {
+    ...base,
+    runtimeStorageOutcomes: [
+      {
+        provider: ProviderId.make("lando"),
+        approval,
+        outcomes: [{ kind: "anonymous-volume" as const, id: "anon", outcome: "removed" as const }],
+      },
+    ],
+  };
+  expect(appsGcSpec.completion?.(removed, undefined)).toEqual({ ok: true, exitCode: 0 });
+  expect(renderAppsGcReport(removed)).toContain("Private runtime storage lando");
+  expect(renderAppsGcReport(removed)).toContain("1 removed");
+  const changed = {
+    ...base,
+    runtimeStorageOutcomes: [
+      {
+        provider: ProviderId.make("lando"),
+        approval,
+        outcomes: [
+          {
+            kind: "untagged-image" as const,
+            id: "leaf",
+            outcome: "in-use" as const,
+            reason: "busy",
+          },
+        ],
+      },
+    ],
+  };
+  expect(appsGcSpec.completion?.(changed, undefined)).toEqual({ ok: false, exitCode: 1 });
+  expect(buildAppsGcDocument(changed).tone).toBe("error");
 });

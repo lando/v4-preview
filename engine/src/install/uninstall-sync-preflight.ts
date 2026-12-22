@@ -96,6 +96,7 @@ export const assertUninstallSyncSafe = async (input: {
       "Accelerated sync helper or volume exists for this data root. Run lando stop to flush, then lando destroy --volumes before purging.",
     );
   for (const runtime of input.runtimes) {
+    if (runtime.machineState === "stopped") continue;
     const run = (args: readonly string[]) => runUninstallRuntime(input.exec, runtime, { args }, input.seams);
     try {
       const [containers, volumes] = await Promise.all([

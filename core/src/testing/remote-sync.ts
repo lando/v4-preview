@@ -468,7 +468,7 @@ export const makeTestDataset = () =>
           });
           return { accelerated: false, sizeBytes: expectedBytes.byteLength };
         }),
-      transferStream: (spec) => {
+      transferWithProgress: (spec) => {
         const progress: DataTransferProgress = {
           phase: "completed",
           transferredBytes: expectedBytes.byteLength,
@@ -552,7 +552,7 @@ export const makeTestDataset = () =>
               ),
             );
           yield* dataMover
-            .transferStream({
+            .transferWithProgress({
               from: { _tag: "serviceCmd", app, service, command: ["dump"] },
               to: artifact,
             })

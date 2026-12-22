@@ -20,6 +20,8 @@ export const withProviderErrorRedaction = (
     cleanupOwnedResources,
     listDataRootResources,
     removeDataRootResource,
+    inspectReclaimableStorage,
+    removeReclaimableStorage,
     planHostChanges,
     ensureReady,
     occupiedPublishPorts,
@@ -57,6 +59,15 @@ export const withProviderErrorRedaction = (
       : {
           removeDataRootResource: (resource, stillOrphaned) =>
             effect(removeDataRootResource.call(runtime, resource, stillOrphaned)),
+        }),
+    ...(inspectReclaimableStorage === undefined
+      ? {}
+      : { inspectReclaimableStorage: (options) => effect(inspectReclaimableStorage.call(runtime, options)) }),
+    ...(removeReclaimableStorage === undefined
+      ? {}
+      : {
+          removeReclaimableStorage: (items, expected) =>
+            effect(removeReclaimableStorage.call(runtime, items, expected)),
         }),
     ...(planHostChanges === undefined
       ? {}

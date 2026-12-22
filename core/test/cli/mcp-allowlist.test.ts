@@ -39,6 +39,7 @@ const EXPECTED_DEFAULT_ALLOWLIST = [
   "meta:recipes:list",
   "meta:recipes:validate",
   "meta:templates:list",
+  "meta:templates:validate",
   "meta:version",
   "schedule:list",
 ];
@@ -215,6 +216,13 @@ describe("MCP default allowlist derivation", () => {
       ),
     ).toHaveLength(1);
     expect(MCP_DEFAULT_ALLOWLIST).not.toContain("app:config");
+  });
+
+  test("keeps the large template description preview explicit-only", () => {
+    expect(mcpSpecFor("meta:templates:validate").mcpAllowed).toBe(true);
+    expect(mcpSpecFor("meta:templates:describe").mcpAllowed).toBeUndefined();
+    expect(MCP_DEFAULT_ALLOWLIST).not.toContain("meta:templates:describe");
+    expect(MCP_DEFAULT_ALLOWLIST).not.toContain("apps:create");
   });
 
   test("no destructive id is in the default allowlist", () => {

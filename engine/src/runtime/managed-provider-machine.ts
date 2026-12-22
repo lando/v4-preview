@@ -131,10 +131,17 @@ const defaultSpawn = async (
   return { exitCode, stdout, stderr };
 };
 
-export const verifyManagedProviderMachine = async (
+export type ManagedProviderMachineState = "running" | "stopped" | "unknown";
+
+export interface ManagedProviderMachineInspection {
+  readonly name: string;
+  readonly state: ManagedProviderMachineState;
+}
+
+export const inspectManagedProviderMachine = async (
   classification: ManagedProviderMachineClassification,
   spawn: NonNullable<MachineTeardownSeams["spawn"]>,
-): Promise<string | undefined> => {
+): Promise<ManagedProviderMachineInspection | undefined> => {
   const name = classification.name;
   // TOCTOU defense: only ever remove a machine whose recorded ownership is explicitly
   // Lando-created, and only under the managed name.
@@ -159,11 +166,14 @@ export const verifyManagedProviderMachine = async (
     );
   }
   let actualCreatedAt: unknown;
+  let rawState: unknown;
   try {
     const decoded: unknown = JSON.parse(inspected.stdout ?? "");
     const machine = Array.isArray(decoded) ? decoded[0] : decoded;
-    actualCreatedAt =
-      typeof machine === "object" && machine !== null && "Created" in machine ? machine.Created : undefined;
+    if (typeof machine === "object" && machine !== null) {
+      if ("Created" in machine) actualCreatedAt = machine.Created;
+      if ("State" in machine) rawState = machine.State;
+    }
   } catch {
     // Treat malformed inspect output like an identity mismatch: never remove by name alone.
   }
@@ -172,7 +182,9 @@ export const verifyManagedProviderMachine = async (
       `Podman machine ${name} does not match Lando's recorded creation identity. Review it manually; Lando will not remove it.`,
     );
   }
-  return name;
+  const state: ManagedProviderMachineState =
+    rawState === "stopped" ? "stopped" : rawState === "running" ? "running" : "unknown";
+  return { name, state };
 };
 
 export const teardownManagedProviderMachine = async (
@@ -182,7 +194,7 @@ export const teardownManagedProviderMachine = async (
   const classification =
     seams.classify?.(userDataRoot) ?? classifyManagedProviderMachine(userDataRoot, undefined, seams.platform);
   const spawn = seams.spawn ?? ((args: ReadonlyArray<string>) => defaultSpawn(userDataRoot, args));
-  const name = await verifyManagedProviderMachine(classification, spawn);
+  const name = (await inspectManagedProviderMachine(classification, spawn))?.name;
   if (!name)
     return classification.ownership === "owned" && classification.name !== undefined
       ? { removed: false, name: classification.name }

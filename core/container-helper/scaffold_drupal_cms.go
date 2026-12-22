@@ -84,6 +84,9 @@ func stageDrupalCms(s *scaffold, stage string, intent drupalSiteIntent) error {
 		"drupal/svg_image:3.x-dev",
 		"enshrined/svg-sanitize:^1.0",
 		"drupal/drupal_cms_starter:^2",
+		// Drupal CMS Basics 2.3.1 installs Gin Toolbar, which Gin 5.0.17 no longer requires (#3903).
+		// Remove when CMS Basics declares Gin Toolbar or stops installing it.
+		"drupal/gin_toolbar:^3",
 	); err != nil {
 		return fmt.Errorf("Drupal CMS scaffold could not require the pinned packages: %w", err)
 	}

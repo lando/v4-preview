@@ -2,6 +2,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } fr
 import { createHash } from "node:crypto";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { chmod, mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
+import { type Server, createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import {
@@ -723,6 +724,59 @@ describe("meta:setup command", () => {
         runtimeBundleUrl: "https://example.invalid/lando-runtime.zip",
         network: expect.objectContaining({ ca: expect.objectContaining({ certs: [] }) }),
       }),
+    ]);
+  });
+
+  test("reports the selected provider's advisories before its setup runs", async () => {
+    const advisory = {
+      code: "LANDO_DOCKER_PLAINTEXT_ENDPOINT",
+      message: "Lando reaches the Docker engine at tcp://engine.example:2375 over unencrypted TCP.",
+      remediation: "Set DOCKER_HOST to a local socket.",
+      context: { endpoint: "tcp://engine.example:2375", source: "DOCKER_HOST" },
+    };
+    const order: string[] = [];
+    const provider = {
+      ...TestRuntimeProvider,
+      id: "docker",
+      advisories: [advisory],
+      setup: () => Effect.sync(() => void order.push("setup")),
+    };
+    const registry = makeTestRuntimeProviderRegistry({
+      list: Effect.succeed([ProviderId.make("docker")]),
+      select: () => Effect.succeed(provider),
+    });
+    const warnings: MessageWarnEvent[] = [];
+    const events = EventService.of({
+      publish: (event) =>
+        Effect.sync(() => {
+          if (!Schema.is(MessageWarnEvent)(event)) return;
+          warnings.push(event);
+          order.push(event.code ?? "uncoded");
+        }),
+      subscribe: () => Stream.empty,
+      subscribeQueue: Effect.die("unused subscription queue"),
+      waitFor: () => Effect.die("unused event wait"),
+      subscribeWithHistory: () => Effect.never,
+      waitForAny: () => Effect.die("unused event wait"),
+      query: () => Effect.succeed([]),
+    });
+
+    await Effect.runPromise(
+      setupSpec
+        .run({ installDir: "/opt/lando" })
+        .pipe(Effect.provide(buildSetupLayers(registry)), Effect.provideService(EventService, events)),
+    );
+
+    expect(warnings.filter((warning) => warning.code === advisory.code)).toEqual([
+      expect.objectContaining({
+        body: advisory.message,
+        remediation: advisory.remediation,
+        context: advisory.context,
+      }),
+    ]);
+    expect(order.filter((step) => step === "setup" || step === advisory.code)).toEqual([
+      advisory.code,
+      "setup",
     ]);
   });
 
@@ -4141,6 +4195,50 @@ describe("meta:setup command", () => {
   });
 });
 
+describe.skipIf(process.platform !== "linux")("podman socket fallback pinning", () => {
+  test("setup does not reach DOCKER_HOST or the default socket when a test socket is pinned", async () => {
+    const root = await mkdtemp(join(tmpdir(), "lando-setup-socket-pin-"));
+    const dockerHostSocket = join(root, "docker-host.sock");
+    const xdgRuntimeDir = join(root, "runtime");
+    const defaultSocket = join(xdgRuntimeDir, "podman", "podman.sock");
+    await mkdir(dirname(defaultSocket), { recursive: true });
+    const accepted: string[] = [];
+    const listen = (path: string, label: string): Promise<Server> =>
+      new Promise((resolve, reject) => {
+        const server = createServer((socket) => {
+          accepted.push(label);
+          socket.destroy();
+        });
+        server.once("error", reject);
+        server.listen(path, () => resolve(server));
+      });
+    const servers: Server[] = [];
+    try {
+      servers.push(await listen(dockerHostSocket, "DOCKER_HOST"));
+      servers.push(await listen(defaultSocket, "XDG_RUNTIME_DIR default"));
+      const result = await runCommand([process.execPath, sourceCliPath, "setup"], coreRoot, {
+        PATH: "/no-such-path",
+        LANDO_PROVIDER: "podman",
+        LANDO_TEST_PODMAN_SOCKET: join(root, "no-podman.sock"),
+        LANDO_USER_CACHE_ROOT: join(root, "cache"),
+        LANDO_USER_CONF_ROOT: join(root, "conf"),
+        LANDO_USER_DATA_ROOT: join(root, "data"),
+        LANDO_SYSTEM_PLUGIN_ROOT: join(root, "system-plugins"),
+        DOCKER_HOST: `unix://${dockerHostSocket}`,
+        XDG_RUNTIME_DIR: xdgRuntimeDir,
+      });
+      expect(result.exitCode).not.toBe(0);
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(accepted).toEqual([]);
+    } finally {
+      await Promise.all(
+        servers.map((server) => new Promise<void>((resolve) => server.close(() => resolve()))),
+      );
+      await rm(root, { recursive: true, force: true });
+    }
+  }, 30_000);
+});
+
 describe.skipIf(process.platform !== "linux" || process.arch !== "x64")("compiled setup install dir", () => {
   let helperDir = "";
   let root = "";
@@ -4159,6 +4257,7 @@ describe.skipIf(process.platform !== "linux" || process.arch !== "x64")("compile
     const commandEnv = {
       PATH: "/no-such-path",
       LANDO_PROVIDER: "podman",
+      LANDO_TEST_PODMAN_SOCKET: join(root, "no-podman.sock"),
       LANDO_USER_CACHE_ROOT: join(root, "cache"),
       LANDO_USER_CONF_ROOT: join(root, "conf"),
       LANDO_USER_DATA_ROOT: join(root, "data"),

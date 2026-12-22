@@ -36,16 +36,20 @@ export const makeNestedExecute = (
   output: {
     readonly sink: Context.Service.Shape<typeof StreamFrameSink>;
     readonly finish: () => Effect.Effect<void>;
+    readonly sessionCwd?: string;
   },
   executor: McpCommandExecutorShape,
 ): McpExecute =>
   Effect.fnUntraced(
     function* (entry, runInput) {
+      const withSession =
+        output.sessionCwd === undefined ? runInput : { ...runInput, sessionCwd: output.sessionCwd };
       const bound = yield* Effect.exit(
-        entry.spec.bindInput === undefined ? Effect.succeed(runInput) : entry.spec.bindInput(runInput),
+        entry.spec.bindInput === undefined ? Effect.succeed(withSession) : entry.spec.bindInput(withSession),
       );
       if (bound._tag === "Failure") return yield* outcomeFromExit(Exit.failCause(bound.cause));
-      const input = bound.value;
+      const input =
+        output.sessionCwd === undefined ? bound.value : { ...bound.value, sessionCwd: output.sessionCwd };
       const cwd = runInput.appPath ?? (yield* RuntimeCwd);
       const completion = entry.spec.completion;
       const command = entry.spec.run(input);

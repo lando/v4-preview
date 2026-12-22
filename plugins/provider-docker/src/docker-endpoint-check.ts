@@ -17,14 +17,18 @@ const sourceLabel = (source: DockerEndpointSource): string =>
 const endpointReport = (input: Parameters<PluginDoctorCheckContribution["run"]>[0]): PluginDoctorReport =>
   Result.match(resolveDockerHost({ platform: input.platform, env: input.env }), {
     // The endpoint can carry credentials or a secret proxy prefix; report its redacted spelling.
-    onSuccess: ({ host, source }) => ({
-      name: "docker-endpoint",
-      status: "pass",
-      severity: "info",
-      runtimeStatus: `${engineEndpointDisplay(host)} (${sourceLabel(source)})`,
-      context: { endpoint: engineEndpointDisplay(host), ...sourceContext(source) },
-      solutions: [],
-    }),
+    // A plaintext remote endpoint warns through the provider's advisory, which doctor also reports.
+    onSuccess: ({ host, source, transport }) => {
+      const endpoint = engineEndpointDisplay(host);
+      return {
+        name: "docker-endpoint",
+        status: "pass",
+        severity: "info",
+        runtimeStatus: `${endpoint} (${sourceLabel(source)})`,
+        context: { endpoint, ...sourceContext(source), transport: transport.kind },
+        solutions: [],
+      };
+    },
     onFailure: (error) => ({
       name: "docker-endpoint",
       status: "fail",
