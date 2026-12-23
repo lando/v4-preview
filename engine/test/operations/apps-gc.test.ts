@@ -30,6 +30,7 @@ import {
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import * as DiskStateStore from "@lando/state-store/service";
 import { Cause, Effect, Exit, Layer } from "effect";
+import { withResolvedCwd } from "../../src/landofile/app-resolution.ts";
 import { prepareAppsGc } from "../../src/operations/apps-gc.ts";
 import { destroyApp, destroyAppAtRoot } from "../../src/operations/destroy.ts";
 import { appDataIdentityBucketSpecForKey } from "../../src/planner/data-identity.ts";
@@ -300,9 +301,15 @@ const hostWorkerRecord = (root: AbsolutePath) => ({
   configDigest: "test-digest",
 });
 
-const relayWorkerRecord = (root: AbsolutePath, appId: string, directory: string) => ({
+const relayWorkerRecord = (
+  root: AbsolutePath,
+  appId: string,
+  directory: string,
+  provider: ProviderId = providerId,
+) => ({
   kind: "ssh",
   appId,
+  providerId: provider,
   appRoot: root,
   protocolVersion: 2,
   sessionId: "test-session",
@@ -750,7 +757,7 @@ test("a provider-scoped prune retires that provider's host proxy with its relay 
     const relay = f.paths.agentRelayRunDir("ssh", name, root);
     for (const [directory, record] of [
       [host, { ...hostWorkerRecord(root), appId: name, providerId: provider }],
-      [relay, relayWorkerRecord(root, name, relay)],
+      [relay, relayWorkerRecord(root, name, relay, provider)],
     ] as const) {
       await mkdir(directory, { recursive: true, mode: 0o700 });
       await writeFile(join(directory, "worker.json"), JSON.stringify(record), { mode: 0o600 });
@@ -784,6 +791,32 @@ test("a provider-scoped prune retires the relay of the applied app it removes", 
   );
   expect(pruned.roots).toMatchObject([{ root, outcome: "destroyed" }]);
   expect(await Bun.file(record).exists()).toBe(false);
+});
+
+test("a repeated provider-scoped destroy retires the relay an earlier one left behind", async () => {
+  const f = fixture([]);
+  const root = AbsolutePath.make(await mkdtemp(join(f.paths.roots.userDataRoot, "app-")));
+  await writeFile(join(root, ".lando.yml"), "name: gone\n");
+  const docker = ProviderId.make("docker");
+  const records = await Promise.all(
+    [providerId, docker].map(async (provider) => {
+      const app = `gone-${provider}`;
+      const directory = f.paths.agentRelayRunDir("ssh", app, root);
+      await mkdir(directory, { recursive: true, mode: 0o700 });
+      const record = join(directory, "worker.json");
+      await writeFile(record, JSON.stringify(relayWorkerRecord(root, app, directory, provider)), {
+        mode: 0o600,
+      });
+      return Bun.file(record);
+    }),
+  );
+  const destroy = () =>
+    Effect.runPromise(
+      withResolvedCwd(root, destroyApp({ providerId, yes: true })).pipe(Effect.provide(f.layer)),
+    );
+  expect((await destroy()).outcome).toBe("destroyed");
+  expect(await Promise.all(records.map((record) => record.exists()))).toEqual([false, true]);
+  expect((await destroy()).outcome).toBe("unchanged");
 });
 
 test("a repeated destroy retires the worker an earlier destroy left behind", async () => {

@@ -187,7 +187,13 @@ export const startDetachedAgentRelayWorker = Effect.fn("AgentRelay.startDetached
                 ),
               ),
             };
-            return { session, persist: publishAgentRelayWorkerRecord(claim, options, ready) };
+            return {
+              session,
+              persist: publishAgentRelayWorkerRecord(claim, options, {
+                ...ready,
+                providerId: options.plan.provider,
+              }),
+            };
           }).pipe(
             mapFailures((cause) =>
               cause instanceof SshAgentTransportError

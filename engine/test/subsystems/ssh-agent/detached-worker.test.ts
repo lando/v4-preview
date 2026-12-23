@@ -79,6 +79,7 @@ test("writes the worker record from the ready frame", async () => {
     });
     expect(await Effect.runPromise(readAgentRelayWorkerRecord(app, options))).toMatchObject({
       appId: app.id,
+      providerId: options.plan.provider,
       sessionId: "session",
       pid: ready.pid,
       mount: ready.mount,

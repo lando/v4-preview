@@ -44,6 +44,7 @@ import { prepareDestroyOwners } from "./destroy-owners.ts";
 import { planUserTeardown } from "./destroy-plan.ts";
 import { withMissingDestroyRoot } from "./destroy-resolution.ts";
 import { ownedSnapshots, snapshotLeftoverRoots } from "./destroy-snapshots.ts";
+import { workerRecordsForRoot } from "./missing-root-records.ts";
 import { type RetirementReceipt, prepareSupersededRealizations } from "./superseded-realizations.ts";
 
 export type DestroyAppError = SdkDestroyAppError | ComposeKeyRejectedError | LandofileLoadExpressionError;
@@ -173,11 +174,14 @@ export const destroyApp = Effect.fn("AppOperation.destroy")(
           const purgeRoots = options.purgeSnapshots === true ? [resolution.root] : [];
           if (
             (yield* ownedSnapshots(purgeRoots)).length > 0 ||
-            (yield* snapshotLeftoverRoots(purgeRoots)).length > 0
+            (yield* snapshotLeftoverRoots(purgeRoots)).length > 0 ||
+            (yield* workerRecordsForRoot(resolution.root)).some(
+              (worker) => worker.providerId === scopedProvider,
+            )
           )
             return yield* runTeardown(resolution, options, {
               desired: Effect.succeed(undefined),
-              snapshotsOnly: true,
+              leftoversOnly: true,
             });
           const builtImages = yield* removeAppBuildOutput(
             BuildOwner.root(resolution.root),

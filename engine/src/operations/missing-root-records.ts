@@ -119,7 +119,12 @@ const readWorker = Effect.fnUntraced(function* (path: string, worker: WorkerRoot
   const record = result.success;
   if (record === undefined) return { kind: "absent" } satisfies WorkerRecordRead;
   if (`${record.kind}-agent` !== worker) return { kind: "unreadable" } satisfies WorkerRecordRead;
-  return { kind: "attributed", root: record.appRoot, appId: record.appId } satisfies WorkerRecordRead;
+  return {
+    kind: "attributed",
+    root: record.appRoot,
+    appId: record.appId,
+    ...(record.providerId === undefined ? {} : { providerId: record.providerId }),
+  } satisfies WorkerRecordRead;
 });
 
 const enumerateWorkers = Effect.fnUntraced(function* () {
@@ -209,20 +214,7 @@ const enumerateWorkers = Effect.fnUntraced(function* () {
       kind,
     });
   }
-  // Relay records name no provider; the app's host proxy names the one its containers run on.
-  const providers = new Map(
-    workers.flatMap(({ appId, root, providerId }) =>
-      providerId === undefined ? [] : [[`${appId}\0${root}`, providerId] as const],
-    ),
-  );
-  return {
-    workers: workers.map((worker) => ({
-      ...worker,
-      providerId: worker.providerId ?? providers.get(`${worker.appId}\0${worker.root}`),
-    })),
-    failures,
-    unattributable,
-  };
+  return { workers, failures, unattributable };
 });
 
 const enumerateDataIdentities = Effect.fnUntraced(function* () {

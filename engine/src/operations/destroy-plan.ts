@@ -60,8 +60,8 @@ export const planUserTeardown = Effect.fn("AppOperation.planUserTeardown")(funct
     readonly desired: Effect.Effect<ResolvedAppTarget | undefined, E, R>;
     readonly snapshotRoots?: ReadonlyArray<AbsolutePath>;
     readonly missingRoot?: boolean;
-    /** Only snapshots can be removed, so an unfinished start is another teardown's work. */
-    readonly snapshotsOnly?: boolean;
+    /** Only snapshots and leftover workers can be removed, so an unfinished start is another teardown's work. */
+    readonly leftoversOnly?: boolean;
   },
 ) {
   let applied: ResolvedAppTarget | undefined;
@@ -102,14 +102,10 @@ export const planUserTeardown = Effect.fn("AppOperation.planUserTeardown")(funct
   const scopedProvider = yield* TeardownProvider;
   // With nothing else recorded, a worker here is one an earlier teardown could not stop.
   const findWorkers =
-    request.snapshotsOnly !== true &&
-    (request.missingRoot === true ||
-      (applied === undefined && groups.length === 0 && inventory.length === 0));
-  const workers = (findWorkers ? yield* workerRecordsForRoot(root) : []).filter((worker) => {
-    if (scopedProvider === undefined) return true;
-    const servedBy = worker.providerId ?? (worker.appId === applied?.app.id ? scopedProvider : undefined);
-    return servedBy === scopedProvider;
-  });
+    request.missingRoot === true || (applied === undefined && groups.length === 0 && inventory.length === 0);
+  const workers = (findWorkers ? yield* workerRecordsForRoot(root) : []).filter(
+    (worker) => scopedProvider === undefined || worker.providerId === scopedProvider,
+  );
   const workerRefs = workers.map((worker): AppRef => ({ kind: "user", id: worker.appId, root }));
   const engineRefs: ReadonlyArray<AppRef> = [
     ...(applied === undefined ? [] : [applied.app]),
@@ -132,7 +128,7 @@ export const planUserTeardown = Effect.fn("AppOperation.planUserTeardown")(funct
   ]);
   // The accelerated-start journal is keyed by app root, so read it once per distinct root.
   const journalRoots =
-    request.snapshotsOnly === true ? [] : [...new Map(journalRefs.map((ref) => [ref.root, ref])).values()];
+    request.leftoversOnly === true ? [] : [...new Map(journalRefs.map((ref) => [ref.root, ref])).values()];
   const pending = yield* Effect.forEach(journalRoots, (app) =>
     readDiscardableStart(app).pipe(Effect.map(({ pending }) => ({ app, pending }))),
   );
@@ -233,7 +229,7 @@ export const planUserTeardown = Effect.fn("AppOperation.planUserTeardown")(funct
     groups,
     inventory,
     workers,
-    recordedWorkersOnly: request.missingRoot === true && scopedProvider !== undefined,
+    recordedWorkersOnly: findWorkers && scopedProvider !== undefined,
     snapshots,
     leftoverRoots,
     followUpOrphans: request.missingRoot === true && applied !== undefined,
