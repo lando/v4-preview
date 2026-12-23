@@ -85,7 +85,9 @@ A Lando 3 `recipe:` with its `config:` map becomes the matching bundled Lando 4 
 | `joomla` | `joomla` |
 | `mean` | `mean` |
 
-`config` keys the Lando 4 recipe has no option for are reported as `dropped`, once each, with a remediation telling you where to set the value by hand. Values the option does not accept, such as a PHP version the recipe no longer ships or a `webroot` with spaces, stop the conversion with a `ConfigTranslateError` that names the accepted shape.
+A `config` key that isn't an option of the Lando 4 recipe becomes a setting on its services, as it did in Lando 3. `webroot`, `xdebug`, and your PHP config files go to the PHP service, `database` sets the database service's `type`, and `cache` adds a cache service. The same setting under `services` wins. A key Lando 3 ignored, or one Lando 4 can't follow, is `dropped` with the reason.
+
+A value the Lando 4 option doesn't accept, such as a PHP version the recipe no longer ships or a `webroot` with spaces, stops the conversion with a `ConfigTranslateError` that names the accepted values.
 
 Composer version settings follow the choices available in Lando 4. `composer_version: 2-latest` becomes `"2"`. A supported exact pin stays pinned; a pin Lando 4 can't use, such as `2.0.7` or the `2.2` line, becomes `"2"` with a `needs-review` diagnostic. Check that diagnostic before starting the app. Composer 1 produces `unsupported` and blocks `--write`.
 
@@ -150,7 +152,7 @@ Your Lando 3 settings convert once, for the options the file had, and then stay 
 
 A `services.appserver` or `services.database` entry with no `type` changes the recipe's service and keeps the rest of it. A recipe task you list without a `cmd`, such as `tooling.composer` with a new `description`, keeps the recipe's command. Give it a `cmd` and yours replaces the recipe's.
 
-### The nginx service has a new name
+### Some services have new names
 
 Lando 3 ran a `<service>_nginx` container beside each PHP service served through nginx. Lando 4 has an nginx service of its own, and conversion uses its name wherever your file named the old one: in `services`, `proxy`, `tooling`, `events`, and `depends_on`. Each use gets a `rewritten` note with the new name.
 
@@ -158,9 +160,12 @@ Lando 3 ran a `<service>_nginx` container beside each PHP service served through
 | --- | --- |
 | `drupal11` recipe with `via: nginx` | `edge` |
 | `lemp` recipe | `web` |
+| Any other PHP recipe with `via: nginx`, such as `wordpress` | `appserver-nginx` |
 | A PHP service of your own with `via: nginx`, such as `api` | `<service>-nginx`, here `api-nginx` |
 
 Conversion doesn't rewrite the text of your commands. A script that calls `appserver_nginx` by hostname needs the new name from you. When no nginx service fronts the PHP service in the converted app, the old name is `unsupported` and blocks `--write`.
+
+The `mean` recipe's `appserver` is `api` in Lando 4, and conversion renames its uses the same way.
 
 ### Removals convert to `!reset` and `!override`
 
@@ -229,7 +234,7 @@ Nothing falls through silently. When a key has both a supported form and a rejec
 | An exact release inside a version line Lando 4 ships (`node:24.7.0`, `php:8.2.10`) | That line (`node:24`, `php:8.2`), with a `needs-review` note | No |
 | A service with no version | Lando 3's default version when Lando 4 ships it; otherwise a `needs-review` note, or `unsupported` for `php`, `go`, `python`, and `ruby`. See [Service versions](#service-versions) | Only for those four |
 | A recipe service with no `type`, or a recipe task with no `cmd` | The recipe's service or task with your changes. See [Settings on recipe services and tasks](#settings-on-recipe-services-and-tasks) | No |
-| `<service>_nginx` | The Lando 4 nginx service. See [The nginx service has a new name](#the-nginx-service-has-a-new-name) | No |
+| `<service>_nginx` | The Lando 4 nginx service. See [Some services have new names](#some-services-have-new-names) | No |
 | Supported `portforward`, override fields, `run_as_root`, `run`, `proxy` routes, `tooling`, `events`, and text `!load` / `!import` | Native Lando 4 keys, with a `rewritten` or `generated` note | No |
 | A tooling `service: :<option>` whose option the task declares | The same task with the option as a flag. See [Tooling service options](#tooling-service-options) | No |
 | `build_as_root` and `build`, including on a service built from a Dockerfile | `build.artifact` and `build.prepare` steps, with a `needs-review` note. See [Build and run hooks](#build-and-run-hooks) | No |
@@ -550,12 +555,23 @@ Every `lando` app command (`info`, `start`, `exec`, `app:config:lint`) fails the
     </Step>
   </Scenario>
 
+  <Scenario id="recipe-config-settings" render={false} reason="Lando 3 recipe config without a Lando 4 option converts as the service settings Lando 3 made of it">
+    <Step name="convert-lemp-config">
+      <Run command={`lando bun -e 'await Bun.write(".lando.yml", "name: my-site\\nrecipe: lemp\\nconfig:\\n  via: apache\\n  webroot: web\\n  database: mysql:8.0\\n  xdebug: true\\n  config:\\n    php: conf/php.ini\\n")'`} />
+      <Verify command={`lando app:config:translate --from lando3 --format=json --jq '.result.diagnostics[] | select(.kind == "dropped") | [(.keyPath | join(".")), .message] | join(": ")'`} expect={{ stdout: { regex: "^config\\.via: [^\\n]*nginx ignores \\.htaccess files\\.\\n$" } }} />
+      <Run command="lando app:config:translate --from lando3 --write --format=json" />
+      <Verify command={`lando app:config --format=json --jq '.result.landofile.services | [.appserver.webroot, .web.webroot, .database.type, .appserver.xdebug, .appserver.mounts[0].source]'`} expect={{ stdout: { regex: "^\\[\"web\",\"web\",\"mysql:8\\.0\",true,\"[^\"]*conf/php\\.ini\"\\]\\n$" } }} />
+    </Step>
+    <Step name="recipe-config-cleanup">
+      <Cleanup />
+    </Step>
+  </Scenario>
+
   <Scenario id="unsupported-blocks-write" render>
     <Step name="preview-blocked">
       <UseFixture name="lando3-blocked" />
       <Run command="lando app:config:translate --from lando3 --format=json" />
       <Verify command="lando app:config:translate --from lando3 --format=json" expect={{ stdout: { regex: "\"kind\":\\s*\"unsupported\"[\\s\\S]*Legacy lando pull hoster commands are not emulated by Lando 4" } }} />
-      <Verify command="lando app:config:translate --from lando3 --format=json" expect={{ stdout: { regex: "\"kind\":\\s*\"dropped\"[\\s\\S]*config\\.xdebug has no option on the Lando 4 lamp recipe" } }} />
       <Verify command="lando app:config:translate --from lando3 --format=json" expect={{ stdout: { regex: "\"targets\":\\s*\\[\\s*\\]" } }} />
     </Step>
     <Step name="write-refused">
