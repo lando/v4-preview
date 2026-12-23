@@ -173,7 +173,10 @@ export const runGuideTests = async (
   const live = includesE2e && env.LANDO_GUIDE_E2E === "1";
   const admissionEnv = withLiveTestAdmission(env, live);
   if (!live) return withRunnerOwnedTestRoots({ env: admissionEnv, live: false }, (env) => run(command, env));
-  const { MissingLiveTestBinaryError, runWithLiveTestRoots } = await import("../live-test-roots.ts");
+  const [{ LiveTestBinaryError }, { runWithLiveTestRoots }] = await Promise.all([
+    import("../live-test-binary.ts"),
+    import("../live-test-roots.ts"),
+  ]);
   let output = { stdout: "", stderr: "" };
   liveTestInFlight = true;
   try {
@@ -187,7 +190,7 @@ export const runGuideTests = async (
     );
     return { ...output, exitCode };
   } catch (error) {
-    if (error instanceof MissingLiveTestBinaryError) {
+    if (error instanceof LiveTestBinaryError) {
       return { stdout: "", stderr: `${error.message}\n`, exitCode: 1 };
     }
     throw error;

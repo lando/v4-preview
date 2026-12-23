@@ -52,8 +52,13 @@ export const runTestSelection = async (
     ) ?? files.map((path) => `./${path}`);
   const live = selection?.usesInheritedLivePodmanRoots === true;
   const runnerInput = withLiveTestAdmission(process.env, selection?.liveProvider === true);
+  const checkBinary =
+    selection?.liveProvider === true &&
+    (runnerInput.LANDO_SCENARIO_E2E_BINARY !== undefined ||
+      (selection.usesDefaultLiveCli === true &&
+        Boolean(runnerInput.LANDO_TEST_PODMAN_SOCKET || runnerInput.LANDO_TEST_DOCKER_SOCKET)));
   return withRunnerOwnedTestRoots({ env: runnerInput, live }, (runnerEnv) =>
-    runWithLiveTestRoots({ live, cwd: root, env: runnerEnv }, (env, track) => {
+    runWithLiveTestRoots({ live, checkBinary, cwd: root, env: runnerEnv }, (env, track) => {
       const child = Bun.spawn(
         [
           process.execPath,

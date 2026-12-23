@@ -4,6 +4,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readdirSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -284,6 +285,27 @@ test("record root", () => {
     const [root = ""] = printedRoots(child.output);
     expect(existsSync(dirname(root))).toBe(false);
   });
+
+  test("a focused test run leaves no harness or helper directories outside its owned tree", async () => {
+    using dir = tempDir("lando-teardown-fixtures-");
+    const env = childEnv({ TMPDIR: dir.path, TMP: dir.path, TEMP: dir.path });
+    await withRunnerOwnedTestRoots({ env, live: false }, (childEnv) => {
+      const child = spawn(
+        [
+          process.execPath,
+          "test",
+          "engine/test/operations/start-readiness-retention.test.ts",
+          "engine/test/operations/destroy-progress-topology.test.ts",
+          "container-runtime/test/exec-supervision.test.ts",
+        ],
+        { ...childEnv },
+      );
+      expect(child.exitCode, child.output).toBe(0);
+      expect(child.output).toMatch(/[1-9]\d* pass\b/);
+      return Promise.resolve();
+    });
+    expect(readdirSync(dir.path)).toEqual([]);
+  }, 30_000);
 });
 
 describe("runner-owned test roots", () => {

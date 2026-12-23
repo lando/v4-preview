@@ -226,7 +226,8 @@ export const resolveSecurityFeature = Effect.fnUntraced(function* (
     .pipe(mapFailures((cause) => validationError(input, `could not create its app cache: ${cause.message}`)));
   for (const ca of projectCas.filter((candidate) => candidate.path.startsWith(cacheDirectory))) {
     yield* input.fileSystem
-      .writeAtomic(ca.path, ca.pem)
+      // Any container user may read this certificate, so the umask cannot narrow it.
+      .writeAtomic(ca.path, ca.pem, { mode: 0o644 })
       .pipe(
         mapFailures((cause) =>
           validationError(input, `could not materialize inline PEM input: ${cause.message}`),

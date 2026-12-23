@@ -3,6 +3,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { removeFixtureRoot } from "../../../scripts/test-fixture-cleanup.ts";
 
 const fixture = join(import.meta.dirname, "fixtures/process-signals.ts");
 type Execution = "source" | "compiled";
@@ -25,7 +26,7 @@ const compiledFixture = (): Promise<string> => {
   return compiled;
 };
 afterAll(async () => {
-  if (compiledRoot !== undefined) await rm(compiledRoot, { recursive: true, force: true });
+  if (compiledRoot !== undefined) await removeFixtureRoot(compiledRoot);
 });
 
 interface Recorded {

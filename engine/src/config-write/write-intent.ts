@@ -1,12 +1,12 @@
 import { LandofileWriteValidationError } from "@lando/sdk/errors";
 import { type ValidationIssuePath, validationIssue } from "@lando/sdk/schema";
-import type { YamlReadPolicy } from "@lando/sdk/yaml";
+import { LANDOFILE_YAML_POLICY, type YamlReadPolicy } from "@lando/sdk/yaml";
 import { Result } from "effect";
 import { changedLocations, projectDefinitionEdit } from "./definition-edit";
 import { getAtPath, setAtPath, unsetAtPath } from "./dot-path";
 import type { ConfigSchemaName } from "./key-schema.ts";
 import { type Resolved, selectedEntryRefusal } from "./selected-entry";
-import { parseTypedValue } from "./value-parse";
+import { parseTypedValue, projectYamlPermissionModes } from "./value-parse";
 import { type ValueType, parseConfigValue, writeValidationErrorFromIssues } from "./write-core";
 import type { readEditDocument } from "./yaml-locate";
 import { authoredTreesEqual } from "./yaml-verify";
@@ -94,10 +94,23 @@ export const setCandidates = (
     );
   }
   if (Result.isFailure(value)) return Result.fail(value.failure);
-  const values = [value.success];
+  const modeValue = (value: unknown) =>
+    input.policy === LANDOFILE_YAML_POLICY
+      ? projectYamlPermissionModes(input.raw, value, {
+          tree: input.tree,
+          project: (marked) => {
+            const intent = writeIntent(document, input, { operation: "set", value: marked });
+            return Result.isSuccess(intent) ? intent.success.next : undefined;
+          },
+        })
+      : value;
+  const values = [
+    input.type === "yaml" || input.type === "number" ? modeValue(value.success) : value.success,
+  ];
   if (input.checkedValue === undefined && input.type === undefined && inferred === undefined) {
     const parsed = parseTypedValue(input.raw, "yaml");
-    if (Result.isSuccess(parsed) && typeof parsed.success !== "string") values.push(parsed.success);
+    if (Result.isSuccess(parsed) && typeof parsed.success !== "string")
+      values.push(modeValue(parsed.success));
   }
   const candidates = [];
   let refusal: LandofileWriteValidationError | undefined;

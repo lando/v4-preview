@@ -35,6 +35,17 @@ export const prepareAppFeatures = Effect.fnUntraced(function* (input: AppFeature
   return { prepared: { features, activations, environment } satisfies PreparedAppComposition, errors };
 });
 
+export const appFeatureCacheInput = ({ config, definition, id, pluginId }: OrderedAppFeature) => ({
+  id,
+  ...(pluginId === undefined ? {} : { pluginId }),
+  priority: definition.priority,
+  ...(definition.activatedBy === undefined ? {} : { activatedBy: definition.activatedBy }),
+  ...(definition.selectors === undefined ? {} : { selectors: definition.selectors }),
+  ...(definition.mutates === undefined ? {} : { mutates: definition.mutates }),
+  ...(definition.requires === undefined ? {} : { requires: definition.requires }),
+  ...(config === undefined ? {} : { config }),
+});
+
 export const declarePreparedAppFeature = Effect.fnUntraced(function* (
   activation: PreparedAppFeature,
   input: AppFeatureSelectionInput,

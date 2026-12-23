@@ -113,12 +113,7 @@ export const makeManagedFileService = (
               content: decision.backupContent,
               operation: "apply",
             });
-      const explicitMode = yield* parsePerms(mf.perms, mf.path, "apply");
-      const mode =
-        explicitMode ??
-        (decision.ensure !== undefined && decision.ensure.observed !== null
-          ? yield* backend.modeOf(decision.abs, "apply")
-          : undefined);
+      const mode = yield* parsePerms(mf.perms, mf.path, "apply");
       const byteLength = new TextEncoder().encode(decision.write).byteLength;
       yield* emitWriteEvent({
         events,

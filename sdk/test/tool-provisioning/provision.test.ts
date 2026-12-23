@@ -185,6 +185,40 @@ describe("provisionTool", () => {
     }
   });
 
+  test.skipIf(process.platform === "win32")("writes its markers without shared write", async () => {
+    const dirs = await makeDirs();
+    const dl = makeFakeDownloader();
+    dl.serve("https://example.test/mkcert", RAW_BIN);
+    const umask = process.umask(0o002);
+    try {
+      const exit = await run(
+        Effect.scoped(
+          provisionTool({
+            manifest: manifestFor("linux-x64", {
+              url: "https://example.test/mkcert",
+              sha256: RAW_SHA,
+              installName: "mkcert",
+            }),
+            key: "linux-x64",
+            toolId: "mkcert",
+            binDir: dirs.binDir,
+            toolDownloadsDir: dirs.toolDownloadsDir,
+            platform: "linux",
+          }),
+        ).pipe(Effect.provide(dl.layer)),
+      );
+      expect(exit._tag).toBe("Success");
+      const markers = [
+        toolVersionMarkerPath(dirs.binDir, "mkcert"),
+        fingerprintPath(join(dirs.binDir, "mkcert")),
+      ];
+      for (const marker of markers) expect((await stat(marker)).mode & 0o777).toBe(0o644);
+    } finally {
+      process.umask(umask);
+      await dirs.cleanup();
+    }
+  });
+
   test("extracts a nested-archive member (mutagen-agents.tar.gz/linux_amd64)", async () => {
     const dirs = await makeDirs();
     const dl = makeFakeDownloader();

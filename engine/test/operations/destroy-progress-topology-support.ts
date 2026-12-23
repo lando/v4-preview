@@ -1,5 +1,3 @@
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { makeLandoPaths } from "@lando/paths";
 
@@ -36,6 +34,7 @@ import {
 } from "@lando/sdk/test";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect, Layer, Schema, Stream } from "effect";
+import { makeProcessTestDir } from "../../../scripts/test-preload-teardown.ts";
 import { destroyAppForTarget } from "../../src/operations/destroy.ts";
 import { destroyTreeId } from "../../src/operations/destroy-progress.ts";
 import * as BunFileSystem from "../../src/services/file-system.ts";
@@ -56,8 +55,7 @@ export const web: ServicePlan = makeServicePlanFixture({
   ],
 });
 
-const testAppRoot = mkdtempSync(join(tmpdir(), "lando-test-destroy-"));
-process.once("exit", () => rmSync(testAppRoot, { recursive: true, force: true }));
+const testAppRoot = makeProcessTestDir("lando-test-destroy-");
 
 export const plan: AppPlan = makeAppPlanFixture({
   id: AppId.make("test-destroy"),
@@ -91,7 +89,7 @@ export const makeHarness = (
   } = {},
 ) => {
   const events: LandoEvent[] = [];
-  const userDataRoot = mkdtempSync(join(tmpdir(), "lando-destroy-harness-"));
+  const userDataRoot = makeProcessTestDir("lando-destroy-harness-");
   const provider: RuntimeProviderShape = {
     ...TestRuntimeProvider,
     id: "lando",

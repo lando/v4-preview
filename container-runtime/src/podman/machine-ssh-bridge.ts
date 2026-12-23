@@ -84,7 +84,7 @@ export const makeMachineSshBridge = (options: MachineSshBridgeOptions) => {
     if (machine === undefined || machine.Name !== options.machineName)
       throw new BridgeCommandError("The selected Podman machine is not running.");
     const knownHostsDir = join(options.stateDir, "host-proxy");
-    await mkdir(knownHostsDir, { recursive: true });
+    await mkdir(knownHostsDir, { recursive: true, mode: 0o700 });
     const generation = fingerprint(options.machineName + machine.Created, 20);
     const baseArgs = [
       "-F",
