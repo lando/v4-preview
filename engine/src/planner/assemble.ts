@@ -38,6 +38,7 @@ import { FileSyncPolicy, fileSyncOrdinaryReason } from "../plugins/file-sync-pol
 import type { ExposureInput } from "../project-approval/exposure-facts.ts";
 import { planExposureGate } from "../project-approval/plan-exposure.ts";
 import { applyPreparedAppFeatures } from "../services/app-feature.ts";
+import { appFeatureCacheInput } from "../services/app-feature-preparation.ts";
 import { validateServiceDependencies } from "../services/dependency-validation.ts";
 import type { ApplicationConfig } from "../services/feature-preparation.ts";
 import { resolveSecurityFeature } from "../services/network-inject.ts";
@@ -385,20 +386,7 @@ function* assemblePlan(
                 topLevelEnvFileInputs: topLevelEnvFiles.inputs,
                 composeConfigFileInputs,
                 services: resolvedServices.map(resolvedServiceCacheInput),
-                appFeatures: appFeatures.map((entry) => ({
-                  id: entry.id,
-                  ...(entry.pluginId === undefined ? {} : { pluginId: entry.pluginId }),
-                  priority: entry.definition.priority,
-                  ...(entry.definition.activatedBy === undefined
-                    ? {}
-                    : { activatedBy: entry.definition.activatedBy }),
-                  ...(entry.definition.selectors === undefined
-                    ? {}
-                    : { selectors: entry.definition.selectors }),
-                  ...(entry.definition.mutates === undefined ? {} : { mutates: entry.definition.mutates }),
-                  ...(entry.definition.requires === undefined ? {} : { requires: entry.definition.requires }),
-                  ...(entry.config === undefined ? {} : { config: entry.config }),
-                })),
+                appFeatures: appFeatures.map(appFeatureCacheInput),
               },
             },
           }),
