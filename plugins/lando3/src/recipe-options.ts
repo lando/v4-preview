@@ -97,6 +97,10 @@ interface MappedOptions {
   readonly diagnostics: readonly ConfigTranslateDiagnostic[];
 }
 
+/** The Lando 3 `config` key that sets a Lando 4 recipe option. */
+export const legacyConfigKey = (recipeId: string, option: string): string =>
+  recipeId === "drupal" && option === "webserver" ? "via" : option;
+
 /** Historic provenance can contain answers the shipped recipe no longer accepts. */
 export const replayableOptions = (
   options: Readonly<Record<string, RecipeOptionValue>>,
@@ -163,7 +167,7 @@ export const mapConfigOptions = (
         if (occurrence !== undefined) legacyComposer = { value: mergedToPlain(value), occurrence };
         continue;
       }
-      const option = recipeId === "drupal" && legacyKey === "via" ? "webserver" : legacyKey;
+      const option = legacyKey === legacyConfigKey(recipeId, "webserver") ? "webserver" : legacyKey;
       const spec = Object.hasOwn(optionTypes, option) ? optionTypes[option] : undefined;
       if (spec === undefined) {
         dropped.push({ legacyKey, occurrences });

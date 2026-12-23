@@ -4,12 +4,19 @@ import {
   parseLandofileValueEither,
 } from "@lando/sdk/expressions";
 import { isPlainRecord, landofileLayerRank, mergeLandofiles } from "@lando/sdk/landofile";
-import type { LandofileLayer } from "@lando/sdk/schema";
+import type { LandofileLayer, RecipeOptionType, RecipeOptionValue } from "@lando/sdk/schema";
+import type { Lando3TranslatorPorts } from "./contract.ts";
 import { establishedRecipe } from "./established-recipe.ts";
 import { fragmentDelta } from "./layer-delta.ts";
 import { equal } from "./layer-delta-values.ts";
 import { type V4Wire, definesService, mapping } from "./lowering-contract.ts";
 import type { EstablishedLayer, LoweredRecipes } from "./recipe-lowering.ts";
+
+export interface FrontendOption {
+  readonly recipeId: string;
+  readonly option: string;
+  readonly value: string;
+}
 
 export interface RecipePrefixFacts {
   readonly services: ReadonlyMap<string, V4Wire>;
@@ -19,6 +26,8 @@ export interface RecipePrefixFacts {
   /** Every field a definition of the task sets, including definitions other options would select. */
   readonly taskFields: ReadonlyMap<string, ReadonlySet<string>>;
   readonly nginxFrontends: ReadonlyMap<string, readonly string[]>;
+  /** The recipe option that would add an nginx service in front of a PHP service without one. */
+  readonly frontendOptions: ReadonlyMap<string, FrontendOption>;
   readonly establishedServices: ReadonlySet<string>;
   /** Services only the recipe being converted defines; one the Lando 3 files add is not inherited. */
   readonly recipeServices: ReadonlySet<string>;
@@ -50,10 +59,57 @@ export const recipeValue = (value: unknown, options: V4Wire): unknown => {
   return result._tag === "Success" ? result.success : undefined;
 };
 
+const choices = (type: RecipeOptionType): readonly RecipeOptionValue[] => {
+  switch (type.kind) {
+    case "boolean":
+      return [true, false];
+    case "enum":
+      return type.values;
+    case "optional":
+      return choices(type.inner);
+    default:
+      return [];
+  }
+};
+
+const isNginx = (type: unknown): boolean => typeof type === "string" && /^nginx(?::|$)/u.test(type);
+
+/** Each option value that turns on a variant with an nginx service, by the service it fronts. */
+const optionalFrontends = (
+  recipe: V4Wire,
+  fragments: readonly V4Wire[],
+  recipeOptions: Lando3TranslatorPorts["recipeOptions"],
+): ReadonlyMap<string, FrontendOption> => {
+  const found = new Map<string, FrontendOption>();
+  const recipeId = typeof recipe.id === "string" ? recipe.id : "";
+  const current = mapping(recipe.options);
+  const variants = fragments.flatMap(({ variants }) =>
+    Array.isArray(variants) ? variants.filter(isPlainRecord) : [],
+  );
+  for (const [option, type] of Object.entries(recipeOptions.get(recipeId)?.optionTypes ?? {}))
+    for (const value of choices(type)) {
+      const options = { ...current, [option]: value };
+      for (const { when, config } of variants) {
+        if (recipeValue(when, current) !== false || recipeValue(when, options) !== true) continue;
+        for (const service of Object.values(mapping(mapping(config).services))) {
+          const { type: serviceType, backend } = mapping(service);
+          if (
+            typeof backend === "string" &&
+            isNginx(recipeValue(serviceType, options)) &&
+            !found.has(backend)
+          )
+            found.set(backend, { recipeId, option, value: String(value) });
+        }
+      }
+    }
+  return found;
+};
+
 export const recipePrefixFacts = (
   layer: LandofileLayer,
   established: readonly EstablishedLayer[],
   lowered: LoweredRecipes,
+  recipeOptions: Lando3TranslatorPorts["recipeOptions"],
 ): RecipePrefixFacts => {
   const rank = landofileLayerRank(layer);
   const recipe = lowered.prefixes.findLast(({ targetLayer }) => landofileLayerRank(targetLayer) <= rank);
@@ -147,9 +203,8 @@ export const recipePrefixFacts = (
     const service = services.get(name);
     if (
       !(establishedServices.has(name) || recipeServices.has(name)) ||
-      typeof service?.type !== "string" ||
-      service.type.split(":")[0] !== "nginx" ||
-      typeof service.backend !== "string"
+      !isNginx(service?.type) ||
+      typeof service?.backend !== "string"
     )
       continue;
     nginxFrontends.set(service.backend, [...(nginxFrontends.get(service.backend) ?? []), name]);
@@ -160,6 +215,11 @@ export const recipePrefixFacts = (
     runnableTasks,
     taskFields,
     nginxFrontends,
+    frontendOptions: optionalFrontends(
+      mapping(effective.recipe),
+      layers.map(({ fragment }) => fragment),
+      recipeOptions,
+    ),
     establishedServices,
     recipeServices,
     hasRecipe: establishedRecipe(effective) !== undefined,

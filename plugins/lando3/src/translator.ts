@@ -164,7 +164,8 @@ export const makeLando3ConfigTranslator = (ports: Lando3TranslatorPorts): Config
       const lowered = yield* lowerRecipeViews(ports, folded, established);
       const facts = new Map(
         folded.map(
-          ({ targetLayer }) => [targetLayer, recipePrefixFacts(targetLayer, established, lowered)] as const,
+          ({ targetLayer }) =>
+            [targetLayer, recipePrefixFacts(targetLayer, established, lowered, ports.recipeOptions)] as const,
         ),
       );
       const authored = lowerServiceViews(folded, ports.serviceFacts, (layer) => facts.get(layer));

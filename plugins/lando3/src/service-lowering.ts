@@ -134,7 +134,7 @@ export const lowerServiceViews = (
         .slice(index)
         .map(({ targetLayer }) => factsAt(targetLayer))
         .find((facts) => facts?.hasRecipe === true) ?? inherited;
-    const companions = nginxCompanions(doc, recipe, report);
+    const { companions, missing } = nginxCompanions(doc, recipe, report);
     const tooling = lowerTooling(doc.tooling, reporting, recipe?.runnableTasks);
     const tasks = Object.fromEntries(
       Object.entries(renameTasks(tooling.tooling, companions)).map(([name, task]) => [
@@ -172,7 +172,7 @@ export const lowerServiceViews = (
       ([left], [right]) => Number(companions.has(left)) - Number(companions.has(right)),
     );
     for (const [serviceName, entry] of authoredServices) {
-      if (entry === false || entry === null || entry === undefined) continue;
+      if (entry === false || entry === null || entry === undefined || missing.has(serviceName)) continue;
       const companion = companions.get(serviceName);
       const service =
         companion !== undefined && hasPlainObjectPrototype(entry) && !isLegacyTagged(entry)

@@ -9,10 +9,17 @@
 import type { Lando3Path } from "./contract.ts";
 import { type V4Wire, hasPlainObjectPrototype, mapping } from "./lowering-contract.ts";
 import type { Report } from "./lowering-report.ts";
+import { legacyConfigKey } from "./recipe-options.ts";
 import type { RecipePrefixFacts } from "./recipe-prefix-facts.ts";
 
 /** Legacy companion name to the Lando 4 nginx service that replaces it. */
 export type NginxCompanions = ReadonlyMap<string, string>;
+
+export interface CompanionDecisions {
+  readonly companions: NginxCompanions;
+  /** Companions with settings but no nginx service to apply them to, already reported. */
+  readonly missing: ReadonlySet<string>;
+}
 
 const COMPANION = /^(.+)_nginx$/u;
 
@@ -71,14 +78,17 @@ const serviceUses = (doc: V4Wire): readonly ServiceUse[] => {
 };
 
 const definesItself = (service: V4Wire): boolean => service.type !== undefined || service.api === 4;
+const hasOwnImage = (service: V4Wire): boolean =>
+  mapping(service.overrides).image !== undefined || mapping(service.overrides).build !== undefined;
 
 /** Decide each companion once for a file prefix, from the PHP service's own `via` or its known frontends. */
 export const nginxCompanions = (
   doc: V4Wire,
   facts: RecipePrefixFacts | undefined,
   report: Report,
-): NginxCompanions => {
+): CompanionDecisions => {
   const services = mapping(doc.services);
+  const missing = new Set<string>();
   const companions = new Map<string, string>();
   const decided = new Set<string>();
   for (const { name: legacy, path } of serviceUses(doc)) {
@@ -96,13 +106,18 @@ export const nginxCompanions = (
     const [frontend, ...others] = via === undefined ? (facts?.nginxFrontends.get(base) ?? []) : [];
     if (frontend === undefined) {
       const known = hasPlainObjectPrototype(services[base]) || facts?.services.has(base) === true;
-      if (known && !hasPlainObjectPrototype(services[legacy]))
-        report(
-          "unsupported",
-          path,
-          `No nginx service fronts ${base} in the converted app, so ${legacy} does not exist.`,
-          `Use ${base} instead of ${legacy}, or define a service named ${legacy} with its own type, then convert again.`,
-        );
+      if (!known || facts?.services.has(legacy) === true || hasOwnImage(own)) continue;
+      const optional = via === undefined ? facts?.frontendOptions.get(base) : undefined;
+      const instead = `use ${base} instead of ${legacy}, or define a service named ${legacy} with its own type, then convert again.`;
+      report(
+        "unsupported",
+        path,
+        `No nginx service fronts ${base} in the converted app, so ${legacy} does not exist.`,
+        optional === undefined
+          ? `${instead.charAt(0).toUpperCase()}${instead.slice(1)}`
+          : `The ${optional.recipeId} recipe adds one when its ${optional.option} option is ${optional.value}: set ${legacyConfigKey(optional.recipeId, optional.option)}: ${optional.value} under config here. Otherwise ${instead}`,
+      );
+      missing.add(legacy);
       continue;
     }
     if (others.length > 0) {
@@ -125,7 +140,7 @@ export const nginxCompanions = (
     }
     companions.set(legacy, frontend);
   }
-  return companions;
+  return { companions, missing };
 };
 
 /** Lando 3 read only `overrides` from a companion's own entry. */

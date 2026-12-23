@@ -1340,3 +1340,42 @@ test("a full conversion that meets a Lando 4 recipe file names the files left to
     cause: { reason: "non-string" },
   });
 });
+
+test.each([
+  { recipe: "backdrop", option: undefined },
+  { recipe: "drupal11", option: "webserver option is nginx: set via: nginx under config" },
+])("companion settings without an nginx service get one $recipe answer", async ({ recipe, option }) => {
+  const overrides = "services: {appserver_nginx: {overrides: {ports: ['8080:80']}}}\n";
+  const routed = `${overrides}proxy: {appserver_nginx: [mine.lndo.site]}\n`;
+  const lower = (await convertRecipe(recipe)).outputs[0]?.fragment;
+  for (const { diagnostics } of [
+    await convertRecipe(recipe, routed),
+    await convertOverlay(routed, [{ layerId: "canonical", fragment: lower }]),
+  ]) {
+    const unsupported = diagnostics.filter(({ kind }) => kind === "unsupported");
+    expect(unsupported).toEqual([
+      expect.objectContaining({
+        keyPath: ["services", "appserver_nginx"],
+        message: "No nginx service fronts appserver in the converted app, so appserver_nginx does not exist.",
+      }),
+    ]);
+    if (option === undefined) expect(unsupported[0]?.remediation).not.toContain("option");
+    else expect(unsupported[0]?.remediation).toContain(option);
+  }
+});
+
+test("an established service that keeps a companion's old name can still be customized", async () => {
+  const { diagnostics, outputs } = await convertOverlay(
+    "services: {appserver_nginx: {overrides: {environment: {FOO: bar}}}}\nproxy: {appserver_nginx: [mine.lndo.site]}\n",
+    [
+      {
+        layerId: "canonical",
+        fragment: {
+          services: { appserver: { type: "php:8.4" }, appserver_nginx: { type: "nginx" } },
+        },
+      },
+    ],
+  );
+  expect(diagnostics.filter(({ kind }) => kind === "unsupported")).toEqual([]);
+  expect(outputs[0]?.fragment).toHaveProperty("services.appserver_nginx.environment", { FOO: "bar" });
+});
