@@ -14,6 +14,7 @@ import {
   type LoweringPatch,
   type ServiceLoweringContext,
   hasPlainObjectPrototype,
+  isInheritedServiceOverlay,
 } from "./lowering-contract.ts";
 import { type Report, lowerText } from "./lowering-report.ts";
 import {
@@ -206,6 +207,7 @@ export const withHomeIntent = (
 ): LoweringPatch => {
   const patch = lowered.patch;
   if (lowered.blocked === true || Object.hasOwn(patch, "home")) return lowered;
+  if (isInheritedServiceOverlay(service, ctx) && service.home === undefined) return lowered;
   if (service.home !== undefined && service.home !== true) return lowered;
   if (service.api !== 4 && service.type === "compose") return lowered;
   if (service.api === 4 && service.type === "l337") return lowered;

@@ -13,6 +13,7 @@ import type { EstablishedLayer, LoweredRecipes } from "./recipe-lowering.ts";
 export interface RecipePrefixFacts {
   readonly services: ReadonlyMap<string, V4Wire>;
   readonly tools: ReadonlySet<string>;
+  readonly nginxFrontends: ReadonlyMap<string, readonly string[]>;
   readonly hasEstablishedLayers: boolean;
   readonly hasRecipe: boolean;
   readonly primary: string | undefined;
@@ -43,11 +44,11 @@ export const recipePrefixFacts = (
     if (knownRank <= recipeRank) below.push(known.fragment);
     else if (knownRank <= rank) above.push(known.fragment);
   }
-  // Recover the live overlay so authored values in higher roots still win over lower variants.
+  // Replay the recipe delta above the established layers, after their individual variants.
   const layers =
     recipe === undefined
       ? above
-      : below.some(({ variants }) => Array.isArray(variants))
+      : below.length > 0
         ? [...below, fragmentDelta(mergeLandofiles(below), recipe.fragment), ...above]
         : [recipe.fragment, ...above];
   const options = mapping(mapping(mergeLandofiles(layers).recipe).options);
@@ -81,9 +82,21 @@ export const recipePrefixFacts = (
     }
     for (const name of Object.keys(mapping(view.tooling))) tools.add(name);
   }
+  const nginxFrontends = new Map<string, readonly string[]>();
+  for (const name of Object.keys(mapping(effective.services))) {
+    const service = services.get(name);
+    if (
+      typeof service?.type !== "string" ||
+      service.type.split(":")[0] !== "nginx" ||
+      typeof service.backend !== "string"
+    )
+      continue;
+    nginxFrontends.set(service.backend, [...(nginxFrontends.get(service.backend) ?? []), name]);
+  }
   return {
     services,
     tools,
+    nginxFrontends,
     hasEstablishedLayers: below.length > 0 || above.length > 0,
     hasRecipe: establishedRecipe(effective) !== undefined,
     primary: typeof effective.primary === "string" ? effective.primary : undefined,

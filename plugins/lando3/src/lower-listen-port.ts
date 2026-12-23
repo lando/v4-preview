@@ -69,7 +69,7 @@ export const lowerPortforward = (
   const published =
     numericPort(service.port) ??
     (listener.authored?.kind === "literal" ? listener.authored.port : undefined) ??
-    (ctx.inheritedPort === undefined ? listener.catalogPort : numericPort(ctx.inheritedPort));
+    (ctx.inherited?.port === undefined ? listener.catalogPort : numericPort(ctx.inherited.port));
   const hostPort = numericPort(requested);
   if (published === undefined || (requested !== true && hostPort === undefined)) {
     return {

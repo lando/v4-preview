@@ -7,6 +7,7 @@ import {
   type LoweringPatch,
   type ServiceLoweringContext,
   hasPlainObjectPrototype,
+  isInheritedServiceOverlay,
   mergePatches,
 } from "./lowering-contract.ts";
 import { missingImage, needsReviewServiceKey } from "./service-diagnostics.ts";
@@ -21,7 +22,8 @@ export const lowerCatalogService = (
   switch (resolution._tag) {
     case "resolved":
     case "unsupported-version": {
-      const unavailable = resolution._tag === "unsupported-version" && service.type === undefined;
+      const unavailable =
+        resolution._tag === "unsupported-version" && isInheritedServiceOverlay(service, ctx);
       const versionDependent = unavailable
         ? [
             ...(resolution.id === "mysql" && typeof service.authentication === "string"
@@ -42,7 +44,7 @@ export const lowerCatalogService = (
       const diagnostics = versionDependent.map((key) =>
         cursor.dropTree(
           [key],
-          `Cannot translate ${key} for the unavailable inherited ${ctx.inheritedType} version.`,
+          `Cannot translate ${key} for the unavailable inherited ${resolution.id}:${resolution.version} version.`,
           "Configure this setting for the actual service version, or choose a supported service version and retry.",
         ),
       );
@@ -61,6 +63,7 @@ export const lowerCatalogService = (
       );
     }
     case "unknown-type": {
+      if (isInheritedServiceOverlay(service, ctx)) return mergePatches(common, ...shared);
       const diagnostics = common.diagnostics.filter(
         ({ keyPath }) => !(keyPath.length === ctx.keyPath.length + 1 && keyPath.at(-1) === "type"),
       );

@@ -25,9 +25,29 @@ export const recipeFailure = (
     cause: new Lando3UnsupportedRecipeError({ ...details, sourceLayer: view.layer }),
   });
 
-export const staticRecipeView = (recipe: RecipeView) =>
-  Effect.fromResult(selectRecipeVariants(recipe.fragment, recipe.provenance.options)).pipe(
-    Effect.map((fragment) => ({ ...recipe, fragment })),
+export const recipeVariantCondition = (entry: unknown): string | undefined =>
+  isPlainRecord(entry) && typeof entry.when === "string" ? entry.when : undefined;
+
+export const recipeViewWithLiveVariants = (
+  recipe: RecipeView,
+  liveConditions: ReadonlySet<string>,
+): Effect.Effect<RecipeView, ConfigTranslateError> => {
+  const { variants } = recipe.fragment;
+  const live: unknown[] = [];
+  const selected: unknown[] = [];
+  const partitioned = Array.isArray(variants) && liveConditions.size > 0;
+  if (partitioned) {
+    for (const entry of variants) {
+      const when = recipeVariantCondition(entry);
+      (when !== undefined && liveConditions.has(when) ? live : selected).push(entry);
+    }
+  }
+  const input = partitioned ? { ...recipe.fragment, variants: selected } : recipe.fragment;
+  return Effect.fromResult(selectRecipeVariants(input, recipe.provenance.options)).pipe(
+    Effect.map((fragment) => ({
+      ...recipe,
+      fragment: live.length === 0 ? fragment : { ...fragment, variants: live },
+    })),
     mapFailures(
       (message) =>
         new ConfigTranslateError({
@@ -37,6 +57,7 @@ export const staticRecipeView = (recipe: RecipeView) =>
         }),
     ),
   );
+};
 
 export const recipeGeneration = (ports: Lando3TranslatorPorts) => {
   const memo = new Map<string, RecipeView>();

@@ -26,6 +26,7 @@ import {
   type LoweringPatch,
   type ServiceLoweringContext,
   hasPlainObjectPrototype,
+  isInheritedServiceOverlay,
 } from "./lowering-contract.ts";
 import {
   droppedMoreHttpPorts,
@@ -46,9 +47,10 @@ export const lowerCatalogCommon = (
   const cursor = serviceCursor(service, ctx);
   const claimedContext = { ...ctx, cursor };
   cursor.take(["type"]);
-  const inheritedType = service.type === undefined ? ctx.inheritedType : undefined;
+  const overlay = isInheritedServiceOverlay(service, ctx);
+  const inheritedType = overlay && typeof ctx.inherited?.type === "string" ? ctx.inherited.type : undefined;
   const resolution = resolveCatalogType(
-    typeof service.type === "string" ? service.type : service.type === undefined ? (inheritedType ?? "") : "",
+    typeof service.type === "string" ? service.type : (inheritedType ?? ""),
     ctx.serviceFacts,
     inheritedType === undefined ? "legacy" : "established",
   );
@@ -77,7 +79,7 @@ export const lowerCatalogCommon = (
   switch (resolution._tag) {
     case "resolved":
       if (service.type !== undefined) patch.type = resolution.v4Type;
-      if (resolution.renamedFrom !== undefined) {
+      if (!overlay && resolution.renamedFrom !== undefined) {
         rewrite(["type"], `Renamed ${resolution.renamedFrom} to ${resolution.id}.`);
       }
       break;
@@ -85,15 +87,17 @@ export const lowerCatalogCommon = (
       blocked = inheritedType === undefined;
       break;
     case "unknown-type":
-      blocked = true;
-      diagnostics.push(
-        unsupportedServiceKey({
-          ctx,
-          relative: ["type"],
-          message: `Service type ${resolution.id} is not in the Lando 4 catalog.`,
-          remediation: "Choose a supported service type or provide an explicit overrides.image.",
-        }),
-      );
+      if (!overlay) {
+        blocked = true;
+        diagnostics.push(
+          unsupportedServiceKey({
+            ctx,
+            relative: ["type"],
+            message: `Service type ${resolution.id} is not in the Lando 4 catalog.`,
+            remediation: "Choose a supported service type or provide an explicit overrides.image.",
+          }),
+        );
+      }
       break;
     default:
       return resolution satisfies never;

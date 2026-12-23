@@ -12,8 +12,8 @@ export type MountFilterLocation = {
 export interface ServiceLoweringContext {
   readonly serviceFacts: Lando3TranslatorPorts["serviceFacts"];
   readonly serviceName: string;
-  readonly inheritedType?: string;
-  readonly inheritedPort?: number | string;
+  readonly inherited?: V4Wire;
+  readonly inheritedNginxFrontend?: string;
   readonly appSlug?: string;
   readonly cursor?: ClaimCursor;
   readonly keyPath: Lando3Path;
@@ -26,6 +26,9 @@ export interface ServiceLoweringContext {
     readonly includeLocations?: readonly MountFilterLocation[];
   };
 }
+
+export const isInheritedServiceOverlay = (service: V4Wire, ctx: ServiceLoweringContext): boolean =>
+  service.type === undefined && ctx.inherited !== undefined;
 
 export interface LoweringPatch {
   readonly claims?: readonly Lando3Path[];

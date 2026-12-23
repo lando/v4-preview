@@ -1,5 +1,5 @@
 import { ConfigTranslateError } from "@lando/sdk/errors";
-import { isPlainRecord, landofileLayerRank, mergeLandofiles } from "@lando/sdk/landofile";
+import { landofileLayerRank, mergeLandofiles } from "@lando/sdk/landofile";
 import type { ConfigTranslateDiagnostic, ConfigTranslateSourceId, LandofileLayer } from "@lando/sdk/schema";
 import { Effect } from "effect";
 import { withRecipeServiceComposer, withoutComposerTooling } from "./composer-version.ts";
@@ -9,7 +9,12 @@ import { type LegacyPrefixView, requiredOptionViews } from "./effective-views.ts
 import { establishedRecipe, reconcileEstablishedRecipe } from "./established-recipe.ts";
 import { record, sorted } from "./layer-delta-values.ts";
 import { occurrencesAt } from "./legacy-merge.ts";
-import { recipeFailure, recipeGeneration, staticRecipeView } from "./recipe-generation.ts";
+import {
+  recipeFailure,
+  recipeGeneration,
+  recipeVariantCondition,
+  recipeViewWithLiveVariants,
+} from "./recipe-generation.ts";
 import { classifyRecipe, mapConfigOptions, replayableOptions } from "./recipe-options.ts";
 import { spanOf } from "./service-diagnostics.ts";
 
@@ -32,9 +37,7 @@ export interface EstablishedLayer {
 
 const variantConditions = (variants: unknown): readonly string[] =>
   Array.isArray(variants)
-    ? variants.flatMap((entry: unknown) =>
-        isPlainRecord(entry) && typeof entry.when === "string" ? [entry.when] : [],
-      )
+    ? variants.map(recipeVariantCondition).filter((condition) => condition !== undefined)
     : [];
 
 export const lowerRecipeViews = Effect.fnUntraced(function* (
@@ -48,7 +51,8 @@ export const lowerRecipeViews = Effect.fnUntraced(function* (
   for (const view of established.length === 0 ? requiredOptionViews(folded) : folded) {
     const rank = landofileLayerRank(view.targetLayer);
     const layers = established.filter(({ layer }) => landofileLayerRank(layer) <= rank);
-    const current = establishedRecipe(mergeLandofiles(layers.map(({ fragment }) => fragment)));
+    const establishedPrefix = mergeLandofiles(layers.map(({ fragment }) => fragment));
+    const current = establishedRecipe(establishedPrefix);
     let classification = classifyRecipe(view.recipe);
     const serviceComposer = occurrencesAt(view.merged, ["services", "appserver", "composer_version"]).at(-1);
     if (
@@ -94,15 +98,18 @@ export const lowerRecipeViews = Effect.fnUntraced(function* (
       current === undefined || oldOptions === undefined || !ports.decomposers.has(current.provenance.id)
         ? undefined
         : { recipeId: current.provenance.id, options: oldOptions };
-    const authored = layers.flatMap(({ fragment }) => variantConditions(fragment.variants));
-    const generatedConditions =
-      oldInput === undefined || authored.length === 0
-        ? []
-        : variantConditions((yield* generation.generate(oldInput, view)).fragment.variants);
-    // A converted app has none of the recipe's own variants, though its author may reuse one condition.
-    const live =
-      generatedConditions.length > 0 && generatedConditions.every((when) => authored.includes(when));
-    if (live && current !== undefined && recipeId !== current.provenance.id) {
+    const authoredConditions = new Set(
+      layers.flatMap(({ fragment }) => variantConditions(fragment.variants)),
+    );
+    if (
+      current !== undefined &&
+      recipeId !== current.provenance.id &&
+      oldInput !== undefined &&
+      authoredConditions.size > 0 &&
+      variantConditions((yield* generation.generate(oldInput, view)).fragment.variants).some((when) =>
+        authoredConditions.has(when),
+      )
+    ) {
       const span = spanOf(occurrence);
       const location = `${occurrence.sourceId}${span.span === undefined ? "" : `:${span.span.start.line}`}`;
       const message = `${location}: This file can't switch the app from the ${current.provenance.id} recipe to ${recipeId}.`;
@@ -179,11 +186,12 @@ export const lowerRecipeViews = Effect.fnUntraced(function* (
         ? undefined
         : priorGenerated === undefined
           ? { provenance: current.provenance, fragment: {} }
-          : live
-            ? priorGenerated
-            : yield* staticRecipeView(priorGenerated);
+          : yield* recipeViewWithLiveVariants(priorGenerated, authoredConditions);
     const generated = yield* generation.generate({ recipeId, options: mapped.options }, view);
-    const recipe = live ? generated : yield* staticRecipeView(generated);
+    const recipe = yield* recipeViewWithLiveVariants(
+      generated,
+      current?.provenance.id === recipeId ? authoredConditions : new Set(),
+    );
     const composer =
       mapped.composer === undefined
         ? undefined
@@ -212,10 +220,13 @@ export const lowerRecipeViews = Effect.fnUntraced(function* (
             composerFacts,
           });
     if (rebased !== undefined) diagnostics.push(...rebased.diagnostics);
+    const newRecipe = { ...after.fragment, recipe: after.provenance };
     prefixes.push({
       targetLayer: view.targetLayer,
       sourceIds: view.sourceIds,
-      fragment: rebased?.fragment ?? record(sorted({ ...after.fragment, recipe: after.provenance })),
+      fragment:
+        rebased?.fragment ??
+        record(sorted(layers.length === 0 ? newRecipe : mergeLandofiles([establishedPrefix, newRecipe]))),
     });
     diagnostics.push(generatedRecipe({ recipeId, occurrence }));
   }

@@ -245,7 +245,6 @@ test.each([
   ["config: {via: nginx}\n", personalCondition, { services: { edge: { type: "nginx" } } }],
   ["config: {via: nginx}\n", "{{ recipe.testing }}", { services: { edge: { type: "nginx" } } }],
   ["recipe: wordpress\n", personalCondition, { recipe: { id: "wordpress" } }],
-  ["recipe: wordpress\n", "{{ recipe.testing }}", { recipe: { id: "wordpress" } }],
 ] as const)(
   "static Drupal converts %j the same beside the user's own variant for %s",
   async (overlay, when, expected) => {
@@ -263,6 +262,149 @@ test.each([
     expect(customized.outputs[0]?.fragment).toEqual(baseline.outputs[0]?.fragment);
   },
 );
+
+test("refuses to switch recipes when a personal variant reuses a generated condition", async () => {
+  const fragment = (await convertRecipe("drupal")).outputs[0]?.fragment;
+  if (!isPlainRecord(fragment)) throw new Error("Expected a converted Drupal fragment.");
+  await expect(
+    convertOverlay("recipe: wordpress\n", [
+      {
+        layerId: "canonical",
+        fragment: {
+          ...fragment,
+          variants: [{ when: "{{ recipe.testing }}", config: { tooling: { personal: { cmd: "echo ok" } } } }],
+        },
+      },
+    ]),
+  ).rejects.toMatchObject({
+    _tag: "ConfigTranslateError",
+    diagnostics: [expect.objectContaining({ sourceId: "app:.lando.local.yml", keyPath: ["recipe"] })],
+  });
+});
+
+test("changes only the webserver option when an init app no longer has its cron variant", async () => {
+  const native = await initDrupal("variant-missing-cron");
+  if (!isPlainRecord(native) || !Array.isArray(native.variants)) throw new Error("Expected init variants.");
+  const variants = native.variants.filter(
+    (entry: unknown) => !isPlainRecord(entry) || entry.when !== "{{ recipe.cron }}",
+  );
+  expect(variants).toHaveLength(native.variants.length - 1);
+  const result = await convertOverlay("config: {via: nginx}\n", [
+    { layerId: "canonical", fragment: initFragment({ ...native, variants }) },
+  ]);
+  expect(result.outputs[0]?.fragment).toEqual({ recipe: { options: { webserver: "nginx" } } });
+});
+
+test.each([
+  {
+    when: '{{ and(recipe.testing, eq(env.X, "1")) }}',
+    config: { tooling: { personal: { cmd: "echo ok" } } },
+  },
+  { when: personalCondition, config: { tooling: { personal: { cmd: "echo {{ recipe.testing }}" } } } },
+])("keeps a switched recipe's old option when only a personal variant reads it: $when", async (variant) => {
+  const fragment = (await convertRecipe("drupal")).outputs[0]?.fragment;
+  if (!isPlainRecord(fragment)) throw new Error("Expected a converted Drupal fragment.");
+  expect(fragment).toHaveProperty("recipe.options.testing", false);
+  const result = await convertOverlay("recipe: wordpress\n", [
+    { layerId: "canonical", fragment: { ...fragment, variants: [variant] } },
+  ]);
+  expect(result.outputs[0]?.fragment).toHaveProperty("recipe.id", "wordpress");
+  expect(result.outputs[0]?.fragment).not.toHaveProperty("recipe.options.testing");
+  expect(result.diagnostics).toContainEqual(
+    expect.objectContaining({
+      kind: "needs-review",
+      keyPath: ["recipe"],
+      message: expect.stringMatching(/recipe\.options\.testing.*variants\.0\./),
+    }),
+  );
+});
+
+test("an overlay lowers only authored settings on inherited services", async () => {
+  const result = await convertOverlay(
+    `services:
+  cache: {mem: 256}
+  varnish: {environment: {MODE: dev}}
+  tomcat: {environment: {MODE: dev}}
+  php: {environment: {MODE: dev}}
+  database: {portforward: 3308}
+`,
+    [
+      {
+        layerId: "canonical",
+        fragment: {
+          services: {
+            cache: { type: "memcached", port: 11212 },
+            varnish: { type: "varnish", backend: "php" },
+            tomcat: { type: "tomcat", webroot: "custom/ROOT" },
+            php: { type: "php:8.4", via: "apache" },
+            database: { type: "mariadb", home: false },
+          },
+        },
+      },
+    ],
+  );
+  expect(result.outputs[0]?.fragment).toEqual({
+    services: {
+      cache: { command: ["memcached", "-p", "11212", "-m", "256"] },
+      varnish: { environment: { MODE: "dev" } },
+      tomcat: { environment: { MODE: "dev" } },
+      php: { environment: { MODE: "dev" } },
+      database: { ports: ["3308:3306"] },
+    },
+  });
+  expect(result.diagnostics.map(({ keyPath }) => keyPath)).toEqual([
+    ["services", "cache", "mem"],
+    ["services", "database", "portforward"],
+  ]);
+  expect(result.expectations).toEqual([]);
+});
+
+test("targets the existing nginx frontend when an inherited PHP service gets a new vhosts file", async () => {
+  const result = await convertOverlay("services: {web: {config: {vhosts: ./vhosts.conf}}}\n", [
+    {
+      layerId: "canonical",
+      fragment: {
+        services: {
+          web: { type: "php:8.4", via: "fpm" },
+          frontend: { type: "nginx", backend: "web", webroot: "public" },
+        },
+      },
+    },
+  ]);
+  expect(result.outputs[0]?.fragment).toEqual({
+    services: {
+      frontend: {
+        mounts: [
+          { type: "bind", source: "./vhosts.conf", target: "/etc/nginx/conf.d/default.conf", readOnly: true },
+        ],
+      },
+    },
+  });
+});
+
+test("keeps an established non-recipe service and its HTTP endpoint when adding a recipe", async () => {
+  const result = await convertOverlay(
+    "recipe: drupal\nservices: {docs: {environment: {MODE: dev}}}\nproxy: {docs: [docs.lndo.site]}\n",
+    [
+      {
+        layerId: "canonical",
+        fragment: {
+          primary: "docs",
+          services: {
+            docs: {
+              type: "compose",
+              image: "nginx:alpine",
+              endpoints: [{ kind: "internal", protocol: "http", port: 8088 }],
+            },
+          },
+        },
+      },
+    ],
+  );
+  const local = result.outputs[0]?.fragment;
+  expect(local).toHaveProperty("services.docs", { environment: { MODE: "dev" } });
+  expect(local).toHaveProperty("proxy.docs", [{ hostname: "docs.lndo.site", scheme: "both" }]);
+});
 
 test.each([
   { recipe: true, primary: "database", expected: "appserver" },

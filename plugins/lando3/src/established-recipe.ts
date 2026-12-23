@@ -96,7 +96,7 @@ const guardDelta = (input: {
 const recipeReaders = (fragment: V4Wire, options: ReadonlySet<string>, shadowedBy?: V4Wire) => {
   const readers = new Map<string, Map<string, string>>();
   const visit = (value: unknown, path: Path): void => {
-    if (path[0] === "variants") return;
+    if (shadowedBy !== undefined && path[0] === "variants") return;
     if (typeof value === "string" && containsExpressionOpener(value) && value !== at(shadowedBy, path)) {
       const parsed = parseLandofileValueEither(value, { filePath: "recipe conversion" });
       if (parsed._tag === "Failure") return;

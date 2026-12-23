@@ -117,13 +117,14 @@ export const lowerServiceViews = (
       const inheritedService = inherited?.hasEstablishedLayers
         ? inherited.services.get(serviceName)
         : undefined;
-      const inheritedType = inheritedService?.type;
-      const inheritedPort = inheritedService?.port;
+      const frontends =
+        inheritedService?.via === "fpm" ? inherited?.nginxFrontends.get(serviceName) : undefined;
+      const frontend = frontends?.length === 1 ? frontends[0] : undefined;
       const location: ServiceLoweringContext = {
         serviceFacts,
         serviceName,
-        ...(typeof inheritedType === "string" ? { inheritedType } : {}),
-        ...(typeof inheritedPort === "number" || typeof inheritedPort === "string" ? { inheritedPort } : {}),
+        ...(inheritedService === undefined ? {} : { inherited: inheritedService }),
+        ...(frontend === undefined ? {} : { inheritedNginxFrontend: frontend }),
         appSlug,
         keyPath: ["services", serviceName],
         fallbackSourceId,

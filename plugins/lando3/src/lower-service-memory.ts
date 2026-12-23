@@ -1,5 +1,6 @@
 import type { ConfigTranslateDiagnostic } from "@lando/sdk/schema";
 import { serviceCursor } from "./claims.ts";
+import { numericPort } from "./lower-listen-port.ts";
 import {
   type LoweringPatch,
   type ServiceLoweringContext,
@@ -38,8 +39,12 @@ export const lowerServiceMemory = (
       const mem = service.mem;
       const valid =
         (typeof mem === "number" && Number.isFinite(mem)) || (typeof mem === "string" && /^\d+$/u.test(mem));
-      if (valid && !Object.hasOwn(service, "command")) {
-        patch.command = ["memcached", "-p", String(lowered.patch.port ?? 11211), "-m", String(mem)];
+      const command = service.command ?? ctx.inherited?.command;
+      const port =
+        numericPort(lowered.patch.port) ??
+        (ctx.inherited?.port === undefined ? 11211 : numericPort(ctx.inherited.port));
+      if (valid && command === undefined && port !== undefined) {
+        patch.command = ["memcached", "-p", String(port), "-m", String(mem)];
         diagnostics.push(
           rewrittenServiceKey({
             ctx,
@@ -53,12 +58,15 @@ export const lowerServiceMemory = (
           droppedServiceKey({
             ctx,
             relative,
-            message: valid
-              ? "The authored command takes precedence over mem."
-              : "mem requires a number or digit-string.",
-            remediation: valid
-              ? `Keep the authored command and add -m ${mem} to command.`
-              : "Set a numeric memory size in MiB with -m in command.",
+            message: !valid
+              ? "mem requires a number or digit-string."
+              : command !== undefined
+                ? "The authored command takes precedence over mem."
+                : "Conversion cannot determine the inherited Memcached port.",
+            remediation:
+              valid && command !== undefined
+                ? `Keep the authored command and add -m ${mem} to command.`
+                : "Set a numeric memory size in MiB with -m in command.",
           }),
         );
       }
