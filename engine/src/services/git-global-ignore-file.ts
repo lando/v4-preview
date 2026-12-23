@@ -596,7 +596,7 @@ export const readExcludesFile = Effect.fnUntraced(function* (target: Target, use
     // recursive mkdir finds the directory present and creates nothing itself.
     const written = yield* writeFileAtomicScoped(target.file, content, {
       createOnly: original.mode === undefined,
-      mode: original.mode ?? (process.platform === "win32" ? 0o644 : 0o600),
+      ...(original.mode === undefined && process.platform !== "win32" ? { mode: 0o600 } : {}),
       beforeCommit: async () => {
         const current = await snapshot(target);
         if (current.mode !== original.mode || current.content !== original.content)

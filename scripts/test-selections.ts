@@ -94,7 +94,10 @@ const helperJobs = [
 export const TEST_SELECTIONS = [
   {
     id: "windows-private-file-access",
-    paths: ["state-store/test/state-store/private-file-access.test.ts"],
+    paths: [
+      "state-store/test/state-store/private-file-access.test.ts",
+      "state-store/test/state-store/replaced-access.test.ts",
+    ],
     jobs: [{ workflow: "ci.yml", job: "static-checks-platform" }],
   },
   {

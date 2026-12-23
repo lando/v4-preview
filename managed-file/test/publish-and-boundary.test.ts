@@ -1,5 +1,18 @@
-import { expect, test } from "bun:test";
-import { link, lstat, mkdir, readFile, readdir, symlink, writeFile } from "node:fs/promises";
+import { expect, spyOn, test } from "bun:test";
+import {
+  chmod,
+  chown,
+  link,
+  lstat,
+  mkdir,
+  open,
+  readFile,
+  readdir,
+  rename,
+  stat,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { join } from "node:path";
 import { sha256Hex } from "@lando/sdk/digest";
 import { AbsolutePath, PortablePath } from "@lando/sdk/schema";
@@ -36,6 +49,82 @@ test("publishSingleFile updates one file with a verified backup and leaves no jo
   expect(await readFile(join(appRoot, result.backup ?? ""), "utf8")).toBe(before);
   expect(await Effect.runPromise(boundary.pending(appRoot))).toBeNull();
 });
+
+const otherGroup = process.getgroups?.().find((gid) => gid !== process.getgid?.());
+
+test.skipIf(otherGroup === undefined).each(["single file", "batch"] as const)(
+  "%s publication keeps the replaced file's group and mode",
+  async (route) => {
+    const { appRoot, dataRoot, batches } = await fixture();
+    const target = join(appRoot, ".lando.yml");
+    await writeFile(target, "name: v1\n");
+    await chown(target, process.getuid?.() ?? 0, otherGroup ?? 0);
+    await chmod(target, 0o660);
+    const write = { path: ".lando.yml", content: "name: v2\n" };
+    if (route === "batch") await scoped(batches.run({ appRoot, operations: [{ kind: "write", ...write }] }));
+    else
+      await Effect.runPromise(
+        publishSingleFile({
+          appRoot,
+          ...write,
+          expectedBefore: { present: true, digest: sha256Hex("name: v1\n") },
+          journalRoot: () => dataRoot,
+          privateFileAccess: ownerOnlyFileAccess,
+        }),
+      );
+    const info = await stat(target);
+    expect(await readFile(target, "utf8")).toBe("name: v2\n");
+    expect({ gid: info.gid, mode: info.mode & 0o777 }).toEqual({ gid: otherGroup ?? 0, mode: 0o660 });
+  },
+);
+
+test.skipIf(otherGroup === undefined).each([
+  { crash: "before the mode is applied", refused: false, before: 0o640, after: 0o640 },
+  { crash: "before the mode is applied", refused: false, before: 0o660, after: 0o660 },
+  { crash: "before the mode is applied", refused: true, before: 0o660, after: 0o600 },
+  { crash: "before the mode is applied", refused: true, before: 0o664, after: 0o644 },
+  { crash: "after the write", refused: true, before: 0o660, after: 0o600 },
+  { crash: "after the write", refused: true, before: 0o664, after: 0o644 },
+] as const)(
+  "recovery never gives another group the replaced file's access: %o",
+  async ({ crash, refused, before, after }) => {
+    const stop = crash === "after the write" ? "after-mutation" : "committing";
+    const { appRoot, batches } = await fixture((point) =>
+      point === stop ? Effect.fail(new Error("stop")) : Effect.void,
+    );
+    const target = join(appRoot, ".lando.yml");
+    await writeFile(target, "name: v1\n");
+    await chown(target, process.getuid?.() ?? 0, otherGroup ?? 0);
+    await chmod(target, before);
+    const probe = await open(target, "r");
+    const handles: { chown: typeof probe.chown } = Object.getPrototypeOf(probe);
+    await probe.close();
+    const refusal = refused
+      ? spyOn(handles, "chown").mockRejectedValue(Object.assign(new Error("refused"), { code: "EPERM" }))
+      : undefined;
+    try {
+      await failure(
+        batches.run({ appRoot, operations: [{ kind: "write", path: ".lando.yml", content: "name: v2\n" }] }),
+      );
+      if (refusal !== undefined) expect(refusal).toHaveBeenCalled();
+      if (stop === "committing") {
+        const journal = await scoped(batches.readJournal(appRoot));
+        const stageFile = journal?.entries[0]?.stageFile;
+        if (journal === null || stageFile === undefined) throw new Error("Expected a staged entry");
+        await rename(join(journal.stagingDir, stageFile), target);
+      }
+      expect(await scoped(batches.recover(appRoot))).toMatchObject({ action: "recovered" });
+    } finally {
+      refusal?.mockRestore();
+    }
+    const info = await stat(target);
+    expect(await readFile(target, "utf8")).toBe("name: v2\n");
+    expect({ inGroup: info.gid === otherGroup, mode: info.mode & 0o777 }).toEqual({
+      inGroup: !refused,
+      mode: after,
+    });
+  },
+);
 
 test("transaction-only backups protect an interrupted generated-file commit without adding output files", async () => {
   const { appRoot } = await fixture();
@@ -504,7 +593,6 @@ test("recovery skips readConditions for applied-needs-mode targets", async () =>
   if (stageFile === undefined) throw new Error("Expected stageFile");
 
   // Simulate rename succeeded (target has after bytes at stage mode 0o600, stage gone) before chmod(0o644).
-  const { rename } = await import("node:fs/promises");
   await rename(join(journal.stagingDir, stageFile), join(appRoot, ".lando.yml"));
 
   const outcome = await scoped(batches.recover(appRoot));
