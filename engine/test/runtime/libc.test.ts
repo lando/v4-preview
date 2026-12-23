@@ -85,6 +85,8 @@ test.skipIf(process.platform !== "darwin")(
       rmSync(root, { recursive: true, force: true });
     }
   },
+  // Each tmutil call can take more than 10 seconds on a hosted macOS runner.
+  { timeout: 90_000 },
 );
 
 test.skipIf(process.platform === "darwin")("backup exclusion does nothing off macOS", () => {
