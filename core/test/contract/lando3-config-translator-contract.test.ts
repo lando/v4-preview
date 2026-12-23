@@ -1967,12 +1967,27 @@ test("a file below a converted one uses the recipe a file above it names", async
 
 const NAMED = "recipe: drupal11\n";
 const TASK = { tooling: { hi: { service: "appserver", cmd: "echo hi" } } };
+const EXTRA = { services: { extra: { type: "node:24" } } };
+// The recipe's composer task sets cmds, which has to go for this cmd to run.
+const REPLACES_TASK = `${NAMED}services: {appserver: {overrides: {environment: {A: b}}}}
+tooling: {composer: {service: appserver, cmd: echo mine}}
+`;
+const WHEN_APACHE = {
+  variants: [
+    {
+      when: '{{ eq(recipe.webserver, "apache") }}',
+      config: { services: { appserver: { environment: { HELD: "1" } } } },
+    },
+  ],
+};
 test.each([
-  ["above", ".lando.local.yml", TASK],
-  ["below", ".lando.base.yml", TASK],
-  ["below, defining a service", ".lando.base.yml", { services: { extra: { type: "node:24" } } }],
-])("the recipe stays live with a Lando 4 file %s", async (_name, other, fragment) => {
-  const files = { ".lando.yml": NAMED };
+  ["above", ".lando.local.yml", TASK, NAMED],
+  ["below", ".lando.base.yml", TASK, NAMED],
+  ["below, defining a service", ".lando.base.yml", EXTRA, NAMED],
+  ["below, defining a service, when a task replaces the recipe's", ".lando.base.yml", EXTRA, REPLACES_TASK],
+  ["below, with settings for a recipe option", ".lando.base.yml", WHEN_APACHE, NAMED],
+])("the recipe stays live with a Lando 4 file %s", async (_name, other, fragment, source) => {
+  const files = { ".lando.yml": source };
   const alone = Result.getOrThrow(await convertSelected(files, [".lando.yml"]));
   const beside = Result.getOrThrow(
     await convertSelected({ ...files, [other]: JSON.stringify(fragment) }, [".lando.yml"], {

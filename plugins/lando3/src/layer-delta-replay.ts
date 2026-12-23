@@ -74,12 +74,17 @@ export const replayDecodedDeltas = Effect.fnUntraced(function* (
       ),
     );
   const written: V4Wire[] = under.map(({ fragment }) => fragment);
-  const base = yield* resolve(written);
-  const over = (settings: V4Wire) => (under.length === 0 ? settings : mergeLandofiles([base, settings]));
   const result: EmittedLayer[] = [];
   for (const { layer, desired, source = desired, fragment } of planned) {
     let candidate = fragment;
     const lower = yield* resolve(written);
+    // Files below can hold variants that follow the options of a recipe only named here.
+    const { recipe } = desired;
+    const base = yield* resolve([
+      ...under.map((file) => file.fragment),
+      ...(recipe === undefined ? [] : [{ recipe }]),
+    ]);
+    const over = (settings: V4Wire) => (under.length === 0 ? settings : mergeLandofiles([base, settings]));
     const expected = mergeLandofiles([
       yield* decodeLandofileAuthoringLayer(layer, over(desired)).pipe(
         mapFailures(

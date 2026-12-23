@@ -110,13 +110,14 @@ const withoutHeld = (
       ].flatMap((config) => Object.keys(mapping(config.services))),
     ),
   );
-  const known = Object.fromEntries(Object.entries(held).filter(([name]) => !recipe.has(name)));
-  if (Object.keys(known).length === 0) return settings;
-  const { services: changed, ...rest } = fragmentDelta(
-    { services: known },
-    mergeLandofiles([{ services: known }, { ...settings }]),
-  );
-  return changed === undefined ? rest : { ...rest, services: changed };
+  const added = Object.entries(services).flatMap(([name, service]) => {
+    if (!Object.hasOwn(held, name) || recipe.has(name)) return [[name, service] as const];
+    const below = { services: { [name]: held[name] } };
+    const delta = fragmentDelta(below, mergeLandofiles([below, { services: { [name]: service } }]));
+    return Object.entries(mapping(delta.services));
+  });
+  const { services: _services, ...rest } = settings;
+  return added.length === 0 ? rest : { ...rest, services: Object.fromEntries(added) };
 };
 
 const layerSettings = (
