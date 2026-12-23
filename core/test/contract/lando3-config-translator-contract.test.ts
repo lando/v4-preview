@@ -240,16 +240,19 @@ const convertOverlay = async (
   );
 };
 
+const personalCondition = '{{ eq(env.ENABLE_PERSONAL_TOOL, "yes") }}';
 test.each([
-  ["config: {via: nginx}\n", { services: { edge: { type: "nginx" } } }],
-  ["recipe: wordpress\n", { recipe: { id: "wordpress" } }],
+  ["config: {via: nginx}\n", personalCondition, { services: { edge: { type: "nginx" } } }],
+  ["config: {via: nginx}\n", "{{ recipe.testing }}", { services: { edge: { type: "nginx" } } }],
+  ["recipe: wordpress\n", personalCondition, { recipe: { id: "wordpress" } }],
+  ["recipe: wordpress\n", "{{ recipe.testing }}", { recipe: { id: "wordpress" } }],
 ] as const)(
-  "an unrelated variant does not change static Drupal conversion of %s",
-  async (overlay, expected) => {
+  "static Drupal converts %j the same beside the user's own variant for %s",
+  async (overlay, when, expected) => {
     const fragment = (await convertRecipe("drupal")).outputs[0]?.fragment;
     if (!isPlainRecord(fragment)) throw new Error("Expected a converted Drupal fragment.");
     const personal = {
-      when: '{{ eq(env.ENABLE_PERSONAL_TOOL, "yes") }}',
+      when,
       config: { tooling: { personal: { service: "appserver", cmd: "echo ok" } } },
     };
     const baseline = await convertOverlay(overlay, [{ layerId: "canonical", fragment }]);

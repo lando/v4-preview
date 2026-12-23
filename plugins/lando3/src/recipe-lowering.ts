@@ -94,15 +94,14 @@ export const lowerRecipeViews = Effect.fnUntraced(function* (
       current === undefined || oldOptions === undefined || !ports.decomposers.has(current.provenance.id)
         ? undefined
         : { recipeId: current.provenance.id, options: oldOptions };
-    const authoredConditions = new Set(
-      layers.flatMap(({ fragment }) => variantConditions(fragment.variants)),
-    );
+    const authored = layers.flatMap(({ fragment }) => variantConditions(fragment.variants));
+    const generatedConditions =
+      oldInput === undefined || authored.length === 0
+        ? []
+        : variantConditions((yield* generation.generate(oldInput, view)).fragment.variants);
+    // A converted app has none of the recipe's own variants, though its author may reuse one condition.
     const live =
-      oldInput !== undefined &&
-      authoredConditions.size > 0 &&
-      variantConditions((yield* generation.generate(oldInput, view)).fragment.variants).some((when) =>
-        authoredConditions.has(when),
-      );
+      generatedConditions.length > 0 && generatedConditions.every((when) => authored.includes(when));
     if (live && current !== undefined && recipeId !== current.provenance.id) {
       const span = spanOf(occurrence);
       const location = `${occurrence.sourceId}${span.span === undefined ? "" : `:${span.span.start.line}`}`;

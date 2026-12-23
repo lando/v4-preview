@@ -57,6 +57,7 @@ Lando compares the new configuration with the running app and applies the differ
 - An option that adds a service starts its container. `lando info` and the app's URLs update on the same restart.
 - Turning that option off removes the container and keeps the service's named volume. Turn it on again and the old data is back.
 - An option that feeds one value, such as `php`, recreates the service that reads it.
+- Turning an option off also removes the commands it added. If you wrote an event for one of them, such as `post-phpunit`, Lando skips it until the option is on again.
 
 The `database` option sets the `database` service's type, so changing it follows the rules for that service. Lando never converts data from one engine or version to another. Before you switch engines, read [Switch the database engine](../services/switching-databases.mdx). Before you change versions, read "Change versions" for [MariaDB](../services/mariadb.mdx#change-versions), [MySQL](../services/mysql.mdx#change-versions), or [PostgreSQL](../services/postgres.mdx#change-versions).
 

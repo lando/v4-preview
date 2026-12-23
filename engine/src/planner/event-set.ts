@@ -273,9 +273,7 @@ const resolveLandofile = Effect.fn("AppPlanner.resolve")(function* <
       pendingSites: [
         ...pendingSites,
         ...blocked,
-        ...(dormant === undefined
-          ? (heldSites ?? [])
-          : (heldSites?.filter((site) => !isEventSite(site, dormant)) ?? [])),
+        ...(heldSites ?? []).filter((site) => dormant === undefined || !isEventSite(site, dormant)),
       ],
       context: materialized.context,
       provenance,
