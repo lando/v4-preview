@@ -750,6 +750,21 @@ test.each([false, true])(
   },
 );
 
+test("prune reports worker-only state that went away after confirmation as absent while its runtime is idle", async () => {
+  const f = fixture([]);
+  f.idle();
+  const root = at("gone").root;
+  const dir = f.paths.hostProxyRunDir("gone", root);
+  await mkdir(dir, { recursive: true, mode: 0o700 });
+  await writeFile(join(dir, "worker.json"), JSON.stringify(hostWorkerRecord(root)), { mode: 0o600 });
+  const prepared = await Effect.runPromise(prepareAppsGc({}, { prune: true }).pipe(Effect.provide(f.layer)));
+  expect(prepared.report.candidates).toMatchObject([{ root, workerState: true }]);
+  await rm(dir, { recursive: true });
+  const result = await Effect.runPromise(prepared.prune.pipe(Effect.provide(f.layer)));
+  expect(result.roots).toMatchObject([{ root, outcome: "unchanged", confirmed: true }]);
+  expect(f.launches()).toBe(0);
+});
+
 test("a provider-scoped prune retires that provider's host proxy with its relay and leaves another provider's", async () => {
   const f = fixture([]);
   const workers = async (name: string, provider: ProviderId) => {

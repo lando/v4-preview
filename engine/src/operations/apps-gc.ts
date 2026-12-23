@@ -222,6 +222,7 @@ const pruneAppsGc = Effect.fn("AppOperation.pruneAppsGc")(function* (
           const record = current.candidates.find((record) => record.root === candidate.root);
           if (
             record === undefined &&
+            !hostOnly &&
             !candidate.providers.every((id) =>
               current.scans.some((scan) => scan.providerId === id && scan.complete),
             )
