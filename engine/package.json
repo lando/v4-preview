@@ -226,6 +226,7 @@
     "./providers/precedence": "./src/providers/precedence.ts",
     "./providers/provider-advisories": "./src/providers/provider-advisories.ts",
     "./providers/registry": "./src/providers/registry.ts",
+    "./providers/selection-cache": "./src/providers/selection-cache.ts",
     "./runtime/app-generations": "./src/runtime/app-generations.ts",
     "./runtime/bootstrap": "./src/runtime/bootstrap.ts",
     "./runtime/bootstrap-layer-support": "./src/runtime/bootstrap-layer-support.ts",
