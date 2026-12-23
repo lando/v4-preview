@@ -1,7 +1,12 @@
 import { expect, test } from "bun:test";
 import { evaluateTemplateEither } from "@lando/sdk/expressions";
-import { encodeLandofileSourceValue, override, reset } from "@lando/sdk/landofile";
-import { compileRecipeSource, renderCompiledRecipeSnapshot, renderRecipeSnapshot } from "@lando/sdk/recipes";
+import { encodeLandofileSourceValue, isPlainRecord, override, reset } from "@lando/sdk/landofile";
+import {
+  compileRecipeSource,
+  renderCompiledRecipeSnapshot,
+  renderRecipeSnapshot,
+  selectRecipeVariants,
+} from "@lando/sdk/recipes";
 import { AbsolutePath, type RecipeConfigLayer, RecipeSnapshot, RecipeSource } from "@lando/sdk/schema";
 import { Result, Schema } from "effect";
 
@@ -45,15 +50,17 @@ test.each([false, true])("applies ordered variants when enabled is %s", (enabled
     options: { enabled: { type: { kind: "boolean" }, default: false } },
     config: { services: { app: { type: "nginx", webroot: "base" } } },
     variants: [
-      { when: "options.enabled", config: { services: { app: { webroot: "first" } } } },
-      { when: "{{ eq(options.enabled, true) }}", config: { services: { app: { webroot: "last" } } } },
+      { when: "{{ recipe.enabled }}", config: { services: { app: { webroot: "first" } } } },
+      { when: "{{ eq(recipe.enabled, true) }}", config: { services: { app: { webroot: "last" } } } },
     ],
   };
   // When
   const manifest = Result.getOrThrow(compileRecipeSource(source, context));
   const output = Result.getOrThrow(renderRecipeSnapshot(manifest.snapshot, { enabled }));
   // Then
-  expect(output).toEqual({ services: { app: { type: "nginx", webroot: enabled ? "last" : "base" } } });
+  expect(Result.getOrThrow(selectRecipeVariants(output, { enabled }))).toEqual({
+    services: { app: { type: "nginx", webroot: enabled ? "last" : "base" } },
+  });
 });
 
 test("orders inherited base and variants before child base and variants", () => {
@@ -68,7 +75,7 @@ test("orders inherited base and variants before child base and variants", () => 
       },
     },
     {
-      when: "options.enabled",
+      when: "{{ recipe.enabled }}",
       config: {
         services: {
           app: {
@@ -82,14 +89,14 @@ test("orders inherited base and variants before child base and variants", () => 
       },
     },
     { config: { services: { app: { webroot: "child", endpoints: ["ui=http:8081"] } } } },
-    { when: "options.enabled", config: { "x-child": true } },
+    { when: "{{ recipe.enabled }}", config: { "x-child": true } },
   ];
   const source = { ...base, options: { enabled: { type: { kind: "boolean" }, default: true } } };
   // When
   const manifest = Result.getOrThrow(compileRecipeSource(source, { ...context, configLayers: layers }));
   const output = Result.getOrThrow(renderRecipeSnapshot(manifest.snapshot, {}));
   // Then
-  expect(output).toEqual({
+  expect(Result.getOrThrow(selectRecipeVariants(output, manifest.snapshot.defaults))).toEqual({
     services: {
       app: {
         type: "nginx",
@@ -100,6 +107,22 @@ test("orders inherited base and variants before child base and variants", () => 
     "x-parent": true,
     "x-child": true,
   });
+});
+
+test("an inherited variant's positional argument precedes the child's argument", () => {
+  const layers: readonly RecipeConfigLayer[] = [
+    { config: { tooling: { run: { cmd: "echo" } } } },
+    { when: "{{ true }}", config: { tooling: { run: { args: { first: { required: true } } } } } },
+    { config: { tooling: { run: { args: { second: { required: true } } } } } },
+  ];
+  const { snapshot } = Result.getOrThrow(compileRecipeSource(base, { ...context, configLayers: layers }));
+  const selected = Result.getOrThrow(
+    selectRecipeVariants(Result.getOrThrow(renderRecipeSnapshot(snapshot, {})), {}),
+  );
+  const { tooling } = selected;
+  if (!isPlainRecord(tooling) || !isPlainRecord(tooling.run) || !isPlainRecord(tooling.run.args))
+    throw new Error("Missing tooling arguments");
+  expect(Object.keys(tooling.run.args)).toEqual(["first", "second"]);
 });
 
 test("consumes reset and override before emitting authored expression literals", () => {
@@ -138,35 +161,15 @@ test.each([
   { config: { "x-value": "{{ recipe.unknown }}" } },
   { config: { "x-value": "{{ recipe.toString }}" } },
   { config: { "x-value": "${secret:DB}" } },
-  { variants: [{ when: "env.FLAG", config: {} }] },
-  { variants: [{ when: "options.unknown", config: {} }] },
-  { variants: [{ when: "options.toString", config: {} }] },
+  { variants: [{ when: "{{ env.FLAG }}", config: {} }] },
+  { variants: [{ when: "{{ recipe.unknown }}", config: {} }] },
+  { variants: [{ when: "{{ recipe.toString }}", config: {} }] },
   { variants: [{ when: "{{ map([], 'load') }}", config: {} }] },
 ])("rejects malformed config or forbidden dependencies even on dead branches %#", (extra) => {
   // Given / When
   const result = compileRecipeSource({ ...base, ...extra }, context);
   // Then
   expect(Result.isFailure(result)).toBe(true);
-});
-
-test("returns the exact variant budget diagnostic before exponential expansion", () => {
-  // Given
-  const source = {
-    ...base,
-    options: { enabled: { type: { kind: "boolean" } } },
-    variants: Array.from({ length: 9 }, () => ({ when: "options.enabled", config: {} })),
-  };
-  // When
-  const result = compileRecipeSource(source, context);
-  // Then
-  expect(result).toMatchObject({
-    _tag: "Failure",
-    failure: {
-      _tag: "RecipeSourceCompileError",
-      reason: "variant-budget",
-      issues: [{ path: ["variants"], message: "9 conditional layers exceed the limit of 8 (256 branches)." }],
-    },
-  });
 });
 
 test("keeps option and helper-produced secret-like text literal after one evaluation", () => {
@@ -251,18 +254,24 @@ test("includes observed raw assets in derived identity without asking authors fo
   expect(first.snapshot.identity.contentDigest).not.toBe(second.snapshot.identity.contentDigest);
 });
 
-test("renders the maximum permitted variant expansion", () => {
+test("renders 32 independent conditions once, in declaration order", () => {
   // Given
+  const flags = Array.from({ length: 32 }, (_, index) => `flag${index}`);
   const source = {
     ...base,
-    options: { enabled: { type: { kind: "boolean" }, default: false } },
-    variants: Array.from({ length: 8 }, () => ({ when: "options.enabled", config: { "x-enabled": true } })),
+    options: Object.fromEntries(flags.map((flag) => [flag, { type: { kind: "boolean" }, default: false }])),
+    variants: flags.map((flag) => ({ when: `{{ recipe.${flag} }}`, config: { [`x-${flag}`]: true } })),
   };
   // When
   const manifest = Result.getOrThrow(compileRecipeSource(source, context));
-  const result = renderRecipeSnapshot(manifest.snapshot, { enabled: true });
+  const result = renderRecipeSnapshot(manifest.snapshot, { flag31: true });
   // Then
-  expect(Result.getOrThrow(result)).toEqual({ "x-enabled": true });
+  expect(Result.getOrThrow(result)).toEqual({ variants: source.variants });
+  expect(
+    Result.getOrThrow(
+      selectRecipeVariants(Result.getOrThrow(result), { ...manifest.snapshot.defaults, flag31: true }),
+    ),
+  ).toEqual({ "x-flag31": true });
 });
 
 test("omits author file drops from compiled runtime metadata", () => {
@@ -279,11 +288,13 @@ test("treats condition helper arguments as data rather than authored binding sit
   const source = {
     ...base,
     options: { text: { type: { kind: "string" }, default: "${secret:DB}" } },
-    variants: [{ when: "eq(options.text, '${secret:DB}')", config: { "x-matched": true } }],
+    variants: [{ when: "{{ eq(recipe.text, '${secret:DB}') }}", config: { "x-matched": true } }],
   };
   const manifest = Result.getOrThrow(compileRecipeSource(source, context));
   // When
   const result = renderCompiledRecipeSnapshot(manifest.snapshot, {}, renderContext);
   // Then
-  expect(Result.getOrThrow(result).document).toEqual({ "x-matched": true });
+  expect(
+    Result.getOrThrow(selectRecipeVariants(Result.getOrThrow(result).document, manifest.snapshot.defaults)),
+  ).toEqual({ "x-matched": true });
 });

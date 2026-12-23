@@ -1,0 +1,6 @@
+variants:
+  - when: "{{ recipe.testing }}"
+    config:
+      services:
+        chrome:
+          shm_size: 3gb

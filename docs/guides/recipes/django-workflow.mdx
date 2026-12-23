@@ -48,7 +48,7 @@ lando psql -c 'SELECT 1'
 
 ## Run Celery against Redis
 
-Add a Celery worker at init with `--answer=celery=true`:
+Add a Celery worker at init with `--answer=celery=true`. In an existing app, set `recipe.options.celery` to `true` in `.lando.yml` and run `lando restart` once the steps below are done ([Change recipe options after init](./recipe-options.mdx)):
 
 ```sh
 lando init --recipe django --name=django-celery --yes --answer=celery=true

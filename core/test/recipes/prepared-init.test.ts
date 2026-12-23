@@ -3,6 +3,7 @@ import { lstat, mkdir, mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { plugin } from "@lando/lando4";
+import { parseLandofile } from "@lando/landofile/parser";
 import { makeManagedFileBatches } from "@lando/managed-file/batch";
 import { Effect, Result } from "effect";
 import { recipeAssetDigest } from "../../src/recipes/builtin/snapshot-asset.ts";
@@ -40,6 +41,42 @@ const fixture = async () => {
     journalRoot: () => join(root, "journals"),
   };
 };
+
+test("option comments change output bytes but not the recorded recipe digest or scaffold assets", async () => {
+  const { source, sourceRoot, appRoot } = await fixture();
+  const compiled = await compileTestSource(
+    {
+      ...source,
+      options: { worker: { type: { kind: "boolean" }, default: false } },
+      variants: [{ when: "{{ recipe.worker }}", config: { "x-worker": true } }],
+    },
+    sourceRoot,
+  );
+  const encoder = await plugin.configTranslators?.get("lando4")?.();
+  const encode = encoder?.encode;
+  if (!encoder || !encode) throw new Error("Missing lando4 encoder");
+  const request = { compiled, appRoot, appName: "prepared", answers: {} };
+  const annotated = await Effect.runPromise(prepareRecipeInit({ ...request, encoder }));
+  const plain = await Effect.runPromise(
+    prepareRecipeInit({
+      ...request,
+      encoder: { ...encoder, encode: ({ recipeOptionTypes: _choices, ...input }) => encode(input) },
+    }),
+  );
+  if (annotated.status !== "ready" || plain.status !== "ready") throw new Error("Unexpected missing answers");
+  const parse = (content: string) =>
+    Effect.runPromise(parseLandofile({ content, file: join(appRoot, ".lando.yml"), cwd: appRoot }));
+  const document = await parse(annotated.preview.landofile);
+  expect(document).toMatchObject({
+    recipe: { producer: { contentDigest: compiled.producer.contentDigest } },
+  });
+  expect(document).toEqual(await parse(plain.preview.landofile));
+  expect(annotated.preview.landofile).not.toBe(plain.preview.landofile);
+  const [landofile, ...assets] = annotated.preview.outputs;
+  const [plainLandofile, ...plainAssets] = plain.preview.outputs;
+  expect(landofile?.digest).not.toBe(plainLandofile?.digest);
+  expect(assets).toEqual(plainAssets);
+});
 
 test("preparation is read-only and publishes exactly its frozen bytes and modes in one receipt", async () => {
   // Given

@@ -749,6 +749,11 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     sources: ["core/src/recipes/git-source.ts"],
   },
   {
+    feature: "recipe-live-options",
+    guide: "docs/guides/recipes/recipe-options.mdx",
+    sources: ["core/src/recipes/init-pipeline/encoding.ts", "sdk/src/recipes/select-variants.ts"],
+  },
+  {
     feature: "router-file-watcher-diagnostics",
     guide: "docs/guides/global/doctor-walkthrough.mdx",
     sources: [

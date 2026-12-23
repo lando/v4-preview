@@ -357,6 +357,7 @@ const appends: typeof listItemEdits = [
   { source: "a:\n  - one", key: "a[+]", value: "two", expected: "a:\n  - one\n  - two" },
   { source: "a: [one] # keep\n", key: "a[+]", value: "two", expected: "a: [one, two] # keep\n" },
   { source: "a: [one,]\n", key: "a[+]", value: "two", expected: "a: [one, two,]\n" },
+  { source: "a: [one]\n", key: "a[+]", value: "a\\b", expected: 'a: [one, "a\\\\b"]\n' },
   { source: "a: []\n", key: "a[+]", value: "two", expected: "a:\n  - two\n" },
   { source: "b: 1\n", key: "a[+]", value: "two", expected: "b: 1\na:\n  - two\n" },
   {
@@ -454,6 +455,8 @@ for (const mode of ["landofile", "config"] as const) {
       'a: # key\r\n  [one, "x,y",  three] # list\r\n',
     ],
     ["a: [one, 'two']", "a[1]", "new", "a: [one, 'new']"],
+    ['a: ["one"]', "a[0]", 'a"b', 'a: ["a\\"b"]'],
+    ["a: [one]", "a[0]", ["a\\b"], 'a:\n  - ["a\\\\b"]'],
     ["a: [ one, ]", "a[0]", "two", "a: [ two, ]"],
     ["a: [  one,  two, three, ]", "a[0]", undefined, "a: [  two, three, ]"],
     ['a: [one,  "a,b", three, ]', "a[1]", undefined, "a: [one,  three, ]"],

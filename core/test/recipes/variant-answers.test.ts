@@ -1,5 +1,4 @@
 import { expect, test } from "bun:test";
-import { RECIPE_SOURCE_VARIANT_BUDGET } from "@lando/sdk/recipes";
 import { variantAnswers } from "../../src/recipes/variant-answers";
 
 test("enumerates typed combinations with optional absence, omitting only the prepared default", () => {
@@ -37,14 +36,14 @@ test("bounded lists include every permitted length without repeating the default
 });
 
 test.each([0, 1])("the shared limit counts the default and detects overflow of %d", (extra) => {
-  const max = RECIPE_SOURCE_VARIANT_BUDGET + extra;
+  const max = 256 + extra;
   const optionTypes = { n: { kind: "number", min: 1, max, integer: true } } as const;
   const plan = variantAnswers({ optionTypes, defaults: { n: max } }, []);
-  expect(plan.answers).toHaveLength(RECIPE_SOURCE_VARIANT_BUDGET - 1);
+  expect(plan.answers).toHaveLength(256 - 1);
   expect(plan.answers).not.toContainEqual({ n: max });
   expect(plan.truncated).toBe(extra > 0);
   const missing = variantAnswers({ optionTypes, defaults: {} }, ["n"]);
-  expect(missing.answers).toHaveLength(RECIPE_SOURCE_VARIANT_BUDGET);
+  expect(missing.answers).toHaveLength(256);
   expect(missing.truncated).toBe(extra > 0);
 });
 
@@ -59,11 +58,11 @@ test("a secret or required free-form answer prevents speculative preparation", (
   ).toEqual([]);
 });
 
-test("a large early option cannot starve later options or their joint condition", () => {
+test.each([100, 10000])("single changes precede joint conditions with %d versions", (max) => {
   const plan = variantAnswers(
     {
       optionTypes: {
-        version: { kind: "number", integer: true, min: 1, max: 10000 },
+        version: { kind: "number", integer: true, min: 1, max },
         cache: { kind: "boolean" },
         docs: { kind: "boolean" },
         extra: { kind: "boolean" },
@@ -71,25 +70,33 @@ test("a large early option cannot starve later options or their joint condition"
       defaults: { version: 1, cache: false, docs: false, extra: false },
     },
     [],
-    ["options.docs", "{{ options.extra }}"],
+    ["{{ recipe.docs }}", "{{ recipe.extra }}"],
   );
   expect(plan.truncated).toBe(true);
-  expect(plan.answers).toHaveLength(RECIPE_SOURCE_VARIANT_BUDGET - 1);
+  expect(plan.answers).toHaveLength(256 - 1);
   expect(new Set(plan.answers.map((answer) => JSON.stringify(answer))).size).toBe(plan.answers.length);
   expect(plan.answers).toContainEqual({ version: 1, cache: true, docs: false, extra: false });
-  expect(plan.answers).toContainEqual({ version: 1, cache: false, docs: true, extra: true });
-  expect(plan.answers).toContainEqual({ version: 2, cache: false, docs: false, extra: false });
+  const versions = plan.answers.slice(3, 3 + max - 1);
+  expect(versions).toEqual(
+    Array.from({ length: Math.min(max - 1, 252) }, (_, index) => ({
+      version: index + 2,
+      cache: false,
+      docs: false,
+      extra: false,
+    })),
+  );
+  if (max === 100) expect(plan.answers[102]).toEqual({ version: 1, cache: false, docs: true, extra: true });
 });
 
 test("condition selectors still get a turn when there are more options than slots", () => {
-  const flags = Array.from({ length: RECIPE_SOURCE_VARIANT_BUDGET }, (_, i) => `flag${i}`);
+  const flags = Array.from({ length: 256 }, (_, i) => `flag${i}`);
   const plan = variantAnswers(
     {
       optionTypes: Object.fromEntries(flags.map((name) => [name, { kind: "boolean" } as const])),
       defaults: Object.fromEntries(flags.map((name) => [name, false])),
     },
     [],
-    ["options.flag255"],
+    ["{{ recipe.flag255 }}"],
   );
   expect(plan.answers[0]?.flag255).toBe(true);
   expect(plan.truncated).toBe(true);

@@ -9,16 +9,13 @@ import {
 } from "../source-wordpress.ts";
 
 /** WP-CLI reads `--extra-php` from standard input and copies it into wp-config.php. */
-const wpConfigCommand = (extraPhp: readonly string[]) =>
-  [
-    `printf '%s\\n' ${extraPhp.map((line) => `"${line}"`).join(" ")} |`,
-    'wp config create --dbname="$DB_NAME" --dbuser="$DB_USER" --dbpass="$DB_PASSWORD" --dbhost="$DB_HOST" --extra-php "$@"',
-  ].join(" ");
-
-const siteUrlConstants = [
-  "define( 'WP_HOME', getenv( 'WP_HOME' ) );",
-  "define( 'WP_SITEURL', getenv( 'WP_HOME' ) );",
-] as const;
+const wpConfigCommand = [
+  "printf '%s\\n'",
+  `"define( 'WP_HOME', getenv( 'WP_HOME' ) );"`,
+  `"define( 'WP_SITEURL', getenv( 'WP_HOME' ) );"`,
+  `"define( 'DISABLE_WP_CRON', (bool) getenv( 'DISABLE_WP_CRON' ) );" |`,
+  'wp config create --dbname="$DB_NAME" --dbuser="$DB_USER" --dbpass="$DB_PASSWORD" --dbhost="$DB_HOST" --extra-php "$@"',
+].join(" ");
 
 export const source = {
   id: "wordpress",
@@ -51,20 +48,17 @@ export const source = {
           DB_PASSWORD: "{{ services.database.creds.password }}",
           DB_HOST: "database:{{ services.database.port }}",
         },
-        cmd: wpConfigCommand(siteUrlConstants),
+        cmd: wpConfigCommand,
         wrapper: true,
       },
     },
   },
   variants: [
     {
-      when: "{{ options.cron }}",
+      when: "{{ recipe.cron }}",
       config: {
-        services: { appserver: { schedule: wordpressCronSchedule } },
-        tooling: {
-          "wp-config": {
-            cmd: wpConfigCommand([...siteUrlConstants, "define( 'DISABLE_WP_CRON', true );"]),
-          },
+        services: {
+          appserver: { schedule: wordpressCronSchedule, environment: { DISABLE_WP_CRON: "true" } },
         },
       },
     },

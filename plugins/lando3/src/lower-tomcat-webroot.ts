@@ -1,7 +1,12 @@
 import { posix } from "node:path";
 import { isLegacyTagged } from "@lando/sdk/landofile";
 import { serviceCursor } from "./claims.ts";
-import type { LoweringPatch, ServiceLoweringContext } from "./lowering-contract.ts";
+import {
+  type LoweringPatch,
+  type ServiceLoweringContext,
+  emptyPatch,
+  isInheritedServiceOverlay,
+} from "./lowering-contract.ts";
 import { needsReviewServiceKey, unsupportedServiceKey } from "./service-diagnostics.ts";
 
 export const lowerTomcatWebroot = (
@@ -9,8 +14,10 @@ export const lowerTomcatWebroot = (
   ctx: ServiceLoweringContext,
   appMountDisabled: boolean,
 ): LoweringPatch => {
+  const overlay = isInheritedServiceOverlay(service, ctx);
+  if (overlay && !Object.hasOwn(service, "webroot")) return emptyPatch;
   serviceCursor(service, ctx).mapTo(["webroot"]);
-  if (appMountDisabled) {
+  if (appMountDisabled || (service.app_mount === undefined && ctx.inherited?.appMount === false)) {
     return {
       patch: {},
       diagnostics: [

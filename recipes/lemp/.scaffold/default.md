@@ -15,7 +15,7 @@ lando start
 lando info
 ```
 
-`--yes` uses PHP 8.4. Pass `--answer` to change that. PHP 8.6 is a valid `--answer=php=8.6`.
+`--yes` uses PHP 8.4. Pass `--answer` to change that. After init, change an answer under `recipe.options` in `.lando.yml` and run `lando restart`. See [Change recipe options after init](https://lando.github.io/v4-preview/guides/recipes/recipe-options/). PHP 8.6 is a valid `--answer=php=8.6`.
 
 `lando start` prints the app URL. `lando info` repeats it.
 

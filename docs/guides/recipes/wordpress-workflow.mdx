@@ -81,7 +81,7 @@ The appserver sets `uploadDirs: [wp-content/uploads]` to keep PHP out of uploade
 | `cache` (optional) | `type: redis` with `--answer=redis=true` |
 | Tooling | `lando wp`, `lando wp-config`, `lando wp-install`, `lando wp-replace-url`, `lando composer`, and `lando create-project` on `appserver`, `lando mariadb` from `database`, `lando redis-cli` when `cache` exists |
 
-Routes use `{{ app.name }}.{{ proxy.defaultDomain }}` on HTTP and HTTPS. Pass `--answer=php=8.2` when you want PHP 8.2 instead.
+Routes use `{{ app.name }}.{{ proxy.defaultDomain }}` on HTTP and HTTPS. Pass `--answer=php=8.2` when you want PHP 8.2 instead. To change an answer after init, set it under `recipe.options` in `.lando.yml` and run `lando restart`; see [Change recipe options after init](./recipe-options.mdx).
 
 ## Connect WordPress to MariaDB
 
@@ -95,7 +95,7 @@ Routes use `{{ app.name }}.{{ proxy.defaultDomain }}` on HTTP and HTTPS. Pass `-
 
 `lando wp-config` writes these values to `wp-config.php`. If you write that file yourself, use host `database`, not `127.0.0.1` or `localhost`. Root password is generated. `lando info` redacts it, and the `database` container holds it as `MARIADB_ROOT_PASSWORD` when you need it.
 
-Add Redis at init with `--answer=redis=true`. That adds a `cache` service on `redis`. Wire an object cache plugin to host `cache` on port `6379` when you want it. Add `pecl install redis` and `docker-php-ext-enable redis` as root artifact steps if your object cache plugin needs the extension.
+Add Redis at init with `--answer=redis=true`, or later by setting `recipe.options.redis` to `true` in `.lando.yml` and running `lando restart` ([Change recipe options after init](./recipe-options.mdx)). That adds a `cache` service on `redis`. Wire an object cache plugin to host `cache` on port `6379` when you want it. Add `pecl install redis` and `docker-php-ext-enable redis` as root artifact steps if your object cache plugin needs the extension.
 
 ## Import a database
 
@@ -118,11 +118,13 @@ To run due WordPress cron events every five minutes instead of relying on page l
 lando init --recipe wordpress --name=wp-demo --yes --answer=cron=true
 ```
 
-The recipe adds this job to `appserver` in `.lando.yml`:
+In an existing app, set `recipe.options.cron` to `true` in `.lando.yml` and run `lando restart`. This activates the following settings on `appserver`:
 
 ```yaml
 services:
   appserver:
+    environment:
+      DISABLE_WP_CRON: "true"
     schedule:
       - name: wp-cron
         every: "*/5 * * * *"
@@ -135,7 +137,9 @@ services:
         user: www-data
 ```
 
-Scheduled cron is off by default. The job runs as `www-data`, the user the site's PHP runs as. Follow the [download and install steps](#download-and-install-wordpress), and `lando wp-config` also sets `DISABLE_WP_CRON`, so page loads stop spawning WP-Cron. After installation, `lando schedule:run wp-cron` runs the due events right away. See [Run scheduled jobs](../services/schedule.mdx).
+The job runs as `www-data`, the user the site's PHP runs as. After installation, `lando schedule:run wp-cron` runs due events right away. See [Run scheduled jobs](../services/schedule.mdx).
+
+The `wp-config.php` that `lando wp-config` creates reads `DISABLE_WP_CRON` from the environment. While the job is active, page loads no longer trigger WP-Cron. To restore page-load cron (the default), set `recipe.options.cron` to `false` and run `lando restart`. You don't need to recreate `wp-config.php`. If your site came with its own `wp-config.php`, [add that constant to it](#start-from-an-existing-site) first.
 
 ## Start from an existing site
 
@@ -161,11 +165,12 @@ lando wp config set DB_USER lando
 lando wp config set DB_PASSWORD lando
 ```
 
-To make that file follow the URL Lando publishes, add the constants `lando wp-config` would have written:
+To make that file follow the URL Lando publishes and the [`cron` option](#run-wp-cron-on-a-schedule), add the constants `lando wp-config` would have written:
 
 ```sh
 lando wp config set WP_HOME "getenv('WP_HOME')" --raw
 lando wp config set WP_SITEURL "getenv('WP_HOME')" --raw
+lando wp config set DISABLE_WP_CRON "(bool) getenv('DISABLE_WP_CRON')" --raw
 ```
 
 Bring your data over with [Import a database](#import-a-database). `lando wp-replace-url` already targets the URL Lando publishes for `my-site`.
@@ -262,6 +267,10 @@ Add `node` next to `appserver`, point `lando npm` at the theme with tooling
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"type\":\\s*\"redis\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"cache\"" } }} />
     </Step>
+    <Step name="disable-redis">
+      <Run command={`lando bun -e 'await Bun.write(".lando.local.yml", "recipe:\\n  options:\\n    redis: false\\n")'`} />
+      <Verify command={`lando app:config --jq '.result.landofile.services | has("cache")'`} expect={{ stdout: "false\n" }} />
+    </Step>
   </Scenario>
   <Scenario id="install-path" layer="e2e" timeout={600000} render={false} reason="Install WordPress and replace an imported URL using the published site URL">
     <Step name="start">
@@ -280,8 +289,19 @@ Add `node` next to `appserver`, point `lando npm` at the theme with tooling
     </Step>
     <Hidden reason="The cron option's job runs due WP-Cron events as www-data, and page loads no longer spawn them">
       <Step name="run-cron">
+        <Run command={`lando bun -e 'await Bun.write("cron-check.php", "<?php require __DIR__ . \\"/wp-load.php\\"; echo DISABLE_WP_CRON ? \\"cron:off\\" : \\"cron:on\\";")'`} />
+        <Fetch url="{{route:appserver}}/cron-check.php" expect={{ status: 200, body: { regex: "^cron:off$" } }} />
         <Verify command={`lando wp eval 'echo DISABLE_WP_CRON ? "cron:off" : "cron:on";'`} expect={{ stdout: { regex: "cron:off" } }} />
         <Verify command="lando schedule:run wp-cron" expect={{ stdout: { regex: "Success: Executed a total of" } }} />
+        <Run command="lando app:config:set recipe.options.cron false" />
+        <Run command="lando restart" />
+        <Verify command={`lando wp eval 'echo DISABLE_WP_CRON ? "cron:off" : "cron:on";'`} expect={{ stdout: { regex: "cron:on" } }} />
+        <Fetch url="{{route:appserver}}/cron-check.php" expect={{ status: 200, body: { regex: "^cron:on$" } }} />
+        <Run command="lando app:config:set recipe.options.cron true" />
+        <Run command="lando restart" />
+        <Verify command={`lando wp eval 'echo DISABLE_WP_CRON ? "cron:off" : "cron:on";'`} expect={{ stdout: { regex: "cron:off" } }} />
+        <Fetch url="{{route:appserver}}/cron-check.php" expect={{ status: 200, body: { regex: "^cron:off$" } }} />
+        <Run command="lando exec appserver -- rm cron-check.php" />
       </Step>
     </Hidden>
     <Hidden reason="A second wp-config keeps the existing file, and wp config create options pass through">
@@ -308,7 +328,7 @@ Add `node` next to `appserver`, point `lando npm` at the theme with tooling
         <Verify command="lando wp help core version" expect={{ stdout: { regex: "Displays the WordPress version" } }} />
       </Step>
     </Hidden>
-    <Hidden reason="An existing wp-config.php takes the database settings and URL constants one at a time">
+    <Hidden reason="An existing wp-config.php takes the database settings and the URL and cron constants one at a time">
       <Step name="point-existing-wp-config">
         <Run command="lando exec appserver -- rm wp-config.php" />
         <Run command="lando wp config create --dbname=old --dbuser=old --dbpass=old --dbhost=localhost --skip-check" />
@@ -318,6 +338,8 @@ Add `node` next to `appserver`, point `lando npm` at the theme with tooling
         <Run command="lando wp config set DB_PASSWORD lando" />
         <Run command={`lando wp config set WP_HOME "getenv('WP_HOME')" --raw`} />
         <Run command={`lando wp config set WP_SITEURL "getenv('WP_HOME')" --raw`} />
+        <Run command={`lando wp config set DISABLE_WP_CRON "(bool) getenv('DISABLE_WP_CRON')" --raw`} />
+        <Verify command={`lando wp eval 'echo DISABLE_WP_CRON ? "cron:off" : "cron:on";'`} expect={{ stdout: { regex: "cron:off" } }} />
         <Fetch url="{{route:appserver}}/sample-page/" expect={{ status: 200, body: { regex: "Sample Page" } }} />
       </Step>
     </Hidden>

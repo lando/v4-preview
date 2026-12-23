@@ -37,7 +37,7 @@ export const source = {
   },
   variants: [
     {
-      when: "{{ options.redis }}",
+      when: "{{ recipe.redis }}",
       config: {
         services: {
           api: { environment: { REDIS_URL: "redis://cache:6379" }, depends_on: ["cache"] },

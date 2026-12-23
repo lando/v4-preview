@@ -3,7 +3,7 @@ import { RecipeManifest } from "@lando/sdk/schema";
 import { Schema } from "effect";
 import { source } from "../../src/recipes/builtin/rails/source.ts";
 import { bundledRecipeContentSource } from "../../src/recipes/builtin/scaffold-assets.ts";
-import { bundledRecipe, recompiledBundledDigest } from "../_support/bundled-recipe.ts";
+import { bundledRecipe, recompiledBundledDigest, selectedFragment } from "../_support/bundled-recipe.ts";
 import { decomposeBuiltinRecipe } from "../_support/recipe-output.ts";
 
 const recipe = bundledRecipe("rails");
@@ -18,7 +18,7 @@ describe("rails canonical recipe", () => {
     expect(recipe.manifest.files?.map(({ dest }) => dest)).toEqual(["Gemfile"]);
   });
   test("renders ruby, postgres, redis and rails/bundle/rake tooling", () => {
-    expect(decomposeBuiltinRecipe("rails").fragment).toMatchObject({
+    expect(selectedFragment(decomposeBuiltinRecipe("rails").fragment)).toMatchObject({
       services: { web: { type: "ruby:3.3" }, database: { type: "postgres" }, cache: { type: "redis" } },
       tooling: {
         rails: { service: "web" },
@@ -32,7 +32,7 @@ describe("rails canonical recipe", () => {
     });
   });
   test("renders gem installation and retains the exact Gemfile bytes", async () => {
-    expect(decomposeBuiltinRecipe("rails").fragment).toMatchObject({
+    expect(selectedFragment(decomposeBuiltinRecipe("rails").fragment)).toMatchObject({
       services: {
         web: {
           build: {

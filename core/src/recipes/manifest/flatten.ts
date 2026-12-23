@@ -3,7 +3,7 @@ import { basename, dirname, isAbsolute, join } from "node:path";
 import { BUNDLED_RECIPES } from "@lando/scaffold/bundled-recipes";
 import { canonicalJson, sha256Hex } from "@lando/sdk/digest";
 import { RecipeExtendsError, RecipeManifestValidationError, type RecipeSourceError } from "@lando/sdk/errors";
-import { type LandoCommandWarning, validationIssue } from "@lando/sdk/schema";
+import { type LandoCommandWarning, type RecipeSource, validationIssue } from "@lando/sdk/schema";
 import type { SourceSession } from "@lando/source-acquisition";
 import { Effect } from "effect";
 import type {
@@ -73,7 +73,7 @@ const readParent = Effect.fnUntraced(function* (ref: string, source: string, ctx
   if (entry === undefined) return yield* Effect.fail(parentNotFound(ref, ctx.chain));
   return {
     source: entry.source,
-    parsed: entry.authoredSource,
+    authoredSource: entry.authoredSource,
     content: entry.manifestYaml,
     evaluation: "declarative" as const,
   };
@@ -81,10 +81,9 @@ const readParent = Effect.fnUntraced(function* (ref: string, source: string, ctx
 
 const flattenRaw = Effect.fnUntraced(function* (
   source: string,
-  parsed: unknown,
+  value: RecipeSource,
   ctx: FlattenRecipeContext,
 ): Effect.fn.Return<ResolvedRecipeSource, FlattenError> {
-  const value = yield* validateRecipeSourceObject(source, parsed);
   let origin: RecipeDeclarationOrigin = { kind: "bundled", id: value.id };
   if (isAbsolute(source)) {
     origin = yield* Effect.tryPromise({
@@ -155,7 +154,11 @@ const flattenRaw = Effect.fnUntraced(function* (
   const parentRoot = "acquisitionRoot" in parent ? parent.acquisitionRoot : undefined;
   const transport = "transport" in parent ? parent.transport : isLocal(ref) ? ctx.transport : undefined;
   const { transport: _transport, ...inheritedContext } = ctx;
-  const ancestors = yield* flattenRaw(parent.source, parent.parsed, {
+  const authored =
+    "authoredSource" in parent
+      ? parent.authoredSource
+      : yield* validateRecipeSourceObject(parent.source, parent.parsed);
+  const ancestors = yield* flattenRaw(parent.source, authored, {
     ...inheritedContext,
     hops: ctx.hops + 1,
     chain,
@@ -171,7 +174,7 @@ const flattenRaw = Effect.fnUntraced(function* (
 export type FlattenRecipeOptions = Partial<FlattenRecipeContext> &
   Pick<FlattenRecipeContext, "recipeTsConsent">;
 
-export const flattenRecipe = (source: string, parsed: unknown, ctx: FlattenRecipeOptions) =>
+export const flattenRecipe = (source: string, parsed: RecipeSource, ctx: FlattenRecipeOptions) =>
   flattenRaw(source, parsed, {
     ...ctx,
     hops: ctx.hops ?? 0,

@@ -14,7 +14,12 @@ export const compiledLandofileSource = (compiled: CompiledLandofile): Record<str
   const sites = new Map(compiled.pendingSites.map((site) => [JSON.stringify(site.path), site]));
   const visit = (value: unknown, path: ValidationIssuePath): unknown => {
     const site = sites.get(JSON.stringify(path));
-    if (site !== undefined) return templateSource(site.template);
+    if (site !== undefined) {
+      // Recipe conditions are authored whole expressions, not materialized values to re-escape.
+      if (path.length === 3 && path[0] === "variants" && path[2] === "when" && typeof value === "string")
+        return value;
+      return templateSource(site.template);
+    }
     if (isEnvironmentBinding(value)) {
       switch (value._tag) {
         case "SecretRef":

@@ -23,17 +23,20 @@ import {
 } from "../recipe-expressions.ts";
 
 export type { LandofileLoadScope } from "../recipe-expressions.ts";
+export const mergeRecipeLayers = (values: readonly unknown[]) =>
+  mergeLandofiles(
+    values.map((value) =>
+      isPlainRecord(value) && Object.hasOwn(value, "recipe") ? { recipe: value.recipe } : {},
+    ),
+  );
+
 export const buildLandofileLoadScope = Effect.fnUntraced(function* (
   layers: readonly { readonly file: string; readonly value: unknown }[],
   env: Readonly<Record<string, string>> = hostExpressionEnvironment(),
   pendingSites: ParsedPendingSite[] = [],
   environmentRecorder?: import("../environment-dependencies.ts").EnvironmentRecorder,
 ) {
-  const merged = mergeLandofiles(
-    layers.map(({ value }) =>
-      isPlainRecord(value) && Object.hasOwn(value, "recipe") ? { recipe: value.recipe } : {},
-    ),
-  );
+  const merged = mergeRecipeLayers(layers.map(({ value }) => value));
   return {
     env,
     recipe: recipeOptionScope(merged),
