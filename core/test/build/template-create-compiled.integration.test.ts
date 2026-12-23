@@ -20,6 +20,8 @@ import { BATCH_JOURNAL_KEY } from "@lando/managed-file/batch-journal";
 import { managedStateDirForRoot } from "@lando/managed-file/publish";
 import { sha256Hex } from "@lando/sdk/digest";
 import { appIdentityKey } from "@lando/sdk/schema";
+import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
+import { Effect } from "effect";
 import { runCaptured } from "./fixtures/host-execution-process.ts";
 import { runPrompt } from "./fixtures/opentui-prompt.ts";
 
@@ -3070,9 +3072,20 @@ async function secretFixture(extraEnv: NodeJS.ProcessEnv = {}) {
   };
 }
 
+const expectOwnerOnly = async (target: string) => {
+  if (process.platform !== "win32") return expect((await stat(target)).mode & 0o7777).toBe(0o600);
+  // Windows has no owner-only mode, so check the access list.
+  await Effect.runPromise(
+    PrivateFileAccessService.pipe(
+      Effect.flatMap((access) => Effect.promise(() => access.verify(target))),
+      Effect.provide(PrivateFileAccessService.layer),
+    ),
+  );
+};
+
 const expectSecretFile = async (target: string) => {
   expect(await readFile(target, "utf8")).toBe(`STRIPE_KEY=${canary}\nTITLE=News\n`);
-  if (process.platform !== "win32") expect((await stat(target)).mode & 0o7777).toBe(0o600);
+  await expectOwnerOnly(target);
 };
 
 const secretEntry = {
@@ -3308,7 +3321,7 @@ test("a merge into a secret file keeps it secret", async () => {
   const text = await readFile(site.target, "utf8");
   expect(text).toContain(`STRIPE_KEY=${canary}\n`);
   expect(text).toContain("REGION=us");
-  if (process.platform !== "win32") expect((await stat(site.target)).mode & 0o7777).toBe(0o600);
+  await expectOwnerOnly(site.target);
 }, 60_000);
 
 test("a child template keeps its parent's secret question and file rule", async () => {
