@@ -10,7 +10,7 @@ export const databaseUrl = (scheme: string) =>
 export const postgresUrl = databaseUrl("postgresql");
 
 export const nodeOption = {
-  type: { kind: "enum", values: ["lts", "22"] },
+  type: { kind: "enum", values: ["lts", "22", "24", "26"] },
   default: "lts",
   prompt: { message: "Node version" },
 } as const satisfies RecipeSourceOption;

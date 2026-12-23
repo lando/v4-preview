@@ -1,0 +1,13 @@
+id: child
+title: Child with its own mistake
+description: A misspelled option beside the parent's mistakes.
+version: 1.0.0
+extends: ../parent
+config:
+variants:
+  - when: options.wroker
+    config:
+      services:
+        extra:
+          type: lando
+          image: busybox:1.37

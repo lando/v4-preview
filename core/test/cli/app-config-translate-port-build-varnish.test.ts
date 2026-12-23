@@ -12,6 +12,7 @@ import { withFixture } from "./translate-lando3-fixture.ts";
 const bundledCatalog = pluginRegistryLayer({ user: false, app: false });
 const loader = makeConfigTranslators({
   decomposers: new Map(),
+  recipeOptions: new Map(),
   redactor: createRedactor("secrets"),
   serviceFacts: serviceTypeFacts(),
 }).get("lando3");

@@ -134,6 +134,18 @@ export const COMMAND_WARNING_CODES = {
     context: configLocation,
     owner: "@lando/engine",
   },
+  LANDO_CONFIG_VARIANT_OVERRIDE: {
+    summary: "A Landofile variant overrides the edited key when its condition matches.",
+    remediation: "Edit the variant selector to change the value in that case.",
+    context: { path: "Requested key.", selector: "Overriding variant selector." },
+    owner: "@lando/engine",
+  },
+  LANDO_CONFIG_VARIANT_TARGET: {
+    summary: "The service being edited is defined in one Landofile variant only.",
+    remediation: "Use the reported selector to address that variant explicitly.",
+    context: { path: "Requested key.", selector: "Selected variant key." },
+    owner: "@lando/engine",
+  },
   LANDO_CRUN_EXEC_DENIED: {
     summary:
       "Rootless Podman before 6.2.1 with crun 1.31 or newer cannot exec when its service inherits a raised oom_score_adj.",

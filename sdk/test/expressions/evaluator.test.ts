@@ -63,6 +63,70 @@ const evaluateTemplateFailure = (source: string, context: ExpressionContext = {}
   return result.failure;
 };
 
+test.each([
+  ['eq(env.NOPE, "1")', "NOPE"],
+  ["env.A && env.B", "A"],
+  ["!env.A", "A"],
+  ["boolean(env.A)", "A"],
+  ["true ? (env.ACTIVE | boolean) : env.INACTIVE", "ACTIVE"],
+  ["eq(default(env.OPTIONAL, '0'), env.NEEDED)", "NEEDED"],
+])("identifies the missing environment read in %s", (source, name) => {
+  const error = evaluateExpressionFailure(`{{ ${source} }}`, { env: {} });
+  expect(error).toMatchObject({ _tag: "LandofileExpressionEvalError", missingValue: `env.${name}` });
+  expect(error.message).toContain(`env.${name}`);
+  expect(error.remediation).toContain(`default(env.${name}, '0')`);
+});
+
+test.each(["vars.settings[vars.key].user", "get(vars.settings, vars.key)"])(
+  "keeps evaluated member names out of missing-value diagnostics: %s",
+  (source) => {
+    const key = "private-key-canary";
+    const error = evaluateExpressionFailure(`{{ ${source} }}`, {
+      vars: { key, settings: { [key]: undefined } },
+    });
+    expect(error).toMatchObject({ _tag: "LandofileExpressionEvalError", missingValue: null });
+    expect(error.message).not.toContain(key);
+    expect(error.remediation).not.toContain(key);
+    expect(error.remediation).not.toContain("sandboxed evaluator");
+  },
+);
+
+test("names the missing input chosen by a conditional before a further member access", () => {
+  const error = evaluateExpressionFailure("{{ (vars.primary ? flags.first : flags.second).name }}", {
+    vars: { primary: false },
+    flags: {},
+  });
+  expect(error).toMatchObject({ missingValue: "flags.second", missingInput: "flags.second" });
+});
+
+test("names an unavailable credential path without suggesting a fallback", () => {
+  const error = evaluateTemplateFailure("user={{ services.db.creds.user }}", { services: {} });
+  expect(error).toMatchObject({
+    _tag: "LandofileExpressionEvalError",
+    missingValue: "services.db.creds.user",
+  });
+  expect(error.message).toContain("services.db.creds.user");
+  expect(error.remediation).not.toContain("default(");
+});
+
+test("asks for the environment variable without making up a credential", () => {
+  const result = evaluateTemplateEither(
+    parseTemplate("{{ env.DB_PASSWORD }}"),
+    { env: {} },
+    {
+      filePath,
+      path: ["services", "db", "creds", "password"],
+    },
+  );
+  if (Result.isSuccess(result)) throw new Error("expected a missing credential");
+  expect(result.failure).toMatchObject({
+    _tag: "LandofileExpressionEvalError",
+    missingValue: "env.DB_PASSWORD",
+  });
+  expect(result.failure.remediation).toContain("DB_PASSWORD");
+  expect(result.failure.remediation).not.toContain("default(");
+});
+
 describe("evaluateExpression happy paths", () => {
   test("interpolates numbers as decimal text", () => {
     expect(

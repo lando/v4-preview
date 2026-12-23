@@ -20,6 +20,7 @@ import { landofileSyntax } from "../config-write/document.ts";
 import type { EditorRunner } from "../config-write/editor.ts";
 import { type ConfigWriteAttempt, configStore, editConfig, mutateConfig } from "../config-write/mutation.ts";
 import { assertConfigReadable } from "../config-write/readiness.ts";
+import { variantTarget } from "../config-write/variant-target.ts";
 import { runEditVerb, runSetVerb, runUnsetVerb } from "../config-write/verbs.ts";
 import { type ValueType, writeValidationErrorFromIssues } from "../config-write/write-core.ts";
 import {
@@ -50,7 +51,7 @@ const missingKey = (verb: string) =>
 
 type AppConfigVerb = "set" | "unset" | "edit";
 
-const appConfigStore = (root: string, verb: AppConfigVerb) => {
+export const appConfigStore = (root: string, verb: AppConfigVerb) => {
   const file = join(root, ".lando.yml");
   return configStore({
     file,
@@ -80,7 +81,7 @@ const appConfigStore = (root: string, verb: AppConfigVerb) => {
   );
 };
 
-const appConfigDocument = <ERead, EWrite, RRead>(
+export const appConfigDocument = <ERead, EWrite, RRead>(
   appRoot: string,
   file: string,
   attempt: ConfigWriteAttempt<ERead, EWrite, RRead>,
@@ -104,7 +105,7 @@ const appConfigDocument = <ERead, EWrite, RRead>(
   };
 };
 
-const mutationRoot = (cwd: string | undefined) =>
+export const mutationRoot = (cwd: string | undefined) =>
   findDiscoveredLandofilePath(cwd).pipe(Effect.flatMap(({ appRoot }) => canonicalAppRoot(appRoot)));
 
 export const appConfigSet = Effect.fn("AppConfig.set")(function* (options: AppConfigWriteOptions) {
@@ -117,6 +118,7 @@ export const appConfigSet = Effect.fn("AppConfig.set")(function* (options: AppCo
   const outcome = yield* mutateConfig(store, { verb: "set", dryRun }, (attempt) =>
     runSetVerb({
       ...appConfigDocument(root, store.file, attempt, "set"),
+      selectTarget: variantTarget,
       key,
       raw,
       type,
@@ -128,7 +130,7 @@ export const appConfigSet = Effect.fn("AppConfig.set")(function* (options: AppCo
   ).pipe(Effect.orDie);
   return {
     subcommand: "set" as const,
-    key,
+    key: outcome.key,
     value,
     filePath: store.file,
     affectedPaths: outcome.affectedPaths,
@@ -146,6 +148,7 @@ export const appConfigUnset = Effect.fn("AppConfig.unset")(function* (options: A
   const outcome = yield* mutateConfig(store, { verb: "unset", dryRun }, (attempt) =>
     runUnsetVerb({
       ...appConfigDocument(root, store.file, attempt, "unset"),
+      selectTarget: variantTarget,
       key,
       dryRun,
     }),
@@ -153,7 +156,7 @@ export const appConfigUnset = Effect.fn("AppConfig.unset")(function* (options: A
   return {
     subcommand: "unset" as const,
     affectedPaths: outcome.affectedPaths,
-    key,
+    key: outcome.key,
     filePath: store.file,
     changed: outcome.changed,
     dryRun: outcome.dryRun,

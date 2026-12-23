@@ -5,10 +5,14 @@ import {
   expressionTouchesOnlyScopes,
 } from "@lando/sdk/expressions";
 import { isPlainRecord, mergeLandofiles } from "@lando/sdk/landofile";
-import type { ParsedPendingSite } from "@lando/sdk/schema";
+import { type ParsedPendingSite, formatValidationIssuePath } from "@lando/sdk/schema";
+import { isSecretFieldName } from "@lando/sdk/secrets";
 import { Effect, Result } from "effect";
 import { consumeSites, survivingSites } from "../compiled-sites.ts";
-import { includeConditionPath } from "../include-condition-shape.ts";
+import { expressionSource } from "../expression-source.ts";
+import { conditionPath } from "../include-condition-shape.ts";
+import { siteExpression } from "../invocation-sites.ts";
+import { templateExpression } from "../load-expression-shape.ts";
 import { loadExpressionFailureKind, loadPathBlocked } from "../load-failures.ts";
 import { normalizeEnvironmentSites } from "../normalize-environment-sites.ts";
 import type { AuthoredDocument } from "../provenance.ts";
@@ -37,6 +41,43 @@ export const buildLandofileLoadScope = Effect.fnUntraced(function* (
     ...(environmentRecorder === undefined ? {} : { environmentRecorder }),
   };
 });
+
+const conditionValue = (value: unknown, visible: boolean) => {
+  if (typeof value === "string") return visible ? `the text ${JSON.stringify(value)}` : "text";
+  if (typeof value === "number") return visible ? `the number ${value}` : "a number";
+  if (value === null) return "null";
+  return Array.isArray(value) ? "a list" : "a mapping";
+};
+
+const conditionFailure = (site: ParsedPendingSite, resolved: unknown) => {
+  const path = formatValidationIssuePath(site.source.path);
+  const node = templateExpression(site.template);
+  if (node?.kind !== "Path" || node.head !== "recipe") {
+    return {
+      message: `${path} is not true or false.`,
+      remediation: "Return true or false; use boolean() to convert environment text.",
+    };
+  }
+  const option = expressionSource(node);
+  const visible = node.segments.every((segment) => {
+    switch (segment.type) {
+      case "prop":
+        return !isSecretFieldName(segment.name);
+      case "key":
+        return !isSecretFieldName(segment.key);
+      case "index":
+        return true;
+      case "dynamic":
+        return false;
+      default:
+        return segment satisfies never;
+    }
+  });
+  return {
+    message: `${path} is not true or false: ${option} is ${conditionValue(resolved, visible)}.`,
+    remediation: `Set recipe.options${option.slice("recipe".length)} to true or false without quotes, or use a comparison in when.`,
+  };
+};
 
 export const materializeLandofileLayer = Effect.fnUntraced(function* (
   _file: string,
@@ -68,17 +109,17 @@ export const materializeLandofileLayer = Effect.fnUntraced(function* (
     const consumed = new Set<string>();
     for (const site of sites) {
       if (loadPathBlocked(scope.recorder, site.source)) continue;
-      const condition = includeConditionPath(site.path);
+      const condition = conditionPath(site.path);
       if (
         condition &&
         (!site.template.whole || !expressionTouchesOnlyScopes(site.template, ["recipe", "env"]))
       ) {
         scope.recorder.record(
           new ConfigExpressionError({
-            message: "An include condition must be a whole-value expression over recipe and env.",
+            message: "A condition must be a whole-value expression over recipe and env.",
             path: site.source.path,
             source: site.source,
-            expression: JSON.stringify(site.template),
+            expression: siteExpression(site, value),
             filePath: "file" in site.source ? site.source.file : _file,
             remediation: "Use a boolean or a whole-value {{ ... }} expression over recipe and env.",
           }),
@@ -103,7 +144,7 @@ export const materializeLandofileLayer = Effect.fnUntraced(function* (
             message: "The Landofile records no recipe options.",
             path: condition ? site.source.path : site.path,
             source: site.source,
-            expression: JSON.stringify(site.template),
+            expression: siteExpression(site, value),
             filePath: "file" in site.source ? site.source.file : _file,
             remediation: "Record recipe options before using recipe expressions.",
           }),
@@ -122,12 +163,9 @@ export const materializeLandofileLayer = Effect.fnUntraced(function* (
         scope.recorder.record(
           condition
             ? new ConfigExpressionError({
+                ...result.failure,
                 message: result.failure.message,
                 path: site.source.path,
-                source: site.source,
-                expression: result.failure.expression,
-                filePath: result.failure.filePath,
-                remediation: result.failure.remediation,
               })
             : result.failure,
           { kind: loadExpressionFailureKind(site.path), source: site.source },
@@ -144,12 +182,11 @@ export const materializeLandofileLayer = Effect.fnUntraced(function* (
         if (typeof resolved !== "boolean") {
           scope.recorder.record(
             new ConfigExpressionError({
-              message: "An include condition must resolve to a boolean.",
+              ...conditionFailure(site, resolved),
               path: site.source.path,
               source: site.source,
-              expression: JSON.stringify(site.template),
+              expression: siteExpression(site, value),
               filePath: "file" in site.source ? site.source.file : _file,
-              remediation: "Return true or false; use boolean() to convert environment text.",
             }),
             { kind: loadExpressionFailureKind(site.path), source: site.source },
           );
@@ -179,7 +216,7 @@ export const materializeLandofileLayer = Effect.fnUntraced(function* (
         message: "The Landofile records no recipe options.",
         path: unavailable.path,
         source: unavailable.source,
-        expression: JSON.stringify(unavailable.template),
+        expression: siteExpression(unavailable, value),
         filePath: "file" in unavailable.source ? unavailable.source.file : _file,
         remediation: "Record recipe options before using recipe expressions.",
       }),

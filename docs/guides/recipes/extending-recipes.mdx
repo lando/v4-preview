@@ -59,20 +59,22 @@ A missing parent or an inheritance cycle fails with `RecipeExtendsError`. A loca
 
 From the child directory, pass `./` or `recipe.yml`. A bare `.` is not a local recipe path.
 
+{/* lando-lint: not-e2e Host command with no container; a scenario below runs it as written. */}
 ```sh
-lando meta recipes describe ./ --format=json
+lando meta recipes describe ./
 ```
 
-You should see `lamp-child` with four prompts: your `php` with two choices, then the inherited `database`, `composer`, and `webroot`. `preview.landofile` is the `.lando.yml` prepared with default option answers, an app name taken from the current directory (`name: lamp-child` here), and the current directory as the destination. It already shows `webroot: web` on the appserver. Inspection and init share the same preparation, so the preview is byte for byte what init would write only for that same name, answers, and destination. The init below passes `--name=demo-app` and writes into `demo-app/`, so its Landofile differs from this preview in `name:`. The destination matters for files too: this directory already contains `extra.txt`, so the preview lists it under `skippedScaffold`, while an empty `demo-app/` receives it.
+You should see `lamp-child` with four prompts: your `php`, then the inherited `database`, `composer`, and `webroot`. Add `--format=json` to see more, such as the two choices `php` now offers and a `preview` of what init would write. `--jq` picks out single fields, and the checks below use it. `preview.landofile` is the `.lando.yml` prepared with default option answers, an app name taken from the current directory (`name: lamp-child` here), and the current directory as the destination. It already shows `webroot: web` on the appserver. Inspection and init share the same preparation, so the preview is byte for byte what init would write only for that same name, answers, and destination. The init below passes `--name=demo-app` and writes into `demo-app/`, so its Landofile differs from this preview in `name:`. The destination matters for files too: this directory already contains `extra.txt`, so the preview lists it under `skippedScaffold`, while an empty `demo-app/` receives it.
 
 ## Validate and init
 
+{/* lando-lint: not-e2e Host command with no container; a scenario below runs it as written. */}
 ```sh
-lando meta recipes validate ./ --format=json
+lando meta recipes validate ./
 lando init --recipe=./ --name=demo-app --yes
 ```
 
-`valid` is `true`, `readiness` is `ready`, and `lint.status` is `checked`: validate also lints the Landofile the default answers generate, as [Lint the Landofile a recipe generates](#lint-the-landofile-a-recipe-generates) explains. Init creates `demo-app/` with `.lando.yml` and `extra.txt`. From inside `demo-app/`, `lando app:config --format=json` shows the combined result: `appserver.webroot` is `web`, and the inherited `database` service is `mariadb:11.4`.
+Validate says the recipe is valid and ready. With `--format=json`, `valid` is `true`, `readiness` is `ready`, and `lint.status` is `checked`: validate also lints the Landofile the default answers generate, as [Lint the Landofile a recipe generates](#lint-the-landofile-a-recipe-generates) explains. Init creates `demo-app/` with `.lando.yml` and `extra.txt`. From inside `demo-app/`, `lando app:config --format=json` shows the combined result: `appserver.webroot` is `web`, and the inherited `database` service is `mariadb:11.4`.
 
 <Guide>
   <Scenario id="git-parent-locator" render={false} reason="A Git URL in extends is checked before the parent is fetched.">
@@ -91,19 +93,11 @@ expect(JSON.parse(result.stdout).error).toMatchObject({ _tag: "RecipeSourceError
   <Scenario id="describe-and-validate-lamp-child" render>
     <Step name="describe-combined">
       <UseFixture name="lamp-child" />
-      <Run command="lando meta recipes describe ./ --format=json" />
-      <Verify command="lando meta recipes describe ./ --format=json" expect={{ stdout: { regex: "\"id\":\\s*\"lamp-child\"" } }} />
-      <Verify command="lando meta recipes describe ./ --format=json" expect={{ stdout: { regex: "\"name\":\\s*\"php\"" } }} />
-      <Verify command="lando meta recipes describe ./ --format=json" expect={{ stdout: { regex: "\"name\":\\s*\"database\"" } }} />
-      <Verify command="lando meta recipes describe ./ --format=json" expect={{ stdout: { regex: "\"landofile\":\\s*\"[^\"]*name: lamp-child" } }} />
-      <Verify command="lando meta recipes describe ./ --format=json" expect={{ stdout: { regex: "\"landofile\":\\s*\"(?:[^\"]|\\\\\")*webroot: web\\\\n" } }} />
-      <Verify command="lando meta recipes describe ./ --format=json" expect={{ stdout: { regex: "\"skippedScaffold\":\\s*\\[\\s*\"extra\\.txt\"" } }} />
+      <Run command="lando meta recipes describe ./" />
+      <Verify command={`lando meta recipes describe ./ --format=json --jq '[.result.id, [.result.prompts[].name], .result.preview.skippedScaffold, (.result.preview.landofile | contains("name: lamp-child"), contains("webroot: web\\n"))]'`} expect={{ stdout: "[\"lamp-child\",[\"php\",\"database\",\"composer\",\"webroot\"],[\"extra.txt\"],true,true]\n" }} />
     </Step>
     <Step name="validate-child">
-      <Run command="lando meta recipes validate ./ --format=json" />
-      <Verify command="lando meta recipes validate ./ --format=json" expect={{ stdout: { regex: "\"valid\":\\s*true" } }} />
-      <Verify command="lando meta recipes validate ./ --format=json" expect={{ stdout: { regex: "\"readiness\":\\s*\"ready\"" } }} />
-      <Verify command="lando meta recipes validate ./ --format=json" expect={{ stdout: { regex: "\"lint\":\\s*\\{\\s*\"status\":\\s*\"checked\"" } }} />
+      <Verify command={`lando meta recipes validate ./ --format=json --jq '[.result.valid, .result.readiness, .result.lint.status]'`} expect={{ stdout: "[true,\"ready\",\"checked\"]\n" }} />
     </Step>
     <Step name="init-child">
       <Run command="lando init --recipe=./ --name=demo-app --yes" />
@@ -114,9 +108,7 @@ expect(JSON.parse(result.stdout).error).toMatchObject({ _tag: "RecipeSourceError
       <Verify file="lamp-child/demo-app/extra.txt" expect={{ regex: "Added by lamp-child" }} />
     </Step>
     <Step name="inspect-combined-config">
-      <Run command="lando app:config --format=json" />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"appserver\":\\s*\\{[^}]*\"webroot\":\\s*\"web\"" } }} />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"database\":\\s*\\{[^}]*\"type\":\\s*\"mariadb:11\\.4\"" } }} />
+      <Verify command={`lando app:config --format=json --jq '.result.landofile.services | [.appserver.webroot, .database.type]'`} expect={{ stdout: "[\"web\",\"mariadb:11.4\"]\n" }} />
     </Step>
     <Step name="cleanup-generated-app">
       <Cleanup />
@@ -131,14 +123,10 @@ expect(JSON.parse(result.stdout).error).toMatchObject({ _tag: "RecipeSourceError
     </Step>
   </Scenario>
 
-  <Scenario id="inherited-mistake-local-parent" render={false} reason="A local parent's issue carries the path of the parent's recipe.yml.">
+  <Scenario id="inherited-mistake-local-parent" render={false} reason="A local parent's issue carries the path of the parent's recipe.yml and the line and column of the condition in it.">
     <Step name="validate-local-child">
       <UseFixture name="local-parent-mistake" />
-      <Run command="lando meta recipes validate ./child --format=json" expectExit={1} />
-      <Verify errorTag="RecipeManifestValidationError" expect={{ regex: '"path":\\s*\\["variants",0,"when"\\][^}]*"source":\\s*\\{\\s*"layer":\\s*"recipe",\\s*"recipe":\\s*"parent",\\s*"file":\\s*"[^"]*parent[\\\\/]+recipe\\.yml"' }} />
-    </Step>
-    <Step name="locate-condition-in-parent-yaml">
-      <Verify command={`lando meta recipes validate ./child --format=json --jq '.error.issues[] | select(.source.recipe == "parent" and .path == ["variants",0,"when"]) | [.line,.column]'`} expectExit={1} expect={{ stdout: "[12,5]\n" }} />
+      <Verify command={`lando meta recipes validate ./child --format=json --jq '[.error._tag] + (.error.issues[] | [.source.layer, .source.recipe, (.source.file | endswith("recipe.yml") and (contains("child") | not)), .path, .line, .column])'`} expectExit={1} expect={{ stdout: "[\"RecipeManifestValidationError\",\"recipe\",\"parent\",true,[\"variants\",0,\"when\"],12,5]\n" }} />
     </Step>
   </Scenario>
 
@@ -154,18 +142,12 @@ expect(JSON.parse(result.stdout).error).toMatchObject({ _tag: "RecipeSourceError
   <Scenario id="lint-generated-landofile" render>
     <Step name="validate-lints-candidate">
       <UseFixture name="lamp-docs-webroot" />
-      <Run command="lando meta recipes validate ./ --format=json" expectExit={1} />
-      <Verify command="lando meta recipes validate ./ --format=json" expectExit={1} expect={{ stdout: { regex: "\"valid\":\\s*false" } }} />
-      <Verify command={`lando meta recipes validate ./ --format=json --jq '.result.lint.result.violations[] | select(.rule == "landofile.service") | [.path, .source.recipe, .source.path, .line, .column]'`} expectExit={1} expect={{ stdout: "[[\"services\",\"docs\",\"webroot\"],\"lamp-docs-webroot\",[\"config\",\"services\",\"docs\",\"webroot\"],12,7]\n" }} />
+      <Verify command="lando meta recipes validate ./" expectExit={1} expect={{ stdout: { regex: "is not a valid recipe[\\s\\S]*recipe\\.yml:12:7, authored as config\\.services\\.docs\\.webroot" } }} />
     </Step>
-    <Hidden reason="The human report names the recipe file and the lint finding.">
-      <Step name="human-report-names-recipe">
-        <Verify command="lando meta recipes validate ./" expectExit={1} expect={{ stdout: { regex: "is not a valid recipe" } }} />
-        <Verify command="lando meta recipes validate ./" expectExit={1} expect={{ stdout: { regex: "recipe\\.yml:12:7, authored as config\\.services\\.docs\\.webroot" } }} />
-      </Step>
-    </Hidden>
+    <Step name="check-finding-fields">
+      <Verify command={`lando meta recipes validate ./ --format=json --jq '[.result.valid] + (.result.lint.result.violations[] | [.rule, (.path | join(".")), .source.recipe, (.source.path | join(".")), .line, .column])'`} expectExit={1} expect={{ stdout: "[false,\"landofile.service\",\"services.docs.webroot\",\"lamp-docs-webroot\",\"config.services.docs.webroot\",12,7]\n" }} />
+    </Step>
     <Step name="describe-does-not-lint">
-      <Run command="lando meta recipes describe ./ --format=json" />
       <Verify command="lando meta recipes describe ./ --format=json" expect={{ stdout: { not: { regex: "\"lint\":" } } }} />
     </Step>
   </Scenario>
@@ -173,7 +155,6 @@ expect(JSON.parse(result.stdout).error).toMatchObject({ _tag: "RecipeSourceError
   <Scenario id="lint-other-answers" render={false} reason="A clean default must not hide a finding in another variant.">
     <Step name="lint-nondefault-webroot">
       <UseFixture name="variant-lint" />
-      <Run command="lando meta recipes validate ./ --format=json" expectExit={1} />
       <Verify command={`lando meta recipes validate ./ --format=json --jq '[.result.valid, .result.lint.result.valid, .result.variants[0].answers.docs, .result.variants[0].result.violations[0].source.path]'`} expectExit={1} expect={{ stdout: "[false,true,true,[\"variants\",0,\"config\",\"services\",\"web\",\"webroot\"]]\n" }} />
     </Step>
   </Scenario>
@@ -181,7 +162,6 @@ expect(JSON.parse(result.stdout).error).toMatchObject({ _tag: "RecipeSourceError
   <Scenario id="lint-names-local-parent" render={false} reason="A candidate finding on an inherited value names the local parent that declares it.">
     <Step name="validate-child-of-parent-with-webroot">
       <UseFixture name="local-parent-webroot" />
-      <Run command="lando meta recipes validate ./child --format=json" expectExit={1} />
       <Verify command={`lando meta recipes validate ./child --format=json --jq '.result.lint.result.violations[] | select(.rule == "landofile.service") | [.source.recipe, .source.path, (.source.file | endswith("recipe.yml") and (contains("child") | not)), .line]'`} expectExit={1} expect={{ stdout: "[\"parent\",[\"config\",\"services\",\"web\",\"webroot\"],true,11]\n" }} />
     </Step>
   </Scenario>
@@ -189,7 +169,6 @@ expect(JSON.parse(result.stdout).error).toMatchObject({ _tag: "RecipeSourceError
   <Scenario id="lint-not-checked-without-defaults" render={false} reason="A required free-form answer prevents preparation until the user supplies it.">
     <Step name="validate-recipe-that-asks">
       <UseFixture name="recipe-asks-docroot" />
-      <Run command="lando meta recipes validate ./ --format=json" />
       <Verify command={`lando meta recipes validate ./ --format=json --jq '[.result.valid, .result.readiness, .result.conflicts, .result.missingAnswers, .result.lint]'`} expect={{ stdout: "[true,\"requires-input\",[],[\"docroot\"],{\"status\":\"not-checked\"}]\n" }} />
     </Step>
   </Scenario>
@@ -197,7 +176,6 @@ expect(JSON.parse(result.stdout).error).toMatchObject({ _tag: "RecipeSourceError
   <Scenario id="lint-ignores-existing-app" render={false} reason="An app already in the destination is a readiness conflict and is never linted with the candidate.">
     <Step name="validate-over-existing-app">
       <UseFixture name="existing-app" />
-      <Run command="lando meta recipes validate ./clean --format=json" />
       <Verify command={`lando meta recipes validate ./clean --format=json --jq '[.result.valid, .result.readiness, .result.lint.status, .result.lint.result.violations]'`} expect={{ stdout: "[true,\"conflict\",\"checked\",[]]\n" }} />
       <Verify file="existing-app/.lando.yml" expect={{ regex: "name: existing" }} />
     </Step>
@@ -206,7 +184,6 @@ expect(JSON.parse(result.stdout).error).toMatchObject({ _tag: "RecipeSourceError
   <Scenario id="lint-reads-nested-generated-files" render={false} reason="Generated files in subdirectories are read at their own paths on every host.">
     <Step name="validate-recipe-with-nested-files">
       <UseFixture name="nested-files" />
-      <Run command="lando meta recipes validate ./ --format=json" />
       <Verify command={`lando meta recipes validate ./ --format=json --jq '[.result.valid, .result.lint.status, .result.lint.result.violations, (.result.lint.result.landofile | endswith(".lando.yml") and (contains("lando-recipe-lint-") | not))]'`} expect={{ stdout: "[true,\"checked\",[],true]\n" }} />
     </Step>
   </Scenario>
@@ -214,11 +191,9 @@ expect(JSON.parse(result.stdout).error).toMatchObject({ _tag: "RecipeSourceError
   <Scenario id="lint-skips-files-outside-candidate" render={false} reason="Files a recipe names outside the files it generates are coverage skips, never read.">
     <Step name="validate-user-include">
       <UseFixture name="outside-files" />
-      <Run command="lando meta recipes validate ./user-include --format=json" />
       <Verify command={`lando meta recipes validate ./user-include --format=json --jq '[.result.valid, .result.lint.status, .result.lint.result.violations, (.result.lint.result.skipped | map([.stage, .reason, .path]))]'`} expect={{ stdout: "[true,\"partial\",[],[[\"effective\",\"unavailable\",[\"includes\",0]],[\"planning\",\"unavailable\",null]]]\n" }} />
     </Step>
     <Step name="validate-absolute-env-file">
-      <Run command="lando meta recipes validate ./env-file --format=json" />
       <Verify command={`lando meta recipes validate ./env-file --format=json --jq '[.result.valid, .result.lint.status, .result.lint.result.violations, (.result.lint.result.skipped | map([.stage, .reason, .path]))]'`} expect={{ stdout: "[true,\"partial\",[],[[\"resolve\",\"unavailable\",[\"services\",\"web\"]],[\"planning\",\"unavailable\",null]]]\n" }} />
     </Step>
   </Scenario>
@@ -226,7 +201,6 @@ expect(JSON.parse(result.stdout).error).toMatchObject({ _tag: "RecipeSourceError
   <Scenario id="lint-skips-uncached-remote-include" render={false} reason="An uncached remote include is a coverage skip; candidate lint never fetches it.">
     <Step name="validate-recipe-with-remote-include">
       <UseFixture name="remote-include" />
-      <Run command="lando meta recipes validate ./ --format=json" />
       <Verify command={`lando meta recipes validate ./ --format=json --jq '[.result.valid, .result.lint.status, .result.lint.result.violations, (.result.lint.result.skipped | map([.reason, .path]))]'`} expect={{ stdout: "[true,\"partial\",[],[[\"unavailable\",[\"includes\",0]],[\"unavailable\",null]]]\n" }} />
     </Step>
   </Scenario>
@@ -244,7 +218,7 @@ The generated `.lando.yml` has `lamp`'s appserver, database, and tooling with th
 
 ## Find the recipe behind a validation error
 
-A child inherits its parent's declarations, so a validation error can come from the parent. Once every recipe in the chain reads as a recipe, Lando compiles them together, and each issue compilation reports carries a `source` that names the recipe declaring the failing option, config, or file. A parent that fails to read, such as one missing a required field, reports its fields without a `source`. Dropping `php` while `lamp`'s config still reads `{{ recipe.php }}` is an easy way to see this. Save this `recipe.yml` in a directory named `lamp-drop-php`:
+A child inherits its parent's declarations, so a validation error can come from the parent. Once every recipe in the chain reads as a recipe, Lando compiles them together, and each issue compilation reports carries a `source` that names the recipe declaring the failing option, config, or file. One run reports the independent mistakes of every recipe in the chain, parents first, so you don't fix the parent only to meet the child's error on the next run. A parent that fails to read, such as one missing a required field, reports its fields without a `source`. Dropping `php` while `lamp`'s config still reads `{{ recipe.php }}` is an easy way to see this. Save this `recipe.yml` in a directory named `lamp-drop-php`:
 
 ```yaml fixture="lamp-drop-php/recipe.yml"
 id: lamp-drop-php
@@ -287,11 +261,14 @@ config:
 
 Validate it from that directory:
 
+{/* lando-lint: not-e2e Host command with no container; a scenario below runs it as written. */}
 ```sh
-lando meta recipes validate ./ --format=json
+lando meta recipes validate ./
 ```
 
-The command exits `1` with `valid: false`. The source compiles and `readiness` is still `ready`, because readiness only says that init could prepare its files. The finding is under `lint.result.violations`, the same shape `lando app:config:lint` reports: rule `landofile.service` at `services.docs.webroot`. Its `source` names the recipe that declares the value: `source.recipe` is `lamp-docs-webroot`, `source.path` is `config.services.docs.webroot` in that recipe's own source, and `line` and `column` point at the key in its `recipe.yml`. A value an inherited parent declares names the parent, and a value from a variant the default answers select names that variant. When the generated Landofile doesn't hold the value as a recipe declared it, the finding keeps the location in the generated `.lando.yml`. Remove the `webroot` line and validation passes. `lando meta recipes describe` doesn't lint; its `readiness` is the preparation result alone.
+The command exits `1` and says this is not a valid recipe. For the unused `webroot` it gives the place to fix, `recipe.yml:12:7`, line 12 and column 7 of your file. The source compiles and `readiness` is still `ready`, because readiness only says that init could prepare its files.
+
+In a script, add `--format=json`. `valid` is then `false`, and the finding is under `lint.result.violations`, the same shape `lando app:config:lint` reports: rule `landofile.service` at `services.docs.webroot`. Its `source` names the recipe that declares the value: `source.recipe` is `lamp-docs-webroot`, `source.path` is `config.services.docs.webroot` in that recipe's own source, and `line` and `column` point at the key in its `recipe.yml`. A value an inherited parent declares names the parent, and a value from a variant the default answers select names that variant. When the generated Landofile doesn't hold the value as a recipe declared it, the finding keeps the location in the generated `.lando.yml`. Remove the `webroot` line and validation passes. `lando meta recipes describe` doesn't lint; its `readiness` is the preparation result alone.
 
 `lint.status` says how much was checked for the default answers:
 

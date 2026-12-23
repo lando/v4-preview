@@ -9,7 +9,7 @@ import { isPlainRecord } from "@lando/sdk/landofile";
 import { LandofileSourceValue, ParsedPendingSite } from "@lando/sdk/schema";
 import { Effect, Result, Schema } from "effect";
 import { templateSource } from "./expression-source.ts";
-import { captureTemplate } from "./invocation-captures.ts";
+import { authoredCapturePath, captureTemplate } from "./invocation-captures.ts";
 
 export const InvocationSite = Schema.Struct({
   ...ParsedPendingSite.fields,
@@ -105,11 +105,14 @@ export const evaluateInvocationSite = (site: InvocationSite, context: Expression
       filePath: "file" in site.source ? site.source.file : "<invocation>",
       expression: site.expression,
       budget: { maxSteps: 1024, maxDepth: 32, maxOutputBytes: 65536, maxCollectionSize: 256 },
+      authoredPath: authoredCapturePath,
     },
   );
   if (Result.isFailure(result))
     throw new ConfigExpressionError({
       message: result.failure.message,
+      ...("missingValue" in result.failure ? { missingValue: result.failure.missingValue } : {}),
+      ...("missingInput" in result.failure ? { missingInput: result.failure.missingInput } : {}),
       path: site.source.path,
       expression: site.expression,
       filePath: "file" in site.source ? site.source.file : "<invocation>",

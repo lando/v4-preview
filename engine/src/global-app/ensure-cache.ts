@@ -94,6 +94,7 @@ export const captureGlobalEnsureInputs = Effect.fnUntraced(
       documents.some(
         (source) =>
           source.form !== "yaml" ||
+          (isPlainRecord(source.document) && Object.hasOwn(source.document, "variants")) ||
           !isAbsolute(source.file) ||
           /\b(?:env|env_file)\b|\b(?:load|import)\s*\(/u.test(source.content),
       )
