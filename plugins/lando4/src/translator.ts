@@ -291,6 +291,7 @@ const encode = Effect.fn("Lando4ConfigTranslator.encode")(function* (
   );
   const emitted = emitLandofileYamlEither(record, {
     sortKeys: true,
+    compactLists: true,
     leadingCommentBlock: "editor-schema",
     recipeOptionTypes: input.recipeOptionTypes,
   });

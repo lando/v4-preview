@@ -20,9 +20,7 @@ services:
   appserver:
     allowOverride: true
     composer: "{{ recipe.composer }}"
-    depends_on:
-      - database
-      - cache
+    depends_on: [database, cache]
     environment:
       DATABASE_URL: '{{ startsWith(recipe.database, "postgres:") ? "postgresql" : "mysql" }}://{{ url.encodeComponent(services.database.creds.user) }}:{{ url.encodeComponent(services.database.creds.password) }}@database:{{ services.database.port }}/{{ url.encodeComponent(services.database.creds.database) }}?serverVersion={{ split(recipe.database, ":")[1] }}{{ startsWith(recipe.database, "postgres:") ? "&charset=utf8" : ".0-MariaDB&charset=utf8mb4" }}'
       REDIS_URL: redis://cache:6379
@@ -47,15 +45,12 @@ services:
     via: cli
 tooling:
   composer:
-    cmds:
-      - composer
+    cmds: [composer]
     description: "Run Composer inside the appserver service."
     service: appserver
     wrapper: true
   console:
-    cmd:
-      - :php-local
-      - bin/console
+    cmd: [":php-local", bin/console]
     description: "Run the Symfony console inside the appserver service."
     service: appserver
     wrapper: true
