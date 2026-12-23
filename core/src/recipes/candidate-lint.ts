@@ -75,7 +75,13 @@ const valueAt = (
   return { found: true, value: current };
 };
 
-export const prepareRecipeAttribution = (resolution: ResolvedRecipeSource) => ({
+interface RecipeAttribution {
+  readonly layers: ResolvedRecipeSource["configLayers"];
+  readonly authoredConfig: ReturnType<typeof generatedRecipeConfig>;
+}
+
+/** What the recipe itself declares, which no answer changes. */
+export const prepareRecipeAttribution = (resolution: ResolvedRecipeSource): RecipeAttribution => ({
   layers: resolution.configLayers,
   authoredConfig: generatedRecipeConfig(
     resolution.source,
@@ -88,11 +94,9 @@ export const prepareRecipeAttribution = (resolution: ResolvedRecipeSource) => ({
  * compiler emits is the value the generated Landofile holds there. Anything else keeps the
  * generated Landofile location.
  */
-const recipeAttribution = (
-  { layers, authoredConfig }: ReturnType<typeof prepareRecipeAttribution>,
-  generated: unknown,
-) => {
-  return (violation: ConfigLintViolation, generatedFile: string): ConfigLintViolation => {
+const recipeAttribution =
+  ({ layers, authoredConfig }: RecipeAttribution, generated: unknown) =>
+  (violation: ConfigLintViolation, generatedFile: string): ConfigLintViolation => {
     const source = violation.source;
     if (
       Result.isFailure(authoredConfig) ||
@@ -126,7 +130,6 @@ const recipeAttribution = (
       ...(authoredYaml === undefined ? {} : sourceCoordinates(authoredYaml, path)),
     };
   };
-};
 
 /**
  * Mask any app-scoped graph, registry, or manifest resolution inherited from the caller.
@@ -175,7 +178,7 @@ export const hostPlugins: Effect.Effect<HostPluginView> = Effect.map(
  */
 export const lintRecipeCandidate = Effect.fn("RecipeInit.lintCandidate")(function* (input: {
   readonly prepared: PreparedRecipeInit;
-  readonly attribution: ReturnType<typeof prepareRecipeAttribution>;
+  readonly attribution: RecipeAttribution;
   readonly plugins: HostPluginView;
 }) {
   const { prepared } = input;
