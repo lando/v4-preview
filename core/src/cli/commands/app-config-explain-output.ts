@@ -24,7 +24,6 @@ import { countLabel } from "./panel-counts";
  */
 export const ExplainBlockedReason = Schema.Literals([
   "no-recipe",
-  "bare-provenance",
   "invalid-provenance",
   "programmatic-landofile",
   "includes-present",
@@ -103,7 +102,7 @@ export const ExplainBounds = Schema.Union([
 
 export const AppConfigExplainResultSchema = Schema.Struct({
   landofilePath: Schema.String,
-  form: Schema.Literals(["declarative", "programmatic", "bare", "absent"]),
+  form: Schema.Literals(["declarative", "programmatic", "absent"]),
   recipe: Schema.optionalKey(
     Schema.Struct({
       id: Schema.String,

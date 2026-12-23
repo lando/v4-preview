@@ -1,5 +1,4 @@
 name: config-lint-demo
-recipe: lamp
 services:
   web:
     type: compose

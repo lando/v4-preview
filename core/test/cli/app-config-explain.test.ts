@@ -272,20 +272,6 @@ describe("appConfigExplain", () => {
     });
   });
 
-  it("blocks bare provenance but still reports current expression references", async () => {
-    await withApp(landofile({ recipeBlock: "recipe: lamp" }), async (cwd) => {
-      const result = await explain(cwd);
-      expect(result.form).toBe("bare");
-      expect(blockedReason(result)).toBe("bare-provenance");
-      expect(result.recipe?.id).toBe("lamp");
-      expect(optionNamed(result, "php").references.map((site) => site.path)).toEqual([
-        "services.appserver.type",
-      ]);
-      expect(result.options.every((option) => option.status === undefined)).toBe(true);
-      expect(result.options.every((option) => option.default === undefined)).toBe(true);
-    });
-  });
-
   it("blocks a Landofile with no recipe provenance", async () => {
     await withApp("name: plain\nruntime: 4\n", async (cwd) => {
       const result = await explain(cwd);
@@ -417,10 +403,10 @@ describe("appConfigExplain", () => {
   });
 
   it("renders a blocked report with its remediation", async () => {
-    await withApp(landofile({ recipeBlock: "recipe: lamp" }), async (cwd) => {
+    await withApp(landofile({ recipeBlock: "recipe:\n  id: lamp" }), async (cwd) => {
       const text = renderAppConfigExplainResult(await explain(cwd));
       expect(text).toContain("blocked");
-      expect(text).toContain("bare-provenance");
+      expect(text).toContain("invalid-provenance");
     });
   });
 

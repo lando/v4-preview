@@ -436,7 +436,18 @@ const surfaces: ReadonlyArray<{
           source: "resolved",
           landofile: {
             name: "demo",
-            recipe: "lamp",
+            recipe: {
+              id: "lamp",
+              version: "1.0.0",
+              producer: {
+                sourceKind: "bundled",
+                packageName: "@lando/recipe-lamp",
+                recipeId: "lamp",
+                manifestVersion: "1.0.0",
+                contentDigest: `sha256:${"a".repeat(64)}`,
+              },
+              options: {},
+            },
             services: { [ServiceName.make("appserver")]: { type: "php:8.3" } },
           },
           sources: [{ id: "user:corp.yml", sha256: "a".repeat(64) }],

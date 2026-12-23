@@ -290,13 +290,6 @@
       "digest": "c182bfdea97ec80f9a9545b64c90a56d9964f7632102f7f6a739dd2d6fd3814b"
     },
     {
-      "fixture": "docs/guides/config-explain/fixtures/bare-recipe",
-      "invalid": {
-        "status": "invalid",
-        "tag": "LandofileLoadError"
-      }
-    },
-    {
       "fixture": "docs/guides/config-explain/fixtures/lando-3",
       "invalid": {
         "status": "invalid",
@@ -334,7 +327,7 @@
     },
     {
       "fixture": "docs/guides/config-lint/fixtures/config-lint-demo",
-      "digest": "92d7b634e4486ff193024c111432610bb4019d4616442692a56401b37a5c3759"
+      "digest": "c39fc33af8b259aa0babf2a8569dc6c93ab68de49c754aa661fec09ccbe76560"
     },
     {
       "fixture": "docs/guides/config-lint/fixtures/config-lint-dynamic-vars",
@@ -1309,13 +1302,6 @@
     {
       "fixture": "docs/guides/memcached/fixtures/memcached-port",
       "digest": "4f3cbf8669c5a6bcb5638abaf9a858f2525d75215d3d1c772542fd8fb9fce074"
-    },
-    {
-      "fixture": "docs/guides/migrating-recipes/fixtures/bare-recipe",
-      "invalid": {
-        "status": "invalid",
-        "tag": "LandofileLoadError"
-      }
     },
     {
       "fixture": "docs/guides/migrating-recipes/fixtures/includes-app",

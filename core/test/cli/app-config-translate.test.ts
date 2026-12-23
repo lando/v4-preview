@@ -1206,14 +1206,14 @@ describe("appConfigTranslate contract-suite fixtures", () => {
         outputs: [
           {
             targetLayer: "canonical",
-            fragment: { name: "myapp", recipe: "lamp" },
+            fragment: { name: "myapp", services: { web: { image: "nginx" } } },
             sourceIds: [COMPOSE_FILE],
           },
         ],
         diagnostics: [
           {
             kind: "generated" as const,
-            message: "Derived recipe from compose services.",
+            message: "Emitted Compose services.",
             sourceId: COMPOSE_FILE,
             keyPath: [],
           },
@@ -1275,7 +1275,7 @@ describe("appConfigTranslate contract-suite fixtures", () => {
     if (detected.mode === "preview") {
       expect(detected.translator).toBe("compose");
       expect(detected.files).toContain("docker-compose.yml");
-      expect(detected.content).toContain("recipe: lamp");
+      expect(detected.content).toContain("image: nginx");
     }
 
     const forced = await Effect.runPromise(appConfigTranslate({ cwd, from: "compose", translators }));

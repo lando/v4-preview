@@ -83,8 +83,9 @@ const diagnoseLegacyLayer =
       expect(created.exitCode, created.stdout + created.stderr).toBe(0);
       const conflictingLayer = join(context.testDir, ".lando.local.yml");
       const tag = "LandofileDialectMixError";
-      const message = `Lando 3 layer .lando.local.yml conflicts with v4 canonical Landofile ${canonical}.`;
-      const remediation = "Run `lando app:config:translate --from lando3 --write`.";
+      const message = `.lando.local.yml is written for Lando 3, but ${canonical} is already Lando 4. Convert .lando.local.yml before using this app.`;
+      const remediation =
+        "Run `lando app:config:translate --from lando3 --write`. Leave out --write to preview the result first.";
       for (const content of style === "init" ? legacyOverlays : [legacyServiceOverlay]) {
         yield* Effect.promise(() => Bun.write(conflictingLayer, content));
         for (const command of ["start", "app:config", "app:config:lint"]) {
@@ -132,6 +133,209 @@ export const cases: readonly GuideCase[] = [
     tags: ["translate"],
     layer: "scenario",
     run: (context) => diagnoseLegacyLayer("converted")(context),
+  },
+  {
+    id: "bare-recipe-is-lando3",
+    reason: "A recipe id alone requires conversion instead of loading an empty app.",
+    tags: ["translate"],
+    layer: "scenario",
+    run: (context) =>
+      Effect.gen(function* () {
+        yield* Effect.promise(() =>
+          Bun.write(join(context.testDir, ".lando.yml"), "name: my-site\nrecipe: lamp\n"),
+        );
+        const refusal = yield* context.runCli("lando info --format=json");
+        expect(refusal.exitCode, refusal.stdout).toBe(1);
+        expect(JSON.parse(refusal.stdout).error).toMatchObject({
+          _tag: "Lando3LandofileDetected",
+          remediation: expect.stringContaining("lando app:config:translate --from lando3 --write"),
+        });
+        const start = yield* context.runCli("lando start --format=json");
+        expect(start.exitCode, start.stdout).toBe(1);
+        expect(JSON.parse(start.stdout.trimEnd().split("\n").at(-1) ?? "null")).toMatchObject({
+          _tag: "result",
+          envelope: { error: { _tag: "Lando3LandofileDetected" } },
+        });
+        const lint = yield* context.runCli("lando app:config:lint --format=json");
+        expect(lint.exitCode, lint.stdout).toBe(1);
+        expect(JSON.parse(lint.stdout).result.violations).toMatchObject([
+          { reason: "Lando3LandofileDetected", path: ["recipe"], line: 2 },
+        ]);
+        const detected = yield* context.runCli("lando app:config:translate --detect --format=json");
+        expect(detected.exitCode, detected.stdout).toBe(0);
+        expect(JSON.parse(detected.stdout).result.matches).toEqual([
+          expect.objectContaining({ translator: "lando3", confidence: "exact" }),
+        ]);
+        const translated = yield* context.runCli("lando app:config:translate --format=json");
+        expect(translated.exitCode, translated.stdout).toBe(0);
+        expect(JSON.parse(translated.stdout).result).toMatchObject({ translator: "lando3" });
+        const written = yield* context.runCli(`${preview} --write`);
+        expect(written.exitCode, written.stdout).toBe(0);
+        const info = yield* context.runCli("lando info --format=json");
+        expect(info.exitCode, info.stdout).toBe(0);
+        expect(
+          JSON.parse(info.stdout)
+            .result.services.map(({ service }: { readonly service: string }) => service)
+            .sort(),
+        ).toEqual(["appserver", "database"]);
+      }),
+  },
+  {
+    id: "init-recipe-uses-native-provenance",
+    reason: "A recipe block written by Lando 4 still loads natively.",
+    tags: ["translate"],
+    layer: "scenario",
+    run: (context) =>
+      Effect.gen(function* () {
+        const init = yield* context.runCli("lando init . --recipe lamp --name=my-site --yes");
+        expect(init.exitCode, init.stderr).toBe(0);
+        const info = yield* context.runCli("lando info --format=json");
+        expect(info.exitCode, info.stdout).toBe(0);
+        expect(JSON.parse(info.stdout).result.services).toContainEqual(
+          expect.objectContaining({ service: "appserver" }),
+        );
+      }),
+  },
+  {
+    id: "split-legacy-recipe",
+    reason: "An app still needs conversion when recipe and config are authored in different layers.",
+    tags: ["translate"],
+    layer: "scenario",
+    run: (context) =>
+      Effect.gen(function* () {
+        const recipe = "recipe: lamp\n";
+        const config = "config:\n  webroot: public\n";
+        for (const [canonical, local] of [
+          [recipe, config],
+          [config, recipe],
+        ] as const) {
+          yield* Effect.promise(() =>
+            Bun.write(join(context.testDir, ".lando.yml"), `name: my-site\n${canonical}`),
+          );
+          yield* Effect.promise(() => Bun.write(join(context.testDir, ".lando.local.yml"), local));
+          const info = yield* context.runCli("lando info --format=json");
+          expect(info.exitCode, info.stdout).toBe(1);
+          expect(JSON.parse(info.stdout).error._tag).toBe("Lando3LandofileDetected");
+          const translated = yield* context.runCli("lando app:config:translate --format=json");
+          expect(translated.exitCode, translated.stdout).toBe(0);
+          expect(JSON.parse(translated.stdout).result.translator).toBe("lando3");
+          const lint = yield* context.runCli("lando app:config:lint --format=json");
+          expect(JSON.parse(lint.stdout).result.violations).toMatchObject([
+            { reason: "Lando3LandofileDetected", path: ["recipe"] },
+          ]);
+        }
+      }),
+  },
+  {
+    id: "standalone-dist-recipe",
+    reason: "A recipe in the only discovered root layer needs a full conversion.",
+    tags: ["translate"],
+    layer: "scenario",
+    run: (context) =>
+      Effect.gen(function* () {
+        yield* Effect.promise(() =>
+          Bun.write(join(context.testDir, ".lando.dist.yml"), "name: my-site\nrecipe: lamp\n"),
+        );
+        const info = yield* context.runCli("lando info --format=json");
+        expect(info.exitCode, info.stdout).toBe(1);
+        expect(JSON.parse(info.stdout).error).toMatchObject({
+          _tag: "Lando3LandofileDetected",
+          sourceFile: join(context.testDir, ".lando.dist.yml"),
+          remediation: expect.stringContaining("lando app:config:translate --from lando3 --write"),
+        });
+      }),
+  },
+  {
+    id: "bare-recipe-in-local-layer",
+    reason: "A legacy recipe in a different layer cannot change a valid Lando 4 app.",
+    tags: ["translate"],
+    layer: "scenario",
+    run: (context) =>
+      Effect.gen(function* () {
+        yield* Effect.promise(() =>
+          Bun.write(join(context.testDir, ".lando.yml"), "name: my-site\nruntime: 4\n"),
+        );
+        yield* Effect.promise(() => Bun.write(join(context.testDir, ".lando.local.yml"), "recipe: lamp\n"));
+        const info = yield* context.runCli("lando info --format=json");
+        expect(info.exitCode, info.stdout).toBe(1);
+        expect(JSON.parse(info.stdout).error).toMatchObject({
+          _tag: "LandofileDialectMixError",
+          conflictingLayer: join(context.testDir, ".lando.local.yml"),
+          remediation: expect.stringContaining("lando app:config:translate --from lando3 --write"),
+        });
+        const lint = yield* context.runCli("lando app:config:lint --format=json");
+        expect(lint.exitCode, lint.stdout).toBe(1);
+        expect(JSON.parse(lint.stdout).result.violations).toContainEqual(
+          expect.objectContaining({
+            reason: "LandofileDialectMixError",
+            path: ["recipe"],
+            line: 1,
+            source: expect.objectContaining({ layer: "local" }),
+          }),
+        );
+      }),
+  },
+  {
+    id: "convert-unsupported-recipes",
+    reason: "The loader identifies the dialect independently of whether conversion can expand the recipe.",
+    tags: ["translate"],
+    layer: "scenario",
+    run: (context) =>
+      Effect.gen(function* () {
+        for (const [recipe, reason] of [
+          ["pantheon", "hoster"],
+          ["drupal10", "no-v4-version"],
+          ["unknown-recipe", "unknown"],
+        ] as const) {
+          yield* Effect.promise(() =>
+            Bun.write(join(context.testDir, ".lando.yml"), `name: my-site\nrecipe: ${recipe}\n`),
+          );
+          const info = yield* context.runCli("lando info --format=json");
+          expect(info.exitCode, info.stdout).toBe(1);
+          expect(JSON.parse(info.stdout).error._tag).toBe("Lando3LandofileDetected");
+          const converted = yield* context.runCli(preview);
+          expect(converted.exitCode, converted.stdout).toBe(1);
+          expect(JSON.parse(converted.stdout).error).toMatchObject({
+            _tag: "ConfigTranslateError",
+            cause: { _tag: "Lando3UnsupportedRecipeError", reason, keyPath: ["recipe"] },
+          });
+        }
+      }),
+  },
+  {
+    id: "mistyped-v4-recipe",
+    reason: "An explicitly Lando 4 file needs repair, not conversion that would add recipe services.",
+    tags: ["translate"],
+    layer: "scenario",
+    run: (context) =>
+      Effect.gen(function* () {
+        yield* Effect.promise(() =>
+          Bun.write(
+            join(context.testDir, ".lando.yml"),
+            "name: my-site\nruntime: 4\nservices:\n  cache:\n    type: redis\nrecipe: lamp\n",
+          ),
+        );
+        const info = yield* context.runCli("lando info --format=json");
+        expect(info.exitCode, info.stdout).toBe(1);
+        expect(JSON.parse(info.stdout).error).toMatchObject({
+          _tag: "LandofileValidationError",
+          issues: [
+            expect.objectContaining({
+              path: ["recipe"],
+              line: 6,
+              suggestion: expect.stringContaining("lando init"),
+            }),
+          ],
+        });
+        const lint = yield* context.runCli("lando app:config:lint --format=json");
+        expect(lint.exitCode, lint.stdout).toBe(1);
+        expect(JSON.parse(lint.stdout).result.violations).toMatchObject([{ path: ["recipe"], line: 6 }]);
+        const detected = yield* context.runCli("lando app:config:translate --detect --format=json");
+        expect(JSON.parse(detected.stdout).result.matches).toEqual([]);
+        const converted = yield* context.runCli(preview);
+        expect(converted.exitCode, converted.stdout).toBe(1);
+        expect(JSON.parse(converted.stdout).error.remediation).toContain("Remove the recipe line");
+      }),
   },
   {
     id: "convert-live-recipe-option",

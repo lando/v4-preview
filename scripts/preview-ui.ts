@@ -164,9 +164,9 @@ const previews: ReadonlyArray<{ readonly id: string; readonly render: () => stri
           recipe: { id: "lamp", version: "1.0.0" },
           comparison: {
             status: "blocked",
-            reason: "bare-provenance",
-            detail: "This Landofile records a recipe id with no producer identity or option values.",
-            remediation: "Re-run `lando init` with this recipe to record producer identity.",
+            reason: "invalid-provenance",
+            detail: "Recipe provenance or its options are invalid.",
+            remediation: "Correct the recipe identity, version, options, and service map.",
           },
           bounds: { _tag: "complete" },
           services: [],

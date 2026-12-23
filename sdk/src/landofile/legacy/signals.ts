@@ -20,7 +20,7 @@ const ROOT_KEYS = [
 type LegacySignal =
   | (typeof SERVICE_KEYS)[number][1]
   | (typeof ROOT_KEYS)[number][1]
-  | "recipe-config"
+  | "recipe-name"
   | "service-api-3"
   | "nested-services"
   | "tooling-options"
@@ -46,18 +46,12 @@ const isServiceCommand = (value: unknown): boolean => {
 
 /** Inspect parsed structure, never resolving references or interpreting a tag. */
 export const legacyLandofileSignals = (
-  { value: root }: LegacyDocument,
+  { value: root }: Pick<LegacyDocument, "value">,
   mode: "translation" | "native-failure",
 ): { readonly signals: readonly LegacySignal[]; readonly hasConfig: boolean } => {
   if (!isMapping(root)) return { signals: [], hasConfig: false };
   const signals = new Set<LegacySignal>();
   const hasConfig = isMapping(root.config);
-  if (
-    Object.hasOwn(root, "recipe") &&
-    Object.hasOwn(root, "config") &&
-    (mode === "translation" || typeof root.recipe === "string")
-  )
-    signals.add("recipe-config");
   for (const service of mappings(root.services)) {
     if (service.api === 3) signals.add("service-api-3");
     // Omitted api defaults to 3 for these raw services. Explicit api 4 is not evidence.
@@ -85,5 +79,14 @@ export const legacyLandofileSignals = (
   )
     signals.add("proxy-string");
   for (const [key, signal] of ROOT_KEYS) if (Object.hasOwn(root, key)) signals.add(signal);
+  // Lando 4 records a recipe as a mapping. Beside `runtime: 4` alone, the name is a mistake in a Lando 4 file.
+  if (typeof root.recipe === "string" && (root.runtime !== 4 || hasConfig || signals.size > 0))
+    signals.add("recipe-name");
   return { signals: [...signals], hasConfig };
 };
+
+export const isLando4WithRecipeName = (root: unknown): boolean =>
+  isMapping(root) &&
+  root.runtime === 4 &&
+  typeof root.recipe === "string" &&
+  !legacyLandofileSignals({ value: root }, "native-failure").signals.includes("recipe-name");

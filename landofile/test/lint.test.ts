@@ -80,7 +80,7 @@ describe("lintLandofile", () => {
   });
 
   test("a valid Landofile lints clean", async () => {
-    await write("name: myapp\nrecipe: lamp\n");
+    await write("name: myapp\n");
     const exit = await lint(dir);
     expect(Exit.isSuccess(exit)).toBe(true);
     if (Exit.isSuccess(exit)) {
@@ -151,7 +151,7 @@ describe("lintLandofile", () => {
   });
 
   test("mixed YAML and TS layers merge before linting", async () => {
-    await writeFile(join(dir, ".lando.base.yml"), "name: mixed-app\nrecipe: lamp\n", "utf8");
+    await writeFile(join(dir, ".lando.base.yml"), "name: mixed-app\n", "utf8");
     await writeFile(
       join(dir, ".lando.ts"),
       'export default { services: { web: { image: "node:lts" } } };\n',
@@ -169,8 +169,8 @@ describe("lintLandofile", () => {
   });
 
   test("lint stays invalid when a canonical value masks an invalid lower-layer value", async () => {
-    await writeFile(join(dir, ".lando.base.yml"), "name: layered-app\nrecipe: true\n", "utf8");
-    await write("recipe: lamp\n");
+    await writeFile(join(dir, ".lando.base.yml"), "name: layered-app\nruntime: true\n", "utf8");
+    await write("runtime: 4\n");
 
     const exit = await lint(dir);
 
@@ -179,7 +179,7 @@ describe("lintLandofile", () => {
       expect(exit.value.valid).toBe(false);
       expect(exit.value.app).toBe("layered-app");
       expect(
-        exit.value.violations.some((violation) => formatValidationIssuePath(violation.path) === "recipe"),
+        exit.value.violations.some((violation) => formatValidationIssuePath(violation.path) === "runtime"),
       ).toBe(true);
     }
   });

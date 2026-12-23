@@ -334,18 +334,19 @@ export const lintLandofileSnapshot = Effect.fn("Landofile.lintSnapshot")(functio
     ),
   );
   const failure = Result.isFailure(finalized) ? finalized.failure : undefined;
-  const legacyFile =
+  // Lando 4's rules don't apply to a file that has to be converted first.
+  const legacyFiles =
     failure?._tag === "LandofileDialectMixError"
-      ? failure.conflictingLayer
+      ? [failure.conflictingLayer]
       : failure?._tag === "Lando3LandofileDetected"
-        ? failure.sourceFile
+        ? documents.filter(({ include }) => include === undefined).map((source) => source.file)
         : undefined;
   const unique = mergeLoadFindings(
-    legacyFile === undefined
+    legacyFiles === undefined
       ? violations
       : violations.filter(
           (violation) =>
-            violationSourceFile(violation) !== legacyFile ||
+            !legacyFiles.some((source) => source === violationSourceFile(violation)) ||
             violation.reason === failure?._tag ||
             violation.severity !== "error",
         ),

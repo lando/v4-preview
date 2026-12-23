@@ -10,6 +10,8 @@ import { Effect, Option } from "effect";
 export interface LegacyFailureSource {
   readonly appRoot: string;
   readonly sourceFile: string;
+  /** The app has no canonical Landofile that is Lando 4, so all of it needs converting. */
+  readonly needsWholeApp?: true;
   /** Present only after the actual canonical layer passed native validation. */
   readonly validCanonicalFile?: string;
 }
@@ -28,14 +30,17 @@ export const inspectLegacyFailure = Effect.fnUntraced(function* (file: string, c
   );
 });
 
+const REMEDIATION =
+  "Run `lando app:config:translate --from lando3 --write`. Leave out --write to preview the result first.";
+
 export const dialectMixError = (appRoot: string, canonicalFile: string, conflictingLayer: string) => {
   const layer = relative(appRoot, conflictingLayer);
   return new LandofileDialectMixError({
     appRoot,
     canonicalFile,
     conflictingLayer,
-    message: `Lando 3 layer ${layer} conflicts with v4 canonical Landofile ${canonicalFile}.`,
-    remediation: "Run `lando app:config:translate --from lando3 --write`.",
+    message: `${layer} is written for Lando 3, but ${canonicalFile} is already Lando 4. Convert ${layer} before using this app.`,
+    remediation: REMEDIATION,
   });
 };
 
@@ -50,7 +55,8 @@ export const legacyLoadFailure = Effect.fnUntraced(function* (
 > {
   if (isDuplicateKeyFailure(original)) return yield* Effect.fail(original);
   const canonical = source.sourceFile === join(source.appRoot, ".lando.yml");
-  if (!canonical && source.validCanonicalFile === undefined) return yield* Effect.fail(original);
+  const isWholeApp = canonical || source.needsWholeApp === true;
+  if (!isWholeApp && source.validCanonicalFile === undefined) return yield* Effect.fail(original);
   const inspected = yield* inspectLegacyFailure(source.sourceFile, content);
   if (Option.isNone(inspected)) return yield* Effect.fail(original);
   const legacy =
@@ -62,13 +68,13 @@ export const legacyLoadFailure = Effect.fnUntraced(function* (
         catch: () => original,
       })));
   if (!legacy) return yield* Effect.fail(original);
-  if (canonical)
+  if (isWholeApp)
     return yield* Effect.fail(
       new Lando3LandofileDetected({
         appRoot: source.appRoot,
         sourceFile: source.sourceFile,
-        message: `Canonical Landofile ${source.sourceFile} contains Lando 3 configuration; native loading accepts only v4.`,
-        remediation: "Run `lando app:config:translate --from lando3 --write`.",
+        message: `${source.sourceFile} is written for Lando 3. Convert it before using this app with Lando 4.`,
+        remediation: REMEDIATION,
       }),
     );
   if (source.validCanonicalFile !== undefined)

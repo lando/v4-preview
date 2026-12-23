@@ -4,7 +4,6 @@ import { findDiscoveredLandofilePath } from "@lando/engine/services/landofile-li
 import { type ExpressionTemplate, parseLandofileValueEither } from "@lando/sdk/expressions";
 import { isPlainRecord, landofilePolicyPath } from "@lando/sdk/landofile";
 import {
-  isBareRecipeReference,
   renderRecipeSnapshot,
   selectRecipeVariants,
   validateLandofileRecipeProvenance,
@@ -127,7 +126,7 @@ export const provenanceWithoutServiceMap = (raw: unknown): LandofileRecipeProven
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return undefined;
   const rest = Object.fromEntries(Object.entries(raw).filter(([key]) => key !== "services"));
   const retried = validateLandofileRecipeProvenance(rest);
-  if (Result.isFailure(retried) || isBareRecipeReference(retried.success)) return undefined;
+  if (Result.isFailure(retried)) return undefined;
   return retried.success;
 };
 

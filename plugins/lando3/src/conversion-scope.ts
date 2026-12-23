@@ -141,7 +141,7 @@ export const conversionScope = (
     return Effect.fail(
       translateError(
         `${broken.name} is already Lando 4, but it has an error. ${broken.problem}`,
-        `Fix it, then run: ${PLAIN}`,
+        `${broken.recipe?.isLando4 === false ? "Remove the recipe line" : "Fix it"}, then run: ${PLAIN}`,
       ),
     );
   const other = selectedSourceIds.find((id) => !files.some(({ document }) => document.sourceId === id));

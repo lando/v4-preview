@@ -1,7 +1,7 @@
 import { join } from "node:path";
 import { parseLandofile } from "@lando/landofile/parser";
 import type { ConfigError, LandofileNotFoundError, ManagedFileTransactionError } from "@lando/sdk/errors";
-import { isBareRecipeReference, validateLandofileRecipeProvenance } from "@lando/sdk/recipes";
+import { validateLandofileRecipeProvenance } from "@lando/sdk/recipes";
 import {
   type RecipeMigration,
   type RecipeMigrationHunk,
@@ -125,14 +125,6 @@ export const appConfigMigrate = Effect.fn("AppConfigMigrate.migrate")(
         "Recipe provenance or its service map is invalid.",
         target,
       );
-    if (isBareRecipeReference(validated.success)) {
-      const source = recipes.get(validated.success);
-      return blocked(
-        source === undefined ? "unknown-recipe" : "bare-provenance",
-        "A recipe id alone does not identify the producer or its options.",
-        source?.snapshot.identity,
-      );
-    }
     const provenance = validated.success;
     const source = recipes.get(provenance.id);
     if (source === undefined)

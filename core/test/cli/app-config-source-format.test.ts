@@ -8,7 +8,18 @@ import { appConfigOptionsFromInput } from "../../src/cli/command-specs/app-confi
 
 const landofile = Schema.decodeUnknownSync(LandofileShape)({
   name: "test-app-config",
-  recipe: "node",
+  recipe: {
+    id: "node",
+    version: "1.0.0",
+    producer: {
+      sourceKind: "bundled",
+      packageName: "@lando/core",
+      recipeId: "node",
+      manifestVersion: "1.0.0",
+      contentDigest: `sha256:${"a".repeat(64)}`,
+    },
+    options: {},
+  },
   services: { web: { api: 4, type: "node" } },
 });
 
@@ -26,7 +37,7 @@ describe("app config yaml", () => {
     const yaml = renderWithFormat(resolvedResult, "yaml");
 
     expect(yaml).toContain("name: test-app-config");
-    expect(yaml).toContain("recipe: node");
+    expect(Bun.YAML.parse(yaml)).toMatchObject({ recipe: { id: "node" } });
     expect(yaml).toContain("services:");
     expect(yaml).not.toMatch(/^app:/m);
     expect(yaml).not.toContain("source: resolved");
@@ -64,7 +75,12 @@ describe("app config yaml", () => {
   });
 
   test("renderAppConfigResult get output ignores yaml", () => {
-    const result: AppConfigResult = { source: "resolved", subcommand: "get", key: "recipe", value: "node" };
+    const result: AppConfigResult = {
+      source: "resolved",
+      subcommand: "get",
+      key: "recipe.id",
+      value: "node",
+    };
 
     expect(renderWithFormat(result, "yaml")).toBe("node");
   });
@@ -82,7 +98,7 @@ describe("app config yaml", () => {
         source: "merged",
         landofile: {
           name: "distinct-app",
-          recipe: "node",
+          recipe: { id: "node" },
           services: { web: { type: "node", init: "{{ app.name == 'distinct-app' }}" } },
         },
       };
@@ -139,7 +155,6 @@ describe("app config yaml", () => {
     const environment = { ...yamlRoundTripRecord(), port: "8080:80" };
     const source = {
       name: "test-app-config",
-      recipe: "node",
       services: { web: { api: 4, type: "node", environment } },
     };
     const landofile = Schema.decodeUnknownSync(LandofileShape)(source);

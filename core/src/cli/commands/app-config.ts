@@ -96,7 +96,7 @@ export const appConfigGet = (options: AppConfigOptions) =>
  */
 const authoredMetadata = (landofile: unknown) => {
   const mapping = isPlainRecord(landofile) ? landofile : {};
-  const recipe = isPlainRecord(mapping.recipe) ? mapping.recipe.id : mapping.recipe;
+  const recipe = isPlainRecord(mapping.recipe) ? mapping.recipe.id : undefined;
   const recipeVersion =
     isPlainRecord(mapping.recipe) &&
     typeof mapping.recipe.version === "string" &&

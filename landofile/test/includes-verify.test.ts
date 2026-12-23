@@ -85,7 +85,7 @@ describe("verifyLandofileIncludes", () => {
   });
 
   test("a Landofile with no remote includes verifies ok with no entries", async () => {
-    const report = await runVerify({ name: "demo", recipe: "lamp" });
+    const report = await runVerify({ name: "demo" });
     expect(report.entries).toEqual([]);
     expect(report.mismatches).toEqual([]);
     expect(report.ok).toBe(true);
@@ -189,7 +189,7 @@ describe("verifyLandofileIncludes", () => {
       "utf8",
     );
 
-    const report = await runVerify({ name: "demo", recipe: "lamp" });
+    const report = await runVerify({ name: "demo" });
 
     expect(report.ok).toBe(false);
     expect(report.entries).toEqual([

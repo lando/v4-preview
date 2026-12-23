@@ -84,33 +84,13 @@ The comparison needs a recorded producer identity, option values, and a recipe v
 
 | Situation | `comparison.reason` |
 | --- | --- |
-| Bare `recipe: lamp` with no options block | `bare-provenance` |
+| The recorded provenance is malformed | `invalid-provenance` |
 | A `.lando.ts` Landofile (never executed) | `programmatic-landofile` |
 | `includes:` present (never followed) | `includes-present` |
 | No installed recipe publishes that id | `unknown-recipe` |
 | Recorded version differs from what the installed recipe publishes | `identity-mismatch` |
 
 Each blocked report carries a `detail` and a `remediation` line telling you what to change.
-
-A bare `recipe: lamp` gives you this:
-
-```text
-Recipe: lamp
-Comparison: blocked (bare-provenance)
-  This Landofile records a recipe id with no producer identity or option values.
-  Re-run `lando init` with this recipe to record the producer identity and option values a comparison needs.
-
-composer: (not recorded)
-  references: services.appserver.composer = {{ recipe.composer }}
-
-database: (not recorded)
-  references: services.database.type = {{ recipe.database }}
-
-php: (not recorded)
-  references: services.appserver.type = php:{{ recipe.php }}
-```
-
-No defaults, no statuses, just the `{{ recipe.* }}` sites that exist in the file. In JSON, `form` is `"bare"` and `comparison` carries `reason`, `detail`, and `remediation`.
 
 <Guide>
   <Scenario id="managed" render>
@@ -135,16 +115,6 @@ No defaults, no statuses, just the `{{ recipe.* }}` sites that exist in the file
     </Step>
   </Scenario>
 
-  <Scenario id="blocked-bare" render>
-    <Step name="explain-bare">
-      <UseFixture name="bare-recipe" />
-      <Run command="lando app:config:explain" />
-      <Verify command="lando app:config:explain --format=json" expect={{ stdout: { regex: "\"bare-provenance\"" } }} />
-    </Step>
-    <Step name="bare-cleanup">
-      <Cleanup />
-    </Step>
-  </Scenario>
   <Scenario id="variant-sites" render={false} reason="A value inside a variant is managed until edited, then reported at its own path">
     <Step name="edit-inside-a-variant">
       <Run command="lando init . --recipe drupal --name=explain-variants --yes --answer=webserver=nginx" />

@@ -6,6 +6,7 @@ import { LandofileAuthoringFragmentNative, LandofileAuthoringShape } from "../sc
 import { validationIssuesFromCause } from "../schema/validation-issue.ts";
 import { decodeLandofileLayer } from "./layer-decode.ts";
 import { isLegacyTagged } from "./legacy/contract.ts";
+import { isLando4WithRecipeName } from "./legacy/signals.ts";
 import { mergeLandofiles } from "./overlay-merge.ts";
 import { type ParseOptions, parseLandofile } from "./parser.ts";
 import { isPlainRecord } from "./record.ts";
@@ -45,18 +46,9 @@ export const decodeLandofileAuthoringLayer = (
     ),
   );
 
-/**
- * Read one file as a Lando 4 layer by itself, so a value other files complete is not an error. A recipe named
- * by a plain string is Lando 3's spelling; Lando 4 writes a mapping.
- */
+/** Read one file as a Lando 4 layer by itself, so a value other files complete is not an error. */
 export const readLandofileFragment = (options: ParseOptions) =>
-  parseLandofile(options).pipe(
-    Effect.flatMap((value) => decodeFragment(options.file, value)),
-    Effect.filterOrFail(
-      ({ recipe }) => typeof recipe !== "string",
-      () => invalid(options.file)("recipe is a plain string, as in Lando 3."),
-    ),
-  );
+  parseLandofile(options).pipe(Effect.flatMap((value) => decodeFragment(options.file, value)));
 
 /** The id of a recipe mapping, also when a merge directive wraps it. Lando 3 named recipes with a string. */
 export const authoredRecipeId = (landofile: unknown): string | undefined => {
@@ -65,7 +57,11 @@ export const authoredRecipeId = (landofile: unknown): string | undefined => {
   return isPlainRecord(recipe) && typeof recipe.id === "string" ? recipe.id : undefined;
 };
 
-/** Whether a file says it is Lando 4, valid or not: it has the header Lando writes, or a recipe mapping. */
+/**
+ * Whether a file says it is Lando 4, valid or not: it has the header Lando writes, a recipe mapping, or
+ * `runtime: 4` with nothing from Lando 3 but a recipe name someone typed.
+ */
 export const isMarkedLando4 = (content: string, value: unknown): boolean =>
   content.startsWith(`# yaml-language-server: $schema=${LANDOFILE_EDITOR_SCHEMA_URL}`) ||
-  authoredRecipeId(value) !== undefined;
+  authoredRecipeId(value) !== undefined ||
+  isLando4WithRecipeName(value);

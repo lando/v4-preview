@@ -4,7 +4,7 @@ import { getAtPath } from "@lando/engine/config-write/dot-path";
 import { collectRecipeSites } from "@lando/engine/landofile/recipe-sites";
 import { parseLandofile } from "@lando/landofile/parser";
 import { type LandofileNotFoundError, LandofileParseError } from "@lando/sdk/errors";
-import { isBareRecipeReference, validateLandofileRecipeProvenance } from "@lando/sdk/recipes";
+import { validateLandofileRecipeProvenance } from "@lando/sdk/recipes";
 import type { LandofileRecipeProvenance, RecipeOptionValue, RecipeSnapshot } from "@lando/sdk/schema";
 import { sameRecipeVersion } from "@lando/sdk/schema";
 import { Effect, Result } from "effect";
@@ -48,8 +48,6 @@ type ExplainTakenOverSite = AppConfigExplainResult["options"][number]["takenOver
 
 const REMEDIATION: Readonly<Record<ExplainBlockedReason, string>> = {
   "no-recipe": "Only a Landofile written by `lando init` from a recipe records provenance to explain.",
-  "bare-provenance":
-    "Re-run `lando init` with this recipe to record the producer identity and option values a comparison needs.",
   "invalid-provenance": "Correct the recipe identity, version, options, and service map in the Landofile.",
   "programmatic-landofile":
     "Provenance comparison never executes a programmatic Landofile. Inspect the recipe values in that file directly.",
@@ -225,16 +223,6 @@ const readProvenance = (
             : undefined,
       ...(facts === undefined ? {} : { provenance: facts }),
       blockedComparison: blocked(reason, validated.failure.message),
-    };
-  }
-  if (isBareRecipeReference(validated.success)) {
-    return {
-      form: "bare",
-      recipe: { id: validated.success },
-      blockedComparison: blocked(
-        "bare-provenance",
-        "This Landofile records a recipe id with no producer identity or option values.",
-      ),
     };
   }
   const provenance = validated.success;

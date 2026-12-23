@@ -133,23 +133,6 @@ describe("lando app:config:explain CLI", () => {
     });
   });
 
-  test("blocks bare provenance without failing the command", async () => {
-    await withTempCwd(async (dir) => {
-      await writeFile(
-        join(dir, ".lando.yml"),
-        'name: explain-demo\nrecipe: lamp\nruntime: 4\nservices:\n  appserver:\n    type: "php:{{ recipe.php }}"\n',
-      );
-      const result = await runCli(["app:config:explain", "--format=json"], dir);
-
-      expect(result.exitCode).toBe(0);
-      const report = decodeResult(result.stdout);
-      expect(report.form).toBe("bare");
-      expect(report.comparison.status === "blocked" ? report.comparison.reason : "matched").toBe(
-        "bare-provenance",
-      );
-    });
-  });
-
   test("renders a human report through the space-separated phrase", async () => {
     await withTempCwd(async (dir) => {
       await writeFile(join(dir, ".lando.yml"), MANAGED_LANDOFILE);

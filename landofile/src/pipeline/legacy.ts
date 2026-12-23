@@ -14,11 +14,29 @@ import {
   isDuplicateKeyFailure,
   legacyLoadFailure,
 } from "../legacy-load-failure.ts";
+import type { SourceDocument } from "../provenance.ts";
 import { readFileContent } from "../source.ts";
 
 export interface DialectLoadContext extends CanonicalCheckInput {
   readonly checkCanonicalLandofile: typeof checkCanonicalLandofile;
 }
+
+const fileNamingRecipe = Effect.fnUntraced(function* (documents: readonly SourceDocument[]) {
+  for (const document of documents) {
+    if (document.include !== undefined || document.form !== "yaml") continue;
+    const inspected = yield* inspectLegacyFailure(document.file, document.content);
+    if (Option.isSome(inspected) && inspected.value.signals.includes("recipe-name")) return document;
+  }
+  return undefined;
+});
+
+const hasCanonicalFile = (appRoot: string) =>
+  Effect.promise(async () => {
+    const canonical = landofileLayerPaths(appRoot).find(({ layer }) => layer === "canonical");
+    if (canonical === undefined) return false;
+    const { yamlPath, typescriptPath } = canonical;
+    return (await Bun.file(yamlPath).exists()) || (await Bun.file(typescriptPath).exists());
+  });
 
 export const classifyLoadFailure = Effect.fnUntraced(function* (
   error: LandofileParseError | LandofileValidationError,
@@ -34,12 +52,22 @@ export const classifyLoadFailure = Effect.fnUntraced(function* (
   if (layer === undefined) return yield* Effect.fail(error);
   const retained = documents.find((source) => source.file === file);
   const content = retained?.content ?? (yield* readFileContent(file).pipe(mapFailures(() => error))).content;
-  if (layer.layer === "canonical")
-    return yield* legacyLoadFailure(error, content, { appRoot, sourceFile: file });
+  const wholeApp = { appRoot, needsWholeApp: true } as const;
   const inspected = yield* inspectLegacyFailure(file, content);
+  if (layer.layer === "canonical") {
+    // Lando 3 joined these, so one file can name the recipe that another configures.
+    const needsRecipe =
+      Option.isSome(inspected) && inspected.value.hasConfig && inspected.value.signals.length === 0;
+    const named = needsRecipe ? yield* fileNamingRecipe(documents) : undefined;
+    return yield* named === undefined
+      ? legacyLoadFailure(error, content, { appRoot, sourceFile: file })
+      : legacyLoadFailure(error, named.content, { ...wholeApp, sourceFile: named.file });
+  }
   if (Option.isNone(inspected)) return yield* Effect.fail(error);
   const { signals, hasConfig } = inspected.value;
   if (signals.length === 0 && !hasConfig) return yield* Effect.fail(error);
+  if (signals.length > 0 && !(yield* hasCanonicalFile(appRoot)))
+    return yield* legacyLoadFailure(error, content, { ...wholeApp, sourceFile: file });
   const canonical = yield* context.checkCanonicalLandofile(context);
   if (Result.isFailure(canonical)) {
     const failure = canonical.failure;
@@ -55,6 +83,9 @@ export const classifyLoadFailure = Effect.fnUntraced(function* (
       }).pipe(Effect.result);
       if (Result.isFailure(classified) && classified.failure._tag === "Lando3LandofileDetected")
         return yield* Effect.fail(classified.failure);
+      const configured = yield* inspectLegacyFailure(source.file, source.content);
+      if (signals.includes("recipe-name") && Option.isSome(configured) && configured.value.hasConfig)
+        return yield* legacyLoadFailure(error, content, { ...wholeApp, sourceFile: file });
     }
     return yield* Effect.fail(error);
   }

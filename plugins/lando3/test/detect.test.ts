@@ -29,7 +29,9 @@ it("resolves translation layers from filenames before declared layer ids", () =>
 });
 
 const positives: ReadonlyArray<readonly [string, ReadonlyArray<Lando3Signal>]> = [
-  ["recipe: drupal10\nconfig: {}", ["recipe-config"]],
+  ["recipe: drupal10\nconfig: {}", ["recipe-name"]],
+  ["recipe: drupal", ["recipe-name"]],
+  ["runtime: 4\nrecipe: drupal\nconfig: {}", ["recipe-name"]],
   ["services: {web: {api: 3}}", ["service-api-3"]],
   ["services: {web: {api: 3, type: lando, services: {image: nginx}}}", ["service-api-3", "nested-services"]],
   [
@@ -76,7 +78,7 @@ describe("Lando 3 snapshot detection", () => {
     "services: {web: {type: php:8.3}}",
     "services: {web: {api: 4}}",
     "name: valid-v4\nservices: {web: {image: nginx}}",
-    "recipe: drupal",
+    "runtime: 4\nrecipe: drupal",
     "config: {}",
     "name: unmarked",
     'services: {web: {api: "3"}}',

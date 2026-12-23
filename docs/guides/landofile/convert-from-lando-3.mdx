@@ -42,7 +42,7 @@ After the write, `lando app:config:lint` reports the result valid, and `lando st
 lando app:config:translate --detect --format=json
 ```
 
-`--detect` reports which translator matches your files without translating. A file with unambiguous Lando 3 spellings (`recipe:` plus `config:`, `portforward`, `overrides`, `api: 3`, a `.lando.recipe.yml` layer) matches `lando3` with `exact` confidence, and a bare `lando app:config:translate` picks it for you.
+`--detect` reports which translator matches your files without translating. A line like `recipe: lamp` is enough to match `lando3` with `exact` confidence, even if `config:` is in another file or absent. So are `portforward`, `overrides`, `api: 3`, and a `.lando.recipe.yml` file. A bare `lando app:config:translate` then picks the converter for you. If your file already declares `runtime: 4`, remove a hand-written recipe line instead: `lando init` writes the Lando 4 recipe block when it creates an app.
 
 The match lists the files `--from lando3` would convert. A Lando 3 file that is also valid Lando 4 (a `name`, a couple of services with only `type`) matches `lando3` as `possible` at most, and the bare command round-trips it as Lando 4. Pass `--from lando3` when you know where the file came from.
 
@@ -71,7 +71,7 @@ Each Lando 3 layer converts to the v4 layer of the same name:
 
 ### Recipes
 
-A Lando 3 `recipe:` with its `config:` map becomes the matching bundled Lando 4 recipe with `options`. The converted app is the app `lando init` would write for those options, with your Lando 3 settings added.
+A Lando 3 recipe name becomes the matching bundled Lando 4 recipe block, and any `config:` settings become recipe options or service settings. The converted app is the app `lando init` would write for those options, with your Lando 3 settings added.
 
 | Lando 3 recipe | Lando 4 recipe |
 | --- | --- |
