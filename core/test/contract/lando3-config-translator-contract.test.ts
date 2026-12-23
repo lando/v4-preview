@@ -2008,6 +2008,14 @@ test.each([
     /to \.lando\.upstream\.yml.* --file \.lando\.upstream\.yml --file \.lando\.local\.yml --write$/u,
   ],
   [
+    "a later file while a recipe file waits beside a converted .lando.dist.yml",
+    { ".lando.dist.yml": NAMED, ".lando.recipe.yml": XDEBUG, ".lando.local.yml": 'config: {php: "8.2"}\n' },
+    [".lando.local.yml"],
+    { ".lando.dist.yml": { recipe: { id: "drupal" } } },
+    ".lando.recipe.yml converts into .lando.dist.yml, which is already a Lando 4 Landofile.",
+    /to \.lando\.upstream\.yml.* --file \.lando\.upstream\.yml --file \.lando\.local\.yml --write$/u,
+  ],
+  [
     ".lando.dist.yml without .lando.recipe.yml",
     { ".lando.dist.yml": NAMED, ".lando.recipe.yml": XDEBUG },
     [".lando.dist.yml"],

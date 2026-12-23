@@ -49,7 +49,7 @@ import { dedupeDiagnostics, orderDiagnostics } from "./diagnostics.ts";
 import { conversionGroups, foldToTargetLayers, legacyPrefixViews } from "./effective-views.ts";
 import { emptySectionDiagnostics } from "./empty-sections.ts";
 import { establishedRecipe } from "./established-recipe.ts";
-import { recipeNamedLater, rejectLando4Files, rejectUnselected } from "./lando4-sources.ts";
+import { hasSettings, recipeNamedLater, rejectLando4Files, rejectUnselected } from "./lando4-sources.ts";
 import { mergeLegacySources, mergedToPlain, occurrencesAt } from "./legacy-merge.ts";
 import { legacyReferenceDiagnostics } from "./legacy-references.ts";
 import { lowerAppNames } from "./lower-top-level.ts";
@@ -247,7 +247,14 @@ export const makeLando3ConfigTranslator = (ports: Lando3TranslatorPorts): Config
         parseSource(ports),
       );
       yield* rejectLando4Files(
-        { sources: parsed, documents: layers, converted, isSelected },
+        {
+          sources: parsed,
+          documents: layers,
+          converted,
+          // Every file after .lando.recipe.yml builds on its settings, so none converts before they move.
+          needs: (source) =>
+            isSelected(source) || (hasSettings(source) && lastRank > landofileLayerRank("dist")),
+        },
         parseSource(ports),
       );
       yield* rejectUnselected(parsed, isSelected);

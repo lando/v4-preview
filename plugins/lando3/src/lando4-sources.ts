@@ -38,6 +38,9 @@ const isLando4Source = (document: ConfigTranslateDocument, source: Lando3Source)
   );
 };
 
+export const hasSettings = ({ value }: Lando3Source): boolean =>
+  value?.kind === "mapping" && value.entries.size > 0;
+
 const fileOf = ({ path, sourceId }: ConfigTranslateDocument): string => path ?? String(sourceId);
 const targetOf = (document: ConfigTranslateDocument) => lando3TargetLayer(sourceLayerForDocument(document));
 
@@ -48,11 +51,12 @@ export const rejectLando4Files = Effect.fnUntraced(function* (
     readonly documents: readonly ConfigTranslateDocument[];
     /** Layers whose file core already accepted as Lando 4. */
     readonly converted: ReadonlySet<LandofileLayer>;
-    readonly isSelected: (document: ConfigTranslateDocument) => boolean;
+    /** Whether the conversion uses a file that has nowhere to go. */
+    readonly needs: (source: Lando3Source) => boolean;
   },
   parse: (document: ConfigTranslateDocument) => Effect.Effect<Lando3Source, ConfigTranslateError>,
 ): Effect.fn.Return<void, ConfigTranslateError> {
-  const { sources, documents, isSelected } = input;
+  const { sources, documents } = input;
   // .lando.recipe.yml never becomes a Lando 4 file itself, whatever its target is.
   const isKnown = (document: ConfigTranslateDocument) =>
     sourceLayerForDocument(document) !== "recipe" && input.converted.has(targetOf(document));
@@ -68,9 +72,14 @@ export const rejectLando4Files = Effect.fnUntraced(function* (
   // Lando 4 has no .lando.recipe.yml, so its settings would have to go into a file already converted.
   const owner = new Map(converted.map((document) => [targetOf(document), document] as const));
   const stuck = remaining.filter((document) => owner.has(targetOf(document)));
+  let isBlocked = false;
+  for (const document of stuck) {
+    const source = yield* Effect.result(parse(document));
+    if (Result.isFailure(source) || input.needs(source.success)) isBlocked = true;
+  }
   const recipe = sources.find((source) => lando4RecipeId(source) !== undefined);
   const recipeId = recipe === undefined ? undefined : lando4RecipeId(recipe);
-  if (recipe === undefined && !stuck.some(isSelected)) return;
+  if (recipe === undefined && !isBlocked) return;
 
   // The next file to load that is still Lando 3 or does not exist yet.
   const free = (["upstream", "canonical"] as const).find((layer) => !owner.has(layer));
@@ -93,7 +102,7 @@ export const rejectLando4Files = Effect.fnUntraced(function* (
         ? "There is nothing left to convert. Run lando app:config:lint to check the app."
         : `Convert only what is still Lando 3: ${command}`
       : free === undefined
-        ? `Every file its settings could move to is already Lando 4. Add them to .lando.dist.yml by hand in Lando 4 form, then delete ${fileOf(first)}.${files.size === 0 ? "" : ` For the other files, run: ${command}`}`
+        ? `Every file its settings could move to is already Lando 4. Add them to .lando.dist.yml by hand in Lando 4 form, then delete ${fileOf(first)}.${files.size === 0 ? "" : ` Then run: ${command}`}`
         : `Move the settings from ${fileOf(first)} to ${instead}, which loads after it, and delete ${fileOf(first)}.${overridden} Then run: ${command}`;
   const known = first === undefined ? undefined : owner.get(targetOf(first));
   const message =
@@ -130,8 +139,7 @@ export const rejectUnselected = (
     (source) =>
       !isSelected(source) &&
       (source.layer === "recipe" || targets.has(lando3TargetLayer(source.layer))) &&
-      source.value?.kind === "mapping" &&
-      source.value.entries.size > 0,
+      hasSettings(source),
   );
   const [first] = missing;
   if (first === undefined) return Effect.void;
