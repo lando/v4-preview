@@ -44,7 +44,8 @@ export const MYSQL_ARTIFACTS = {
   "8.4": "mysql:8.4",
   "9.7": "mysql:9.7",
 } as const;
-const DEFAULT_IMAGE = MYSQL_ARTIFACTS["8.0"];
+export const MYSQL_DEFAULT_VERSION = "8.0";
+const DEFAULT_IMAGE = MYSQL_ARTIFACTS[MYSQL_DEFAULT_VERSION];
 export const MYSQL_LISTENER = {
   port: 3306,
   variables: ["MYSQL_TCP_PORT"],

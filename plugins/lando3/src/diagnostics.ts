@@ -5,7 +5,7 @@ import { spanOf } from "./service-diagnostics.ts";
 import { formatPath } from "./source.ts";
 
 export const recipeSetting = (args: {
-  readonly kind: "dropped" | "generated";
+  readonly kind: "dropped" | "generated" | "needs-review";
   readonly message: string;
   readonly remediation: string;
   readonly occurrence: LegacyOccurrence;

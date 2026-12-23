@@ -22,6 +22,7 @@ export const serviceFacts: Lando3TranslatorPorts["serviceFacts"] = {
   mailpit: { versions: [], listener: { port: 1025 }, httpPort: 8025 },
   mariadb: {
     versions: ["11.4"],
+    defaultVersion: "11.4",
     listener: { port: 3306, variable: "MYSQL_TCP_PORT" },
     configTargets: { server: "/etc/mysql/conf.d/99-lando.cnf" },
   },
@@ -30,12 +31,14 @@ export const serviceFacts: Lando3TranslatorPorts["serviceFacts"] = {
   minio: { versions: [], listener: { port: 9000 }, httpPort: 9000 },
   mongodb: {
     versions: ["7"],
+    defaultVersion: "7",
     listener: { port: 27017 },
     configTargets: { server: "/etc/lando/mongod.conf" },
   },
   mssql: { versions: ["2019", "2022"], listener: { port: 1433, variable: "MSSQL_TCP_PORT" } },
   mysql: {
     versions: ["8.0", "8.4", "9.7"],
+    defaultVersion: "8.0",
     listener: { port: 3306, variable: "MYSQL_TCP_PORT" },
     configTargets: { server: "/etc/mysql/my.cnf" },
   },
@@ -62,6 +65,7 @@ export const serviceFacts: Lando3TranslatorPorts["serviceFacts"] = {
   phpmyadmin: { versions: ["5", "latest"], listener: { port: 80, variable: "APACHE_PORT" }, httpPort: 80 },
   postgres: {
     versions: ["15", "16", "17", "18", "19"],
+    defaultVersion: "16",
     listener: { port: 5432, variable: "PGPORT" },
     configTargets: { server: "/etc/lando/postgresql.conf" },
   },

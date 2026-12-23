@@ -189,6 +189,9 @@ const mount = (source: string, target: string) => ({ type: "bind", source, targe
 const PHP_INI = mount("conf/php.ini", "/usr/local/etc/php/conf.d/zzz-lando-my-custom.ini");
 const VHOST = mount("conf/site.conf", "/etc/nginx/conf.d/default.conf");
 const D11 = 'recipe: drupal11\nconfig: {webroot: web, php: "8.3"}\n';
+// The databases Lando 3 ran, for the recipes with no option for one.
+const MYSQL = { services: { database: { type: "mysql:8.0" } } };
+const MONGO = { services: { database: { type: "mongodb:7" } } };
 const NPM_INSTALL = { prepare: [{ run: "npm install" }] };
 const composerPackages = (version: RecipeOptionValue | undefined, packages: Mapping): Mapping => ({
   services: { appserver: { composer: { version, packages } } },
@@ -411,7 +414,10 @@ services: {chrome: {overrides: {environment: {FOO: bar}}}}
   {
     name: "a customized service another option value removes",
     recipe: "laravel",
-    files: { ".lando.yml": "name: app\nrecipe: laravel\nservices: {database: {portforward: 13306}}\n" },
+    files: {
+      ".lando.yml":
+        'name: app\nrecipe: laravel\nconfig: {database: "mariadb:11.4"}\nservices: {database: {portforward: 13306}}\n',
+    },
     authored: ({ database }) => [
       when(database !== "sqlite", { services: { database: { ports: ["13306:3306"] } } }),
     ],
@@ -424,6 +430,7 @@ services: {chrome: {overrides: {environment: {FOO: bar}}}}
         "name: app\nrecipe: wordpress\nconfig: {redis: true}\nservices: {appserver: {composer_version: false}, cache: {portforward: 16379}}\n",
     },
     authored: ({ redis }) => [
+      MYSQL,
       {
         services: {
           appserver: { composer: false },
@@ -451,6 +458,7 @@ services: {chrome: {overrides: {environment: {FOO: bar}}}}
       ".lando.yml": "name: app\nrecipe: wordpress\nservices: {appserver: {xdebug: true}}\n",
     },
     authored: () => [
+      MYSQL,
       {
         services: { appserver: { xdebug: true, webroot: "web" } },
         tooling: { hi: { service: "appserver", cmd: "echo hi", wrapper: true } },
@@ -494,6 +502,7 @@ config: {webroot: web, database: "mysql:8.0", xdebug: true, config: {php: conf/p
     authored: () => {
       const url = '{{ services["appserver-nginx"].url }}';
       return [
+        MYSQL,
         {
           services: {
             appserver: {
@@ -541,13 +550,13 @@ config: {webroot: web, database: "mysql:8.0", xdebug: true, config: {php: conf/p
     name: "a mean app that kept every Lando 3 default",
     recipe: "mean",
     files: { ".lando.yml": "name: app\nrecipe: mean\n" },
-    authored: () => [{ services: { api: { port: 80 } } }],
+    authored: () => [MONGO, { services: { api: { port: 80 } } }],
   },
   {
     name: "a mean app with only its own command",
     recipe: "mean",
     files: { ".lando.yml": "name: app\nrecipe: mean\nconfig: {command: npm run dev}\n" },
-    authored: () => [{ services: { api: { port: 80, command: "npm run dev", build: NPM_INSTALL } } }],
+    authored: () => [MONGO, { services: { api: { port: 80, command: "npm run dev", build: NPM_INSTALL } } }],
   },
   {
     name: "a mean app whose later file sets the command",
@@ -556,7 +565,7 @@ config: {webroot: web, database: "mysql:8.0", xdebug: true, config: {php: conf/p
       ".lando.yml": "name: app\nrecipe: mean\n",
       ".lando.local.yml": "config: {command: npm run dev}\n",
     },
-    authored: () => [{ services: { api: { port: 80, command: "npm run dev", build: NPM_INSTALL } } }],
+    authored: () => [MONGO, { services: { api: { port: 80, command: "npm run dev", build: NPM_INSTALL } } }],
   },
   {
     name: "a mean app whose later file sets the port and build",
@@ -566,6 +575,7 @@ config: {webroot: web, database: "mysql:8.0", xdebug: true, config: {php: conf/p
       ".lando.local.yml": "config: {port: 8080, build: [yarn]}\n",
     },
     authored: () => [
+      MONGO,
       { services: { api: { port: 8080, command: "yarn dev", build: { prepare: [{ run: "yarn" }] } } } },
     ],
   },
@@ -755,7 +765,7 @@ services: {chrome: {overrides: {environment: {FOO: bar}}}}
   {
     name: "a database other option values remove",
     recipe: "laravel",
-    files: { ".lando.yml": "name: app\nrecipe: laravel\n" },
+    files: { ".lando.yml": 'name: app\nrecipe: laravel\nconfig: {database: "mariadb:11.4"}\n' },
     local: "services: {database: {portforward: 13306}}\n",
     authored: ({ database }) => [
       when(database !== "sqlite", { services: { database: { ports: ["13306:3306"] } } }),
@@ -770,6 +780,7 @@ services: {chrome: {overrides: {environment: {FOO: bar}}}}
     },
     local: "services: {cache: {portforward: 16379}}\n",
     authored: ({ redis }) => [
+      MYSQL,
       { services: { appserver: { xdebug: true } } },
       when(redis === true, { services: { cache: { ports: ["16379:6379"] } } }),
     ],
@@ -804,7 +815,7 @@ services: {chrome: {overrides: {environment: {FOO: bar}}}}
     recipe: "mean",
     files: { ".lando.yml": "name: app\nrecipe: mean\n" },
     local: "config: {port: 8080, command: npm run dev}\n",
-    authored: () => [{ services: { api: { port: 8080, command: "npm run dev" } } }],
+    authored: () => [MONGO, { services: { api: { port: 8080, command: "npm run dev" } } }],
   },
   {
     name: "a file with only Composer packages over lamp",

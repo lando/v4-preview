@@ -74,7 +74,7 @@ describe("bundled lando3 recipe lowering", () => {
     const overlaid = await load(["dist", "local"]);
     expect(overlaid.services).not.toHaveProperty("cache");
     expect(overlaid.services?.[ServiceName.make("appserver")]?.depends_on).toEqual([{ service: "database" }]);
-    expect(overlaid.services?.[ServiceName.make("database")]?.type).toBe("mariadb");
+    expect(overlaid.services?.[ServiceName.make("database")]?.type).toBe("mysql:8.0");
     expect(overlaid.recipe).toMatchObject({ options: { redis: false, php: "8.4" } });
     expect(result.outputs.find(({ targetLayer }) => targetLayer === "local")?.fragment).toEqual({
       recipe: { options: { redis: false } },

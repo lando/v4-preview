@@ -3,6 +3,7 @@ import { isPlainRecord, mergeLandofiles } from "@lando/sdk/landofile";
 import { LandofileAuthoringFragment, LandofileAuthoringFragmentNative } from "@lando/sdk/schema";
 import { createRedactor } from "@lando/sdk/secrets";
 import { Effect, Schema } from "effect";
+import { mapping } from "../src/lowering-contract.ts";
 import { document, documentSet, fakeDecomposers } from "./fixtures/fake-decomposers.ts";
 import { makeTestTranslator as makeLando3ConfigTranslator } from "./fixtures/test-ports.ts";
 
@@ -32,6 +33,18 @@ const setup = (nested = false) => {
     }),
   };
 };
+/** The recipe over the database Lando 3 ran, which the fake recipe doesn't define. */
+const wordpressApp = (recipe: { readonly provenance: unknown; readonly fragment: unknown } | undefined) => {
+  const fragment = asRecord(recipe?.fragment);
+  return {
+    recipe: recipe?.provenance,
+    ...fragment,
+    services: { ...mapping(fragment.services), database: { type: "mysql:8.0" } },
+  };
+};
+const versionsNote = expect.objectContaining({
+  message: expect.stringContaining("PHP 7.4 to 8.4 and MySQL 5.7 to 8.0"),
+});
 const redisDocuments = () => [
   document(".lando.dist.yml", "recipe: wordpress\nconfig: {redis: true}\n"),
   document(".lando.local.yml", "config: {redis: false}\n"),
@@ -52,13 +65,12 @@ test("removes redis across layers while preserving appserver and final equivalen
     "LandofileReset",
   );
   const relocations = result.diagnostics.filter(({ kind }) => kind === "needs-review");
-  expect(relocations).toEqual([]);
+  expect(relocations).toEqual([versionsNote]);
   expect(fake.calls).toHaveLength(2);
   expect(fake.calls.map(({ secrets }) => secrets)).toEqual([{}, {}]);
   const final = fake.results.at(-1);
   expect(mergeLandofiles(result.outputs.map(({ fragment }) => asRecord(fragment)))).toEqual({
-    recipe: final?.provenance,
-    ...asRecord(final?.fragment),
+    ...wordpressApp(final),
   });
 });
 
@@ -68,11 +80,10 @@ test("keeps the recipe's variants and writes only the changed option in a later 
   const layer = (target: string) =>
     result.outputs.find(({ targetLayer }) => targetLayer === target)?.fragment;
   expect(layer("dist")).toEqual({
-    recipe: fake.results[0]?.provenance,
-    ...asRecord(fake.results[0]?.fragment),
+    ...wordpressApp(fake.results[0]),
   });
   expect(layer("local")).toEqual({ recipe: { options: { redis: false } } });
-  expect(result.diagnostics.filter(({ kind }) => kind === "needs-review")).toEqual([]);
+  expect(result.diagnostics.filter(({ kind }) => kind === "needs-review")).toEqual([versionsNote]);
 });
 
 test("folds the legacy recipe interval into dist", async () => {
@@ -87,8 +98,7 @@ test("folds the legacy recipe interval into dist", async () => {
   );
   expect(result.outputs.map(({ targetLayer }) => targetLayer)).toEqual(["dist"]);
   expect(result.outputs[0]?.fragment).toEqual({
-    recipe: fake.results[0]?.provenance,
-    ...asRecord(fake.results[0]?.fragment),
+    ...wordpressApp(fake.results[0]),
   });
   expect(fake.calls[0]?.options.redis).toBe(true);
 });
@@ -110,7 +120,7 @@ test("deduplicates dropped config and orders diagnostics by source layer", async
     span: { start: { line: 2 } },
     remediation: expect.any(String),
   });
-  expect(result.diagnostics.map(({ kind }) => kind)).toEqual(["generated", "dropped"]);
+  expect(result.diagnostics.map(({ kind }) => kind)).toEqual(["generated", "needs-review", "dropped"]);
   expect(
     result.diagnostics.filter(({ kind }) => kind === "unsupported").map(({ keyPath }) => keyPath),
   ).toEqual([]);
@@ -212,8 +222,7 @@ test("single-layer conversion keeps an already lowered recipe and applies a late
     mergeLandofiles([asRecord(dist.fragment), ...result.outputs.map(({ fragment }) => asRecord(fragment))]),
   ).toEqual({
     name: "app",
-    recipe: final?.provenance,
-    ...asRecord(final?.fragment),
+    ...wordpressApp(final),
   });
 });
 
@@ -301,8 +310,7 @@ test("single-layer conversion merges established deltas before applying a later 
       ...result.outputs.map(({ fragment }) => asRecord(fragment)),
     ]),
   ).toEqual({
-    recipe: final?.provenance,
-    ...asRecord(final?.fragment),
+    ...wordpressApp(final),
   });
 });
 

@@ -194,7 +194,7 @@ const SHARED: readonly Snippet[] = [
   at("config", "null"),
   at("config", "[]"),
   at("config.nope", "1"),
-  at("config.database", '"mysql:8.0"'),
+  at("config.database", '"mysql:8.4"'),
   at("config.defaultFiles", "{php: php.ini}"),
   at("config.config", "null"),
   at("config.config.database", "conf/my.cnf"),
@@ -219,7 +219,7 @@ const SHARED: readonly Snippet[] = [
   at("services.appserver.build_as_root", "[echo build]"),
   at("services.database", "null"),
   at("services.database", "false"),
-  at("services.database.type", '"mysql:8.4"'),
+  at("services.database.type", '"mysql:9.7"'),
   at("services.database.portforward", "13306"),
   at("services.database.overrides.environment", "{FOO: low}"),
   at("services.nobody.overrides.environment", "{FOO: low}"),
@@ -412,7 +412,8 @@ test.each(recipes.map(({ id }) => id))(
       ".lando.yml": `name: app\nrecipe: ${id === "drupal" ? "drupal11" : id}\n`,
     });
     const variants = converted?.outputs.flatMap(({ fragment }) => mapping(fragment).variants ?? []);
-    const conditions = variants?.map((entry) => String(mapping(entry).when));
+    // An entry with no condition always applies.
+    const conditions = variants?.flatMap((entry) => mapping(entry).when ?? []).map(String);
     const reached = (condition: string) =>
       (CHANGES[id] ?? []).some(([option]) => condition.includes(`recipe.${option}`));
     expect(conditions?.filter((condition) => !reached(condition))).toEqual([]);

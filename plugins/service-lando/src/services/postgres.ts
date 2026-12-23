@@ -38,7 +38,8 @@ const ARTIFACTS = {
   "18": "postgres:18",
   "19": "postgres:19",
 } as const;
-const DEFAULT_IMAGE = ARTIFACTS["16"];
+export const POSTGRES_DEFAULT_VERSION = "16";
+const DEFAULT_IMAGE = ARTIFACTS[POSTGRES_DEFAULT_VERSION];
 export const POSTGRES_LISTENER = {
   port: 5432,
   variables: ["PGPORT"],

@@ -355,10 +355,12 @@ test("overlays authored services while preserving recipe siblings", async () => 
   const fragment = result.outputs[0]?.fragment;
   expect(isPlainRecord(fragment) ? fragment.services : undefined).toEqual({
     appserver: { type: "compose", image: "custom:1", command: ["serve"] },
+    database: { type: "mysql:8.0" },
     redis: { image: "redis:7" },
   });
   expect(result.diagnostics.map(({ kind, keyPath }) => ({ kind, keyPath }))).toEqual([
     { kind: "generated", keyPath: ["recipe"] },
+    { kind: "needs-review", keyPath: ["recipe"] },
     { kind: "rewritten", keyPath: ["services", "appserver", "services", "command"] },
   ]);
 });

@@ -11,8 +11,9 @@ import type { Lando3TranslatorPorts, LegacyOccurrence, MergedLegacyValue } from 
 import { recipeSetting } from "./diagnostics.ts";
 import type { LegacyPrefixView } from "./effective-views.ts";
 import { mergeValue, mergedToPlain, occurrencesAt } from "./legacy-merge.ts";
-import { mapping } from "./lowering-contract.ts";
+import { type V4Wire, mapping } from "./lowering-contract.ts";
 import { classifyRecipe, configOption } from "./recipe-options.ts";
+import { type VersionChange, settleVersions, versionNote } from "./recipe-versions.ts";
 
 interface Setting {
   readonly path: readonly string[];
@@ -266,6 +267,98 @@ const withoutEmptySections = (
         ),
       };
 
+const withSettings = (authored: MergedLegacyValue | undefined, added: MergedLegacyValue) =>
+  mergeValue(added, withoutEmptySections(authored, added));
+
+/** Lando 3 built one recipe from every file: the last one named, whichever file configured it. */
+const lastRecipe = (
+  folded: readonly LegacyPrefixView[],
+  establishedId: string | undefined,
+): string | undefined => {
+  const named = classifyRecipe(folded.at(-1)?.recipe);
+  return named?._tag === "supported" ? named.recipeId : establishedId;
+};
+
+/** Each view with the versions and the web root that its recipe's `config` left to Lando 3. */
+export const withLando3Versions = (
+  folded: readonly LegacyPrefixView[],
+  below: { readonly recipeId: string | undefined; readonly settings: V4Wire },
+  ports: Pick<Lando3TranslatorPorts, "recipeOptions" | "serviceFacts">,
+): {
+  readonly views: readonly LegacyPrefixView[];
+  readonly diagnostics: readonly ConfigTranslateDiagnostic[];
+} => {
+  const recipeId = lastRecipe(folded, below.recipeId);
+  const databaseType = mapping(mapping(below.settings.services).database).type;
+  const snapshot = recipeId === undefined ? undefined : ports.recipeOptions.get(recipeId);
+  if (recipeId === undefined || snapshot === undefined) return { views: folded, diagnostics: [] };
+  const changes = new Map<string, VersionChange>();
+  let noteAt: LegacyOccurrence | undefined;
+  const views = folded.map((view) => {
+    const fallback =
+      occurrencesAt(view.recipe, []).at(-1) ??
+      occurrencesAt(view.config, []).at(-1) ??
+      occurrencesAt(view.merged, ["services", "database", "type"]).at(-1);
+    if (fallback === undefined || view.config?.kind === "tagged") return view;
+    const authored = view.config?.kind === "mapping" ? view.config : undefined;
+    const settled = settleVersions(
+      recipeId,
+      {
+        config: mapping(mergedToPlain(authored)),
+        services: mapping(mapping(mergedToPlain(view.merged)).services),
+        // Over an app already on this recipe, its files hold the versions.
+        isNamed: view.recipe !== undefined && recipeId !== below.recipeId,
+        databaseBelow:
+          typeof databaseType === "string" && !databaseType.includes("{{") ? databaseType : undefined,
+      },
+      { snapshot, serviceFacts: ports.serviceFacts },
+    );
+    for (const change of settled.changes) {
+      changes.set(change.setting, change);
+      noteAt ??= fallback;
+    }
+    const entries = new Map(authored?.entries);
+    const at = (key: string) => occurrencesAt(view.config, [key]).at(-1) ?? fallback;
+    const database = at("database");
+    for (const [key, value] of Object.entries(settled.config)) {
+      if (value === undefined) entries.delete(key);
+      else entries.set(key, scalarAt(value, at(key)));
+    }
+    return {
+      ...view,
+      ...(entries.size === 0
+        ? {}
+        : {
+            config: {
+              kind: "mapping",
+              entries,
+              occurrences: authored?.occurrences ?? [fallback],
+            } as const,
+          }),
+      merged:
+        settled.databaseType === undefined
+          ? view.merged
+          : withSettings(
+              view.merged,
+              nested(["services", "database", "type"], scalarAt(settled.databaseType, database)),
+            ),
+    };
+  });
+  return {
+    views,
+    diagnostics:
+      noteAt === undefined
+        ? []
+        : [
+            recipeSetting({
+              kind: "needs-review",
+              ...versionNote([...changes.values()]),
+              occurrence: noteAt,
+            }),
+          ],
+  };
+};
+
 /** Each view with its recipe's `config` settings merged under the sections the author wrote. */
 export const withConfigSettings = (
   folded: readonly LegacyPrefixView[],
@@ -276,18 +369,14 @@ export const withConfigSettings = (
   readonly diagnostics: readonly ConfigTranslateDiagnostic[];
 } => {
   const diagnostics: ConfigTranslateDiagnostic[] = [];
-  // Lando 3 built one recipe from every file: the last one named, whichever file configured it.
-  const named = classifyRecipe(folded.at(-1)?.recipe);
-  const recipeId = named?._tag === "supported" ? named.recipeId : establishedId;
+  const recipeId = lastRecipe(folded, establishedId);
   if (recipeId === undefined) return { views: folded, diagnostics };
   const options = recipeOptions.get(recipeId)?.optionTypes ?? {};
   const views = folded.map((view) => {
     const settings =
       view.config === undefined ? undefined : settingsOf(view.config, { recipeId, options }, diagnostics);
     const under = (above: LegacyPrefixView, added: MergedLegacyValue | undefined): LegacyPrefixView =>
-      added === undefined
-        ? above
-        : { ...above, merged: mergeValue(added, withoutEmptySections(above.merged, added)) };
+      added === undefined ? above : { ...above, merged: withSettings(above.merged, added) };
     const settled = under(view, settings);
     // Over an app already on this recipe, its files hold the port and command, whatever they are.
     return recipeId === "mean" && recipeId !== establishedId
