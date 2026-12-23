@@ -1,0 +1,105 @@
+/** Settings Lando 3 accepted and Lando 4 refuses convert to a file `lando app:config:lint` passes. */
+import { expect, test } from "bun:test";
+import { appConfigLint } from "@lando/engine/operations/app-config-lint";
+import { layerWith as pluginRegistryLayer } from "@lando/engine/plugins/registry";
+import * as BunFileSystem from "@lando/engine/services/file-system";
+import { Effect, Layer } from "effect";
+import { snapshot, withFixture } from "./translate-lando3-fixture.ts";
+
+const catalog = Layer.merge(pluginRegistryLayer({ user: false, app: false }), BunFileSystem.layer);
+
+const convert = async (app: string) => {
+  let converted = {};
+  const notes: (readonly [kind: string, keyPath: string])[] = [];
+  let violations: readonly unknown[] = ["not linted"];
+  await withFixture(
+    async ({ root, run }) => {
+      const result = await Effect.runPromise(run({ write: true }));
+      if (result.mode !== "write") throw new Error("Expected a write.");
+      notes.push(
+        ...result.diagnostics
+          .filter(({ kind }) => kind !== "rewritten")
+          .map(({ kind, keyPath }) => [kind, keyPath.join(".")] as const),
+      );
+      converted = Object(Bun.YAML.parse((await snapshot(root))[".lando.yml"] ?? ""));
+      violations = (await Effect.runPromise(appConfigLint({ cwd: root }).pipe(Effect.provide(catalog))))
+        .violations;
+    },
+    { ".lando.yml": `name: example\n${app}` },
+  );
+  return { converted, notes, violations };
+};
+
+const DATABASE = "services: {db: {type: 'mariadb:10.11'}}\n";
+const SEARCH = "services: {search: {type: 'elasticsearch:8'";
+
+test.each([
+  ["a database", `${DATABASE}proxy: {db: ['db.example.test:3306']}\n`],
+  ["a database in object form", `${DATABASE}proxy: {db: [{hostname: db.example.test, port: 3306}]}\n`],
+  [
+    "a recipe's database",
+    "recipe: lamp\nconfig: {php: '8.3'}\nproxy: {database: ['db.example.test:3306']}\n",
+  ],
+])("a route to the TCP port of %s is dropped", async (_name, app) => {
+  const { converted, notes, violations } = await convert(app);
+  expect(violations).toEqual([]);
+  expect(converted).not.toHaveProperty("proxy");
+  expect(notes).toContainEqual(["dropped", expect.stringMatching(/^proxy\.\w+\.0$/u)]);
+});
+
+test("only the route to the TCP port is dropped", async () => {
+  const { converted, violations } = await convert(
+    "services: {queue: {type: rabbitmq}}\nproxy: {queue: ['q.example.test:5672', 'ui.example.test:15672']}\n",
+  );
+  expect(violations).toEqual([]);
+  expect(converted).toHaveProperty("proxy.queue", [expect.objectContaining({ hostname: "ui.example.test" })]);
+});
+
+test.each([
+  ["", ["http:9200"]],
+  [
+    ", portforward: 9201",
+    [{ kind: "published", protocol: "http", port: 9200, publication: { hostPort: 9201 } }],
+  ],
+])("a route to a search server that speaks HTTP on its port keeps working%s", async (extra, endpoints) => {
+  const { converted, notes, violations } = await convert(
+    `${SEARCH}${extra}}}\nproxy: {search: ['search.example.test:9200']}\n`,
+  );
+  expect(violations).toEqual([]);
+  expect(converted).toHaveProperty("proxy.search.0.endpoint", 9200);
+  expect(converted).toHaveProperty("services.search.endpoints", endpoints);
+  expect(converted).not.toHaveProperty("services.search.ports");
+  expect(notes).toContainEqual(["generated", "proxy.search"]);
+});
+
+test.each([
+  [
+    "type: compose, services: {image: 'alpine:3.21', build: {context: ., dockerfile_inline: 'FROM alpine:3.21'}}",
+    "services",
+  ],
+  ["type: compose, services: {image: 'alpine:3.21', build: .}", "services"],
+  ["type: 'php:8.3', overrides: {image: 'example/php', build: {context: ./php}}", "overrides"],
+])("a Compose image beside a build is dropped: %s", async (service, section) => {
+  const { converted, notes, violations } = await convert(`services: {web: {${service}}}\n`);
+  expect(violations).toEqual([]);
+  expect(converted).not.toHaveProperty("services.web.image");
+  expect(converted).toHaveProperty("services.web.build.context");
+  expect(notes).toContainEqual(["dropped", `services.web.${section}.image`]);
+});
+
+test("an image with only build hooks stays", async () => {
+  const { converted } = await convert(
+    "services: {web: {type: 'php:8.3', build: [echo hi], overrides: {image: 'example/php:8.3'}}}\n",
+  );
+  expect(converted).toHaveProperty("services.web.image", "example/php:8.3");
+});
+
+test.each([
+  ["mode", "services: {web: {type: 'php:8.3', xdebug: {mode: 'off'}}}\n", "web"],
+  ["text", "services: {web: {type: 'php:8.3', xdebug: 'off'}}\n", "web"],
+  ["recipe config", "recipe: lamp\nconfig: {php: '8.3', xdebug: 'off'}\n", "appserver"],
+])("Xdebug mode off, as %s, converts to false", async (_name, app, service) => {
+  const { converted, violations } = await convert(app);
+  expect(violations).toEqual([]);
+  expect(converted).toHaveProperty(`services.${service}.xdebug`, false);
+});

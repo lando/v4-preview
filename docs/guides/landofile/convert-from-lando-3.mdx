@@ -256,6 +256,8 @@ Nothing falls through silently. When a key has both a supported form and a rejec
 | `PGPORT`, `MYSQL_TCP_PORT`, `MSSQL_TCP_PORT`, `RABBITMQ_NODE_PORT`, or `APACHE_PORT` on the service type that owns it | `port:`, with a `needs-review` note. See [Service ports](#service-ports) | No |
 | `ssl: true` on a catalog service | `certs: true`, plus a `needs-review` note when Lando 3 also published the HTTPS port | No |
 | `ssl: <port>` on a `node` service | `certs: true` and an HTTPS endpoint on that port, which the app serves as it did in Lando 3 | No |
+| A `proxy` route to the port of a database, cache, or other server that doesn't speak HTTP, such as `db.my-site.lndo.site:3306` | `dropped`. Lando 3 routes only carried HTTP, so it never worked | No |
+| Compose `image` beside `build` | `dropped`. It only named the image Lando 3 built | No |
 | Top-level `image:` on a raw `type: lando` or `type: compose` service | The service's image, with a `needs-review` note. When `services:` or `overrides:` also sets an image or build, that one wins and the top-level `image` is `dropped` | No |
 | `api: 4` `image` or `image.imagefile`, with local `image.context` files | An image reference alone stays `image:`. With context files it becomes an inline Dockerfile: `FROM` the image, then one `COPY` per file in order, with its ownership and mode. An inline Dockerfile keeps its instructions and gets the copies appended | No |
 | `api: 4` `image.steps`, custom context instructions, or context files beside a Dockerfile on disk | `unsupported`. Move those instructions into your Dockerfile, then convert again | Yes |

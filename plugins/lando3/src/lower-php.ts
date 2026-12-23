@@ -1,7 +1,7 @@
 import type { ConfigTranslateDiagnostic } from "@lando/sdk/schema";
 import { serviceCursor } from "./claims.ts";
 import { translateComposerVersion } from "./composer-version.ts";
-import { lowerXdebugObject } from "./lower-xdebug-object.ts";
+import { lowerXdebugObject, xdebugMode } from "./lower-xdebug-object.ts";
 import {
   type LoweringPatch,
   type ServiceLoweringContext,
@@ -137,7 +137,7 @@ export const lowerPhpOptions = (
 
   const xdebug = service.xdebug;
   if (typeof xdebug === "boolean" || typeof xdebug === "string") {
-    patch.xdebug = xdebug;
+    patch.xdebug = typeof xdebug === "string" ? xdebugMode(xdebug) : xdebug;
   } else if (hasPlainObjectPrototype(xdebug)) {
     const lowered = lowerXdebugObject(service, xdebug, { ...ctx, cursor });
     Object.assign(patch, lowered.patch);

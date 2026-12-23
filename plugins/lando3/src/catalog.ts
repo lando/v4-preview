@@ -5,6 +5,8 @@ export interface CatalogEntry {
   readonly configMounts?: Readonly<Record<string, string>>;
   /** The version the Lando 3 plugin used when the Landofile named none. */
   readonly lando3Default?: string;
+  /** The server answers HTTP on its listener, which the Lando 4 type declares as plain TCP. */
+  readonly speaksHttp?: true;
 }
 
 export const CATALOG: Readonly<Record<string, CatalogEntry>> = {
@@ -16,7 +18,7 @@ export const CATALOG: Readonly<Record<string, CatalogEntry>> = {
   mongodb: { configKeys: { database: "server" }, lando3Default: "4.2" },
   redis: { configKeys: { server: "drop" }, lando3Default: "7.4" },
   solr: { configKeys: { dir: "dir" }, lando3Default: "7" },
-  elasticsearch: { configKeys: { server: "drop" }, lando3Default: "6" },
+  elasticsearch: { configKeys: { server: "drop" }, lando3Default: "6", speaksHttp: true },
   opensearch: {},
   meilisearch: {},
   phpmyadmin: { configMounts: { config: "/etc/phpmyadmin/config.user.inc.php" }, lando3Default: "5.1" },

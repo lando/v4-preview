@@ -412,7 +412,7 @@ test("does not rewrite an already converted recipe service when proxy only adds 
   });
 });
 
-test("keeps a TCP catalog route numeric and does not invent HTTP endpoints", async () => {
+test("drops a route to a TCP catalog port and does not invent HTTP endpoints", async () => {
   // Given a database route on its TCP port and a portless route to a type that already serves HTTP.
   const result = await translateFiles([
     [
@@ -423,14 +423,14 @@ test("keeps a TCP catalog route numeric and does not invent HTTP endpoints", asy
   const services = result.merged.services;
   const cache = isPlainRecord(services) ? services.cache : undefined;
   const app = isPlainRecord(services) ? services.app : undefined;
-  // Then redis keeps no synthesized HTTP endpoint (native conflict wins later), and python
+  // Then redis, which never spoke HTTP, keeps neither the route nor an HTTP endpoint, and python
   // portless stays without an endpoint because the type already serves HTTP.
   expect(isPlainRecord(cache) ? cache.endpoints : undefined).toBeUndefined();
   expect(isPlainRecord(app) ? app.endpoints : undefined).toBeUndefined();
-  expect(result.merged.proxy).toEqual({
-    cache: [route("cache.demo", { endpoint: 6379 })],
-    app: [route("app.demo")],
-  });
+  expect(result.merged.proxy).toEqual({ app: [route("app.demo")] });
+  expect(result.diagnostics.filter(({ kind }) => kind === "dropped")).toEqual([
+    expect.objectContaining({ keyPath: ["proxy", "cache", 0] }),
+  ]);
   expect(
     result.diagnostics.filter(({ kind, keyPath }) => kind === "generated" && keyPath[0] === "proxy"),
   ).toEqual([]);

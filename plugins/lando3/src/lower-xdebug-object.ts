@@ -9,6 +9,10 @@ import {
 import { droppedServiceKey, rewrittenServiceKey } from "./service-diagnostics.ts";
 import { hasAuthoredEnvironment } from "./service-option-environment.ts";
 
+/** Lando 3 passed the mode to Xdebug, where `off` turns it off. Lando 4 spells that `false`. */
+export const xdebugMode = (mode: string): string | false =>
+  mode.trim().toLowerCase() === "off" ? false : mode;
+
 export const lowerXdebugObject = (
   service: Record<string, unknown>,
   xdebug: Record<string, unknown>,
@@ -17,13 +21,13 @@ export const lowerXdebugObject = (
   const cursor = serviceCursor(service, ctx);
   cursor.take(["xdebug", "mode"]);
   const patch: Record<string, unknown> = {
-    xdebug: typeof xdebug.mode === "string" && xdebug.mode.trim().length > 0 ? xdebug.mode : true,
+    xdebug: typeof xdebug.mode === "string" && xdebug.mode.trim().length > 0 ? xdebugMode(xdebug.mode) : true,
   };
   const diagnostics: ConfigTranslateDiagnostic[] = [
     rewrittenServiceKey({
       ctx,
       relative: ["xdebug"],
-      message: "The Xdebug object became a mode string or true.",
+      message: "The Xdebug object became a mode string, true, or false.",
       remediation: "Review the Xdebug mode in the generated service.",
     }),
   ];

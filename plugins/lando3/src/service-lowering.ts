@@ -32,7 +32,12 @@ import { lowerCatalogAppMountMasks } from "./lower-catalog-app-mount-masks.ts";
 import { lowerCatalogService } from "./lower-catalog-service.ts";
 import { lowerEvents } from "./lower-events.ts";
 import { accountPrimary, legacyPrimaryClaims, lowerPrimary } from "./lower-primary.ts";
-import { bindPortlessRouteDefaults, lowerProxy } from "./lower-proxy.ts";
+import {
+  bindPortlessRouteDefaults,
+  declareHttpListeners,
+  lowerProxy,
+  unroutablePort,
+} from "./lower-proxy.ts";
 import { lowerRawService } from "./lower-raw-service.ts";
 import { withHomeIntent } from "./lower-runtime-intent.ts";
 import { lowerTooling } from "./lower-tooling.ts";
@@ -62,7 +67,7 @@ import {
   withoutFrontendVia,
 } from "./nginx-companion.ts";
 import type { RecipePrefixFacts } from "./recipe-prefix-facts.ts";
-import { needsReviewServiceKey, unsupportedServiceKey } from "./service-diagnostics.ts";
+import { droppedServiceKey, needsReviewServiceKey, unsupportedServiceKey } from "./service-diagnostics.ts";
 
 export interface LoweredServicePrefix {
   readonly targetLayer: LandofileLayer;
@@ -149,6 +154,30 @@ const staleSettings = (
   ];
 };
 
+/** In Compose, `image` beside `build` only names the result. Lando 4 takes one or the other. */
+const withoutBuiltImageName = (lowered: LoweringPatch, ctx: ServiceLoweringContext): LoweringPatch => {
+  const { image, ...patch } = lowered.patch;
+  const isBuilt = [patch.build, ctx.inherited?.build].some((build) => definesService({ build }));
+  if (typeof image !== "string" || !isBuilt) return lowered;
+  const relative = [
+    ["overrides", "image"],
+    ["services", "image"],
+  ].find((path) => ctx.occurrenceAt(path) !== undefined) ?? ["image"];
+  return {
+    ...lowered,
+    patch,
+    diagnostics: [
+      ...lowered.diagnostics,
+      droppedServiceKey({
+        ctx,
+        relative,
+        message: `Beside build, this only named the image Lando 3 built. Lando 4 names it itself, so ${image} is not used.`,
+        remediation: "To run that image instead of building one, set image and remove build.",
+      }),
+    ],
+  };
+};
+
 const lowerService = (service: Record<string, unknown>, ctx: ServiceLoweringContext): LoweringPatch => {
   const overrides = lowerComposeFields(service.overrides ?? {}, ctx, { basePath: ["overrides"] });
   ctx.cursor?.take(["api"]);
@@ -229,7 +258,6 @@ export const lowerServiceViews = (
           : { ...task, ...replacedTaskFields(task, recipe?.taskFields.get(name) ?? new Set()) },
       ]),
     );
-    const routing = renameRoutes(lowerProxy(doc.proxy, reporting).fragment, renames);
     const authored = hasPlainObjectPrototype(doc.services) ? doc.services : {};
     const primaryClaims = legacyPrimaryClaims(authored);
     unbracketed = [];
@@ -252,7 +280,6 @@ export const lowerServiceViews = (
       if (provenance.occurrenceAt(path)?.keyPath[0] !== "recipe") report(kind, path, ...text);
     });
     const unknownKeys = decodeLando3Landofile(doc).unknownKeys;
-    if (entries.length > 0) diagnostics.push(...sections.residuals([], unknownKeys));
     const appSlug = slugifyAppName(typeof doc.name === "string" ? doc.name : "app");
     const services = new Map<string, V4Wire>();
     const frontendMounts: FrontendMounts[] = [];
@@ -332,7 +359,7 @@ export const lowerServiceViews = (
         continue;
       }
       if (service.api === 4) accountPrimary(cursor, diagnostics);
-      const lowered = withHomeIntent(lowerService(service, ctx), service, ctx);
+      const lowered = withHomeIntent(withoutBuiltImageName(lowerService(service, ctx), ctx), service, ctx);
       diagnostics.push(...lowered.diagnostics);
       const unknownRoots = unknownKeys.flatMap(([section, name, ...rest]) =>
         section === "services" && name === legacyName ? [rest] : [],
@@ -430,14 +457,19 @@ export const lowerServiceViews = (
       });
     }
     for (const [service, webroot] of webroots) services.set(service, { webroot, ...services.get(service) });
-    bindPortlessRouteDefaults(routing, services, report, {
-      serviceFacts,
-      // A companion the current options leave out is still nginx when it comes back.
-      external: new Map<string, V4Wire>([
-        ...[...companions.values()].map((name) => [name, { type: "nginx" }] as const),
-        ...(inherited?.services ?? []),
-      ]),
-    });
+    // A companion the current options leave out is still nginx when it comes back.
+    const external = new Map<string, V4Wire>([
+      ...[...companions.values()].map((name) => [name, { type: "nginx" }] as const),
+      ...(inherited?.services ?? []),
+    ]);
+    const unroutable = unroutablePort({ authored: services, external, serviceFacts });
+    const routing = renameRoutes(
+      lowerProxy(doc.proxy, reporting, (name) => unroutable(renames.get(name) ?? name)).fragment,
+      renames,
+    );
+    if (entries.length > 0) diagnostics.push(...sections.residuals([], unknownKeys));
+    declareHttpListeners(routing, services, report, { external, serviceFacts });
+    bindPortlessRouteDefaults(routing, services, report, { serviceFacts, external });
     const primary = lowerPrimary(primaryClaims, services, report);
     prefixes.push({
       targetLayer: view.targetLayer,
