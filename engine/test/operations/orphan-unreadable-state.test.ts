@@ -5,6 +5,7 @@ import { EventError, appliedStateVersionError } from "@lando/sdk/errors";
 import { AppId, ServiceName } from "@lando/sdk/schema";
 import { TestRuntimeProvider } from "@lando/sdk/test";
 import { Cause, Context, Effect, Exit } from "effect";
+import { executeTeardown } from "../../src/operations/destroy-execute.ts";
 import { tearDownOrphans } from "../../src/operations/orphan-teardown.ts";
 import { stopOrphans } from "../../src/operations/stop-realizations.ts";
 import { makeHarness, plan } from "./start-progress-topology-support.ts";
@@ -139,3 +140,62 @@ for (const [operation, run] of [
     ).toEqual([{ defect: publicationFailure, role: "cleanup" }]);
   });
 }
+
+test("destroy names a protected container once when both cleanups leave it in place", async () => {
+  const protecting = protectingErrors.damaged(`${plan.root}/isolated-state/protected.json`);
+  const provider = {
+    ...TestRuntimeProvider,
+    bringDownObserved: () => Effect.fail(protecting),
+    cleanupOwnedResources: () =>
+      Effect.succeed({
+        servicesRemoved: [],
+        networksRemoved: 0,
+        volumesRemoved: { data: 0, cache: 0 },
+        skipped: [
+          { appId: plan.id, kind: "container" as const, resource: "lando-web-1", reason: protecting.message },
+        ],
+      }),
+  };
+  const harness = makeHarness({
+    selectProvider: () => Effect.succeed(provider),
+    resolveTeardownEvidence: () => Effect.succeed({ kind: "absent" }),
+  });
+  const result = await Effect.runPromise(
+    executeTeardown({
+      evidence: "orphans",
+      root: plan.root,
+      name: plan.name,
+      refs: [{ kind: "user", id: plan.id, root: plan.root }],
+      applied: undefined,
+      authored: undefined,
+      retained: undefined,
+      target: undefined,
+      groups: [
+        {
+          providerId: plan.provider,
+          appId: plan.id,
+          volumes: [],
+          services: [
+            {
+              providerId: plan.provider,
+              app: plan.id,
+              appRoot: plan.root,
+              service: ServiceName.make("web"),
+              nativeName: "lando-web-1",
+              status: "running",
+              publications: { status: "unknown" },
+            },
+          ],
+        },
+      ],
+      inventory: [],
+      snapshots: [],
+      workers: [],
+      otherProviderWorkers: [],
+      leftoverRoots: [],
+      followUpOrphans: false,
+      options: {},
+    }).pipe(Effect.provide(harness.layer)),
+  );
+  expect(result.skipped).toMatchObject([{ appId: plan.id, kind: "container", resource: "lando-web-1" }]);
+});
