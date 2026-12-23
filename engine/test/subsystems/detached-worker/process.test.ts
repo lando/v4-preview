@@ -3,6 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { AbsolutePath } from "@lando/sdk/schema";
 import { Schema } from "effect";
 import { spawnDetachedWorker } from "../../../src/subsystems/detached-worker/process.ts";
 import { ownerOnlyFileAccess } from "../../private-file-access.ts";
@@ -33,6 +34,33 @@ describe("detached worker readiness diagnostics", () => {
       });
     } finally {
       await worker.terminate();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  test("two apps that share a name but not a folder write separate logs", async () => {
+    const root = await mkdtemp(join(tmpdir(), "worker-log-owner-"));
+    const spawn = (folder: string) =>
+      spawnDetachedWorker(
+        {
+          argv: [process.execPath, "-e", `console.error(${JSON.stringify(folder)}); process.exit(7);`],
+          app: { id: "blog", root: AbsolutePath.make(folder) },
+          logsDir: root,
+          privateFileAccess: ownerOnlyFileAccess,
+        },
+        { readySchema, logLabel: "test" },
+      );
+    const workers = [await spawn("/srv/one/blog"), await spawn("/srv/two/blog")];
+    try {
+      const failures = await Promise.all(
+        workers.map((worker) => worker.readReady().catch((cause: unknown) => cause)),
+      );
+      expect(failures).toMatchObject([
+        { exitCode: 7, stderrTail: "/srv/one/blog" },
+        { exitCode: 7, stderrTail: "/srv/two/blog" },
+      ]);
+    } finally {
+      for (const worker of workers) await worker.terminate();
       await rm(root, { recursive: true, force: true });
     }
   });
