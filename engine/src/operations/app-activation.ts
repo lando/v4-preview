@@ -23,7 +23,8 @@ import { digest, recordedStartCommand } from "./accelerated-start-record.ts";
 import { appLockTarget, withAppMutationLock } from "./app-mutation-lock.ts";
 import { claimAppDataIdentity, claimDataIdentityBeforeRetirement } from "./data-identity-claim.ts";
 import { reconcileDesiredDataIdentity } from "./data-identity-reconcile.ts";
-import { type DataUpgrade, assessDataVersions, publishDataUpgradeNotices } from "./data-version-admission.ts";
+import { assessDataVersions, publishDataUpgradeNotices } from "./data-version-admission.ts";
+import type { DataUpgrade } from "./data-version-types.ts";
 import { runAppInitEvents } from "./events.ts";
 import { validateDesiredFileSyncEngine } from "./file-sync-acquire.ts";
 import { preflightSelectedStartFileSync } from "./file-sync-plan.ts";
@@ -54,6 +55,7 @@ import { selectionRequired } from "./storage-reset-refusals.ts";
 import type { StorageResetSelection } from "./storage-reset-selection.ts";
 import { retireSupersededRealizations, validateSelectedRename } from "./superseded-realizations.ts";
 import { type PrepareUpgrade, withUpgradeRestorePoints } from "./upgrade-restore-points.ts";
+import { warnDatabaseVersionUnverified } from "./upgrade-restore-remediation.ts";
 import {
   publishPlacementVolumeTransitionNotices,
   withVolumeTransitionNotices,
@@ -293,17 +295,18 @@ function activate<A, E, R, TE, TR>(
           return retired;
         });
         // Rotation and retirement can replace the original too. Hold their volumes before capture.
-        const { stoppedChecks, dataUpgrades } = assessment;
-        const capture =
-          stoppedChecks.length > 0 ||
-          dataUpgrades.some(({ source }) => request.noSnapshot !== true || source === "applied-plan");
+        const { offlineChecks, dataUpgrades, unverified } = assessment;
+        for (const { service, reason } of unverified) yield* warnDatabaseVersionUnverified(service, reason);
+        const hasAppliedState = placement.plan !== undefined || placement.superseded.length > 0;
+        const capture = (hasAppliedState && offlineChecks.length > 0) || dataUpgrades.length > 0;
         const retiredBeforeCapture = capture ? undefined : yield* prepareTransitions(Effect.void);
         const stateStore = yield* StateStore;
         const withRestorePoints = withUpgradeRestorePoints({
           plan: selectedPlan,
+          desiredPlan: plan,
           provider,
           upgrades: dataUpgrades,
-          stoppedChecks,
+          offlineChecks,
           noSnapshot: request.noSnapshot,
           refresh: request.operation === "rebuild",
         });
@@ -323,16 +326,9 @@ function activate<A, E, R, TE, TR>(
           provider,
           stateStore,
           body: withRestorePoints(
-            Effect.fnUntraced(function* ({ prepareUpgrade: captureOnce, points, verifiedFrom, upgrades }) {
-              const verifiedUpgrades = () =>
-                upgrades.map((upgrade) => ({
-                  ...upgrade,
-                  from: verifiedFrom.get(upgrade.service) ?? upgrade.from,
-                }));
+            Effect.fnUntraced(function* ({ prepareUpgrade: captureOnce, changes, upgrades }) {
               const prepareUpgrade = yield* Effect.cached(
-                captureOnce.pipe(
-                  Effect.andThen(Effect.suspend(() => publishDataUpgradeNotices(verifiedUpgrades()))),
-                ),
+                captureOnce.pipe(Effect.andThen(Effect.suspend(() => publishDataUpgradeNotices(changes())))),
               );
               const retired = capture ? yield* prepareTransitions(prepareUpgrade) : retiredBeforeCapture;
               yield* claimAppDataIdentity(target);
@@ -388,21 +384,23 @@ function activate<A, E, R, TE, TR>(
                 yield* runAppInitEvents(plan);
               }
               const dataVersionChanges = () => {
-                const changes = [
+                const rows = [
                   ...(resumed?.dataVersionChanges ?? []),
-                  ...verifiedUpgrades().map(({ service, from, to }) => {
-                    const restorePoint = points.get(service);
-                    return { service, from, to, ...(restorePoint === undefined ? {} : { restorePoint }) };
-                  }),
+                  ...changes().map(({ service, from, to, restorePoint }) => ({
+                    service,
+                    from,
+                    to,
+                    ...(restorePoint === undefined ? {} : { restorePoint }),
+                  })),
                 ];
-                return changes.length === 0 ? undefined : changes;
+                return rows.length === 0 ? undefined : rows;
               };
               const base = {
                 [admitted]: true as const,
                 target,
                 provider,
                 placement,
-                dataUpgrades,
+                dataUpgrades: upgrades,
                 prepareUpgrade,
                 dataVersionChanges,
                 removedByResume: resumed?.servicesRemoved ?? [],

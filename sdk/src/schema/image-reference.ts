@@ -53,3 +53,13 @@ export const canonicalImageReference = (ref: string): string => {
 
 export const sameImageReference = (a: string, b: string): boolean =>
   canonicalImageReference(a) === canonicalImageReference(b);
+
+/**
+ * The same image at another version: registry, repository, and tag suffix stay, and a digest goes because
+ * it names the old version. Undefined when the tag doesn't start with a version.
+ */
+export const imageReferenceWithVersion = (ref: string, version: string): string | undefined => {
+  const match = /^(?<repository>.+):\d+(?:\.\d+)*(?<suffix>-[\w.-]+)?$/u.exec(ref.replace(/@.*$/u, ""));
+  const { repository, suffix = "" } = match?.groups ?? {};
+  return repository === undefined ? undefined : `${repository}:${version}${suffix}`;
+};

@@ -51,7 +51,7 @@ export type SqlRecoveryDeps = SqlMover &
 export type SqlRecoveryContext = {
   readonly owner: AppIdentity;
   readonly running: boolean;
-  readonly metadata: SnapshotMetadata;
+  readonly metadata: Exclude<SnapshotMetadata, { readonly capture: "offline-volume" }>;
   readonly volumeIdentity: VolumeIdentity;
   readonly volume: VolumeRef;
   readonly resume: Effect.Effect<void, unknown>;

@@ -951,14 +951,20 @@ export class RuntimeProvider extends Context.Service<
       options?: { readonly metadataOnly?: boolean },
     ) => Effect.Effect<VolumeLocator, ProviderError>;
     /**
-     * Every holder, including unmanaged and stopped containers. Fails if unknown.
+     * Every holder, including unmanaged and stopped containers. Fails if unknown. `idle` marks one
+     * the engine lists as created, exited, or dead; without it, treat the container as executing.
      * Read-only unless the caller holds the exclusive volume lock and opts into stale helper cleanup.
      */
     readonly volumeHolders: (
       ref: VolumeRef,
       options?: { readonly reclaimStaleHelpers?: true },
     ) => Effect.Effect<
-      ReadonlyArray<{ readonly id: string; readonly name: string; readonly helper?: true }>,
+      ReadonlyArray<{
+        readonly id: string;
+        readonly name: string;
+        readonly helper?: true;
+        readonly idle?: true;
+      }>,
       ProviderError
     >;
     readonly adoptDataRoot?: (

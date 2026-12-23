@@ -55,7 +55,14 @@ export const helperEngine = (initial: ReadonlyArray<Helper>) => {
     Effect.suspend(() => {
       calls.push(input);
       // Ignore list filters so the sweep must independently verify each inspected helper's ownership.
-      if (input.path.startsWith("/containers/json?")) return Effect.succeed(engine.containers.list({}));
+      if (input.path.startsWith("/containers/json?")) {
+        const listed = engine.containers.list({});
+        const rows: ReadonlyArray<{ readonly Id: string }> = JSON.parse(listed.body);
+        return Effect.succeed({
+          ...listed,
+          body: JSON.stringify(rows.map((row) => ({ ...row, State: helpers.get(row.Id)?.state }))),
+        });
+      }
       const id = decodeURIComponent(input.path.split("/")[2]?.split("?")[0] ?? "");
       const helper = helpers.get(id);
       if (input.path.endsWith("/json") && helper !== undefined && engine.containers.get(id) !== undefined) {

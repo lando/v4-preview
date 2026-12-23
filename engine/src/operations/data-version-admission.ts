@@ -1,8 +1,13 @@
+import {
+  type DataVersionRead,
+  decodeVersionRecords,
+  versionRecordCommand,
+} from "@lando/container-runtime/data-version-records";
 import { ownsServiceContainer } from "@lando/container-runtime/native-ownership";
+import { mapFailures } from "@lando/sdk/command-result";
 import { MessageInfoEvent } from "@lando/sdk/events";
 import {
   type AppPlanBase,
-  type PortablePath,
   type ServiceDataVersion,
   type ServiceName,
   type ServicePlan,
@@ -15,120 +20,168 @@ import {
 import { EventService, type ProviderError } from "@lando/sdk/services";
 import { DateTime, Effect } from "effect";
 import type { PreparedRuntimeProvider } from "../providers/prepared.ts";
-import { decodeVersionRecords, versionRecordCommand } from "./data-version-records.ts";
+import { type DataVersionEvidence, judgeDataVersion } from "./data-version-judgment.ts";
+import {
+  type ContainerDataUpgrade,
+  type DataUpgrade,
+  type DataVersionSeries,
+  type OfflineDataVersionCheck,
+  dataMount,
+  mountShadowsRecords,
+} from "./data-version-types.ts";
 import { refuseDataVersion } from "./upgrade-restore-remediation.ts";
 
-export interface DataUpgrade {
+/** What looking at one applied container settled. A read that proves no version says why. */
+type ContainerObservation =
+  | { readonly kind: "offline"; readonly container: "stopped" | "absent" }
+  | {
+      readonly kind: "read";
+      readonly read: DataVersionRead;
+      readonly evidence: DataVersionEvidence;
+      /** Present when the volume itself was proven. */
+      readonly generation?: string;
+    };
+
+const unverified = (reason: string): ContainerObservation => ({
+  kind: "read",
+  read: { kind: "unavailable", reason },
+  evidence: "record",
+});
+
+/** A version Lando could not establish, on data for which it knows of no upgrade either. */
+export interface UnverifiedDataVersion {
   readonly service: ServiceName;
-  readonly target: PortablePath;
-  readonly store: string;
-  readonly appliedPlan: AppPlanBase;
-  readonly label: string;
-  readonly from: string;
-  readonly to: string;
-  readonly source: Evidence["source"] | "applied-plan";
+  readonly reason: string;
 }
-
-type Evidence = {
-  readonly version: string;
-  readonly source: "record" | "running-image";
-  readonly generation: string;
-};
-type Series = NonNullable<ServiceDataVersion["series"]>;
-
-const dataMount = (service: ServicePlan, target: PortablePath) =>
-  service.mounts.find((mount) => mount.type === "volume" && mount.target === target);
 
 const immutableImageId = (value: string | undefined) =>
   /^(?:sha256:)?([a-f0-9]{64})$/u.exec(value ?? "")?.[1];
 
-const versionEvidence = Effect.fnUntraced(
+const observeContainer = Effect.fnUntraced(
   function* (input: {
     readonly provider: PreparedRuntimeProvider;
     readonly appliedPlan: AppPlanBase;
     readonly service: ServicePlan;
     readonly mount: VolumeMountPlan;
     readonly contract: ServiceDataVersion;
-    readonly series: Series;
+    readonly series: DataVersionSeries;
     readonly appliedSeries: string | undefined;
   }) {
     const { provider, appliedPlan, service, mount, contract, series, appliedSeries } = input;
     const target = { app: appliedPlan.id, service: service.name, plan: appliedPlan };
-    const runtime = yield* provider.inspect(target);
+    const runtime = yield* provider
+      .inspect(target)
+      .pipe(mapFailures(() => unverified("the applied database container could not be observed")));
     const root = planAppIdentity(appliedPlan).appRoot;
+    const absent = runtime.status === "absent";
     if (
       runtime.app !== target.app ||
-      runtime.appRoot !== root ||
+      (runtime.appRoot !== root && !(absent && runtime.appRoot === undefined)) ||
       runtime.providerId !== appliedPlan.provider ||
-      runtime.service !== service.name
+      runtime.service !== service.name ||
+      (runtime.status === "running" &&
+        runtime.labels !== undefined &&
+        !ownsServiceContainer(appliedPlan, runtime))
     )
-      return undefined;
-    if (isIdleRunStatus(runtime.status)) return "stopped" as const;
-    if (
-      runtime.status !== "running" ||
-      !runtime.containerId ||
-      (runtime.labels !== undefined && !ownsServiceContainer(appliedPlan, runtime)) ||
-      mount.subpath !== undefined ||
-      !provider.capabilities.serviceExec ||
-      provider.observeBoundVolume === undefined
-    )
-      return undefined;
+      return unverified(
+        "the applied database container could not be confirmed as the one that belongs to this app",
+      );
+    if (absent) return { kind: "offline", container: "absent" } satisfies ContainerObservation;
+    if (isIdleRunStatus(runtime.status))
+      return { kind: "offline", container: "stopped" } satisfies ContainerObservation;
+    if (runtime.status !== "running")
+      return unverified(
+        runtime.status === "unknown"
+          ? "the applied database container's run state is unknown"
+          : `the applied database container is ${runtime.status}`,
+      );
+    if (!runtime.containerId) return unverified("the applied database container has no id to read it by");
+    if (!provider.capabilities.serviceExec || provider.observeBoundVolume === undefined)
+      return unverified("the provider cannot read data inside a running container");
     const paths = series.records.map(({ path }) => path);
-    const shadows = (target: string, path: string) =>
-      target.startsWith(`${mount.target}/`) && (target === path || path.startsWith(`${target}/`));
+    if (paths.length === 0) return unverified("this service type records no version in its data");
+    if (mount.subpath !== undefined || paths.some((path) => !path.startsWith(`${mount.target}/`)))
+      return unverified("the database volume mount could not be verified");
     if (
-      paths.length === 0 ||
-      paths.some(
-        (path) =>
-          !path.startsWith(`${mount.target}/`) ||
-          service.mounts.some(({ target }) => shadows(target, path)) ||
-          (runtime.mounts?.status === "present" &&
-            runtime.mounts.mounts.some(({ target }) => shadows(target, path))),
+      mountShadowsRecords(
+        [...service.mounts, ...(runtime.mounts?.status === "present" ? runtime.mounts.mounts : [])],
+        mount,
+        paths,
       )
     )
-      return undefined;
+      return unverified("a nested mount shadows a database version record");
     const bound = { ...target, expectedContainerId: runtime.containerId };
-    const volume = yield* provider.observeBoundVolume(bound, mount.target);
+    const volume = yield* provider
+      .observeBoundVolume(bound, mount.target)
+      .pipe(mapFailures(() => unverified("the mounted database volume could not be inspected")));
     if (
       volume.ref.app !== planDataId(appliedPlan) ||
       volume.ref.store !== mount.store ||
       volume.identity?.nativeName !== mount.store ||
       volume.identity.ownerRoot !== root
     )
-      return undefined;
+      return unverified("the mounted volume could not be confirmed as this app's database volume");
 
     // Read each file at most up to 4 KiB (+1 to recognize truncation), with one pinned exec.
-    const read = yield* provider.exec(bound, { command: versionRecordCommand(paths), raw: true });
-    const records = decodeVersionRecords(read, paths, contract);
-    if (records === undefined) return undefined;
-    const { version, missing } = records;
+    const output = yield* provider
+      .exec(bound, { command: versionRecordCommand(series.records), raw: true })
+      .pipe(
+        mapFailures(() => unverified("the running container could not be asked for its version records")),
+      );
+    const read = decodeVersionRecords(output, series.records, contract);
+    const { generation } = volume.identity;
     const artifact = service.artifact;
     const expectedImage =
       artifact?.kind === "ref"
         ? immutableImageId(artifact.digest ?? artifact.ref.split("@").at(-1))
         : undefined;
+    // A healthy server on the exact applied image has opened the data, so it vouches for that series
+    // where the records are missing or lag behind it.
     if (
       runtime.health === "healthy" &&
       appliedSeries !== undefined &&
       expectedImage !== undefined &&
       expectedImage === immutableImageId(runtime.imageIdentity) &&
-      (version === undefined ? missing : compareDataSeries(appliedSeries, version, series.depth) === 1)
+      (read.kind === "empty" ||
+        (read.kind !== "unavailable" && compareDataSeries(appliedSeries, read.version, series.depth) === 1))
     )
       return {
-        version: appliedSeries,
-        source: "running-image",
-        generation: volume.identity.generation,
-      } satisfies Evidence;
-    if (version !== undefined)
-      return { version, source: "record", generation: volume.identity.generation } satisfies Evidence;
-    return missing ? ("no-record" as const) : undefined;
+        kind: "read",
+        read: { kind: "verified", version: appliedSeries },
+        evidence: "running-image",
+        generation,
+      } satisfies ContainerObservation;
+    return {
+      kind: "read",
+      // The server is running, so data exists even though nothing records its version.
+      read:
+        read.kind === "empty"
+          ? { kind: "unavailable", reason: "the running database has no version record" }
+          : read,
+      evidence: "record",
+      generation,
+    } satisfies ContainerObservation;
   },
-  (effect) =>
+  (effect): Effect.Effect<ContainerObservation> =>
     effect.pipe(
-      Effect.timeout("2 seconds"),
-      Effect.catch(() => Effect.succeed(undefined)),
+      Effect.timeoutOrElse({
+        duration: "2 seconds",
+        orElse: () =>
+          Effect.succeed(unverified("the running database could not be checked within 2 seconds")),
+      }),
+      Effect.catch(Effect.succeed),
     ),
 );
+
+/** Prefer data Lando could reach over an applied plan's word, then the newest version. */
+const supersedes = (
+  candidate: ContainerDataUpgrade,
+  current: ContainerDataUpgrade,
+  depth: DataVersionSeries["depth"],
+) =>
+  (candidate.admittedGeneration === undefined) === (current.admittedGeneration === undefined)
+    ? compareDataSeries(candidate.from, current.from, depth) === 1
+    : candidate.admittedGeneration !== undefined;
 
 export const assessDataVersions = Effect.fn("AppActivation.assessDataVersions")(function* (
   desired: AppPlanBase,
@@ -137,7 +190,8 @@ export const assessDataVersions = Effect.fn("AppActivation.assessDataVersions")(
   discardedStores: ReadonlySet<string>,
 ) {
   const dataUpgrades: DataUpgrade[] = [];
-  const stoppedChecks: DataUpgrade[] = [];
+  const offlineChecks: OfflineDataVersionCheck[] = [];
+  const unverifiedVersions: UnverifiedDataVersion[] = [];
   for (const service of Object.values(desired.services)) {
     const contract = service.dataVersion;
     const series = contract?.series;
@@ -151,7 +205,9 @@ export const assessDataVersions = Effect.fn("AppActivation.assessDataVersions")(
       continue;
     // This store's data is discarded by the reset, so there is no version to compare or preserve.
     if (discardedStores.has(mount.store)) continue;
-    let upgrade: DataUpgrade | undefined;
+    let upgrade: ContainerDataUpgrade | undefined;
+    let unverifiedReason: string | undefined;
+    let coveredByAppliedPlan = false;
     for (const appliedPlan of appliedPlans) {
       const applied = appliedPlan.services[service.name];
       if (applied === undefined) continue;
@@ -162,13 +218,14 @@ export const assessDataVersions = Effect.fn("AppActivation.assessDataVersions")(
         previousMount.subpath !== mount.subpath
       )
         continue;
+      coveredByAppliedPlan = true;
       const appliedSeries =
         applied.dataVersion?.label === contract.label && applied.dataVersion.target === contract.target
           ? applied.dataVersion.series
           : undefined;
       if (appliedSeries?.image === series.image) continue;
       const runtime = yield* provider;
-      const observation = yield* versionEvidence({
+      const observation = yield* observeContainer({
         provider: runtime,
         appliedPlan,
         service: applied,
@@ -177,64 +234,82 @@ export const assessDataVersions = Effect.fn("AppActivation.assessDataVersions")(
         series,
         appliedSeries: appliedSeries?.image,
       });
-      if (observation === undefined) continue;
-      const evidence = typeof observation === "string" ? undefined : observation;
-      const from = evidence?.version ?? appliedSeries?.image;
-      if (from === undefined) continue;
       const to = series.image;
-      const comparison = compareDataSeries(from, to, series.depth);
-      if (comparison === undefined || comparison === 0) continue;
-      if (observation === "stopped" && comparison === 1 && series.upgrade === "in-place") {
-        stoppedChecks.push({
+      if (observation.kind === "offline") {
+        offlineChecks.push({
           service: service.name,
           target: contract.target,
           store: mount.store,
+          contract,
+          series: { ...series, image: to },
           appliedPlan,
-          label: contract.label,
-          from,
-          to,
-          source: "applied-plan",
+          appliedSeries: appliedSeries?.image,
+          container: observation.container,
         });
+        continue;
       }
-      if (comparison === -1 && series.upgrade === "in-place") {
-        if (upgrade === undefined || compareDataSeries(from, upgrade.from, series.depth) === 1)
-          upgrade = {
+      const { read, evidence, generation } = observation;
+      const verdict = judgeDataVersion({ read, evidence, appliedSeries: appliedSeries?.image, series });
+      switch (verdict.kind) {
+        case "current":
+          break;
+        case "unverified":
+          unverifiedReason ??= verdict.reason;
+          break;
+        case "refuse":
+          return yield* refuseDataVersion({
+            desired,
+            appliedPlan,
+            service: { ...service, dataVersion: contract },
+            mount,
+            providerId: runtime.id,
+            finding: verdict.finding,
+            generation,
+            containerState: "running",
+          });
+        case "upgrade": {
+          const candidate: ContainerDataUpgrade = {
+            kind: "container",
             service: service.name,
             target: contract.target,
             store: mount.store,
             appliedPlan,
             label: contract.label,
-            from,
+            from: verdict.from,
             to,
-            source: evidence?.source ?? "applied-plan",
+            source: verdict.source,
+            ...(generation === undefined ? {} : { admittedGeneration: generation }),
           };
-        continue;
+          if (upgrade === undefined || supersedes(candidate, upgrade, series.depth)) upgrade = candidate;
+          break;
+        }
+        default:
+          return verdict satisfies never;
       }
-      if (evidence === undefined) continue;
-      const finding = {
-        direction: comparison === 1 ? "downgrade" : "upgrade",
-        evidence: evidence.source,
-        dataVersion: from,
-        imageVersion: to,
-      } as const;
-      return yield* refuseDataVersion({
-        desired,
-        appliedPlan,
-        service,
-        mount,
-        label: contract.label,
-        depth: series.depth,
-        providerId: runtime.id,
-        finding,
-        generation: evidence.generation,
+    }
+    if (!coveredByAppliedPlan) {
+      offlineChecks.push({
+        service: service.name,
+        target: contract.target,
+        store: mount.store,
+        contract,
+        series: { ...series, image: series.image },
+        appliedPlan: undefined,
+        appliedSeries: undefined,
+        container: "absent",
       });
     }
     if (upgrade !== undefined) dataUpgrades.push(upgrade);
+    // Capture reads a known upgrade's data itself, and warns or refuses when it can't.
+    else if (unverifiedReason !== undefined)
+      unverifiedVersions.push({ service: service.name, reason: unverifiedReason });
   }
-  return { dataUpgrades, stoppedChecks };
+  return { dataUpgrades, offlineChecks, unverified: unverifiedVersions };
 });
 
-export const publishDataUpgradeNotices = Effect.fnUntraced(function* (dataUpgrades: readonly DataUpgrade[]) {
+export const publishDataUpgradeNotices = Effect.fnUntraced(function* (
+  dataUpgrades: readonly Pick<DataUpgrade, "service" | "label" | "from" | "to">[],
+) {
   if (dataUpgrades.length === 0) return;
   const events = yield* EventService;
   for (const { service, from, to, label } of dataUpgrades)

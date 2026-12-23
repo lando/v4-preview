@@ -273,7 +273,11 @@ lando mysql -N -e 'SELECT VERSION()'
 
 Check that the server reports 8.0 and that your app can read the recovered data. To keep the upgraded data instead, restore `type: mysql:8.4` or your previous `image:` without running `db:restore`.
 
-MySQL may not leave a readable version record. If the point is listed as unverified, add `--any-series` to `db:restore` only if you independently know the series of the saved data. If you start on the old series before restoring, Lando refuses a downgrade it can verify and names a matching verified point if one exists. Otherwise, the server's own downgrade refusal can appear under `ServiceNotReadyError`.
+If the point is listed as unverified, add `--any-series` to `db:restore` only if you independently know the series of the saved data.
+
+If you run `lando start` on 8.0 before restoring, Lando refuses with `ServiceDataVersionError`, leaves the 8.4 data untouched, and names the restore point to use. You get the same refusal when the database is stopped or its container is gone, for example after `lando destroy --keep-data`. `db:restore` needs the database's container, so if it's gone, set `type: mysql:8.4` and run `lando start` before you restore the point.
+
+If Lando can't check the version of the data, it warns with `LANDO_DATABASE_VERSION_UNVERIFIED`. When your app last used an older version, Lando still saves a restore point first, marked as unverified if the version stays unknown, and refuses to start if it can't save one. If it refuses because the database's container keeps restarting, run `lando stop --service db`, then retry. Without a known older version, Lando continues. MySQL's own downgrade refusal can then appear under `ServiceNotReadyError`.
 
 If you have no restore point, use a verified export taken before the upgrade. To make one before changing versions, run `lando db:export before-upgrade.sql.gz --service db` while 8.0 still runs. Importing an export made on 8.4 into 8.0 isn't guaranteed to work.
 
@@ -287,7 +291,7 @@ lando db:import before-upgrade.sql.gz --service db --yes
 
 Then check the version with `lando mysql -N -e 'SELECT VERSION()'` and that your app can read its data. Other services keep their data. See [Give one service fresh storage](../tutorial/app-lifecycle.mdx#give-one-service-fresh-storage).
 
-  <Scenario id="change-versions" layer="e2e" timeout={600000} render={false} reason="Verify MySQL upgrade, rollback, the native stopped-service refusal, and the export, reset, and import fallback">
+  <Scenario id="change-versions" layer="e2e" timeout={600000} render={false} reason="Verify MySQL upgrade, rollback, refusal with the container running, stopped, and removed, and the export, reset, and import fallback">
     <Hidden reason="Start with an existing MySQL 8.0 database">
       <Step name="seed">
         <UseFixture name="mysql-demo" />
@@ -305,11 +309,19 @@ Then check the version with `lando mysql -N -e 'SELECT VERSION()'` and that your
     </Step>
     <Step name="refusal">
       <Run command="lando app:config:set services.db.type mysql:8.0" />
-      <Verify command="lando start --format=json" expectExit={1} expect={{ stdout: { regex: '(?=.*"_tag":"ServiceDataVersionError")(?=.*"direction":"downgrade")', not: { regex: "lando db:restore" } } }} />
+      <Verify command="lando start --format=json" expectExit={1} expect={{ stdout: { regex: '(?=.*"_tag":"ServiceDataVersionError")(?=.*"direction":"downgrade")(?=.*lando db:restore [a-f0-9-]{36} --service db)' } }} />
     </Step>
+    <Hidden reason="With the container removed and the volume kept, start still refuses 8.0 from the data on disk (#2998)">
+      <Step name="retained-refusal">
+        <Run command="lando destroy --keep-data -y" />
+        <Verify command="lando start --format=json" expectExit={1} expect={{ stdout: { regex: '(?=.*"_tag":"ServiceDataVersionError")(?=.*"direction":"downgrade")(?=.*"dataVersion":"8[.]4")(?=.*"imageVersion":"8[.]0")(?=.*"evidence":"record")', not: { regex: "lando db:restore" } } }} />
+        <Run command="lando app:config:set services.db.type mysql:8.4" />
+        <Run command="lando start" />
+        <Run command="lando app:config:set services.db.type mysql:8.0" />
+      </Step>
+    </Hidden>
     <Step name="roll-back">
-      <Verify command="lando db:restore {{capture:restoreId}} --service db --yes --format=json" expectExit={1} expect={{ stdout: { regex: '"_tag":"SqlRecoveryUnavailableError"' } }} />
-      <Verify command="lando db:restore {{capture:restoreId}} --service db --any-series --yes --format=json" expect={{ stdout: { regex: '(?=.*"databaseLeftStopped":true)(?=.*"undoPrerequisite":\\{"verified":false,"step":"verify-data-series"\\})' } }} />
+      <Verify command="lando db:restore {{capture:restoreId}} --service db --yes --format=json" expect={{ stdout: { regex: '(?=.*"databaseLeftStopped":true)(?=.*"undoPrerequisite":\\{"verified":false,"step":"verify-data-series"\\})' } }} />
       <Run command="lando start" />
       <Verify command="lando mysql -N -e 'SELECT VERSION()'" expect={{ stdout: { regex: "^8[.]0[.]" } }} />
       <Verify command="lando mysql -N -e 'SELECT body FROM notes'" expect={{ stdout: { regex: "still here" } }} />

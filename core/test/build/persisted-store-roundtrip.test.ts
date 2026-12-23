@@ -130,6 +130,14 @@ const STORE_WIRE_FIXTURES: Readonly<Record<string, unknown>> = {
     digest: SHA256_HEX,
     sizeBytes: 1024,
     createdAt: ISO_TIMESTAMP,
+    metadata: {
+      capture: "offline-volume",
+      service: "database",
+      volumeInstanceId: "vol-1",
+      family: "mysql",
+      dataVersion: { label: "MySQL", series: "8.0", source: "record" },
+      recoveryReason: "upgrade",
+    },
   },
   "global-policy": {
     revision: 1,

@@ -59,6 +59,7 @@ const Holder = Schema.Struct({
   Id: Schema.String,
   Names: Schema.Array(Schema.String),
   Labels: Schema.optionalKey(Schema.NullOr(Schema.Record(Schema.String, Schema.String))),
+  State: Schema.optionalKey(Schema.Unknown),
   Mounts: Schema.Array(Schema.Struct({ Type: Schema.String, Name: Schema.optionalKey(Schema.String) })),
 });
 const Holders = Schema.fromJsonString(Schema.Array(Holder));
@@ -67,7 +68,19 @@ export interface VolumeHolder {
   readonly id: string;
   readonly name: string;
   readonly helper?: true;
+  /** Listed as created, exited, or dead. Any other state, or none, may still be executing. */
+  readonly idle?: true;
 }
+
+/** Names holders in a sentence: "web is using the volume", "web and worker are using the volume". */
+export const volumeUsers = (holders: ReadonlyArray<Pick<VolumeHolder, "id" | "name">>) => {
+  const distinct = [...new Set(holders.map(({ name, id }) => name || id))].sort();
+  const names = new Intl.ListFormat("en", { type: "conjunction" }).format(distinct);
+  return { names, using: `${names} ${distinct.length === 1 ? "is" : "are"} using the volume` };
+};
+
+const isIdleListState = (state: unknown): boolean =>
+  state === "created" || state === "exited" || state === "dead";
 
 type HolderRequest<E> = (input: {
   readonly method: "GET";
@@ -88,7 +101,7 @@ export const readVolumeHolders = Effect.fnUntraced(function* <E>(
   if (Option.isNone(decoded)) return { kind: "unavailable", detail: "invalid container list" } as const;
   const holders: VolumeHolder[] = [];
   let complete = true;
-  for (const { Id, Names, Mounts, Labels } of decoded.value) {
+  for (const { Id, Names, Mounts, Labels, State } of decoded.value) {
     if (
       Mounts.some(({ Type, Name }) =>
         Type === "volume"
@@ -104,6 +117,7 @@ export const readVolumeHolders = Effect.fnUntraced(function* <E>(
         id: Id,
         name: Names[0]?.replace(/^\//u, "") || Id,
         ...(isProviderDataHelperLabels(Labels ?? {}, providerId) ? { helper: true } : {}),
+        ...(isIdleListState(State) ? { idle: true } : {}),
       });
   }
   return { kind: complete ? "complete" : "incomplete", holders } as const;
