@@ -179,7 +179,7 @@ describe("offlineVersionRecordCommand (real host sh)", () => {
 
       expect(
         decodeOfflineVersionRecords(runShell(offlineVersionRecordCommand(records, root)), records, contract),
-      ).toMatchObject({ kind: "unavailable" });
+      ).toMatchObject({ kind: "unavailable", interrupted: true });
     },
   );
 

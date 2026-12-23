@@ -112,9 +112,8 @@ export const executeSeed = Effect.fn("Sql.seed")(function* (
                   yield* deps.restore(
                     snapshotHandle(source.snapshot),
                     { ...input.store, store: identity.nativeName },
-                    { mode: "seed", beforeCommit: quiet.beforeCommit },
+                    { mode: "seed", beforeCommit: quiet.beforeCommit, onCommit: quiet.onCommit },
                   );
-                  yield* quiet.replaced;
                   if (context.runtime.running) yield* context.runtime.resume;
                   return undefined;
                 }

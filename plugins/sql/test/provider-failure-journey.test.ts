@@ -45,8 +45,8 @@ test("db:import reports an unreachable runtime with the runtime's own tag and re
   );
 
   if (!Exit.isFailure(exit)) throw new Error("expected the import to fail");
-  expect(reached).toEqual([
-    "GET /containers/json",
+  // How often Lando looks at the runtime first is not part of this contract.
+  expect(reached.filter((call) => !call.startsWith("GET "))).toEqual([
     "POST /containers/create",
     expect.stringMatching(/^DELETE \/containers\/lando-lando-data-/),
   ]);

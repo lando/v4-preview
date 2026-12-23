@@ -79,6 +79,24 @@ export const volumeUsers = (holders: ReadonlyArray<Pick<VolumeHolder, "id" | "na
   return { names, using: `${names} ${distinct.length === 1 ? "is" : "are"} using the volume` };
 };
 
+/**
+ * What to do about containers that block a volume. A Lando helper is never named as one to stop: that
+ * could cut a replacement off halfway.
+ */
+export const volumeHoldersAdvice = (
+  holders: ReadonlyArray<Pick<VolumeHolder, "id" | "name" | "helper">>,
+  next: string,
+): { readonly reason: string; readonly remediation: string } => {
+  const stoppable = holders.filter(({ helper }) => helper !== true);
+  if (stoppable.length === 0)
+    return {
+      reason: `another Lando operation (${volumeUsers(holders).names}) is still working on the volume`,
+      remediation: `Wait for that operation to finish, then ${next}.`,
+    };
+  const { names, using } = volumeUsers(stoppable);
+  return { reason: using, remediation: `Stop ${names}, then ${next}.` };
+};
+
 const isIdleListState = (state: unknown): boolean =>
   state === "created" || state === "exited" || state === "dead";
 

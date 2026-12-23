@@ -47,6 +47,7 @@ import {
 } from "@lando/sdk/services";
 import { DateTime, Effect, Schema } from "effect";
 import { withGlobalRoutePublication } from "../global-app/activation-scope.ts";
+import { StartAfterStop } from "../lifecycle/interrupted-restores.ts";
 import { withArtifactOutcomes } from "../services/build-artifact-outcomes.ts";
 import { prepareDebuggerOverlay } from "../subsystems/start-overlay-registry.ts";
 import { globalAppRef, withGlobalLifecycleEvents } from "./global-common";
@@ -169,9 +170,10 @@ export const globalRebuild = Effect.fn("GlobalRebuild.rebuild")(
       Effect.gen(function* () {
         yield* verifyAdmission;
         const nothingToApply = services.length === 0;
+        let stoppedServices = false;
         // A renamed app keeps running until its replacement is built, unless there is nothing to build.
         if (replacement === undefined)
-          yield* tearDownGlobalRealization(provider, prior ?? loaded.plan, loaded.plan, {
+          stoppedServices = yield* tearDownGlobalRealization(provider, prior ?? loaded.plan, loaded.plan, {
             // With no service left to apply, nothing would replace the record.
             removeState: nothingToApply,
           });
@@ -197,7 +199,7 @@ export const globalRebuild = Effect.fn("GlobalRebuild.rebuild")(
             },
           },
           (plan) => builder.build(plan, { refresh: true }),
-        );
+        ).pipe(Effect.provideService(StartAfterStop, stoppedServices ? "lando global:start" : undefined));
         const router = yield* RouterService;
         const revalidateRouter = revalidateAppliedGlobalRouterStartup(
           appliedGlobalRouterStartupPlan(loaded.plan, applied.services),

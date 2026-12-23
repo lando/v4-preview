@@ -39,6 +39,7 @@ const makeContext = (metadata: SnapshotMetadata): SqlRecoveryContext => ({
     suspend: Effect.void,
     resume: Effect.void,
     mayRestart: Effect.succeed(true),
+    recordEarlierRestore: () => Effect.void,
   },
   metadata,
   volumeIdentity: {
@@ -52,9 +53,10 @@ const makeContext = (metadata: SnapshotMetadata): SqlRecoveryContext => ({
   mountTarget: "/var/lib/mysql",
   verifyVolume: Effect.void,
   replacement: Effect.succeed("none"),
+  settleReplacement: () => undefined,
   state: Effect.succeed("running"),
   proveQuiet: () =>
-    Effect.succeed({ confirm: Effect.void, beforeCommit: Effect.void, replaced: Effect.void }),
+    Effect.succeed({ confirm: Effect.void, beforeCommit: Effect.void, onCommit: () => undefined }),
 });
 
 const containerMeta = {

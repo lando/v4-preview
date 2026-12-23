@@ -1,6 +1,6 @@
 import { basename, dirname, resolve } from "node:path";
 import type { StateStoreError } from "@lando/sdk/errors";
-import type { AbsolutePath } from "@lando/sdk/schema";
+import { type AbsolutePath, ProviderId } from "@lando/sdk/schema";
 import {
   type StateBucket,
   type StateBucketSpec,
@@ -8,7 +8,7 @@ import {
   StateStore,
   type StateStoreShape,
 } from "@lando/sdk/services";
-import { Clock, Deferred, Effect, Layer, Option } from "effect";
+import { Clock, DateTime, Deferred, Effect, Layer, Option } from "effect";
 
 import { type StateBucketBackend, buildStateBucket } from "./bucket.ts";
 import { lockTimeout, lockWaitBudget } from "./lock.ts";
@@ -16,6 +16,8 @@ import { makeLockGate } from "./lock-gate.ts";
 import { makeLockReentryGuard } from "./lock-reentry.ts";
 import { resolveStatePath } from "./paths.ts";
 import { validateBucketSpec } from "./spec.ts";
+import { requireExclusiveVolumeLock, withPhysicalVolumeLock } from "./volume-lock.ts";
+import { type VolumePublicationBeginInput, volumePublication } from "./volume-publication.ts";
 import { type StateWriterOptions, resolveStateWriter } from "./writer.ts";
 
 const textEncoder = new TextEncoder();
@@ -159,3 +161,26 @@ export const makeTestStateStore = (options: StateWriterOptions = {}): TestStateS
     snapshot,
   };
 };
+
+/** Records a volume replacement as a process killed in the middle of it would leave it. */
+export const recordInterruptedPublication = (
+  store: StateStoreShape,
+  {
+    key,
+    ...input
+  }: { readonly key: string; readonly nativeName: string } & Partial<VolumePublicationBeginInput>,
+) =>
+  withPhysicalVolumeLock(
+    store,
+    { key, name: input.nativeName, mode: "exclusive" },
+    Effect.gen(function* () {
+      const hold = yield* requireExclusiveVolumeLock(key);
+      yield* (yield* volumePublication(store, key)).begin(hold, {
+        providerId: ProviderId.make("lando"),
+        transactionId: "11111111-1111-4111-8111-111111111111",
+        operation: "restore-archive",
+        startedAt: DateTime.makeUnsafe(0),
+        ...input,
+      });
+    }),
+  );

@@ -301,7 +301,7 @@ export const makeResolvedProviderOps = (input: ResolvedProviderOpsInput): Resolv
       ),
     restoreVolume: <E = never>(
       spec: Parameters<RuntimeProviderShape["restoreVolume"]>[0],
-      options?: { readonly beforeCommit?: Effect.Effect<void, E> },
+      options?: { readonly beforeCommit?: Effect.Effect<void, E>; readonly onCommit?: () => void },
     ) =>
       requireDataPlane("restoreVolume").pipe(
         Effect.flatMap((dataPlane) =>

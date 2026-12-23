@@ -6,6 +6,7 @@ import type { SqlPublisher } from "./progress.ts";
 import type {
   DataReplacement,
   DatabaseState,
+  ReplacementOutcome,
   SqlPhysicalRestore,
   SqlRecoveryContext,
 } from "./recovery-target.ts";
@@ -15,15 +16,11 @@ const quoted = (command: string) => `\`${command}\``;
 const START = `Run ${quoted("lando start")} to start it.`;
 
 /** What a failure or cancel left behind that its error doesn't show, and what to run about it. */
-type DatabaseNotice = { readonly state: string; readonly next?: string };
-
-const finishReplacement = (service: string, restore: SqlPhysicalRestore | undefined): string => {
-  if (restore === undefined) return `The next \`lando db:\` command for ${service} finishes replacing it.`;
-  const plan = restore.kind === "series" ? restore.plan : undefined;
-  const again = `lando db:restore ${restore.source.id} --service ${service}${plan?.desiredSeries.anySeries === true ? " --any-series" : ""}`;
-  return plan !== undefined && plan.restoredSeries === undefined
-    ? `Run ${quoted(again)}. ${startAfterRestore(plan)}`
-    : `Run ${[again, ...(plan?.startCommands ?? ["lando start"])].map(quoted).join(", then ")}.`;
+type DatabaseNotice = {
+  readonly state: string;
+  readonly next?: string;
+  /** The error's own advice, such as retrying or restoring a snapshot, no longer works. */
+  readonly replacesRemediation?: true;
 };
 
 /** Undefined when this command changed nothing beyond what its error says. */
@@ -48,11 +45,34 @@ export const describeState = (input: {
         default:
           return absurd(state);
       }
+    case "earlier":
+      switch (state) {
+        case "restarted":
+          return { state: `${service} is running again.` };
+        case "stopped":
+          return { state: `${service} is stopped.`, next: START };
+        case "running":
+        case "still-stopped":
+          return undefined;
+        default:
+          return absurd(state);
+      }
     case "attempted":
       return {
         state: `${service} is ${runs ? "running, but" : "stopped, and"} its data may be incomplete.`,
-        next: finishReplacement(service, restore),
+        next: "`lando start` finishes or discards the restore.",
       };
+    case "volume-absent":
+    case "generation-changed": {
+      const absent = replacement === "volume-absent";
+      return {
+        state: `${service} is ${runs ? "running, but" : "stopped, and"} its volume was ${absent ? "removed" : "replaced by another one"} while Lando was restoring it.`,
+        next: absent
+          ? "Check what removed it. `lando start` creates an empty database."
+          : `Check what replaced it before you use ${service} again.`,
+        replacesRemediation: true,
+      };
+    }
     case "replaced":
       return runs
         ? { state: `${service} is running on the snapshot's data.` }
@@ -71,7 +91,7 @@ const stringField = (error: object, key: "message" | "remediation"): string | un
 };
 
 /** The same failure, tag and fields kept, that also says what state the database is in. */
-const withNotice = (error: unknown, { state, next }: DatabaseNotice): unknown => {
+const withNotice = (error: unknown, { state, next, replacesRemediation }: DatabaseNotice): unknown => {
   if (typeof error !== "object" || error === null) return error;
   const sentence = (text: string) => (text === "" ? "" : `${text.replace(/[.\s]*$/u, ".")} `);
   const remediation = stringField(error, "remediation");
@@ -82,7 +102,7 @@ const withNotice = (error: unknown, { state, next }: DatabaseNotice): unknown =>
     message: field(remediation === undefined && next !== undefined ? `${message} ${next}` : message),
     ...(remediation === undefined || next === undefined
       ? {}
-      : { remediation: field(`${sentence(remediation)}${next}`) }),
+      : { remediation: field(replacesRemediation === true ? next : `${sentence(remediation)}${next}`) }),
   });
 };
 
@@ -94,15 +114,22 @@ const withNotice = (error: unknown, { state, next }: DatabaseNotice): unknown =>
 export const restartOnFailure =
   (input: {
     readonly service: string;
-    readonly context: Pick<SqlRecoveryContext, "runtime" | "replacement" | "state">;
+    readonly context: Pick<SqlRecoveryContext, "runtime" | "replacement" | "settleReplacement" | "state">;
     readonly restore: SqlPhysicalRestore | undefined;
+    /** Finds out what became of the data when a restore ended before it said so. */
+    readonly settle: Effect.Effect<ReplacementOutcome | undefined>;
     readonly publish: SqlPublisher;
   }) =>
   <A, E>(body: Effect.Effect<A, E>): Effect.Effect<A, unknown> => {
-    const { service, context, restore, publish } = input;
+    const { service, context, restore, settle, publish } = input;
     const { runtime } = context;
     const recover = Effect.fnUntraced(function* (cause: Cause.Cause<E>): Effect.fn.Return<never, unknown> {
       let failure: Cause.Cause<unknown> = cause;
+      // Settle the data before anything is said about it, or opens it.
+      if ((yield* context.replacement) === "attempted") {
+        const outcome = yield* settle;
+        if (outcome !== undefined) context.settleReplacement(outcome);
+      }
       let state = yield* context.state;
       if (runtime.kind === "container" && state === "stopped" && (yield* runtime.mayRestart)) {
         const restart = yield* Effect.exit(runtime.resume);

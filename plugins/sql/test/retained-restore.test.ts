@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -50,7 +50,9 @@ import {
 } from "@lando/sdk/test";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import * as DiskStateStore from "@lando/state-store/service";
-import { Effect, Layer, Schema, Stream } from "effect";
+import { requireExclusiveVolumeLock, withPhysicalVolumeLock } from "@lando/state-store/volume-lock";
+import { readVolumePublication, volumePublication } from "@lando/state-store/volume-publication";
+import { DateTime, Effect, Layer, Schema, Stream } from "effect";
 import { runDbCommand } from "../src/command-runtime.ts";
 import type { DbCommandInput } from "../src/command-types.ts";
 import { renderRecoveryHint } from "../src/commands/recovery-hint.ts";
@@ -384,6 +386,11 @@ const makeHarness = async (
   const restored: string[] = [];
   const captured: string[] = [];
   const notices: string[] = [];
+  let repair: { readonly exitCode: number; readonly stdout: string; readonly stderr: string } = {
+    exitCode: 0,
+    stdout: "lando-volume-reconcile:nothing-to-do",
+    stderr: "",
+  };
   const planOpts = {
     ...(options.family === undefined ? {} : { family: options.family }),
     ...(options.desiredImageRef === undefined ? {} : { imageRef: options.desiredImageRef }),
@@ -490,7 +497,11 @@ const makeHarness = async (
         restored.push(spec.snapshot.id);
       }),
     removeVolumeSnapshot: () => Effect.void,
-    run: () => {
+    run: ({ command }) => {
+      if (command.some((part) => part.includes("lando-volume-reconcile:"))) {
+        calls.push("repair");
+        return Effect.succeed(repair);
+      }
       calls.push("run");
       return Effect.succeed({
         exitCode: 0,
@@ -628,14 +639,43 @@ const makeHarness = async (
     return Effect.runPromise(runDbCommand(input).pipe(Effect.result, Effect.provide(layers), Effect.scoped));
   };
 
+  const coordinationKey = `daemon:${storeName}`;
+  /** Leave the record that a restore killed during its file swap leaves behind. */
+  const interruptRestore = (response: Partial<typeof repair>) => {
+    repair = { ...repair, ...response };
+    return Effect.runPromise(
+      withPhysicalVolumeLock(
+        stateStore,
+        { key: coordinationKey, name: storeName, mode: "exclusive" },
+        Effect.gen(function* () {
+          const hold = yield* requireExclusiveVolumeLock(coordinationKey);
+          yield* (yield* volumePublication(stateStore, coordinationKey)).begin(hold, {
+            nativeName: storeName,
+            generation,
+            providerId,
+            transactionId: "11111111-1111-4111-8111-111111111111",
+            operation: "restore-archive",
+            startedAt: DateTime.makeUnsafe(0),
+          });
+        }),
+      ),
+    );
+  };
+
   return {
     root,
     mover,
     calls,
+    notices,
+    interruptRestore,
+    setRepair: (response: Partial<typeof repair>) => {
+      repair = { ...repair, ...response };
+    },
+    hasInterruptedRestore: async () =>
+      (await Effect.runPromise(readVolumePublication(stateStore, coordinationKey))) !== null,
     seenScopes,
     restored,
     captured,
-    notices,
     seedSnapshot,
     run,
     setDesiredSeries: (series: string) => {
@@ -776,30 +816,40 @@ test("an authored image is what the undo instructions tell the user to change", 
   });
 });
 
-test("a restore without a container that is cancelled during the replacement says how to finish", async () => {
-  const h = await makeHarness({ desiredSeries: "8.0", replacement: "cancelled" });
-  const point = await h.seedSnapshot(seriesPoint);
-  await h.run({ action: "restore", yes: true, snapshotId: point.id }).catch(() => undefined);
-  expect(h.notices).toEqual([
-    `database is stopped, and its data may be incomplete. Run \`lando db:restore ${point.id} --service database\`, then \`lando start\`.`,
-  ]);
-});
-
-test("a restore without a container that fails during the replacement says how to finish", async () => {
-  const h = await makeHarness({ desiredSeries: "8.0", replacement: "fails" });
-  const point = await h.seedSnapshot(seriesPoint);
-  const outcome = await h.run({ action: "restore", yes: true, snapshotId: point.id });
-  expect(outcome).toMatchObject({
-    failure: {
-      _tag: "DataTransferError",
-      message: expect.stringContaining("database is stopped, and its data may be incomplete."),
-      remediation: expect.stringContaining(
-        `Run \`lando db:restore ${point.id} --service database\`, then \`lando start\`.`,
-      ),
-    },
-  });
-  expect(h.notices).toEqual([]);
-});
+describe.each(["cancelled", "fails"] as const)(
+  "a restore without a container that ends during the replacement (%s)",
+  (replacement) => {
+    test.each([
+      ["finished-swap", 0, "database is stopped and holds the snapshot's data."],
+      ["discarded-staging", 0, undefined],
+      ["nothing-to-do", 0, undefined],
+      ["no verdict", 1, "database is stopped, and its data may be incomplete."],
+    ] as const)("settles its data first: %s", async (verdict, exitCode, says) => {
+      const h = await makeHarness({ desiredSeries: "8.0", replacement });
+      const point = await h.seedSnapshot(seriesPoint);
+      h.setRepair({ exitCode, stdout: `lando-volume-reconcile:${verdict}` });
+      const run = h.run({ action: "restore", yes: true, snapshotId: point.id });
+      if (replacement === "cancelled") {
+        await run.catch(() => undefined);
+        expect(h.notices.map((notice) => notice.split(" Run ")[0]?.split(" `lando")[0])).toEqual(
+          says === undefined ? [] : [says],
+        );
+      } else {
+        const message = says ?? "Lando couldn't restore the volume.";
+        expect(await run).toMatchObject({
+          failure: { _tag: "DataTransferError", message: expect.stringContaining(message) },
+        });
+        expect(h.notices).toEqual([]);
+      }
+      expect(h.calls.indexOf("repair")).toBeGreaterThan(h.calls.indexOf("restoreVolume"));
+      if (exitCode === 0) return;
+      // The record was kept, so the next command settles it.
+      h.setRepair({ exitCode: 0, stdout: "lando-volume-reconcile:finished-swap" });
+      await h.run({ action: "restore", yes: true, snapshotId: point.id }).catch(() => undefined);
+      expect(h.notices).toContain("Finished an interrupted restore of database.");
+    });
+  },
+);
 
 test.each([
   ["a catalog version", {}, "mysql 8.0"],
@@ -1441,4 +1491,60 @@ test("beforeCommit checks holders without reclaiming, and blocks publication on 
     }
     expect(h.restored).toEqual([]);
   }
+});
+
+test.each([
+  ["finished-swap", ["Finished an interrupted restore of database."]],
+  ["discarded-staging", ["Discarded an interrupted restore of database; its previous data is unchanged."]],
+  ["nothing-to-do", []],
+])(
+  "a restore without a container settles an interrupted one (%s) before it reads or saves the data",
+  async (verdict, notices) => {
+    const h = await makeHarness();
+    const point = await h.seedSnapshot(seriesPoint);
+    await h.interruptRestore({ stdout: `lando-volume-reconcile:${verdict}` });
+    h.calls.length = 0;
+    const outcome = await h.run({ action: "restore", yes: true, snapshotId: point.id });
+    expect(outcome._tag).toBe("Success");
+    expect(
+      h.calls.filter((call) => ["repair", "run", "snapshotVolume", "restoreVolume"].includes(call)),
+    ).toEqual(["repair", "run", "snapshotVolume", "restoreVolume"]);
+    expect(h.notices).toEqual(notices);
+    expect(await h.hasInterruptedRestore()).toBe(false);
+  },
+);
+
+test("an interrupted restore that can't be settled refuses the next one until its cause is fixed", async () => {
+  const h = await makeHarness();
+  const point = await h.seedSnapshot(seriesPoint);
+  await h.interruptRestore({ exitCode: 1, stdout: "", stderr: "No space left on device" });
+  h.captured.length = 0;
+  const restore = { action: "restore", yes: true, snapshotId: point.id } as const;
+  expect(await h.run(restore)).toMatchObject({
+    _tag: "Failure",
+    failure: {
+      _tag: "SqlRecoveryUnavailableError",
+      message:
+        "An earlier restore or import of the database volume for database was cut short and couldn't be finished.",
+      reason: "Lando could not finish it: Lando's storage helper failed: No space left on device.",
+      remediation: "Check that the container runtime has free disk space, then retry.",
+    },
+  });
+
+  h.setHolders([{ id: "adminer-1", name: "adminer" }]);
+  expect(await h.run(restore)).toMatchObject({
+    _tag: "Failure",
+    failure: {
+      _tag: "SqlRecoveryUnavailableError",
+      reason: "Lando could not finish it: adminer is using the volume.",
+      remediation: "Stop adminer, then retry.",
+    },
+  });
+  expect(h.captured).toEqual([]);
+  expect(h.restored).toEqual([]);
+
+  h.setHolders([]);
+  h.setRepair({ exitCode: 0, stdout: "lando-volume-reconcile:finished-swap", stderr: "" });
+  expect((await h.run(restore))._tag).toBe("Success");
+  expect(await h.hasInterruptedRestore()).toBe(false);
 });

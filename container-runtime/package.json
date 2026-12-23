@@ -79,6 +79,7 @@
     "./listener-diagnostic": "./src/listener-diagnostic.ts",
     "./supervision": "./src/supervision.ts",
     "./incarnation": "./src/incarnation.ts",
+    "./interrupted-publication": "./src/interrupted-publication.ts",
     "./engine-api": "./src/engine-api.ts",
     "./engine-identity": "./src/engine-identity.ts",
     "./resource-names": "./src/resource-names.ts",

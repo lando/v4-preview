@@ -17,7 +17,8 @@ import {
   planAppIdentity,
   planDataId,
 } from "@lando/sdk/schema";
-import { EventService, type ProviderError } from "@lando/sdk/services";
+import { EventService, type ProviderError, StateStore, type StateStoreShape } from "@lando/sdk/services";
+import { readVolumePublication } from "@lando/state-store/volume-publication";
 import { DateTime, Effect } from "effect";
 import type { PreparedRuntimeProvider } from "../providers/prepared.ts";
 import { type DataVersionEvidence, judgeDataVersion } from "./data-version-judgment.ts";
@@ -66,8 +67,9 @@ const observeContainer = Effect.fnUntraced(
     readonly contract: ServiceDataVersion;
     readonly series: DataVersionSeries;
     readonly appliedSeries: string | undefined;
+    readonly stateStore: StateStoreShape;
   }) {
-    const { provider, appliedPlan, service, mount, contract, series, appliedSeries } = input;
+    const { stateStore, provider, appliedPlan, service, mount, contract, series, appliedSeries } = input;
     const target = { app: appliedPlan.id, service: service.name, plan: appliedPlan };
     const runtime = yield* provider
       .inspect(target)
@@ -89,6 +91,22 @@ const observeContainer = Effect.fnUntraced(
     if (absent) return { kind: "offline", container: "absent" } satisfies ContainerObservation;
     if (isIdleRunStatus(runtime.status))
       return { kind: "offline", container: "stopped" } satisfies ContainerObservation;
+    // Half-replaced data has no version to judge. Admission stops this container to finish the
+    // replacement, then checks the volume offline.
+    const interrupted = yield* provider
+      .locateVolume(
+        {
+          app: planDataId(appliedPlan),
+          store: mount.store,
+          scope: appliedPlan.stores.find(({ name }) => name === mount.store)?.scope ?? "service",
+        },
+        { metadataOnly: true },
+      )
+      .pipe(
+        Effect.flatMap(({ coordinationKey }) => readVolumePublication(stateStore, coordinationKey)),
+        mapFailures(() => unverified("Lando could not check whether a restore of the volume was cut short")),
+      );
+    if (interrupted !== null) return { kind: "offline", container: "stopped" } satisfies ContainerObservation;
     if (runtime.status !== "running")
       return unverified(
         runtime.status === "unknown"
@@ -189,6 +207,7 @@ export const assessDataVersions = Effect.fn("AppActivation.assessDataVersions")(
   provider: Effect.Effect<PreparedRuntimeProvider, ProviderError>,
   discardedStores: ReadonlySet<string>,
 ) {
+  const stateStore = yield* StateStore;
   const dataUpgrades: DataUpgrade[] = [];
   const offlineChecks: OfflineDataVersionCheck[] = [];
   const unverifiedVersions: UnverifiedDataVersion[] = [];
@@ -227,6 +246,7 @@ export const assessDataVersions = Effect.fn("AppActivation.assessDataVersions")(
       const runtime = yield* provider;
       const observation = yield* observeContainer({
         provider: runtime,
+        stateStore,
         appliedPlan,
         service: applied,
         mount: previousMount,

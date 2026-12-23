@@ -3,6 +3,7 @@ import {
   prepareSnapshotHelper,
   readOfflineVersion,
 } from "@lando/container-runtime/data-version-records";
+import { volumeHoldersAdvice } from "@lando/container-runtime/ephemeral-data-helpers";
 import { adoptionReceiptsFromSummary } from "@lando/container-runtime/native-ownership";
 import {
   type BoundVolumeObservation,
@@ -119,7 +120,7 @@ export const makeDatabaseVolumeDeps = (input: {
   };
 };
 
-export const RETRY = "then run this command again.";
+const RETRY = "then run this command again.";
 
 export const missingVolumeError = (service: string, providerId: string): SqlRecoveryUnavailableError =>
   new SqlRecoveryUnavailableError({
@@ -170,11 +171,11 @@ export const databaseVolumeError = (
         `Run \`lando stop --service ${service}\`, ${RETRY}`,
       );
     case "volume-held": {
-      const names = refusal.holders.map((holder) => holder.name || holder.id).join(", ");
+      const { reason, remediation } = volumeHoldersAdvice(refusal.holders, "run this command again");
       return fail(
         `Other containers are using the database volume for ${service}.`,
-        `The volume is in use by: ${names}.`,
-        `Stop ${names}, ${RETRY}`,
+        `Lando stopped because ${reason}.`,
+        remediation,
       );
     }
     case "observation-failed":

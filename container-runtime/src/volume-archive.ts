@@ -26,13 +26,23 @@ reserved_name() {
   return 1
 }
 
+# Keep an occupied name's earlier entry: use a fresh directory for the second one.
+set_aside() {
+  if [ -e "$2/\${1##*/}" ] || [ -L "$2/\${1##*/}" ]; then
+    aside=$(mktemp -d "$2/.lando-blocked-XXXXXX") || return 1
+    mv -- "$1" "$aside/"
+  else
+    mv -- "$1" "$2/"
+  fi
+}
+
 evacuate_entries() {
   dest="$1"
   for entry in ./* ./.[!.]* ./..?*; do
     [ -e "$entry" ] || [ -L "$entry" ] || continue
     name=\${entry#./}
     if reserved_name "$name"; then continue; fi
-    mv -- "$entry" "$dest/" || return 1
+    set_aside "$entry" "$dest" || return 1
   done
 }
 
@@ -77,21 +87,48 @@ publish_volume() {
 }`;
 
 /**
+ * Moves root entries that occupy a still-staged name into the replaced directory. Each
+ * install is one rename inside the volume, so a name still in staging was never installed
+ * and its occupant cannot be snapshot data.
+ */
+const clearOccupiedNamesFunction = `
+clear_occupied_names() {
+  src="$1"
+  for entry in "$src"/* "$src"/.[!.]* "$src"/..?*; do
+    [ -e "$entry" ] || [ -L "$entry" ] || continue
+    name=\${entry##*/}
+    if reserved_name "$name"; then continue; fi
+    [ -e "./$name" ] || [ -L "./$name" ] || continue
+    set_aside "./$name" "$2" || return 1
+  done
+}`;
+
+/**
  * Finishes or discards leftovers of earlier transactions. Staging without a replaced
  * directory never committed, so it is removed. Both together mean the commit point was
  * crossed and publication is resumed, then the old copy disposed. A replaced directory
- * alone is already published, and an installing marker alone is stale.
+ * or an installing marker alone means the new contents are installed, because publication
+ * removes staging before the marker.
  */
-const reconcileFunction = `
+const reconcileFunction = `${clearOccupiedNamesFunction}
+
 reconcile_volume() {
+  reconcile_verdict="nothing-to-do"
   for entry in .lando-import-*; do
     [ -d "$entry" ] || continue
     id=\${entry#.lando-import-}
     if [ -d ".lando-replaced-$id" ]; then
+      if [ -e ".lando-installing-$id" ]; then
+        clear_occupied_names "$entry" ".lando-replaced-$id" || return 1
+      fi
       publish_volume "$id" || return 1
       rm -rf ".lando-replaced-$id" || return 1
+      reconcile_verdict="finished-swap"
     else
       rm -rf "$entry" || return 1
+      if [ "$reconcile_verdict" = "nothing-to-do" ]; then
+        reconcile_verdict="discarded-staging"
+      fi
     fi
   done
   for entry in .lando-replaced-*; do
@@ -99,19 +136,71 @@ reconcile_volume() {
     id=\${entry#.lando-replaced-}
     if [ -d ".lando-import-$id" ]; then continue; fi
     rm -rf "$entry" || return 1
+    reconcile_verdict="finished-swap"
   done
   for entry in .lando-installing-*; do
     [ -e "$entry" ] || continue
     id=\${entry#.lando-installing-}
     if [ -d ".lando-import-$id" ] || [ -d ".lando-replaced-$id" ]; then continue; fi
     rm -f "$entry" || return 1
+    if [ "$reconcile_verdict" = "nothing-to-do" ]; then
+      reconcile_verdict="finished-swap"
+    fi
   done
+  if [ "$reconcile_verdict" != "nothing-to-do" ]; then
+    sync || return 1
+  fi
 }`;
 
 const scaffolding = `${publishFunction}\n${reconcileFunction}`;
 
-/** Reconcile leftovers in the current volume root. Requires the volume mounted read-write. */
-export const volumeArchiveReconcileScript = (): string => `set -e\n${scaffolding}\nreconcile_volume`;
+/** Exit code of a helper that found a committed swap it must not finish under a running container. */
+export const VOLUME_ARCHIVE_SWAP_HELD_EXIT = 86;
+
+export interface VolumeArchiveUse {
+  /** Another container may be running on the volume, so nothing it can see may change. */
+  readonly inUse?: boolean;
+}
+
+/**
+ * Settles leftovers before a helper reads or stages. With the volume in use, only staging that never
+ * committed is removed; every committed swap keeps its replaced directory until disposal.
+ */
+const settleLeftovers = ({ inUse = false }: VolumeArchiveUse, beforeRefusal = ""): string =>
+  inUse
+    ? `for entry in .lando-replaced-*; do
+  if [ -d "$entry" ]; then ${beforeRefusal}exit ${VOLUME_ARCHIVE_SWAP_HELD_EXIT}; fi
+done
+rm -rf .lando-import-*`
+    : `${scaffolding}
+reconcile_volume`;
+
+const VOLUME_ARCHIVE_RECONCILE_VERDICT_PREFIX = "lando-volume-reconcile:";
+
+const reconcileVerdicts = ["finished-swap", "discarded-staging", "nothing-to-do"] as const;
+export type VolumeArchiveReconcileVerdict = (typeof reconcileVerdicts)[number];
+
+export const parseVolumeArchiveReconcileVerdict = (
+  stdout: string,
+): VolumeArchiveReconcileVerdict | undefined => {
+  const line = stdout.trim();
+  return reconcileVerdicts.find((verdict) => line === `${VOLUME_ARCHIVE_RECONCILE_VERDICT_PREFIX}${verdict}`);
+};
+
+/** Reconcile leftovers in the current volume root and emit the verdict line on stdout. */
+export const volumeArchiveReconcileScript = (): string => `set -e
+${scaffolding}
+reconcile_volume
+printf '%s%s\\n' ${shellQuote(VOLUME_ARCHIVE_RECONCILE_VERDICT_PREFIX)} "$reconcile_verdict"`;
+
+/** One reconciliation helper command for a mounted volume root. */
+export const volumeArchiveReconcileCommand = (): readonly string[] => [
+  "sh",
+  "-c",
+  `# lando-volume-helper:reconcile
+cd ${shellQuote(VOLUME_ARCHIVE_MOUNT)}
+${volumeArchiveReconcileScript()}`,
+];
 
 /** Create the import staging directory with the root's current owner, then mode. */
 const createStagingScript = (id: string): string => `
@@ -120,15 +209,17 @@ mkdir "$stage" || return 1
 chown "$(stat -c '%u:%g' .)" "$stage" || return 1
 chmod "$(stat -c '%a' .)" "$stage" || return 1`;
 
-/** Reconcile leftovers, create staging, and stream the archive from stdin into it. */
-export const volumeArchiveExtractCommand = (id: string): readonly string[] => [
+/**
+ * Reconcile leftovers, create staging, and stream the archive from stdin into it. A refusal drains
+ * stdin first, so the engine reports the exit code instead of a broken attach.
+ */
+export const volumeArchiveExtractCommand = (id: string, use: VolumeArchiveUse = {}): readonly string[] => [
   "sh",
   "-c",
   `set -e
 # lando-volume-helper:extract
 cd ${shellQuote(VOLUME_ARCHIVE_MOUNT)}
-${scaffolding}
-reconcile_volume
+${settleLeftovers(use, "cat >/dev/null; ")}
 ${createStagingScript(id)}
 exec tar -xpf - --numeric-owner -C "$stage"`,
 ];
@@ -148,12 +239,15 @@ cd ${shellQuote(VOLUME_ARCHIVE_MOUNT)}
 ${volumeArchivePublishScript(id)}`,
 ];
 
-/** Remove the replaced copy after a successful publication. Interruptible. */
+/**
+ * Remove the replaced copy after a successful publication, then flush. The caller clears
+ * its publication record once this succeeds, so no marker may return after a power loss.
+ */
 export const volumeArchiveDisposeCommand = (id: string): readonly string[] => [
   "sh",
   "-c",
   `# lando-volume-helper:dispose
-cd ${shellQuote(VOLUME_ARCHIVE_MOUNT)} && rm -rf ${shellQuote(`.lando-replaced-${id}`)}`,
+cd ${shellQuote(VOLUME_ARCHIVE_MOUNT)} && rm -rf ${shellQuote(`.lando-replaced-${id}`)} && sync`,
 ];
 
 /**
@@ -171,14 +265,13 @@ rm -rf ${shellQuote(`.lando-import-${id}`)}`,
 ];
 
 /** Reconcile, then stream the volume as an uncompressed tar excluding reserved entries. */
-export const volumeArchiveExportCommand = (): readonly string[] => [
+export const volumeArchiveExportCommand = (use: VolumeArchiveUse = {}): readonly string[] => [
   "sh",
   "-c",
   `set -e
 # lando-volume-helper:export
 cd ${shellQuote(VOLUME_ARCHIVE_MOUNT)}
-${scaffolding}
-reconcile_volume
+${settleLeftovers(use)}
 exec tar -cf - --numeric-owner ${reservedTarExcludes} .`,
 ];
 
@@ -187,37 +280,35 @@ exec tar -cf - --numeric-owner ${reservedTarExcludes} .`,
  * with a tar pipe so hardlinks across entries and the root's owner and mode survive.
  * Busybox tar skips sockets on both capture and extraction.
  */
-export const volumeSnapshotCaptureCommand = (): readonly string[] => [
+export const volumeSnapshotCaptureCommand = (use: VolumeArchiveUse = {}): readonly string[] => [
   "sh",
   "-c",
   `set -e
 set -o pipefail
 # lando-volume-helper:snapshot-capture
 cd ${shellQuote(VOLUME_ARCHIVE_MOUNT)}
-${scaffolding}
-reconcile_volume
+${settleLeftovers(use)}
 rm -rf /snapshot
 mkdir -p /snapshot
 tar -cf - --numeric-owner ${reservedTarExcludes} . | tar -xpf - --numeric-owner -C /snapshot`,
 ];
 
 /** Reconcile the target, stage the snapshot image's `/snapshot` inside the volume. */
-export const volumeSnapshotExtractCommand = (id: string): readonly string[] => [
+export const volumeSnapshotExtractCommand = (id: string, use: VolumeArchiveUse = {}): readonly string[] => [
   "sh",
   "-c",
   `set -e
 set -o pipefail
 # lando-volume-helper:snapshot-extract
 cd ${shellQuote(VOLUME_ARCHIVE_MOUNT)}
-${scaffolding}
-reconcile_volume
+${settleLeftovers(use)}
 ${createStagingScript(id)}
 tar -cf - -C /snapshot --numeric-owner . | tar -xpf - --numeric-owner -C "$stage"`,
 ];
 
 /** What one helper argv does, shared with provider fakes and tests. */
 export type VolumeArchiveHelperCall =
-  | { readonly kind: "export" | "snapshot-capture" | "unknown" }
+  | { readonly kind: "export" | "snapshot-capture" | "reconcile" | "unknown" }
   | {
       readonly kind: "extract" | "snapshot-extract" | "publish" | "dispose" | "discard";
       readonly id: string;
@@ -228,7 +319,7 @@ export const classifyVolumeArchiveCommand = (command: ReadonlyArray<string>): Vo
   const script = command[0] === "sh" && command[1] === "-c" ? command[2] : undefined;
   if (script === undefined) return { kind: "unknown" };
   const kind = script.match(/# lando-volume-helper:([a-z-]+)/u)?.[1];
-  if (kind === "export" || kind === "snapshot-capture") return { kind };
+  if (kind === "export" || kind === "snapshot-capture" || kind === "reconcile") return { kind };
   if (
     kind !== "extract" &&
     kind !== "snapshot-extract" &&

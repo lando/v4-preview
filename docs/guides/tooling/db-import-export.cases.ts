@@ -1,5 +1,5 @@
 import { expect } from "bun:test";
-import { mkdir, realpath, symlink } from "node:fs/promises";
+import { mkdir, readdir, realpath, symlink } from "node:fs/promises";
 import { join } from "node:path";
 import { gzipSync } from "node:zlib";
 import { Effect, Schema } from "effect";
@@ -273,6 +273,106 @@ DELIMITER ;
         expect(yield* run(["mysql", "-N", "-e", "INSERT INTO t VALUES (1, 1); SELECT v, w FROM t"])).toBe(
           "2\t5",
         );
+      }),
+  },
+  {
+    id: "killed-restore-recovers-on-start",
+    reason:
+      "A restore killed while it replaces the volume leaves all old or all new data after the next start, which says what it did (#4036).",
+    tags: ["sql", "restore"],
+    layer: "e2e",
+    timeout: 300_000,
+    run: (context) =>
+      Effect.gen(function* () {
+        const app = yield* context.fixtures.use("one-db");
+        yield* Effect.promise(() =>
+          Bun.write(
+            join(app, ".lando.yml"),
+            `name: killed-restore-${crypto.randomUUID()}\nservices:\n  database:\n    type: mysql\n`,
+          ),
+        );
+        yield* Effect.addFinalizer(() =>
+          context.runCli("lando destroy --volumes --yes --format=json").pipe(
+            Effect.tap((run) => Effect.sync(() => expect(run.exitCode, run.stderr).toBe(0))),
+            Effect.orDie,
+          ),
+        );
+        const run = (argv: ReadonlyArray<string>) =>
+          context.runCli(argv).pipe(
+            Effect.map((result) => {
+              expect(result.exitCode, result.stdout + result.stderr).toBe(0);
+              return result;
+            }),
+          );
+        const query = (sql: string) =>
+          run(["mysql", "-N", "-e", sql]).pipe(Effect.map(({ stdout }) => stdout.trim()));
+        const dataRoot = decode((yield* run(["config", "get", "userDataRoot", "--format=json"])).stdout);
+        const records = join(
+          Schema.decodeUnknownSync(Schema.Struct({ value: Schema.String }))(dataRoot.result).value,
+          "volume-publication",
+        );
+        const recorded = () =>
+          readdir(records).then(
+            (names) => names.filter((n) => n.endsWith(".json")),
+            () => [],
+          );
+
+        yield* run(["start"]);
+        yield* query("CREATE TABLE a (v text); CREATE TABLE b (v text)");
+        yield* query("INSERT INTO a VALUES ('saved'); INSERT INTO b VALUES ('saved')");
+        yield* run(["db:snapshot", "--label", "saved"]);
+        // Lando writes this record last before it replaces the data, and clears it when done. The record
+        // can come and go between two looks, so an attempt counts only if the kill left one behind.
+        // `start` and `db:snapshot` already pulled every image a restore needs.
+        const deadline = Date.now() + 150_000;
+        const killRestore = async () => {
+          const child = Bun.spawn({
+            cmd: [process.env.LANDO_SCENARIO_E2E_BINARY ?? "", "db:restore", "saved", "--yes"],
+            cwd: app,
+            stdin: "ignore",
+            stdout: "pipe",
+            stderr: "pipe",
+          });
+          const output = Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text()]);
+          try {
+            while (child.exitCode === null && Date.now() < deadline) {
+              if ((await recorded()).length > 0) break;
+              await Bun.sleep(5);
+            }
+          } finally {
+            child.kill("SIGKILL");
+            await child.exited;
+          }
+          const midSwap = child.signalCode === "SIGKILL" && (await recorded()).length === 1;
+          return { midSwap, exitCode: child.exitCode, output: (await output).join("") };
+        };
+        let killed = false;
+        const attempts: string[] = [];
+        while (!killed && attempts.length < 5 && Date.now() < deadline) {
+          // An attempt killed just after the swap leaves the database stopped.
+          if (attempts.length > 0) yield* run(["start"]);
+          yield* query("UPDATE a SET v = 'changed'; UPDATE b SET v = 'changed'");
+          const attempt = yield* Effect.promise(killRestore);
+          killed = attempt.midSwap;
+          attempts.push(attempt.output);
+          if (attempt.exitCode !== null) expect(attempt.exitCode, attempt.output).toBe(0);
+        }
+        expect(killed, `No restore was killed mid-swap.\n${attempts.join("\n---\n")}`).toBe(true);
+
+        const started = yield* run(["start"]);
+        const said = started.stdout + started.stderr;
+        const discarded = said.includes(
+          "Discarded an interrupted restore of database; its previous data is unchanged.",
+        );
+        // The storage helper outlives Lando, so it may have finished the swap on its own.
+        const value = discarded ? "changed" : "saved";
+        expect(yield* query("SELECT v FROM a UNION ALL SELECT v FROM b")).toBe(`${value}\n${value}`);
+        expect(yield* Effect.promise(recorded)).toEqual([]);
+        const left = yield* run(["exec", "database", "--", "ls", "-A", "/var/lib/mysql"]);
+        expect(left.stdout).not.toMatch(/^\.lando-(?:import|replaced|installing)-/mu);
+
+        const again = yield* run(["start"]);
+        expect(again.stdout + again.stderr).not.toContain("interrupted restore");
       }),
   },
   {
