@@ -5,7 +5,7 @@ import { Effect } from "effect";
 import type { GuideCase } from "../../../scripts/guides/guide-case.ts";
 
 const preview = "lando app:config:translate --from lando3 --format=json";
-const writeLocal = `${preview} --file .lando.local.yml --write`;
+const write = `${preview} --write`;
 
 const disabledComposerEvent =
   (settings: string, overlay = false): GuideCase["run"] =>
@@ -18,7 +18,7 @@ const disabledComposerEvent =
       );
       if (overlay)
         yield* Effect.promise(() => Bun.write(join(context.testDir, ".lando.local.yml"), settings + event));
-      const written = yield* context.runCli(`${preview} --write`);
+      const written = yield* context.runCli(write);
       expect(written.exitCode, written.stdout).toBe(0);
       const lint = yield* context.runCli("lando app:config:lint --format=json");
       expect(lint.exitCode, lint.stdout).toBe(0);
@@ -49,12 +49,12 @@ const convertDatabasePort =
           Bun.write(join(context.testDir, ".lando.yml"), "name: converted-port\nrecipe: drupal\n"),
         );
       const base = yield* context.runCli(
-        style === "init" ? "lando init . --recipe drupal --name=live-port --yes" : `${preview} --write`,
+        style === "init" ? "lando init . --recipe drupal --name=live-port --yes" : write,
       );
       expect(base.exitCode, base.stdout + base.stderr).toBe(0);
       const local = Bun.file(join(context.testDir, ".lando.local.yml"));
       yield* Effect.promise(() => Bun.write(local, "services:\n  database:\n    portforward: 3307\n"));
-      const converted = yield* context.runCli(writeLocal);
+      const converted = yield* context.runCli(write);
       expect(converted.exitCode, converted.stdout).toBe(0);
       expect(Bun.YAML.parse(yield* Effect.promise(() => local.text()))).toEqual({
         services: { database: { ports: ["3307:3306"] } },
@@ -78,13 +78,13 @@ const diagnoseLegacyLayer =
       if (style === "converted")
         yield* Effect.promise(() => Bun.write(canonical, "name: mixed\nrecipe: drupal\nconfig: {}\n"));
       const created = yield* context.runCli(
-        style === "init" ? "lando init . --recipe drupal --name=mixed --yes" : `${preview} --write`,
+        style === "init" ? "lando init . --recipe drupal --name=mixed --yes" : write,
       );
       expect(created.exitCode, created.stdout + created.stderr).toBe(0);
       const conflictingLayer = join(context.testDir, ".lando.local.yml");
       const tag = "LandofileDialectMixError";
       const message = `Lando 3 layer .lando.local.yml conflicts with v4 canonical Landofile ${canonical}.`;
-      const remediation = "Run `lando app:config:translate --from lando3 --file .lando.local.yml --write`.";
+      const remediation = "Run `lando app:config:translate --from lando3 --write`.";
       for (const content of style === "init" ? legacyOverlays : [legacyServiceOverlay]) {
         yield* Effect.promise(() => Bun.write(conflictingLayer, content));
         for (const command of ["start", "app:config", "app:config:lint"]) {
@@ -144,7 +144,7 @@ export const cases: readonly GuideCase[] = [
         expect(init.exitCode, init.stderr).toBe(0);
         const local = Bun.file(join(context.testDir, ".lando.local.yml"));
         yield* Effect.promise(() => Bun.write(local, "config:\n  via: nginx\n"));
-        const converted = yield* context.runCli(writeLocal);
+        const converted = yield* context.runCli(write);
         expect(converted.exitCode, converted.stdout).toBe(0);
         const text = yield* Effect.promise(() => local.text());
         expect(Bun.YAML.parse(text)).toEqual({ recipe: { options: { webserver: "nginx" } } });
@@ -169,7 +169,7 @@ export const cases: readonly GuideCase[] = [
         yield* Effect.promise(() =>
           Bun.write(join(context.testDir, ".lando.local.yml"), "events:\n  post-phpunit:\n    - echo done\n"),
         );
-        const converted = yield* context.runCli(writeLocal);
+        const converted = yield* context.runCli(write);
         expect(converted.exitCode, converted.stdout).toBe(0);
         const config = yield* context.runCli("lando app:config --format=json");
         expect(JSON.parse(config.stdout).result.landofile.events).toHaveProperty("post-phpunit");
@@ -200,7 +200,7 @@ export const cases: readonly GuideCase[] = [
         expect(init.exitCode, init.stderr).toBe(0);
         const local = Bun.file(join(context.testDir, ".lando.local.yml"));
         yield* Effect.promise(() => Bun.write(local, "recipe: wordpress\n"));
-        const converted = yield* context.runCli(writeLocal);
+        const converted = yield* context.runCli(write);
         expect(converted.exitCode).toBe(1);
         expect(JSON.parse(converted.stdout).error).toMatchObject({
           _tag: "ConfigTranslateError",
@@ -219,12 +219,12 @@ export const cases: readonly GuideCase[] = [
       Effect.gen(function* () {
         const canonical = Bun.file(join(context.testDir, ".lando.yml"));
         yield* Effect.promise(() => Bun.write(canonical, "name: old-lamp\nrecipe: lamp\n"));
-        const base = yield* context.runCli(`${preview} --write`);
+        const base = yield* context.runCli(write);
         expect(base.exitCode, base.stdout).toBe(0);
         const converted = yield* Effect.promise(() => canonical.text());
         const local = Bun.file(join(context.testDir, ".lando.local.yml"));
         yield* Effect.promise(() => Bun.write(local, "recipe: lemp\n"));
-        const switched = yield* context.runCli(writeLocal);
+        const switched = yield* context.runCli(write);
         expect(switched.exitCode).toBe(1);
         expect(JSON.parse(switched.stdout).error).toMatchObject({
           _tag: "ConfigTranslateError",
@@ -246,7 +246,7 @@ export const cases: readonly GuideCase[] = [
         yield* Effect.promise(() =>
           Bun.write(canonical, 'name: a\nrecipe: wordpress\nconfig:\n  php: "8.3"\n'),
         );
-        const first = yield* context.runCli(`${preview} --write`);
+        const first = yield* context.runCli(write);
         expect(first.exitCode, first.stdout).toBe(0);
         const generated = Bun.YAML.parse(yield* Effect.promise(() => canonical.text()));
         if (!isPlainRecord(generated)) throw new Error("Expected a mapping in the converted Landofile.");
@@ -263,7 +263,7 @@ export const cases: readonly GuideCase[] = [
         yield* Effect.promise(() => Bun.write(canonical, edited.success));
         const local = Bun.file(join(context.testDir, ".lando.local.yml"));
         yield* Effect.promise(() => Bun.write(local, 'config:\n  php: "8.4"\n'));
-        const second = yield* context.runCli(`${preview} --file .lando.local.yml --write`);
+        const second = yield* context.runCli(write);
         expect(second.exitCode, second.stdout).toBe(0);
         expect(Bun.YAML.parse(yield* Effect.promise(() => local.text()))).toEqual({
           recipe: { options: { php: "8.4" } },
@@ -279,6 +279,51 @@ export const cases: readonly GuideCase[] = [
       }),
   },
   {
+    id: "leave-lando4-files-alone",
+    reason: "Only Lando 3 files convert, and an app that can't convert safely stays as it is.",
+    tags: ["translate"],
+    layer: "scenario",
+    run: (context) =>
+      Effect.gen(function* () {
+        const path = (name: string) => join(context.testDir, name);
+        const lando4 = "services:\n  appserver:\n    ports:\n      - 8080:80\n";
+        const legacy = "name: mixed\nrecipe: lamp\n";
+        yield* Effect.promise(() => Bun.write(path(".lando.yml"), legacy));
+        yield* Effect.promise(() => Bun.write(path(".lando.local.yml"), lando4));
+        const first = yield* context.runCli(write);
+        expect(first.exitCode, first.stdout).toBe(0);
+        expect(yield* Effect.promise(() => Bun.file(path(".lando.local.yml")).text())).toBe(lando4);
+        const converted = yield* Effect.promise(() => Bun.file(path(".lando.yml")).text());
+
+        const task = "tooling:\n  hi:\n    service: appserver\n    cmd: echo hi\nexcludes: [tmp]\n";
+        yield* Effect.promise(() => Bun.write(path(".lando.upstream.yml"), task));
+        const refused = yield* context.runCli(write);
+        expect(refused.exitCode, refused.stdout).toBe(1);
+        expect(JSON.parse(refused.stdout).error).toMatchObject({
+          _tag: "ConfigTranslateError",
+          message: expect.stringContaining(".lando.yml is already Lando 4 and names the lamp recipe"),
+          remediation: expect.stringContaining("Move the settings from .lando.upstream.yml into .lando.yml"),
+        });
+        expect(yield* Effect.promise(() => Bun.file(path(".lando.upstream.yml")).text())).toBe(task);
+        expect(yield* Effect.promise(() => Bun.file(path(".lando.yml")).text())).toBe(converted);
+
+        yield* Effect.promise(() => Bun.file(path(".lando.upstream.yml")).delete());
+        const both = "services:\n  worker:\n    type: node:24\n";
+        yield* Effect.promise(() => Bun.write(path(".lando.local.yml"), both));
+        const left = yield* context.runCli(write);
+        expect(left.exitCode, left.stdout).toBe(0);
+        const command = "lando app:config:translate --from lando3 --file .lando.local.yml --write";
+        expect(JSON.parse(left.stdout).result).toMatchObject({
+          written: [],
+          diagnostics: [{ kind: "needs-review", message: expect.stringContaining(command) }],
+        });
+        const selected = yield* context.runCli(`${command} --format=json`);
+        expect(selected.exitCode, selected.stdout).toBe(0);
+        const again = yield* context.runCli(write);
+        expect(JSON.parse(again.stdout).result).toMatchObject({ written: [], diagnostics: [] });
+      }),
+  },
+  {
     id: "convert-over-options-only-layer",
     reason: "A hand-written options-only layer remains valid context for another conversion.",
     tags: ["translate"],
@@ -287,7 +332,7 @@ export const cases: readonly GuideCase[] = [
       Effect.gen(function* () {
         const canonical = join(context.testDir, ".lando.yml");
         yield* Effect.promise(() => Bun.write(canonical, "name: a\nrecipe: lamp\n"));
-        const first = yield* context.runCli(`${preview} --write`);
+        const first = yield* context.runCli(write);
         expect(first.exitCode, first.stdout).toBe(0);
         const local = Bun.file(join(context.testDir, ".lando.local.yml"));
         const overlay = 'recipe:\n  options:\n    php: "8.3"\n';
@@ -319,7 +364,7 @@ export const cases: readonly GuideCase[] = [
             "name: a\nrecipe: wordpress\ntooling:\n  mine:\n    service: appserver\n    cmd: ls\n",
           ),
         );
-        const first = yield* context.runCli(`${preview} --write`);
+        const first = yield* context.runCli(write);
         expect(first.exitCode, first.stdout).toBe(0);
         const higher = Bun.file(join(context.testDir, ".lando.user.yml"));
         const personal = "tooling:\n  personal:\n    service: appserver\n    cmd: ls\n";
@@ -330,7 +375,7 @@ export const cases: readonly GuideCase[] = [
             'config:\n  php: "8.3"\nevents:\n  post-mine:\n    - echo mine\n  post-personal:\n    - echo personal\n',
           ),
         );
-        const converted = yield* context.runCli(`${preview} --file .lando.local.yml --write`);
+        const converted = yield* context.runCli(write);
         expect(converted.exitCode, converted.stdout).toBe(0);
         expect(yield* Effect.promise(() => higher.text())).toBe(personal);
         const app = yield* context.runCli("lando app:config --format=json");
@@ -385,7 +430,7 @@ export const cases: readonly GuideCase[] = [
             }),
           ]),
         });
-        const written = yield* context.runCli(`${preview} --write`);
+        const written = yield* context.runCli(write);
         expect(written.exitCode).toBe(1);
         expect(yield* Effect.promise(() => file.text())).toBe(source);
       }),
@@ -404,7 +449,7 @@ export const cases: readonly GuideCase[] = [
               `name: legacy-mean\nrecipe: mean\nconfig:\n  node: ${node}\n`,
             ),
           );
-          const written = yield* context.runCli(`${preview} --write`);
+          const written = yield* context.runCli(write);
           expect(written.exitCode, written.stdout).toBe(0);
           const config = yield* context.runCli("lando app:config --format=json");
           expect(config.exitCode, config.stdout).toBe(0);
@@ -428,7 +473,7 @@ export const cases: readonly GuideCase[] = [
             "name: legacy-mean\nrecipe: mean\nconfig:\n  command: npm run dev\n",
           ),
         );
-        const written = yield* context.runCli(`${preview} --write`);
+        const written = yield* context.runCli(write);
         expect(written.exitCode, written.stdout).toBe(0);
         const config = yield* context.runCli("lando app:config --format=json");
         expect(config.exitCode, config.stdout).toBe(0);
@@ -452,7 +497,7 @@ export const cases: readonly GuideCase[] = [
             "name: legacy-drupal\nrecipe: drupal11\nconfig:\n  via: nginx\nevents:\n  post-start:\n    - appserver: echo a\n    - appserver_nginx: nginx -t\n    - appserver: echo c\n",
           ),
         );
-        const written = yield* context.runCli(`${preview} --write`);
+        const written = yield* context.runCli(write);
         expect(written.exitCode, written.stdout).toBe(0);
         const steps = Effect.fnUntraced(function* () {
           const config = yield* context.runCli("lando app:config --format=json");
