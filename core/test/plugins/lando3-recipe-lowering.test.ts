@@ -53,7 +53,7 @@ describe("bundled lando3 recipe lowering", () => {
     expect(services).not.toHaveProperty("cache");
     expect(asRecord(services.appserver).depends_on).toEqual(["database"]);
     expect(asRecord(services.database).type).toBe("mariadb");
-    expect(asRecord(merged.recipe).options).toMatchObject({ redis: false, php: "8.4" });
+    expect(asRecord(merged.recipe).options).toMatchObject({ redis: false, php: "8.5" });
     expect(result.outputs.find(({ targetLayer }) => targetLayer === "dist")?.fragment).toHaveProperty(
       "services.cache",
     );

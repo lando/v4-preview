@@ -83,7 +83,7 @@ describe("meta:recipes:describe", () => {
       result: {
         id: "lamp",
         prompts: expect.arrayContaining([
-          expect.objectContaining({ name: "php", default: "8.4" }),
+          expect.objectContaining({ name: "php", default: "8.5" }),
           expect.objectContaining({ name: "composer", default: "2" }),
         ]),
       },

@@ -7,13 +7,13 @@ tags: [docs, recipes, drupal, php, database]
 
 # Change a Drupal stack after init
 
-`lando init --recipe drupal` writes PHP 8.4, Apache, MariaDB 11.4, Composer 2, and webroot `web`. To change one of those later, change its recipe option and run `lando restart`. For anything the options don't cover, set it on the service. Run the commands on this page from the app directory on your host.
+`lando init --recipe drupal` writes PHP 8.5, Apache, MariaDB 11.4, Composer 2, and webroot `web`. To change one of those later, change its recipe option and run `lando restart`. For anything the options don't cover, set it on the service. Run the commands on this page from the app directory on your host.
 
 Init prompts for Drupal 11 (the default) or 12, PHP 8.1 through 8.6, Apache or nginx plus FPM, MariaDB, MySQL, or PostgreSQL 16 or 18, Composer, webroot, testing, and cron. Drupal 12 needs PHP 8.5 or newer and, if you use PostgreSQL, version 18. See [Run the Drupal recipe](./drupal-workflow.mdx#see-what-the-recipe-writes) for the Drush and Composer choices the scaffold makes for Drupal 12.
 
 ## See the generated defaults
 
-The generated Landofile resolves to an Apache-backed `appserver` on `php:8.4`, webroot `web`, `allowOverride: true`, `composer: "2"`, a `database` service with `type: mariadb:11.4`, plus `drush`, `phpcs`, `phpcbf`, and `phpstan` tooling that run the project-local tools through `:drupal-local`, and `composer`.
+The generated Landofile resolves to an Apache-backed `appserver` on `php:8.5`, webroot `web`, `allowOverride: true`, `composer: "2"`, a `database` service with `type: mariadb:11.4`, plus `drush`, `phpcs`, `phpcbf`, and `phpstan` tooling that run the project-local tools through `:drupal-local`, and `composer`.
 
 <Guide>
   <Scenario id="default-recipe-output" render>
@@ -23,7 +23,7 @@ The generated Landofile resolves to an Apache-backed `appserver` on `php:8.4`, w
     </Step>
     <Step name="confirm-defaults">
       <Run command="lando app:config --format=json" />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"appserver\":\\s*\\{[^}]*\"type\":\\s*\"php:8\\.4\"" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"appserver\":\\s*\\{[^}]*\"type\":\\s*\"php:8\\.5\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"webroot\":\\s*\"web\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"database\":\\s*\\{[^}]*\"type\":\\s*\"mariadb:11\\.4\"" } }} />
     </Step>
@@ -41,7 +41,7 @@ recipe:
     cron: false # true or false
     database: mariadb:11.4 # mariadb:11.4, mysql:8.0, postgres:16 or postgres:18
     drupal: "11" # "11" or "12"
-    php: "8.4" # "8.1", "8.2", "8.3", "8.4", "8.5" or "8.6"
+    php: "8.5" # "8.1", "8.2", "8.3", "8.4", "8.5" or "8.6"
     testing: false # true or false
     webroot: web
     webserver: apache # apache or nginx

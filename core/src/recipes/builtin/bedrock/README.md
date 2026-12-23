@@ -17,7 +17,7 @@ publishes.
 
 ## Generated services
 
-- `appserver`: `php:8.4` by default, `framework: wordpress`, webroot `web`,
+- `appserver`: `php:8.5` by default, `framework: wordpress`, webroot `web`,
   `uploadDirs: [app/uploads]` so PHP does not run from `web/app/uploads`, and
   `allowOverride: true` so Apache reads the `.htaccess` WordPress writes.
 - `database`: `mariadb`.

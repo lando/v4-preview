@@ -18,7 +18,7 @@ lando init --recipe symfony --name=symfony-messenger --yes
 cd symfony-messenger
 ```
 
-Init writes the service and tooling definitions, plus a `recipe:` block recording the selected options. Keep that block: `{{ recipe.php }}` reads its PHP option, which defaults to `8.4`, and you can change the option later ([Change recipe options after init](./recipe-options.mdx)).
+Init writes the service and tooling definitions, plus a `recipe:` block recording the selected options. Keep that block: `{{ recipe.php }}` reads its PHP option, which defaults to `8.5`, and you can change the option later ([Change recipe options after init](./recipe-options.mdx)).
 
 Before the first start, add the new `worker` service to `.lando.yml`:
 
@@ -48,7 +48,7 @@ Don't run `lando start` yet. The consumer needs `bin/console`, the Messenger pac
 
 ## Install Symfony and Messenger
 
-Install the skeleton with `lando create-project symfony/skeleton`, as [Run the Symfony recipe](./symfony-workflow.mdx#run-console-composer-and-the-clients) shows. That command puts Symfony in the app root and keeps your `.lando.yml`. The app is stopped, so Lando starts `appserver` and the services it depends on, then runs the command. The worker stays down. The current stable skeleton selects Symfony 8.1 and requires PHP 8.4 or newer, matching this recipe's default. The command class below uses invokable commands and `#[Argument]`, available since Symfony 7.3.
+Install the skeleton with `lando create-project symfony/skeleton`, as [Run the Symfony recipe](./symfony-workflow.mdx#run-console-composer-and-the-clients) shows. That command puts Symfony in the app root and keeps your `.lando.yml`. The app is stopped, so Lando starts `appserver` and the services it depends on, then runs the command. The worker stays down. The current stable skeleton selects Symfony 8.1 and requires PHP 8.4 or newer. This recipe's default is 8.5. The command class below uses invokable commands and `#[Argument]`, available since Symfony 7.3.
 
 From the app root, add Messenger with its Doctrine transport. The ORM pack supplies DoctrineBundle and the default database connection that the minimal skeleton lacks:
 
@@ -236,7 +236,7 @@ lando destroy --keep-data
     <Step name="check-config">
       <Run command="lando app:config:lint" />
       <Run command="lando app:config --format=json" />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"worker\":\\s*\\{[^}]*\"type\":\\s*\"php:8\\.4\"" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"worker\":\\s*\\{[^}]*\"type\":\\s*\"php:8\\.5\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"command\":\\s*\"php bin/console messenger:consume async --time-limit=3600 -vv\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"restart\":\\s*\"unless-stopped\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"console\":\\s*\\{[^}]*\"service\":\\s*\"appserver\"" } }} />

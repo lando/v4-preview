@@ -13,7 +13,7 @@ describe("compiled PHP source behavior", () => {
       kind: "enum",
       values: ["8.1", "8.2", "8.3", "8.4", "8.5", "8.6"],
     });
-    expect(snapshot.defaults).toEqual({ php: "8.4", database: "mariadb:11.4", composer: "2", webroot: "." });
+    expect(snapshot.defaults).toEqual({ php: "8.5", database: "mariadb:11.4", composer: "2", webroot: "." });
   });
   test.each(["/app", "/app/web", "/app/public", ".", "web", "./public/"])(
     "retains supported webroot %s",
@@ -38,7 +38,7 @@ describe("compiled PHP source behavior", () => {
     expect(loaded.document.primary).toBe(ServiceName.make("appserver"));
     const app = loaded.document.services?.[ServiceName.make("appserver")];
     expect(app).toMatchObject({
-      type: "php:8.4",
+      type: "php:8.5",
       allowOverride: true,
       port: 80,
       composer: "2",

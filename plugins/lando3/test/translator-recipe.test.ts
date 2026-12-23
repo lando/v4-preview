@@ -175,7 +175,7 @@ test("a later option change preserves complete provenance in the merged recipe",
     id: "wordpress",
     version: "1.0.0",
     producer: { recipeId: "wordpress", sourceKind: "bundled" },
-    options: { php: "8.4", redis: false },
+    options: { php: "8.5", redis: false },
   });
 });
 

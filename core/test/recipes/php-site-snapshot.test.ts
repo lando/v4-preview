@@ -10,13 +10,13 @@ test.each(["drupal", "drupal-cms", "drupal-contrib"])(
     const first = apache.document.services?.[ServiceName.make("appserver")];
     const second = fpm.document.services?.[ServiceName.make("appserver")];
     expect(first).toMatchObject({
-      type: "php:8.4",
+      type: "php:8.5",
       composer: "2",
       port: 80,
       allowOverride: true,
     });
     expect(first?.framework).toBeUndefined();
-    expect(second).toMatchObject({ type: "php:8.4", composer: "2", via: "fpm" });
+    expect(second).toMatchObject({ type: "php:8.5", composer: "2", via: "fpm" });
     expect(second?.framework).toBeUndefined();
     expect(second?.routes).toBeUndefined();
     expect(second?.port).toBeUndefined();
@@ -36,13 +36,13 @@ test("wordpress-plugin preserves Apache/FPM variants through shared compilation"
   const first = apache.document.services?.[ServiceName.make("appserver")];
   const second = fpm.document.services?.[ServiceName.make("appserver")];
   expect(first).toMatchObject({
-    type: "php:8.4",
+    type: "php:8.5",
     framework: "wordpress",
     composer: "2",
     port: 80,
     allowOverride: true,
   });
-  expect(second).toMatchObject({ type: "php:8.4", framework: "wordpress", composer: "2", via: "fpm" });
+  expect(second).toMatchObject({ type: "php:8.5", framework: "wordpress", composer: "2", via: "fpm" });
   expect(second?.routes).toBeUndefined();
   expect(second?.port).toBeUndefined();
   expect(fpm.document.services?.[ServiceName.make("edge")]).toMatchObject({

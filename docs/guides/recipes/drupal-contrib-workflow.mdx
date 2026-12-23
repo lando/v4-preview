@@ -29,7 +29,7 @@ takes a few minutes while Composer downloads Drupal. Every later `lando start`,
 and `composer.json` and updates it only when something changed.
 `lando drush status` reports the Drupal version once the site is ready.
 
-`--yes` keeps Drupal 11, PHP 8.4, Apache, MariaDB 11.4, Composer 2, type
+`--yes` keeps Drupal 11, PHP 8.5, Apache, MariaDB 11.4, Composer 2, type
 `module`, and machine name `example`. The machine name must match the root
 info file. Pass `--answer=type=theme` or `--answer=type=profile` when that file
 says so. The site's webroot is always `/app/web`.
@@ -184,7 +184,7 @@ out core's test framework, so PHPUnit stops with
 
 | Piece | What you get |
 | --- | --- |
-| `appserver` | `php:8.4`, webroot `/app/web`, the `site` volume at `/app`, your checkout at `/app/web/<type>s/custom/<project>`, Composer `2`, Apache on port `80`, and SIMPLETEST env; depends on `database` and `chrome` |
+| `appserver` | `php:8.5`, webroot `/app/web`, the `site` volume at `/app`, your checkout at `/app/web/<type>s/custom/<project>`, Composer `2`, Apache on port `80`, and SIMPLETEST env; depends on `database` and `chrome` |
 | Events | `post-start` runs `lando drupal-contrib-sync` |
 | `database` | `type: mariadb:11.4` |
 | `chrome` | Selenium standalone Chromium for FunctionalJavascript tests |
@@ -192,10 +192,10 @@ out core's test framework, so PHPUnit stops with
 | Extension tooling | `lando phpunit`, `lando phpcs`, `lando phpcbf`, and `lando phpstan`, working directory: wherever you run them |
 
 Routes use `{{ app.name }}.{{ proxy.defaultDomain }}` on HTTPS. HTTP requests redirect to HTTPS; set `scheme: both` on the route to serve plain HTTP too. Pass
-`--answer=php=8.5`, `--answer=webserver=nginx`, `--answer=database=mysql:8.0`,
+`--answer=php=8.6`, `--answer=webserver=nginx`, `--answer=database=mysql:8.0`,
 `--answer=database=postgres:16`, or `--answer=database=postgres:18` when you
-want those instead. For Drupal 12, pass `--answer=php=8.5 --answer=drupal=12`,
-and use `postgres:18` if you choose PostgreSQL. To change any of these after init,
+want those instead. For Drupal 12, pass `--answer=drupal=12`,
+and use `postgres:18` if you choose PostgreSQL. PHP 8.5 is the recipe default. To change any of these after init,
 set the option under `recipe.options` in `.lando.yml` and run `lando restart`; see
 [Change recipe options after init](./recipe-options.mdx).
 
@@ -265,7 +265,7 @@ service, site sync, and tooling. They do not download Drupal:
     </Step>
     <Step name="inspect">
       <Run command="lando app:config --format=json" />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"type\":\\s*\"php:8\\.4\"" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"type\":\\s*\"php:8\\.5\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"webroot\":\\s*\"/app/web\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "/app/web/modules/custom/example" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "selenium/standalone-chromium:155.0-20261010" } }} />
@@ -328,7 +328,7 @@ service, site sync, and tooling. They do not download Drupal:
     </Step>
     <Hidden reason="Drupal 12 on PHP 8.4: the sync stops before Composer and names the fix">
       <Step name="php-gate">
-        <Run command={`lando exec appserver -- sed -i 's/drupal: .*/drupal: "12"/' .lando.yml`} />
+        <Run command={`lando exec appserver -- sed -i '/php:/s/8.5/8.4/; s/drupal: .*/drupal: "12"/' .lando.yml`} />
         <Verify command="lando drupal-contrib-sync" expectExit={1} expect={{ stderr: { regex: "Drupal 12 needs PHP 8\\.5 or newer; this appserver runs PHP 8\\.4\\. Set recipe\\.options\\.php to 8\\.5 or newer" } }} />
         <Verify command="lando composer show drupal/core-recommended --format=json" expect={{ stdout: { regex: "\"versions\":\\s*\\[\\s*\"v?11\\." } }} />
       </Step>

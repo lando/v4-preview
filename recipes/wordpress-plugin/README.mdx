@@ -33,7 +33,7 @@ lando start
 lando info
 ```
 
-`--yes` keeps WordPress `latest`, PHP 8.4, Apache, MariaDB 11.4, and
+`--yes` keeps WordPress `latest`, PHP 8.5, Apache, MariaDB 11.4, and
 Composer 2. The first `lando start` downloads WordPress and its bundled themes
 into the volume, skipping bundled plugins. It installs your checkout's Composer
 dependencies before activation. This can take a few minutes. `lando info` shows
@@ -116,7 +116,7 @@ volumes, including the WordPress site at `/app`.
     </Step>
     <Step name="inspect">
       <Run command="lando app:config --format=json" />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"type\":\\s*\"php:8\\.4\"" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"type\":\\s*\"php:8\\.5\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"webroot\":\\s*\"/app\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "/app/wp-content/plugins/example" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"/run/lando/helper/engines/lando-container-helper\",\\s*\"wordpress-plugin-sync\",\\s*\"plugin\",\\s*\"example\"" } }} />

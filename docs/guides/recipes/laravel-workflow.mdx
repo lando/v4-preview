@@ -15,7 +15,7 @@ cd laravel-demo
 lando start
 ```
 
-The named init creates `laravel-demo/` and writes only `.lando.yml` there. Change into it before app commands. `--yes` keeps PHP 8.4, MariaDB 11.4, Composer 2, webroot `public`, no worker, and no scheduler. Apache is up after start. Drop a Laravel app in so `artisan` exists.
+The named init creates `laravel-demo/` and writes only `.lando.yml` there. Change into it before app commands. `--yes` keeps PHP 8.5, MariaDB 11.4, Composer 2, webroot `public`, no worker, and no scheduler. Apache is up after start. Drop a Laravel app in so `artisan` exists.
 
 When the router serves HTTPS on a port other than 443, `lando info` includes that port in the URL, for example `:8443`. [Fallback ports](../subsystems/proxy-traefik.mdx#fallback-ports) explains when that happens.
 
@@ -73,11 +73,11 @@ The appserver sets `uploadDirs: [storage]` beneath webroot `public` to keep PHP 
 
 | Piece | What you get |
 | --- | --- |
-| `appserver` | `php:8.4`, webroot `public`, Composer `2`, Apache on port `80`, depends on `database` and `cache` |
+| `appserver` | `php:8.5`, webroot `public`, Composer `2`, Apache on port `80`, depends on `database` and `cache` |
 | `database` | `type: mariadb:11.4` |
 | `cache` | `type: redis` |
 | `node` | `node:22`, no `command`, idle until `lando npm` runs |
-| `worker` (optional) | `php:8.4`, `via: cli`, `command: php artisan queue:work` with `--answer=worker=true` |
+| `worker` (optional) | `php:8.5`, `via: cli`, `command: php artisan queue:work` with `--answer=worker=true` |
 | Tooling | `lando artisan` (`php artisan` from the app root, wherever you run it) and `lando composer` on `appserver`. The `node` service adds `lando npm` and `lando npx` |
 
 Routes use `{{ app.name }}.{{ proxy.defaultDomain }}` on HTTPS. HTTP requests redirect to HTTPS; set `scheme: both` on the route to serve plain HTTP too. Pass `--answer=database=postgres:16` when you want Postgres instead. After init, set `recipe.options.database` in `.lando.yml`, restart, and run `lando artisan migrate` against the new, empty database; Lando doesn't move data between engines. See [Change recipe options after init](./recipe-options.mdx).
@@ -92,7 +92,7 @@ Routes use `{{ app.name }}.{{ proxy.defaultDomain }}` on HTTPS. HTTP requests re
     </Step>
     <Step name="confirm-defaults">
       <Run command="lando app:config --format=json" />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"appserver\":\\s*\\{[^}]*\"type\":\\s*\"php:8\\.4\"" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"appserver\":\\s*\\{[^}]*\"type\":\\s*\"php:8\\.5\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"database\":\\s*\\{[^}]*\"type\":\\s*\"mariadb:11\\.4\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"cache\":\\s*\\{[^}]*\"type\":\\s*\"redis\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"artisan\":\\s*\\{[^}]*\"service\":\\s*\"appserver\"" } }} />

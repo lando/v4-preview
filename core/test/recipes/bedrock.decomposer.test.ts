@@ -16,7 +16,7 @@ const {
 } = bundledRecipe("bedrock");
 const validInput: RecipeDecomposeInput = {
   producer,
-  options: { php: "8.4", redis: false, cron: false },
+  options: { php: "8.5", redis: false, cron: false },
   secrets: {},
 };
 
@@ -108,6 +108,6 @@ describe("bedrock decomposition", () => {
   test("publishes a self-consistent migratable snapshot", async () => {
     expect(await recompiledBundledDigest(manifest)).toBe(contentDigest);
     expect(fullRecipeMigratability(manifest, "bundled").status).toBe("migratable");
-    expect(defaults).toEqual({ php: "8.4", redis: false, cron: false });
+    expect(defaults).toEqual({ php: "8.5", redis: false, cron: false });
   });
 });

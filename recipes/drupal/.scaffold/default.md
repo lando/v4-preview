@@ -29,9 +29,9 @@ The first start also installs Drupal Coder and PHPStan and writes `phpcs.xml.dis
 
 ## Choose stack options
 
-`--yes` uses Drupal 11, PHP 8.4, Apache, MariaDB 11.4, Composer 2, and webroot `web`. Pass `--answer=webroot=docroot` to use `docroot/` instead. A new scaffold needs one directory name. For Drupal 11, pass `--answer=testing=true` to set up PHPUnit and Chrome. After init, change an answer under `recipe.options` in `.lando.yml` and run `lando restart`. See [Change recipe options after init](https://lando.github.io/v4-preview/guides/recipes/recipe-options/).
+`--yes` uses Drupal 11, PHP 8.5, Apache, MariaDB 11.4, Composer 2, and webroot `web`. Pass `--answer=webroot=docroot` to use `docroot/` instead. A new scaffold needs one directory name. For Drupal 11, pass `--answer=testing=true` to set up PHPUnit and Chrome. After init, change an answer under `recipe.options` in `.lando.yml` and run `lando restart`. See [Change recipe options after init](https://lando.github.io/v4-preview/guides/recipes/recipe-options/).
 
-To scaffold Drupal 12, pass `--answer=drupal=12 --answer=php=8.5`. Drupal 12 needs PHP 8.5 or newer and PostgreSQL 18 if you choose PostgreSQL. The scaffold installs Drush `14.x-dev` so you can still run `site:install`, sets Composer's `minimum-stability` to `dev`, and defaults `prefer-stable` to `true`.
+To scaffold Drupal 12, pass `--answer=drupal=12`. Drupal 12 needs PHP 8.5 or newer, which is the recipe default, and PostgreSQL 18 if you choose PostgreSQL. The scaffold installs Drush `14.x-dev` so you can still run `site:install`, sets Composer's `minimum-stability` to `dev`, and defaults `prefer-stable` to `true`.
 
 To choose a different stack, use this initialization command instead of the
 default one above. Run it from the parent directory, not inside the app:

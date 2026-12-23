@@ -151,7 +151,7 @@ test.each(["drupal", "wordpress", "lamp", "lemp", "laravel", "symfony", "backdro
   "converts %s with the shipped PHP default",
   async (recipe) => {
     const result = await convertRecipe(recipe);
-    expect(result.outputs[0]?.fragment).toHaveProperty("recipe.options.php", "8.4");
+    expect(result.outputs[0]?.fragment).toHaveProperty("recipe.options.php", "8.5");
   },
 );
 

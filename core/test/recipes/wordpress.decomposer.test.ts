@@ -17,7 +17,7 @@ const {
 
 const validInput: RecipeDecomposeInput = {
   producer: wordpressProducer,
-  options: { php: "8.4", redis: false },
+  options: { php: "8.5", redis: false },
   secrets: {},
 };
 const typedOptionFailureInput: RecipeDecomposeInput = { ...validInput, options: { php: 83, redis: false } };
@@ -27,7 +27,7 @@ const missingRecipeInput: RecipeDecomposeInput = {
 };
 const decomposer = wordpressDecomposer({ redactor: createStandaloneRedactor("secrets") });
 const cases = [
-  { php: "8.4", redis: false, cron: false },
+  { php: "8.5", redis: false, cron: false },
   { php: "8.1", redis: true, cron: false },
 ] as const;
 
@@ -127,7 +127,7 @@ describe("wordpress decomposition", () => {
     const wpConfig = (cron: boolean) =>
       Result.getOrThrow(
         selectRecipeVariants(
-          Result.getOrThrow(renderRecipeSnapshot(wordpressSnapshot, { php: "8.4", redis: false, cron })),
+          Result.getOrThrow(renderRecipeSnapshot(wordpressSnapshot, { php: "8.5", redis: false, cron })),
           { cron, redis: false },
         ),
       );
@@ -176,8 +176,8 @@ describe("wordpress decomposition", () => {
       redis: { kind: "boolean" },
       cron: { kind: "boolean" },
     });
-    expect(wordpressSnapshot.defaults).toEqual({ php: "8.4", redis: false, cron: false });
-    expect(manifest.prompts?.find(({ name }) => name === "php")?.default).toBe("8.4");
+    expect(wordpressSnapshot.defaults).toEqual({ php: "8.5", redis: false, cron: false });
+    expect(manifest.prompts?.find(({ name }) => name === "php")?.default).toBe("8.5");
   });
 
   test.each([...cases])("renders the same snapshot when options are %j", (options) => {

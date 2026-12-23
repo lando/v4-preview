@@ -13,7 +13,7 @@ lando start
 lando info
 ```
 
-`--yes` keeps Drupal 11, PHP 8.4, Apache, MariaDB 11.4, Composer 2, type
+`--yes` keeps Drupal 11, PHP 8.5, Apache, MariaDB 11.4, Composer 2, type
 `module`, and machine name `example`. The site's webroot is always `/app/web`.
 Change the machine name with `--answer=project=my_module` so it matches
 `my_module.info.yml`. Use `--answer=type=theme` or `--answer=type=profile` when
@@ -59,8 +59,8 @@ The Drupal version is a major such as `11` or `12`, or a major and minor such
 as `11.4` to stay on one minor release. In `.lando.yml`, quote the version,
 for example `drupal: "12"`.
 
-Drupal 12 needs PHP 8.5 or newer, so pair `--answer=drupal=12` with
-`--answer=php=8.5` or later. With PostgreSQL it also needs
+Drupal 12 needs PHP 8.5 or newer, which is the recipe default. Pass
+`--answer=drupal=12`. With PostgreSQL it also needs
 `--answer=database=postgres:18`. `lando phpunit` doesn't run on Drupal 12 yet.
 Follow [issue #3596](https://github.com/lando/v4-preview/issues/3596).
 

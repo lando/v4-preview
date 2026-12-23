@@ -15,7 +15,7 @@ const {
 } = bundledRecipe("laravel");
 
 const defaults = {
-  php: "8.4",
+  php: "8.5",
   database: "mariadb:11.4",
   composer: "2",
   webroot: "public",

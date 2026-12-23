@@ -3,7 +3,7 @@ import { defaultRoutes } from "./source-web.ts";
 
 export const phpOption = {
   type: { kind: "enum", values: ["8.1", "8.2", "8.3", "8.4", "8.5", "8.6"] },
-  default: "8.4",
+  default: "8.5",
   prompt: { message: "PHP version" },
 } as const satisfies RecipeSourceOption;
 

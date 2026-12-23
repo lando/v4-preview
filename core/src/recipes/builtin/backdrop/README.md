@@ -15,7 +15,7 @@ The recipe writes a Landofile only. The prompts come from the `lamp` recipe. Aft
 
 ## Generated services
 
-- `appserver` - `php:<8.4>` with the Apache-based PHP image and
+- `appserver` - `php:<8.5>` with the Apache-based PHP image and
   `BACKDROP_SETTINGS` for the database. The `BACKDROP_SETTINGS` value
   names `{{ services.database.creds.database }}` as the database, so it follows the
   folder's data name across renames, and is visible to both Bee and Apache.

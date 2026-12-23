@@ -13,7 +13,7 @@ const {
   manifest,
 } = bundledRecipe("symfony");
 
-const defaults = { php: "8.4", database: "postgres:16", composer: "2", webroot: "public" };
+const defaults = { php: "8.5", database: "postgres:16", composer: "2", webroot: "public" };
 const alternate = { php: "8.1", database: "mariadb:11.4", composer: "2.7.7", webroot: "/app/web" };
 const validInput: RecipeDecomposeInput = { producer: symfonyProducer, options: defaults, secrets: {} };
 const decomposer = symfonyDecomposer({

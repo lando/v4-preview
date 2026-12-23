@@ -22,7 +22,7 @@ lando start
 lando info
 ```
 
-`--yes` uses PHP 8.4, MariaDB 11.4, Composer 2, webroot `.`. Pass `--answer` to change those. After init, change an answer under `recipe.options` in `.lando.yml` and run `lando restart`. See [Change recipe options after init](https://lando.github.io/v4-preview/guides/recipes/recipe-options/). PHP 8.6 is a valid `--answer=php=8.6`.
+`--yes` uses PHP 8.5, MariaDB 11.4, Composer 2, webroot `.`. Pass `--answer` to change those. After init, change an answer under `recipe.options` in `.lando.yml` and run `lando restart`. See [Change recipe options after init](https://lando.github.io/v4-preview/guides/recipes/recipe-options/). PHP 8.6 is a valid `--answer=php=8.6`.
 
 The Landofile sets `BACKDROP_SETTINGS` on `appserver` with the database credentials: database comes from `{{ services.database.creds.database }}` (the folder's data name), user and password `lando`, host `database`. Backdrop reads it under Apache and in `lando bee`, so you don't edit `settings.php`. It overrides `settings.php`, so put custom credentials in `BACKDROP_SETTINGS`.
 

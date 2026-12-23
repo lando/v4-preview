@@ -10,7 +10,7 @@ the generated tooling or place the application files in the app yourself.
 
 ## Generated services
 
-- `appserver`: `php:8.4` by default (prompt: `php`), `framework: wordpress`,
+- `appserver`: `php:8.5` by default (prompt: `php`), `framework: wordpress`,
   `allowOverride: true` so Apache reads the `.htaccess` WordPress writes,
   with mysqli and pinned, checksum-verified WP-CLI on stock images,
   with the 512M memory limit and 100 MB upload limit from Lando's stock PHP

@@ -51,7 +51,7 @@ const landofile = (parts: LandofileParts = {}): string => {
       '    composer: "2"',
       "    database: mariadb:11.4",
       "    name: explain-demo",
-      `    php: "${parts.php ?? "8.4"}"`,
+      `    php: "${parts.php ?? "8.5"}"`,
       "    webroot: .",
       PRODUCER_YAML(),
       `  version: ${lampProducer.manifestVersion}`,
@@ -123,8 +123,8 @@ describe("appConfigExplain", () => {
       expect(result.recipe?.producer).toEqual(lampProducer);
 
       const php = optionNamed(result, "php");
-      expect(php.value).toBe("8.4");
-      expect(php.default).toBe("8.4");
+      expect(php.value).toBe("8.5");
+      expect(php.default).toBe("8.5");
       expect(php.status).toBe("accepted-by-value");
       expect(php.references.map((site) => site.path)).toEqual(["services.appserver.type"]);
       expect(php.takenOver).toEqual([]);
@@ -365,7 +365,7 @@ describe("appConfigExplain", () => {
       expect(result.form).toBe("declarative");
       expect(blockedReason(result)).toBe("programmatic-landofile");
       expect(result.recipe?.producer).toEqual(lampProducer);
-      expect(optionNamed(result, "php").value).toBe("8.4");
+      expect(optionNamed(result, "php").value).toBe("8.5");
       expect(optionNamed(result, "php").takenOver).toEqual([]);
     });
   });
@@ -446,7 +446,7 @@ describe("appConfigExplain", () => {
         const result = await explain(cwd);
         // Then
         expect(result.comparison.status).toBe("matched");
-        expect(optionNamed(result, "php").value).toBe("8.4");
+        expect(optionNamed(result, "php").value).toBe("8.5");
       } finally {
         for (const key of Object.keys(process.env)) if (key.startsWith("LANDO_")) delete process.env[key];
         for (const [key, value] of previous) process.env[key] = value;

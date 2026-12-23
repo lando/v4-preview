@@ -26,7 +26,7 @@ scripts Composer runs when it creates a project.
 
 ## Generated services
 
-- `appserver` - `php:8.4` by default, with the Apache-based PHP image and
+- `appserver` - `php:8.5` by default, with the Apache-based PHP image and
   webroot `web`.
 - `database` - `mariadb`.
 

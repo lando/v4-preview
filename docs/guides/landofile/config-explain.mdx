@@ -32,7 +32,7 @@ A terminal shows this as a panel. In a pipe, or with `--renderer=plain`, it read
 ```text
 Recipe: lamp 0.1.0
 Producer: bundled @lando/recipe-lamp
-Digest: sha256:85b7b2068d65926b63537a47b9036d42f2ca4e1dae03d3d667ba3c10d3eb6a49
+Digest: sha256:3c1b396cd4cebe5b39369744dfec8d946f3f8ab5a3a3d406f7075ea1fcf0685a
 Comparison: matched against snapshot 0.1.0
 
 composer: "2"
@@ -47,7 +47,7 @@ database: "mariadb:11.4"
   references: services.database.type = {{ recipe.database }}
 
 php: "8.2"
-  default: "8.4"
+  default: "8.5"
   status: chosen-by-value
   references: services.appserver.type = php:{{ recipe.php }}
 

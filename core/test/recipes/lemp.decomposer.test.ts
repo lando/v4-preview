@@ -15,7 +15,7 @@ const {
 
 const validInput: RecipeDecomposeInput = {
   producer: lempProducer,
-  options: { php: "8.4" },
+  options: { php: "8.5" },
   secrets: {},
 };
 const typedOptionFailureInput: RecipeDecomposeInput = { ...validInput, options: { php: 83 } };
@@ -140,8 +140,8 @@ describe("lemp decomposition", () => {
     expect(manifest.snapshot?.optionTypes).toEqual({
       php: { kind: "enum", values: ["8.1", "8.2", "8.3", "8.4", "8.5", "8.6"] },
     });
-    expect(manifest.snapshot?.defaults).toEqual({ php: "8.4" });
-    expect(manifest.prompts?.find(({ name }) => name === "php")?.default).toBe("8.4");
+    expect(manifest.snapshot?.defaults).toEqual({ php: "8.5" });
+    expect(manifest.prompts?.find(({ name }) => name === "php")?.default).toBe("8.5");
   });
 
   test("publishes a self-consistent migratable snapshot", async () => {
