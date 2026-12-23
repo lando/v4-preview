@@ -882,7 +882,7 @@ The pure SDK compiler `compileRecipeSource` processes layers in declaration orde
 | `variants` inside base `config` | `config-invalid` | `Recipe config cannot declare variants.` Add a separate entry to the recipe's `variants` list. |
 | Secret binding to a service absent from the root but present in an overlay | `secret-invalid` | `Secret binding targets service '<service>' defined only by a variant.` Declare the service in base config. |
 
-For boolean possibility, the compiler accepts unknown results and does not reject `and`, `or` or `not` based on their operands, but rejects and names any provably non-boolean result operand of `default(...)` or either result branch of `? :`.
+`and`, `or`, `default` and `? :` return one of their operands unchanged, so the compiler rejects a condition when any operand it could return is provably non-boolean, and names that operand. It accepts unknown results.
 
 Compilation reports independent failures together. A failed source or context decode stops all later checks. Otherwise:
 

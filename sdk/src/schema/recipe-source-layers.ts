@@ -54,15 +54,13 @@ const nonBooleanOperand = (node: ExpressionNode, source: RecipeSource, scope: st
     return (
       nonBooleanOperand(node.consequent, source, scope) ?? nonBooleanOperand(node.alternate, source, scope)
     );
-  if (node.kind === "Call") {
-    if (["and", "or", "not"].includes(node.callee)) return undefined;
-    if (node.callee === "default") {
-      for (const arg of node.args) {
-        const invalid = nonBooleanOperand(arg, source, scope);
-        if (invalid !== undefined) return invalid;
-      }
-      return undefined;
+  // These return one of their operands unchanged.
+  if (node.kind === "Call" && ["and", "or", "default"].includes(node.callee)) {
+    for (const arg of node.args) {
+      const invalid = nonBooleanOperand(arg, source, scope);
+      if (invalid !== undefined) return invalid;
     }
+    return undefined;
   }
   const { kind } = analyzeExpression(node);
   if (kind === "unknown" || kind === "boolean") return undefined;

@@ -20,8 +20,8 @@ const condition = (expression: string) =>
   );
 
 test.each([
-  "and(recipe.first, recipe.second)",
-  "or(recipe.first, recipe.second)",
+  'and(recipe.flag, eq(recipe.first, "x"))',
+  'or(recipe.flag, ne(recipe.first, "x"))',
   "not(recipe.first)",
   "default(fromJson(recipe.first), false)",
 ])("admits logical conditions and unknown results: %s", (expression) => {
@@ -29,6 +29,8 @@ test.each([
 });
 
 test.each([
+  ["and(recipe.first, recipe.flag)", "recipe.first"],
+  ["or(recipe.flag, recipe.second)", "recipe.second"],
   ["default(recipe.first, false)", "recipe.first"],
   ["default(recipe.flag, recipe.second)", "recipe.second"],
   ["recipe.flag ? recipe.first : false", "recipe.first"],
