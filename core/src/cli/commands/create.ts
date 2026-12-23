@@ -13,6 +13,7 @@ import {
   uiTable,
   uiText,
 } from "@lando/sdk/ui";
+import { secretAnswerFlag } from "../templates/questions";
 import { uiDocumentResult } from "../ui-render";
 import { countFooter } from "./panel-counts";
 
@@ -34,7 +35,7 @@ const provenanceText = (source: TemplateProvenance): string => {
 const answerText = (value: PromptAnswer): string => (Array.isArray(value) ? value.join(", ") : String(value));
 
 const questionInput = (question: TemplateDescription["questions"][number]) => {
-  if (question.type === "secret") return `--answer '${question.address}=\${secret:NAME}'`;
+  if (question.type === "secret") return secretAnswerFlag(question.address);
   return question.flag ? `--${question.flag}` : `--answer ${question.address}=…`;
 };
 

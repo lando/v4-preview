@@ -3057,7 +3057,6 @@ async function secretFixture(extraEnv: NodeJS.ProcessEnv = {}) {
       return found;
     },
     expectNothingWritten: () => expect(lstat(site.destination)).rejects.toMatchObject({ code: "ENOENT" }),
-    [Symbol.asyncDispose]: () => rm(site.root, { recursive: true, force: true }),
   };
 }
 
@@ -3235,32 +3234,6 @@ test("previews and describes a secret template without its value", async () => {
   expect(question).not.toHaveProperty("flag");
 }, 60_000);
 
-test("only .gitignore files this run writes can admit a secret file", async () => {
-  await using site = await secretFixture();
-  const refusal = {
-    _tag: "TemplatePolicyError",
-    message: expect.stringContaining(".env.local"),
-    remediation: expect.stringContaining(".gitignore"),
-  };
-  await writeFile(join(site.root, ".gitignore"), ".env.local\n");
-  await mkdir(join(site.root, ".git"));
-  await site.removeFile(".gitignore");
-  expect((await site.run(1, "create", "site-news", "--yes", "--dry-run")).error).toMatchObject(refusal);
-  await site.file(".gitignore", ".ENV.LOCAL\n");
-  expect((await site.run(1, "create", "site-news", "--yes", "--dry-run")).error).toMatchObject(refusal);
-  await site.removeFile(".gitignore");
-  await site.expectNothingWritten();
-
-  // A merge into .gitignore counts, because only the final output is judged.
-  await site.manifest(`${secretQuestions}${secretRule}merges:
-  - path: .gitignore
-    format: text
-    block: .env.local
-`);
-  const merged = await site.run(0, "create", "site-news", "--yes", "--dry-run");
-  expect(merged.result.files).toContainEqual(secretEntry);
-}, 60_000);
-
 test("a nested template asks for its own secret and its own .gitignore admits the file", async () => {
   await using site = await secretFixture({ LANDO_SECRET_STRIPE_KEY: canary });
   const nested = join(site.root, "starter", "payments");
@@ -3304,37 +3277,6 @@ ${answers}`);
   expect(created.result.files).toContainEqual({ ...secretEntry, path: "apps/pay/.env.local" });
   await expectSecretFile(join(site.destination, "apps", "pay", ".env.local"));
 }, 60_000);
-
-test.each([
-  ["a nonsecret file", secretRule, "Cannot render README.md.tmpl. Question api_key is secret"],
-  [
-    "a condition",
-    `${secretRule}steps:\n  - files: {}\n    when: '{{ eq(answers.api_key, "") }}'\n`,
-    "Step 1: Question api_key is secret",
-  ],
-  [
-    "a message",
-    `${secretRule}steps:\n  - files: {}\n  - message: '{{ answers.api_key }}'\n`,
-    "Step 2: Question api_key is secret",
-  ],
-  ["a Mustache file", secretRule, "Cannot render README.md.mustache. Question api_key is secret"],
-  ["a file path", secretRule, "so file path {{ answers.api_key }}.txt cannot use its answer"],
-  ["a shared mode", `${secretRule}    mode: "0644"\n`, "secret file .env.local must be private to its owner"],
-] as const)(
-  "refuses a template that exposes a secret through %s",
-  async (label, declarations, message) => {
-    await using site = await secretFixture();
-    await site.manifest(secretQuestions + declarations);
-    if (label === "a Mustache file") await site.file("README.md.mustache", "Key {{ answers.api_key }}\n");
-    if (label === "a file path") await site.file("{{ answers.api_key }}.txt", "static\n");
-    if (label === "a nonsecret file") await site.file("README.md.tmpl", "Key {{ answers.api_key }}\n");
-    const refused = await site.run(1, "create", "site-news", "--yes", "--dry-run");
-    expect(refused.error._tag).toBe("TemplateManifestError");
-    expect(refused.error.message).toContain(message);
-    await site.expectNothingWritten();
-  },
-  60_000,
-);
 
 test("a merge into a secret file keeps it secret", async () => {
   await using site = await secretFixture({ LANDO_SECRET_STRIPE_KEY: canary });

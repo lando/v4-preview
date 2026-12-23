@@ -221,7 +221,7 @@ export const enabled = Effect.fnUntraced(function* (
   return value;
 });
 
-const secretAnswerFlag = (address: string) => `--answer '${address}=\${secret:NAME}'`;
+export const secretAnswerFlag = (address: string) => `--answer '${address}=\${secret:NAME}'`;
 
 const invalidSecretAnswer = (address: string, issue: string) =>
   new PromptValidationError({
@@ -299,8 +299,8 @@ function invalidAnswer(
   address: string,
   source: "mapped" | "skipped" | "input",
 ) {
-  const flag = address === question.name ? questionFlag(question) : undefined;
   if (question.type === "secret") return invalidSecretAnswer(address, error.issue);
+  const flag = address === question.name ? questionFlag(question) : undefined;
   const prefix = flag ? `--${flag}=` : `--answer ${address}=`;
   const suggestion = destination.replaceAll("-", "_");
   const useSuggestion =

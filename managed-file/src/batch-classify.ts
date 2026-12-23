@@ -70,7 +70,8 @@ export const classifyRecoveryEntry = async (
 
   if (entry.kind === "create" && entry.secret === true) {
     if (targetStats === null) return "pending";
-    if (stageStats === null || stagePath === undefined) {
+    const stage = join(journal.stagingDir, entry.stageFile);
+    if (stageStats === null) {
       // Publication removes the stage. A later edit to the target belongs to the user.
       return targetStats.isFile() &&
         targetStats.nlink === 1 &&
@@ -82,8 +83,8 @@ export const classifyRecoveryEntry = async (
     if (!stageStats.isFile() || !isOwnerPrivateStats(stageStats)) return "conflict";
     if (linkedCreate) return "linked-create";
     if (!targetStats.isFile() || targetStats.nlink !== 1 || stageStats.nlink !== 1) return "conflict";
-    const [target, stage] = await Promise.all([readVerifiedFile(targetAbs), readVerifiedFile(stagePath)]);
-    return target.present && stage.present && target.digest === stage.digest ? "applied" : "conflict";
+    const [target, staged] = await Promise.all([readVerifiedFile(targetAbs), readVerifiedFile(stage)]);
+    return target.present && staged.present && target.digest === staged.digest ? "applied" : "conflict";
   }
 
   if (linkedCreate) {

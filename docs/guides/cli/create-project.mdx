@@ -101,6 +101,98 @@ questions:
 
 When creating files in a terminal, Lando asks whether to open your configured editor (`VISUAL`, then `EDITOR`). It defaults to **No**, which lets you type the answer instead. `--yes` doesn't approve opening an editor. You can redirect the create result on stdout and still use the editor as long as stdin and stderr stay connected to your terminal. Preview, validation, and machine output never open one. To supply the answer without a prompt, pass `--answer notes=...` or use an answer file. Git templates still accept only text questions.
 
+### Ask for a secret
+
+Use `type: secret` for an answer such as an API key, and mark the file that holds it with `secret: true`. Secret questions work in local and bundled templates. Save this as `shop-starter/template.yml`:
+
+```yaml fixture="secret-template/shop-starter/template.yml"
+id: shop-starter
+title: Shop starter
+description: Prepare a shop with a private payment key.
+version: 1.0.0
+questions:
+  - name: api_key
+    type: secret
+    message: Stripe API key
+rules:
+  - match: .env.local.tmpl
+    secret: true
+```
+
+A secret question takes `name`, `message`, `when` and `validate`. It has no default, no choices and no flag of its own.
+
+Save this line as `shop-starter/files/.env.local.tmpl`:
+
+```text fixture="secret-template/shop-starter/files/.env.local.tmpl"
+STRIPE_KEY={{ answers.api_key }}
+```
+
+Only a file whose rule sets `secret: true` can read the answer. If another file, a file path, a `when` condition, a value or a message names `answers.api_key`, the template fails validation, and the error for a file tells you to add the rule.
+
+The template must also write a `.gitignore` that ignores the secret file. Save this line as `shop-starter/files/.gitignore`:
+
+```text fixture="secret-template/shop-starter/files/.gitignore"
+.env.local
+```
+
+Lando checks only the `.gitignore` files the template itself writes, so a rule in a surrounding repository or in your global Git configuration doesn't count. Without the file above, preview and creation both stop with `TemplatePolicyError`:
+
+```text
+Refused to write secret file .env.local because the template's .gitignore files do not ignore it.
+```
+
+Add `.env.local` to a `.gitignore` under `files/`, or add it with a merge, and run the command again.
+
+#### Answer a secret question
+
+In a terminal, `lando create ./shop-starter shop` asks for the key with a masked prompt, so the value doesn't appear on screen.
+
+In a script, pass a [stored-secret reference](../config/secret-stores.mdx) instead of the value. With the default store, `${secret:STRIPE_KEY}` reads the host variable `LANDO_SECRET_STRIPE_KEY`. Replace the example value with your key:
+
+```sh
+export LANDO_SECRET_STRIPE_KEY='sk_test_example-key'
+```
+
+Single-quote the answer so your shell passes the reference through unchanged. The same string works as a value in an `--answers` file. Lando refuses a literal value such as `--answer api_key=sk_test_example-key`, because it would stay in your shell history or in the answers file. The error doesn't repeat the value.
+
+From the directory containing `shop-starter`, preview the files. The preview needs no secret and reads no store. It lists `.env.local` as a secret file, and with `--format=json` that entry has `"secret": true` and no digest or byte count.
+
+<Guide>
+  <Scenario id="secret-answer" render>
+    <Step name="preview">
+      <UseFixture name="secret-template" />
+      <Run command="lando create ./shop-starter shop --dry-run" />
+    </Step>
+    <Hidden reason="A preview marks the secret file without a digest or size and writes nothing">
+      <Step name="preview-json">
+        <Verify command="lando create ./shop-starter shop --dry-run --format=json" expect={{ stdout: { regex: "\"path\":\\s*\"[.]env[.]local\",\\s*\"action\":\\s*\"render\",\\s*\"mode\":\\s*\"0600\",\\s*\"replaced\":\\s*false,\\s*\"secret\":\\s*true\\s*\\}" } }} />
+      </Step>
+    </Hidden>
+    <Hidden reason="Refuse a literal secret answer without repeating it">
+      <Step name="literal-answer">
+        <Verify command="lando create ./shop-starter shop --answer api_key=sk_test_literal-value --format=json" expectExit={1} expect={{ stdout: { regex: "PromptValidationError[\\s\\S]*Only a stored-secret reference is accepted" } }} />
+        <Verify command="lando create ./shop-starter shop --answer api_key=sk_test_literal-value --format=json" expectExit={1} expect={{ stdout: { not: { regex: "sk_test_literal-value" } }, stderr: { not: { regex: "sk_test_literal-value" } } }} />
+        <Verify command="lando create ./shop-starter shop --answer api_key=sk_test_literal-value" expectExit={1} expect={{ stdout: { not: { regex: "sk_test_literal-value" } }, stderr: { not: { regex: "sk_test_literal-value" } } }} />
+      </Step>
+    </Hidden>
+    <Hidden reason="Create with a stored-secret reference; the reader exports the variable first">
+      <Step name="create">
+        <Verify command="lando create ./shop-starter shop --answer 'api_key=${secret:STRIPE_KEY}' --format=json" env={{ LANDO_SECRET_STRIPE_KEY: "sk_test_example-key" }} expect={{ stdout: { regex: "\"status\":\\s*\"created\"[\\s\\S]*\"answers\":\\s*\\{\\}[\\s\\S]*\"replaced\":\\s*false,\\s*\"secret\":\\s*true\\s*\\}" } }} />
+        <Verify file="secret-template/shop/.env.local" expect={{ regex: "^STRIPE_KEY=sk_test_example-key\n$" }} />
+        <Verify file="secret-template/shop/.gitignore" expect={{ regex: "^[.]env[.]local\n$" }} />
+        <Verify command="lando create ./shop-starter second-shop --answer 'api_key=${secret:STRIPE_KEY}'" env={{ LANDO_SECRET_STRIPE_KEY: "sk_test_example-key" }} expect={{ stdout: { not: { regex: "sk_test_example-key" } }, stderr: { not: { regex: "sk_test_example-key" } } }} />
+      </Step>
+    </Hidden>
+  </Scenario>
+
+Then create the project:
+
+```sh
+lando create ./shop-starter shop --answer 'api_key=${secret:STRIPE_KEY}'
+```
+
+Open `shop/.env.local` and check for your key. Lando creates the file readable and writable by your user only (mode `0600` on POSIX). The answer never appears in the command's output or in `result.answers`.
+
 ## Check the answers and create the files
 
 The steps below list the questions, preview the files and write them. The last command lists every `lando create` option, including the ones the Git sections use.
@@ -109,7 +201,6 @@ When telemetry is enabled, Lando records the source category, confirmed step cat
 
 If `lando create ./starter my-site` reports that Lando recorded a pending file update for the path, the update may have written files. The same check runs with `--dry-run`. Leave the destination and Lando's private state in place and choose another empty directory to continue.
 
-<Guide>
   <Scenario id="local-files" render>
     <Step name="questions">
       <UseFixture name="local-template" />
@@ -649,7 +740,7 @@ Lando reports `TemplateTargetError` for a nonempty directory instead of overwrit
 Every `lando create --format=json` result that describes, plans or creates files has the same shape, whatever the template source. The checkpoint operations (`--inspect-checkpoint`, `--capture-export-checkpoint` and `--export-checkpoint`) return their own results. `result.status` names the variant:
 
 - `described` (`--describe` and `lando templates:describe`): the template, its source, questions, values, steps, requirements and the approval it needs. A Git or index template also lists its declared files. It has no destination or file digests.
-- `planned` (`--dry-run` and `lando templates:validate`): the destination, answers, each file's path, action, digest, byte count and mode, the steps, and `approval`. When `approval.requirement` is `consent`, `approval.planDigest` holds the digest for `--approve`.
+- `planned` (`--dry-run` and `lando templates:validate`): the destination, answers, each file's path, action, digest, byte count and mode, the steps, and `approval`. A [secret file](#ask-for-a-secret) has `secret: true` in place of the digest and byte count. When `approval.requirement` is `consent`, `approval.planDigest` holds the digest for `--approve`.
 - `created`: the same plan with completed steps, `consent` saying how approval was satisfied (`exempt` for bundled and local templates, `yes` for one-time `--yes`, `review` for Approve once, `trust` for `--trust` or Approve and trust, `stored` for a matching saved approval, or `approved` for an exact `--approve` plan), and `started: false`.
 
 `result.source.kind` is `bundled`, `local`, `git` or `index`. A Git or index source adds `url`, `commit` and an optional `subdir`. When the plan writes a Landofile, `result.lando` names the app, the root Landofile and its fragments. Template errors such as `TemplateTargetError` and `TemplateConsentRequiredError` are importable from `@lando/sdk/errors`.

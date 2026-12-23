@@ -2681,4 +2681,67 @@ questions:
         yield* expectMissing(join(context.testDir, "exposure-site"));
       }),
   },
+  {
+    id: "secret-file-private-and-ignored",
+    reason: "Prove a secret file is owner-only and refused unless the template's own .gitignore ignores it",
+    tags: ["docs", "cli", "template"],
+    layer: "scenario",
+    run: (context) =>
+      Effect.gen(function* () {
+        const files = join(context.testDir, "shop-starter", "files");
+        yield* Effect.promise(async () => {
+          await mkdir(files, { recursive: true });
+          await writeFile(
+            join(files, "..", "template.yml"),
+            `id: shop-starter
+title: Shop starter
+description: Prepare a shop with a private payment key.
+version: 1.0.0
+questions:
+  - name: api_key
+    type: secret
+    message: Stripe API key
+rules:
+  - match: .env.local.tmpl
+    secret: true
+`,
+          );
+          await writeFile(join(files, ".env.local.tmpl"), "STRIPE_KEY={{ answers.api_key }}\n");
+          await writeFile(join(files, ".gitignore"), ".env.local\n");
+          // A rule outside the template must not stand in for the template's own.
+          await writeFile(join(context.testDir, ".gitignore"), ".env.local\n");
+        });
+        const create = (destination: string, ...flags: readonly string[]) =>
+          context.runCli(
+            [
+              "lando",
+              "create",
+              "./shop-starter",
+              destination,
+              "--answer",
+              "api_key=${secret:STRIPE_KEY}",
+              ...flags,
+            ],
+            { env: { LANDO_SECRET_STRIPE_KEY: "sk_test_example-key" } },
+          );
+
+        const created = yield* create("shop");
+        expect(created.exitCode, created.stdout + created.stderr).toBe(0);
+        if (process.platform !== "win32") {
+          const file = yield* Effect.promise(() => stat(join(context.testDir, "shop", ".env.local")));
+          expect(file.mode & 0o777).toBe(0o600);
+        }
+
+        yield* Effect.promise(() => rm(join(files, ".gitignore")));
+        for (const flags of [["--dry-run"], []] as const) {
+          const refused = yield* create("unignored", ...flags);
+          expect(refused.exitCode, refused.stdout).toBe(1);
+          expect(refused.stderr).toContain("TemplatePolicyError");
+          expect(refused.stderr).toContain(
+            "Refused to write secret file .env.local because the template's .gitignore files do not ignore it.",
+          );
+        }
+        yield* expectMissing(join(context.testDir, "unignored"));
+      }),
+  },
 ];

@@ -338,7 +338,8 @@ const loadTemplateSource = Effect.fn("Template.loadSource")(function* (
     const rules = applyInheritedRuleUpdates(inherited?.rules ?? parent.source.rules, ruleUpdates);
     // Inherited rules run in this template's scope, whose question can now be secret.
     for (const { when } of rules) {
-      const allowed = refuseSecretAnswers(when ?? "", secrets);
+      if (when === undefined) continue;
+      const allowed = refuseSecretAnswers(when, secrets);
       if (Result.isFailure(allowed)) return yield* allowed.failure;
     }
     inheritedAssets.set(index, { source: inherited?.source ?? parent, rules });
