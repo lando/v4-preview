@@ -1,14 +1,16 @@
 import { routeMatchKey } from "@lando/sdk/landofile";
 import { ROUTE_PRIORITY_HTTPS_UPGRADE, type RoutePlan } from "@lando/sdk/schema";
 
-import { entryPointsYaml } from "./entrypoints.ts";
-import { quoteTraefikScalar, traefikMappingKeyText } from "./template-text.ts";
+import { ENTRYPOINTS } from "./entrypoints.ts";
 
 /** Environment variable on the Traefik container carrying the advertised HTTPS port. */
 export const PUBLISHED_HTTPS_PORT_ENV = "LANDO_PUBLISHED_HTTPS_PORT";
 
 /** Go text/template action evaluated by Traefik's file provider to read the published HTTPS port. */
 export const HTTPS_UPGRADE_PORT_ACTION = "{{ env `LANDO_PUBLISHED_HTTPS_PORT` }}";
+
+const httpsUpgradePort = Symbol();
+export type HttpsUpgradePort = typeof httpsUpgradePort;
 
 export const HTTPS_UPGRADE_SERVICE = "noop@internal";
 
@@ -30,39 +32,34 @@ export const httpsUpgradeIndexes = (routes: ReadonlyArray<RoutePlan>): ReadonlyA
   );
 };
 
-export const renderHttpsUpgradeRouters = (
+export const httpsUpgradeConfig = (
   routes: ReadonlyArray<RoutePlan>,
   namespace: string,
-  ruleScalar: (route: RoutePlan) => string,
-): ReadonlyArray<string> =>
-  httpsUpgradeIndexes(routes).flatMap((index) => {
-    const route = routes[index];
-    if (route === undefined) return [];
-    return [
-      `    ${traefikMappingKeyText(httpsUpgradeRouterName(namespace, index), "    ")}:`,
-      `      rule: ${ruleScalar(route)}`,
-      `      entryPoints: ${entryPointsYaml("http")}`,
-      // Priority 2 sits above the diagnostic fallback (1) and below every planned
-      // app route (minimum 3), so an upgrade only answers requests that would
-      // otherwise hit the no-route page.
-      `      priority: ${ROUTE_PRIORITY_HTTPS_UPGRADE}`,
-      `      service: ${HTTPS_UPGRADE_SERVICE}`,
-      "      middlewares:",
-      `        - ${quoteTraefikScalar(httpsUpgradeMiddlewareName(namespace))}`,
-    ];
-  });
-
-/**
- * Constant middleware line reading the published HTTPS port from Traefik's container
- * environment via Go templating. Never passed through `quoteTraefikScalar` so the
- * action stays live for Traefik's file provider; uses backticks inside the Go action
- * because YAML-escaped quotes cause Traefik to reject the file.
- */
-export const renderHttpsUpgradeMiddleware = (
-  routes: ReadonlyArray<RoutePlan>,
-  namespace: string,
-): ReadonlyArray<string> => {
-  if (httpsUpgradeIndexes(routes).length === 0) return [];
-  const key = traefikMappingKeyText(httpsUpgradeMiddlewareName(namespace), "    ", "quoted");
-  return [`    ${key}: {"redirectScheme":{"scheme":"https","port":"${HTTPS_UPGRADE_PORT_ACTION}"}}`];
+  rule: (route: RoutePlan) => string,
+) => {
+  const indexes = httpsUpgradeIndexes(routes);
+  const middleware = httpsUpgradeMiddlewareName(namespace);
+  const redirect = { redirectScheme: { scheme: "https", port: httpsUpgradePort } } as const;
+  return {
+    routers: Object.fromEntries(
+      indexes.flatMap((index) => {
+        const route = routes[index];
+        return route === undefined
+          ? []
+          : [
+              [
+                httpsUpgradeRouterName(namespace, index),
+                {
+                  rule: rule(route),
+                  entryPoints: ENTRYPOINTS.http,
+                  priority: ROUTE_PRIORITY_HTTPS_UPGRADE,
+                  service: HTTPS_UPGRADE_SERVICE,
+                  middlewares: [middleware],
+                },
+              ] as const,
+            ];
+      }),
+    ),
+    middlewares: indexes.length === 0 ? {} : { [middleware]: redirect },
+  } as const;
 };

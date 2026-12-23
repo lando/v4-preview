@@ -7,16 +7,12 @@ import {
 } from "@lando/sdk/schema";
 import { Option, Schema } from "effect";
 import type { BackendTransportPlan } from "./backend-transport.ts";
-import { entryPointsYaml } from "./entrypoints.ts";
-import {
-  HTTPS_UPGRADE_SERVICE,
-  renderHttpsUpgradeMiddleware,
-  renderHttpsUpgradeRouters,
-} from "./https-upgrade.ts";
+import { renderDynamicYaml } from "./dynamic-yaml.ts";
+import { ENTRYPOINTS } from "./entrypoints.ts";
+import { HTTPS_UPGRADE_SERVICE, httpsUpgradeConfig } from "./https-upgrade.ts";
 import { TRAEFIK_HTTPS_PORT, TRAEFIK_HTTP_PORT } from "./ports.ts";
 import { renderRouteFileMetadata } from "./route-file-metadata.ts";
 import { routeBackendUrl, routeMiddlewareConfig } from "./route-provider-config.ts";
-import { quoteTraefikScalar, traefikMappingKeyText, traefikScalarText } from "./template-text.ts";
 
 export const quoteRuleArgument = (value: string): string =>
   `"${value.toWellFormed().replace(/["\\\p{Cc}\uFEFF]/gu, (character) => {
@@ -44,8 +40,6 @@ export const routeRule = (route: RoutePlan): string => {
     ? host
     : `${host} && PathPrefix(${quoteRuleArgument(route.pathPrefix)})`;
 };
-
-const routeRuleScalar = (route: RoutePlan): string => quoteTraefikScalar(routeRule(route));
 
 export const routeSchemes = (route: RoutePlan): ReadonlyArray<"http" | "https"> =>
   route.scheme === "both" ? ["http", "https"] : [route.scheme];
@@ -163,22 +157,6 @@ export interface TraefikTlsFiles {
 export const routeNamespace = (owner: AppRouteOwner): string =>
   `route-${owner.ownerKey}-${encodeURIComponent(String(owner.id))}-`;
 
-type MiddlewareValue = string | boolean | readonly string[] | { readonly [key: string]: MiddlewareValue };
-
-// Preserve the compact flow representation used in persisted route files.
-const middlewareYaml = (value: MiddlewareValue): string => {
-  if (typeof value === "string") return quoteTraefikScalar(value);
-  if (typeof value === "boolean") return String(value);
-  if (Array.isArray(value)) return `[${value.map(quoteTraefikScalar).join(",")}]`;
-  return `{${Object.entries(value)
-    .map(([key, child]: [string, MiddlewareValue]) => {
-      const text = traefikMappingKeyText(key, "", "flow");
-      const separator = text.startsWith("? ") ? ": " : ":";
-      return `${text}${separator}${middlewareYaml(child)}`;
-    })
-    .join(",")}}`;
-};
-
 export const renderTraefikDynamicConfig = (
   routes: ReadonlyArray<RoutePlan>,
   owner: AppRouteOwner,
@@ -186,97 +164,64 @@ export const renderTraefikDynamicConfig = (
   backendTransports?: BackendTransportPlan,
 ): string => {
   const namespace = routeNamespace(owner);
-  const routers = routes.flatMap((route, index) =>
-    routeSchemes(route).flatMap((scheme) => [
-      `    ${traefikMappingKeyText(`${namespace}${index}-${scheme}`, "    ")}:`,
-      `      rule: ${routeRuleScalar(route)}`,
-      `      entryPoints: ${entryPointsYaml(scheme)}`,
-      `      priority: ${route.priority}`,
-      `      service: ${traefikScalarText(`${namespace}${index}`)}`,
-      ...(scheme === "https" ? ["      tls: {}"] : []),
-      ...((route.filters?.length ?? 0) === 0
-        ? []
-        : [
-            "      middlewares:",
-            ...(route.filters ?? []).map(
-              (filter, filterIndex) =>
-                `        - ${quoteTraefikScalar(`${namespace}${index}-f${filterIndex}-${filter.kind}`)}`,
-            ),
-          ]),
-    ]),
+  const upgrades = httpsUpgradeConfig(routes, namespace, routeRule);
+  const middlewareEntries = routes.map((route, index) =>
+    (route.filters ?? []).map(
+      (filter, filterIndex) =>
+        [`${namespace}${index}-f${filterIndex}-${filter.kind}`, routeMiddlewareConfig(filter)] as const,
+    ),
   );
-  const services = routes.flatMap((route, index) => {
+  const routers = routes.flatMap((route, index) => {
+    const middlewares = middlewareEntries[index]?.map(([name]) => name) ?? [];
+    return routeSchemes(route).map(
+      (scheme) =>
+        [
+          `${namespace}${index}-${scheme}`,
+          {
+            rule: routeRule(route),
+            entryPoints: ENTRYPOINTS[scheme],
+            priority: route.priority,
+            service: `${namespace}${index}`,
+            ...(scheme === "https" ? { tls: {} } : {}),
+            ...(middlewares.length === 0 ? {} : { middlewares }),
+          },
+        ] as const,
+    );
+  });
+  const services = routes.map((route, index) => {
     const reference = backendTransports?.references[index];
     return [
-      `    ${traefikMappingKeyText(`${namespace}${index}`, "    ")}:`,
-      "      loadBalancer:",
-      // The browser's Host, including its port, must reach the backend so PHP and
-      // the application see the public authority.
-      "        passHostHeader: true",
-      ...(reference === undefined
-        ? []
-        : [`        serversTransport: ${quoteTraefikScalar(`${reference}@file`)}`]),
-      "        servers:",
-      `          - url: ${traefikScalarText(routeBackendUrl(route, owner.id))}`,
-    ];
+      `${namespace}${index}`,
+      {
+        loadBalancer: {
+          // The browser's Host and port must reach the backend.
+          passHostHeader: true,
+          ...(reference === undefined ? {} : { serversTransport: `${reference}@file` }),
+          servers: [{ url: routeBackendUrl(route, owner.id) }],
+        },
+      },
+    ] as const;
   });
-  const serversTransports =
-    backendTransports === undefined || backendTransports.transports.length === 0
-      ? []
-      : [
-          "  serversTransports:",
-          ...backendTransports.transports.flatMap((transport) => [
-            `    ${traefikMappingKeyText(transport.name, "    ")}:`,
-            `      serverName: ${quoteTraefikScalar(transport.config.serverName)}`,
-            "      rootCAs:",
-            // Inline public root PEM; the watched dynamic directory already reaches
-            // Traefik, so no key mount or separate CA mount is needed.
-            ...transport.config.rootCAs.map((root) => `        - ${quoteTraefikScalar(root)}`),
-            "      insecureSkipVerify: false",
-          ]),
-        ];
-  const upgradeRouters = renderHttpsUpgradeRouters(routes, namespace, routeRuleScalar);
-  const middlewares = [
-    ...routes.flatMap((route, index) =>
-      (route.filters ?? []).flatMap((filter, filterIndex) => {
-        return [
-          `    ${traefikMappingKeyText(`${namespace}${index}-f${filterIndex}-${filter.kind}`, "    ", "quoted")}: ${middlewareYaml(routeMiddlewareConfig(filter))}`,
-        ];
-      }),
-    ),
-    ...renderHttpsUpgradeMiddleware(routes, namespace),
-  ];
-  const tls =
-    tlsFiles === undefined
-      ? []
-      : [
-          "tls:",
-          "  certificates:",
-          `    - certFile: ${traefikScalarText(tlsFiles.certFile)}`,
-          `      keyFile: ${traefikScalarText(tlsFiles.keyFile)}`,
-        ];
-  return [
-    renderRouteFileMetadata(owner.id),
-    "http:",
-    "  routers:",
-    ...routers,
-    ...upgradeRouters,
-    "  services:",
-    ...services,
-    ...(middlewares.length === 0 ? [] : ["  middlewares:", ...middlewares]),
-    ...serversTransports,
-    ...tls,
-    "",
-  ].join("\n");
+  const middlewares = { ...Object.fromEntries(middlewareEntries.flat()), ...upgrades.middlewares };
+  const transports = backendTransports?.transports ?? [];
+  const body = renderDynamicYaml({
+    http: {
+      routers: routers.length === 0 ? null : { ...Object.fromEntries(routers), ...upgrades.routers },
+      services: services.length === 0 ? null : Object.fromEntries(services),
+      ...(Object.keys(middlewares).length === 0 ? {} : { middlewares }),
+      ...(transports.length === 0
+        ? {}
+        : {
+            // Inline public roots: no key or separate CA mount is needed.
+            serversTransports: Object.fromEntries(
+              transports.map(({ name, config }) => [name, { ...config }]),
+            ),
+          }),
+    },
+    ...(tlsFiles === undefined ? {} : { tls: { certificates: [{ ...tlsFiles }] } }),
+  });
+  return `${renderRouteFileMetadata(owner.id)}\n${body}`;
 };
 
 export const renderTraefikDefaultTlsConfig = (files: TraefikTlsFiles): string =>
-  [
-    "tls:",
-    "  stores:",
-    "    default:",
-    "      defaultCertificate:",
-    `        certFile: ${traefikScalarText(files.certFile)}`,
-    `        keyFile: ${traefikScalarText(files.keyFile)}`,
-    "",
-  ].join("\n");
+  renderDynamicYaml({ tls: { stores: { default: { defaultCertificate: { ...files } } } } });

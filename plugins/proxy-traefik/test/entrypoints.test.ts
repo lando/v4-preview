@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { DEFAULT_ROUTER_HTTPS_PORTS, DEFAULT_ROUTER_HTTP_PORTS } from "@lando/sdk/schema";
 
-import { ENTRYPOINTS, entryPointsYaml, listenerAddress, routerEntrypointLayout } from "../src/entrypoints.ts";
+import { listenerAddress, routerEntrypointLayout } from "../src/entrypoints.ts";
 import { TRAEFIK_HTTPS_PORT, TRAEFIK_HTTP_PORT } from "../src/ports.ts";
 
 describe("routerEntrypointLayout", () => {
@@ -99,10 +99,5 @@ describe("routerEntrypointLayout", () => {
         expect(layout.published.https.kind).toBe(httpsServed ? "served" : "parked");
       }
     }
-  });
-
-  test("formats flow entrypoint lists from the canonical tuple", () => {
-    expect(entryPointsYaml("http")).toBe(`[${ENTRYPOINTS.http.join(", ")}]`);
-    expect(entryPointsYaml("https")).toBe(`[${ENTRYPOINTS.https.join(", ")}]`);
   });
 });

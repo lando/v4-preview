@@ -1,7 +1,10 @@
 import { describe, expect, test } from "bun:test";
 
 import { type RoutePlan, ServiceName } from "@lando/sdk/schema";
+import { YamlEmitError } from "@lando/sdk/yaml";
 import { Schema } from "effect";
+import { renderTraefikDashboardConfig } from "../src/dashboard.ts";
+import { renderDynamicYaml } from "../src/dynamic-yaml.ts";
 
 import { parseRouteFileMetadata } from "../src/route-file-metadata.ts";
 import { DEFAULT_AUTHORITY_PORTS, persistedAuthorities, renderTraefikDynamicConfig } from "../src/routing.ts";
@@ -128,4 +131,26 @@ describe("Traefik route-file template-literal escaping", () => {
       });
     },
   );
+
+  test("round-trips quotes alongside template delimiters in keys, scalars, and list items", () => {
+    const literal = '"{{ quoted }}"';
+    const yaml = renderDynamicYaml({ [literal]: literal, list: [literal] });
+    expect(yaml).not.toContain("{{");
+    expect(Bun.YAML.parse(yaml)).toEqual({ [literal]: literal, list: [literal] });
+  });
+
+  test("refuses malformed UTF-16 even when template escaping is needed", () => {
+    const malformed = "{{\ud800";
+    expect(() => renderDynamicYaml({ [malformed]: "value" })).toThrow(YamlEmitError);
+    expect(() => renderDynamicYaml({ value: malformed })).toThrow(YamlEmitError);
+  });
+
+  test("keeps template delimiters in a dashboard rule literal", () => {
+    const yaml = renderTraefikDashboardConfig("{{ dashboard }}.test");
+    expect(yaml).not.toContain("{{");
+    expect(Bun.YAML.parse(yaml)).toHaveProperty(
+      "http.routers.dashboard.rule",
+      'Host("traefik.{{ dashboard }}.test")',
+    );
+  });
 });

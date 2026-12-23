@@ -61,7 +61,7 @@ describe("httpsUpgradeIndexes", () => {
 });
 
 describe("renderTraefikDynamicConfig HTTPS upgrade companion", () => {
-  test("renders companion with byte-identical rule line, priority 2, and one live env action", () => {
+  test("renders companion matching the HTTPS rule, with priority 2 and one live env action", () => {
     const owner = routeOwner("wp-demo");
     const namespace = routeNamespace(owner);
     const route = makeRoute({
@@ -72,14 +72,6 @@ describe("renderTraefikDynamicConfig HTTPS upgrade companion", () => {
     });
 
     const yaml = renderTraefikDynamicConfig([route], owner);
-    const lines = yaml.split("\n");
-    const httpsKey = `    ${namespace}0-https:`;
-    const upgradeKey = `    ${httpsUpgradeRouterName(namespace, 0)}:`;
-    const httpsRuleLine = lines[lines.indexOf(httpsKey) + 1];
-    const upgradeRuleLine = lines[lines.indexOf(upgradeKey) + 1];
-
-    expect(httpsRuleLine).toBeDefined();
-    expect(upgradeRuleLine).toBe(httpsRuleLine);
     // Only the one Lando-authored env action contains raw `{{`.
     expect(yaml.match(/\{\{/g)).toHaveLength(1);
     expect(yaml).toContain(HTTPS_UPGRADE_PORT_ACTION);
@@ -87,12 +79,13 @@ describe("renderTraefikDynamicConfig HTTPS upgrade companion", () => {
     const parsed = Schema.decodeUnknownSync(ParsedUpgradeConfig)(Bun.YAML.parse(yaml));
     const upgrade = parsed.http.routers[httpsUpgradeRouterName(namespace, 0)];
     expect(upgrade).toEqual({
-      rule: parsed.http.routers[`${namespace}0-https`]?.rule ?? "",
+      rule: 'HostRegexp("^[a-z0-9-]+\\\\.wp-demo\\\\.lndo\\\\.site$") && PathPrefix("/wp-admin")',
       entryPoints: ["web", "web-published"],
       priority: ROUTE_PRIORITY_HTTPS_UPGRADE,
       service: HTTPS_UPGRADE_SERVICE,
       middlewares: [httpsUpgradeMiddlewareName(namespace)],
     });
+    expect(upgrade?.rule).toBe(parsed.http.routers[`${namespace}0-https`]?.rule);
     expect(parsed.http.middlewares?.[httpsUpgradeMiddlewareName(namespace)]).toEqual({
       redirectScheme: { scheme: "https", port: HTTPS_UPGRADE_PORT_ACTION },
     });

@@ -3,6 +3,9 @@ import { Effect } from "effect";
 
 import { app, httpsRoutes, makeHarness } from "./proxy-tls-harness.ts";
 
+const defaultTlsPath = "/lando/global/proxy-traefik/dynamic/tls-default.yml";
+const dashboardPath = "/lando/global/proxy-traefik/dynamic/dashboard.yml";
+
 test("hydrates persisted ports and default domain when a fresh router applies routes without setup", async () => {
   // Given: only the shared filesystem carries the previous setup's router configuration.
   const harness = makeHarness();
@@ -25,7 +28,8 @@ test("hydrates persisted ports and default domain when a fresh router applies ro
     cn: "*.custom.test",
     sans: ["*.custom.test", "custom.test", "traefik.custom.test"],
   });
-  expect(harness.files.get("/lando/global/proxy-traefik/dynamic/tls-default.yml")).toContain(
+  expect(Bun.YAML.parse(harness.files.get(defaultTlsPath) ?? "")).toHaveProperty(
+    "tls.stores.default.defaultCertificate.certFile",
     "/etc/traefik/dynamic/certs/default-custom.test.crt",
   );
 });
@@ -73,7 +77,8 @@ test("refreshes retained authorities and default TLS when another router complet
     "*.old.test",
     "*.new.test",
   ]);
-  expect(harness.files.get("/lando/global/proxy-traefik/dynamic/tls-default.yml")).toContain(
+  expect(Bun.YAML.parse(harness.files.get(defaultTlsPath) ?? "")).toHaveProperty(
+    "tls.stores.default.defaultCertificate.certFile",
     "/etc/traefik/dynamic/certs/default-new.test.crt",
   );
 });
@@ -110,7 +115,8 @@ test("preserves the established domain and publication when setup fails pin vali
   expect(harness.calls.filter((spec) => spec.cn.startsWith("*.")).map((spec) => spec.cn)).toEqual([
     "*.accepted.test",
   ]);
-  expect(harness.files.get("/lando/global/proxy-traefik/dynamic/tls-default.yml")).toContain(
+  expect(Bun.YAML.parse(harness.files.get(defaultTlsPath) ?? "")).toHaveProperty(
+    "tls.stores.default.defaultCertificate.certFile",
     "/etc/traefik/dynamic/certs/default-accepted.test.crt",
   );
 });
@@ -183,8 +189,9 @@ test("publishes the default dashboard without setup or app routes", async () => 
   await Effect.runPromise(harness.service.applyRoutes([], app));
 
   // Then: the infrastructure dashboard still has its own domain rule.
-  expect(harness.files.get("/lando/global/proxy-traefik/dynamic/dashboard.yml")).toContain(
-    'Host(\\"traefik.lndo.site\\")',
+  expect(Bun.YAML.parse(harness.files.get(dashboardPath) ?? "")).toHaveProperty(
+    "http.routers.dashboard.rule",
+    'Host("traefik.lndo.site")',
   );
 });
 
@@ -197,9 +204,10 @@ test("setup moves the dashboard domain without waiting for route publication", a
   await Effect.runPromise(Effect.scoped(harness.makeService().setup({ defaultDomain: " New.Test. " })));
 
   // Then: the watched file replaces the old rule without a container-authored writer.
-  const dashboard = harness.files.get("/lando/global/proxy-traefik/dynamic/dashboard.yml");
-  expect(dashboard).toContain('Host(\\"traefik.new.test\\")');
-  expect(dashboard).not.toContain("traefik.old.test");
+  const dashboard = Bun.YAML.parse(harness.files.get(dashboardPath) ?? "");
+  for (const router of ["dashboard", "dashboard-https"]) {
+    expect(dashboard).toHaveProperty(`http.routers.${router}.rule`, 'Host("traefik.new.test")');
+  }
 });
 
 test("fresh route publication restores a dashboard using the persisted domain", async () => {
@@ -211,7 +219,8 @@ test("fresh route publication restores a dashboard using the persisted domain", 
   await Effect.runPromise(harness.makeService().applyRoutes([], app));
 
   // Then: publication restores the router-owned rule using durable domain state.
-  expect(harness.files.get("/lando/global/proxy-traefik/dynamic/dashboard.yml")).toContain(
-    'Host(\\"traefik.custom.test\\")',
+  expect(Bun.YAML.parse(harness.files.get(dashboardPath) ?? "")).toHaveProperty(
+    "http.routers.dashboard.rule",
+    'Host("traefik.custom.test")',
   );
 });

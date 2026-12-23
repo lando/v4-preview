@@ -3,8 +3,6 @@ export const ENTRYPOINTS = {
   https: ["websecure", "websecure-published"],
 } as const;
 
-export const entryPointsYaml = (scheme: "http" | "https"): string => `[${ENTRYPOINTS[scheme].join(", ")}]`;
-
 export type PublishedListener =
   | { readonly kind: "served"; readonly port: number }
   | { readonly kind: "parked"; readonly port: number };
