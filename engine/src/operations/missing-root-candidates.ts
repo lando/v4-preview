@@ -225,9 +225,19 @@ export const collectMissingAppRoots = Effect.fnUntraced(function* (
       continue;
     }
     for (const ownership of listed.success) {
-      const apps = [
-        ...new Set([...ownership.appIds, ...(ownership.members ?? []).map((member) => member.appId)]),
-      ].filter((app) => app !== "global");
+      // Every app shares a global cache, so an app's record of one is not a leftover of its folder.
+      const sharedCaches = new Set(
+        (ownership.members ?? []).flatMap((member) =>
+          member.volumeClass === "cache" && member.volumeScope === "global" ? [member.nativeName] : [],
+        ),
+      );
+      const members = (ownership.members ?? []).filter(
+        (member) => member.kind !== "volume" || !sharedCaches.has(member.nativeName),
+      );
+      if (members.length === 0 && (ownership.members ?? []).length > 0) continue;
+      const apps = [...new Set([...ownership.appIds, ...members.map((member) => member.appId)])].filter(
+        (app) => app !== "global",
+      );
       // A scratch or otherwise foreign owner key is not a user root's inventory.
       if (apps.length === 0 || ownership.ownerKey !== appIdentityKey("owner", ownership.appRoot)) continue;
       if (!claimable(ownership.appRoot)) continue;
@@ -238,8 +248,7 @@ export const collectMissingAppRoots = Effect.fnUntraced(function* (
           providerId,
           observedByProvider.get(providerId) ?? false,
         );
-        for (const member of ownership.members ?? [])
-          group.ownershipMembers.add(`${member.kind}:${member.nativeName}`);
+        for (const member of members) group.ownershipMembers.add(`${member.kind}:${member.nativeName}`);
         group.observations.add(digest(ownership));
       }
     }

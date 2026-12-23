@@ -109,6 +109,8 @@ export const executeLockedTeardown = Effect.fnUntraced(function* (plan: Teardown
     {
       volumes: plan.options.volumes === true,
       purgeCaches: plan.options.purgeCaches === true,
+      // A deleted folder cannot come back for the shared caches it used, so drop its claim on them.
+      releaseCaches: rootExists === false,
     },
     {
       ...(rootExists === undefined ? {} : { rootExists }),

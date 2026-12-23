@@ -195,3 +195,18 @@ test("the summary of a two-group inventory lists every member once", async () =>
   const names = summary?.members?.map((member) => member.nativeName) ?? [];
   expect(new Set(names).size).toBe(names.length / 2);
 });
+
+test("the summary tells a shared cache from an app's own volume", async () => {
+  const state = makeTestStateStore();
+  const app = planFor("cached", [
+    { name: "data", scope: "app", kind: "data" },
+    { name: "lando-cache-node-packages", scope: "global", kind: "cache" },
+  ]);
+  const store = storeAt(engine("engine-a", "unix:///a.sock"), state);
+  await Effect.runPromise(store.prepare(app));
+  const summary = await Effect.runPromise(store.summary(root));
+  expect(summary?.members?.filter((member) => member.kind === "volume")).toMatchObject([
+    { nativeName: "data", volumeClass: "data", volumeScope: "app" },
+    { nativeName: "lando-cache-node-packages", volumeClass: "cache", volumeScope: "global" },
+  ]);
+});

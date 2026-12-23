@@ -4,7 +4,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { makeLandoPaths } from "@lando/paths";
 import { ProviderUnavailableError } from "@lando/sdk/errors";
-import { AbsolutePath, AppId, ProviderId, appIdentityKey } from "@lando/sdk/schema";
+import {
+  AbsolutePath,
+  AppId,
+  ProviderId,
+  type ResourceOwnershipMember,
+  appIdentityKey,
+} from "@lando/sdk/schema";
 import { PathsService, RuntimeProviderRegistry, StateStore } from "@lando/sdk/services";
 import { makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
@@ -28,7 +34,7 @@ const fixture = async () => {
     ownerKey: string;
     providerId: ProviderId;
     appIds: AppId[];
-    members: Array<{ kind: "volume"; nativeName: string; appId: AppId }>;
+    members: ResourceOwnershipMember[];
   }> = [];
   const registry = makeTestRuntimeProviderRegistry({
     list: Effect.succeed([providerId]),
@@ -146,6 +152,32 @@ test("ownership hints alone make a missing root a candidate; a live root is unto
       runtimeObserved: true,
       ownershipMembers: ["volume:gone-data"],
     },
+  ]);
+});
+
+test("a shared cache an app used is not something its deleted folder left behind", async () => {
+  await using f = await fixture();
+  const sharedCache = {
+    kind: "volume",
+    nativeName: "lando-cache-node-packages",
+    appId: AppId.make("gone"),
+    volumeClass: "cache",
+    volumeScope: "global",
+  } as const;
+  const record = {
+    appRoot: f.missingRoot,
+    ownerKey: appIdentityKey("owner", f.missingRoot),
+    providerId,
+    appIds: [AppId.make("gone")],
+  };
+  f.ownership.push({ ...record, members: [sharedCache] });
+  expect((await f.scan()).candidates).toEqual([]);
+  f.ownership.splice(0, 1, {
+    ...record,
+    members: [sharedCache, { kind: "volume", nativeName: "gone-data", appId: AppId.make("gone") }],
+  });
+  expect((await f.scan()).candidates).toMatchObject([
+    { root: f.missingRoot, ownershipMembers: ["volume:gone-data"] },
   ]);
 });
 

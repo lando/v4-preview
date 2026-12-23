@@ -240,7 +240,8 @@ If a `post-stop` or `post-destroy` step fails after cleanup, `lando destroy` sti
 If you've deleted or moved app folders before tearing them down, inspect their
 leftovers with `lando apps:gc`. It reports missing folders even when all that
 remains is an ownership record, a host worker, or a record of the app's data
-identity. Lando reports and keeps unreadable worker and data-identity records,
+identity. A cache that apps share doesn't count as a leftover. Lando reports and
+keeps unreadable worker and data-identity records,
 as well as older records that name no folder. By themselves, these records
 don't make a prune fail. Listing never starts a runtime.
 

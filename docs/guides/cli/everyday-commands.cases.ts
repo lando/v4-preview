@@ -77,7 +77,14 @@ const appWithConfig = (context: ScenarioContext, kind: "scenario" | "e2e") =>
     await mkdir(app);
     await writeFile(join(app, "config.txt"), "kept by gc-app\n");
     const services =
-      kind === "scenario" ? "    image: busybox:1.37\n    command: sleep infinity" : "    type: redis";
+      kind === "scenario"
+        ? "    image: busybox:1.37\n    command: sleep infinity"
+        : `    type: redis
+    storage:
+      - store: packages
+        target: /packages
+        kind: cache
+        key: node-packages`;
     await writeFile(
       join(app, ".lando.yml"),
       `name: gc-file-mode
