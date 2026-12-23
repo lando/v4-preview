@@ -94,15 +94,10 @@ export const lowerCatalogConfig = (
     patch,
     diagnostics,
     claims: cursor.claims,
-    ...(companionMounts.length > 0
-      ? {
-          companions: {
-            [inheritedFrontend ?? `${ctx.serviceName}-nginx`]: {
-              ...(inheritedFrontend === undefined ? { type: "nginx" } : {}),
-              mounts: companionMounts,
-            },
-          },
-        }
-      : {}),
+    ...(companionMounts.length === 0
+      ? {}
+      : inheritedFrontend === undefined
+        ? { companions: { [`${ctx.serviceName}-nginx`]: { type: "nginx", mounts: companionMounts } } }
+        : { frontendMounts: [{ service: inheritedFrontend, mounts: companionMounts }] }),
   };
 };

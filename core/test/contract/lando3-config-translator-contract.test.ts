@@ -244,6 +244,11 @@ const personalCondition = '{{ eq(env.ENABLE_PERSONAL_TOOL, "yes") }}';
 test.each([
   ["config: {via: nginx}\n", personalCondition, { services: { edge: { type: "nginx" } } }],
   ["config: {via: nginx}\n", "{{ recipe.testing }}", { services: { edge: { type: "nginx" } } }],
+  [
+    "config: {via: nginx}\n",
+    '{{ eq(recipe.webserver, "nginx") }}',
+    { services: { edge: { type: "nginx" } } },
+  ],
   ["recipe: wordpress\n", personalCondition, { recipe: { id: "wordpress" } }],
 ] as const)(
   "static Drupal converts %j the same beside the user's own variant for %s",
@@ -252,7 +257,7 @@ test.each([
     if (!isPlainRecord(fragment)) throw new Error("Expected a converted Drupal fragment.");
     const personal = {
       when,
-      config: { tooling: { personal: { service: "appserver", cmd: "echo ok" } } },
+      config: { tooling: { personal: { service: "appserver", cmd: "echo ok", description: "nginx" } } },
     };
     const baseline = await convertOverlay(overlay, [{ layerId: "canonical", fragment }]);
     const customized = await convertOverlay(overlay, [
@@ -263,17 +268,22 @@ test.each([
   },
 );
 
-test("refuses to switch recipes when a personal variant reuses a generated condition", async () => {
-  const fragment = (await convertRecipe("drupal")).outputs[0]?.fragment;
-  if (!isPlainRecord(fragment)) throw new Error("Expected a converted Drupal fragment.");
+test("refuses to switch recipes when an edited init variant still shares a generated leaf", async () => {
+  const native = await initDrupal("variant-switch-edited");
+  if (!isPlainRecord(native)) throw new Error("Expected init output.");
   await expect(
     convertOverlay("recipe: wordpress\n", [
       {
         layerId: "canonical",
-        fragment: {
-          ...fragment,
-          variants: [{ when: "{{ recipe.testing }}", config: { tooling: { personal: { cmd: "echo ok" } } } }],
-        },
+        fragment: initFragment({
+          ...native,
+          variants: [
+            {
+              when: '{{ eq(recipe.webserver, "nginx") }}',
+              config: { services: { edge: { type: "nginx", webroot: "custom" } } },
+            },
+          ],
+        }),
       },
     ]),
   ).rejects.toMatchObject({
@@ -296,6 +306,7 @@ test("changes only the webserver option when an init app no longer has its cron 
 });
 
 test.each([
+  { when: "{{ recipe.testing }}", config: { tooling: { personal: { cmd: "echo ok" } } } },
   {
     when: '{{ and(recipe.testing, eq(env.X, "1")) }}',
     config: { tooling: { personal: { cmd: "echo ok" } } },
@@ -380,6 +391,110 @@ test("targets the existing nginx frontend when an inherited PHP service gets a n
       },
     },
   });
+});
+
+test.each([
+  ["web", "frontend"],
+  ["frontend", "web"],
+] as const)("merges inherited frontend config mounts when %s is written before %s", async (first, second) => {
+  const updates = {
+    web: "  web: {config: {vhosts: ./vhosts.conf}}\n",
+    frontend: "  frontend: {environment: {MODE: dev}}\n",
+  };
+  const result = await convertOverlay(`services:\n${updates[first]}${updates[second]}`, [
+    {
+      layerId: "canonical",
+      fragment: {
+        services: {
+          web: { type: "php:8.4", via: "fpm" },
+          frontend: { type: "nginx", backend: "web" },
+        },
+      },
+    },
+  ]);
+  expect(result.outputs[0]?.fragment).toEqual({
+    services: {
+      frontend: {
+        environment: { MODE: "dev" },
+        mounts: [
+          { type: "bind", source: "./vhosts.conf", target: "/etc/nginx/conf.d/default.conf", readOnly: true },
+        ],
+      },
+    },
+  });
+  expect(result.diagnostics.filter(({ kind }) => kind === "unsupported")).toEqual([]);
+});
+
+test("a fresh recipe's service override keeps its first-conversion home intent over a non-recipe base", async () => {
+  const override = "services: {appserver: {overrides: {image: example/php:custom}}}\n";
+  const result = await convertOverlay(`recipe: drupal\n${override}`, [
+    {
+      layerId: "canonical",
+      fragment: { services: { other: { type: "compose", image: "nginx:alpine" } } },
+    },
+  ]);
+  const first = await convertRecipe("drupal", override);
+  expect(first.outputs[0]?.fragment).toHaveProperty("services.appserver.type", "compose");
+  expect(result.outputs[0]?.fragment).toHaveProperty(
+    "services.appserver",
+    expect.objectContaining({ type: "compose", image: "example/php:custom" }),
+  );
+  expect(result.expectations).toContainEqual(
+    expect.objectContaining({
+      _tag: "PersistedHome",
+      service: "appserver",
+      keyPath: ["services", "appserver"],
+      sourceId: "app:.lando.local.yml",
+    }),
+  );
+});
+
+test("changes mem in an established conversion-generated command and keeps its port", async () => {
+  const original = await convertRecipe(
+    "drupal",
+    "services: {cache: {type: memcached, port: 11212, mem: 128}}\n",
+  );
+  const fragment = original.outputs[0]?.fragment;
+  expect(fragment).toHaveProperty("services.cache.command", ["memcached", "-p", "11212", "-m", "128"]);
+  const result = await convertOverlay("services: {cache: {mem: 256}}\n", [
+    { layerId: "canonical", fragment },
+  ]);
+  expect(result.outputs[0]?.fragment).toEqual({
+    services: { cache: { command: ["memcached", "-p", "11212", "-m", "256"] } },
+  });
+});
+
+test("keeps the generated Memcached command's listener even without an established port field", async () => {
+  const result = await convertOverlay("services: {cache: {mem: 256}}\n", [
+    {
+      layerId: "canonical",
+      fragment: {
+        services: { cache: { type: "memcached", command: ["memcached", "-p", "11212", "-m", "128"] } },
+      },
+    },
+  ]);
+  expect(result.outputs[0]?.fragment).toEqual({
+    services: { cache: { command: ["memcached", "-p", "11212", "-m", "256"] } },
+  });
+});
+
+test("a near-match custom Memcached command still blocks mem and names its established origin", async () => {
+  const result = await convertOverlay("services: {cache: {mem: 256}}\n", [
+    {
+      layerId: "canonical",
+      fragment: {
+        services: { cache: { type: "memcached", command: ["memcached", "-p", "11212", "-m", "128", "-vv"] } },
+      },
+    },
+  ]);
+  expect(result.outputs[0]?.fragment).not.toHaveProperty("services.cache.command");
+  expect(result.diagnostics).toContainEqual(
+    expect.objectContaining({
+      kind: "dropped",
+      keyPath: ["services", "cache", "mem"],
+      message: expect.stringMatching(/command.*established/i),
+    }),
+  );
 });
 
 test("keeps an established non-recipe service and its HTTP endpoint when adding a recipe", async () => {

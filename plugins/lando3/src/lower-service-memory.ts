@@ -9,6 +9,26 @@ import {
 import { droppedServiceKey, rewrittenServiceKey, unsupportedServiceKey } from "./service-diagnostics.ts";
 import { hasAuthoredEnvironment } from "./service-option-environment.ts";
 
+const generatedMemcachedPort = (command: unknown): number | undefined => {
+  if (!Array.isArray(command) || command.length !== 5) return undefined;
+  const [program, portFlag, portText, memoryFlag, size] = command;
+  if (
+    program !== "memcached" ||
+    portFlag !== "-p" ||
+    memoryFlag !== "-m" ||
+    typeof portText !== "string" ||
+    typeof size !== "string"
+  )
+    return undefined;
+  const port = numericPort(portText);
+  const numericSize = Number(size);
+  return port !== undefined &&
+    String(port) === portText &&
+    (/^\d+$/.test(size) || (Number.isFinite(numericSize) && String(numericSize) === size))
+    ? port
+    : undefined;
+};
+
 export const lowerServiceMemory = (
   service: Record<string, unknown>,
   lowered: { readonly id: string; readonly patch: Readonly<Record<string, unknown>> },
@@ -39,11 +59,19 @@ export const lowerServiceMemory = (
       const mem = service.mem;
       const valid =
         (typeof mem === "number" && Number.isFinite(mem)) || (typeof mem === "string" && /^\d+$/u.test(mem));
-      const command = service.command ?? ctx.inherited?.command;
+      const inheritedCommand = ctx.inherited?.command;
+      const commandPort = generatedMemcachedPort(inheritedCommand);
+      const commandSource =
+        service.command !== undefined
+          ? "authored"
+          : inheritedCommand !== undefined && commandPort === undefined
+            ? "established"
+            : undefined;
       const port =
         numericPort(lowered.patch.port) ??
+        commandPort ??
         (ctx.inherited?.port === undefined ? 11211 : numericPort(ctx.inherited.port));
-      if (valid && command === undefined && port !== undefined) {
+      if (valid && commandSource === undefined && port !== undefined) {
         patch.command = ["memcached", "-p", String(port), "-m", String(mem)];
         diagnostics.push(
           rewrittenServiceKey({
@@ -60,12 +88,14 @@ export const lowerServiceMemory = (
             relative,
             message: !valid
               ? "mem requires a number or digit-string."
-              : command !== undefined
-                ? "The authored command takes precedence over mem."
-                : "Conversion cannot determine the inherited Memcached port.",
+              : commandSource === "established"
+                ? "The command from the established Landofile takes precedence over mem."
+                : commandSource === "authored"
+                  ? "The authored command takes precedence over mem."
+                  : "Conversion cannot determine the inherited Memcached port.",
             remediation:
-              valid && command !== undefined
-                ? `Keep the authored command and add -m ${mem} to command.`
+              valid && commandSource !== undefined
+                ? `Keep the ${commandSource} command and add -m ${mem} to command.`
                 : "Set a numeric memory size in MiB with -m in command.",
           }),
         );

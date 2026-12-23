@@ -25,6 +25,7 @@ import { withHomeIntent } from "./lower-runtime-intent.ts";
 import { lowerTooling } from "./lower-tooling.ts";
 import { lowerTopLevel } from "./lower-top-level.ts";
 import {
+  type FrontendMounts,
   type LoweringPatch,
   type ServiceLoweringContext,
   type V4Wire,
@@ -112,9 +113,10 @@ export const lowerServiceViews = (
     const unknownKeys = decodeLando3Landofile(doc).unknownKeys;
     const appSlug = slugifyAppName(typeof doc.name === "string" ? doc.name : "app");
     const services = new Map<string, V4Wire>();
+    const frontendMounts: FrontendMounts[] = [];
     for (const [serviceName, service] of Object.entries(authored)) {
       if (service === false || service === null || service === undefined) continue;
-      const inheritedService = inherited?.hasEstablishedLayers
+      const inheritedService = inherited?.establishedServices.has(serviceName)
         ? inherited.services.get(serviceName)
         : undefined;
       const frontends =
@@ -173,6 +175,7 @@ export const lowerServiceViews = (
       const patch =
         service.api === 4 ? lowered.patch : lowerCatalogAppMountMasks(lowered.patch, top, serviceFacts);
       services.set(serviceName, patch);
+      frontendMounts.push(...(lowered.frontendMounts ?? []));
       topLevel = mergeLandofiles([topLevel, lowered.topLevel ?? {}]);
       for (const [name, companion] of Object.entries(lowered.companions ?? {})) {
         if (Object.hasOwn(authored, name)) {
@@ -189,6 +192,13 @@ export const lowerServiceViews = (
           if (isPlainRecord(merged)) services.set(name, merged);
         }
       }
+    }
+    for (const { service, mounts } of frontendMounts) {
+      const patch = services.get(service) ?? {};
+      services.set(service, {
+        ...patch,
+        mounts: [...(Array.isArray(patch.mounts) ? patch.mounts : []), ...mounts],
+      });
     }
     bindPortlessRouteDefaults(proxy.fragment, services, report, {
       serviceFacts,

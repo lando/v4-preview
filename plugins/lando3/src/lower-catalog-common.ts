@@ -249,12 +249,12 @@ export const lowerCatalogCommon = (
   Object.assign(patch, runtime.patch);
   diagnostics.push(...runtime.diagnostics);
   return {
+    ...config,
     patch,
     claims: cursor.claims,
     diagnostics,
     resolution,
     listenPort,
-    ...(config.companions === undefined ? {} : { companions: config.companions }),
     ...(blocked ? { blocked: true as const } : {}),
   };
 };

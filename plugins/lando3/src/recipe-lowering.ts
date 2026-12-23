@@ -10,9 +10,9 @@ import { establishedRecipe, reconcileEstablishedRecipe } from "./established-rec
 import { record, sorted } from "./layer-delta-values.ts";
 import { occurrencesAt } from "./legacy-merge.ts";
 import {
+  liveRecipeVariantMatcher,
   recipeFailure,
   recipeGeneration,
-  recipeVariantCondition,
   recipeViewWithLiveVariants,
 } from "./recipe-generation.ts";
 import { classifyRecipe, mapConfigOptions, replayableOptions } from "./recipe-options.ts";
@@ -34,11 +34,6 @@ export interface EstablishedLayer {
   readonly sourceIds: ReadonlyArray<ConfigTranslateSourceId>;
   readonly fragment: Readonly<Record<string, unknown>>;
 }
-
-const variantConditions = (variants: unknown): readonly string[] =>
-  Array.isArray(variants)
-    ? variants.map(recipeVariantCondition).filter((condition) => condition !== undefined)
-    : [];
 
 export const lowerRecipeViews = Effect.fnUntraced(function* (
   ports: Lando3TranslatorPorts,
@@ -98,18 +93,13 @@ export const lowerRecipeViews = Effect.fnUntraced(function* (
       current === undefined || oldOptions === undefined || !ports.decomposers.has(current.provenance.id)
         ? undefined
         : { recipeId: current.provenance.id, options: oldOptions };
-    const authoredConditions = new Set(
-      layers.flatMap(({ fragment }) => variantConditions(fragment.variants)),
-    );
-    if (
-      current !== undefined &&
-      recipeId !== current.provenance.id &&
-      oldInput !== undefined &&
-      authoredConditions.size > 0 &&
-      variantConditions((yield* generation.generate(oldInput, view)).fragment.variants).some((when) =>
-        authoredConditions.has(when),
-      )
-    ) {
+    const isLive = liveRecipeVariantMatcher(layers.map(({ fragment }) => fragment));
+    const switching = current !== undefined && recipeId !== current.provenance.id;
+    const switchVariants =
+      switching && oldInput !== undefined && isLive !== undefined
+        ? (yield* generation.generate(oldInput, view)).fragment.variants
+        : undefined;
+    if (switching && isLive !== undefined && Array.isArray(switchVariants) && switchVariants.some(isLive)) {
       const span = spanOf(occurrence);
       const location = `${occurrence.sourceId}${span.span === undefined ? "" : `:${span.span.start.line}`}`;
       const message = `${location}: This file can't switch the app from the ${current.provenance.id} recipe to ${recipeId}.`;
@@ -186,11 +176,11 @@ export const lowerRecipeViews = Effect.fnUntraced(function* (
         ? undefined
         : priorGenerated === undefined
           ? { provenance: current.provenance, fragment: {} }
-          : yield* recipeViewWithLiveVariants(priorGenerated, authoredConditions);
+          : yield* recipeViewWithLiveVariants(priorGenerated, isLive);
     const generated = yield* generation.generate({ recipeId, options: mapped.options }, view);
     const recipe = yield* recipeViewWithLiveVariants(
       generated,
-      current?.provenance.id === recipeId ? authoredConditions : new Set(),
+      current?.provenance.id === recipeId ? isLive : undefined,
     );
     const composer =
       mapped.composer === undefined

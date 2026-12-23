@@ -1,12 +1,14 @@
 import { mapFailures } from "@lando/sdk/command-result";
 import { ConfigTranslateError, Lando3UnsupportedRecipeError } from "@lando/sdk/errors";
-import { isPlainRecord } from "@lando/sdk/landofile";
+import { encodeLandofileSourceValue, isMergeDirective, isPlainRecord } from "@lando/sdk/landofile";
 import { selectRecipeVariants } from "@lando/sdk/recipes";
 import type { RecipeOptionValue } from "@lando/sdk/schema";
 import { Effect } from "effect";
 import type { Lando3TranslatorPorts } from "./contract.ts";
 import type { LegacyPrefixView } from "./effective-views.ts";
 import type { RecipeView } from "./established-recipe.ts";
+import { equal } from "./layer-delta-values.ts";
+import type { V4Wire } from "./lowering-contract.ts";
 
 export const recipeFailure = (
   view: LegacyPrefixView,
@@ -25,21 +27,55 @@ export const recipeFailure = (
     cause: new Lando3UnsupportedRecipeError({ ...details, sourceLayer: view.layer }),
   });
 
-export const recipeVariantCondition = (entry: unknown): string | undefined =>
-  isPlainRecord(entry) && typeof entry.when === "string" ? entry.when : undefined;
+const sharesGeneratedLeaf = (generated: unknown, established: unknown): boolean => {
+  if (isMergeDirective(established)) return equal(generated, encodeLandofileSourceValue(established));
+  if (Array.isArray(generated))
+    return (
+      Array.isArray(established) &&
+      generated.some((value: unknown, index) => sharesGeneratedLeaf(value, established[index]))
+    );
+  if (isPlainRecord(generated))
+    return (
+      isPlainRecord(established) &&
+      Object.entries(generated).some(
+        ([key, value]) => Object.hasOwn(established, key) && sharesGeneratedLeaf(value, established[key]),
+      )
+    );
+  return generated !== undefined && Object.is(generated, established);
+};
+
+export const liveRecipeVariantMatcher = (
+  fragments: readonly V4Wire[],
+): ((entry: unknown) => boolean) | undefined => {
+  const byCondition = new Map<string, V4Wire[]>();
+  for (const { variants } of fragments) {
+    if (!Array.isArray(variants)) continue;
+    for (const entry of variants) {
+      if (!isPlainRecord(entry) || typeof entry.when !== "string" || !isPlainRecord(entry.config)) continue;
+      const existing = byCondition.get(entry.when);
+      if (existing === undefined) byCondition.set(entry.when, [entry.config]);
+      else existing.push(entry.config);
+    }
+  }
+  if (byCondition.size === 0) return undefined;
+  return (entry) =>
+    isPlainRecord(entry) &&
+    typeof entry.when === "string" &&
+    isPlainRecord(entry.config) &&
+    (byCondition.get(entry.when)?.some((config) => sharesGeneratedLeaf(entry.config, config)) ?? false);
+};
 
 export const recipeViewWithLiveVariants = (
   recipe: RecipeView,
-  liveConditions: ReadonlySet<string>,
+  isLive: ((entry: unknown) => boolean) | undefined,
 ): Effect.Effect<RecipeView, ConfigTranslateError> => {
   const { variants } = recipe.fragment;
   const live: unknown[] = [];
   const selected: unknown[] = [];
-  const partitioned = Array.isArray(variants) && liveConditions.size > 0;
+  const partitioned = Array.isArray(variants) && isLive !== undefined;
   if (partitioned) {
     for (const entry of variants) {
-      const when = recipeVariantCondition(entry);
-      (when !== undefined && liveConditions.has(when) ? live : selected).push(entry);
+      (isLive(entry) ? live : selected).push(entry);
     }
   }
   const input = partitioned ? { ...recipe.fragment, variants: selected } : recipe.fragment;
