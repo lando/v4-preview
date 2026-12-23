@@ -245,34 +245,136 @@ test("reports every composed mistake once, ordered by declaring recipe from the 
   });
 });
 
-test("reports a variant budget exceeded across the chain without a declaring recipe", async () => {
-  await withSources(async (root) => {
-    // Given a parent and child that are each within budget but together have nine conditional layers
-    const variant =
-      "  - when: options.enabled\n    config:\n      services:\n        web:\n          image: extra:1\n";
-    const manifest = join(root, "parent", "recipe.yml");
-    await Bun.write(
-      manifest,
-      (await Bun.file(manifest).text()).replace("variants:\n", `variants:\n${variant.repeat(7)}`),
+const recipeYaml = (id: string, body: string) =>
+  `id: ${id}\ntitle: ${id}\ndescription: Chain\nversion: 1.0.0\n${body}`;
+const flagOptions = (names: readonly string[]) =>
+  names.map((name) => `  ${name}:\n    type:\n      kind: boolean\n    default: false\n`).join("");
+const flagVariants = (names: readonly string[]) =>
+  names.map((name) => `  - when: options.${name}\n    config:\n      x-${name}: true\n`).join("");
+const flags = (prefix: string, count: number) => Array.from({ length: count }, (_, i) => `${prefix}${i}`);
+
+/** Compile a chain written oldest first, each recipe extending the one before it. */
+const chainFailure = async (recipes: readonly (readonly [id: string, body: string])[]) => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), "recipe-chain-")));
+  try {
+    for (const [index, [id, body]] of recipes.entries()) {
+      const parent = recipes[index - 1];
+      await Bun.write(
+        join(root, id, "recipe.yml"),
+        recipeYaml(id, `${parent === undefined ? "" : `extends: ../${parent[0]}\n`}${body}`),
+      );
+    }
+    const requested = recipes.at(-1)?.[0];
+    const result = await Effect.runPromise(
+      Effect.result(
+        resolveRecipeRef(`./${requested}`, { cwd: root, recipeTsConsent: recipeTsConsent.granted }).pipe(
+          Effect.flatMap((r) => resolveRecipeSource(r, { recipeTsConsent: recipeTsConsent.granted })),
+          Effect.flatMap(compileResolvedRecipe),
+        ),
+      ),
     );
-    // When
-    const result = await Effect.runPromise(Effect.result(compileResolvedRecipe(await resolveChild(root))));
-    // Then
-    expect(result).toMatchObject({
-      _tag: "Failure",
-      failure: {
-        issues: [
-          {
-            path: ["variants"],
-            reason: "variant-budget",
-            message: "Across all recipe variants, 9 conditional layers exceed the limit of 8 (256 branches).",
-          },
-        ],
-      },
-    });
-    if (result._tag !== "Failure") throw new Error("Expected a compile failure");
-    expect(result.failure.issues[0]).not.toHaveProperty("source");
-  });
+    if (result._tag !== "Failure" || result.failure._tag !== "RecipeManifestValidationError")
+      throw new Error("Expected a validation failure");
+    return result.failure;
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+};
+const summary = ({ issues }: Awaited<ReturnType<typeof chainFailure>>) =>
+  issues.map(({ path, reason, source }) => [
+    source?.layer === "recipe" ? source.recipe : undefined,
+    path.join("."),
+    reason,
+  ]);
+
+test("reports a variant budget exceeded across the chain after the parent's own mistake", async () => {
+  // Given a parent and child that are each within budget but together have nine conditional layers
+  const failure = await chainFailure([
+    [
+      "parent",
+      `options:\n${flagOptions(flags("p", 5))}config:\n  services:\n    web:\n      webroot: false\nvariants:\n${flagVariants(flags("p", 5))}`,
+    ],
+    ["child", `options:\n${flagOptions(flags("c", 4))}config:\nvariants:\n${flagVariants(flags("c", 4))}`],
+  ]);
+  // Then
+  expect(summary(failure)).toEqual([
+    ["parent", "config.services.web.webroot", "config-invalid"],
+    [undefined, "variants", "variant-budget"],
+  ]);
+  expect(failure.issues[1]?.message).toBe(
+    "Across all recipe variants, 9 conditional layers exceed the limit of 8 (256 branches).",
+  );
+});
+
+test("attributes a budget the parent already exceeds to the parent, and not again to the chain", async () => {
+  const failure = await chainFailure([
+    ["parent", `options:\n${flagOptions(flags("p", 9))}config:\nvariants:\n${flagVariants(flags("p", 9))}`],
+    ["child", `options:\n${flagOptions(["c"])}config:\nvariants:\n${flagVariants(["c"])}`],
+  ]);
+  expect(summary(failure)).toEqual([["parent", "variants", "variant-budget"]]);
+});
+
+test("reports independent failures of every recipe in the chain, ancestors first", async () => {
+  const bad = (option: string) =>
+    `options:\n  ${option}:\n    type:\n      kind: string\n    default: 5\nconfig:\n  services:\n    ${option}:\n      webroot: false\n`;
+  const failure = await chainFailure([
+    ["oldest", bad("a")],
+    ["middle", bad("b")],
+    ["newest", bad("c")],
+  ]);
+  expect(summary(failure)).toEqual([
+    ["oldest", "options.a.default", "option-default"],
+    ["oldest", "config.services.a.webroot", "config-invalid"],
+    ["middle", "options.b.default", "option-default"],
+    ["middle", "config.services.b.webroot", "config-invalid"],
+    ["newest", "options.c.default", "option-default"],
+    ["newest", "config.services.c.webroot", "config-invalid"],
+  ]);
+  expect(failure).toMatchObject({ source: "newest", message: "Recipe source is invalid (6 issues)." });
+});
+
+test("reports an unreadable parent asset once, in authored order, beside the child's own failure", async () => {
+  const failure = await chainFailure([
+    [
+      "parent",
+      "config:\nfiles:\n  - src: absent\n    dest: notice\nmessages:\n  - text: hi\n    when: options.typo\n",
+    ],
+    ["child", "config:\n  services:\n    web:\n      webroot: false\n"],
+  ]);
+  expect(summary(failure)).toEqual([
+    ["parent", "files.0.src", "asset-invalid"],
+    ["parent", "messages.0.when", "condition-invalid"],
+    ["child", "config.services.web.webroot", "config-invalid"],
+  ]);
+  expect(failure.issues[0]).toMatchObject({ line: 7, message: expect.stringContaining("absent") });
+});
+
+test("reports each ancestor's unreadable asset even though the requested recipe replaces both", async () => {
+  const file = (src: string) => `config:\nfiles:\n  - src: ${src}\n    dest: recipe.copy\n`;
+  const failure = await chainFailure([
+    ["oldest", file("absent")],
+    ["middle", file("missing")],
+    ["newest", file("recipe.yml")],
+  ]);
+  expect(summary(failure)).toEqual([
+    ["oldest", "files.0.src", "asset-invalid"],
+    ["middle", "files.0.src", "asset-invalid"],
+  ]);
+});
+
+test("reports a parent element again when the child gives it a different mistake", async () => {
+  // Given a parent condition on an undeclared option, which the child then declares as a secret
+  const failure = await chainFailure([
+    ["parent", "config:\nvariants:\n  - when: options.token\n    config:\n"],
+    [
+      "child",
+      "options:\n  token:\n    type:\n      kind: secret\n    disposition:\n      kind: secret-store\n      field: services.web.environment.TOKEN\nconfig:\n",
+    ],
+  ]);
+  expect(failure.issues.map(({ message, path }) => [path.join("."), message])).toEqual([
+    ["variants.0.when", "Condition reads undeclared option 'token'."],
+    ["variants.0.when", "Condition reads secret option 'token'."],
+  ]);
 });
 
 test("attributes a mistake in a bundled parent to that recipe without a file", async () => {

@@ -401,13 +401,16 @@ expect(JSON.parse(config.stdout).result.landofile.services.web.extra_hosts).toEq
     </Step>
   </Scenario>
 
-  <Scenario id="validate-reports-every-mistake" render={false} reason="One validation run reports independent mistakes together, each with its own reason.">
+  <Scenario id="validate-reports-every-mistake" render={false} reason="One validation run reports independent mistakes together, from every recipe in an extends chain, each with its own reason.">
     <Step name="two-independent-mistakes">
       <UseFixture name="invalid-field-recipe" />
       <Run command="lando meta recipes validate ./two-mistakes --format=json" expectExit={1} />
       <Verify errorTag="RecipeManifestValidationError" expect={{ regex: 'Recipe source is invalid \\(2 issues\\)' }} />
       <Verify errorTag="RecipeManifestValidationError" expect={{ regex: '"reason":\\s*"config-invalid",\\s*"path":\\s*\\["config","services","web","webroot"\\]' }} />
       <Verify errorTag="RecipeManifestValidationError" expect={{ regex: '"reason":\\s*"condition-invalid",\\s*"path":\\s*\\["variants",0,"when"\\][^}]*Did you mean' }} />
+    </Step>
+    <Step name="mistakes-across-an-extends-chain">
+      <Verify command={`lando meta recipes validate ./chain/child --format=json --jq '.error.issues[] | [.source.recipe, (.path | map(tostring) | join(".")), .reason]'`} expectExit={1} expect={{ stdout: "[\"parent\",\"variants.0.when\",\"condition-invalid\"]\n[\"parent\",\"files.0.src\",\"asset-invalid\"]\n[\"child\",\"variants.0.when\",\"condition-invalid\"]\n" }} />
     </Step>
   </Scenario>
 
