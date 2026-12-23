@@ -162,15 +162,35 @@ test("refuses an unstamped default build, but admits a downloaded override witho
   expect(status).toBe(7);
 });
 
-test("a stamped override is still checked for freshness without runner-owned roots", async () => {
+test.each(["stale", "unrecorded"] as const)(
+  "naming the default build in the override does not admit a %s one",
+  async (reason) => {
+    await using tree = await fixture();
+    if (reason === "stale") {
+      await tree.build();
+      await tree.put(source, "export const edited = true;\n");
+    } else await tree.writeBinary();
+    const result = runWithLiveTestRoots(
+      { live: false, checkBinary: true, cwd: tree.cwd, env: { LANDO_SCENARIO_E2E_BINARY: tree.binary } },
+      refuse("tests"),
+    );
+    await expect(result).rejects.toMatchObject({ reason, path: tree.binary });
+  },
+);
+
+test("says why the sources could not be checked instead of asking for a rebuild", async () => {
   await using tree = await fixture();
   await tree.build();
-  await tree.put(source, "export const edited = true;\n");
+  await rename(join(tree.cwd, ".git"), join(tree.cwd, "disabled-git"));
   const result = runWithLiveTestRoots(
-    { live: false, checkBinary: true, cwd: tree.cwd, env: { LANDO_SCENARIO_E2E_BINARY: tree.binary } },
+    { live: false, checkBinary: true, cwd: tree.cwd, env: {} },
     refuse("tests"),
   );
-  await expect(result).rejects.toMatchObject({ reason: "stale", path: tree.binary });
+  await expect(result).rejects.toMatchObject({
+    reason: "unverified",
+    message: expect.stringContaining("not a git repository"),
+  });
+  await expect(result).rejects.not.toMatchObject({ message: expect.stringContaining("bun run build") });
 });
 
 test("refuses overwritten binary bytes even when the stamped sources are current", async () => {

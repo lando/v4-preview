@@ -1,6 +1,7 @@
 import { constants } from "node:fs";
 import { access, stat } from "node:fs/promises";
 import { resolve } from "node:path";
+import { causeMessage } from "@lando/sdk/errors";
 import {
   compiledBinaryDigest,
   compiledBinarySourceDigest,
@@ -24,22 +25,25 @@ export class LiveTestBinaryError extends Error {
     readonly path: string,
     readonly reason: BinaryReason,
     overrideSet: boolean,
-    options?: ErrorOptions,
+    cause?: unknown,
   ) {
     const source = overrideSet ? " (LANDO_SCENARIO_E2E_BINARY)" : "";
+    const problem = `Live test CLI ${path}${source} ${PROBLEMS[reason]}`;
     super(
-      `Live test CLI ${path}${source} ${PROBLEMS[reason]}. Run (cd core && bun run build) or set LANDO_SCENARIO_E2E_BINARY.`,
-      options,
+      reason === "unverified"
+        ? `${problem}: ${causeMessage(cause)}`
+        : `${problem}. Run (cd core && bun run build) or set LANDO_SCENARIO_E2E_BINARY.`,
+      { cause },
     );
     this.name = "LiveTestBinaryError";
   }
 }
 
+const localBuildPath = (cwd: string): string =>
+  resolve(cwd, process.platform === "win32" ? "core/dist/lando.exe" : "core/dist/lando");
+
 export const requireExecutableLiveTestBinary = async (cwd: string, override?: string): Promise<string> => {
-  const path = resolve(
-    cwd,
-    override ?? (process.platform === "win32" ? "core/dist/lando.exe" : "core/dist/lando"),
-  );
+  const path = override === undefined ? localBuildPath(cwd) : resolve(cwd, override);
   let reason: BinaryReason | undefined;
   try {
     if ((await stat(path)).isDirectory()) reason = "directory";
@@ -52,28 +56,24 @@ export const requireExecutableLiveTestBinary = async (cwd: string, override?: st
   return path;
 };
 
+const localBuildProblem = async (cwd: string, path: string): Promise<BinaryReason | undefined> => {
+  const recorded = await readCompiledBinarySourceReceipt(path);
+  if (recorded === undefined) return "unrecorded";
+  const [sourceDigest, binaryDigest] = await Promise.all([
+    compiledBinarySourceDigest(cwd),
+    compiledBinaryDigest(path),
+  ]);
+  if (recorded.sourceDigest !== sourceDigest) return "stale";
+  return recorded.binaryDigest === binaryDigest ? undefined : "replaced";
+};
+
+/** Any path other than this worktree's own build is a deliberate choice, such as an older release. */
 export const requireCurrentLiveTestBinary = async (cwd: string, override?: string): Promise<string> => {
   const path = await requireExecutableLiveTestBinary(cwd, override);
-  const overrideSet = override !== undefined;
-  try {
-    const recorded = await readCompiledBinarySourceReceipt(path);
-    if (recorded === undefined) {
-      if (overrideSet) return path;
-      throw new LiveTestBinaryError(path, "unrecorded", overrideSet);
-    }
-    const [sourceDigest, binaryDigest] = await Promise.all([
-      compiledBinarySourceDigest(cwd),
-      compiledBinaryDigest(path),
-    ]);
-    if (recorded.sourceDigest !== sourceDigest) {
-      throw new LiveTestBinaryError(path, "stale", overrideSet);
-    }
-    if (recorded.binaryDigest !== binaryDigest) {
-      throw new LiveTestBinaryError(path, "replaced", overrideSet);
-    }
-  } catch (cause) {
-    if (cause instanceof LiveTestBinaryError) throw cause;
-    throw new LiveTestBinaryError(path, "unverified", overrideSet, { cause });
-  }
+  if (path !== localBuildPath(cwd)) return path;
+  const problem = await localBuildProblem(cwd, path).catch((cause: unknown) => {
+    throw new LiveTestBinaryError(path, "unverified", override !== undefined, cause);
+  });
+  if (problem !== undefined) throw new LiveTestBinaryError(path, problem, override !== undefined);
   return path;
 };
