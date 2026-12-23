@@ -172,19 +172,21 @@ const allocateRootDirectories = async (options: LiveDataRootOptions): Promise<Li
  * Runs `run` with a live data root and, on every exit path, removes what the engine labeled
  * with it plus the temp directory. A cleanup failure fails a passing test, but never hides the
  * error `run` threw. A Bun test timeout abandons this call wherever it is, so the running test also
- * waits for the same cleanup.
+ * waits for a sweep.
  */
 export const withLiveDataRoot = async <A>(
   options: LiveDataRootOptions,
   run: (root: LiveDataRoot) => Promise<A>,
 ): Promise<A> => {
   const root = await allocateRootDirectories(options);
-  let cleaning: Promise<void> | undefined;
+  // One sweep at a time, but every call sweeps: an abandoned run can create more after the first.
+  let lastSweep: Promise<unknown> = Promise.resolve();
   const cleanup = (): Promise<void> => {
-    cleaning ??= Effect.runPromise(
-      cleanupLiveDataRoot(options.api, root.dataRoot, options.providerId),
-    ).finally(() => rm(root.directory, { recursive: true, force: true }));
-    return cleaning;
+    const sweep = lastSweep
+      .then(() => Effect.runPromise(cleanupLiveDataRoot(options.api, root.dataRoot, options.providerId)))
+      .finally(() => rm(root.directory, { recursive: true, force: true }));
+    lastSweep = sweep.catch(() => undefined);
+    return sweep;
   };
   let settled = false;
   onTestFinished(async () => {
