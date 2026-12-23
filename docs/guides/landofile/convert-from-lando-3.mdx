@@ -450,11 +450,13 @@ lando app:config:translate --from lando3 --file .lando.local.yml
 lando app:config:translate --from lando3 --file .lando.local.yml --write
 ```
 
-`--file <layer>` writes only that layer. The lower layers are read as v4 context. Lando refuses, before writing anything, when doing the job right would need edits to a layer you did not select. The most common case is a `.lando.yml` that is still Lando 3: the error tells you to convert it first or run the full conversion without `--file`.
+`--file <layer>` writes only that layer, and you can repeat it to convert several. The other layers are read as v4 context, and the ones below must already be Lando 4. Lando refuses, before writing anything, when doing the job right would need edits to a layer you did not select. The most common case is a `.lando.yml` that is still Lando 3: the error tells you to convert it first or run the full conversion without `--file`.
 
 Use this when `.lando.yml` was converted upstream and only your `.lando.local.yml` is still Lando 3. A recipe option the layer changes becomes a `recipe.options` entry in that layer, and the converted files below it keep the services and tooling you added. A setting for a service that only an option adds goes under that option's `when`, as in a full conversion.
 
 A file that loads before `.lando.yml`, such as `.lando.upstream.yml`, converts the same way, but `.lando.yml` wins where both set something. A recipe option there is `dropped`, and any other setting `.lando.yml` also sets gets a `needs-review` note. Both say what to change in `.lando.yml` instead.
+
+Some files have to convert together: `.lando.dist.yml` with `.lando.recipe.yml`, and a file whose settings need a recipe that a later Lando 3 file names. If you select only one of them, Lando writes nothing and prints the command with every file it needs.
 
 The layer can't name a different recipe. Lando refuses a `recipe:` line that switches the app, for example from `lamp` to `lemp`, and leaves the file alone. Remove the line, or create the other app with `lando init --recipe <recipe>`.
 
