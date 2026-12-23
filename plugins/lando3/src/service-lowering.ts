@@ -23,6 +23,7 @@ import { withoutServices } from "./conditional-settings.ts";
 import type { Lando3TranslatorPorts } from "./contract.ts";
 import { dedupeDiagnostics } from "./diagnostics.ts";
 import type { LegacyPrefixView } from "./effective-views.ts";
+import { withoutUnsetSections } from "./empty-sections.ts";
 import { moveToFrontend } from "./frontend-move.ts";
 import { equal } from "./layer-delta-values.ts";
 import { mergeValue, mergedToPlain, occurrencesAt } from "./legacy-merge.ts";
@@ -202,9 +203,10 @@ export const lowerServiceViews = (
       .toReversed(),
   );
   for (const view of folded) {
-    const doc = mergedToPlain(view.merged);
+    const legacy = mergedToPlain(view.merged);
     const fallbackSourceId = view.sourceIds.at(-1);
-    if (!hasPlainObjectPrototype(doc) || fallbackSourceId === undefined) continue;
+    if (!hasPlainObjectPrototype(legacy) || fallbackSourceId === undefined) continue;
+    const doc = withoutUnsetSections(legacy);
     const provenance: DocumentLoweringContext = {
       fallbackSourceId,
       occurrenceAt: (relative) => occurrencesAt(view.merged, relative).at(-1),
@@ -271,6 +273,7 @@ export const lowerServiceViews = (
     );
     for (const [legacyName, entry] of authoredServices) {
       if (entry === false || entry === null || entry === undefined || missing.has(legacyName)) continue;
+      if (Array.isArray(entry) && entry.length === 0) continue;
       const serviceName = appserver.get(legacyName) ?? legacyName;
       if (serviceName !== legacyName && Object.hasOwn(authored, serviceName)) continue;
       const companion = companions.get(legacyName);

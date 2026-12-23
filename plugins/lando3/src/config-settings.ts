@@ -26,7 +26,10 @@ interface Lost {
 }
 type ConfigKeys = Readonly<Record<string, Setting | Lost>>;
 
-const isEmpty = (value: MergedLegacyValue): boolean => value.kind === "scalar" && value.value === null;
+const isEmpty = (value: MergedLegacyValue): boolean =>
+  (value.kind === "scalar" && value.value === null) ||
+  (value.kind === "sequence" && value.items.length === 0) ||
+  (value.kind === "mapping" && value.entries.size === 0);
 const locationsOf = (value: MergedLegacyValue) => occurrencesAt(value, []);
 
 const mappingOf = (
@@ -185,7 +188,7 @@ const settingsOf = (
       // Every other option refuses an empty value; Lando 3 read this one as unset.
       if (
         configOption(recipeId, key, options) === undefined ||
-        (key === "composer_version" && isEmpty(value))
+        (key === "composer_version" && value.kind === "scalar" && isEmpty(value))
       )
         visit(value, [key]);
       // A covered file converts no recipe, so with no option to hold it this is a setting on the service.

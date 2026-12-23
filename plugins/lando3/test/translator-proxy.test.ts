@@ -171,23 +171,18 @@ describe("proxy lowering", () => {
     ).toEqual([["proxy", "appserver", 0]]);
   });
 
-  test.each([
-    "null",
-    "42",
-    "[]",
-    "'maybe'",
-    "!load proxy.yml",
-    "{appserver: demo}",
-    "{appserver: !load routes.yml}",
-  ])("diagnoses malformed proxy input %s", async (input) => {
-    // Given / When
-    const result = await translate(input);
-    // Then
-    expect(result.merged.proxy).toBeUndefined();
-    expect(
-      result.diagnostics.filter(({ kind }) => kind === "unsupported").map(({ keyPath }) => keyPath),
-    ).toEqual([input.startsWith("{appserver") ? ["proxy", "appserver"] : ["proxy"]]);
-  });
+  test.each(["42", "'maybe'", "!load proxy.yml", "{appserver: demo}", "{appserver: !load routes.yml}"])(
+    "diagnoses malformed proxy input %s",
+    async (input) => {
+      // Given / When
+      const result = await translate(input);
+      // Then
+      expect(result.merged.proxy).toBeUndefined();
+      expect(
+        result.diagnostics.filter(({ kind }) => kind === "unsupported").map(({ keyPath }) => keyPath),
+      ).toEqual([input.startsWith("{appserver") ? ["proxy", "appserver"] : ["proxy"]]);
+    },
+  );
 
   test.each(["OFF", "'oFf'", "false", "ON", "'oN'", "true"])(
     "lowers router switch %s without addresses or mounts",

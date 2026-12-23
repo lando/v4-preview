@@ -1895,6 +1895,71 @@ test("a lower file can repeat what the recipe file says", async () => {
   expect(diagnostics).toEqual([]);
 });
 
+/** Convert the selected files of an app whose other files are the given Lando 4 fragments. */
+const convertSelected = async (
+  files: Readonly<Record<string, string>>,
+  selected: readonly string[],
+  established: Readonly<Record<string, unknown>> = {},
+) => {
+  const layerOf = (name: string) =>
+    name === ".lando.yml" ? "canonical" : name === ".lando.recipe.yml" ? "dist" : name.split(".")[2];
+  const translator = await loadBundledTranslator();
+  return Effect.runPromise(
+    translator
+      .translate(
+        Schema.decodeUnknownSync(ConfigTranslateInput)({
+          ...translateInput,
+          documents: Object.entries(files).map(([name, text]) => ({
+            ...document(name, name, text),
+            layerId: layerOf(name),
+          })),
+          mode: "single-layer",
+          selectedSourceIds: selected,
+          writableLayerIds: [...new Set(selected.map(layerOf))],
+          currentLowerV4Fragments: Object.entries(established).map(([name, fragment]) => ({
+            layerId: layerOf(name),
+            fragment,
+          })),
+        }),
+      )
+      .pipe(Effect.result),
+  );
+};
+
+const sections = [
+  "compose",
+  "config",
+  "env_file",
+  "events",
+  "excludes",
+  "keys",
+  "networks",
+  "plugins",
+  "proxy",
+  "services",
+  "tooling",
+  "volumes",
+];
+test.each(sections.flatMap((section) => ["null", "[]", "{}"].map((value) => [section, value] as const)))(
+  "an empty %s: %s says so at most once and converts",
+  async (section, value) => {
+    for (const recipe of ["", "recipe: lamp\n"]) {
+      const text = `name: app\n${recipe}${section}: ${value}\n`;
+      const { outputs, diagnostics } = Result.getOrThrow(
+        await convertSelected({ ".lando.yml": text }, [".lando.yml"]),
+      );
+      const about = diagnostics.filter(({ keyPath }) => keyPath[0] === section);
+      expect(about.length).toBeLessThanOrEqual(1);
+      if (value !== "{}") expect(about.map(({ kind }) => kind)).toEqual(["dropped"]);
+      expect(diagnostics.filter(({ kind }) => kind === "unsupported")).toEqual([]);
+      const { outputs: without } = Result.getOrThrow(
+        await convertSelected({ ".lando.yml": `name: app\n${recipe}` }, [".lando.yml"]),
+      );
+      expect(outputs).toEqual(without);
+    }
+  },
+);
+
 test("a lower file reports a Composer version Lando 4 can't run", async () => {
   const kinds = async (version: string) =>
     (await convertUnderlay(`config: {composer_version: ${version}}\n`)).diagnostics.map(

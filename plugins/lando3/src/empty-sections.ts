@@ -1,9 +1,9 @@
-import { isPlainRecord, landofileLayerRank } from "@lando/sdk/landofile";
+import { isLegacyTagged, isPlainRecord, landofileLayerRank } from "@lando/sdk/landofile";
 import type { ConfigTranslateDiagnostic } from "@lando/sdk/schema";
 import type { MergedLegacyValue } from "./contract.ts";
 import type { LegacyPrefixView } from "./effective-views.ts";
 import { occurrencesAt } from "./legacy-merge.ts";
-import { type V4Wire, mapping } from "./lowering-contract.ts";
+import { type V4Wire, hasPlainObjectPrototype, mapping } from "./lowering-contract.ts";
 import type { EstablishedLayer } from "./recipe-lowering.ts";
 import { spanOf } from "./service-diagnostics.ts";
 import type { LoweredServicePrefix } from "./service-lowering.ts";
@@ -12,12 +12,52 @@ import { formatPath } from "./source.ts";
 const child = (value: MergedLegacyValue | undefined, key: string): MergedLegacyValue | undefined =>
   value?.kind === "mapping" ? value.entries.get(key) : undefined;
 
+const SECTIONS = [
+  "compose",
+  "config",
+  "env_file",
+  "events",
+  "excludes",
+  "networks",
+  "proxy",
+  "services",
+  "tooling",
+  "volumes",
+];
+/** Sections whose entries say nothing when empty. An empty task or service can have a meaning. */
+const LISTS: readonly string[] = ["events", "proxy"];
+
+const isUnset = (value: unknown): boolean =>
+  value === null ||
+  (Array.isArray(value) && value.length === 0) ||
+  (hasPlainObjectPrototype(value) && Object.keys(value).length === 0);
+
+/** The document without its empty sections, which are reported here and have nothing to lower. */
+export const withoutUnsetSections = (doc: Readonly<Record<string, unknown>>): Record<string, unknown> =>
+  Object.fromEntries(
+    Object.entries(doc).flatMap(([key, value]) => {
+      if (!SECTIONS.includes(key)) return [[key, value]];
+      if (isUnset(value)) return [];
+      return LISTS.includes(key) && hasPlainObjectPrototype(value) && !isLegacyTagged(value)
+        ? [[key, Object.fromEntries(Object.entries(value).filter(([, entry]) => !isUnset(entry)))]]
+        : [[key, value]];
+    }),
+  );
+
 const isEmpty = (value: MergedLegacyValue | undefined, [section, name]: readonly string[]): boolean => {
   switch (value?.kind) {
     case "scalar":
-      return value.value === null || section === "config" || (name !== undefined && value.value === false);
+      return (
+        value.value === null ||
+        section === "config" ||
+        (section === "services" && name !== undefined && value.value === false)
+      );
     case "sequence":
-      return value.items.length === 0 || section === "config";
+      // Lando 3 joined lists, so an empty list of steps or routes changed nothing.
+      return (
+        (value.items.length === 0 && !(name !== undefined && LISTS.includes(section ?? ""))) ||
+        section === "config"
+      );
     default:
       return false;
   }
@@ -28,7 +68,7 @@ const sets = ({ variants, ...own }: V4Wire, [section = "", name]: readonly strin
   section === "config"
     ? own.recipe !== undefined
     : [
-        own,
+        { ...own, compose: own.includes, env_file: mapping(own.serviceDefaults).env_file },
         ...(Array.isArray(variants)
           ? variants.filter(isPlainRecord).map(({ config }) => mapping(config))
           : []),
@@ -53,7 +93,11 @@ export const emptySectionDiagnostics = (
     const names = authored.find(({ targetLayer }) => targetLayer === view.targetLayer)?.legacyNames ?? [];
     const renamed = new Map([...names].map(([name, [legacy]]) => [legacy, name]));
     const paths: readonly (readonly string[])[] = [
-      ...["config", "services", "tooling", "proxy", "events"].map((section) => [section]),
+      ...SECTIONS.map((section) => [section]),
+      ...LISTS.flatMap((section) => {
+        const entries = child(view.merged, section);
+        return entries?.kind === "mapping" ? [...entries.entries.keys()].map((name) => [section, name]) : [];
+      }),
       ...(services?.kind === "mapping"
         ? [...services.entries.keys()].flatMap((name) => [
             ["services", name],

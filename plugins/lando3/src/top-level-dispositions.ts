@@ -143,7 +143,9 @@ export const orphanConfigDiagnostic = (
   merged: MergedLegacyValue | undefined,
   fallback: ConfigTranslateSourceId,
 ): ReadonlyArray<ConfigTranslateDiagnostic> => {
-  if (merged?.kind !== "mapping" || !merged.entries.has("config")) return [];
+  const config = merged?.kind === "mapping" ? merged.entries.get("config") : undefined;
+  // Without settings there is nothing to apply, and the empty section has its own report.
+  if (config?.kind !== "tagged" && (config?.kind !== "mapping" || config.entries.size === 0)) return [];
   const occurrence = occurrencesAt(merged, ["config"]).at(-1);
   return [
     {
