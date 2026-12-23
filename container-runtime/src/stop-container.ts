@@ -186,9 +186,10 @@ export const stopContainer = Effect.fn("ContainerShutdown.stop")(function* (
   if (request === undefined) return yield* Effect.fail(missingApi(options.ctx, "bringDown.stop"));
   // Effective grace comes from the container itself, not the plan: a changed stop_grace_period
   // only applies once the container is replaced. Callers that already inspected pass it in.
-  // Inspections stay in the caller's interruptibility: observeShutdown bounds itself with a
-  // timeout, and wrapping it in Effect.interruptible would kill it instantly when this runs
-  // in interruption cleanup (a completion job stopping after cancellation), before the stop
+  // Inspections stay in the caller's interruptibility: observeShutdown bounds itself with
+  // timeoutOrElse, whose internal race fires even in uninterruptible cleanup (covered by
+  // the hung-inspect cleanup test), while wrapping it in Effect.interruptible would kill
+  // it instantly there (a completion job stopping after cancellation), before the stop
   // request is ever sent.
   let grace = identity.stopGrace;
   if (grace === undefined) {

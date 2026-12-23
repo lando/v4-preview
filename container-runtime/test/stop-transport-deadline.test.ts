@@ -333,3 +333,44 @@ test("stop in interruption cleanup still inspects and sends the stop request", a
     "GET /containers/owned/json",
   ]);
 });
+
+test("hung inspect in interruption cleanup still times out and the stop is sent", async () => {
+  // observeShutdown bounds itself with timeoutOrElse, whose internal race
+  // fires even in uninterruptible cleanup; no interruptible wrapper needed.
+  const calls: string[] = [];
+  const result = await Effect.runPromise(
+    Effect.gen(function* () {
+      const started = yield* Deferred.make<void>();
+      const child = yield* Effect.forkChild(
+        Deferred.succeed(started, undefined).pipe(
+          Effect.andThen(Effect.never),
+          Effect.onInterrupt(() =>
+            stopContainer(identity, {
+              ctx,
+              api: {
+                request: (input: EngineHttpRequest) => {
+                  calls.push(`${input.method} ${input.path}`);
+                  return input.method === "POST"
+                    ? Effect.succeed({ status: 204, body: "" })
+                    : Effect.never;
+                },
+              },
+            }).pipe(Effect.catchCause(() => Effect.void)),
+          ),
+        ),
+      );
+      yield* Deferred.await(started);
+      const interrupting = yield* Effect.forkChild(Fiber.interrupt(child));
+      // Pre-stop inspect bound, then post-stop inspect bound.
+      yield* TestClock.adjust("5 seconds");
+      yield* TestClock.adjust("5 seconds");
+      yield* Fiber.join(interrupting);
+      return calls;
+    }).pipe(Effect.provide(TestClock.layer())),
+  );
+  expect(result).toEqual([
+    "GET /containers/owned/json",
+    "POST /containers/owned/stop",
+    "GET /containers/owned/json",
+  ]);
+});
