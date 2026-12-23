@@ -41,15 +41,15 @@ const layeredComposerOff = disabledComposerEvent(
 );
 
 const convertDatabasePort =
-  (style: "live" | "static"): GuideCase["run"] =>
+  (style: "init" | "converted"): GuideCase["run"] =>
   (context) =>
     Effect.gen(function* () {
-      if (style === "static")
+      if (style === "converted")
         yield* Effect.promise(() =>
-          Bun.write(join(context.testDir, ".lando.yml"), "name: static-port\nrecipe: drupal\n"),
+          Bun.write(join(context.testDir, ".lando.yml"), "name: converted-port\nrecipe: drupal\n"),
         );
       const base = yield* context.runCli(
-        style === "live" ? "lando init . --recipe drupal --name=live-port --yes" : `${preview} --write`,
+        style === "init" ? "lando init . --recipe drupal --name=live-port --yes" : `${preview} --write`,
       );
       expect(base.exitCode, base.stdout + base.stderr).toBe(0);
       const local = Bun.file(join(context.testDir, ".lando.local.yml"));
@@ -109,14 +109,14 @@ export const cases: readonly GuideCase[] = [
     reason: "A live recipe database option supplies a catalog port without pinning the type.",
     tags: ["translate"],
     layer: "scenario",
-    run: (context) => convertDatabasePort("live")(context),
+    run: (context) => convertDatabasePort("init")(context),
   },
   {
-    id: "convert-static-recipe-portforward",
-    reason: "A static recipe's database type expression still supplies its catalog port.",
+    id: "convert-converted-recipe-portforward",
+    reason: "A converted recipe's database type expression supplies its catalog port.",
     tags: ["translate"],
     layer: "scenario",
-    run: (context) => convertDatabasePort("static")(context),
+    run: (context) => convertDatabasePort("converted")(context),
   },
   {
     id: "refuse-live-recipe-switch",
@@ -140,27 +140,28 @@ export const cases: readonly GuideCase[] = [
       }),
   },
   {
-    id: "lint-static-recipe-switch",
-    reason: "Reset recipe options in the converted local layer do not produce obsolete lint warnings.",
+    id: "refuse-converted-recipe-switch",
+    reason: "A local conversion cannot replace the recipe of a converted Lando 3 app.",
     tags: ["translate"],
     layer: "scenario",
     run: (context) =>
       Effect.gen(function* () {
-        yield* Effect.promise(() =>
-          Bun.write(join(context.testDir, ".lando.yml"), "name: old-lamp\nrecipe: lamp\n"),
-        );
+        const canonical = Bun.file(join(context.testDir, ".lando.yml"));
+        yield* Effect.promise(() => Bun.write(canonical, "name: old-lamp\nrecipe: lamp\n"));
         const base = yield* context.runCli(`${preview} --write`);
         expect(base.exitCode, base.stdout).toBe(0);
-        yield* Effect.promise(() => Bun.write(join(context.testDir, ".lando.local.yml"), "recipe: lemp\n"));
+        const converted = yield* Effect.promise(() => canonical.text());
+        const local = Bun.file(join(context.testDir, ".lando.local.yml"));
+        yield* Effect.promise(() => Bun.write(local, "recipe: lemp\n"));
         const switched = yield* context.runCli(writeLocal);
-        expect(switched.exitCode, switched.stdout).toBe(0);
-        const lint = yield* context.runCli("lando app:config:lint --format=json");
-        expect(lint.exitCode, lint.stdout).toBe(0);
-        expect(
-          JSON.parse(lint.stdout).result.violations.filter(
-            ({ rule }: { readonly rule: string }) => rule === "landofile.recipe-option",
-          ),
-        ).toEqual([]);
+        expect(switched.exitCode).toBe(1);
+        expect(JSON.parse(switched.stdout).error).toMatchObject({
+          _tag: "ConfigTranslateError",
+          message: expect.stringMatching(/^\.lando\.local\.yml:1: .*from the lamp recipe to lemp\./),
+          remediation: expect.stringContaining("lando init --recipe lemp"),
+        });
+        expect(yield* Effect.promise(() => local.text())).toBe("recipe: lemp\n");
+        expect(yield* Effect.promise(() => canonical.text())).toBe(converted);
       }),
   },
   {
