@@ -44,6 +44,27 @@ test.each([
   });
 });
 
+test("accepts optional selector clauses a plugin leaves undefined", async () => {
+  const id = "test.app-feature";
+  const loaded = await withRegistry(
+    (root) =>
+      writeRegistry(join(root, "plugins"), [
+        {
+          name: "@example/app-features",
+          contributes: { appFeatures: [id] },
+          body: `export const appFeatures = new Map([["${id}", {
+        id: "${id}", priority: 10, apply: () => Effect.void,
+        activatedBy: { services: { type: "php", hasFeature: undefined } },
+        selectors: { names: ["web"], framework: undefined },
+        mutates: { names: ["web"], fromConfig: undefined },
+      }]]);`,
+        },
+      ]),
+    PluginRegistry.use((registry) => registry.loadAppFeature(id)),
+  );
+  expect(loaded.definition.id).toBe(id);
+});
+
 const runWithPluginRegistry = <A, E>(
   effect: Effect.Effect<A, E, PluginRegistry>,
   modules: ReadonlyArray<LandoPluginModule> = [],
