@@ -25,11 +25,6 @@ import {
   scanOrphanedDataRoots,
 } from "./orphaned-data-roots.ts";
 import {
-  PrivateCopyOutcome as PrivateCopyOutcomeSchema,
-  PrivateCopyScan as PrivateCopyScanSchema,
-  scanPrivateCopies,
-} from "./private-copy-gc.ts";
-import {
   ReclaimableStorageScan,
   RuntimeStorageOutcome as RuntimeStorageOutcomeSchema,
   RuntimeStorageRow as RuntimeStorageRowSchema,
@@ -64,10 +59,6 @@ export const AppsGcReport = Schema.Struct({
   runtimeStorage: Schema.Array(RuntimeStorageRowSchema),
   runtimeStorageScans: Schema.Array(ReclaimableStorageScan),
   runtimeStorageOutcomes: Schema.Array(RuntimeStorageOutcomeSchema),
-  privateCopies: Schema.optionalKey(PrivateCopyScanSchema).annotate({
-    description: "Unreferenced private file copies a general prune would remove.",
-  }),
-  privateCopyOutcome: Schema.optionalKey(PrivateCopyOutcomeSchema),
   unmatchedApprovals: Schema.Array(Schema.String),
   unreadableRecords: Schema.Array(UnreadableRootRecord).annotate({
     description: "Worker-state or data-identity records the sweep could not read or attribute.",
@@ -122,9 +113,6 @@ export const prepareAppsGc = Effect.fn("AppOperation.prepareAppsGc")(function* (
   const scan = launched.some(Boolean) ? yield* scanRoots : reported;
   const orphanScan = yield* scanOrphanedDataRoots(scan.scans);
   const runtimeStorageScan = yield* scanReclaimableRuntimeStorage(scan.scans);
-  // Copies are shared across providers, so a provider-scoped run neither reports nor sweeps them.
-  const privateCopies =
-    options.providerId === undefined ? yield* scanPrivateCopies(scan.snapshots) : undefined;
   const report: AppsGcReport = {
     candidates: scan.candidates,
     scans: scan.scans,
@@ -138,7 +126,6 @@ export const prepareAppsGc = Effect.fn("AppOperation.prepareAppsGc")(function* (
     runtimeStorage: runtimeStorageScan.rows,
     runtimeStorageScans: runtimeStorageScan.scans,
     runtimeStorageOutcomes: [],
-    ...(privateCopies === undefined ? {} : { privateCopies: privateCopies.scan }),
     unmatchedApprovals: [],
     unreadableRecords: scan.unreadableRecords,
     unattributableRecords: scan.unattributableRecords,
@@ -147,11 +134,7 @@ export const prepareAppsGc = Effect.fn("AppOperation.prepareAppsGc")(function* (
   return {
     report,
     prune: withBuiltImageCleanupBatch(
-      pruneAppsGc(
-        { report, identities: scan.identities, observed: observedScans, pruneCopies: privateCopies?.prune },
-        options,
-        intent,
-      ),
+      pruneAppsGc({ report, identities: scan.identities, observed: observedScans }, options, intent),
     ).pipe(Effect.map(({ result, builtImages }) => ({ ...result, builtImages }))),
   };
 });
@@ -164,12 +147,11 @@ const pruneAppsGc = Effect.fn("AppOperation.pruneAppsGc")(function* (
     readonly report: AppsGcReport;
     readonly identities: ReadonlyMap<string, string>;
     readonly observed: ReadonlyArray<ObservedProviderScan>;
-    readonly pruneCopies: Effect.Success<ReturnType<typeof scanPrivateCopies>>["prune"] | undefined;
   },
   options: DestroyAppOptions,
   intent: AppsGcIntent,
 ) {
-  const { report: confirmed, identities, observed, pruneCopies } = confirmation;
+  const { report: confirmed, identities, observed } = confirmation;
   const roots: (typeof RootOutcome.Type)[] = [];
   const orphans: OrphanOutcome[] = [];
   const fs = yield* FileSystem;
@@ -466,8 +448,6 @@ const pruneAppsGc = Effect.fn("AppOperation.pruneAppsGc")(function* (
     });
   }
   const runtimeOutcomes = yield* reclaimPreparedRuntimeStorage(runtimePreparation);
-  const privateCopyResult =
-    pruneMissingRoots && pruneCopies !== undefined ? yield* pruneCopies(finalScan.snapshots) : undefined;
   return {
     ...confirmed,
     prune: true,
@@ -480,12 +460,6 @@ const pruneAppsGc = Effect.fn("AppOperation.pruneAppsGc")(function* (
       (row) => row.approval === undefined || !approvedTokens.has(row.approval),
     ),
     runtimeStorageOutcomes: runtimeOutcomes,
-    ...(privateCopyResult === undefined
-      ? {}
-      : {
-          privateCopies: privateCopyResult.scan,
-          privateCopyOutcome: privateCopyResult.outcome,
-        }),
     unmatchedApprovals: [...unmatched],
     unreadableRecords: [
       ...new Map(

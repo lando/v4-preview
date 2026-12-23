@@ -1,13 +1,16 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync } from "node:fs";
-import { chmod, mkdir, mkdtemp, readdir, rm, stat, utimes, writeFile } from "node:fs/promises";
+import { chmod, mkdtemp, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
-import { PortablePath } from "@lando/sdk/schema";
-import { makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
-import { Effect, Result } from "effect";
-import { type PrivateCopyFs, nodePrivateCopyFs, publishPrivateCopy } from "../src/private-copy-store.ts";
-import { preparePrivateFileMounts } from "../src/private-file-mounts.ts";
+import { privateMountServiceSegment, privateMountsEphemeralDir, privateMountsServiceDir } from "@lando/paths";
+import { appIdentityKey } from "@lando/sdk/schema";
+import {
+  type PrivateCopyFs,
+  nodePrivateCopyFs,
+  pruneServicePrivateCopies,
+  publishPrivateCopy,
+} from "../src/private-copy-store.ts";
 
 const wanted = { contents: new TextEncoder().encode("memory_limit = 1G\n"), mode: 0o444 };
 const TEXT = "memory_limit = 1G\n";
@@ -27,8 +30,10 @@ const barrier = (parties: number) => {
 
 const fixture = async () => {
   const root = await mkdtemp(join(tmpdir(), "lando-private-copy-"));
+  const dir = join(root, "service-dir");
   return {
     root,
+    dir,
     async [Symbol.asyncDispose]() {
       await rm(root, { recursive: true, force: true });
     },
@@ -56,36 +61,9 @@ const chmodIgnoringFs = (overrides: Partial<PrivateCopyFs> = {}): PrivateCopyFs 
 });
 
 describe("private copy publication", () => {
-  test("preparing private mounts refuses an unsafe sweep lock; a plan without them needs no lock", async () => {
-    await using f = await fixture();
-    await mkdir(join(f.root, "file-mode-mounts.lck"));
-    const ctx = { providerId: "lando", remediation: "Retry.", env: {} };
-    const service = makeServicePlanFixture({
-      mounts: [
-        {
-          type: "inline",
-          target: PortablePath.make("/etc/app.conf"),
-          content: TEXT,
-          mode: 0o444,
-          readOnly: true,
-        },
-      ],
-    });
-    const plan = makeExecutableAppPlanFixture({ services: { [service.name]: service } });
-    const failure = await Effect.runPromise(Effect.result(preparePrivateFileMounts(plan, ctx, f.root)));
-    expect(Result.isFailure(failure)).toBe(true);
-    if (Result.isFailure(failure)) {
-      expect(failure.failure._tag).toBe("ServiceStartError");
-      expect(failure.failure.remediation).not.toBe("");
-    }
-    expect(await readdir(f.root)).toEqual(["file-mode-mounts.lck"]);
-    const plain = { ...plan, services: { [service.name]: { ...service, mounts: [] } } };
-    expect(await Effect.runPromise(preparePrivateFileMounts(plain, ctx, f.root))).toBe(plain);
-  });
   test("repairs a damaged copy by renaming a file over it, never removing its path", async () => {
-    // Given
     await using f = await fixture();
-    const { source } = await publishPrivateCopy(f.root, wanted);
+    const { source } = await publishPrivateCopy(f.dir, wanted);
     const directoryInode = (await stat(dirname(source))).ino;
     await damage(source);
     const missingAt: string[] = [];
@@ -100,16 +78,14 @@ describe("private copy publication", () => {
     const fs: PrivateCopyFs = {
       stat: checked("stat", nodePrivateCopyFs.stat),
       readFile: checked("readFile", nodePrivateCopyFs.readFile),
+      readdir: checked("readdir", nodePrivateCopyFs.readdir),
       writeSynced: checked("writeSynced", nodePrivateCopyFs.writeSynced),
       mkdir: checked("mkdir", nodePrivateCopyFs.mkdir),
       chmod: checked("chmod", nodePrivateCopyFs.chmod),
       rename: checked("rename", nodePrivateCopyFs.rename),
       rm: checked("rm", nodePrivateCopyFs.rm),
-      utimes: checked("utimes", nodePrivateCopyFs.utimes),
     };
-    // When
-    const repaired = await publishPrivateCopy(f.root, wanted, fs);
-    // Then
+    const repaired = await publishPrivateCopy(f.dir, wanted, fs);
     expect(repaired.source).toBe(source);
     expect(missingAt).toEqual([]);
     expect(await Bun.file(source).text()).toBe(TEXT);
@@ -119,9 +95,8 @@ describe("private copy publication", () => {
   });
 
   test("two repairers that both see a damaged copy converge on the right bytes", async () => {
-    // Given
     await using f = await fixture();
-    const { source } = await publishPrivateCopy(f.root, wanted);
+    const { source } = await publishPrivateCopy(f.dir, wanted);
     await damage(source);
     const bothInspected = barrier(2);
     const fs: PrivateCopyFs = {
@@ -132,20 +107,17 @@ describe("private copy publication", () => {
         return bytes;
       },
     };
-    // When
     const results = await Promise.all([
-      publishPrivateCopy(f.root, wanted, fs),
-      publishPrivateCopy(f.root, wanted, fs),
+      publishPrivateCopy(f.dir, wanted, fs),
+      publishPrivateCopy(f.dir, wanted, fs),
     ]);
-    // Then
     expect(results.map((result) => result.source)).toEqual([source, source]);
     expect(await Bun.file(source).text()).toBe(TEXT);
     expect((await stat(source)).mode & 0o7777).toBe(0o444);
     expect(await hidden(source)).toEqual([]);
   });
 
-  test("two first publications race safely and the loser adopts the winner's copy", async () => {
-    // Given: both see no published copy before either renames its staged directory.
+  test("two first publications race safely and converge on one copy without leftovers", async () => {
     await using f = await fixture();
     const bothStaged = barrier(2);
     const fs: PrivateCopyFs = {
@@ -155,21 +127,16 @@ describe("private copy publication", () => {
         await nodePrivateCopyFs.rename(from, to);
       },
     };
-    // When
     const [first, second] = await Promise.all([
-      publishPrivateCopy(f.root, wanted, fs),
-      publishPrivateCopy(f.root, wanted, fs),
+      publishPrivateCopy(f.dir, wanted, fs),
+      publishPrivateCopy(f.dir, wanted, fs),
     ]);
-    // Then
     expect(second.source).toBe(first.source);
     expect(await Bun.file(first.source).text()).toBe(TEXT);
-    expect((await readdir(join(f.root, "file-mode-mounts"))).filter((name) => name.startsWith("."))).toEqual(
-      [],
-    );
+    expect(await hidden(first.source)).toEqual([]);
   });
 
   test("accepts a copy whose mode the host cannot represent instead of repairing it on every start", async () => {
-    // Given
     await using f = await fixture();
     let renames = 0;
     const fs = chmodIgnoringFs({
@@ -178,66 +145,39 @@ describe("private copy publication", () => {
         await nodePrivateCopyFs.rename(from, to);
       },
     });
-    const { source } = await publishPrivateCopy(f.root, wanted, fs);
+    const { source } = await publishPrivateCopy(f.dir, wanted, fs);
     renames = 0;
-    // When
-    await publishPrivateCopy(f.root, wanted, fs);
-    await publishPrivateCopy(f.root, wanted, fs);
-    // Then
+    await publishPrivateCopy(f.dir, wanted, fs);
+    await publishPrivateCopy(f.dir, wanted, fs);
     expect(renames).toBe(0);
     expect(await Bun.file(source).text()).toBe(TEXT);
     expect(await hidden(source)).toEqual([]);
   });
 
   test("still repairs wrong bytes on a host that cannot represent the mode", async () => {
-    // Given
     await using f = await fixture();
     const fs = chmodIgnoringFs();
-    const { source } = await publishPrivateCopy(f.root, wanted, fs);
+    const { source } = await publishPrivateCopy(f.dir, wanted, fs);
     await damage(source);
-    // When
-    await publishPrivateCopy(f.root, wanted, fs);
-    // Then
+    await publishPrivateCopy(f.dir, wanted, fs);
     expect(await Bun.file(source).text()).toBe(TEXT);
   });
 
   test("a staging cleanup failure never fails an otherwise successful publication", async () => {
-    // Given
     await using f = await fixture();
     const fs = chmodIgnoringFs({
       rm: async () => {
         throw Object.assign(new Error("busy"), { code: "EBUSY" });
       },
     });
-    await publishPrivateCopy(f.root, wanted, fs);
-    // When
-    const result = await publishPrivateCopy(f.root, wanted, fs);
-    // Then
+    await publishPrivateCopy(f.dir, wanted, fs);
+    const result = await publishPrivateCopy(f.dir, wanted, fs);
     expect(await Bun.file(result.source).text()).toBe(TEXT);
   });
 
-  test("republishing stamps the copy directory so a sweep can tell it was just claimed", async () => {
-    await using f = await fixture();
-    const { source } = await publishPrivateCopy(f.root, wanted);
-    const directory = dirname(source);
-    const old = new Date(Date.now() - 86_400_000);
-    await utimes(directory, old, old);
-    await publishPrivateCopy(f.root, wanted);
-    expect((await stat(directory)).mtimeMs).toBeGreaterThan(Date.now() - 60_000);
-    const fs: PrivateCopyFs = {
-      ...nodePrivateCopyFs,
-      utimes: async () => {
-        throw Object.assign(new Error("no stamp"), { code: "EPERM" });
-      },
-    };
-    await expect(publishPrivateCopy(f.root, wanted, fs)).rejects.toMatchObject({ code: "EPERM" });
-    expect(await Bun.file(source).text()).toBe(TEXT);
-  });
-
   test("a failed repair reports its own error, not the cleanup's, and leaves the path in place", async () => {
-    // Given
     await using f = await fixture();
-    const { source } = await publishPrivateCopy(f.root, wanted);
+    const { source } = await publishPrivateCopy(f.dir, wanted);
     await damage(source);
     const fs: PrivateCopyFs = {
       ...nodePrivateCopyFs,
@@ -248,15 +188,63 @@ describe("private copy publication", () => {
         throw Object.assign(new Error("busy"), { code: "EBUSY" });
       },
     };
-    // When
-    const outcome = await publishPrivateCopy(f.root, wanted, fs).then(
+    const outcome = await publishPrivateCopy(f.dir, wanted, fs).then(
       () => undefined,
       (cause: unknown) => cause,
     );
-    // Then
     expect(outcome).toMatchObject({ code: "EIO" });
     expect(String(outcome)).not.toContain(basename(source));
     expect(JSON.stringify(outcome)).not.toContain(basename(source));
     expect(existsSync(source)).toBe(true);
+  });
+
+  test("prunes superseded copies and stale staging entries while keeping active keys, best effort", async () => {
+    await using f = await fixture();
+    const first = await publishPrivateCopy(f.dir, wanted);
+    const second = await publishPrivateCopy(f.dir, {
+      contents: new TextEncoder().encode("memory_limit = 2G\n"),
+      mode: 0o444,
+    });
+    await writeFile(join(f.dir, ".stale.12345678"), "partial");
+    await pruneServicePrivateCopies(f.dir, new Set([second.key]));
+    expect(await readdir(f.dir)).toEqual([second.key]);
+    expect(existsSync(first.source)).toBe(false);
+    expect(existsSync(second.source)).toBe(true);
+    // Pruning failure never throws.
+    await expect(
+      pruneServicePrivateCopies(f.dir, new Set(), {
+        readdir: async () => {
+          throw Object.assign(new Error("denied"), { code: "EACCES" });
+        },
+        chmod: nodePrivateCopyFs.chmod,
+        rm: nodePrivateCopyFs.rm,
+      }),
+    ).resolves.toBeUndefined();
+  });
+
+  test("layout separates case-variant services and bounds paths within Windows MAX_PATH", () => {
+    const ownerKey = appIdentityKey("owner", "C:\\Users\\developer\\projects\\very-long-app-name");
+    const lower = privateMountServiceSegment("web");
+    const upper = privateMountServiceSegment("WEB");
+    expect(lower.toLowerCase()).not.toBe(upper.toLowerCase());
+    expect(privateMountServiceSegment("aux")).not.toBe("aux");
+    const winDataRoot = "C:\\Users\\Administrator\\AppData\\Roaming\\lando";
+    const serviceDir = privateMountsServiceDir(
+      winDataRoot,
+      ownerKey,
+      "podman",
+      "very-long-service-name-that-keeps-going-beyond-limit",
+      "win32",
+    );
+    const maxStagingPath = `${serviceDir}\\.${"a".repeat(32)}-444.12345678`;
+    expect(maxStagingPath.length).toBeLessThan(260);
+    const ephemeralDir = privateMountsEphemeralDir(
+      winDataRoot,
+      ownerKey,
+      "podman",
+      "0123456789abcdef",
+      "win32",
+    );
+    expect(`${ephemeralDir}\\${"a".repeat(32)}-444`.length).toBeLessThan(260);
   });
 });

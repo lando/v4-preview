@@ -1,7 +1,16 @@
 import { expect, test } from "bun:test";
+import { existsSync } from "node:fs";
 import { access, lstat, mkdir, realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { AbsolutePath, AppId, AppPlan, ServiceName, appIdentityKey } from "@lando/sdk/schema";
+import { makeLandoPaths, privateMountsOwnerDir, privateMountsServiceDir } from "@lando/paths";
+import {
+  AbsolutePath,
+  AppId,
+  AppPlan,
+  ServiceName,
+  appIdentityKey,
+  planAppIdentity,
+} from "@lando/sdk/schema";
 import { ScratchAppService, StateStore } from "@lando/sdk/services";
 import { makeStateStore } from "@lando/state-store/service";
 import { Effect, Schema } from "effect";
@@ -308,6 +317,28 @@ test("explicit scratch destroy carries a historical cached plan without retired 
       expect(f.events.find((event) => event._tag === _tag)).toMatchObject({ plan: f.plan });
       expect(f.events.find((event) => event._tag === _tag)).not.toHaveProperty("plan.networks");
     }
+  });
+});
+
+test("explicit scratch destroy and scratch gc remove the scratch app's private mounts", async () => {
+  await withDestroyFixture({}, async (f) => {
+    const userDataRoot = makeLandoPaths().roots.userDataRoot;
+    const ownerKey = planAppIdentity(f.plan).ownerKey;
+    const copy = join(privateMountsServiceDir(userDataRoot, ownerKey, "lando", "web"), "copy-a");
+    await Bun.write(copy, "scratch-secret");
+    await runDestroy(f);
+    expect(existsSync(privateMountsOwnerDir(userDataRoot, ownerKey))).toBe(false);
+  });
+
+  await withDestroyFixture({ ownerPid: 999_999 }, async (f) => {
+    const userDataRoot = makeLandoPaths().roots.userDataRoot;
+    const ownerKey = planAppIdentity(f.plan).ownerKey;
+    const copy = join(privateMountsServiceDir(userDataRoot, ownerKey, "lando", "web"), "copy-b");
+    await Bun.write(copy, "gc-scratch-secret");
+    await Effect.runPromise(
+      Effect.flatMap(ScratchAppService, (s) => s.gc({ prune: true })).pipe(Effect.provide(f.layer)),
+    );
+    expect(existsSync(privateMountsOwnerDir(userDataRoot, ownerKey))).toBe(false);
   });
 });
 

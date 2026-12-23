@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { makeLandoPaths } from "@lando/paths";
+import { makeLandoPaths, privateMountsServiceDir } from "@lando/paths";
 import { AbsolutePath, ProviderId, ServiceName, appIdentityKey } from "@lando/sdk/schema";
 import { GlobalAppService, StateStore } from "@lando/sdk/services";
 import { Effect } from "effect";
@@ -31,12 +31,13 @@ for (const evidence of ["applied", "absent"] as const) {
             platform: "linux",
           }).certsDir;
           const appRoot = AbsolutePath.make(join(root, "global"));
-          const { certPath } = serviceCertificatePaths(
-            certsDir,
-            appIdentityKey("owner", appRoot),
-            "ssh-agent",
-          );
+          const ownerKey = appIdentityKey("owner", appRoot);
+          const { certPath } = serviceCertificatePaths(certsDir, ownerKey, "ssh-agent");
           await Bun.write(certPath, "certificate\n");
+          const landoCopy = join(privateMountsServiceDir(root, ownerKey, "lando", "ssh-agent"), "copy-a");
+          const dockerCopy = join(privateMountsServiceDir(root, ownerKey, "docker", "ssh-agent"), "copy-b");
+          await Bun.write(landoCopy, "lando-private");
+          await Bun.write(dockerCopy, "docker-private");
           const harness = await globalTeardownHarness(
             root,
             evidence === "applied" ? { plan: globalPlanAt(appRoot) } : {},
@@ -81,6 +82,8 @@ for (const evidence of ["applied", "absent"] as const) {
             expect(harness.calls).not.toContain("ensureReady");
           }
           expect(await Bun.file(certPath).exists()).toBe(scoped);
+          expect(await Bun.file(landoCopy).exists()).toBe(false);
+          expect(await Bun.file(dockerCopy).exists()).toBe(scoped);
           const remaining = await Effect.runPromise(readArtifacts.pipe(Effect.provide(harness.layer)));
           expect(
             remaining

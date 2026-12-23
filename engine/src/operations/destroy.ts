@@ -15,6 +15,7 @@ import {
   type FilePermissionError,
   type LandofileLoadExpressionError,
 } from "@lando/sdk/errors";
+import { appIdentityKey } from "@lando/sdk/schema";
 import {
   type AppPlanner,
   type DataMover,
@@ -28,6 +29,7 @@ import {
 import type { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect } from "effect";
 import { type ResolvedAppTarget, resolveDesiredAppTarget } from "../landofile/app-resolution.ts";
+import { retireAppRecords } from "../lifecycle/app-records.ts";
 import { TeardownProvider, resolveAppPlacement } from "../providers/app-placement.ts";
 import { BuildOwner } from "../services/build-owner.ts";
 import { removeAppBuildOutput } from "../services/build-transcript-cleanup.ts";
@@ -183,6 +185,10 @@ export const destroyApp = Effect.fn("AppOperation.destroy")(
               desired: Effect.succeed(undefined),
               leftoversOnly: true,
             });
+          yield* retireAppRecords(appIdentityKey("owner", resolution.root), {
+            kind: "provider",
+            providerId: scopedProvider,
+          });
           const builtImages = yield* removeAppBuildOutput(
             BuildOwner.root(resolution.root),
             String(scopedProvider),

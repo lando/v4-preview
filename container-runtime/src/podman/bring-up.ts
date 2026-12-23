@@ -65,6 +65,7 @@ import {
   Option,
   Result,
   Schema,
+  type Scope,
   Stream,
 } from "effect";
 import { readContainerSecrets } from "../app-environment.ts";
@@ -127,7 +128,7 @@ import {
   fingerprintPlannedPublishPorts,
   serviceContainerName,
 } from "../plan.ts";
-import { preparePrivateFileMounts } from "../private-file-mounts.ts";
+import { prepareEphemeralPrivateFileMounts, preparePrivateFileMounts } from "../private-file-mounts.ts";
 import { classifyPublishRefusal } from "../publish-refusal.ts";
 import {
   StartFailureLogRedactor,
@@ -373,6 +374,8 @@ interface BringUpDeps {
   readonly remediation: string;
   readonly creationEnvironments: Map<string, Readonly<Record<string, string>>>;
   readonly changes: Map<string, ServiceContainerChange>;
+  /** Host bind sources of the container each service had before this apply. */
+  readonly predecessorBinds: Map<string, readonly string[]>;
   readonly networkIds: Map<string, string>;
   /** The exited or dead incarnation behind a direct start failure, so its log capture can bound to that run. */
   readonly startExits: Map<string, DependencyExit>;
@@ -1303,6 +1306,8 @@ const startService = Effect.fnUntraced(function* (
         },
       )
     : undefined;
+  if (inspected.bindSources !== undefined)
+    deps.predecessorBinds.set(String(service.name), Object.values(inspected.bindSources));
   const needsDataRootLabel = missingDataRootLabel(plan, inspected);
   const published = service.endpoints.flatMap((endpoint) =>
     endpoint.kind === "published" ? [endpoint] : [],
@@ -1933,7 +1938,11 @@ export const bringUp = Effect.fn("RuntimeProvider.bringUp")(function* (
   if (api?.request === undefined) {
     return yield* Effect.fail(missingApi(options.ctx, "bringUp"));
   }
-  const prepared = yield* preparePrivateFileMounts(logicalPlan, options.ctx, options.userDataRoot);
+  const { plan: prepared, pruneUnused } = yield* preparePrivateFileMounts(
+    logicalPlan,
+    options.ctx,
+    options.userDataRoot,
+  );
   const plan = yield* prepareContainerHelperMounts(prepared, options);
   const deps: BringUpDeps = {
     api,
@@ -1941,6 +1950,7 @@ export const bringUp = Effect.fn("RuntimeProvider.bringUp")(function* (
     remediation: applyRemediationFor(plan),
     creationEnvironments: new Map(),
     changes: new Map(),
+    predecessorBinds: new Map(),
     networkIds: new Map(),
     startExits: new Map(),
     redactor: redactorFor(options.ctx),
@@ -2555,6 +2565,8 @@ export const bringUp = Effect.fn("RuntimeProvider.bringUp")(function* (
     );
   }
 
+  if (options.signal?.aborted !== true) yield* pruneUnused(deps.predecessorBinds);
+
   return {
     changed: result.changed || staleNameChanged || createdVolumes.length > 0,
     createdVolumes,
@@ -2573,10 +2585,19 @@ export const prepareEphemeralServiceRun = Effect.fn("RuntimeProvider.prepareEphe
   target: { readonly service: ServiceName; readonly user?: string },
   command: CommandSpec,
   options: BringUpOptions,
-): Effect.fn.Return<{ readonly spec: EphemeralRunSpec; readonly create: ServiceRunCreate }, ProviderError> {
+): Effect.fn.Return<
+  { readonly spec: EphemeralRunSpec; readonly create: ServiceRunCreate },
+  ProviderError,
+  Scope.Scope
+> {
   const api = options.api;
   if (api?.request === undefined) return yield* Effect.fail(missingApi(options.ctx, "runEphemeralService"));
-  const prepared = yield* preparePrivateFileMounts(logicalPlan, options.ctx, options.userDataRoot);
+  const prepared = yield* prepareEphemeralPrivateFileMounts(
+    logicalPlan,
+    target.service,
+    options.ctx,
+    options.userDataRoot,
+  );
   const plan = yield* prepareContainerHelperMounts(prepared, options);
   const service = plan.services[target.service];
   if (service === undefined)
@@ -2594,6 +2615,7 @@ export const prepareEphemeralServiceRun = Effect.fn("RuntimeProvider.prepareEphe
     remediation: applyRemediationFor(plan),
     creationEnvironments: new Map(),
     changes: new Map(),
+    predecessorBinds: new Map(),
     networkIds: new Map(),
     startExits: new Map(),
     redactor: redactorFor(options.ctx),

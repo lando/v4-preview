@@ -526,6 +526,12 @@ export const COMMAND_WARNING_CODES = {
     },
     owner: "@lando/engine",
   },
+  LANDO_PRIVATE_MOUNTS_NOT_REMOVED: {
+    summary: "Lando could not remove an app's private file-mount copies.",
+    remediation: "Remove that directory manually.",
+    context: { path: "Private file-mount copy directory." },
+    owner: "@lando/engine",
+  },
   LANDO_PROCESS_USER_CHANGED: {
     summary:
       "An applied service starts its main process as the realized project user instead of the image's default user.",

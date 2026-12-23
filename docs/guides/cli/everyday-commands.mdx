@@ -281,8 +281,8 @@ your user. Rows that cannot meet those conditions are skipped or stay unknown;
 Each `orphanedDataRoots` row names the data root, its provider and engine endpoint,
 its containers and networks, and an approval token with the matching
 `lando apps:gc --prune --approve <token>` command. `lando doctor` reports the same
-command for each row. `--yes` confirms missing app roots and unused private file
-copies, and never removes an orphaned data root. `lando apps:gc --prune` includes the listed orphan rows in its
+command for each row. `--yes` confirms missing app roots only and never removes an
+orphaned data root. `lando apps:gc --prune` includes the listed orphan rows in its
 interactive confirmation and removes the approved ones after you accept. To remove
 one row without a prompt, pass its token with `--approve <token>`; repeat the flag
 for more rows. Without `--yes`, `--approve` leaves missing app roots untouched.
@@ -336,21 +336,6 @@ non-interactive run passes `--approve <token>` from the report. A token that
 matches no row appears in `unmatchedApprovals` and makes the command exit
 nonzero. `lando doctor` reports the same reclaimable private runtime storage as
 `reclaimable-runtime-storage` without starting the runtime.
-
-File-mode binds and inline mounts use private file copies. `lando apps:gc`
-reports counts and sizes for unused copies and stale staging entries under
-`result.privateCopies`. The prune result counts removed, kept, and failed
-entries under `result.privateCopyOutcome`, without listing their paths or keys.
-`lando apps:gc --prune` includes them in the confirmation, and `--yes` accepts
-them. A run with only `--approve`, or with `--provider`, doesn't remove them.
-
-Lando keeps copies that an applied plan or container still uses, copies
-claimed in the last hour, and entries it doesn't recognize. If it can't
-verify which copy a container might still use, it offers no copies and reports
-what to fix. That diagnostic alone doesn't fail a prune. For a file-mode bind,
-the runtime must be running to identify the copy, even if the original file
-still exists. A disabled provider with applied plans must be enabled again
-before Lando can verify its copies.
 
 ```sh
 lando apps:gc
@@ -471,11 +456,6 @@ Container-only discoveries may have no saved root.
     <Step name="prune-stale-inventory">
       <Run command="lando list --prune" />
       <Verify command="lando list --prune" expect={{ stdout: { regex: "Pruned 0 stale inventory entries" } }} />
-    </Step>
-  </Scenario>
-  <Scenario id="gc-provider-scope" render={false} reason="Provider-scoped inventory omits the shared private-copy store.">
-    <Step name="review-one-provider">
-      <Verify command="lando apps:gc --provider=test --format=json --jq='[.ok, (.result | has(&quot;privateCopies&quot;)), .result.unreadableRecords, .result.unattributableRecords]'" expect={{ stdout: { regex: "^\\[true,false,\\[\\],0\\]\\s*$" } }} />
     </Step>
   </Scenario>
   <Scenario id="mistyped-command-suggestion" render={false} reason="Pins the closest-command suggestion the mistyped-command section shows.">

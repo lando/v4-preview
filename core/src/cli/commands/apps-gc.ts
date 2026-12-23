@@ -8,9 +8,6 @@ import {
   orphanHoldings,
   orphanOutcomeDetail,
   outcomeTone,
-  privateCopyIncomplete,
-  privateCopyPlainLines,
-  privateCopySections,
   runtimeOutcomeIncomplete,
   runtimeStoragePlainLines,
   runtimeStorageSections,
@@ -92,7 +89,6 @@ export const buildAppsGcDocument = (report: AppsGcReport): UiDocument => {
           ]),
         ]),
     ...runtimeStorageSections(report),
-    ...privateCopySections(report),
     ...(orphanScans.length === 0
       ? []
       : [
@@ -181,8 +177,7 @@ export const buildAppsGcDocument = (report: AppsGcReport): UiDocument => {
     report.unreadableJournals.length > 0 ||
     report.roots.some((root) => root.confirmed && root.outcome === "failed") ||
     report.orphans.some((orphan) => orphan.outcome === "failed") ||
-    report.runtimeStorageOutcomes.some(runtimeOutcomeIncomplete) ||
-    privateCopyIncomplete(report);
+    report.runtimeStorageOutcomes.some(runtimeOutcomeIncomplete);
   const nextSteps = appsGcNextSteps(report);
   return uiDocument({
     title: report.prune ? "Apps garbage collection" : "Missing app roots",
@@ -254,7 +249,6 @@ export const renderPlainAppsGcReport = (report: AppsGcReport): string => {
         ]),
     ...(orphanScans.length === 0 ? [] : [`Orphan scans: ${orphanScans.map(gcScanLine).join("; ")}`]),
     ...runtimeStoragePlainLines(report),
-    ...privateCopyPlainLines(report),
     ...report.candidates
       .filter((root) => !root.fileSyncCopiesRemovable)
       .map(

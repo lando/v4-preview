@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { chmod, mkdtemp, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { ServiceStartError } from "@lando/sdk/errors";
 import {
   AbsolutePath,
@@ -57,7 +57,10 @@ const fixture = async () => {
   const root = await mkdtemp(join(tmpdir(), "lando-inline-mount-"));
   const data = join(root, "data");
   const plan = (mount = inline()) => appPlan(root, servicePlan("web", mount));
-  const prepare = (input: AppPlanBase) => Effect.runPromise(preparePrivateFileMounts(input, ctx, data));
+  const prepare = (input: AppPlanBase) =>
+    Effect.runPromise(
+      preparePrivateFileMounts(input, ctx, data).pipe(Effect.map((prepared) => prepared.plan)),
+    );
   const service = (prepared: AppPlanBase, name = "web"): ServicePlan => {
     const value = prepared.services[ServiceName.make(name)];
     if (value === undefined) throw new TypeError(`Missing fixture service ${name}`);
@@ -95,7 +98,7 @@ describe("inline mount realization", () => {
     const prepared = await f.prepare(f.plan(inline(CONTENT, 0o440)));
     // Then
     const source = f.copy(prepared);
-    expect(source.startsWith(join(f.data, "file-mode-mounts"))).toBe(true);
+    expect(source.startsWith(join(f.data, "private-mounts"))).toBe(true);
     expect(await Bun.file(source).text()).toBe(CONTENT);
     expect((await stat(source)).mode & 0o7777).toBe(0o440);
   });
@@ -129,7 +132,7 @@ describe("inline mount realization", () => {
     );
   });
 
-  test("reuses one copy for identical content and mode across services and preparations", async () => {
+  test("gives each service its own copy and reuses it across repeated preparations", async () => {
     // Given
     await using f = await fixture();
     const twoServices = appPlan(f.root, servicePlan("web", inline()), servicePlan("cli", inline()));
@@ -137,11 +140,12 @@ describe("inline mount realization", () => {
     const first = await f.prepare(twoServices);
     const second = await f.prepare(twoServices);
     // Then
-    expect(f.copy(first, "cli")).toBe(f.copy(first, "web"));
+    expect(f.copy(first, "cli")).not.toBe(f.copy(first, "web"));
     expect(f.copy(second, "web")).toBe(f.copy(first, "web"));
-    expect((await readdir(join(f.data, "file-mode-mounts"))).filter((name) => !name.startsWith("."))).toEqual(
-      [expect.stringMatching(/^[0-9a-f]{64}-444$/u)],
-    );
+    expect(f.copy(second, "cli")).toBe(f.copy(first, "cli"));
+    expect((await readdir(dirname(f.copy(first, "web")))).filter((name) => !name.startsWith("."))).toEqual([
+      expect.stringMatching(/^[0-9a-f]{32}-444$/u),
+    ]);
   });
 
   test("republishes a copy whose bytes were changed after publication", async () => {
@@ -175,7 +179,7 @@ describe("inline mount realization", () => {
     const logical = f.fingerprint(f.plan());
     // When
     const prepared = await f.prepare(f.plan());
-    const elsewhere = await Effect.runPromise(
+    const { plan: elsewhere } = await Effect.runPromise(
       preparePrivateFileMounts(f.plan(), ctx, join(f.root, "other-data")),
     );
     // Then
@@ -199,6 +203,14 @@ describe("inline mount realization", () => {
     const changed = await f.prepare(f.plan(inline("memory_limit = 2G\n")));
     // Then
     expect(Result.getOrThrow(bringUpRecreateReasons(unchanged, f.service(unchanged), inspected))).toEqual([]);
+    expect(
+      Result.getOrThrow(
+        bringUpRecreateReasons(unchanged, f.service(unchanged), {
+          ...inspected,
+          bindSources: { [TARGET]: join(f.data, "file-mode-mounts", "legacy-copy", "legacy-copy") },
+        }),
+      ),
+    ).toEqual([]);
     expect(Result.getOrThrow(bringUpRecreateReasons(changed, f.service(changed), inspected))).toEqual([
       "config",
     ]);

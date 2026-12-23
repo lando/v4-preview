@@ -1,7 +1,6 @@
 import { expect } from "bun:test";
-import { mkdir, realpath, rm, utimes, writeFile } from "node:fs/promises";
-import { basename, dirname, join } from "node:path";
-import { publishPrivateCopy } from "@lando/container-runtime/private-copy-store";
+import { mkdir, realpath, rm, writeFile } from "node:fs/promises";
+import { basename, join } from "node:path";
 import type { ScenarioContext } from "@lando/core/testing";
 import { makeLandoPaths } from "@lando/paths";
 import { Effect, Schema } from "effect";
@@ -24,12 +23,6 @@ const GcReport = Schema.Struct({
     roots: Schema.Array(Schema.Struct({ root: Schema.String, outcome: Schema.String })),
     scans: Schema.Array(Schema.Struct({ providerId: Schema.String, runtimeObserved: Schema.Boolean })),
     unreadableRecords: Schema.Array(Schema.Struct({ path: Schema.String, kind: Schema.String })),
-    privateCopies: Schema.optionalKey(
-      Schema.Struct({ status: Schema.String, copies: Schema.Number, referenced: Schema.Number }),
-    ),
-    privateCopyOutcome: Schema.optionalKey(
-      Schema.Struct({ removed: Schema.Number, kept: Schema.Number, failed: Schema.Number }),
-    ),
     orphanedDataRoots: Schema.Array(
       Schema.Struct({
         dataRoot: Schema.String,
@@ -104,42 +97,6 @@ configs:
   });
 
 export const cases: readonly GuideCase[] = [
-  {
-    id: "gc-private-copies",
-    reason: "The sweep reports and removes an old unused copy without offering a copy still in use",
-    tags: ["cli", "lifecycle"],
-    layer: "scenario",
-    run: (context) =>
-      Effect.gen(function* () {
-        yield* appWithConfig(context, "scenario");
-        const data = join(context.testDir, "host", "data");
-        const { source: used, digest: usedDigest } = yield* Effect.promise(() =>
-          publishPrivateCopy(data, { contents: new TextEncoder().encode("kept by gc-app\n"), mode: 0o444 }),
-        );
-        const { source: unused, digest: unusedDigest } = yield* Effect.promise(() =>
-          publishPrivateCopy(data, { contents: new TextEncoder().encode("unused"), mode: 0o444 }),
-        );
-        yield* runChecked(context, "lando version", { enter: "gc-app" });
-        yield* runChecked(context, "lando start --format=json");
-        const old = new Date(Date.now() - 2 * 60 * 60 * 1000);
-        yield* Effect.promise(() =>
-          Promise.all([used, unused].map((path) => utimes(dirname(path), old, old))),
-        );
-        const listed = yield* runChecked(context, "lando apps:gc --format=json");
-        expect(listed).not.toContain(usedDigest);
-        expect(listed).not.toContain(unusedDigest);
-        expect(decodeReport(listed).result.privateCopies, listed).toMatchObject({
-          status: "scanned",
-          copies: 1,
-          referenced: 1,
-        });
-        const pruned = yield* runChecked(context, "lando apps:gc --prune --yes --format=json");
-        expect(pruned).not.toContain(unusedDigest);
-        expect(decodeReport(pruned).result.privateCopyOutcome).toEqual({ removed: 1, kept: 0, failed: 0 });
-        expect(yield* Effect.promise(() => Bun.file(unused).exists())).toBe(false);
-        expect(yield* Effect.promise(() => Bun.file(used).exists())).toBe(true);
-      }),
-  },
   {
     id: "gc-data-identity-only",
     reason: "A deleted folder with only data identity left is found and pruned only with volumes enabled",

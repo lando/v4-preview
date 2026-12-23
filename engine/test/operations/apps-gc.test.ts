@@ -1,8 +1,7 @@
 import { expect, test } from "bun:test";
-import { chmod, mkdir, mkdtemp, rm, stat, utimes, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
-import { publishPrivateCopy } from "@lando/container-runtime/private-copy-store";
 import { makeLandoPaths } from "@lando/paths";
 import { FilePermissionError, ProviderUnavailableError } from "@lando/sdk/errors";
 import {
@@ -858,8 +857,6 @@ test("a provider-scoped prune reports and retains the data identity of a root wi
   expect(result.report.candidates.map(({ root, dataIdentity }) => ({ root, dataIdentity }))).toEqual([
     { root, dataIdentity: true },
   ]);
-  expect(result.report.privateCopies).toBeUndefined();
-  expect(result.pruned.privateCopyOutcome).toBeUndefined();
   expect(result.pruned.roots).toMatchObject([
     { root, outcome: "destroyed", reason: expect.stringContaining("--provider") },
   ]);
@@ -955,23 +952,4 @@ test.each([
     expect(f.ownership).toHaveLength(1);
     expect(result.roots[0]?.reason).toContain("ownership records for kept volumes (gone-data)");
   }
-});
-
-test("prune sweeps unreferenced private file copies; reporting keeps them", async () => {
-  const f = fixture([]);
-  const { source } = await publishPrivateCopy(f.paths.roots.userDataRoot, {
-    contents: new TextEncoder().encode("orphaned copy"),
-    mode: 0o644,
-  });
-  const old = new Date(Date.now() - 2 * 60 * 60 * 1000);
-  await utimes(dirname(source), old, old);
-  const key = basename(dirname(source));
-  const prepared = await Effect.runPromise(prepareAppsGc({}, { prune: true }).pipe(Effect.provide(f.layer)));
-  expect(JSON.stringify(prepared.report)).not.toContain(key);
-  expect(prepared.report.privateCopies).toMatchObject({ status: "scanned", copies: 1 });
-  expect(await stat(source)).toBeDefined();
-  const result = await Effect.runPromise(prepared.prune.pipe(Effect.provide(f.layer)));
-  expect(result.privateCopyOutcome).toEqual({ removed: 1, kept: 0, failed: 0, reasons: [] });
-  expect(JSON.stringify(result)).not.toContain(key);
-  await expect(stat(source)).rejects.toMatchObject({ code: "ENOENT" });
 });

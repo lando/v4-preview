@@ -675,6 +675,15 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     ],
   },
   {
+    feature: "private-file-copies",
+    guide: "docs/guides/config/compose-service-block.mdx",
+    sources: [
+      "container-runtime/src/private-copy-store.ts",
+      "container-runtime/src/private-file-mounts.ts",
+      "paths/src/private-mounts.ts",
+    ],
+  },
+  {
     feature: "process-user-identity",
     guide: "docs/guides/services/file-ownership.mdx",
     sources: ["engine/src/planner/process-user.ts"],
