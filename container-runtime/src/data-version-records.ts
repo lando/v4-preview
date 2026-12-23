@@ -119,7 +119,8 @@ const decodeRecordFrames = (
     if (frame === "-") continue;
     if (frame?.startsWith("+") !== true) return UNREADABLE_RECORD;
     const content = frame.slice(1);
-    if (Buffer.byteLength(content) <= MAX_RECORD_BYTES) files.set(record.path, content);
+    if (Buffer.byteLength(content) > MAX_RECORD_BYTES) return UNREADABLE_RECORD;
+    files.set(record.path, content);
   }
   if (frames.every((frame) => frame === "-")) return { kind: "empty" };
   return evaluateDataVersionRecords(files, contract) ?? UNREADABLE_RECORD;
