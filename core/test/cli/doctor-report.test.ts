@@ -599,7 +599,7 @@ describe("meta:doctor combined report", () => {
       expect(result?.skipped).toEqual([
         {
           check: "app-version-constraint",
-          reason: expect.stringContaining("contains Lando 3 configuration"),
+          reason: expect.stringContaining("is written for Lando 3"),
         },
       ]);
     } finally {
