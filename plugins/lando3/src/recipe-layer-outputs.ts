@@ -6,16 +6,33 @@ import {
   landofileLayerRank,
   mergeLandofiles,
 } from "@lando/sdk/landofile";
-import type { ConfigTranslateDiagnostic, ConfigTranslateOutput, LandofileLayer } from "@lando/sdk/schema";
-import { LandofileAuthoringFragment, LandofileAuthoringFragmentNative } from "@lando/sdk/schema";
+import type {
+  ConfigTranslateDiagnostic,
+  ConfigTranslateOutput,
+  ConfigTranslateSourceId,
+  LandofileLayer,
+} from "@lando/sdk/schema";
+import {
+  LandofileAuthoringFragment,
+  LandofileAuthoringFragmentNative,
+  formatValidationIssuePath,
+} from "@lando/sdk/schema";
 import { Effect, Schema } from "effect";
 import { dedupeDiagnostics, toolingOrderOverride } from "./diagnostics.ts";
 import type { LegacyPrefixView } from "./effective-views.ts";
 import { type DesiredPrefix, planLayerDeltas } from "./layer-delta.ts";
-import { replayDecodedDeltas } from "./layer-delta-replay.ts";
+import { type PlannedLayer, replayDecodedDeltas } from "./layer-delta-replay.ts";
 import { equal, record, sorted } from "./layer-delta-values.ts";
+import { occurrencesAt } from "./legacy-merge.ts";
+import {
+  type HiddenVariantSetting,
+  type LayerSettings,
+  hiddenVariantSettings,
+  planLiveRecipeLayers,
+} from "./live-recipe-layers.ts";
 import type { V4Wire } from "./lowering-contract.ts";
 import type { EstablishedLayer, LoweredRecipes } from "./recipe-lowering.ts";
+import { spanOf } from "./service-diagnostics.ts";
 import type { LoweredServicePrefix } from "./service-lowering.ts";
 
 interface RecipeLayerOutputPlan {
@@ -24,32 +41,21 @@ interface RecipeLayerOutputPlan {
   readonly required: ReadonlyArray<LandofileLayer>;
 }
 
-export const recipeLayerOutputs: (
-  folded: ReadonlyArray<LegacyPrefixView>,
-  lowered: LoweredRecipes,
-  names: ReadonlyArray<ConfigTranslateOutput>,
-  established?: ReadonlyArray<EstablishedLayer>,
-  authored?: ReadonlyArray<LoweredServicePrefix>,
-) => Effect.Effect<RecipeLayerOutputPlan, ConfigTranslateError> = Effect.fnUntraced(function* (
-  folded: ReadonlyArray<LegacyPrefixView>,
-  lowered: LoweredRecipes,
-  names: ReadonlyArray<ConfigTranslateOutput>,
-  established: ReadonlyArray<EstablishedLayer> = [],
-  authored: ReadonlyArray<LoweredServicePrefix> = [],
-): Effect.fn.Return<RecipeLayerOutputPlan, ConfigTranslateError> {
+/** Files above established layers are deltas against the documents those layers already resolve to. */
+const planEstablishedLayers = (
+  layers: readonly (readonly [LandofileLayer, readonly ConfigTranslateSourceId[]])[],
+  input: {
+    readonly folded: ReadonlyArray<LegacyPrefixView>;
+    readonly lowered: LoweredRecipes;
+    readonly established: ReadonlyArray<EstablishedLayer>;
+    readonly authored: ReadonlyArray<LoweredServicePrefix>;
+  },
+): readonly PlannedLayer[] => {
+  const { folded, lowered, established, authored } = input;
   let desired: V4Wire = {};
   let authoredDesired: V4Wire = {};
   const prefixes: DesiredPrefix[] = [];
-  const layers = new Map([
-    ...folded.map(({ targetLayer, sourceIds }) => [targetLayer, sourceIds] as const),
-    ...established.map(({ layer, sourceIds }) => [layer, sourceIds] as const),
-  ]);
-  for (const { targetLayer, sourceIds } of authored) {
-    layers.set(targetLayer, [...new Set([...(layers.get(targetLayer) ?? []), ...sourceIds])]);
-  }
-  for (const [layer, sourceIds] of [...layers].sort(
-    ([a], [b]) => landofileLayerRank(a) - landofileLayerRank(b),
-  )) {
+  for (const [layer, sourceIds] of layers) {
     const known = established.find((item) => item.layer === layer);
     desired = known
       ? mergeLandofiles([desired, known.fragment])
@@ -71,19 +77,106 @@ export const recipeLayerOutputs: (
       ),
     });
   }
-  const plan = planLayerDeltas(prefixes);
-  const replayed = yield* replayDecodedDeltas(prefixes, plan.emitted);
+  const { emitted } = planLayerDeltas(prefixes);
+  return prefixes.map(({ layer, desired }, index) => ({
+    layer,
+    desired,
+    fragment: emitted[index]?.fragment ?? {},
+  }));
+};
+
+const layerSettings = (
+  layers: readonly (readonly [LandofileLayer, unknown])[],
+  lowered: LoweredRecipes,
+  authored: ReadonlyArray<LoweredServicePrefix>,
+): readonly LayerSettings[] => {
+  let recipe: V4Wire | undefined;
+  let user: V4Wire = {};
+  return layers.map(([layer]) => {
+    recipe = lowered.prefixes.find(({ targetLayer }) => targetLayer === layer)?.fragment ?? recipe;
+    user = authored.find(({ targetLayer }) => targetLayer === layer)?.fragment ?? user;
+    return { layer, recipe, authored: user };
+  });
+};
+
+/** Point at the closest setting the file wrote to the one that disappeared. */
+const hiddenVariantReview = (
+  { layer, path, when }: HiddenVariantSetting,
+  folded: ReadonlyArray<LegacyPrefixView>,
+): ConfigTranslateDiagnostic[] => {
+  const view = folded.find(({ targetLayer }) => targetLayer === layer);
+  const candidates = [...path.keys()]
+    .map((index) => path.slice(0, path.length - index))
+    .flatMap((candidate) => {
+      const [section, name, ...setting] = candidate;
+      return section === "services" && name !== undefined && setting.length > 0
+        ? [[section, name, "overrides", ...setting], candidate]
+        : [candidate];
+    });
+  const occurrence = [...candidates, ["config"], ["recipe"]]
+    .map((candidate) => occurrencesAt(view?.merged, candidate).at(-1))
+    .find((found) => found !== undefined);
+  if (occurrence === undefined) return [];
+  return [
+    {
+      kind: "needs-review",
+      sourceId: occurrence.sourceId,
+      keyPath: occurrence.keyPath,
+      ...spanOf(occurrence),
+      message: `This file removes ${formatValidationIssuePath(path)}. The recipe also sets it when ${when}, and the removal stays in force then too.`,
+      remediation: `Before turning that option on, remove ${formatValidationIssuePath(path)} from the converted file.`,
+    },
+  ];
+};
+
+export const recipeLayerOutputs: (
+  folded: ReadonlyArray<LegacyPrefixView>,
+  lowered: LoweredRecipes,
+  names: ReadonlyArray<ConfigTranslateOutput>,
+  established?: ReadonlyArray<EstablishedLayer>,
+  authored?: ReadonlyArray<LoweredServicePrefix>,
+) => Effect.Effect<RecipeLayerOutputPlan, ConfigTranslateError> = Effect.fnUntraced(function* (
+  folded: ReadonlyArray<LegacyPrefixView>,
+  lowered: LoweredRecipes,
+  names: ReadonlyArray<ConfigTranslateOutput>,
+  established: ReadonlyArray<EstablishedLayer> = [],
+  authored: ReadonlyArray<LoweredServicePrefix> = [],
+): Effect.fn.Return<RecipeLayerOutputPlan, ConfigTranslateError> {
+  const layers = new Map([
+    ...folded.map(({ targetLayer, sourceIds }) => [targetLayer, sourceIds] as const),
+    ...established.map(({ layer, sourceIds }) => [layer, sourceIds] as const),
+  ]);
+  for (const { targetLayer, sourceIds } of authored) {
+    layers.set(targetLayer, [...new Set([...(layers.get(targetLayer) ?? []), ...sourceIds])]);
+  }
+  const ordered = [...layers].sort(([a], [b]) => landofileLayerRank(a) - landofileLayerRank(b));
+  const settings = established.length === 0 ? layerSettings(ordered, lowered, authored) : [];
+  const replayed =
+    established.length === 0
+      ? yield* replayDecodedDeltas(planLiveRecipeLayers(settings), "select-variants")
+      : yield* replayDecodedDeltas(
+          planEstablishedLayers(ordered, { folded, lowered, established, authored }),
+          "fold",
+        );
+  const hidden = hiddenVariantSettings(settings, replayed).flatMap((setting) =>
+    hiddenVariantReview(setting, folded),
+  );
   const outputs: ConfigTranslateOutput[] = [];
   const orderOverrides: ConfigTranslateDiagnostic[] = [];
   for (const { layer, fragment } of replayed) {
     const known = established.find((item) => item.layer === layer);
     if (known !== undefined && equal(known.fragment, fragment)) continue;
     const name = names.find(({ targetLayer }) => targetLayer === layer);
-    const combined = record(sorted({ ...fragment, ...(isPlainRecord(name?.fragment) ? name.fragment : {}) }));
+    // The recipe's own variants are written as the recipe spells them.
+    const { variants, ...settled } = fragment;
+    const combined = {
+      ...record(sorted({ ...settled, ...(isPlainRecord(name?.fragment) ? name.fragment : {}) })),
+      ...(variants === undefined ? {} : { variants }),
+    };
     if (Object.keys(combined).length === 0) continue;
     // A layer's sources are its whole prefix in layer order; the last one is the layer's own file.
     const sourceId = layers.get(layer)?.at(-1);
-    const tooling = combined.tooling;
+    const tooling: unknown = settled.tooling;
     if (sourceId !== undefined && isPlainRecord(tooling)) {
       for (const [task, entry] of Object.entries(tooling)) {
         if (!isPlainRecord(entry)) continue;
@@ -119,7 +212,7 @@ export const recipeLayerOutputs: (
   }
   return {
     outputs,
-    diagnostics: dedupeDiagnostics([...lowered.diagnostics, ...orderOverrides]),
+    diagnostics: dedupeDiagnostics([...lowered.diagnostics, ...orderOverrides, ...hidden]),
     required: [...new Set(outputs.map(({ targetLayer }) => targetLayer))],
   };
 });

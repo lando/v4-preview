@@ -24,6 +24,54 @@ export const readCorpusSets = async () =>
   Schema.decodeUnknownSync(CorpusManifest)(await Bun.file(join(corpusRoot, "manifest.json")).json())
     .documentSets;
 
+type LegacyFile = { readonly sourceId: string; readonly name: string; readonly bytes: Uint8Array };
+
+/** Every Lando 3 file of one app, as the full conversion reads it. */
+export const legacyDocumentSet = (files: readonly LegacyFile[]) => {
+  const documents = files.map(({ sourceId, name, bytes }) => {
+    const layer = /^\.lando\.(base|dist|upstream|local|user)\.yml$/.exec(name)?.[1] ?? "canonical";
+    return {
+      sourceId,
+      path: name,
+      layerId: Schema.decodeUnknownSync(LandofileLayer)(layer),
+      mediaType: "application/yaml",
+      contentDigest: `sha256:${new Bun.CryptoHasher("sha256").update(bytes).digest("hex")}`,
+      bytes: Buffer.from(bytes).toString("base64"),
+    };
+  });
+  documents.sort((a, b) => landofileLayerRank(a.layerId) - landofileLayerRank(b.layerId));
+  return Schema.decodeUnknownSync(ConfigTranslateDocumentSetInput)({
+    _tag: "landofile-document-set",
+    documents,
+    mode: "full",
+    selectedSourceIds: documents.map(({ sourceId }) => sourceId),
+    writableLayerIds: ["base", "dist", "upstream", "canonical", "local", "user"],
+    currentLowerV4Fragments: [],
+  });
+};
+
+export const readCorpusFiles = (set: typeof CorpusSet.Type) =>
+  Promise.all(
+    set.files.map(async (path) => ({
+      sourceId: path,
+      name: basename(path),
+      bytes: await Bun.file(join(corpusRoot, path)).bytes(),
+    })),
+  );
+
+export const convertedFileName = (layer: LandofileLayer) =>
+  layer === "canonical" ? ".lando.yml" : `.lando.${layer}.yml`;
+
+export const emitConverted = (fragment: unknown) => {
+  const decoded = Schema.decodeUnknownSync(LandofileAuthoringFragment)(fragment, {
+    onExcessProperty: "error",
+  });
+  const native = Schema.encodeSync(LandofileAuthoringFragmentNative)(decoded, { onExcessProperty: "error" });
+  return emitLandofileYamlEither(
+    Schema.decodeUnknownSync(Schema.Record(Schema.String, Schema.Unknown))(native),
+  );
+};
+
 export const makeCorpusHarness = async () => {
   const ports = await loadLando3TranslatorPorts(serviceTypeFacts, undefined, {});
   const loader = makeConfigTranslators(ports).get("lando3");
@@ -37,30 +85,7 @@ export const makeCorpusHarness = async () => {
     ),
   );
   const run = async (set: typeof CorpusSet.Type) => {
-    const documents = await Promise.all(
-      set.files.map(async (path) => {
-        const bytes = await Bun.file(join(corpusRoot, path)).bytes();
-        const name = basename(path);
-        const layer = /^\.lando\.(base|dist|upstream|local|user)\.yml$/.exec(name)?.[1] ?? "canonical";
-        return {
-          sourceId: path,
-          path: name,
-          layerId: Schema.decodeUnknownSync(LandofileLayer)(layer),
-          mediaType: "application/yaml",
-          contentDigest: `sha256:${new Bun.CryptoHasher("sha256").update(bytes).digest("hex")}`,
-          bytes: Buffer.from(bytes).toString("base64"),
-        };
-      }),
-    );
-    documents.sort((a, b) => landofileLayerRank(a.layerId) - landofileLayerRank(b.layerId));
-    const input = Schema.decodeUnknownSync(ConfigTranslateDocumentSetInput)({
-      _tag: "landofile-document-set",
-      documents,
-      mode: "full",
-      selectedSourceIds: documents.map(({ sourceId }) => sourceId),
-      writableLayerIds: ["base", "dist", "upstream", "canonical", "local", "user"],
-      currentLowerV4Fragments: [],
-    });
+    const input = legacyDocumentSet(await readCorpusFiles(set));
     const translated = await Effect.runPromise(translator.translate(input).pipe(Effect.result));
     if (Result.isFailure(translated))
       return { stage: "translate", tag: translated.failure._tag, reason: translated.failure.message };
@@ -78,19 +103,10 @@ export const makeCorpusHarness = async () => {
     const root = await mkdtemp(join(tmpdir(), "lando3-corpus-"));
     try {
       for (const output of translated.success.outputs) {
-        const decoded = Schema.decodeUnknownSync(LandofileAuthoringFragment)(output.fragment, {
-          onExcessProperty: "error",
-        });
-        const native = Schema.encodeSync(LandofileAuthoringFragmentNative)(decoded, {
-          onExcessProperty: "error",
-        });
-        const emitted = emitLandofileYamlEither(
-          Schema.decodeUnknownSync(Schema.Record(Schema.String, Schema.Unknown))(native),
-        );
+        const emitted = emitConverted(output.fragment);
         if (Result.isFailure(emitted))
           return { stage: "encode", tag: emitted.failure._tag, reason: emitted.failure.message };
-        const name = output.targetLayer === "canonical" ? ".lando.yml" : `.lando.${output.targetLayer}.yml`;
-        await Bun.write(join(root, name), emitted.success);
+        await Bun.write(join(root, convertedFileName(output.targetLayer)), emitted.success);
       }
       const lint = await runtime.runPromise(appConfigLint({ cwd: root }).pipe(Effect.result));
       if (Result.isFailure(lint))

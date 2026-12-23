@@ -7,15 +7,17 @@ import {
   override,
   reset,
 } from "@lando/sdk/landofile";
+import { mergeRecipeLayers } from "@lando/sdk/recipes";
+import type { LandofileLayer } from "@lando/sdk/schema";
 import { Effect, Result } from "effect";
-import type { DesiredPrefix } from "./layer-delta.ts";
 import { equal } from "./layer-delta-values.ts";
+import type { V4Wire } from "./lowering-contract.ts";
 
 type Path = ReadonlyArray<string | number>;
-type EmittedLayer = {
-  readonly layer: DesiredPrefix["layer"];
-  readonly fragment: Readonly<Record<string, unknown>>;
-};
+interface EmittedLayer {
+  readonly layer: LandofileLayer;
+  readonly fragment: V4Wire;
+}
 
 const differencePath = (left: unknown, right: unknown, path: Path = []): Path | undefined => {
   if (equal(left, right, path)) return undefined;
@@ -41,56 +43,78 @@ const replaceAt = (value: unknown, path: Path, replacement: unknown): Record<str
   return { ...parent, [head]: tail.length === 0 ? replacement : replaceAt(parent[head], tail, replacement) };
 };
 
+/** A file to write, the document it has to resolve to with the files below it, and where a repair reads. */
+export interface PlannedLayer extends EmittedLayer {
+  readonly desired: V4Wire;
+  /** Complete values for the file's own settings, when `desired` also holds settings its variants add. */
+  readonly source?: V4Wire;
+}
+
+/** Fold established layers as written, or resolve a full conversion the way loading it will. */
+export type LayerResolution = "fold" | "select-variants";
+
+const resolved = (layers: readonly V4Wire[], resolution: LayerResolution) =>
+  resolution === "fold" ? Result.succeed(mergeLandofiles(layers)) : mergeRecipeLayers(layers);
+
 export const replayDecodedDeltas = Effect.fnUntraced(function* (
-  prefixes: ReadonlyArray<DesiredPrefix>,
-  emitted: ReadonlyArray<EmittedLayer>,
+  planned: ReadonlyArray<PlannedLayer>,
+  resolution: LayerResolution,
 ): Effect.fn.Return<ReadonlyArray<EmittedLayer>, ConfigTranslateError> {
-  let accumulated: Record<string, unknown> = {};
-  const result: EmittedLayer[] = [];
-  for (const [index, prefix] of prefixes.entries()) {
-    let candidate = emitted[index]?.fragment ?? {};
-    const expectedOverlay = yield* decodeLandofileAuthoringLayer(prefix.layer, prefix.desired).pipe(
+  const resolve = (layers: readonly V4Wire[]) =>
+    Effect.fromResult(resolved(layers, resolution)).pipe(
       mapFailures(
-        (cause) =>
+        (message) =>
           new ConfigTranslateError({
-            message: `Invalid desired ${prefix.layer} prefix.`,
-            cause,
-            remediation: "Provide complete independently valid layer values before translating.",
+            translator: "lando3",
+            message,
+            remediation: "Correct the bundled recipe's variants.",
           }),
       ),
     );
-    const expected = mergeLandofiles([expectedOverlay]);
+  const written: V4Wire[] = [];
+  const result: EmittedLayer[] = [];
+  for (const { layer, desired, source = desired, fragment } of planned) {
+    let candidate = fragment;
+    const lower = yield* resolve(written);
+    const expected = mergeLandofiles([
+      yield* decodeLandofileAuthoringLayer(layer, desired).pipe(
+        mapFailures(
+          (cause) =>
+            new ConfigTranslateError({
+              message: `Invalid desired ${layer} prefix.`,
+              cause,
+              remediation: "Provide complete independently valid layer values before translating.",
+            }),
+        ),
+      ),
+    ]);
     const replaced = new Set<string>();
     while (true) {
-      const decoded = yield* Effect.result(
-        decodeLandofileAuthoringLayer(prefix.layer, candidate, accumulated),
-      );
-      if (Result.isSuccess(decoded)) {
-        const merged = mergeLandofiles([accumulated, decoded.success]);
-        if (equal(merged, expected)) {
-          accumulated = merged;
-          result.push({ layer: prefix.layer, fragment: candidate });
-          break;
-        }
+      const decoded = yield* Effect.result(decodeLandofileAuthoringLayer(layer, candidate, lower));
+      const merged = Result.isSuccess(decoded) ? yield* resolve([...written, decoded.success]) : undefined;
+      if (Result.isSuccess(decoded) && equal(merged, expected)) {
+        written.push(decoded.success);
+        result.push({ layer, fragment: candidate });
+        break;
       }
       let path = Result.isFailure(decoded)
         ? decoded.failure._tag === "LandofileValidationError"
           ? (decoded.failure.issues[0]?.path.slice(0, -1) ?? [])
           : []
-        : (differencePath(mergeLandofiles([accumulated, decoded.success]), expected) ?? []);
+        : (differencePath(merged, expected) ?? []);
       const arrayIndex = path.findIndex((segment) => typeof segment === "number");
       if (arrayIndex >= 0) path = path.slice(0, arrayIndex);
       while (path.length > 0 && replaced.has(JSON.stringify(path))) path = path.slice(0, -1);
-      if (path.length === 0)
+      if (path.length === 0 || path[0] === "variants")
         return yield* Effect.fail(
           new ConfigTranslateError({
-            message: `Cannot express the decoded ${prefix.layer} prefix as a native Landofile layer.`,
+            message: `Cannot express the decoded ${layer} prefix as a native Landofile layer.`,
             remediation: "Replace the containing configuration with a complete valid Landofile value.",
           }),
         );
       replaced.add(JSON.stringify(path));
-      const desired = valueAt(prefix.desired, path);
-      candidate = replaceAt(candidate, path, desired === undefined ? reset() : override(desired));
+      const replacement = valueAt(source, path);
+      candidate = replaceAt(candidate, path, replacement === undefined ? reset() : override(replacement));
     }
   }
   return result;

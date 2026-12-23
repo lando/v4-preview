@@ -1,8 +1,16 @@
-import type { ConfigTranslateDiagnostic, ConfigTranslateExpectation } from "@lando/sdk/schema";
+import { isPlainRecord } from "@lando/sdk/landofile";
+import {
+  BuildBlock,
+  type ConfigTranslateDiagnostic,
+  type ConfigTranslateExpectation,
+} from "@lando/sdk/schema";
+import { Result, Schema } from "effect";
 import type { ClaimCursor } from "./claims.ts";
 import type { Lando3Path, Lando3TranslatorPorts, LegacyOccurrence } from "./contract.ts";
 
 export type V4Wire = Readonly<Record<string, unknown>>;
+
+export const mapping = (value: unknown): V4Wire => (isPlainRecord(value) ? value : {});
 
 export type MountFilterLocation = {
   readonly keyPath: Lando3Path;
@@ -31,6 +39,17 @@ export interface ServiceLoweringContext {
 
 export const isInheritedServiceOverlay = (service: V4Wire, ctx: ServiceLoweringContext): boolean =>
   service.type === undefined && ctx.inherited !== undefined;
+
+const decodeBuild = Schema.decodeUnknownResult(BuildBlock);
+
+/** Whether a service's own settings name what it runs, rather than only changing another definition. */
+export const definesService = (value: unknown): boolean => {
+  const service = mapping(value);
+  if (service.type !== undefined || service.image !== undefined || service.from !== undefined) return true;
+  if (service.build === undefined) return false;
+  const build = decodeBuild(service.build);
+  return Result.isSuccess(build) && build.success.context !== undefined;
+};
 
 export interface FrontendMounts {
   readonly service: string;

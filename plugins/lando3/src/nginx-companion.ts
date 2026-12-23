@@ -7,7 +7,7 @@
  * fronts that PHP service. Claims, lookups, and diagnostics keep the legacy name the author wrote.
  */
 import type { Lando3Path } from "./contract.ts";
-import { type V4Wire, hasPlainObjectPrototype } from "./lowering-contract.ts";
+import { type V4Wire, hasPlainObjectPrototype, mapping } from "./lowering-contract.ts";
 import type { Report } from "./lowering-report.ts";
 import type { RecipePrefixFacts } from "./recipe-prefix-facts.ts";
 
@@ -15,7 +15,6 @@ import type { RecipePrefixFacts } from "./recipe-prefix-facts.ts";
 export type NginxCompanions = ReadonlyMap<string, string>;
 
 const COMPANION = /^(.+)_nginx$/u;
-const mapping = (value: unknown): V4Wire => (hasPlainObjectPrototype(value) ? value : {});
 
 interface ServiceUse {
   readonly name: string;

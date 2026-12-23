@@ -4,8 +4,9 @@ import { withScenarioContext } from "@lando/core/testing";
 import { makePluginCapabilityIndex } from "@lando/engine/plugins/module-set";
 import * as lando3 from "@lando/lando3";
 import { parseLandofile } from "@lando/landofile/parser";
-import { isPlainRecord, mergeLandofiles } from "@lando/sdk/landofile";
+import { decodeLandofileSourceValue, isPlainRecord, mergeLandofiles } from "@lando/sdk/landofile";
 import type { LandoPluginModule } from "@lando/sdk/plugins";
+import { mergeRecipeLayers } from "@lando/sdk/recipes";
 import {
   ConfigTranslateDetectInput,
   ConfigTranslateInput,
@@ -16,7 +17,7 @@ import {
 } from "@lando/sdk/schema";
 import type { ConfigTranslatorShape } from "@lando/sdk/services";
 import { type ConfigTranslatorContractHarness, runConfigTranslatorContractSuite } from "@lando/sdk/test";
-import { Effect, Schema } from "effect";
+import { Effect, Result, Schema } from "effect";
 
 const digest = (text: string): string =>
   `sha256:${new Bun.CryptoHasher("sha256").update(text).digest("hex")}`;
@@ -78,6 +79,17 @@ const convertRecipe = async (recipe: string, config = "") => {
     ),
   );
 };
+
+/** The settings a converted app loads with its own options. */
+const loadedSettings = (fragment: unknown) => {
+  const native = decodeLandofileSourceValue(fragment);
+  if (!isPlainRecord(native)) throw new Error("Expected a converted fragment.");
+  return Result.getOrThrow(mergeRecipeLayers([native]));
+};
+
+/** A converted app whose author replaced the recipe's variants with the settings they selected. */
+const convertWithoutVariants = async (recipe: string, config = "") =>
+  loadedSettings((await convertRecipe(recipe, config)).outputs[0]?.fragment);
 
 const initDrupal = (scenarioId: string) =>
   Effect.runPromise(
@@ -253,8 +265,7 @@ test.each([
 ] as const)(
   "static Drupal converts %j the same beside the user's own variant for %s",
   async (overlay, when, expected) => {
-    const fragment = (await convertRecipe("drupal")).outputs[0]?.fragment;
-    if (!isPlainRecord(fragment)) throw new Error("Expected a converted Drupal fragment.");
+    const fragment = await convertWithoutVariants("drupal");
     const personal = {
       when,
       config: { tooling: { personal: { service: "appserver", cmd: "echo ok", description: "nginx" } } },
@@ -536,7 +547,7 @@ test("a recipe's nginx companion converts under its Lando 4 name everywhere the 
       "",
     ].join("\n"),
   );
-  const fragment = result.outputs[0]?.fragment;
+  const fragment = loadedSettings(result.outputs[0]?.fragment);
   expect(fragment).toMatchObject({
     services: { edge: { type: "nginx", environment: { FOO: "bar" } }, worker: { depends_on: ["edge"] } },
     proxy: { edge: [{ hostname: "mine.lndo.site" }] },
@@ -595,7 +606,7 @@ test.each([
     { image: "redis" },
   ],
 ])("a service named like a companion stays its own service with %s", async (_label, services, expected) => {
-  const fragment = await recipeFragment(`config: {via: nginx}\n${services}`);
+  const fragment = loadedSettings(await recipeFragment(`config: {via: nginx}\n${services}`));
   expect(fragment).toMatchObject({ services: { appserver_nginx: expected, edge: { type: "nginx" } } });
 });
 
@@ -936,8 +947,7 @@ test("warns once about a different producer digest without erasing established t
 });
 
 test("does not recreate a deleted appserver when enabling a variant that changes its dependencies", async () => {
-  const { outputs } = await convertRecipe("wordpress");
-  const fragment: unknown = outputs[0]?.fragment;
+  const fragment = await convertWithoutVariants("wordpress");
   if (!isPlainRecord(fragment) || !isPlainRecord(fragment.services))
     throw new Error("Expected recipe services.");
   const { appserver: _deleted, ...services } = fragment.services;
@@ -1073,8 +1083,7 @@ test("an explicit Composer change replaces the retained pin without replacing it
 });
 
 test("switches recipes without resetting edits or options used by surviving values", async () => {
-  const { outputs } = await convertRecipe("lamp", "config: {webroot: public}\n");
-  const fragment: unknown = outputs[0]?.fragment;
+  const fragment = await convertWithoutVariants("lamp", "config: {webroot: public}\n");
   if (
     !isPlainRecord(fragment) ||
     !isPlainRecord(fragment.services) ||
@@ -1224,3 +1233,42 @@ describe("ConfigTranslator contract — bundled lando3", () => {
 
 import { serviceTypeFacts } from "@lando/service-lando";
 import { loadLando3TranslatorPorts } from "../../src/recipes/lando3-ports.ts";
+
+test("a removal that would also hide a recipe option's setting asks for review at the removing key", async () => {
+  const translator = await loadBundledTranslator();
+  const hidden = async (lower: string) => {
+    const { diagnostics } = await Effect.runPromise(
+      translator.translate(
+        Schema.decodeUnknownSync(ConfigTranslateInput)({
+          ...translateInput,
+          documents: [
+            document(
+              "app:.lando.yml",
+              ".lando.yml",
+              `name: legacy-app\nrecipe: drupal11\nservices: {appserver: {overrides: {environment: {${lower}: mine}}}}\n`,
+            ),
+            {
+              ...document(
+                "app:.lando.local.yml",
+                ".lando.local.yml",
+                `services: {appserver: {overrides: {environment: {${lower}: null}}}}\n`,
+              ),
+              layerId: "local",
+            },
+          ],
+          selectedSourceIds: ["app:.lando.yml", "app:.lando.local.yml"],
+          writableLayerIds: ["canonical", "local"],
+        }),
+      ),
+    );
+    return diagnostics.filter(({ kind }) => kind === "needs-review");
+  };
+  expect(await hidden("SIMPLETEST_DB")).toEqual([
+    expect.objectContaining({
+      sourceId: "app:.lando.local.yml",
+      keyPath: ["services", "appserver", "overrides", "environment", "SIMPLETEST_DB"],
+      message: expect.stringContaining("{{ recipe.testing }}"),
+    }),
+  ]);
+  expect(await hidden("ONLY_MINE")).toEqual([]);
+});

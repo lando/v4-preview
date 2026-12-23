@@ -1,0 +1,384 @@
+import { afterAll, beforeAll, expect, test } from "bun:test";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { makeConfigTranslators } from "@lando/lando3";
+import { loadLandofileLayers } from "@lando/landofile/service";
+import { isPlainRecord, mergeLandofiles, override, reset } from "@lando/sdk/landofile";
+import { selectRecipeVariants } from "@lando/sdk/recipes";
+import type { ConfigTranslateOutput, RecipeOptionType, RecipeOptionValue } from "@lando/sdk/schema";
+import type { RecipeDecomposerFactory } from "@lando/sdk/services";
+import { serviceTypeFacts } from "@lando/service-lando";
+import { Effect, Result } from "effect";
+import { loadLando3TranslatorPorts } from "../../src/recipes/lando3-ports.ts";
+import {
+  convertedFileName,
+  emitConverted,
+  legacyDocumentSet,
+  readCorpusFiles,
+  readCorpusSets,
+} from "./lando3-corpus-fixture.ts";
+
+type Options = Readonly<Record<string, RecipeOptionValue>>;
+type Files = Readonly<Record<string, string>>;
+type Mapping = Readonly<Record<string, unknown>>;
+
+const ports = await loadLando3TranslatorPorts(serviceTypeFacts, undefined, {});
+
+/** The production translator, with every recipe's output replaced when `recipe` is given. */
+const convert = async (
+  input: ReturnType<typeof legacyDocumentSet>,
+  decomposers: ReadonlyMap<string, RecipeDecomposerFactory> = ports.decomposers,
+) => {
+  const load = makeConfigTranslators({ ...ports, decomposers }).get("lando3");
+  if (load === undefined) throw new Error("Missing production lando3 translator");
+  const result = await Effect.runPromise((await load()).translate(input).pipe(Effect.result));
+  if (Result.isFailure(result)) return undefined;
+  if (result.success.diagnostics.some(({ kind }) => kind === "unsupported")) return undefined;
+  return result.success.outputs;
+};
+
+/** What init would generate and select for these options, with nothing left conditional. */
+const selectedRecipe = (changed: Options): ReadonlyMap<string, RecipeDecomposerFactory> =>
+  new Map(
+    [...ports.decomposers].map(([id, factory]) => [
+      id,
+      (recipePorts) => {
+        const decomposer = factory(recipePorts);
+        return {
+          ...decomposer,
+          decompose: (input) =>
+            decomposer.decompose({ ...input, options: { ...input.options, ...changed } }).pipe(
+              Effect.map((result) => ({
+                ...result,
+                fragment: Result.getOrThrow(selectRecipeVariants(result.fragment, result.provenance.options)),
+              })),
+            ),
+        };
+      },
+    ]),
+  );
+
+let root = "";
+beforeAll(async () => {
+  root = await mkdtemp(join(tmpdir(), "lando3-live-"));
+});
+afterAll(() => rm(root, { recursive: true, force: true }));
+
+const load = async (files: Files) => {
+  const app = await mkdtemp(join(root, "app-"));
+  await Promise.all(Object.entries(files).map(([name, text]) => Bun.write(join(app, name), text)));
+  const { document } = await Effect.runPromise(loadLandofileLayers(app, join(app, ".lando.yml")));
+  return JSON.parse(JSON.stringify(document).replaceAll(app, "<app>")) as Mapping;
+};
+
+const optionsOf = (fragment: unknown): Options => {
+  const recipe = isPlainRecord(fragment) ? fragment.recipe : undefined;
+  return isPlainRecord(recipe) && isPlainRecord(recipe.options) ? (recipe.options as Options) : {};
+};
+
+/** The converted files after a person changes options where they are set. */
+const edited = (outputs: readonly ConfigTranslateOutput[], changed: Options): Files =>
+  Object.fromEntries(
+    outputs.map(({ targetLayer, fragment }, index) => {
+      const own = Object.entries(changed).filter(
+        ([key]) =>
+          outputs.findLastIndex((output) => Object.hasOwn(optionsOf(output.fragment), key)) === index,
+      );
+      const next =
+        own.length === 0 || !isPlainRecord(fragment) || !isPlainRecord(fragment.recipe)
+          ? fragment
+          : {
+              ...fragment,
+              recipe: {
+                ...fragment.recipe,
+                options: { ...optionsOf(fragment), ...Object.fromEntries(own) },
+              },
+            };
+      return [convertedFileName(targetLayer), Result.getOrThrow(emitConverted(next))];
+    }),
+  );
+
+const finiteValues = (type: RecipeOptionType | undefined): readonly RecipeOptionValue[] => {
+  switch (type?.kind) {
+    case "boolean":
+      return [true, false];
+    case "enum":
+      return type.values;
+    case "optional":
+      return finiteValues(type.inner);
+    default:
+      return [];
+  }
+};
+
+/** Every single finite change, and for Drupal the pairs whose variants touch the same service. */
+const alternatives = (outputs: readonly ConfigTranslateOutput[]): readonly Options[] => {
+  const id = outputs
+    .map(({ fragment }) => {
+      const recipe: unknown = isPlainRecord(fragment) ? fragment.recipe : undefined;
+      return isPlainRecord(recipe) ? recipe.id : undefined;
+    })
+    .findLast((value) => typeof value === "string");
+  if (typeof id !== "string") return [];
+  const current: Options = Object.assign({}, ...outputs.map(({ fragment }) => optionsOf(fragment)));
+  const single = Object.entries(ports.recipeOptions.get(id)?.optionTypes ?? {}).flatMap(([name, type]) =>
+    finiteValues(type)
+      .filter((value) => value !== current[name])
+      .map((value) => ({ [name]: value })),
+  );
+  const pairs =
+    id === "drupal"
+      ? ["apache", "nginx"].flatMap((webserver) => [
+          { webserver, testing: true },
+          { webserver, cron: true },
+        ])
+      : [];
+  return [{}, ...single, ...pairs];
+};
+
+const legacy = (files: Files) =>
+  legacyDocumentSet(
+    Object.entries(files).map(([name, text]) => ({
+      sourceId: name,
+      name,
+      bytes: new TextEncoder().encode(text),
+    })),
+  );
+
+const sets = await readCorpusSets();
+const recipeSets = (
+  await Promise.all(
+    sets.map(async (set) => {
+      const input = legacyDocumentSet(await readCorpusFiles(set));
+      const outputs = await convert(input);
+      return outputs === undefined || alternatives(outputs).length === 0
+        ? []
+        : [{ id: set.id, input, outputs }];
+    }),
+  )
+).flat();
+
+test("the corpus still supplies converted recipe apps", () => {
+  expect(recipeSets.length).toBeGreaterThan(30);
+});
+
+test.each(recipeSets)("$id follows every recipe option it was converted with", async ({ input, outputs }) => {
+  for (const changed of alternatives(outputs)) {
+    const expected = await convert(input, selectedRecipe(changed));
+    if (expected === undefined) throw new Error(`No expected document for ${JSON.stringify(changed)}`);
+    expect({ changed, app: await load(edited(outputs, changed)) }).toEqual({
+      changed,
+      app: await load(edited(expected, {})),
+    });
+  }
+});
+
+const route = (hostname: string) => ({ hostname, scheme: "both" });
+const when = (condition: boolean, settings: Mapping): Mapping => (condition ? settings : {});
+
+interface Fixture {
+  readonly name: string;
+  readonly recipe: string;
+  readonly files: Files;
+  /** The Lando 4 settings a person would write by hand for the Lando 3 ones, under these options. */
+  readonly authored: (options: Options) => readonly Mapping[];
+}
+
+const D11 = 'recipe: drupal11\nconfig: {webroot: web, php: "8.3"}\n';
+const fixtures: readonly Fixture[] = [
+  {
+    name: "untyped overrides, including a variable the testing variant sets",
+    recipe: "drupal",
+    files: {
+      ".lando.yml": `name: app\n${D11}services:
+  appserver: {xdebug: true, overrides: {environment: {FOO: bar, SIMPLETEST_DB: mine}}}
+  database: {portforward: 13306}
+`,
+    },
+    authored: () => [
+      {
+        services: {
+          appserver: { xdebug: true, environment: { FOO: "bar", SIMPLETEST_DB: "mine" } },
+          database: { ports: ["13306:3306"] },
+        },
+      },
+    ],
+  },
+  {
+    name: "a typed override",
+    recipe: "drupal",
+    files: {
+      ".lando.yml": `name: app\n${D11}services:
+  appserver: {type: "php:8.4", via: apache, overrides: {environment: {FOO: bar}}}
+`,
+    },
+    authored: () => [
+      { services: { appserver: { type: "php:8.4", via: "apache", environment: { FOO: "bar" } } } },
+    ],
+  },
+  {
+    name: "settings below, in and above the file naming the recipe",
+    recipe: "drupal",
+    files: {
+      ".lando.base.yml": "services: {appserver: {overrides: {environment: {LOW: a, SHARED: base}}}}\n",
+      ".lando.yml": `name: app\n${D11}tooling: {drush: {description: Mine}}\n`,
+      ".lando.local.yml":
+        "config: {via: nginx}\nservices:\n  appserver: {xdebug: true, overrides: {environment: {SHARED: local}}}\n  appserver_nginx: {overrides: {environment: {EDGE: b}}}\n",
+    },
+    authored: ({ webserver }) => [
+      {
+        services: {
+          appserver: { xdebug: true, environment: { LOW: "a", SHARED: "local" } },
+          ...when(webserver === "nginx", { edge: { environment: { EDGE: "b" } } }),
+        },
+        tooling: { drush: { description: "Mine" } },
+      },
+    ],
+  },
+  {
+    name: "everything that names the nginx companion",
+    recipe: "drupal",
+    files: {
+      ".lando.yml": `name: app
+recipe: drupal11
+config: {webroot: web, php: "8.3", via: nginx}
+services:
+  appserver_nginx: {overrides: {environment: {FOO: bar}}}
+  worker: {type: "node:24", overrides: {depends_on: [database, appserver_nginx]}}
+proxy: {appserver_nginx: [mine.lndo.site]}
+tooling:
+  reload: {service: appserver_nginx, cmd: nginx -s reload}
+events: {post-start: [{appserver_nginx: nginx -t}]}
+`,
+    },
+    authored: ({ webserver }) => {
+      const nginx = webserver === "nginx";
+      return [
+        { services: { worker: { type: "node:24", depends_on: ["database"] } } },
+        when(nginx, {
+          services: { edge: { environment: { FOO: "bar" } }, worker: { depends_on: ["edge"] } },
+          proxy: { edge: [route("mine.lndo.site")] },
+          tooling: { reload: { service: "edge", cmd: "nginx -s reload", wrapper: true } },
+          events: { "post-start": [{ service: "edge", cmd: "nginx -t" }] },
+        }),
+      ];
+    },
+  },
+  {
+    name: "a complete service the recipe defines only for testing",
+    recipe: "drupal",
+    files: {
+      ".lando.yml": `name: app\n${D11}services:
+  chrome: {type: compose, services: {image: "browserless/chrome:1"}}
+`,
+    },
+    authored: () => [{ services: { chrome: override({ type: "compose", image: "browserless/chrome:1" }) } }],
+  },
+  {
+    name: "disabled tasks, including one only a variant defines",
+    recipe: "drupal",
+    files: { ".lando.yml": `name: app\n${D11}tooling: {composer: false, phpunit: false}\n` },
+    authored: () => [{ tooling: { composer: false, phpunit: false } }],
+  },
+  {
+    name: "a change to a task and an event around it that only a variant supplies",
+    recipe: "drupal",
+    files: {
+      ".lando.yml": `name: app
+recipe: drupal11
+config: {webroot: web, php: "8.3", testing: true}
+tooling: {phpunit: {description: Mine}}
+events: {post-phpunit: [echo done]}
+services: {chrome: {overrides: {environment: {FOO: bar}}}}
+`,
+    },
+    authored: ({ testing }) => [
+      when(testing === true, {
+        tooling: { phpunit: { description: "Mine" } },
+        events: { "post-phpunit": [{ cmd: "echo done" }] },
+        services: { chrome: { environment: { FOO: "bar" } } },
+      }),
+    ],
+  },
+  {
+    name: "a customized service another option value removes",
+    recipe: "laravel",
+    files: { ".lando.yml": "name: app\nrecipe: laravel\nservices: {database: {portforward: 13306}}\n" },
+    authored: ({ database }) => [
+      when(database !== "sqlite", { services: { database: { ports: ["13306:3306"] } } }),
+    ],
+  },
+  {
+    name: "Composer off for a recipe with no option for it",
+    recipe: "wordpress",
+    files: {
+      ".lando.yml":
+        "name: app\nrecipe: wordpress\nconfig: {redis: true}\nservices: {appserver: {composer_version: false}, cache: {portforward: 16379}}\n",
+    },
+    authored: ({ redis }) => [
+      {
+        services: {
+          appserver: { composer: false },
+          ...when(redis === true, { cache: { ports: ["16379:6379"] } }),
+        },
+        tooling: { composer: reset(), "create-project": reset() },
+      },
+    ],
+  },
+  {
+    name: "Composer off through the recipe's own option",
+    recipe: "lamp",
+    files: {
+      ".lando.yml":
+        "name: app\nrecipe: lamp\nconfig: {composer_version: false}\ntooling: {hi: {service: appserver, cmd: echo hi}}\n",
+    },
+    authored: () => [{ tooling: { hi: { service: "appserver", cmd: "echo hi", wrapper: true } } }],
+  },
+  {
+    name: "a recipe switched from the one a lower file names",
+    recipe: "wordpress",
+    files: {
+      ".lando.dist.yml":
+        "recipe: lamp\nconfig: {webroot: web}\ntooling: {hi: {service: appserver, cmd: echo hi}}\n",
+      ".lando.yml": "name: app\nrecipe: wordpress\nservices: {appserver: {xdebug: true}}\n",
+    },
+    authored: () => [
+      {
+        services: { appserver: { xdebug: true } },
+        tooling: { hi: { service: "appserver", cmd: "echo hi", wrapper: true } },
+      },
+    ],
+  },
+];
+
+test.each(fixtures)("$name survives every recipe option", async ({ recipe, files, authored }) => {
+  const outputs = await convert(legacy(files));
+  if (outputs === undefined) throw new Error("Expected the fixture to convert.");
+  const factory = ports.decomposers.get(recipe);
+  if (factory === undefined) throw new Error(`Missing the ${recipe} recipe.`);
+  const decomposer = factory({ redactor: ports.redactor });
+  const declared = ports.recipeOptions.get(recipe)?.optionTypes ?? {};
+  const current: Options = Object.fromEntries(
+    outputs
+      .flatMap(({ fragment }) => Object.entries(optionsOf(fragment)))
+      .filter(([key]) => Object.hasOwn(declared, key)),
+  );
+  const app = await load(edited(outputs, {}));
+  expect(app).toMatchObject({ recipe: { id: recipe } });
+  for (const changed of alternatives(outputs)) {
+    const options = { ...current, ...changed };
+    const generated = Effect.runSync(
+      decomposer.decompose({ producer: decomposer.producer, options, secrets: {} }),
+    );
+    const selected = Result.getOrThrow(selectRecipeVariants(generated.fragment, options));
+    const expected = mergeLandofiles([
+      { name: "app", ...selected, recipe: generated.provenance },
+      ...authored(options),
+    ]);
+    expect({ changed, app: await load(edited(outputs, changed)) }).toEqual({
+      changed,
+      app: await load({ ".lando.yml": Result.getOrThrow(emitConverted(expected)) }),
+    });
+  }
+});

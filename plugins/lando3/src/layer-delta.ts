@@ -1,4 +1,5 @@
 import {
+  isMergeDirective,
   isPlainRecord,
   mergeLandofiles,
   mergeValues,
@@ -19,6 +20,8 @@ export interface DesiredPrefix {
 const unchanged = Symbol("unchanged");
 const delta = (left: unknown, right: unknown, path: ReadonlyArray<string | number>): unknown => {
   if (equal(left, right, path)) return unchanged;
+  // A directive replaces what is below it whole, so there is nothing to compare inside it.
+  if (isMergeDirective(left) || isMergeDirective(right)) return right;
   const rule = resolveLayerMergeRule(LandofileShape, path);
   const base = rule.entries(left);
   const higher = rule.entries(right);

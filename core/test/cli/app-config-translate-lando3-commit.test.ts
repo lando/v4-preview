@@ -61,7 +61,7 @@ test("full write folds recipe content and backs up every overwritten or removed 
     expect(await Effect.runPromise(lintLandofile({ cwd: root }))).toMatchObject({ valid: true });
   }));
 
-test("a layered recipe removal emits native tags without relocation diagnostics", () =>
+test("turning a recipe option off in a later file changes only that option", () =>
   withFixture(async ({ root, run, translators }) => {
     await Bun.write(
       join(root, ".lando.yml"),
@@ -82,12 +82,17 @@ test("a layered recipe removal emits native tags without relocation diagnostics"
     );
     expect(result.mode).toBe("preview");
     if (result.mode !== "preview") throw new Error("Expected a translation preview.");
-    const local = result.targets.find(({ path }) => basename(path) === ".lando.local.yml");
-    expect(local?.content).toContain("!reset");
-    expect(local?.content).toContain("!override");
+    const target = (name: string) => result.targets.find(({ path }) => basename(path) === name);
+    expect(target(".lando.yml")?.content).toContain("    redis: true # true or false\n");
+    expect(target(".lando.yml")?.content).toMatch(
+      /\n# Edit the recipe options above [^\n]+\n# Matching entries [^\n]+\nvariants:\n/u,
+    );
+    const local = target(".lando.local.yml");
+    expect(local?.content).toContain("redis: false # true or false");
+    expect(local?.content).not.toContain("services:");
     expect(
       result.diagnostics.filter(({ kind }) => kind === "needs-review").map(({ keyPath }) => keyPath),
-    ).toEqual([["recipe"], ["recipe"]]);
+    ).toEqual([["recipe"]]);
   }));
 
 const boundaries: readonly (readonly [BatchCheckpoint, number, "unchanged" | "converted"])[] = [

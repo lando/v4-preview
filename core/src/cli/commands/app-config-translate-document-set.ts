@@ -3,7 +3,8 @@ import { LANDOFILE_LAYER_POSITIONS, presentLandofileLayers } from "@lando/landof
 import { parseLandofile } from "@lando/landofile/parser";
 import { mapFailures } from "@lando/sdk/command-result";
 import { ConfigTranslateError, type LandofileFormConflictError } from "@lando/sdk/errors";
-import { decodeLandofileAuthoringLayer, mergeLandofiles } from "@lando/sdk/landofile";
+import { decodeLandofileAuthoringLayer } from "@lando/sdk/landofile";
+import { mergeRecipeLayers } from "@lando/sdk/recipes";
 import type {
   ConfigTranslateDocument,
   ConfigTranslateLayerFragment,
@@ -112,7 +113,7 @@ export const lowerV4LayerFragments: (
         !args.selectedSourceIds.includes(relative(args.appRoot, filePath).replaceAll("\\", "/")),
     )
     .toSorted((left, right) => left.order - right.order);
-  let prefix: Readonly<Record<string, unknown>> = {};
+  const established: Readonly<Record<string, unknown>>[] = [];
   return yield* Effect.forEach(lower, ({ layer, filePath }) => {
     const relativePath = relative(args.appRoot, filePath).replaceAll("\\", "/");
     const invalidFragment = (cause: unknown) =>
@@ -132,12 +133,12 @@ export const lowerV4LayerFragments: (
       );
     const content = new TextDecoder().decode(document.bytes);
     return parseLandofile({ file: filePath, content, cwd: args.appRoot }).pipe(
-      Effect.flatMap((value) => decodeLandofileAuthoringLayer(filePath, value, prefix)),
-      Effect.tap((value) =>
-        Effect.sync(() => {
-          prefix = mergeLandofiles([prefix, value]);
-        }),
+      Effect.flatMap((value) =>
+        Effect.fromResult(mergeRecipeLayers(established)).pipe(
+          Effect.flatMap((prefix) => decodeLandofileAuthoringLayer(filePath, value, prefix)),
+        ),
       ),
+      Effect.tap((value) => Effect.sync(() => established.push(value))),
       Effect.flatMap((value) =>
         Schema.decodeUnknownEffect(LandofileAuthoringFragmentNative)(value, { onExcessProperty: "error" }),
       ),

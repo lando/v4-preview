@@ -23,7 +23,7 @@ export {
 export * from "./option-types.ts";
 export * from "./provenance.ts";
 export * from "./secret-disposition.ts";
-export { selectRecipeVariants } from "./select-variants.ts";
+export { mergeRecipeLayers, selectRecipeVariants } from "./select-variants.ts";
 export * from "./snapshot-template.ts";
 
 /**

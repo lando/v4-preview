@@ -1,6 +1,7 @@
 import { mapFailures } from "@lando/sdk/command-result";
 import { ConfigTranslateError } from "@lando/sdk/errors";
 import {
+  configTranslateOutputServices,
   decodeLandofileAuthoringLayer,
   isPlainRecord,
   landofileLayerRank,
@@ -203,11 +204,7 @@ export const makeLando3ConfigTranslator = (ports: Lando3TranslatorPorts): Config
         (sourceId) => ranks.get(sourceId) ?? 0,
       );
 
-      const outputServices = new Set(
-        outputs.flatMap(({ fragment }) =>
-          isPlainRecord(fragment) && isPlainRecord(fragment.services) ? Object.keys(fragment.services) : [],
-        ),
-      );
+      const outputServices = configTranslateOutputServices(input.currentLowerV4Fragments, outputs);
       const legacy = mergedToPlain(merged);
       const authoredServices = isPlainRecord(legacy) && isPlainRecord(legacy.services) ? legacy.services : {};
       const recipeSource = occurrencesAt(merged, ["recipe"]).at(-1)?.sourceId ?? fallback;

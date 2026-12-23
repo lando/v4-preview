@@ -62,23 +62,17 @@ test("removes redis across layers while preserving appserver and final equivalen
   });
 });
 
-test("resets the removed nested key and retains its earlier prefix", async () => {
-  const { translator } = setup(true);
+test("keeps the recipe's variants and writes only the changed option in a later file", async () => {
+  const { fake, translator } = setup(true);
   const result = await Effect.runPromise(translator.translate(documentSet(redisDocuments())));
-  for (const { fragment } of result.outputs) expect(fragment).not.toHaveProperty("variants");
-  expect(result.outputs.find(({ targetLayer }) => targetLayer === "dist")?.fragment).toMatchObject({
-    services: { appserver: { image: "php:8.3" } },
+  const layer = (target: string) =>
+    result.outputs.find(({ targetLayer }) => targetLayer === target)?.fragment;
+  expect(layer("dist")).toEqual({
+    recipe: fake.results[0]?.provenance,
+    ...asRecord(fake.results[0]?.fragment),
   });
-  expect(result.outputs.find(({ targetLayer }) => targetLayer === "dist")?.fragment).toHaveProperty(
-    "services.appserver.environment",
-    { KEEP: "yes", REMOVE: "yes" },
-  );
-  expect(result.outputs.find(({ targetLayer }) => targetLayer === "local")?.fragment).toMatchObject({
-    services: { appserver: { environment: { REMOVE: { _tag: "LandofileReset" } } } },
-  });
-  expect(
-    result.diagnostics.filter(({ kind }) => kind === "needs-review").map(({ keyPath }) => keyPath),
-  ).toEqual([]);
+  expect(layer("local")).toEqual({ recipe: { options: { redis: false } } });
+  expect(result.diagnostics.filter(({ kind }) => kind === "needs-review")).toEqual([]);
 });
 
 test("folds the legacy recipe interval into dist", async () => {

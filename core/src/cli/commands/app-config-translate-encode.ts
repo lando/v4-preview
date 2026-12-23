@@ -4,7 +4,8 @@ import { rejectUnsupportedToolingFeatures } from "@lando/landofile/tooling-unsup
 import { mapFailures } from "@lando/sdk/command-result";
 import { ConfigTranslateError } from "@lando/sdk/errors";
 import { containsReservedBinding } from "@lando/sdk/expressions";
-import { decodeLandofileAuthoringLayer, mergeLandofiles } from "@lando/sdk/landofile";
+import { decodeLandofileAuthoringLayer, isPlainRecord } from "@lando/sdk/landofile";
+import { mergeRecipeLayers } from "@lando/sdk/recipes";
 import {
   type ConfigTranslateExpectation,
   type ConfigTranslateLayerFragment,
@@ -15,6 +16,7 @@ import {
 } from "@lando/sdk/schema";
 import type { ConfigTranslatorShape } from "@lando/sdk/services";
 import { Effect, Schema } from "effect";
+import { lookupRecipeSnapshot } from "../../recipes/builtin/snapshots.ts";
 import { layerOrder } from "./app-config-translate-document-set.ts";
 
 export const encodeTranslateOutputs = Effect.fnUntraced(function* (
@@ -31,6 +33,7 @@ export const encodeTranslateOutputs = Effect.fnUntraced(function* (
     ...fragments.currentLowerV4Fragments.map((f) => ({ layer: f.layerId, fragment: f.fragment })),
     ...outputs.map((o) => ({ layer: o.targetLayer, fragment: o.fragment })),
   ].sort((a, b) => layerOrder(a.layer) - layerOrder(b.layer));
+  const native: Record<string, unknown>[] = [];
   let merged: Record<string, unknown> = {};
   for (const entry of ordered) {
     if (containsReservedBinding(entry.fragment))
@@ -44,7 +47,7 @@ export const encodeTranslateOutputs = Effect.fnUntraced(function* (
         cause,
         remediation: `Correct the merge prefix on layer ${entry.layer} so it is a plain object, then retry translation.`,
       });
-    const native = yield* Schema.decodeUnknownEffect(LandofileAuthoringFragment)(entry.fragment, {
+    const authored = yield* Schema.decodeUnknownEffect(LandofileAuthoringFragment)(entry.fragment, {
       onExcessProperty: "error",
     }).pipe(
       Effect.flatMap((value) =>
@@ -53,12 +56,13 @@ export const encodeTranslateOutputs = Effect.fnUntraced(function* (
       mapFailures(invalidPrefix),
     );
     const mapping = yield* Schema.decodeUnknownEffect(Schema.Record(Schema.String, Schema.Unknown))(
-      native,
+      authored,
     ).pipe(mapFailures(invalidPrefix));
     const layer = yield* decodeLandofileAuthoringLayer(entry.layer, mapping, merged).pipe(
       mapFailures(invalidPrefix),
     );
-    merged = mergeLandofiles([merged, layer]);
+    native.push(layer);
+    merged = yield* Effect.fromResult(mergeRecipeLayers(native)).pipe(mapFailures(invalidPrefix));
   }
   yield* Schema.decodeUnknownEffect(LandofileAuthoringShape)(merged, { onExcessProperty: "error" }).pipe(
     mapFailures(
@@ -74,6 +78,9 @@ export const encodeTranslateOutputs = Effect.fnUntraced(function* (
   yield* rejectUnsupportedToolingFeatures(location.inputPath, merged);
   const assessmentDiagnostics = yield* assessTranslateExpectations(fragments.expectations, merged);
   const layers = landofileLayerPaths(location.appRoot);
+  const recipeId = isPlainRecord(merged.recipe) ? merged.recipe.id : undefined;
+  const recipeOptionTypes =
+    typeof recipeId === "string" ? lookupRecipeSnapshot(recipeId)?.optionTypes : undefined;
   return yield* Effect.forEach(outputs, (output) =>
     Effect.gen(function* () {
       const layer = layers.find((item) => item.layer === output.targetLayer);
@@ -91,7 +98,11 @@ export const encodeTranslateOutputs = Effect.fnUntraced(function* (
             remediation: `Remove ${layer.typescriptPath} or convert it manually before writing YAML with --to lando4.`,
           }),
         );
-      const result = yield* encode({ context: merged, fragment: output.fragment });
+      const result = yield* encode({
+        context: merged,
+        fragment: output.fragment,
+        ...(recipeOptionTypes === undefined ? {} : { recipeOptionTypes }),
+      });
       return {
         target: { layer: output.targetLayer, path: layer.yamlPath, content: result.text },
         diagnostics:

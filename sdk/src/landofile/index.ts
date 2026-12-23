@@ -7,7 +7,10 @@ export {
   LandofileOverride,
   LandofileReset,
 } from "../schema/landofile-directive.ts";
-export { encodeLandofileSourceValue } from "../schema/landofile-directive-codec.ts";
+export {
+  decodeLandofileSourceValue,
+  encodeLandofileSourceValue,
+} from "../schema/landofile-directive-codec.ts";
 export type { LandofileDecodedOverlay, LandofileOverlayInput } from "../schema/landofile-overlay.ts";
 export type { ImportRefValue as ImportRef } from "../schema/landofile-reference.ts";
 export { decodeLandofileAuthoringLayer } from "./authoring-layer-decode.ts";
@@ -23,6 +26,7 @@ export {
 } from "./compose-dispositions.ts";
 export {
   compareKeyPaths,
+  configTranslateOutputServices,
   declaredConfigTranslateSourceIds,
   validateConfigTranslateInput,
   validateConfigTranslateResult,
@@ -46,6 +50,7 @@ export { type LandofileLayerValidator, decodeLandofileLayer } from "./layer-deco
 export { resolveLayerMergeRule } from "./layer-merge-rules.ts";
 export { assertLayerMergeCompleteness, listLayerMergeRules } from "./layer-merge-trie.ts";
 export { LANDOFILE_LAYER_ORDER, landofileLayerRank } from "./layer-order.ts";
+export { splitLayerConfig } from "./layer-split.ts";
 export {
   LEGACY_TAGGED,
   type LegacyAliasNode,

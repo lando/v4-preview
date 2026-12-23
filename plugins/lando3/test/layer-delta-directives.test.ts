@@ -36,12 +36,7 @@ test("keyed collection removal becomes a native override", () => {
 test("decoded replay rejects an invalid desired prefix rather than proving raw replay", () => {
   const desired = { services: { db: { creds: { user: 7 } } } };
   expect(() =>
-    Effect.runSync(
-      replayDecodedDeltas(
-        [{ layer: "dist", sourceIds: [], desired }],
-        [{ layer: "dist", fragment: desired }],
-      ),
-    ),
+    Effect.runSync(replayDecodedDeltas([{ layer: "dist", desired, fragment: desired }], "fold")),
   ).toThrow();
 });
 
@@ -52,7 +47,17 @@ test("decoded replay keeps a valid partial credential delta narrow", () => {
     { layer: "dist" as const, sourceIds: [], desired: first },
     { layer: "canonical" as const, sourceIds: [], desired: second },
   ];
-  const layers = Effect.runSync(replayDecodedDeltas(prefixes, planLayerDeltas(prefixes).emitted));
+  const { emitted } = planLayerDeltas(prefixes);
+  const layers = Effect.runSync(
+    replayDecodedDeltas(
+      prefixes.map(({ layer, desired }, index) => ({
+        layer,
+        desired,
+        fragment: emitted[index]?.fragment ?? {},
+      })),
+      "fold",
+    ),
+  );
   expect(layers[1]?.fragment).toEqual({ services: { db: { creds: { password: "new" } } } });
   let effective = {};
   for (const [index, layer] of layers.entries()) {

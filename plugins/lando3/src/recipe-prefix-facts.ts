@@ -4,12 +4,11 @@ import {
   parseLandofileValueEither,
 } from "@lando/sdk/expressions";
 import { isPlainRecord, landofileLayerRank, mergeLandofiles } from "@lando/sdk/landofile";
-import { BuildBlock, type LandofileLayer } from "@lando/sdk/schema";
-import { Result, Schema } from "effect";
+import type { LandofileLayer } from "@lando/sdk/schema";
 import { establishedRecipe } from "./established-recipe.ts";
 import { fragmentDelta } from "./layer-delta.ts";
 import { equal } from "./layer-delta-values.ts";
-import type { V4Wire } from "./lowering-contract.ts";
+import { type V4Wire, definesService, mapping } from "./lowering-contract.ts";
 import type { EstablishedLayer, LoweredRecipes } from "./recipe-lowering.ts";
 
 export interface RecipePrefixFacts {
@@ -27,8 +26,6 @@ export interface RecipePrefixFacts {
   readonly primary: string | undefined;
 }
 
-const mapping = (value: unknown): V4Wire => (isPlainRecord(value) ? value : {});
-
 const definedServices = (views: readonly V4Wire[]): ReadonlySet<string> =>
   new Set(
     views.flatMap((view) =>
@@ -37,14 +34,6 @@ const definedServices = (views: readonly V4Wire[]): ReadonlySet<string> =>
       ),
     ),
   );
-
-const decodeBuild = Schema.decodeUnknownResult(BuildBlock);
-const definesService = (service: V4Wire): boolean => {
-  if (service.type !== undefined || service.image !== undefined || service.from !== undefined) return true;
-  if (service.build === undefined) return false;
-  const build = decodeBuild(service.build);
-  return Result.isSuccess(build) && build.success.context !== undefined;
-};
 
 /** `null` marks a setting as present but unknown, so nothing falls back to a catalog default for it. */
 const agreedSettings = (left: V4Wire, right: V4Wire): V4Wire =>
