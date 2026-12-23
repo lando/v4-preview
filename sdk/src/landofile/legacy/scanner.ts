@@ -93,6 +93,10 @@ export class LegacyScanner {
 
   nextLine(): void {
     this.offset = this.lineEnd();
+    this.consumeBreak();
+  }
+
+  consumeBreak(): void {
     if (this.char === "\r") this.offset += 1;
     if (this.char === "\n") this.offset += 1;
   }
@@ -103,21 +107,26 @@ export class LegacyScanner {
     this.nextLine();
   }
 
-  significant(): void {
+  significant(): number {
+    let breaks = 0;
     while (!this.done) {
       while (this.char === " ") this.offset += 1;
       if (this.char === "\t")
         this.fail("Tab indentation is not supported.", this.offset, "Use spaces for YAML indentation.");
-      if (this.atBreak || this.char === "#") this.nextLine();
-      else break;
+      if (this.char === "#") {
+        while (!this.done && !this.atBreak) this.offset += 1;
+      }
+      if (!this.atBreak) break;
+      this.consumeBreak();
+      breaks += 1;
     }
+    return breaks;
   }
 
   structural(): void {
     // Markers below are at most 5 characters. One extra character keeps `$`
     // from matching a truncated slice when the line continues.
-    const end = Math.min(this.lineEnd(), this.offset + 6);
-    const text = this.content.slice(this.offset, end);
+    const text = this.content.slice(this.offset, this.offset + 6);
     if (/^(---|\.\.\.)(?:\s|$)/.test(text)) {
       this.fail(
         "Multiple YAML documents and document end markers are not supported.",

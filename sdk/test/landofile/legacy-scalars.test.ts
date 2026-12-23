@@ -1,7 +1,77 @@
 import { describe, expect, test } from "bun:test";
+import { parseLegacyLandofile } from "@lando/sdk/landofile";
+import { Effect } from "effect";
 
 import { resolveLegacyLimits } from "../../src/landofile/legacy/limits.ts";
 import { parseLegacyTree } from "../../src/landofile/legacy/parse.ts";
+
+describe("legacy multiline scalar folding", () => {
+  const cases = [
+    {
+      style: "double",
+      source: '"é  \t\\\r\n \t🚀\t  \r\n  \r\n\r\n  z\\t"',
+      value: "é  \t🚀\n\nz\t",
+      end: { line: 5, column: 7 },
+    },
+    {
+      style: "single",
+      source: "'é''s \t  \r\n \t🚀\tz'",
+      value: "é's 🚀\tz",
+      end: { line: 2, column: 8 },
+    },
+    {
+      style: "plain",
+      source: "é\tpart \t \r\n  \r\n\r\n  🚀",
+      value: "é\tpart\n\n🚀",
+      end: { line: 4, column: 5 },
+    },
+  ] as const;
+
+  test.each(cases)(
+    "folds $style scalars without shifting their source span",
+    ({ style, source, value, end }) => {
+      const flow = style === "plain";
+      const prefix = flow ? "notes: [" : "notes: ";
+      const suffix = flow ? "  \t # comment\r\n]\r\n" : " # comment\r\n";
+      const parsed = Effect.runSync(
+        parseLegacyLandofile({ mode: "legacy", file: ".lando.yml", content: prefix + source + suffix }),
+      );
+      const node = parsed.root?.kind === "mapping" ? parsed.root.entries[0]?.value : undefined;
+      const scalar = flow && node?.kind === "sequence" ? node.items[0] : node;
+
+      expect(parsed.value).toEqual({ notes: flow ? [value] : value });
+      expect(scalar).toMatchObject({
+        kind: "scalar",
+        style,
+        span: {
+          start: { line: 1, column: prefix.length + 1, offset: prefix.length },
+          end: { ...end, offset: prefix.length + source.length },
+        },
+      });
+    },
+  );
+
+  test.each([
+    ["double-quoted", '"', '"'],
+    ["single-quoted", "'", "'"],
+    ["plain flow", "[", "]"],
+  ])(
+    "folds a near-limit %s scalar without a multi-second stall (#3029)",
+    (style, open, close) => {
+      const lines = 349_000;
+      const content = `notes: ${open}${"a\n ".repeat(lines)}z${close}\n`;
+      const expected = `${"a ".repeat(lines)}z`;
+
+      const start = performance.now();
+      const { value } = Effect.runSync(parseLegacyLandofile({ mode: "legacy", file: ".lando.yml", content }));
+      const elapsed = performance.now() - start;
+
+      expect(elapsed).toBeLessThan(1_500);
+      expect(value).toEqual({ notes: style === "plain flow" ? [expected] : expected });
+    },
+    30_000,
+  );
+});
 
 describe("legacy tree — decoded scalar text", () => {
   const cases = [
