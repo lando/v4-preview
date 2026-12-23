@@ -30,6 +30,7 @@ import type { Context } from "effect";
 import { Effect, Stream } from "effect";
 import type { ResolvedAppTarget } from "../landofile/app-resolution.ts";
 import { requestedStopServices } from "../operations/stop-selection.ts";
+import { explicitToolingConsent } from "../operations/tooling-consent.ts";
 import { provideRuntime, provideRuntimeStream } from "../runtime/observability.ts";
 import type { AppLifecycle } from "./lifecycle.ts";
 import type { AppOperations } from "./operations.ts";
@@ -157,8 +158,8 @@ export const makeAppHandle = (
         ),
         provide,
       ),
-    tooling: (id: string, options?: ToolingOptions) =>
-      ops.runTooling({ name: id, cwd: root, ...options }, target).pipe(
+    tooling: (id: string, { yes, ...options }: ToolingOptions = {}) =>
+      ops.runTooling({ name: id, cwd: root, ...options, ...explicitToolingConsent(yes) }, target).pipe(
         Effect.map(({ tool, service, exitCode, stdout, stderr, started, parked }) => ({
           tool,
           service,

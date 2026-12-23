@@ -13,9 +13,7 @@ for (const family of ["mysql", "mariadb"] as const) {
     // Given: a configured transactional database.
     const harness = makeSqlTestDeps({ password: "secret", type: `${family}:8.0` });
     // When: a logical export is requested.
-    await Effect.runPromise(
-      executeDbCommand(harness.deps, { action: "export", file: "dump.sql", yes: true }),
-    );
+    await Effect.runPromise(executeDbCommand(harness.deps, { action: "export", file: "dump.sql" }));
     // Then: the service command uses a consistent read without client-side row buffering.
     const source = harness.transfers()[0]?.from;
     expect(source?._tag).toBe("serviceCmd");

@@ -53,6 +53,7 @@ import { reservedToolingNameConflict } from "./reserved-aliases.ts";
 
 import { runBracketedInvocations } from "./tooling-bracket.ts";
 import { runBunShellTooling } from "./tooling-bun-script.ts";
+import type { ConfirmDestructiveTooling } from "./tooling-consent.ts";
 import type { AskMissingToolingInput } from "./tooling-input-admission.ts";
 import { withToolingOutput } from "./tooling-output.ts";
 import { resolveToolingPlan } from "./tooling-plan.ts";
@@ -66,6 +67,8 @@ export interface RunToolingOptions {
   readonly input?: ToolingInvocationInput;
   /** Asks for declared inputs this invocation left out; only an interactive terminal caller sets it. */
   readonly askMissingInput?: AskMissingToolingInput;
+  /** Approves a destructive task or script; without it one is refused before it runs. */
+  readonly confirm?: ConfirmDestructiveTooling;
   readonly user?: string;
   readonly cwd?: string;
   readonly env?: Environment;
@@ -82,6 +85,7 @@ export interface RunToolingOptions {
 export type RunToolingResult = ToolingResult & {
   readonly redactionTokens?: ReadonlyArray<string>;
 };
+export { type ConfirmDestructiveTooling, explicitToolingConsent } from "./tooling-consent.ts";
 export { type AskMissingToolingInput, protectSuppliedValues } from "./tooling-input-admission.ts";
 export type { ToolingResult };
 

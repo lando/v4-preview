@@ -38,7 +38,7 @@ test.each([
   ["seed", "backup.sql", "backup.sql"],
 ] as const)("binds %s %s to the invocation directory once", async (action, file, expected) => {
   const { bind, calls } = fixture();
-  const bound = await Effect.runPromise(bind({ action, yes: true, ...(file === undefined ? {} : { file }) }));
+  const bound = await Effect.runPromise(bind({ action, ...(file === undefined ? {} : { file }) }));
   expect(bound.dump?.path).toBe(join(cwd, expected));
   expect(calls).toEqual(["cwd"]);
 });
@@ -46,20 +46,20 @@ test.each([
 test("absolute, stream, and path-independent commands do not touch the invocation directory", async () => {
   const { bind, calls } = fixture();
   const file = join(cwd, "backup.sql");
-  expect((await Effect.runPromise(bind({ action: "export", yes: true, file }))).dump?.path).toBe(file);
+  expect((await Effect.runPromise(bind({ action: "export", file }))).dump?.path).toBe(file);
   const stream = await Effect.runPromise(
-    bind({ action: "import", yes: true, file: "-", stdio: { stdin: Stream.empty } }),
+    bind({ action: "import", file: "-", stdio: { stdin: Stream.empty } }),
   );
   expect(stream.dump?.path).toBe("-");
   expect(stream.dump?.stdio?._tag).toBe("stdin");
-  expect((await Effect.runPromise(bind({ action: "snapshots", yes: true }))).dump).toBeUndefined();
+  expect((await Effect.runPromise(bind({ action: "snapshots" }))).dump).toBeUndefined();
   expect(calls).toEqual([]);
 });
 
 test("relative snapshot and seed source paths bind once before lookup", async () => {
   for (const action of ["snapshots", "prune", "seed"] as const) {
     const { bind, calls } = fixture();
-    const bound = await Effect.runPromise(bind({ action, yes: true, fromPath: "..backups" }));
+    const bound = await Effect.runPromise(bind({ action, fromPath: "..backups" }));
     expect(bound.sourceRoot).toBe(AbsolutePath.make(join(cwd, "..backups")));
     expect(calls).toEqual(["cwd", join(cwd, "..backups")]);
   }
@@ -76,7 +76,7 @@ test("an invalid invocation directory is a tagged refusal, never an app-root fal
     Effect.result(
       bindDbCommandPaths(
         { ...deps, invocationDirectory: Effect.fail(failure) },
-        { action: "export", yes: true },
+        { action: "export" },
         target,
         undefined,
       ),
@@ -88,7 +88,7 @@ test("an invalid invocation directory is a tagged refusal, never an app-root fal
 test("conflicting snapshot selectors fail before resolving paths", async () => {
   const { bind, calls } = fixture();
   const result = await Effect.runPromise(
-    Effect.result(bind({ action: "snapshots", yes: true, fromApp: "shop", fromPath: "missing" })),
+    Effect.result(bind({ action: "snapshots", fromApp: "shop", fromPath: "missing" })),
   );
   expect(Result.isFailure(result) && result.failure).toMatchObject({ _tag: "SqlRecoveryUnavailableError" });
   expect(calls).toEqual([]);

@@ -167,7 +167,7 @@ test.skipIf(socket === undefined)(
       const input = join(root, "input.sql");
       await writeFile(input, "CREATE TABLE marker(value TEXT); INSERT INTO marker VALUES('borrowed');");
       const imported = await Effect.runPromise(
-        executeSqliteCommand(deps, { action: "import", yes: true, file: input }, target),
+        executeSqliteCommand(deps, { action: "import", file: input }, target),
       );
       expect(imported.recoverySkipped).toBe("database-missing");
       expect(imported.recoverySnapshotId).toBeUndefined();
@@ -175,16 +175,10 @@ test.skipIf(socket === undefined)(
       expect(await Bun.file(join(root, target.path)).exists()).toBe(false);
       const exported = join(root, "output.sql");
       await Effect.runPromise(
-        executeSqliteCommand(
-          deps,
-          { action: "export", yes: true, file: exported, compression: "none" },
-          target,
-        ),
+        executeSqliteCommand(deps, { action: "export", file: exported, compression: "none" }, target),
       );
       expect(await Bun.file(exported).text()).toContain("borrowed");
-      const snapshot = await Effect.runPromise(
-        executeSqliteCommand(deps, { action: "snapshot", yes: true }, target),
-      );
+      const snapshot = await Effect.runPromise(executeSqliteCommand(deps, { action: "snapshot" }, target));
       const bucket = await Effect.runPromise(
         openSqliteSidecar(
           stateStore,
@@ -194,14 +188,12 @@ test.skipIf(socket === undefined)(
       );
       const info = await Effect.runPromise(bucket.get);
       if (info === null) throw new Error("Snapshot was not catalogued");
-      const reset = await Effect.runPromise(
-        executeSqliteCommand(deps, { action: "reset", yes: true }, target),
-      );
+      const reset = await Effect.runPromise(executeSqliteCommand(deps, { action: "reset" }, target));
       expect(reset.recoverySnapshotId).toBeString();
       await Effect.runPromise(
         executeSqliteCommand(
           { ...deps, resolveSnapshot: () => Effect.succeed(info) },
-          { action: "restore", yes: true, snapshotId: info.id },
+          { action: "restore", snapshotId: info.id },
           target,
         ),
       );

@@ -22,9 +22,10 @@ import {
   buildPoweroffDocument,
   poweroff,
   renderPlainPoweroffResult,
+  scratchDeletionQuestion,
 } from "../commands/poweroff";
 import { uiDocumentResult } from "../renderer-boundary";
-import { requireConfirmation } from "../require-confirmation";
+import { confirmCommand } from "../require-confirmation";
 import type { LandoCommandSpec } from "../spec/command-spec";
 import { booleanFlag, specFlagsOf, stringArrayFlag, stringFlag } from "../spec/input-coercion";
 
@@ -132,8 +133,8 @@ export const runAppsGcCommand = Effect.fn("AppsGcCommand.run")(function* (input:
   const prepared = yield* prepareAppsGc(options, intent);
   if (!prune) return prepared.report;
   if (approved.length === 0)
-    yield* requireConfirmation({
-      yes,
+    yield* confirmCommand(input, {
+      commandId: "apps:gc",
       message: appsGcConfirmation(prepared.report, options),
     });
   return yield* prepared.prune;
@@ -229,6 +230,12 @@ export const poweroffSpec: LandoCommandSpec<PoweroffResult> = {
     return poweroff({
       keepGlobal: flags["keep-global"] === true,
       keepScratch: flags["keep-scratch"] === true,
+      ...(flags.yes === true
+        ? {}
+        : {
+            confirmScratchDeletion: (ids) =>
+              confirmCommand(input, { commandId: "apps:poweroff", ...scratchDeletionQuestion(ids) }),
+          }),
     });
   },
   render: (result) =>

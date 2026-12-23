@@ -22,6 +22,29 @@ export {
   poweroff,
 };
 
+const SHOWN_SCRATCH_APPS = 10;
+
+/** What poweroff asks before it deletes these scratch apps. */
+export const scratchDeletionQuestion = (ids: ReadonlyArray<string>) => {
+  const shown = ids.slice(0, SHOWN_SCRATCH_APPS);
+  const more = ids.length - shown.length;
+  const one = ids.length === 1;
+  return {
+    message: [
+      `Power off and delete ${one ? "this scratch app and its data" : `these ${ids.length} scratch apps and their data`}?`,
+      ...shown.map((id) => `  ${id}`),
+      ...(more === 0 ? [] : [`  and ${more} more; run \`lando scratch:list\` to see them all`]),
+      `Pass --keep-scratch to keep ${one ? "it" : "them"}.`,
+    ].join("\n"),
+    steps: [
+      "Stop running Lando apps.",
+      ...shown.map((id) => `Delete scratch app ${id} and its data.`),
+      ...(more === 0 ? [] : [`Delete ${more} more scratch app${more === 1 ? "" : "s"}.`]),
+    ],
+    alternative: "or pass --keep-scratch to delete no scratch app",
+  };
+};
+
 const outcomeText: Record<PoweroffAppResult["outcome"], string> = {
   stopped: "stopped",
   unchanged: "nothing to stop",

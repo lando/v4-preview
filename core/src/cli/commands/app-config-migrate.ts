@@ -1,6 +1,11 @@
 import { join } from "node:path";
 import { parseLandofile } from "@lando/landofile/parser";
-import type { ConfigError, LandofileNotFoundError, ManagedFileTransactionError } from "@lando/sdk/errors";
+import type {
+  CommandConfirmationError,
+  ConfigError,
+  LandofileNotFoundError,
+  ManagedFileTransactionError,
+} from "@lando/sdk/errors";
 import { isBareRecipeReference, validateLandofileRecipeProvenance } from "@lando/sdk/recipes";
 import {
   type RecipeMigration,
@@ -16,6 +21,7 @@ import type { PrivateFileAccess } from "@lando/state-store/private-file-access";
 import { Effect, Option, Result, Schema, type Scope } from "effect";
 import { BUILTIN_RECIPE_SNAPSHOTS } from "../../recipes/builtin/snapshots.ts";
 import { CliInvocation } from "../../runtime/invocation-context";
+import { confirmationRefusal } from "../require-confirmation";
 import { analyzeRecipeMigration } from "./app-config-migrate-analysis.ts";
 import type { AppConfigMigrateResult, MigrateBlockedReason } from "./app-config-migrate-output.ts";
 import {
@@ -68,6 +74,7 @@ export const appConfigMigrate = Effect.fn("AppConfigMigrate.migrate")(
     | ManagedFileTransactionError
     | AppConfigMigrateError
     | AppConfigMigrateCommitError
+    | CommandConfirmationError
     | InteractionError,
     Scope.Scope
   > {
@@ -193,13 +200,11 @@ export const appConfigMigrate = Effect.fn("AppConfigMigrate.migrate")(
     if (!options.dryRun && !options.yes && selectable.length > 0) {
       const interaction = yield* Effect.serviceOption(InteractionService);
       if (options.nonInteractive || Option.isNone(interaction) || !(yield* interaction.value.isInteractive))
-        return yield* Effect.fail(
-          new AppConfigMigrateError({
-            reason: "confirmation-required",
-            message: "Migration requires explicit hunk approval.",
-            remediation: "Review --dry-run, then re-run with --yes in non-interactive mode.",
-          }),
-        );
+        return yield* confirmationRefusal("non-interactive", {
+          commandId: "app:config:migrate",
+          steps: selectable.map((hunk) => `Apply ${hunk.kind} at ${hunk.path}`),
+          alternative: "or pass --dry-run to review the changes first",
+        });
       const answers = new Map<string, boolean>();
       for (const hunk of selectable)
         answers.set(

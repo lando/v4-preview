@@ -1,6 +1,8 @@
+import { explicitToolingConsent } from "@lando/engine/operations/tooling";
 import { runBunShellTooling } from "@lando/engine/operations/tooling-bun-script";
 import { normalizeBunShellScript } from "@lando/landofile/bun-sh-metadata";
 import { readBunShellScript } from "@lando/landofile/bun-sh-script";
+import { takeNamedConsent } from "@lando/landofile/tooling-input";
 import { commandCompletionFromExitCode } from "@lando/sdk/command-result";
 import { ToolingCompileError } from "@lando/sdk/errors";
 import type { ExecutableCommandSpec } from "@lando/sdk/plugins";
@@ -18,16 +20,20 @@ export const resolveEventScriptTarget = Effect.fnUntraced(function* (name: strin
     bootstrap: "tooling",
     resultSchema: Schema.Unknown,
     run: (input) =>
-      runBunShellTooling(
-        {
-          name,
-          relativePath: script.relativePath,
-          input: { _tag: "NamedMaps", flags: input.flags, args: input.args, passthroughArgv: input.argv },
-          expectedInputRevision: metadata.input.revision,
-          plan,
-        },
-        String(plan.root),
-      ).pipe(
+      Effect.fromResult(takeNamedConsent(metadata, input.flags)).pipe(
+        Effect.flatMap(({ yes, flags }) =>
+          runBunShellTooling(
+            {
+              name,
+              relativePath: script.relativePath,
+              input: { _tag: "NamedMaps", flags, args: input.args, passthroughArgv: input.argv },
+              expectedInputRevision: metadata.input.revision,
+              ...explicitToolingConsent(yes),
+              plan,
+            },
+            String(plan.root),
+          ),
+        ),
         Effect.flatMap((result) =>
           result === undefined
             ? Effect.fail(

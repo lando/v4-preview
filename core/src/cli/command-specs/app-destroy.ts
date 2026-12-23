@@ -8,7 +8,7 @@ import { builtInMeta } from "../built-in-command-meta";
 import { buildDestroyAppDocument, renderPlainDestroyAppResult } from "../commands/destroy";
 import { publishShutdownWarnings } from "../commands/shutdown-summary";
 import { uiDocumentResult } from "../renderer-boundary";
-import { requireConfirmation } from "../require-confirmation";
+import { confirmCommand } from "../require-confirmation";
 import type { LandoCommandSpec } from "../spec/command-spec";
 import { booleanFlag, specFlagsOf, stringFlag } from "../spec/input-coercion";
 
@@ -83,8 +83,8 @@ export const runDestroyCommand = Effect.fn("DestroyCommand.run")(function* (inpu
     purgeSnapshots: booleanFlag(flags, "purge"),
     yes: booleanFlag(flags, "yes"),
   };
-  yield* requireConfirmation({
-    yes: options.yes,
+  yield* confirmCommand(input, {
+    commandId: "app:destroy",
     message: destroyConfirmation({ root, provider }, options, dataRemovalFlags(flags)),
   });
   const result = yield* root === undefined ? destroyApp(options) : destroyAppAtRoot(root, options);

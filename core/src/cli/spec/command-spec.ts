@@ -24,6 +24,7 @@ import {
   resolveTopLevelAliases,
 } from "../built-in-command-meta";
 import type { CliInvocationSnapshot } from "../command-lifecycle";
+import type { DestructivePolicy } from "../destructive-policy";
 import type { RenderedResult } from "../diagnostic-report";
 import type { HostProxyLandoCall } from "../host-proxy/call-context";
 import type { CommandTokens } from "../invocation-parse";
@@ -117,6 +118,8 @@ export interface LandoCommandSpec<A = unknown, E = unknown, R = unknown>
   readonly mcpAllowed?: boolean;
   /** True only for commands safe to forward from inside a container via the in-container `lando` shim. */
   readonly hostProxyAllowed?: boolean;
+  /** The command can destroy or overwrite durable state, and this is how it gets consent. */
+  readonly destructive?: DestructivePolicy;
   /** Explicit online acquisition permits the Downloader to retry transient GET failures. */
   readonly onlineAcquisition?: true;
   /**
@@ -255,7 +258,7 @@ export const validateCommandSpec = (spec: {
   readonly id: string;
   readonly resultSchema?: unknown;
   readonly mcpAllowed?: boolean;
-  readonly destructive?: true;
+  readonly destructive?: DestructivePolicy;
   readonly hostProxyAllowed?: boolean;
   readonly topLevelAlias?: LandoTopLevelAlias;
   readonly aliases?: ReadonlyArray<LandoAliasSpec>;

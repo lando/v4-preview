@@ -4,6 +4,7 @@ import { RedactionService } from "@lando/redaction/service";
 import type { RendererIO } from "@lando/renderer/io";
 import { resolveCommandCompletion } from "@lando/sdk/command-result";
 import type {
+  CommandConfirmationError,
   CommandInputValidationError,
   CommandStdioError,
   ConfigError,
@@ -14,7 +15,7 @@ import type {
 import type { ExecutableCommandInput, ExecutableCommandSpec } from "@lando/sdk/plugins";
 import type { DeprecationNotice } from "@lando/sdk/schema";
 import { collectSensitiveInputTokens } from "@lando/sdk/secrets";
-import { DeprecationService, Renderer } from "@lando/sdk/services";
+import { type CommandConfirmation, DeprecationService, Renderer } from "@lando/sdk/services";
 import { DateTime, Effect, Layer, Option } from "effect";
 import type { CliInvocationContext } from "../runtime/invocation-context";
 import { CliInvocation } from "../runtime/invocation-context";
@@ -33,7 +34,9 @@ import {
   runCompiledCommand,
   runWithProcessAbortSignal,
 } from "./compiled-runtime";
+import type { DestructivePolicy } from "./destructive-policy";
 import { validateEventCommandInput } from "./event-command-input";
+import type { ResolvedPluginCommandSpec } from "./event-command-target";
 import { renderPluginHumanResult } from "./human-result-render";
 import { type CommandTokens, specOwnerPolicy, splitCommandTokens } from "./invocation-parse";
 import {
@@ -48,8 +51,10 @@ import {
 } from "./plugin-command-catalog";
 import type { PluginCommandDiagnostic } from "./plugin-command-diagnostic";
 import { pluginFlagDefinitions } from "./plugin-flag-definitions";
+import { withPluginInvocationConsent } from "./plugin-invocation-consent";
 import { pluginOwnedCliFlagError, pluginOwnedCommandInputFromArgv } from "./plugin-owned-command-input";
 import { withRunOutput } from "./run-output";
+import { isUnattendedOutput } from "./unattended-run";
 
 export { pluginFlagDefinitions } from "./plugin-flag-definitions";
 export {
@@ -113,37 +118,10 @@ const compiledPluginOptions = (spec: ExecutableCommandSpec, options: RunPluginOw
     : { redactionTokens: (result: unknown) => spec.redactionTokens?.(result) ?? [] }),
 });
 
-const withGrantedStdio = Effect.fnUntraced(function* <A, E, R>(
-  spec: Pick<ExecutableCommandSpec<A, E, R>, "id" | "args" | "run">,
-  input: ExecutableCommandInput,
-  {
-    redactionTokens,
-    ...grantOptions
-  }: PluginOwnedCommandEffectOptions & {
-    readonly redactionTokens?: readonly string[];
-  },
-): Effect.fn.Return<A, E | CommandStdioError, R | Renderer> {
-  const renderer = yield* Renderer;
-  const payloadStdout = yield* Effect.serviceOption(CommandPayloadStdout);
-  // Capture base stdout before the redacted wrapper so granted payload bytes stay exact.
-  const baseStdout = payloadStdout._tag === "Some" ? payloadStdout.value : renderer.output.stdout;
-  const request = commandStdioRequest(spec, input.args);
-  const stdio = yield* grantCommandStdio({
-    ...grantOptions,
-    command: spec.id,
-    request,
-    baseStdout,
-    stdoutIsTTY: grantOptions.stdoutIsTTY === true,
-    stdinIsTTY: grantOptions.stdinIsTTY === true,
-    resultFormat: grantOptions.resultFormat ?? "text",
-    rendererMode: grantOptions.rendererMode ?? "lando",
-  });
-  const grantedInput: ExecutableCommandInput = stdio === undefined ? input : { ...input, stdio };
-  return yield* withRunOutput(
-    spec.run(grantedInput),
-    redactionTokens === undefined ? {} : { redactionTokens },
-  );
-});
+type InvokedPluginCommand<A, E, R> = Pick<
+  ExecutableCommandSpec<A, E, R>,
+  "id" | "summary" | "flags" | "args" | "run"
+> & { readonly destructive?: DestructivePolicy };
 
 const collectPluginOwnedSensitiveTokens = (
   spec: Pick<ExecutableCommandSpec, "flags" | "args">,
@@ -153,17 +131,73 @@ const collectPluginOwnedSensitiveTokens = (
   ...collectSensitiveInputTokens(parsed.args, spec.args),
 ];
 
+const withGrantedStdio = Effect.fnUntraced(function* <A, E, R>(
+  spec: InvokedPluginCommand<A, E, R>,
+  input: ExecutableCommandInput,
+  {
+    redactionTokens,
+    ...grantOptions
+  }: PluginOwnedCommandEffectOptions & {
+    readonly redactionTokens?: readonly string[];
+  },
+): Effect.fn.Return<
+  A,
+  E | CommandConfirmationError | CommandStdioError,
+  Exclude<R, CommandConfirmation> | Renderer
+> {
+  const renderer = yield* Renderer;
+  const payloadStdout = yield* Effect.serviceOption(CommandPayloadStdout);
+  // Capture base stdout before the redacted wrapper so granted payload bytes stay exact.
+  const baseStdout = payloadStdout._tag === "Some" ? payloadStdout.value : renderer.output.stdout;
+  const request = commandStdioRequest(spec, input.args);
+  const resultFormat = grantOptions.resultFormat ?? "text";
+  const rendererMode = grantOptions.rendererMode ?? "lando";
+  const stdio = yield* grantCommandStdio({
+    ...grantOptions,
+    command: spec.id,
+    request,
+    baseStdout,
+    stdoutIsTTY: grantOptions.stdoutIsTTY === true,
+    stdinIsTTY: grantOptions.stdinIsTTY === true,
+    resultFormat,
+    rendererMode,
+  });
+  const grantedInput: ExecutableCommandInput = stdio === undefined ? input : { ...input, stdio };
+  // A question needs a person: human output, outside CI, with a stdin the
+  // command does not read as data.
+  // The interaction service still requires a terminal for the question and its answer.
+  const canAsk = !(yield* isUnattendedOutput(resultFormat));
+  return yield* withRunOutput(
+    withPluginInvocationConsent(spec.run(grantedInput), {
+      command: spec,
+      flags: input.flags,
+      canAsk,
+      stdinIsData: request.stdin === true,
+      redactionTokens: collectPluginOwnedSensitiveTokens(spec, input),
+    }),
+    redactionTokens === undefined ? {} : { redactionTokens },
+  );
+});
+
 export const pluginOwnedCommandEffect = <A, E, R>(
   spec: Pick<
     ExecutableCommandSpec<A, E, R>,
-    "id" | "flags" | "args" | "strict" | "run" | "render" | "redactionTokens" | "completion"
-  > & { readonly resultSchema?: ExecutableCommandSpec<A, E, R>["resultSchema"] },
+    "id" | "summary" | "flags" | "args" | "strict" | "run" | "render" | "redactionTokens" | "completion"
+  > & {
+    readonly resultSchema?: ExecutableCommandSpec<A, E, R>["resultSchema"];
+    readonly destructive?: DestructivePolicy;
+  },
   argv: ReadonlyArray<string>,
   renderResult: boolean,
   options: PluginOwnedCommandEffectOptions = {},
 ): Effect.Effect<
   A,
-  E | CommandInputValidationError | MalformedCliFlagValueError | UnknownCliFlagError | CommandStdioError,
+  | E
+  | CommandConfirmationError
+  | CommandInputValidationError
+  | MalformedCliFlagValueError
+  | UnknownCliFlagError
+  | CommandStdioError,
   R | Renderer
 > => {
   const tokens = splitCommandTokensForStandalone(spec, argv);
@@ -233,7 +267,7 @@ const renderPluginOwnedPreCommandFailure = async (params: {
 };
 
 const runPluginOwnedCommand = (
-  spec: ExecutableCommandSpec,
+  spec: ResolvedPluginCommandSpec,
   tokens: CommandTokens,
   options: RunPluginOwnedCommandOptions = {},
 ): Promise<void> => {

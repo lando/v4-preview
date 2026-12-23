@@ -117,6 +117,8 @@ test.each(["error-getter", "error-proxy", "array-getter", "array-proxy"] as cons
 
 test("retains confirmation projection when a failure passes MCP inspection", () => {
   const error = new CommandConfirmationError({
+    commandId: "app:destroy",
+    flag: "yes",
     reason: "declined",
     message: "Reset will destroy data in database. Steps: reset database (destructive).",
     remediation: "Use --yes",
@@ -135,6 +137,8 @@ test("retains confirmation projection when a failure passes MCP inspection", () 
   );
   expect(envelope.error).toEqual({
     _tag: "CommandConfirmationError",
+    commandId: "app:destroy",
+    flag: "yes",
     reason: "declined",
     message: "Reset will destroy data in database. Steps: reset database (destructive).",
     remediation: "Use --yes",

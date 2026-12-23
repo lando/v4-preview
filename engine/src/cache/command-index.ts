@@ -20,7 +20,7 @@ import type { CommandScriptFingerprint } from "./command-script-freshness.ts";
 
 import type { ProjectFileFingerprint } from "./project-file-fingerprint.ts";
 
-export const COMMAND_INDEX_SCHEMA_VERSION = 21n;
+export const COMMAND_INDEX_SCHEMA_VERSION = 22n;
 
 export const APP_COMMAND_MAGIC = new Uint8Array([0x4c, 0x43, 0x41, 0x43]);
 
@@ -43,6 +43,8 @@ export interface ReadyCommandIndexEntry extends CommandIdentity {
   readonly runs?: ToolingRunSummary;
   /** A script whose front-matter `env` reads a public route fact, so its run needs the app tier. */
   readonly readsRouteFacts?: true;
+  /** The command asks before every run. Execution rereads this from the authoritative declaration. */
+  readonly destructive?: true;
 }
 
 export interface DisabledCommandIndexEntry extends CommandIdentity {
@@ -52,6 +54,7 @@ export interface DisabledCommandIndexEntry extends CommandIdentity {
   readonly wrapper?: never;
   readonly runs?: never;
   readonly readsRouteFacts?: never;
+  readonly destructive?: never;
   readonly diagnostic?: never;
   readonly source: { readonly path: string; readonly task: string };
 }
@@ -75,6 +78,7 @@ export interface UnavailableCommandIndexEntry extends CommandIdentity {
   readonly wrapper?: never;
   readonly runs?: never;
   readonly readsRouteFacts?: never;
+  readonly destructive?: never;
   readonly diagnostic: CommandLoadError;
 }
 

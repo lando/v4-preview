@@ -1,6 +1,7 @@
 import { RedactionService } from "@lando/redaction/service";
 import { mapFailures } from "@lando/sdk/command-result";
 import { DateTime, Effect, Stream, absurd, flow } from "effect";
+import { pruneQuestion } from "./prune-question.ts";
 
 // allow: SIZE_OK — This command dispatcher keeps confirmation, recovery, and result publication in one ordered action state machine; family policy, readiness, seeding, and compatibility are separate modules.
 
@@ -31,7 +32,7 @@ import {
 } from "./environment.ts";
 import { ensureExportDestination } from "./export-destination.ts";
 import { countCommand, dumpAdjuster, dumpCompleteness } from "./families.ts";
-import { confirmOrFail, confirmationFailure, publishTree } from "./progress.ts";
+import { publishTree } from "./progress.ts";
 import { waitForSqlDatabase } from "./readiness.ts";
 import { runPhysicalOperation, withPhysicalVolumeLock } from "./recovery.ts";
 import { planSeriesRestore } from "./restore-data-series.ts";
@@ -166,26 +167,22 @@ export const executeDbCommand = Effect.fn("Sql.executeDbCommand")(function* (
       },
     ];
 
-    // Stdin carries the dump, so a stdin import cannot prompt. Refuse before reading stdin.
-    if (action === "import" && dump?.stdio?._tag === "stdin" && !input.yes) {
-      return yield* Effect.fail(
-        confirmationFailure(
-          "non-interactive",
-          `Import from stdin into ${target.name} requires --yes.`,
-          steps,
-          "Pass --yes. Stdin carries the dump, so Lando cannot prompt for confirmation.",
-        ),
-      );
-    }
+    const stepLabels = steps.map((step) => step.label);
+
+    // Stdin carries the dump, so nothing can prompt: ask before anything reads it.
+    const readsStdin = dump?.stdio?._tag === "stdin";
+    if (action === "import" && readsStdin)
+      yield* deps.confirm({
+        message: `Import from stdin into ${target.name}? This replaces its data.`,
+        steps: stepLabels,
+      });
     if (action === "export" && input.dump.stdio === undefined) {
       const overwrites = yield* ensureExportDestination(input.dump.path);
       if (overwrites)
-        yield* confirmOrFail(
-          input,
-          deps.confirm,
-          steps,
-          `Export will overwrite the existing file ${input.dump.path}.`,
-        );
+        yield* deps.confirm({
+          message: `Overwrite the existing file ${input.dump.path} with this export?`,
+          steps: stepLabels,
+        });
     }
 
     const store = action === "export" ? undefined : yield* requireVolume(deps.plan, service, target.name);
@@ -211,22 +208,27 @@ export const executeDbCommand = Effect.fn("Sql.executeDbCommand")(function* (
           deps.failedSeedResetTarget?.(target.name, store) ?? Effect.succeed(undefined),
       });
 
-    if (action === "import") {
+    if (action === "import" && !readsStdin) {
       const count = yield* countTables;
-      yield* confirmOrFail(
-        input,
-        deps.confirm,
-        steps,
-        count === undefined || count > 0
-          ? `Import will replace data in ${target.name}.`
-          : `Import will initialize ${target.name}.`,
-      );
+      yield* deps.confirm({
+        message:
+          count === undefined || count > 0
+            ? `Import into ${target.name}? This replaces its data.`
+            : `Import into ${target.name}? This initializes it; there are no tables to replace.`,
+        steps: stepLabels,
+      });
     }
     if (action === "reset") {
-      yield* confirmOrFail(input, deps.confirm, steps, `Reset will destroy data in ${target.name}.`);
+      yield* deps.confirm({
+        message: `Reset ${target.name}? This deletes all of its data.`,
+        steps: stepLabels,
+      });
     }
     if (action === "restore") {
-      yield* confirmOrFail(input, deps.confirm, steps, `Restore will replace data in ${target.name}.`);
+      yield* deps.confirm({
+        message: `Restore ${target.name} from a snapshot? This replaces its data.`,
+        steps: stepLabels,
+      });
     }
     if (action === "restore" || (action === "seed" && input.snapshotId !== undefined)) {
       const scope = yield* resolveSnapshotSource({
@@ -269,13 +271,16 @@ export const executeDbCommand = Effect.fn("Sql.executeDbCommand")(function* (
           (left, right) => DateTime.toEpochMillis(right.createdAt) - DateTime.toEpochMillis(left.createdAt),
         )
         .slice(keepLatest);
-      if (input.preview !== true) {
-        yield* confirmOrFail(
-          input,
-          deps.confirm,
-          steps,
-          `Retention will delete ${pruneCandidates.length} ${recovery ? "recovery" : "manual"} snapshot(s) for ${target.name}, keeping ${keepLatest}.`,
-        );
+      if (input.preview !== true && pruneCandidates.length > 0) {
+        yield* deps.confirm({
+          message: pruneQuestion({
+            count: pruneCandidates.length,
+            kind: recovery ? "recovery" : "manual",
+            scope: target.name,
+            keepLatest,
+          }),
+          steps: stepLabels,
+        });
       }
     }
 

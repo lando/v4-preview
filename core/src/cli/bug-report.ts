@@ -8,7 +8,12 @@ import { type ColdConfigSnapshot, resolveLandoRoots } from "@lando/paths";
 import { InvalidConfigFile, InvalidConfigRoot, RejectedEnvRoot } from "@lando/paths/config-sources";
 import { createStandaloneRedactor } from "@lando/redaction/service";
 import { type ProjectedFailure, projectCommandDiagnostic } from "@lando/sdk/command-result";
-import { HostApprovalRequiredError, RouterPortFailure, RouterPortHolder } from "@lando/sdk/errors";
+import {
+  CommandConfirmationError,
+  HostApprovalRequiredError,
+  RouterPortFailure,
+  RouterPortHolder,
+} from "@lando/sdk/errors";
 import { describeFailure, escapeDiagnosticText } from "@lando/sdk/renderer";
 import {
   type FailureRole,
@@ -32,6 +37,7 @@ export interface BugReportContext {
 
 // The same report can be rendered as JSON. Keep display-only text out of the wire format.
 const plainRemediation = Symbol("plainRemediation");
+const plainSteps = Symbol("plainSteps");
 
 export interface BugReportEnvelope {
   readonly code: string;
@@ -39,6 +45,8 @@ export interface BugReportEnvelope {
   readonly body: string;
   readonly remediation: string;
   readonly [plainRemediation]?: string;
+  /** What an unanswered confirmation would have done; human output only. */
+  readonly [plainSteps]?: ReadonlyArray<string>;
   readonly appId: string | undefined;
   readonly providerId: string | undefined;
   readonly logsDir: string;
@@ -198,6 +206,23 @@ const exposureRows = (exposures: readonly string[]): string => {
   return `\n${rows.join("\n")}`;
 };
 
+const MAX_PLAIN_STEPS = 20;
+const MAX_PLAIN_STEP_LENGTH = 300;
+
+/** The steps a person reads when nobody could be asked; one who declined has just seen them. */
+const refusedSteps = (error: typeof TaggedErrorJson.Type, redact: RedactComponent): ReadonlyArray<string> => {
+  if (!Schema.is(CommandConfirmationError.fields.steps.schema)(error.steps)) return [];
+  if (error._tag !== "CommandConfirmationError" || error.reason !== "non-interactive") return [];
+  const shown = error.steps.slice(0, MAX_PLAIN_STEPS).map((step) => {
+    const characters = [...redact(step).replace(/\s+/gu, " ").trim()];
+    return characters.length <= MAX_PLAIN_STEP_LENGTH
+      ? characters.join("")
+      : `${characters.slice(0, MAX_PLAIN_STEP_LENGTH - 1).join("")}…`;
+  });
+  const omitted = error.steps.length - shown.length;
+  return omitted === 0 ? shown : [...shown, `and ${omitted} more`];
+};
+
 const diagnosticFields = (
   error: typeof TaggedErrorJson.Type,
   redact: RedactComponent,
@@ -267,6 +292,9 @@ export const renderPlainBugReport = (
       .map((line) => `  ↳ ${escapeDiagnosticText(line)}`);
   const lines = [renderText(envelope.body)];
   for (const [key, value] of envelope.extra) if (key === "failures") lines.push(renderText(value));
+  const steps = envelope[plainSteps] ?? [];
+  if (steps.length > 0)
+    lines.push("This would:", ...steps.map((step) => `  - ${escapeDiagnosticText(step)}`));
   lines.push(...renderAdvice(envelope));
   for (const error of envelope.additionalErrors ?? []) {
     const label = { rollback: "Rollback also failed", cleanup: "Cleanup also failed", peer: "Also failed" }[
@@ -283,7 +311,12 @@ export const renderPlainBugReport = (
   if (envelope.appId !== undefined) details.push(`appId: ${renderText(envelope.appId)}`);
   if (envelope.providerId !== undefined) details.push(`providerId: ${renderText(envelope.providerId)}`);
   for (const [key, value] of envelope.extra)
-    if (key !== "failures" && value !== "") details.push(`${renderText(key)}: ${renderText(value)}`);
+    if (
+      key !== "failures" &&
+      !(key === "steps" && envelope.code === "CommandConfirmationError") &&
+      value !== ""
+    )
+      details.push(`${renderText(key)}: ${renderText(value)}`);
   if (options.usage !== true)
     details.push(`logsDir: ${renderText(envelope.logsDir)}`, `cacheDir: ${renderText(envelope.cacheDir)}`);
   return [...lines, ...details].join("\n");
@@ -526,6 +559,7 @@ export const buildBugReport = (
     ...(items === undefined ? {} : { items }),
     ...(holders === undefined ? {} : { holders }),
     ...(portReasons === undefined ? {} : { portReasons }),
+    [plainSteps]: refusedSteps(error, redactor.redactString),
     extra,
     ...(input.additionalErrors === undefined || input.additionalErrors.length === 0
       ? {}

@@ -1,0 +1,317 @@
+import { afterAll, beforeAll, expect, test } from "bun:test";
+import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { TestDataset, TestRemoteSource } from "@lando/core/testing";
+import { makeTestDataMover } from "@lando/data-mover/testing";
+import { ConfirmationPrompt } from "@lando/engine/operations/confirmation-prompt";
+import { globalStart } from "@lando/engine/operations/global-start";
+import { makePluginTrustStore } from "@lando/engine/plugins/trust-store";
+import { AbsolutePath, AppId, ProviderId } from "@lando/sdk/schema";
+import {
+  AppPlanner,
+  ConfigService,
+  DataMover,
+  Dataset,
+  InteractionService,
+  PluginTrustStore,
+  ProcessRunner,
+  RemoteSource,
+  RuntimeProvider,
+  RuntimeProviderRegistry,
+} from "@lando/sdk/services";
+import { TestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import { DateTime, Effect, Exit, Layer, Scope } from "effect";
+import { compiledCommandInputFromArgv } from "../../src/cli/command-input.ts";
+import { appConfigMigrateOptionsFromInput } from "../../src/cli/command-specs/app-config.ts";
+import { confirmationFacts } from "../../src/cli/destructive-policy.ts";
+import { CliInvocation } from "../../src/runtime/invocation-context.ts";
+import { makeTestInteractionService } from "../../src/testing/interaction.ts";
+import { builtInSpec, loadedBuiltIns } from "../_support/built-in-specs.ts";
+import * as TestLandofile from "../_support/landofile-layer.ts";
+import { appConfigMigrateWithOwnerOnlyFileAccess } from "../_support/private-file-access.ts";
+import { processRunnerFor } from "../_support/process-runner.ts";
+import { atApp, storageTestApp, withUnusedDbVolumes } from "../_support/storage-reset-cli.ts";
+import { currentTestPlan } from "../_support/value-contracts.ts";
+import { makeMigrationFixture, managedLandofile } from "./fixtures/recipe-migrations.ts";
+import { makePoweroffFixture } from "./poweroff-support.ts";
+
+type Runnable = Effect.Effect<unknown, unknown>;
+
+/** A command with something to ask about, and a reading of everything it could have changed. */
+interface Prepared {
+  readonly run: (input: unknown) => Runnable;
+  readonly state: () => Promise<unknown>;
+}
+
+const scope = Effect.runSync(Scope.make());
+let app: Effect.Success<typeof storageTestApp>;
+let directory: string;
+
+beforeAll(async () => {
+  directory = await realpath(await mkdtemp(join(tmpdir(), "lando-unattended-")));
+  app = await Effect.runPromise(storageTestApp.pipe(Scope.provide(scope)));
+  await Effect.runPromise(Effect.scoped(withUnusedDbVolumes(app)) as Runnable);
+  await Effect.runPromise(Effect.scoped(atApp(app, globalStart())) as Runnable);
+}, 60_000);
+afterAll(async () => {
+  await Effect.runPromise(Scope.close(scope, Exit.void));
+  await rm(directory, { recursive: true, force: true });
+});
+
+const specRun = (id: string, input: unknown) => builtInSpec(id).run(input) as Runnable;
+
+/** Runs in an app with unused volumes, beside a started global app, on a recording provider. */
+const inApp = (id: string): Prepared => ({
+  run: (input) => atApp(app, specRun(id, input)) as Runnable,
+  state: () =>
+    Effect.runPromise(
+      atApp(
+        app,
+        Effect.flatMap(
+          RuntimeProviderRegistry,
+          (registry) => registry.observeRuntime ?? Effect.die("the scenario provider reports its runtime"),
+        ),
+      ) as Runnable,
+    ),
+});
+
+const poweroff = async (): Promise<Prepared> => {
+  const fixture = await makePoweroffFixture({
+    dataRoot: directory,
+    scratch: [
+      {
+        id: "try",
+        app: { kind: "scratch", id: AppId.make("try"), root: AbsolutePath.make("/scratch/try") },
+        source: { kind: "fork" },
+        mode: "full",
+        created: "2026-08-01T00:00:00.000Z",
+        status: "detached",
+      },
+    ],
+  });
+  return {
+    run: (input) => specRun("apps:poweroff", input).pipe(Effect.provide(fixture.layer)),
+    state: async () => [...fixture.calls],
+  };
+};
+
+const pluginRemove = async (): Promise<Prepared> => {
+  const name = "@acme/plugin-demo";
+  const path = join(directory, "plugins", name, "1.0.0");
+  const registry = join(directory, "plugins", "registry.json");
+  await mkdir(path, { recursive: true });
+  await Bun.write(join(path, "package.json"), JSON.stringify({ name, version: "1.0.0" }));
+  await Bun.write(registry, JSON.stringify({ [name]: { name, version: "1.0.0", path } }));
+  const services = Layer.mergeAll(
+    Layer.succeed(PluginTrustStore, makePluginTrustStore(join(directory, "plugin-trust.yml"))),
+    Layer.succeed(
+      ProcessRunner,
+      processRunnerFor(() => Effect.succeed({ exitCode: 0 })),
+    ),
+    Layer.succeed(
+      ConfigService,
+      ConfigService.of({
+        get: (key: string) => Effect.succeed(key === "userDataRoot" ? directory : undefined),
+        getEffective: () => Effect.succeed({}),
+      } as never),
+    ),
+  );
+  return {
+    run: (input) => specRun("meta:plugin:remove", input).pipe(Effect.provide(services)),
+    state: async () => [await Bun.file(registry).text(), await Bun.file(join(path, "package.json")).exists()],
+  };
+};
+
+const snapshotsGc = (): Prepared => {
+  const removed: string[] = [];
+  const services = Layer.mergeAll(
+    Layer.succeed(DataMover, {
+      ...makeTestDataMover().service,
+      findOrphanedSnapshots: Effect.map(RuntimeProvider, ({ id: provider }) => [
+        {
+          ref: { provider, id: "a", digest: "sha256:a", sizeBytes: 1024, format: "native" as const },
+          createdAt: DateTime.makeUnsafe(0),
+          labels: {},
+        },
+      ]) as never,
+      removeOrphanedSnapshot: ({ ref }) => Effect.sync(() => void removed.push(ref.id)),
+    }),
+    Layer.succeed(
+      RuntimeProviderRegistry,
+      makeTestRuntimeProviderRegistry({
+        list: Effect.succeed([ProviderId.make("lando")]),
+        select: () =>
+          Effect.succeed({
+            ...TestRuntimeProvider,
+            id: "lando",
+            capabilities: { ...TestRuntimeProvider.capabilities, volumeSnapshot: "native" as const },
+            getStatus: Effect.succeed({ state: "running" as const }),
+          }),
+      }),
+    ),
+  );
+  return {
+    run: (input) => specRun("meta:snapshots:gc", input).pipe(Effect.provide(services)),
+    state: async () => [...removed],
+  };
+};
+
+const remote = async (id: "app:pull" | "app:push"): Promise<Prepared> => {
+  const root = await realpath(await mkdtemp(join(directory, "remote-")));
+  await Bun.write(
+    join(root, ".lando.yml"),
+    `name: remote-app\nruntime: 4\nremotes:\n  test: ${JSON.stringify(TestRemoteSource.config)}\nservices:\n  web:\n    type: node\n`,
+  );
+  const plan = currentTestPlan(TestDataset.context.plan);
+  const services = Layer.mergeAll(
+    Layer.succeed(RemoteSource, RemoteSource.of(TestRemoteSource.source)),
+    Layer.succeed(Dataset, Dataset.of(TestDataset.dataset)),
+    TestLandofile.layer,
+    Layer.succeed(AppPlanner, AppPlanner.of({ plan: () => Effect.succeed(plan) })),
+    Layer.succeed(
+      RuntimeProviderRegistry,
+      makeTestRuntimeProviderRegistry({ select: () => Effect.die("nothing may reach the provider") }),
+    ),
+  );
+  return {
+    run: (input) =>
+      specRun(id, input).pipe(
+        Effect.updateService(CliInvocation, (invocation) => ({ ...invocation, cwd: root })),
+        Effect.provide(services),
+      ),
+    state: () =>
+      Effect.runPromise(
+        Effect.all([
+          TestRemoteSource.observations.datasetDelegations(),
+          TestDataset.observations.dataMoverTransfers(),
+        ]),
+      ),
+  };
+};
+
+const configMigrate = async (): Promise<Prepared> => {
+  const root = await realpath(await mkdtemp(join(directory, "migrate-")));
+  const file = join(root, ".lando.yml");
+  await Bun.write(file, managedLandofile());
+  const { target, migrations } = makeMigrationFixture();
+  const recipes = new Map([[target.identity.recipeId, { snapshot: target, migrations }]]);
+  return {
+    // No bundled recipe has a migration yet, so the fixture's recipes go in beside the spec's options.
+    run: (input) =>
+      Effect.flatMap(appConfigMigrateOptionsFromInput(input), (options) =>
+        appConfigMigrateWithOwnerOnlyFileAccess({ ...options, cwd: root, recipes }),
+      ) as Runnable,
+    state: () => Bun.file(file).text(),
+  };
+};
+
+const commands: Readonly<
+  Record<
+    string,
+    { readonly argv?: ReadonlyArray<string>; readonly prepare: () => Prepared | Promise<Prepared> }
+  >
+> = {
+  "app:config:migrate": { prepare: configMigrate },
+  "app:destroy": { prepare: () => inApp("app:destroy") },
+  "app:pull": {
+    argv: [`test@${TestRemoteSource.supportedEnv}`, "--only", "database"],
+    prepare: () => remote("app:pull"),
+  },
+  "app:push": {
+    argv: [`test@${TestRemoteSource.supportedEnv}`, "--only", "database"],
+    prepare: () => remote("app:push"),
+  },
+  "app:rebuild": { prepare: () => inApp("app:rebuild") },
+  "app:storage:prune": { prepare: () => inApp("app:storage:prune") },
+  "app:storage:reset": { argv: ["--service", "files"], prepare: () => inApp("app:storage:reset") },
+  "apps:gc": { argv: ["--prune"], prepare: () => inApp("apps:gc") },
+  "apps:poweroff": { prepare: poweroff },
+  "meta:global:destroy": { prepare: () => inApp("meta:global:destroy") },
+  "meta:global:rebuild": { prepare: () => inApp("meta:global:rebuild") },
+  "meta:plugin:remove": { argv: ["@acme/plugin-demo"], prepare: pluginRemove },
+  "meta:snapshots:gc": { argv: ["--prune"], prepare: snapshotsGc },
+};
+
+/** Runs the command where a person is ready to answer `yes` or `no` at a terminal. */
+const invoke = async (
+  id: string,
+  options: { readonly argv?: ReadonlyArray<string>; readonly ci?: boolean; readonly answer: boolean },
+) => {
+  const command = commands[id];
+  if (command === undefined) throw new Error(`No fixture for ${id}`);
+  const prepared = await command.prepare();
+  const before = await prepared.state();
+  const asked: string[] = [];
+  const interaction = InteractionService.of({
+    ...makeTestInteractionService().service,
+    isInteractive: Effect.succeed(true),
+    confirm: ({ message }) =>
+      Effect.sync(() => {
+        asked.push(message);
+        return options.answer;
+      }),
+  });
+  const input = compiledCommandInputFromArgv(id, [...(command.argv ?? []), ...(options.argv ?? [])]);
+  const env = options.ci === true ? { CI: "true" } : { CI: "" };
+  const result = await Effect.runPromise(
+    prepared.run(input).pipe(
+      Effect.provideService(ConfirmationPrompt, {
+        canPresent: true,
+        confirm: ({ message }) =>
+          Effect.sync(() => {
+            asked.push(message);
+            return options.answer ? ("accepted" as const) : ("declined" as const);
+          }),
+      }),
+      Effect.provideService(InteractionService, interaction),
+      Effect.updateService(CliInvocation, (invocation) => ({
+        ...invocation,
+        env: { ...invocation.env, ...env },
+      })),
+      Effect.scoped,
+      Effect.result,
+    ),
+  );
+  return { result, asked, before, after: await prepared.state() };
+};
+
+test("every built-in that asks on the CLI has a fixture here", () => {
+  const asking = loadedBuiltIns.flatMap(({ spec }) =>
+    spec.destructive !== undefined &&
+    ["always", "when-needed"].includes(confirmationFacts(spec.destructive).asks)
+      ? [spec.id]
+      : [],
+  );
+  expect(Object.keys(commands).sort()).toEqual([...asking].sort());
+});
+
+test.each(Object.keys(commands).filter((id) => id !== "app:config:migrate"))(
+  "%s asks a person at a terminal",
+  async (id) => {
+    const { result, asked, before, after } = await invoke(id, { answer: false });
+    expect(asked).toHaveLength(1);
+    expect(result).toMatchObject({ failure: { reason: "declined", commandId: id } });
+    expect(after).toEqual(before);
+  },
+  30_000,
+);
+
+test.each(
+  Object.keys(commands).flatMap((id) => [
+    { id, run: "--format=json", options: { argv: ["--format=json"] } },
+    { id, run: "CI", options: { ci: true } },
+  ]),
+)(
+  "$id refuses under $run and starts nothing, even with a person ready to approve",
+  async ({ id, options }) => {
+    const { result, asked, before, after } = await invoke(id, { ...options, answer: true });
+    expect(result).toMatchObject({
+      _tag: "Failure",
+      failure: { _tag: "CommandConfirmationError", reason: "non-interactive", commandId: id, flag: "yes" },
+    });
+    expect(asked).toEqual([]);
+    expect(after).toEqual(before);
+  },
+  30_000,
+);

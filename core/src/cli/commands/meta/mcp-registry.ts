@@ -3,10 +3,10 @@ import {
   assertMcpAllowlistSafe,
   filterMcpDefaultAllowlist,
   isAppConfigMcpUnsafeId,
-  isMcpDestructiveCommand,
   isMcpNeverAllowed,
 } from "@lando/mcp/allowlist";
 import type { McpAppGeneration } from "@lando/mcp/apps";
+import { type McpAllowPolicy, makeMcpAllowPolicy } from "@lando/mcp/catalog";
 import { MCP_DEFAULT_ALLOWLIST } from "@lando/mcp/generated-allowlist";
 import type { McpCommandEntry, McpCommandSpec } from "@lando/mcp/registry";
 import type { McpDiagnostic } from "@lando/mcp/service";
@@ -21,7 +21,6 @@ import { templateMcpSpecs } from "../../command-specs/templates";
 import type { PluginCommandDiagnostic } from "../../plugin-command-diagnostic";
 import { requireConfirmation } from "../../require-confirmation";
 import type { LandoCommandSpec } from "../../spec/command-spec";
-import { nonPromptingYesFlag } from "../../spec/confirmation-flag";
 import { toolingCatalogFromCache } from "./mcp-tooling-catalog";
 
 /**
@@ -50,6 +49,10 @@ export interface ResolvedMcpOptions {
   readonly maxConcurrent?: number | undefined;
 }
 
+/** The one authorization a session projects plugin owners, lists tools, and admits calls with. */
+export const mcpAllowPolicyOf = (options: Pick<ResolvedMcpOptions, "allow" | "deny">): McpAllowPolicy =>
+  makeMcpAllowPolicy({ defaults: MCP_DEFAULT_ALLOWLIST, allow: options.allow, deny: options.deny });
+
 const mcpDoctorCommand = (spec: McpCommandSpec): McpCommandSpec => {
   const section = builtInMeta("meta:doctor").flags?.section;
   if (section?.options === undefined)
@@ -64,24 +67,20 @@ const mcpDoctorCommand = (spec: McpCommandSpec): McpCommandSpec => {
 };
 
 /**
- * A destructive built-in whose `yes` is the non-prompting acknowledgement
- * never asks on the direct CLI, so MCP asks here instead: `flags.yes` or an
- * elicitation answer confirms, then `yes` is injected for the command body.
- * Prompting built-ins keep their own (sometimes conditional) prompt, and the
- * `allow-disruption` policy commands declare no `yes`, so neither is wrapped.
- * The flag object is shared from the built-in metadata into the spec, so
- * identity is the non-prompting marker.
+ * An `mcp-only` command never asks on the direct CLI, so MCP asks here. Every other policy is the
+ * command's own to honor: it asks through the call's `ConfirmationPrompt`, or its flag unlocks it.
  */
-const confirmNonPromptingDestructive = (spec: McpCommandSpec): McpCommandSpec =>
-  isMcpDestructiveCommand(spec) && spec.flags?.yes === nonPromptingYesFlag
+const confirmMcpOnly = (spec: McpCommandSpec): McpCommandSpec =>
+  spec.destructive === "mcp-only"
     ? {
         ...spec,
         run: Effect.fn("Mcp.runBuiltInCommand")(function* (input) {
           yield* requireConfirmation({
+            commandId: spec.id,
             yes: input.flags.yes === true,
             message: `${spec.summary} Run ${spec.id}?`,
           });
-          return yield* spec.run({ ...input, flags: { ...input.flags, yes: true } });
+          return yield* spec.run(input);
         }),
       }
     : spec;
@@ -99,15 +98,15 @@ export const mcpRegistryFromBuiltIns = (
     if (templateSpec !== undefined) return [{ spec: templateSpec, kind: "command" as const }];
     if ((spec.id === "app:start" || spec.id === "app:info") && spec.flags !== undefined) {
       const { web: _web, ...flags } = spec.flags;
-      return [{ spec: confirmNonPromptingDestructive({ ...spec, flags }), kind: "command" }];
+      return [{ spec: confirmMcpOnly({ ...spec, flags }), kind: "command" }];
     }
     if (spec.id === "meta:templates:list") {
       const { "index-url": _indexUrl, ...flags } = spec.flags ?? {};
-      return [{ spec: confirmNonPromptingDestructive({ ...spec, flags }), kind: "command" }];
+      return [{ spec: confirmMcpOnly({ ...spec, flags }), kind: "command" }];
     }
     return [
       {
-        spec: confirmNonPromptingDestructive(spec.id === "meta:doctor" ? mcpDoctorCommand(spec) : spec),
+        spec: confirmMcpOnly(spec.id === "meta:doctor" ? mcpDoctorCommand(spec) : spec),
         kind: "command",
       },
     ];

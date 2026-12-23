@@ -19,7 +19,7 @@ describe("requireConfirmation", () => {
     // When
     const result = await Effect.runPromise(
       Effect.scoped(
-        requireConfirmation({ yes, message: "Confirm?" }).pipe(
+        requireConfirmation({ commandId: "app:storage:reset", yes, message: "Confirm?" }).pipe(
           Effect.andThen(
             Effect.sync(() => {
               mutations += 1;
@@ -56,7 +56,11 @@ describe("requireConfirmation", () => {
   test("fails non-interactively when InteractionService is absent", async () => {
     // Given / When
     const error = await Effect.runPromise(
-      Effect.scoped(requireConfirmation({ yes: false, message: "Confirm?" }).pipe(Effect.flip)),
+      Effect.scoped(
+        requireConfirmation({ commandId: "app:storage:reset", yes: false, message: "Confirm?" }).pipe(
+          Effect.flip,
+        ),
+      ),
     );
     // Then
     expect(error.reason).toBe("non-interactive");
@@ -65,7 +69,7 @@ describe("requireConfirmation", () => {
   test("skips even interaction discovery when yes is supplied", async () => {
     // Given / When
     const result = await Effect.runPromise(
-      Effect.scoped(requireConfirmation({ yes: true, message: "Confirm?" })),
+      Effect.scoped(requireConfirmation({ commandId: "app:storage:reset", yes: true, message: "Confirm?" })),
     );
     // Then
     expect(result).toBeUndefined();

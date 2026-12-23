@@ -11,6 +11,7 @@ const input = Schema.decodeUnknownSync(ToolingInputDeclaration)({
 });
 const arms = [
   { ...identity, _tag: "Ready", input, runs: { kind: "script", path: ".lando/scripts/info.bun.sh" } },
+  { ...identity, _tag: "Ready", input, destructive: true },
   { ...identity, _tag: "Disabled", source: { path: ".lando.yml", task: "info" } },
   {
     ...identity,
@@ -42,6 +43,7 @@ test.each(arms)("registered command preserves the $_tag availability contract on
 
 test.each([
   { ...identity, _tag: "Ready" },
+  { ...identity, _tag: "Ready", input, destructive: false },
   { ...identity, _tag: "Disabled" },
   { ...identity, _tag: "Unavailable" },
   { ...identity, _tag: "Disabled", input, source: { path: ".lando.yml", task: "info" } },

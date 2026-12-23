@@ -1056,6 +1056,9 @@ export const ToolingStepShape = Schema.Struct({
 });
 export type ToolingStepShape = typeof ToolingStepShape.Type;
 
+const DESTRUCTIVE_TOOLING_DESCRIPTION =
+  "Set to true when this can delete or overwrite something a person would miss. Lando then asks before every run and refuses where nobody can answer, unless the caller passes --yes (-y). Lando provides that flag, so none of the declared flags or args can be named yes. An event step approves its own run with flags: { yes: true }. Set false in a higher layer, such as .lando.local.yml, to turn it off.";
+
 /**
  * ToolingTaskShape — Landofile `tooling.<name>` task entry accepted by this
  * schema.
@@ -1067,6 +1070,7 @@ export type ToolingStepShape = typeof ToolingStepShape.Type;
  * - `cmds:` — sequential shell commands or command steps with execution overrides.
  * - `arguments: false` — reject caller-supplied positional arguments.
  * - `wrapper:` — mark a thin wrapper around one CLI tool.
+ * - `destructive:` — ask before the task runs; needs `--yes` where nobody can answer.
  * - `dir:` — task working directory.
  * - `whenStopped:` — `start` (default) or `park` a service that is not running.
  * - `env:` — task environment overrides.
@@ -1126,6 +1130,9 @@ export const ToolingTaskShape = Schema.Struct({
   wrapper: Schema.optionalKey(Schema.Boolean).annotateKey({
     description:
       "Mark this task as a thin wrapper around one CLI tool. Every argument and flag after the task name goes to that tool, including --help, --version, and flags Lando also has; Lando's own flags go before the task name. Requires one command and no declared flags or args.",
+  }),
+  destructive: Schema.optionalKey(Schema.Boolean).annotateKey({
+    description: DESTRUCTIVE_TOOLING_DESCRIPTION,
   }),
   dir: Schema.optionalKey(PortablePath).annotateKey({
     description: "Working directory used when the tooling task runs.",
@@ -1220,6 +1227,7 @@ export type ToolingDefaultsShape = typeof ToolingDefaultsShape.Type;
  * - `desc:` / `description:` / `summary:` — short help text. `desc` is
  *   accepted as an alias for `description` by script-backed tooling.
  * - `flags:` / `args:` / `disabled:` — shared tooling input declarations and visibility.
+ * - `destructive:` — ask before the script runs, as for a Landofile task.
  * - `env:` — literal environment values for the script process, plus public
  *   route facts such as `{{ services.web.url }}` that Lando resolves when the
  *   script runs. Names cannot contain `=`, be `LANDO`, or start with `LANDO_`.
@@ -1247,6 +1255,9 @@ export const BunShellScriptFrontMatter = Schema.Struct({
       "Environment values for the script process: literal text, or a public service route fact such as {{ services.web.url }} that Lando resolves when the script runs.",
   }),
   disabled: Schema.optionalKey(Schema.Boolean),
+  destructive: Schema.optionalKey(Schema.Boolean).annotateKey({
+    description: DESTRUCTIVE_TOOLING_DESCRIPTION,
+  }),
 });
 export type BunShellScriptFrontMatter = typeof BunShellScriptFrontMatter.Type;
 

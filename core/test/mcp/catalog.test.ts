@@ -381,7 +381,7 @@ describe("buildCatalog", () => {
   test("marks an explicitly-allowed destructive id as destructive", () => {
     const catalog = buildCatalog({
       builtInCommands: MCP_BUILT_IN_COMMAND_FACTS,
-      commandEntries: [entry("app:destroy", { destructive: true })],
+      commandEntries: [entry("app:destroy", { destructive: "always" })],
       effective: computeEffectiveAllowlist({ defaults: [], allow: ["app:destroy"] }),
     });
     expect(catalog.tools[0]).toMatchObject({ toolId: "app:destroy", destructive: true });

@@ -1,11 +1,9 @@
-import { confirmRemoteSyncWithInteraction } from "@lando/engine/app/remote-confirmation";
 import {
   type RemoteAddOptions,
   type RemoteEnvListOptions,
   RemoteEnvListResultSchema,
   type RemoteListOptions,
   RemoteListResultSchema,
-  type RemoteRemoveOptions,
   type RemoteSetupOptions,
   type RemoteSyncOptions,
   type RemoteTestOptions,
@@ -18,12 +16,14 @@ import {
   appRemoteSetup,
   appRemoteTest,
 } from "@lando/engine/operations/remote";
+import { CommandInputValidationError } from "@lando/sdk/errors";
 import {
   AppRemoteMutationResult,
   RemoteTestResult,
   SyncResult,
   type SyncResult as SyncResultType,
 } from "@lando/sdk/schema";
+import { Effect, Result } from "effect";
 import { builtInMeta } from "../built-in-command-meta";
 import {
   renderRemoteEnvListResult,
@@ -32,6 +32,7 @@ import {
   renderRemoteTestResult,
   renderSyncResult,
 } from "../commands/remote";
+import { confirmCommand } from "../require-confirmation";
 import type { LandoCommandSpec } from "../spec/command-spec";
 import {
   booleanFlag,
@@ -109,11 +110,23 @@ export const remoteAddOptionsFromInput = (input: unknown): RemoteAddOptions => {
   return { name, config };
 };
 
-export const remoteRemoveOptionsFromInput = (input: unknown): RemoteRemoveOptions => {
-  const flags = specFlagsOf(input);
-  const args = specArgsOf(input);
-  return { name: stringFlag(args, "name") ?? stringFlag(flags, "remote") ?? "default" };
-};
+const runRemoteRemove = Effect.fn("RemoteRemoveCommand.run")(function* (input: unknown) {
+  const name = stringFlag(specArgsOf(input), "name") ?? stringFlag(specFlagsOf(input), "remote");
+  if (name !== undefined && name.trim() !== "") return yield* appRemoteRemove({ name });
+  // The names only help pick a target; an app that cannot be read still gets the usage error.
+  const listed = yield* Effect.result(appRemoteList());
+  const names = Result.isSuccess(listed) ? listed.success.map((remote) => remote.name).sort() : [];
+  return yield* new CommandInputValidationError({
+    target: "app:remote:remove",
+    field: "name",
+    kind: "arg",
+    reason: "required",
+    message: `app:remote:remove requires a remote name.${
+      names.length === 0 ? "" : ` Configured remotes: ${names.join(", ")}.`
+    }`,
+    remediation: `Pass the remote to remove, e.g. \`lando app:remote:remove ${names[0] ?? "dev"}\`.`,
+  });
+});
 
 export const remoteTestOptionsFromInput = (input: unknown): RemoteTestOptions => {
   const flags = specFlagsOf(input);
@@ -130,17 +143,22 @@ export const remoteSetupOptionsFromInput = (input: unknown): RemoteSetupOptions 
 export const remoteEnvListOptionsFromInput = (input: unknown): RemoteEnvListOptions =>
   remoteTestOptionsFromInput(input);
 
+const confirmSync =
+  (input: unknown): NonNullable<Parameters<typeof appPull>[2]> =>
+  (question) =>
+    confirmCommand(input, question);
+
 export const pullSpec: LandoCommandSpec<SyncResultType> = {
   ...builtInMeta("app:pull"),
   resultSchema: SyncResult,
-  run: (input) => appPull(remoteSyncOptionsFromInput(input), undefined, confirmRemoteSyncWithInteraction),
+  run: (input) => appPull(remoteSyncOptionsFromInput(input), undefined, confirmSync(input)),
   render: (result, input, ctx) => renderSyncResult(result, remoteFormatFromInput(input), ctx),
 };
 
 export const pushSpec: LandoCommandSpec<SyncResultType> = {
   ...builtInMeta("app:push"),
   resultSchema: SyncResult,
-  run: (input) => appPush(remoteSyncOptionsFromInput(input), undefined, confirmRemoteSyncWithInteraction),
+  run: (input) => appPush(remoteSyncOptionsFromInput(input), undefined, confirmSync(input)),
   render: (result, input, ctx) => renderSyncResult(result, remoteFormatFromInput(input), ctx),
 };
 
@@ -162,7 +180,7 @@ export const remoteListSpec: LandoCommandSpec<typeof RemoteListResultSchema.Type
 export const remoteRemoveSpec: LandoCommandSpec<AppRemoteMutationResult> = {
   ...builtInMeta("app:remote:remove"),
   resultSchema: AppRemoteMutationResult,
-  run: (input) => appRemoteRemove(remoteRemoveOptionsFromInput(input)),
+  run: runRemoteRemove,
   render: (result, input, ctx) =>
     renderRemoteMutationResult(result, "removed", remoteFormatFromInput(input), ctx),
 };

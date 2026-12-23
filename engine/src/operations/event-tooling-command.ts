@@ -13,6 +13,7 @@ import { invocationAuthorityForPlan, sitesUnder } from "../planner/invocation-au
 import { inlineScratchInvocation } from "../services/event-command-executor.ts";
 import { EventInvocationSignal } from "./event-invocation.ts";
 import { runBracketedInvocations } from "./tooling-bracket.ts";
+import { explicitToolingConsent } from "./tooling-consent.ts";
 import { prepareToolingInvocation } from "./tooling-prepare.ts";
 
 export interface EventToolingInvocation {
@@ -21,6 +22,8 @@ export interface EventToolingInvocation {
   readonly task: ToolingTaskShape;
   readonly input: ToolingInvocationInput;
   readonly expectedInputRevision?: ToolingInputRevision;
+  /** The step's own `flags: { yes: true }`; the outer command's answer is never passed here. */
+  readonly yes?: boolean;
 }
 
 /**
@@ -46,6 +49,7 @@ export const runEventToolingCommand = Effect.fnUntraced(function* (input: EventT
     lookupKey: name,
     task: client.task,
     input: input.input,
+    ...explicitToolingConsent(input.yes),
     ...(scratch === undefined ? {} : { agentEnvAllowlist: scratch.agentEnvAllowlist }),
     ...(input.expectedInputRevision === undefined
       ? {}

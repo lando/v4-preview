@@ -21,10 +21,10 @@ import {
 } from "@lando/sdk/schema";
 import {
   AppPlanner,
+  CommandConfirmation,
   DataMover,
   EnvironmentValueResolver,
   EventService,
-  InteractionService,
   PathsService,
   RuntimeCwd,
   RuntimeProviderRegistry,
@@ -199,15 +199,7 @@ test("restore reads the desired series even when create planning would refuse th
             ),
         }),
     }),
-    Layer.succeed(InteractionService, {
-      id: "test",
-      isInteractive: Effect.succeed(false),
-      prompt: () => unused,
-      promptAll: () => unused,
-      confirm: () => unused,
-      select: () => unused,
-      secret: () => unused,
-    }),
+    Layer.succeed(CommandConfirmation, { require: () => Effect.void }),
     Layer.succeed(
       EventService,
       EventService.of({
@@ -234,7 +226,7 @@ test("restore reads the desired series even when create planning would refuse th
   );
   // When
   const outcome = await Effect.runPromise(
-    runDbCommand({ action: "restore", yes: true, snapshotId: "snap-1" }).pipe(
+    runDbCommand({ action: "restore", snapshotId: "snap-1" }).pipe(
       Effect.result,
       Effect.provide(layers),
       Effect.scoped,

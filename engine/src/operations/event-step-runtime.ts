@@ -54,6 +54,7 @@ import {
   compileToolingInvocations,
   executeToolingInvocations,
 } from "./tooling-compile.ts";
+import { explicitToolingConsent } from "./tooling-consent.ts";
 import { admitToolingTask } from "./tooling-input-admission.ts";
 import { prepareToolingInvocation } from "./tooling-prepare.ts";
 import { beginLiveToolingTree } from "./tooling-progress.ts";
@@ -355,6 +356,7 @@ const runTask = Effect.fnUntraced(function* (
     const script = yield* runBunShellTooling(
       {
         name: leaf.task,
+        ...explicitToolingConsent(leaf.flags?.yes),
         cwd: String(options.plan.root),
         plan: options.plan,
         ...(options.signal === undefined ? {} : { signal: options.signal }),
@@ -395,6 +397,7 @@ const runTask = Effect.fnUntraced(function* (
     name: leaf.task,
     lookupKey: leaf.task,
     task: client.task,
+    ...explicitToolingConsent(leaf.flags?.yes),
     source: { path: toolingSourcePathForPlan(options.plan, leaf.task), task: leaf.task },
     ...(scratch === undefined ? {} : { agentEnvAllowlist: scratch.agentEnvAllowlist }),
     ...(options.signal === undefined ? {} : { signal: options.signal }),

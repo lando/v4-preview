@@ -41,7 +41,7 @@ import { publishShutdownWarnings } from "../commands/shutdown-summary";
 import { buildStartSummary, renderPlainStartAppResult } from "../commands/start-result";
 import { buildStopAppDocument, renderPlainStopAppResult } from "../commands/stop";
 import { uiDocumentResult } from "../renderer-boundary";
-import { requireConfirmation } from "../require-confirmation";
+import { confirmCommand } from "../require-confirmation";
 import type { LandoCommandSpec } from "../spec/command-spec";
 import { booleanFlag, serviceNamesFlag, specFlagsOf, stringArrayFlag } from "../spec/input-coercion";
 import { activationOptionsFromInput, prepareWebInfo, prepareWebStart } from "./app-lifecycle-input";
@@ -135,10 +135,11 @@ const rebuildConfirmationMessage = (services: ReadonlyArray<string> | undefined)
 };
 
 export const runRebuildCommand = Effect.fn("RebuildCommand.run")(function* (input: unknown) {
-  const flags = specFlagsOf(input);
   const options = rebuildOptionsFromInput(input);
-  const yes = booleanFlag(flags, "yes");
-  yield* requireConfirmation({ yes, message: rebuildConfirmationMessage(options.services) });
+  yield* confirmCommand(input, {
+    commandId: "app:rebuild",
+    message: rebuildConfirmationMessage(options.services),
+  });
   return yield* withIncompleteStartNotice(
     Effect.andThen(refreshAppCache({ capabilities: "live", purpose: "create" }), rebuildApp(options)),
     {

@@ -28,6 +28,7 @@ import type {
 } from "@lando/sdk/schema";
 import { createRedactor } from "@lando/sdk/secrets";
 import { Effect, Option, Result } from "effect";
+import { type ConfirmDestructiveTooling, requireToolingConsent } from "./tooling-consent.ts";
 
 /**
  * Collects values for declared inputs that ask for one and that the invocation left out. Only a
@@ -43,11 +44,14 @@ export const admitToolingInput = Effect.fnUntraced(function* (
   target: ToolingInputSubject & {
     readonly input: ToolingInputDeclaration;
     readonly disabled: boolean;
+    readonly destructive: boolean;
+    readonly summary?: string;
   },
   options: {
     readonly input?: ToolingInvocationInput;
     readonly expectedInputRevision?: ToolingInputRevision;
     readonly askMissingInput?: AskMissingToolingInput;
+    readonly confirm?: ConfirmDestructiveTooling;
   },
 ) {
   const invocation: ToolingInvocationInput = options.input ?? { _tag: "RawArgv", argv: [] };
@@ -66,6 +70,7 @@ export const admitToolingInput = Effect.fnUntraced(function* (
   yield* Effect.fromResult(validateToolingInputRevision(target, target.input, options.expectedInputRevision));
   if (options.askMissingInput === undefined) {
     const values = yield* Effect.fromResult(bindToolingInput(target, target.input, invocation));
+    yield* requireToolingConsent(target, options.confirm);
     return { invocation, values, redactionTokens };
   }
   const unanswered = yield* Effect.fromResult(unansweredToolingInput(target, target.input, invocation));
@@ -77,6 +82,7 @@ export const admitToolingInput = Effect.fnUntraced(function* (
   const answered = toolingInputRedactionTokens([target.input], { _tag: "NamedMaps", ...answers });
   if (Option.isSome(redaction)) yield* redaction.value.registerValues(answered);
   const values = yield* Effect.fromResult(bindToolingInput(target, target.input, invocation, answers));
+  yield* requireToolingConsent(target, options.confirm);
   return { invocation, values, redactionTokens: [...new Set([...redactionTokens, ...answered])] };
 });
 
@@ -120,6 +126,7 @@ export const admitToolingTask = Effect.fnUntraced(function* (input: {
   readonly input?: ToolingInvocationInput;
   readonly expectedInputRevision?: ToolingInputRevision;
   readonly askMissingInput?: AskMissingToolingInput;
+  readonly confirm?: ConfirmDestructiveTooling;
   readonly sites?: readonly ParsedPendingSite[];
   readonly placementSites?: readonly ParsedPendingSite[];
 }) {
@@ -156,7 +163,17 @@ export const admitToolingTask = Effect.fnUntraced(function* (input: {
   }
   const declaration = checked.success.input;
   const subject = { name: input.name, source: input.source };
-  const admitted = yield* admitToolingInput({ ...subject, input: declaration, disabled: false }, input);
+  const { destructive, summary } = checked.success;
+  const admitted = yield* admitToolingInput(
+    {
+      ...subject,
+      input: declaration,
+      disabled: false,
+      destructive,
+      ...(summary === undefined ? {} : { summary }),
+    },
+    input,
+  );
   const consumed = consumedToolingInputs(input.task, sites);
   const remaining = {
     ...declaration,

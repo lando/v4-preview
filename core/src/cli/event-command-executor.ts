@@ -1,3 +1,4 @@
+import { ConfirmationPrompt } from "@lando/engine/operations/confirmation-prompt";
 import { isLibraryRenderer } from "@lando/engine/runtime/bootstrap-layer-support";
 import type { EventCommandExecutorInput } from "@lando/engine/services/event-command-executor";
 import { EventCommandExecutor } from "@lando/engine/services/event-command-executor";
@@ -26,8 +27,15 @@ import { makeNestedCommandInvocation, runCommandLifecycle } from "./command-life
 import { validateEventCommandInput } from "./event-command-input";
 import { presentEventCommandResult } from "./event-command-presentation";
 import { resolveEventCommandTarget } from "./event-command-target";
+import { withPluginInvocationConsent } from "./plugin-invocation-consent";
 import { withRunOutput } from "./run-output";
 import { embeddingExemptErrorForMeta, notImplementedErrorForMeta } from "./spec/command-spec";
+
+/** A step's own flags are its only consent: no terminal, outer `--yes`, or MCP client answers for it. */
+const noConfirmationPrompt = ConfirmationPrompt.of({
+  canPresent: false,
+  confirm: () => Effect.succeed("unavailable"),
+});
 
 const silentRenderer = Renderer.of({
   id: "silent",
@@ -206,7 +214,18 @@ export const makeEventCommandExecutor = (
         const renderer = suppressOutput ? silentRenderer : baseRenderer;
 
         const hostInteraction = yield* Effect.serviceOption(InteractionService);
-        const withCwd = target.spec.run(input).pipe(Effect.provideService(RuntimeCwd, resolved.cwd));
+        const run =
+          target.kind === "plugin"
+            ? withPluginInvocationConsent(target.spec.run(input), {
+                command: target.spec,
+                flags: input.flags,
+                canAsk: false,
+              })
+            : target.spec.run(input);
+        const withCwd = run.pipe(
+          Effect.provideService(RuntimeCwd, resolved.cwd),
+          Effect.provideService(ConfirmationPrompt, noConfirmationPrompt),
+        );
         // A nested command reuses the host's service; a non-interactive dispatch must not prompt.
         const operation =
           Option.isSome(hostInteraction) && input.interaction !== "interactive"

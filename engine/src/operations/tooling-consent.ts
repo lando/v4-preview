@@ -1,0 +1,62 @@
+import type { ToolingInputSubject } from "@lando/landofile/tooling-input";
+import { RedactionService } from "@lando/redaction/service";
+import { boundedDiagnosticSummary } from "@lando/sdk/command-result";
+import { CommandConfirmationError, type ToolingInputError } from "@lando/sdk/errors";
+import { createRedactor } from "@lando/sdk/secrets";
+import { Effect, Option } from "effect";
+
+/**
+ * Succeeds only when this one run of a destructive task is approved. A caller that omits it is
+ * refused, and a nested run never inherits the one its parent was given.
+ */
+export type ConfirmDestructiveTooling = (request: {
+  readonly commandId: string;
+  /** The redacted, bounded question. */
+  readonly message: string;
+}) => Effect.Effect<void, CommandConfirmationError | ToolingInputError>;
+
+const approved: ConfirmDestructiveTooling = () => Effect.void;
+
+/** The option for a caller whose only answer is an explicit yes. */
+export const explicitToolingConsent = (
+  yes: boolean | undefined,
+): { readonly confirm?: ConfirmDestructiveTooling } => (yes === true ? { confirm: approved } : {});
+
+const refuse: ConfirmDestructiveTooling = ({ commandId }) =>
+  Effect.fail(
+    new CommandConfirmationError({
+      reason: "non-interactive",
+      commandId,
+      flag: "yes",
+      message: `${commandId} is destructive and was not approved, so it did not run.`,
+      remediation: "Pass `yes: true` to approve this run.",
+    }),
+  );
+
+const destructiveQuestion = Effect.fnUntraced(function* (name: string, summary: string | undefined) {
+  const redaction = yield* Effect.serviceOption(RedactionService);
+  const redactor = Option.isSome(redaction)
+    ? yield* redaction.value.forProfile("secrets")
+    : createRedactor("secrets");
+  const authored = summary?.trim() ?? "";
+  const purpose =
+    authored === ""
+      ? "This can delete or overwrite data."
+      : /[.!?]$/u.test(authored)
+        ? authored
+        : `${authored}.`;
+  // Bounded before the command is appended, so a long summary cannot push out what runs.
+  return `${boundedDiagnosticSummary(redactor.redactString(purpose))} Run \`lando ${redactor.redactString(name)}\`?`;
+});
+
+/** Asks before a destructive target runs; every other target passes. */
+export const requireToolingConsent = Effect.fnUntraced(function* (
+  target: Pick<ToolingInputSubject, "name"> & { readonly destructive: boolean; readonly summary?: string },
+  confirm: ConfirmDestructiveTooling | undefined,
+) {
+  if (!target.destructive) return;
+  yield* (confirm ?? refuse)({
+    commandId: `app:${target.name}`,
+    message: yield* destructiveQuestion(target.name, target.summary),
+  });
+});

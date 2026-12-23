@@ -692,6 +692,7 @@ const runCompiledCli = async (
             ...(signal === undefined ? {} : { signal }),
             context,
             selections,
+            ...(split.consent === undefined ? {} : { consent: split.consent }),
             ...(ownership === undefined ? {} : { ownership }),
           });
           return;

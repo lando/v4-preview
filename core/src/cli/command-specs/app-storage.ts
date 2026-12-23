@@ -27,7 +27,7 @@ import {
   storageResetConfirmation,
 } from "../commands/storage";
 import { renderStoragePruneResult, storagePruneConfirmation } from "../commands/storage-prune";
-import { canRequestConfirmation, requireConfirmation } from "../require-confirmation";
+import { canConfirmCommand, confirmCommand } from "../require-confirmation";
 import { type LandoCommandSpec, extractSpecAbortSignal } from "../spec/command-spec";
 import { booleanFlag, specFlagsOf, stringArrayFlag } from "../spec/input-coercion";
 
@@ -45,7 +45,7 @@ const runStoragePruneCommand = Effect.fn("StoragePruneCommand.run")(function* (i
   if (flags.approve !== undefined)
     return yield* pruneAppStorage({ ...options, approved: stringArrayFlag(flags, "approve") });
   if (booleanFlag(flags, "yes")) return yield* pruneAppStorage(options);
-  const interactive = yield* canRequestConfirmation;
+  const interactive = yield* canConfirmCommand(input);
   const preview = yield* previewStoragePrune(undefined, interactive ? { prepare: true } : undefined);
   if (preview.volumes.length === 0)
     return { app: preview.app, containersRemoved: [], removed: [], skipped: [] };
@@ -53,8 +53,8 @@ const runStoragePruneCommand = Effect.fn("StoragePruneCommand.run")(function* (i
   if (approved.length > 0) {
     const redaction = yield* RedactionService;
     const redactor = yield* redaction.forProfile("secrets", { sourceEnv: (yield* CliInvocation).env });
-    yield* requireConfirmation({
-      yes: false,
+    yield* confirmCommand(input, {
+      commandId: "app:storage:prune",
       message: storagePruneConfirmation(preview, redactor, DateTime.zoneMakeLocal()),
     });
   }
@@ -130,7 +130,10 @@ const runStorageResetCommand = Effect.fn("StorageResetCommand.run")(function* (i
   const preview = yield* previewAppStorageReset(options);
   const redaction = yield* RedactionService;
   const redactor = yield* redaction.forProfile("secrets", { sourceEnv: (yield* CliInvocation).env });
-  yield* requireConfirmation({ yes: false, message: storageResetConfirmation(preview, redactor) });
+  yield* confirmCommand(input, {
+    commandId: resetId,
+    message: storageResetConfirmation(preview, redactor),
+  });
   return yield* withIncompleteStartNotice(
     Effect.andThen(
       refreshAppCache({ capabilities: "live", purpose: "create", cwd: preview.target.root }),

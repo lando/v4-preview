@@ -68,7 +68,10 @@ export const spellingsRoutedWithoutIndex = (
     : tokens;
 
 export type ToolingAvailability =
-  | Pick<ReadyCommandIndexEntry, "_tag" | "input" | "service" | "wrapper" | "runs" | "readsRouteFacts">
+  | Pick<
+      ReadyCommandIndexEntry,
+      "_tag" | "input" | "service" | "wrapper" | "runs" | "readsRouteFacts" | "destructive"
+    >
   | Pick<DisabledCommandIndexEntry, "_tag" | "source">
   | Pick<UnavailableCommandIndexEntry, "_tag" | "diagnostic">;
 
@@ -160,6 +163,7 @@ export const toolingAvailability = (entry: CommandIndexEntry): ToolingAvailabili
         ...(entry.wrapper === undefined ? {} : { wrapper: entry.wrapper }),
         ...(entry.runs === undefined ? {} : { runs: entry.runs }),
         ...(entry.readsRouteFacts === undefined ? {} : { readsRouteFacts: entry.readsRouteFacts }),
+        ...(entry.destructive === undefined ? {} : { destructive: entry.destructive }),
       };
     case "Disabled":
       return { _tag: "Disabled", source: entry.source };
@@ -232,6 +236,7 @@ export const toolingVersionRequested = (route: ToolingRoute, argv: ReadonlyArray
 export const toolingCanBeWrapper = ({ _tag, availability }: NormalizedToolingRoute): boolean =>
   _tag === "tooling" &&
   availability._tag === "Ready" &&
+  availability.destructive === undefined &&
   availability.input.flags.length === 0 &&
   availability.input.args.length === 0 &&
   availability.input.acceptsArguments &&

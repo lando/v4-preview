@@ -27,7 +27,12 @@ import { Cause, Clock, DateTime, Effect, Exit, Option } from "effect";
 
 import { dumpCommand, loadCommand } from "../src/families.ts";
 import { type SqlCommandDeps, dbInputFromCommand, executeDbCommand } from "../src/run.ts";
-import { FakeRestoreError, cleanupSqlTestDeps, makeSqlTestDeps } from "./support/fakes.ts";
+import {
+  FakeRestoreError,
+  cleanupSqlTestDeps,
+  makeSqlTestDeps,
+  refuseConfirmation,
+} from "./support/fakes.ts";
 import { sourcePlan } from "./support/source-plan.ts";
 
 const SECRET = "s3cret-pass";
@@ -66,7 +71,7 @@ describe("executeDbCommand", () => {
         appId: "sibling",
       });
       const harness = makeSqlTestDeps({ password: SECRET, findAppliedSource: () => Effect.fail(protection) });
-      const exit = await run(harness.deps, { action, fromApp: "sibling", yes: false });
+      const exit = await run(harness.deps, { action, fromApp: "sibling" });
       expect(
         Exit.isFailure(exit) ? Option.getOrUndefined(Cause.findErrorOption(exit.cause)) : undefined,
       ).toMatchObject({ remediation: protection.remediation });
@@ -109,7 +114,7 @@ describe("executeDbCommand", () => {
         }),
     });
     // When: seeding from the applied source.
-    const exit = await run(harness.deps, { action: "seed", fromApp: "shop", yes: false });
+    const exit = await run(harness.deps, { action: "seed", fromApp: "shop" });
     // Then: inspection uses the exact source selector rather than the target plan.
     expect(Exit.isSuccess(exit)).toBe(true);
     expect(inspected).toEqual([{ app: source.id, service: ServiceName.make("database"), plan: source }]);
@@ -131,7 +136,7 @@ describe("executeDbCommand", () => {
         appliedPlans: Effect.succeed([source]),
       });
       // When: seeding by app id.
-      const exit = await run(harness.deps, { action: "seed", fromApp: "shop", yes: false });
+      const exit = await run(harness.deps, { action: "seed", fromApp: "shop" });
       // Then: a single credential-safe transfer crosses app ids and preserves seed semantics.
       expect(Exit.isSuccess(exit)).toBe(true);
       if (!Exit.isSuccess(exit)) return;
@@ -173,7 +178,7 @@ describe("executeDbCommand", () => {
       appliedPlans: Effect.succeed([sourcePlan("/shop", "mongodb:7")]),
     });
     // When: seeding by app id.
-    const exit = await run(harness.deps, { action: "seed", fromApp: "shop", yes: false });
+    const exit = await run(harness.deps, { action: "seed", fromApp: "shop" });
     // Then: the restore selects the source namespace and renames it into the target database.
     expect(Exit.isSuccess(exit)).toBe(true);
     const transfer = harness.transfers()[0];
@@ -198,7 +203,7 @@ describe("executeDbCommand", () => {
         Effect.succeed("root" in selector && selector.root === source.root ? source : undefined),
     };
     // When: seeding by path instead of id.
-    const exit = await run(deps, { action: "seed", fromPath: "..", yes: false });
+    const exit = await run(deps, { action: "seed", fromPath: ".." });
     // Then: the source app id comes from the applied plan.
     expect(Exit.isSuccess(exit)).toBe(true);
     expect(harness.transfers()[0]?.from).toMatchObject({ _tag: "serviceCmd", app: "shop" });
@@ -219,7 +224,6 @@ describe("executeDbCommand", () => {
       const exit = await run(harness.deps, {
         action: "seed",
         fromApp: "shop",
-        yes: false,
         ...(requested === undefined ? {} : { fromService: requested }),
       });
       // Then: the selected source command targets the expected service.
@@ -235,7 +239,7 @@ describe("executeDbCommand", () => {
       appliedPlans: Effect.succeed([sourcePlan("/shop", "mysql:8.0", ["one", "two"])]),
     });
     // When: no source service is selected.
-    const exit = await run(harness.deps, { action: "seed", fromApp: "shop", yes: false });
+    const exit = await run(harness.deps, { action: "seed", fromApp: "shop" });
     // Then: source candidates and the source-specific selector are exposed.
     if (!Exit.isFailure(exit)) throw new Error("expected failure");
     expect(Option.getOrThrow(Cause.findErrorOption(exit.cause))).toMatchObject({
@@ -280,7 +284,6 @@ describe("executeDbCommand", () => {
       const exit = await run(harness.deps, {
         action: "seed",
         fromApp: "shop",
-        yes: false,
         ...(scenario === "two-sources" ? { file: "dump.sql" } : {}),
       });
       // Then: a tagged source failure gives actionable remediation and no mutation occurs.
@@ -312,7 +315,7 @@ describe("executeDbCommand", () => {
         appliedPlans: Effect.succeed([sourcePlan("/shop")]),
       });
       // When: app seeding is requested.
-      const exit = await run(harness.deps, { action: "seed", fromApp: "shop", yes: false });
+      const exit = await run(harness.deps, { action: "seed", fromApp: "shop" });
       // Then: the existing freshness gate prevents transfer.
       if (!Exit.isFailure(exit)) throw new Error("expected failure");
       expect(Option.getOrThrow(Cause.findErrorOption(exit.cause))).toBeInstanceOf(SqlSeedStateError);
@@ -328,7 +331,7 @@ describe("executeDbCommand", () => {
       appliedPlans: Effect.succeed([sourcePlan("/shop")]),
     });
     // When: app seeding is requested.
-    const exit = await run(harness.deps, { action: "seed", fromApp: "shop", yes: false });
+    const exit = await run(harness.deps, { action: "seed", fromApp: "shop" });
     // Then: the emptiness gate prevents transfer.
     if (!Exit.isFailure(exit)) throw new Error("expected failure");
     expect(Option.getOrThrow(Cause.findErrorOption(exit.cause))).toBeInstanceOf(SqlSeedStateError);
@@ -373,7 +376,7 @@ describe("executeDbCommand", () => {
       // When: the user lists snapshots without an explicit source selector.
       await run(
         { ...harness.deps, plan: legacyPlan ? planWithoutIdentity : harness.deps.plan },
-        { action: "snapshots", yes: false },
+        { action: "snapshots" },
       );
 
       // Then: the query is constrained by planner-owned app identity.
@@ -392,7 +395,7 @@ describe("executeDbCommand", () => {
     const harness = makeSqlTestDeps({ password: SECRET });
 
     // When: a sibling app name is selected explicitly.
-    const exit = await run(harness.deps, { action: "snapshots", fromApp: "sibling", yes: false });
+    const exit = await run(harness.deps, { action: "snapshots", fromApp: "sibling" });
 
     // Then: both the logical app and repository group constrain the query.
     expect(Exit.isSuccess(exit)).toBe(true);
@@ -419,7 +422,7 @@ describe("executeDbCommand", () => {
     };
 
     // When: a logical app source is selected without repository proof.
-    const exit = await run(deps, { action: "snapshots", fromApp: "sibling", yes: false });
+    const exit = await run(deps, { action: "snapshots", fromApp: "sibling" });
 
     // Then: listing fails before querying snapshots from an unrelated project.
     expect(Exit.isFailure(exit)).toBe(true);
@@ -438,7 +441,6 @@ describe("executeDbCommand", () => {
     const exit = await run(harness.deps, {
       action: "snapshots",
       fromPath: "sibling-link",
-      yes: false,
     });
 
     // Then: the query uses the canonical physical source root.
@@ -456,7 +458,6 @@ describe("executeDbCommand", () => {
     const exit = await run(harness.deps, {
       action: "snapshots",
       fromPath: "missing-app",
-      yes: false,
     });
 
     // Then: the typed recovery failure prevents an unconstrained snapshot query.
@@ -538,8 +539,8 @@ describe("executeDbCommand", () => {
     };
 
     // When: retention is previewed, then explicitly confirmed.
-    const preview = await run(deps, { action: "prune", keepLatest: 1, preview: true, yes: false });
-    const confirmed = await run(deps, { action: "prune", keepLatest: 1, preview: false, yes: true });
+    const preview = await run(deps, { action: "prune", keepLatest: 1, preview: true });
+    const confirmed = await run(deps, { action: "prune", keepLatest: 1, preview: false });
 
     // Then: preview is read-only, every listing uses the root/service filter, and recovery is excluded.
     expect(Exit.isSuccess(preview)).toBe(true);
@@ -605,16 +606,15 @@ describe("executeDbCommand", () => {
     const deps = {
       ...harness.deps,
       listSnapshots: () => Effect.succeed(snapshots),
-      confirm: (message: string) =>
+      confirm: ({ message }: { readonly message: string }) =>
         Effect.sync(() => {
           confirmations.push(message);
-          return true;
         }),
     };
 
     // When: each bucket is pruned down to its newest snapshot.
-    const manual = await run(deps, { action: "prune", keepLatest: 1, yes: false });
-    const recovery = await run(deps, { action: "prune", keepLatest: 1, recovery: true, yes: false });
+    const manual = await run(deps, { action: "prune", keepLatest: 1 });
+    const recovery = await run(deps, { action: "prune", keepLatest: 1, recovery: true });
 
     // Then: unclassified snapshots count as manual, and deletion removes the same bucket.
     if (!Exit.isSuccess(manual) || !Exit.isSuccess(recovery)) throw new Error("expected retention success");
@@ -623,14 +623,14 @@ describe("executeDbCommand", () => {
     expect(recovery.value.pruneCandidates).toEqual(["import-old"]);
     expect(recovery.value.prunedSnapshotIds).toEqual(["import-old"]);
     expect(confirmations).toHaveLength(2);
-    expect(confirmations[0]).toContain("delete 2 manual snapshot(s)");
-    expect(confirmations[1]).toContain("delete 1 recovery snapshot(s)");
+    expect(confirmations[0]).toBe("Delete 2 manual snapshots for database and keep the latest 1?");
+    expect(confirmations[1]).toBe("Delete 1 recovery snapshot for database and keep the latest 1?");
   });
 
   test("exports a single mysql service without --service via serviceCmd to hostPath", async () => {
     const harness = makeSqlTestDeps({ password: SECRET });
 
-    const exit = await run(harness.deps, { action: "export", yes: false });
+    const exit = await run(harness.deps, { action: "export" });
 
     expect(Exit.isSuccess(exit)).toBe(true);
     if (Exit.isFailure(exit)) throw new Error("expected success");
@@ -668,7 +668,7 @@ describe("executeDbCommand", () => {
       environment: { POSTGRES_USER: "lando", POSTGRES_PASSWORD: SECRET, POSTGRES_DB: "sql-app" },
     });
 
-    const exit = await run(harness.deps, { action: "export", yes: false });
+    const exit = await run(harness.deps, { action: "export" });
 
     expect(Exit.isSuccess(exit)).toBe(true);
     const transfer = harness.transfers()[0];
@@ -692,7 +692,7 @@ describe("executeDbCommand", () => {
       },
     });
 
-    const exit = await run(harness.deps, { action: "export", yes: false });
+    const exit = await run(harness.deps, { action: "export" });
 
     expect(Exit.isSuccess(exit)).toBe(true);
     const transfer = harness.transfers()[0];
@@ -717,7 +717,7 @@ describe("executeDbCommand", () => {
       environment: { SA_PASSWORD: SECRET },
     });
 
-    const exit = await run(harness.deps, { action: "export", file: "dump.bak", yes: true });
+    const exit = await run(harness.deps, { action: "export", file: "dump.bak" });
 
     expect(Exit.isSuccess(exit)).toBe(true);
     expect(
@@ -742,7 +742,7 @@ describe("executeDbCommand", () => {
       countStdout: "0",
     });
 
-    const exit = await run(harness.deps, { action: "import", file: "dump.bak", yes: true });
+    const exit = await run(harness.deps, { action: "import", file: "dump.bak" });
 
     expect(Exit.isSuccess(exit)).toBe(true);
     if (Exit.isFailure(exit)) throw new Error("expected success");
@@ -765,7 +765,7 @@ describe("executeDbCommand", () => {
     const harness = makeSqlTestDeps({ password: SECRET });
     const file = join(harness.root, "dump.sql.zst");
 
-    const exit = await run(harness.deps, { action: "export", file, yes: false });
+    const exit = await run(harness.deps, { action: "export", file });
 
     expect(Exit.isSuccess(exit)).toBe(true);
     const transfer = harness.transfers()[0];
@@ -785,7 +785,7 @@ describe("executeDbCommand", () => {
     const file = join(harness.root, "magic.sql");
     await writeCompressed(file, "select 1;", "zstd");
 
-    const exit = await run(harness.deps, { action: "import", file, yes: true });
+    const exit = await run(harness.deps, { action: "import", file });
 
     expect(Exit.isSuccess(exit)).toBe(true);
     const transfer = harness.transfers()[0];
@@ -806,7 +806,7 @@ describe("executeDbCommand", () => {
     });
     const file = join(harness.root, "dump.bak.zst");
 
-    const exit = await run(harness.deps, { action: "export", file, yes: false });
+    const exit = await run(harness.deps, { action: "export", file });
 
     expect(Exit.isSuccess(exit)).toBe(true);
     expect(
@@ -836,7 +836,7 @@ describe("executeDbCommand", () => {
     const file = join(harness.root, "dump.bak.gz");
     await writeCompressed(file, "bak", "gzip");
 
-    const exit = await run(harness.deps, { action: "import", file, yes: true });
+    const exit = await run(harness.deps, { action: "import", file });
 
     expect(Exit.isSuccess(exit)).toBe(true);
     expect(
@@ -863,7 +863,7 @@ describe("executeDbCommand", () => {
       extraServices: [{ name: "analytics", type: "postgres:16" }],
     });
 
-    const exit = await run(harness.deps, { action: "export", yes: false });
+    const exit = await run(harness.deps, { action: "export" });
 
     expect(Exit.isFailure(exit)).toBe(true);
     if (!Exit.isFailure(exit)) throw new Error("expected failure");
@@ -878,7 +878,7 @@ describe("executeDbCommand", () => {
   test("fails closed when the import dump file is missing, before the count probe", async () => {
     const harness = makeSqlTestDeps({ password: SECRET });
 
-    const exit = await run(harness.deps, { action: "import", file: "_backups/missing.sql.gz", yes: false });
+    const exit = await run(harness.deps, { action: "import", file: "_backups/missing.sql.gz" });
 
     expect(Exit.isFailure(exit)).toBe(true);
     if (!Exit.isFailure(exit)) throw new Error("expected failure");
@@ -902,7 +902,7 @@ describe("executeDbCommand", () => {
     writeFileSync(locked, "x");
     chmodSync(locked, 0o000);
 
-    const exit = await run(harness.deps, { action: "import", file: "locked.sql.gz", yes: false });
+    const exit = await run(harness.deps, { action: "import", file: "locked.sql.gz" });
 
     expect(Exit.isFailure(exit)).toBe(true);
     if (!Exit.isFailure(exit)) throw new Error("expected failure");
@@ -918,7 +918,10 @@ describe("executeDbCommand", () => {
   test("requires confirmation before importing into a non-empty database", async () => {
     const harness = makeSqlTestDeps({ password: SECRET, countStdout: "3" });
 
-    const exit = await run(harness.deps, { action: "import", file: "dump.sql.gz", yes: false });
+    const exit = await run(
+      { ...harness.deps, confirm: refuseConfirmation },
+      { action: "import", file: "dump.sql.gz" },
+    );
 
     expect(Exit.isFailure(exit)).toBe(true);
     if (!Exit.isFailure(exit)) throw new Error("expected failure");
@@ -926,8 +929,7 @@ describe("executeDbCommand", () => {
     expect(error).toBeInstanceOf(CommandConfirmationError);
     if (error instanceof CommandConfirmationError) {
       expect(error.reason).toBe("declined");
-      expect(error.message).toContain("database");
-      expect(error.message).toContain("(destructive)");
+      expect(error.steps).toEqual(["import database"]);
     }
     expect(harness.transfers()).toEqual([]);
     expect(harness.published()).toEqual([]);
@@ -946,7 +948,6 @@ describe("executeDbCommand", () => {
         {
           action: "import",
           file: "nested.sql.gz",
-          yes: true,
         },
       );
 
@@ -962,7 +963,7 @@ describe("executeDbCommand", () => {
     try {
       const exit = await run(
         { ...harness.deps, invocationDirectory: Effect.succeed(AbsolutePath.make(cwd)) },
-        { action: "export", yes: false },
+        { action: "export" },
       );
       expect(Exit.isSuccess(exit)).toBe(true);
       if (Exit.isFailure(exit)) throw new Error("expected success");
@@ -981,7 +982,7 @@ describe("executeDbCommand", () => {
     );
     writeFileSync(external, "SELECT 1;");
     try {
-      const exit = await run(harness.deps, { action: "import", file: external, yes: true });
+      const exit = await run(harness.deps, { action: "import", file: external });
 
       expect(Exit.isSuccess(exit)).toBe(true);
       const transfer = harness.transfers()[0];
@@ -995,16 +996,19 @@ describe("executeDbCommand", () => {
   test("requires confirmation before importing into an empty database", async () => {
     const harness = makeSqlTestDeps({ password: SECRET, countStdout: "0" });
 
-    const exit = await run(harness.deps, { action: "import", file: "dump.sql.gz", yes: false });
+    const exit = await run(
+      { ...harness.deps, confirm: refuseConfirmation },
+      { action: "import", file: "dump.sql.gz" },
+    );
 
     expect(Exit.isFailure(exit)).toBe(true);
     expect(harness.transfers()).toHaveLength(0);
   });
 
-  test("imports with --yes even when the database is non-empty", async () => {
+  test("imports once approved even when the database is non-empty", async () => {
     const harness = makeSqlTestDeps({ password: SECRET, countStdout: "3" });
 
-    const exit = await run(harness.deps, { action: "import", file: "dump.sql.gz", yes: true });
+    const exit = await run(harness.deps, { action: "import", file: "dump.sql.gz" });
 
     expect(Exit.isSuccess(exit)).toBe(true);
     const transfer = harness.transfers()[0];
@@ -1023,7 +1027,7 @@ describe("executeDbCommand", () => {
   test("reports a failed count before requesting import confirmation", async () => {
     const harness = makeSqlTestDeps({ password: SECRET, countFails: true });
 
-    const exit = await run(harness.deps, { action: "import", file: "dump.sql", yes: false });
+    const exit = await run(harness.deps, { action: "import", file: "dump.sql" });
 
     expect(Exit.isFailure(exit)).toBe(true);
     if (!Exit.isFailure(exit)) throw new Error("expected failure");
@@ -1031,15 +1035,15 @@ describe("executeDbCommand", () => {
     expect(harness.transfers()).toEqual([]);
   });
 
-  test("resets only after --yes and never puts the password on argv", async () => {
+  test("resets only once approved and never puts the password on argv", async () => {
     const rootPassword = "root-reset-secret";
     const harness = makeSqlTestDeps({ password: SECRET, rootPassword });
 
-    const denied = await run(harness.deps, { action: "reset", yes: false });
+    const denied = await run({ ...harness.deps, confirm: refuseConfirmation }, { action: "reset" });
     expect(denied._tag).toBe("Failure");
     expect(harness.execs()).toEqual([]);
 
-    const allowed = await run(harness.deps, { action: "reset", yes: true });
+    const allowed = await run(harness.deps, { action: "reset" });
     expect(Exit.isSuccess(allowed)).toBe(true);
     expect(harness.snapshots()).toHaveLength(1);
     expect(harness.snapshots()[0]?.metadata?.recoveryReason).toBe("reset");
@@ -1054,7 +1058,7 @@ describe("executeDbCommand", () => {
   test("does not start the task tree before a denied reset", async () => {
     const harness = makeSqlTestDeps({ password: SECRET });
 
-    const exit = await run(harness.deps, { action: "reset", yes: false });
+    const exit = await run({ ...harness.deps, confirm: refuseConfirmation }, { action: "reset" });
 
     expect(exit._tag).toBe("Failure");
     expect(harness.execs()).toEqual([]);
@@ -1064,7 +1068,7 @@ describe("executeDbCommand", () => {
   test("fails closed when reset exec returns a non-zero exit", async () => {
     const harness = makeSqlTestDeps({ password: SECRET, execFails: true });
 
-    const exit = await run(harness.deps, { action: "reset", yes: true });
+    const exit = await run(harness.deps, { action: "reset" });
 
     expect(Exit.isFailure(exit)).toBe(true);
     if (!Exit.isFailure(exit)) throw new Error("expected failure");
@@ -1079,7 +1083,7 @@ describe("executeDbCommand", () => {
   test("waits for the restarted database before running reset", async () => {
     const harness = makeSqlTestDeps({ password: SECRET, countFailuresBeforeSuccess: 1 });
 
-    const exit = await run(harness.deps, { action: "reset", yes: true });
+    const exit = await run(harness.deps, { action: "reset" });
 
     expect(Exit.isSuccess(exit)).toBe(true);
     expect(harness.countAttempts()).toBe(2);
@@ -1088,7 +1092,7 @@ describe("executeDbCommand", () => {
   test("fails closed when an mssql backup exec returns a non-zero exit", async () => {
     const harness = makeSqlTestDeps({ password: SECRET, type: "mssql:2022", execFails: true });
 
-    const exit = await run(harness.deps, { action: "export", yes: false });
+    const exit = await run(harness.deps, { action: "export" });
 
     expect(Exit.isFailure(exit)).toBe(true);
     if (!Exit.isFailure(exit)) throw new Error("expected failure");
@@ -1099,7 +1103,7 @@ describe("executeDbCommand", () => {
   test("requests a volume snapshot in the data mover default format with an optional label", async () => {
     const harness = makeSqlTestDeps({ password: SECRET });
 
-    const exit = await run(harness.deps, { action: "snapshot", label: "before-change", yes: false });
+    const exit = await run(harness.deps, { action: "snapshot", label: "before-change" });
 
     expect(Exit.isSuccess(exit)).toBe(true);
     if (Exit.isFailure(exit)) throw new Error("expected success");
@@ -1124,7 +1128,7 @@ describe("executeDbCommand", () => {
       observedVersion: "8.4.1",
     });
 
-    const exit = await run(harness.deps, { action: "snapshot", yes: false });
+    const exit = await run(harness.deps, { action: "snapshot" });
 
     expect(Exit.isSuccess(exit)).toBe(true);
     expect(harness.snapshots()[0]?.metadata?.version).toBe("8.4.1");
@@ -1141,7 +1145,7 @@ describe("executeDbCommand", () => {
       const observedVersion = type.startsWith("mariadb") ? "11.4.3-MariaDB" : "16.0.1";
       const harness = makeSqlTestDeps({ password: SECRET, type, observedVersion });
 
-      const exit = await run(harness.deps, { action: "snapshot", yes: false });
+      const exit = await run(harness.deps, { action: "snapshot" });
 
       expect(Exit.isSuccess(exit)).toBe(true);
       const query = harness.execs().find((entry) => entry.command.join(" ").includes(expectedCommand));
@@ -1154,7 +1158,7 @@ describe("executeDbCommand", () => {
   test("fails closed when the observed database version is malformed", async () => {
     const harness = makeSqlTestDeps({ password: SECRET, observedVersion: "not-a-version" });
 
-    const exit = await run(harness.deps, { action: "snapshot", yes: false });
+    const exit = await run(harness.deps, { action: "snapshot" });
 
     expect(Exit.isFailure(exit)).toBe(true);
     expect(harness.snapshots()).toEqual([]);
@@ -1163,7 +1167,7 @@ describe("executeDbCommand", () => {
   test("fails closed when a mysql target reports a MariaDB version", async () => {
     const harness = makeSqlTestDeps({ password: SECRET, observedVersion: "11.4.3-MariaDB" });
 
-    const exit = await run(harness.deps, { action: "snapshot", yes: false });
+    const exit = await run(harness.deps, { action: "snapshot" });
 
     expect(Exit.isFailure(exit)).toBe(true);
     expect(harness.snapshots()).toEqual([]);
@@ -1176,7 +1180,7 @@ describe("executeDbCommand", () => {
   ] as const)("creates %s snapshots when explicitly requested", async (compression, format) => {
     const harness = makeSqlTestDeps({ password: SECRET });
 
-    const exit = await run(harness.deps, { action: "snapshot", compression, yes: false });
+    const exit = await run(harness.deps, { action: "snapshot", compression });
 
     expect(Exit.isSuccess(exit)).toBe(true);
     expect(harness.snapshots()[0]?.format).toBe(format);
@@ -1185,7 +1189,7 @@ describe("executeDbCommand", () => {
   test("fails restore when the service has no data volume", async () => {
     const harness = makeSqlTestDeps({ password: SECRET, storage: [] });
 
-    const exit = await run(harness.deps, { action: "restore", snapshotId: "missing", yes: false });
+    const exit = await run(harness.deps, { action: "restore", snapshotId: "missing" });
 
     expect(Exit.isFailure(exit)).toBe(true);
     if (!Exit.isFailure(exit)) throw new Error("expected failure");
@@ -1196,7 +1200,7 @@ describe("executeDbCommand", () => {
   test("restores a snapshot by stopping, restoring, then starting the service", async () => {
     const harness = makeSqlTestDeps({ password: SECRET, countFailuresBeforeSuccess: 1 });
 
-    const exit = await run(harness.deps, { action: "restore", snapshotId: "before-change", yes: true });
+    const exit = await run(harness.deps, { action: "restore", snapshotId: "before-change" });
 
     expect(Exit.isSuccess(exit)).toBe(true);
     expect(harness.lifecycle()).toEqual(["lock", "suspend", "snapshot", "restore", "resume"]);
@@ -1206,7 +1210,7 @@ describe("executeDbCommand", () => {
   test("leaves the service stopped after a failed restore", async () => {
     const harness = makeSqlTestDeps({ password: SECRET, restoreFails: true });
 
-    const exit = await run(harness.deps, { action: "restore", snapshotId: "before-change", yes: true });
+    const exit = await run(harness.deps, { action: "restore", snapshotId: "before-change" });
 
     expect(Exit.isFailure(exit)).toBe(true);
     if (!Exit.isFailure(exit)) throw new Error("expected failure");
@@ -1225,7 +1229,7 @@ describe("executeDbCommand", () => {
       initiallyRunning: false,
     });
 
-    const exit = await run(harness.deps, { action: "restore", snapshotId: "before-change", yes: true });
+    const exit = await run(harness.deps, { action: "restore", snapshotId: "before-change" });
 
     expect(Exit.isSuccess(exit)).toBe(true);
     expect(harness.lifecycle()).toEqual(["lock", "resume", "suspend", "snapshot", "restore"]);
@@ -1234,7 +1238,7 @@ describe("executeDbCommand", () => {
   test("fails closed before restoring a snapshot from another database version", async () => {
     const harness = makeSqlTestDeps({ password: SECRET, snapshotVersion: "5.7" });
 
-    const exit = await run(harness.deps, { action: "restore", snapshotId: "before-change", yes: true });
+    const exit = await run(harness.deps, { action: "restore", snapshotId: "before-change" });
 
     expect(Exit.isFailure(exit)).toBe(true);
     if (!Exit.isFailure(exit)) throw new Error("expected failure");
@@ -1250,7 +1254,7 @@ describe("executeDbCommand", () => {
       snapshotVolumeInstance: "volume-instance:foreign",
     });
 
-    const exit = await run(harness.deps, { action: "restore", snapshotId: "foreign", yes: true });
+    const exit = await run(harness.deps, { action: "restore", snapshotId: "foreign" });
 
     expect(Exit.isFailure(exit)).toBe(true);
     expect(harness.lifecycle()).toEqual(["lock"]);
@@ -1259,7 +1263,7 @@ describe("executeDbCommand", () => {
   test("seeds a provenance-confirmed fresh empty volume from a logical dump", async () => {
     const harness = makeSqlTestDeps({ password: SECRET, countStdout: "0" });
 
-    const exit = await run(harness.deps, { action: "seed", file: "dump.sql.gz", yes: false });
+    const exit = await run(harness.deps, { action: "seed", file: "dump.sql.gz" });
 
     expect(Exit.isSuccess(exit)).toBe(true);
     if (Exit.isFailure(exit)) throw new Error("expected success");
@@ -1275,7 +1279,7 @@ describe("executeDbCommand", () => {
       snapshotVolumeInstance: "volume-instance:previous-generation",
     });
 
-    const exit = await run(harness.deps, { action: "seed", snapshotId: "seed-source", yes: false });
+    const exit = await run(harness.deps, { action: "seed", snapshotId: "seed-source" });
 
     expect(Exit.isSuccess(exit)).toBe(true);
     expect(harness.lifecycle()).toEqual(["lock", "suspend", "restore", "resume"]);
@@ -1307,7 +1311,7 @@ describe("executeDbCommand", () => {
           ),
       };
       // When: the reference could identify either snapshot.
-      const exit = await run(deps, { action, snapshotId: "baseline", yes: true });
+      const exit = await run(deps, { action, snapshotId: "baseline" });
       // Then: the exact id wins.
       expect(Exit.isSuccess(exit)).toBe(true);
       expect(harness.restores()[0]).toMatchObject({ id: "baseline" });
@@ -1327,7 +1331,7 @@ describe("executeDbCommand", () => {
         },
       };
       // When: either command is given the label.
-      const exit = await run(deps, { action, snapshotId: "baseline", yes: true });
+      const exit = await run(deps, { action, snapshotId: "baseline" });
       // Then: resolution uses the default listing scope and mutation receives the resolved id.
       expect(Exit.isSuccess(exit)).toBe(true);
       expect(harness.restores()[0]).toMatchObject({ id: "source-id" });
@@ -1382,7 +1386,7 @@ describe("executeDbCommand", () => {
           ),
       };
       // When: the shared label is selected.
-      const exit = await run(deps, { action, snapshotId: "baseline", yes: true });
+      const exit = await run(deps, { action, snapshotId: "baseline" });
       // Then: the newest labelled snapshot is the one applied and reported.
       expect(Exit.isSuccess(exit)).toBe(true);
       if (!Exit.isSuccess(exit)) throw new Error("expected success");
@@ -1397,7 +1401,7 @@ describe("executeDbCommand", () => {
       const harness = makeSqlTestDeps({ password: SECRET });
       const deps = { ...harness.deps, listSnapshots: () => Effect.succeed([]) };
       // When: the missing reference is selected.
-      const exit = await run(deps, { action, snapshotId: "no-such-snapshot", yes: true });
+      const exit = await run(deps, { action, snapshotId: "no-such-snapshot" });
       // Then: the typed failure points to the discovery command.
       expect(Exit.isFailure(exit)).toBe(true);
       if (!Exit.isFailure(exit)) throw new Error("expected missing snapshot");
@@ -1447,7 +1451,7 @@ describe("executeDbCommand", () => {
           ]),
       };
       // When: a physical seed is attempted.
-      const exit = await run(deps, { action: "seed", snapshotId: "seed-source", yes: false });
+      const exit = await run(deps, { action: "seed", snapshotId: "seed-source" });
       // Then: compatibility fails before suspend or restore.
       expect(Exit.isFailure(exit)).toBe(true);
       if (!Exit.isFailure(exit)) throw new Error("expected incompatible snapshot");
@@ -1461,7 +1465,7 @@ describe("executeDbCommand", () => {
   test("quarantines an interrupted seed instead of trusting an empty database", async () => {
     const harness = makeSqlTestDeps({ password: SECRET, countStdout: "0", seedStatus: "in-progress" });
 
-    const exit = await run(harness.deps, { action: "seed", file: "dump.sql.gz", yes: false });
+    const exit = await run(harness.deps, { action: "seed", file: "dump.sql.gz" });
 
     expect(Exit.isFailure(exit)).toBe(true);
     if (!Exit.isFailure(exit)) throw new Error("expected failure");
@@ -1472,7 +1476,7 @@ describe("executeDbCommand", () => {
   test("requires exactly one seed source", async () => {
     const harness = makeSqlTestDeps({ password: SECRET, countStdout: "0" });
 
-    const exit = await run(harness.deps, { action: "seed", yes: false });
+    const exit = await run(harness.deps, { action: "seed" });
 
     expect(Exit.isFailure(exit)).toBe(true);
     if (!Exit.isFailure(exit)) throw new Error("expected failure");

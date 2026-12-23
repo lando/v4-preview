@@ -56,9 +56,16 @@ test("fails closed when selectable hunks lack non-interactive approval", async (
     appConfigMigrate({ ...input, nonInteractive: true }).pipe(Effect.result),
   );
   // Then
+  expect(await Bun.file(join(input.cwd, ".lando.yml")).text()).toBe(input.text);
   expect(result).toMatchObject({
     _tag: "Failure",
-    failure: { _tag: "AppConfigMigrateError", reason: "confirmation-required" },
+    failure: {
+      _tag: "CommandConfirmationError",
+      commandId: "app:config:migrate",
+      reason: "non-interactive",
+      remediation: expect.stringContaining("--dry-run"),
+      steps: expect.arrayContaining([expect.stringMatching(/^Apply \w+ at /u)]),
+    },
   });
 });
 

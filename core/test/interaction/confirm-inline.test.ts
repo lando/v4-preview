@@ -55,7 +55,11 @@ test("a fire-and-forget stderr sink cannot present a command confirmation", asyn
   h.stdin.end("yes\n");
   try {
     const result = await Effect.runPromise(
-      requireConfirmation({ yes: false, message: "Delete this volume?" }).pipe(
+      requireConfirmation({
+        commandId: "app:storage:reset",
+        yes: false,
+        message: "Delete this volume?",
+      }).pipe(
         Effect.provideService(
           InteractionService,
           makeInteractionService({ stdin: h.stdin, stderr: h.stderr }),
@@ -97,7 +101,7 @@ test.each([false, true])(
     stdin.end("yes\n");
     try {
       const answer = Effect.runPromise(
-        requireConfirmation({ yes: false, message }).pipe(
+        requireConfirmation({ commandId: "app:storage:reset", yes: false, message }).pipe(
           Effect.provideService(InteractionService, makeInteractionService({ stdin, stderr })),
           Effect.result,
         ),

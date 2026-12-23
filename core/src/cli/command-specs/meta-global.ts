@@ -20,6 +20,7 @@ import {
   type GlobalRebuildResult,
   GlobalRebuildResultSchema,
   globalRebuild,
+  globalRebuildTargets,
 } from "@lando/engine/operations/global-rebuild";
 import {
   type GlobalRestartResult,
@@ -65,7 +66,7 @@ import {
   renderGlobalLogsResult,
 } from "../commands/meta/global-logs";
 import { renderGlobalPolicyChangeResult } from "../commands/meta/global-policy";
-import { renderGlobalRebuildResult } from "../commands/meta/global-rebuild";
+import { globalRebuildQuestion, renderGlobalRebuildResult } from "../commands/meta/global-rebuild";
 import { renderGlobalRestartResult } from "../commands/meta/global-restart";
 import { renderGlobalStartResult } from "../commands/meta/global-start";
 import {
@@ -78,7 +79,7 @@ import {
 import { renderGlobalStopResult } from "../commands/meta/global-stop";
 import { publishShutdownWarnings } from "../commands/shutdown-summary";
 import { runGlobalConfig } from "../config-command-runtime";
-import { requireConfirmation } from "../require-confirmation";
+import { confirmCommand } from "../require-confirmation";
 import { type LandoCommandSpec, extractSpecAbortSignal } from "../spec/command-spec";
 import {
   commandResultFormatAmong,
@@ -183,8 +184,8 @@ const globalDestroyConfirmation = (deletes: {
 const runGlobalDestroy = Effect.fnUntraced(function* (input: unknown) {
   const flags = specFlagsOf(input);
   const purge = flags.purge === true;
-  yield* requireConfirmation({
-    yes: flags.yes === true,
+  yield* confirmCommand(input, {
+    commandId: "meta:global:destroy",
     message: globalDestroyConfirmation({
       volumes: purge || flags.volumes === true,
       images: purge,
@@ -271,10 +272,18 @@ export const globalLogsSpec: LandoCommandSpec<GlobalLogsResult> = {
 export const metaGlobalRebuildSpec: LandoCommandSpec<GlobalRebuildResult> = {
   ...builtInMeta("meta:global:rebuild"),
   resultSchema: GlobalRebuildResultSchema,
-  run: (input) => {
+  run: Effect.fn("GlobalRebuildCommand.run")(function* (input: unknown) {
     const signal = extractSpecAbortSignal(input);
-    return globalRebuild(signal === undefined ? {} : { signal });
-  },
+    if (specFlagsOf(input).yes !== true) {
+      const services = yield* globalRebuildTargets();
+      if (services.length > 0)
+        yield* confirmCommand(input, {
+          commandId: "meta:global:rebuild",
+          ...globalRebuildQuestion(services),
+        });
+    }
+    return yield* globalRebuild(signal === undefined ? {} : { signal });
+  }),
   render: (result, _input, ctx) => renderGlobalRebuildResult(result, ctx),
 };
 

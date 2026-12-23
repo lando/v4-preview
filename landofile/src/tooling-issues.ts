@@ -57,6 +57,16 @@ const rules = {
     message: "Wrapper tasks must accept arguments",
     suggestion: "Remove arguments: false, or remove wrapper.",
   },
+  "wrapper-destructive": {
+    message:
+      "A wrapper task passes every argument to its tool, so Lando could not tell whether a caller approved it.",
+    suggestion:
+      "Remove wrapper so Lando can ask before the task runs, or remove destructive if the tool asks for itself.",
+  },
+  "destructive-yes": {
+    message: "Lando provides --yes for a destructive task, so the task cannot declare its own.",
+    suggestion: "Remove or rename the declared yes input, or remove destructive.",
+  },
   "service-flag": {
     message: "Service reference requires a declared non-boolean flag.",
     suggestion: "Declare the referenced flag without boolean: true, or use a service name or :host.",

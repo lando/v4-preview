@@ -14,6 +14,7 @@ import { preserveInvocationRefusal } from "../tooling/event-errors.ts";
 import { resolveToolingTaskShape } from "../tooling/step-runner.ts";
 import { resolveInvocationServiceUrls } from "./invocation-service-urls.ts";
 import { type CompileToolingInput, compileToolingInvocations } from "./tooling-compile.ts";
+import type { ConfirmDestructiveTooling } from "./tooling-consent.ts";
 import { makeDynamicToolingVarResolver } from "./tooling-dynamic-vars.ts";
 import { type AskMissingToolingInput, admitToolingTask } from "./tooling-input-admission.ts";
 import { validateToolingTargets } from "./tooling-targets.ts";
@@ -24,6 +25,7 @@ export const prepareToolingInvocation = Effect.fnUntraced(function* (input: {
     readonly input?: ToolingInvocationInput;
     readonly expectedInputRevision?: ToolingInputRevision;
     readonly askMissingInput?: AskMissingToolingInput;
+    readonly confirm?: ConfirmDestructiveTooling;
   };
   readonly sites: InvocationProgram;
   readonly context?: ExpressionContext;

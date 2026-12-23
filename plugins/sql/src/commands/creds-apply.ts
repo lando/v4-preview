@@ -61,7 +61,6 @@ const buildCredsApplyDocument = (result: DatabaseCredentialConvergenceResult): U
 
 export const spec = {
   id: "db:creds:apply",
-  destructive: true,
   namespace: "db",
   bootstrap: "app",
   summary: "Preview or repair credentials for a running database service.",
