@@ -20,6 +20,7 @@ export function renderReport(report: Report, format: "json" | "text"): string {
     `Distinct Lando 3 apps: ${report.appsFound} (${report.copiesFolded} copies folded)`,
     `Unreadable Landofile sets: ${report.unreadable}`,
     `Unparseable Landofile sets: ${report.unparseable}`,
+    `Crashed before detection: ${report.undetected}`,
     `Outcomes: ${inline(report.outcomes)}`,
     `Diagnostics: ${inline(report.diagnostics.byKind)}`,
     ...(report.lint ? [`Planning lint: ${inline(report.lint.outcomes)}`] : []),

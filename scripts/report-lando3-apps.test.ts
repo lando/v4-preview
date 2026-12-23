@@ -3,6 +3,7 @@ import { chmod, mkdir, mkdtemp, readdir, rm, symlink, writeFile } from "node:fs/
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { makeConfigTranslators } from "@lando/lando3";
+import { LANDOFILE_LEADING_COMMENT_BLOCKS } from "@lando/sdk/landofile";
 import type { ConfigTranslatorShape } from "@lando/sdk/services";
 import { serviceTypeFacts } from "@lando/service-lando";
 import { Effect } from "effect";
@@ -161,6 +162,48 @@ test("leaves out apps a translator only finds possible", async () => {
   expect(report.skipped).toEqual({ "no-legacy-match": 1 });
 });
 
+test.each([
+  ["runtime: 4", "name: example\nruntime: 4\nproxy:\n  web:\n    - example.test\n"],
+  ["runtime: 4 and a plain recipe name", "name: example\nruntime: 4\nrecipe: lamp\n"],
+  ["a Lando 4 recipe block", "name: example\nrecipe: {id: lamp}\nproxy: {web: [example.test]}\n"],
+  [
+    "the header Lando 4 writes",
+    `${LANDOFILE_LEADING_COMMENT_BLOCKS["editor-schema"][0]}\nname: example\nproxy: {web: [example.test]}\n`,
+  ],
+])("leaves out an app whose Landofile has %s", async (_mark, content) => {
+  const root = await fixture();
+  await writeFile(join(root, ".lando.yml"), content);
+  const report = JSON.parse(run(root, "--format=json").stdout.toString());
+  expect(report.appsFound).toBe(0);
+  expect(report.skipped).toEqual({ "already-lando4": 1 });
+});
+
+test("counts a Lando 3 app that sets runtime: 4", async () => {
+  const root = await fixture();
+  await writeFile(join(root, ".lando.yml"), `runtime: 4\n${legacy}`);
+  const report = JSON.parse(run(root, "--format=json").stdout.toString());
+  expect(report.appsFound).toBe(1);
+});
+
+test("reports a crash before detection without counting an app", async () => {
+  const root = await fixture();
+  await writeFile(join(root, ".lando.yml"), legacy);
+  const { report, exitCode } = await scanLando3Apps(
+    {
+      id: "lando3",
+      summary: "",
+      inputKinds: [],
+      detect: () => Effect.die(new TypeError("fixture-private-crash-message")),
+      translate: () => Effect.die("unreached"),
+    },
+    { roots: [root], exclude: new Set(), lint: false, showPaths: false },
+  );
+  expect(exitCode).toBe(1);
+  expect(report.appsFound).toBe(0);
+  expect(report.reasons.undetected).toEqual({ "detect: TypeError": 1 });
+  expect(JSON.stringify(report)).not.toContain("fixture-private-crash-message");
+});
+
 test("translates string recipes without a co-located config but skips native recipe mappings", async () => {
   const root = await fixture();
   const app = join(root, "recipe-only");
@@ -182,7 +225,7 @@ test("translates string recipes without a co-located config but skips native rec
     expect.objectContaining({ path: split, outcome: "converted" }),
     expect.objectContaining({ path: unsupported, outcome: "refused" }),
   ]);
-  expect(report.skipped).toEqual({ "no-legacy-match": 1 });
+  expect(report.skipped).toEqual({ "already-lando4": 1 });
 });
 
 test.skipIf(process.platform === "win32")(

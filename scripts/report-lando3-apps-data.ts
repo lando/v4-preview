@@ -1,5 +1,12 @@
 import { detectConfigTranslators } from "@lando/landofile/config-translate";
-import { LANDOFILE_LAYER_ORDER, validateConfigTranslateResult } from "@lando/sdk/landofile";
+import {
+  LANDOFILE_LAYER_ORDER,
+  LANDOFILE_LEADING_COMMENT_BLOCKS,
+  decodeLandofileAuthoringLayer,
+  isPlainRecord,
+  parseLandofile,
+  validateConfigTranslateResult,
+} from "@lando/sdk/landofile";
 import type { ConfigTranslateDocument, ConfigTranslateDocumentSetInput } from "@lando/sdk/schema";
 import type { ConfigTranslatorShape } from "@lando/sdk/services";
 import { Effect, Result } from "effect";
@@ -69,6 +76,26 @@ type Inspection = {
   readonly seen: Set<string>;
 };
 
+/**
+ * Whether a file is written for Lando 4. `runtime: 4` counts only when Lando 4 accepts the file, because
+ * files in Lando 3 form can set it too. A plain recipe name beside it is a mistake, not a Lando 3 app.
+ */
+async function isLando4(document: ConfigTranslateDocument, value: unknown) {
+  if (isPlainRecord(valueAt(value, ["recipe"]))) return true;
+  const content = new TextDecoder().decode(document.bytes);
+  if (content.startsWith(LANDOFILE_LEADING_COMMENT_BLOCKS["editor-schema"][0])) return true;
+  if (valueAt(value, ["runtime"]) !== 4) return false;
+  const native = parseLandofile({ file: document.sourceId, content, cwd: "." }).pipe(
+    Effect.map((parsed) =>
+      isPlainRecord(parsed) && typeof parsed.recipe === "string"
+        ? Object.fromEntries(Object.entries(parsed).filter(([key]) => key !== "recipe"))
+        : parsed,
+    ),
+    Effect.flatMap((parsed) => decodeLandofileAuthoringLayer(document.sourceId, parsed)),
+  );
+  return Result.isSuccess(await Effect.runPromise(Effect.result(native)));
+}
+
 async function inspect(app: AppFiles, context: Inspection) {
   let stage = "read";
   let recipe = "<none>";
@@ -81,6 +108,9 @@ async function inspect(app: AppFiles, context: Inspection) {
     if (captured.kind === "unparseable") return captured;
     const { parsed, identity } = captured;
     stage = "detect";
+    for (const document of documents)
+      if (await isLando4(document, parsed.get(document.sourceId)?.value))
+        return { kind: "already-lando4" } as const;
     const recipeFiles = [...parsed.values()]
       .filter(({ value }) => typeof valueAt(value, ["recipe"]) === "string")
       .map(({ file }) => file);
@@ -98,6 +128,9 @@ async function inspect(app: AppFiles, context: Inspection) {
   } catch (error) {
     const name =
       error instanceof TypeError ? "TypeError" : error instanceof RangeError ? "RangeError" : "Error";
+    const reason = `${stage}: ${name}`;
+    // Nothing has shown yet that this is a Lando 3 app, or a new one.
+    if (stage !== "translate") return { kind: "undetected", reasons: [reason] } as const;
     return {
       kind: "app",
       status: "crashed",
@@ -105,7 +138,7 @@ async function inspect(app: AppFiles, context: Inspection) {
       findings: [],
       residual: [],
       linted: undefined,
-      reasons: [{ group: `${stage}: ${name}`, message: "" }],
+      reasons: [{ group: reason, message: "" }],
     } as const;
   }
 }
@@ -135,7 +168,7 @@ export async function scanLando3Apps(translator: ConfigTranslatorShape, options:
   const context = { translator, ...(lint && { lint }), seen: new Set<string>() };
   const apps = [];
   let copiesFolded = 0;
-  const failedSets = { unreadable: 0, unparseable: 0 };
+  const failedSets = { unreadable: 0, unparseable: 0, undetected: 0 };
   const seenUnparseable = new Set<string>();
   for await (const app of walkApps(options.roots, options.exclude)) {
     if (app === "unreadable-directory") {
@@ -148,10 +181,12 @@ export async function scanLando3Apps(translator: ConfigTranslatorShape, options:
         copiesFolded++;
         continue;
       case "no-legacy-match":
+      case "already-lando4":
         skip(result.kind);
         continue;
       case "unparseable":
       case "unreadable":
+      case "undetected":
         if (result.kind === "unparseable") {
           if (seenUnparseable.has(result.identity)) continue;
           seenUnparseable.add(result.identity);
@@ -219,6 +254,7 @@ export async function scanLando3Apps(translator: ConfigTranslatorShape, options:
       blocked: get("blocked"),
       unreadable: get("unreadable"),
       unparseable: get("unparseable"),
+      undetected: get("undetected"),
     },
     diagnostics: {
       byKind: get("kind"),
@@ -240,5 +276,5 @@ export async function scanLando3Apps(translator: ConfigTranslatorShape, options:
       messages: Object.fromEntries([...messages].map(([key, values]) => [key, [...values].sort()])),
     }),
   };
-  return { report, exitCode: outcomes.crashed ? 1 : 0 };
+  return { report, exitCode: outcomes.crashed || failedSets.undetected ? 1 : 0 };
 }
