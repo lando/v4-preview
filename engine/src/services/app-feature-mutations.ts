@@ -2,11 +2,14 @@ import {
   type AppFeatureMutationLedger,
   type AppFeatureMutationWrite,
   type AppFeatureMutatorRefusal,
-  appFeatureServiceView,
   appFeatureUndeclaredMutationError,
 } from "@lando/sdk/app-features";
 import { AppFeatureCloneError, AppFeatureMutationConflictError } from "@lando/sdk/errors";
-import type { AppFeatureContext, AppFeatureServiceMutators } from "@lando/sdk/services";
+import type {
+  AppFeatureContext,
+  AppFeatureServiceMutators,
+  AppFeatureServiceView,
+} from "@lando/sdk/services";
 import type {
   AppFeatureApplicationInput,
   AppFeatureServiceDraft,
@@ -17,6 +20,7 @@ import { writeServiceCommand } from "./draft.ts";
 
 const makeMutators = (
   draft: AppFeatureServiceDraft,
+  view: AppFeatureServiceView,
   feature: string,
   ledger: AppFeatureMutationLedger,
   writable: boolean,
@@ -41,7 +45,7 @@ const makeMutators = (
     }
   };
   return {
-    service: appFeatureServiceView(draft),
+    service: view,
     addEnv: (name, value) => {
       assertWritable();
       record({ feature, serviceName: draft.serviceName, field: "environment", key: name, value });
@@ -133,6 +137,7 @@ export const makeAppFeatureContext = (input: {
   readonly writableNames: readonly string[];
   readonly ledger: AppFeatureMutationLedger;
   readonly clones: RecordedClonedService[];
+  readonly viewsByName: ReadonlyMap<string, AppFeatureServiceView>;
 }): {
   readonly context: AppFeatureContext;
   /** The first mutator refusal raised during apply, even one apply swallowed. */
@@ -143,9 +148,11 @@ export const makeAppFeatureContext = (input: {
     firstRefusal ??= refusal;
   };
   const byName = new Map(input.composition.services.map((service) => [service.serviceName, service]));
+  const writableSet = new Set(input.writableNames);
   const selected = input.selectedNames.map((name) => {
     const draft = byName.get(name);
-    if (draft === undefined)
+    const view = input.viewsByName.get(name);
+    if (draft === undefined || view === undefined)
       throw new AppFeatureMutationConflictError({
         feature: input.feature.id,
         service: name,
@@ -153,37 +160,32 @@ export const makeAppFeatureContext = (input: {
         message: `Prepared app feature ${input.feature.id} selected missing service ${name}.`,
         remediation: "Preserve every prepared service through app-feature application.",
       });
-    return draft;
-  });
-  const selectedSet = new Set(input.selectedNames);
-  const writableSet = new Set(input.writableNames);
-  const mutatorsFor = (draft: AppFeatureServiceDraft): AppFeatureServiceMutators =>
-    makeMutators(
+    const mutators = makeMutators(
       draft,
+      view,
       input.feature.definition.id,
       input.ledger,
-      writableSet.has(draft.serviceName),
+      writableSet.has(name),
       recordRefusal,
     );
-  const context: AppFeatureContext = {
+    return { name, view, mutators };
+  });
+  const selectedByName = new Map(selected.map((entry) => [entry.name, entry.mutators]));
+  const context: AppFeatureContext = Object.freeze<AppFeatureContext>({
     featureId: input.feature.definition.id,
     appName: input.composition.appName,
     appRoot: input.composition.appRoot,
     config: input.config,
-    selected: selected.map(appFeatureServiceView),
+    selected: Object.freeze(selected.map((entry) => entry.view)),
     forEachSelected: (mutate) => {
-      for (const draft of selected) mutate(mutatorsFor(draft));
+      for (const entry of selected) mutate(entry.mutators);
     },
-    select: (name) => {
-      if (!selectedSet.has(name)) return undefined;
-      const draft = byName.get(name);
-      return draft === undefined ? undefined : mutatorsFor(draft);
-    },
+    select: (name) => selectedByName.get(name),
     addClonedService: (request) => {
       // A clone materializes from its parent's completed draft, so the parent
       // need not be writable, but it must be selected: an unselected parent is
       // a draft this feature never read.
-      if (!selectedSet.has(request.from)) {
+      if (!selectedByName.has(request.from)) {
         const refusal = new AppFeatureCloneError({
           feature: input.feature.definition.id,
           service: request.name,
@@ -209,6 +211,6 @@ export const makeAppFeatureContext = (input: {
         ...(request.omitConfigKeys === undefined ? {} : { omitConfigKeys: [...request.omitConfigKeys] }),
       });
     },
-  };
+  });
   return { context, firstRefusal: () => firstRefusal };
 };

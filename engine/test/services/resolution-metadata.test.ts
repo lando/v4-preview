@@ -62,7 +62,8 @@ test("direct composition projects resolution facts into declarations, applicatio
     }),
   );
   // Then
-  expect(prepared.view.resolutionMetadata).toBe(metadata);
+  expect(prepared.view.resolutionMetadata).toEqual(metadata);
+  expect(prepared.view.resolutionMetadata).not.toBe(metadata);
   expect(servicePlanFromDraft(draft, plan.routes, plan.metadata, plan.extensions).provenance).toEqual(
     metadata,
   );

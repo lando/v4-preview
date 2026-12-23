@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { AppFeatureContext, AppFeatureDefinition, ServiceAppMountIntent } from "@lando/sdk/services";
-import { Cause, Effect, Exit, Option } from "effect";
+import { Cause, Duration, Effect, Exit, Option, Schema } from "effect";
 import {
   type AppFeatureServiceDraft,
   type ComposeAppFeature,
@@ -16,6 +16,8 @@ const draft = (over: Partial<AppFeatureServiceDraft> & { serviceName: string }):
   ...(over.framework === undefined ? {} : { framework: over.framework }),
   featureIds: over.featureIds ?? [],
   normalizedConfig: over.normalizedConfig ?? {},
+  ...(over.resolutionMetadata === undefined ? {} : { resolutionMetadata: over.resolutionMetadata }),
+  ...(over.connection === undefined ? {} : { connection: over.connection }),
   name: over.serviceName as AppFeatureServiceDraft["name"],
   type: over.serviceType ?? "node",
   provider: (over.provider ?? "test") as AppFeatureServiceDraft["provider"],
@@ -895,5 +897,144 @@ describe("composeAppFeatures ordering and schema decode", () => {
     await run(inputFor(services, [feature(mk("late", 200)), feature(mk("early", 100))]));
 
     expect(order).toEqual(["early", "late"]);
+  });
+});
+
+describe("composeAppFeatures read-only views (#4025)", () => {
+  test("stray writes through selected, select, forEachSelected, and config throw and leave drafts untouched", async () => {
+    const sharedStorage = { store: "composer-cache", target: "/cache", readOnly: false };
+    const callerConfig = { nested: { port: 8080 } };
+    const web = draft({
+      serviceName: "web",
+      serviceType: "php",
+      featureIds: ["lando.system"],
+      normalizedConfig: { type: "php", storage: [sharedStorage as never] },
+      resolutionMetadata: { "example/policy": { family: "debian" } },
+      connection: {
+        family: "postgres",
+        port: 5432,
+        creds: { user: "app", password: "secret", database: "app" },
+      },
+    });
+    const db = draft({ serviceName: "db", serviceType: "postgres" });
+
+    for (const mutateView of [
+      (ctx: AppFeatureContext) => {
+        Object.assign(ctx.config, { nested: { port: 9999 } });
+      },
+      (ctx: AppFeatureContext) => {
+        Object.assign((ctx.config as { nested: { port: number } }).nested, { port: 9999 });
+      },
+      (ctx: AppFeatureContext) => {
+        const view = ctx.selected[0];
+        if (view === undefined) throw new Error("Missing selected view");
+        Object.assign(view.normalizedConfig, { port: 9000 });
+      },
+      (ctx: AppFeatureContext) => {
+        const creds = ctx.select("web")?.service.connection?.creds;
+        if (creds === undefined) throw new Error("Missing connection creds");
+        Object.assign(creds, { user: "pwned" });
+      },
+      (ctx: AppFeatureContext) => {
+        ctx.forEachSelected((mutators) => {
+          (mutators.service.featureIds as string[]).push("injected");
+        });
+      },
+      (ctx: AppFeatureContext) => {
+        const metadata = ctx.selected[0]?.resolutionMetadata;
+        if (metadata === undefined) throw new Error("Missing resolutionMetadata");
+        Object.assign(metadata, { "example/injected": true });
+      },
+      (ctx: AppFeatureContext) => {
+        const storage = ctx.selected[0]?.normalizedConfig.storage?.[0];
+        if (storage === undefined || typeof storage !== "object") throw new Error("Missing storage entry");
+        Object.assign(storage, { readOnly: true });
+      },
+    ]) {
+      const mutator: AppFeatureDefinition = {
+        id: "stray-writer",
+        priority: 100,
+        selectors: { names: ["web"] },
+        apply: (ctx) =>
+          Effect.sync(() => {
+            mutateView(ctx);
+          }),
+      };
+
+      const exit = await runExit(inputFor([web, db], [feature(mutator, callerConfig)]));
+
+      expect(Exit.isFailure(exit)).toBe(true);
+      if (Exit.isFailure(exit)) {
+        const defect = Cause.findDefect(exit.cause);
+        expect(defect._tag).toBe("Success");
+        if (defect._tag === "Success") expect(defect.success).toBeInstanceOf(TypeError);
+      }
+      expect(web.normalizedConfig).not.toHaveProperty("port");
+      expect(web.connection?.creds.user).toBe("app");
+      expect(web.featureIds).toEqual(["lando.system"]);
+      expect(web.resolutionMetadata).toEqual({ "example/policy": { family: "debian" } });
+      expect(sharedStorage.readOnly).toBe(false);
+      expect(Object.isFrozen(sharedStorage)).toBe(false);
+      expect(Object.isFrozen(web.normalizedConfig)).toBe(false);
+      expect(callerConfig).toEqual({ nested: { port: 8080 } });
+      expect(Object.isFrozen(callerConfig)).toBe(false);
+    }
+  });
+
+  test("reuses one copied, deep-frozen view per service across selected, select, forEachSelected, and features", async () => {
+    const web = draft({ serviceName: "web", serviceType: "php" });
+    const seenByFirst: unknown[] = [];
+    const seenBySecond: unknown[] = [];
+    const first: AppFeatureDefinition = {
+      id: "first",
+      priority: 100,
+      selectors: { names: ["web"] },
+      apply: (ctx) =>
+        Effect.sync(() => {
+          seenByFirst.push(ctx.selected[0], ctx.select("web")?.service);
+          ctx.forEachSelected((mutators) => seenByFirst.push(mutators.service));
+        }),
+    };
+    const second: AppFeatureDefinition = {
+      id: "second",
+      priority: 200,
+      selectors: { names: ["web"] },
+      apply: (ctx) =>
+        Effect.sync(() => {
+          seenBySecond.push(ctx.selected[0], ctx.select("web")?.service);
+        }),
+    };
+
+    await run(inputFor([web], [feature(first), feature(second)]));
+
+    expect(seenByFirst[0]).toBe(seenByFirst[1]);
+    expect(seenByFirst[0]).toBe(seenByFirst[2]);
+    expect(seenByFirst[0]).toBe(seenBySecond[0]);
+    expect(seenBySecond[0]).toBe(seenBySecond[1]);
+  });
+
+  test("preserves Duration decoded by a feature schema in ctx.config during apply", async () => {
+    const web = draft({ serviceName: "web", serviceType: "php" });
+    const featureWithDuration: AppFeatureDefinition = {
+      id: "duration-feature",
+      priority: 100,
+      schema: Schema.Struct({
+        timeout: Schema.DurationFromMillis,
+        nested: Schema.Struct({ retries: Schema.Finite }),
+      }),
+      selectors: { names: ["web"] },
+      apply: (ctx) =>
+        Effect.sync(() => {
+          const timeout = ctx.config.timeout;
+          expect(Duration.isDuration(timeout)).toBe(true);
+          expect(Duration.toMillis(timeout as Duration.Duration)).toBe(45_000);
+          expect(Object.isFrozen(ctx.config.nested)).toBe(true);
+          ctx.select("web")?.addEnv("TIMEOUT_MS", String(Duration.toMillis(timeout as Duration.Duration)));
+        }),
+    };
+
+    await run(inputFor([web], [feature(featureWithDuration, { timeout: 45_000, nested: { retries: 3 } })]));
+
+    expect(web.environment.TIMEOUT_MS).toBe("45000");
   });
 });

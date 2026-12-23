@@ -1,9 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import { appFeatureUndeclaredMutationError } from "@lando/sdk/app-features";
+import { appFeatureServiceView, appFeatureUndeclaredMutationError } from "@lando/sdk/app-features";
 import { PortablePath } from "@lando/sdk/schema";
 import type { AppFeatureDefinition, ClonedServiceRequest } from "@lando/sdk/services";
 import { type AppFeatureContractHarness, ContractFailure, runAppFeatureContract } from "@lando/sdk/test";
-import { Cause, Effect } from "effect";
+import { Cause, Duration, Effect, Option, Redacted } from "effect";
 
 type DeclareEndpoints = NonNullable<AppFeatureDefinition["declareEndpoints"]>;
 
@@ -68,20 +68,20 @@ describe("runAppFeatureContract", () => {
           if (service === undefined) throw new Error("Missing selected fixture service");
           switch (field) {
             case "config":
-              Reflect.set(ctx.config, "port", 9000);
+              Object.assign(ctx.config, { port: 9000 });
               break;
             case "normalizedConfig":
-              Reflect.set(service.normalizedConfig, "port", 9000);
+              Object.assign(service.normalizedConfig, { port: 9000 });
               break;
             case "connection":
               if (service.connection === undefined) throw new Error("Missing fixture connection");
-              Reflect.set(service.connection.creds, "user", "changed");
+              Object.assign(service.connection.creds, { user: "changed" });
               break;
             case "primary":
-              Reflect.set(service, "primary", true);
+              Object.assign(service, { primary: true });
               break;
             case "featureIds":
-              Reflect.set(service.featureIds, "0", "changed");
+              (service.featureIds as string[]).push("changed");
               break;
             default:
               field satisfies never;
@@ -89,7 +89,8 @@ describe("runAppFeatureContract", () => {
           return { php: [{ kind: "internal" as const, protocol: "http" as const, port: 8080 }] };
         });
       // When / Then
-      await expectDeclarationFailure(declare, "app feature endpoint declaration facts are immutable");
+      const failure = await expectDeclarationFailure(declare, "endpoint declaration succeeds");
+      expect(String(failure.details)).toContain("TypeError");
     },
   );
 
@@ -98,11 +99,12 @@ describe("runAppFeatureContract", () => {
     let invocation = 0;
     const declare: DeclareEndpoints = (ctx) =>
       Effect.sync(() => {
-        if (++invocation === 2) Reflect.set(ctx.config, "port", 9000);
+        if (++invocation === 2) Object.assign(ctx.config, { port: 9000 });
         return { php: [{ kind: "internal" as const, protocol: "http" as const, port: 8080 }] };
       });
     // When / Then
-    await expectDeclarationFailure(declare, "app feature endpoint declaration facts are immutable");
+    const failure = await expectDeclarationFailure(declare, "endpoint declaration succeeds");
+    expect(String(failure.details)).toContain("TypeError");
   });
 
   test("rejects schema-invalid app endpoint publication", async () => {
@@ -811,5 +813,213 @@ describe("runAppFeatureContract mutates declaration", () => {
     };
 
     await expectAppFeatureFailure({ feature, services }, "app feature mutates only selected services");
+  });
+});
+
+describe("runAppFeatureContract read-only views (#4025)", () => {
+  test("appFeatureServiceView copies and deep-freezes plain data without freezing caller inputs or non-plain values", () => {
+    class CustomToken {
+      readonly tag = "custom";
+    }
+    const sharedStorage = { store: "composer-cache", target: PortablePath.make("/cache"), readOnly: false };
+    const timeout = Duration.seconds(30);
+    const maybe = Option.some("value");
+    const secret = Redacted.make("top-secret");
+    const fn = () => "ok";
+    const instance = new CustomToken();
+    const withProto = JSON.parse('{"__proto__":{"polluted":true},"ok":1}') as Record<string, unknown>;
+    const source = {
+      serviceName: "php",
+      serviceType: "php",
+      base: "lando" as const,
+      framework: "drupal",
+      primary: false,
+      featureIds: ["lando.system"],
+      normalizedConfig: {
+        type: "php",
+        storage: [sharedStorage],
+        xData: { timeout, maybe, secret, fn, instance, withProto },
+      },
+      resolutionMetadata: { "example/policy": { family: "debian" } },
+      connection: {
+        family: "postgres" as const,
+        port: 5432,
+        creds: { user: "app", password: "secret", database: "app" },
+      },
+    };
+
+    const view = appFeatureServiceView(source);
+
+    expect(Object.isFrozen(view)).toBe(true);
+    expect(Object.isFrozen(view.featureIds)).toBe(true);
+    expect(Object.isFrozen(view.normalizedConfig)).toBe(true);
+    expect(Object.isFrozen(view.normalizedConfig.storage)).toBe(true);
+    expect(Object.isFrozen(view.normalizedConfig.storage?.[0])).toBe(true);
+    expect(Object.isFrozen(view.resolutionMetadata)).toBe(true);
+    expect(Object.isFrozen(view.resolutionMetadata?.["example/policy"])).toBe(true);
+    expect(Object.isFrozen(view.connection)).toBe(true);
+    expect(Object.isFrozen(view.connection?.creds)).toBe(true);
+
+    // Caller inputs stay unfrozen.
+    expect(Object.isFrozen(source)).toBe(false);
+    expect(Object.isFrozen(source.featureIds)).toBe(false);
+    expect(Object.isFrozen(source.normalizedConfig)).toBe(false);
+    expect(Object.isFrozen(sharedStorage)).toBe(false);
+    expect(Object.isFrozen(source.resolutionMetadata)).toBe(false);
+    expect(Object.isFrozen(source.connection)).toBe(false);
+    expect(Object.isFrozen(source.connection.creds)).toBe(false);
+
+    // Non-plain values pass through by reference, unfrozen.
+    const xData = (view.normalizedConfig as Record<string, unknown>).xData as Record<string, unknown>;
+    expect(xData.timeout).toBe(timeout);
+    expect(Duration.isDuration(xData.timeout)).toBe(true);
+    expect(xData.maybe).toBe(maybe);
+    expect(Option.isOption(xData.maybe)).toBe(true);
+    expect(xData.secret).toBe(secret);
+    expect(Redacted.isRedacted(xData.secret)).toBe(true);
+    expect(xData.fn).toBe(fn);
+    expect(xData.instance).toBe(instance);
+    expect(Object.isFrozen(instance)).toBe(false);
+
+    // __proto__ stays plain own data, never mutates prototype.
+    const copiedProto = xData.withProto as Record<string, unknown>;
+    expect(Object.getPrototypeOf(copiedProto)).toBe(Object.prototype);
+    expect(Object.hasOwn(copiedProto, "__proto__")).toBe(true);
+    expect(Object.getOwnPropertyDescriptor(copiedProto, "__proto__")?.value).toEqual({ polluted: true });
+    expect(Object.isFrozen(Object.getOwnPropertyDescriptor(copiedProto, "__proto__")?.value)).toBe(true);
+    expect(({} as Record<string, unknown>).polluted).toBeUndefined();
+
+    expect(() => Object.assign(view.normalizedConfig, { port: 9000 })).toThrow(TypeError);
+    expect(() => Object.assign(view.connection?.creds ?? {}, { user: "changed" })).toThrow(TypeError);
+    expect(source.normalizedConfig).not.toHaveProperty("port");
+    expect(source.connection.creds.user).toBe("app");
+  });
+
+  test.each([
+    "config",
+    "normalizedConfig",
+    "connection",
+    "primary",
+    "featureIds",
+    "resolutionMetadata",
+  ] as const)("rejects apply mutation of %s across selected, select, and forEachSelected", async (field) => {
+    const sharedStorage = { store: "composer-cache", target: PortablePath.make("/cache"), readOnly: false };
+    const seededServices: AppFeatureContractHarness["services"] = [
+      {
+        serviceName: "php",
+        serviceType: "php",
+        featureIds: ["lando.system"],
+        normalizedConfig: { type: "php", storage: [sharedStorage] },
+        resolutionMetadata: { "example/policy": { family: "debian" } },
+        connection: {
+          family: "postgres",
+          port: 5432,
+          creds: { user: "app", password: "secret", database: "app" },
+        },
+      },
+      { serviceName: "node", serviceType: "node" },
+    ];
+    const seededConfig = { nested: { port: 8080 } };
+
+    for (const accessor of ["selected", "select", "forEachSelected"] as const) {
+      const feature: AppFeatureDefinition = {
+        id: `apply-mutates-${field}-${accessor}`,
+        priority: 100,
+        selectors: { types: ["php"] },
+        apply: (ctx) =>
+          Effect.sync(() => {
+            let service = ctx.selected[0];
+            if (accessor === "select") service = ctx.select("php")?.service;
+            if (accessor === "forEachSelected") {
+              ctx.forEachSelected((mutators) => {
+                service = mutators.service;
+              });
+            }
+            if (service === undefined) throw new Error("Missing selected fixture service");
+            switch (field) {
+              case "config":
+                Object.assign(ctx.config, { port: 9000 });
+                break;
+              case "normalizedConfig":
+                Object.assign(service.normalizedConfig, { port: 9000 });
+                break;
+              case "connection":
+                if (service.connection === undefined) throw new Error("Missing fixture connection");
+                Object.assign(service.connection.creds, { user: "changed" });
+                break;
+              case "primary":
+                Object.assign(service, { primary: true });
+                break;
+              case "featureIds":
+                (service.featureIds as string[]).push("changed");
+                break;
+              case "resolutionMetadata":
+                if (service.resolutionMetadata === undefined) throw new Error("Missing resolutionMetadata");
+                Object.assign(service.resolutionMetadata, { "example/extra": true });
+                break;
+              default:
+                field satisfies never;
+            }
+          }),
+      };
+
+      const failure = await expectAppFeatureFailure(
+        { feature, services: seededServices, config: seededConfig },
+        "app feature apply succeeds",
+      );
+      expect(String(failure.details)).toContain("TypeError");
+      expect(Object.isFrozen(sharedStorage)).toBe(false);
+      expect(seededConfig).toEqual({ nested: { port: 8080 } });
+      expect(seededServices[0]?.connection?.creds.user).toBe("app");
+    }
+  });
+
+  test("reuses one frozen view per service across selected, select, and forEachSelected", async () => {
+    let fromSelected: unknown;
+    let fromSelect: unknown;
+    let fromForEach: unknown;
+    const feature: AppFeatureDefinition = {
+      id: "view-identity",
+      priority: 100,
+      selectors: { types: ["php"] },
+      apply: (ctx) =>
+        Effect.sync(() => {
+          fromSelected = ctx.selected[0];
+          fromSelect = ctx.select("php")?.service;
+          ctx.forEachSelected((mutators) => {
+            fromForEach = mutators.service;
+            mutators.addEnv("OK", "1");
+          });
+        }),
+    };
+
+    const result = await Effect.runPromiseExit(runAppFeatureContract({ feature, services }));
+
+    expect(result._tag).toBe("Success");
+    expect(fromSelected).toBe(fromSelect);
+    expect(fromSelected).toBe(fromForEach);
+  });
+
+  test("preserves Duration values in ctx.config during apply", async () => {
+    const timeout = Duration.seconds(15);
+    let observed: unknown;
+    const feature: AppFeatureDefinition = {
+      id: "duration-config",
+      priority: 100,
+      selectors: { types: ["php"] },
+      apply: (ctx) =>
+        Effect.sync(() => {
+          observed = ctx.config.timeout;
+          ctx.select("php")?.addEnv("TIMEOUT_MS", String(Duration.toMillis(observed as Duration.Duration)));
+        }),
+    };
+
+    const result = await Effect.runPromiseExit(
+      runAppFeatureContract({ feature, services, config: { timeout, nested: { retries: 2 } } }),
+    );
+
+    expect(result._tag).toBe("Success");
+    expect(observed).toBe(timeout);
+    expect(Duration.isDuration(observed)).toBe(true);
   });
 });

@@ -2,6 +2,7 @@ import {
   type AppFeatureMutatorRefusal,
   appFeatureServiceView,
   appFeatureUndeclaredMutationError,
+  freezeAppFeatureValue,
   makeAppFeatureMutationLedger,
 } from "../app-features/index.ts";
 import { canonicalJson } from "../digest/index.ts";
@@ -236,12 +237,12 @@ export const makeRecordingAppFeatureContext = (input: {
     .filter((view) => selectedSet.has(view.serviceName))
     .map((view) => ({ view, mutators: makeMutators(view) }));
 
-  const context: AppFeatureContext = {
+  const context: AppFeatureContext = Object.freeze<AppFeatureContext>({
     featureId: input.harness.feature.id,
     ...(input.harness.appName === undefined ? {} : { appName: input.harness.appName }),
     appRoot: input.harness.appRoot ?? "/srv/apps/myapp",
-    config: input.harness.config ?? {},
-    selected: selected.map((entry) => entry.view),
+    config: freezeAppFeatureValue(input.harness.config ?? {}),
+    selected: Object.freeze(selected.map((entry) => entry.view)),
     forEachSelected: (mutate) => {
       for (const entry of selected) mutate(entry.mutators);
     },
@@ -257,7 +258,7 @@ export const makeRecordingAppFeatureContext = (input: {
         ...(request.omitConfigKeys === undefined ? {} : { omitConfigKeys: [...request.omitConfigKeys] }),
       });
     },
-  };
+  });
 
   const proxiedContext = new Proxy(context, {
     get(target, property, receiver) {
