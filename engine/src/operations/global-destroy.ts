@@ -79,9 +79,9 @@ export const globalDestroy = Effect.fn("GlobalDestroy.destroy")(function* (
           // A skipped withdrawal proves nothing, so route obligations stay pending.
           if (withdrawal.kind === "withdrawn") yield* recordGlobalRouteCleanup();
         }
+        const builtImages = yield* removeBuildOutput;
         // A start that failed after certificate or private-mount preparation leaves only host-side records.
         yield* retireRecords;
-        const builtImages = yield* removeBuildOutput;
         return {
           app: "global",
           outcome: "unchanged" as const,

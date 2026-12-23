@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { makeLandoPaths } from "@lando/paths";
-import { FilePermissionError } from "@lando/sdk/errors";
+import { FilePermissionError, StateStoreError } from "@lando/sdk/errors";
 import { AbsolutePath, AppId, ProviderId, appIdentityKey, appliedPlanRecord } from "@lando/sdk/schema";
 import { FileSystem, PathsService, RuntimeProviderRegistry, StateStore } from "@lando/sdk/services";
 import {
@@ -12,10 +12,11 @@ import {
   makeTestRuntimeProviderRegistry,
 } from "@lando/sdk/test";
 import * as DiskStateStore from "@lando/state-store/service";
-import { Effect, Layer } from "effect";
+import { Effect, Exit, Layer } from "effect";
 import { prepareAppsGc } from "../../src/operations/apps-gc.ts";
 import { destroyApp, destroyAppAtRoot } from "../../src/operations/destroy.ts";
 import { appDataIdentityBucketSpecForKey } from "../../src/planner/data-identity.ts";
+import { SCRATCH_EXTENSION_KEY } from "../../src/scratch-app/identity.ts";
 import { keptWithFolder, seedAppRecords, tracesOf } from "./app-trace-support.ts";
 import { makeHarness, plan } from "./destroy-progress-topology-support.ts";
 
@@ -265,20 +266,118 @@ describe("records a destroy keeps", () => {
   });
 });
 
-test("a record that cannot be removed warns with its path and the destroy still succeeds", async () => {
-  const f = await fixture();
-  await rm(f.root, { recursive: true });
-  const shell = join(f.records.history, "..", "..");
-  await rm(shell, { recursive: true });
-  await writeFile(shell, "not a directory");
+describe("a record that cannot be removed", () => {
+  /** A file where the shell-history directory belongs, so its records cannot be read or removed. */
+  const blockShellHistory = async (f: Awaited<ReturnType<typeof fixture>>): Promise<string> => {
+    const shell = join(f.records.history, "..", "..");
+    await rm(shell, { recursive: true });
+    await writeFile(shell, "not a directory");
+    return shell;
+  };
+  const warnings = (f: Awaited<ReturnType<typeof fixture>>) =>
+    f.events.filter((event) => event._tag === "message.warn");
+  const prune = (f: Awaited<ReturnType<typeof fixture>>) =>
+    Effect.runPromise(
+      prepareAppsGc({ volumes: true }, { prune: true }).pipe(
+        Effect.flatMap(({ prune }) => prune),
+        Effect.provide(f.layer),
+      ),
+    );
 
-  const result = await Effect.runPromise(
-    destroyAppAtRoot(f.root, { yes: true, volumes: true }).pipe(Effect.provide(f.layer)),
+  test("warns with its path, and apps:gc still finds the app until it is gone", async () => {
+    const f = await fixture();
+    await rm(f.root, { recursive: true });
+    const shell = await blockShellHistory(f);
+
+    const result = await Effect.runPromise(
+      destroyAppAtRoot(f.root, { yes: true, volumes: true }).pipe(Effect.provide(f.layer)),
+    );
+
+    expect(result.outcome).toBe("destroyed");
+    expect(warnings(f)).toMatchObject([{ code: "LANDO_APP_RECORD_NOT_REMOVED", context: { path: shell } }]);
+    expect(await exists(f.records)).toEqual(["commands", "plan"]);
+
+    await rm(shell);
+    expect((await prune(f)).roots).toMatchObject([
+      { root: f.root, outcome: "destroyed", reason: "Cleanup completed." },
+    ]);
+    expect(await tracesOf(f.paths, f.root)).toEqual([]);
+  });
+
+  test("does not fail apps:gc --prune, which says the app caches stay", async () => {
+    const f = await fixture({ applied: true });
+    await rm(f.root, { recursive: true });
+    const shell = await blockShellHistory(f);
+
+    const { roots } = await prune(f);
+
+    expect(roots).toMatchObject([
+      { root: f.root, outcome: "destroyed", reason: expect.stringContaining("kept app caches") },
+    ]);
+    expect(warnings(f)).toMatchObject([{ code: "LANDO_APP_RECORD_NOT_REMOVED", context: { path: shell } }]);
+  });
+
+  test("keeps the app findable when it is a build transcript", async () => {
+    const f = await fixture({ applied: true });
+    await rm(f.root, { recursive: true });
+    // Lando refuses to delete build output through a link that leaves its data root.
+    const builds = join(f.paths.roots.userDataRoot, "builds");
+    await rename(builds, join(f.base, "outside"));
+    await symlink(join(f.base, "outside"), builds);
+
+    await Effect.runPromise(
+      destroyAppAtRoot(f.root, { yes: true, volumes: true }).pipe(Effect.provide(f.layer)),
+    );
+
+    expect(await exists(f.records)).toEqual(["commands", "plan", "transcript"]);
+  });
+
+  test.each([{ applied: true }, { applied: false }])(
+    "keeps the app findable when build results cannot be cleared (applied=$applied)",
+    async (options) => {
+      const f = await fixture(options);
+      await rm(f.root, { recursive: true });
+      // Only the uncleared results index is left to keep the cache.
+      await rm(join(f.paths.roots.userDataRoot, "builds"), { recursive: true });
+
+      const exit = await Effect.runPromiseExit(
+        Effect.gen(function* () {
+          const store = yield* StateStore;
+          yield* destroyAppAtRoot(f.root, { yes: true, volumes: true }).pipe(
+            Effect.provideService(StateStore, {
+              ...store,
+              open: (spec) =>
+                spec.namespace === "build-results-owned"
+                  ? Effect.fail(
+                      new StateStoreError({
+                        reason: "lock",
+                        operation: "open",
+                        message: "build results are locked",
+                        remediation: "Retry.",
+                      }),
+                    )
+                  : store.open(spec),
+            }),
+          );
+        }).pipe(Effect.provide(f.layer)),
+      );
+
+      expect(Exit.isFailure(exit)).toBe(true);
+      expect(await exists(f.records)).toContain("commands");
+    },
   );
+});
 
-  expect(result.outcome).toBe("destroyed");
-  expect(f.events.filter((event) => event._tag === "message.warn")).toMatchObject([
-    { code: "LANDO_APP_RECORD_NOT_REMOVED", context: { path: shell } },
-  ]);
-  expect(await tracesOf(f.paths, f.root)).toEqual([]);
+test("destroying a scratch app that ran in an app's own folder keeps that app's builds", async () => {
+  const f = await fixture();
+  const id = AppId.make("scratch-blog-123456");
+  const scratch = {
+    ...f.target,
+    plan: { ...f.target.plan, id, name: id, slug: id, extensions: { [SCRATCH_EXTENSION_KEY]: { id } } },
+    app: { kind: "scratch" as const, id, root: f.root },
+  };
+
+  await Effect.runPromise(destroyApp({ yes: true, volumes: true }, scratch).pipe(Effect.provide(f.layer)));
+
+  expect(await exists(f.records)).toEqual(expect.arrayContaining(["results", "transcript"]));
 });

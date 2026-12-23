@@ -292,7 +292,6 @@ const pruneAppsGc = Effect.fn("AppOperation.pruneAppsGc")(function* (
               ) ||
               (options.purgeCaches === true && leftovers.cacheVolumes.length > 0) ||
               leftovers.workerState ||
-              leftovers.appCaches ||
               ownershipOther.length > 0 ||
               (options.volumes === true && ownershipVolumes.length > 0);
             const identityUnproven =
@@ -318,6 +317,9 @@ const pruneAppsGc = Effect.fn("AppOperation.pruneAppsGc")(function* (
                         .join(", ")}) because --volumes was not set`,
                     ]),
                 ...(keptIdentity === undefined ? [] : [keptIdentity]),
+                ...(leftovers.appCaches
+                  ? ["app caches because Lando could not remove every file it keeps for this app"]
+                  : []),
               ];
               return {
                 outcome: destroyed.outcome ?? "destroyed",

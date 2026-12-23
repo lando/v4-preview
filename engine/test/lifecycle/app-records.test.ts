@@ -2,12 +2,13 @@ import { describe, expect, test } from "bun:test";
 import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { makeLandoPaths, privateMountsContainerDir, privateMountsOwnerDir } from "@lando/paths";
 import { ProviderId, ServiceName } from "@lando/sdk/schema";
-import { EventService, PathsService, StateStore } from "@lando/sdk/services";
+import { EventService, type LandoPaths, PathsService, StateStore } from "@lando/sdk/services";
 import * as DiskStateStore from "@lando/state-store/service";
 import { Effect } from "effect";
+import { appCommandCachePath, appToolingCompilationCachePath } from "../../src/cache/paths.ts";
 import { retireAppRecords } from "../../src/lifecycle/app-records.ts";
 import {
   failedBefore,
@@ -160,4 +161,45 @@ describe("retireAppRecords", () => {
     expect(existsSync(live)).toBe(true);
     expect(existsSync(settled)).toBe(false);
   });
+
+  const blockers = {
+    "a live worker record": (paths, _owner, root) =>
+      Bun.write(join(paths.hostProxyRunDir("blog", root), "worker.json"), "{}"),
+    "worker logs": (paths) => Bun.write(paths.logsDir, "not a directory"),
+    "shell history": (paths) => Bun.write(join(paths.roots.userDataRoot, "shell"), "not a directory"),
+    "managed-file journals": (paths) =>
+      Bun.write(join(paths.roots.userDataRoot, "managed-files"), "not a directory"),
+    "the include record": (paths) => Bun.write(join(paths.roots.userCacheRoot, "sources"), "not a directory"),
+    certificates: (paths) => Bun.write(join(paths.certsDir, "services"), "not a directory"),
+    "private copies": (paths) =>
+      Bun.write(join(paths.roots.userDataRoot, "private-mounts"), "not a directory"),
+    "credential failures": (paths) =>
+      Bun.write(join(paths.roots.userDataRoot, "credential-convergence-failures"), "not a directory"),
+    "the compiled tooling cache": async (paths, _owner, root) => {
+      const directory = dirname(appToolingCompilationCachePath(paths.roots.userCacheRoot, root));
+      await Bun.write(join(directory, "worker.json"), "{}");
+    },
+  } satisfies Record<string, (paths: LandoPaths, owner: string, root: string) => Promise<unknown>>;
+
+  test.each(Object.entries(blockers))(
+    "keeps the command cache that apps:gc finds the app by while %s cannot be removed",
+    async (_label, block) => {
+      await using f = await makeFixture();
+      const root = join(f.root, "gone");
+      const commands = appCommandCachePath(f.paths.roots.userCacheRoot, "blog", root);
+      await Bun.write(commands, "index");
+      await block(f.paths, "owner-blocked", root);
+
+      await Effect.runPromise(
+        retireAppRecords("owner-blocked", { kind: "app", roots: [root] }).pipe(
+          Effect.provide(fileSystemLayer),
+          Effect.provide(eventLayer),
+          Effect.provideService(PathsService, f.paths),
+          Effect.provide(DiskStateStore.layerAt(f.paths.roots)),
+        ),
+      );
+
+      expect(existsSync(commands)).toBe(true);
+    },
+  );
 });

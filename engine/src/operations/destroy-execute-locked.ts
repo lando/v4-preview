@@ -13,7 +13,7 @@ import {
   volumesRemovedAny,
 } from "@lando/sdk/schema";
 import { EventService, FileSystem, RouterService, RuntimeProviderRegistry } from "@lando/sdk/services";
-import { DateTime, Effect } from "effect";
+import { DateTime, Effect, Exit } from "effect";
 import {
   type AppRecordRetirementScope,
   leavesContainers,
@@ -72,11 +72,11 @@ export const executeLockedTeardown = Effect.fnUntraced(function* (plan: Teardown
   const buildProviderId = String(
     plan.target?.plan.provider ?? plan.applied?.plan.provider ?? scopedProvider ?? "lando",
   );
-  // Only a missing folder has other spellings, and an app started through one recorded its builds there.
-  const buildOwners = new Map(
-    [owner, ...plan.recordRoots.map((root) => BuildOwner.root(root))].map((entry) => [entry.key, entry]),
-  );
-  const removeBuildOutput = Effect.forEach([...buildOwners.values()], (entry) =>
+  // An app started through another spelling of a missing folder recorded its builds under that one.
+  const otherSpellings =
+    owner.kind === "scratch" ? [] : plan.recordRoots.filter((root) => root !== plan.root);
+  const buildOwners = [owner, ...otherSpellings.map((root) => BuildOwner.root(root))];
+  const removeBuildOutput = Effect.forEach(buildOwners, (entry) =>
     removeAppBuildOutput(entry, buildProviderId, scopedProvider, {
       images: plan.options.purgeCaches === true ? "remove" : "release",
     }),
@@ -101,9 +101,9 @@ export const executeLockedTeardown = Effect.fnUntraced(function* (plan: Teardown
         root: plan.root,
         volumesRequested: plan.options.volumes === true,
       }));
+    const builtImages = yield* removeBuildOutput;
     // A start that failed after certificate or private-mount preparation leaves only host-side records.
     const recordsRemoved = yield* retireAppRecords(appIdentityKey("owner", plan.root), recordScope);
-    const builtImages = yield* removeBuildOutput;
     return {
       ...unchanged(plan.name),
       ...(identityCleared || recordsRemoved ? { outcome: "destroyed" as const } : {}),
@@ -190,6 +190,11 @@ export const executeLockedTeardown = Effect.fnUntraced(function* (plan: Teardown
   );
   const additionalWorkers = workerOwners.filter((owner) => !targetWorkers.includes(owner));
   const purgesSnapshots = plan.snapshots.length > 0 || plan.leftoverRoots.length > 0;
+  // A failure is raised once the app's post-stop steps have run.
+  let buildOutput: Exit.Exit<
+    Effect.Success<typeof removeBuildOutput>,
+    Effect.Error<typeof removeBuildOutput>
+  > = Exit.die("Build output was not removed");
   const result = yield* withDestroyProgress({
     events,
     plan: { id: plan.refs[0]?.id ?? plan.root, name: plan.name },
@@ -377,8 +382,18 @@ export const executeLockedTeardown = Effect.fnUntraced(function* (plan: Teardown
       );
       changed ||= workersRetired;
       const skipped = [...skippedByResource.values()];
+      // The volume receipt counts removals, not proof that no owned volumes remain.
+      if (ownsUserData) {
+        const identityCleared = yield* clearAppDataIdentityWhenComplete({
+          root: plan.root,
+          volumesRequested: plan.options.volumes === true,
+          ...(skipped.length === 0 ? {} : { skipped }),
+        });
+        changed ||= identityCleared;
+      }
+      buildOutput = yield* Effect.exit(removeBuildOutput);
       // A failed teardown never gets here.
-      if (!leavesContainers(skipped)) {
+      if (!leavesContainers(skipped) && Exit.isSuccess(buildOutput)) {
         const recordsRemoved = yield* retireAppRecords(
           target === undefined
             ? appIdentityKey("owner", plan.root)
@@ -399,15 +414,6 @@ export const executeLockedTeardown = Effect.fnUntraced(function* (plan: Teardown
               ]),
             ),
           );
-      }
-      // The volume receipt counts removals, not proof that no owned volumes remain.
-      if (ownsUserData) {
-        const identityCleared = yield* clearAppDataIdentityWhenComplete({
-          root: plan.root,
-          volumesRequested: plan.options.volumes === true,
-          ...(skipped.length === 0 ? {} : { skipped }),
-        });
-        changed ||= identityCleared;
       }
       return withShutdownObservations(
         withContainerReceipts(
@@ -434,7 +440,7 @@ export const executeLockedTeardown = Effect.fnUntraced(function* (plan: Teardown
           "post-stop",
           PostStopEvent.make({ scope: "app", app: teardownEvents.app, timestamp: DateTime.nowUnsafe() }),
         );
-  const builtImages = yield* removeBuildOutput;
+  const builtImages = yield* buildOutput;
   const completion = yield* publishDestroyCompletion({ ...plan, evidence }, result);
   const [firstFailure, ...laterFailures] = [failedPostStop, completion].flatMap((outcome) =>
     outcome?.status === "failed" ? [outcome] : [],
