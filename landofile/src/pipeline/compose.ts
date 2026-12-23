@@ -26,6 +26,7 @@ export const composePreparedLayers = Effect.fn("Landofile.compose")(function* (
     readonly inputs?: LandofileEvaluationInputs;
     readonly scope?: LandofileLoadScope | undefined;
     readonly projectFiles?: ProjectIncludeReader;
+    readonly onSkipNonLocalInclude?: () => void;
   },
 ) {
   const logger = yield* Effect.serviceOption(Logger);
@@ -57,6 +58,9 @@ export const composePreparedLayers = Effect.fn("Landofile.compose")(function* (
         recorder: context.recorder,
         loadScope,
         ...(evaluation.projectFiles === undefined ? {} : { projectFiles: evaluation.projectFiles }),
+        ...(evaluation.onSkipNonLocalInclude === undefined
+          ? {}
+          : { onSkipNonLocalInclude: evaluation.onSkipNonLocalInclude }),
         ...(evaluation.inputs?.ports === undefined ? {} : { ports: evaluation.inputs.ports }),
         ...(evaluation.inputs?.stateStore === undefined ? {} : { stateStore: evaluation.inputs.stateStore }),
         ...(logger._tag === "None"

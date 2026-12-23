@@ -41,6 +41,12 @@ const denied = (appRoot: string, file: string) =>
     remediation: "Review the script and run `lando app:trust` again.",
   });
 
+/** One script's approval, for a caller that asks about more than the script. */
+export const reviewProjectScript = (appRoot: string, file: string, relativePath: string) =>
+  reviewScript(appRoot, file, relativePath).pipe(
+    mapFailures((error) => (error._tag === "HostApprovalRequiredError" ? error : denied(appRoot, file))),
+  );
+
 export const admitProjectScripts = Effect.fnUntraced(function* (
   appRoot: string,
   decide: DecideProjectApproval,
@@ -74,7 +80,7 @@ export const projectScriptApprovalLayer = (defaultDecision?: DecideProjectApprov
       const stateStore = yield* StateStore;
       return (appRoot, file, relativePath, decide) =>
         Effect.gen(function* () {
-          const review = yield* reviewScript(appRoot, file, relativePath);
+          const review = yield* reviewProjectScript(appRoot, file, relativePath);
           const store = yield* makeHostApprovalStore(stateStore);
           yield* requireProjectApproval(store, review, defaultDecision ?? decide);
           return review.content;

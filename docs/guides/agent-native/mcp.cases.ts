@@ -26,7 +26,9 @@ export const cases: readonly GuideCase[] = [
         expect(cli.exitCode, cli.stderr).toBe(0);
         const expected = decodeFrame(cli.stdout).result;
         expect(expected).toEqual({
-          templates: expect.arrayContaining([{ id: "drupal-module", title: expect.any(String) }]),
+          templates: expect.arrayContaining([
+            { id: "drupal-module", title: expect.any(String), target: "either" },
+          ]),
         });
 
         const child = yield* context.startCli("lando mcp", { stdin: "pipe" });

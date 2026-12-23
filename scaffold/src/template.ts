@@ -26,6 +26,7 @@ import {
   PLAIN_YAML_POLICY,
   type YamlDocument,
   type YamlNode,
+  YamlReadError,
   numberText,
   readYamlDocument,
   yamlDocumentValue,
@@ -33,6 +34,8 @@ import {
 } from "@lando/sdk/yaml";
 import { Effect, Result, Schema } from "effect";
 import { normalizeFileMessageDeclarations } from "./file-message-declarations.ts";
+import { describeManifestYamlProblem } from "./manifest-yaml.ts";
+import { mergeExpressions } from "./merge-expressions.ts";
 import { assignMergeSteps } from "./merge-step-assignment.ts";
 
 /** Only the host's contained project reader constructs diagnostics of this type. */
@@ -94,10 +97,18 @@ export type TemplateScopes = {
   readonly values: Readonly<Record<string, unknown>>;
 };
 
-const projectHelpers = new Set(["fs.exists", "fs.isFile", "fs.isDir", "glob", "load", "text"]);
+const projectHelpers = new Set([
+  "fs.exists",
+  "fs.isFile",
+  "fs.isDir",
+  "glob",
+  "load",
+  "text",
+  "landofileReadable",
+]);
 
 const parse = (source: string) => {
-  const ast = parseExpressionEither(source, { filePath: "template.yml" });
+  const ast = parseExpressionEither(source, { filePath: "template.yml", bareShellParameters: "preserve" });
   if (
     Result.isFailure(ast) ||
     !expressionTouchesOnlyScopes(
@@ -111,7 +122,7 @@ const parse = (source: string) => {
 };
 export const evaluate = (
   source: string,
-  scopes: TemplateScopes,
+  scopes: Partial<TemplateScopes>,
 ): Effect.Effect<unknown, TemplateManifestError> => {
   const parsed = parse(source);
   if (Result.isFailure(parsed)) return Effect.fail(parsed.failure);
@@ -175,32 +186,48 @@ const checkIssue = (index: number, message: string, at = checkPath) =>
   invalidManifestIssues({ path: at(index), message }, []);
 const compileChecks = (
   checks: TemplateSource["checks"],
-  questions: ReadonlyMap<string, number>,
+  declared: { readonly answers: ReadonlySet<string>; readonly values: ReadonlySet<string> },
   secrets: ReadonlySet<string>,
+  scopes: readonly string[] = ["answers", "values", "instance", "project"],
   at = checkPath,
 ) => {
   const assertions: {
     readonly expression: ExpressionNode;
     readonly answerNames: readonly string[];
     readonly message: string;
+    readonly remediation?: string;
   }[] = [];
-  for (const [index, { assert, message }] of (checks ?? []).entries()) {
+  for (const [index, { assert, message, remediation }] of (checks ?? []).entries()) {
     const parsed = parseExpressionEither(assert, { filePath: "template.yml" });
     const segment = Result.isSuccess(parsed) && parsed.success.whole ? parsed.success.segments[0] : undefined;
     if (segment?.kind !== "InterpolationSegment")
       return Result.fail(checkIssue(index, "Use one whole expression.", at));
     const { expression } = segment;
-    if (
-      !usesStaticAccess(expression) ||
-      !expressionTouchesOnlyScopes(expression, ["answers", "project"], projectHelpers)
-    )
-      return Result.fail(checkIssue(index, "Use named answers, project inputs, and template helpers.", at));
-    const { analyzable, members } = expressionScopeMembers(expression, "answers");
-    const secret = [...members].find((name) => secrets.has(name));
+    if (!usesStaticAccess(expression) || !expressionTouchesOnlyScopes(expression, scopes, projectHelpers))
+      return Result.fail(
+        checkIssue(
+          index,
+          "Use named answers and values, the instance name, project inputs, and template helpers.",
+          at,
+        ),
+      );
+    const answers = expressionScopeMembers(expression, "answers");
+    const values = expressionScopeMembers(expression, "values");
+    const secret = [...answers.members].find((name) => secrets.has(name));
     if (secret !== undefined) return Result.fail(checkIssue(index, secretAnswerIssue(secret), at));
-    if (!analyzable || [...members].some((name) => !questions.has(name)))
-      return Result.fail(checkIssue(index, "Reference only declared answers by name.", at));
-    assertions.push({ expression, answerNames: [...members], message });
+    if (
+      !answers.analyzable ||
+      !values.analyzable ||
+      [...answers.members].some((name) => !declared.answers.has(name)) ||
+      [...values.members].some((name) => !declared.values.has(name))
+    )
+      return Result.fail(checkIssue(index, "Reference only declared answers and values by name.", at));
+    assertions.push({
+      expression,
+      answerNames: [...answers.members],
+      message,
+      ...(remediation === undefined ? {} : { remediation }),
+    });
   }
   return Result.succeed(assertions);
 };
@@ -278,7 +305,12 @@ export function parseTemplateSource(
   content: string,
   scope?: "local",
 ): Result.Result<TemplateSource | LocalTemplateSource, TemplateManifestError> {
-  const malformed = () => invalidManifest("Expected a single YAML mapping with unique keys.");
+  const malformed = (cause: unknown) => {
+    if (!(cause instanceof YamlReadError))
+      return invalidManifest("Expected a single YAML mapping with unique keys.");
+    const { message, remediation } = describeManifestYamlProblem("template.yml", cause.problem);
+    return invalidManifest(remediation === undefined ? message : `${message} ${remediation}`);
+  };
   const parsed = Result.try({ try: () => readYamlDocument(content, PLAIN_YAML_POLICY), catch: malformed });
   if (Result.isFailure(parsed)) return Result.fail(parsed.failure);
   const offset = lossyNumberOffset(parsed.success);
@@ -345,6 +377,15 @@ export const compileTemplateDeclarations = (
     );
   if (kind === "bundled" && (source.requires?.templates?.length ?? 0) > 0)
     return Result.fail(invalidManifest("Bundled templates cannot declare requires.templates."));
+  const target = source.target ?? ("new" as const);
+  if (source.addTo !== undefined) {
+    const issue = (message: string) => Result.fail(invalidManifestIssues({ path: ["addTo"], message }, []));
+    if (target === "new")
+      return issue("addTo applies only with --add. Set target to existing or either, or remove addTo.");
+    const folder = parseExpressionEither(source.addTo, { filePath: "template.yml" });
+    if (Result.isFailure(folder) || !expressionTouchesOnlyScopes(folder.success, ["project"], projectHelpers))
+      return issue("Use a path inside the project, or an expression that reads only the project.");
+  }
   const steps = [...normalizeFileMessageDeclarations(source.steps ?? [], hasDefaultFiles)];
   const landoSteps = steps.filter((step) => "lando" in step);
   if (landoSteps.length > 1 || (landoSteps.length > 0 && source.lando === undefined))
@@ -385,13 +426,18 @@ export const compileTemplateDeclarations = (
   if (source.detect !== undefined) {
     const detection = compileChecks(
       [{ assert: source.detect, message: "Detect the template." }],
-      new Map(),
+      { answers: new Set(), values: new Set() },
       secrets,
+      ["project"],
       () => ["detect"],
     );
     if (Result.isFailure(detection)) return Result.fail(detection.failure);
   }
-  const assertions = compileChecks(source.checks, positions, secrets);
+  const assertions = compileChecks(
+    source.checks,
+    { answers: new Set(positions.keys()), values: new Set(Object.keys(source.values ?? {})) },
+    secrets,
+  );
   if (Result.isFailure(assertions)) return Result.fail(assertions.failure);
   const rules = (source.rules ?? []).map(({ mode, ...rule }) => ({
     ...rule,
@@ -444,6 +490,13 @@ export const compileTemplateDeclarations = (
       if (Result.isFailure(result))
         return Result.fail(manifestAt(`Merge ${index + 1} path`, result.failure, ["merges", index, "path"]));
     }
+    for (const { at, expression } of mergeExpressions(merge)) {
+      const result = dependencies(expression, false);
+      if (Result.isFailure(result))
+        return Result.fail(
+          manifestAt(`Merge ${index + 1} for ${merge.path}`, result.failure, ["merges", index, ...at]),
+        );
+    }
   }
   for (const [index, step] of steps.entries()) {
     for (const expression of [step.when, "message" in step ? step.message : undefined]) {
@@ -479,15 +532,26 @@ export const compileTemplateDeclarations = (
     merges,
     valueBatches,
     assignments: associations.success,
-    target: source.target ?? ("new" as const),
+    target,
   });
 };
 export type CompiledTemplateSource = Result.Result.Success<ReturnType<typeof compileTemplateDeclarations>>;
 export const validateTemplateChecks = Effect.fn("Template.validateChecks")(function* (
   source: CompiledTemplateSource,
-  { answers, project, projectHelpers }: Pick<TemplateScopes, "answers" | "project" | "projectHelpers">,
+  {
+    answers,
+    values,
+    instance,
+    project,
+    projectHelpers,
+  }: Pick<TemplateScopes, "answers" | "values" | "instance" | "project" | "projectHelpers">,
 ) {
-  const context: ExpressionContext & Pick<TemplateScopes, "answers" | "project"> = { answers, project };
+  const context: ExpressionContext & Pick<TemplateScopes, "answers" | "values" | "instance" | "project"> = {
+    answers,
+    values,
+    instance,
+    project,
+  };
   for (const [index, assertion] of (source.assertions ?? []).entries()) {
     if (assertion.answerNames.some((name) => !Object.hasOwn(answers, name)))
       return yield* Effect.fail(checkIssue(index, "A referenced answer was not collected."));
@@ -509,7 +573,7 @@ export const validateTemplateChecks = Effect.fn("Template.validateChecks")(funct
       return yield* Effect.fail(
         new TemplateRequirementError({
           message: assertion.message,
-          remediation: "Adjust the template answers or choose a different template.",
+          remediation: assertion.remediation ?? "Adjust the template answers or choose a different template.",
         }),
       );
   }
@@ -517,6 +581,8 @@ export const validateTemplateChecks = Effect.fn("Template.validateChecks")(funct
 
 /** @public Core's template declarations reference this type through inferred return values. */
 export type { CompiledFileMessageDeclaration } from "./file-message-declarations.ts";
+
+export { mergeExpression } from "./merge-expressions.ts";
 
 export const qualifyTemplateName = (name: string, prefix?: string) =>
   prefix === undefined ? name : `${prefix}.${name}`;
@@ -783,10 +849,14 @@ export const compileLocalTemplateChild = (
   }
   const { rules: _rules, questions: _questions, values: _values, merges: _merges, ...identity } = child;
   const requires = child.requires === undefined ? parent.requires : { ...parent.requires, ...child.requires };
+  const target = child.target ?? parent.target;
   const compiled = compileTemplateDeclarations(
     {
       ...identity,
-      target: child.target ?? parent.target,
+      target,
+      ...(child.addTo === undefined && parent.addTo !== undefined && target !== "new"
+        ? { addTo: parent.addTo }
+        : {}),
       ...(requires === undefined ? {} : { requires }),
       ...(child.checks === undefined && parent.checks !== undefined ? { checks: parent.checks } : {}),
       ...(child.detect === undefined && parent.detect !== undefined ? { detect: parent.detect } : {}),

@@ -20,8 +20,10 @@ import {
   CommandInputValidationError,
   InteractionRequiredError,
   PromptValidationError,
+  type TemplateManifestError,
   TemplateTargetError,
 } from "@lando/sdk/errors";
+import { isPlainRecord } from "@lando/sdk/landofile";
 import {
   ConfigTranslateSecretReference,
   PromptAnswer,
@@ -42,6 +44,7 @@ import { stringArrayFlag, stringFlag } from "../spec/input-coercion";
 import { TEMPLATE_CAPABILITIES } from "./capabilities";
 import { type LoadedTemplate, bundledTemplate } from "./files";
 import { portableTemplateInstancePattern } from "./instance-name";
+import type { TemplateProjectView } from "./project";
 
 const reserved = new Set([
   ...Object.keys(builtInMeta("apps:create").flags ?? {}),
@@ -373,6 +376,13 @@ const previewSecret = Redacted.make("preview");
 interface PromptSource {
   readonly source: CompiledTemplateSource;
   readonly defaults: "expression" | "literal";
+  readonly skippedRecipe?: SkippedRecipe;
+}
+
+/** Recipe questions this run doesn't ask, and the options the project chose if it uses the same recipe. */
+interface SkippedRecipe {
+  readonly questions: ReadonlySet<string>;
+  readonly options: Readonly<Record<string, unknown>>;
 }
 
 interface PendingPrompt {
@@ -383,7 +393,7 @@ interface PendingPrompt {
 }
 
 const resolvePrompts = Effect.fnUntraced(function* (
-  { source, defaults }: PromptSource,
+  { source, defaults, skippedRecipe }: PromptSource,
   base: Omit<TemplateScopes, "answers" | "values">,
   input: TemplatePromptInput,
   prefix?: string,
@@ -461,6 +471,17 @@ const resolvePrompts = Effect.fnUntraced(function* (
     if (declaration === undefined) break;
     const { when, choicesFrom, default: initial, flag: _, ...question } = declaration;
     const address = qualifyTemplateName(question.name, prefix);
+    if (skippedRecipe?.questions.has(question.name)) {
+      if (Object.hasOwn(input.explicit, address)) yield* ignoredAnswer(address);
+      // The template may still read the answer, so it gets the one the project's Landofile stands for.
+      let value = skippedRecipe.options[question.name];
+      if (value === undefined) {
+        yield* flush();
+        value = yield* evaluateDefault(initial, address);
+      }
+      if (Schema.is(PromptAnswer)(value)) answers[question.name] = value;
+      continue;
+    }
     if (question.type === "secret") {
       const supplied = Object.hasOwn(input.explicit, address) ? input.explicit[address] : undefined;
       if (when !== undefined) yield* flush();
@@ -537,10 +558,13 @@ const resolvePrompts = Effect.fnUntraced(function* (
     } else if (!(acceptingInput && Object.hasOwn(input.explicit, address))) {
       value = yield* evaluateDefault(initial, address);
     }
-    const choices =
+    const listed =
       choicesFrom === undefined
         ? question.choices
         : yield* evaluateAt(choicesFrom, scopes, `Question ${address} choices`);
+    // A null list means the choices are unknown, so a select takes free text instead.
+    const freeText = question.type === "select" && listed === null;
+    const choices = freeText ? undefined : listed;
     if (usingMapping && !Schema.is(PromptAnswer)(value))
       return yield* invalidManifest(`Mapped answer ${address} must produce a scalar or a list of scalars.`);
     if (
@@ -548,7 +572,7 @@ const resolvePrompts = Effect.fnUntraced(function* (
       (choices !== undefined && !Schema.is(Schema.Array(PromptChoice))(choices))
     )
       return yield* Effect.fail(invalidManifest(`Invalid default or choices for ${address}.`));
-    const validation = suppliedTyped ? mappingValidation(declaration) : question.validate;
+    const validation = suppliedTyped && !freeText ? mappingValidation(declaration) : question.validate;
     if (
       suppliedTyped &&
       question.type === "path" &&
@@ -594,7 +618,7 @@ const resolvePrompts = Effect.fnUntraced(function* (
     const pending: PendingPrompt = {
       spec: {
         ...question,
-        type: question.type === "editor" && !useEditor ? "text" : question.type,
+        type: freeText || (question.type === "editor" && !useEditor) ? "text" : question.type,
         name: address,
         message: prefix === undefined ? message : `${message} (${address})`,
         ...(validation === undefined ? {} : { validate: validation }),
@@ -619,6 +643,12 @@ const resolvePrompts = Effect.fnUntraced(function* (
   return { scopes, secrets };
 });
 
+/** The answers to report. Nobody gave the ones that stand in for skipped recipe questions. */
+const askedAnswers = (
+  { answers }: { readonly answers: Readonly<Record<string, PromptAnswer>> },
+  skipped: SkippedRecipe | undefined,
+) => Object.fromEntries(Object.entries(answers).filter(([name]) => skipped?.questions.has(name) !== true));
+
 /** Inactive applications retain their declarations and prefix, but have no scope. */
 export interface ResolvedTemplateApplication {
   readonly template: LoadedTemplate;
@@ -628,19 +658,78 @@ export interface ResolvedTemplateApplication {
   readonly secrets: TemplateSecrets;
 }
 
+const skippedRecipeIn = Effect.fnUntraced(function* (
+  template: LoadedTemplate,
+  scopes: Pick<TemplateScopes, "project" | "projectHelpers">,
+): Effect.fn.Return<SkippedRecipe | undefined, TemplateManifestError> {
+  if (!("recipeQuestionNames" in template) || !template.recipeQuestionNames?.length) return undefined;
+  const recipe = yield* evaluate(
+    "{{ landofileReadable() ? default(project.landofile.recipe, null) : null }}",
+    scopes,
+  );
+  return {
+    questions: new Set(template.recipeQuestionNames),
+    options:
+      isPlainRecord(recipe) && recipe.id === template.recipe?.manifest.id && isPlainRecord(recipe.options)
+        ? recipe.options
+        : {},
+  };
+});
+
+/**
+ * The instance of every step that applies a template, including steps this run skips. A name the user
+ * types when asked is known only once its step runs.
+ */
+const stepInstances = (template: LoadedTemplate, instance: string): readonly string[] =>
+  template.kind === "local"
+    ? [...template.children.values()].flatMap(({ step, template: child }) => {
+        const name = suggestedInstance(step, instance);
+        return [name, ...stepInstances(child, name)];
+      })
+    : [];
+
+const suggestedInstance = (
+  { instance, path }: { readonly instance?: string; readonly path?: string },
+  parent: string,
+) => instance ?? (path === undefined ? parent : basename(path));
+
+/** Every instance one run of a template owns. The project it reads leaves out their fragments. */
+export const ownedInstances = (template: LoadedTemplate, instance: string): readonly string[] => [
+  instance,
+  ...stepInstances(template, instance),
+];
+
 export const resolveTemplatePrompts = Effect.fnUntraced(function* (
   template: LoadedTemplate,
   base: Omit<TemplateScopes, "answers" | "values">,
   input: TemplatePromptInput,
+  options?: {
+    readonly rootOutputPrefix?: string;
+    readonly skipRecipeQuestions?: boolean;
+    readonly project?: TemplateProjectView;
+  },
 ) {
+  const skipRecipe = options?.skipRecipeQuestions === true;
+  const skipped = skipRecipe ? yield* skippedRecipeIn(template, base) : undefined;
   const { scopes, secrets } = yield* resolvePrompts(
-    { source: template.source, defaults: TEMPLATE_CAPABILITIES[template.kind].defaults },
+    {
+      source: template.source,
+      defaults: TEMPLATE_CAPABILITIES[template.kind].defaults,
+      ...(skipped === undefined ? {} : { skippedRecipe: skipped }),
+    },
     base,
     input,
   );
-  const answers = { ...scopes.answers };
+  const answers = askedAnswers(scopes, skipped);
   const children = new Map<string, ResolvedTemplateApplication>();
-  const pending: ResolvedTemplateApplication[] = [{ template, scopes, secrets }];
+  const root = {
+    template,
+    scopes,
+    secrets,
+    ...(options?.rootOutputPrefix === undefined ? {} : { outputPrefix: options.rootOutputPrefix }),
+  };
+  const pending: ResolvedTemplateApplication[] = [root];
+  const owned = [...ownedInstances(template, base.instance)];
   for (const parent of pending) {
     if (parent.template.kind !== "local") continue;
     for (const [id, child] of parent.template.children) {
@@ -652,15 +741,23 @@ export const resolveTemplatePrompts = Effect.fnUntraced(function* (
             locator === child.step.template && id === requiredTemplateStepId(locator, index),
         ) === true;
       const parentScopes = parent.scopes;
+      const suggested = suggestedInstance(child.step, parentScopes?.instance ?? base.instance);
+      // Whether to apply a template can depend on the project having it, so these see its own fragment.
+      const own = owned.indexOf(suggested);
+      const conditions = parentScopes && {
+        ...parentScopes,
+        ...options?.project?.(...owned.filter((_, index) => index !== own)),
+      };
       const detected =
-        parentScopes !== undefined &&
+        conditions !== undefined &&
         required &&
         source.detect !== undefined &&
-        (yield* enabled(source.detect, parentScopes, `detect ${source.id}`));
+        (yield* enabled(source.detect, conditions, `detect ${source.id}`));
       if (
         parentScopes === undefined ||
+        conditions === undefined ||
         detected ||
-        !(yield* enabled(child.step.when, parentScopes, `Step ${address}`))
+        !(yield* enabled(child.step.when, conditions, `Step ${address}`))
       ) {
         for (const question of source.questions) {
           const questionAddress = qualifyTemplateName(question.name, address);
@@ -690,7 +787,6 @@ export const resolveTemplatePrompts = Effect.fnUntraced(function* (
               path: resolve(parentScopes.destination.path, path),
             };
       const interaction = yield* InteractionService;
-      const suggested = path === undefined ? parentScopes.instance : destination.name;
       const instance =
         child.step.instance ??
         (input.mode !== "non-interactive" && !input.yes && (yield* interaction.isInteractive)
@@ -707,10 +803,17 @@ export const resolveTemplatePrompts = Effect.fnUntraced(function* (
           : suggested);
       if (typeof instance !== "string")
         return yield* invalidManifest(`Step ${address}: expected a template instance name.`);
+      if (!owned.includes(instance)) owned.push(instance);
+      const childBase = { ...base, ...options?.project?.(...owned) };
+      const childSkipped = skipRecipe ? yield* skippedRecipeIn(child.template, childBase) : undefined;
       const local = yield* resolvePrompts(
-        { source, defaults: TEMPLATE_CAPABILITIES[child.template.kind].defaults },
         {
-          ...base,
+          source,
+          defaults: TEMPLATE_CAPABILITIES[child.template.kind].defaults,
+          ...(childSkipped === undefined ? {} : { skippedRecipe: childSkipped }),
+        },
+        {
+          ...childBase,
           instance,
           destination,
           template: { id: source.id, version: source.version },
@@ -728,7 +831,7 @@ export const resolveTemplatePrompts = Effect.fnUntraced(function* (
       };
       children.set(address, application);
       pending.push(application);
-      for (const [name, answer] of Object.entries(local.scopes.answers))
+      for (const [name, answer] of Object.entries(askedAnswers(local.scopes, childSkipped)))
         answers[qualifyTemplateName(name, address)] = answer;
     }
   }
@@ -757,5 +860,5 @@ export const resolveTemplatePrompts = Effect.fnUntraced(function* (
         );
     }
   }
-  return { root: { template, scopes, secrets }, children, answers };
+  return { root, children, answers };
 });

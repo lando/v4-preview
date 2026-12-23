@@ -8,6 +8,7 @@ import { withProjectEvents } from "@lando/engine/planner/effective-events";
 import { attachEffectiveTooling } from "@lando/engine/planner/effective-tooling";
 import { PluginContributionGraph } from "@lando/engine/plugins/contribution-graph";
 import { PluginManifestResolution, resolvePluginManifests } from "@lando/engine/plugins/manifest-resolution";
+import { requireProjectEvent } from "@lando/engine/project-approval/events";
 import { EventCommandExecutor } from "@lando/engine/services/event-command-executor";
 import * as BunProcessRunner from "@lando/engine/services/process-runner";
 import { makeShellRunnerService } from "@lando/engine/services/shell-runner";
@@ -253,7 +254,9 @@ describe("EventCommandExecutorLayer.layer", () => {
     });
     let secondRan = false;
     const first = {
-      ...testSpec(() => runAppEvent(plan, "pre-stop")),
+      ...testSpec(() =>
+        runAppEvent(plan, "pre-stop").pipe(Effect.provideService(requireProjectEvent, () => Effect.void)),
+      ),
       id: "meta:test:first",
     } satisfies LandoCommandSpec;
     const second = {

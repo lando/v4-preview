@@ -208,6 +208,20 @@ test("an escaping Git package symlink cannot supply a host manifest", async () =
   expect(f.scripts).toEqual([]);
 });
 
+test("a Git package names the symbolic link that refuses it", async () => {
+  const f = await fixture();
+  await symlink("index.js", join(f.root, "plugins.git-worktree", "packages/plugin/alias.js"));
+  await f.repo.advance([{ kind: "commit", files: {}, message: "Package symlink" }]);
+  const error = await Effect.runPromise(
+    pluginAdd({ ...f.options, trust: true }).pipe(Effect.provide(f.layer), Effect.flip),
+  );
+  expect(error).toMatchObject({
+    _tag: "PluginPackageOperationError",
+    operation: "extract",
+    detail: expect.stringContaining("alias.js"),
+  });
+});
+
 test("a scope symlink cannot redirect Git publication into a linked checkout", async () => {
   const f = await fixture();
   const checkout = join(f.root, "checkout");

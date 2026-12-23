@@ -200,7 +200,7 @@ test("release waits for an in-flight registration and cannot be undone by it", a
       join(fixture.root, "archive", sha256, "entry.json"),
       JSON.stringify({
         version: 1,
-        format: 1,
+        format: 2,
         kind: "archive",
         id: sha256,
         treeDigest: "b".repeat(64),

@@ -14,7 +14,7 @@ import { makeTestStateStore } from "@lando/state-store/testing";
 import { Effect } from "effect";
 import { loadTemplate, observeDestination } from "../../src/cli/templates/files.ts";
 import { planFiles } from "../../src/cli/templates/plan.ts";
-import { templateProjectContext } from "../../src/cli/templates/project.ts";
+import { type ProjectReadStrategy, templateProjectContext } from "../../src/cli/templates/project.ts";
 import { resolveTemplatePrompts } from "../../src/cli/templates/questions.ts";
 import { makeInteractionService } from "../../src/interaction/service.ts";
 import { makeTestSecretStore } from "../../src/testing/secret-store.ts";
@@ -61,7 +61,7 @@ async function fixture() {
         const { source } = template;
         const destination = yield* canonicalMissingAppRoot(requested);
         const { identity } = yield* observeDestination(destination);
-        const projectScope = yield* templateProjectContext(destination, identity);
+        const projectScope = (yield* templateProjectContext(destination, identity))();
         const { root: application, children } = yield* resolveTemplatePrompts(
           template,
           {
@@ -79,7 +79,7 @@ async function fixture() {
             preview: false,
           },
         );
-        const result = yield* planFiles(application, children);
+        const result = yield* planFiles(application, children, { projectRoot: destination });
         yield* validateTemplateChecks(source, application.scopes);
         return {
           contents: new TextDecoder().decode(result.outputs[0]?.content),
@@ -279,7 +279,7 @@ test.skipIf(!projectReadsSupported)(
     await Effect.runPromise(
       Effect.scoped(
         Effect.gen(function* () {
-          const scope = yield* templateProjectContext(site.project, identity);
+          const scope = (yield* templateProjectContext(site.project, identity))();
           yield* Effect.promise(async () => {
             await rename(site.project, displaced);
             await rename(replacement, site.project);
@@ -314,11 +314,13 @@ test.skipIf(!projectReadsSupported)("glob refuses an opened directory with the w
     Effect.scoped(
       Effect.gen(function* () {
         let substituted: number | undefined;
-        const scope = yield* templateProjectContext(site.project, identity, (path, flags) => {
-          if (!path.endsWith("/inputs")) return openSync(path, flags);
-          substituted = openSync(other, flags);
-          return substituted;
-        });
+        const scope = (yield* templateProjectContext(site.project, identity, {
+          openDirectory: (path, flags) => {
+            if (!path.endsWith("/inputs")) return openSync(path, flags);
+            substituted = openSync(other, flags);
+            return substituted;
+          },
+        }))();
         expect(() => scope.projectHelpers?.glob?.(["inputs/*.txt"], {})).toThrow(
           "Project directory changed during open.",
         );
@@ -338,12 +340,55 @@ test("refuses a destination when the original identity cannot be verified", asyn
   await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
-        const scope = yield* templateProjectContext(site.project, { ...identity, birthtimeNs: 0n });
+        const scope = (yield* templateProjectContext(site.project, { ...identity, birthtimeNs: 0n }))();
         expect(() => scope.projectHelpers?.["fs.exists"]?.(["inputs/a.txt"], {})).toThrow(
           "Project reads require a verified destination identity and directory handles.",
+        );
+        const pathScope = (yield* templateProjectContext(
+          site.project,
+          { ...identity, ino: 0n },
+          { strategy: "path" },
+        ))();
+        expect(() => pathScope.projectHelpers?.["fs.exists"]?.(["inputs/a.txt"], {})).toThrow(
+          "Project reads require a verified destination identity.",
         );
       }),
     ),
   );
   await site.expectUntouched([]);
 });
+
+const strategies: readonly ProjectReadStrategy[] = projectReadsSupported ? ["fd", "path"] : ["path"];
+for (const strategy of strategies) {
+  test(`project reads, globs, Landofile, and symlink refusal work with ${strategy} strategy`, async () => {
+    await using site = await fixture();
+    await site.write(".lando.yml", "name: demo\nruntime: 4\n");
+    await symlink(join(site.root, "outside.txt"), join(site.project, "inputs", "link.txt"));
+    const { identity } = await Effect.runPromise(observeDestination(site.project));
+    if (identity === undefined) throw new Error("Expected the fixture directory.");
+    await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const scope = (yield* templateProjectContext(site.project, identity, { strategy }))();
+          expect(scope.projectHelpers?.["fs.exists"]?.(["inputs/a.txt"], {})).toBe(true);
+          expect(scope.projectHelpers?.["fs.isFile"]?.(["inputs/a.txt"], {})).toBe(true);
+          expect(scope.projectHelpers?.["fs.isDir"]?.(["inputs"], {})).toBe(true);
+          expect(scope.projectHelpers?.["fs.exists"]?.(["inputs/missing.txt"], {})).toBe(false);
+          expect(scope.projectHelpers?.glob?.(["inputs/[ab].txt"], {})).toEqual([
+            "inputs/a.txt",
+            "inputs/b.txt",
+          ]);
+          const loaded = scope.projectHelpers?.load?.(["inputs/a.txt"], {});
+          expect(scope.projectHelpers?.text?.([loaded], {})).toBe("First\n");
+          expect(scope.project.landofile).toMatchObject({ name: "demo", runtime: 4 });
+          expect(() => scope.projectHelpers?.["fs.exists"]?.(["inputs/link.txt"], {})).toThrow(
+            "Project paths must not traverse symbolic links.",
+          );
+          expect(() => scope.projectHelpers?.glob?.(["inputs/*.txt"], {})).toThrow(
+            "Project glob matched a symbolic link.",
+          );
+        }),
+      ),
+    );
+  });
+}

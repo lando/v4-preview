@@ -48,6 +48,7 @@ const plan = {
   template,
   source: { kind: "local" },
   mode: "new",
+  project: "/projects/site",
   destination: "/projects/site",
   instance: "site",
   answers: { title: "Welcome", count: 2, enabled: true, tags: ["a", "b"] },
@@ -59,6 +60,7 @@ const plan = {
       byteLength: 12,
       mode: "0644",
       replaced: false,
+      existed: false,
     },
     {
       path: ".lando.yml",
@@ -67,8 +69,10 @@ const plan = {
       byteLength: 40,
       mode: "0644",
       replaced: false,
+      existed: false,
     },
   ],
+  unchanged: [],
   messages: ["Run lando start."],
   lando: { app: "site", root: ".lando.yml", fragments: [{ path: ".lando/web.yml", included: true }] },
 } as const;
@@ -88,6 +92,7 @@ const secretFile = {
   action: "render",
   mode: "0600",
   replaced: false,
+  existed: false,
   secret: true,
 } as const;
 
@@ -117,6 +122,36 @@ const created = {
   started: false,
 } as const;
 
+const addPlan = {
+  ...plan,
+  mode: "add",
+  project: "/projects/site",
+  destination: "/projects/site/web/modules/custom/news",
+  instance: "news",
+  unchanged: [".lando/news.yml"],
+  files: [
+    {
+      path: "web/modules/custom/news/news.info.yml",
+      action: "render",
+      digest: "a".repeat(64),
+      byteLength: 12,
+      mode: "0644",
+      replaced: false,
+      existed: false,
+    },
+    {
+      path: "package.json",
+      action: "merge",
+      digest: "b".repeat(64),
+      byteLength: 40,
+      mode: "0640",
+      replaced: false,
+      existed: true,
+    },
+  ],
+  lando: { root: ".lando.ts", fragments: [{ path: ".lando/news.yml", included: false }] },
+} as const;
+
 describe("create result contract", () => {
   test.each([
     ["described", described],
@@ -130,6 +165,26 @@ describe("create result contract", () => {
     ["created", created],
     ["created with a secret file", { ...created, files: [...plan.files, secretFile] }],
     ["created with --approve", { ...created, consent: "approved" }],
+    [
+      "add-mode planned with subfolder, existing merge, and omitted lando.app",
+      {
+        status: "planned",
+        ...addPlan,
+        files: [addPlan.files[0], { ...addPlan.files[1], added: ['    "news": "vite build"'] }],
+        steps: [{ id: "files", kind: "files", status: "planned" }],
+        approval: { requirement: "trust", trustReasons: ["existing-project"], items: [{ kind: "files" }] },
+      },
+    ],
+    [
+      "add-mode created with trust-once",
+      {
+        status: "created",
+        ...addPlan,
+        steps: [{ id: "files", kind: "files", status: "completed" }],
+        consent: "trust-once",
+        started: false,
+      },
+    ],
     ["recipe-only planned", { ...planned, lando: { app: "site", root: ".lando.yml", fragments: [] } }],
     ["local described", { ...localDescribed, extends: { id: "base", source: "bundled" } }],
     ["bundled described", { ...localDescribed, source: { kind: "bundled" } }],
@@ -182,6 +237,10 @@ describe("create result contract", () => {
     [
       "a planned trust result with a plan digest",
       { ...plannedTrust, approval: { ...plannedTrust.approval, planDigest: digest } },
+    ],
+    [
+      "a created result with a preview of added lines",
+      { ...created, files: [{ ...plan.files[0], added: ["Welcome"] }] },
     ],
     ["a created result that started the app", { ...created, started: true }],
     ["a secret file with a digest", { ...created, files: [{ ...secretFile, digest: "a".repeat(64) }] }],

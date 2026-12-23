@@ -28,6 +28,8 @@ export const BatchRequest = Schema.Struct({
         path: Schema.String,
         content: Schema.Union([Schema.String, Schema.Uint8Array]),
         secret: Schema.optionalKey(Schema.Boolean),
+        /** Replaces the mode the file has. `secret` wins over it. */
+        mode: Schema.optionalKey(SafeMode),
         expectedBefore: Schema.optionalKey(ExpectedBefore),
       }),
       Schema.Struct({
@@ -210,7 +212,7 @@ export const planBatch = async (
       continue;
     }
     const afterBytes = toBytes(op.content);
-    const afterMode = op.secret || !before.present ? 0o600 : before.mode & 0o777;
+    const afterMode = op.secret ? 0o600 : (op.mode ?? (before.present ? before.mode & 0o777 : 0o600));
     const afterDigest = sha256Hex(afterBytes);
     if (before.present && before.digest === afterDigest && modesMatch(before.mode, afterMode)) continue;
     planned.push({

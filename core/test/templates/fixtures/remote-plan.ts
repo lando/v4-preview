@@ -41,7 +41,7 @@ export const planRemote = (
       },
       { explicit, mode: "non-interactive", yes: true, preview: false },
     );
-    const plan = yield* planFiles(resolved.root, resolved.children);
+    const plan = yield* planFiles(resolved.root, resolved.children, { projectRoot: destination });
     return { answers: resolved.answers, children: resolved.children, ...plan };
   }).pipe(
     Effect.provideService(InteractionService, makeInteractionService()),

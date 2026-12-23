@@ -480,6 +480,26 @@ test.each(["retry", "discard"] as const)(
   },
 );
 
+test("a write keeps the file's mode unless the operation names one, even for the same bytes", async () => {
+  if (process.platform === "win32") return;
+  const { appRoot, batches } = await fixture();
+  const target = join(appRoot, "run.sh");
+  await writeFile(target, "#!/bin/sh\n");
+  await chmod(target, 0o640);
+  const write = async (content: string, mode?: number) => {
+    const receipt = await scoped(
+      batches.run({
+        appRoot,
+        operations: [{ kind: "write", path: "run.sh", content, ...(mode === undefined ? {} : { mode }) }],
+      }),
+    );
+    return { written: receipt.written, mode: (await lstat(target)).mode & 0o777 };
+  };
+  expect(await write("#!/bin/sh\necho\n")).toEqual({ written: ["run.sh"], mode: 0o640 });
+  expect(await write("#!/bin/sh\necho\n", 0o751)).toEqual({ written: ["run.sh"], mode: 0o751 });
+  expect(await readFile(target, "utf8")).toBe("#!/bin/sh\necho\n");
+});
+
 test("an interrupted empty-tree create has one exact request and staging identity", async () => {
   const { appRoot, dataRoot, batches } = await fixture();
   const request: BatchRequest = {

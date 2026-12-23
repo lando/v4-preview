@@ -58,6 +58,7 @@ const planLocal = (root: string, ref: string) => {
       });
       const acquired = yield* acquire(located, { cwd: root, home: root, describing: false });
       const input = {
+        mode: "new" as const,
         destination: "site",
         name: undefined,
         picked: false,
@@ -184,6 +185,7 @@ const applyWithTelemetry = (input: {
       });
       const acquired = yield* acquire(located, { cwd: input.root, home: input.root, describing: false });
       const run = yield* plan(acquired, {
+        mode: "new",
         destination: input.destination,
         name: undefined,
         picked: false,

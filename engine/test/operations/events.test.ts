@@ -49,7 +49,7 @@ import {
 } from "@lando/sdk/test";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { heldVolumeLocks } from "@lando/state-store/volume-lock";
-import { Cause, type Context, DateTime, Effect, Layer, Stream } from "effect";
+import { Cause, Context, DateTime, Effect, Layer, Stream } from "effect";
 import * as composition from "../../src/composition.ts";
 import { userAppRef } from "../../src/landofile/app-resolution.ts";
 import { HostMountPoints } from "../../src/lifecycle/host-mount-points.ts";
@@ -69,6 +69,7 @@ import {
   withProjectEvents,
 } from "../../src/planner/effective-events.ts";
 import { attachEffectiveTooling } from "../../src/planner/effective-tooling.ts";
+import { PluginContributionGraph } from "../../src/plugins/contribution-graph.ts";
 import {
   EventCommandExecutor,
   type EventCommandExecutorInput,
@@ -259,6 +260,14 @@ test("a post event that reenters itself warns with its invocation chain", async 
   expect(observed[0]).not.toHaveProperty("context.index");
 });
 
+const noPlugins = PluginContributionGraph.of({
+  plugins: [],
+  globalPlugins: [],
+  certificateAuthorities: [],
+  commands: [],
+  hostContext: Context.empty(),
+});
+
 const runWithFakes = (
   plan: AppPlan,
   event: AppLifecycleEventName,
@@ -271,6 +280,7 @@ const runWithFakes = (
     resolver,
     LandoEventService.layer.pipe(Layer.provide(resolver)),
     Layer.succeed(PrivateFileAccessService, ownerOnlyFileAccess),
+    Layer.succeed(PluginContributionGraph, noPlugins),
     Layer.succeed(
       RedactionService,
       RedactionService.of({
@@ -371,6 +381,7 @@ const eventRuntime = (
     resolver,
     LandoEventService.layer.pipe(Layer.provide(resolver)),
     Layer.succeed(PrivateFileAccessService, ownerOnlyFileAccess),
+    Layer.succeed(PluginContributionGraph, noPlugins),
     Layer.succeed(
       RedactionService,
       RedactionService.of({

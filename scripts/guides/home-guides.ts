@@ -134,6 +134,8 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
       "core/src/cli/templates/pipeline.ts",
       "core/src/cli/templates/plan-digest.ts",
       "engine/src/templates/consent-receipts.ts",
+      "core/src/cli/templates/existing-project.ts",
+      "core/src/cli/templates/lando-authority.ts",
       "core/src/cli/templates/lando-part.ts",
       "core/src/cli/templates/lando-candidate.ts",
       "core/src/cli/templates/lando-recipe.ts",
@@ -504,6 +506,18 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     feature: "healthy-dependency-exit-watch",
     guide: "docs/guides/services/wait-for-your-app.mdx",
     sources: ["container-runtime/src/podman/bring-up.ts"],
+  },
+  {
+    feature: "host-code-approval",
+    guide: "docs/guides/landofile/events.mdx",
+    sources: [
+      "engine/src/operations/event-host-admission.ts",
+      "engine/src/planner/contributed-tooling.ts",
+      "engine/src/project-approval/events.ts",
+      "engine/src/project-approval/host-code.ts",
+      "landofile/src/event-commands.ts",
+      "landofile/src/host-code.ts",
+    ],
   },
   {
     feature: "landofile-author-packages",
@@ -1158,6 +1172,11 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     sources: ["templates/hugo/template.yml", "templates/hugo/files/**"],
   },
   {
+    feature: "template-mailpit",
+    guide: "templates/mailpit/README.mdx",
+    sources: ["templates/mailpit/template.yml"],
+  },
+  {
     feature: "template-mean",
     guide: "templates/mean/README.mdx",
     sources: ["templates/mean/template.yml", "templates/mean/files/**"],
@@ -1175,6 +1194,11 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     feature: "template-rails",
     guide: "templates/rails/README.mdx",
     sources: ["templates/rails/template.yml", "templates/rails/files/**"],
+  },
+  {
+    feature: "template-redis",
+    guide: "templates/redis/README.mdx",
+    sources: ["templates/redis/template.yml"],
   },
   {
     feature: "tooling-data-binding",

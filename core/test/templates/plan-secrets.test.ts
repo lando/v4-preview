@@ -1,10 +1,11 @@
 import { expect, test } from "bun:test";
 import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { RedactionService } from "@lando/redaction/service";
 import { InteractionService } from "@lando/sdk/services";
 import { Effect, Result } from "effect";
+import { createTrackedExistingFiles } from "../../src/cli/templates/existing-file.ts";
 import { loadTemplate } from "../../src/cli/templates/files.ts";
 import { planFiles } from "../../src/cli/templates/plan.ts";
 import { resolveTemplatePrompts } from "../../src/cli/templates/questions.ts";
@@ -22,7 +23,18 @@ const secretRule = `rules:
 `;
 const envTemplate = "KEY={{ answers.api_key }}\n";
 
-const plan = async (declarations: string, files: Readonly<Record<string, string>>) => {
+interface Existing {
+  readonly files: Readonly<Record<string, string>>;
+  readonly outputPrefix?: string;
+}
+
+/** Plan with a preview answer; `existing` plans the same template into a project that has those files. */
+const plan = async (
+  declarations: string,
+  files: Readonly<Record<string, string>>,
+  existing?: Existing,
+  preview = true,
+) => {
   const root = await realpath(await mkdtemp(join(tmpdir(), "lando-template-secrets-")));
   const starter = join(root, "starter");
   await mkdir(join(starter, "files"), { recursive: true });
@@ -31,6 +43,12 @@ const plan = async (declarations: string, files: Readonly<Record<string, string>
     `id: starter\ntitle: Starter\ndescription: Secret plan\nversion: 1.0.0\n${questions}${declarations}`,
   );
   for (const [name, text] of Object.entries(files)) await writeFile(join(starter, "files", name), text);
+  const site = join(root, "site");
+  if (existing !== undefined) await mkdir(site);
+  for (const [name, text] of Object.entries(existing?.files ?? {})) {
+    await mkdir(dirname(join(site, name)), { recursive: true });
+    await writeFile(join(site, name), text, { mode: 0o600 });
+  }
   try {
     return await Effect.runPromise(
       Effect.result(
@@ -41,19 +59,32 @@ const plan = async (declarations: string, files: Readonly<Record<string, string>
             {
               host: { os: process.platform, arch: process.arch },
               template: { id: template.source.id, version: template.source.version },
-              mode: "new",
+              mode: existing === undefined ? "new" : "add",
               instance: "site",
-              destination: { name: "site", path: join(root, "site") },
+              destination: { name: "site", path: site },
               project: {},
             },
-            { explicit: {}, mode: "non-interactive", yes: true, preview: true },
+            {
+              explicit: preview ? {} : { api_key: "${secret:API_KEY}" },
+              mode: "non-interactive",
+              yes: true,
+              preview,
+            },
+            existing?.outputPrefix === undefined ? undefined : { rootOutputPrefix: existing.outputPrefix },
           );
-          return yield* planFiles(application, children);
+          return yield* planFiles(application, children, {
+            projectRoot: site,
+            preview,
+            ...(existing === undefined ? {} : { existingFiles: createTrackedExistingFiles(site).read }),
+          });
         }),
       ).pipe(
         Effect.scoped,
         Effect.provideService(InteractionService, makeInteractionService()),
-        Effect.provide([makeTestSecretStore().layer, RedactionService.layer]),
+        Effect.provide([
+          makeTestSecretStore({ secrets: { API_KEY: "test-secret" } }).layer,
+          RedactionService.layer,
+        ]),
       ),
     );
   } finally {
@@ -122,4 +153,56 @@ test("only .gitignore files this run writes can admit a secret file", async () =
     secret: true,
     mode: 0o600,
   });
+});
+
+const starter = { ".env.local.tmpl": envTemplate };
+const addSecret = (existing: Existing, preview = true, declarations = secretRule) =>
+  plan(declarations, starter, existing, preview);
+
+test("a project's own .gitignore admits a secret file added to it", async () => {
+  const added = Result.getOrThrow(await addSecret({ files: { ".gitignore": ".env.local\n" } }));
+  expect(added.outputs).toMatchObject([{ path: ".env.local", secret: true, mode: 0o600 }]);
+  expect(added.outputs[0]).not.toHaveProperty("added");
+});
+
+test("a nested .gitignore in the project can still expose the secret file", async () => {
+  const refused = await addSecret({
+    files: { ".gitignore": ".env.local\n", "web/.gitignore": "!.env.local\n" },
+    outputPrefix: "web",
+  });
+  expect(Result.getOrThrow(Result.flip(refused))).toMatchObject({
+    _tag: "TemplatePolicyError",
+    message: expect.stringContaining("web/.env.local because the project's .gitignore"),
+  });
+});
+
+test("a matching secret file stays unwritten even when the template wants it executable", async () => {
+  const settled = Result.getOrThrow(
+    await addSecret(
+      { files: { ".gitignore": ".env.local\n", ".env.local": "KEY=test-secret\n" } },
+      false,
+      `${secretRule}    mode: "0700"\n`,
+    ),
+  );
+  expect(settled.outputs).toEqual([]);
+  expect(settled.unchanged).toEqual([".env.local"]);
+});
+
+test("a different secret file is a conflict that names no value", async () => {
+  const refused = await addSecret(
+    { files: { ".gitignore": ".env.local\n", ".env.local": "KEY=older-secret\n" } },
+    false,
+  );
+  const failure = Result.getOrThrow(Result.flip(refused));
+  expect(failure).toMatchObject({ _tag: "TemplateConflictError", path: ".env.local" });
+  expect(JSON.stringify(failure)).not.toMatch(/test-secret|older-secret/u);
+});
+
+test("a preview cannot compare an existing secret file, so it says the real run will", async () => {
+  const preview = Result.getOrThrow(
+    await addSecret({ files: { ".gitignore": ".env.local\n", ".env.local": "KEY=test-secret\n" } }),
+  );
+  expect(preview.outputs).toEqual([]);
+  expect(preview.unchanged).toEqual([".env.local"]);
+  expect(preview.messages).toEqual([expect.stringContaining(".env.local already exists")]);
 });
