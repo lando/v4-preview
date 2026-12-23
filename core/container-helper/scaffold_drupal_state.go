@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"os"
 	"path/filepath"
 	"strings"
 )
@@ -84,7 +85,7 @@ func (s *scaffold) executeDrupalSite(intent drupalSiteIntent, generate func(stri
 				if receipt != nil {
 					return s.checkDrupalReceipt(intent, *receipt.Intent)
 				}
-				return s.reportDrupalAdoption()
+				return s.reportDrupalAdoption(intent, "")
 			}
 		}
 	}
@@ -150,7 +151,7 @@ func (s *scaffold) executeDrupalSiteLocked(intent drupalSiteIntent, generate fun
 			return err
 		}
 		if adopted {
-			return s.reportDrupalAdoption()
+			return s.reportDrupalAdoption(intent, "")
 		}
 		if err := intent.validateGenerationRoot(); err != nil {
 			return err
@@ -174,6 +175,10 @@ func (m *scaffoldManifest) promotionStarted() bool {
 }
 
 func (s *scaffold) checkDrupalReceipt(intent, recorded drupalSiteIntent) error {
+	if _, err := os.Lstat(filepath.Join(s.appRoot, "vendor")); errors.Is(err, fs.ErrNotExist) &&
+		isRegularFile(filepath.Join(s.appRoot, "composer.json")) {
+		return s.reportDrupalAdoption(intent, recorded.Major)
+	}
 	missing, err := intent.missingOutputs(s.appRoot)
 	if err != nil {
 		return err
@@ -184,8 +189,11 @@ func (s *scaffold) checkDrupalReceipt(intent, recorded drupalSiteIntent) error {
 	if len(missing) != 0 {
 		return fmt.Errorf("%s scaffold is missing required outputs: %s. Restore project files from your checkout or backup, and run lando composer install to restore dependencies", s.label, strings.Join(missing, ", "))
 	}
-	if intent.Major != recorded.Major || intent.Testing != recorded.Testing {
-		_, err := fmt.Fprintln(s.streams.stdout, "Lando does not change an existing site's Drupal version or test dependencies. Update composer.json and run lando composer update to change them.")
+	if err := s.prepareExistingDrupalTesting(intent, recorded.Major, true); err != nil {
+		return err
+	}
+	if intent.Major != recorded.Major {
+		_, err := fmt.Fprintln(s.streams.stdout, "Lando does not change an existing site's Drupal major version. To change it, update composer.json and run lando composer update.")
 		return err
 	}
 	_, err = fmt.Fprintln(s.streams.stdout, s.completeMessage)
@@ -202,10 +210,24 @@ func (s *scaffold) existingDrupalSite(intent drupalSiteIntent) (bool, error) {
 	if err != nil || !index {
 		return false, err
 	}
-	return scaffoldOutputExists(filepath.Join(webroot, "core", "lib", "Drupal.php"), fs.FileMode.IsRegular)
+	return drupalCoreExists(webroot)
 }
 
-func (s *scaffold) reportDrupalAdoption() error {
+func (s *scaffold) reportDrupalAdoption(intent drupalSiteIntent, recordedMajor string) error {
+	if intent.Testing {
+		webroot := intent.webrootAt(s.appRoot)
+		hasCore, err := drupalCoreExists(webroot)
+		if err != nil {
+			s.warnDrupalTestDirectory(webroot, err)
+		}
+		if err := s.prepareExistingDrupalTesting(intent, recordedMajor, hasCore || s.declaresDrupalProject()); err != nil {
+			return err
+		}
+	}
 	_, err := fmt.Fprintf(s.streams.stdout, "%s scaffold skipped: using the existing project.\n", s.label)
 	return err
+}
+
+func drupalCoreExists(webroot string) (bool, error) {
+	return scaffoldOutputExists(filepath.Join(webroot, "core", "lib", "Drupal.php"), fs.FileMode.IsRegular)
 }

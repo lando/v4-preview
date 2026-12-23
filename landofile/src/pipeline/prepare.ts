@@ -22,7 +22,7 @@ interface AuthoredCursor {
 
 export const prepareOverlay = Effect.fnUntraced(function* (
   value: unknown,
-  source: Omit<AuthoredOrigin, "path">,
+  source: Omit<AuthoredOrigin, "path"> & { readonly path?: AuthoredOrigin["path"] },
   authored: unknown = value,
   wholeFileLando = false,
 ): Effect.fn.Return<PreparedOverlay, LandofileValidationError> {
@@ -106,7 +106,7 @@ export const prepareOverlay = Effect.fnUntraced(function* (
         return fail(cursor.path, "Landofile values must be finite plain data.");
       };
       if (!isPlainRecord(value) || isMergeDirective(value)) fail([], "Landofile must be a mapping.");
-      const prepared = visit(value, [], { value: authored, path: [] });
+      const prepared = visit(value, [], { value: authored, path: source.path ?? [] });
       if (!isPlainRecord(prepared.value)) return fail([], "Landofile must be a mapping.");
       return { value: prepared.value, origins: prepared.origins };
     },

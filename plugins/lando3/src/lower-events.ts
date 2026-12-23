@@ -93,7 +93,12 @@ const commandText = (value: unknown, path: ReadonlyArray<string | number>, repor
     report,
   );
 
-export const lowerEvents = (value: unknown, input: EventLoweringInput, report: Report): V4Wire => {
+export const lowerEvents = (
+  value: unknown,
+  input: EventLoweringInput,
+  report: Report,
+  reportUnbracketed: Report,
+): V4Wire => {
   const events: Record<string, unknown> = {};
   if (!hasPlainObjectPrototype(value)) return events;
   const appDefault = defaultEventService(input);
@@ -104,7 +109,7 @@ export const lowerEvents = (value: unknown, input: EventLoweringInput, report: R
     const bracketed =
       !lifecycle && tool !== undefined && (input.tasks.has(tool) || input.inheritedTools.has(tool));
     if (!lifecycle && !bracketed) {
-      report(
+      reportUnbracketed(
         "dropped",
         path,
         `${event} is not a Lando 4 lifecycle event and brackets no tooling task in this app, so Lando 4 would reject it.`,

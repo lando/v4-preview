@@ -1,14 +1,19 @@
 import { Result } from "effect";
 import { parseLandofileValueEither } from "../expressions/parser.ts";
 import { eligibleBindingPath } from "./secret-binding-sites.ts";
+import { landofilePolicyPath } from "./variant-path.ts";
 
 type ConfigPath = readonly (string | number)[];
 
 /** Lists whose entries are `KEY=value` text: binding-site lists, service labels, and build args. */
-export const keyValueEntryPath = (path: ConfigPath): boolean =>
-  eligibleBindingPath(path) ||
-  (path[0] === "services" && path[2] === "labels" && path.length === 4) ||
-  (path[0] === "services" && path[2] === "build" && path[3] === "args" && path.length === 5);
+export const keyValueEntryPath = (authored: ConfigPath): boolean => {
+  const path = landofilePolicyPath(authored);
+  return (
+    eligibleBindingPath(path) ||
+    (path[0] === "services" && path[2] === "labels" && path.length === 4) ||
+    (path[0] === "services" && path[2] === "build" && path[3] === "args" && path.length === 5)
+  );
+};
 
 const listEntry = (path: ConfigPath): boolean => typeof path.at(-1) === "number" && keyValueEntryPath(path);
 

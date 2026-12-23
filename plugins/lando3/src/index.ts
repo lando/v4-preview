@@ -102,7 +102,8 @@ export const makeConfigTranslators = (
           if (ports === undefined)
             throw new ConfigTranslateError({
               translator: LANDO3_TRANSLATOR_ID,
-              message: "The lando3 translator is missing host ports: decomposers, redactor, serviceFacts.",
+              message:
+                "The lando3 translator is missing host ports: decomposers, recipeOptions, redactor, serviceFacts.",
               remediation: "Construct makeLando3Plugin with the host translator ports before loading it.",
             });
           return makeLando3ConfigTranslator(typeof ports === "function" ? await ports() : ports);

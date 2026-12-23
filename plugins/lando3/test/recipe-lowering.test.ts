@@ -5,7 +5,8 @@ import { Effect } from "effect";
 import type { Lando3SourceLayer } from "../src/contract.ts";
 import { foldToTargetLayers, legacyPrefixViews } from "../src/effective-views.ts";
 import { toMergedValue } from "../src/legacy-merge.ts";
-import { lowerRecipeViews, recipeLayerOutputs } from "../src/recipe-lowering.ts";
+import { recipeLayerOutputs } from "../src/recipe-layer-outputs.ts";
+import { lowerRecipeViews } from "../src/recipe-lowering.ts";
 import { document, fakeDecomposers } from "./fixtures/fake-decomposers.ts";
 import { serviceFacts } from "./fixtures/service-facts.ts";
 

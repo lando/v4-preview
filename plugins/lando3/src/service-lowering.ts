@@ -76,7 +76,9 @@ const lowerService = (service: Record<string, unknown>, ctx: ServiceLoweringCont
         mergePatches(
           common,
           lowerTypeOptions(common.resolution.id, service, ctx),
-          common.resolution.id === "php" ? lowerPhpOptions(service, ctx) : { patch: {}, diagnostics: [] },
+          common.resolution.id === "php"
+            ? lowerPhpOptions(service, ctx, common.resolution.version)
+            : { patch: {}, diagnostics: [] },
           hooks,
           overrides,
         ),
@@ -116,13 +118,13 @@ const lowerService = (service: Record<string, unknown>, ctx: ServiceLoweringCont
 
 /** What recipe decomposition and already-converted layers contribute to tooling and events. */
 export interface InheritedAuthoring {
-  readonly tools: ReadonlySet<string>;
+  readonly toolsAt: (layer: LandofileLayer) => ReadonlySet<string>;
   readonly recipeServices: ReadonlyArray<string>;
   /** Recipe-owned service objects. Route ports append to these in place. */
   readonly recipeServiceWires?: ReadonlyMap<string, V4Wire>;
 }
 
-const NOTHING_INHERITED: InheritedAuthoring = { tools: new Set(), recipeServices: [] };
+const NOTHING_INHERITED: InheritedAuthoring = { toolsAt: () => new Set(), recipeServices: [] };
 
 export const lowerServiceViews = (
   folded: ReadonlyArray<LegacyPrefixView>,
@@ -132,6 +134,8 @@ export const lowerServiceViews = (
   const prefixes: LoweredServicePrefix[] = [];
   const diagnostics: ConfigTranslateDiagnostic[] = [];
   const expectations = new Map<string, ConfigTranslateExpectation>();
+  // Views accumulate, and a later file can add the task an event brackets, so only the last view decides.
+  let unbracketed: ConfigTranslateDiagnostic[] = [];
   for (const view of folded) {
     const doc = mergedToPlain(view.merged);
     const fallbackSourceId = view.sourceIds.at(-1);
@@ -148,6 +152,7 @@ export const lowerServiceViews = (
     const proxy = lowerProxy(doc.proxy, report);
     const authored = hasPlainObjectPrototype(doc.services) ? doc.services : {};
     const primaryClaims = legacyPrimaryClaims(authored);
+    unbracketed = [];
     const events = lowerEvents(
       doc.events,
       {
@@ -155,9 +160,10 @@ export const lowerServiceViews = (
         legacyPrimary: primaryClaims[0],
         recipeServices: view.recipe === undefined ? [] : inherited.recipeServices,
         tasks: tooling.tasks,
-        inheritedTools: inherited.tools,
+        inheritedTools: inherited.toolsAt(view.targetLayer),
       },
       report,
+      makeReport(provenance, unbracketed),
     );
     const unknownKeys = decodeLando3Landofile(doc).unknownKeys;
     const appSlug = slugifyAppName(typeof doc.name === "string" ? doc.name : "app");
@@ -250,5 +256,9 @@ export const lowerServiceViews = (
       },
     });
   }
-  return { prefixes, diagnostics: dedupeDiagnostics(diagnostics), expectations: [...expectations.values()] };
+  return {
+    prefixes,
+    diagnostics: dedupeDiagnostics([...diagnostics, ...unbracketed]),
+    expectations: [...expectations.values()],
+  };
 };

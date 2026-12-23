@@ -19,7 +19,7 @@ your choice as an environment hint; you still install and configure that helper.
 
 ## Generated services
 
-- `web`: `node:lts` or `node:22` (prompt: `node`), exposes Next.js's default
+- `web`: `node:lts`, `node:22`, `node:24`, or `node:26` (prompt: `node`), exposes Next.js's default
   port 3000. `NEXTAUTH_PROVIDER` env hint captures the picked Auth helper.
 - `database`: `postgres` or `mariadb` (omitted when prompt `database` is
   `none`).
@@ -45,4 +45,4 @@ your choice as an environment hint; you still install and configure that helper.
   `NEXTAUTH_PROVIDER` environment hint. Install and configure the chosen helper
   through the generated tooling.
 - There is no dedicated Next.js service type; the recipe uses the bundled
-  `node:<lts|22>` service type with no build presets.
+  Node service type selected by the `node` option, with no build presets.

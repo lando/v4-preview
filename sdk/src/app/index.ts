@@ -23,6 +23,8 @@ import type {
   CaError,
   CacheError,
   CommandAliasConflictError,
+  ConfigError,
+  ConfigWriteConflictError,
   DebuggerHostUnavailableError,
   EventError,
   FileSyncDriftError,
@@ -51,6 +53,7 @@ import type {
   LandofileTimeoutError,
   LandofileValidationError,
   LandofileVersionConstraintError,
+  LandofileWriteValidationError,
   ManagedFileError,
   ManagedFileTransactionError,
   NoProviderInstalledError,
@@ -64,7 +67,6 @@ import type {
   RemoteError,
   RemoteProtectedEnvError,
   RemoteProviderUnavailableError,
-  RouteInputError,
   RouteUrlBindingError,
   RouterPortPinMismatch,
   RouterPortsExhausted,
@@ -193,7 +195,7 @@ import type {
   ToolingEngine,
   TunnelError,
 } from "../services/index.ts";
-import type { UserLandofileError } from "../services/landofile.ts";
+import type { LandofileServiceError, UserLandofileError } from "../services/landofile.ts";
 import type { AppPlannerError, BuildAppError, BuildError } from "../services/planner.ts";
 import type { LogChunk, ProviderError, ProviderSelectionError } from "../services/provider.ts";
 import type { ScratchAcquireInput, ScratchAppService, ScratchHandle } from "../services/scratch.ts";
@@ -587,25 +589,14 @@ export type ShareAppError =
   | Schema.SchemaError;
 
 export type RemoteSyncError =
-  | AppIdReservedError
-  | LandofileNotFoundError
-  | LandofileParseError
-  | LandofileSandboxError
-  | LandofileTimeoutError
-  | HostApprovalRequiredError
-  | LandofileValidationError
-  | RouteInputError
-  | LandofileIncludeError
-  | LandofileLoadError
-  | LandofileLockMismatchError
-  | LandofileVersionConstraintError
+  | UserLandofileError
   | RemoteSourceError
   | DatasetServiceError
   | DataMoverError
   | InteractionError;
 
-export type PullAppError = RemoteSyncError;
-export type PushAppError = RemoteSyncError | RemoteProtectedEnvError | RemoteProviderUnavailableError;
+export type PullAppError = RemoteSyncError | AppPlanResolutionError | AppResolveError | StateStoreError;
+export type PushAppError = PullAppError | RemoteProtectedEnvError | RemoteProviderUnavailableError;
 
 export interface AppRemoteMutationOptions {
   readonly name: string;
@@ -625,20 +616,23 @@ export interface AppRemoteSetupOptions extends AppRemoteTestOptions {
   readonly force?: boolean;
 }
 
+type RemoteMutationError =
+  | LandofileServiceError
+  | AppLockTimeoutError
+  | StateStoreError
+  | ConfigError
+  | ConfigWriteConflictError
+  | LandofileWriteValidationError
+  | RemoteError;
+
 export interface AppRemoteApi {
-  readonly list: () => Effect.Effect<
-    ReadonlyArray<AppRemoteEntry>,
-    LandofileNotFoundError | LandofileParseError
-  >;
+  readonly list: () => Effect.Effect<ReadonlyArray<AppRemoteEntry>, UserLandofileError>;
   readonly add: (
     options: AppRemoteMutationOptions,
-  ) => Effect.Effect<AppRemoteMutationResult, LandofileNotFoundError | LandofileParseError>;
+  ) => Effect.Effect<AppRemoteMutationResult, RemoteMutationError>;
   readonly remove: (
     options: AppRemoteRemoveOptions,
-  ) => Effect.Effect<
-    AppRemoteMutationResult,
-    LandofileNotFoundError | LandofileParseError | RemoteError | RemoteProviderUnavailableError
-  >;
+  ) => Effect.Effect<AppRemoteMutationResult, RemoteMutationError>;
   readonly test: (options?: AppRemoteTestOptions) => Effect.Effect<RemoteTestResult, RemoteSyncError>;
   readonly setup: (options?: AppRemoteSetupOptions) => Effect.Effect<RemoteTestResult, RemoteSyncError>;
   readonly env: {

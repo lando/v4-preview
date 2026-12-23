@@ -49,6 +49,7 @@ export const withFixture = async (
   const legacyLoader = makeConfigTranslators({
     serviceFacts: serviceTypeFacts(),
     decomposers: new Map([["lamp", lampDecomposer]]),
+    recipeOptions: BUILTIN_RECIPE_SNAPSHOTS,
     redactor: createRedactor("secrets"),
   }).get("lando3");
   if (legacyLoader === undefined) throw new Error("missing lando3 translator");
@@ -77,3 +78,4 @@ export const withFixture = async (
 export const failure = <A, E>(effect: Effect.Effect<A, E>) => Effect.runPromise(Effect.result(effect));
 
 import { serviceTypeFacts } from "@lando/service-lando";
+import { BUILTIN_RECIPE_SNAPSHOTS } from "../../src/recipes/builtin/snapshots.ts";

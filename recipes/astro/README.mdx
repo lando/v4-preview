@@ -36,7 +36,7 @@ lando init --recipe astro --name=my-astro --yes \
 
 | Option | Values | Default |
 | --- | --- | --- |
-| `node` | `lts`, `22` | `lts` |
+| `node` | `lts`, `22`, `24`, `26` | `lts` |
 | `database` | `none`, `postgres`, `mariadb` | `none` |
 
 The scaffold writes only `.lando.yml`. It declares a `web` service on `node:<node>` with an HTTP endpoint on port 4321 and `ASTRO_TELEMETRY_DISABLED=1` set, to disable Astro telemetry prompts. Pick `postgres` or `mariadb` and the Landofile adds a `database` service of that type that `web` waits on. Keep `none` and there is no `database` service at all.

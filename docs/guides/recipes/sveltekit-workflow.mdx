@@ -89,7 +89,7 @@ Init writes only `.lando.yml`. Add application code with the scaffold steps belo
 
 | Piece | What you get |
 | --- | --- |
-| `web` | `node:lts` (or `node:22` with `--answer=node=22`), port `5173`, `SVELTEKIT_ADAPTER` set from the adapter answer |
+| `web` | `node:lts` by default, or the version selected by the `node` answer; port `5173`, `SVELTEKIT_ADAPTER` set from the adapter answer |
 | `database` | omitted by default; `postgres` with `--answer=database=postgres`; `mariadb` with `--answer=database=mariadb` |
 | Tooling | `lando svelte` and `lando dev` on `web`, which run your project's installed `svelte-kit` and `vite` binaries. The `web` service adds `lando npm` and `lando npx` |
 
