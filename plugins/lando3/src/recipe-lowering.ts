@@ -82,8 +82,8 @@ export const lowerRecipeViews = Effect.fnUntraced(function* (
     if (live && current !== undefined && recipeId !== current.provenance.id) {
       const span = spanOf(occurrence);
       const location = `${occurrence.sourceId}${span.span === undefined ? "" : `:${span.span.start.line}`}`;
-      const message = `${location}: recipe cannot replace the live ${current.provenance.id} recipe with ${recipeId} in a higher layer.`;
-      const remediation = `Remove recipe from this file, or create the app with lando init --recipe ${recipeId}.`;
+      const message = `${location}: This file can't switch the app from the ${current.provenance.id} recipe to ${recipeId}.`;
+      const remediation = `Remove the recipe line from this file, or create a new app with lando init --recipe ${recipeId}.`;
       return yield* new ConfigTranslateError({
         translator: "lando3",
         message,

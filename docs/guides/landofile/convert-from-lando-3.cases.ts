@@ -133,7 +133,7 @@ export const cases: readonly GuideCase[] = [
         expect(converted.exitCode).toBe(1);
         expect(JSON.parse(converted.stdout).error).toMatchObject({
           _tag: "ConfigTranslateError",
-          message: expect.stringMatching(/\.lando\.local\.yml:1: recipe/),
+          message: expect.stringMatching(/^\.lando\.local\.yml:1: .*from the drupal recipe to wordpress\./),
           remediation: expect.stringContaining("lando init --recipe wordpress"),
         });
         expect(yield* Effect.promise(() => local.text())).toBe("recipe: wordpress\n");
