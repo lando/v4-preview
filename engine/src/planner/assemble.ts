@@ -49,7 +49,7 @@ import { CORE_VERSION } from "../version.ts";
 import * as AppDefaults from "./app-defaults.ts";
 import { appPlanExtensions } from "./app-extensions.ts";
 import { appFeatureError } from "./app-feature-error.ts";
-import { planServiceDrafts } from "./authored.ts";
+import { planServiceDrafts, validateAuthoredInlineDockerfiles } from "./authored.ts";
 import { withCommittedLiteralDigests } from "./authored-literals.ts";
 import type { PlacementFor } from "./capability-source.ts";
 import { materializeClonedServiceDrafts } from "./cloned-services.ts";
@@ -389,6 +389,7 @@ function* assemblePlan(
       },
     },
   });
+  yield* validateAuthoredInlineDockerfiles(resolvedServices, landofilePath);
   // Validation, unknown plugin code, and scratches (their plan.bin is the cache) skip the app plan cache.
   const planCache = mode !== "validate" && plugins.cacheable && kind !== "scratch" ? cacheService : undefined;
   const routeUrlContext = { filePath: landofilePath, enabled: routerEnabled, global: kind === "global" };
