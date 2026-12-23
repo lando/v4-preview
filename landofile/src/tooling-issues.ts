@@ -64,7 +64,7 @@ const rules = {
       "Remove wrapper so Lando can ask before the task runs, or remove destructive if the tool asks for itself.",
   },
   "destructive-yes": {
-    message: "Lando provides --yes for a destructive task, so the task cannot declare its own.",
+    message: "Lando provides the yes flag for a destructive task, so the task cannot declare its own.",
     suggestion: "Remove or rename the declared yes input, or remove destructive.",
   },
   "service-flag": {

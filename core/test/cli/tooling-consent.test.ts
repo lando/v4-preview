@@ -42,9 +42,10 @@ beforeAll(async () => {
 });
 afterAll(() => rm(root, { recursive: true, force: true }));
 
-const lando = async (...argv: readonly string[]) => {
+const lando = (...argv: readonly string[]) => landoIn(app, ...argv);
+const landoIn = async (cwd: string, ...argv: readonly string[]) => {
   const child = Bun.spawn([process.execPath, cli, "--trust-project", ...argv], {
-    cwd: app,
+    cwd,
     stdin: "ignore",
     stdout: "pipe",
     stderr: "pipe",
@@ -103,6 +104,33 @@ test("a --yes that is neither true nor false is refused", async () => {
   expect((await lando("reset-db", "--yes=maybe", "--format=json")).body).toMatchObject({
     ok: false,
     error: { _tag: "ToolingInputError", field: "yes" },
+  });
+}, 60_000);
+
+test("--yes on a task that declares its own yes explains the conflict, and works once it is fixed", async () => {
+  const broken = join(root, "broken");
+  await mkdir(broken, { recursive: true });
+  const task = [
+    "name: tooling-consent-broken",
+    "tooling:",
+    "  wipe-db:",
+    '    service: ":host"',
+    "    cmd: echo wiped",
+    "    destructive: true",
+    "",
+  ].join("\n");
+  await writeFile(
+    join(broken, ".lando.yml"),
+    `${task}    flags:\n      yes:\n        description: Mine\n        boolean: true\n`,
+  );
+  const { body } = await landoIn(broken, "wipe-db", "--yes", "--format=json");
+  expect(body.error._tag).toBe("ToolingCompileError");
+  expect(body.error.message).toEndWith("so the task cannot declare its own.");
+  expect(body.error.message).not.toContain("[redacted]");
+  await writeFile(join(broken, ".lando.yml"), task);
+  expect((await landoIn(broken, "wipe-db", "--yes", "--format=json")).body).toMatchObject({
+    ok: true,
+    result: { stdout: "wiped\n" },
   });
 }, 60_000);
 
