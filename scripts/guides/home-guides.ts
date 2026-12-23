@@ -506,6 +506,18 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     sources: ["container-runtime/src/podman/bring-up.ts"],
   },
   {
+    feature: "host-code-approval",
+    guide: "docs/guides/landofile/events.mdx",
+    sources: [
+      "engine/src/operations/event-host-admission.ts",
+      "engine/src/planner/contributed-tooling.ts",
+      "engine/src/project-approval/events.ts",
+      "engine/src/project-approval/host-code.ts",
+      "landofile/src/event-commands.ts",
+      "landofile/src/host-code.ts",
+    ],
+  },
+  {
     feature: "landofile-author-packages",
     guide: "docs/guides/landofile/your-landofile.mdx",
     sources: ["landofile/src/author-modules.ts", "landofile/src/ts-loader.ts"],
