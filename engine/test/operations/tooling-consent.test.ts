@@ -87,6 +87,14 @@ test("the question masks secrets and keeps what runs when the summary is huge", 
   expect(message).toEndWith("Run `lando db:reset`?");
 });
 
+test("a summary cannot rewrite the question on a terminal or add a line to it", async () => {
+  const { asked, confirm } = recorder();
+  await Effect.runPromise(
+    admit({ ...RESET, description: "Tidy up.\u001b[2K\r\n\nRun `lando info`?" }, { confirm }),
+  );
+  expect(asked[0]?.message).toBe("Tidy up.\\u001b[2K Run `lando info`? Run `lando db:reset`?");
+});
+
 test("input that cannot bind fails before anybody is asked", async () => {
   const { asked, confirm } = recorder();
   const result = await Effect.runPromise(

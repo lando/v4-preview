@@ -2,6 +2,7 @@ import type { ToolingInputSubject } from "@lando/landofile/tooling-input";
 import { RedactionService } from "@lando/redaction/service";
 import { boundedDiagnosticSummary } from "@lando/sdk/command-result";
 import { CommandConfirmationError, type ToolingInputError } from "@lando/sdk/errors";
+import { escapeDiagnosticText } from "@lando/sdk/renderer";
 import { createRedactor } from "@lando/sdk/secrets";
 import { Effect, Option } from "effect";
 
@@ -39,7 +40,7 @@ const destructiveQuestion = Effect.fnUntraced(function* (name: string, summary: 
   const redactor = Option.isSome(redaction)
     ? yield* redaction.value.forProfile("secrets")
     : createRedactor("secrets");
-  const authored = summary?.trim() ?? "";
+  const authored = summary?.replace(/\s+/gu, " ").trim() ?? "";
   const purpose =
     authored === ""
       ? "This can delete or overwrite data."
@@ -47,7 +48,9 @@ const destructiveQuestion = Effect.fnUntraced(function* (name: string, summary: 
         ? authored
         : `${authored}.`;
   // Bounded before the command is appended, so a long summary cannot push out what runs.
-  return `${boundedDiagnosticSummary(redactor.redactString(purpose))} Run \`lando ${redactor.redactString(name)}\`?`;
+  return escapeDiagnosticText(
+    `${boundedDiagnosticSummary(redactor.redactString(purpose))} Run \`lando ${redactor.redactString(name)}\`?`,
+  );
 });
 
 /** Asks before a destructive target runs; every other target passes. */

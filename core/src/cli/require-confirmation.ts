@@ -1,5 +1,6 @@
 import { ConfirmationPrompt } from "@lando/engine/operations/confirmation-prompt";
 import { CommandConfirmationError } from "@lando/sdk/errors";
+import { escapeDiagnosticText } from "@lando/sdk/renderer";
 import { InteractionService, interactionErrorConfirmationReason } from "@lando/sdk/services";
 import { type Context, Effect, Option } from "effect";
 import { booleanFlag, specFlagsOf } from "./spec/input-coercion";
@@ -23,7 +24,7 @@ export const boundedText = (text: string, maxBytes: number): string => {
 
 const boundedSteps = (steps: ReadonlyArray<string>): ReadonlyArray<string> => {
   const shown = steps.length > MAX_STEPS ? steps.slice(0, MAX_STEPS - 1) : steps;
-  const bounded = shown.map((step) => boundedText(step, MAX_STEP_BYTES));
+  const bounded = shown.map((step) => boundedText(escapeDiagnosticText(step), MAX_STEP_BYTES));
   return shown.length === steps.length ? bounded : [...bounded, `and ${steps.length - shown.length} more`];
 };
 
@@ -116,15 +117,17 @@ export const askForConsent = Effect.fnUntraced(function* (message: string) {
 
 export const requireConfirmation = Effect.fnUntraced(function* (request: ConfirmationRequest) {
   if (request.yes) return;
+  // Paths and names in a question must not drive the terminal it is shown on.
+  const message = request.message.split("\n").map(escapeDiagnosticText).join("\n");
   const mayAsk = request.noInteractive !== true && request.stdinIsData !== true;
-  if (mayAsk && Buffer.byteLength(request.message) > MAX_MESSAGE_BYTES) {
+  if (mayAsk && Buffer.byteLength(message) > MAX_MESSAGE_BYTES) {
     const alternative = request.alternative === undefined ? "" : `, ${request.alternative}`;
     return yield* confirmationRefusal("non-interactive", request, {
       message: "This command requires confirmation, but its question is too long to show in full.",
       remediation: `Pass --${request.flag ?? "yes"} to approve it without the question${alternative}.`,
     });
   }
-  const answer = mayAsk ? yield* askForConsent(request.message) : ("unavailable" as const);
+  const answer = mayAsk ? yield* askForConsent(message) : ("unavailable" as const);
   switch (answer) {
     case "accepted":
       return;

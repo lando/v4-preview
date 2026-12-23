@@ -1,6 +1,5 @@
 import { RedactionService, createStandaloneRedactor } from "@lando/redaction/service";
 import type { CommandConfirmationError } from "@lando/sdk/errors";
-import { escapeDiagnosticText } from "@lando/sdk/renderer";
 import { CommandConfirmation } from "@lando/sdk/services";
 import { Effect, Option } from "effect";
 import { CliInvocation } from "../runtime/invocation-context";
@@ -73,11 +72,11 @@ export const withPluginInvocationConsent = <A, E, R>(
         yes: answered,
         noInteractive: !canAsk,
         ...(invocation.stdinIsData === true ? { stdinIsData: true } : {}),
-        message: redactor.redactString(request.message).split("\n").map(escapeDiagnosticText).join("\n"),
+        message: redactor.redactString(request.message),
         ...(request.steps === undefined
           ? {}
           : {
-              steps: request.steps.map((step) => escapeDiagnosticText(redactor.redactString(step))),
+              steps: request.steps.map((step) => redactor.redactString(step)),
             }),
       });
     const first = asks === "always" || (asks !== "never" && invocation.askFirst === true);

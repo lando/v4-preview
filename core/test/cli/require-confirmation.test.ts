@@ -103,6 +103,21 @@ describe("requireConfirmation", () => {
     });
   });
 
+  test("a path or name in the question or steps cannot drive the terminal", async () => {
+    const name = "/apps/\u001b[2K\rsafe";
+    const { questions } = await asked(`Delete ${name}?\nIts data is lost.`);
+    expect(questions).toEqual(["Delete /apps/\\u001b[2K\\u000dsafe?\nIts data is lost."]);
+    const refused = await Effect.runPromise(
+      requireConfirmation({
+        commandId: "apps:gc",
+        yes: false,
+        message: "Confirm?",
+        steps: [`Delete ${name}.`],
+      }).pipe(Effect.flip),
+    );
+    expect(refused.steps).toEqual(["Delete /apps/\\u001b[2K\\u000dsafe."]);
+  });
+
   test("bounds the steps on the refusal and counts the ones left out", async () => {
     const refusedWith = (steps: ReadonlyArray<string>) =>
       Effect.runPromise(
