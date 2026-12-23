@@ -8,7 +8,7 @@ import {
   serviceAppMount,
   validationIssue,
 } from "@lando/sdk/schema";
-import { Effect } from "effect";
+import { Effect, Option, Schema } from "effect";
 import { catalogDatabaseKey } from "../operations/database-convergence/catalog.ts";
 import { applyAuthoredDependencies } from "../services/authored-dependencies.ts";
 import { composeBuildToArtifact, isComposeBuild } from "../services/compose-build-artifact.ts";
@@ -95,20 +95,27 @@ export const applyAuthoredSqlite = Effect.fnUntraced(function* (
 
 export { applyAuthoredDependencies } from "../services/authored-dependencies.ts";
 
+const JsonFrontend = Schema.fromJsonString(Schema.Struct({ syntax: Schema.String }));
+
+/** The syntax frontend BuildKit would run: a `#` directive, else a `//` one, else a JSON `syntax` key. */
+const syntaxFrontend = (source: string): string | undefined =>
+  /^(?:[ \t]*#[ \t]*(?:escape|check)[ \t]*=[^\n]*\n)*[ \t]*#[ \t]*syntax[ \t]*=[ \t]*(\S+)/iu.exec(
+    source,
+  )?.[1] ??
+  /^(?:\/\/[ \t]*(?:escape|check)[ \t]*=[^\n]*\n)*\/\/[ \t]*syntax[ \t]*=[ \t]*(\S+)/iu.exec(source)?.[1] ??
+  Option.getOrUndefined(Schema.decodeUnknownOption(JsonFrontend)(source))?.syntax;
+
 const hasDockerfileFrom = (inline: string): boolean => {
-  const text = inline.replace(/^\uFEFF/u, "");
+  const source = inline.replace(/^\uFEFF/u, "").replace(/^#![^\n]*(?:\n|$)/u, "");
   // Another syntax frontend defines its own grammar, which may not have FROM.
-  const frontend =
-    /^(?:[ \t]*#[ \t]*(?:escape|check)[ \t]*=[^\r\n]*\r?\n)*[ \t]*#[ \t]*syntax[ \t]*=[ \t]*(\S+)/iu.exec(
-      text,
-    )?.[1];
+  const frontend = syntaxFrontend(source);
   if (frontend !== undefined && !/(?:^|\/)docker\/dockerfile(?:[:@]|$)/u.test(frontend)) return true;
   const backtickEscape =
     /^(?:[ \t]*#[ \t]*(?:syntax|check)[ \t]*=[^\r\n]*\r?\n)*[ \t]*#[ \t]*escape[ \t]*=[ \t]*`[ \t]*(?:\r?\n|$)/iu.test(
-      text,
+      source,
     );
   const continuation = backtickEscape ? /(^|[^`\r\n])`[ \t]*\r?\n/gmu : /(^|[^\\\r\n])\\[ \t]*\r?\n/gmu;
-  const instructions = text.replace(/^[ \t]*(?:#[^\r\n]*)?\r?\n/gmu, "").replace(continuation, "$1");
+  const instructions = source.replace(/^[ \t]*(?:#[^\r\n]*)?\r?\n/gmu, "").replace(continuation, "$1");
   // This is an instruction-presence check, not a parser. Ambiguous heredoc lines stay builder-owned.
   return /^[ \t]*FROM[ \t]+\S/imu.test(instructions);
 };

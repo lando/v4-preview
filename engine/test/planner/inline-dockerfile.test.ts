@@ -65,6 +65,9 @@ test("lint leaves an ambiguous heredoc FROM to the Dockerfile builder", async ()
 test.each([
   "# syntax=ghcr.io/acme/buildpack:1\nbuild: app",
   "# check=skip=all\n# syntax = acme/docker-dockerfile\nbuild: app",
+  "#!/usr/bin/env lando\n# syntax=ghcr.io/acme/buildpack:1\nbuild: app",
+  "// syntax=ghcr.io/acme/buildpack:1\nbuild({ app: true })",
+  '{ "syntax": "ghcr.io/acme/buildpack:1", "build": "app" }',
 ])("lint leaves another syntax frontend's grammar to that frontend: %j", async (inline) => {
   expect((await lint(inline)).violations).toEqual([]);
 });
@@ -79,6 +82,15 @@ test.each([
     expect.objectContaining({ path, reason: "build.dockerfile-missing-from" }),
   ]);
 });
+
+test.each(["#!/bin/sh\nRUN true", "// syntax=docker/dockerfile:1\nRUN true", '{ "build": "app" }'])(
+  "lint requires FROM when no other frontend is named: %j",
+  async (inline) => {
+    expect((await lint(inline)).violations).toEqual([
+      expect.objectContaining({ path, reason: "build.dockerfile-missing-from" }),
+    ]);
+  },
+);
 
 test("lint lists every inline Dockerfile without FROM", async () => {
   const cwd = await mkdtemp(join(tmpdir(), "lando-inline-dockerfile-"));
