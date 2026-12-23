@@ -108,6 +108,7 @@
     "./podman/exec-umask": "./src/podman/exec-umask.ts",
     "./podman/crun-exec-oom-score-adj": "./src/podman/crun-exec-oom-score-adj.ts",
     "./testing/exec-supervision": "./test/support/exec-supervision.ts",
+    "./testing/live-data-root": "./test/support/live-data-root.ts",
     "./testing/live-images": "./test/support/live-images.ts",
     "./podman/logs": "./src/podman/logs.ts",
     "./podman/machine-ssh-bridge": "./src/podman/machine-ssh-bridge.ts",

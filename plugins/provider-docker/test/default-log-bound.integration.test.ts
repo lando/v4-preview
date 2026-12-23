@@ -65,8 +65,8 @@ describe("docker default log bound", () => {
       const request = api.request;
       if (request === undefined) throw new TypeError("Expected a Docker request client");
       const provider = await liveProvider(api);
-      await Effect.runPromise(Effect.scoped(provider.apply(plan, { reconcile: true })));
       try {
+        await Effect.runPromise(Effect.scoped(provider.apply(plan, { reconcile: true })));
         const response = await Effect.runPromise(
           request({ method: "GET", path: `/containers/${serviceContainerName(plan, web.name)}/json` }),
         );

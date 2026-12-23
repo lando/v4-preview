@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, onTestFinished, test } from "bun:test";
 import { chmodSync, mkdirSync, mkdtempSync, statSync } from "node:fs";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -251,6 +251,10 @@ test.skipIf(dockerHost === undefined)(
     ]);
     expect(sourceContainer.exitCode).toBe(0);
     sourceContainerId = sourceContainer.stdout.trim();
+    // Setup below can still fail before the main cleanup block is entered.
+    onTestFinished(async () => {
+      await docker(["rm", "-f", sourceContainerId]);
+    });
 
     const setAppOwner = await docker([
       "run",
@@ -764,7 +768,6 @@ test.skipIf(dockerHost === undefined)(
       }
     } finally {
       cleanupSqlTestDeps();
-      if (sourceContainerId.length > 0) await docker(["rm", "-f", sourceContainerId]);
       await docker([
         "run",
         "--rm",
