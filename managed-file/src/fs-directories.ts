@@ -1,4 +1,4 @@
-import { lstat, mkdir } from "node:fs/promises";
+import { lstat, mkdir, rmdir } from "node:fs/promises";
 import { dirname } from "node:path";
 import { isErrnoCode } from "@lando/sdk/errors";
 import { syncDirectory } from "@lando/state-store/atomic";
@@ -36,6 +36,20 @@ export const ensureContainedDirectories = async (
     dirsToSync.add(absolutePath);
   }
   for (const dir of dirsToSync) await syncDirectory(dir);
+};
+
+/** Remove the directories a batch planned, deepest first, keeping any that hold a file. */
+export const removeEmptyDirectories = async (root: string, relParents: readonly string[]): Promise<void> => {
+  for (const relParent of relParents.toReversed()) {
+    const { absolutePath } = await resolveContainedPath({
+      root,
+      relativePath: relParent,
+      allowMissingParents: true,
+    });
+    await rmdir(absolutePath).catch((cause: unknown) => {
+      if (!isErrnoCode(cause, "ENOENT") && !isErrnoCode(cause, "ENOTEMPTY")) throw cause;
+    });
+  }
 };
 
 /** Ensure an internal private directory tree under canonical `boundary` exists (mode 0700). */

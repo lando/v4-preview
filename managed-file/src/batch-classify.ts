@@ -48,7 +48,7 @@ export const classifyRecoveryEntry = async (
   const { absolutePath: targetAbs } = await resolveContainedPath({
     root,
     relativePath: entry.path,
-    allowMissingParents: false,
+    allowMissingParents: true,
   });
   const stagePath = entry.stageFile === undefined ? undefined : join(journal.stagingDir, entry.stageFile);
   const [targetStats, stageStats] = await Promise.all([

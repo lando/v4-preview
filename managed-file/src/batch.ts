@@ -29,6 +29,7 @@ import { makeBatchRecovery } from "./batch-recovery.ts";
 import {
   ensureContainedDirectories,
   ensurePrivateDirectory,
+  removeEmptyDirectories,
   syncUniqueDirectories,
 } from "./fs-directories.ts";
 import { canonicalRoot } from "./fs-safety.ts";
@@ -286,6 +287,12 @@ export const makeManagedFileBatches = (options: BatchOptions) => {
         if (step !== "pending") return;
       }
       yield* batchIO("cleanup", () => cleanupCrossFsTemps(journal.root, journal));
+      yield* batchIO("cleanup", () =>
+        removeEmptyDirectories(
+          journal.root,
+          journal.directoryPolicy.map((dir) => dir.path),
+        ),
+      );
       yield* batchIO("cleanup", () => removeStagingWorkspace(journal.stagingDir, store.dir));
       yield* store.finish(lock);
     }).pipe(Effect.uninterruptible, Effect.ignore);

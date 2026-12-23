@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { lstat, readFile, readdir, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { sha256Hex } from "@lando/sdk/digest";
 import { Effect } from "effect";
@@ -217,18 +217,39 @@ test("a commit that fails before changing any target leaves no transaction or st
     batches.run({
       appRoot,
       operations: [
-        { kind: "create", path: ".secret", content: secretContent, secret: true },
+        { kind: "create", path: "apps/pay/.secret", content: secretContent, secret: true },
         { kind: "write", path: "public.txt", content: "new text" },
       ],
     }),
   );
   expect(result).toMatchObject({ reason: "io", phase: "commit" });
   expect(await readFile(join(appRoot, "public.txt"), "utf8")).toBe("old text");
-  await expect(lstat(join(appRoot, ".secret"))).rejects.toMatchObject({ code: "ENOENT" });
+  expect(await readdir(appRoot)).not.toContain("apps");
   expect(await scoped(batches.readJournal(appRoot))).toBeNull();
   const kept = await readdir(managedStateDirForRoot(appRoot, dataRoot), { recursive: true });
   expect(kept.filter((path) => path.endsWith(".stage"))).toEqual([]);
 });
+
+test.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+  "a commit that cannot create a directory leaves no transaction or partial tree",
+  async () => {
+    const { appRoot, batches } = await fixture();
+    await mkdir(join(appRoot, "locked"));
+    await chmod(join(appRoot, "locked"), 0o500);
+    const result = await failure(
+      batches.run({
+        appRoot,
+        operations: [
+          { kind: "create", path: "apps/pay/.secret", content: secretContent, secret: true },
+          { kind: "create", path: "locked/new/file.txt", content: "public" },
+        ],
+      }),
+    );
+    expect(result).toMatchObject({ reason: "io", phase: "commit" });
+    expect(await readdir(appRoot)).toEqual(["locked"]);
+    expect(await scoped(batches.readJournal(appRoot))).toBeNull();
+  },
+);
 
 test("a failed parallel create waits for its sibling and recovers a non-prefix result", async () => {
   const { appRoot, dataRoot, batches } = await fixture();

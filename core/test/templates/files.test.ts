@@ -12,7 +12,7 @@ import { publish } from "../../src/cli/templates/files.ts";
 async function fixture() {
   const directory = await realpath(await mkdtemp(join(tmpdir(), "lando-template-publish-")));
   const root = join(directory, "site");
-  const outputs = ["first", "second"].map((path) => ({
+  const outputs = ["apps/first", "second"].map((path) => ({
     path,
     content: new TextEncoder().encode(path),
     action: "copy" as const,
