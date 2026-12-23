@@ -119,6 +119,15 @@ type QuoteRead = ClosedValue | { readonly open: true } | undefined;
 
 export const isQuoteCode = (code: number): boolean => code === QUOTE_DOUBLE || code === QUOTE_SINGLE;
 
+/**
+ * True when a quote belongs to an encoded value instead of closing it. Each
+ * encoding turns `n` backslashes before a quote into `2n + 1`, so one backslash
+ * of the value itself costs `openerRun + 1` here. An odd count of those escapes
+ * the quote; an even count is a value that ends in backslashes.
+ */
+export const isEncodedInnerQuote = (openerRun: number, run: number): boolean =>
+  openerRun % 2 === 1 && (run - openerRun) % (2 * (openerRun + 1)) === openerRun + 1;
+
 /** True when `at` starts an even backslash run right before `"` inside a plain `"` string. */
 const isEvenBackslashCloser = (
   text: string,
@@ -137,8 +146,8 @@ const isEvenBackslashCloser = (
 
 /**
  * Read one quoted value at `at`, allowing a backslash run as an escaped opener.
- * A plain double-quoted value honors backslash escapes; an escaped opener and
- * every single-quoted value close at the next quote of their kind. Inside a
+ * Plain double quotes honor backslash escapes; plain single quotes honor doubled
+ * quotes. Encoded double quotes skip deeper escapes. Inside a
  * plain double-quoted string, an escaped opener (`\"`) stops before an
  * unescaped closing `"` so the enclosing JSON string stays parseable.
  */
@@ -160,21 +169,24 @@ export const readQuoted = (text: string, at: number, enclosingQuote?: EnclosingQ
     }
     return { open: true };
   }
-  if (
-    quote === QUOTE_DOUBLE &&
-    backslashes % 2 === 1 &&
-    enclosingQuote !== undefined &&
-    enclosingQuote.quote === QUOTE_DOUBLE &&
-    enclosingQuote.run === 0
-  ) {
+  if (quote === QUOTE_SINGLE && backslashes === 0) {
+    let closer = text.indexOf("'", contentStart);
+    while (closer !== -1 && text.charCodeAt(closer + 1) === QUOTE_SINGLE)
+      closer = text.indexOf("'", closer + 2);
+    return closer === -1 ? { open: true } : { end: closer + 1 };
+  }
+  if (quote === QUOTE_DOUBLE && backslashes % 2 === 1) {
     for (let index = contentStart; index < text.length; index += 1) {
       if (text.charCodeAt(index) !== QUOTE_DOUBLE) continue;
       let preceding = 0;
       while (index - preceding > contentStart && text.charCodeAt(index - 1 - preceding) === BACKSLASH)
         preceding += 1;
+      if (isEncodedInnerQuote(backslashes, preceding)) continue;
       // An escaped quote (`\"`) closes the embedded value; an unescaped `"`
       // closes the enclosing string, so stop before it to preserve JSON syntax.
-      return preceding % 2 === 1 ? { end: index + 1 } : { end: index };
+      const enclosingClose =
+        preceding % 2 === 0 && enclosingQuote?.quote === QUOTE_DOUBLE && enclosingQuote.run === 0;
+      return { end: enclosingClose ? index : index + 1 };
     }
     return { open: true };
   }

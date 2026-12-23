@@ -365,7 +365,7 @@ export const matchAssignment = (
       return keptSpan(runStart, value.end);
     return maskedSpan(runStart, valueStart, value.end, REDACTED);
   }
-  if (separatorCode !== COLON || !isStructuralRun(name) || isQuoteCode(previous)) return undefined;
+  if (separatorCode !== COLON || !isStructuralRun(name)) return undefined;
   let valueStart = separator + 1;
   let blanks = 0;
   while (isBlank(text.charCodeAt(valueStart))) {
@@ -374,17 +374,32 @@ export const matchAssignment = (
   }
   if (blanks === 0) return undefined;
   const valueQuoteAt = valueStart + countBackslashes(text, valueStart);
-  if (!isQuoteCode(text.charCodeAt(valueQuoteAt))) return undefined;
+  const quote = text.charCodeAt(valueQuoteAt);
+  if (!isQuoteCode(quote)) return undefined;
   const enclosing = enclosingQuoteAt(context, runStart);
+  // The value is text encoded inside the string around it when its quote is escaped more deeply.
+  const openerRun = valueQuoteAt - valueStart;
+  const encoded =
+    quote === QUOTE_DOUBLE &&
+    openerRun % 2 === 1 &&
+    enclosing?.quote === QUOTE_DOUBLE &&
+    enclosing.run < openerRun;
+  if (isQuoteCode(previous) && !encoded) return undefined;
   const value = readQuoted(text, valueStart, enclosing);
   if (value === undefined) return undefined;
   if (closesEnclosingQuote(text, valueStart, value, enclosing)) return undefined;
   if ("open" in value) return openQuotedConstruct(text, runStart, valueStart, true);
   const raw = text.slice(valueStart, value.end);
+  const terminator = text.charCodeAt(value.end);
+  const escapedSpace =
+    encoded &&
+    terminator === BACKSLASH &&
+    text.charCodeAt(value.end - 2) === BACKSLASH &&
+    /[nrt]/u.test(text.charAt(value.end + 1));
   if (
     isEmptyQuotedValue(raw) ||
     isQuotedOrBarePublishedDefault(raw) ||
-    keepsReference(raw, text.charCodeAt(value.end), isAssignmentStop)
+    keepsReference(raw, escapedSpace ? NEWLINE : terminator, isAssignmentStop)
   )
     return keptSpan(runStart, value.end);
   return maskedSpan(runStart, valueStart, value.end, sentinelInQuotesOf(raw, "", ""));

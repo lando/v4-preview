@@ -267,7 +267,7 @@ export const createLineStreamRedactor = (
         suppression = undefined;
         const content = line.endsWith("\r") ? line.slice(0, -1) : line;
         const remainder = `${step.replacement}${content.slice(step.closedAt)}`;
-        return remainder.length === 0 ? [] : pushLine(remainder, pushOptions);
+        return remainder.length === 0 && state.fromFragment !== true ? [] : pushLine(remainder, pushOptions);
       }
     }
     if (state.lines > maxHeldLines || state.bytes > maxHeldBytes) {
@@ -339,8 +339,13 @@ export const createLineStreamRedactor = (
     if (open === undefined) return redacted;
     // The piece cut the value before its closer: fail closed from the value and
     // keep suppressing the following pieces, exactly as a bound release does.
-    const continuation = startSecretContinuation(redacted, open);
-    if (continuation !== undefined) suppression = { continuation, lines: 0, bytes: 0, desynchronized: false };
+    const continuation = startSecretContinuation(
+      redacted,
+      open,
+      fragmentOptions?.final === true ? "line" : "fragment",
+    );
+    if (continuation !== undefined)
+      suppression = { continuation, lines: 0, bytes: 0, desynchronized: false, fromFragment: true };
     return maskOpenSecretConstruct(redacted, open);
   };
 
@@ -374,4 +379,5 @@ interface SuppressionState {
   lines: number;
   bytes: number;
   desynchronized: boolean;
+  readonly fromFragment?: boolean;
 }

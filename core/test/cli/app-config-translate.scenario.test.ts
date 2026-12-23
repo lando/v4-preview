@@ -46,6 +46,21 @@ const runCli = async (args: ReadonlyArray<string>, cwd: string): Promise<RunResu
 };
 
 describe("lando app:config:translate CLI argv parsing", () => {
+  test.each(["text", "json"] as const)(
+    "keeps the WordPress password reference in the %s preview",
+    async (format) => {
+      await withTempCwd(async (dir) => {
+        await writeFile(join(dir, ".lando.yml"), "name: a\nrecipe: wordpress\n");
+
+        const preview = await runCli(["app:config:translate", "--from=lando3", `--format=${format}`], dir);
+
+        expect(preview.exitCode).toBe(0);
+        const content = format === "json" ? JSON.parse(preview.stdout).result.content : preview.stdout;
+        expect(content).toContain('DB_PASSWORD: "{{ services.database.creds.password }}"');
+      });
+    },
+  );
+
   test.each(["text", "json", "yaml"] as const)(
     "refuses blocked writes with unchanged files and a tagged %s error",
     async (format) => {
