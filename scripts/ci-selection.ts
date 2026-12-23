@@ -171,7 +171,7 @@ const affectsPlatformBuild = (path: string): boolean =>
   /^core\/src\/cli\/commands\/plugin-(?:test|build(?:-files|-package)?|publish)\.ts$/u.test(path) ||
   NATIVE_LOCK_SOURCE.test(path) ||
   // Windows access lists: only the Windows runners exercise them.
-  /^state-store\/src\/(?:private-file-access|replaced-access)\.ts$/.test(path) ||
+  /^state-store\/src\/(?:private-file-(?:access|worker|worker-deadline)|replaced-access)\.ts$/.test(path) ||
   platformBuildSelections.some((selection) => selectionMatches(selection, path)) ||
   platformBuildTestSupport.has(path) ||
   /^scripts\/(?:codegen|codegen-catalog|build-sdk-declarations|build-compiled-binary|smoke-windows-binary|check-compiled-binary-notices)\.ts$/.test(

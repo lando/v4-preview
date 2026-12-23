@@ -700,6 +700,8 @@ describe("platform build path selection", () => {
     "engine/src/runtime/libc.ts",
     "state-store/src/native-lock.ts",
     "state-store/src/private-file-access.ts",
+    "state-store/src/private-file-worker.ts",
+    "state-store/src/private-file-worker-deadline.ts",
     "state-store/src/replaced-access.ts",
     "state-store/test/state-store/replaced-access.test.ts",
     "core/test/build/host-execution-compiled.integration.test.ts",

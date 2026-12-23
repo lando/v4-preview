@@ -1,3 +1,4 @@
+import { chmod } from "node:fs/promises";
 import { basename, join, relative } from "node:path";
 import { type HostTreeCopyEntry, HostTreeCopyGuard } from "@lando/data-mover/host-tree-copy-guard";
 import { isLocalOverrideLayer, landofileLayerPaths } from "@lando/landofile/layers";
@@ -140,7 +141,19 @@ const copyScratchFork = Effect.fnUntraced(function* (
     admitted === undefined
       ? withDiscoveryCwd(appRoot, copy)
       : copy.pipe(Effect.provideService(OperationDiscovery, admitted.discovery));
+  // The copy gives the root its source's mode last; until then a private source must not be readable here.
+  const keepPrivate = Effect.tryPromise({
+    try: () => chmod(root, 0o700),
+    catch: (cause) =>
+      new ScratchAppError({
+        operation: "materialize",
+        message: `Unable to make the scratch app directory at ${root} private for the copy.`,
+        cause,
+        remediation: "Check that Lando's data directory is writable, then retry.",
+      }),
+  });
   const result = yield* target.verify.pipe(
+    Effect.andThen(keepPrivate),
     Effect.andThen(guarded),
     Effect.tap(target.verify),
     Effect.tap(verifyPolicy),
