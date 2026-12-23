@@ -212,7 +212,8 @@ export const cases: readonly GuideCase[] = [
           LANDO_USER_CACHE_ROOT: join(context.testDir, "gc-cache"),
           LANDO_USER_CONF_ROOT: join(context.testDir, "gc-config"),
           LANDO_SYSTEM_PLUGIN_ROOT: join(context.testDir, "gc-system-plugins"),
-          DOCKER_HOST: `unix://${join(context.testDir, "unused-docker.sock")}`,
+          // CI exports this one, and it wins over DOCKER_HOST.
+          LANDO_TEST_DOCKER_SOCKET: join(context.testDir, "unused-docker.sock"),
         };
         const run = (command: string | readonly string[], enter?: string) =>
           runChecked(context, command, { env, ...(enter === undefined ? {} : { enter }) });
