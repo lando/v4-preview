@@ -139,7 +139,7 @@ services:
 
 The job runs as `www-data`, the user the site's PHP runs as. After installation, `lando schedule:run wp-cron` runs due events right away. See [Run scheduled jobs](../services/schedule.mdx).
 
-The `wp-config.php` that `lando wp-config` creates reads `DISABLE_WP_CRON` from the environment. While the job is active, page loads no longer trigger WP-Cron. To restore page-load cron (the default), set `recipe.options.cron` to `false` and run `lando restart`. You don't need to recreate `wp-config.php`.
+The `wp-config.php` that `lando wp-config` creates reads `DISABLE_WP_CRON` from the environment. While the job is active, page loads no longer trigger WP-Cron. To restore page-load cron (the default), set `recipe.options.cron` to `false` and run `lando restart`. You don't need to recreate `wp-config.php`. If your site came with its own `wp-config.php`, [add that constant to it](#start-from-an-existing-site) first.
 
 ## Start from an existing site
 
@@ -165,11 +165,12 @@ lando wp config set DB_USER lando
 lando wp config set DB_PASSWORD lando
 ```
 
-To make that file follow the URL Lando publishes, add the constants `lando wp-config` would have written:
+To make that file follow the URL Lando publishes and the [`cron` option](#run-wp-cron-on-a-schedule), add the constants `lando wp-config` would have written:
 
 ```sh
 lando wp config set WP_HOME "getenv('WP_HOME')" --raw
 lando wp config set WP_SITEURL "getenv('WP_HOME')" --raw
+lando wp config set DISABLE_WP_CRON "(bool) getenv('DISABLE_WP_CRON')" --raw
 ```
 
 Bring your data over with [Import a database](#import-a-database). `lando wp-replace-url` already targets the URL Lando publishes for `my-site`.
@@ -327,7 +328,7 @@ Add `node` next to `appserver`, point `lando npm` at the theme with tooling
         <Verify command="lando wp help core version" expect={{ stdout: { regex: "Displays the WordPress version" } }} />
       </Step>
     </Hidden>
-    <Hidden reason="An existing wp-config.php takes the database settings and URL constants one at a time">
+    <Hidden reason="An existing wp-config.php takes the database settings and the URL and cron constants one at a time">
       <Step name="point-existing-wp-config">
         <Run command="lando exec appserver -- rm wp-config.php" />
         <Run command="lando wp config create --dbname=old --dbuser=old --dbpass=old --dbhost=localhost --skip-check" />
@@ -337,6 +338,8 @@ Add `node` next to `appserver`, point `lando npm` at the theme with tooling
         <Run command="lando wp config set DB_PASSWORD lando" />
         <Run command={`lando wp config set WP_HOME "getenv('WP_HOME')" --raw`} />
         <Run command={`lando wp config set WP_SITEURL "getenv('WP_HOME')" --raw`} />
+        <Run command={`lando wp config set DISABLE_WP_CRON "(bool) getenv('DISABLE_WP_CRON')" --raw`} />
+        <Verify command={`lando wp eval 'echo DISABLE_WP_CRON ? "cron:off" : "cron:on";'`} expect={{ stdout: { regex: "cron:off" } }} />
         <Fetch url="{{route:appserver}}/sample-page/" expect={{ status: 200, body: { regex: "Sample Page" } }} />
       </Step>
     </Hidden>
