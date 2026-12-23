@@ -72,10 +72,10 @@ class LegacyBlockParser extends LegacyInlineParser {
       const key = this.scalar(false, true);
       s.spaces();
       if (s.offset !== colon || key.text === "") s.fail("Expected a scalar YAML mapping key.");
-      s.uniqueKey(keys, key);
+      const projectedKey = s.uniqueKey(keys, key);
       s.offset += 1;
       const value = this.value(indent, depth + 1, false);
-      entries.push({ key, value, span: { start: key.span.start, end: value.span.end } });
+      entries.push({ key, projectedKey, value, span: { start: key.span.start, end: value.span.end } });
     }
     const end = entries.at(-1)?.value.span.end ?? s.position(start);
     return {

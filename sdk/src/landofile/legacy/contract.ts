@@ -42,6 +42,8 @@ export interface LegacyScalarNode {
 
 export interface LegacyMappingEntry {
   readonly key: LegacyScalarNode;
+  /** The property name in the projected mapping; `key.text` retains its original spelling. */
+  readonly projectedKey: string;
   readonly value: LegacyNode;
   readonly span: LegacySourceSpan;
 }

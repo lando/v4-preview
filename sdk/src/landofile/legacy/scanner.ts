@@ -7,6 +7,7 @@ import type {
 } from "./contract.ts";
 import { legacyParseError } from "./errors.ts";
 import type { ResolvedLegacyLimits } from "./limits.ts";
+import { resolvePlainScalar } from "./scalars.ts";
 
 export class LegacyScanner {
   offset = 0;
@@ -191,8 +192,10 @@ export class LegacyScanner {
     return -1;
   }
 
-  uniqueKey(keys: Map<string, number>, key: LegacyScalarNode): void {
-    const first = keys.get(key.text);
+  uniqueKey(keys: Map<string, number>, key: LegacyScalarNode): string {
+    const projectedKey =
+      key.style === "plain" && key.tag === undefined ? String(resolvePlainScalar(key.text)) : key.text;
+    const first = keys.get(projectedKey);
     if (first !== undefined) {
       this.fail(
         `Duplicate YAML mapping key "${key.text}" at lines ${first} and ${key.span.start.line}.`,
@@ -200,6 +203,7 @@ export class LegacyScanner {
         "Remove or rename the second explicit mapping key.",
       );
     }
-    keys.set(key.text, key.span.start.line);
+    keys.set(projectedKey, key.span.start.line);
+    return projectedKey;
   }
 }

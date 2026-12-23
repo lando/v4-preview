@@ -1,4 +1,6 @@
 import { describe, expect, test } from "bun:test";
+import { parseLegacyLandofile } from "@lando/sdk/landofile";
+import { Effect } from "effect";
 import { LandofileParseError } from "../../src/errors/index.ts";
 import {
   type LegacyNode,
@@ -11,7 +13,6 @@ import {
 import { expansionBudget, resolveLegacyLimits } from "../../src/landofile/legacy/limits.ts";
 import { parseLegacyTree } from "../../src/landofile/legacy/parse.ts";
 import { projectLegacyTree } from "../../src/landofile/legacy/project.ts";
-import { resolvePlainScalar } from "../../src/landofile/legacy/scalars.ts";
 
 const span: LegacySourceSpan = {
   start: { line: 3, column: 7, offset: 12 },
@@ -27,7 +28,7 @@ const scalar = (text: string, style: LegacyScalarStyle = "plain", tag?: string):
 });
 const mapping = (entries: ReadonlyArray<readonly [string, LegacyNode]>, tag?: string): LegacyNode => ({
   kind: "mapping",
-  entries: entries.map(([key, value]) => ({ key: scalar(key), value, span })),
+  entries: entries.map(([key, value]) => ({ key: scalar(key), projectedKey: key, value, span })),
   tag,
   anchor: undefined,
   span,
@@ -68,20 +69,30 @@ describe("legacy scalar projection", () => {
     ...["", "~", "null", "Null", "NULL"].map((text): readonly [string, null] => [text, null]),
     ...["true", "True", "TRUE"].map((text): readonly [string, boolean] => [text, true]),
     ...["false", "False", "FALSE"].map((text): readonly [string, boolean] => [text, false]),
-    ..."yes|no|on|off|y|n|YES|No|ON|Off|Y|N|007|-007|+007|1_000|0xG|0o8|0b2|Trueish|1:20|2020-01-01| 1|1\n"
+    ..."yes|no|on|off|y|n|YES|No|ON|Off|Y|N|1_000|1_0.5|0x_FF|0xG|0o8|0b2|Trueish|1:20|2020-01-01|2024-01-01T00:00:00Z|-.5|+.5|1e700|-1e700|+.NaN"
       .split("|")
       .map((text): readonly [string, string] => [text, text]),
     ["0", 0],
-    ["-0", -0],
+    ["-0", 0],
+    ["-00", -0],
+    ["-0.0", -0],
+    ["-0x0", -0],
+    ["007", 7],
+    ["08", 8],
+    ["-012", -12],
+    ["+007", 7],
     ["+12", 12],
     ["-12", -12],
     ["0x1F", 31],
+    ["-0x1F", -31],
     ["0o17", 15],
+    ["+0o17", 15],
     ["0b101", 5],
+    ["-0b01", -1],
     [".5", 0.5],
-    ["-.5", -0.5],
     ["1.", 1],
     ["1.25", 1.25],
+    ["8.10", 8.1],
     ["1e3", 1000],
     ["1E-3", 0.001],
     [".inf", Number.POSITIVE_INFINITY],
@@ -93,9 +104,29 @@ describe("legacy scalar projection", () => {
     [".nan", Number.NaN],
     [".NAN", Number.NaN],
   ];
-  test.each(cases)("types plain %j", (text, expected) => {
-    // Given / When / Then
-    expect(resolvePlainScalar(text)).toBe(expected);
+  test.each(cases)("projects plain %j using the Lando 3 scalar types (#3028)", (text, expected) => {
+    const { value } = Effect.runSync(
+      parseLegacyLandofile({ mode: "legacy", file: ".lando.yml", content: `value: ${text}\n` }),
+    );
+    if (typeof value !== "object" || value === null || !("value" in value))
+      throw new Error("Expected a mapping with a value");
+    expect(value.value).toBe(expected);
+  });
+  test("coerces implicit keys to property names without respelling quoted keys (#3028)", () => {
+    const { value } = Effect.runSync(
+      parseLegacyLandofile({
+        mode: "legacy",
+        file: ".lando.yml",
+        content: '007: x\n"007": y\nother: {TRUE: z, "TRUE": a, ~: b}\n',
+      }),
+    );
+    expect(value).toEqual({ "7": "x", "007": "y", other: { true: "z", TRUE: "a", null: "b" } });
+  });
+  test("rejects mapping keys that resolve to the same property (#3028)", () => {
+    const error = Effect.runSync(
+      Effect.flip(parseLegacyLandofile({ mode: "legacy", file: ".lando.yml", content: "007: x\n7: y\n" })),
+    );
+    expect(error).toMatchObject({ line: 2, column: 1 });
   });
   test.each(["single", "double", "literal", "folded"] as const)("preserves %s text", (style) => {
     // Given
@@ -207,8 +238,8 @@ describe("legacy merges and tags", () => {
     const root: LegacyNode = {
       kind: "mapping",
       entries: [
-        { key: scalar("<<", style), value: alias("a"), span },
-        { key: scalar("y"), value: scalar("2"), span },
+        { key: scalar("<<", style), projectedKey: "<<", value: alias("a"), span },
+        { key: scalar("y"), projectedKey: "y", value: scalar("2"), span },
       ],
       tag: undefined,
       anchor: undefined,

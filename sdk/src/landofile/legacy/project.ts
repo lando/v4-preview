@@ -89,7 +89,7 @@ export const projectLegacyTree = (input: {
         const merged = new Map<string, unknown>();
         const explicit = new Map<string, unknown>();
         for (const entry of node.entries) {
-          const key = entry.key.text;
+          const key = entry.projectedKey;
           const entryPath = [...path, key];
           if (entry.key.tag !== undefined && stack.length === 0) {
             tags.push({ tag: entry.key.tag, span: entry.key.span, path: entryPath });
