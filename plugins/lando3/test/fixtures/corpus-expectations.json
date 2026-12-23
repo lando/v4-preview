@@ -263,7 +263,7 @@
       "fixture": "lamp/examples/lamp-custom",
       "stage": "translate",
       "tag": "ConfigTranslateError",
-      "reason": "config.composer_version is not a supported value for the Lando 4 lamp recipe option composer. Allowed values: 2, 2.7.7, false."
+      "reason": "config.database is not a supported value for the Lando 4 lamp recipe option database. Allowed values: mariadb:11.4, mariadb:11.8, mariadb:10.11, mysql:8.0, mysql:8.4, mysql:9.7."
     },
     {
       "fixture": "lamp/examples/lamp-nginx",

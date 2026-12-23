@@ -67,6 +67,22 @@ const editorAuthoring = Schema.make<Schema.Codec<unknown>>(
 );
 
 test.each([
+  [[{ when: "{{ recipe.testing }}", config: { services: { edge: { image: "nginx" } } } }], true],
+  [[{ config: { services: { edge: { depends_on: ["db"] } } } }], true],
+  [[{ when: false }], false],
+  [[{ when: "sometimes", config: {} }], false],
+  [[{ config: { includes: ["file.yml"] } }], false],
+  [[{ config: { variants: [] } }], false],
+  [[{ config: { services: { edge: { imaginary: true } } } }], false],
+] as const)("editor and authoring agree on variants %j", (variants, accepted) => {
+  const input = { name: "demo", variants };
+  for (const schema of [editorAuthoring, LandofileAuthoringShape])
+    expect(Result.isSuccess(Schema.decodeUnknownResult(schema)(input, { onExcessProperty: "error" }))).toBe(
+      accepted,
+    );
+});
+
+test.each([
   [true, true],
   [false, true],
   ["TrUe", true],

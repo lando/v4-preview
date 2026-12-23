@@ -62,7 +62,8 @@ const resolveIncludes: (
       catch: (cause) =>
         validationErrorFromCause(file, landofile.value, cause, { provenance: landofile.provenance }),
     });
-    if (!hasResolvableIncludes(acquisition))
+    const includes = hasResolvableIncludes(acquisition);
+    if (!includes && !Object.hasOwn(landofile.value, "variants"))
       return {
         document: {
           value: landofile.value,
@@ -75,7 +76,7 @@ const resolveIncludes: (
         overlays: [asOverlay(landofile)],
       };
     const pins =
-      options.projectFiles === undefined
+      includes && options.projectFiles === undefined
         ? yield* loadIncludePins({
             pins: session.existingPins,
             lockfile: session.lockfilePath,
@@ -90,7 +91,7 @@ const resolveIncludes: (
       sourceRoot: options.appRoot,
       userOwned: false,
       cacheRoot:
-        options.projectFiles === undefined
+        includes && options.projectFiles === undefined
           ? yield* resolveCacheRoot(options.cacheRoot, options.ports)
           : options.appRoot,
       lockfilePath: session.lockfilePath,

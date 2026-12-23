@@ -1,4 +1,4 @@
-import { Effect } from "effect";
+import { Effect, Result } from "effect";
 import { type FlattenRecipeOptions, flattenRecipe } from "./manifest/flatten";
 import { parseRecipeYaml } from "./manifest/parser";
 import type { ResolvedRecipe } from "./source";
@@ -29,8 +29,13 @@ export const resolveRecipeSource = Effect.fn("RecipeSource.resolve")(function* (
         }),
   });
   for (const { value, origin, prefix } of resolution.files) {
-    if (origin.kind === "directory")
-      yield* resolveRecipeDeclarationPath(origin, value.src, [...prefix, "src"]);
+    if (origin.kind !== "directory") continue;
+    const path = yield* Effect.result(resolveRecipeDeclarationPath(origin, value.src, [...prefix, "src"]));
+    if (Result.isSuccess(path)) continue;
+    // Compiling reports this asset together with every other failure in the chain.
+    const { compileResolvedRecipe } = yield* Effect.promise(() => import("./compiled-source"));
+    yield* compileResolvedRecipe(resolution);
+    return yield* Effect.fail(path.failure);
   }
   return resolution;
 });

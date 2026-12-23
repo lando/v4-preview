@@ -358,6 +358,17 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     sources: ["core/src/recipes/builtin/drupal/source.ts", "core/container-helper/scaffold_drupal.go"],
   },
   {
+    feature: "drupal-testing-existing-sites",
+    guide: "docs/guides/recipes/drupal-testing.mdx",
+    sources: [
+      "core/container-helper/scaffold_drupal_composer.go",
+      "core/container-helper/scaffold_drupal_major.go",
+      "core/container-helper/scaffold_drupal_permissions.go",
+      "core/container-helper/scaffold_drupal_site.go",
+      "core/container-helper/scaffold_drupal_state.go",
+    ],
+  },
+  {
     feature: "ephemeral-event-steps",
     guide: "docs/guides/landofile/events.mdx",
     sources: ["engine/src/operations/event-ephemeral-step.ts"],
@@ -538,6 +549,15 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     feature: "landofile-template-render",
     guide: "docs/guides/landofile/template-engines.mdx",
     sources: ["landofile/src/template-render.ts"],
+  },
+  {
+    feature: "landofile-variants",
+    guide: "docs/guides/landofile/your-landofile.mdx",
+    sources: [
+      "landofile/src/variants.ts",
+      "sdk/src/landofile/variant-path.ts",
+      "engine/src/config-write/variant-target.ts",
+    ],
   },
   {
     feature: "library-app-handle",

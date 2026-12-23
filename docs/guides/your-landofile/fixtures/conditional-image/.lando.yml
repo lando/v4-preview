@@ -1,0 +1,10 @@
+name: conditional-image
+services:
+  web:
+    image: nginx:stable
+variants:
+  - when: "{{ boolean(default(env.TRY_NGINX, '0')) }}"
+    config:
+      services:
+        web:
+          image: nginx:mainline

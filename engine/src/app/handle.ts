@@ -34,6 +34,7 @@ import { provideRuntime, provideRuntimeStream } from "../runtime/observability.t
 import type { AppLifecycle } from "./lifecycle.ts";
 import type { AppOperations } from "./operations.ts";
 import { confirmRemoteSyncWithInteraction } from "./remote-confirmation.ts";
+import { makeRemoteSnapshot } from "./remote-snapshot.ts";
 
 export type AppHandleRuntimeServices =
   | EnvironmentValueResolver
@@ -55,6 +56,7 @@ export const makeAppHandle = (
   lifecycle: AppLifecycle,
 ): App => {
   const { plan, app: ref, root } = target;
+  const remotes = makeRemoteSnapshot(target);
   const provide = <A, E, R>(program: Effect.Effect<A, E, R>) => provideRuntime(program, runtime);
   const stageReplacement = Effect.fnUntraced(function* () {
     const current = yield* lifecycle.current;
@@ -170,22 +172,29 @@ export const makeAppHandle = (
       ),
     logs: (options?: LogsAppOptions) => provideRuntimeStream(ops.logsApp(options, target), runtime),
     pull: (options?: PullAppOptions) =>
-      ops.appPull(options, target, confirmRemoteSyncWithInteraction).pipe(provide),
+      remotes
+        .select((snapshot) => ops.appPull(options, snapshot, confirmRemoteSyncWithInteraction))
+        .pipe(provide),
     push: (options?: PushAppOptions) =>
-      ops.appPush(options, target, confirmRemoteSyncWithInteraction).pipe(provide),
+      remotes
+        .select((snapshot) => ops.appPush(options, snapshot, confirmRemoteSyncWithInteraction))
+        .pipe(provide),
     share: (options?: ShareAppOptions) => ops.appShare(options, target).pipe(provide),
     shareList: () => ops.appShareList({ cwd: root }, target).pipe(provide),
     shareStop: (options: ShareStopAppOptions) => ops.appShareStop({ cwd: root, ...options }).pipe(provide),
     remote: {
-      list: () => ops.appRemoteList({ cwd: root }).pipe(provide),
-      add: (options: AppRemoteMutationOptions) => ops.appRemoteAdd({ cwd: root, ...options }).pipe(provide),
+      list: () => remotes.read((snapshot) => ops.appRemoteList({}, snapshot)).pipe(provide),
+      add: (options: AppRemoteMutationOptions) =>
+        remotes.edit(ops.appRemoteAdd({ cwd: root, ...options })).pipe(provide),
       remove: (options: AppRemoteRemoveOptions) =>
-        ops.appRemoteRemove({ cwd: root, ...options }).pipe(provide),
-      test: (options?: AppRemoteTestOptions) => ops.appRemoteTest({ cwd: root, ...options }).pipe(provide),
-      setup: (options?: AppRemoteSetupOptions) => ops.appRemoteSetup({ cwd: root, ...options }).pipe(provide),
+        remotes.edit(ops.appRemoteRemove({ cwd: root, ...options })).pipe(provide),
+      test: (options?: AppRemoteTestOptions) =>
+        remotes.select((snapshot) => ops.appRemoteTest(options, snapshot)).pipe(provide),
+      setup: (options?: AppRemoteSetupOptions) =>
+        remotes.select((snapshot) => ops.appRemoteSetup(options, snapshot)).pipe(provide),
       env: {
         list: (options?: AppRemoteTestOptions) =>
-          ops.appRemoteEnvList({ cwd: root, ...options }).pipe(provide),
+          remotes.select((snapshot) => ops.appRemoteEnvList(options, snapshot)).pipe(provide),
       },
     },
     storage: {

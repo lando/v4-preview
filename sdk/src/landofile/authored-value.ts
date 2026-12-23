@@ -26,6 +26,7 @@ import { eligibleBindingPath, secretReferenceSite } from "./secret-binding-sites
 import { unsupportedSecretReference } from "./secret-reference-advice.ts";
 import { servicePortRefusal } from "./service-port-refusal.ts";
 import { authoredShellDialect } from "./shell-dialect.ts";
+import { landofilePolicyPath, variantConfigAt } from "./variant-path.ts";
 
 type ConfigPath = readonly (string | number)[];
 
@@ -126,10 +127,15 @@ const unsupported = (
 /** Classify authored text without evaluating it. */
 export const decideAuthoredValue = (
   value: string,
-  path: ConfigPath,
+  authored: ConfigPath,
   context: AuthoredValueContext,
 ): AuthoredValueDecision => {
+  const path = landofilePolicyPath(authored);
   if (!containsExpressionOpener(value) || inertLandofilePath(path)) return LITERAL;
+  const document =
+    path !== authored && typeof authored[1] === "number"
+      ? variantConfigAt(context.document, authored[1])
+      : context.document;
   if (keyValueEntryHasExpression(value, path, context.filePath))
     return refused(unsupported("key-expression", keyExpressionRefusal(path)));
   const text = keyValueEntryText(value, path);
@@ -200,7 +206,7 @@ export const decideAuthoredValue = (
   // Layered composition can change a service target after this source loads; a literal target
   // is known here, while a template target makes the shared refusal check dialect-ambiguous.
   const secretContext = lowered
-    ? loweredSecretRefusal(template, authoredShellDialect(path, context.document))
+    ? loweredSecretRefusal(template, authoredShellDialect(path, document))
     : undefined;
   if (unboundReferences && (!lowered || secretContext !== undefined))
     return refused(
@@ -213,7 +219,7 @@ export const decideAuthoredValue = (
           value,
           references,
           ...(secretContext === undefined ? {} : { context: secretContext }),
-          ...(context.document === undefined ? {} : { document: context.document }),
+          ...(document === undefined ? {} : { document }),
           ...(context.defaultServiceType === undefined
             ? {}
             : { defaultServiceType: context.defaultServiceType }),

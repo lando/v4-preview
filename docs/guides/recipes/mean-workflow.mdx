@@ -27,7 +27,7 @@ The starter writes `.lando.yml`, `package.json`, `server.js`, and `welcome.html`
 
 | Piece | What you get |
 | --- | --- |
-| `api` | `node:lts` (or `node:22` when you pass `--answer=node=22`), port `3000`, command `[":node-install-run", "start"]`, `MONGO_URL` pointed at `database` |
+| `api` | `node:lts` by default, or the version selected by the `node` answer; port `3000`, command `[":node-install-run", "start"]`, `MONGO_URL` pointed at `database` |
 | `database` | `type: mongodb` |
 | `cache` (optional) | `type: redis` plus `REDIS_URL` when you pass `--answer=redis=true` |
 | Tooling | `lando node` against `api`. The `api` service adds `lando npm` and `lando npx` |

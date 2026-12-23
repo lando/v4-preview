@@ -1,4 +1,5 @@
 import type { ExpressionNode, ExpressionTemplate } from "@lando/sdk/expressions";
+import { landofilePolicyPath } from "@lando/sdk/landofile";
 import type { ParsedPendingSite } from "@lando/sdk/schema";
 import { Predicate } from "effect";
 import type { EnvironmentRecorder } from "./environment-dependencies.ts";
@@ -10,6 +11,7 @@ export interface ResolveLandofileLoadExpressionsOptions {
   /** Decode the built-in whole-file renderer's literal key escapes during the value pass. */
   readonly wholeFileLando?: boolean;
   readonly pathPrefix?: readonly (string | number)[];
+  readonly document?: unknown;
   readonly recorder?: LoadFailureRecorder | undefined;
   /** Records static env members for every parsed expression site (deferred included). */
   readonly environmentRecorder?: EnvironmentRecorder | undefined;
@@ -19,18 +21,23 @@ export interface ResolveLandofileLoadExpressionsOptions {
   readonly pendingSites?: ParsedPendingSite[] | undefined;
 }
 
+export const acceptsImport = (path: readonly (string | number)[]): boolean => {
+  const site = landofilePolicyPath(path);
+  return (
+    (site.length === 4 || (site.length === 5 && typeof site[4] === "number")) &&
+    site[0] === "services" &&
+    site[2] === "security" &&
+    ["ca", "cas", "certificate-authority", "certificate-authorities"].includes(String(site[3]))
+  );
+};
+
 export const invalidImportRefPath = (
   value: unknown,
   path: readonly (string | number)[],
 ): readonly (string | number)[] | undefined => {
   if (!Predicate.isObjectOrArray(value)) return undefined;
   if ("_tag" in value && value._tag === "ImportRef") {
-    const accepted =
-      (path.length === 4 || (path.length === 5 && typeof path[4] === "number")) &&
-      path[0] === "services" &&
-      path[2] === "security" &&
-      ["ca", "cas", "certificate-authority", "certificate-authorities"].includes(String(path[3]));
-    return accepted ? undefined : path;
+    return acceptsImport(path) ? undefined : path;
   }
   for (const [key, entry] of Object.entries(value)) {
     const nested = invalidImportRefPath(entry, [...path, Array.isArray(value) ? Number(key) : key]);

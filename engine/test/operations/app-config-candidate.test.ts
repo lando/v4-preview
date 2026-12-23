@@ -12,6 +12,8 @@ import { Effect } from "effect";
 import { installEngineComposition } from "../../src/composition.ts";
 import { appConfigEdit, appConfigSet, appConfigUnset } from "../../src/operations/app-config-write.ts";
 import { withAppMutationLock } from "../../src/operations/app-mutation-lock.ts";
+import { appRemoteAdd, appRemoteRemove } from "../../src/operations/remote.ts";
+import { captureCommandWarnings } from "../../src/services/command-warnings.ts";
 import * as Events from "../../src/services/event-service.ts";
 import { loadLandofileLayers } from "../../src/services/landofile-live.ts";
 import { ownerOnlyFileAccess } from "../private-file-access.ts";
@@ -112,6 +114,201 @@ test("a config write nested in a held app lock reuses that lock", async () => {
   expect(set.changed).toBe(true);
   expect(await Bun.file(join(app, ".lando.yml")).text()).toBe(`${original}x-nested: written\n`);
 });
+
+const variant = (when: boolean) => `  - when: ${when}
+    config:
+      services:
+        edge:
+          image: nginx
+          environment:
+            MODE: variant
+`;
+
+const editMode = () =>
+  run(
+    captureCommandWarnings(
+      appConfigSet({ cwd: app, key: "services.edge.environment.MODE", value: "edited" }),
+    ).pipe(Effect.provide(Events.layerRuntime)),
+  );
+
+const unsetMode = () =>
+  run(
+    captureCommandWarnings(appConfigUnset({ cwd: app, key: "services.edge.environment.MODE" })).pipe(
+      Effect.provide(Events.layerRuntime),
+    ),
+  );
+
+test.each([true, false])("set then unset restores the sole variant's bytes with when: %s", async (when) => {
+  const file = join(app, ".lando.yml");
+  const text = `${original}variants:\n  - when: ${when}\n    config:\n      services:\n        edge:\n          image: alpine # keep\n`;
+  await writeFile(file, text);
+  await editMode();
+  const { value, warnings } = await unsetMode();
+  const selector = "variants[0].config.services.edge.environment.MODE";
+  expect(value).toMatchObject({ changed: true, key: selector });
+  expect(warnings).toMatchObject([{ code: "LANDO_CONFIG_VARIANT_TARGET", context: { selector } }]);
+  expect(await Bun.file(file).text()).toBe(text);
+});
+
+test.each([true, false])(
+  "unset warns about a settings-only variant with top-level key present: %s",
+  async (present) => {
+    const file = join(app, ".lando.yml");
+    const top = present ? "services:\n  edge:\n    image: alpine\n    environment:\n      MODE: old\n" : "";
+    const text = `${original}${top}variants:\n${variant(false).replace("          image: nginx\n", "")}`;
+    await writeFile(file, text);
+    const { value, warnings } = await unsetMode();
+    expect(value).toMatchObject({ changed: present, key: "services.edge.environment.MODE" });
+    expect(warnings).toMatchObject([
+      {
+        code: "LANDO_CONFIG_VARIANT_OVERRIDE",
+        context: { selector: "variants[0].config.services.edge.environment.MODE" },
+      },
+    ]);
+    if (!present) expect(await Bun.file(file).text()).toBe(text);
+  },
+);
+
+test.each([true, false])("set follows the sole variant service even with when: %s", async (when) => {
+  const file = join(app, ".lando.yml");
+  await writeFile(file, `${original}variants:\n${variant(when)}`);
+  const { value, warnings } = await editMode();
+  const selector = "variants[0].config.services.edge.environment.MODE";
+  expect(value.affectedPaths).toEqual([selector]);
+  expect(warnings).toMatchObject([{ code: "LANDO_CONFIG_VARIANT_TARGET", context: { selector } }]);
+  expect(Bun.YAML.parse(await Bun.file(file).text())).toEqual({
+    name: "original",
+    runtime: 4,
+    variants: [{ when, config: { services: { edge: { image: "nginx", environment: { MODE: "edited" } } } } }],
+  });
+});
+
+test.each([".lando.base.yml", ".lando.local.yml", "fragment.yml"])(
+  "a definition in %s keeps the canonical edit outside a variant",
+  async (owner) => {
+    const file = join(app, ".lando.yml");
+    const include = owner === "fragment.yml" ? "includes: [fragment.yml]\n" : "";
+    await writeFile(join(app, owner), "services:\n  edge:\n    image: alpine\n");
+    await writeFile(file, `${original}${include}variants:\n${variant(false)}`);
+    const { value, warnings } = await editMode();
+    expect(value.key).toBe("services.edge.environment.MODE");
+    expect(warnings).toMatchObject([
+      {
+        code: "LANDO_CONFIG_VARIANT_OVERRIDE",
+        context: { selector: "variants[0].config.services.edge.environment.MODE" },
+      },
+    ]);
+    expect(Bun.YAML.parse(await Bun.file(file).text())).toHaveProperty(value.key, "edited");
+  },
+);
+
+const settingsOnly = variant(false).replace("          image: nginx\n", "");
+test.each(["", "brokenKey: true\n"])(
+  "settings alone never capture an edit, including on an invalid app: %j",
+  async (extra) => {
+    await writeFile(join(app, ".lando.yml"), `${original}${extra}variants:\n${settingsOnly}`);
+    expect((await editMode()).value.key).toBe("services.edge.environment.MODE");
+  },
+);
+
+test("a build defines the service, but a second settings-only variant can shadow the edit", async () => {
+  await writeFile(
+    join(app, ".lando.yml"),
+    `${original}variants:\n${variant(false).replace("image: nginx", "build: .")}${settingsOnly}`,
+  );
+  const { value, warnings } = await editMode();
+  expect(value.key).toBe("variants[0].config.services.edge.environment.MODE");
+  expect(warnings).toMatchObject([
+    { code: "LANDO_CONFIG_VARIANT_TARGET" },
+    {
+      code: "LANDO_CONFIG_VARIANT_OVERRIDE",
+      context: { selector: "variants[1].config.services.edge.environment.MODE" },
+    },
+  ]);
+});
+
+test.each([
+  [
+    "services:\n        web: !override\n          image: nginx\n          environment:\n            MODE: variant",
+    true,
+  ],
+  ["services: !override\n        other:\n          image: nginx", true],
+  ["services:\n        web: !override\n          image: nginx", true],
+  ["services:\n        web: !reset", true],
+  ["services:\n        web:\n          image: nginx", false],
+] as const)("set detects a shadowing variant for %s", async (overlay, shadows) => {
+  const key = "services.web.environment.MODE";
+  await writeFile(
+    join(app, ".lando.yml"),
+    `${original}services:\n  web:\n    image: alpine\nvariants:\n  - config:\n      ${overlay}\n`,
+  );
+  const { warnings } = await run(
+    captureCommandWarnings(appConfigSet({ cwd: app, key, value: "edited" })).pipe(
+      Effect.provide(Events.layerRuntime),
+    ),
+  );
+  expect(warnings).toMatchObject(
+    shadows
+      ? [
+          {
+            code: "LANDO_CONFIG_VARIANT_OVERRIDE",
+            context: { path: key, selector: `variants[0].config.${key}` },
+          },
+        ]
+      : [],
+  );
+});
+
+test("set refuses multiple variant owners; indexed set and unset edit only that owner", async () => {
+  const file = join(app, ".lando.yml");
+  const text = `${original}variants:\n${variant(true)}${variant(false)}`;
+  await writeFile(file, text);
+  const first = "variants[0].config.services.edge.environment.MODE";
+  const second = "variants[1].config.services.edge.environment.MODE";
+  await expect(editMode()).rejects.toMatchObject({
+    _tag: "LandofileWriteValidationError",
+    issues: [
+      expect.objectContaining({ displayPath: first }),
+      expect.objectContaining({ displayPath: second }),
+    ],
+  });
+  await expect(unsetMode()).rejects.toMatchObject({
+    _tag: "LandofileWriteValidationError",
+    issues: [
+      expect.objectContaining({ displayPath: first }),
+      expect.objectContaining({ displayPath: second }),
+    ],
+  });
+  expect(await Bun.file(file).text()).toBe(text);
+  expect((await run(appConfigSet({ cwd: app, key: second, value: "explicit" }))).affectedPaths).toEqual([
+    second,
+  ]);
+  expect((await run(appConfigUnset({ cwd: app, key: first }))).changed).toBe(true);
+  const result = Bun.YAML.parse(await Bun.file(file).text());
+  expect(result).not.toHaveProperty(first);
+  expect(result).toHaveProperty(second, "explicit");
+});
+
+test.each(["", "    environment:\n      MODE: old\n"])(
+  "a root service keeps its edit with a shadow warning %j",
+  async (existing) => {
+    const file = join(app, ".lando.yml");
+    await writeFile(
+      file,
+      `${original}services:\n  edge:\n    image: alpine\n${existing}variants:\n${variant(false)}`,
+    );
+    const { warnings } = await editMode();
+    expect(warnings).toMatchObject([
+      {
+        code: "LANDO_CONFIG_VARIANT_OVERRIDE",
+        context: { selector: "variants[0].config.services.edge.environment.MODE" },
+      },
+    ]);
+    const result = Bun.YAML.parse(await Bun.file(file).text());
+    expect(result).toHaveProperty("services.edge.environment.MODE", "edited");
+    expect(result).toHaveProperty("variants[0].config.services.edge.environment.MODE", "variant");
+  },
+);
 
 test.each(["live", "dangling"] as const)(
   "set, unset, and edit refuse a %s symlinked .lando.yml without opening the editor",
@@ -326,6 +523,49 @@ const externalSaves = (file: string, contents: (check: number) => string | undef
       if (content !== undefined) await writeFile(file, content);
     });
 };
+
+test("remote add and remove preserve the original Landofile bytes and string settings", async () => {
+  const file = join(app, ".lando.yml");
+  const text = "# team notes\nname: demo\nruntime: 4\nservices:\n  web: # my server\n    type: nginx\n";
+  await writeFile(file, text);
+  const target = { cwd: app, name: "prod.us" };
+  const config = { source: "ssh", host: "example.com", port: "22", enabled: "true" };
+  await run(appRemoteAdd({ ...target, config }));
+  expect((await run(loadLandofileLayers(app, file))).document.remotes).toEqual({ "prod.us": config });
+  await run(appRemoteRemove(target));
+  expect(await Bun.file(file).text()).toBe(text);
+});
+
+test.each([".lando.dist.yml", "fragment.yml", ".lando.local.yml"])(
+  "remote edits identify the owner in %s without shadowing it",
+  async (owner) => {
+    const file = join(app, ".lando.yml");
+    const text = original + (owner === "fragment.yml" ? "includes: [fragment.yml]\n" : "");
+    await writeFile(file, text);
+    await writeFile(join(app, owner), "remotes:\n  prod:\n    source: ssh\n");
+    const target = { cwd: app, name: "prod" };
+    for (const operation of [
+      appRemoteAdd({ ...target, config: { source: "test" } }),
+      appRemoteRemove(target),
+    ]) {
+      await expect(run(operation)).rejects.toMatchObject({
+        _tag: "RemoteError",
+        remediation: expect.stringContaining(owner),
+      });
+    }
+    expect(await Bun.file(file).text()).toBe(text);
+  },
+);
+
+test("remote removal retries against an editor save rather than dropping the new sibling", async () => {
+  const file = join(app, ".lando.yml");
+  const before = `${original}remotes:\n  prod:\n    source: ssh\n`;
+  await writeFile(file, before);
+  const added = "  stage: # keep\n    source: test\n";
+  externalSaves(file, (check) => (check === 2 ? before + added : undefined));
+  await run(appRemoteRemove({ cwd: app, name: "prod" }));
+  expect(await Bun.file(file).text()).toBe(`${original}remotes:\n${added}`);
+});
 
 test("edit merges again with an external save observed during candidate validation", async () => {
   const file = join(app, ".lando.yml");

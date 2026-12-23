@@ -1,5 +1,6 @@
 import type { ConfigTranslateDiagnostic } from "@lando/sdk/schema";
 import { serviceCursor } from "./claims.ts";
+import { translateComposerVersion } from "./composer-version.ts";
 import { lowerXdebugObject } from "./lower-xdebug-object.ts";
 import {
   type LoweringPatch,
@@ -11,12 +12,13 @@ import {
   droppedServiceKey,
   generatedService,
   needsReviewServiceKey,
-  rewrittenServiceKey,
+  serviceDiagnostic,
 } from "./service-diagnostics.ts";
 
 export const lowerPhpOptions = (
   service: Record<string, unknown>,
   ctx: ServiceLoweringContext,
+  phpVersion?: string,
 ): LoweringPatch => {
   const cursor = serviceCursor(service, ctx);
   for (const key of ["via", "composer_version", "db_client"]) cursor.take([key]);
@@ -95,10 +97,26 @@ export const lowerPhpOptions = (
 
   if (Object.hasOwn(service, "webroot")) patch.webroot = cursor.mapTo(["webroot"]);
 
-  if (service.composer_version === false) {
+  const composer = Object.hasOwn(service, "composer_version")
+    ? translateComposerVersion(service.composer_version, ctx.serviceFacts.php?.composer, {
+        phpVersion,
+        key: `services.${ctx.serviceName}.composer.version`,
+      })
+    : undefined;
+  if (composer?.diagnostic !== undefined) {
+    diagnostics.push(
+      serviceDiagnostic(composer.diagnostic.kind, {
+        ctx,
+        relative: ["composer_version"],
+        message: composer.diagnostic.message,
+        remediation: composer.diagnostic.remediation,
+      }),
+    );
+  }
+  if (composer?.value === false) {
     patch.composer = false;
   } else {
-    const version = typeof service.composer_version === "string" ? service.composer_version : undefined;
+    const version = composer?.value;
     const packages = hasPlainObjectPrototype(service.composer)
       ? Object.fromEntries(
           Object.entries(service.composer).map(([name, constraint]) => [name, String(constraint)]),
@@ -109,16 +127,6 @@ export const lowerPhpOptions = (
         ...(version === undefined ? {} : { version }),
         ...(packages === undefined ? {} : { packages }),
       };
-    }
-    if (version !== undefined) {
-      diagnostics.push(
-        rewrittenServiceKey({
-          ctx,
-          relative: ["composer_version"],
-          message: "composer_version was renamed to composer.version.",
-          remediation: "Manage the Composer version under composer.version in the generated service.",
-        }),
-      );
     }
   }
 

@@ -7,6 +7,7 @@ import { ExecutionSite, getExecutionSite } from "../schema/execution-site.ts";
 import { LandofileShape } from "../schema/landofile.ts";
 import { ValidationIssuePath } from "../schema/validation-issue.ts";
 import { childAsts } from "./directive-paths.ts";
+import { landofilePolicyPath } from "./variant-path.ts";
 
 export const ExecutionSiteMatch = Schema.Struct({
   site: ExecutionSite.annotate({
@@ -44,7 +45,8 @@ const branches = (candidate: Candidate, index: number): ReadonlyArray<Candidate>
   }
 };
 
-export const executionSiteAt = (path: ReadonlyArray<string | number>): ExecutionSiteMatch | undefined => {
+export const executionSiteAt = (authored: ReadonlyArray<string | number>): ExecutionSiteMatch | undefined => {
+  const path = landofilePolicyPath(authored);
   let candidates = branches({ ast: LandofileShape.ast, match: undefined }, -1);
   for (const [index, key] of path.entries()) {
     candidates = candidates.flatMap((candidate) =>
@@ -93,7 +95,7 @@ const scalarKinds = (node: AST.AST): ReadonlyArray<ScalarKind> => {
 /** The scalar kinds the canonical Landofile accepts at `path`. */
 export const scalarKindsAt = (path: ReadonlyArray<string | number>): ReadonlySet<ScalarKind> =>
   new Set(
-    path
+    landofilePolicyPath(path)
       .reduce<ReadonlyArray<AST.AST>>(
         (candidates, key) => candidates.flatMap((candidate) => childAsts(candidate, key)),
         [LandofileShape.ast],
@@ -179,7 +181,11 @@ const SELF_ROUTE_FACTS: ReadonlySet<string> = new Set(PUBLIC_ROUTE_FACTS);
  * `supported` when it reads the direct `service.port` at a site that has one (an environment
  * value may mix it with route facts).
  */
-export const servicePortExpression = (template: ExpressionTemplate, path: ReadonlyArray<string | number>) => {
+export const servicePortExpression = (
+  template: ExpressionTemplate,
+  authored: ReadonlyArray<string | number>,
+) => {
+  const path = landofilePolicyPath(authored);
   const environment = isServiceEnvironmentValuePath(path);
   if (environment) {
     const self = expressionScopeMembers(template, "service");

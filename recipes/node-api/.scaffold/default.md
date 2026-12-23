@@ -30,7 +30,7 @@ lando init --recipe node-api --name=my-node-api --yes \
 
 | Option | Values | Default |
 | --- | --- | --- |
-| `node` | `lts`, `22` | `lts` |
+| `node` | `lts`, `22`, `24`, `26` | `lts` |
 | `framework` | `express`, `fastify`, `hono` | `express` |
 | `database` | `postgres`, `none` | `postgres` |
 

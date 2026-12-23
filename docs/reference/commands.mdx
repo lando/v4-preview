@@ -352,7 +352,7 @@ Flags:
 
 ## `lando app:pull`
 
-Pull remote datasets into the current app.
+Pull remote datasets into the current app. Omit the environment only for a sole choice or unique default.
 
 Aliases: `lando pull`
 
@@ -360,7 +360,7 @@ Arguments:
 
 | Argument | Description |
 | --- | --- |
-| `env` | Remote selector, optionally <remote>@<env>. |
+| `env` | Remote name or remote@environment, for example dev@test. With --remote, pass the environment. |
 
 Flags:
 
@@ -370,12 +370,12 @@ Flags:
 | `--no-interactive` | Disable interactive confirmation prompts. |
 | `--no-snapshot` | Skip the safety snapshot before applying pulled data. Has no effect on push. |
 | `--only` | Comma-separated dataset kinds. |
-| `--remote` | Remote name. |
+| `--remote` | With several remotes, name one here or in the selector. With --remote=dev, a bare argument names the environment. |
 | `--yes, -y` | Answer yes to confirmation prompts. |
 
 ## `lando app:push`
 
-Push local datasets to a remote.
+Push local datasets to an explicitly selected remote environment.
 
 Aliases: `lando push`
 
@@ -383,7 +383,7 @@ Arguments:
 
 | Argument | Description |
 | --- | --- |
-| `env` | Remote selector, optionally <remote>@<env>. |
+| `env` | Specify remote@environment, for example dev@test, or pass test with --remote=dev. Even --yes requires an environment. |
 
 Flags:
 
@@ -393,8 +393,8 @@ Flags:
 | `--no-interactive` | Disable interactive confirmation prompts. |
 | `--no-snapshot` | Skip the safety snapshot before applying pulled data. Has no effect on push. |
 | `--only` | Comma-separated dataset kinds. |
-| `--remote` | Remote name. |
-| `--yes, -y` | Answer yes to confirmation prompts. |
+| `--remote` | With several remotes, name one here or in the selector. With --remote=dev, a bare argument names the environment. |
+| `--yes, -y` | Confirm the push. You must still specify the environment. |
 
 ## `lando app:rebuild`
 
@@ -437,7 +437,7 @@ Flags:
 
 | Flag | Description |
 | --- | --- |
-| `--remote` | Remote name. |
+| `--remote` | Remote name. Required when several remotes are configured. |
 
 ## `lando app:remote:list`
 
@@ -484,7 +484,7 @@ Flags:
 | Flag | Description |
 | --- | --- |
 | `--force` | Force remote setup checks. |
-| `--remote` | Remote name. |
+| `--remote` | With several remotes, name one here or in the selector. With --remote=dev, a bare argument names the environment. |
 
 ## `lando app:remote:test`
 
@@ -501,7 +501,7 @@ Flags:
 
 | Flag | Description |
 | --- | --- |
-| `--remote` | Remote name. |
+| `--remote` | With several remotes, name one here or in the selector. With --remote=dev, a bare argument names the environment. |
 
 ## `lando app:restart`
 
