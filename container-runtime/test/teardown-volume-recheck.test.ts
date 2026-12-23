@@ -101,7 +101,9 @@ test("a volume with a different generation at the recheck is skipped and keeps i
   );
 
   expect(requests).toEqual(["GET"]);
-  expect(result.skipped).toEqual([{ appId, kind: "volume", resource: name, reason: "volume changed after enumeration" }]);
+  expect(result.skipped).toEqual([
+    { appId, kind: "volume", resource: name, reason: "volume changed after enumeration" },
+  ]);
   expect(result.retired.size).toBe(0);
   expect(settled).toEqual([]);
 });
@@ -112,7 +114,9 @@ test("a volume whose ownership no longer matches at the recheck is skipped and k
   );
 
   expect(requests).toEqual(["GET"]);
-  expect(result.skipped).toEqual([{ appId, kind: "volume", resource: name, reason: "volume changed after enumeration" }]);
+  expect(result.skipped).toEqual([
+    { appId, kind: "volume", resource: name, reason: "volume changed after enumeration" },
+  ]);
   expect(result.retired.size).toBe(0);
   expect(settled).toEqual([]);
 });
