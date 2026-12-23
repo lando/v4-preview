@@ -52,7 +52,7 @@ const indexNode = (
     case "mapping": {
       for (const entry of node.entries) {
         if (entry.key.text === MERGE_KEY) continue;
-        const entryPath = [...path, entry.key.text];
+        const entryPath = [...path, entry.projectedKey];
         index.spans.set(pathKey(entryPath), entry.span);
         indexNode(entry.value, entryPath, index);
       }

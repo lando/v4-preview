@@ -168,11 +168,11 @@ export class LegacyInlineParser {
         if (key.text === "" && key.style === "plain") s.fail("Expected a scalar flow mapping key.");
         s.flowSpace();
         if (s.char !== ":") s.fail("Expected ':' after flow mapping key.");
-        s.uniqueKey(keys, key);
+        const projectedKey = s.uniqueKey(keys, key);
         s.offset += 1;
         s.flowSpace();
         const value = this.read(depth + 1, true);
-        entries.push({ key, value, span: { start: key.span.start, end: value.span.end } });
+        entries.push({ key, projectedKey, value, span: { start: key.span.start, end: value.span.end } });
       } else {
         const value = this.read(depth + 1, true);
         if (
