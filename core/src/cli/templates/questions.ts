@@ -420,10 +420,13 @@ const resolvePrompts = Effect.fnUntraced(function* (
     } else if (!(acceptingInput && Object.hasOwn(input.explicit, address))) {
       value = yield* evaluateDefault(initial, address);
     }
-    const choices =
+    const listed =
       choicesFrom === undefined
         ? question.choices
         : yield* evaluateAt(choicesFrom, scopes, `Question ${address} choices`);
+    // A null list means the choices are unknown, so a select takes free text instead.
+    const freeText = question.type === "select" && listed === null;
+    const choices = freeText ? undefined : listed;
     if (usingMapping && !Schema.is(PromptAnswer)(value))
       return yield* invalidManifest(`Mapped answer ${address} must produce a scalar or a list of scalars.`);
     if (
@@ -431,7 +434,7 @@ const resolvePrompts = Effect.fnUntraced(function* (
       (choices !== undefined && !Schema.is(Schema.Array(PromptChoice))(choices))
     )
       return yield* Effect.fail(invalidManifest(`Invalid default or choices for ${address}.`));
-    const validation = suppliedTyped ? mappingValidation(declaration) : question.validate;
+    const validation = suppliedTyped && !freeText ? mappingValidation(declaration) : question.validate;
     if (
       suppliedTyped &&
       question.type === "path" &&
@@ -477,7 +480,7 @@ const resolvePrompts = Effect.fnUntraced(function* (
     const pending: PendingPrompt = {
       spec: {
         ...question,
-        type: question.type === "editor" && !useEditor ? "text" : question.type,
+        type: freeText || (question.type === "editor" && !useEditor) ? "text" : question.type,
         name: address,
         message: prefix === undefined ? message : `${message} (${address})`,
         ...(validation === undefined ? {} : { validate: validation }),

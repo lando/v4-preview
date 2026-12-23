@@ -1,6 +1,12 @@
 import { templateStepId } from "@lando/scaffold/template";
 import { escapeDiagnosticText } from "@lando/sdk/renderer";
-import type { CreateResult, PromptAnswer, TemplateDescription, TemplateProvenance } from "@lando/sdk/schema";
+import type {
+  CreateResult,
+  PromptAnswer,
+  TemplateDescription,
+  TemplateProvenance,
+  TemplateTarget,
+} from "@lando/sdk/schema";
 import {
   type UiKvItem,
   uiCallout,
@@ -17,6 +23,34 @@ import { uiDocumentResult } from "../ui-render";
 import { countFooter } from "./panel-counts";
 
 type TemplateRunResult = Exclude<CreateResult, TemplateDescription>;
+
+/** How a template can be used, in the words `lando templates` shows. */
+export const templateUse = (target: TemplateTarget): string => {
+  switch (target) {
+    case "new":
+      return "new project";
+    case "existing":
+      return "add to a project";
+    case "either":
+      return "either";
+    default:
+      return target satisfies never;
+  }
+};
+
+const useText = ({ target, template: { id }, source }: TemplateDescription): string => {
+  const create = `lando create ${source.kind === "bundled" ? id : "<template>"}`;
+  switch (target) {
+    case "new":
+      return `new project (${create} <folder>)`;
+    case "existing":
+      return `add to a project (${create} --add)`;
+    case "either":
+      return `new project (${create} <folder>) or add to a project (${create} --add)`;
+    default:
+      return target satisfies never;
+  }
+};
 
 const provenanceText = (source: TemplateProvenance): string => {
   switch (source.kind) {
@@ -36,10 +70,16 @@ const answerText = (value: PromptAnswer): string => (Array.isArray(value) ? valu
 const questionInput = (question: TemplateDescription["questions"][number]) =>
   question.flag ? `--${question.flag}` : `--answer ${question.address}=…`;
 
+const addToText = (addTo: string) => `${addTo}/<name>`;
+
+/** An expression default depends on the run; `--format=json` carries its source. */
+const defaultText = (value: PromptAnswer) =>
+  typeof value === "string" && value.includes("{{") ? "chosen when you run it" : answerText(value);
+
 const questionPrompt = (question: TemplateDescription["questions"][number]) =>
   question.default === undefined
     ? question.message
-    : `${question.message} (default: ${answerText(question.default)})`;
+    : `${question.message} (default: ${defaultText(question.default)})`;
 
 const compatibilityText = ({
   runningVersion,
@@ -70,6 +110,8 @@ export const renderTemplateDescription = (result: TemplateDescription) => {
       `${template.title} (${template.id} ${template.version})`,
       template.description,
       `Source: ${provenanceText(result.source)}`,
+      `Use: ${useText(result)}`,
+      ...(result.addTo === undefined ? [] : [`Adds to: ${addToText(result.addTo)}`]),
       ...(result.extends ? [`Extends ${result.extends.source} template: ${result.extends.id}`] : []),
       ...(requiresLando === undefined ? [] : [`Requires Lando: ${requiresLando}`]),
       ...(requiresPlugins.length === 0 ? [] : [`Requires plugins: ${requiresPlugins.join(", ")}`]),
@@ -87,6 +129,10 @@ export const renderTemplateDescription = (result: TemplateDescription) => {
       .join("\n");
   const kv: UiKvItem[] = [
     { label: "source", value: escapeDiagnosticText(provenanceText(result.source)) },
+    { label: "use", value: escapeDiagnosticText(useText(result)) },
+    ...(result.addTo === undefined
+      ? []
+      : [{ label: "adds to", value: escapeDiagnosticText(addToText(result.addTo)) }]),
     ...(result.extends
       ? [{ label: "extends", value: escapeDiagnosticText(`${result.extends.id} (${result.extends.source})`) }]
       : []),

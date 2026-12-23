@@ -52,8 +52,13 @@ export const TemplateQuestion = Schema.Struct({
 export type TemplateQuestion = typeof TemplateQuestion.Type;
 
 const TemplateCheck = Schema.Struct({
-  assert: text.annotate({ description: "Boolean expression over declared answers." }),
+  assert: text.annotate({
+    description: "Boolean expression over declared answers and values, the instance name, and the project.",
+  }),
   message: text.annotate({ description: "Literal explanation shown when the assertion is false." }),
+  remediation: Schema.optionalKey(
+    text.annotate({ description: "Literal instruction that tells the user how to satisfy the check." }),
+  ),
 });
 
 const mergeFields = {
@@ -121,6 +126,9 @@ const TemplateApplicationStepSource = Schema.Struct({
 
 const { authors, tags, deprecated } = RecipeSource.fields;
 
+export const TemplateTarget = Schema.Literals(["new", "existing", "either"]);
+export type TemplateTarget = typeof TemplateTarget.Type;
+
 /** Author input, not a compiled plan. Compilation validates references, ordering and merge assignment. */
 export const TemplateSource = Schema.Struct({
   id: patternString(KEBAB_CASE_ID_PATTERN, {
@@ -148,8 +156,14 @@ export const TemplateSource = Schema.Struct({
     }),
   ),
   target: Schema.optionalKey(
-    Schema.Literals(["new", "existing", "either"]).annotate({
+    TemplateTarget.annotate({
       description: "Supported project modes; defaults to new during compilation.",
+    }),
+  ),
+  addTo: Schema.optionalKey(
+    text.annotate({
+      description:
+        "Project-relative parent folder for an --add run without a destination. Lando creates <addTo>/<name>, where <name> is --name or else the template ID. A literal path or an expression over the project.",
     }),
   ),
   requires: Schema.optionalKey(

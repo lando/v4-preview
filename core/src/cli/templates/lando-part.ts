@@ -71,6 +71,8 @@ const renderTemplateFragment = (
       const properties = new Map<string, unknown>();
       for (const [key, entry] of Object.entries(value)) {
         const name = yield* resolveFragmentString(key, scopes);
+        // Like an output path segment, a key that renders to nothing drops its entry.
+        if (name === "" && key !== "") continue;
         if (typeof name !== "string" || properties.has(name))
           return yield* invalidManifest("Lando fragment keys must render to distinct strings.");
         properties.set(name, yield* renderTemplateFragment(entry, scopes));

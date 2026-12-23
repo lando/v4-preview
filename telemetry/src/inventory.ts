@@ -24,7 +24,15 @@ export const TEMPLATE_COMPLETION_SOURCES = [
 export const TEMPLATE_COMPLETION_STEP_KINDS = ["files", "lando"] as const;
 export const TEMPLATE_COMPLETION_OUTCOMES = ["success", "failure", "interrupted"] as const;
 // Privacy allowlist for packaged templates, reviewed separately from external catalogs.
-export const BUNDLED_TELEMETRY_TEMPLATE_IDS = ["drupal-module", "hugo", "mean", "plugin", "rails"] as const;
+export const BUNDLED_TELEMETRY_TEMPLATE_IDS = [
+  "drupal-module",
+  "hugo",
+  "mailpit",
+  "mean",
+  "plugin",
+  "rails",
+  "redis",
+] as const;
 
 /** A single allowed field on a telemetry event. */
 export interface TelemetryFieldSpec {

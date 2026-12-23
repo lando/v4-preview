@@ -3,6 +3,7 @@ title: Drupal module
 description: Create a Drupal module with a single .info.yml file.
 version: 0.1.0
 target: either
+addTo: '{{ fs.isDir("docroot") ? "docroot" : "web" }}/modules/custom'
 questions:
   - name: project
     type: text

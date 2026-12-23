@@ -11,7 +11,7 @@ tags: [docs, cli, template, git]
 `lando create` writes files from a bundled template, a local directory or a [Git template](#preview-a-git-template) into a new or empty directory. With `--add`, it [applies a template to a project you already have](#add-a-template-to-an-existing-project). You can preview any of them without approval. Writing files from Git requires approval: you can approve one run, apply an exact previewed plan, or save trust for a source revision and reuse it for new projects.
 
 Run `lando create` without a template in a terminal to choose a bundled or reviewed Git template; Lando then asks for a new or empty folder. Run `lando create --add` to choose from the templates that support existing projects; Lando then asks which folder in your project to use. If you choose a reviewed Git template that you haven't already trusted, Lando prints a bounded summary of the planned files and asks you to choose **Cancel** (the default), **Approve once**, or **Approve and trust this revision** (the last isn't offered with `--add`).
-In a script, run `lando templates` to list available template IDs and pass one to `lando create`.
+In a script, run `lando templates` to list available template IDs and pass one to `lando create`. The `USE` column says whether a bundled template starts a new project, adds to one you have, or does either. It shows `-` for a template from the reviewed index; run `lando templates:describe index:<name>` to find out.
 A plain ID such as `hugo` is a template bundled with Lando. An ID that starts with `index:`, such as `index:static-site`, is a reviewed Git template from Lando's index. If you mistype an ID, the error suggests a close match when there is one. Support for templates contributed by installed plugins is deferred.
 To use another index, set `sources.indexUrl` in global user configuration or pass `--index-url`, which takes precedence. Both accept credential-free HTTPS URLs.
 For example, `lando create index:static-site my-site --dry-run` previews its files. Add `--yes` in a separate invocation for one-time approval, `--trust` to save trust for the exact source revision, or pass the digest from `--dry-run` to `--approve` to apply that exact plan.
@@ -19,7 +19,8 @@ Approve once writes the files without saving approval. Approve and trust this re
 Saved trust covers new files-only projects at any destination with any answers for that exact source revision, including its runnable manifest and raw admitted source files. It does not cover another revision, another source kind or subdirectory, changed source files, or a run with `--add`.
 The index pins the source commit and runnable manifest. When Lando can't reach the index, it uses the last copy it downloaded. If there isn't one, `lando templates` and the terminal picker still offer the bundled templates and warn you why the reviewed ones are missing, for example a proxy or certificate problem. If you passed `--index-url` and Lando has no copy of that index, the command fails instead.
 For example, [create a Hugo site](../../../templates/hugo/README.mdx),
-[create a Drupal module](../../../templates/drupal-module/README.mdx)
+[create a Drupal module](../../../templates/drupal-module/README.mdx),
+add [Redis](../../../templates/redis/README.mdx) or [Mailpit](../../../templates/mailpit/README.mdx) to an app you have,
 or [start a Lando plugin](../../../templates/plugin/README.mdx) with its own tests and compiler.
 
 Lando reports whether it acquired a bundled, local, or Git template, including Git templates from the reviewed index. The acquisition events identify the source kind and time, and the final event records the outcome.
@@ -291,9 +292,9 @@ Open `my-site/README.md` and check for `Run the browser tests.` If the destinati
 
 ## Add a template to an existing project
 
-Pass `--add` to apply a template to a project you already have. Lando creates the template's new files and makes the changes the template declares to existing ones. It never overwrites a file.
+Pass `--add` to apply a template to a project you already have. For example, `lando create redis --add` [gives your app a Redis service](../../../templates/redis/README.mdx). Lando creates the template's new files and makes the changes the template declares to existing ones. It never overwrites a file.
 
-This example gives a small Node project a check script and a `lando check` task. The project lives in `shop/`. Its Landofile is `shop/.lando.yml`:
+You can also write your own. This example gives a small Node project a check script and a `lando check` task. The project lives in `shop/`. Its Landofile is `shop/.lando.yml`:
 
 ```yaml fixture="add-to-project/shop/.lando.yml"
 # The shop front end
@@ -386,21 +387,61 @@ includes:
 
 Set `target` in `template.yml`:
 
-| `target` | `lando create <template>` | `lando create <template> --add` |
-| --- | --- | --- |
-| `new` (the default) | Creates a project | Refused |
-| `existing` | Refused | Changes your project |
-| `either` | Creates a project | Changes your project |
+| `target` | `lando create <template>` | `lando create <template> --add` | Bundled templates |
+| --- | --- | --- | --- |
+| `new` (the default) | Creates a project | Refused | `hugo`, `mean`, `plugin`, `rails` |
+| `existing` | Refused | Changes your project | `mailpit`, `redis` |
+| `either` | Creates a project | Changes your project | `drupal-module` |
 
-A refused run fails with `TemplateTargetError`, and its remediation tells you to add or drop `--add`. Of the bundled templates, only `drupal-module` accepts `--add`. See [Create a Drupal module](../../../templates/drupal-module/README.mdx#add-a-module-to-a-drupal-project).
+A refused run fails with `TemplateTargetError`. Without `--add`, the error gives you the command to run, such as `lando create redis --add`.
 
 ### Choose the project and the folder
 
 The project is the one that contains your current directory. Lando looks for the nearest parent folder with a Landofile, the same way `lando start` finds your app. If it finds none, the current directory is the project.
 
-The optional destination is a folder inside that project, relative to where you run the command. It may already contain files. The template's files and merge paths land under it, while the fragment always goes in `.lando/` at the project root. Leave the destination off to use the project root. Lando refuses a destination outside the project, or one that belongs to another Lando app nested inside it.
+The optional destination is a folder inside that project, relative to where you run the command. It may already contain files. The template's files and merge paths land under it, while the fragment always goes in `.lando/` at the project root. Leave the destination off to use the project root, or the folder the template [suggests with `addTo`](#suggest-a-folder-for-the-files). Lando refuses a destination outside the project, or one that belongs to another Lando app nested inside it.
 
-`--name` names this use of the template, and templates read it as `{{ instance }}`. Without it, Lando uses the template's `id` at the project root, or the folder's name when you pass a destination. The name also names the fragment file, so to add the same template twice, give each use its own `--name`. A template whose file paths use `{{ instance }}` then writes separate files each time. It doesn't rename your app.
+`--name` names this use of the template, and templates read it as `{{ instance }}`. Without it, Lando uses the template's `id` at the project root, or the folder's name when the files go into a folder. The name also names the fragment file, so to add the same template twice, give each use its own `--name`. A template whose file paths use `{{ instance }}` then writes separate files each time. It doesn't rename your app.
+
+### Suggest a folder for the files
+
+When a template's files belong in one part of a project, name the parent folder with `addTo` in `template.yml`:
+
+```yaml nolint
+target: either
+addTo: web/modules/custom
+```
+
+`lando create <template> --add --name site_news` then writes to `web/modules/custom/site_news` in the project, whichever folder you run it from. The last part is `--name`, or the template's `id` without it. In a terminal, a run with neither a destination nor `--name` asks for the folder and offers that one. A destination on the command line always wins, and `.` still means the current directory.
+
+`addTo` is a path inside the project, without `..`. It may be an expression that reads the project, such as `'{{ fs.isDir("docroot") ? "docroot" : "web" }}/modules/custom'`, but not one that reads answers. A template with `target: new` can't set it, and neither can a Git or index template.
+
+### Add a service to a project
+
+A template that adds a service usually needs to know which services the project has. `project.landofile.services` lists them, starting with the ones in your own Landofile. This template offers them in a question and refuses a name that is already taken:
+
+```yaml nolint
+values:
+  services: '{{ landofileReadable() ? keys(default(project.landofile.services, {})) : [] }}'
+questions:
+  - name: service
+    type: select
+    message: Which service needs the queue?
+    choicesFrom: '{{ length(values.services) > 0 ? values.services : null }}'
+    default: '{{ length(values.services) > 0 ? values.services[0] : "" }}'
+checks:
+  - assert: '{{ !contains(values.services, instance) }}'
+    message: This project already has a service with that name.
+    remediation: Pass --name to name the new service.
+```
+
+`landofileReadable()` is false when the project uses a `.lando.ts` file, a `template:` directive or a Git include, because Lando doesn't run or download configuration to add a template. Test it first: reading `project.landofile` from such a project stops the run.
+
+When `choicesFrom` produces `null`, a `select` question takes any text instead of offering a list.
+
+In a fragment, a key that renders to an empty string drops its whole entry. With the question above, `'{{ answers.service }}':` under `services` adds nothing when the answer is empty.
+
+For a complete example, see the bundled `redis` template in [`templates/redis`](../../../templates/redis).
 
 ### Know what Lando changes
 
@@ -604,7 +645,7 @@ yield* Effect.promise(async () => {
   </Scenario>
 </Guide>
 
-Each check must return true or false. Use declared answers and pure expression helpers, not answers skipped by a question’s `when` condition. Lando reports the first false check’s message as written.
+Each check must return true or false. Use declared answers and `values`, `instance`, the project and pure expression helpers, not answers skipped by a question’s `when` condition. Lando reports the first false check’s message as written, followed by its `remediation` when you set one.
 
 `lando templates:describe` lists the checks without running them. A normal `lando create` runs the checks before writing, even with `--yes`. Git templates and templates that use `extends` don’t support checks. A bundled template that declares checks cannot be applied as a nested `template` step until nested requirements are supported.
 

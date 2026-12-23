@@ -255,10 +255,12 @@ export const resolveDestination = Effect.fnUntraced(function* (
 export const resolveAddDestination = Effect.fnUntraced(function* (input: {
   readonly cwd: string;
   readonly supplied: string | undefined;
-  readonly picking: boolean;
+  /** The folder a run without a destination uses. Defaults to the project root. */
+  readonly suggested: string | undefined;
+  readonly asking: boolean;
   readonly projectTarget: DestinationTarget;
 }) {
-  const { cwd, supplied, picking, projectTarget } = input;
+  const { cwd, supplied, suggested, asking, projectTarget } = input;
   const projectRoot = projectTarget.root;
 
   const validate = Effect.fnUntraced(function* (raw: string) {
@@ -307,12 +309,13 @@ export const resolveAddDestination = Effect.fnUntraced(function* (input: {
     return { ok: true as const, target };
   });
 
-  if (supplied !== undefined) {
-    const checked = yield* validate(supplied);
+  const folder = supplied ?? (asking ? undefined : suggested);
+  if (folder !== undefined) {
+    const checked = yield* validate(folder);
     if (checked.ok) return checked.target;
     return yield* Effect.fail(checked.error);
   }
-  if (!picking) return projectTarget;
+  if (!asking) return projectTarget;
 
   const interaction = yield* InteractionService;
   let message = "Where in this project should Lando add the files?";
@@ -321,7 +324,7 @@ export const resolveAddDestination = Effect.fnUntraced(function* (input: {
       name: "destination",
       type: "text",
       message,
-      default: projectRoot,
+      default: suggested === undefined ? projectRoot : relative(cwd, suggested),
       validate: { pattern: "\\S", message: "Enter a destination directory." },
     });
     if (typeof answer !== "string" || !answer.trim())

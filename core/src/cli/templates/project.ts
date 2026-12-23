@@ -16,13 +16,16 @@ import { sensitiveLandofileOccurrences } from "@lando/landofile/authored-literal
 import { landofileLayerPaths } from "@lando/landofile/layers";
 import { makeLandofileLoadHelperOverrides } from "@lando/landofile/load-expression-decoders";
 import { DEFAULT_LANDOFILE_LOAD_POLICY, LandofileFileSession } from "@lando/landofile/load-expression-file";
-import { composeProjectLandofile } from "@lando/landofile/root-compile";
+import { normalizeEnvironmentSites } from "@lando/landofile/normalize-environment-sites";
+import type { SourceDocument } from "@lando/landofile/provenance";
+import { composeProjectLandofileDocument } from "@lando/landofile/root-compile";
 import { landofileSourceDigest } from "@lando/landofile/source-file";
 import { isPathWithin } from "@lando/paths";
 import { TemplateProjectReadError, type TemplateScopes } from "@lando/scaffold/template";
 import { isErrnoCode } from "@lando/sdk/errors";
+import { isPlainRecord } from "@lando/sdk/landofile";
 import { createRedactor } from "@lando/sdk/secrets";
-import { Effect, Exit } from "effect";
+import { Effect, Exit, Result } from "effect";
 import { type TemplateDirectoryIdentity, conflict, sameDestination } from "./files";
 
 const { maxFileBytes, maxFilesPerExpression: maxFiles } = DEFAULT_LANDOFILE_LOAD_POLICY;
@@ -285,6 +288,22 @@ function destinationReader(
   return { inspect, observe, glob, useRoot };
 }
 
+/** List the services the root Landofile layers declare before the ones only an include adds. */
+function rootServicesFirst(value: unknown, documents: readonly SourceDocument[]): unknown {
+  if (!isPlainRecord(value) || !isPlainRecord(value.services)) return value;
+  const { services } = value;
+  const declared = documents.flatMap(({ include, document }) =>
+    include === undefined && isPlainRecord(document) && isPlainRecord(document.services)
+      ? Object.keys(document.services)
+      : [],
+  );
+  const names = new Set([
+    ...declared.filter((name) => Object.hasOwn(services, name)),
+    ...Object.keys(services),
+  ]);
+  return { ...value, services: Object.fromEntries([...names].map((name) => [name, services[name]])) };
+}
+
 function projectLandofile(root: string, reader: ReturnType<typeof destinationReader>): unknown {
   const readYaml = (path: string) => {
     const file = reader.observe(path);
@@ -308,13 +327,23 @@ function projectLandofile(root: string, reader: ReturnType<typeof destinationRea
   });
   if (layers.length === 0) return undefined;
   const result = Effect.runSyncExit(
-    composeProjectLandofile(root, layers, (sourceRoot, source) =>
+    composeProjectLandofileDocument(root, layers, (sourceRoot, source) =>
       readYaml(relative(root, resolve(sourceRoot, relativePath(source))).replaceAll("\\", "/")),
     ),
   );
   if (Exit.isFailure(result)) throw projectError("Could not read the declarative project Landofile.");
-  const values = Array.from(sensitiveLandofileOccurrences(result.value), ({ value }) => value);
-  return createRedactor("secrets", { values }).redactValue(result.value);
+  const { value: composed, provenance } = result.value;
+  // A single layer keeps KEY=value lists as authored; expressions always read a mapping.
+  const normalized = Result.try({
+    try: () => normalizeEnvironmentSites({ value: composed, origins: provenance.origins }).value,
+    catch: () => projectError("Could not read the declarative project Landofile."),
+  });
+  const value = rootServicesFirst(
+    Result.getOrThrowWith(normalized, (error) => error),
+    provenance.documents,
+  );
+  const values = Array.from(sensitiveLandofileOccurrences(value), ({ value }) => value);
+  return createRedactor("secrets", { values }).redactValue(value);
 }
 
 const singlePath = (args: readonly unknown[]) => {
@@ -365,20 +394,35 @@ export const templateProjectContext = Effect.fnUntraced(function* (
     reader.observe,
   );
   const { load, text } = makeLandofileLoadHelperOverrides(fileSession);
-  let landofile: { readonly value: unknown } | undefined;
+  let landofile: Result.Result<unknown, TemplateProjectReadError> | undefined;
+  const readLandofile = () =>
+    reader.useRoot(() => {
+      landofile ??= Result.try({
+        try: () => projectLandofile(root, reader),
+        catch: (cause) => {
+          if (cause instanceof TemplateProjectReadError) return cause;
+          throw cause;
+        },
+      });
+      return landofile;
+    });
   const context: Pick<TemplateScopes, "project" | "projectHelpers"> = {
     project:
       identity !== undefined
         ? {
             get landofile() {
-              return reader.useRoot(() => {
-                landofile ??= { value: projectLandofile(root, reader) };
-                return landofile.value;
-              });
+              const read = readLandofile();
+              return read === undefined ? undefined : Result.getOrThrowWith(read, (error) => error);
             },
           }
         : {},
     projectHelpers: {
+      // A member of `project` would fail too: reading the scope reads its Landofile.
+      landofileReadable: (args) => {
+        if (args.length > 0) throw projectError("landofileReadable takes no arguments.");
+        const read = readLandofile();
+        return read === undefined || Result.isSuccess(read);
+      },
       "fs.exists": (args) => reader.inspect(singlePath(args)) !== undefined,
       "fs.isFile": (args) => reader.inspect(singlePath(args))?.stat.isFile() ?? false,
       "fs.isDir": (args) => reader.inspect(singlePath(args))?.stat.isDirectory() ?? false,

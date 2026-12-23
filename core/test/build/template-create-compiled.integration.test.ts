@@ -1665,7 +1665,11 @@ describe.skipIf(suppliedBinary === undefined)("Hugo template in the compiled CLI
       "layouts/list.html",
       "layouts/single.html",
     ] as const;
-    expect((await run(site.root, "templates")).templates).toContainEqual({ id: "hugo", title: "Hugo site" });
+    expect((await run(site.root, "templates")).templates).toContainEqual({
+      id: "hugo",
+      title: "Hugo site",
+      target: "new",
+    });
     const args = ["create", "hugo", "my-site", "--yes"];
     const preview = await run(site.root, ...args, "--dry-run");
     expect(preview).toMatchObject({

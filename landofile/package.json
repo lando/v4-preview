@@ -51,6 +51,7 @@
     "./load-expression": "./src/load-expression.ts",
     "./load-expression-decoders": "./src/load-expression-decoders.ts",
     "./load-expression-file": "./src/load-expression-file.ts",
+    "./normalize-environment-sites": "./src/normalize-environment-sites.ts",
     "./parser": "./src/parser.ts",
     "./ports": "./src/ports.ts",
     "./recipe-expressions": "./src/recipe-expressions.ts",

@@ -45,6 +45,10 @@ const compileGitManifest = Effect.fnUntraced(function* (bytes: Uint8Array) {
       : manifestError(formatValidationIssueLine(first), parsed.failure.issues);
   }
   const { id, title, description, version, target, questions = [], steps = [], ...other } = parsed.success;
+  if (other.addTo !== undefined)
+    return yield* manifestError("addTo is available only in bundled and local templates.", [
+      { path: ["addTo"], message: "addTo is available only in bundled and local templates." },
+    ]);
   if (Object.keys(other).length !== 0 || !Schema.is(label)(title))
     return yield* manifestError("Expected identity fields and an optional target.");
   if (

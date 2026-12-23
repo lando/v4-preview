@@ -1,0 +1,30 @@
+id: mailpit
+title: Mailpit
+description: Add a Mailpit inbox that catches the mail your app sends.
+version: 0.1.0
+tags: [mailpit, mail, smtp]
+target: existing
+values:
+  services: '{{ landofileReadable() ? keys(default(project.landofile.services, {})) : [] }}'
+  # Every inbox takes mail from every PHP service unless it says otherwise, so only the first one does.
+  first: '{{ !landofileReadable() || !contains(json(default(project.landofile.services, {})), "\"type\":\"mailpit") }}'
+checks:
+  - assert: '{{ !contains(values.services, instance) }}'
+    message: This project already has a service with the name the new inbox would get.
+    remediation: Pass --name to name the new service, for example --name inbox.
+lando:
+  fragment:
+    services:
+      '{{ instance }}':
+        type: mailpit
+        '{{ values.first ? "" : "mailFrom" }}': false
+steps:
+  - lando: true
+  - message: PHP services send their mail to this inbox without any setup.
+    when: '{{ values.first }}'
+  - message: PHP services keep sending their mail to the inbox this project already has.
+    when: '{{ !values.first }}'
+  - message: 'For any other service, use SMTP host {{ instance }} and port 1025, with no username, password or encryption.'
+  - message: After lando start, open the inbox at the URL lando info shows.
+  - message: 'Lando could not read all of this project''s services. If one is already named {{ instance }}, remove .lando/{{ instance }}.yml and run this again with another --name.'
+    when: '{{ !landofileReadable() }}'
