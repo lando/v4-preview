@@ -754,6 +754,11 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     sources: ["core/src/recipes/init-pipeline/encoding.ts", "sdk/src/recipes/select-variants.ts"],
   },
   {
+    feature: "recipe-web-defaults",
+    guide: "docs/guides/recipes/statamic-workflow.mdx",
+    sources: ["core/src/recipes/builtin/source-web.ts"],
+  },
+  {
     feature: "router-dynamic-file-escaping",
     guide: "docs/guides/proxy/route-shorthand.mdx",
     sources: ["plugins/proxy-traefik/src/dynamic-yaml.ts"],

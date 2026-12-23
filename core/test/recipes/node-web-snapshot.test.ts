@@ -13,7 +13,7 @@ test.each([
     type: "node:lts",
     port,
     environment: env,
-    routes: [{ hostname: "{{ app.name }}.{{ proxy.defaultDomain }}", scheme: "both" }],
+    routes: [{ hostname: "{{ app.name }}.{{ proxy.defaultDomain }}" }],
   });
   expect(withoutDatabase.document.services?.[ServiceName.make("web")]?.depends_on).toBeUndefined();
   expect(withoutDatabase.document.services?.[ServiceName.make("database")]).toBeUndefined();

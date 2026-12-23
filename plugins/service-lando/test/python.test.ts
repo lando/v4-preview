@@ -23,7 +23,8 @@ const APP_ROOT = "/srv/apps/myapp";
 test.each([
   ["flask", "FLASK_RUN_HOST"],
   ["fastapi", "UVICORN_HOST"],
-])("%s listener host defaults remain overridable", async (framework, host) => {
+  ["django", "FORWARDED_ALLOW_IPS"],
+])("%s environment default %s remains overridable", async (framework, host) => {
   // Given / When
   const plan = await composePythonPlan(python312ServiceType, {
     type: "python:3.12",
@@ -126,6 +127,7 @@ describe("python:3.12 ServiceType", () => {
       LANDO_SERVICE_TYPE: "python:3.12",
       PYTHONUNBUFFERED: "1",
       PYTHONDONTWRITEBYTECODE: "1",
+      FORWARDED_ALLOW_IPS: "*",
     });
 
     expect(plan.extensions["lando-service-python"]).toEqual({

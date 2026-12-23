@@ -11,7 +11,6 @@ services:
       - database
     routes:
       - hostname: "{{ app.name }}.{{ proxy.defaultDomain }}"
-        scheme: both
   database:
     type: mariadb:11.4
   node:
