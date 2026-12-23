@@ -14,7 +14,6 @@ import type { SourceKey, SourceStoreOptions } from "./types.ts";
 
 export type { GcOptions, SourceGcReport } from "./gc-schema.ts";
 export { LockKey, LockKeysResult, SourceGcReportSchema } from "./gc-schema.ts";
-export { sourceRecords } from "./records.ts";
 
 export const gc = Effect.fn("SourceStore.gc")(function* (
   options: SourceStoreOptions,

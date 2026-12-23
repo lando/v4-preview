@@ -31,6 +31,7 @@ import {
 } from "../../src/planner/local-ca-trust.ts";
 import { layer as eventLayer } from "../../src/services/event-service.ts";
 import { makeTestStateStore } from "../../src/testing/state-store.ts";
+import { ownerOnlyFileAccess } from "../private-file-access.ts";
 import {
   DAY_MS,
   SERVICE_NAMES,
@@ -61,6 +62,7 @@ test("certificate cleanup surfaces failure to publish its removal warning as a c
 
     const exit = await Effect.runPromiseExit(
       retireAppRecords("owner", { kind: "app", roots: [] }).pipe(
+        Effect.provideService(PrivateFileAccessService, ownerOnlyFileAccess),
         Effect.updateService(EventService, (events) => ({
           ...events,
           publish: (event) =>

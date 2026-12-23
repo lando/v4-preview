@@ -64,7 +64,6 @@ test("global destroy keeps its caches and history while its folder exists", () =
       "log",
       "managedFiles",
       "runDirectory",
-      "include",
     ]);
   }));
 

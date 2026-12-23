@@ -1,13 +1,15 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { makeLandoPaths, privateMountsContainerDir, privateMountsOwnerDir } from "@lando/paths";
+import { sha256Hex } from "@lando/sdk/digest";
 import { ProviderId, ServiceName } from "@lando/sdk/schema";
 import { EventService, type LandoPaths, PathsService, StateStore } from "@lando/sdk/services";
+import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import * as DiskStateStore from "@lando/state-store/service";
-import { Effect } from "effect";
+import { Effect, Fiber, Layer } from "effect";
 import { appCommandCachePath, appToolingCompilationCachePath } from "../../src/cache/paths.ts";
 import { retireAppRecords } from "../../src/lifecycle/app-records.ts";
 import {
@@ -16,8 +18,12 @@ import {
   recordCredentialConvergence,
 } from "../../src/lifecycle/credential-convergence-failures.ts";
 import { serviceCertificatePaths } from "../../src/lifecycle/service-certificate-paths.ts";
-import { layer as eventLayer } from "../../src/services/event-service.ts";
+import { layer as eventServiceLayer } from "../../src/services/event-service.ts";
 import { layer as fileSystemLayer } from "../../src/services/file-system.ts";
+import { withDetachedWorkerLock } from "../../src/subsystems/detached-worker/claim.ts";
+import { ownerOnlyFileAccess } from "../private-file-access.ts";
+
+const eventLayer = Layer.merge(eventServiceLayer, PrivateFileAccessService.layer);
 
 const makeFixture = async () => {
   const root = await mkdtemp(join(tmpdir(), "lando-app-records-"));
@@ -169,16 +175,11 @@ describe("retireAppRecords", () => {
     "shell history": (paths) => Bun.write(join(paths.roots.userDataRoot, "shell"), "not a directory"),
     "managed-file journals": (paths) =>
       Bun.write(join(paths.roots.userDataRoot, "managed-files"), "not a directory"),
-    "the include record": (paths) => Bun.write(join(paths.roots.userCacheRoot, "sources"), "not a directory"),
     certificates: (paths) => Bun.write(join(paths.certsDir, "services"), "not a directory"),
     "private copies": (paths) =>
       Bun.write(join(paths.roots.userDataRoot, "private-mounts"), "not a directory"),
     "credential failures": (paths) =>
       Bun.write(join(paths.roots.userDataRoot, "credential-convergence-failures"), "not a directory"),
-    "the compiled tooling cache": async (paths, _owner, root) => {
-      const directory = dirname(appToolingCompilationCachePath(paths.roots.userCacheRoot, root));
-      await Bun.write(join(directory, "worker.json"), "{}");
-    },
   } satisfies Record<string, (paths: LandoPaths, owner: string, root: string) => Promise<unknown>>;
 
   test.each(Object.entries(blockers))(
@@ -202,4 +203,88 @@ describe("retireAppRecords", () => {
       expect(existsSync(commands)).toBe(true);
     },
   );
+
+  test.skipIf(process.platform === "win32")(
+    "removes the command cache only after the compiled tooling cache",
+    async () => {
+      await using f = await makeFixture();
+      const root = join(f.root, "gone");
+      const commands = appCommandCachePath(f.paths.roots.userCacheRoot, "blog", root);
+      const tooling = appToolingCompilationCachePath(f.paths.roots.userCacheRoot, root);
+      await Bun.write(commands, "index");
+      await Bun.write(tooling, "compiled");
+      await chmod(dirname(tooling), 0o500);
+      try {
+        const warnings = await Effect.runPromise(retireGone(f, root));
+        expect(warnings).toMatchObject([{ context: { path: dirname(tooling) } }]);
+        expect(existsSync(commands)).toBe(true);
+      } finally {
+        await chmod(dirname(tooling), 0o700);
+      }
+    },
+  );
+
+  const retireGone = (f: Awaited<ReturnType<typeof makeFixture>>, root: string) =>
+    Effect.gen(function* () {
+      const events = yield* EventService;
+      yield* retireAppRecords("owner-gone", { kind: "app", roots: [root] });
+      return (yield* events.query("message.warn")).filter(
+        ({ code }) => code === "LANDO_APP_RECORD_NOT_REMOVED",
+      );
+    }).pipe(
+      Effect.provide(fileSystemLayer),
+      Effect.provide(eventLayer),
+      Effect.provideService(PathsService, f.paths),
+      Effect.provide(DiskStateStore.layerAt(f.paths.roots)),
+    );
+
+  test("leaves managed-file state that a newer Lando wrote, and says how to clear it", async () => {
+    await using f = await makeFixture();
+    const root = join(f.root, "gone");
+    const directory = dirname(f.paths.managedFileLedger(`gone-${sha256Hex(root)}`));
+    const journal = join(directory, "transaction.json");
+    await mkdir(directory, { recursive: true });
+    await writeFile(journal, JSON.stringify({ version: 99, data: {} }), { mode: 0o600 });
+
+    const warnings = await Effect.runPromise(retireGone(f, root));
+
+    expect(existsSync(journal)).toBe(true);
+    expect(warnings).toMatchObject([
+      { context: { path: journal }, remediation: expect.stringContaining("newer Lando") },
+    ]);
+  });
+
+  test.each([
+    ["host-proxy", "host-proxy-worker"],
+    ["SSH agent", "agent-relay-worker"],
+  ] as const)("keeps a %s run directory whose worker starts while retirement waits", async (kind, label) => {
+    await using f = await makeFixture();
+    const root = join(f.root, "gone");
+    const directory =
+      kind === "host-proxy"
+        ? f.paths.hostProxyRunDir("blog", root)
+        : f.paths.agentRelayRunDir("ssh", "blog", root);
+    const record = join(directory, "worker.json");
+    await mkdir(directory, { recursive: true });
+
+    const warnings = await Effect.runPromise(
+      Effect.gen(function* () {
+        const retiring = yield* withDetachedWorkerLock(
+          { path: record, label, paths: f.paths.roots, privateFileAccess: ownerOnlyFileAccess },
+          () =>
+            Effect.gen(function* () {
+              const fiber = yield* retireGone(f, root).pipe(Effect.forkDetach({ startImmediately: true }));
+              yield* Effect.sleep(100);
+              expect(existsSync(directory)).toBe(true);
+              yield* Effect.promise(() => writeFile(record, "{}"));
+              return fiber;
+            }),
+        );
+        return yield* Fiber.join(retiring);
+      }),
+    );
+
+    expect(existsSync(record)).toBe(true);
+    expect(warnings).toMatchObject([{ context: { path: directory } }]);
+  });
 });

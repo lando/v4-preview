@@ -202,14 +202,7 @@ describe("records a destroy keeps", () => {
 
     await Effect.runPromise(destroyApp({ yes: true, volumes: true }, f.target).pipe(Effect.provide(f.layer)));
 
-    expect(await exists(f.records)).toEqual([
-      "commands",
-      "history",
-      "include",
-      "log",
-      "managedFiles",
-      "plan",
-    ]);
+    expect(await exists(f.records)).toEqual(["commands", "history", "log", "managedFiles", "plan"]);
   });
 
   test("another app of the same name in a different folder loses nothing", async () => {

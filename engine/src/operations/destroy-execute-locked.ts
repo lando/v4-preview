@@ -89,7 +89,7 @@ export const executeLockedTeardown = Effect.fnUntraced(function* (plan: Teardown
   );
   const recordScope: AppRecordRetirementScope =
     scopedProvider === undefined
-      ? { kind: "app", roots: plan.recordRoots }
+      ? { kind: "app", roots: plan.recordRoots, handledWorkers: destroyWorkerOwners(plan) }
       : { kind: "provider", providerId: scopedProvider };
   const evidence = plan.evidence;
   const ownsUserData = plan.refs.length === 0 || plan.refs.some((ref) => ref.kind === "user");

@@ -4,7 +4,6 @@ import { appRootFingerprint, privateMountsContainerDir } from "@lando/paths";
 import { sha256Hex } from "@lando/sdk/digest";
 import { AbsolutePath, ServiceName, appIdentityKey } from "@lando/sdk/schema";
 import { type LandoPaths, StateStore } from "@lando/sdk/services";
-import { sourceRecords } from "@lando/source-acquisition/gc";
 import { Effect, Schema } from "effect";
 import { writeAppCommandCache } from "../../src/cache/command-index-writer.ts";
 import { appPlanCachePath } from "../../src/cache/paths.ts";
@@ -70,7 +69,8 @@ const write = async (path: string, content: string): Promise<void> => {
 };
 
 /**
- * Leaves every host-side record an app can create. Records with a writer reachable from here go
+ * Leaves every host-side record an app can create, except the include root record: only
+ * `meta:sources:gc` may remove that one. Records with a writer reachable from here go
  * through it, so a moved or renamed location still leaves a trace; the rest sit where their path
  * helper puts them. Returns the paths, one per kind of record.
  */
@@ -119,8 +119,6 @@ export const seedAppRecords = Effect.fnUntraced(function* (paths: LandoPaths, ap
     durationMs: 1,
     transcriptPath: transcript,
   });
-  const include = yield* sourceRecords(store).root(join(root, ".lando.lock.yml"));
-  yield* include.set({ lockfile: join(root, ".lando.lock.yml"), updatedAt: 1 });
   let commands: string | undefined;
   if (app.landofile === true) {
     yield* Effect.promise(() => write(join(root, ".lando.yml"), `name: ${name}\nruntime: 4\n`));
@@ -142,7 +140,6 @@ export const seedAppRecords = Effect.fnUntraced(function* (paths: LandoPaths, ap
     transcript,
     runDirectory,
     results: results.path,
-    include: include.path,
     ...(commands === undefined ? {} : { commands }),
   };
 });
