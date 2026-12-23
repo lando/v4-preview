@@ -473,10 +473,10 @@ const installBytes = (
       await mkdir(dir, { recursive: true, mode: 0o755 });
       const tmpPath = join(dir, `.${basename(installPath)}.tmp-${process.pid}-${crypto.randomUUID()}`);
       try {
-        await writeFile(tmpPath, bytes, { flag: "wx" });
+        await writeFile(tmpPath, bytes, { flag: "wx", mode: 0o644 });
         if (input.platform !== "win32") await chmod(tmpPath, mode);
         await rename(tmpPath, installPath);
-        await writeFile(fingerprintPath(installPath), `${sha256Hex(bytes)}\n`, "utf-8");
+        await writeFile(fingerprintPath(installPath), `${sha256Hex(bytes)}\n`, { mode: 0o644 });
       } catch (cause) {
         await rm(tmpPath, { force: true });
         throw cause;
@@ -621,11 +621,9 @@ export const provisionTool = Effect.fn("ToolProvisioning.provision")(function* (
   yield* Effect.tryPromise({
     try: async () => {
       await mkdir(input.binDir, { recursive: true, mode: 0o755 });
-      await writeFile(
-        toolVersionMarkerPath(input.binDir, input.toolId),
-        `${input.manifest.toolVersion}\n`,
-        "utf-8",
-      );
+      await writeFile(toolVersionMarkerPath(input.binDir, input.toolId), `${input.manifest.toolVersion}\n`, {
+        mode: 0o644,
+      });
     },
     catch: (cause) =>
       new ToolExtractError({

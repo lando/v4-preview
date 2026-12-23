@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { createHash as createNodeHash } from "node:crypto";
-import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { libpodLifecycleDialect } from "@lando/container-runtime/dialect";
@@ -305,6 +305,39 @@ test("creates a CA-injected service from the image's combined bundle, with no ho
     expect(bundleMounts(built.plan)).toEqual([]);
     expect(bundleMounts(desired)).toEqual([]);
   } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test.skipIf(process.platform === "win32")("an inline CA is readable by every container user", async () => {
+  const root = await mkdtemp(join(tmpdir(), "lando-planner-inline-ca-mode-"));
+  const appRoot = join(root, "app");
+  const inlineCaMode = async () => {
+    const result = await plan({
+      appRoot,
+      cacheRoot: join(root, "cache"),
+      config: Schema.decodeUnknownSync(GlobalConfig)({}),
+      landofile: Schema.decodeUnknownSync(LandofileShape)({
+        name: "trust-inline",
+        runtime: 4,
+        services: { web: { type: "node:22", security: { ca: [PEM("inline")] } } },
+      }),
+    });
+    const source = result.services[ServiceName.make("web")]?.mounts
+      .flatMap((mount) => (mount.type === "bind" ? [mount.source] : []))
+      .find((path) => path.startsWith(join(root, "cache")));
+    if (source === undefined) throw new Error("expected an inline CA mount");
+    return { source, mode: (await stat(source)).mode & 0o777 };
+  };
+  const umask = process.umask(0o077);
+  try {
+    await mkdir(appRoot);
+    const created = await inlineCaMode();
+    expect(created.mode).toBe(0o644);
+    await chmod(created.source, 0o600);
+    expect((await inlineCaMode()).mode).toBe(0o644);
+  } finally {
+    process.umask(umask);
     await rm(root, { recursive: true, force: true });
   }
 });

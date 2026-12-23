@@ -32,9 +32,14 @@ export class FileSystem extends Context.Service<
     readonly write: (path: string, content: string | Uint8Array) => Effect.Effect<void, FileSystemError>;
     /** Append with `O_APPEND`, creating the file (not its parents) when missing. */
     readonly append: (path: string, content: string | Uint8Array) => Effect.Effect<void, FileSystemError>;
+    /**
+     * Replace the file in one step. It keeps the access of the file it replaces unless `mode` is set, which
+     * is exact, for a file other users must read. It cannot make a file private: Windows needs an access list.
+     */
     readonly writeAtomic: (
       path: string,
       content: string | Uint8Array,
+      options?: { readonly mode?: 0o644 | 0o755 },
     ) => Effect.Effect<void, FileSystemError>;
     readonly exists: (path: string) => Effect.Effect<boolean, FileSystemError>;
     readonly stat: (path: string) => Effect.Effect<FileStat, FileSystemError>;

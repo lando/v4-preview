@@ -137,14 +137,14 @@ export const persistVerifiedStream = Effect.fn("VerifiedStream.persist")(functio
   );
 
   yield* Effect.tryPromise({
-    try: () => mkdir(dirname(params.destinationPath), { recursive: true }),
+    try: () => mkdir(dirname(params.destinationPath), { recursive: true, mode: 0o755 }),
     catch: (cause) =>
       persistenceError("Failed to create destination directory.", params.destinationPath, cause),
   });
 
   const handle = yield* Effect.acquireRelease(
     Effect.tryPromise({
-      try: () => open(tempPath, "w", params.mode),
+      try: () => open(tempPath, "w", params.mode ?? 0o644),
       catch: (cause) => persistenceError("Failed to open temp file.", params.destinationPath, cause),
     }),
     (h) => Effect.promise(() => h.close().catch(() => undefined)),

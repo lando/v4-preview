@@ -1,5 +1,5 @@
 import { expect } from "bun:test";
-import { chmod, mkdir, readdir, stat } from "node:fs/promises";
+import { chmod, lstat, mkdir, readdir, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { makeLandoPaths } from "@lando/paths";
 import { Effect } from "effect";
@@ -7,6 +7,17 @@ import type { GuideCase } from "../../../scripts/guides/guide-case.ts";
 
 const check = ["doctor", "--section", "lando-roots", "--format=json"];
 const options = { env: { GIT_CONFIG_NOSYSTEM: "1" } };
+
+const setup = [
+  "setup",
+  "--no-interactive",
+  "--skip-provider",
+  "--skip-proxy",
+  "--skip-install-ca",
+  "--skip-file-sync",
+  "--skip-shell-integration",
+  "--format=json",
+];
 
 interface Finding {
   readonly name: string;
@@ -175,16 +186,6 @@ export const cases: readonly GuideCase[] = [
         });
         expect((yield* Effect.promise(() => stat(roots.userDataRoot))).mode & 0o777).toBe(0o777);
 
-        const setup = [
-          "setup",
-          "--no-interactive",
-          "--skip-provider",
-          "--skip-proxy",
-          "--skip-install-ca",
-          "--skip-file-sync",
-          "--skip-shell-integration",
-          "--format=json",
-        ];
         const preview = yield* context.runCli([...setup, "--dry-run", "--yes"], { env });
         expect(preview.exitCode, preview.stderr).toBe(0);
         expect(JSON.parse(preview.stdout).result.changes).toContainEqual(
@@ -209,6 +210,58 @@ export const cases: readonly GuideCase[] = [
           }),
         );
         expect((yield* Effect.promise(() => stat(roots.userDataRoot))).mode & 0o777).toBe(0o777);
+      }),
+  },
+  {
+    id: "loose-and-strict-umask",
+    reason:
+      "Under umask 0002 nothing Lando creates in its roots is writable by other users, and 0077 still works.",
+    tags: ["doctor", "lando-roots", "setup"],
+    layer: "scenario",
+    platforms: ["darwin", "linux"],
+    run: (context) =>
+      Effect.gen(function* () {
+        yield* Effect.promise(() =>
+          writeFile(
+            join(context.testDir, ".lando.yml"),
+            "name: umask\nruntime: 4\nservices:\n  web:\n    type: node:22\n",
+          ),
+        );
+        const previous = process.umask();
+        yield* Effect.addFinalizer(() => Effect.sync(() => process.umask(previous)));
+        for (const umask of [0o002, 0o077]) {
+          process.umask(umask);
+          const host = join(context.testDir, `host-${umask}`);
+          const env = {
+            ...options.env,
+            LANDO_USER_DATA_ROOT: join(host, "data"),
+            LANDO_USER_CACHE_ROOT: join(host, "cache"),
+            LANDO_USER_CONF_ROOT: join(host, "config"),
+          };
+          for (const command of [
+            setup,
+            ["config", "set", "router.portHelper", "false"],
+            ["global:config", "set", "services.mail.type", "mailpit"],
+            ["app:cache:refresh"],
+            ["plugin:trust", "@example/plugin"],
+          ]) {
+            const run = yield* context.runCli(command, { env });
+            expect(run.exitCode, `${command[0]}: ${run.stderr}`).toBe(0);
+          }
+          const entries = yield* Effect.promise(async () => {
+            const found = [".", ...(await readdir(host, { recursive: true }))];
+            return Promise.all(found.map(async (path) => ({ path, info: await lstat(join(host, path)) })));
+          });
+          const paths = entries.map(({ path }) => path);
+          for (const path of ["data/setup/readiness.json", "data/global/.lando.yml", "config/config.yml"])
+            expect(paths).toContain(path);
+          expect(paths.some((path) => path.endsWith("commands.bin"))).toBe(true);
+          expect(
+            entries
+              .filter(({ info }) => !info.isSymbolicLink() && (info.mode & 0o022) !== 0)
+              .map(({ path }) => path),
+          ).toEqual([]);
+        }
       }),
   },
 ];
