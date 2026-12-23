@@ -25,6 +25,7 @@ import {
   PLAIN_YAML_POLICY,
   type YamlDocument,
   type YamlNode,
+  YamlReadError,
   numberText,
   readYamlDocument,
   yamlDocumentValue,
@@ -32,6 +33,7 @@ import {
 } from "@lando/sdk/yaml";
 import { Effect, Result, Schema } from "effect";
 import { normalizeFileMessageDeclarations } from "./file-message-declarations.ts";
+import { describeManifestYamlProblem } from "./manifest-yaml.ts";
 import { assignMergeSteps } from "./merge-step-assignment.ts";
 
 /** Only the host's contained project reader constructs diagnostics of this type. */
@@ -251,7 +253,12 @@ export function parseTemplateSource(
   content: string,
   scope?: "local",
 ): Result.Result<TemplateSource | LocalTemplateSource, TemplateManifestError> {
-  const malformed = () => invalidManifest("Expected a single YAML mapping with unique keys.");
+  const malformed = (cause: unknown) => {
+    if (!(cause instanceof YamlReadError))
+      return invalidManifest("Expected a single YAML mapping with unique keys.");
+    const { message, remediation } = describeManifestYamlProblem("template.yml", cause.problem);
+    return invalidManifest(remediation === undefined ? message : `${message} ${remediation}`);
+  };
   const parsed = Result.try({ try: () => readYamlDocument(content, PLAIN_YAML_POLICY), catch: malformed });
   if (Result.isFailure(parsed)) return Result.fail(parsed.failure);
   const offset = lossyNumberOffset(parsed.success);

@@ -449,6 +449,31 @@ test("invalid template identity uses template diagnostics without echoing the id
   expect(JSON.stringify(failure)).not.toContain("PRIVATE-MANIFEST-VALUE");
 });
 
+test("reports YAML syntax errors with line numbers and construct-specific fixes without echoing values", () => {
+  const flow = Result.getOrThrow(
+    Result.flip(
+      compileTemplateSource(
+        `${base}\nmerges:\n  - path: data.json\n    format: json\n    set: { a: secret-val }\n`,
+        false,
+      ),
+    ),
+  );
+  expect(flow._tag).toBe("TemplateManifestError");
+  expect(flow.message).toContain("line 8");
+  expect(flow.message.toLowerCase()).toContain("inline");
+  expect(flow.message.toLowerCase()).toContain("block");
+  expect(JSON.stringify(flow)).not.toContain("secret-val");
+
+  const dup = Result.getOrThrow(
+    Result.flip(compileTemplateSource(`${base}\ntitle: secret-duplicate\n`, false)),
+  );
+  expect(dup._tag).toBe("TemplateManifestError");
+  expect(dup.message).toContain('"title"');
+  expect(dup.message).toContain("line 5");
+  expect(dup.message).toContain("line 2");
+  expect(JSON.stringify(dup)).not.toContain("secret-duplicate");
+});
+
 const templateWithCheck = (assert: string) =>
   compileTemplateSource(
     emitYamlDocument({
