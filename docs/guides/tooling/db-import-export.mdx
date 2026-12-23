@@ -381,6 +381,10 @@ Prune and purge delete native data through the recording provider before removin
 
 Before an in-place [MariaDB](../services/mariadb.mdx#change-versions) or [MySQL](../services/mysql.mdx#change-versions) upgrade, Lando saves the original data and prints the restore point ID. `lando db:snapshots --service db` lists it with the reason `upgrade`. Automatic retention keeps three non-upgrade recovery snapshots and leaves upgrade points alone. Explicit `lando db:snapshots:prune --recovery` includes upgrade points. Preview before deleting.
 
+Lando won't copy the data while a running container from outside your app uses the volume. The error names the container; stop it, then run the command again. Other services in your app, scheduled jobs, and stopped containers don't get in the way.
+
+`--no-snapshot` skips the copy but not the version check. Lando still stops the database to read its data, and still refuses data that the new version can't open.
+
 Restoring replaces changes made since capture. Set the service to the snapshot's exact series in your Landofile, then run `lando db:restore <id> --service db` with the listed ID. If the point is unverified, add `--any-series` only after checking the series independently. Ownership and volume checks still apply.
 
 If the applied server uses a different series or the restored series is unverified, restore leaves the database stopped so it can't reopen the files. Follow the restore output to start the correct series, then check that your app can read the recovered data. The output also lists the undo point. If it's unverified, independently verify its data series and pin that series before restoring it.

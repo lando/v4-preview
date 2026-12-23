@@ -33,6 +33,25 @@ describe("data helper diagnostics", () => {
     );
     expect(rows.map(({ helper }) => helper === true)).toEqual([false, false, true]);
   });
+  test.each([
+    { State: "created", idle: true },
+    { State: "exited", idle: true },
+    { State: "dead", idle: true },
+    { State: "running", idle: undefined },
+    { State: "paused", idle: undefined },
+    { State: "restarting", idle: undefined },
+    { State: "removing", idle: undefined },
+    { State: "stopped", idle: undefined },
+    { State: 7, idle: undefined },
+    { State: undefined, idle: undefined },
+  ])("a holder listed as $State reports idle=$idle and stays listed", async ({ State, idle }) => {
+    const body = JSON.stringify([{ ...holder, State }]);
+    const [row] = await Effect.runPromise(
+      listVolumeHolders(() => Effect.succeed({ status: 200, body }), "data", "test"),
+    );
+    expect(row?.id).toBe("exact-id");
+    expect(row?.idle).toBe(idle);
+  });
   test("labels helpers without treating the labels as a reclamation lease", () => {
     expect(
       ephemeralDataHelperLabels({ providerId: "test", app: "app", appRoot: "/app", store: "data" }),

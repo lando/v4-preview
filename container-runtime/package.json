@@ -66,6 +66,7 @@
     "./dependency-gates": "./src/dependency-gates.ts",
     "./parking": "./src/parking.ts",
     "./data-version-diagnostic": "./src/data-version-diagnostic.ts",
+    "./data-version-records": "./src/data-version-records.ts",
     "./dependency-schedule": "./src/dependency-schedule.ts",
     "./service-start-schedule": "./src/service-start-schedule.ts",
     "./start-failure": "./src/start-failure.ts",
@@ -124,7 +125,8 @@
     "./provider-assembly": "./src/provider-assembly.ts",
     "./container-provider": "./src/container-provider.ts",
     "./project-user-realization": "./src/project-user-realization.ts",
-    "./purge-placement": "./src/purge-placement.ts"
+    "./purge-placement": "./src/purge-placement.ts",
+    "./quiet-volume": "./src/quiet-volume.ts"
   },
   "files": ["./src", "./dist", "!./dist/**/*.tsbuildinfo"],
   "keywords": ["lando", "container-runtime", "provider"],

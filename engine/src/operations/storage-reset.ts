@@ -1,14 +1,12 @@
-import { ROLE_LABEL, VOLUME_INSTANCE_LABEL } from "@lando/container-runtime/labels";
+import { ROLE_LABEL } from "@lando/container-runtime/labels";
 import { adoptionReceiptsFromSummary, ownsServiceContainer } from "@lando/container-runtime/native-ownership";
-import { plannedStoreVolumeMatcher } from "@lando/container-runtime/planned-volume-proof";
+import { type PlannedVolumeProof, provePlannedVolume } from "@lando/container-runtime/planned-volume-proof";
 import type { NoProviderInstalledError, ServiceStorageResetError } from "@lando/sdk/errors";
 import {
   type AppPlanBase,
   type DataStorePlan,
   LANDO_DATA_ROOT_LABEL,
-  type VolumeIdentity,
   type VolumeRef,
-  planAppIdentity,
   planDataId,
 } from "@lando/sdk/schema";
 import {
@@ -19,11 +17,7 @@ import {
 } from "@lando/sdk/services";
 import { Effect, Option } from "effect";
 import { coordinatedVolume } from "../lifecycle/volume-coordination.ts";
-import {
-  coordinationFailure,
-  planAdoptionReceipts,
-  sameVolumeLocation,
-} from "../lifecycle/volume-location.ts";
+import { coordinationFailure, planAdoptionReceipts } from "../lifecycle/volume-location.ts";
 import { ownedContainers } from "./owned-containers.ts";
 import { unexpectedHolder, unprovenVolume } from "./storage-reset-refusals.ts";
 import { type SelectedStore, type StorageResetSelection, rowMayHold } from "./storage-reset-selection.ts";
@@ -53,22 +47,11 @@ const proofRefusal = (plan: AppPlanBase, entry: SelectedStore, detail: string): 
   });
 };
 
-/** What a fresh observation proves about one store's volume, without a command-specific refusal. */
-export type VolumeProof =
-  | { readonly kind: "absent" }
-  | {
-      readonly kind: "present";
-      /** Carries the generation that may be deleted. */
-      readonly identity: VolumeIdentity;
-      readonly labels: Readonly<Record<string, string>>;
-    }
-  | { readonly kind: "unproven"; readonly detail: string };
-
 export const proveOwnedVolume = Effect.fnUntraced(function* (input: {
   readonly plan: AppPlanBase;
   readonly store: DataStorePlan;
   readonly provider: Pick<RuntimeProviderShape, "id" | "locateVolume">;
-}): Effect.fn.Return<VolumeProof, ProviderError> {
+}): Effect.fn.Return<PlannedVolumeProof, ProviderError> {
   const { plan, store } = input;
   const ref: VolumeRef = { app: planDataId(plan), store: store.name, scope: store.scope };
   const binding = yield* coordinatedVolume(plan, store.name);
@@ -80,27 +63,11 @@ export const proveOwnedVolume = Effect.fnUntraced(function* (input: {
   // Observe again under the coordination: admission may have proved this store before hooks and
   // builds ran, and the deletion must act on the generation that exists when it is decided.
   const locator = yield* input.provider.locateVolume(ref);
-  if (!sameVolumeLocation(binding, locator))
-    return { kind: "unproven", detail: "its native name or physical coordination key changed" };
-  if (locator.presence === "absent") return { kind: "absent" };
-  if (locator.presence !== "present") return { kind: "unproven", detail: "its presence was not established" };
-  const identity = locator.identity;
-  if (identity === undefined || identity.origin !== "created")
-    return { kind: "unproven", detail: "it is not a volume this Lando created" };
-  if (!sameVolumeLocation(locator, identity))
-    return { kind: "unproven", detail: "its identity does not match its physical location" };
-  if (identity.ownerRoot !== planAppIdentity(plan).appRoot)
-    return { kind: "unproven", detail: "it belongs to another app's data root" };
-  const labels = locator.labels ?? {};
-  if (labels[VOLUME_INSTANCE_LABEL] !== identity.generation)
-    return { kind: "unproven", detail: "its instance label does not match its generation" };
-  const receipts = yield* planAdoptionReceipts(plan, store, locator, input.provider.id);
-  if (!plannedStoreVolumeMatcher(plan, store, receipts)(locator.nativeName, labels))
-    return {
-      kind: "unproven",
-      detail: "its labels do not prove this app, owner, and store for this provider",
-    };
-  return { kind: "present", identity, labels };
+  const receipts =
+    locator.presence === "present" && locator.identity?.origin === "created"
+      ? yield* planAdoptionReceipts(plan, store, locator, input.provider.id)
+      : [];
+  return provePlannedVolume({ plan, store, expected: binding, locator, receipts });
 });
 
 /**

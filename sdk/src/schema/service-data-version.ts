@@ -2,12 +2,22 @@ import { Schema } from "effect";
 
 import { PortablePath } from "./primitives.ts";
 
-export const ServiceDataVersionRecord = Schema.Struct({
-  path: PortablePath.annotate({ description: "Container path to the database version record." }),
-  pattern: Schema.String.annotate({ description: "Regular expression whose first capture is a version." }),
-}).annotate({
+export const ServiceDataVersionRecord = Schema.Union([
+  Schema.Struct({
+    path: PortablePath.annotate({ description: "Container path to the database version record." }),
+    pattern: Schema.String.annotate({ description: "Regular expression whose first capture is a version." }),
+    format: Schema.optionalKey(Schema.Never),
+  }),
+  Schema.Struct({
+    path: PortablePath.annotate({ description: "Container path to the database version record." }),
+    format: Schema.Literal("innodb-dictionary-header").annotate({
+      description: "Binary format of the database version record.",
+    }),
+    pattern: Schema.optionalKey(Schema.Never),
+  }),
+]).annotate({
   identifier: "ServiceDataVersionRecord",
-  description: "A database-owned file and the version capture to read from it.",
+  description: "A database-owned file and how to read a version from it.",
 });
 export type ServiceDataVersionRecord = typeof ServiceDataVersionRecord.Type;
 
