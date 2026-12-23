@@ -6,7 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"os"
 	"os/exec"
+	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -27,6 +30,37 @@ var drupalMajors, drupalMajorsError = func() (map[string]drupalMajor, error) {
 	err := json.Unmarshal(drupalMajorsJSON, &table)
 	return table, err
 }()
+
+var composerNormalizedRelease = regexp.MustCompile(`^([1-9][0-9]*)\.[0-9]+\.[0-9]+\.[0-9]+(?:-.+)?$`)
+
+func installedDrupalCoreMajor(appRoot string) string {
+	path := filepath.Join(appRoot, "vendor", "composer", "installed.json")
+	if !isRegularFile(path) {
+		return ""
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return ""
+	}
+	var installed struct {
+		Packages []struct {
+			Name    string `json:"name"`
+			Version string `json:"version_normalized"`
+		} `json:"packages"`
+	}
+	if err := json.Unmarshal(data, &installed); err != nil {
+		return ""
+	}
+	for _, pkg := range installed.Packages {
+		if pkg.Name == "drupal/core" {
+			if version := composerNormalizedRelease.FindStringSubmatch(pkg.Version); version != nil {
+				return version[1]
+			}
+			break
+		}
+	}
+	return ""
+}
 
 func lookupDrupalMajor(number string) (drupalMajor, error) {
 	if drupalMajorsError != nil {
