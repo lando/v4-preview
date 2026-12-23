@@ -1701,6 +1701,25 @@ test("event steps that need different conditional services stay in order and are
   ]);
 });
 
+test.each([
+  [
+    "events: {post-phpunit: [{appserver: echo a}, {appserver_nginx: nginx -t}]}",
+    ["events", "post-phpunit", 1, "appserver_nginx"],
+  ],
+  ["tooling: {phpunit: {service: appserver_nginx}}", ["tooling", "phpunit", "service"]],
+  [
+    "services: {chrome: {overrides: {depends_on: [appserver_nginx]}}}",
+    ["services", "chrome", "overrides", "depends_on", 0],
+  ],
+])("a setting that follows one option reports the service another option adds: %s", async (uses, at) => {
+  const { diagnostics } = await convertRecipe("drupal11", `config: {via: nginx, testing: true}\n${uses}\n`);
+  expect(
+    diagnostics
+      .filter(({ message }) => message.includes("needs edge"))
+      .map(({ kind, keyPath }) => [kind, keyPath]),
+  ).toEqual([["needs-review", at]]);
+});
+
 test("a service another file defines keeps its own API 4 defaults", async () => {
   const lower = [
     {
@@ -1723,9 +1742,9 @@ test("a service another file defines keeps its own API 4 defaults", async () => 
 });
 
 /** Converts only a file that loads before the Lando 4 file naming its recipe. */
-const convertUnderlay = async (config: string, recipe = "drupal11") => {
+const convertUnderlay = async (config: string, recipe: unknown = "drupal11") => {
   const translator = await loadBundledTranslator();
-  const fragment = (await convertRecipe(recipe)).outputs[0]?.fragment;
+  const fragment = typeof recipe === "string" ? (await convertRecipe(recipe)).outputs[0]?.fragment : recipe;
   return Effect.runPromise(
     translator.translate(
       Schema.decodeUnknownSync(ConfigTranslateInput)({
@@ -1770,6 +1789,112 @@ test.each([
   });
 });
 
+test.each([
+  ["pantheon", /pantheon is a hosting-platform recipe/u],
+  ["drupal7", /drupal7/u],
+])("a lower file that names %s is refused as in a full conversion", async (recipe, message) => {
+  await expect(convertUnderlay(`recipe: ${recipe}\n`)).rejects.toMatchObject({
+    _tag: "ConfigTranslateError",
+    message: expect.stringMatching(message),
+  });
+});
+
+test("a lower file's own recipe is dropped because the later file's wins", async () => {
+  const reports = async (recipe: string) =>
+    (await convertUnderlay(`recipe: ${recipe}\n`)).diagnostics.map(({ kind, keyPath, message }) => [
+      kind,
+      keyPath,
+      message,
+    ]);
+  expect(await reports("lamp")).toEqual([
+    ["dropped", ["recipe"], expect.stringContaining("names the drupal recipe")],
+  ]);
+  expect(await reports("drupal11")).toEqual([]);
+});
+
+test("a file below and one above the converted recipe file each keep their own place", async () => {
+  const translator = await loadBundledTranslator();
+  const rich = "config: {via: nginx}\nservices: {appserver: {overrides: {environment: {FOO: high}}}}\n";
+  const recipe = (await convertRecipe("drupal11", rich)).outputs[0]?.fragment;
+  const { diagnostics, outputs } = await Effect.runPromise(
+    translator.translate(
+      Schema.decodeUnknownSync(ConfigTranslateInput)({
+        ...translateInput,
+        documents: [
+          {
+            ...document(
+              "app:.lando.upstream.yml",
+              ".lando.upstream.yml",
+              'config: {via: apache}\nservices: {appserver: {overrides: {environment: {FOO: low}}}, worker: {type: "node:24"}}\n',
+            ),
+            layerId: "upstream",
+          },
+          document("app:.lando.yml", ".lando.yml", "name: legacy-app\n"),
+          {
+            ...document(
+              "app:.lando.local.yml",
+              ".lando.local.yml",
+              "services: {worker: {overrides: {environment: {LOCAL: a}}}}\n",
+            ),
+            layerId: "local",
+          },
+        ],
+        mode: "single-layer",
+        selectedSourceIds: ["app:.lando.upstream.yml", "app:.lando.local.yml"],
+        writableLayerIds: ["upstream", "local"],
+        currentLowerV4Fragments: [{ layerId: "canonical", fragment: recipe }],
+      }),
+    ),
+  );
+  expect(outputs.map(({ targetLayer, fragment }) => [targetLayer, fragment])).toEqual([
+    ["upstream", { services: { appserver: { environment: { FOO: "low" } }, worker: { type: "node:24" } } }],
+    ["local", { services: { worker: { environment: { LOCAL: "a" } } } }],
+  ]);
+  expect(diagnostics.map(({ kind, keyPath }) => [kind, keyPath])).toEqual([
+    ["dropped", ["config", "via"]],
+    ["needs-review", ["services", "appserver", "overrides", "environment", "FOO"]],
+  ]);
+});
+
+const lowerCompanion = "services: {appserver_nginx: {overrides: {environment: {FOO: low}}}}\n";
+
+test("a lower companion setting the recipe file replaces is reported", async () => {
+  const high = `config: {via: nginx}\n${lowerCompanion.replace("low", "high")}`;
+  const { diagnostics } = await convertUnderlay(
+    lowerCompanion,
+    (await convertRecipe("drupal11", high)).outputs[0]?.fragment,
+  );
+  expect(diagnostics.filter(({ kind }) => kind !== "rewritten")).toEqual([
+    expect.objectContaining({
+      kind: "needs-review",
+      keyPath: ["services", "appserver_nginx", "overrides", "environment", "FOO"],
+      message: expect.stringContaining("also sets services.edge.environment.FOO"),
+    }),
+  ]);
+});
+
+test("a lower companion without nginx names the file that can turn it on", async () => {
+  const { diagnostics } = await convertUnderlay(lowerCompanion);
+  expect(diagnostics).toEqual([
+    expect.objectContaining({
+      kind: "unsupported",
+      keyPath: ["services", "appserver_nginx"],
+      remediation: expect.stringContaining(
+        "set recipe.options.webserver to nginx in the file that names the recipe",
+      ),
+    }),
+  ]);
+});
+
+test("a lower file can repeat what the recipe file says", async () => {
+  const { diagnostics, outputs } = await convertUnderlay(
+    "services: {appserver: {xdebug: true}}\n",
+    (await convertRecipe("drupal11", "config: {xdebug: true}\n")).outputs[0]?.fragment,
+  );
+  expect(outputs.map(({ targetLayer }) => targetLayer)).toEqual(["upstream"]);
+  expect(diagnostics).toEqual([]);
+});
+
 test("a lower file reports a Composer version Lando 4 can't run", async () => {
   const kinds = async (version: string) =>
     (await convertUnderlay(`config: {composer_version: ${version}}\n`)).diagnostics.map(
@@ -1780,17 +1905,26 @@ test("a lower file reports a Composer version Lando 4 can't run", async () => {
 });
 
 test.each([
-  ["2.7.7", { version: "2.7.7" }],
-  ["false", false],
+  ["2.7.7", { version: "2.7.7" }, []],
+  // The recipe file above still defines the tasks that run Composer.
+  [
+    "false",
+    false,
+    [["needs-review", ["config", "composer_version"], expect.stringContaining("composer, create-project")]],
+  ],
 ] as const)(
   "a lower file keeps composer_version: %s for a recipe without that option",
-  async (version, composer) => {
+  async (version, composer, reviews) => {
     const { diagnostics, outputs } = await convertUnderlay(
       `config: {composer_version: ${version}}\n`,
       "lemp",
     );
     expect(outputs[0]?.fragment).toEqual({ services: { appserver: { composer } } });
-    expect(diagnostics.filter(({ kind }) => kind !== "rewritten")).toEqual([]);
+    expect(
+      diagnostics
+        .filter(({ kind }) => kind !== "rewritten")
+        .map(({ kind, keyPath, message }) => [kind, keyPath, message]),
+    ).toEqual(reviews.map((review) => [...review]));
   },
 );
 

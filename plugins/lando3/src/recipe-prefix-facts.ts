@@ -35,9 +35,13 @@ export interface RecipePrefixFacts {
   /** The version that keeps a service with its own Composer packages on the recipe's option. */
   readonly composerVersion: string;
   readonly establishedServices: ReadonlySet<string>;
+  /** Event steps the established files run, which a file above them adds to. */
+  readonly establishedEvents: V4Wire;
   /** Services only the recipe being converted defines; one the Lando 3 files add is not inherited. */
   readonly recipeServices: ReadonlySet<string>;
   readonly hasRecipe: boolean;
+  /** Whether a converted file names the recipe, so a file below it cannot set an option. */
+  readonly hasEstablishedRecipe: boolean;
   readonly primary: string | undefined;
 }
 
@@ -206,7 +210,8 @@ export const recipePrefixFacts = (
     }
     for (const name of Object.keys(mapping(view.tooling))) tools.add(name);
   }
-  const establishedServices = definedServices([...establishedPossible, mergeLandofiles(establishedSelected)]);
+  const establishedNow = mergeLandofiles(establishedSelected);
+  const establishedServices = definedServices([...establishedPossible, establishedNow]);
   const recipeServices = new Set(
     [...definedServices([...possible, effective])].filter((name) => !establishedServices.has(name)),
   );
@@ -244,8 +249,10 @@ export const recipePrefixFacts = (
     ),
     composerVersion: composerVersion(mapping(effective.recipe).id, recipeOptions),
     establishedServices,
+    establishedEvents: mapping(establishedNow.events),
     recipeServices,
     hasRecipe: establishedRecipe(effective) !== undefined,
+    hasEstablishedRecipe: establishedRecipe(establishedNow) !== undefined,
     primary: typeof effective.primary === "string" ? effective.primary : undefined,
   };
 };

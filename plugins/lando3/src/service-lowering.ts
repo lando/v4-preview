@@ -15,15 +15,17 @@ import type {
 import { LandofileAuthoringFragment, ServiceConfig } from "@lando/sdk/schema";
 import { Result, Schema } from "effect";
 import { lowerBuildHooks } from "./build-hooks.ts";
+import { resolveCatalogType } from "./catalog.ts";
 import { ClaimCursor, claimReporter } from "./claims.ts";
 import { lowerComposeFields } from "./compose-fields.ts";
+import { isAppserverComposerTask } from "./composer-version.ts";
 import { withoutServices } from "./conditional-settings.ts";
 import type { Lando3TranslatorPorts } from "./contract.ts";
 import { dedupeDiagnostics } from "./diagnostics.ts";
 import type { LegacyPrefixView } from "./effective-views.ts";
 import { moveToFrontend } from "./frontend-move.ts";
 import { equal } from "./layer-delta-values.ts";
-import { mergedToPlain, occurrencesAt } from "./legacy-merge.ts";
+import { mergeValue, mergedToPlain, occurrencesAt } from "./legacy-merge.ts";
 import { lowerApi4Service } from "./lower-api4.ts";
 import { lowerCatalogAppMountMasks } from "./lower-catalog-app-mount-masks.ts";
 import { lowerCatalogService } from "./lower-catalog-service.ts";
@@ -59,12 +61,14 @@ import {
   withoutFrontendVia,
 } from "./nginx-companion.ts";
 import type { RecipePrefixFacts } from "./recipe-prefix-facts.ts";
-import { unsupportedServiceKey } from "./service-diagnostics.ts";
+import { needsReviewServiceKey, unsupportedServiceKey } from "./service-diagnostics.ts";
 
 export interface LoweredServicePrefix {
   readonly targetLayer: LandofileLayer;
   readonly sourceIds: ReadonlyArray<ConfigTranslateSourceId>;
   readonly fragment: V4Wire;
+  /** The Lando 3 names of services that Lando 4 calls something else. */
+  readonly legacyNames: ReadonlyMap<string, readonly string[]>;
 }
 export interface LoweredServices {
   readonly prefixes: ReadonlyArray<LoweredServicePrefix>;
@@ -95,6 +99,55 @@ const mergeService = (service: V4Wire | undefined, patch: V4Wire): V4Wire => {
   return isPlainRecord(merged) ? merged : patch;
 };
 
+/** What a file already converted set up for a type or command that this file replaces. */
+const staleSettings = (
+  established: V4Wire,
+  patch: V4Wire,
+  ctx: ServiceLoweringContext,
+): readonly ConfigTranslateDiagnostic[] => {
+  const portOf = (type: unknown) => {
+    const resolved = typeof type === "string" ? resolveCatalogType(type, ctx.serviceFacts) : undefined;
+    return resolved?._tag === "resolved" ? ctx.serviceFacts[resolved.id]?.listener?.port : undefined;
+  };
+  const [before, after] = [portOf(established.type), portOf(patch.type)];
+  const publishes =
+    Array.isArray(established.ports) &&
+    established.ports.some((port: unknown) =>
+      typeof port === "string" ? port.split("/")[0]?.endsWith(`:${before}`) : mapping(port).target === before,
+    );
+  return [
+    ...(before !== undefined &&
+    after !== undefined &&
+    before !== after &&
+    publishes &&
+    patch.ports === undefined
+      ? [
+          needsReviewServiceKey({
+            ctx,
+            relative: ["type"],
+            message: `An earlier file publishes port ${before} of ${ctx.serviceName}, but ${String(patch.type)} listens on ${after}.`,
+            remediation: `Set the container port under services.${ctx.serviceName}.ports to ${after}.`,
+          }),
+        ]
+      : []),
+    ...(patch.command !== undefined &&
+    patch.build === undefined &&
+    established.build === undefined &&
+    Array.isArray(established.command) &&
+    established.command.includes(":node-install-run")
+      ? [
+          needsReviewServiceKey({
+            ctx,
+            relative: ["command"],
+            message:
+              "This replaces the command that also installs the app's packages, so nothing runs npm install.",
+            remediation: `If the app needs it, add npm install under services.${ctx.serviceName}.build.prepare.`,
+          }),
+        ]
+      : []),
+  ];
+};
+
 const lowerService = (service: Record<string, unknown>, ctx: ServiceLoweringContext): LoweringPatch => {
   const overrides = lowerComposeFields(service.overrides ?? {}, ctx, { basePath: ["overrides"] });
   ctx.cursor?.take(["api"]);
@@ -117,25 +170,35 @@ const lowerService = (service: Record<string, unknown>, ctx: ServiceLoweringCont
 export const lowerServiceViews = (
   folded: ReadonlyArray<LegacyPrefixView>,
   serviceFacts: Lando3TranslatorPorts["serviceFacts"],
-  /** What the recipe and established files define at each layer. */
-  facts: ReadonlyMap<LandofileLayer, RecipePrefixFacts> = new Map(),
+  /** What the recipe, the established files, and the files lowered so far define at each layer. */
+  factsWith: (
+    lowered: readonly LoweredServicePrefix[],
+  ) => ReadonlyMap<LandofileLayer, RecipePrefixFacts> = () => new Map(),
 ): LoweredServices => {
   const prefixes: LoweredServicePrefix[] = [];
   const diagnostics: ConfigTranslateDiagnostic[] = [];
   const expectations = new Map<string, ConfigTranslateExpectation>();
-  // Views accumulate, and a later file can add the task an event brackets, so only the last view decides.
-  let unbracketed: ConfigTranslateDiagnostic[] = [];
+  // A later file can add the task an event brackets, so the last view that holds the event decides.
+  const unbracketed: {
+    readonly view: LegacyPrefixView;
+    readonly diagnostics: ConfigTranslateDiagnostic[];
+  }[] = [];
   // Lando 3 put the recipe under every file, so a file below the one that names it can change it too.
-  const byLayer = [...facts].sort(([left], [right]) => landofileLayerRank(left) - landofileLayerRank(right));
-  const recipeAt = ({ targetLayer }: LegacyPrefixView) =>
-    byLayer.find(
-      ([layer, { hasRecipe }]) => hasRecipe && landofileLayerRank(layer) >= landofileLayerRank(targetLayer),
-    )?.[1] ?? facts.get(targetLayer);
+  const recipeAt = ({ targetLayer }: LegacyPrefixView, facts: ReturnType<typeof factsWith>) =>
+    [...facts]
+      .sort(([left], [right]) => landofileLayerRank(left) - landofileLayerRank(right))
+      .find(
+        ([layer, { hasRecipe }]) => hasRecipe && landofileLayerRank(layer) >= landofileLayerRank(targetLayer),
+      )?.[1] ?? facts.get(targetLayer);
+  const initial = factsWith([]);
+  let everything: LegacyPrefixView["merged"];
   const elsewhere = new Map(
     folded
-      .flatMap((view) => [
-        ...nginxCompanions(mapping(mergedToPlain(view.merged)), recipeAt(view), () => {}).companions,
-      ])
+      .flatMap((view) => {
+        everything = mergeValue(everything, view.merged);
+        const doc = mapping(mergedToPlain(everything));
+        return [...nginxCompanions(doc, recipeAt(view, initial), () => {}).companions];
+      })
       .toReversed(),
   );
   for (const view of folded) {
@@ -155,9 +218,13 @@ export const lowerServiceViews = (
     );
     const sections = new ClaimCursor(Object.fromEntries(entries), { ...provenance, keyPath: [] });
     const reporting = claimReporter(sections, report);
+    const facts = prefixes.length === 0 ? initial : factsWith(prefixes);
     const inherited = facts.get(view.targetLayer);
-    const recipe = recipeAt(view);
-    const { companions, missing } = nginxCompanions(doc, recipe, report, elsewhere);
+    const recipe = recipeAt(view, facts);
+    const { companions, missing } = nginxCompanions(doc, recipe, report, {
+      elsewhere,
+      canSetOptions: inherited?.hasRecipe === true || recipe?.hasEstablishedRecipe !== true,
+    });
     const appserver = renamedAppserver(doc, recipe, report);
     const renames = new Map([...companions, ...appserver]);
     const tooling = lowerTooling(doc.tooling, reporting, recipe?.runnableTasks);
@@ -172,7 +239,8 @@ export const lowerServiceViews = (
     const routing = renameRoutes(lowerProxy(doc.proxy, reporting).fragment, renames);
     const authored = hasPlainObjectPrototype(doc.services) ? doc.services : {};
     const primaryClaims = legacyPrimaryClaims(authored);
-    unbracketed = [];
+    const outside: ConfigTranslateDiagnostic[] = [];
+    unbracketed.push({ view, diagnostics: outside });
     const loweredEvents = lowerEvents(
       doc.events,
       {
@@ -181,9 +249,10 @@ export const lowerServiceViews = (
         recipeServices: inherited?.hasRecipe === true ? [...inherited.services.keys()] : [],
         tasks: tooling.tasks,
         inheritedTools: inherited?.tools ?? new Set(),
+        below: inherited?.establishedEvents ?? {},
       },
       reporting,
-      makeReport(provenance, unbracketed),
+      makeReport(provenance, outside),
     );
     const events = renameEvents(loweredEvents, renames);
     reportCompanions(doc, events, renames, (kind, path, ...text) => {
@@ -294,6 +363,21 @@ export const lowerServiceViews = (
               },
             }
           : masked;
+      if (source?.establishedServices.has(serviceName) === true && inheritedService !== undefined)
+        diagnostics.push(...staleSettings(inheritedService, patch, ctx));
+      const composerTasks =
+        patch.composer === false
+          ? [...(recipe?.tasks ?? [])].filter(([, task]) => isAppserverComposerTask(task))
+          : [];
+      if (serviceName === "appserver" && composerTasks.length > 0)
+        diagnostics.push(
+          needsReviewServiceKey({
+            ctx,
+            relative: ["composer_version"],
+            message: `This turns Composer off, but the recipe file still has tasks that run it: ${composerTasks.map(([task]) => task).join(", ")}.`,
+            remediation: "Remove those tasks from that file, or set each one to false under tooling.",
+          }),
+        );
       services.set(
         companion ?? serviceName,
         renameServiceReferences(
@@ -365,6 +449,12 @@ export const lowerServiceViews = (
     prefixes.push({
       targetLayer: view.targetLayer,
       sourceIds: view.sourceIds,
+      legacyNames: new Map(
+        [...renames].map(([legacy, name]) => [
+          name,
+          companions.has(legacy) ? [legacy, legacy.replace(/_nginx$/u, "")] : [legacy],
+        ]),
+      ),
       fragment: withoutServices(
         {
           ...(services.size === 0 ? {} : { services: Object.fromEntries(services) }),
@@ -380,7 +470,12 @@ export const lowerServiceViews = (
   }
   return {
     prefixes,
-    diagnostics: dedupeDiagnostics([...diagnostics, ...unbracketed]),
+    diagnostics: dedupeDiagnostics([
+      ...diagnostics,
+      ...unbracketed.flatMap(({ view, diagnostics }, index) =>
+        unbracketed[index + 1]?.view.sourceIds[0] === view.sourceIds[0] ? [] : diagnostics,
+      ),
+    ]),
     expectations: [...expectations.values()],
   };
 };

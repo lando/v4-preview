@@ -2,6 +2,7 @@ import { mapFailures } from "@lando/sdk/command-result";
 import { ConfigTranslateError } from "@lando/sdk/errors";
 import {
   isLandofileOverride,
+  isLandofileReset,
   isPlainRecord,
   landofileLayerRank,
   mergeLandofiles,
@@ -21,11 +22,16 @@ import {
 } from "@lando/sdk/schema";
 import { Effect, Schema } from "effect";
 import type { UngatedReference } from "./conditional-settings.ts";
-import type { MergedLegacyValue } from "./contract.ts";
+import type { LegacyOccurrence, MergedLegacyValue } from "./contract.ts";
 import { dedupeDiagnostics, toolingOrderOverride } from "./diagnostics.ts";
 import type { LegacyPrefixView } from "./effective-views.ts";
-import { type ConvertedLayer, followEstablishedVariants } from "./established-variants.ts";
-import { type DesiredPrefix, planLayerDeltas } from "./layer-delta.ts";
+import {
+  type ConvertedLayer,
+  followEstablishedVariants,
+  settingsNow,
+  settingsUnder,
+} from "./established-variants.ts";
+import { type DesiredPrefix, fragmentDelta, planLayerDeltas } from "./layer-delta.ts";
 import { type PlannedLayer, replayDecodedDeltas } from "./layer-delta-replay.ts";
 import { equal, record, sorted } from "./layer-delta-values.ts";
 import { mergedToPlain, occurrencesAt } from "./legacy-merge.ts";
@@ -47,42 +53,35 @@ interface RecipeLayerOutputPlan {
   readonly required: ReadonlyArray<LandofileLayer>;
 }
 
-/** Files above established layers are deltas against the documents those layers already resolve to. */
+/** Files beside established ones hold what they add to the documents below them, which stay as they are. */
 const planEstablishedLayers = (
   layers: readonly (readonly [LandofileLayer, readonly ConfigTranslateSourceId[]])[],
   input: {
-    readonly folded: ReadonlyArray<LegacyPrefixView>;
     readonly lowered: LoweredRecipes;
     readonly established: ReadonlyArray<EstablishedLayer>;
     readonly authored: ReadonlyArray<LoweredServicePrefix>;
   },
 ): readonly PlannedLayer[] => {
-  const { folded, lowered, established, authored } = input;
-  let desired: V4Wire = {};
-  let authoredDesired: V4Wire = {};
-  const prefixes: DesiredPrefix[] = [];
-  for (const [layer, sourceIds] of layers) {
-    const known = established.find((item) => item.layer === layer);
-    desired = known
-      ? mergeLandofiles([desired, known.fragment])
-      : (lowered.prefixes.find(({ targetLayer }) => targetLayer === layer)?.fragment ?? desired);
-    // A layer with no authored prefix keeps the previous authored services in force,
-    // but an established overlay already merged into `desired` must stay on top.
-    // A layer that does author services still overrides the recipe fragment.
-    const authoredHere = authored.find((prefix) => prefix.targetLayer === layer);
-    if (authoredHere !== undefined) authoredDesired = authoredHere.fragment;
-    prefixes.push({
-      layer,
-      sourceIds,
-      ...(known !== undefined &&
-      folded.every(({ targetLayer }) => landofileLayerRank(layer) < landofileLayerRank(targetLayer))
-        ? { existing: known.fragment }
-        : {}),
-      desired: mergeLandofiles(
-        authoredHere === undefined ? [authoredDesired, desired] : [desired, authoredDesired],
-      ),
-    });
-  }
+  const { lowered, established, authored } = input;
+  // Lowered prefixes restart above every established file, so each builds on the last one below it.
+  let base: V4Wire = {};
+  let recipe: V4Wire = {};
+  let own: V4Wire = {};
+  let known: V4Wire = {};
+  const prefixes = layers.map(([layer, sourceIds]): DesiredPrefix => {
+    const file = established.find((item) => item.layer === layer)?.fragment;
+    if (file !== undefined) {
+      known = mergeLandofiles([known, file]);
+      base = mergeLandofiles([base, recipe, own, file]);
+      recipe = {};
+      own = {};
+      return { layer, sourceIds, existing: file, desired: base };
+    }
+    const changed = lowered.prefixes.find(({ targetLayer }) => targetLayer === layer)?.fragment;
+    if (changed !== undefined) recipe = fragmentDelta(known, changed);
+    own = authored.find(({ targetLayer }) => targetLayer === layer)?.fragment ?? own;
+    return { layer, sourceIds, desired: mergeLandofiles([base, recipe, own]) };
+  });
   const { emitted } = planLayerDeltas(prefixes);
   return prefixes.map(({ layer, desired }, index) => ({
     layer,
@@ -105,30 +104,64 @@ const layerSettings = (
   });
 };
 
-/** The closest setting the Lando 3 file wrote to this converted one. */
-const closestOccurrence = (
-  { layer, path }: Pick<HiddenVariantSetting, "layer" | "path">,
-  folded: ReadonlyArray<LegacyPrefixView>,
-) => {
-  const view = folded.find(({ targetLayer }) => targetLayer === layer);
-  const candidates = [...path.keys()]
-    .map((index) => path.slice(0, path.length - index))
-    .flatMap((candidate) => {
-      const [section, name, ...setting] = candidate;
-      return section === "services" && name !== undefined && setting.length > 0
-        ? [[section, name, "overrides", ...setting], candidate]
-        : [candidate];
-    });
-  return [...candidates, ["config"], ["recipe"]]
-    .map((candidate) => occurrencesAt(view?.merged, candidate).at(-1))
-    .find((found) => found !== undefined);
+const BUILD_HOOKS = ["build", "build_as_root", "build_internal", "build_as_root_internal"];
+const RUN_HOOKS = ["run", "run_as_root", "run_internal", "run_as_root_internal"];
+
+/** Where a Lando 3 service could have written this converted setting. */
+const legacySettings = (setting: readonly string[]): readonly (readonly string[])[] => {
+  const [field, phase] = setting;
+  switch (field) {
+    case "composer":
+      return [setting, ["composer_version"]];
+    case "ports":
+      return [setting, ["portforward"]];
+    case "build":
+      return phase === undefined
+        ? [setting]
+        : (phase === "app" ? RUN_HOOKS : BUILD_HOOKS).map((key) => [key]);
+    default:
+      return [setting];
+  }
 };
 
+/** One layer's Lando 3 file, with the Lando 3 names of the services it converted. */
+interface LegacyFile {
+  readonly view: LegacyPrefixView | undefined;
+  readonly names: ReadonlyMap<string, readonly string[]>;
+}
+
+const legacySpellings = (
+  path: readonly string[],
+  names: LegacyFile["names"],
+): readonly (readonly string[])[] => {
+  const [section = "", name, ...setting] = path;
+  if (name === undefined || (section !== "services" && section !== "proxy")) return [path];
+  return [...(names.get(name) ?? []), name].flatMap((legacy) =>
+    section === "proxy" || setting.length === 0
+      ? [[section, legacy, ...setting]]
+      : legacySettings(setting).flatMap((spelled) => [
+          [section, legacy, "overrides", ...spelled],
+          [section, legacy, ...spelled],
+        ]),
+  );
+};
+
+/** The closest setting the Lando 3 file wrote to this converted one. */
+const closestOccurrence = (path: readonly string[], { view, names }: LegacyFile) =>
+  [
+    ...[...path.keys()].flatMap((index) => legacySpellings(path.slice(0, path.length - index), names)),
+    ["config"],
+    ["recipe"],
+    [],
+  ]
+    .map((candidate) => occurrencesAt(view?.merged, candidate).at(-1))
+    .find((found) => found !== undefined);
+
 const hiddenVariantReview = (
-  { layer, path, when }: HiddenVariantSetting,
-  folded: ReadonlyArray<LegacyPrefixView>,
+  { path, when }: HiddenVariantSetting,
+  file: LegacyFile,
 ): ConfigTranslateDiagnostic[] => {
-  const occurrence = closestOccurrence({ layer, path }, folded);
+  const occurrence = closestOccurrence(path, file);
   if (occurrence === undefined) return [];
   return [
     {
@@ -142,51 +175,83 @@ const hiddenVariantReview = (
   ];
 };
 
-/** Settings of a file converted below every established file that one of those files replaces. */
-const replacedSettings = (
+/** Settings where one converted file and another give different values, and only one can apply. */
+const conflicts = (
+  value: unknown,
+  other: unknown,
+  path: readonly string[],
+): readonly (readonly string[])[] => {
+  if (isLandofileOverride(value)) return conflicts(value.value, other, path);
+  if (isLandofileOverride(other)) return conflicts(value, other.value, path);
+  if (value === undefined || other === undefined || isLandofileReset(value) || isLandofileReset(other))
+    return [];
+  if (isPlainRecord(value) && isPlainRecord(other))
+    return Object.entries(value).flatMap(([key, child]) => conflicts(child, other[key], [...path, key]));
+  const rule = resolveLayerMergeRule(LandofileShape, path);
+  const items = rule.descriptor.kind === "keyed" ? rule.entries(value) : undefined;
+  const others = items === undefined ? undefined : rule.entries(other);
+  if (items === undefined || others === undefined) return equal(value, other, path) ? [] : [path];
+  const differs = items.some((item) =>
+    others.some((entry) => rule.key(entry) === rule.key(item) && !equal(entry, item)),
+  );
+  return differs ? [path] : [];
+};
+
+const reviewSettings = (
+  paths: readonly (readonly string[])[],
+  file: LegacyFile,
+  describe: (setting: string) => Required<Pick<ConfigTranslateDiagnostic, "message" | "remediation">>,
+  isAbout: (occurrence: LegacyOccurrence) => boolean = () => true,
+): readonly ConfigTranslateDiagnostic[] =>
+  paths.flatMap((path) => {
+    const occurrence = closestOccurrence(path, file);
+    if (occurrence === undefined || !isAbout(occurrence)) return [];
+    const { sourceId, keyPath } = occurrence;
+    const text = describe(formatValidationIssuePath(path));
+    return [{ kind: "needs-review" as const, sourceId, keyPath, ...spanOf(occurrence), ...text }];
+  });
+
+/** Settings of a converted file that a file already converted decides instead, or that it may not mean to. */
+const crossFileReviews = (
   written: readonly { readonly layer: LandofileLayer; readonly fragment: V4Wire }[],
   established: ReadonlyArray<EstablishedLayer>,
-  folded: ReadonlyArray<LegacyPrefixView>,
-): ConfigTranslateDiagnostic[] => {
-  const top = established.at(-1);
-  const highest = folded.at(-1);
-  if (
-    top === undefined ||
-    highest === undefined ||
-    landofileLayerRank(highest.targetLayer) > landofileLayerRank(top.layer)
-  )
-    return [];
-  const files = established.filter(
-    ({ layer }) => landofileLayerRank(layer) > landofileLayerRank(highest.targetLayer),
-  );
-  const above = mergeLandofiles(files.map(({ fragment }) => fragment));
-  const own = written.find(({ layer }) => layer === highest.targetLayer)?.fragment ?? {};
-  const replaced = (
-    value: unknown,
-    over: unknown,
-    path: readonly string[],
-  ): readonly (readonly string[])[] => {
-    if (value === undefined || over === undefined) return [];
-    if (isPlainRecord(value) && isPlainRecord(over))
-      return Object.entries(value).flatMap(([key, child]) => replaced(child, over[key], [...path, key]));
-    const kind = resolveLayerMergeRule(LandofileShape, path).descriptor.kind;
-    return kind === "keyed" || equal(value, over, path) ? [] : [path];
-  };
-  return ["services", "tooling", "events", "proxy"]
-    .flatMap((section) => replaced(own[section], above[section], [section]))
-    .flatMap((path) => {
-      const occurrence = closestOccurrence({ layer: highest.targetLayer, path }, folded);
-      if (occurrence === undefined) return [];
-      const setting = formatValidationIssuePath(path);
+  recipe: V4Wire | undefined,
+  fileAt: (layer: LandofileLayer) => LegacyFile,
+): readonly ConfigTranslateDiagnostic[] => {
+  const options = mapping(mapping(mergeLandofiles(written.map(({ fragment }) => fragment)).recipe).options);
+  const settings = ({ recipe: _recipe, variants: _variants, name: _name, ...fragment }: V4Wire) => fragment;
+  return written
+    .filter(({ layer }) => !established.some((item) => item.layer === layer))
+    .flatMap(({ layer, fragment }) => {
+      const rank = landofileLayerRank(layer);
+      const files = (isAbove: boolean) =>
+        established
+          .filter((item) => landofileLayerRank(item.layer) > rank === isAbove)
+          .map((item) => item.fragment);
+      const replaced = settingsUnder(fragment, files(true), options).flatMap(({ config, over }) =>
+        conflicts(settings(config), over, []),
+      );
+      const below = settingsNow(files(false), options);
+      const valueAt = (value: unknown, path: readonly string[]) =>
+        path.reduce<unknown>((current, key) => mapping(current)[key], value);
+      const replacing = conflicts(settings(settingsNow([fragment], options)), below, []).filter(
+        (path) => !equal(valueAt(below, path), valueAt(recipe, path), path),
+      );
       return [
-        {
-          kind: "needs-review" as const,
-          sourceId: occurrence.sourceId,
-          keyPath: occurrence.keyPath,
-          ...spanOf(occurrence),
-          message: `A file that loads after this one also sets ${setting}, so this value has no effect. Lando 3 applied it over the recipe.`,
+        ...reviewSettings(replaced, fileAt(layer), (setting) => ({
+          message: `A file that loads after this one also sets ${setting}, so this value has no effect. If the recipe set it there, Lando 3 used this value instead.`,
           remediation: `To use it, set ${setting} in the later file instead.`,
-        },
+        })),
+        // Lando 3 kept every file's own sections over recipe config, whichever file came last.
+        ...reviewSettings(
+          replacing,
+          fileAt(layer),
+          (setting) => ({
+            message: `An earlier file already sets ${setting}, and this value now replaces it. Lando 3 kept the earlier value unless it came from config too.`,
+            remediation: `If the earlier value should win, remove ${setting} from this converted file.`,
+          }),
+          ({ keyPath }) => keyPath[0] === "config" && keyPath.length > 1,
+        ),
       ];
     });
 };
@@ -202,18 +267,24 @@ const valueAtPath = (
 
 /** Point at the authored step or dependency that keeps needing a service an option can remove. */
 const ungatedReview = (
-  { layer, path, service, when }: UngatedReference & { readonly layer: LandofileLayer },
-  folded: ReadonlyArray<LegacyPrefixView>,
-): ConfigTranslateDiagnostic[] => {
-  const merged = folded.find(({ targetLayer }) => targetLayer === layer)?.merged;
+  { path, service, when }: UngatedReference,
+  file: LegacyFile,
+): readonly ConfigTranslateDiagnostic[] => {
+  const merged = file.view?.merged;
   const [section = "", name = "", ...rest] = path;
   const step = section === "events";
   const setting = step ? rest : rest.slice(1);
   const parents: readonly (readonly string[])[] = step
     ? [["events", String(name)]]
     : ["overrides", "services"].map((nested) => ["services", String(name), nested, "depends_on"]);
+  const condition = when.join(" or ");
+  if (section === "tooling")
+    return reviewSettings([["tooling", String(name), "service"]], file, () => ({
+      message: `This task needs ${service}, which exists only when ${condition}. The task stays when that option changes, because it follows another one.`,
+      remediation: `Before changing that option, change or remove ${formatValidationIssuePath(path)} in the converted file.`,
+    }));
   // A lowered list can be shorter than the authored one, so accept only an entry that names the service.
-  const isUse = (legacy: string) => legacy === service || /_nginx$/u.test(legacy);
+  const isUse = (legacy: string) => legacy === service || file.names.get(service)?.[0] === legacy;
   const occurrence = parents
     .flatMap((parent) => {
       const value = mergedToPlain(valueAtPath(merged, parent));
@@ -232,14 +303,13 @@ const ungatedReview = (
     .map((candidate) => occurrencesAt(merged, candidate).at(-1))
     .find((found) => found !== undefined);
   if (occurrence === undefined) return [];
-  const condition = when.join(" or ");
   return [
     {
       kind: "needs-review",
       sourceId: occurrence.sourceId,
       keyPath: occurrence.keyPath,
       ...spanOf(occurrence),
-      message: `This ${step ? "step" : "dependency"} needs ${service}, which exists only when ${condition}. It stays in every case, because moving it under that condition would change the list.`,
+      message: `This ${step ? "step" : "dependency"} needs ${service}, which exists only when ${condition}. It stays when that option changes, because moving it under that condition would change the list.`,
       remediation: `Before changing that option, remove ${service} from ${formatValidationIssuePath(path.slice(0, step ? 2 : 3))} in the converted file.`,
     },
   ];
@@ -266,16 +336,20 @@ export const recipeLayerOutputs: (
     layers.set(targetLayer, [...new Set([...(layers.get(targetLayer) ?? []), ...sourceIds])]);
   }
   const ordered = [...layers].sort(([a], [b]) => landofileLayerRank(a) - landofileLayerRank(b));
+  const fileAt = (layer: LandofileLayer): LegacyFile => ({
+    view: folded.find(({ targetLayer }) => targetLayer === layer),
+    names: authored.find(({ targetLayer }) => targetLayer === layer)?.legacyNames ?? new Map(),
+  });
   const settings = established.length === 0 ? layerSettings(ordered, lowered, authored) : [];
   const replayed =
     established.length === 0
       ? yield* replayDecodedDeltas(planLiveRecipeLayers(settings), "select-variants")
       : yield* replayDecodedDeltas(
-          planEstablishedLayers(ordered, { folded, lowered, established, authored }),
+          planEstablishedLayers(ordered, { lowered, established, authored }),
           "fold",
         );
   const hidden = hiddenVariantSettings(settings, replayed).flatMap((setting) =>
-    hiddenVariantReview(setting, folded),
+    hiddenVariantReview(setting, fileAt(setting.layer)),
   );
   const written =
     established.length === 0
@@ -297,7 +371,7 @@ export const recipeLayerOutputs: (
       ({ layer, ungated = [] }: { layer: LandofileLayer; ungated?: ConvertedLayer["ungated"] }) =>
         ungated.map((reference) => ({ ...reference, layer })),
     ),
-  ].flatMap((reference) => ungatedReview(reference, folded));
+  ].flatMap((reference) => ungatedReview(reference, fileAt(reference.layer)));
   const outputs: ConfigTranslateOutput[] = [];
   const orderOverrides: ConfigTranslateDiagnostic[] = [];
   for (const [index, { layer, fragment }] of written.entries()) {
@@ -354,7 +428,7 @@ export const recipeLayerOutputs: (
       ...orderOverrides,
       ...hidden,
       ...ungated,
-      ...replacedSettings(written, established, folded),
+      ...crossFileReviews(written, established, lowered.established, fileAt),
     ]),
     required: [...new Set(outputs.map(({ targetLayer }) => targetLayer))],
   };

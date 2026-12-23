@@ -35,6 +35,8 @@ export interface LoweredRecipes {
   readonly decomposeCalls: number;
   /** Layers that load before the established file naming the recipe, so they can't set its options. */
   readonly covered: ReadonlySet<LandofileLayer>;
+  /** What the established recipe defines at its options, once a file above it sets recipe config. */
+  readonly established: V4Wire | undefined;
 }
 /** A layer already validated as v4, not a legacy source. */
 export interface EstablishedLayer {
@@ -98,6 +100,24 @@ const validOptions = (
   );
 };
 
+/** A recipe this file names that Lando 3 ignored too, since the file that names the last one wins. */
+const ignoredRecipe = (
+  classification: Extract<ReturnType<typeof classifyRecipe>, { _tag: "supported" }>,
+  { provenance }: NonNullable<ReturnType<typeof establishedRecipe>>,
+  occurrence: LegacyOccurrence,
+): readonly ConfigTranslateDiagnostic[] =>
+  classification.recipeId === provenance.id &&
+  Object.entries(classification.pinned).every(([option, value]) => provenance.options[option] === value)
+    ? []
+    : [
+        recipeSetting({
+          kind: "dropped",
+          occurrence,
+          message: `A file that loads after this one names the ${provenance.id} recipe, so Lando 3 ignored this one too.`,
+          remediation: "Nothing is lost. To change the recipe, change the file that names it.",
+        }),
+      ];
+
 /** Options this file changed in Lando 3, which the established file above it now holds. */
 const uncarriedOptions = Effect.fnUntraced(function* (
   ports: Lando3TranslatorPorts,
@@ -143,13 +163,9 @@ export const lowerRecipeViews = Effect.fnUntraced(function* (
   const diagnostics: ConfigTranslateDiagnostic[] = [];
   const covered = new Set<LandofileLayer>();
   const generation = recipeGeneration(ports);
-  // Files below the one that names the recipe can't set its options. A converted file above it does.
-  const top = established.at(-1);
-  const covering =
-    top !== undefined &&
-    folded.every(({ targetLayer }) => landofileLayerRank(targetLayer) < landofileLayerRank(top.layer))
-      ? establishedRecipe(mergeLandofiles(established.map(({ fragment }) => fragment)))
-      : undefined;
+  let establishedDefaults: V4Wire | undefined;
+  // Files below the one that names the recipe can't set its options.
+  const covering = establishedRecipe(mergeLandofiles(established.map(({ fragment }) => fragment)));
   for (const view of established.length === 0 ? requiredOptionViews(folded) : folded) {
     const rank = landofileLayerRank(view.targetLayer);
     const layers = established.filter(({ layer }) => landofileLayerRank(layer) <= rank);
@@ -171,13 +187,11 @@ export const lowerRecipeViews = Effect.fnUntraced(function* (
     const occurrence =
       occurrencesAt(view.recipe, []).at(-1) ?? occurrencesAt(view.config, []).at(-1) ?? serviceComposer;
     if (occurrence === undefined) continue;
-    if (covering !== undefined && current === undefined) {
-      covered.add(view.targetLayer);
-      diagnostics.push(...(yield* uncarriedOptions(ports, view, covering, occurrence)));
-      continue;
-    }
-    if (classification === undefined) continue;
-    switch (classification._tag) {
+    const isCovered = covering !== undefined && current === undefined;
+    if (isCovered) covered.add(view.targetLayer);
+    switch (classification?._tag) {
+      case undefined:
+        break;
       case "unsupported": {
         const diagnostic = unsupportedRecipe({ ...classification, occurrence });
         return yield* Effect.fail(
@@ -195,6 +209,14 @@ export const lowerRecipeViews = Effect.fnUntraced(function* (
       default:
         return classification satisfies never;
     }
+    if (isCovered) {
+      const named = occurrencesAt(view.recipe, []).at(-1);
+      if (classification !== undefined && named !== undefined)
+        diagnostics.push(...ignoredRecipe(classification, covering, named));
+      diagnostics.push(...(yield* uncarriedOptions(ports, view, covering, occurrence)));
+      continue;
+    }
+    if (classification === undefined) continue;
     const { recipeId } = classification;
     const oldMetadata = current === undefined ? undefined : ports.recipeOptions.get(current.provenance.id);
     const oldOptions =
@@ -255,6 +277,8 @@ export const lowerRecipeViews = Effect.fnUntraced(function* (
     );
     diagnostics.push(...mapped.diagnostics);
     const priorGenerated = oldInput === undefined ? undefined : yield* generation.generate(oldInput, view);
+    if (priorGenerated !== undefined)
+      establishedDefaults = (yield* recipeViewWithLiveVariants(priorGenerated, undefined)).fragment;
     const before =
       current === undefined
         ? undefined
@@ -324,5 +348,11 @@ export const lowerRecipeViews = Effect.fnUntraced(function* (
     });
     diagnostics.push(generatedRecipe({ recipeId, occurrence }));
   }
-  return { prefixes, diagnostics, decomposeCalls: generation.decomposeCalls, covered };
+  return {
+    prefixes,
+    diagnostics,
+    decomposeCalls: generation.decomposeCalls,
+    covered,
+    established: establishedDefaults,
+  };
 });

@@ -36,19 +36,19 @@ test("preserves layer precedence when an established overlay precedes legacy bas
         diagnostics: [],
         decomposeCalls: 1,
         covered: new Set(),
+        established: undefined,
       },
       [],
       [{ layer: "local", sourceIds: [], fragment: overlay }],
     ),
   );
-  // Then the base stands alone and the local overlay wins the final merge.
+  // Then only the base is written, and the untouched local overlay wins the final merge.
   expect(result.outputs.map(({ targetLayer, fragment }) => ({ targetLayer, fragment }))).toEqual([
     { targetLayer: "base", fragment: base },
-    { targetLayer: "local", fragment: { services: { appserver: { image: "php:8.3" } } } },
   ]);
-  expect(mergeLandofiles(result.outputs.map(({ fragment }) => fragment).filter(isPlainRecord))).toEqual(
-    overlay,
-  );
+  expect(
+    mergeLandofiles([...result.outputs.map(({ fragment }) => fragment).filter(isPlainRecord), overlay]),
+  ).toEqual(overlay);
 });
 
 test("keeps an established overlay ahead of carried authored services", async () => {
@@ -68,14 +68,17 @@ test("keeps an established overlay ahead of carried authored services", async ()
         diagnostics: [],
         decomposeCalls: 1,
         covered: new Set(),
+        established: undefined,
       },
       [],
       [{ layer: "local", sourceIds: [], fragment: overlay }],
-      [{ targetLayer: "base", sourceIds: [], fragment: authoredBase }],
+      [{ targetLayer: "base", sourceIds: [], fragment: authoredBase, legacyNames: new Map() }],
     ),
   );
   // Then the overlay image wins and the untouched authored field survives.
-  expect(mergeLandofiles(result.outputs.map(({ fragment }) => fragment).filter(isPlainRecord))).toEqual({
+  expect(
+    mergeLandofiles([...result.outputs.map(({ fragment }) => fragment).filter(isPlainRecord), overlay]),
+  ).toEqual({
     services: { appserver: { type: "php", image: "php:8.3", environment: { FOO: "from-base" } } },
   });
 });

@@ -182,14 +182,14 @@ const settingsOf = (
   };
   if (config.kind === "mapping")
     for (const [key, value] of config.entries) {
-      if (configOption(recipeId, key, options) === undefined) visit(value, [key]);
-      // A covered file converts no recipe, so with no option to hold it this is a setting on the service.
-      else if (
-        covered &&
-        key === "composer_version" &&
-        !isEmpty(value) &&
-        !Object.hasOwn(options, "composer")
+      // Every other option refuses an empty value; Lando 3 read this one as unset.
+      if (
+        configOption(recipeId, key, options) === undefined ||
+        (key === "composer_version" && isEmpty(value))
       )
+        visit(value, [key]);
+      // A covered file converts no recipe, so with no option to hold it this is a setting on the service.
+      else if (covered && key === "composer_version" && !Object.hasOwn(options, "composer"))
         settings = mergeValue(settings, nested(["services", "appserver", "composer_version"], value));
     }
   return settings;
@@ -212,17 +212,18 @@ const setsPort = (merged: MergedLegacyValue | undefined): boolean => {
  * 80, since Lando 3 never set `PORT`, and expects `npm install` to run before its own command. The Lando 4
  * recipe installs packages in its own command, so only an app that replaces that needs the build step.
  */
-const withMeanDefaults = (
+const meanDefaults = (
   view: LegacyPrefixView,
   diagnostics: ConfigTranslateDiagnostic[],
-): LegacyPrefixView => {
+): MergedLegacyValue | undefined => {
+  const { merged } = view;
   const occurrence = occurrencesAt(view.recipe, []).at(-1);
-  if (occurrence === undefined) return view;
+  if (occurrence === undefined) return undefined;
   const has = (value: MergedLegacyValue | undefined, ...path: readonly string[]) =>
     occurrencesAt(value, path).length > 0;
-  let { merged } = view;
+  let defaults: MergedLegacyValue | undefined;
   const add = (path: string, value: MergedLegacyValue, message: string, remediation: string) => {
-    merged = mergeValue(nested(["services", "appserver", path], value), merged);
+    defaults = mergeValue(defaults, nested(["services", "appserver", path], value));
     diagnostics.push(recipeSetting({ kind: "generated", message, remediation, occurrence }));
   };
   if (!has(merged, "services", "appserver", "port") && !setsPort(merged))
@@ -239,7 +240,7 @@ const withMeanDefaults = (
       "Kept npm install, which Lando 3 ran before a MEAN app's command when config set no build.",
       "Change the command under services.api.build if the app uses another package manager.",
     );
-  return { ...view, merged };
+  return defaults;
 };
 
 // Conversion keeps what the recipe defines when one of these keys is empty, so it keeps its settings too.
@@ -287,7 +288,7 @@ export const withConfigSettings = (
 } => {
   const diagnostics: ConfigTranslateDiagnostic[] = [];
   // Lando 3 built one recipe from every file: the last one named, whichever file configured it.
-  const named = classifyRecipe(folded.at(-1)?.recipe);
+  const named = classifyRecipe(folded.findLast(({ targetLayer }) => !covered.has(targetLayer))?.recipe);
   const recipeId = named?._tag === "supported" ? named.recipeId : establishedId;
   if (recipeId === undefined) return { views: folded, diagnostics };
   const options = recipeOptions.get(recipeId)?.optionTypes ?? {};
@@ -296,13 +297,14 @@ export const withConfigSettings = (
       view.config === undefined
         ? undefined
         : settingsOf(view.config, { recipeId, options, covered: covered.has(view.targetLayer) }, diagnostics);
-    const settled =
-      settings === undefined
-        ? view
-        : { ...view, merged: mergeValue(settings, withoutEmptySections(view.merged, settings)) };
+    const under = (above: LegacyPrefixView, added: MergedLegacyValue | undefined): LegacyPrefixView =>
+      added === undefined
+        ? above
+        : { ...above, merged: mergeValue(added, withoutEmptySections(above.merged, added)) };
+    const settled = under(view, settings);
     // Over an app already on this recipe, its files hold the port and command, whatever they are.
     return recipeId === "mean" && recipeId !== establishedId
-      ? withMeanDefaults(settled, diagnostics)
+      ? under(settled, meanDefaults(settled, diagnostics))
       : settled;
   });
   return { views, diagnostics };

@@ -188,19 +188,43 @@ export const conditionalSettings = (authored: V4Wire, recipe: Definitions): Cond
       ({ config }) => path.reduce<unknown>((value, key) => mapping(unwrap(value))[key], config) !== undefined,
     );
 
+  /** Report uses of a conditional service from settings that follow other conditions. */
+  const outside = (needs: readonly UngatedReference[], conditions: readonly string[]) =>
+    ungated.push(...needs.filter(({ when }) => !conditions.every((condition) => when.includes(condition))));
+  const needed = (names: readonly string[], path: (index: number) => UngatedReference["path"]) =>
+    names.flatMap((service, index): readonly UngatedReference[] => {
+      const when = services.get(service);
+      return when === undefined ? [] : [{ path: path(index), service, when }];
+    });
+  const dependencyNames = (dependencies: unknown): readonly string[] =>
+    Array.isArray(dependencies)
+      ? dependencies.map((entry: unknown) => (typeof entry === "string" ? entry : ""))
+      : Object.keys(mapping(dependencies));
+  const dependencyUses = (name: string, service: unknown) => {
+    const { depends_on: dependencies } = mapping(service);
+    const names = dependencyNames(dependencies);
+    return needed(names, (index) => [
+      "services",
+      name,
+      "depends_on",
+      Array.isArray(dependencies) ? index : (names[index] ?? ""),
+    ]);
+  };
+
   const events = Object.entries(mapping(authored.events)).flatMap(([name, steps]) => {
     const task = bracketedTask(name);
     const whole = task === undefined ? undefined : tasks.get(task);
+    const needs = needed(Array.isArray(steps) ? steps.map(stepService) : [], (index) => [
+      "events",
+      name,
+      index,
+    ]);
     if (whole !== undefined) {
       add(whole, ["events", name], steps);
+      outside(needs, whole);
       return [];
     }
     if (!Array.isArray(steps)) return [[name, steps] as const];
-    const needs = steps.flatMap((step: unknown, index) => {
-      const service = stepService(step);
-      const when = services.get(service);
-      return when === undefined ? [] : [{ path: ["events", name, index], service, when }];
-    });
     const [first] = needs;
     if (first === undefined) return [[name, steps] as const];
     // A list replaces the one below it, so the condition holds the complete list. Only one can win.
@@ -217,20 +241,24 @@ export const conditionalSettings = (authored: V4Wire, recipe: Definitions): Cond
     proxy: move("proxy", (name) => services.get(name)),
     tooling: move("tooling", (name, task) => {
       if (!isPlainRecord(task)) return undefined;
-      const target = taskTargets(task).find((service) => services.has(service));
-      return target === undefined ? tasks.get(name) : services.get(target);
+      const needs = needed(taskTargets(task), () => ["tooling", name]);
+      const conditions = tasks.get(name) ?? needs[0]?.when;
+      if (conditions !== undefined) outside(needs, conditions);
+      return conditions;
     }),
     events: Object.fromEntries(events),
-    services: move("services", (name) => services.get(name)),
+    services: move("services", (name, service) => {
+      const conditions = services.get(name);
+      if (conditions !== undefined) outside(dependencyUses(name, service), conditions);
+      return conditions;
+    }),
   };
 
   const kept = Object.entries(sections.services ?? {}).map(([name, value]) => {
     if (!isPlainRecord(value)) return [name, value] as const;
     const dependencies: unknown = value.depends_on;
     const listed = Array.isArray(dependencies);
-    const names = listed
-      ? dependencies.map((entry: unknown) => (typeof entry === "string" ? entry : ""))
-      : Object.keys(mapping(dependencies));
+    const names = dependencyNames(dependencies);
     const first = names.findIndex((entry) => services.has(entry));
     if (first < 0) return [name, value] as const;
     // A list keeps its order only if the conditional names come last and no variant adds to it.
@@ -238,11 +266,7 @@ export const conditionalSettings = (authored: V4Wire, recipe: Definitions): Cond
       variantSets("services", name, "depends_on") ||
       (listed && !names.slice(first).every((entry) => services.has(entry)))
     ) {
-      for (const [index, service] of names.entries()) {
-        const when = services.get(service);
-        if (when !== undefined)
-          ungated.push({ path: ["services", name, "depends_on", listed ? index : service], service, when });
-      }
+      ungated.push(...dependencyUses(name, value));
       return [name, value] as const;
     }
     const path = ["services", name, "depends_on"];

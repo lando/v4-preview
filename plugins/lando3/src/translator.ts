@@ -44,6 +44,7 @@ import {
 import { detectLando3, isAppRootLando3Layer, sourceLayerForDocument } from "./detect.ts";
 import { dedupeDiagnostics, orderDiagnostics } from "./diagnostics.ts";
 import { foldToTargetLayers, legacyPrefixViews } from "./effective-views.ts";
+import { emptySectionDiagnostics } from "./empty-sections.ts";
 import { establishedRecipe } from "./established-recipe.ts";
 import { rejectLando4Files } from "./lando4-sources.ts";
 import { mergeLegacySources, mergedToPlain, occurrencesAt } from "./legacy-merge.ts";
@@ -53,7 +54,7 @@ import { decodeLando3Landofile } from "./model.ts";
 import { recipeLayerOutputs } from "./recipe-layer-outputs.ts";
 import { type EstablishedLayer, lowerRecipeViews } from "./recipe-lowering.ts";
 import { recipePrefixFacts } from "./recipe-prefix-facts.ts";
-import { lowerServiceViews } from "./service-lowering.ts";
+import { type LoweredServicePrefix, lowerServiceViews } from "./service-lowering.ts";
 import {
   orphanConfigDiagnostic,
   topLevelDispositions,
@@ -160,28 +161,38 @@ export const makeLando3ConfigTranslator = (ports: Lando3TranslatorPorts): Config
         parseSource(ports),
       );
       const merged = mergeLegacySources(sources);
-      const prefixes = legacyPrefixViews(sources);
+      const prefixes = legacyPrefixViews(sources, [...establishedTargets]);
       const folded = foldToTargetLayers(prefixes);
       const lowered = yield* lowerRecipeViews(ports, folded, established);
-      const facts = new Map(
-        folded.map(
-          ({ targetLayer }) =>
-            [targetLayer, recipePrefixFacts(targetLayer, established, lowered, ports.recipeOptions)] as const,
-        ),
-      );
+      // An established file between two converted ones starts a new prefix, so the upper one no longer
+      // holds what the lower one defines and has to find it here.
+      const factsWith = (converted: readonly LoweredServicePrefix[]) =>
+        new Map(
+          [...establishedTargets, ...folded.map(({ targetLayer }) => targetLayer)].map((layer) => {
+            const lower = converted.filter(({ targetLayer }) =>
+              established.some(
+                (known) =>
+                  landofileLayerRank(known.layer) > landofileLayerRank(targetLayer) &&
+                  landofileLayerRank(known.layer) < landofileLayerRank(layer),
+              ),
+            );
+            const files = [
+              ...established,
+              ...lower.map(({ targetLayer, sourceIds, fragment }) => ({
+                layer: targetLayer,
+                sourceIds,
+                fragment,
+              })),
+            ].toSorted((left, right) => landofileLayerRank(left.layer) - landofileLayerRank(right.layer));
+            return [layer, recipePrefixFacts(layer, files, lowered, ports.recipeOptions)] as const;
+          }),
+        );
       const settled = withConfigSettings(
         folded,
         { establishedId: establishedRecipe(lower)?.provenance.id, covered: lowered.covered },
         ports.recipeOptions,
       );
-      const establishedFacts = [...establishedTargets].map(
-        (layer) => [layer, recipePrefixFacts(layer, established, lowered, ports.recipeOptions)] as const,
-      );
-      const authored = lowerServiceViews(
-        settled.views,
-        ports.serviceFacts,
-        new Map([...establishedFacts, ...facts]),
-      );
+      const authored = lowerServiceViews(settled.views, ports.serviceFacts, factsWith);
       const decoded = decodeLando3Landofile(mergedToPlain(merged));
 
       const writable = new Set<LandofileLayer>(input.writableLayerIds);
@@ -216,6 +227,7 @@ export const makeLando3ConfigTranslator = (ports: Lando3TranslatorPorts): Config
           ...topLevelDispositions(merged, fallback),
           ...legacyReferenceDiagnostics(merged, fallback),
           ...(recipePresent ? [] : orphanConfigDiagnostic(merged, fallback)),
+          ...emptySectionDiagnostics(prefixes, established, authored.prefixes),
           ...planned.diagnostics,
           ...settled.diagnostics,
           ...authored.diagnostics,
@@ -233,7 +245,13 @@ export const makeLando3ConfigTranslator = (ports: Lando3TranslatorPorts): Config
       const recipeSource = occurrencesAt(merged, ["recipe"]).at(-1)?.sourceId ?? fallback;
       const expectations = [
         ...authored.expectations,
-        ...[...new Set([...facts.values()].flatMap(({ services }) => [...services.keys()]))]
+        ...[
+          ...new Set(
+            [...factsWith([])].flatMap(([layer, { services }]) =>
+              establishedTargets.has(layer) ? [] : [...services.keys()],
+            ),
+          ),
+        ]
           .filter((name) => !Object.hasOwn(authoredServices, name))
           .map((name) => ({
             _tag: "PersistedHome" as const,

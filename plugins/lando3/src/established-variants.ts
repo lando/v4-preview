@@ -49,19 +49,56 @@ const withCompleteServices = (fragment: V4Wire, authored: V4Wire, names: Readonl
     : { ...fragment, services: { ...mapping(fragment.services), ...Object.fromEntries(complete) } };
 };
 
+// A condition recipe options cannot decide, such as one that reads `env`, may hold.
+const mayApply = (when: unknown, options: V4Wire) =>
+  when === undefined || recipeValue(when, options) !== false;
+
+const optionsOf = (fragments: readonly V4Wire[]): V4Wire =>
+  mapping(mapping(mergeLandofiles(fragments).recipe).options);
+
+/** What these files set at the current options. */
+export const settingsNow = (files: readonly V4Wire[], options: V4Wire = optionsOf(files)): V4Wire =>
+  mergeLandofiles(
+    files.flatMap(({ variants, ...own }) => [
+      own,
+      ...layerParts({ variants })
+        .entries.filter(({ when }) => mayApply(when, options))
+        .map(({ config }) => config),
+    ]),
+  );
+
+/**
+ * A file's settings by their condition, each beside what the files that load after it set then. Settings
+ * for an option that is off compare only with settings under that same condition.
+ */
+export const settingsUnder = (
+  file: V4Wire,
+  above: readonly V4Wire[],
+  options: V4Wire,
+): readonly { readonly config: V4Wire; readonly over: V4Wire }[] => {
+  const { variants, ...own } = file;
+  const parts = above.map(layerParts);
+  return [{ when: undefined, config: own }, ...layerParts({ variants }).entries].map(({ when, config }) => ({
+    config,
+    over: mergeLandofiles([
+      ...parts.flatMap(({ unconditional }) => unconditional),
+      ...parts.flatMap(({ conditional }) =>
+        conditional
+          .filter(
+            (entry) => entry.when === when || (mayApply(when, options) && mayApply(entry.when, options)),
+          )
+          .map((entry) => entry.config),
+      ),
+    ]),
+  }));
+};
+
 export const followEstablishedVariants = (layers: readonly ConvertedLayer[]): readonly ConvertedLayer[] => {
-  const { recipe } = mergeLandofiles(layers.map(({ fragment }) => fragment));
-  const options = mapping(mapping(recipe).options);
-  // A condition recipe options cannot decide, such as one that reads `env`, may hold.
-  const mayApply = (when: unknown) => when === undefined || recipeValue(when, options) !== false;
+  const options = optionsOf(layers.map(({ fragment }) => fragment));
   const resolve = (files: readonly ConvertedLayer[]) =>
-    mergeLandofiles(
-      files.flatMap(({ fragment: { variants, ...own } }) => [
-        own,
-        ...layerParts({ variants })
-          .entries.filter(({ when }) => mayApply(when))
-          .map(({ config }) => config),
-      ]),
+    settingsNow(
+      files.map(({ fragment }) => fragment),
+      options,
     );
   const result = [...layers];
   for (const [index, current] of layers.entries()) {
@@ -71,7 +108,7 @@ export const followEstablishedVariants = (layers: readonly ConvertedLayer[]): re
       base: mergeLandofiles(others.flatMap(({ fragment }) => layerParts(fragment).unconditional)),
       variants: others
         .flatMap(({ fragment }) => layerParts(fragment).conditional)
-        .map((variant) => ({ ...variant, selected: mayApply(variant.when) })),
+        .map((variant) => ({ ...variant, selected: mayApply(variant.when, options) })),
     };
     if (definitions.variants.length === 0) continue;
     const variantServices = new Set(

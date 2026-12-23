@@ -10,6 +10,7 @@
  */
 import { isLegacyTagged } from "@lando/sdk/landofile";
 import type { ClaimReporter } from "./claims.ts";
+import { equal } from "./layer-delta-values.ts";
 import type { LoweredTask } from "./lower-tooling.ts";
 import { type V4Wire, hasPlainObjectPrototype } from "./lowering-contract.ts";
 import { type Report, lowerText } from "./lowering-report.ts";
@@ -70,6 +71,8 @@ export interface EventLoweringInput {
   readonly tasks: ReadonlyMap<string, LoweredTask>;
   /** Tasks another layer or the recipe already defines. */
   readonly inheritedTools: ReadonlySet<string>;
+  /** Steps the converted files below already run. */
+  readonly below: V4Wire;
 }
 
 const defaultEventService = ({ services, primary, recipeServices }: EventLoweringInput): string => {
@@ -149,7 +152,12 @@ export const lowerEvents = (
     }
     const taskService = bracketed ? input.tasks.get(tool)?.service : undefined;
     const inheritsTaskService = bracketed && (taskService !== undefined || input.inheritedTools.has(tool));
-    const lowered: Record<string, unknown>[] = [];
+    // Lando 3 joined the lists of every file and kept one of two equal strings. Here the last list wins.
+    const below: readonly unknown[] = Array.isArray(input.below[event]) ? input.below[event] : [];
+    const lowered: unknown[] = [...below];
+    const add = (step: Record<string, unknown>) => {
+      if (!below.some((other) => equal(other, step))) lowered.push(step);
+    };
     steps.forEach((step: unknown, index) => {
       const stepPath = [...path, index];
       if (hasPlainObjectPrototype(step) && !isLegacyTagged(step)) {
@@ -197,7 +205,7 @@ export const lowerEvents = (
       }
       cursor.take(stepPath);
       if (inheritsTaskService) {
-        lowered.push({ cmd });
+        add({ cmd });
         return;
       }
       report(
@@ -206,7 +214,7 @@ export const lowerEvents = (
         `Lando 3 ran this command in ${appDefault}; the step now names that service.`,
         "Review the service this step runs in.",
       );
-      lowered.push({
+      add({
         cmd,
         service: appDefault,
         ...(lifecycle ? lifecycleStepFields(event, appDefault, stepPath, report) : {}),

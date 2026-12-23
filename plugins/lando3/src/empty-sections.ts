@@ -1,0 +1,99 @@
+import { isPlainRecord, landofileLayerRank } from "@lando/sdk/landofile";
+import type { ConfigTranslateDiagnostic } from "@lando/sdk/schema";
+import type { MergedLegacyValue } from "./contract.ts";
+import type { LegacyPrefixView } from "./effective-views.ts";
+import { occurrencesAt } from "./legacy-merge.ts";
+import { type V4Wire, mapping } from "./lowering-contract.ts";
+import type { EstablishedLayer } from "./recipe-lowering.ts";
+import { spanOf } from "./service-diagnostics.ts";
+import type { LoweredServicePrefix } from "./service-lowering.ts";
+import { formatPath } from "./source.ts";
+
+const child = (value: MergedLegacyValue | undefined, key: string): MergedLegacyValue | undefined =>
+  value?.kind === "mapping" ? value.entries.get(key) : undefined;
+
+const isEmpty = (value: MergedLegacyValue | undefined, [section, name]: readonly string[]): boolean => {
+  switch (value?.kind) {
+    case "scalar":
+      return value.value === null || section === "config" || (name !== undefined && value.value === false);
+    case "sequence":
+      return value.items.length === 0 || section === "config";
+    default:
+      return false;
+  }
+};
+
+/** Whether a converted file sets something, at any recipe option, where this Lando 3 path went. */
+const sets = ({ variants, ...own }: V4Wire, [section = "", name]: readonly string[]): boolean =>
+  section === "config"
+    ? own.recipe !== undefined
+    : [
+        own,
+        ...(Array.isArray(variants)
+          ? variants.filter(isPlainRecord).map(({ config }) => mapping(config))
+          : []),
+      ]
+        .map((settings) => settings[section])
+        .some((value) => (name === undefined ? value : mapping(value)[name]) !== undefined);
+
+/**
+ * Sections a file leaves empty. In Lando 3 an empty section removed what the files below it set there.
+ * Conversion does the same for files it converts together, but a file already converted keeps its settings.
+ */
+export const emptySectionDiagnostics = (
+  views: readonly LegacyPrefixView[],
+  established: readonly EstablishedLayer[],
+  authored: readonly LoweredServicePrefix[],
+): readonly ConfigTranslateDiagnostic[] =>
+  views.flatMap((view) => {
+    const services = child(view.merged, "services");
+    const below = established.filter(
+      ({ layer }) => landofileLayerRank(layer) < landofileLayerRank(view.targetLayer),
+    );
+    const names = authored.find(({ targetLayer }) => targetLayer === view.targetLayer)?.legacyNames ?? [];
+    const renamed = new Map([...names].map(([name, [legacy]]) => [legacy, name]));
+    const paths: readonly (readonly string[])[] = [
+      ...["config", "services", "tooling", "proxy", "events"].map((section) => [section]),
+      ...(services?.kind === "mapping"
+        ? [...services.entries.keys()].flatMap((name) => [
+            ["services", name],
+            ["services", name, "overrides"],
+          ])
+        : []),
+    ];
+    return paths.flatMap((path): readonly ConfigTranslateDiagnostic[] => {
+      const occurrences = occurrencesAt(view.merged, path);
+      const occurrence = occurrences.at(-1);
+      const value = path.reduce<MergedLegacyValue | undefined>(
+        (current, key) => child(current, key),
+        view.merged,
+      );
+      if (occurrence === undefined || !isEmpty(value, path)) return [];
+      const setting = formatPath(path);
+      const location = {
+        sourceId: occurrence.sourceId,
+        keyPath: occurrence.keyPath,
+        ...spanOf(occurrence),
+      };
+      const converted = path.map((name, index) => (index === 1 ? (renamed.get(name) ?? name) : name));
+      if (below.some(({ fragment }) => sets(fragment, converted)))
+        return [
+          {
+            ...location,
+            kind: "needs-review",
+            message: `${setting} is empty here, so Lando 3 dropped what earlier files set there. The files already converted still set it.`,
+            remediation: `If you don't want those settings, remove them from the earlier files. Keep the ones that came from the recipe.`,
+          },
+        ];
+      return occurrences.length > 1
+        ? []
+        : [
+            {
+              ...location,
+              kind: "dropped",
+              message: `${setting} has no settings, so there is nothing to convert.`,
+              remediation: "Remove it, or add the settings you meant.",
+            },
+          ];
+    });
+  });

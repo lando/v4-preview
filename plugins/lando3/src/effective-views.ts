@@ -1,3 +1,4 @@
+import { landofileLayerRank } from "@lando/sdk/landofile";
 import type { ConfigTranslateSourceId, LandofileLayer } from "@lando/sdk/schema";
 import type { Lando3Source, Lando3SourceLayer, MergedLegacyValue } from "./contract.ts";
 import { lando3SourceLayerOrder, lando3TargetLayer } from "./contract.ts";
@@ -10,20 +11,31 @@ export interface LegacyPrefixView {
   readonly targetLayer: LandofileLayer;
   /** Every source folded into this prefix, in Lando 3 layer order. */
   readonly sourceIds: ReadonlyArray<ConfigTranslateSourceId>;
-  /** Foreign-merged value of every layer with order <= this layer. */
+  /** Foreign-merged value of this layer and the ones below it, back to the closest converted file. */
   readonly merged: MergedLegacyValue | undefined;
   readonly recipe: MergedLegacyValue | undefined;
   readonly config: MergedLegacyValue | undefined;
 }
 
-/** One view per present Lando 3 layer, ascending. */
-export const legacyPrefixViews = (sources: ReadonlyArray<Lando3Source>): ReadonlyArray<LegacyPrefixView> => {
+/**
+ * One view per present Lando 3 layer, ascending. A prefix starts over above a file already converted: that
+ * file loads over everything below it, so a view above it must not repeat what lies under it.
+ */
+export const legacyPrefixViews = (
+  sources: ReadonlyArray<Lando3Source>,
+  converted: readonly LandofileLayer[] = [],
+): ReadonlyArray<LegacyPrefixView> => {
+  const convertedBelow = (layer: Lando3SourceLayer) =>
+    converted.filter((known) => landofileLayerRank(known) < landofileLayerRank(lando3TargetLayer(layer)))
+      .length;
   const sorted = [...sources].sort(
     (a, b) => lando3SourceLayerOrder(a.layer) - lando3SourceLayerOrder(b.layer),
   );
   return [...new Set(sorted.map(({ layer }) => layer))].map((layer) => {
     const prefix = sorted.filter(
-      (source) => lando3SourceLayerOrder(source.layer) <= lando3SourceLayerOrder(layer),
+      (source) =>
+        lando3SourceLayerOrder(source.layer) <= lando3SourceLayerOrder(layer) &&
+        convertedBelow(source.layer) === convertedBelow(layer),
     );
     const merged = mergeLegacySources(prefix);
     return {
