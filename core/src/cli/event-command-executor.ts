@@ -216,7 +216,7 @@ export const makeEventCommandExecutor = (
         const hostInteraction = yield* Effect.serviceOption(InteractionService);
         const run =
           target.kind === "plugin"
-            ? withPluginInvocationConsent(target.spec.run(input), {
+            ? withPluginInvocationConsent(() => target.spec.run(input), {
                 command: target.spec,
                 flags: input.flags,
                 canAsk: false,

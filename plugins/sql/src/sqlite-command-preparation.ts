@@ -5,6 +5,12 @@ import { Effect } from "effect";
 
 import type { BoundDbCommandInput } from "./command-paths.ts";
 import type { SqlCommandDeps } from "./command-types.ts";
+import {
+  importQuestion,
+  overwriteQuestion,
+  resetQuestion,
+  restoreQuestion,
+} from "./confirmation-questions.ts";
 import { ensureDumpFile, prepareDumpFile } from "./dump-file.ts";
 import { ensureExportDestination } from "./export-destination.ts";
 import { publishTree } from "./progress.ts";
@@ -64,30 +70,11 @@ export const prepareSqliteCommand = Effect.fn("Sql.prepareSqliteCommand")(functi
         input.action === "export",
     },
   ];
-  const stepLabels = steps.map((step) => step.label);
   if (exportOverwrites && exportDestination !== undefined)
-    yield* deps.confirm({
-      message: `Overwrite the existing file ${exportDestination} with this export?`,
-      steps: stepLabels,
-    });
-  if (input.action === "import") {
-    yield* deps.confirm({
-      message: `Import into the SQLite database ${target.path} on ${target.name}? This replaces its data.`,
-      steps: stepLabels,
-    });
-  }
-  if (input.action === "reset") {
-    yield* deps.confirm({
-      message: `Reset the SQLite database ${target.path} on ${target.name}? This deletes all of its data. Recovery covers only this SQLite database; service, configuration, and other databases are preserved. No migrations or seeds will run.`,
-      steps: stepLabels,
-    });
-  }
-  if (input.action === "restore") {
-    yield* deps.confirm({
-      message: `Restore the SQLite database ${target.path} on ${target.name} from a snapshot? This replaces its data.`,
-      steps: stepLabels,
-    });
-  }
+    yield* deps.confirm(overwriteQuestion(exportDestination));
+  if (input.action === "import") yield* deps.confirm(importQuestion(target, input.dump));
+  if (input.action === "reset") yield* deps.confirm(resetQuestion(target));
+  if (input.action === "restore") yield* deps.confirm(restoreQuestion(target, input.snapshotId));
 
   let restoreSource: SnapshotInfo | undefined;
   if (input.action === "restore") {
@@ -123,16 +110,15 @@ export const prepareSqliteCommand = Effect.fn("Sql.prepareSqliteCommand")(functi
     const recovery = input.recovery === true;
     pruneCandidates = sqlitePruneSelection(snapshots, keepLatest, recovery).candidates;
     if (input.preview !== true && pruneCandidates.length > 0) {
-      yield* deps.confirm({
-        message: pruneQuestion({
+      yield* deps.confirm(
+        pruneQuestion({
           count: pruneCandidates.length,
           kind: `${recovery ? "recovery" : "manual"} SQLite`,
           scope: `${target.name} from ${input.sourceRoot ?? input.fromApp ?? owner.appRoot}`,
           keepLatest,
           keptPer: "service and path",
         }),
-        steps: stepLabels,
-      });
+      );
     }
   }
 

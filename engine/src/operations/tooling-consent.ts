@@ -15,12 +15,13 @@ export type ConfirmDestructiveTooling = (request: {
   readonly message: string;
 }) => Effect.Effect<void, CommandConfirmationError | ToolingInputError>;
 
-const approved: ConfirmDestructiveTooling = () => Effect.void;
-
-/** The option for a caller whose only answer is an explicit yes. */
-export const explicitToolingConsent = (
-  yes: boolean | undefined,
-): { readonly confirm?: ConfirmDestructiveTooling } => (yes === true ? { confirm: approved } : {});
+/** How one run answers for a destructive task or script; without either it is refused before it runs. */
+export interface ToolingConsent {
+  /** Approves this run. */
+  readonly yes?: boolean | undefined;
+  /** Asks for approval when `yes` was not given. */
+  readonly confirm?: ConfirmDestructiveTooling;
+}
 
 const refuse: ConfirmDestructiveTooling = ({ commandId }) =>
   Effect.fail(
@@ -52,10 +53,10 @@ const destructiveQuestion = Effect.fnUntraced(function* (name: string, summary: 
 /** Asks before a destructive target runs; every other target passes. */
 export const requireToolingConsent = Effect.fnUntraced(function* (
   target: Pick<ToolingInputSubject, "name"> & { readonly destructive: boolean; readonly summary?: string },
-  confirm: ConfirmDestructiveTooling | undefined,
+  consent: ToolingConsent,
 ) {
-  if (!target.destructive) return;
-  yield* (confirm ?? refuse)({
+  if (!target.destructive || consent.yes === true) return;
+  yield* (consent.confirm ?? refuse)({
     commandId: `app:${target.name}`,
     message: yield* destructiveQuestion(target.name, target.summary),
   });

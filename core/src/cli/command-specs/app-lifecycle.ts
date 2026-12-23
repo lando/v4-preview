@@ -128,17 +128,29 @@ export const restartSpec = {
 export const rebuildOptionsFromInput = (input: unknown): NonNullable<Parameters<typeof rebuildApp>[0]> =>
   activationOptionsFromInput(input);
 
-const rebuildConfirmationMessage = (services: ReadonlyArray<string> | undefined): string => {
+const rebuildQuestion = (services: ReadonlyArray<string> | undefined) => {
   const target =
     services === undefined ? "this app" : `services ${services.join(", ")} and their prerequisites`;
-  return `Rebuild ${target}? This recreates containers and discards anything not in the Landofile or a volume.`;
+  return {
+    message: `Rebuild ${target}? This recreates containers and discards anything not in the Landofile or a volume.`,
+    steps:
+      services === undefined
+        ? ["Delete and recreate the containers of this app. Files kept only inside them are lost."]
+        : [
+            ...services.map(
+              (service) =>
+                `Delete and recreate the ${service} container. Files kept only inside it are lost.`,
+            ),
+            `Delete and recreate the containers of the services ${services.length === 1 ? "it depends" : "they depend"} on. Files kept only inside them are lost.`,
+          ],
+  };
 };
 
 export const runRebuildCommand = Effect.fn("RebuildCommand.run")(function* (input: unknown) {
   const options = rebuildOptionsFromInput(input);
   yield* confirmCommand(input, {
     commandId: "app:rebuild",
-    message: rebuildConfirmationMessage(options.services),
+    ...rebuildQuestion(options.services),
   });
   return yield* withIncompleteStartNotice(
     Effect.andThen(refreshAppCache({ capabilities: "live", purpose: "create" }), rebuildApp(options)),

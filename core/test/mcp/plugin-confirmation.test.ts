@@ -22,6 +22,7 @@ interface PluginCommand {
 
 const fixture = ({ source, destructive, asks }: PluginCommand) => {
   let executions = 0;
+  let started = 0;
   const spec: ExecutableCommandSpec = {
     id: "fixture:reset",
     summary: "Destroy the fixture data.",
@@ -29,14 +30,16 @@ const fixture = ({ source, destructive, asks }: PluginCommand) => {
     bootstrap: "app",
     flags: { purge: { type: "boolean" } },
     resultSchema: Schema.Struct({ executions: Schema.Number }),
-    run: () =>
-      Effect.gen(function* () {
+    run: () => {
+      started += 1;
+      return Effect.gen(function* () {
         if (asks) {
           const confirmation = yield* CommandConfirmation;
           yield* confirmation.require({ message: "Drop table users?", steps: ["drop users"] });
         }
         return { executions: ++executions };
-      }),
+      });
+    },
   };
   const layer = Layer.unwrap(
     mcpRegistryWithPlugins(
@@ -63,7 +66,7 @@ const fixture = ({ source, destructive, asks }: PluginCommand) => {
       ),
     ),
   ).pipe(Layer.provide(RedactionService.layer));
-  return { spec, layer, executions: () => executions };
+  return { spec, layer, executions: () => executions, started: () => started };
 };
 
 /** Call the command as a client that answers every elicitation the same way. */
@@ -131,6 +134,7 @@ test.each([
         },
       });
       expect(host.executions()).toBe(accepted ? 1 : 0);
+      if (question === beforeRun) expect(host.started()).toBe(accepted ? 1 : 0);
     }
   },
 );

@@ -136,6 +136,7 @@ test("export over an existing file asks first and a decline leaves it untouched"
     expect(result.failure).toMatchObject({
       _tag: "CommandConfirmationError",
       reason: "declined",
+      steps: [`Overwrite ${file}.`],
     });
   expect(await Bun.file(file).text()).toBe("old export");
 });
@@ -143,21 +144,30 @@ test("export over an existing file asks first and a decline leaves it untouched"
 test("the reset question keeps the SQLite scope and names the lost data", async () => {
   const f = await sqlitePayloadFixture();
   const asked: string[] = [];
-  await Effect.runPromiseExit(
-    executeSqliteCommand(
-      {
-        ...f.deps,
-        confirm: ({ message }) =>
-          Effect.andThen(
-            Effect.sync(() => asked.push(message)),
-            Effect.die("declined"),
-          ),
-      },
-      { action: "reset" },
-      f.target,
+  const result = await Effect.runPromise(
+    Effect.result(
+      executeSqliteCommand(
+        {
+          ...f.deps,
+          confirm: (request) =>
+            Effect.andThen(
+              Effect.sync(() => asked.push(request.message)),
+              refuseConfirmation(request),
+            ),
+        },
+        { action: "reset" },
+        f.target,
+      ),
     ),
   );
   expect(asked).toEqual([
     `Reset the SQLite database ${f.target.path} on ${f.target.name}? This deletes all of its data. Recovery covers only this SQLite database; service, configuration, and other databases are preserved. No migrations or seeds will run.`,
   ]);
+  expect(result).toMatchObject({
+    _tag: "Failure",
+    failure: {
+      _tag: "CommandConfirmationError",
+      steps: [`Delete all data in the SQLite database ${f.target.path} on ${f.target.name}.`],
+    },
+  });
 });

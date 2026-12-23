@@ -915,13 +915,19 @@ describe("executeDbCommand", () => {
     expect(harness.transfers()).toEqual([]);
   });
 
-  test("requires confirmation before importing into a non-empty database", async () => {
-    const harness = makeSqlTestDeps({ password: SECRET, countStdout: "3" });
+  test.each([
+    ["mysql:8.0", "3"],
+    ["mariadb:11.4", "3"],
+    ["postgres:16", "3"],
+    ["mssql:2022", "3"],
+    ["mongodb:7", "3"],
+    ["mysql:8.0", "unknown"],
+    ["mysql:8.0", "0\nunrecognized output"],
+  ])("requires confirmation for %s file imports with count output %j", async (type, countStdout) => {
+    const harness = makeSqlTestDeps({ password: SECRET, type, countStdout });
+    const file = type.startsWith("mssql") ? "dump.bak" : "dump.sql.gz";
 
-    const exit = await run(
-      { ...harness.deps, confirm: refuseConfirmation },
-      { action: "import", file: "dump.sql.gz" },
-    );
+    const exit = await run({ ...harness.deps, confirm: refuseConfirmation }, { action: "import", file });
 
     expect(Exit.isFailure(exit)).toBe(true);
     if (!Exit.isFailure(exit)) throw new Error("expected failure");
@@ -929,7 +935,7 @@ describe("executeDbCommand", () => {
     expect(error).toBeInstanceOf(CommandConfirmationError);
     if (error instanceof CommandConfirmationError) {
       expect(error.reason).toBe("declined");
-      expect(error.steps).toEqual(["import database"]);
+      expect(error.steps).toEqual([`Replace the data in database with ${join(harness.root, file)}.`]);
     }
     expect(harness.transfers()).toEqual([]);
     expect(harness.published()).toEqual([]);
@@ -993,17 +999,36 @@ describe("executeDbCommand", () => {
     }
   });
 
-  test("requires confirmation before importing into an empty database", async () => {
-    const harness = makeSqlTestDeps({ password: SECRET, countStdout: "0" });
+  test.each(["mysql:8.0", "mariadb:11.4", "postgres:16"])(
+    "imports a file into an empty %s database unattended, after a recovery snapshot",
+    async (type) => {
+      const harness = makeSqlTestDeps({
+        password: SECRET,
+        type,
+        countStdout: "0\n",
+        ...(type.startsWith("mariadb") ? { observedVersion: "11.4-MariaDB" } : {}),
+      });
+      const file = "dump.sql.gz";
+      let recoveryAtDelivery: string | undefined;
 
-    const exit = await run(
-      { ...harness.deps, confirm: refuseConfirmation },
-      { action: "import", file: "dump.sql.gz" },
-    );
+      const exit = await run(
+        {
+          ...harness.deps,
+          confirm: refuseConfirmation,
+          transfer: (spec) =>
+            Effect.suspend(() => {
+              recoveryAtDelivery = harness.snapshots()[0]?.metadata?.recoveryReason;
+              return harness.deps.transfer(spec);
+            }),
+        },
+        { action: "import", file },
+      );
 
-    expect(Exit.isFailure(exit)).toBe(true);
-    expect(harness.transfers()).toHaveLength(0);
-  });
+      expect(exit).toMatchObject({ _tag: "Success", value: { recoverySnapshotId: expect.any(String) } });
+      expect(harness.transfers()).toHaveLength(1);
+      expect(recoveryAtDelivery).toBe("import");
+    },
+  );
 
   test("imports once approved even when the database is non-empty", async () => {
     const harness = makeSqlTestDeps({ password: SECRET, countStdout: "3" });

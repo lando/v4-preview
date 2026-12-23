@@ -48,17 +48,17 @@ test("each question names what would be lost", async () => {
     metadata: { recoveryReason: "manual" },
   }));
   const question = async (input: Parameters<typeof executeDbCommand>[1], tables = "3") => {
-    const asked: string[] = [];
     const harness = makeSqlTestDeps({ password: "test-password", countStdout: tables });
+    const asked: Parameters<typeof harness.deps.confirm>[0][] = [];
     await Effect.runPromiseExit(
       Effect.scoped(
         executeDbCommand(
           {
             ...harness.deps,
             listSnapshots: () => Effect.succeed(snapshots as never),
-            confirm: ({ message }) =>
+            confirm: (request) =>
               Effect.andThen(
-                Effect.sync(() => asked.push(message)),
+                Effect.sync(() => asked.push(request)),
                 Effect.die("declined"),
               ),
           },
@@ -69,27 +69,41 @@ test("each question names what would be lost", async () => {
     return asked;
   };
   try {
-    expect(await question({ action: "reset" })).toEqual(["Reset database? This deletes all of its data."]);
-    expect(await question({ action: "restore", snapshotId: "a" })).toEqual([
-      "Restore database from a snapshot? This replaces its data.",
+    expect((await question({ action: "reset" })).map(({ message }) => message)).toEqual([
+      "Reset database? This deletes all of its data.",
     ]);
-    expect(await question({ action: "import", file })).toEqual([
+    expect(await question({ action: "restore", snapshotId: "a" })).toEqual([
+      {
+        message: "Restore database from a snapshot? This replaces its data.",
+        steps: ["Replace the data in database with snapshot a."],
+      },
+    ]);
+    expect((await question({ action: "import", file })).map(({ message }) => message)).toEqual([
       "Import into database? This replaces its data.",
     ]);
-    expect(await question({ action: "import", file }, "0")).toEqual([
-      "Import into database? This initializes it; there are no tables to replace.",
-    ]);
-    expect(await question({ action: "import", file: "-", stdio: { stdin: Stream.empty } })).toEqual([
-      "Import from stdin into database? This replaces its data.",
-    ]);
+    expect(await question({ action: "import", file }, "0")).toEqual([]);
+    expect(
+      (await question({ action: "import", file: "-", stdio: { stdin: Stream.empty } })).map(
+        ({ message }) => message,
+      ),
+    ).toEqual(["Import from stdin into database? This replaces its data."]);
     expect(await question({ action: "export", file })).toEqual([
-      `Overwrite the existing file ${file} with this export?`,
+      {
+        message: `Overwrite the existing file ${file} with this export?`,
+        steps: [`Overwrite ${file}.`],
+      },
     ]);
     expect(await question({ action: "prune", keepLatest: 2 })).toEqual([
-      "Delete 1 manual snapshot for database and keep the latest 2?",
+      {
+        message: "Delete 1 manual snapshot for database and keep the latest 2?",
+        steps: ["Delete 1 manual snapshot of database."],
+      },
     ]);
     expect(await question({ action: "prune", keepLatest: 0 })).toEqual([
-      "Delete 3 manual snapshots for database and keep none?",
+      {
+        message: "Delete 3 manual snapshots for database and keep none?",
+        steps: ["Delete 3 manual snapshots of database."],
+      },
     ]);
   } finally {
     await rm(directory, { recursive: true, force: true });

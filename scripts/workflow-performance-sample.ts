@@ -190,7 +190,7 @@ const prepareSample = async (
         ),
         performanceCommand(
           "prepare:snapshot",
-          [binary, "db:snapshot", "--service", "database", "--label", "workflow-perf-prepared", "--yes"],
+          [binary, "db:snapshot", "--service", "database", "--label", "workflow-perf-prepared"],
           appRoot,
           env,
         ),

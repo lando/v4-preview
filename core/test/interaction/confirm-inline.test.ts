@@ -85,7 +85,7 @@ test("a fire-and-forget stderr sink cannot present a command confirmation", asyn
 test.each([false, true])(
   "reads a buffered approval only after the full disclosure succeeds (failure=%s)",
   async (fails) => {
-    const message = ["Reset?", ...Array.from({ length: 5000 }, (_, i) => `Approved volume ${i}`)].join("\n");
+    const message = ["Reset?", ...Array.from({ length: 180 }, (_, i) => `Approved volume ${i}`)].join("\n");
     const pending = Promise.withResolvers<(error?: Error) => void>();
     const stdin = Object.assign(new PassThrough(), { isTTY: true });
     const writes: string[] = [];

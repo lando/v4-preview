@@ -25,7 +25,8 @@ import { destructivePolicyOf } from "../../destructive-policy";
 import { validateEventCommandInput } from "../../event-command-input";
 import { type ResolvedPluginCommandSpec, loadPluginSpec } from "../../event-command-target";
 import type { PluginCommandDiagnostic } from "../../plugin-command-diagnostic";
-import { boundedText, withPluginInvocationConsent } from "../../plugin-invocation-consent";
+import { withPluginInvocationConsent } from "../../plugin-invocation-consent";
+import { boundedText } from "../../require-confirmation";
 import { UNIVERSAL_FORMAT_FLAG_NAMES } from "../../spec/format-capabilities";
 import { MCP_BUILT_IN_COMMAND_FACTS, type McpCommandRegistry } from "./mcp-registry";
 
@@ -74,7 +75,7 @@ const pluginSpec = (candidate: GraphCommandCandidate, spec: ResolvedPluginComman
         parsedArgv: input.parsedArgv ?? [],
         interaction: "non-interactive" as const,
       };
-      return yield* withPluginInvocationConsent(spec.run(pluginInput), {
+      return yield* withPluginInvocationConsent(() => spec.run(pluginInput), {
         command: spec,
         flags: input.flags,
         canAsk: true,

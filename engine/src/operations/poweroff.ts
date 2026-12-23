@@ -1,5 +1,5 @@
 import { makeLandoPaths, normalizeHostPlatform } from "@lando/paths";
-import { type CommandConfirmationError, ScratchAppError } from "@lando/sdk/errors";
+import { CommandConfirmationError, ScratchAppError } from "@lando/sdk/errors";
 import {
   ConfigService,
   type FileSystem,
@@ -50,10 +50,14 @@ export class PoweroffStopError extends Schema.TaggedError<PoweroffStopError>()("
 
 export interface PoweroffOptions {
   readonly keepGlobal?: boolean;
+  /** Deletes no scratch app. */
   readonly keepScratch?: boolean;
+  /** Deletes every scratch app Lando finds, without asking. */
+  readonly yes?: boolean;
   /**
    * Approves deleting the scratch apps with these ids, before anything stops. Only they are deleted;
-   * one that appears later is kept. Without it every scratch app found is deleted.
+   * one that appears later is kept. When Lando finds scratch apps and neither this, `yes`, nor
+   * `keepScratch` is set, poweroff fails with `CommandConfirmationError` and stops nothing.
    */
   readonly confirmScratchDeletion?: (
     ids: ReadonlyArray<string>,
@@ -89,12 +93,43 @@ type ScratchTargets = Effect.Success<RunningInventory["readScratch"]>["scratchTa
 const byId = (targets: ScratchTargets) =>
   [...targets.values()].sort((left, right) => left.id.localeCompare(right.id));
 
+const SHOWN_SCRATCH_APPS = 10;
+
+/** The scratch apps a bounded question names, and how many it only counts. */
+export const shownScratchApps = (ids: ReadonlyArray<string>) => {
+  const shown = ids.slice(0, SHOWN_SCRATCH_APPS);
+  return { shown, more: ids.length - shown.length };
+};
+
+/** What poweroff does, in order, when it may delete these scratch apps. */
+export const poweroffSteps = (ids: ReadonlyArray<string>): ReadonlyArray<string> => {
+  const { shown, more } = shownScratchApps(ids);
+  return [
+    "Stop running Lando apps.",
+    ...shown.map((id) => `Delete scratch app ${id} and its data.`),
+    ...(more === 0 ? [] : [`Delete ${more} more scratch app${more === 1 ? "" : "s"}.`]),
+  ];
+};
+
+const refuseScratchDeletion: NonNullable<PoweroffOptions["confirmScratchDeletion"]> = (ids) =>
+  Effect.fail(
+    new CommandConfirmationError({
+      reason: "non-interactive",
+      commandId: "apps:poweroff",
+      flag: "yes",
+      steps: poweroffSteps(ids),
+      message: "Poweroff would delete scratch apps and nobody approved it, so nothing was stopped.",
+      remediation:
+        "Pass `yes: true` to delete every scratch app Lando finds, or `keepScratch: true` to delete none.",
+    }),
+  );
+
 /** The scratch apps somebody approved deleting, or undefined when nobody has to approve. */
 const approveScratchDeletion = Effect.fnUntraced(function* (
   inventory: RunningInventory,
   options: PoweroffOptions,
 ) {
-  if (options.confirmScratchDeletion === undefined || options.keepScratch === true) return undefined;
+  if (options.yes === true || options.keepScratch === true) return undefined;
   const { scratchTargets, failures } = yield* inventory.readScratch;
   // An unreadable list cannot show what would be lost, so nothing stops until the caller chooses.
   if (failures.length > 0)
@@ -108,7 +143,9 @@ const approveScratchDeletion = Effect.fnUntraced(function* (
       keptScratchApps: 0,
     });
   if (scratchTargets.size > 0)
-    yield* options.confirmScratchDeletion(byId(scratchTargets).map(({ id }) => id));
+    yield* (options.confirmScratchDeletion ?? refuseScratchDeletion)(
+      byId(scratchTargets).map(({ id }) => id),
+    );
   return scratchTargets;
 });
 

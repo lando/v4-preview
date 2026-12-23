@@ -40,9 +40,12 @@ const mountLabel = ({ service, target }: ResetStore["mounts"][number]): string =
 const otherMounts = ([, ...rest]: ResetStore["mounts"]): string =>
   rest.length === 0 ? "" : `; also ${rest.map(mountLabel).join(", ")}`;
 
-export const storageResetConfirmation = (preview: StorageResetPreview, redactor: Redactor): string => {
+/** One redacted, terminal-safe disclosure shared by the terminal prompt, MCP elicitation, and refusal. */
+export const storageResetQuestion = (preview: StorageResetPreview, redactor: Redactor) => {
+  const disclosed = (line: string) => escapeDiagnosticText(redactor.redactString(line));
+  const names = new Intl.ListFormat("en");
   const count = preview.reset.length;
-  return [
+  const message = [
     `Delete ${count} ${count === 1 ? "volume" : "volumes"} and start ${preview.app} on fresh storage?`,
     ...preview.reset.flatMap((entry) => [
       `  ${mountLabel(entry.mounts[0])} (${storageLabel(entry)}), volume ${entry.store.name}${otherMounts(entry.mounts)}`,
@@ -56,8 +59,20 @@ export const storageResetConfirmation = (preview: StorageResetPreview, redactor:
     "Ordinary start may replace drifted containers. Removing containers can discard their anonymous volumes.",
     "Lando takes no snapshot. Other named volumes are kept.",
   ]
-    .map((line) => escapeDiagnosticText(redactor.redactString(line)))
+    .map(disclosed)
     .join("\n");
+  return {
+    message,
+    complete: true,
+    steps: [
+      ...(preview.holders.length === 0
+        ? []
+        : [`Remove the containers of ${names.format(preview.holders)} that use the volumes.`]),
+      ...preview.reset.map(({ store }) => `Delete volume ${store.name}.`),
+      `Start ${names.format(preview.startScope.services)} on fresh storage.`,
+    ].map(disclosed),
+    alternative: "or review the volumes with `lando storage:list` first",
+  };
 };
 
 const resetOutcome = (store: ResetStore): string => {

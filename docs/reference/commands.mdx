@@ -977,7 +977,7 @@ Flags:
 
 Preview or repair credentials for a running database service.
 
-Destructive only with --yes. Without it, nothing is deleted or overwritten.
+Destructive. Never asks; pass --yes to approve what it would otherwise refuse or only report.
 
 Provided by `@lando/sql`.
 
@@ -1355,7 +1355,7 @@ Flags:
 
 Disable selected global contributions or a plugin's current and future contributions.
 
-Destructive only with --allow-disruption. Without it, nothing is deleted or overwritten.
+Destructive. Never asks; pass --allow-disruption to approve what it would otherwise refuse or only report.
 
 Aliases: `lando global:disable`
 
@@ -1444,7 +1444,7 @@ Flags:
 
 Reconcile saved global policy and retry pending cleanup without starting services.
 
-Destructive only with --allow-disruption. Without it, nothing is deleted or overwritten.
+Destructive. Never asks; pass --allow-disruption to approve what it would otherwise refuse or only report.
 
 Aliases: `lando global:reconcile`
 
@@ -1812,7 +1812,7 @@ Flags:
 
 Remove Lando-owned installed files after confirmation.
 
-Destructive only with --yes. Without it, nothing is deleted or overwritten.
+Destructive. Never asks; pass --yes to approve what it would otherwise refuse or only report.
 
 Aliases: `lando uninstall`
 

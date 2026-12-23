@@ -194,7 +194,9 @@ describe("db dump stdio", () => {
     // Then
     expect(Exit.isFailure(exit)).toBe(true);
     if (!Exit.isFailure(exit)) return;
-    expect(Option.getOrUndefined(Cause.findErrorOption(exit.cause))).toBeInstanceOf(CommandConfirmationError);
+    const error = Option.getOrUndefined(Cause.findErrorOption(exit.cause));
+    expect(error).toBeInstanceOf(CommandConfirmationError);
+    expect(error).toMatchObject({ steps: ["Replace the data in database with the dump on stdin."] });
     expect(stdinPulled).toBe(false);
     expect(harness.countAttempts()).toBe(0);
     expect(harness.transfers()).toEqual([]);

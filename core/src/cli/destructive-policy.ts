@@ -24,7 +24,7 @@ export const confirmationFacts = (policy: DestructivePolicy): CommandConfirmatio
 /** One sentence for help and the command reference. */
 export const destructiveNotice = (policy: DestructivePolicy): string => {
   if (typeof policy !== "string")
-    return `Destructive only with --${policy.acknowledgeWith}. Without it, nothing is deleted or overwritten.`;
+    return `Destructive. Never asks; pass --${policy.acknowledgeWith} to approve what it would otherwise refuse or only report.`;
   switch (policy) {
     case "always":
       return "Destructive. Asks before it runs; pass --yes to skip the question.";

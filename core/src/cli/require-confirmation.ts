@@ -5,6 +5,36 @@ import { type Context, Effect, Option } from "effect";
 import { booleanFlag, specFlagsOf } from "./spec/input-coercion";
 import { isUnattendedRun } from "./unattended-run";
 
+const MAX_MESSAGE_BYTES = 16 * 1024;
+const MAX_STEP_BYTES = 1024;
+const MAX_STEPS = 50;
+const CUT_NOTICE = "\n(The rest of this question is too long and is not shown.)";
+
+/** Keep whole characters up to a byte limit. */
+export const boundedText = (text: string, maxBytes: number): string => {
+  let result = "";
+  let bytes = 0;
+  for (const character of text) {
+    bytes += Buffer.byteLength(character);
+    if (bytes > maxBytes) break;
+    result += character;
+  }
+  return result;
+};
+
+const fitsQuestion = (message: string): boolean => Buffer.byteLength(message) <= MAX_MESSAGE_BYTES;
+
+const boundedQuestion = (message: string): string =>
+  fitsQuestion(message)
+    ? message
+    : `${boundedText(message, MAX_MESSAGE_BYTES - Buffer.byteLength(CUT_NOTICE))}${CUT_NOTICE}`;
+
+const boundedSteps = (steps: ReadonlyArray<string>): ReadonlyArray<string> => {
+  const shown = steps.length > MAX_STEPS ? steps.slice(0, MAX_STEPS - 1) : steps;
+  const bounded = shown.map((step) => boundedText(step, MAX_STEP_BYTES));
+  return shown.length === steps.length ? bounded : [...bounded, `and ${steps.length - shown.length} more`];
+};
+
 export interface ConfirmationRequest {
   /** Canonical id of the command that asks. */
   readonly commandId: string;
@@ -14,6 +44,8 @@ export interface ConfirmationRequest {
   readonly flag?: string;
   /** The question, naming what will be deleted or overwritten. */
   readonly message: string;
+  /** Refuse a question too long to show whole instead of cutting it. */
+  readonly complete?: boolean;
   /** What the command will do, in order; carried on the error when nobody approves. */
   readonly steps?: ReadonlyArray<string>;
   /** The caller asked never to be prompted, so only `yes` can approve. */
@@ -24,11 +56,12 @@ export interface ConfirmationRequest {
   readonly alternative?: string;
 }
 
-// The prompt text stays on the interaction surface: it can carry volume and
-// path detail that must not leak into machine output on stdout.
+// The question stays on the interaction surface: it can carry mount and path detail that must not
+// leak into machine output on stdout. `steps` do reach it, so they name only what is removed.
 export const confirmationRefusal = (
   reason: "declined" | "non-interactive",
   request: Omit<ConfirmationRequest, "yes" | "message">,
+  why: { readonly message: string; readonly remediation: string } | undefined = undefined,
 ) => {
   const flag = request.flag ?? "yes";
   const alternative = request.alternative === undefined ? "" : `, ${request.alternative}`;
@@ -36,19 +69,20 @@ export const confirmationRefusal = (
     reason,
     commandId: request.commandId,
     flag,
-    ...(request.steps === undefined ? {} : { steps: request.steps }),
-    ...(reason === "declined"
-      ? {
-          message: "Command cancelled; nothing was changed.",
-          remediation: `Re-run and confirm, or pass --${flag}${alternative}.`,
-        }
-      : {
-          message: "This command requires confirmation, but Lando could not present the prompt.",
-          remediation:
-            request.stdinIsData === true
-              ? `Pass --${flag}. Stdin carries the data this command reads, so Lando cannot ask there${alternative}.`
-              : `Re-run where the prompt can be displayed, or pass --${flag} to skip it${alternative}.`,
-        }),
+    ...(request.steps === undefined ? {} : { steps: boundedSteps(request.steps) }),
+    ...(why ??
+      (reason === "declined"
+        ? {
+            message: "Command cancelled; nothing was changed.",
+            remediation: `Re-run and confirm, or pass --${flag}${alternative}.`,
+          }
+        : {
+            message: "This command requires confirmation, but Lando could not present the prompt.",
+            remediation:
+              request.stdinIsData === true
+                ? `Pass --${flag}. Stdin carries the data this command reads, so Lando cannot ask there${alternative}.`
+                : `Re-run where the prompt can be displayed, or pass --${flag} to skip it${alternative}.`,
+          })),
   });
 };
 
@@ -92,10 +126,15 @@ export const askForConsent = Effect.fnUntraced(function* (message: string) {
 
 export const requireConfirmation = Effect.fnUntraced(function* (request: ConfirmationRequest) {
   if (request.yes) return;
-  const answer =
-    request.noInteractive === true || request.stdinIsData === true
-      ? ("unavailable" as const)
-      : yield* askForConsent(request.message);
+  const mayAsk = request.noInteractive !== true && request.stdinIsData !== true;
+  if (mayAsk && request.complete === true && !fitsQuestion(request.message)) {
+    const alternative = request.alternative === undefined ? "" : `, ${request.alternative}`;
+    return yield* confirmationRefusal("non-interactive", request, {
+      message: "This command requires confirmation, but its question is too long to show in full.",
+      remediation: `Pass --${request.flag ?? "yes"} to approve it without the question${alternative}.`,
+    });
+  }
+  const answer = mayAsk ? yield* askForConsent(boundedQuestion(request.message)) : ("unavailable" as const);
   switch (answer) {
     case "accepted":
       return;
@@ -114,7 +153,7 @@ export const requireConfirmation = Effect.fnUntraced(function* (request: Confirm
  */
 export const confirmCommand = Effect.fnUntraced(function* (
   input: unknown,
-  question: Pick<ConfirmationRequest, "commandId" | "message" | "steps" | "alternative">,
+  question: Pick<ConfirmationRequest, "commandId" | "message" | "complete" | "steps" | "alternative">,
 ) {
   yield* requireConfirmation({
     ...question,

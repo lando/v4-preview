@@ -1,4 +1,3 @@
-import { explicitToolingConsent } from "@lando/engine/operations/tooling";
 import { runBunShellTooling } from "@lando/engine/operations/tooling-bun-script";
 import { normalizeBunShellScript } from "@lando/landofile/bun-sh-metadata";
 import { readBunShellScript } from "@lando/landofile/bun-sh-script";
@@ -28,7 +27,7 @@ export const resolveEventScriptTarget = Effect.fnUntraced(function* (name: strin
               relativePath: script.relativePath,
               input: { _tag: "NamedMaps", flags, args: input.args, passthroughArgv: input.argv },
               expectedInputRevision: metadata.input.revision,
-              ...explicitToolingConsent(yes),
+              yes,
               plan,
             },
             String(plan.root),

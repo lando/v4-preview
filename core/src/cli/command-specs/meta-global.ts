@@ -167,18 +167,18 @@ export const globalDestroyOptionsFromInput = (input: unknown): GlobalDestroyOpti
   };
 };
 
-const globalDestroyConfirmation = (deletes: {
-  readonly volumes: boolean;
-  readonly images: boolean;
-}): string => {
+const globalDestroyQuestion = (deletes: { readonly volumes: boolean; readonly images: boolean }) => {
   const items = [
     "containers",
     "networks",
-    ...(deletes.volumes ? ["global data volumes"] : []),
+    ...(deletes.volumes ? ["data volumes"] : []),
     ...(deletes.images ? ["built images"] : []),
   ];
   const list = `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`;
-  return `Delete the global Lando app's ${list}?${deletes.volumes ? "" : " Global data volumes are kept."}`;
+  return {
+    message: `Delete the global Lando app's ${list}?${deletes.volumes ? "" : " Global data volumes are kept."}`,
+    steps: items.map((item) => `Delete the global Lando app's ${item}.`),
+  };
 };
 
 const runGlobalDestroy = Effect.fnUntraced(function* (input: unknown) {
@@ -186,7 +186,7 @@ const runGlobalDestroy = Effect.fnUntraced(function* (input: unknown) {
   const purge = flags.purge === true;
   yield* confirmCommand(input, {
     commandId: "meta:global:destroy",
-    message: globalDestroyConfirmation({
+    ...globalDestroyQuestion({
       volumes: purge || flags.volumes === true,
       images: purge,
     }),

@@ -16,7 +16,7 @@ import {
   sameRecipeFamily,
   sameRecipeVersion,
 } from "@lando/sdk/schema";
-import { type InteractionError, InteractionService } from "@lando/sdk/services";
+import { InteractionService, interactionErrorConfirmationReason } from "@lando/sdk/services";
 import type { PrivateFileAccess } from "@lando/state-store/private-file-access";
 import { Effect, Option, Result, Schema, type Scope } from "effect";
 import { BUILTIN_RECIPE_SNAPSHOTS } from "../../recipes/builtin/snapshots.ts";
@@ -74,8 +74,7 @@ export const appConfigMigrate = Effect.fn("AppConfigMigrate.migrate")(
     | ManagedFileTransactionError
     | AppConfigMigrateError
     | AppConfigMigrateCommitError
-    | CommandConfirmationError
-    | InteractionError,
+    | CommandConfirmationError,
     Scope.Scope
   > {
     const cwd = options.cwd ?? (yield* CliInvocation).cwd;
@@ -198,22 +197,26 @@ export const appConfigMigrate = Effect.fn("AppConfigMigrate.migrate")(
       },
     });
     if (!options.dryRun && !options.yes && selectable.length > 0) {
-      const interaction = yield* Effect.serviceOption(InteractionService);
-      if (options.nonInteractive || Option.isNone(interaction) || !(yield* interaction.value.isInteractive))
-        return yield* confirmationRefusal("non-interactive", {
+      const refuse = (reason: "declined" | "non-interactive") =>
+        confirmationRefusal(reason, {
           commandId: "app:config:migrate",
           steps: selectable.map((hunk) => `Apply ${hunk.kind} at ${hunk.path}`),
           alternative: "or pass --dry-run to review the changes first",
         });
+      const interaction = yield* Effect.serviceOption(InteractionService);
+      if (options.nonInteractive || Option.isNone(interaction) || !(yield* interaction.value.isInteractive))
+        return yield* refuse("non-interactive");
       const answers = new Map<string, boolean>();
       for (const hunk of selectable)
         answers.set(
           hunk.id,
-          yield* interaction.value.confirm({
-            name: hunk.id,
-            message: `Apply ${hunk.kind} at ${hunk.path}?`,
-            default: false,
-          }),
+          yield* interaction.value
+            .confirm({
+              name: hunk.id,
+              message: `Apply ${hunk.kind} at ${hunk.path}?`,
+              default: false,
+            })
+            .pipe(Effect.catch((error) => refuse(interactionErrorConfirmationReason(error)))),
         );
       analysis = analyzeRecipeMigration({ ...input, decide: (hunk) => answers.get(hunk.id) === true });
     }

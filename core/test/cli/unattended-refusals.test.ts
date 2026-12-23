@@ -6,7 +6,9 @@ import { TestDataset, TestRemoteSource } from "@lando/core/testing";
 import { makeTestDataMover } from "@lando/data-mover/testing";
 import { ConfirmationPrompt } from "@lando/engine/operations/confirmation-prompt";
 import { globalStart } from "@lando/engine/operations/global-start";
+import { startApp } from "@lando/engine/operations/start";
 import { makePluginTrustStore } from "@lando/engine/plugins/trust-store";
+import type { CommandConfirmationError } from "@lando/sdk/errors";
 import { AbsolutePath, AppId, ProviderId } from "@lando/sdk/schema";
 import {
   AppPlanner,
@@ -53,11 +55,23 @@ beforeAll(async () => {
   app = await Effect.runPromise(storageTestApp.pipe(Scope.provide(scope)));
   await Effect.runPromise(Effect.scoped(withUnusedDbVolumes(app)) as Runnable);
   await Effect.runPromise(Effect.scoped(atApp(app, globalStart())) as Runnable);
+  await leaveMissingApp();
 }, 60_000);
 afterAll(async () => {
   await Effect.runPromise(Scope.close(scope, Exit.void));
   await rm(directory, { recursive: true, force: true });
 });
+
+/** Starts a second app under the same data root and deletes its folder, so `apps:gc` finds its leftovers. */
+const leaveMissingApp = async () => {
+  const root = await realpath(await mkdtemp(join(directory, "gone-")));
+  await Bun.write(
+    join(root, ".lando.yml"),
+    "name: gone\nservices:\n  web:\n    type: compose\n    image: alpine\n",
+  );
+  await Effect.runPromise(Effect.scoped(atApp({ ...app, root }, startApp())) as Runnable);
+  await rm(root, { recursive: true, force: true });
+};
 
 const specRun = (id: string, input: unknown) => builtInSpec(id).run(input) as Runnable;
 
@@ -209,28 +223,82 @@ const configMigrate = async (): Promise<Prepared> => {
 const commands: Readonly<
   Record<
     string,
-    { readonly argv?: ReadonlyArray<string>; readonly prepare: () => Prepared | Promise<Prepared> }
+    {
+      readonly argv?: ReadonlyArray<string>;
+      /** What the refusal says the command would do; `inApp` paths and volume names vary. */
+      readonly steps: ReadonlyArray<string | RegExp>;
+      readonly prepare: () => Prepared | Promise<Prepared>;
+    }
   >
 > = {
-  "app:config:migrate": { prepare: configMigrate },
-  "app:destroy": { prepare: () => inApp("app:destroy") },
+  "app:config:migrate": { steps: [/^Apply [\w-]+ at /u], prepare: configMigrate },
+  "app:destroy": {
+    argv: ["--purge", "--purge-caches"],
+    steps: [
+      "Delete containers and networks, including container writable layers and unused anonymous volumes.",
+      "Delete app and service data volumes (including databases).",
+      "Delete saved snapshots and leftover snapshot files, including SQLite recovery files.",
+      "Delete unused shared cache volumes and this app's unused built images.",
+    ],
+    prepare: () => inApp("app:destroy"),
+  },
   "app:pull": {
     argv: [`test@${TestRemoteSource.supportedEnv}`, "--only", "database"],
+    steps: [/./u],
     prepare: () => remote("app:pull"),
   },
   "app:push": {
     argv: [`test@${TestRemoteSource.supportedEnv}`, "--only", "database"],
+    steps: [/./u],
     prepare: () => remote("app:push"),
   },
-  "app:rebuild": { prepare: () => inApp("app:rebuild") },
-  "app:storage:prune": { prepare: () => inApp("app:storage:prune") },
-  "app:storage:reset": { argv: ["--service", "files"], prepare: () => inApp("app:storage:reset") },
-  "apps:gc": { argv: ["--prune"], prepare: () => inApp("apps:gc") },
-  "apps:poweroff": { prepare: poweroff },
-  "meta:global:destroy": { prepare: () => inApp("meta:global:destroy") },
-  "meta:global:rebuild": { prepare: () => inApp("meta:global:rebuild") },
-  "meta:plugin:remove": { argv: ["@acme/plugin-demo"], prepare: pluginRemove },
-  "meta:snapshots:gc": { argv: ["--prune"], prepare: snapshotsGc },
+  "app:rebuild": {
+    steps: ["Delete and recreate the containers of this app. Files kept only inside them are lost."],
+    prepare: () => inApp("app:rebuild"),
+  },
+  "app:storage:prune": {
+    steps: [
+      /^Delete volume lando-storage-fixture--db--home--[\w-]+\.$/u,
+      "Delete volume lando-storage-fixture--db--mysql-data.",
+    ],
+    prepare: () => inApp("app:storage:prune"),
+  },
+  "app:storage:reset": {
+    argv: ["--service", "files"],
+    steps: [
+      "Remove the containers of files that use the volumes.",
+      /^Delete volume lando-storage-fixture--files--\S+\.$/u,
+      /^Delete volume lando-storage-fixture--files--\S+\.$/u,
+      /^Delete volume lando-storage-fixture--files--\S+\.$/u,
+      "Start files on fresh storage.",
+    ],
+    prepare: () => inApp("app:storage:reset"),
+  },
+  "apps:gc": {
+    argv: ["--prune"],
+    steps: ["Remove records of finished accelerated starts.", /^Delete the containers left by \S+\.$/u],
+    prepare: () => inApp("apps:gc"),
+  },
+  "apps:poweroff": {
+    steps: ["Stop running Lando apps.", "Delete scratch app try and its data."],
+    prepare: poweroff,
+  },
+  "meta:global:destroy": {
+    argv: ["--purge"],
+    steps: [
+      "Delete the global Lando app's containers.",
+      "Delete the global Lando app's networks.",
+      "Delete the global Lando app's data volumes.",
+      "Delete the global Lando app's built images.",
+    ],
+    prepare: () => inApp("meta:global:destroy"),
+  },
+  "meta:global:rebuild": {
+    steps: [/^Delete and recreate the \S+ container\.$/u],
+    prepare: () => inApp("meta:global:rebuild"),
+  },
+  "meta:plugin:remove": { argv: ["@acme/plugin-demo"], steps: [/./u], prepare: pluginRemove },
+  "meta:snapshots:gc": { argv: ["--prune"], steps: [/./u], prepare: snapshotsGc },
 };
 
 /** Runs the command where a person is ready to answer `yes` or `no` at a terminal. */
@@ -310,8 +378,37 @@ test.each(
       _tag: "Failure",
       failure: { _tag: "CommandConfirmationError", reason: "non-interactive", commandId: id, flag: "yes" },
     });
+    const refused = result as unknown as { readonly failure: CommandConfirmationError };
+    const steps = refused.failure.steps ?? [];
+    const expected = commands[id]?.steps ?? [];
+    // A pattern alone stands for a list whose length the fixture decides.
+    if (expected.length === 1 && expected[0] instanceof RegExp) expect(steps).not.toBeEmpty();
+    else expect(steps).toHaveLength(expected.length);
+    for (const [index, step] of steps.entries()) {
+      const wanted = expected.length === 1 ? expected[0] : expected[index];
+      if (wanted instanceof RegExp) expect(step).toMatch(wanted);
+      else expect(step).toBe(wanted ?? "");
+    }
     expect(asked).toEqual([]);
     expect(after).toEqual(before);
   },
   30_000,
 );
+
+test("app:rebuild with named services lists each one and the services they depend on", async () => {
+  const { result, before, after } = await invoke("app:rebuild", {
+    argv: ["--service", "db", "--service", "files"],
+    ci: true,
+    answer: true,
+  });
+  expect(result).toMatchObject({
+    failure: {
+      steps: [
+        "Delete and recreate the db container. Files kept only inside it are lost.",
+        "Delete and recreate the files container. Files kept only inside it are lost.",
+        "Delete and recreate the containers of the services they depend on. Files kept only inside them are lost.",
+      ],
+    },
+  });
+  expect(after).toEqual(before);
+});

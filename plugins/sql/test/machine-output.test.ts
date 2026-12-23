@@ -219,7 +219,7 @@ describe("db command machine output", () => {
       _tag: "CommandConfirmationError",
       reason: "declined",
       flag: "yes",
-      steps: ["reset database"],
+      steps: ["Delete all data in database."],
     });
   });
 

@@ -7,6 +7,8 @@ import {
   type PoweroffServices,
   PoweroffStopError,
   poweroff,
+  poweroffSteps,
+  shownScratchApps,
 } from "@lando/engine/operations/poweroff";
 import { type UiDocument, type UiRow, uiVerdict, worstUiTone } from "@lando/sdk/ui";
 import { type RenderContext, renderUiResult } from "../renderer-boundary";
@@ -22,12 +24,9 @@ export {
   poweroff,
 };
 
-const SHOWN_SCRATCH_APPS = 10;
-
 /** What poweroff asks before it deletes these scratch apps. */
 export const scratchDeletionQuestion = (ids: ReadonlyArray<string>) => {
-  const shown = ids.slice(0, SHOWN_SCRATCH_APPS);
-  const more = ids.length - shown.length;
+  const { shown, more } = shownScratchApps(ids);
   const one = ids.length === 1;
   return {
     message: [
@@ -36,11 +35,7 @@ export const scratchDeletionQuestion = (ids: ReadonlyArray<string>) => {
       ...(more === 0 ? [] : [`  and ${more} more; run \`lando scratch:list\` to see them all`]),
       `Pass --keep-scratch to keep ${one ? "it" : "them"}.`,
     ].join("\n"),
-    steps: [
-      "Stop running Lando apps.",
-      ...shown.map((id) => `Delete scratch app ${id} and its data.`),
-      ...(more === 0 ? [] : [`Delete ${more} more scratch app${more === 1 ? "" : "s"}.`]),
-    ],
+    steps: poweroffSteps(ids),
     alternative: "or pass --keep-scratch to delete no scratch app",
   };
 };

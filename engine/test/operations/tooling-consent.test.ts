@@ -6,10 +6,7 @@ import type { ToolingInvocationInput, ToolingTaskShape } from "@lando/sdk/schema
 import { Effect, Layer } from "effect";
 import { compileAppCommands } from "../../src/cache/command-compiler.ts";
 import { runBunShellTooling } from "../../src/operations/tooling-bun-script.ts";
-import {
-  type ConfirmDestructiveTooling,
-  explicitToolingConsent,
-} from "../../src/operations/tooling-consent.ts";
+import type { ConfirmDestructiveTooling } from "../../src/operations/tooling-consent.ts";
 import { admitToolingTask } from "../../src/operations/tooling-input-admission.ts";
 import { testEnvironmentResolverLayer } from "../environment-values.ts";
 import {
@@ -121,10 +118,7 @@ test("a destructive script runs only with consent", async () => {
     async (root) => {
       const run = (yes: boolean) =>
         Effect.runPromise(
-          withScriptOutput(
-            runBunShellTooling({ name: "probe", ...explicitToolingConsent(yes) }, root),
-            () => ({ stdout: "ran" }),
-          ).pipe(
+          withScriptOutput(runBunShellTooling({ name: "probe", yes }, root), () => ({ stdout: "ran" })).pipe(
             Effect.provide(approvedScriptFixture(root)),
             Effect.provide(Layer.merge(scriptHostLayer, testEnvironmentResolverLayer)),
             Effect.result,

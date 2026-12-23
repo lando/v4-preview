@@ -168,7 +168,7 @@ const withGrantedStdio = Effect.fnUntraced(function* <A, E, R>(
   // The interaction service still requires a terminal for the question and its answer.
   const canAsk = !(yield* isUnattendedOutput(resultFormat));
   return yield* withRunOutput(
-    withPluginInvocationConsent(spec.run(grantedInput), {
+    withPluginInvocationConsent(() => spec.run(grantedInput), {
       command: spec,
       flags: input.flags,
       canAsk,

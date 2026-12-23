@@ -32,11 +32,11 @@ const validateDestroyFlags = (
 const dataRemovalFlags = (flags: Readonly<Record<string, unknown>>): readonly string[] =>
   ["volumes", "purge"].filter((flag) => booleanFlag(flags, flag)).map((flag) => `--${flag}`);
 
-const destroyConfirmation = (
+const destroyQuestion = (
   target: { readonly root: string | undefined; readonly provider: string | undefined },
   deletes: { readonly volumes: boolean; readonly purgeSnapshots: boolean; readonly purgeCaches: boolean },
   replaces: readonly string[],
-): string => {
+) => {
   const { root, provider } = target;
   const removed = [
     "containers and networks, including container writable layers and unused anonymous volumes",
@@ -66,7 +66,7 @@ const destroyConfirmation = (
     );
   }
   lines.push(`Destroy ${subject}${provider === undefined ? "" : ` on provider ${provider}`}?`);
-  return lines.join("\n");
+  return { message: lines.join("\n"), steps: removed.map((item) => `Delete ${item}.`) };
 };
 
 export const runDestroyCommand = Effect.fn("DestroyCommand.run")(function* (input: unknown) {
@@ -85,7 +85,7 @@ export const runDestroyCommand = Effect.fn("DestroyCommand.run")(function* (inpu
   };
   yield* confirmCommand(input, {
     commandId: "app:destroy",
-    message: destroyConfirmation({ root, provider }, options, dataRemovalFlags(flags)),
+    ...destroyQuestion({ root, provider }, options, dataRemovalFlags(flags)),
   });
   const result = yield* root === undefined ? destroyApp(options) : destroyAppAtRoot(root, options);
   yield* publishShutdownWarnings(result);

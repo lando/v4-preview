@@ -5,7 +5,12 @@ import { ProviderId } from "@lando/sdk/schema";
 import { Effect } from "effect";
 import { builtInMeta } from "../built-in-command-meta";
 import { buildAppsGcDocument, renderPlainAppsGcReport } from "../commands/apps-gc";
-import { formatStorageBytes, runtimeOutcomeIncomplete } from "../commands/apps-gc-rows";
+import {
+  counted,
+  countedRuntimeStorage,
+  formatStorageBytes,
+  runtimeOutcomeIncomplete,
+} from "../commands/apps-gc-rows";
 import {
   APPS_LIST_STATUSES,
   AppsListResultSchema,
@@ -52,7 +57,49 @@ const runtimeStorageConfirmationLines = (report: AppsGcReport): readonly string[
     ];
   });
 
-export const appsGcConfirmation = (report: AppsGcReport, options: DestroyAppOptions): string => {
+/** Scans that ended early while a provider had records or failed, so leftovers may be missing from the list. */
+const incompleteScans = (report: AppsGcReport) =>
+  report.scans.filter((scan) => !scan.complete && (scan.recordedState || scan.errorTag !== undefined));
+
+/** The inventory lists nothing to delete, and nothing it could not read may hide something. */
+const nothingToPrune = (report: AppsGcReport): boolean =>
+  report.candidates.length === 0 &&
+  report.orphanedDataRoots.length === 0 &&
+  runtimeStorageConfirmationLines(report).length === 0 &&
+  incompleteScans(report).length === 0 &&
+  report.unreadableJournals.length === 0 &&
+  !report.orphanScans.some((scan) => scan.status === "failed") &&
+  !report.runtimeStorageScans.some((scan) => scan.status === "failed" || scan.reason === "unverified");
+
+const appsGcSteps = (report: AppsGcReport, options: DestroyAppOptions): ReadonlyArray<string> => {
+  const items = new Intl.ListFormat("en");
+  return [
+    "Remove records of finished accelerated starts.",
+    ...report.candidates.map((root) =>
+      options.volumes && !root.fileSyncCopiesRemovable
+        ? `Leave ${root.root} unchanged, because Lando cannot remove its file-sync copies.`
+        : `Delete the ${items.format([
+            "containers",
+            ...(options.volumes ? ["data volumes", "file-sync copies"] : []),
+            ...(options.purgeCaches ? ["cache volumes", "built images"] : []),
+            ...(options.purgeSnapshots ? ["snapshots"] : []),
+          ])} left by ${root.root}.`,
+    ),
+    ...report.orphanedDataRoots.map(
+      (row) =>
+        `Remove ${items.format([counted(row.containers.length, "container"), counted(row.networks.length, "network")].filter((part) => part !== undefined))} left by the missing Lando data root ${row.dataRoot}.`,
+    ),
+    ...report.runtimeStorage
+      .filter((row) => row.items.length > 0)
+      .map(
+        (row) => `Remove ${items.format(countedRuntimeStorage(row))} from ${row.provider}'s private runtime.`,
+      ),
+  ];
+};
+
+/** What `apps:gc --prune` asks, or undefined when its inventory found nothing to delete. */
+export const appsGcQuestion = (report: AppsGcReport, options: DestroyAppOptions) => {
+  if (nothingToPrune(report)) return undefined;
   const keptCopies = report.candidates.some((root) => !root.fileSyncCopiesRemovable);
   const deleted = [
     "containers",
@@ -84,7 +131,7 @@ export const appsGcConfirmation = (report: AppsGcReport, options: DestroyAppOpti
       ...(root.runtimeObserved ? [] : ["  Runtime not observed; live holdings are unknown."]),
     ].join("\n");
   });
-  return [
+  const message = [
     `Delete ${deleted.join(", ")} for these missing app roots?${kept.length === 0 ? "" : ` Keep ${kept.join(", ")}.`}`,
     ...candidates,
     ...(candidates.length === 0 ? ["(none)"] : []),
@@ -95,12 +142,11 @@ export const appsGcConfirmation = (report: AppsGcReport, options: DestroyAppOpti
         ]),
     ...runtimeStorageConfirmationLines(report),
     `Snapshots are not inventoried here; ${options.purgeSnapshots ? "delete candidate roots' snapshots" : "keep snapshots"}.`,
-    ...report.scans
-      .filter((scan) => !scan.complete && (scan.recordedState || scan.errorTag !== undefined))
-      .map((scan) => `${scan.providerId}: ${scan.message}`),
+    ...incompleteScans(report).map((scan) => `${scan.providerId}: ${scan.message}`),
     "Remove completed accelerated-start journal documents (revalidated during the sweep).",
     "Revalidate each root and its ownership before deletion; changed evidence is retained.",
   ].join("\n");
+  return { message, steps: appsGcSteps(report, options) };
 };
 
 export const runAppsGcCommand = Effect.fn("AppsGcCommand.run")(function* (input: unknown) {
@@ -132,11 +178,8 @@ export const runAppsGcCommand = Effect.fn("AppsGcCommand.run")(function* (input:
   };
   const prepared = yield* prepareAppsGc(options, intent);
   if (!prune) return prepared.report;
-  if (approved.length === 0)
-    yield* confirmCommand(input, {
-      commandId: "apps:gc",
-      message: appsGcConfirmation(prepared.report, options),
-    });
+  const question = approved.length === 0 ? appsGcQuestion(prepared.report, options) : undefined;
+  if (question !== undefined) yield* confirmCommand(input, { commandId: "apps:gc", ...question });
   return yield* prepared.prune;
 });
 
@@ -230,12 +273,9 @@ export const poweroffSpec: LandoCommandSpec<PoweroffResult> = {
     return poweroff({
       keepGlobal: flags["keep-global"] === true,
       keepScratch: flags["keep-scratch"] === true,
-      ...(flags.yes === true
-        ? {}
-        : {
-            confirmScratchDeletion: (ids) =>
-              confirmCommand(input, { commandId: "apps:poweroff", ...scratchDeletionQuestion(ids) }),
-          }),
+      yes: flags.yes === true,
+      confirmScratchDeletion: (ids) =>
+        confirmCommand(input, { commandId: "apps:poweroff", ...scratchDeletionQuestion(ids) }),
     });
   },
   render: (result) =>

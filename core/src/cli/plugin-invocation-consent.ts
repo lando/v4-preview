@@ -5,23 +5,7 @@ import { CommandConfirmation } from "@lando/sdk/services";
 import { Effect, Option } from "effect";
 import { CliInvocation } from "../runtime/invocation-context";
 import { type DestructivePolicy, confirmationFacts } from "./destructive-policy";
-import { requireConfirmation } from "./require-confirmation";
-
-const MAX_MESSAGE_BYTES = 4096;
-const MAX_STEP_BYTES = 1024;
-const MAX_STEPS = 50;
-
-/** Keep whole characters up to a byte limit. */
-export const boundedText = (text: string, maxBytes: number): string => {
-  let result = "";
-  let bytes = 0;
-  for (const character of text) {
-    bytes += Buffer.byteLength(character);
-    if (bytes > maxBytes) break;
-    result += character;
-  }
-  return result;
-};
+import { confirmationRefusal, requireConfirmation } from "./require-confirmation";
 
 /** One plugin command call and the authority its own caller gave it. */
 export interface PluginInvocation {
@@ -50,14 +34,15 @@ export interface PluginInvocation {
  * Bind one invocation's consent around a plugin command's `run`, in the same fiber. It asks for
  * `always` (or `askFirst`) before `run` and provides `CommandConfirmation` to it. An approval given
  * before `run` covers the whole invocation; one given through `require` covers only that question.
+ * `run` is called only after that first answer, and nothing it keeps can approve anything once it ends.
  */
 export const withPluginInvocationConsent = <A, E, R>(
-  run: Effect.Effect<A, E, R>,
+  run: () => Effect.Effect<A, E, R>,
   invocation: PluginInvocation,
 ): Effect.Effect<A, E | CommandConfirmationError, Exclude<R, CommandConfirmation>> => {
   const { id, summary, destructive: policy } = invocation.command;
   if (policy === undefined)
-    return run.pipe(
+    return Effect.suspend(run).pipe(
       Effect.provideService(CommandConfirmation, {
         require: () =>
           Effect.die(
@@ -88,28 +73,44 @@ export const withPluginInvocationConsent = <A, E, R>(
         yes: answered,
         noInteractive: !canAsk,
         ...(invocation.stdinIsData === true ? { stdinIsData: true } : {}),
-        message: boundedText(
-          redactor.redactString(request.message).split("\n").map(escapeDiagnosticText).join("\n"),
-          MAX_MESSAGE_BYTES,
-        ),
+        message: redactor.redactString(request.message).split("\n").map(escapeDiagnosticText).join("\n"),
         ...(request.steps === undefined
           ? {}
           : {
-              steps: request.steps
-                .slice(0, MAX_STEPS)
-                .map((step) =>
-                  boundedText(escapeDiagnosticText(redactor.redactString(step)), MAX_STEP_BYTES),
-                ),
+              steps: request.steps.map((step) => escapeDiagnosticText(redactor.redactString(step))),
             }),
       });
     const first = asks === "always" || (asks !== "never" && invocation.askFirst === true);
     if (first)
       yield* ask({ message: `${summary === undefined ? "" : `${summary} `}Run ${id}?` }, invocation.canAsk);
-    return yield* run.pipe(
+    let running = true;
+    const stillRunning = Effect.suspend(() =>
+      running
+        ? Effect.void
+        : confirmationRefusal(
+            "non-interactive",
+            { commandId: id, flag },
+            {
+              message: `Command ${id} asked for confirmation after it ended.`,
+              remediation: "Ask through CommandConfirmation before the command's run effect completes.",
+            },
+          ),
+    );
+    return yield* Effect.suspend(run).pipe(
       Effect.provideService(CommandConfirmation, {
         // An acknowledgement is typed in advance, so its flag is the only thing that satisfies it.
-        require: (request) => (first ? Effect.void : ask(request, invocation.canAsk && asks !== "never")),
+        require: Effect.fnUntraced(function* (request) {
+          yield* stillRunning;
+          if (!first) yield* ask(request, invocation.canAsk && asks !== "never");
+          // The command can end while a question it left behind is still open.
+          yield* stillRunning;
+        }),
       }),
+      Effect.ensuring(
+        Effect.sync(() => {
+          running = false;
+        }),
+      ),
     );
   });
 };

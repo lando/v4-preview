@@ -74,4 +74,57 @@ describe("requireConfirmation", () => {
     // Then
     expect(result).toBeUndefined();
   });
+
+  const asked = async (request: { readonly message: string; readonly complete?: boolean }) => {
+    const interaction = makeTestInteractionService({ answers: { confirm: "true" } });
+    const result = await Effect.runPromise(
+      requireConfirmation({ commandId: "app:storage:prune", yes: false, ...request }).pipe(
+        Effect.provideService(
+          InteractionService,
+          InteractionService.of({ ...interaction.service, isInteractive: Effect.succeed(true) }),
+        ),
+        Effect.result,
+      ),
+    );
+    return { result, questions: interaction.transcript().map(({ message }) => message) };
+  };
+
+  test("a question over 16 KiB is cut on a whole character and says so", async () => {
+    const { result, questions } = await asked({ message: `Delete these?\n${"é".repeat(10_000)}` });
+    expect(result._tag).toBe("Success");
+    expect(Buffer.byteLength(questions[0] ?? "")).toBeLessThanOrEqual(16_384);
+    expect(questions[0]).toMatch(/^Delete these\?\né+\n\(.*not shown.*\)$/u);
+  });
+
+  test("a question that must be complete is shown whole or refused, never cut", async () => {
+    const fits = `Delete these?\n${"x".repeat(16_384 - 14)}`;
+    expect(await asked({ message: fits, complete: true })).toMatchObject({
+      result: { _tag: "Success" },
+      questions: [fits],
+    });
+    const { result, questions } = await asked({ message: `${fits}y`, complete: true });
+    expect(questions).toEqual([]);
+    expect(result).toMatchObject({
+      failure: {
+        reason: "non-interactive",
+        message: expect.stringContaining("too long"),
+        remediation: expect.stringContaining("--yes"),
+      },
+    });
+  });
+
+  test("bounds the steps on the refusal and counts the ones left out", async () => {
+    const refusedWith = (steps: ReadonlyArray<string>) =>
+      Effect.runPromise(
+        requireConfirmation({ commandId: "app:storage:prune", yes: false, message: "Confirm?", steps }).pipe(
+          Effect.flip,
+        ),
+      );
+    const steps = Array.from({ length: 50 }, (_, index) => `Delete volume v${index}.`);
+    expect((await refusedWith(steps)).steps).toEqual(steps);
+    const over = await refusedWith([...steps, "Delete volume v50."]);
+    expect(over.steps).toEqual([...steps.slice(0, 49), "and 2 more"]);
+    const long = await refusedWith(["é".repeat(2000)]);
+    expect(Buffer.byteLength(long.steps?.[0] ?? "")).toBe(1024);
+  });
 });

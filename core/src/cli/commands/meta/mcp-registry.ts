@@ -66,6 +66,24 @@ const mcpDoctorCommand = (spec: McpCommandSpec): McpCommandSpec => {
   };
 };
 
+/** Flags only the direct CLI offers; the MCP tool neither lists nor accepts them. */
+const CLI_ONLY_FLAGS: ReadonlyMap<string, string> = new Map([
+  ["app:start", "web"],
+  ["app:info", "web"],
+  // Drops cached entries, while the listing itself is offered to clients as a read.
+  ["apps:list", "prune"],
+  ["meta:templates:list", "index-url"],
+]);
+
+const withoutCliOnlyFlags = (spec: McpCommandSpec): McpCommandSpec => {
+  const hidden = CLI_ONLY_FLAGS.get(spec.id);
+  if (hidden === undefined || spec.flags === undefined) return spec;
+  return {
+    ...spec,
+    flags: Object.fromEntries(Object.entries(spec.flags).filter(([name]) => name !== hidden)),
+  };
+};
+
 /**
  * An `mcp-only` command never asks on the direct CLI, so MCP asks here. Every other policy is the
  * command's own to honor: it asks through the call's `ConfirmationPrompt`, or its flag unlocks it.
@@ -96,17 +114,9 @@ export const mcpRegistryFromBuiltIns = (
       return appConfigMcpSpecs.map((spec: LandoCommandSpec) => ({ spec, kind: "command" as const }));
     const templateSpec = templateMcpSpecs.find((candidate) => candidate.id === spec.id);
     if (templateSpec !== undefined) return [{ spec: templateSpec, kind: "command" as const }];
-    if ((spec.id === "app:start" || spec.id === "app:info") && spec.flags !== undefined) {
-      const { web: _web, ...flags } = spec.flags;
-      return [{ spec: confirmMcpOnly({ ...spec, flags }), kind: "command" }];
-    }
-    if (spec.id === "meta:templates:list") {
-      const { "index-url": _indexUrl, ...flags } = spec.flags ?? {};
-      return [{ spec: confirmMcpOnly({ ...spec, flags }), kind: "command" }];
-    }
     return [
       {
-        spec: confirmMcpOnly(spec.id === "meta:doctor" ? mcpDoctorCommand(spec) : spec),
+        spec: confirmMcpOnly(spec.id === "meta:doctor" ? mcpDoctorCommand(spec) : withoutCliOnlyFlags(spec)),
         kind: "command",
       },
     ];

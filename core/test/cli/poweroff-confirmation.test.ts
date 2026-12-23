@@ -3,7 +3,8 @@ import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ConfirmationPrompt } from "@lando/engine/operations/confirmation-prompt";
-import { ScratchAppError } from "@lando/sdk/errors";
+import { type PoweroffOptions, poweroff } from "@lando/engine/operations/poweroff";
+import { CommandConfirmationError, ScratchAppError } from "@lando/sdk/errors";
 import { AbsolutePath, AppId, ProviderId, ServiceName, appIdentityKey } from "@lando/sdk/schema";
 import type { ScratchSummary } from "@lando/sdk/services";
 import { makeAppliedAppPlanFixture } from "@lando/sdk/test";
@@ -33,11 +34,31 @@ const powerOff = async (
   flags: Readonly<Record<string, unknown>>,
   answer: "accepted" | "declined" | "unavailable" = "unavailable",
 ) => {
+  const asked: string[] = [];
+  const outcome = await powerOffWith(scratchReads, () =>
+    (poweroffSpec.run({ flags }) as Effect.Effect<unknown, unknown>).pipe(
+      Effect.provideService(ConfirmationPrompt, {
+        canPresent: answer !== "unavailable",
+        confirm: ({ message }) =>
+          Effect.sync(() => {
+            asked.push(message);
+            return answer;
+          }),
+      }),
+    ),
+  );
+  return { ...outcome, asked };
+};
+
+/** The same host powered off by whatever `run` calls. */
+const powerOffWith = async <A, E, R>(
+  scratchReads: ReadonlyArray<ReadonlyArray<ScratchSummary> | ScratchAppError>,
+  run: () => Effect.Effect<A, E, R>,
+) => {
   const dataRoot = await realpath(await mkdtemp(join(tmpdir(), "lando-poweroff-confirm-")));
   const root = AbsolutePath.make(dataRoot);
   const id = AppId.make("running-app");
   await Bun.write(join(root, ".lando.yml"), "name: running-app\n");
-  const asked: string[] = [];
   try {
     const fixture = await makePoweroffFixture({
       dataRoot,
@@ -67,20 +88,9 @@ const powerOff = async (
       ],
     });
     const result = await Effect.runPromise(
-      (poweroffSpec.run({ flags }) as Effect.Effect<unknown, unknown>).pipe(
-        Effect.provideService(ConfirmationPrompt, {
-          canPresent: answer !== "unavailable",
-          confirm: ({ message }) =>
-            Effect.sync(() => {
-              asked.push(message);
-              return answer;
-            }),
-        }),
-        Effect.result,
-        Effect.provide(fixture.layer),
-      ),
+      (run() as Effect.Effect<A, E>).pipe(Effect.result, Effect.provide(fixture.layer)),
     );
-    return { result, asked, calls: fixture.calls };
+    return { result, calls: fixture.calls };
   } finally {
     await rm(dataRoot, { recursive: true, force: true });
   }
@@ -162,4 +172,61 @@ test("poweroff bounds the scratch apps it lists and says how many more it delete
   expect(asked[0]).toContain("3 more");
   expect(asked[0]).not.toContain("demo-10");
   expect(destroyed(calls)).toHaveLength(13);
+});
+
+/** A library caller, with nothing but the options it passes. */
+const libraryPowerOff = (scratchReads: Parameters<typeof powerOffWith>[0], options?: PoweroffOptions) =>
+  powerOffWith(scratchReads, () => poweroff(options));
+
+test.each([undefined, {}, { yes: false }, { keepGlobal: true }])(
+  "the library stops nothing when a scratch app exists and the caller chose nothing: %j",
+  async (options) => {
+    const { result, calls } = await libraryPowerOff([[scratch("demo-a"), scratch("demo-b")]], options);
+    expect(result).toMatchObject({
+      _tag: "Failure",
+      failure: {
+        _tag: "CommandConfirmationError",
+        commandId: "apps:poweroff",
+        flag: "yes",
+        reason: "non-interactive",
+        steps: [
+          "Stop running Lando apps.",
+          "Delete scratch app demo-a and its data.",
+          "Delete scratch app demo-b and its data.",
+        ],
+        remediation: expect.stringMatching(/yes: true[\s\S]*keepScratch: true/u),
+      },
+    });
+    expect(calls).toEqual([]);
+  },
+);
+
+test("the library's yes deletes every scratch app Lando finds", async () => {
+  const { result, calls } = await libraryPowerOff([[scratch("first"), scratch("second")]], { yes: true });
+  expect(result).toMatchObject({ _tag: "Success", success: { keptScratchApps: 0 } });
+  expect(destroyed(calls)).toEqual(["scratch:first", "scratch:second"]);
+});
+
+test("the library's yes needs no approval callback, and one is never called beside it", async () => {
+  const { result } = await libraryPowerOff([[scratch("demo")]], {
+    yes: true,
+    confirmScratchDeletion: () =>
+      Effect.fail(
+        new CommandConfirmationError({
+          reason: "declined",
+          commandId: "apps:poweroff",
+          flag: "yes",
+          message: "Asked although yes was given.",
+          remediation: "Do not ask.",
+        }),
+      ),
+  });
+  expect(result._tag).toBe("Success");
+});
+
+test("a library call that finds no scratch app needs no choice and keeps one that appears later", async () => {
+  expect(await libraryPowerOff([])).toMatchObject({ result: { _tag: "Success" } });
+  const { result, calls } = await libraryPowerOff([[], [scratch("arrived")]]);
+  expect(result).toMatchObject({ success: { keptScratchApps: 1 } });
+  expect(destroyed(calls)).toEqual([]);
 });

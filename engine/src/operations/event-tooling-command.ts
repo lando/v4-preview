@@ -13,7 +13,6 @@ import { invocationAuthorityForPlan, sitesUnder } from "../planner/invocation-au
 import { inlineScratchInvocation } from "../services/event-command-executor.ts";
 import { EventInvocationSignal } from "./event-invocation.ts";
 import { runBracketedInvocations } from "./tooling-bracket.ts";
-import { explicitToolingConsent } from "./tooling-consent.ts";
 import { prepareToolingInvocation } from "./tooling-prepare.ts";
 
 export interface EventToolingInvocation {
@@ -49,7 +48,7 @@ export const runEventToolingCommand = Effect.fnUntraced(function* (input: EventT
     lookupKey: name,
     task: client.task,
     input: input.input,
-    ...explicitToolingConsent(input.yes),
+    yes: input.yes,
     ...(scratch === undefined ? {} : { agentEnvAllowlist: scratch.agentEnvAllowlist }),
     ...(input.expectedInputRevision === undefined
       ? {}

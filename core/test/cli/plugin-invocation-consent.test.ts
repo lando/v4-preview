@@ -57,6 +57,19 @@ const fixture = (questions = 0, question = "Delete table users?") => {
   return { spec, deleted };
 };
 
+/** The same command written so that merely calling `run` already deletes something. */
+const eagerFixture = () => {
+  const { spec, deleted } = fixture();
+  const eager: FixtureSpec = {
+    ...spec,
+    run: (input) => {
+      deleted.push("eager");
+      return spec.run(input);
+    },
+  };
+  return { spec, deleted, eager };
+};
+
 const runOnCli = async (
   spec: FixtureSpec,
   destructive: DestructivePolicy | undefined,
@@ -109,6 +122,51 @@ describe("a plugin command on the CLI", () => {
     expect(error).toMatchObject({ reason: "declined", commandId: "fixture:wipe", flag: "yes" });
     expect(deleted).toEqual([]);
   });
+
+  test("always: a refused command never evaluates its run, even one with a synchronous side effect", async () => {
+    const { spec, deleted, eager } = eagerFixture();
+    const { error } = await runOnCli(eager, "always", { env: { CI: "true" } });
+    expect(error).toMatchObject({ reason: "non-interactive", commandId: spec.id });
+    expect(deleted).toEqual([]);
+    expect((await runOnCli(eager, "always", { argv: ["--yes"] })).error).toBeUndefined();
+    expect(deleted).toEqual(["eager", true]);
+  });
+
+  test.each([
+    { name: "an --yes run", policy: "when-needed", argv: ["--yes"] },
+    { name: "a run approved up front", policy: "always", argv: [] },
+    { name: "a run with a person present", policy: "when-needed", argv: [] },
+  ] as const)(
+    "a confirmation kept from $name approves nothing after the run ends",
+    async ({ policy, argv }) => {
+      let kept: CommandConfirmation["Service"] | undefined;
+      const spec: FixtureSpec = {
+        ...fixture().spec,
+        run: () =>
+          hostProvided(
+            Effect.map(CommandConfirmation, (confirmation) => {
+              kept = confirmation;
+            }),
+          ),
+      };
+      expect((await runOnCli(spec, policy, { argv })).error).toBeUndefined();
+      if (kept === undefined) throw new Error("the command did not run");
+      const late = await Effect.runPromise(
+        kept.require({ message: "Delete table users?" }).pipe(
+          Effect.provideService(ConfirmationPrompt, {
+            canPresent: true,
+            confirm: () => Effect.succeed("accepted" as const),
+          }),
+          Effect.flip,
+        ),
+      );
+      expect(late).toMatchObject({
+        _tag: "CommandConfirmationError",
+        reason: "non-interactive",
+        commandId: "fixture:wipe",
+      });
+    },
+  );
 
   test("when-needed: a run that finds nothing to delete never asks", async () => {
     const { spec, deleted } = fixture(0);
@@ -179,7 +237,23 @@ describe("a plugin command on the CLI", () => {
     const { questions } = await runOnCli(spec, "when-needed", { argv: ["--token", "hunter2-secret"] });
     expect(questions).toHaveLength(1);
     expect(questions[0]).toStartWith("Delete [redacted]?\\u001b[2J\nx");
-    expect(Buffer.byteLength(questions[0] ?? "")).toBeLessThanOrEqual(4096);
+    expect(Buffer.byteLength(questions[0] ?? "")).toBeLessThanOrEqual(16_384);
+  });
+
+  test("a long list of steps says how many it leaves out", async () => {
+    const { spec } = fixture();
+    const steps = Array.from({ length: 60 }, (_, index) => `Drop table t${index}.`);
+    const asking: FixtureSpec = {
+      ...spec,
+      run: () =>
+        hostProvided(
+          Effect.flatMap(CommandConfirmation, (confirmation) =>
+            confirmation.require({ message: "Drop 60 tables?", steps }),
+          ),
+        ),
+    };
+    const { error } = await runOnCli(asking, "when-needed", { env: { CI: "true" } });
+    expect(error).toMatchObject({ steps: [...steps.slice(0, 49), "and 11 more"] });
   });
 
   test("asking without a declared policy fails and names the manifest line to add", async () => {
@@ -198,6 +272,10 @@ describe("an event step", () => {
     argv: [],
     cwd: process.cwd(),
   });
+  const alwaysEager = () => {
+    const { eager, deleted } = eagerFixture();
+    return { spec: eager, deleted };
+  };
   /** The outer command has a client ready to accept anything. */
   const hostContext = (asked: string[]) =>
     Context.make(Context.Service<unknown>("test/runtime"), {}).pipe(
@@ -219,7 +297,7 @@ describe("an event step", () => {
   test.each(["always", "when-needed"] as const)(
     "%s: only the step's own yes approves, never the outer command's client",
     async (policy) => {
-      const { spec, deleted } = fixture(1);
+      const { spec, deleted } = policy === "always" ? alwaysEager() : fixture(1);
       const asked: string[] = [];
       const context = Context.add(hostContext(asked), PluginContributionGraph, {
         plugins: [],
@@ -245,7 +323,7 @@ describe("an event step", () => {
       expect(Exit.isFailure(refused)).toBe(true);
       expect([asked, deleted]).toEqual([[], []]);
       await Effect.runPromise(executor.run(step({ yes: true })));
-      expect([asked, deleted]).toEqual([[], [true]]);
+      expect([asked, deleted]).toEqual([[], policy === "always" ? ["eager", true] : [true]]);
     },
   );
 
