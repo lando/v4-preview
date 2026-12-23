@@ -3,7 +3,7 @@ import type { Lando3Path, LegacyOccurrence } from "./contract.ts";
 import type { ServiceLoweringContext } from "./lowering-contract.ts";
 
 type ServiceLocation = {
-  readonly ctx: ServiceLoweringContext;
+  readonly ctx: Pick<ServiceLoweringContext, "keyPath" | "occurrenceAt" | "fallbackSourceId">;
   readonly relative: Lando3Path;
 };
 

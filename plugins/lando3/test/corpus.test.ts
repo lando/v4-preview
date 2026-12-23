@@ -86,7 +86,10 @@ test.each(corpusSets)(
       }
     }
     expect(missing).toEqual([]);
-    expect(result.diagnostics.filter(isResidualDiagnostic)).toEqual([]);
+    expect(
+      result.diagnostics.filter(isResidualDiagnostic).map(({ sourceId, keyPath }) => ({ sourceId, keyPath })),
+      "Every effective service, tooling, event, and proxy leaf in every prefix needs a disposition",
+    ).toEqual([]);
   },
 );
 

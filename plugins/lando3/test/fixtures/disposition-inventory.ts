@@ -1191,6 +1191,27 @@ const baseDispositionInventory: ReadonlyArray<DispositionEntry> = [
     ],
   },
   {
+    pattern: ["events", "*", "*"],
+    disposition: "target",
+    owner: "lower-events",
+    golden: [output("events: {post-start: [echo ok]}", ["events", "post-start", "0", "cmd"], "echo ok")],
+  },
+  {
+    pattern: ["events", "*", "*", "*"],
+    disposition: "target",
+    owner: "lower-events",
+    golden: [
+      output("events: {post-start: [{web: echo ready}]}", ["events", "post-start", "0"], {
+        service: "web",
+        cmd: "echo ready",
+      }),
+      output("events: {post-start: [{web: [echo, ready]}]}", ["events", "post-start", "0"], {
+        service: "web",
+        cmd: "echo ready",
+      }),
+    ],
+  },
+  {
     pattern: ["events", "pre-pull"],
     disposition: "drop",
     owner: "lower-events",

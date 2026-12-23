@@ -2,6 +2,7 @@ import { isLegacyTagged, mergeLandofiles, parseRouteHostname } from "@lando/sdk/
 import { EndpointInput, type RouteFilter, type RouteObjectInput } from "@lando/sdk/schema";
 import { Result, Schema } from "effect";
 import { resolveCatalogType } from "./catalog.ts";
+import type { ClaimReporter } from "./claims.ts";
 import type { Lando3Path, Lando3TranslatorPorts } from "./contract.ts";
 import { type V4Wire, hasPlainObjectPrototype } from "./lowering-contract.ts";
 import { type Report, lowerText } from "./lowering-report.ts";
@@ -50,7 +51,10 @@ interface RouteGroup {
   readonly middlewares: Map<string | symbol, Middleware>;
 }
 
-const lowerMiddleware = ({ value, path }: Middleware, report: Report): RouteFilter | undefined => {
+const lowerMiddleware = (
+  { value, path }: Middleware,
+  { cursor, report }: ClaimReporter,
+): RouteFilter | undefined => {
   const entry = hasPlainObjectPrototype(value) && !isLegacyTagged(value) ? value : {};
   const { name, key, value: raw } = entry;
   const match =
@@ -71,6 +75,9 @@ const lowerMiddleware = ({ value, path }: Middleware, report: Report): RouteFilt
     );
     return undefined;
   }
+  cursor.take([...path, "name"]);
+  cursor.take([...path, "key"]);
+  cursor.take([...path, "value"]);
   const text = lowerText(String(raw), [...path, "value"], report);
   if (typeof text !== "string") return undefined;
   return {
@@ -81,11 +88,11 @@ const lowerMiddleware = ({ value, path }: Middleware, report: Report): RouteFilt
   };
 };
 
-const emitRoutes = (group: RouteGroup, report: Report): readonly RouteWire[] => {
+const emitRoutes = (group: RouteGroup, reporting: ClaimReporter): readonly RouteWire[] => {
   const plain: RouteFilter[] = [...(group.route.filters ?? [])];
   const secured: RouteFilter[] = [];
   for (const middleware of group.middlewares.values()) {
-    const filter = lowerMiddleware(middleware, report);
+    const filter = lowerMiddleware(middleware, reporting);
     if (filter !== undefined) (filter.name?.endsWith("-secured") ? secured : plain).push(filter);
   }
   if (secured.length > 0)
@@ -96,7 +103,9 @@ const emitRoutes = (group: RouteGroup, report: Report): readonly RouteWire[] => 
   return [{ ...group.route, ...(plain.length === 0 ? {} : { filters: plain }) }];
 };
 
-export const lowerProxy = (value: unknown, report: Report): { readonly fragment: V4Wire } => {
+export const lowerProxy = (value: unknown, reporting: ClaimReporter): { readonly fragment: V4Wire } => {
+  const { cursor, report } = reporting;
+  cursor.take(["proxy"]);
   if (value === undefined) return { fragment: {} };
   const toggle = typeof value === "string" ? value.toLowerCase() : value;
   if (toggle === false || toggle === "off") {
@@ -128,6 +137,7 @@ export const lowerProxy = (value: unknown, report: Report): { readonly fragment:
   }
   const proxy = new Map<string, readonly RouteWire[]>();
   for (const [service, entries] of Object.entries(value)) {
+    cursor.take(["proxy", service]);
     if (!Array.isArray(entries)) {
       report(
         "unsupported",
@@ -151,6 +161,7 @@ export const lowerProxy = (value: unknown, report: Report): { readonly fragment:
         );
         return;
       }
+      cursor.take(path);
       report(
         "rewritten",
         path,
@@ -166,6 +177,10 @@ export const lowerProxy = (value: unknown, report: Report): { readonly fragment:
         objects.set(identity, group);
       }
       if (object === undefined) return;
+      cursor.take([...path, "hostname"]);
+      cursor.take([...path, "port"]);
+      cursor.take([...path, "pathname"]);
+      cursor.take([...path, "middlewares"]);
       if (object.middlewares === undefined) return;
       if (!Array.isArray(object.middlewares)) {
         report(
@@ -179,13 +194,18 @@ export const lowerProxy = (value: unknown, report: Report): { readonly fragment:
       object.middlewares.forEach((middleware: unknown, middlewareIndex) => {
         const name =
           hasPlainObjectPrototype(middleware) && !isLegacyTagged(middleware) ? middleware.name : undefined;
-        group.middlewares.set(typeof name === "string" ? name : Symbol(), {
+        const key = typeof name === "string" ? name : Symbol();
+        const previous = group.middlewares.get(key);
+        if (previous !== undefined) {
+          for (const field of ["name", "key", "value"]) cursor.mapTo([...previous.path, field]);
+        }
+        group.middlewares.set(key, {
           value: middleware,
           path: [...path, "middlewares", middlewareIndex],
         });
       });
     });
-    const routes = groups.flatMap((group) => emitRoutes(group, report));
+    const routes = groups.flatMap((group) => emitRoutes(group, reporting));
     if (routes.length > 0) proxy.set(service, routes);
   }
   return { fragment: proxy.size === 0 ? {} : { proxy: Object.fromEntries(proxy) } };

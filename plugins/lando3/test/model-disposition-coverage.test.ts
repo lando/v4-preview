@@ -29,9 +29,12 @@ const fields = (ast: SchemaAST.AST, path: readonly string[] = []): readonly (rea
 };
 
 test("has an inventory row for every recognized model leaf", () => {
-  // Given the complete schema AST, including all service union branches.
+  // Given the complete schema AST, including every service union branch and nested command maps.
   const namedPath = (path: readonly string[]): readonly string[] => {
     const lastNamed = path.findLastIndex((key) => key !== "*");
+    // Event step maps have dynamic service keys, whose value may be argv.
+    // Keep the step and its target, not each individual argument.
+    if (path[0] === "events") return path.slice(0, Math.max(lastNamed + 1, 4));
     return path.slice(0, lastNamed + 1);
   };
   const paths = new Set(fields(Lando3LandofileShape.ast).map((path) => JSON.stringify(namedPath(path))));

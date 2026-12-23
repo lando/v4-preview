@@ -3,6 +3,7 @@ import { isLegacyTagged, parseLegacyLandofile } from "@lando/sdk/landofile";
 import { ConfigTranslateSourceId } from "@lando/sdk/schema";
 import { createRedactor } from "@lando/sdk/secrets";
 import { Effect } from "effect";
+import { isResidualDiagnostic } from "../src/claims.ts";
 import { legacyPrefixViews } from "../src/effective-views.ts";
 import { toMergedValue } from "../src/legacy-merge.ts";
 import { hasPlainObjectPrototype } from "../src/lowering-contract.ts";
@@ -192,9 +193,7 @@ describe("Lando 3 disposition inventory", () => {
             return translated satisfies never;
         }
         const result = translated.success;
-        expect(
-          result.diagnostics.filter(({ message }) => message.startsWith("Unclaimed Lando 3 setting ")),
-        ).toEqual([]);
+        expect(result.diagnostics.filter(isResidualDiagnostic)).toEqual([]);
         // Then assert a diagnostic at the exact authored path, or the output fragment.
         if ("kind" in golden.expect) {
           const expected = golden.expect;
@@ -243,7 +242,7 @@ describe("Lando 3 disposition inventory", () => {
       });
     }
   }
-  test("accounts for every effective kitchen-sink service leaf", async () => {
+  test("accounts for effective kitchen-sink service, tooling, event, and proxy leaves", async () => {
     // Given the pinned broad fixture.
     const file = `${import.meta.dir}/fixtures/lando3/kitchen-sink.lando.yml`;
     const parsed = Effect.runSync(
@@ -263,10 +262,6 @@ describe("Lando 3 disposition inventory", () => {
       testPorts().serviceFacts,
     );
     // Then no silent omission reaches the residual safety net.
-    expect(
-      translated.diagnostics
-        .filter(({ message }) => message.startsWith("Unclaimed Lando 3 setting "))
-        .map(({ keyPath }) => keyPath),
-    ).toEqual([]);
+    expect(translated.diagnostics.filter(isResidualDiagnostic).map(({ keyPath }) => keyPath)).toEqual([]);
   });
 });

@@ -9,6 +9,7 @@
  * Compose service, then `appserver`).
  */
 import { isLegacyTagged } from "@lando/sdk/landofile";
+import type { ClaimReporter } from "./claims.ts";
 import type { LoweredTask } from "./lower-tooling.ts";
 import { type V4Wire, hasPlainObjectPrototype } from "./lowering-contract.ts";
 import { type Report, lowerText } from "./lowering-report.ts";
@@ -96,11 +97,21 @@ const commandText = (value: unknown, path: ReadonlyArray<string | number>, repor
 export const lowerEvents = (
   value: unknown,
   input: EventLoweringInput,
-  report: Report,
+  { cursor, report }: ClaimReporter,
   reportUnbracketed: Report,
 ): V4Wire => {
   const events: Record<string, unknown> = {};
-  if (!hasPlainObjectPrototype(value)) return events;
+  cursor.take(["events"]);
+  if (!hasPlainObjectPrototype(value) || isLegacyTagged(value)) {
+    if (value !== undefined)
+      report(
+        "dropped",
+        ["events"],
+        "Events must be an inline mapping.",
+        "List commands under each event name.",
+      );
+    return events;
+  }
   const appDefault = defaultEventService(input);
   for (const [event, steps] of Object.entries(value)) {
     const path = ["events", event];
@@ -109,6 +120,7 @@ export const lowerEvents = (
     const bracketed =
       !lifecycle && tool !== undefined && (input.tasks.has(tool) || input.inheritedTools.has(tool));
     if (!lifecycle && !bracketed) {
+      cursor.mapTo(path);
       reportUnbracketed(
         "dropped",
         path,
@@ -126,6 +138,7 @@ export const lowerEvents = (
       );
       continue;
     }
+    cursor.take(path);
     if (bracketed || tool === "restart") {
       report(
         "rewritten",
@@ -151,8 +164,10 @@ export const lowerEvents = (
               "Rewrite the step as one command string before converting.",
             );
           }
+          cursor.mapTo(stepPath);
           return;
         }
+        cursor.mapTo([...stepPath, service]);
         for (const [ignored] of extra) {
           report(
             "dropped",
@@ -180,6 +195,7 @@ export const lowerEvents = (
         }
         return;
       }
+      cursor.take(stepPath);
       if (inheritsTaskService) {
         lowered.push({ cmd });
         return;

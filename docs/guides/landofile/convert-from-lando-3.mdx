@@ -357,6 +357,8 @@ tooling:
 
 The same rules apply to service selectors in individual command-list entries. If your legacy selecting option had `passthrough: true`, the converter reports that Lando 4 no longer forwards it. Add an explicit expression such as `--service={{ flags.service }}` to each command that needs the value. Unconsumed declared flags are still forwarded.
 
+For a flag that doesn't select a service, an explicit `passthrough: false` gets a `needs-review` note. Lando 4 forwards the flag if the task doesn't use its value, so check that the command accepts it or remove the flag if the task doesn't need it.
+
 One option name does change. `service: ":host"` runs a task on your host in Lando 4, so an option named `host` becomes the `host-service` flag, with a `needs-review` note. Pass `--host-service` where you passed `--host`. This applies to task and step selectors. If the task already has a `host-service` option, rename that option before converting; the converter refuses the collision rather than dropping an option.
 
 ## Convert one layer

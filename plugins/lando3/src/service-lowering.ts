@@ -8,7 +8,7 @@ import type {
 import { LandofileAuthoringFragment, ServiceConfig } from "@lando/sdk/schema";
 import { Result, Schema } from "effect";
 import { lowerBuildHooks } from "./build-hooks.ts";
-import { ClaimCursor } from "./claims.ts";
+import { ClaimCursor, claimReporter } from "./claims.ts";
 import { lowerComposeFields } from "./compose-fields.ts";
 import type { Lando3TranslatorPorts } from "./contract.ts";
 import { dedupeDiagnostics } from "./diagnostics.ts";
@@ -122,6 +122,11 @@ export const lowerServiceViews = (
     diagnostics.push(...top.diagnostics);
     let topLevel = top.fragment;
     const report = makeReport(provenance, diagnostics);
+    const entries = ["tooling", "proxy", "events"].flatMap((key) =>
+      Object.hasOwn(doc, key) ? [[key, doc[key]]] : [],
+    );
+    const sections = new ClaimCursor(Object.fromEntries(entries), { ...provenance, keyPath: [] });
+    const reporting = claimReporter(sections, report);
     const inherited = factsAt(view.targetLayer);
     // Lando 3 put the recipe under every file, so a file below the one that names it can change it too.
     const recipe =
@@ -130,7 +135,7 @@ export const lowerServiceViews = (
         .map(({ targetLayer }) => factsAt(targetLayer))
         .find((facts) => facts?.hasRecipe === true) ?? inherited;
     const companions = nginxCompanions(doc, recipe, report);
-    const tooling = lowerTooling(doc.tooling, report, recipe?.runnableTasks);
+    const tooling = lowerTooling(doc.tooling, reporting, recipe?.runnableTasks);
     const tasks = Object.fromEntries(
       Object.entries(renameTasks(tooling.tooling, companions)).map(([name, task]) => [
         name,
@@ -139,7 +144,7 @@ export const lowerServiceViews = (
           : { ...task, ...replacedTaskFields(task, recipe?.taskFields.get(name) ?? new Set()) },
       ]),
     );
-    const routing = renameRoutes(lowerProxy(doc.proxy, report).fragment, companions);
+    const routing = renameRoutes(lowerProxy(doc.proxy, reporting).fragment, companions);
     const authored = hasPlainObjectPrototype(doc.services) ? doc.services : {};
     const primaryClaims = legacyPrimaryClaims(authored);
     unbracketed = [];
@@ -152,12 +157,13 @@ export const lowerServiceViews = (
         tasks: tooling.tasks,
         inheritedTools: inherited?.tools ?? new Set(),
       },
-      report,
+      reporting,
       makeReport(provenance, unbracketed),
     );
     const events = renameEvents(loweredEvents, companions);
     reportCompanions(doc, events, companions, report);
     const unknownKeys = decodeLando3Landofile(doc).unknownKeys;
+    if (entries.length > 0) diagnostics.push(...sections.residuals([], unknownKeys));
     const appSlug = slugifyAppName(typeof doc.name === "string" ? doc.name : "app");
     const services = new Map<string, V4Wire>();
     const frontendMounts: FrontendMounts[] = [];

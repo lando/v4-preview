@@ -3,6 +3,7 @@ import type { ConfigTranslateDiagnostic } from "@lando/sdk/schema";
 import type { Lando3Path } from "./contract.ts";
 import type { ServiceLoweringContext } from "./lowering-contract.ts";
 import { hasPlainObjectPrototype } from "./lowering-contract.ts";
+import type { Report } from "./lowering-report.ts";
 import {
   droppedServiceKey,
   needsReviewServiceKey,
@@ -35,7 +36,7 @@ export class ClaimCursor {
   readonly claims: Lando3Path[] = [];
   constructor(
     readonly value: unknown,
-    readonly ctx: ServiceLoweringContext,
+    readonly ctx: Pick<ServiceLoweringContext, "keyPath" | "occurrenceAt" | "fallbackSourceId">,
   ) {}
 
   peek(path: Lando3Path): unknown {
@@ -108,6 +109,20 @@ export class ClaimCursor {
     });
   }
 }
+
+export interface ClaimReporter {
+  readonly cursor: ClaimCursor;
+  readonly report: Report;
+}
+
+/** A rejection or omission disposes of that subtree; a review or rewrite does not. */
+export const claimReporter = (cursor: ClaimCursor, report: Report): ClaimReporter => ({
+  cursor,
+  report: (kind, path, message, remediation) => {
+    if (kind === "dropped" || kind === "unsupported") cursor.mapTo(path);
+    report(kind, path, message, remediation);
+  },
+});
 
 export const serviceCursor = (
   value: unknown,

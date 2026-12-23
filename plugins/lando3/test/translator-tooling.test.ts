@@ -74,6 +74,26 @@ const askingOrder = (result: Awaited<ReturnType<typeof translate>>, task: string
     ),
     task,
   );
+test("locates a legacy non-forwarded option and an unusable task description", async () => {
+  const result = await translate(
+    "tooling:\n  php:\n    cmd: php\n    description: [not, text]\n    options:\n      format: {passthrough: false}\n",
+  );
+  expect(
+    result.diagnostics.filter(({ keyPath }) => keyPath.length > 3 || keyPath[2] === "description"),
+  ).toEqual([
+    expect.objectContaining({
+      kind: "dropped",
+      keyPath: ["tooling", "php", "description"],
+      span: expect.objectContaining({ start: expect.objectContaining({ line: 4 }) }),
+    }),
+    expect.objectContaining({
+      kind: "needs-review",
+      keyPath: ["tooling", "php", "options", "format", "passthrough"],
+      span: expect.objectContaining({ start: expect.objectContaining({ line: 6 }) }),
+    }),
+  ]);
+});
+
 const deployOptions = (...options: ReadonlyArray<string>) =>
   ["tooling:", "  deploy:", "    service: web", "    cmd: /app/deploy.sh", "    options:"]
     .concat(options.map((option) => `      ${option}`))
