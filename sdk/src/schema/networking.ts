@@ -41,16 +41,24 @@ export type RouteRef = typeof RouteRef.Type;
 export const ROUTE_PRIORITY_DIAGNOSTIC = 1;
 
 /**
+ * Reserved priority for a router's implicit HTTP-to-HTTPS upgrade companion.
+ * Above the diagnostic fallback (1) and below every planned app route (minimum 3:
+ * wildcard base 2 plus path length >= 1), so an upgrade only answers requests that
+ * would otherwise hit the no-route page.
+ */
+export const ROUTE_PRIORITY_HTTPS_UPGRADE = 2;
+
+/**
  * Largest path-prefix length that still widens a route's priority. Longer
  * prefixes share the top of their own specificity band rather than crossing
  * into the band above, which keeps the hostname classes strictly separated.
  */
 export const ROUTE_PATH_WEIGHT_CAP = 65_536;
 
-/** Lowest priority a wildcard-hostname route can receive. */
+/** Base for wildcard-hostname priorities; a path prefix adds at least 1, so assigned priorities start at 3. */
 export const ROUTE_PRIORITY_WILDCARD_BASE = 2;
 
-/** Lowest priority an exact-hostname route can receive; above every wildcard route. */
+/** Base for exact-hostname priorities, equal to one more than the highest wildcard priority. */
 export const ROUTE_PRIORITY_EXACT_BASE = ROUTE_PRIORITY_WILDCARD_BASE + ROUTE_PATH_WEIGHT_CAP + 1;
 
 /** Highest priority any app route can receive; routers own the space above it. */

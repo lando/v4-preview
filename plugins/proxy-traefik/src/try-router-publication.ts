@@ -9,8 +9,19 @@ import {
   type EngineVerdict,
 } from "./port-acquisition.ts";
 import { probeTcpOpen } from "./port-acquisition-bind.ts";
+import { sameAdvertisedPorts } from "./port-acquisition-helpers.ts";
+import type { PortPair } from "./port-acquisition-types.ts";
 import type { TraefikProxyDependencies } from "./proxy-types.ts";
 import { routerProbeHost } from "./router-bind-address.ts";
+
+export const ensureAdvertisedPorts = (
+  dependencies: TraefikProxyDependencies,
+  previous: PortPair | undefined,
+  next: PortPair,
+) =>
+  sameAdvertisedPorts(previous, next)
+    ? Effect.void
+    : dependencies.globalApp.ensureRunning(["traefik", TRAEFIK_DIAGNOSTICS_ID]).pipe(Effect.asVoid);
 
 export const tryRouterPublication = Effect.fn("TraefikRouter.tryPublication")(function* (
   dependencies: TraefikProxyDependencies,

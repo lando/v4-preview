@@ -36,7 +36,7 @@ The default provider is `lando` (managed Podman).
 | Another app, Traefik's backend, or anywhere a bare key could be ambiguous | `<service>.<app>.internal` | `database.service-dns-demo.internal` |
 | A network you joined with `networks:` | `<service>.<app>.internal` or an authored alias | `api.service-dns-demo.internal` |
 | Host browser | `*.lndo.site` | `https://app.service-dns-demo.lndo.site` |
-| Any running app's public URL, when the request must go through the router | That app's route hostname, without a host port | `https://app.service-dns-demo.lndo.site` |
+| Any running app's public URL, when the request must go through the router | That app's route URL | `https://app.service-dns-demo.lndo.site` |
 
 Use the service key inside the app. Use `<service>.<app>.internal` across apps and for Traefik backends. Use `LANDO_MAIL_HOST` for Mailpit. Use `*.lndo.site` in the host browser, and from a service only when a request has to pass through the router, as the next section explains.
 
@@ -100,7 +100,7 @@ Routes need shared cross-app networking and the same provider as the host router
 
 Some apps call a public URL from inside a container: a CMS loopback check, an OAuth redirect, a webhook one app sends to another. From any service of an app Lando has started, the exact route hostnames of every started app resolve to the router, so `https://app.service-dns-demo.lndo.site` gets the same routing, path rules, and TLS your browser gets, whether the URL belongs to this app or another one. You don't configure anything, and an app without routes still gets the other apps' names.
 
-Inside the app network the router listens on ports 80 and 443. If `lando info` shows a URL with a fallback port such as `:8443`, drop the port when you call it from a service. The router's certificate is signed by Lando's local certificate authority, so an HTTPS client in the container verifies it only if it trusts that authority.
+The URL `lando info` prints works from a service as written, including any fallback port, on providers where public names resolve, and the port-less form also works. The router's certificate is signed by Lando's local certificate authority, so an HTTPS client in the container verifies it only if it trusts that authority.
 
 Names stay with the router until the app is destroyed. A stopped app's name still reaches the router, which answers with its "route not found" page or an error, rather than with your own container. `lando destroy` removes the app's names everywhere and takes the router off its network.
 

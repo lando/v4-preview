@@ -2,6 +2,7 @@ import { ROUTE_PRIORITY_MAX } from "@lando/sdk/schema";
 import { quoteYamlScalar } from "@lando/sdk/yaml";
 import { Effect } from "effect";
 
+import { entryPointsYaml } from "./entrypoints.ts";
 import { dashboardConfigFile, dynamicConfigDir } from "./proxy-paths.ts";
 import type { TraefikProxyDependencies } from "./proxy-types.ts";
 import { quoteRuleArgument } from "./routing.ts";
@@ -21,12 +22,12 @@ export const renderTraefikDashboardConfig = (defaultDomain: string): string => {
     `      rule: ${rule}`,
     `      priority: ${TRAEFIK_DASHBOARD_PRIORITY}`,
     "      service: api@internal",
-    "      entryPoints: [web]",
+    `      entryPoints: ${entryPointsYaml("http")}`,
     "    dashboard-https:",
     `      rule: ${rule}`,
     `      priority: ${TRAEFIK_DASHBOARD_PRIORITY}`,
     "      service: api@internal",
-    "      entryPoints: [websecure]",
+    `      entryPoints: ${entryPointsYaml("https")}`,
     "      tls: {}",
     "",
   ].join("\n");

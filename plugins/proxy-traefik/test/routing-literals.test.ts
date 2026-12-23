@@ -1,7 +1,9 @@
-import { expect, test } from "bun:test";
+import { describe, expect, test } from "bun:test";
 
 import { type RoutePlan, ServiceName } from "@lando/sdk/schema";
+import { Schema } from "effect";
 
+import { parseRouteFileMetadata } from "../src/route-file-metadata.ts";
 import { DEFAULT_AUTHORITY_PORTS, persistedAuthorities, renderTraefikDynamicConfig } from "../src/routing.ts";
 import { routeObjectName, routeOwner } from "./route-owner-fixture.ts";
 
@@ -52,4 +54,78 @@ test.each([
   expect(persistedAuthorities(yaml, DEFAULT_AUTHORITY_PORTS)).toEqual([
     { scheme: "http", hostname: hostname.toLowerCase(), port: DEFAULT_AUTHORITY_PORTS.http },
   ]);
+});
+
+const RenderedConfig = Schema.Struct({
+  http: Schema.Struct({
+    routers: Schema.Record(Schema.String, Schema.Struct({ rule: Schema.String })),
+    services: Schema.Record(
+      Schema.String,
+      Schema.Struct({
+        loadBalancer: Schema.Struct({ servers: Schema.Array(Schema.Struct({ url: Schema.String })) }),
+      }),
+    ),
+    middlewares: Schema.Record(Schema.String, Schema.Record(Schema.String, Schema.Unknown)),
+  }),
+});
+
+const HOSTILE_VALUES = [
+  "${{ github.sha }}",
+  "Hello {{ name }}",
+  "a{{{b}}}",
+  "{{ env `SECRET` }}",
+  "100% {{ off",
+  "{{{{",
+] as const;
+
+describe("Traefik route-file template-literal escaping", () => {
+  test.each(HOSTILE_VALUES)(
+    "escapes Go template delimiters in every free-text route field and round-trips through YAML (%s)",
+    (hostile) => {
+      // Given
+      const owner = routeOwner(`app-${hostile}`);
+      const route: RoutePlan = {
+        hostname: "lit.demo.lndo.site",
+        scheme: "http",
+        priority: 65_540,
+        service: ServiceName.make("web"),
+        pathPrefix: `/p/${hostile}`,
+        filters: [
+          { kind: "stripPrefix", prefix: `/strip/${hostile}` },
+          { kind: "addPrefix", prefix: `/add/${hostile}` },
+          { kind: "requestHeader", header: "X-Req", value: hostile },
+          { kind: "responseHeader", header: "X-Res", value: hostile },
+          { kind: "redirect", to: `https://example.test/${hostile}`, permanent: false },
+        ],
+        backend: { service: ServiceName.make("web"), protocol: "http", port: 8080, host: hostile },
+      };
+
+      // When
+      const yaml = renderTraefikDynamicConfig([route], owner);
+      const parsed = Schema.decodeUnknownSync(RenderedConfig)(Bun.YAML.parse(yaml));
+
+      // Then
+      expect(yaml).not.toContain("{{");
+      expect(parseRouteFileMetadata(yaml)).toEqual({ version: 1, app: owner.id });
+
+      const svc = routeObjectName(owner, 0);
+      expect(parsed.http.routers[`${svc}-http`]?.rule).toContain(`/p/${hostile}`);
+      expect(parsed.http.services[svc]?.loadBalancer.servers[0]?.url).toBe(`http://${hostile}:8080`);
+      expect(parsed.http.middlewares[`${svc}-f0-stripPrefix`]).toEqual({
+        stripPrefix: { prefixes: [`/strip/${hostile}`] },
+      });
+      expect(parsed.http.middlewares[`${svc}-f1-addPrefix`]).toEqual({
+        addPrefix: { prefix: `/add/${hostile}` },
+      });
+      expect(parsed.http.middlewares[`${svc}-f2-requestHeader`]).toEqual({
+        headers: { customRequestHeaders: { "X-Req": hostile } },
+      });
+      expect(parsed.http.middlewares[`${svc}-f3-responseHeader`]).toEqual({
+        headers: { customResponseHeaders: { "X-Res": hostile } },
+      });
+      expect(parsed.http.middlewares[`${svc}-f4-redirect`]).toEqual({
+        redirectRegex: { regex: "^.*$", replacement: `https://example.test/${hostile}`, permanent: false },
+      });
+    },
+  );
 });

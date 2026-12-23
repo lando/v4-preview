@@ -8,10 +8,9 @@ import { routeReloadDigest } from "../src/route-reload-state.ts";
 import { DEFAULT_AUTHORITY_PORTS, persistedAuthorities, renderTraefikDynamicConfig } from "../src/routing.ts";
 import { routeMetadataLine, routeObjectName, routeOwner } from "./route-owner-fixture.ts";
 
-// SHA-256 of the pre-Track-V rendered owner YAML for the both-scheme filtered route below
-// (captured at /tmp/opencode/v-old-router.yml before the kind rename). Pinned so the
-// discriminator conversion cannot change routers, middleware IDs, backend, TLS or priority bytes.
-const OLD_BOTH_SCHEME_FILTERED_SHA256 = "834550eebf6764bcc70442d3422234760e22cd658aa8dfe66604f9838de6801c";
+// SHA-256 of the rendered owner YAML for the both-scheme filtered route below.
+// Pinned so refactors cannot silently change routers, middleware IDs, backend, TLS, or priority bytes.
+const BOTH_SCHEME_FILTERED_SHA256 = "88a0381c814e582e7b0049c98e1556acc53488aa8835fab8f5acee950dea49c8";
 const app = routeOwner("demo");
 const base: RoutePlan = {
   hostname: "api.demo.lndo.site",
@@ -26,7 +25,7 @@ const routerHttps = `${svc0}-https`;
 const router = {
   priority: 2,
   rule: 'Host("api.demo.lndo.site")',
-  entryPoints: ["web"],
+  entryPoints: ["web", "web-published"],
   service: svc0,
 } as const;
 const services = {
@@ -119,15 +118,20 @@ describe("Traefik route filter YAML", () => {
       http: {
         routers: {
           [routerHttp]: { ...router, middlewares: names },
-          [routerHttps]: { ...router, entryPoints: ["websecure"], tls: {}, middlewares: names },
+          [routerHttps]: {
+            ...router,
+            entryPoints: ["websecure", "websecure-published"],
+            tls: {},
+            middlewares: names,
+          },
         },
         services,
         middlewares,
       },
     });
-    expect(createHash("sha256").update(rendered).digest("hex")).toBe(OLD_BOTH_SCHEME_FILTERED_SHA256);
+    expect(createHash("sha256").update(rendered).digest("hex")).toBe(BOTH_SCHEME_FILTERED_SHA256);
     expect(routeReloadDigest([rendered])).toBe(
-      "78f313ba03544b06f9869d2c377d084d74660616846dcafc7d982d2e91318a4b",
+      "a97c036733eaf28e4f74241a389e89e9ecdeae557f43dfc839fb99e28ae42511",
     );
   });
 
@@ -259,7 +263,7 @@ describe("Traefik route filter YAML", () => {
           "  routers:",
           `    ${routerHttp}:`,
           '      rule: "Host(\\"api.demo.lndo.site\\")"',
-          "      entryPoints: [web]",
+          "      entryPoints: [web, web-published]",
           "      priority: 2",
           `      service: ${svc0}`,
           "  services:",

@@ -13,7 +13,9 @@ import { PrivateFileAccessService } from "@lando/state-store/private-file-access
 import { makeStateStore } from "@lando/state-store/service";
 import { Effect, Layer, Redacted, Schema, Stream } from "effect";
 import * as HttpClient from "effect/http/HttpClient";
-import { TRAEFIK_IMAGE, TRAEFIK_STATIC_FLAGS } from "../src/global-services/traefik.ts";
+import { routerEntrypointLayout } from "../src/entrypoints.ts";
+import { TRAEFIK_IMAGE, traefikStaticFlags } from "../src/global-services/traefik.ts";
+import { PUBLISHED_HTTPS_PORT_ENV } from "../src/https-upgrade.ts";
 import { makeTraefikRouterService } from "../src/proxy.ts";
 import { dynamicConfigDir } from "../src/proxy-paths.ts";
 import type { TraefikProxyDependencies } from "../src/proxy-types.ts";
@@ -36,6 +38,17 @@ const Container = Schema.fromJsonString(
     }),
   }),
 );
+
+const reserveLoopbackPort = (): PortNumber => {
+  const listener = Bun.listen({
+    hostname: "127.0.0.1",
+    port: 0,
+    socket: { data() {} },
+  });
+  const port = listener.port;
+  listener.stop(true);
+  return PortNumber.make(port);
+};
 
 export const liveTraefikFixture = Effect.fnUntraced(function* (socket: string) {
   const root = yield* Effect.acquireRelease(
@@ -66,6 +79,8 @@ export const liveTraefikFixture = Effect.fnUntraced(function* (socket: string) {
       api.stream({ method: "POST", path: `/images/create?fromImage=${encodeURIComponent(image)}` }),
     );
   } else expect(present.status).toBe(200);
+  const reservedHttpPort = reserveLoopbackPort();
+  const reservedHttpsPort = reserveLoopbackPort();
   const name = `lando-traefik-certificates-${crypto.randomUUID()}`;
   yield* Effect.acquireRelease(
     checked(
@@ -74,13 +89,18 @@ export const liveTraefikFixture = Effect.fnUntraced(function* (socket: string) {
         path: `/containers/create?name=${name}`,
         body: {
           Image: image,
-          Cmd: [...TRAEFIK_STATIC_FLAGS],
+          Cmd: [
+            ...traefikStaticFlags(
+              routerEntrypointLayout({ http: reservedHttpPort, https: reservedHttpsPort }),
+            ),
+          ],
+          Env: [`${PUBLISHED_HTTPS_PORT_ENV}=${reservedHttpsPort}`],
           ExposedPorts: { "80/tcp": {}, "443/tcp": {} },
           HostConfig: {
             Binds: [`${dynamicConfigDir(paths)}:/etc/traefik/dynamic:ro`],
             PortBindings: {
-              "80/tcp": [{ HostIp: "127.0.0.1", HostPort: "0" }],
-              "443/tcp": [{ HostIp: "127.0.0.1", HostPort: "0" }],
+              "80/tcp": [{ HostIp: "127.0.0.1", HostPort: String(reservedHttpPort) }],
+              "443/tcp": [{ HostIp: "127.0.0.1", HostPort: String(reservedHttpsPort) }],
             },
           },
         },

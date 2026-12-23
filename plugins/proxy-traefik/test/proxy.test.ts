@@ -270,8 +270,8 @@ describe("Traefik RouterService", () => {
     await Effect.runPromise(Effect.scoped(harness.service.setup({ defaultDomain: "lndo.site" })));
 
     const fallback = harness.files.get("/lando/global/proxy-traefik/dynamic/fallback.yml") ?? "";
-    expect(fallback).toContain("entryPoints: [web]");
-    expect(fallback).toContain("entryPoints: [websecure]");
+    expect(fallback).toContain("entryPoints: [web, web-published]");
+    expect(fallback).toContain("entryPoints: [websecure, websecure-published]");
     expect(fallback.match(/priority: 1/g)).toHaveLength(2);
     expect(fallback.match(/tls: \{\}/g)).toHaveLength(1);
     expect(fallback).toContain('rule: "PathPrefix(\\"/\\")"');
@@ -740,8 +740,8 @@ describe("watcher diagnostics", () => {
     expect(harness.files.get(markerPath)).toBe("http://127.0.0.1:8080\nhttps://127.0.0.1:8443");
     expect(harness.files.has(fallbackPath)).toBe(true);
     expect(harness.files.get(fallbackPath)).toContain("http://traefik-diagnostics.global.internal:8080");
-    expect(harness.files.get(fallbackPath)).toContain("entryPoints: [web]");
-    expect(harness.files.get(fallbackPath)).toContain("entryPoints: [websecure]");
+    expect(harness.files.get(fallbackPath)).toContain("entryPoints: [web, web-published]");
+    expect(harness.files.get(fallbackPath)).toContain("entryPoints: [websecure, websecure-published]");
   });
 
   test("refreshes prior evidence when startup revalidation sees the same watcher failure", async () => {

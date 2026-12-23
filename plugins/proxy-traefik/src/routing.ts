@@ -5,12 +5,18 @@ import {
   isWildcardHostname,
   routeHostnameMatchSource,
 } from "@lando/sdk/schema";
-import { quoteYamlScalar, yamlMappingKeyText, yamlScalarText } from "@lando/sdk/yaml";
-
+import { Option, Schema } from "effect";
 import type { BackendTransportPlan } from "./backend-transport.ts";
+import { entryPointsYaml } from "./entrypoints.ts";
+import {
+  HTTPS_UPGRADE_SERVICE,
+  renderHttpsUpgradeMiddleware,
+  renderHttpsUpgradeRouters,
+} from "./https-upgrade.ts";
 import { TRAEFIK_HTTPS_PORT, TRAEFIK_HTTP_PORT } from "./ports.ts";
 import { renderRouteFileMetadata } from "./route-file-metadata.ts";
 import { routeBackendUrl, routeMiddlewareConfig } from "./route-provider-config.ts";
+import { quoteTraefikScalar, traefikMappingKeyText, traefikScalarText } from "./template-text.ts";
 
 export const quoteRuleArgument = (value: string): string =>
   `"${value.toWellFormed().replace(/["\\\p{Cc}\uFEFF]/gu, (character) => {
@@ -38,6 +44,8 @@ export const routeRule = (route: RoutePlan): string => {
     ? host
     : `${host} && PathPrefix(${quoteRuleArgument(route.pathPrefix)})`;
 };
+
+const routeRuleScalar = (route: RoutePlan): string => quoteTraefikScalar(routeRule(route));
 
 export const routeSchemes = (route: RoutePlan): ReadonlyArray<"http" | "https"> =>
   route.scheme === "both" ? ["http", "https"] : [route.scheme];
@@ -87,17 +95,7 @@ export const authoritiesFor = (
     })),
   );
 
-const hostnameFromRuleLine = (line: string): string | undefined => {
-  const quoted = /rule:\s+("(?:\\.|[^"\\])*")/.exec(line)?.[1];
-  if (quoted === undefined) return undefined;
-  let rule: unknown;
-  try {
-    rule = JSON.parse(quoted);
-  } catch (error) {
-    if (!(error instanceof SyntaxError)) throw error;
-    return undefined;
-  }
-  if (typeof rule !== "string") return undefined;
+const hostnameFromRule = (rule: string): string | undefined => {
   const match = /^(Host|HostRegexp)\(("(?:\\.|[^"\\])*")\)(?: && |$)/.exec(rule);
   if (match?.[2] === undefined) return undefined;
   let argument: unknown;
@@ -113,20 +111,48 @@ const hostnameFromRuleLine = (line: string): string | undefined => {
   return argument.slice(1, -1).replaceAll("[a-z0-9-]+", "*").replace(/\\(.)/g, "$1");
 };
 
+const PersistedRouters = Schema.Struct({
+  http: Schema.optionalKey(
+    Schema.Struct({
+      routers: Schema.optionalKey(
+        Schema.Record(
+          Schema.String,
+          Schema.Struct({
+            rule: Schema.optionalKey(Schema.String),
+            entryPoints: Schema.optionalKey(Schema.Array(Schema.String)),
+            service: Schema.optionalKey(Schema.String),
+          }),
+        ),
+      ),
+    }),
+  ),
+});
+
 export const persistedAuthorities = (
   content: string,
   ports: AuthorityPorts,
 ): ReadonlyArray<ProxyAuthority> => {
-  const lines = content.split("\n");
-  return lines.flatMap((line, index) => {
-    const hostname = hostnameFromRuleLine(line);
-    if (hostname === undefined) return [];
-    const entryPoint = lines
-      .slice(index + 1, index + 5)
-      .find((candidate) => candidate.includes("entryPoints:"));
-    const scheme = entryPoint?.includes("websecure") === true ? "https" : "http";
-    return [{ scheme, hostname, port: ports[scheme] }];
-  });
+  let parsed: unknown;
+  try {
+    parsed = Bun.YAML.parse(content);
+  } catch (error) {
+    if (error instanceof SyntaxError || error instanceof TypeError) return [];
+    throw error;
+  }
+  const decoded = Option.getOrUndefined(Schema.decodeUnknownOption(PersistedRouters)(parsed));
+  const routers = decoded?.http?.routers;
+  if (routers === undefined) return [];
+  const authorities: ProxyAuthority[] = [];
+  for (const router of Object.values(routers)) {
+    if (router.rule === undefined || router.service === HTTPS_UPGRADE_SERVICE) continue;
+    const hostname = hostnameFromRule(router.rule);
+    if (hostname === undefined) continue;
+    const scheme = router.entryPoints?.some((entryPoint) => entryPoint.includes("websecure"))
+      ? "https"
+      : "http";
+    authorities.push({ scheme, hostname, port: ports[scheme] });
+  }
+  return authorities;
 };
 
 export interface TraefikTlsFiles {
@@ -141,12 +167,12 @@ type MiddlewareValue = string | boolean | readonly string[] | { readonly [key: s
 
 // Preserve the compact flow representation used in persisted route files.
 const middlewareYaml = (value: MiddlewareValue): string => {
-  if (typeof value === "string") return quoteYamlScalar(value);
+  if (typeof value === "string") return quoteTraefikScalar(value);
   if (typeof value === "boolean") return String(value);
-  if (Array.isArray(value)) return `[${value.map(quoteYamlScalar).join(",")}]`;
+  if (Array.isArray(value)) return `[${value.map(quoteTraefikScalar).join(",")}]`;
   return `{${Object.entries(value)
     .map(([key, child]: [string, MiddlewareValue]) => {
-      const text = yamlMappingKeyText(key, "", "flow");
+      const text = traefikMappingKeyText(key, "", "flow");
       const separator = text.startsWith("? ") ? ": " : ":";
       return `${text}${separator}${middlewareYaml(child)}`;
     })
@@ -162,11 +188,11 @@ export const renderTraefikDynamicConfig = (
   const namespace = routeNamespace(owner);
   const routers = routes.flatMap((route, index) =>
     routeSchemes(route).flatMap((scheme) => [
-      `    ${yamlMappingKeyText(`${namespace}${index}-${scheme}`, "    ")}:`,
-      `      rule: ${quoteYamlScalar(routeRule(route))}`,
-      `      entryPoints: [${scheme === "https" ? "websecure" : "web"}]`,
+      `    ${traefikMappingKeyText(`${namespace}${index}-${scheme}`, "    ")}:`,
+      `      rule: ${routeRuleScalar(route)}`,
+      `      entryPoints: ${entryPointsYaml(scheme)}`,
       `      priority: ${route.priority}`,
-      `      service: ${yamlScalarText(`${namespace}${index}`)}`,
+      `      service: ${traefikScalarText(`${namespace}${index}`)}`,
       ...(scheme === "https" ? ["      tls: {}"] : []),
       ...((route.filters?.length ?? 0) === 0
         ? []
@@ -174,7 +200,7 @@ export const renderTraefikDynamicConfig = (
             "      middlewares:",
             ...(route.filters ?? []).map(
               (filter, filterIndex) =>
-                `        - ${quoteYamlScalar(`${namespace}${index}-f${filterIndex}-${filter.kind}`)}`,
+                `        - ${quoteTraefikScalar(`${namespace}${index}-f${filterIndex}-${filter.kind}`)}`,
             ),
           ]),
     ]),
@@ -182,16 +208,16 @@ export const renderTraefikDynamicConfig = (
   const services = routes.flatMap((route, index) => {
     const reference = backendTransports?.references[index];
     return [
-      `    ${yamlMappingKeyText(`${namespace}${index}`, "    ")}:`,
+      `    ${traefikMappingKeyText(`${namespace}${index}`, "    ")}:`,
       "      loadBalancer:",
       // The browser's Host, including its port, must reach the backend so PHP and
       // the application see the public authority.
       "        passHostHeader: true",
       ...(reference === undefined
         ? []
-        : [`        serversTransport: ${quoteYamlScalar(`${reference}@file`)}`]),
+        : [`        serversTransport: ${quoteTraefikScalar(`${reference}@file`)}`]),
       "        servers:",
-      `          - url: ${yamlScalarText(routeBackendUrl(route, owner.id))}`,
+      `          - url: ${traefikScalarText(routeBackendUrl(route, owner.id))}`,
     ];
   });
   const serversTransports =
@@ -200,36 +226,41 @@ export const renderTraefikDynamicConfig = (
       : [
           "  serversTransports:",
           ...backendTransports.transports.flatMap((transport) => [
-            `    ${yamlMappingKeyText(transport.name, "    ")}:`,
-            `      serverName: ${quoteYamlScalar(transport.config.serverName)}`,
+            `    ${traefikMappingKeyText(transport.name, "    ")}:`,
+            `      serverName: ${quoteTraefikScalar(transport.config.serverName)}`,
             "      rootCAs:",
             // Inline public root PEM; the watched dynamic directory already reaches
             // Traefik, so no key mount or separate CA mount is needed.
-            ...transport.config.rootCAs.map((root) => `        - ${quoteYamlScalar(root)}`),
+            ...transport.config.rootCAs.map((root) => `        - ${quoteTraefikScalar(root)}`),
             "      insecureSkipVerify: false",
           ]),
         ];
-  const middlewares = routes.flatMap((route, index) =>
-    (route.filters ?? []).flatMap((filter, filterIndex) => {
-      return [
-        `    ${yamlMappingKeyText(`${namespace}${index}-f${filterIndex}-${filter.kind}`, "    ", "quoted")}: ${middlewareYaml(routeMiddlewareConfig(filter))}`,
-      ];
-    }),
-  );
+  const upgradeRouters = renderHttpsUpgradeRouters(routes, namespace, routeRuleScalar);
+  const middlewares = [
+    ...routes.flatMap((route, index) =>
+      (route.filters ?? []).flatMap((filter, filterIndex) => {
+        return [
+          `    ${traefikMappingKeyText(`${namespace}${index}-f${filterIndex}-${filter.kind}`, "    ", "quoted")}: ${middlewareYaml(routeMiddlewareConfig(filter))}`,
+        ];
+      }),
+    ),
+    ...renderHttpsUpgradeMiddleware(routes, namespace),
+  ];
   const tls =
     tlsFiles === undefined
       ? []
       : [
           "tls:",
           "  certificates:",
-          `    - certFile: ${yamlScalarText(tlsFiles.certFile)}`,
-          `      keyFile: ${yamlScalarText(tlsFiles.keyFile)}`,
+          `    - certFile: ${traefikScalarText(tlsFiles.certFile)}`,
+          `      keyFile: ${traefikScalarText(tlsFiles.keyFile)}`,
         ];
   return [
     renderRouteFileMetadata(owner.id),
     "http:",
     "  routers:",
     ...routers,
+    ...upgradeRouters,
     "  services:",
     ...services,
     ...(middlewares.length === 0 ? [] : ["  middlewares:", ...middlewares]),
@@ -245,7 +276,7 @@ export const renderTraefikDefaultTlsConfig = (files: TraefikTlsFiles): string =>
     "  stores:",
     "    default:",
     "      defaultCertificate:",
-    `        certFile: ${yamlScalarText(files.certFile)}`,
-    `        keyFile: ${yamlScalarText(files.keyFile)}`,
+    `        certFile: ${traefikScalarText(files.certFile)}`,
+    `        keyFile: ${traefikScalarText(files.keyFile)}`,
     "",
   ].join("\n");

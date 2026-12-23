@@ -12,7 +12,7 @@ import {
 } from "./port-acquisition.ts";
 import { resolveTryLists } from "./port-acquisition-helpers.ts";
 import { ownedRouterPorts } from "./port-acquisition-ownership.ts";
-import { writeAcquisitionState } from "./port-acquisition-record.ts";
+import { type AcquisitionState, writeAcquisitionState } from "./port-acquisition-record.ts";
 import { fallbackConfigFile } from "./proxy-paths.ts";
 import type { PublishEngine, TraefikProxyDependencies } from "./proxy-types.ts";
 import { invalidateStaleRoutingMarker } from "./status.ts";
@@ -28,7 +28,9 @@ export const publishForwarderHops = Effect.fn("LoopbackForwarder.publishHops")(f
     readonly engine: PublishEngine | undefined;
     readonly verdicts: Map<number, EngineVerdict>;
   },
-  candidates: { readonly approved: HostChange } | { readonly installed: ForwarderHops },
+  candidates:
+    | { readonly approved: HostChange }
+    | { readonly installed: ForwarderHops; readonly recorded: AcquisitionState | undefined },
 ) {
   const { fingerprint } = resolveTryLists(dependencies);
   const tryHops =
@@ -50,10 +52,11 @@ export const publishForwarderHops = Effect.fn("LoopbackForwarder.publishHops")(f
     if (occupied.some((port) => !owned.has(port))) continue;
 
     const refused = { bind: { kind: "EACCES", code: "EACCES" }, forward: { kind: "failure" } } as const;
-    const stage = describePortSelection({ httpPort: hops.http, httpsPort: hops.https }, fingerprint, {
+    const fallback = describePortSelection({ httpPort: hops.http, httpsPort: hops.https }, fingerprint, {
       http: refused,
       https: refused,
     });
+    const stage = ("recorded" in candidates && candidates.recorded) || fallback;
     yield* invalidateStaleRoutingMarker(dependencies, stage);
     yield* writeAcquisitionState(dependencies.fileSystem, dependencies.paths, {
       ...stage,
