@@ -28,6 +28,7 @@ import type {
   HealthcheckPlan,
   HostAliasPlan,
   InlineMountPlan,
+  LandoAppKind,
   ListenerAuthority,
   MountPlan,
   PortablePath,
@@ -220,6 +221,12 @@ export interface ServiceFeatureContext {
   readonly appName?: string | undefined;
   /** Derive persisted defaults (databases, passwords, buckets) from this name so they survive a rename. Defaults to appName. */
   readonly dataName?: string | undefined;
+  /**
+   * Which identity namespace the app belongs to. Physical names a feature derives itself
+   * (rather than through `serviceStoreName`) must pass this to `landoNativeAppSlug`, so a
+   * scratch app's names stay disjoint from a user app named like its id.
+   */
+  readonly appKind?: LandoAppKind | undefined;
   /** Absolute host path of the app root. */
   readonly appRoot: string;
   /** Host identity facts (os/user/uid/gid/home), when the planner supplied them. */
@@ -332,6 +339,7 @@ export type ServiceEndpointContext = Pick<
   | "primary"
   | "appName"
   | "dataName"
+  | "appKind"
   | "appRoot"
   | "host"
   | "normalizedConfig"

@@ -74,6 +74,7 @@ export const inspectImageConfig = (
                 providerId: input.providerId,
                 operation: input.operation ?? "buildArtifact",
                 message: `${input.subject ?? "Image"} configuration inspection failed with HTTP ${response.status}.`,
+                details: { status: response.status },
                 remediation: remediation(input),
               }),
             ),

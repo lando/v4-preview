@@ -101,6 +101,7 @@
     "readonly primary: boolean",
     "readonly appName?: string | undefined",
     "readonly dataName?: string | undefined",
+    "readonly appKind?: \"user\" | \"global\" | \"scratch\" | undefined",
     "readonly appRoot: string",
     "readonly host?: ServiceTypeHostFacts | undefined",
     "readonly normalizedConfig: ServiceConfig",

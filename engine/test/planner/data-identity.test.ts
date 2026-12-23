@@ -116,3 +116,61 @@ test("corrupt user records fail closed while scratch and global planning ignore 
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test("a user app named like a scratch id plans disjoint container, network, and store names", async () => {
+  const root = await mkdtemp(join(tmpdir(), "lando-scratch-collision-"));
+  const store = makeTestStateStore();
+  const layer = AppPlannerLayer.layer.pipe(
+    Layer.provide(
+      Layer.mergeAll(PluginRegistryLayer.layer, store.layer, BunFileSystem.layer, pathsServiceLayer()),
+    ),
+  );
+  const name = "scratch-shop-a1b2c3";
+  const landofile = literalTestLandofile(
+    Schema.decodeUnknownSync(LandofileShape)({
+      name,
+      networks: { extra: {} },
+      services: {
+        database: { type: "mariadb", networks: ["extra"] },
+        web: { type: "node:22", user: "root", storage: ["/extra"], networks: ["extra"] },
+      },
+    }),
+    root,
+  );
+  const plan = (kind: "user" | "scratch") =>
+    Effect.runPromise(
+      planWithCapabilities(landofile, TestRuntimeProvider.capabilities, { kind }).pipe(Effect.provide(layer)),
+    );
+  try {
+    await mkdir(join(makeLandoPaths().scratchDir, name, "root"), { recursive: true });
+    const user = await plan("user");
+    const scratch = await plan("scratch");
+    // The logical identity is shared; only the physical namespace differs.
+    expect(scratch.slug).toBe(user.slug);
+    expect(scratch.networking?.perAppBridge?.name).toBe(`lando-s--${name}`);
+    expect(user.networking?.perAppBridge?.name).toBe(`lando-${name}`);
+    expect(scratch.networking?.authoredNetworks?.[0]?.name).toBe(`lando-s--${name}_extra`);
+    // Shared cache stores are global by design; every app-scoped store is disjoint.
+    const userStores = new Set(
+      user.stores.filter((store) => store.scope !== "global").map((store) => store.name),
+    );
+    const scratchStores = scratch.stores.filter((store) => store.scope !== "global");
+    expect(scratchStores.length).toBeGreaterThan(0);
+    expect(scratchStores.filter((store) => userStores.has(store.name))).toEqual([]);
+    const scratchMountStores = Object.values(scratch.services).flatMap((service) =>
+      service.mounts.flatMap((mount) => (mount.type === "volume" ? [mount.store] : [])),
+    );
+    const userMountStores = new Set(
+      Object.values(user.services).flatMap((service) =>
+        service.mounts.flatMap((mount) => (mount.type === "volume" ? [mount.store] : [])),
+      ),
+    );
+    const scratchAppMountStores = scratchMountStores.filter((store) =>
+      scratchStores.some((entry) => entry.name === store),
+    );
+    expect(scratchAppMountStores.length).toBeGreaterThan(0);
+    expect(scratchAppMountStores.filter((store) => userMountStores.has(store))).toEqual([]);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});

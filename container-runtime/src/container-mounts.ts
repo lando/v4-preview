@@ -5,6 +5,7 @@ import {
   duplicateMountTarget,
   fileSyncOwner,
   fileSyncVolumeName,
+  landoNativeAppSlug,
 } from "@lando/sdk/schema";
 import { Result } from "effect";
 import { requiresLongMountSyntax } from "./mount-syntax.ts";
@@ -31,7 +32,13 @@ export const acceleratedMountVolume = (
           details: { target: mount.target },
         }),
       )
-    : Result.succeed(fileSyncVolumeName(plan.name, fileSyncOwner(service.name, mount), mount.mountKey));
+    : Result.succeed(
+        fileSyncVolumeName(
+          landoNativeAppSlug({ slug: plan.name, extensions: plan.extensions }),
+          fileSyncOwner(service.name, mount),
+          mount.mountKey,
+        ),
+      );
 
 type ContainerMountObject = {
   readonly Source: string;

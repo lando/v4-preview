@@ -190,9 +190,11 @@ describe("bring-down failure contract", () => {
     );
     expect(details.service).toBe("web");
     expect(details.notAttemptedServices).toEqual(["db"]);
-    expect(details.shutdownObservations?.map((entry) => entry.service)).toEqual(["cache"]);
+    // The earlier success and the failed service's own post-stop observation are both retained.
+    expect(details.shutdownObservations?.map((entry) => entry.service)).toEqual(["cache", "web"]);
     expect(details.shutdownObservations?.[0]?.status).toBe("exited");
     expect(details.shutdownObservations?.[0]?.exitCode).toBe(0);
+    expect(details.shutdownObservations?.[1]?.status).toBe("unknown");
     expect(failure.message.startsWith('Service "web": ')).toBe(true);
     expect(fake.requests.some((request) => request.path.endsWith("/id-cache/stop"))).toBe(true);
     expect(fake.requests.some((request) => request.path.endsWith("/id-db/stop"))).toBe(false);

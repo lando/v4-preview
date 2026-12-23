@@ -220,8 +220,24 @@ export const bringDown = Effect.fn("RuntimeProvider.bringDown")(function* (
   const containers = yield* bringDownServiceContainers(plan, "remove", { api, ctx: stopCtx, options });
   const shutdownObservations = containers.shutdownObservations;
   let networkRemoved = false;
-  for (const name of landoOwnedNetworkNames(plan)) {
-    const authored = plan.networking?.authoredNetworks?.find((network) => network.name === name);
+  // A scratch app created before scratch names moved to the `s--` namespace may still
+  // hold its old slug-derived bridge and authored networks when the plan in hand was
+  // replanned with the new names. Try the legacy names too; removeNetwork's ownership
+  // labels (including the scratch marker) keep a same-named user network untouched.
+  const legacyScratchNetworkNames = Object.hasOwn(plan.extensions, "@lando/core/scratch")
+    ? [
+        `lando-${plan.slug}`,
+        ...(plan.networking?.authoredNetworks ?? [])
+          .filter((network) => !network.external)
+          .map((network) => `lando-${plan.slug}_${network.key}`),
+      ]
+    : [];
+  for (const name of [...new Set([...landoOwnedNetworkNames(plan), ...legacyScratchNetworkNames])]) {
+    const authored = plan.networking?.authoredNetworks?.find(
+      (network) =>
+        network.name === name ||
+        (legacyScratchNetworkNames.includes(name) && `lando-${plan.slug}_${network.key}` === name),
+    );
     const missing = Object.keys(authored?.members ?? {}).filter((member) => !(member in plan.services));
     // A selected teardown keeps a network its remaining siblings use. A partly failed start records
     // networks whose other members were never applied, and those have no sibling to keep.

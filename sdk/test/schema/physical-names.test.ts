@@ -16,6 +16,7 @@ import {
   landoServiceStorageName,
   landoServiceStoreName,
   physicalVolumeLockTier,
+  plannedFileSyncSessions,
 } from "@lando/sdk/schema";
 
 test("global native names use the owning data root without changing DNS aliases", () => {
@@ -40,6 +41,75 @@ test("global native names use the owning data root without changing DNS aliases"
   });
   expect(physicalVolumeLockTier(landoServiceStoreName(nativeSlug, "a".repeat(60), "data"))).toBe(
     PHYSICAL_VOLUME_LOCK_TIER.globalApp,
+  );
+});
+
+test("a scratch app and a user app named like its id get disjoint physical names", () => {
+  // Given a user app named exactly like a scratch id, and that scratch app.
+  const slug = "scratch-shop-a1b2c3";
+  const userSlug = landoNativeAppSlug({ slug, kind: "user" });
+  const scratchSlug = landoNativeAppSlug({ slug, kind: "scratch" });
+  // The stamped/applied-plan form derives the same scratch coordinate.
+  expect(landoNativeAppSlug({ slug, extensions: { "@lando/core/scratch": { id: slug } } })).toBe(scratchSlug);
+  expect(scratchSlug).toBe(`s--${slug}`);
+  // Then container, network, and store names never coincide.
+  expect(landoServiceContainerName(userSlug, "web")).toBe(`lando-${slug}--web`);
+  expect(landoServiceContainerName(scratchSlug, "web")).not.toBe(landoServiceContainerName(userSlug, "web"));
+  expect(landoServiceContainerName(scratchSlug, "web")).toMatch(
+    /^lando-s-scratch-shop-a1b2c3--web--[0-9a-f]{8}$/u,
+  );
+  const networking = (kind: "user" | "scratch") =>
+    landoNetworkingPlan({
+      slug,
+      kind,
+      serviceNames: ["web"],
+      sharedCrossAppNetwork: true,
+      authoredNetworks: [{ key: "extra", external: false, members: { web: [] } }],
+    });
+  expect(networking("user").perAppBridge?.name).toBe(`lando-${slug}`);
+  expect(networking("scratch").perAppBridge?.name).toBe(`lando-s--${slug}`);
+  expect(networking("scratch").authoredNetworks?.[0]?.name).toBe(`lando-s--${slug}_extra`);
+  expect(networking("user").authoredNetworks?.[0]?.name).toBe(`lando-${slug}_extra`);
+  // Cross-app aliases and file-sync volumes are disjoint too.
+  expect(networking("user").sharedNetworkMembership?.aliases.web).toEqual([`web.${slug}.internal`]);
+  expect(networking("scratch").sharedNetworkMembership?.aliases.web).toEqual([`web.s--${slug}.internal`]);
+  const syncVolume = (kind: "user" | "scratch") =>
+    plannedFileSyncSessions({
+      name: slug,
+      kind,
+      services: {
+        web: {
+          mounts: [
+            {
+              type: "bind",
+              origin: "authored",
+              source: "/host/app",
+              target: "/app",
+              readOnly: false,
+              createHostPath: false,
+              realization: "accelerated",
+              mountKey: "app-mount",
+            },
+          ],
+        },
+      },
+    })?.[0]?.volumeName;
+  expect(syncVolume("user")).toBe(`${slug}-web-app-mount`);
+  expect(syncVolume("scratch")).toBe(`s--${slug}-web-app-mount`);
+  for (const storeName of [
+    (native: string) => landoServiceStoreName(native, "db", "data"),
+    (native: string) => landoServiceHomeStoreName(native, "web"),
+    (native: string) => landoServiceShadowStoreName(native, "web", "/data"),
+    (native: string) => landoServiceStorageName(native, "web", "/data"),
+    (native: string) => landoAppStoreName(native, "data"),
+    (native: string) => landoDependencyEnvironmentStoreName(native, "node", "a".repeat(64)),
+  ])
+    expect(storeName(scratchSlug)).not.toBe(storeName(userSlug));
+  // A user app whose slug merely starts with `s-` cannot spell the scratch names either.
+  const impostor = landoNativeAppSlug({ slug: `s-${slug}`, kind: "user" });
+  expect(landoServiceContainerName(impostor, "web")).not.toBe(landoServiceContainerName(scratchSlug, "web"));
+  expect(landoDependencyEnvironmentStoreName(impostor, "node", "a".repeat(64))).not.toBe(
+    landoDependencyEnvironmentStoreName(scratchSlug, "node", "a".repeat(64)),
   );
 });
 

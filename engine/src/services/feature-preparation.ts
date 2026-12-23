@@ -119,6 +119,7 @@ export const declarePreparedServiceEndpoints = Effect.fnUntraced(function* (
         base: prepared.facts.baseKind,
         primary: prepared.facts.base.primary,
         appName: prepared.facts.appName,
+        appKind: prepared.facts.appKind,
         dataName: prepared.facts.dataName,
         appRoot: prepared.facts.appRoot,
         host: prepared.facts.host,

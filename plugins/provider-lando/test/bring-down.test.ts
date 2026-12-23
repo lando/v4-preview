@@ -50,6 +50,18 @@ describe("provider-lando bringDown", () => {
     }
   });
 
+  test("bringing down an app that was never created is a no-op success, volumes included", async () => {
+    // Live harnesses register teardown before bring-up, so this runs when
+    // bring-up failed before creating anything.
+    const fake = makeFakeApi();
+    fake.volumes.clear();
+
+    const result = await Effect.runPromise(bringDown(plan, { api: fake.api, volumes: true }));
+
+    expect(result.changed).toBe(false);
+    expect(result.volumesRemoved).toEqual({ data: 0, cache: 0 });
+  });
+
   test("global stop failures suggest global cleanup without claiming app volume flags", async () => {
     const globalPlan: AppPlan = makeAppPlanFixture({
       ...plan,

@@ -14,6 +14,7 @@ import {
   type ServicePlan,
   fileSyncOwner,
   fileSyncVolumeName,
+  landoNativeAppSlug,
 } from "@lando/sdk/schema";
 import type { ServiceRuntimeInfo } from "@lando/sdk/services";
 import { stripGpgAgentOverlay } from "../subsystems/gpg-agent/overlay.ts";
@@ -124,7 +125,7 @@ export const plannedInfoMounts = (
               ...fact,
               type: "volume",
               source: fileSyncVolumeName(
-                plan.name,
+                landoNativeAppSlug({ slug: plan.name, extensions: plan.extensions }),
                 fileSyncOwner(String(service.name), mount),
                 mount.mountKey,
               ),

@@ -24,7 +24,13 @@ import {
   assembleContainerRuntimeProvider,
   makeAppliedPlanServiceList,
 } from "../src/container-provider.ts";
-import { libpodLifecycleDialect, libpodPullDialect, libpodWaitDialect } from "../src/dialect.ts";
+import {
+  type LifecycleDialect,
+  dockerLifecycleDialect,
+  libpodLifecycleDialect,
+  libpodPullDialect,
+  libpodWaitDialect,
+} from "../src/dialect.ts";
 import type { EngineHttpApi, EngineHttpRequest, ProviderErrorContext } from "../src/engine-api.ts";
 import { networkOwnershipLabels } from "../src/native-ownership.ts";
 import { podmanVolumeCreationLabels } from "../src/podman/bring-up.ts";
@@ -108,6 +114,7 @@ const assemble = (
   overrides: Partial<Pick<ContainerProviderAssemblyOptions, "lifecycle" | "serviceOverrides">> & {
     readonly events?: unknown[];
     readonly containerHelper?: true;
+    readonly dialectLifecycle?: LifecycleDialect;
   } = {},
 ) => {
   const events = overrides.events ?? [];
@@ -127,6 +134,7 @@ const assemble = (
           resolveContainerHelper: fixtureHelperOptions.resolveContainerHelper,
         }),
     dialect: {
+      ...(overrides.dialectLifecycle === undefined ? {} : { lifecycle: overrides.dialectLifecycle }),
       pull: libpodPullDialect,
       wait: libpodWaitDialect,
       volumeCreationLabels: podmanVolumeCreationLabels,
@@ -173,6 +181,66 @@ describe("assembleContainerRuntimeProvider", () => {
     const names = await Effect.runPromise(inspect({ kind: "volume", limit: 4 }));
     expect(names).toEqual(["lando_vol_a", "lando_vol_b"]);
     expect(requests.some((req) => req.path.startsWith("/volumes"))).toBe(true);
+  });
+
+  test("buildArtifact switches a VOLUME-touching derived build to BuildKit only on the Docker dialect", async () => {
+    const plan = makePlan();
+    const serviceName = ServiceName.make("web");
+    const baseService = plan.services[serviceName];
+    if (baseService === undefined) throw new Error("fixture service missing");
+    const volumePlan: AppliedAppPlan = {
+      ...plan,
+      services: {
+        [serviceName]: {
+          ...baseService,
+          artifact: { kind: "ref", ref: "minio/minio:latest" },
+          extensions: {
+            "@lando/core/service-features": {
+              buildSteps: [
+                { id: "prepare", phase: "build", command: "mkdir -p /data/sub && chown -R 1000 /data" },
+              ],
+            },
+          },
+        },
+      },
+    };
+    const buildPaths = async (dialectLifecycle?: LifecycleDialect) => {
+      const requests: EngineHttpRequest[] = [];
+      const assembled = assemble(
+        {
+          request: (req) => {
+            requests.push(req);
+            if (req.method === "GET" && req.path.includes(encodeURIComponent("minio/minio:latest"))) {
+              return Effect.succeed({
+                status: 200,
+                body: JSON.stringify({ Config: { Volumes: { "/data": {} } } }),
+              });
+            }
+            return Effect.succeed({
+              status: 200,
+              body: req.method === "POST" ? '{"aux":{"ID":"sha256:derived"}}' : "{}",
+            });
+          },
+        },
+        dialectLifecycle === undefined ? {} : { dialectLifecycle },
+      );
+      await Effect.runPromise(
+        assembled.operations.buildArtifact({
+          app: plan.id,
+          service: serviceName,
+          plan: volumePlan,
+          buildKey: "volume",
+          ref: "lando-build-web-volume",
+          labels: {},
+        }),
+      );
+      return requests.filter((req) => req.method === "POST").map((req) => req.path);
+    };
+
+    expect(await buildPaths(dockerLifecycleDialect)).toEqual([expect.stringContaining("version=2")]);
+    const libpodPaths = await buildPaths();
+    expect(libpodPaths).toHaveLength(1);
+    expect(libpodPaths[0]).not.toContain("version=");
   });
 
   test("publishes pull progress events through eventService and runs beforeArtifactWrite on pullArtifact", async () => {

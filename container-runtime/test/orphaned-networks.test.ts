@@ -217,3 +217,31 @@ test.each([
   expect(fake.calls.map(({ method }) => method)).toEqual(["GET"]);
   expect(fake.retired).toEqual([]);
 });
+
+test("removes the previous per-app bridge when the replanned bridge name changed", async () => {
+  // Given a previous plan whose bridge is `lando-networks` and a current plan whose
+  // bridge moved (as a scratch replan into the `s--` namespace does), with the
+  // authored networks unchanged.
+  const renamed: AppPlan = makeAppPlanFixture({
+    ...previous,
+    networking: {
+      ...previous.networking,
+      perAppBridge: { name: "lando-s--networks", driver: "bridge" },
+    },
+    primaryService: previous.primaryService,
+  });
+  const fake = fixture({
+    observed: {
+      Id: "verified/id",
+      Name: "lando-networks",
+      Labels: networkOwnershipLabels(previous),
+    },
+  });
+  // When
+  await Effect.runPromise(removeOrphanedNetworks(renamed, previous, fake.options));
+  // Then only the old bridge is inspected and removed.
+  expect(fake.calls).toEqual([
+    { method: "GET", path: "/networks/lando-networks" },
+    { method: "DELETE", path: "/networks/verified%2Fid" },
+  ]);
+});

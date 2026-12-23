@@ -150,7 +150,7 @@ function* assemblePlan(
     primaryElection: { primary },
   } = known;
   const providerCapabilities = placement.capabilities;
-  const nativeIdentity = { slug: appSlug, identity: input.identity };
+  const nativeIdentity = { slug: appSlug, identity: input.identity, kind: input.kind };
   const nativeSlug = landoNativeAppSlug(nativeIdentity);
   const nativeDataSlug = landoNativeAppSlug({
     ...nativeIdentity,
@@ -493,6 +493,7 @@ function* assemblePlan(
     provenance: landofileProvenance,
     appRoot,
     slug: appSlug,
+    kind: input.kind,
     identity: input.identity,
     sharedCrossAppNetwork: providerCapabilities.sharedCrossAppNetwork,
     serviceNames: Object.keys(finalized.services),

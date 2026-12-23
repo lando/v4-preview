@@ -117,6 +117,15 @@ describe("mutagen session naming", () => {
     ).not.toBe(mutagenSessionNameFromParts({ appId: "2048-game", service: "web", mountKey: "app-mount" }));
   });
 
+  test("keeps a scratch session disjoint from a user app named like its id", () => {
+    const parts = { appId: "scratch-shop-a1b2c3", service: "web", mountKey: "app-mount" };
+    const scratch = mutagenSessionNameFromParts({ ...parts, appKind: "scratch" });
+    expect(scratch).toBe("lando--s-scratch-shop-a1b2c3-web-app-mount");
+    expect(scratch).not.toBe(mutagenSessionNameFromParts(parts));
+    expect(scratch).not.toBe(mutagenSessionNameFromParts({ ...parts, appId: "s-scratch-shop-a1b2c3" }));
+    expect(isValidMutagenSessionName(scratch)).toBe(true);
+  });
+
   test("isValidMutagenSessionName rejects empty, leading-dash, digit-leading, and oversized identifiers", () => {
     expect(isValidMutagenSessionName("2048-game")).toBe(false);
     expect(isValidMutagenSessionName("")).toBe(false);

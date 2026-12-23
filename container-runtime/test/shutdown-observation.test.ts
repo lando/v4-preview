@@ -111,11 +111,13 @@ test("inspection is bounded and cleanup continues after the deadline", async () 
       });
       const child = yield* Effect.forkChild(work);
       yield* Deferred.await(inspecting);
+      // Both the pre-stop grace inspection and the post-stop inspection are bounded.
+      yield* TestClock.adjust("5 seconds");
       yield* TestClock.adjust("5 seconds");
       return { receipt: yield* Fiber.join(child), calls };
     }).pipe(Effect.provide(TestClock.layer())),
   );
-  expect(result.calls).toEqual(["POST", "GET", "DELETE"]);
+  expect(result.calls).toEqual(["GET", "POST", "GET", "DELETE"]);
   expect(result.receipt.shutdownObservations[0]).toMatchObject({
     status: "unknown",
     reason: "inspect-failed",
@@ -156,6 +158,7 @@ test("inspection failure is sanitized and exact-id deletion continues", async ()
   expect(JSON.stringify(result)).not.toContain("raw-inspect-bytes");
   expect(Schema.is(ServiceShutdownObservation)(result.shutdownObservations[0])).toBe(true);
   expect(calls.map((call) => call.path)).toEqual([
+    "/containers/exact-owned-id/json",
     "/containers/exact-owned-id/stop",
     "/containers/exact-owned-id/json",
     "/containers/exact-owned-id?force=true&v=true",

@@ -165,14 +165,20 @@ export const writeFixture = (
   });
 
 /**
- * Starts an app and hands back an exec handle. The release step runs on every
- * exit path, including a failing assertion, and takes the named volumes with
- * it: a leftover data volume both blocks the next run that reuses the store and
- * makes a database skip initialization, which would let a later run pass on
- * stale state.
+ * Starts an app and hands back an exec handle. Teardown is registered before
+ * bring-up starts, so it runs on every exit path after that point: a failing
+ * assertion, and a bring-up that fails partway after creating containers or
+ * named volumes. It takes the named volumes with it: a leftover data volume
+ * both blocks the next run that reuses the store and makes a database skip
+ * initialization, which would let a later run pass on stale state, and a
+ * volume from a failed bring-up under a random temp app root is never
+ * reclaimed by a later run's clear step. Bringing down an app that was never
+ * created is a no-op success, so registering teardown this early is safe when
+ * bring-up fails before creating anything.
  *
  * A teardown failure is a defect rather than a swallowed warning, so a live
- * test can never leave provider resources behind quietly.
+ * test can never leave provider resources behind quietly; the original
+ * bring-up or body failure remains the primary error.
  */
 export const acquireLiveApp = (args: {
   readonly plan: AppPlan;
@@ -192,13 +198,15 @@ export const acquireLiveApp = (args: {
           diagnose: (service: string) => diagnose(args.plan, api, ServiceName.make(service)),
         }),
   };
-  return Effect.acquireRelease(
-    Effect.as(
-      Effect.andThen(lifecycle.clearPreviousRun(args.plan, api), lifecycle.bringUp(args.plan, api)),
-      app,
-    ),
-    () => Effect.orDie(lifecycle.bringDown(args.plan, api, { volumes: true })),
-  );
+  return Effect.gen(function* () {
+    yield* lifecycle.clearPreviousRun(args.plan, api);
+    // Register teardown before bring-up, not as its release step: an
+    // acquireRelease release never registers when acquisition fails, which is
+    // exactly the partial bring-up that leaves volumes behind.
+    yield* Effect.addFinalizer(() => Effect.orDie(lifecycle.bringDown(args.plan, api, { volumes: true })));
+    yield* lifecycle.bringUp(args.plan, api);
+    return app;
+  });
 };
 
 /**

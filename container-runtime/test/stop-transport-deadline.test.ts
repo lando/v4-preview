@@ -1,0 +1,298 @@
+import { expect, test } from "bun:test";
+import { AppId, ProviderId, ServiceName } from "@lando/sdk/schema";
+import { Deferred, Duration, Effect, Exit, Fiber } from "effect";
+import { TestClock } from "effect/testing";
+import type { EngineHttpRequest } from "../src/engine-api.ts";
+import { stopGraceFromInspect } from "../src/podman/inspect-stop.ts";
+import type { StopGrace } from "../src/shutdown-observation.ts";
+import {
+  retainShutdownObservations,
+  retainedShutdownObservations,
+  stopAndRemoveContainer,
+  stopTransportDeadline,
+} from "../src/stop-container.ts";
+
+const identity = {
+  appId: AppId.make("app"),
+  providerId: ProviderId.make("podman"),
+  service: ServiceName.make("web"),
+  containerId: "owned",
+};
+const ctx = { providerId: "podman", remediation: "repair-runtime", env: {} };
+const running = (stopTimeout?: number) =>
+  JSON.stringify({
+    State: { Status: "running", Running: true },
+    Config: stopTimeout === undefined ? {} : { StopTimeout: stopTimeout },
+  });
+const exited = (stopTimeout?: number) =>
+  JSON.stringify({
+    State: { Status: "exited", Running: false, ExitCode: 0 },
+    Config: stopTimeout === undefined ? {} : { StopTimeout: stopTimeout },
+  });
+
+test.each([
+  [{ kind: "finite", seconds: 0 }, 30],
+  [{ kind: "finite", seconds: 10 }, 40],
+  [{ kind: "finite", seconds: 3600 }, 3630],
+  [{ kind: "unknown" }, 40],
+  [{ kind: "unlimited" }, undefined],
+  // A grace past the largest representable timer is unlimited, never an early-firing deadline.
+  [{ kind: "finite", seconds: 2_147_453 }, 2_147_483],
+  [{ kind: "finite", seconds: 2_147_454 }, undefined],
+  [{ kind: "finite", seconds: 9_223_372_036 }, undefined],
+] as const)("stop transport deadline for %j", (grace, seconds) => {
+  const deadline = stopTransportDeadline(grace as StopGrace);
+  expect(deadline === undefined ? undefined : Duration.toSeconds(deadline)).toBe(seconds);
+});
+
+test.each([
+  [{ Config: { StopTimeout: 0 } }, { kind: "finite", seconds: 0 }],
+  [{ Config: { StopTimeout: 300 } }, { kind: "finite", seconds: 300 }],
+  [{ Config: { StopTimeout: -1 } }, { kind: "unlimited" }],
+  [{ Config: {} }, { kind: "unknown" }],
+  [{ Config: { StopTimeout: 2.5 } }, { kind: "unknown" }],
+  [{ Config: { StopTimeout: "10" } }, { kind: "unknown" }],
+  [{}, { kind: "unknown" }],
+  [undefined, { kind: "unknown" }],
+] as const)("reads effective stop grace from inspection %j", (inspect, grace) => {
+  expect(stopGraceFromInspect(inspect)).toEqual(grace);
+});
+
+test("stalled stop transport times out at zero grace plus margin and retains the observation", async () => {
+  const result = await Effect.runPromise(
+    Effect.gen(function* () {
+      const calls: string[] = [];
+      const stopping = yield* Deferred.make<void>();
+      let stopInterrupted = false;
+      const work = stopAndRemoveContainer(identity, {
+        ctx,
+        api: {
+          request: (input: EngineHttpRequest) => {
+            calls.push(`${input.method} ${input.path}`);
+            if (input.method === "POST")
+              return Deferred.succeed(stopping, undefined).pipe(
+                Effect.andThen(Effect.never),
+                Effect.onInterrupt(() =>
+                  Effect.sync(() => {
+                    stopInterrupted = true;
+                  }),
+                ),
+              );
+            return Effect.succeed({ status: 200, body: running(0) });
+          },
+        },
+      });
+      const child = yield* Effect.forkChild(work.pipe(Effect.exit));
+      yield* Deferred.await(stopping);
+      yield* TestClock.adjust("29 seconds");
+      const early = child.pollUnsafe();
+      yield* TestClock.adjust("1 second");
+      return { early, exit: yield* Fiber.join(child), calls, stopInterrupted };
+    }).pipe(Effect.provide(TestClock.layer())),
+  );
+  expect(result.early).toBeUndefined();
+  expect(result.stopInterrupted).toBe(true);
+  // Pre-stop inspection, the stalled stop, post-timeout inspection; removal is never attempted.
+  expect(result.calls).toEqual([
+    "GET /containers/owned/json",
+    "POST /containers/owned/stop",
+    "GET /containers/owned/json",
+  ]);
+  expect(Exit.isFailure(result.exit)).toBe(true);
+  if (Exit.isFailure(result.exit)) {
+    const failure = result.exit.cause.reasons.find((reason) => reason._tag === "Fail")?.error;
+    expect(failure).toMatchObject({
+      _tag: "ProviderUnavailableError",
+      operation: "bringDown.stop",
+      remediation: "repair-runtime",
+      details: {
+        stopDeadlineSeconds: 30,
+        shutdownObservations: [{ ...identity, status: "unknown", reason: "not-exited" }],
+      },
+    });
+    // Observations collected by an earlier teardown step survive alongside this one.
+    if (failure !== undefined && typeof failure === "object" && "_tag" in failure) {
+      const earlier = {
+        ...identity,
+        service: ServiceName.make("db"),
+        status: "exited" as const,
+        exitCode: 0,
+      };
+      const retained = retainShutdownObservations(
+        failure as Parameters<typeof retainShutdownObservations>[0],
+        [earlier],
+      );
+      expect(retainedShutdownObservations(retained).map((observation) => observation.service)).toEqual([
+        ServiceName.make("db"),
+        ServiceName.make("web"),
+      ]);
+    }
+  }
+});
+
+test("a stop that times out but left the container exited still removes it", async () => {
+  const result = await Effect.runPromise(
+    Effect.gen(function* () {
+      const calls: string[] = [];
+      const work = stopAndRemoveContainer(
+        { ...identity, stopGrace: { kind: "finite", seconds: 5 } },
+        {
+          ctx,
+          api: {
+            request: (input: EngineHttpRequest) => {
+              calls.push(input.method);
+              if (input.method === "POST") return Effect.never;
+              return Effect.succeed({
+                status: input.method === "GET" ? 200 : 204,
+                body: input.method === "GET" ? exited(5) : "",
+              });
+            },
+          },
+        },
+      );
+      const child = yield* Effect.forkChild(work);
+      yield* TestClock.adjust("35 seconds");
+      return { receipt: yield* Fiber.join(child), calls };
+    }).pipe(Effect.provide(TestClock.layer())),
+  );
+  expect(result.calls).toEqual(["POST", "GET", "DELETE"]);
+  expect(result.receipt).toMatchObject({ changed: true, action: "removed" });
+  expect(result.receipt.shutdownObservations).toEqual([{ ...identity, status: "exited", exitCode: 0 }]);
+  expect(result.receipt).not.toHaveProperty("stopRequest");
+});
+
+test("custom long grace is not truncated by the transport deadline", async () => {
+  const result = await Effect.runPromise(
+    Effect.gen(function* () {
+      const work = stopAndRemoveContainer(identity, {
+        ctx,
+        api: {
+          request: (input: EngineHttpRequest) => {
+            if (input.method === "POST")
+              return Effect.sleep("600 seconds").pipe(Effect.as({ status: 204, body: "" }));
+            if (input.method === "GET") return Effect.succeed({ status: 200, body: exited(3600) });
+            return Effect.succeed({ status: 204, body: "" });
+          },
+        },
+      });
+      const child = yield* Effect.forkChild(work);
+      yield* TestClock.adjust("600 seconds");
+      return yield* Fiber.join(child);
+    }).pipe(Effect.provide(TestClock.layer())),
+  );
+  expect(result.action).toBe("removed");
+  expect(result.stopRequest).toEqual({ elapsedMs: 600_000, gracePeriodSeconds: 3600 });
+});
+
+test("unlimited grace gets no client deadline", async () => {
+  const result = await Effect.runPromise(
+    Effect.gen(function* () {
+      let gets = 0;
+      const work = stopAndRemoveContainer(identity, {
+        ctx,
+        api: {
+          request: (input: EngineHttpRequest) => {
+            if (input.method === "POST")
+              return Effect.sleep("2 hours").pipe(Effect.as({ status: 204, body: "" }));
+            if (input.method === "GET") {
+              gets += 1;
+              return Effect.succeed({ status: 200, body: gets === 1 ? running(-1) : exited() });
+            }
+            return Effect.succeed({ status: 204, body: "" });
+          },
+        },
+      });
+      const child = yield* Effect.forkChild(work);
+      yield* TestClock.adjust("1 hour");
+      const early = child.pollUnsafe();
+      yield* TestClock.adjust("1 hour");
+      return { early, receipt: yield* Fiber.join(child) };
+    }).pipe(Effect.provide(TestClock.layer())),
+  );
+  expect(result.early).toBeUndefined();
+  expect(result.receipt.action).toBe("removed");
+});
+
+test.each([
+  ["absent timeout", () => Effect.succeed({ status: 200, body: running() })],
+  [
+    "failed pre-stop inspection",
+    (gets: number) =>
+      gets === 1
+        ? Effect.succeed({ status: 500, body: "unavailable" })
+        : Effect.succeed({ status: 200, body: running() }),
+  ],
+] as const)(
+  "unknown grace (%s) bounds a stalled stop at the engine default plus margin",
+  async (_case, get) => {
+    const result = await Effect.runPromise(
+      Effect.gen(function* () {
+        let gets = 0;
+        const work = stopAndRemoveContainer(identity, {
+          ctx,
+          api: {
+            request: (input: EngineHttpRequest) => {
+              if (input.method === "POST") return Effect.never;
+              gets += 1;
+              return get(gets);
+            },
+          },
+        });
+        const child = yield* Effect.forkChild(work.pipe(Effect.exit));
+        yield* TestClock.adjust("39 seconds");
+        const early = child.pollUnsafe();
+        yield* TestClock.adjust("1 second");
+        return { early, exit: yield* Fiber.join(child) };
+      }).pipe(Effect.provide(TestClock.layer())),
+    );
+    expect(result.early).toBeUndefined();
+    expect(Exit.isFailure(result.exit)).toBe(true);
+    if (Exit.isFailure(result.exit)) {
+      const failure = result.exit.cause.reasons.find((reason) => reason._tag === "Fail")?.error;
+      expect(failure).toMatchObject({
+        _tag: "ProviderUnavailableError",
+        operation: "bringDown.stop",
+        details: { stopDeadlineSeconds: 40 },
+      });
+    }
+  },
+);
+
+test("caller cancellation interrupts the stop transport and attempts no removal", async () => {
+  const result = await Effect.runPromise(
+    Effect.gen(function* () {
+      const calls: string[] = [];
+      const stopping = yield* Deferred.make<void>();
+      let stopInterrupted = false;
+      const work = stopAndRemoveContainer(
+        { ...identity, stopGrace: { kind: "finite", seconds: 3600 } },
+        {
+          ctx,
+          api: {
+            request: (input: EngineHttpRequest) => {
+              calls.push(input.method);
+              return Deferred.succeed(stopping, undefined).pipe(
+                Effect.andThen(Effect.never),
+                Effect.onInterrupt(() =>
+                  Effect.sync(() => {
+                    stopInterrupted = true;
+                  }),
+                ),
+              );
+            },
+          },
+        },
+      );
+      const child = yield* Effect.forkChild(work);
+      yield* Deferred.await(stopping);
+      yield* Fiber.interrupt(child);
+      const exit = yield* Fiber.await(child);
+      return { exit, calls, stopInterrupted };
+    }).pipe(Effect.provide(TestClock.layer())),
+  );
+  expect(result.calls).toEqual(["POST"]);
+  expect(result.stopInterrupted).toBe(true);
+  expect(Exit.isFailure(result.exit)).toBe(true);
+  if (Exit.isFailure(result.exit))
+    expect(result.exit.cause.reasons.some((r) => r._tag === "Interrupt")).toBe(true);
+});

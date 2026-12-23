@@ -7,6 +7,7 @@ import {
   type FileSyncSessionSpec,
   fileSyncVolumeName,
   hasStructuralFileSyncCoverage,
+  landoNativeAppSlug,
 } from "@lando/sdk/schema";
 import type { AppliedFileSyncInspection } from "@lando/sdk/services";
 import { Effect } from "effect";
@@ -22,7 +23,13 @@ export const verifiedFileSyncSessions = (
 
 const expectedVolumeNames = (plan: AppPlanBase): ReadonlySet<string> =>
   new Set(
-    plan.fileSync.map(({ session }) => fileSyncVolumeName(plan.name, session.service, session.mountKey)),
+    plan.fileSync.map(({ session }) =>
+      fileSyncVolumeName(
+        landoNativeAppSlug({ slug: plan.name, extensions: plan.extensions }),
+        session.service,
+        session.mountKey,
+      ),
+    ),
   );
 
 const syncVolumeEvidence = (body: string, plan: AppPlanBase): "none" | "accelerated" | "unknown" => {
@@ -37,7 +44,10 @@ const syncVolumeEvidence = (body: string, plan: AppPlanBase): "none" | "accelera
   if (volumes === null) return "none";
   if (!Array.isArray(volumes)) return "unknown";
   const expected = expectedVolumeNames(plan);
-  const appPrefix = `${plan.name}-`.replace(/[^a-zA-Z0-9_.-]/gu, "-");
+  const appPrefix = `${landoNativeAppSlug({ slug: plan.name, extensions: plan.extensions })}-`.replace(
+    /[^a-zA-Z0-9_.-]/gu,
+    "-",
+  );
   const plausiblePreviousSyncName = (name: string): boolean =>
     name.startsWith(appPrefix) && (name.endsWith("-app-mount") || /-mount-[0-9a-f]{8}$/u.test(name));
   for (const item of volumes) {

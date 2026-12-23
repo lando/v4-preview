@@ -1,6 +1,11 @@
 import { ServiceFeatureError } from "@lando/sdk/errors";
 import type { EndpointPlan, ServiceConfig, ServicePlan } from "@lando/sdk/schema";
-import { DependencyEnvironmentIntent, landoServiceStoreName, normalizeAppSlug } from "@lando/sdk/schema";
+import {
+  DependencyEnvironmentIntent,
+  landoNativeAppSlug,
+  landoServiceStoreName,
+  normalizeAppSlug,
+} from "@lando/sdk/schema";
 import type { ServiceFeatureContext, ServiceFeatureDefinition } from "@lando/sdk/services";
 import { Effect, Schema } from "effect";
 import { AUTHORED_BUILD_STEP_PREFIX, isAuthoredBuildStep } from "../planner/authored-build-step.ts";
@@ -31,6 +36,7 @@ export interface ComposeServiceInput {
   readonly base: BaseSeed;
   readonly baseKind: ServiceFeatureContext["base"];
   readonly appName?: string | undefined;
+  readonly appKind?: ServiceFeatureContext["appKind"];
   readonly dataName?: string | undefined;
   readonly appSlug: string;
   readonly featureOwners?: ReadonlyMap<string, string>;
@@ -55,6 +61,7 @@ const makeContext = (
   base: input.baseKind,
   primary: draft.primary,
   appName: input.appName,
+  appKind: input.appKind,
   dataName: input.dataName,
   appRoot: input.appRoot,
   host: input.host,
@@ -67,7 +74,13 @@ const makeContext = (
   },
   serviceStoreName: (role) =>
     landoServiceStoreName(
-      input.dataName === undefined ? input.appSlug : normalizeAppSlug(input.dataName, input.appRoot),
+      landoNativeAppSlug({
+        slug: input.appSlug,
+        kind: input.appKind,
+        ...(input.dataName === undefined
+          ? {}
+          : { dataSlug: normalizeAppSlug(input.dataName, input.appRoot) }),
+      }),
       draft.name,
       role,
     ),

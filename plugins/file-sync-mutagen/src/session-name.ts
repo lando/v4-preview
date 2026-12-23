@@ -18,6 +18,9 @@
  *     digit (an app slug such as `2048-game`) is prefixed with `lando--`.
  *     Collapsed names never contain `--`, so the prefixed form cannot equal
  *     another app's name.
+ *   - A scratch app's session is prefixed `lando--s-`, a form no user app can
+ *     produce (its collapsed name has no `--`, and the digit prefix is followed
+ *     by a digit), so a user app named like a scratch id never shares a session.
  *   - If sanitation strips all content (e.g. all-emoji input), fall back
  *     to `lando-<hash>` so the name remains a valid identifier.
  */
@@ -54,13 +57,15 @@ const sanitize = (raw: string): string =>
  */
 export const mutagenSessionNameFromParts = (parts: {
   readonly appId: string;
+  readonly appKind?: "user" | "global" | "scratch" | undefined;
   readonly service: string;
   readonly mountKey: string;
 }): string => {
-  const raw = `${parts.appId}-${parts.service}-${parts.mountKey}`;
+  const raw = `${parts.appKind === "scratch" ? "s--" : ""}${parts.appId}-${parts.service}-${parts.mountKey}`;
   const folded = sanitize(raw);
   if (folded.length === 0) return `lando-${shortHash(raw)}`;
-  const sanitized = /^[a-z]/u.test(folded) ? folded : `lando--${folded}`;
+  const sanitized =
+    parts.appKind === "scratch" ? `lando--${folded}` : /^[a-z]/u.test(folded) ? folded : `lando--${folded}`;
   if (sanitized.length <= MUTAGEN_NAME_MAX) return sanitized;
 
   const reserve = SHORT_HASH_LEN + 1; // 12 hex chars + connecting dash
@@ -80,7 +85,12 @@ export const mutagenSessionNameFromParts = (parts: {
  * inputs.
  */
 export const mutagenSessionName = (spec: FileSyncSessionSpec): string =>
-  mutagenSessionNameFromParts({ appId: spec.app.id, service: spec.service, mountKey: spec.mountKey });
+  mutagenSessionNameFromParts({
+    appId: spec.app.id,
+    appKind: spec.app.kind,
+    service: spec.service,
+    mountKey: spec.mountKey,
+  });
 
 /**
  * Convenience wrapper that brands a `mutagenSessionName` as a

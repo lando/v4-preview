@@ -23,7 +23,7 @@ const containerPath = (value: unknown): string | undefined => {
   // Quoting does not stop a Landofile expression from being evaluated.
   if (value.includes("${") || value.includes("{{")) return undefined;
   const path = posix.normalize(value).replace(/\/+$/u, "");
-  return path === "" ? undefined : path;
+  return path === "" ? "/" : path;
 };
 
 /** `Config.Volumes` of an image inspect. The field is advisory, so malformed metadata reads as none. */

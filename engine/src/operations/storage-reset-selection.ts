@@ -243,9 +243,15 @@ export const rowMayHold = (
   if (applied === undefined || recorded === undefined) return "unverified";
   if (rows.filter((candidate) => candidate.service === row.service).length !== 1) return "unverified";
   // A row under another name is a different realization, so the applied record does not describe it.
+  // A scratch container created before scratch names moved to the `s--` namespace still
+  // carries the old slug-derived name; the applied record describes that realization too.
   if (
     row.nativeName !== undefined &&
-    row.nativeName !== landoServiceContainerName(landoNativeAppSlug(applied), String(row.service))
+    row.nativeName !== landoServiceContainerName(landoNativeAppSlug(applied), String(row.service)) &&
+    !(
+      Object.hasOwn(applied.extensions, "@lando/core/scratch") &&
+      row.nativeName === landoServiceContainerName(applied.slug, String(row.service))
+    )
   )
     return "unverified";
   return recorded.mounts.some((mount) => mount.type === "volume" && stores.has(mount.store))

@@ -2,7 +2,7 @@ import { ProviderInternalError, type ProviderUnavailableError } from "@lando/sdk
 import { CONTAINER_USER_PATTERN, isContainerUser } from "@lando/sdk/schema";
 import { Effect } from "effect";
 
-import { type ImageConfigInspectionInput, inspectImageConfig } from "./image-config.ts";
+import { type ImageConfig, type ImageConfigInspectionInput, inspectImageConfig } from "./image-config.ts";
 
 export const validateDockerfileUser = (
   value: unknown,
@@ -23,25 +23,13 @@ export const validateDockerfileUser = (
       );
 
 /**
- * Reads the image's configured user without running anything inside it. The
- * result is the identity a create request must name explicitly when a user
- * namespace is in play, and an empty configuration means root.
+ * Reads the base image's configuration (configured user and declared `VOLUME`
+ * paths) without running anything inside it, in one inspect. The user is raw:
+ * callers validate it with `validateDockerfileUser` only when the derived
+ * Dockerfile will name it, so a volume-only read cannot fail on a user the
+ * build never uses.
  */
-export const inspectImageUser = (
-  input: ImageConfigInspectionInput,
-): Effect.Effect<string, ProviderUnavailableError | ProviderInternalError> =>
-  inspectImageConfig(input).pipe(
-    Effect.flatMap((config) =>
-      validateDockerfileUser(
-        config.user === undefined || config.user === "" ? "root" : config.user,
-        `${input.subject ?? "image"} user`,
-        input.providerId,
-        input.operation ?? "buildArtifact",
-      ),
-    ),
-  );
-
-export const inspectInheritedImageUser = (
+export const inspectInheritedImageConfig = (
   input: Pick<ImageConfigInspectionInput, "baseRef" | "providerId" | "request">,
-): Effect.Effect<string, ProviderUnavailableError | ProviderInternalError> =>
-  inspectImageUser({ ...input, subject: "inherited image" });
+): Effect.Effect<ImageConfig, ProviderUnavailableError | ProviderInternalError> =>
+  inspectImageConfig({ ...input, subject: "inherited image" });

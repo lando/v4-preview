@@ -20,6 +20,7 @@ import type { EngineHttpApi, ProviderErrorContext } from "./engine-api.ts";
 import { missingApi, missingService } from "./engine-errors.ts";
 import { decodeNativeObservation, serviceContainerOwnershipProblem } from "./native-ownership.ts";
 import { serviceContainerName } from "./plan.ts";
+import { stopGraceFromInspectBody } from "./podman/inspect-stop.ts";
 import { redactDetails, redactorFor, withApiReason } from "./redact.ts";
 import { absentShutdown } from "./shutdown-observation.ts";
 import { bringDownContainer } from "./stop-container.ts";
@@ -200,6 +201,7 @@ const liveContainer = Effect.fnUntraced(function* (
   return {
     nativeName: name === undefined ? undefined : name.replace(/^\//u, ""),
     labels: live.Config?.Labels ?? live.Labels ?? live.labels ?? undefined,
+    stopGrace: stopGraceFromInspectBody(response.body),
   };
 });
 
@@ -282,7 +284,11 @@ export const bringDownObservedContainer = Effect.fnUntraced(function* (
       details: { service, containerId, label: ownershipProblem },
       remediation: `Inspect container ${containerId} with your container runtime and ${verb} it there, or restore its ${ownershipProblem} label so it matches the observed app, root, and service.`,
     });
-  const result = yield* bringDownContainer(identity, containers, { api: { request }, ctx: options.ctx });
+  const result = yield* bringDownContainer(
+    { ...identity, containerId, stopGrace: live.stopGrace },
+    containers,
+    { api: { request }, ctx: options.ctx },
+  );
   const { changed: _, ...receipt } = result;
   return { service, containerId, ...receipt };
 });

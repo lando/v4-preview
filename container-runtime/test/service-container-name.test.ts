@@ -19,3 +19,15 @@ describe("serviceContainerName", () => {
     expect(serviceContainerName({ slug: "myapp" }, "web")).toBe("lando-myapp--web");
   });
 });
+
+describe("scratch serviceContainerName", () => {
+  test("a stamped scratch plan names containers outside the user namespace", () => {
+    const slug = "scratch-shop-a1b2c3";
+    const scratch = serviceContainerName(
+      { slug, extensions: { "@lando/core/scratch": { id: slug } } },
+      "web",
+    );
+    expect(scratch).not.toBe(serviceContainerName({ slug }, "web"));
+    expect(scratch).toMatch(/^lando-s-scratch-shop-a1b2c3--web--[0-9a-f]{8}$/u);
+  });
+});

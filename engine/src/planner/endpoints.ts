@@ -535,6 +535,7 @@ export const finalizeServices = Effect.fn("AppPlanner.finalizeServices")(functio
       fileSync.push(
         ...collectFileSyncEntries({
           appId: input.appId,
+          appKind: input.appKind,
           appRoot: input.appRoot,
           appName: input.appName,
           serviceName: name,

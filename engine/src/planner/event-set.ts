@@ -5,6 +5,7 @@ import { mapFailures } from "@lando/sdk/command-result";
 import { LandofileValidationError, causeMessage } from "@lando/sdk/errors";
 import {
   type AppIdentity,
+  type LandoAppKind,
   type LandofileShape,
   type LoadScopedLandofile,
   type ProviderId,
@@ -52,6 +53,7 @@ import { materializeWholeDocument, pendingAfterSeeds } from "./whole-document-ex
 
 export interface KnownEventSetInput<P extends ProviderPlacement | undefined, E> {
   readonly identity?: AppIdentity | undefined;
+  readonly kind?: LandoAppKind | undefined;
   readonly dataName?: string;
   readonly landofile: LoadScopedLandofile;
   readonly pluginRegistry: Context.Service.Shape<typeof PluginRegistry>;
@@ -118,7 +120,7 @@ const resolveLandofile = Effect.fn("AppPlanner.resolve")(function* <
   });
   const { provenance } = materialized;
   const { appSlug, defaultDomain, deferredSites } = materialized;
-  const nativeSlug = landoNativeAppSlug({ slug: appSlug, identity: input.identity });
+  const nativeSlug = landoNativeAppSlug({ slug: appSlug, identity: input.identity, kind: input.kind });
   landofile = materialized.landofile;
   const appDefaults = resolveUserAppDefaults(appName, appRoot, pathsService, globalConfig);
   const hostProvider = yield* hostProviderIdFrom(globalConfig?.defaultProviderId);
@@ -140,6 +142,7 @@ const resolveLandofile = Effect.fn("AppPlanner.resolve")(function* <
     nativeDataSlug: landoNativeAppSlug({
       slug: appSlug,
       identity: input.identity,
+      kind: input.kind,
       dataSlug: normalizeAppSlug(dataName, appRoot),
     }),
     landofile,
@@ -226,6 +229,7 @@ const resolveLandofile = Effect.fn("AppPlanner.resolve")(function* <
     }),
   };
   const projection = yield* projectEndpoints({
+    appKind: input.kind,
     dataName,
     provenance,
     appSlug,

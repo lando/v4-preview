@@ -2,6 +2,7 @@ import {
   PortNumber,
   PortablePath,
   type ServiceConfig,
+  landoNativeAppSlug,
   landoServiceContainerName,
   normalizeAppSlug,
 } from "@lando/sdk/schema";
@@ -85,7 +86,10 @@ export const RABBITMQ_FEATURE_ID = "service-lando.rabbitmq";
  */
 const applyDataNodeName = (ctx: ServiceFeatureContext): void => {
   const host = (name: string) =>
-    landoServiceContainerName(normalizeAppSlug(name, ctx.appRoot), ctx.serviceName);
+    landoServiceContainerName(
+      landoNativeAppSlug({ slug: normalizeAppSlug(name, ctx.appRoot), kind: ctx.appKind }),
+      ctx.serviceName,
+    );
   const appName = ctx.appName ?? "app";
   const node = host(ctx.dataName ?? appName);
   ctx.addEnv("RABBITMQ_NODENAME", `rabbit@${node}`);

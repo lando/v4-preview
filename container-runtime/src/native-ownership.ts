@@ -20,6 +20,7 @@ import {
   scratchLabelsForPlan,
 } from "./labels.ts";
 import { isOwnershipRoot } from "./ownership-root.ts";
+import { type StopGrace, stopGraceFromInspectBody } from "./podman/inspect-stop.ts";
 import { serviceContainerOwnershipProblem } from "./service-container-ownership.ts";
 
 export { ownsSharedCrossAppNetwork } from "./data-root-labels.ts";
@@ -298,6 +299,40 @@ export const verifiedNativeId = Effect.fnUntraced(function* (
   if (problem !== undefined)
     return yield* Effect.fail(refused(ctx, { kind: resource.kind, name, labels, expected, problem }));
   return id;
+});
+
+/**
+ * Inspects one owned container by name: its verified native id plus the effective shutdown
+ * grace that same inspection reports, so stopping it needs no second inspection to bound
+ * the stop request. `undefined` when no container carries the name.
+ */
+export const inspectOwnedContainer = Effect.fn("NativeOwnership.inspectContainer")(function* <E>(
+  api: {
+    readonly request?: (request: EngineHttpRequest) => Effect.Effect<EngineHttpResponse, E>;
+  },
+  target: {
+    readonly name: string;
+    readonly labels: Readonly<Record<string, string>>;
+    readonly receipts?: readonly AdoptionReceipt[];
+  },
+  ctx: ProviderErrorContext,
+): Effect.fn.Return<
+  { readonly containerId: string; readonly stopGrace: StopGrace } | undefined,
+  E | ProviderUnavailableError
+> {
+  if (api.request === undefined) return yield* Effect.fail(refused(ctx));
+  const response = yield* api.request({
+    method: "GET",
+    path: `/containers/${encodeURIComponent(target.name)}/json`,
+  });
+  if (response.status === 404) return undefined;
+  if (response.status !== 200) return yield* Effect.fail(refused(ctx));
+  const containerId = yield* verifiedNativeId(response.body, target.labels, ctx, {
+    kind: "container",
+    name: target.name,
+    ...(target.receipts === undefined ? {} : { receipts: target.receipts }),
+  });
+  return { containerId, stopGrace: stopGraceFromInspectBody(response.body) };
 });
 
 export const inspectOwnedNativeId = Effect.fn("NativeOwnership.inspect")(function* <E>(

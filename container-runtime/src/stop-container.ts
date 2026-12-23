@@ -1,4 +1,4 @@
-import { mapFailures } from "@lando/sdk/command-result";
+import { mapFailures, withDeadline } from "@lando/sdk/command-result";
 import { ProviderInternalError, ProviderUnavailableError } from "@lando/sdk/errors";
 import {
   type ContainerBringDownAction,
@@ -13,7 +13,12 @@ import { removeRuntimeContainer } from "./container-removal.ts";
 import type { EngineHttpApi, ProviderErrorContext } from "./engine-api.ts";
 import { missingApi } from "./engine-errors.ts";
 import { redactDetails, redactorFor, standaloneSecretsRedactor, withApiReason } from "./redact.ts";
-import { type ShutdownIdentity, absentShutdown, observeShutdown } from "./shutdown-observation.ts";
+import {
+  type ShutdownIdentity,
+  type StopGrace,
+  absentShutdown,
+  observeShutdown,
+} from "./shutdown-observation.ts";
 
 const FailureFacts = Schema.Struct({ shutdownObservations: Schema.Array(ServiceShutdownObservation) });
 
@@ -120,6 +125,43 @@ export interface ContainerBringDown extends Pick<ContainerBringDownReceipt, "sto
   readonly shutdownObservations: readonly ServiceShutdownObservation[];
 }
 
+/** Engine default grace when inspection carries no usable timeout: ten seconds, as documented. */
+const DEFAULT_STOP_GRACE_SECONDS = 10;
+/**
+ * Transport margin past the grace period. The engine still has to deliver the kill, reap the
+ * container, and answer after the grace expires, and a zero grace kills immediately, so the
+ * margin is the whole deadline there; it never shortens the cleanup the grace allows.
+ */
+const STOP_TRANSPORT_MARGIN_SECONDS = 30;
+/**
+ * Largest grace whose deadline a JavaScript timer can still represent (2^31-1 ms). A longer
+ * configured grace is legitimate cleanup no client deadline may truncate, and a timer past
+ * this bound can fire early, so it is treated as unlimited instead of risking that.
+ */
+const MAX_BOUNDED_STOP_GRACE_SECONDS = Math.floor(2_147_483_647 / 1000) - STOP_TRANSPORT_MARGIN_SECONDS;
+
+/**
+ * How long the stop request itself may take, or `undefined` for no client deadline.
+ * Finite grace (including zero) gets grace plus margin; `unknown` gets the engine default
+ * plus margin, which also bounds a daemon too hung to answer the pre-stop inspection;
+ * `unlimited` and timer-overflowing grace get no deadline. Cancelling the client request
+ * never kills the container: the engine-side stop keeps its own grace either way.
+ */
+export const stopTransportDeadline = (grace: StopGrace): Duration.Duration | undefined => {
+  switch (grace.kind) {
+    case "unlimited":
+      return undefined;
+    case "unknown":
+      return Duration.seconds(DEFAULT_STOP_GRACE_SECONDS + STOP_TRANSPORT_MARGIN_SECONDS);
+    case "finite":
+      return grace.seconds > MAX_BOUNDED_STOP_GRACE_SECONDS
+        ? undefined
+        : Duration.seconds(grace.seconds + STOP_TRANSPORT_MARGIN_SECONDS);
+    default:
+      return grace satisfies never;
+  }
+};
+
 const absent = (identity: ShutdownIdentity): ContainerBringDown => ({
   changed: false,
   action: "absent",
@@ -129,23 +171,68 @@ const absent = (identity: ShutdownIdentity): ContainerBringDown => ({
 /**
  * Stops one container by native id and keeps it. HTTP 404 is `absent` and 304 is `already-stopped`.
  * A stop the engine reported as failed still counts when inspection proves the container exited.
+ * The stop request is bounded by the container's effective grace plus a transport margin (see
+ * `stopTransportDeadline`); on timeout the container is inspected again, an exited container
+ * still counts as stopped, and any other state fails with that observation retained and no
+ * removal attempted, so teardown ownership stays with the caller for a retry.
  */
 export const stopContainer = Effect.fn("ContainerShutdown.stop")(function* (
   identity: ShutdownIdentity,
   options: { readonly api: EngineHttpApi; readonly ctx: ProviderErrorContext },
 ): Effect.fn.Return<ContainerBringDown, ProviderInternalError | ProviderUnavailableError> {
   if (identity.containerId === undefined) return absent(identity);
+  const containerId = identity.containerId;
   const request = options.api.request;
   if (request === undefined) return yield* Effect.fail(missingApi(options.ctx, "bringDown.stop"));
-  const [elapsed, response] = yield* request({
+  // Effective grace comes from the container itself, not the plan: a changed stop_grace_period
+  // only applies once the container is replaced. Callers that already inspected pass it in.
+  // Inspection is interruptible so its own bound fires even in an uninterruptible teardown.
+  let grace = identity.stopGrace;
+  if (grace === undefined) {
+    const before = yield* Effect.interruptible(observeShutdown({ ...identity, containerId }, options));
+    if (before.observation.reason === "container-absent") return absent(identity);
+    grace = before.stopGrace;
+  }
+  const deadline = stopTransportDeadline(grace);
+  const stop = request({
     method: "POST",
-    path: `/containers/${encodeURIComponent(identity.containerId)}/stop`,
+    path: `/containers/${encodeURIComponent(containerId)}/stop`,
   }).pipe(Effect.timed);
+  // Interruptible so the deadline can cancel the transport even when the caller cannot be
+  // interrupted; caller cancellation still interrupts it and propagates untouched.
+  const outcome =
+    deadline === undefined
+      ? { _tag: "Completed" as const, value: yield* Effect.interruptible(stop) }
+      : yield* withDeadline(Effect.interruptible(stop), deadline);
+  if (outcome._tag === "TimedOut") {
+    const { observation } = yield* Effect.interruptible(
+      observeShutdown({ ...identity, containerId }, options),
+    );
+    if (observation.status === "exited")
+      return { changed: true, action: "stopped", shutdownObservations: [observation] };
+    if (observation.reason === "container-absent") return absent(identity);
+    const seconds = deadline === undefined ? 0 : Math.round(Duration.toSeconds(deadline));
+    return yield* Effect.fail(
+      new ProviderUnavailableError({
+        providerId: options.ctx.providerId,
+        operation: "bringDown.stop",
+        message:
+          `Container stop request did not complete within ${seconds} seconds ` +
+          "(the configured shutdown grace plus a transport margin). " +
+          "The container may still be stopping; no removal was attempted.",
+        remediation: options.ctx.remediation,
+        details: redactDetails(
+          { shutdownObservations: [observation], stopDeadlineSeconds: seconds },
+          redactorFor(options.ctx),
+        ),
+      }),
+    );
+  }
+  const [elapsed, response] = outcome.value;
   if (response.status === 404) return absent(identity);
   const stopped = response.status === 204 || response.status === 304;
-  const { observation, ...grace } = yield* observeShutdown(
-    { ...identity, containerId: identity.containerId },
-    options,
+  const { observation, gracePeriodSeconds } = yield* Effect.interruptible(
+    observeShutdown({ ...identity, containerId }, options),
   );
   // A failed stop that still left the container exited has done its job: Podman records a container
   // whose monitor died as exited when its stop fails, so otherwise only a retry would succeed.
@@ -160,6 +247,7 @@ export const stopContainer = Effect.fn("ContainerShutdown.stop")(function* (
           redactorFor(options.ctx),
         ),
         remediation: options.ctx.remediation,
+        details: redactDetails({ shutdownObservations: [observation] }, redactorFor(options.ctx)),
       }),
     );
   const alreadyStopped = response.status === 304;
@@ -168,7 +256,12 @@ export const stopContainer = Effect.fn("ContainerShutdown.stop")(function* (
     action: alreadyStopped ? "already-stopped" : "stopped",
     shutdownObservations: [observation],
     ...(response.status === 204
-      ? { stopRequest: { elapsedMs: Math.floor(Duration.toMillis(elapsed)), ...grace } }
+      ? {
+          stopRequest: {
+            elapsedMs: Math.floor(Duration.toMillis(elapsed)),
+            ...(gracePeriodSeconds === undefined ? {} : { gracePeriodSeconds }),
+          },
+        }
       : {}),
   };
 });

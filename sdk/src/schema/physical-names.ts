@@ -18,20 +18,45 @@ export const isLandoScopedSharedNetworkName = (name: string): boolean =>
 
 export const isLandoGlobalNativeSlug = (slug: string): boolean => /^global-[a-f0-9]{16}$/.test(slug);
 
-/** Resolve a native naming coordinate without changing the logical slug or persisted data name. */
+/** The app kinds whose physical names must stay in disjoint namespaces. */
+export type LandoAppKind = "user" | "global" | "scratch";
+
+/** Plan extension the scratch service stamps; its presence marks a plan as scratch-owned. */
+export const SCRATCH_PLAN_EXTENSION_KEY = "@lando/core/scratch";
+
+/**
+ * Resolve a native naming coordinate without changing the logical slug or persisted data name.
+ *
+ * A scratch app's coordinate is `s--<slug>`: a canonical user slug never contains `--`
+ * (`normalizeAppSlug` collapses non-alphanumeric runs), so scratch container, network, and
+ * store names can never equal a user app's, even when a user app is named exactly like a
+ * scratch id. Scratch identity comes from the explicit `kind` while planning (before the
+ * scratch extension is stamped) or from that extension on a stamped or applied plan.
+ */
 export const landoNativeAppSlug = (input: {
   readonly slug: string;
   readonly identity?: { readonly dataRoot?: string } | undefined;
   readonly dataSlug?: string;
+  readonly kind?: LandoAppKind | undefined;
+  readonly extensions?: Readonly<Record<string, unknown>> | undefined;
 }): string =>
-  input.slug === "global"
-    ? input.identity?.dataRoot === undefined
-      ? "global"
-      : `global-${landoDataRootToken(input.identity.dataRoot)}`
-    : (input.dataSlug ?? input.slug);
+  input.kind === "scratch" ||
+  (input.kind === undefined &&
+    input.extensions !== undefined &&
+    Object.hasOwn(input.extensions, SCRATCH_PLAN_EXTENSION_KEY))
+    ? `s--${input.dataSlug ?? input.slug}`
+    : input.slug === "global"
+      ? input.identity?.dataRoot === undefined
+        ? "global"
+        : `global-${landoDataRootToken(input.identity.dataRoot)}`
+      : (input.dataSlug ?? input.slug);
 
 export const landoDependencyEnvironmentStoreName = (dataSlug: string, kind: string, digest: string): string =>
-  `lando-${segment(dataSlug, APP_SLUG_MAX_LENGTH)}--env--${segment(kind, 32)}-${digest.slice(0, 16)}`;
+  `lando-${
+    dataSlug.startsWith("s--")
+      ? `s--${segment(dataSlug.slice(3), APP_SLUG_MAX_LENGTH - 3)}`
+      : segment(dataSlug, APP_SLUG_MAX_LENGTH)
+  }--env--${segment(kind, 32)}-${digest.slice(0, 16)}`;
 
 import { DOMAIN_NAME_PATTERN } from "./hostname.ts";
 
@@ -59,7 +84,9 @@ const segment = (value: string, maxLength: number): string =>
  * `--`, so the first `--` separates them and no two apps or services share a name. Any other
  * pair becomes `lando-<slug>--<service>--<hash>`, with both parts sanitized and shortened and a
  * hash of the original pair at the end. That form has two `--` where the canonical form has
- * one, so a fallback can never equal a canonical name.
+ * one, so a fallback can never equal a canonical name. A scratch native slug (`s--<slug>`,
+ * see `landoNativeAppSlug`) is non-canonical by construction, so scratch containers always
+ * take the hashed form and stay disjoint from every user app's names.
  */
 export const landoServiceContainerName = (slug: string, service: string): string => {
   const canonical = `${PREFIX}${slug}--${service}`;

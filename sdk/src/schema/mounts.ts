@@ -4,6 +4,7 @@ import { isWellFormedUtf16 } from "../yaml/scalar-codec.ts";
 import type { AppPlan, FileSyncPlan } from "./app-plan.ts";
 import { withDefaultKey } from "./default-key.ts";
 import type { FileSyncSessionSpec } from "./file-sync-engine.ts";
+import { type LandoAppKind, landoNativeAppSlug } from "./physical-names.ts";
 import { PortablePath } from "./primitives.ts";
 
 // ==== Planned mounts ==========================================================
@@ -310,6 +311,8 @@ export interface PlannedFileSyncSession {
  */
 export const plannedFileSyncSessions = (plan: {
   readonly name: string;
+  readonly kind?: LandoAppKind | undefined;
+  readonly extensions?: Readonly<Record<string, unknown>> | undefined;
   readonly services: Readonly<Record<string, MountListOwner>>;
 }): readonly PlannedFileSyncSession[] | undefined => {
   const sessions: PlannedFileSyncSession[] = [];
@@ -334,7 +337,11 @@ export const plannedFileSyncSessions = (plan: {
         mountKey: mount.mountKey,
         source: mount.source,
         targetPath: mount.target,
-        volumeName: fileSyncVolumeName(plan.name, serviceName, mount.mountKey),
+        volumeName: fileSyncVolumeName(
+          landoNativeAppSlug({ slug: plan.name, kind: plan.kind, extensions: plan.extensions }),
+          serviceName,
+          mount.mountKey,
+        ),
         excludes: bindSyncIgnores(service, mount),
       });
     }
@@ -348,7 +355,7 @@ export const plannedFileSyncSessions = (plan: {
 export type FileSyncCoverageEntry = Pick<FileSyncPlan, "session">;
 
 /** Plan shape required to verify accelerated session coverage. */
-export type FileSyncCoveragePlan = Pick<AppPlan, "id" | "name" | "root"> & {
+export type FileSyncCoveragePlan = Pick<AppPlan, "id" | "name" | "root" | "extensions"> & {
   readonly services: Readonly<Record<string, MountListOwner>>;
   readonly fileSync: ReadonlyArray<FileSyncCoverageEntry>;
 };

@@ -165,7 +165,7 @@ Without `--name`, Lando reads the name from the source Landofile. A long-running
 
 ## What stays separate
 
-The fork gets its own scratch id, slug, containers, and per-app bridge (`lando-<scratch-id>`).
+The fork gets its own scratch id, slug, containers, and per-app bridge (`lando-s--<scratch-id>`). The `s--` marker keeps scratch container, network, and volume names separate from a user app named exactly like the scratch id.
 
 Service DNS uses the scratch slug (`web.<scratch-id>.internal`).
 

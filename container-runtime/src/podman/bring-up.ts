@@ -164,7 +164,7 @@ import {
   type UnscheduledDependency,
   runServiceStartSchedule,
 } from "../service-start-schedule.ts";
-import { type ShutdownIdentity, observeShutdown } from "../shutdown-observation.ts";
+import type { ShutdownIdentity } from "../shutdown-observation.ts";
 import {
   DEPENDENCY_GATE_OPERATION,
   type StartFailure,
@@ -172,6 +172,7 @@ import {
   startFailureEvidence,
   startLogFindings,
 } from "../start-failure.ts";
+import { retainedShutdownObservations, stopContainer } from "../stop-container.ts";
 import { restartVerdict } from "../supervision.ts";
 import { volumeCreationFact, volumeCreationLabels } from "../volume-creation.ts";
 import {
@@ -1175,11 +1176,33 @@ const connectNetwork = (
 const startContainer = (deps: BringUpDeps, name: string): Effect.Effect<EngineHttpResponse, BringUpError> =>
   request(deps, { method: "POST", path: `/containers/${encodeURIComponent(name)}/start` });
 
-const stopContainerSilent = (deps: BringUpDeps, name: string): Effect.Effect<void> =>
-  request(deps, { method: "POST", path: `/containers/${encodeURIComponent(name)}/stop` }).pipe(
-    Effect.catch(() => Effect.void),
-  );
+/**
+ * Best-effort stop before a forced removal replaces the container. It goes through the shared
+ * bounded stop path, so a hung engine cannot hang bring-up and a long configured grace is not
+ * truncated; every failure is swallowed exactly as before, because the removal that follows
+ * is the operation that has to succeed.
+ */
+const stopContainerSilent = (
+  deps: BringUpDeps,
+  plan: AppPlanBase,
+  service: ServicePlan,
+  containerId: string,
+): Effect.Effect<void> =>
+  stopContainer(
+    {
+      appId: plan.id,
+      providerId: ProviderId.make(deps.options.ctx.providerId),
+      service: service.name,
+      containerId,
+    },
+    { api: deps.api, ctx: deps.options.ctx },
+  ).pipe(Effect.catch(() => Effect.void));
 
+/**
+ * Confirms a completion job stopped after interruption, through the same grace-bounded stop
+ * path as bring-down instead of a fixed cap that could truncate a long configured grace.
+ * Runs in interruption cleanup, so the stop is interruptible for its deadline to fire.
+ */
 const stopCompletionJob = Effect.fnUntraced(function* (
   deps: BringUpDeps,
   identity: ShutdownIdentity & { readonly containerId: string },
@@ -1192,23 +1215,20 @@ const stopCompletionJob = Effect.fnUntraced(function* (
       remediation: `Check the runtime and stop service ${identity.service} before retrying.`,
       ...(details === undefined ? {} : { details: redactDetails(details, deps.redactor) }),
     });
-  const stopped = yield* withDeadline(
-    Effect.interruptible(
-      request(deps, {
-        method: "POST",
-        path: `/containers/${encodeURIComponent(identity.containerId)}/stop`,
-      }),
-    ),
-    Duration.seconds(30),
-  ).pipe(mapFailures((cause) => failure(deps.redactor.redactString(cause.message))));
-  if (stopped._tag === "TimedOut") return yield* failure("the stop request timed out.");
-  const { status } = stopped.value;
-  if (status !== 204 && status !== 304 && status !== 404)
-    return yield* failure(`the stop request returned HTTP ${status}.`);
-  const { observation: observed } = yield* Effect.interruptible(
-    observeShutdown(identity, { api: deps.api, ctx: deps.options.ctx }),
+  const result = yield* Effect.interruptible(
+    stopContainer(identity, { api: deps.api, ctx: deps.options.ctx }),
+  ).pipe(
+    mapFailures((cause) => {
+      const observations = retainedShutdownObservations(cause);
+      return failure(
+        deps.redactor.redactString(cause.message),
+        observations.length === 0 ? undefined : { shutdownObservations: observations },
+      );
+    }),
   );
-  if (observed.status === "exited" || observed.reason === "container-absent") return;
+  const observed = result.shutdownObservations[0];
+  if (observed === undefined || observed.status === "exited" || observed.reason === "container-absent")
+    return;
   return yield* failure(`shutdown inspection reported ${observed.reason}.`, {
     shutdownObservations: [observed],
   });
@@ -1342,7 +1362,7 @@ const startService = Effect.fnUntraced(function* (
     preparedCreateImage = yield* prepareServiceImage(deps, plan, service);
     if (existingId !== undefined) {
       anonymousVolumes = yield* reviewPredecessorVolumes(deps, plan, service, inspected.body);
-      yield* stopContainerSilent(deps, existingId);
+      yield* stopContainerSilent(deps, plan, service, existingId);
       yield* removeContainer(deps, service, existingId);
       replacedReason = deps.options.reconcile === true ? "reconcile" : recreateReasons[0];
     }
@@ -1438,7 +1458,7 @@ const startService = Effect.fnUntraced(function* (
           if (existedBefore && replacedReason === undefined) {
             anonymousVolumes = yield* reviewPredecessorVolumes(deps, plan, service, inspected.body);
           }
-          yield* stopContainerSilent(deps, recoveryId);
+          yield* stopContainerSilent(deps, plan, service, recoveryId);
           yield* removeContainer(deps, service, recoveryId);
           // Preserve the original replacement reason if bind recovery recreates it again.
           if (existedBefore) replacedReason ??= "host-port";

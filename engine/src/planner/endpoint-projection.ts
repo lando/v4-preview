@@ -3,6 +3,7 @@ import type { NormalizedRoute } from "@lando/landofile/route-normalize";
 import { mapFailures } from "@lando/sdk/command-result";
 import { LandofileValidationError } from "@lando/sdk/errors";
 import {
+  type LandoAppKind,
   type LandofileShape,
   type PluginManifest,
   type ProviderId,
@@ -34,6 +35,7 @@ export const projectEndpoints = Effect.fnUntraced(function* (input: {
   readonly manifests: readonly PluginManifest[];
   readonly pluginRegistry: Context.Service.Shape<typeof PluginRegistry>;
   readonly appName: string;
+  readonly appKind?: LandoAppKind | undefined;
   readonly dataName?: string;
   readonly appSlug: string;
   readonly appRoot: string;
@@ -95,6 +97,7 @@ export const projectEndpoints = Effect.fnUntraced(function* (input: {
       },
       baseKind: resolution.base,
       appName: input.appName,
+      appKind: input.appKind,
       dataName: input.dataName,
       appSlug: input.appSlug,
       appRoot: input.appRoot,

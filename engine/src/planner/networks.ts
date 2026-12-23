@@ -3,6 +3,7 @@ import { getLandofileValueSource } from "@lando/landofile/validation";
 import { LandofileValidationError } from "@lando/sdk/errors";
 import {
   type AppIdentity,
+  type LandoAppKind,
   type LandofileShape,
   type ServiceConfig,
   landoNetworkingPlan,
@@ -16,6 +17,7 @@ export const planNetworking = Effect.fn("AppPlanner.planNetworking")(function* (
   readonly provenance?: LandofileProvenance | undefined;
   readonly appRoot: string;
   readonly slug: string;
+  readonly kind?: LandoAppKind | undefined;
   readonly identity: AppIdentity | undefined;
   readonly sharedCrossAppNetwork: boolean;
   readonly serviceNames: readonly string[];

@@ -26,7 +26,12 @@ import {
   RouteRef,
   ScanPlan,
 } from "./networking.ts";
-import { landoNativeAppSlug, landoSharedCrossAppNetworkName, normalizeAppSlug } from "./physical-names.ts";
+import {
+  type LandoAppKind,
+  landoNativeAppSlug,
+  landoSharedCrossAppNetworkName,
+  normalizeAppSlug,
+} from "./physical-names.ts";
 import {
   AbsoluteContainerPath,
   AbsolutePath,
@@ -252,6 +257,20 @@ const serviceCrossAppAliases = (
 ): ReadonlyArray<string> => Array.from(new Set([`${serviceName}.${slug}.internal`, ...hostnames]));
 
 /**
+ * Cross-app alias coordinate: scratch apps use their `s--` native slug so a
+ * user app named like a scratch id cannot claim the same alias; user and
+ * global aliases keep the logical slug.
+ */
+const crossAppAliasSlug = (input: {
+  readonly slug: string;
+  readonly kind?: LandoAppKind | undefined;
+  readonly extensions?: Readonly<Record<string, unknown>> | undefined;
+}): string => {
+  const native = landoNativeAppSlug(input);
+  return native.startsWith("s--") ? native : input.slug;
+};
+
+/**
  * Lando-generated name for an app-owned authored network. App slugs never
  * contain `_`, so the name cannot collide with any app's per-app bridge.
  */
@@ -276,6 +295,7 @@ type AuthoredNetworkIntent = {
  */
 export const landoNetworkingPlan = (input: {
   readonly slug: string;
+  readonly kind?: LandoAppKind | undefined;
   readonly identity?: Pick<AppIdentity, "dataRoot"> | undefined;
   readonly serviceNames: ReadonlyArray<string>;
   readonly sharedCrossAppNetwork: boolean;
@@ -308,7 +328,7 @@ export const landoNetworkingPlan = (input: {
       members: Object.fromEntries(
         Object.entries(network.members).map(([service, aliases]) => [
           service,
-          { aliases: serviceCrossAppAliases(input.slug, service, aliases) },
+          { aliases: serviceCrossAppAliases(crossAppAliasSlug(input), service, aliases) },
         ]),
       ),
     }),
@@ -318,7 +338,7 @@ export const landoNetworkingPlan = (input: {
   const aliases: Record<string, ReadonlyArray<string>> = {};
   for (const serviceName of input.serviceNames) {
     aliases[serviceName] = serviceCrossAppAliases(
-      input.slug,
+      crossAppAliasSlug(input),
       serviceName,
       input.serviceHostnames?.[serviceName] ?? [],
     );
@@ -336,16 +356,23 @@ export const landoNetworkingPlan = (input: {
   };
 };
 
-export const landoAppNetworkName = (plan: Pick<AppPlan, "slug" | "networking">): string | undefined =>
-  plan.networking === undefined ? perAppBridgeNetworkName(plan.slug) : plan.networking.perAppBridge?.name;
+/** A plan view carrying the scratch marker when the caller holds the whole plan. */
+type NetworkPlanView = Pick<AppPlan, "slug" | "networking"> & {
+  readonly extensions?: Readonly<Record<string, unknown>> | undefined;
+};
 
-export const landoAppNetworkNames = (plan: Pick<AppPlan, "slug" | "networking">): ReadonlyArray<string> => {
+export const landoAppNetworkName = (plan: NetworkPlanView): string | undefined =>
+  plan.networking === undefined
+    ? perAppBridgeNetworkName(landoNativeAppSlug(plan))
+    : plan.networking.perAppBridge?.name;
+
+export const landoAppNetworkNames = (plan: NetworkPlanView): ReadonlyArray<string> => {
   const name = landoAppNetworkName(plan);
   return name === undefined ? [] : [name];
 };
 
 /** Every network the plan attaches any service to: per-app bridge, shared network, then authored networks. */
-export const landoNetworkNames = (plan: Pick<AppPlan, "slug" | "networking">): ReadonlyArray<string> => {
+export const landoNetworkNames = (plan: NetworkPlanView): ReadonlyArray<string> => {
   if (plan.networking !== undefined) {
     const names = [...landoAppNetworkNames(plan)];
     if (plan.networking.sharedNetworkMembership !== undefined) {
@@ -358,7 +385,7 @@ export const landoNetworkNames = (plan: Pick<AppPlan, "slug" | "networking">): R
 };
 
 /** Networks the app owns: the per-app bridge and every non-external authored network. */
-export const landoOwnedNetworkNames = (plan: Pick<AppPlan, "slug" | "networking">): ReadonlyArray<string> =>
+export const landoOwnedNetworkNames = (plan: NetworkPlanView): ReadonlyArray<string> =>
   Array.from(
     new Set([
       ...landoAppNetworkNames(plan),
@@ -384,16 +411,16 @@ export const landoSharedNetworkName = (plan: Pick<AppPlan, "networking">): strin
     : LANDO_SHARED_CROSS_APP_NETWORK;
 
 export const landoServiceNetworkAliases = (
-  plan: Pick<AppPlan, "slug" | "networking">,
+  plan: NetworkPlanView,
   service: Pick<ServicePlan, "name">,
 ): ReadonlyArray<string> => {
   if (plan.networking !== undefined) {
     const shared = plan.networking.sharedNetworkMembership;
     return shared === undefined
       ? []
-      : serviceCrossAppAliases(plan.slug, service.name, shared.aliases[service.name]);
+      : serviceCrossAppAliases(crossAppAliasSlug(plan), service.name, shared.aliases[service.name]);
   }
-  return serviceCrossAppAliases(plan.slug, service.name);
+  return serviceCrossAppAliases(crossAppAliasSlug(plan), service.name);
 };
 
 export const ServiceNetworkAttachment = Schema.Struct({
@@ -416,7 +443,7 @@ export type ServiceNetworkAttachment = typeof ServiceNetworkAttachment.Type;
  * use for container create, connect, fingerprint, and recreate checks.
  */
 export const landoServiceNetworkAttachments = (
-  plan: Pick<AppPlan, "slug" | "networking">,
+  plan: NetworkPlanView,
   service: Pick<ServicePlan, "name">,
 ): ReadonlyArray<ServiceNetworkAttachment> => {
   const attachments: ServiceNetworkAttachment[] = [];
