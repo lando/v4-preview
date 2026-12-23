@@ -9,6 +9,7 @@ import type { HostApprovalRequiredError } from "@lando/sdk/errors";
 import type { AppPlan } from "@lando/sdk/schema";
 import { Effect } from "effect";
 import { effectiveToolingForPlan, toolingSourceResolverForPlan } from "../planner/effective-tooling.ts";
+import { installedPluginCommands } from "../plugins/contribution-graph.ts";
 import type { ReachedHostCode } from "../project-approval/events.ts";
 import { type HostCodeGrant, eventGrant, toolingGrant } from "../project-approval/host-code.ts";
 import type { ResolvedToolingCommandStepLeaf, ResolvedToolingTaskStepLeaf } from "../tooling/step-runner.ts";
@@ -67,6 +68,7 @@ export const withHostStepApproval = Effect.fnUntraced(function* <A, E, R>(
       return id === undefined ? [] : [[id, { file: absolutePath, relativePath }] as const];
     }),
   );
+  const pluginCommands = yield* installedPluginCommands;
   const sites = eventStepHostSites(
     leaf.kind === "task"
       ? { task: leaf.task }
@@ -82,7 +84,8 @@ export const withHostStepApproval = Effect.fnUntraced(function* <A, E, R>(
         ]),
       ),
       scriptIds: new Set(scripts.keys()),
-      allTasks: true,
+      // Without the plugin list, a command nobody else claims may be one of theirs.
+      isPluginCommand: (id) => pluginCommands?.has(id) ?? true,
     },
   );
   if (sites.length === 0) return yield* run;

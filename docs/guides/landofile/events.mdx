@@ -40,7 +40,7 @@ A plain-string step runs inside the app's primary service, and a `cmd` step runs
 
 Host commands use Lando's embedded Bun Shell, not Bash, zsh, or the container's shell. They use the same language as [host tooling and project scripts](../tooling/bun-shell-scripts.mdx#use-bun-shell-and-your-host-tools). Write `$NAME` rather than `${NAME}`, and `1>&2` rather than `>&2`. `lando app:config:lint` flags the forms Bun Shell can't run as `landofile.host-shell`, and `lando start` refuses to run while one is in a lifecycle event's host step. [Write host commands in Bun Shell syntax](../tooling/bun-shell-scripts.mdx#write-host-commands-in-bun-shell-syntax) lists each form and what to write instead.
 
-Lando asks for your approval before a step reaches your host, including through a host task, a project script, a hook it fires, or a Lando command that runs your project's code, such as `meta:bun`. Approving a task to run by hand doesn't approve an event that runs it, so review a new or changed step, then run `lando app:trust`.
+Lando asks for your approval before a step reaches your host, including through a host task, a project script, a hook it fires, or a Lando command that runs your project's code, such as `meta:bun`. It also asks before `db:import` or `db:seed` reads a file outside the project or another app's database. Approving a task to run by hand doesn't approve an event that runs it, so review a new or changed step, then run `lando app:trust`.
 
 A step that needs a secret can hold `${secret:...}` in its command text, whether it's a plain string, a `cmd`, or a `defer`. Lando passes the value to that one step when it runs. See [Use a secret in a command or build](../config/secret-stores.mdx#use-a-secret-in-a-command-or-build).
 

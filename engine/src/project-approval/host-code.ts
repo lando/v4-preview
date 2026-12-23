@@ -15,6 +15,7 @@ import type { LoadScopedLandofile, ToolingTaskShape, ValidationIssuePath } from 
 import { StateStore, type StateStoreShape } from "@lando/sdk/services";
 import { Effect, Schema } from "effect";
 import { contributedTooling } from "../planner/contributed-tooling.ts";
+import { installedPluginCommands } from "../plugins/contribution-graph.ts";
 import {
   type DecideProjectApproval,
   confirmProjectHostApproval,
@@ -79,18 +80,20 @@ export const projectHostCodeGrants = (input: {
   readonly file: string;
   /** Paths of the scripts under `.lando/scripts/`, which an event step can name. */
   readonly scripts: readonly string[];
-  /**
-   * Tasks the project's service types add. Without them, a host task among them gets no grant, and
-   * neither does an event step that runs a plugin's `app:<name>` command, which looks like one of them.
-   */
+  /** Tasks the project's service types add. Without them, a host task among them gets no grant. */
   readonly contributed?: Readonly<Record<string, ToolingTaskShape>>;
+  /** Without them, an event step that runs a plugin's `app:<name>` command gets no grant. */
+  readonly pluginCommands?: ReadonlySet<string> | undefined;
 }): readonly HostCodeGrant[] => {
   const { value, provenance } = input.document;
   const locate: LocateHostCode = (path) => {
     const source = provenance && valueOriginAt(provenance.origins, path).source;
     return source === undefined ? { file: input.file, path } : { file: source.file, path: source.path };
   };
-  const { tooling, events, targets } = projectHostCode(value, input.scripts, input.contributed);
+  const { tooling, events, targets } = projectHostCode(value, input.scripts, {
+    contributed: input.contributed,
+    isPluginCommand: input.pluginCommands && ((id) => input.pluginCommands?.has(id) === true),
+  });
   return [
     ...tooling.map(({ name, entry, task }) =>
       task === undefined
@@ -186,6 +189,7 @@ export const admitProjectHostCode = Effect.fnUntraced(function* (landofile: Load
     file: provenance?.landofilePath ?? join(appRoot, ".lando.yml"),
     scripts: scripts.map(({ absolutePath }) => absolutePath),
     contributed: yield* contributedTooling(landofile),
+    pluginCommands: yield* installedPluginCommands,
   });
   yield* requireHostCodeGrants(yield* StateStore, appRoot, grants, { explicit: true });
   return [...new Set(grants.flatMap(({ items }) => items.map(({ file }) => file)))];
