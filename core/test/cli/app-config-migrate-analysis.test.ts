@@ -18,6 +18,7 @@ import {
   renamedServiceLandofile,
   staleRenameRefsLandofile,
   takenOverLandofile,
+  variantMigration,
 } from "./fixtures/recipe-migrations.ts";
 
 const inputFor = (text = managedLandofile()) => ({
@@ -124,6 +125,46 @@ describe("service rename reference rewrite", () => {
 });
 
 describe("pure recipe migration analysis", () => {
+  test("updates only the matching occurrence of a renamed variant service", () => {
+    const fixture = variantMigration("variants[1].config.services.edge.port");
+    const entry = (port: number, when = fixture.when) => ({
+      when,
+      config: { services: { front: { port } } },
+    });
+    const document = {
+      recipe: fixture.provenance,
+      variants: [entry(81), entry(80, "{{ false }}"), entry(80)],
+    };
+    const result = analyzeRecipeMigration({ ...fixture, document });
+    expect(result.status).toBe("satisfied");
+    expect(result.document.variants).toEqual([entry(81), entry(80, "{{ false }}"), entry(8080)]);
+    const deleted = { ...document, variants: document.variants.slice(0, 2) };
+    const conflict = analyzeRecipeMigration({ ...fixture, document: deleted });
+    expect(conflict.status).toBe("blocking");
+    expect(conflict.document).toEqual(deleted);
+  });
+
+  test("compares both snapshots at the selected service in a static conversion", () => {
+    const fixture = variantMigration("services.edge.port");
+    const document = { recipe: fixture.provenance, services: { front: { port: 80 } } };
+    const result = analyzeRecipeMigration({ ...fixture, document });
+    expect(result.status).toBe("satisfied");
+    expect(result.document.services).toEqual({ front: { port: 8080 } });
+    expect(result.document).not.toHaveProperty("variants");
+  });
+
+  test("keeps the authored service name in migrated expression reads", () => {
+    const fixture = variantMigration("services.edge.environment.URL");
+    const document = {
+      recipe: fixture.provenance,
+      services: { front: { environment: { URL: "{{ services.front.url }}/80" } } },
+    };
+    const result = analyzeRecipeMigration({ ...fixture, document });
+    expect(result.status).toBe("satisfied");
+    expect(getAtPath(result.document, "services.front.environment.URL")).toBe(
+      "{{ services.front.url }}/8080",
+    );
+  });
   test("commits both edges in order when the app is fully managed", () => {
     // Given
     const input = inputFor();

@@ -61,8 +61,8 @@ const lifecycleStepFields = (
 
 export interface EventLoweringInput {
   readonly services: unknown;
-  /** The first legacy claim, even if the service could not be converted. */
-  readonly legacyPrimary: string | undefined;
+  /** The first legacy claim, or the established primary of a non-recipe app. */
+  readonly primary: string | undefined;
   /** Services a recipe contributes; Lando 3 put them ahead of authored services. */
   readonly recipeServices: ReadonlyArray<string>;
   /** Tasks converted from this document. */
@@ -71,8 +71,8 @@ export interface EventLoweringInput {
   readonly inheritedTools: ReadonlySet<string>;
 }
 
-const defaultEventService = ({ services, legacyPrimary, recipeServices }: EventLoweringInput): string => {
-  if (legacyPrimary !== undefined) return legacyPrimary;
+const defaultEventService = ({ services, primary, recipeServices }: EventLoweringInput): string => {
+  if (primary !== undefined) return primary;
   const authored = hasPlainObjectPrototype(services)
     ? Object.entries(services).filter((entry): entry is [string, Record<string, unknown>] =>
         hasPlainObjectPrototype(entry[1]),

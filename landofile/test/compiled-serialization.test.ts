@@ -243,9 +243,9 @@ test("serializes materialized route facts by their member and reloads them uncha
     pendingSites: consumed.pendingSites,
   });
   // Then each part is spelled by its member and reloading reproduces the descriptors
-  expect(yaml).toContain('services[\\"web\\"].hostname');
-  expect(yaml).toContain('url.encodeComponent(services[\\"api\\"].origin)');
-  expect(yaml).toContain('services[\\"api\\"].url');
+  expect(yaml).toContain('services["web"].hostname');
+  expect(yaml).toContain('url.encodeComponent(services["api"].origin)');
+  expect(yaml).toContain('services["api"].url');
   const root = await mkdtemp(join(tmpdir(), "lando-compiled-route-facts-"));
   try {
     await Bun.write(join(root, ".lando.yml"), yaml);
@@ -340,7 +340,7 @@ test("writes recipe extra_hosts entries as authored and reloads their load-time 
         "    type: nginx",
         "    extra_hosts:",
         '      - "peer.test={{ app.name }}.internal"',
-        '      - "{{ default(env.PEER_HOST, \\"peer2.test\\") }}=192.0.2.{{ length(app.name) }}"',
+        `      - '{{ default(env.PEER_HOST, "peer2.test") }}=192.0.2.{{ length(app.name) }}'`,
         "      - lit.test:192.0.2.8",
         "",
       ].join("\n"),

@@ -172,8 +172,8 @@ const applyWire = (views: ReadonlyArray<AppFeatureServiceView>) => {
     appRoot: "/srv/apps/myapp",
     config: {},
     selected: views,
-    forEachSelected: (mutate) => {
-      for (const view of views) mutate(mutatorsFor(view));
+    forEachMutable: (mutate) => {
+      for (const view of views) if (view.serviceType === "phpmyadmin") mutate(mutatorsFor(view));
     },
     select: (name) => {
       const view = views.find((candidate) => candidate.serviceName === name);

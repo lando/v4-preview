@@ -52,10 +52,13 @@ config:
           scheme: "{{ recipe.scheme }}"
           pathPrefix: "{{ recipe.path }}"
 variants:
-  - when: "{{ options.insecure }}"
+  - when: "{{ recipe.insecure }}"
     config:
       router:
         httpPort: 8088
+      services:
+        worker:
+          type: redis
 `,
     );
     let displayed: readonly string[] = [];
@@ -76,6 +79,9 @@ variants:
       },
       onPrepared: (review) =>
         Effect.sync(() => {
+          expect(review.source).toMatchObject({
+            services: { web: { type: "node:22" }, worker: { type: "redis" } },
+          });
           displayed = projectInitReviewRoutes(review, {
             proxy: { defaultDomain: "custom.test" },
           }).candidates.map(({ url }) => url);

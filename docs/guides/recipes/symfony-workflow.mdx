@@ -49,7 +49,7 @@ lando psql
 | `cache` | `type: redis` |
 | Tooling | `lando console` (`php bin/console` from the app root, wherever you run it) and `lando composer` on `appserver` |
 
-Routes use `{{ app.name }}.{{ proxy.defaultDomain }}` on HTTP and HTTPS. Pass `--answer=database=mariadb:11.4` when you want MariaDB instead.
+Routes use `{{ app.name }}.{{ proxy.defaultDomain }}` on HTTP and HTTPS. Pass `--answer=database=mariadb:11.4` when you want MariaDB instead. To change an answer after init, set it under `recipe.options` in `.lando.yml` and run `lando restart`; see [Change recipe options after init](./recipe-options.mdx).
 
 ## Init, start, and tear down
 

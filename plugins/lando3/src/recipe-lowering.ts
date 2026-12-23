@@ -1,21 +1,22 @@
-import { mapFailures } from "@lando/sdk/command-result";
-import { ConfigTranslateError, Lando3UnsupportedRecipeError } from "@lando/sdk/errors";
-import { isPlainRecord, landofileLayerRank, mergeLandofiles } from "@lando/sdk/landofile";
-import type {
-  ConfigTranslateDiagnostic,
-  ConfigTranslateSourceId,
-  LandofileLayer,
-  RecipeOptionValue,
-} from "@lando/sdk/schema";
+import { ConfigTranslateError } from "@lando/sdk/errors";
+import { landofileLayerRank, mergeLandofiles } from "@lando/sdk/landofile";
+import type { ConfigTranslateDiagnostic, ConfigTranslateSourceId, LandofileLayer } from "@lando/sdk/schema";
 import { Effect } from "effect";
 import { withRecipeServiceComposer, withoutComposerTooling } from "./composer-version.ts";
 import type { Lando3TranslatorPorts } from "./contract.ts";
 import { droppedConfigKey, generatedRecipe, invalidOptionValue, unsupportedRecipe } from "./diagnostics.ts";
 import { type LegacyPrefixView, requiredOptionViews } from "./effective-views.ts";
-import { type RecipeView, establishedRecipe, reconcileEstablishedRecipe } from "./established-recipe.ts";
+import { establishedRecipe, reconcileEstablishedRecipe } from "./established-recipe.ts";
 import { record, sorted } from "./layer-delta-values.ts";
 import { occurrencesAt } from "./legacy-merge.ts";
+import {
+  liveRecipeVariantMatcher,
+  recipeFailure,
+  recipeGeneration,
+  recipeViewWithLiveVariants,
+} from "./recipe-generation.ts";
 import { classifyRecipe, mapConfigOptions, replayableOptions } from "./recipe-options.ts";
+import { spanOf } from "./service-diagnostics.ts";
 
 interface LoweredPrefix {
   readonly targetLayer: LandofileLayer;
@@ -34,23 +35,6 @@ export interface EstablishedLayer {
   readonly fragment: Readonly<Record<string, unknown>>;
 }
 
-const recipeFailure = (
-  view: LegacyPrefixView,
-  details: {
-    readonly recipeId: string;
-    readonly reason: Lando3UnsupportedRecipeError["reason"];
-    readonly message: string;
-    readonly remediation: string;
-    readonly keyPath: ReadonlyArray<string>;
-  },
-): ConfigTranslateError =>
-  new ConfigTranslateError({
-    message: details.message,
-    remediation: details.remediation,
-    translator: "lando3",
-    cause: new Lando3UnsupportedRecipeError({ ...details, sourceLayer: view.layer }),
-  });
-
 export const lowerRecipeViews = Effect.fnUntraced(function* (
   ports: Lando3TranslatorPorts,
   folded: ReadonlyArray<LegacyPrefixView>,
@@ -58,62 +42,12 @@ export const lowerRecipeViews = Effect.fnUntraced(function* (
 ): Effect.fn.Return<LoweredRecipes, ConfigTranslateError, never> {
   const prefixes: LoweredPrefix[] = [];
   const diagnostics: ConfigTranslateDiagnostic[] = [];
-  const memo = new Map<string, RecipeView>();
-  let decomposeCalls = 0;
-  const generate = Effect.fnUntraced(function* (
-    recipeId: string,
-    options: Readonly<Record<string, RecipeOptionValue>>,
-    view: LegacyPrefixView,
-  ) {
-    const key = JSON.stringify({ recipeId, options: Object.fromEntries(Object.entries(options).sort()) });
-    const cached = memo.get(key);
-    if (cached !== undefined) return cached;
-    const decomposer = ports.decomposers.get(recipeId)?.({ redactor: ports.redactor });
-    if (decomposer?.producer.recipeId !== recipeId)
-      return yield* Effect.fail(
-        recipeFailure(view, {
-          recipeId,
-          reason: "unknown",
-          keyPath: ["recipe"],
-          message: `The bundled ${recipeId} decomposer is unavailable or has a mismatched producer.`,
-          remediation: `Provide the bundled ${recipeId} decomposer with a matching producer recipeId.`,
-        }),
-      );
-    decomposeCalls += 1;
-    const decomposed = yield* decomposer
-      .decompose({ producer: decomposer.producer, options, secrets: {} })
-      .pipe(
-        mapFailures(
-          (cause) =>
-            new ConfigTranslateError({
-              translator: "lando3",
-              cause,
-              message: ports.redactor.redactString(cause.message),
-              remediation: ports.redactor.redactString(cause.remediation),
-            }),
-        ),
-      );
-    if (!isPlainRecord(decomposed.fragment))
-      return yield* Effect.fail(
-        recipeFailure(view, {
-          recipeId,
-          reason: "unknown",
-          keyPath: ["recipe"],
-          message: `The bundled ${recipeId} decomposer returned a non-mapping fragment.`,
-          remediation: `Repair the bundled ${recipeId} decomposer to return an authoring mapping.`,
-        }),
-      );
-    const generated = { provenance: decomposed.provenance, fragment: decomposed.fragment };
-    memo.set(key, generated);
-    return generated;
-  });
+  const generation = recipeGeneration(ports);
   for (const view of established.length === 0 ? requiredOptionViews(folded) : folded) {
     const rank = landofileLayerRank(view.targetLayer);
-    const current = establishedRecipe(
-      mergeLandofiles(
-        established.filter(({ layer }) => landofileLayerRank(layer) <= rank).map(({ fragment }) => fragment),
-      ),
-    );
+    const layers = established.filter(({ layer }) => landofileLayerRank(layer) <= rank);
+    const establishedPrefix = mergeLandofiles(layers.map(({ fragment }) => fragment));
+    const current = establishedRecipe(establishedPrefix);
     let classification = classifyRecipe(view.recipe);
     const serviceComposer = occurrencesAt(view.merged, ["services", "appserver", "composer_version"]).at(-1);
     if (
@@ -150,6 +84,42 @@ export const lowerRecipeViews = Effect.fnUntraced(function* (
         return classification satisfies never;
     }
     const { recipeId } = classification;
+    const oldMetadata = current === undefined ? undefined : ports.recipeOptions.get(current.provenance.id);
+    const oldOptions =
+      current === undefined || oldMetadata === undefined
+        ? undefined
+        : replayableOptions(current.provenance.options, oldMetadata.optionTypes);
+    const oldInput =
+      current === undefined || oldOptions === undefined || !ports.decomposers.has(current.provenance.id)
+        ? undefined
+        : { recipeId: current.provenance.id, options: oldOptions };
+    const isLive = liveRecipeVariantMatcher(layers.map(({ fragment }) => fragment));
+    const switching = current !== undefined && recipeId !== current.provenance.id;
+    const switchVariants =
+      switching && oldInput !== undefined && isLive !== undefined
+        ? (yield* generation.generate(oldInput, view)).fragment.variants
+        : undefined;
+    if (switching && isLive !== undefined && Array.isArray(switchVariants) && switchVariants.some(isLive)) {
+      const span = spanOf(occurrence);
+      const location = `${occurrence.sourceId}${span.span === undefined ? "" : `:${span.span.start.line}`}`;
+      const message = `${location}: This file can't switch the app from the ${current.provenance.id} recipe to ${recipeId}.`;
+      const remediation = `Remove the recipe line from this file, or create a new app with lando init --recipe ${recipeId}.`;
+      return yield* new ConfigTranslateError({
+        translator: "lando3",
+        message,
+        remediation,
+        diagnostics: [
+          {
+            kind: "unsupported",
+            sourceId: occurrence.sourceId,
+            keyPath: occurrence.keyPath,
+            ...span,
+            message,
+            remediation,
+          },
+        ],
+      });
+    }
     const metadata = ports.recipeOptions.get(recipeId);
     if (metadata === undefined)
       return yield* Effect.fail(
@@ -162,11 +132,6 @@ export const lowerRecipeViews = Effect.fnUntraced(function* (
         }),
       );
     const composerFacts = ports.serviceFacts.php?.composer;
-    const oldMetadata = current === undefined ? undefined : ports.recipeOptions.get(current.provenance.id);
-    const oldOptions =
-      current === undefined || oldMetadata === undefined
-        ? undefined
-        : replayableOptions(current.provenance.options, oldMetadata.optionTypes);
     const mapped = mapConfigOptions(classification, view, {
       metadata,
       baseOptions: current?.provenance.id === recipeId ? oldOptions : undefined,
@@ -205,13 +170,18 @@ export const lowerRecipeViews = Effect.fnUntraced(function* (
         diagnostics.push(droppedConfigKey({ recipeId, legacyKey: entry.legacyKey, occurrence: authored }));
       }
     diagnostics.push(...mapped.diagnostics);
+    const priorGenerated = oldInput === undefined ? undefined : yield* generation.generate(oldInput, view);
     const before =
       current === undefined
         ? undefined
-        : oldOptions === undefined || !ports.decomposers.has(current.provenance.id)
+        : priorGenerated === undefined
           ? { provenance: current.provenance, fragment: {} }
-          : yield* generate(current.provenance.id, oldOptions, view);
-    const recipe = yield* generate(recipeId, mapped.options, view);
+          : yield* recipeViewWithLiveVariants(priorGenerated, isLive);
+    const generated = yield* generation.generate({ recipeId, options: mapped.options }, view);
+    const recipe = yield* recipeViewWithLiveVariants(
+      generated,
+      current?.provenance.id === recipeId ? isLive : undefined,
+    );
     const composer =
       mapped.composer === undefined
         ? undefined
@@ -231,6 +201,7 @@ export const lowerRecipeViews = Effect.fnUntraced(function* (
         ? undefined
         : reconcileEstablishedRecipe({
             established: current,
+            establishedVariants: layers.map(({ fragment }) => fragment.variants),
             before,
             after,
             occurrence,
@@ -240,12 +211,15 @@ export const lowerRecipeViews = Effect.fnUntraced(function* (
             composerFacts,
           });
     if (rebased !== undefined) diagnostics.push(...rebased.diagnostics);
+    const newRecipe = { ...after.fragment, recipe: after.provenance };
     prefixes.push({
       targetLayer: view.targetLayer,
       sourceIds: view.sourceIds,
-      fragment: rebased?.fragment ?? record(sorted({ ...after.fragment, recipe: after.provenance })),
+      fragment:
+        rebased?.fragment ??
+        record(sorted(layers.length === 0 ? newRecipe : mergeLandofiles([establishedPrefix, newRecipe]))),
     });
     diagnostics.push(generatedRecipe({ recipeId, occurrence }));
   }
-  return { prefixes, diagnostics, decomposeCalls };
+  return { prefixes, diagnostics, decomposeCalls: generation.decomposeCalls };
 });

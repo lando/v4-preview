@@ -109,19 +109,17 @@ value is a load failure at `includes[<index>].when`. Lint reports it as
 `landofile.load` in the file and layer that declared it. Fix the expression or
 provide the missing value before loading the app again.
 
-For a choice already recorded by a recipe, use a condition such as
-`when: "{{ recipe.cache == 'redis' }}"`. The scenario below starts with that recipe
-option set to `none`, then changes it to `redis` and inspects the result again.
+To follow one of your recipe's options, read it in the condition. In a Drupal app,
+`when: "{{ recipe.testing }}"` includes a fragment only while the
+[`testing` option](../recipes/drupal-testing.mdx) is on.
 
-  <Scenario id="conditional-fragment" render>
+  <Scenario id="conditional-fragment" render={false} reason="A fragment follows a recipe option when the option changes">
     <Step name="skip-the-cache-fragment">
       <UseFixture name="conditional-fragment" />
-      <Run command="lando app:config --format=json" />
       <Verify command="lando app:config --format=json" expect={{ stdout: { not: { regex: "\"optional-cache\"" } } }} />
     </Step>
     <Step name="enable-the-cache-fragment">
-      <Run command="lando app:config set recipe.options.cache redis --format=json" />
-      <Run command="lando app:config --format=json" />
+      <Run command="lando app:config:set recipe.options.testing true" />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"optional-cache\"\\s*:" } }} />
     </Step>
     <Step name="cleanup-conditional-fragment"><Cleanup /></Step>

@@ -51,6 +51,7 @@ export const runSetVerb = Effect.fnUntraced(function* <
     readonly selectTarget?: typeof variantTarget;
     readonly checkPath?: WritePathPolicy;
     readonly raw: string;
+    readonly checkedValue?: unknown;
     readonly type?: ValueType | undefined;
     readonly dryRun: boolean;
   },

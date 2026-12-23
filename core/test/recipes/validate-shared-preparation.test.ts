@@ -32,7 +32,7 @@ config:
       image: busybox:1.37
       command: sleep infinity
 variants:
-  - when: options.docs
+  - when: '{{ recipe.docs }}'
     config:
       services:
         web:

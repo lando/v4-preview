@@ -7,13 +7,12 @@ import { runConfigTranslator } from "@lando/landofile/config-translate";
 import { RedactionService, createStandaloneRedactor } from "@lando/redaction/service";
 import { mapFailures } from "@lando/sdk/command-result";
 import { containsReservedBinding, encodeExpressionLiteral } from "@lando/sdk/expressions";
-import { mergeLandofiles } from "@lando/sdk/landofile";
-import { validateRecipeSecretPrompts } from "@lando/sdk/recipes";
+import { isPlainRecord } from "@lando/sdk/landofile";
+import { selectRecipeVariants, validateRecipeSecretPrompts } from "@lando/sdk/recipes";
 import {
   type ConfigTranslateDiagnostic,
   ConfigTranslateRecipeRequestInput,
   LandofileAuthoringFragment,
-  LandofileAuthoringFragmentNative,
 } from "@lando/sdk/schema";
 import { ConfigTranslatorRegistry } from "@lando/sdk/services";
 import { Effect, Option, Result, Schema } from "effect";
@@ -55,8 +54,6 @@ export const makeRecipeLandofileEncoder = Effect.fnUntraced(function* (request: 
   return (answers: RecipeLandofilePreviewRequest["answers"]) =>
     encodeRecipeLandofile({ ...request, answers }, translation);
 });
-
-const decodeMapping = Schema.decodeUnknownEffect(Schema.Record(Schema.String, Schema.Unknown));
 
 const encodeRecipeLandofile = Effect.fnUntraced(function* (
   request: RecipeLandofilePreviewRequest,
@@ -105,16 +102,29 @@ const encodeRecipeLandofile = Effect.fnUntraced(function* (
   const output = translated.outputs[0];
   if (translated.outputs.length !== 1 || output?.targetLayer !== "canonical")
     return yield* Effect.fail(blocked("validate"));
-  const mapping = yield* Schema.decodeUnknownEffect(LandofileAuthoringFragment)(output.fragment).pipe(
-    Effect.flatMap((value) => Schema.encodeEffect(LandofileAuthoringFragmentNative)(value)),
-    Effect.flatMap(decodeMapping),
-    mapFailures(() => blocked("validate")),
-  );
-  if (containsReservedBinding(mapping)) return yield* Effect.fail(blocked("validate"));
+  const mapping = output.fragment;
+  if (!isPlainRecord(mapping) || containsReservedBinding(mapping))
+    return yield* Effect.fail(blocked("validate"));
   // The app name is data: written as literal text, it reloads as exactly that name.
-  const context = snapshotRecipeInitData(
-    mergeLandofiles([mapping, { name: encodeExpressionLiteral(request.appName) }]),
+  const { variants, ...base } = mapping;
+  const root = selectRecipeVariants({ ...base, name: encodeExpressionLiteral(request.appName) }, {});
+  if (Result.isFailure(root)) return yield* Effect.fail(blocked("validate"));
+  const fragment = snapshotRecipeInitData(
+    variants === undefined ? root.success : { ...root.success, variants },
   );
+  const selected =
+    variants === undefined
+      ? root
+      : selectRecipeVariants(fragment, { ...request.manifest.snapshot?.defaults, ...request.answers });
+  if (Result.isFailure(selected))
+    return yield* Effect.fail(
+      new RecipeInitBlockedError({
+        stage: "validate",
+        message: selected.failure,
+        remediation: "Use a whole boolean expression over recipe options in each variant condition.",
+      }),
+    );
+  const context = snapshotRecipeInitData(selected.success);
   const source = yield* Schema.decodeUnknownEffect(LandofileAuthoringFragment)(context, {
     onExcessProperty: "error",
   }).pipe(
@@ -123,9 +133,9 @@ const encodeRecipeLandofile = Effect.fnUntraced(function* (
   );
   const encode = request.encoder.encode;
   if (encode === undefined) return yield* Effect.fail(blocked("encode"));
-  const encoded = yield* Effect.suspend(() => encode({ context, fragment: context })).pipe(
-    Effect.catch(() => Effect.fail(blocked("encode"))),
-  );
+  const encoded = yield* Effect.suspend(() =>
+    encode({ context, fragment, recipeOptionTypes: request.manifest.snapshot?.optionTypes ?? {} }),
+  ).pipe(Effect.catch(() => Effect.fail(blocked("encode"))));
   const text = encoded.text;
   const encoderDiagnostics = snapshotRecipeInitData(encoded.diagnostics);
   const assessmentDiagnostics = yield* assessTranslateExpectations(translated.expectations, context);

@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { compileRecipeSource, renderRecipeSnapshot } from "@lando/sdk/recipes";
+import { compileRecipeSource, renderRecipeSnapshot, selectRecipeVariants } from "@lando/sdk/recipes";
 import { Effect, Result } from "effect";
 import { resolveRecipeSource } from "../../src/recipes/resolved-source";
 import { resolveRecipeRef } from "../../src/recipes/source";
@@ -49,7 +49,7 @@ config:
       type: nginx
       webroot: base
 variants:
-  - when: options.enabled
+  - when: '{{ recipe.enabled }}'
     config:
       services:
         web:
@@ -68,7 +68,7 @@ config:
     web:
       webroot: child-base
 variants:
-  - when: options.enabled
+  - when: '{{ recipe.enabled }}'
     config:
       x-child: true
 `,
@@ -83,7 +83,7 @@ variants:
         }),
       );
       const output = Result.getOrThrow(renderRecipeSnapshot(manifest.snapshot, { enabled }));
-      expect(output).toEqual({
+      expect(Result.getOrThrow(selectRecipeVariants(output, { enabled }))).toEqual({
         services: { web: { type: "nginx", webroot: "child-base" } },
         ...(enabled ? { "x-child": true } : {}),
       });

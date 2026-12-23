@@ -57,7 +57,7 @@ test("prepared app selection and decoded declaration config survive changed sele
     apply: (ctx) =>
       Effect.sync(() => {
         appliedConfig = ctx.config;
-        ctx.forEachSelected((service) => service.addEnv("SELECTED", "true"));
+        ctx.forEachMutable((service) => service.addEnv("SELECTED", "true"));
       }),
   };
   const input = {
@@ -100,7 +100,7 @@ test("direct app composer uses declarations and reuses their decoded config", as
       }),
     ),
     declareEndpoints: () => Effect.succeed({ web: [{ kind: "internal", protocol: "http", port: 8123 }] }),
-    apply: (ctx) => Effect.sync(() => ctx.forEachSelected((selected) => selected.addEnv("APPLIED", "yes"))),
+    apply: (ctx) => Effect.sync(() => ctx.forEachMutable((selected) => selected.addEnv("APPLIED", "yes"))),
   };
   await Effect.runPromise(
     composeAppFeatures({
@@ -127,7 +127,7 @@ test("prepared app features preserve startup readiness independently of ongoing 
   const definition: AppFeatureDefinition = {
     id: "test.readiness",
     priority: 100,
-    apply: (ctx) => Effect.sync(() => ctx.forEachSelected((selected) => selected.setReadiness(readiness))),
+    apply: (ctx) => Effect.sync(() => ctx.forEachMutable((selected) => selected.setReadiness(readiness))),
   };
   // When
   await Effect.runPromise(

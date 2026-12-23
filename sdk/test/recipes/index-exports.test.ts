@@ -4,7 +4,6 @@ import * as recipes from "../../src/recipes/index.ts";
 test("recipes exports every public helper", () => {
   expect(Object.keys(recipes).sort()).toEqual(
     [
-      "RECIPE_SOURCE_VARIANT_BUDGET",
       "RecipeSourceCompileError",
       "compileRecipeSource",
       "SNAPSHOT_HELPER_ALLOWLIST",
@@ -17,6 +16,7 @@ test("recipes exports every public helper", () => {
       "deriveHunkId",
       "deriveRecipeProducer",
       "fullRecipeMigratability",
+      "generatedRecipeConfig",
       "isBareRecipeReference",
       "optionValueMatchesDescriptor",
       "recipeContentDigestProjection",
@@ -28,7 +28,7 @@ test("recipes exports every public helper", () => {
       "sameRecipeFamily",
       "sameRecipeVersion",
       "selectMigrationPath",
-      "selectedRecipeConfig",
+      "selectRecipeVariants",
       "validateLandofileRecipeProvenance",
       "validateMigrationChain",
       "validateOptionValues",

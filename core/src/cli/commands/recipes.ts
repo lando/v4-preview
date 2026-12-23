@@ -239,7 +239,7 @@ export const recipesValidate = Effect.fn("Recipes.validate")(function* (
   const variants: (typeof VariantLint.Type)[] = [];
   if (prepared || answers.length > 0) {
     const { makeRecipeCandidateLinter } = yield* Effect.promise(() => import("../../recipes/candidate-lint"));
-    const lintCandidate = yield* makeRecipeCandidateLinter({ compiled, resolution });
+    const lintCandidate = yield* makeRecipeCandidateLinter(resolution);
     const check = Effect.fnUntraced(function* (candidate: PreparedRecipeInit) {
       const result = yield* lintCandidate(candidate);
       return {

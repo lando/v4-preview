@@ -57,7 +57,7 @@ lando logs --service=worker
 
 ## Run the Laravel scheduler
 
-Laravel's task scheduler needs `php artisan schedule:run` once a minute. That's a timed job, not a worker. Choose it at init with the same `--answer` flag the other options use:
+Laravel's task scheduler needs `php artisan schedule:run` once a minute. That's a timed job, not a worker. In an existing app, set `recipe.options.scheduler` to `true` in `.lando.yml` and run `lando restart`. For a new app, pass the answer at init:
 
 ```sh
 lando init --recipe laravel --name=my-laravel-app --yes --answer=scheduler=true
@@ -81,7 +81,7 @@ See [Run scheduled jobs](https://lando.github.io/v4-preview/guides/services/sche
 
 ## Choose stack options
 
-`--yes` uses PHP 8.4, MariaDB 11.4, Composer 2, webroot `public`, no worker, and no scheduler. Pass `--answer` to change those. PHP 8.6 is a valid `--answer=php=8.6`.
+`--yes` uses PHP 8.4, MariaDB 11.4, Composer 2, webroot `public`, no worker, and no scheduler. Pass `--answer` to change those. After init, change an answer under `recipe.options` in `.lando.yml` and run `lando restart`. See [Change recipe options after init](https://lando.github.io/v4-preview/guides/recipes/recipe-options/). PHP 8.6 is a valid `--answer=php=8.6`.
 
 | Option | Values | Default |
 | --- | --- | --- |

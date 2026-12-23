@@ -36,7 +36,7 @@ const laterArtifact: AppFeatureDefinition = {
   selectors: { names: ["artifact"] },
   apply: (ctx) =>
     Effect.sync(() =>
-      ctx.forEachSelected((service) => service.setArtifact({ kind: "ref", ref: "example/postgres:17" })),
+      ctx.forEachMutable((service) => service.setArtifact({ kind: "ref", ref: "example/postgres:17" })),
     ),
 };
 const plugin = definePlugin({

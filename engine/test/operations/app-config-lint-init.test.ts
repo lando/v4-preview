@@ -45,7 +45,7 @@ const featureRegistry = (source: "service" | "app", init: boolean, calls: string
     apply: (ctx) =>
       Effect.sync(() => {
         calls.push("app");
-        ctx.forEachSelected((service) => service.setInit(init));
+        ctx.forEachMutable((service) => service.setInit(init));
       }),
   };
   const type: ServiceType = {

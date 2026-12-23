@@ -15,6 +15,7 @@ import (
 type drupalComposerDependencies struct {
 	Require    map[string]string `json:"require"`
 	RequireDev map[string]string `json:"require-dev"`
+	Extra      json.RawMessage   `json:"extra"`
 }
 
 func (s *scaffold) drupalComposerDependencies() *drupalComposerDependencies {
@@ -31,6 +32,25 @@ func (s *scaffold) drupalComposerDependencies() *drupalComposerDependencies {
 		return nil
 	}
 	return dependencies
+}
+
+// drupalComposerWebroot is empty when composer.json names no scaffold web root.
+func (s *scaffold) drupalComposerWebroot() string {
+	project := s.drupalComposerDependencies()
+	if project == nil {
+		return ""
+	}
+	var extra struct {
+		Scaffold struct {
+			Locations struct {
+				Webroot string `json:"web-root"`
+			} `json:"locations"`
+		} `json:"drupal-scaffold"`
+	}
+	if err := json.Unmarshal(project.Extra, &extra); err != nil || extra.Scaffold.Locations.Webroot == "" {
+		return ""
+	}
+	return filepath.Clean(extra.Scaffold.Locations.Webroot)
 }
 
 func (s *scaffold) declaresDrupalProject() bool {
