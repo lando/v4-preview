@@ -171,7 +171,7 @@ export const makeLando3ConfigTranslator = (ports: Lando3TranslatorPorts): Config
       );
       const settled = withConfigSettings(
         folded,
-        establishedRecipe(lower)?.provenance.id,
+        { establishedId: establishedRecipe(lower)?.provenance.id, covered: lowered.covered },
         ports.recipeOptions,
       );
       const establishedFacts = [...establishedTargets].map(

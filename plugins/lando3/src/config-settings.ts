@@ -6,7 +6,7 @@
  * legacy document here, under what the author wrote, and convert like any other setting. The merged
  * values keep their authored locations, so diagnostics point at `config`.
  */
-import type { ConfigTranslateDiagnostic } from "@lando/sdk/schema";
+import type { ConfigTranslateDiagnostic, LandofileLayer } from "@lando/sdk/schema";
 import type { Lando3TranslatorPorts, LegacyOccurrence, MergedLegacyValue } from "./contract.ts";
 import { recipeSetting } from "./diagnostics.ts";
 import type { LegacyPrefixView } from "./effective-views.ts";
@@ -25,6 +25,7 @@ interface Lost {
 }
 type ConfigKeys = Readonly<Record<string, Setting | Lost>>;
 
+const isEmpty = (value: MergedLegacyValue): boolean => value.kind === "scalar" && value.value === null;
 const locationsOf = (value: MergedLegacyValue) => occurrencesAt(value, []);
 
 const mappingOf = (
@@ -139,18 +140,24 @@ const unused = (recipeId: string, path: readonly string[], value: MergedLegacyVa
       remediation: `Write the settings from that file under ${key} and convert again.`,
     };
   return {
-    message:
-      value.kind === "scalar" && value.value === null
-        ? `${key} has no value, so there is nothing to convert.`
-        : `Lando 3's ${recipeId} recipe did nothing with ${key}, so nothing is lost.`,
+    message: isEmpty(value)
+      ? `${key} has no value, so there is nothing to convert.`
+      : `Lando 3's ${recipeId} recipe did nothing with ${key}, so nothing is lost.`,
     remediation: "Remove it, or set what you meant on the service in the converted Landofile.",
   };
 };
 
 const settingsOf = (
   config: MergedLegacyValue,
-  recipeId: string,
-  options: Readonly<Record<string, unknown>>,
+  {
+    recipeId,
+    options,
+    covered,
+  }: {
+    readonly recipeId: string;
+    readonly options: Readonly<Record<string, unknown>>;
+    readonly covered: boolean;
+  },
   diagnostics: ConfigTranslateDiagnostic[],
 ): MergedLegacyValue | undefined => {
   const keys = CONFIG_KEYS[recipeId] ?? {};
@@ -163,8 +170,7 @@ const settingsOf = (
     }
     const known = Object.hasOwn(keys, name) ? keys[name] : undefined;
     const setting = known !== undefined && "path" in known ? known : undefined;
-    const empty = value.kind === "scalar" && value.value === null;
-    const converted = empty ? undefined : setting?.as === undefined ? value : setting.as(value);
+    const converted = isEmpty(value) ? undefined : setting?.as === undefined ? value : setting.as(value);
     if (setting === undefined || converted === undefined) {
       const lost = known === undefined || "path" in known ? unused(recipeId, path, value) : known;
       for (const occurrence of locationsOf(value))
@@ -174,8 +180,17 @@ const settingsOf = (
     settings = mergeValue(settings, nested(setting.path, converted));
   };
   if (config.kind === "mapping")
-    for (const [key, value] of config.entries)
+    for (const [key, value] of config.entries) {
       if (configOption(recipeId, key, options) === undefined) visit(value, [key]);
+      // A covered file converts no recipe, so with no option to hold it this is a setting on the service.
+      else if (
+        covered &&
+        key === "composer_version" &&
+        !isEmpty(value) &&
+        !Object.hasOwn(options, "composer")
+      )
+        settings = mergeValue(settings, nested(["services", "appserver", "composer_version"], value));
+    }
   return settings;
 };
 
@@ -237,8 +252,8 @@ const withoutEmptySections = (
           [...authored.entries].flatMap(([key, value]) => {
             const under = settings.entries.get(key);
             const section = [...path, key];
-            const empty = value.kind === "scalar" && value.value === null;
-            if (empty && under?.kind === "mapping" && RECIPE_SECTIONS.has(section.join("."))) return [];
+            if (isEmpty(value) && under?.kind === "mapping" && RECIPE_SECTIONS.has(section.join(".")))
+              return [];
             const kept = withoutEmptySections(value, under, section);
             return kept === undefined ? [] : [[key, kept] as const];
           }),
@@ -248,7 +263,10 @@ const withoutEmptySections = (
 /** Each view with its recipe's `config` settings merged under the sections the author wrote. */
 export const withConfigSettings = (
   folded: readonly LegacyPrefixView[],
-  establishedId: string | undefined,
+  {
+    establishedId,
+    covered,
+  }: { readonly establishedId: string | undefined; readonly covered: ReadonlySet<LandofileLayer> },
   recipeOptions: Lando3TranslatorPorts["recipeOptions"],
 ): {
   readonly views: readonly LegacyPrefixView[];
@@ -262,7 +280,9 @@ export const withConfigSettings = (
   const options = recipeOptions.get(recipeId)?.optionTypes ?? {};
   const views = folded.map((view) => {
     const settings =
-      view.config === undefined ? undefined : settingsOf(view.config, recipeId, options, diagnostics);
+      view.config === undefined
+        ? undefined
+        : settingsOf(view.config, { recipeId, options, covered: covered.has(view.targetLayer) }, diagnostics);
     const settled =
       settings === undefined
         ? view

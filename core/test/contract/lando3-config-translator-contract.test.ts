@@ -1656,9 +1656,9 @@ test("a service another file defines keeps its own API 4 defaults", async () => 
 });
 
 /** Converts only a file that loads before the Lando 4 file naming its recipe. */
-const convertUnderlay = async (config: string) => {
+const convertUnderlay = async (config: string, recipe = "drupal11") => {
   const translator = await loadBundledTranslator();
-  const fragment = (await convertRecipe("drupal11")).outputs[0]?.fragment;
+  const fragment = (await convertRecipe(recipe)).outputs[0]?.fragment;
   return Effect.runPromise(
     translator.translate(
       Schema.decodeUnknownSync(ConfigTranslateInput)({
@@ -1711,6 +1711,21 @@ test("a lower file reports a Composer version Lando 4 can't run", async () => {
   expect(await kinds("1")).toEqual([["unsupported", ["config", "composer_version"]]]);
   expect(await kinds("2.0.7")).toEqual([["needs-review", ["config", "composer_version"]]]);
 });
+
+test.each([
+  ["2.7.7", { version: "2.7.7" }],
+  ["false", false],
+] as const)(
+  "a lower file keeps composer_version: %s for a recipe without that option",
+  async (version, composer) => {
+    const { diagnostics, outputs } = await convertUnderlay(
+      `config: {composer_version: ${version}}\n`,
+      "lemp",
+    );
+    expect(outputs[0]?.fragment).toEqual({ services: { appserver: { composer } } });
+    expect(diagnostics.filter(({ kind }) => kind !== "rewritten")).toEqual([]);
+  },
+);
 
 test.each([
   ["lemp", "database: 'mysql:8.0'", "services: {appserver: , database: }"],

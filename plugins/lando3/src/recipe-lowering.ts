@@ -33,6 +33,8 @@ export interface LoweredRecipes {
   readonly prefixes: ReadonlyArray<LoweredPrefix>;
   readonly diagnostics: ReadonlyArray<ConfigTranslateDiagnostic>;
   readonly decomposeCalls: number;
+  /** Layers that load before the established file naming the recipe, so they can't set its options. */
+  readonly covered: ReadonlySet<LandofileLayer>;
 }
 /** A layer already validated as v4, not a legacy source. */
 export interface EstablishedLayer {
@@ -139,6 +141,7 @@ export const lowerRecipeViews = Effect.fnUntraced(function* (
 ): Effect.fn.Return<LoweredRecipes, ConfigTranslateError, never> {
   const prefixes: LoweredPrefix[] = [];
   const diagnostics: ConfigTranslateDiagnostic[] = [];
+  const covered = new Set<LandofileLayer>();
   const generation = recipeGeneration(ports);
   // Files below the one that names the recipe can't set its options. A converted file above it does.
   const top = established.at(-1);
@@ -169,6 +172,7 @@ export const lowerRecipeViews = Effect.fnUntraced(function* (
       occurrencesAt(view.recipe, []).at(-1) ?? occurrencesAt(view.config, []).at(-1) ?? serviceComposer;
     if (occurrence === undefined) continue;
     if (covering !== undefined && current === undefined) {
+      covered.add(view.targetLayer);
       diagnostics.push(...(yield* uncarriedOptions(ports, view, covering, occurrence)));
       continue;
     }
@@ -320,5 +324,5 @@ export const lowerRecipeViews = Effect.fnUntraced(function* (
     });
     diagnostics.push(generatedRecipe({ recipeId, occurrence }));
   }
-  return { prefixes, diagnostics, decomposeCalls: generation.decomposeCalls };
+  return { prefixes, diagnostics, decomposeCalls: generation.decomposeCalls, covered };
 });
