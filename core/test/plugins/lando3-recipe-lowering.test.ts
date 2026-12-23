@@ -1,6 +1,11 @@
 import { describe, expect, test } from "bun:test";
-import { mergeLandofiles } from "@lando/sdk/landofile";
-import { ConfigTranslateInput, LandofileAuthoringFragment } from "@lando/sdk/schema";
+import { join, resolve } from "node:path";
+import { loadAuthoredDocuments } from "@lando/landofile/root-compile";
+import {
+  ConfigTranslateInput,
+  LandofileAuthoringFragment,
+  LandofileAuthoringFragmentNative,
+} from "@lando/sdk/schema";
 import { Effect, Schema } from "effect";
 
 import { BUNDLED_PLUGIN_MODULES } from "../../src/plugins/generated/bundled.ts";
@@ -17,15 +22,8 @@ const document = (path: string, text: string) => ({
   bytes: Buffer.from(text, "utf8").toString("base64"),
 });
 
-const asRecord = (value: unknown): Record<string, unknown> => {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) {
-    throw new Error(`Expected an authoring mapping, received ${JSON.stringify(value)}.`);
-  }
-  return Object.fromEntries(Object.entries(value));
-};
-
 describe("bundled lando3 recipe lowering", () => {
-  test("regenerates a structural wordpress option through the real decomposer", async () => {
+  test("resolves the live WordPress cache option across converted layers", async () => {
     const module = BUNDLED_PLUGIN_MODULES.find((entry) => entry.name === "@lando/lando3");
     const translator = await module?.configTranslators?.get("lando3")?.();
     if (translator === undefined) throw new Error("bundled lando3 translator did not load");
@@ -42,25 +40,41 @@ describe("bundled lando3 recipe lowering", () => {
       writableLayerIds: ["base", "dist", "upstream", "canonical", "local", "user"],
     });
     const result = await Effect.runPromise(translator.translate(input));
-    const merged = mergeLandofiles(
-      result.outputs.map(({ fragment }) =>
-        asRecord(
-          Schema.decodeUnknownSync(LandofileAuthoringFragment)(fragment, { onExcessProperty: "error" }),
-        ),
-      ),
-    );
-    const services = asRecord(merged.services);
-    expect(services).not.toHaveProperty("cache");
-    expect(asRecord(services.appserver).depends_on).toEqual(["database"]);
-    expect(asRecord(services.database).type).toBe("mariadb");
-    expect(asRecord(merged.recipe).options).toMatchObject({ redis: false, php: "8.4" });
-    expect(result.outputs.find(({ targetLayer }) => targetLayer === "dist")?.fragment).toHaveProperty(
-      "services.cache",
-    );
-    expect(result.outputs.find(({ targetLayer }) => targetLayer === "local")?.fragment).toHaveProperty(
-      "services.cache._tag",
-      "LandofileReset",
-    );
+    const appRoot = resolve("wordpress");
+    const file = join(appRoot, ".lando.yml");
+    const load = async (layers: readonly ("dist" | "local")[]) =>
+      (
+        await Effect.runPromise(
+          loadAuthoredDocuments(
+            layers.map((layer) => {
+              const output = result.outputs.find(({ targetLayer }) => targetLayer === layer);
+              if (output === undefined) throw new Error(`Missing converted ${layer} layer`);
+              return {
+                file: join(appRoot, `.lando.${layer}.yml`),
+                value: Schema.encodeSync(LandofileAuthoringFragmentNative)(
+                  Schema.decodeUnknownSync(LandofileAuthoringFragment)(output.fragment, {
+                    onExcessProperty: "error",
+                  }),
+                ),
+              };
+            }),
+            { appRoot, file },
+          ),
+        )
+      ).document;
+
+    const dist = await load(["dist"]);
+    expect(dist.services?.cache?.type).toBe("redis");
+    expect(dist.services?.appserver?.depends_on).toEqual([{ service: "database" }, { service: "cache" }]);
+
+    const overlaid = await load(["dist", "local"]);
+    expect(overlaid.services).not.toHaveProperty("cache");
+    expect(overlaid.services?.appserver?.depends_on).toEqual([{ service: "database" }]);
+    expect(overlaid.services?.database?.type).toBe("mariadb");
+    expect(overlaid.recipe).toMatchObject({ options: { redis: false, php: "8.4" } });
+    expect(result.outputs.find(({ targetLayer }) => targetLayer === "local")?.fragment).toEqual({
+      recipe: { options: { redis: false } },
+    });
     expect(
       result.diagnostics.some(
         (diagnostic) => diagnostic.kind === "needs-review" && diagnostic.keyPath.includes("cache"),
