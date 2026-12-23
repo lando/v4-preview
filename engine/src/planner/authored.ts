@@ -97,6 +97,12 @@ export { applyAuthoredDependencies } from "../services/authored-dependencies.ts"
 
 const hasDockerfileFrom = (inline: string): boolean => {
   const text = inline.replace(/^\uFEFF/u, "");
+  // Another syntax frontend defines its own grammar, which may not have FROM.
+  const frontend =
+    /^(?:[ \t]*#[ \t]*(?:escape|check)[ \t]*=[^\r\n]*\r?\n)*[ \t]*#[ \t]*syntax[ \t]*=[ \t]*(\S+)/iu.exec(
+      text,
+    )?.[1];
+  if (frontend !== undefined && !/(?:^|\/)docker\/dockerfile(?:[:@]|$)/u.test(frontend)) return true;
   const backtickEscape =
     /^(?:[ \t]*#[ \t]*(?:syntax|check)[ \t]*=[^\r\n]*\r?\n)*[ \t]*#[ \t]*escape[ \t]*=[ \t]*`[ \t]*(?:\r?\n|$)/iu.test(
       text,
@@ -112,11 +118,10 @@ export const validateAuthoredInlineDockerfiles = Effect.fnUntraced(function* (
   services: readonly ResolvedService[],
   file: string,
 ): Effect.fn.Return<void, LandofileValidationError> {
-  for (const { name, service } of services) {
-    const build = service.build;
-    if (build === undefined || !isComposeBuild(build) || build.dockerfileInline === undefined) continue;
+  const missing = services.flatMap(({ name, service: { build } }) => {
+    if (build === undefined || !isComposeBuild(build) || build.dockerfileInline === undefined) return [];
     const inline = build.dockerfileInline;
-    if (hasDockerfileFrom(inline)) continue;
+    if (hasDockerfileFrom(inline)) return [];
     const ref = inline.trim();
     const image = isValidImageReference(ref) ? `image: ${ref}` : undefined;
     const message =
@@ -127,19 +132,26 @@ export const validateAuthoredInlineDockerfiles = Effect.fnUntraced(function* (
       image === undefined
         ? "Add a base image to build.dockerfile_inline, for example FROM alpine:3.22 before the first build step."
         : `Set ${image} on the service. Remove its build block, or keep only artifact, prepare, and app steps.`;
-    return yield* new LandofileValidationError({
-      message,
-      file,
-      remediation,
-      issues: [
-        {
-          ...validationIssue(["services", name, "build", "dockerfile_inline"], message, remediation),
-          rule: "landofile.validation",
-          reason: "build.dockerfile-missing-from",
-        },
-      ],
-    });
-  }
+    return [{ name, message, remediation }];
+  });
+  const [first, ...others] = missing;
+  if (first === undefined) return;
+  return yield* new LandofileValidationError({
+    message:
+      others.length === 0
+        ? first.message
+        : `The inline Dockerfiles of these services have no FROM instruction: ${missing.map(({ name }) => name).join(", ")}.`,
+    file,
+    remediation:
+      others.length === 0
+        ? first.remediation
+        : "Fix each listed service: name a base image with FROM, or use image.",
+    issues: missing.map(({ name, message, remediation }) => ({
+      ...validationIssue(["services", name, "build", "dockerfile_inline"], message, remediation),
+      rule: "landofile.validation",
+      reason: "build.dockerfile-missing-from",
+    })),
+  });
 });
 
 export const planServiceDrafts = Effect.fn("AppPlanner.planServices")(function* (input: {

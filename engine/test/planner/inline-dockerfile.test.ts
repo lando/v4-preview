@@ -61,3 +61,40 @@ test.each([
 test("lint leaves an ambiguous heredoc FROM to the Dockerfile builder", async () => {
   expect((await lint("RUN <<EOF\nFROM alpine:3.22\nEOF")).violations).toEqual([]);
 });
+
+test.each([
+  "# syntax=ghcr.io/acme/buildpack:1\nbuild: app",
+  "# check=skip=all\n# syntax = acme/docker-dockerfile\nbuild: app",
+])("lint leaves another syntax frontend's grammar to that frontend: %j", async (inline) => {
+  expect((await lint(inline)).violations).toEqual([]);
+});
+
+test.each([
+  "docker/dockerfile:1",
+  "docker/dockerfile",
+  "docker.io/docker/dockerfile:1.7-labs",
+  "mirror.example:5000/hub/docker/dockerfile@sha256:abc",
+])("lint still requires FROM for the %s frontend", async (frontend) => {
+  expect((await lint(`# syntax=${frontend}\nRUN true`)).violations).toEqual([
+    expect.objectContaining({ path, reason: "build.dockerfile-missing-from" }),
+  ]);
+});
+
+test("lint lists every inline Dockerfile without FROM", async () => {
+  const cwd = await mkdtemp(join(tmpdir(), "lando-inline-dockerfile-"));
+  try {
+    const service = (name: string, text: string) =>
+      `  ${name}:\n    type: compose\n    build:\n      dockerfile_inline: "${text}"\n`;
+    await writeFile(
+      join(cwd, ".lando.yml"),
+      `name: inline-dockerfile\nservices:\n${service("web", "RUN true")}${service("ok", "FROM alpine:3.22")}${service("worker", "alpine:3.22")}`,
+    );
+    const result = await Effect.runPromise(appConfigLint({ cwd }).pipe(Effect.provide(Registry.layer)));
+    expect(result.violations.map(({ path, suggestion }) => [path, suggestion])).toEqual([
+      [["services", "web", "build", "dockerfile_inline"], expect.stringContaining("FROM alpine:3.22")],
+      [["services", "worker", "build", "dockerfile_inline"], expect.stringContaining("image: alpine:3.22")],
+    ]);
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+  }
+});
