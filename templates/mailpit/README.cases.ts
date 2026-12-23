@@ -76,6 +76,19 @@ export const cases: readonly GuideCase[] = [
       }),
   },
   {
+    id: "inbox-without-mail",
+    reason:
+      "A project's own inbox that takes no mail doesn't stop the new one from taking it, whatever its key order",
+    tags: ["template", "mailpit"],
+    layer: "scenario",
+    run: (context) =>
+      Effect.gen(function* () {
+        const { run } = yield* appWith(context, "  audit:\n    mailFrom: false\n    type: mailpit\n");
+        yield* run(0, "create", "mailpit", "--add");
+        expect((yield* run(0, "app:config")).landofile.services.mailpit).toEqual({ type: "mailpit" });
+      }),
+  },
+  {
     id: "two-instances",
     reason: "PHP mail keeps going to the first inbox after a second one is added, and repeats change nothing",
     tags: ["template", "mailpit"],

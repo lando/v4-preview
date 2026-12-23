@@ -3727,7 +3727,7 @@ lando:
         });
         const described = yield* run(0, "templates:describe", "drupal-module");
         expect(described).toContain("lando create drupal-module --add");
-        expect(described).toMatch(/^Adds to: .*modules\/custom\/<name>$/mu);
+        expect(described).toMatch(/^Adds to: a folder chosen when you run it/mu);
         expect(yield* run(0, "templates:describe", "redis")).toMatch(/^Use: add to a project/mu);
       }),
   },
@@ -3766,6 +3766,28 @@ lando:
         expect(yield* paths(["--name", "news"], nested)).toEqual(["lib/site/news/module.txt"]);
         expect(yield* paths(["here", "--name", "news"], nested)).toEqual(["deep/here/module.txt"]);
         expect(yield* paths(["."])).toEqual(["module.txt"]);
+        // `.` is the project root, and a repeat run doesn't read what the first one added.
+        yield* setManifest(
+          `target: either
+addTo: '{{ default(project.landofile.services.module.type, ".") }}/lib'
+lando:
+  fragment:
+    services:
+      module:
+        type: node
+`,
+        );
+        expect(yield* paths([])).toEqual(["lib/module/module.txt", ".lando/module.yml", ".lando.yml"]);
+        expect(yield* paths([])).toEqual([]);
+        // A project the expression can't read gets a way out instead of a template error.
+        yield* Effect.promise(() => symlink("deep", join(project, "linked")));
+        yield* setManifest('target: either\naddTo: \'{{ fs.isDir("linked") ? "a" : "b" }}\'\n');
+        const linked = yield* runJson(1, ["create", template, "--add", "--name", "news"], project);
+        expect(linked.error).toMatchObject({
+          _tag: "TemplateTargetError",
+          remediation: expect.stringContaining(`lando create ${template} <folder> --add`),
+        });
+
         // A new project ignores it.
         const created = yield* runJson(0, ["create", template, "fresh"], context.testDir);
         expect(created.result.files).toMatchObject([{ path: "module.txt" }]);

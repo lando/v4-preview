@@ -72,7 +72,8 @@ const answerText = (value: PromptAnswer): string => (Array.isArray(value) ? valu
 const questionInput = (question: TemplateDescription["questions"][number]) =>
   question.flag ? `--${question.flag}` : `--answer ${question.address}=…`;
 
-const addToText = (addTo: string) => `${addTo}/<name>`;
+const addToText = (addTo: string) =>
+  addTo.includes("{{") ? "a folder chosen when you run it (preview it with --dry-run)" : `${addTo}/<name>`;
 
 /** An expression default depends on the run; `--format=json` carries its source. */
 const defaultText = (value: PromptAnswer) =>

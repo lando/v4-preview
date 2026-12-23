@@ -85,8 +85,14 @@ const warnIndexUnavailable = (error: Effect.Error<ReturnType<typeof loadReviewed
     },
   ]);
 
-/** Bundled templates, then reviewed ones. Every `id` works in `lando create`. */
-const templateCatalog = Effect.fnUntraced(function* (indexUrl: string | undefined, addMode = false) {
+/**
+ * Bundled templates, then reviewed ones. Every `id` works in `lando create`. `leaveOut` drops the bundled
+ * templates that can only be used the other way.
+ */
+const templateCatalog = Effect.fnUntraced(function* (
+  indexUrl: string | undefined,
+  leaveOut?: Exclude<TemplateTarget, "either">,
+) {
   const { listBundledTemplates } = yield* Effect.promise(() => import("@lando/scaffold/bundled-templates"));
   // A user who names an index asked for that index, so its failure is the command's failure.
   const requested = indexUrl !== undefined;
@@ -104,9 +110,7 @@ const templateCatalog = Effect.fnUntraced(function* (indexUrl: string | undefine
         : warnIndexUnavailable(error, "bundled templates only").pipe(Effect.as([])),
     ),
   );
-  const bundled = addMode
-    ? listBundledTemplates().filter(({ target }) => target === "existing" || target === "either")
-    : listBundledTemplates();
+  const bundled = listBundledTemplates().filter(({ target }) => target !== leaveOut);
   return [...bundled, ...reviewed.map(({ name, summary }) => ({ id: `index:${name}`, title: summary }))];
 });
 
@@ -222,7 +226,7 @@ const missingTemplate = () =>
 const pickTemplate = Effect.fnUntraced(function* (indexUrl: string | undefined, addMode: boolean) {
   const interaction = yield* InteractionService;
   if (!(yield* interaction.isInteractive)) return yield* missingTemplate();
-  const templates = yield* templateCatalog(indexUrl, addMode);
+  const templates = yield* templateCatalog(indexUrl, addMode ? "new" : "existing");
   return yield* interaction.select({
     name: "template",
     message: "Pick a template",

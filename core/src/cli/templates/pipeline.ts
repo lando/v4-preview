@@ -7,7 +7,6 @@ import {
   evaluate,
   incompatibleLandoVersion,
   invalidManifest,
-  manifestAt,
 } from "@lando/scaffold/template";
 import { mapFailures } from "@lando/sdk/command-result";
 import { sha256Hex } from "@lando/sdk/digest";
@@ -320,16 +319,27 @@ const occupiedPolicy = (intent: PublicationIntent, dryRun: boolean): OccupiedDes
   }
 };
 
-/** The folder `addTo` names for this run, checked like any other output path. */
+/** The folder `addTo` names for this run, checked like any other output path. `.` is the project root. */
 const addToFolder = Effect.fnUntraced(function* (
   addTo: string,
   name: string,
   projectRoot: string,
   scopes: Pick<TemplateScopes, "project" | "projectHelpers">,
+  ref: string,
 ) {
-  const parent = yield* evaluate(addTo, scopes).pipe(mapFailures((error) => manifestAt("addTo", error)));
+  const parent = yield* evaluate(addTo, scopes).pipe(
+    mapFailures(
+      ({ issues }) =>
+        new TemplateTargetError({
+          message: ["This template could not choose a folder in this project.", issues[0]?.message]
+            .filter((part) => part !== undefined)
+            .join(" "),
+          remediation: `Name the folder yourself: \`lando create ${ref} <folder> --add\`.`,
+        }),
+    ),
+  );
   if (typeof parent !== "string") return yield* invalidManifest("addTo must produce a path.");
-  const path = `${parent}/${name}`;
+  const path = [...parent.split("/").filter((segment) => segment !== "."), name].join("/");
   yield* checkOutputPath(projectRoot, path);
   return join(projectRoot, path);
 });
@@ -403,10 +413,17 @@ export const plan = Effect.fn("Template.plan")(function* (acquired: Acquired, in
     addProject = yield* resolveAddProjectRoot({ cwd, policy: capabilities.destination, dryRun });
     projectTarget = addProject.projectTarget;
     project = yield* projectScopes(projectTarget);
+    const name = input.name ?? id;
     const suggested =
       source.addTo === undefined || input.destination !== undefined
         ? undefined
-        : yield* addToFolder(source.addTo, input.name ?? id, projectTarget.root, project());
+        : yield* addToFolder(
+            source.addTo,
+            name,
+            projectTarget.root,
+            project(name),
+            templateRef(acquired.location),
+          );
     const canAsk =
       input.interaction.mode !== "non-interactive" &&
       !input.interaction.yes &&

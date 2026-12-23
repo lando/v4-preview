@@ -3,7 +3,8 @@ title: Drupal module
 description: Create a Drupal module with a single .info.yml file.
 version: 0.1.0
 target: either
-addTo: '{{ fs.isDir("docroot") ? "docroot" : "web" }}/modules/custom'
+# Before the first start the web root exists only as a recipe option.
+addTo: '{{ fs.isFile("core/lib/Drupal.php") ? "." : fs.isDir("docroot") ? "docroot" : landofileReadable() ? default(project.landofile.recipe.options.webroot, "web") : "web" }}/modules/custom'
 questions:
   - name: project
     type: text

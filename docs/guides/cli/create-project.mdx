@@ -446,7 +446,7 @@ addTo: web/modules/custom
 
 `lando create <template> --add --name site_news` then writes to `web/modules/custom/site_news` in the project, whichever folder you run it from. The last part is `--name`, or the template's `id` without it. In a terminal, a run with neither a destination nor `--name` asks for the folder and offers that one. A destination on the command line always wins, and `.` still means the current directory.
 
-`addTo` is a path inside the project, without `..`. It may be an expression that reads the project, such as `'{{ fs.isDir("docroot") ? "docroot" : "web" }}/modules/custom'`, but not one that reads answers. A template with `target: new` can't set it, and neither can a Git or index template.
+`addTo` is a path inside the project, without `..`; `.` is the project root. It may be an expression that reads the project, such as `'{{ fs.isDir("docroot") ? "docroot" : "web" }}/modules/custom'`, but not one that reads answers. If the expression can't read something in a project, Lando asks the user to name the folder. A template with `target: new` can't set it, and neither can a Git or index template.
 
 ### Add a service to a project
 

@@ -7,8 +7,9 @@ target: existing
 values:
   services: '{{ landofileReadable() ? keys(default(project.landofile.services, {})) : [] }}'
   # Every inbox takes mail from every PHP service unless it says otherwise, so only the first one does.
-  # The replace leaves out the later ones.
-  first: '{{ !landofileReadable() || !contains(replace(json(default(project.landofile.services, {})), "\"type\":\"mailpit\",\"mailFrom\":false", ""), "\"type\":\"mailpit") }}'
+  # One already does when more services are inboxes than set `mailFrom: false`.
+  declared: '{{ landofileReadable() ? json(default(project.landofile.services, {})) : "{}" }}'
+  first: '{{ length(split(values.declared, "\"type\":\"mailpit")) <= length(split(values.declared, "\"mailFrom\":false")) }}'
 checks:
   - assert: '{{ !contains(values.services, instance) }}'
     message: This project already has a service with the name the new inbox would get.
