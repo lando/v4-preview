@@ -98,7 +98,7 @@ export const writeRecipeMigration = Effect.fnUntraced(function* ({
   expectedBefore,
   privateFileAccess,
 }: WriteRecipeMigrationRequest) {
-  const content = yield* Effect.fromResult(emitLandofileYamlEither(document)).pipe(
+  const content = yield* Effect.fromResult(emitLandofileYamlEither(document, { compactLists: true })).pipe(
     mapFailures(
       () =>
         new AppConfigMigrateError({

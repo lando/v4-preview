@@ -111,9 +111,9 @@ A `--to` target without an encoder fails with `Invalid --to target "<id>": an en
 lando app:config:translate --from lando3
 ```
 
-Scalar `command` and `entrypoint` values in Lando 3 Compose fields become argument lists, not shell scripts. This applies to nested `services` fields on `type: compose` and `type: lando`, and to Compose `overrides` on typed services. For example, `command: --port 8080` becomes `["--port", "8080"]`, so both arguments reach the image's entrypoint.
+Scalar `command` and `entrypoint` values in Lando 3 Compose fields become argument lists, not shell scripts. This applies to nested `services` fields on `type: compose` and `type: lando`, and to Compose `overrides` on typed services. For example, `command: --port 8080` becomes `command: [--port, "8080"]`, so both arguments reach the image's entrypoint.
 
-Quotes keep an argument together: `sh -c "echo a b"` becomes `["sh", "-c", "echo a b"]`. Existing argument lists stay unchanged. A `~` diagnostic explains each scalar rewrite. Unmatched quotes or other unrepresentable syntax produce an `unsupported` diagnostic instead of guessing how to run the service. Fix the source or supply an explicit argument list before writing.
+Quotes keep an argument together: `sh -c "echo a b"` becomes the three arguments `sh`, `-c`, and `echo a b`. Existing argument lists keep their values and order. A `~` diagnostic explains each scalar rewrite. Unmatched quotes or other unrepresentable syntax produce an `unsupported` diagnostic instead of guessing how to run the service. Fix the source or supply an explicit argument list before writing.
 
 Compose stops reading a scalar at an unquoted `;`, `&`, `|`, `<`, or `>`, so `echo a && echo b` only ever ran `echo a`. Translation keeps that argument list and adds a `?` diagnostic. If you wanted the whole script, write `["sh", "-c", "echo a && echo b"]` instead.
 
@@ -124,7 +124,7 @@ API-4 `type: l337` services in a Lando 3 file also pass these fields to Compose,
     <Step name="preview-compose-arguments">
       <UseFixture name="lando3-compose-arguments" />
       <Run command="lando app:config:translate --from lando3" />
-      <Verify command="lando app:config:translate --from lando3" expect={{ stdout: { regex: "command:\\s*\\n\\s*- --port\\s*\\n\\s*- .8080." } }} />
+      <Verify command="lando app:config:translate --from lando3" expect={{ stdout: { regex: "command: \\[--port, \"8080\"\\]" } }} />
     </Step>
     <Step name="cleanup-compose-arguments">
       <Cleanup />

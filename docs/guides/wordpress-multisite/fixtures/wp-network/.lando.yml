@@ -18,8 +18,7 @@ runtime: 4
 services:
   appserver:
     allowOverride: true
-    depends_on:
-      - database
+    depends_on: [database]
     environment:
       WP_HOME: "{{ service.url }}"
     framework: wordpress
@@ -28,14 +27,12 @@ services:
       - hostname: "{{ app.name }}.{{ proxy.defaultDomain }}"
       - hostname: "*.{{ app.name }}.{{ proxy.defaultDomain }}"
     type: "php:{{ recipe.php }}"
-    uploadDirs:
-      - wp-content/uploads
+    uploadDirs: [wp-content/uploads]
   database:
     type: mariadb
 tooling:
   composer:
-    cmds:
-      - composer
+    cmds: [composer]
     description: "Run Composer inside the appserver service."
     service: appserver
     wrapper: true
@@ -54,8 +51,7 @@ tooling:
         description: "Skip the project's Composer hooks and install scripts."
     service: appserver
   wp:
-    cmds:
-      - wp
+    cmds: [wp]
     description: "Run WP-CLI inside the appserver service."
     service: appserver
     wrapper: true

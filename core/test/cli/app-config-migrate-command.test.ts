@@ -144,10 +144,12 @@ test("writes the final producer and verified backup without a batch journal", as
   );
   // Then
   expect(result.status).toBe("committed");
+  const content = await Bun.file(join(input.cwd, ".lando.yml")).text();
+  expect(content).toContain("    depends_on: [db]\n");
   const written = await Effect.runPromise(
     parseLandofile({
       file: join(input.cwd, ".lando.yml"),
-      content: await Bun.file(join(input.cwd, ".lando.yml")).text(),
+      content,
       cwd: input.cwd,
     }),
   );

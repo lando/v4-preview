@@ -79,6 +79,46 @@ services:
 
 export const cases: readonly GuideCase[] = [
   {
+    id: "edit-generated-scalar-list",
+    reason: "Set, append and unset items in a generated list without changing nearby comments",
+    tags: ["config"],
+    layer: "scenario",
+    run: (context) =>
+      Effect.gen(function* () {
+        const init = yield* context.runCli("lando init . --recipe=drupal --name=edit-list --yes");
+        expect(init.exitCode, init.stderr || init.stdout).toBe(0);
+        const file = Bun.file(join(context.testDir, ".lando.yml"));
+        const generated = yield* Effect.promise(() => file.text());
+        const command = '    cmd: [":drupal-local", drush]';
+        const commented = `    # Use the project command\n${command} # Keep this note`;
+        const edit = "tooling.drush.cmd";
+        expect(generated).toContain(`  drush:\n${command}\n`);
+
+        for (const value of [
+          commented,
+          '    # Use the project command\n    cmd: # Keep this note\n      - ":drupal-local"\n      - drush',
+        ]) {
+          yield* Effect.promise(() =>
+            Bun.write(file, generated.replace(`  drush:\n${command}`, `  drush:\n${value}`)),
+          );
+          for (const [args, expected] of [
+            [`set '${edit}[1]' dr`, [":drupal-local", "dr"]],
+            [`set '${edit}[+]' status`, [":drupal-local", "dr", "status"]],
+            [`unset '${edit}[0]'`, ["dr", "status"]],
+          ] as const) {
+            const write = yield* context.runCli(`lando app:config ${args} --format=json`);
+            expect(write.exitCode, write.stderr || write.stdout).toBe(0);
+            const read = yield* context.runCli(`lando app:config get '${edit}' --jq '.result.value'`);
+            expect(read.exitCode, read.stderr || read.stdout).toBe(0);
+            expect(JSON.parse(read.stdout)).toEqual(expected);
+            const after = yield* Effect.promise(() => file.text());
+            expect(after).toContain("  drush:\n    # Use the project command\n");
+            expect(after).toMatch(/^ {4}cmd:.* # Keep this note$/m);
+          }
+        }
+      }),
+  },
+  {
     id: "set-octal-mode-comment",
     reason: "A trailing YAML comment does not change the permission bits written by config set.",
     tags: ["landofile"],

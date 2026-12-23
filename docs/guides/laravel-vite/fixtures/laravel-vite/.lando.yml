@@ -22,9 +22,7 @@ services:
   appserver:
     allowOverride: true
     composer: "{{ recipe.composer }}"
-    depends_on:
-      - cache
-      - database
+    depends_on: [cache, database]
     dotenv:
       seed: .env.example
       values:
@@ -40,8 +38,7 @@ services:
     routes:
       - hostname: "{{ app.name }}.{{ proxy.defaultDomain }}"
     type: "php:{{ recipe.php }}"
-    uploadDirs:
-      - storage
+    uploadDirs: [storage]
     webroot: "{{ recipe.webroot }}"
   cache:
     type: redis
@@ -59,15 +56,12 @@ services:
     type: node:22
 tooling:
   artisan:
-    cmd:
-      - :php-local
-      - artisan
+    cmd: [":php-local", artisan]
     description: "Run a Laravel Artisan command inside the appserver service."
     service: appserver
     wrapper: true
   composer:
-    cmds:
-      - composer
+    cmds: [composer]
     description: "Run Composer inside the appserver service."
     service: appserver
     wrapper: true

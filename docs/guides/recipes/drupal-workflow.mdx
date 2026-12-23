@@ -73,7 +73,7 @@ To scaffold Drupal 12 instead of Drupal 11, pass `--answer=drupal=12 --answer=ph
 
 Drush 13 doesn't install on Drupal 12, and Drush 15 has no `site:install`, so the scaffold installs `14.x-dev` (`drush/drush:^14@dev`). Its dependencies also need dev stability. The scaffold sets Composer's `minimum-stability` to `dev` and defaults `prefer-stable` to `true` so Composer still prefers stable releases.
 
-Nginx answers add an `edge` service in front of `appserver` (`via: fpm`). Both webserver choices set `uploadDirs: [sites/*/files]` on the service serving PHP to keep code out of Drupal's uploads. For `mysql:8.0`, use `lando mysql` instead of `lando mariadb`. For PostgreSQL, use `lando psql` instead of `lando mariadb`.
+Nginx answers add an `edge` service in front of `appserver` (`via: fpm`). Both webserver choices set `uploadDirs: ["sites/*/files"]` on the service serving PHP to keep code out of Drupal's uploads. For `mysql:8.0`, use `lando mysql` instead of `lando mariadb`. For PostgreSQL, use `lando psql` instead of `lando mariadb`.
 
 ## Connect Drupal to the database
 
@@ -325,6 +325,11 @@ lando exec appserver -- php -v
       <Variable name="appName" value="drupal-demo" display="drupal-demo" />
       <Run command="lando init --recipe drupal --name={{appName}} --yes" />
     </Step>
+    <Hidden reason="Init writes short dependency lists in flow style">
+      <Step name="check-generated-list-style">
+        <Verify file="drupal-demo/.lando.yml" expect={{ regex: "    depends_on: \\[database\\]" }} />
+      </Step>
+    </Hidden>
     <Step name="confirm-defaults">
       <Run command="lando app:config --format=json" />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"appserver\":\\s*\\{[^}]*\"type\":\\s*\"php:8\\.4\"" } }} />
