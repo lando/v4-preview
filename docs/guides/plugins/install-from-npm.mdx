@@ -44,7 +44,8 @@ malformed, or uses an algorithm Lando doesn't support, it checks the older
 sha1 `shasum` instead. A package the registry publishes neither usable value
 for fails the `verify` step; so does a tarball that doesn't match. The verified package is
 kept in the shared source store under your user cache root and copied from
-there into the install.
+there into the install. A package that contains a symbolic link fails the
+`extract` step, and the error names the link.
 
 Packages land at `<userDataRoot>/plugins/<name>/<version>/`. A directory that already exists is left in place.
 
