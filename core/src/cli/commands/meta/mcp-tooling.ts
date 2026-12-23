@@ -1,4 +1,5 @@
 import { runTooling } from "@lando/engine/operations/tooling";
+import { takeNamedConsent } from "@lando/landofile/tooling-input";
 import { toolingInputRedactionTokens } from "@lando/landofile/tooling-input-redaction";
 import type { McpRunInput } from "@lando/mcp/dispatch";
 import type { McpCommandSpec } from "@lando/mcp/registry";
@@ -9,10 +10,17 @@ import { createRedactor } from "@lando/sdk/secrets";
 import type { RegisteredCommand } from "@lando/sdk/services";
 import { Effect, Option, Predicate, Schema } from "effect";
 import { toolingRunHelp } from "../../cli-help";
+import { requireConfirmation } from "../../require-confirmation";
 
-const invocationFromMaps = (declaration: ToolingInputDeclaration, input: unknown): ToolingInvocationInput => {
+const namedFlags = (input: unknown): Readonly<Record<string, unknown>> =>
+  Predicate.isObject(input) && Predicate.isObject(input.flags) ? input.flags : {};
+
+const invocationFromMaps = (
+  declaration: ToolingInputDeclaration,
+  input: unknown,
+  flags = namedFlags(input),
+): ToolingInvocationInput => {
   const maps = Predicate.isObject(input) ? input : {};
-  const flags = Predicate.isObject(maps.flags) ? maps.flags : {};
   const args = Predicate.isObject(maps.args) ? maps.args : {};
   if (declaration.flags.length + declaration.args.length > 0) return { _tag: "NamedMaps", flags, args };
   const tail = Object.hasOwn(args, "args") ? args.args : undefined;
@@ -43,13 +51,20 @@ export const toolingSpecFromRegistered = (
           ),
         }),
     toolingInput: declaration,
+    ...(command.destructive === true ? { destructive: "always" as const } : {}),
     resultSchema: ToolingResult,
     completion: (result) =>
       commandCompletionFromExitCode(Schema.decodeUnknownSync(ToolingResult)(result).exitCode),
     inputRedactionTokens: (input) =>
       toolingInputRedactionTokens([declaration], invocationFromMaps(declaration, input)),
     run: Effect.fnUntraced(function* (input: McpRunInput) {
-      const invocation = invocationFromMaps(declaration, input);
+      const { yes, flags } = yield* Effect.fromResult(
+        takeNamedConsent(
+          { name: command.id.replace(/^app:/u, ""), destructive: command.destructive === true },
+          namedFlags(input),
+        ),
+      );
+      const invocation = invocationFromMaps(declaration, input, flags);
       const redaction = yield* Effect.serviceOption(RedactionService);
       if (Option.isSome(redaction))
         yield* redaction.value.registerValues(toolingInputRedactionTokens([declaration], invocation));
@@ -57,6 +72,8 @@ export const toolingSpecFromRegistered = (
         name: command.id,
         input: invocation,
         expectedInputRevision: declaration.revision,
+        // The run rereads the task, so one made destructive after listing still asks.
+        confirm: (request) => requireConfirmation({ ...request, yes }),
       });
     }),
     redactionTokens: (result) =>

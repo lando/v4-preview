@@ -39,10 +39,6 @@ export interface ManagedFileBackend {
     abs: string,
     operation: ManagedFileOperation,
   ) => Effect.Effect<string | null, ManagedFileError>;
-  readonly modeOf: (
-    abs: string,
-    operation: ManagedFileOperation,
-  ) => Effect.Effect<number | undefined, ManagedFileError>;
   readonly writeAtomic: (input: {
     readonly abs: string;
     readonly content: string;

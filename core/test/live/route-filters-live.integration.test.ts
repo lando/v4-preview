@@ -130,6 +130,8 @@ const traefikStartScript = [
     "--api.insecure=true",
     `--entrypoints.web.address=:${TRAEFIK_WEB_PORT}`,
     "--entrypoints.traefik.address=:8080",
+    "--entrypoints.web-published.address=127.0.0.1:8081",
+    "--entrypoints.websecure-published.address=127.0.0.1:8082",
     `--providers.file.directory=${TRAEFIK_DYNAMIC_CONFIG_DIR}`,
     "--providers.file.watch=true",
   ].join(" "),

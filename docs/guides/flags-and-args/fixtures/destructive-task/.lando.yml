@@ -1,0 +1,22 @@
+name: destructive-task
+tooling:
+  wipe:
+    description: Delete the build cache
+    service: ":host"
+    destructive: true
+    cmd: echo wiped
+  clean:
+    description: Remove build output
+    service: ":host"
+    cmd: echo cleaned
+  fresh:
+    description: Start from an empty cache
+    service: ":host"
+    cmd: echo fresh
+events:
+  pre-clean:
+    - task: wipe
+  pre-fresh:
+    - task: wipe
+      flags:
+        yes: true

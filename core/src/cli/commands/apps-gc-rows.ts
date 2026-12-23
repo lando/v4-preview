@@ -16,11 +16,14 @@ export const formatStorageBytes = (bytes: number): string => {
   return `${value.toFixed(1)} ${units[unit]}`;
 };
 
-const runtimeStorageHoldings = (row: AppsGcReport["runtimeStorage"][number]): string => {
-  const parts = [
+export const countedRuntimeStorage = (row: AppsGcReport["runtimeStorage"][number]): ReadonlyArray<string> =>
+  [
     counted(row.items.filter((item) => item.kind === "anonymous-volume").length, "dangling anonymous volume"),
     counted(row.items.filter((item) => item.kind === "untagged-image").length, "untagged image"),
   ].filter((part) => part !== undefined);
+
+const runtimeStorageHoldings = (row: AppsGcReport["runtimeStorage"][number]): string => {
+  const parts = countedRuntimeStorage(row);
   const size =
     row.totalBytes === undefined
       ? row.sizesPartial === true

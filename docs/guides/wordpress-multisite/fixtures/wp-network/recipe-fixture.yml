@@ -5,4 +5,3 @@ overlay:
     appserver:
       routes:
         - hostname: "*.{{ app.name }}.{{ proxy.defaultDomain }}"
-          scheme: both

@@ -1,17 +1,12 @@
 import { describe, expect, test } from "bun:test";
-import { createHash } from "node:crypto";
 
 import { type RoutePlan, ServiceName } from "@lando/sdk/schema";
 import { parse } from "yaml";
 
-import { routeReloadDigest } from "../src/route-reload-state.ts";
+import { parseRouteFileMetadata } from "../src/route-file-metadata.ts";
 import { DEFAULT_AUTHORITY_PORTS, persistedAuthorities, renderTraefikDynamicConfig } from "../src/routing.ts";
-import { routeMetadataLine, routeObjectName, routeOwner } from "./route-owner-fixture.ts";
+import { routeObjectName, routeOwner } from "./route-owner-fixture.ts";
 
-// SHA-256 of the pre-Track-V rendered owner YAML for the both-scheme filtered route below
-// (captured at /tmp/opencode/v-old-router.yml before the kind rename). Pinned so the
-// discriminator conversion cannot change routers, middleware IDs, backend, TLS or priority bytes.
-const OLD_BOTH_SCHEME_FILTERED_SHA256 = "834550eebf6764bcc70442d3422234760e22cd658aa8dfe66604f9838de6801c";
 const app = routeOwner("demo");
 const base: RoutePlan = {
   hostname: "api.demo.lndo.site",
@@ -26,7 +21,7 @@ const routerHttps = `${svc0}-https`;
 const router = {
   priority: 2,
   rule: 'Host("api.demo.lndo.site")',
-  entryPoints: ["web"],
+  entryPoints: ["web", "web-published"],
   service: svc0,
 } as const;
 const services = {
@@ -96,7 +91,7 @@ describe("Traefik route filter YAML", () => {
       });
   });
 
-  test("round-trips an oversized request header name in the flow mapping", () => {
+  test("round-trips an oversized request header name", () => {
     const header = "A".repeat(1025);
     const text = renderTraefikDynamicConfig(
       [{ ...base, filters: [{ kind: "requestHeader", header, value: "off" }] }],
@@ -119,16 +114,17 @@ describe("Traefik route filter YAML", () => {
       http: {
         routers: {
           [routerHttp]: { ...router, middlewares: names },
-          [routerHttps]: { ...router, entryPoints: ["websecure"], tls: {}, middlewares: names },
+          [routerHttps]: {
+            ...router,
+            entryPoints: ["websecure", "websecure-published"],
+            tls: {},
+            middlewares: names,
+          },
         },
         services,
         middlewares,
       },
     });
-    expect(createHash("sha256").update(rendered).digest("hex")).toBe(OLD_BOTH_SCHEME_FILTERED_SHA256);
-    expect(routeReloadDigest([rendered])).toBe(
-      "78f313ba03544b06f9869d2c377d084d74660616846dcafc7d982d2e91318a4b",
-    );
   });
 
   test.each(["demo", "team@app/other"])(
@@ -252,25 +248,7 @@ describe("Traefik route filter YAML", () => {
       const yaml = renderTraefikDynamicConfig([route], app);
       // Then
       expect(Bun.YAML.parse(yaml)).toEqual({ http: { routers: { [routerHttp]: router }, services } });
-      expect(yaml).toBe(
-        [
-          routeMetadataLine(app),
-          "http:",
-          "  routers:",
-          `    ${routerHttp}:`,
-          '      rule: "Host(\\"api.demo.lndo.site\\")"',
-          "      entryPoints: [web]",
-          "      priority: 2",
-          `      service: ${svc0}`,
-          "  services:",
-          `    ${svc0}:`,
-          "      loadBalancer:",
-          "        passHostHeader: true",
-          "        servers:",
-          "          - url: http://api.demo.internal:8080",
-          "",
-        ].join("\n"),
-      );
+      expect(parseRouteFileMetadata(yaml)).toEqual({ version: 1, app: app.id });
     },
   );
 

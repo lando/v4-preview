@@ -7,11 +7,10 @@ import {
   verifyNativeProjectRootPin,
   withProjectApprovalTransaction,
 } from "@lando/engine/project-approval/authorize";
-import { admitProjectEvents } from "@lando/engine/project-approval/events";
 import { admitProjectExposures } from "@lando/engine/project-approval/exposure";
 import { projectGitApprovalLayer } from "@lando/engine/project-approval/git";
+import { admitProjectHostCode } from "@lando/engine/project-approval/host-code";
 import { admitProjectScripts } from "@lando/engine/project-approval/scripts";
-import { admitProjectTooling } from "@lando/engine/project-approval/tooling";
 import { admitProjectTypeScript, revokeProjectHostApproval } from "@lando/engine/project-approval/typescript";
 import { layerDefault as landofileLayer, loadLandofileLayers } from "@lando/engine/services/landofile-live";
 import { presentLandofileLayers } from "@lando/landofile/layers";
@@ -85,13 +84,13 @@ const run = Effect.fn("AppTrustCommand.run")(function* (input: unknown) {
           }),
         ),
       );
-      const tooling = yield* admitProjectTooling(authored);
-      const events = yield* admitProjectEvents(authored);
+      // Before host code: resolving the tasks that service types add reads files a mount can expose.
       const exposures = yield* admitProjectExposures(authored);
+      const hostCode = yield* admitProjectHostCode(authored);
       return {
         appRoot: root,
         action: "approved" as const,
-        files: [...new Set([...files, ...scripts, ...gitFiles, ...tooling, ...events, ...exposures])],
+        files: [...new Set([...files, ...scripts, ...gitFiles, ...hostCode, ...exposures])],
       };
     }),
   ).pipe(Effect.provideService(ProjectApprovalRootPin, pin));

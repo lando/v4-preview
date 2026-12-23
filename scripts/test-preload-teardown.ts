@@ -1,6 +1,9 @@
 import { afterAll } from "bun:test";
-import { readFileSync } from "node:fs";
-import { releaseCreatedTestRoots } from "./test-preload-roots.ts";
+import { mkdtempSync, readFileSync } from "node:fs";
+import { rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { releaseCreatedTestRoots, testFixtureRoot } from "./test-preload-roots.ts";
 
 // Bun 1.4 rewrites process.argv to the current file and leaves --isolate, --rerun-each and
 // --parallel out of execArgv. Only Linux exposes the full invocation, so other hosts keep
@@ -30,6 +33,14 @@ const processCleanups: Array<() => Promise<void>> = [];
 
 export const afterTestProcess = (cleanup: () => Promise<void>): void => {
   processCleanups.push(cleanup);
+};
+
+/** Import-time fixtures may be shared by multiple test files. */
+export const makeProcessTestDir = (prefix: string): string => {
+  const root = testFixtureRoot();
+  const directory = mkdtempSync(join(root ?? tmpdir(), prefix));
+  if (root === undefined) afterTestProcess(() => rm(directory, { recursive: true, force: true }));
+  return directory;
 };
 
 // Only a preload hook runs after every file's teardown, even for a focused selection.

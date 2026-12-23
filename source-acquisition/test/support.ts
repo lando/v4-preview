@@ -11,20 +11,28 @@ const writeAscii = (target: Uint8Array, offset: number, value: string): void => 
   target.set(new TextEncoder().encode(value), offset);
 };
 
-export const makeTar = (
-  members: ReadonlyArray<{ readonly name: string; readonly bytes: Uint8Array; readonly typeflag?: number }>,
-): Uint8Array => {
+interface TarMember {
+  readonly name: string;
+  readonly bytes?: Uint8Array;
+  readonly typeflag?: number;
+  readonly mode?: number;
+  readonly link?: string;
+}
+
+export const makeTar = (members: ReadonlyArray<TarMember>): Uint8Array => {
   const blockSize = 512;
   const chunks: Uint8Array[] = [];
   for (const member of members) {
+    const bytes = member.bytes ?? new Uint8Array();
     const header = new Uint8Array(blockSize);
     header.set(new TextEncoder().encode(member.name).subarray(0, 100), 0);
-    writeAscii(header, 100, "0000644\0");
+    writeAscii(header, 100, `${(member.mode ?? 0o644).toString(8).padStart(7, "0")}\0`);
     writeAscii(header, 108, "0000000\0");
     writeAscii(header, 116, "0000000\0");
-    writeAscii(header, 124, `${member.bytes.length.toString(8).padStart(11, "0")} `);
+    writeAscii(header, 124, `${bytes.length.toString(8).padStart(11, "0")} `);
     writeAscii(header, 136, "00000000000 ");
     header[156] = member.typeflag ?? 0x30;
+    writeAscii(header, 157, member.link ?? "");
     writeAscii(header, 257, "ustar\0");
     header[263] = 0x30;
     header[264] = 0x30;
@@ -33,8 +41,8 @@ export const makeTar = (
     for (const byte of header) checksum += byte;
     writeAscii(header, 148, `${checksum.toString(8).padStart(6, "0")}\0 `);
     chunks.push(header);
-    const padded = new Uint8Array(Math.ceil(member.bytes.length / blockSize) * blockSize);
-    padded.set(member.bytes);
+    const padded = new Uint8Array(Math.ceil(bytes.length / blockSize) * blockSize);
+    padded.set(bytes);
     chunks.push(padded);
   }
   chunks.push(new Uint8Array(blockSize * 2));
@@ -48,9 +56,8 @@ export const makeTar = (
   return out;
 };
 
-export const makeTarGz = (
-  members: ReadonlyArray<{ readonly name: string; readonly bytes: Uint8Array; readonly typeflag?: number }>,
-): Uint8Array => new Uint8Array(gzipSync(Buffer.from(makeTar(members))));
+export const makeTarGz = (members: ReadonlyArray<TarMember>): Uint8Array =>
+  new Uint8Array(gzipSync(Buffer.from(makeTar(members))));
 
 export const packageTarball = (files: Readonly<Record<string, string>>): Uint8Array =>
   makeTarGz(
@@ -200,9 +207,10 @@ export const makeFakeGitTransport = (): FakeGitTransport => {
   return fake;
 };
 
-/** Create a real bare git repo with one commit; returns { bare, commit, work }. */
+/** Create a real bare git repo with one commit; `prepare` edits the work tree before it is committed. */
 export const makeBareGitRepo = async (
   files: Readonly<Record<string, string>> = { "readme.txt": "hi\n" },
+  prepare?: (work: string) => Promise<void>,
 ): Promise<{
   readonly bare: string;
   readonly commit: string;
@@ -245,6 +253,7 @@ export const makeBareGitRepo = async (
   }
   await writeFile(join(work, "sym-target"), "payload\n");
   await symlink("sym-target", join(work, "sym-link"));
+  await prepare?.(work);
   await run(work, ["add", "."]);
   await run(work, ["commit", "-q", "-m", "init"]);
   const commit = await run(work, ["rev-parse", "HEAD"]);

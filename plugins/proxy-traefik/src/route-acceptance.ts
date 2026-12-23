@@ -3,10 +3,11 @@ import { ProxyApplyError } from "@lando/sdk/errors";
 import { runProbe } from "@lando/sdk/probe";
 import type { AppId, AppRouteOwner, RoutePlan } from "@lando/sdk/schema";
 import { Duration, Effect } from "effect";
+import { httpsUpgradeIndexes } from "./https-upgrade.ts";
 import { observeLiveRoutes } from "./live-route-snapshot.ts";
 import { readAcquisitionState } from "./port-acquisition-state.ts";
 import type { TraefikProxyDependencies } from "./proxy-types.ts";
-import { type RouteSnapshot, matchesLiveRoute } from "./route-evidence-match.ts";
+import { type RouteSnapshot, matchesLiveRoute, matchesLiveUpgrade } from "./route-evidence-match.ts";
 import { routeNamespace, routeSchemes } from "./routing.ts";
 import { type ServedTlsProof, proveServedTls } from "./served-tls-proof.ts";
 
@@ -43,6 +44,7 @@ export const acceptsAllRoutes = (
   owner: AppRouteOwner,
   routes: ReadonlyArray<RoutePlan>,
   references: ReadonlyArray<string | undefined> = [],
+  httpsPort?: number,
 ): boolean => {
   const namespace = routeNamespace(owner);
   const expected = routes.flatMap((route, index) =>
@@ -53,9 +55,10 @@ export const acceptsAllRoutes = (
       name: `${namespace}${index}-${scheme}@file`,
     })),
   );
+  const upgrades = httpsUpgradeIndexes(routes);
   const owned = Object.keys(snapshot.routers).filter((name) => name.startsWith(`route-${owner.ownerKey}-`));
   return (
-    owned.length === expected.length &&
+    owned.length === expected.length + upgrades.length &&
     expected.every(({ route, scheme, reference, name }) => {
       const router = snapshot.routers[name];
       return (
@@ -65,6 +68,14 @@ export const acceptsAllRoutes = (
           scheme,
           serversTransport: reference,
         }) === true
+      );
+    }) &&
+    upgrades.every((index) => {
+      const route = routes[index];
+      return (
+        route !== undefined &&
+        httpsPort !== undefined &&
+        matchesLiveUpgrade(snapshot, owner, { route, index, httpsPort })
       );
     })
   );
@@ -97,7 +108,7 @@ export const awaitRouteAcceptance = Effect.fn("TraefikRouter.awaitRouteAcceptanc
       );
       if (
         observed === undefined ||
-        !acceptsAllRoutes(observed.snapshot, owner, routes, input.backendTransports)
+        !acceptsAllRoutes(observed.snapshot, owner, routes, input.backendTransports, acquisition?.httpsPort)
       ) {
         classification = "graph-mismatch";
         return false;

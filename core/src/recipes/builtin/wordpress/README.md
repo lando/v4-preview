@@ -18,6 +18,9 @@ the generated tooling or place the application files in the app yourself.
 - `database`: `mariadb`.
 - `cache`: `redis` (only when prompt `redis` answers `true`).
 
+Open the HTTPS URL from `lando info`. The proxy redirects HTTP requests to
+the same path and query on the published HTTPS port.
+
 ## Generated tooling
 
 - `lando wp …`: WP-CLI inside `appserver`, with root tooling enabled.
@@ -33,4 +36,4 @@ the generated tooling or place the application files in the app yourself.
   not fetch WordPress or run a package install after init. Install WordPress
   with `lando wp core download`, `lando wp-config`, and `lando wp-install` after
   `lando start`, or add the files yourself. For Bedrock, use the `bedrock` recipe.
-- The recipe does not configure WordPress multisite or install WP-CLI plugins for you; to run a subdomain network, follow the [WordPress multisite guide](../../../../../docs/guides/recipes/wordpress-multisite.mdx). Its default route supports HTTP and HTTPS through Lando's proxy; complete local CA trust setup for browser-trusted HTTPS.
+- The recipe does not configure WordPress multisite or install WP-CLI plugins for you. To run a subdomain network, follow the [WordPress multisite guide](../../../../../docs/guides/recipes/wordpress-multisite.mdx).

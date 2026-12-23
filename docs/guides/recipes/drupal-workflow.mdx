@@ -17,7 +17,7 @@ lando start
 
 Init writes `.lando.yml` in `drupal-demo/`. `--yes` keeps Drupal 11, PHP 8.4, Apache, MariaDB 11.4, Composer 2, and webroot `web`.
 
-When the router isn't on ports 80 and 443, `lando info` shows the port it chose, usually `:8080` / `:8443`. [Fallback ports](../subsystems/proxy-traefik.mdx#fallback-ports) explains when that happens.
+When the router serves HTTPS on a port other than 443, `lando info` includes that port in the URL, for example `:8443`. [Fallback ports](../subsystems/proxy-traefik.mdx#fallback-ports) explains when that happens.
 
 ## Verify the first start
 
@@ -67,7 +67,7 @@ lando open --print
 | `database` | `type: mariadb:11.4` |
 | Tooling | `lando drush`, `lando dr`, `lando composer`, `lando phpcs`, `lando phpcbf`, and `lando phpstan` on `appserver`, plus `lando mariadb` from the database service |
 
-Routes use `{{ app.name }}.{{ proxy.defaultDomain }}` on HTTP and HTTPS. Pass `--answer=webserver=nginx`, `--answer=database=mysql:8.0`, or `--answer=database=postgres:16` to change the default stack. To change it after init, set the same option under `recipe.options` in `.lando.yml` and restart; see [Change a Drupal stack after init](./drupal-stack-overrides.mdx).
+Routes use `{{ app.name }}.{{ proxy.defaultDomain }}` on HTTPS. HTTP requests redirect to HTTPS; set `scheme: both` on the route to serve plain HTTP too. Pass `--answer=webserver=nginx`, `--answer=database=mysql:8.0`, or `--answer=database=postgres:16` to change the default stack. To change it after init, set the same option under `recipe.options` in `.lando.yml` and restart; see [Change a Drupal stack after init](./drupal-stack-overrides.mdx).
 
 To scaffold Drupal 12 instead of Drupal 11, pass `--answer=drupal=12 --answer=php=8.5`. Drupal 12 needs PHP 8.5 or newer. If you use PostgreSQL, choose `--answer=database=postgres:18`; the MariaDB and MySQL choices work as they are.
 
@@ -184,7 +184,9 @@ Drupal core marks `dr` as experimental, so its commands and options can still ch
 
 ## Lint PHP
 
-The first start installs Drupal Coder and PHPStan, so `lando phpcs`, `lando phpcbf`, and `lando phpstan` work as soon as start finishes. Write a custom module under `web/modules/custom`, then check and fix it:
+The first start installs Drupal Coder and PHPStan, so `lando phpcs`, `lando phpcbf`, and `lando phpstan` work as soon as start finishes. Write a custom module under `web/modules/custom`, then check and fix it. To start one, `lando create drupal-module web/modules/custom/site_news --add` [writes its info file](../../../templates/drupal-module/README.mdx#add-a-module-to-a-drupal-project).
+
+Run the three tools:
 
 ```sh
 lando phpcs

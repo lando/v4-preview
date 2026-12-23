@@ -87,6 +87,20 @@ test("publishes authoritative enum, defaults, parent requirements, closed groups
   });
 });
 
+test("only a destructive tool advertises its approval flag", () => {
+  const flags = (candidate: McpCommandSpec) =>
+    (deriveToolInputSchema(candidate) as { properties: { flags: { properties: object } } }).properties.flags;
+  expect(flags({ ...spec, destructive: "always" })).toMatchObject({
+    additionalProperties: false,
+    required: ["mode"],
+    properties: {
+      mode: { enum: ["dev", "prod"] },
+      yes: { type: "boolean", description: expect.any(String) },
+    },
+  });
+  expect(flags(spec).properties).not.toHaveProperty("yes");
+});
+
 test("leaves tooling omission, invalid types, and false untouched for target admission", () => {
   // Given
   const supplied = { flags: { loud: false, innocent: ["canary"] }, args: { suffix: "" } };

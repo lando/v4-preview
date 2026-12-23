@@ -32,6 +32,9 @@ export const RegisteredCommand = Schema.Union([
     _tag: Schema.Literal("Ready").annotate({ description: "The command can be invoked." }),
     input: ToolingInputDeclaration.annotate({ description: "Authoritative command inputs." }),
     runs: Schema.optionalKey(ToolingRunSummary).annotate({ description: "Bounded execution summary." }),
+    destructive: Schema.optionalKey(Schema.Literal(true)).annotate({
+      description: "The command can delete or overwrite data, so it asks before every run.",
+    }),
   }),
   Schema.Struct({
     ...identity,

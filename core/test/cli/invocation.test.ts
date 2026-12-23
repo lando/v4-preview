@@ -227,6 +227,52 @@ describe("dispatcher table", () => {
   });
 });
 
+describe("consent for a destructive task", () => {
+  const destructive = (specs: ReadonlyArray<ToolingFlagSpec> = []): OwnerPolicy =>
+    declaredToolingPolicy(toolingDeclaration(specs), { destructive: true });
+  const force = { name: "force", alias: "f", boolean: true } as const;
+  test.each([
+    { argv: ["--yes"], consent: ["--yes"], command: [] },
+    { argv: ["one", "-y", "two"], consent: ["-y"], command: ["one", "two"] },
+    { argv: ["--yes=false", "-y=true"], consent: ["--yes=false", "-y=true"], command: [] },
+    { argv: ["--", "--yes", "-y"], consent: undefined, command: ["--", "--yes", "-y"] },
+    { argv: ["-y", "--", "--yes"], consent: ["-y"], command: ["--", "--yes"] },
+    { argv: ["--yesterday", "-yq", "-qy"], consent: undefined, command: ["--yesterday", "-yq", "-qy"] },
+    { argv: ["-fy"], flags: [force], consent: ["-y"], command: ["-f"] },
+    { argv: ["-yf"], flags: [force], consent: ["-y"], command: ["-f"] },
+    { argv: ["-fyz"], flags: [force], consent: undefined, command: ["-fyz"] },
+    {
+      argv: ["-y", "--yes"],
+      flags: [{ name: "year", alias: "y" }],
+      consent: undefined,
+      command: ["-y", "--yes"],
+    },
+    {
+      argv: ["--name", "--yes"],
+      flags: [{ name: "name" }],
+      consent: undefined,
+      command: ["--name", "--yes"],
+    },
+    {
+      argv: ["--name", "x", "--yes"],
+      flags: [{ name: "name" }],
+      consent: ["--yes"],
+      command: ["--name", "x"],
+    },
+  ])("$argv gives Lando $consent", ({ argv, consent, command, flags = [] }) => {
+    const result = split(["reset", ...argv], destructive(flags));
+    expect(result.consent).toEqual(consent);
+    expect(result.command.argv).toEqual(command);
+  });
+
+  test("any other task keeps every spelling of yes", () => {
+    const argv = ["--yes", "-y", "--yes=true", "-y=false"];
+    const result = split(["seed", ...argv], toolingPolicy());
+    expect(result).not.toHaveProperty("consent");
+    expect(result.command.argv).toEqual(argv);
+  });
+});
+
 describe("splitInvocation", () => {
   test("the first -- ends Lando reading, including as the first token", () => {
     const result = split(["--", "--format=json"]);

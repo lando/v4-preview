@@ -44,8 +44,10 @@ export const serveRouterPorts = Effect.fn("TraefikRouter.servePorts")(function* 
     usesDefaultForwarderPorts(resolveTryLists(dependencies))
       ? { dependencies, host, root: paths.userDataRoot }
       : undefined;
+  const previous =
+    mac === undefined ? undefined : yield* readAcquisitionState(dependencies.fileSystem, paths);
   if (mac !== undefined) {
-    const serving = yield* reuseLoopbackForwarder(dependencies, mac.host, mac.root);
+    const serving = yield* reuseLoopbackForwarder(dependencies, { ...mac, state: previous });
     yield* options.prepareConfig;
     if (serving !== undefined) return serving;
   }
@@ -78,6 +80,7 @@ export const serveRouterPorts = Effect.fn("TraefikRouter.servePorts")(function* 
       forwarderPending = undefined;
       const { decision: fallback, reuseSafe } = yield* configureLoopbackForwarder({
         ...forwarder,
+        previous,
         ...(decision === undefined ? {} : { fallback: decision }),
         ...(engine === undefined ? {} : { engine }),
         ...(approval === undefined ? {} : { approval }),

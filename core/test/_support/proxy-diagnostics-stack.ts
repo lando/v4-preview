@@ -104,6 +104,8 @@ const traefikStartScript = [
   "--log.level=INFO",
   "--entrypoints.web.address=:80",
   "--entrypoints.websecure.address=:443",
+  "--entrypoints.web-published.address=127.0.0.1:8081",
+  "--entrypoints.websecure-published.address=127.0.0.1:8082",
   `--providers.file.directory=${TRAEFIK_DYNAMIC_CONFIG_DIR}`,
   "--providers.file.watch=false",
 ].join(" ");

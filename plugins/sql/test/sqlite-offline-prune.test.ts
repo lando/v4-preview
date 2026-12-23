@@ -222,11 +222,7 @@ describe("offline SQLite manual snapshot pruning", () => {
         ].sort();
         const selectors = source === "fromPath" ? { fromPath: "source-worktree" } : { fromApp: "source-app" };
         const result = await Effect.runPromise(
-          executeSqliteCommand(
-            f.deps,
-            { action: "prune", yes: true, keepLatest: 0, preview, ...selectors },
-            f.target,
-          ),
+          executeSqliteCommand(f.deps, { action: "prune", keepLatest: 0, preview, ...selectors }, f.target),
         );
         expect([...(result.pruneCandidates ?? [])].sort()).toEqual(expected);
         expect(f.removed.map((entry) => entry.id).sort()).toEqual(preview ? [] : expected);
@@ -262,11 +258,10 @@ describe("offline SQLite manual snapshot pruning", () => {
               path: "data/other.sqlite",
             }),
           );
-          return true;
         }),
     };
     const result = await Effect.runPromise(
-      executeSqliteCommand(deps, { action: "prune", yes: false, keepLatest: 0 }, f.target),
+      executeSqliteCommand(deps, { action: "prune", keepLatest: 0 }, f.target),
     );
     expect(confirmations).toBe(1);
     expect(result.pruneCandidates).toEqual(["local"]);
@@ -297,7 +292,7 @@ describe("offline SQLite manual snapshot pruning", () => {
       const result = await Effect.runPromise(
         executeSqliteCommand(
           f.deps,
-          { action: "prune", yes: true, keepLatest: 0, recovery: true, preview, fromPath: f.sourceRoot },
+          { action: "prune", keepLatest: 0, recovery: true, preview, fromPath: f.sourceRoot },
           f.target,
         ),
       );
@@ -315,22 +310,23 @@ describe("offline SQLite manual snapshot pruning", () => {
     const confirmations: string[] = [];
     const deps = {
       ...f.deps,
-      confirm: (message: string) =>
+      confirm: ({ message }: { readonly message: string }) =>
         Effect.sync(() => {
           confirmations.push(message);
-          return true;
         }),
     };
     const result = await Effect.runPromise(
       executeSqliteCommand(
         deps,
-        { action: "prune", yes: false, keepLatest: 1, recovery: true, fromPath: f.sourceRoot },
+        { action: "prune", keepLatest: 1, recovery: true, fromPath: f.sourceRoot },
         f.target,
       ),
     );
     expect(result.prunedSnapshotIds).toEqual(["automatic"]);
     expect(confirmations).toHaveLength(1);
-    expect(confirmations[0]).toContain("delete 1 recovery SQLite snapshot(s)");
+    expect(confirmations[0]).toBe(
+      `Delete 1 recovery SQLite snapshot for ${f.target.name} from ${f.sourceRoot} and keep the latest 1 per service and path?`,
+    );
     f.assertOffline();
   });
 });

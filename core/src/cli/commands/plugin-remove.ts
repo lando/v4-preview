@@ -3,6 +3,7 @@ import { lstat, readFile, rm, rmdir } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { invalidateAppToolingCaches } from "@lando/engine/cache/command-index-writer";
 import {
+  type InstalledPluginRegistryEntry,
   isInstalledPluginRegistryRejection,
   mutateInstalledPluginRegistry,
   readInstalledPluginRegistry,
@@ -11,6 +12,7 @@ import { findLandofilePath } from "@lando/landofile/discovery";
 import { isPathWithin } from "@lando/paths";
 import { mapFailures } from "@lando/sdk/command-result";
 import {
+  type CommandConfirmationError,
   CommandInputValidationError,
   type ConfigError,
   PluginManifestError,
@@ -42,8 +44,18 @@ const RESERVED_PLUGIN_ROOT_NAMES = new Set([
   "registry.json",
 ]);
 
+/** An installed plugin about to be removed. */
+export interface PluginRemoval {
+  readonly name: string;
+  /** Its install record, or undefined when only its files were found. */
+  readonly entry: InstalledPluginRegistryEntry | undefined;
+  readonly trustStatus: PluginRemoveResult["trustStatus"];
+}
+
 export interface PluginRemoveOptions {
   readonly name: string;
+  /** Approves the removal before the registry is locked; not called when nothing is installed. */
+  readonly confirm?: (removal: PluginRemoval) => Effect.Effect<void, CommandConfirmationError>;
   readonly revokeTrust?: boolean;
   readonly userDataRoot?: string;
   readonly cacheRoot?: string;
@@ -245,19 +257,88 @@ const pruneEmptyParentsUpTo = async (path: string, stopAt: string): Promise<void
   }
 };
 
-const settleTrustOnRemove = Effect.fnUntraced(function* (
+const trustStatusOnRemove = Effect.fnUntraced(function* (
   name: string,
   revokeTrust: boolean,
 ): Effect.fn.Return<PluginRemoveResult["trustStatus"], ConfigError> {
   const trustStore = yield* Effect.serviceOption(PluginTrustStore);
-  if (Option.isNone(trustStore)) return "none";
-  const isTrusted = yield* trustStore.value.isPluginTrusted(name);
-  if (!isTrusted) return "none";
-  if (revokeTrust) {
-    yield* trustStore.value.untrustPlugin(name);
-    return "revoked";
-  }
-  return "retained";
+  if (Option.isNone(trustStore) || !(yield* trustStore.value.isPluginTrusted(name))) return "none";
+  return revokeTrust ? "revoked" : "retained";
+});
+
+const settleTrustOnRemove = Effect.fnUntraced(function* (
+  name: string,
+  revokeTrust: boolean,
+): Effect.fn.Return<PluginRemoveResult["trustStatus"], ConfigError> {
+  const status = yield* trustStatusOnRemove(name, revokeTrust);
+  const trustStore = yield* Effect.serviceOption(PluginTrustStore);
+  if (status === "revoked" && Option.isSome(trustStore)) yield* trustStore.value.untrustPlugin(name);
+  return status;
+});
+
+interface InstallLocation {
+  readonly pluginsRoot: string;
+  readonly name: string;
+  readonly moduleDir: string;
+  readonly versionedDir: string;
+}
+
+/** Read what is installed under this name, refusing any path that removal could follow out of the root. */
+const inspectInstall = Effect.fnUntraced(function* (location: InstallLocation) {
+  const { pluginsRoot, name, moduleDir, versionedDir } = location;
+  const resolvedRoot = resolve(pluginsRoot);
+  const registry = yield* Effect.tryPromise({
+    try: () => readInstalledPluginRegistry(pluginsRoot),
+    catch: (cause) => removeIoError(name, "read installed plugin registry", cause),
+  });
+  const previous = registry[name];
+  const recordedPath =
+    previous !== undefined && previous.source !== "linked" ? resolve(previous.path) : undefined;
+  const candidateRecordedPath = (() => {
+    if (
+      recordedPath === undefined ||
+      recordedPath === resolvedRoot ||
+      recordedPath === versionedDir ||
+      isPathWithin(versionedDir, recordedPath) ||
+      !isPathWithin(resolvedRoot, recordedPath)
+    ) {
+      return undefined;
+    }
+    const [firstSegment] = relative(resolvedRoot, recordedPath).split(sep);
+    if (firstSegment === undefined || RESERVED_PLUGIN_ROOT_NAMES.has(firstSegment)) return undefined;
+    for (const [otherName, otherEntry] of Object.entries(registry)) {
+      if (otherName === name) continue;
+      const otherPath = resolve(otherEntry.path);
+      if (
+        otherPath === recordedPath ||
+        isPathWithin(recordedPath, otherPath) ||
+        isPathWithin(otherPath, recordedPath)
+      ) {
+        return undefined;
+      }
+    }
+    return recordedPath;
+  })();
+
+  const checkPath = (targetPath: string, allowLeafSymlink: boolean) =>
+    Effect.tryPromise({
+      try: () => inspectRemovablePath(resolvedRoot, targetPath, name, { allowLeafSymlink }),
+      catch: (cause) =>
+        cause instanceof PluginOperationError ? cause : removeIoError(name, `inspect ${targetPath}`, cause),
+    });
+  const hasModuleDir = (yield* checkPath(moduleDir, false)) === "present";
+  const hasVersionedDir = (yield* checkPath(versionedDir, true)) === "present";
+  const safeRecordedPath =
+    candidateRecordedPath !== undefined && (yield* checkPath(candidateRecordedPath, false)) === "present"
+      ? candidateRecordedPath
+      : undefined;
+  return {
+    installed: hasModuleDir || hasVersionedDir || safeRecordedPath !== undefined,
+    entry: previous,
+    hasModuleDir,
+    hasVersionedDir,
+    safeRecordedPath,
+  };
 });
 
 export const pluginRemove = Effect.fn("PluginRemove.remove")(function* (options: PluginRemoveOptions) {
@@ -290,7 +371,6 @@ export const pluginRemove = Effect.fn("PluginRemove.remove")(function* (options:
   }
 
   const pluginsRoot = yield* resolvePluginsRoot(options);
-  const resolvedRoot = resolve(pluginsRoot);
   const modulesRoot = resolve(pluginsRoot, "node_modules");
   const moduleDir = resolve(modulesRoot, options.name);
   const moduleRel = relative(modulesRoot, moduleDir);
@@ -347,59 +427,30 @@ export const pluginRemove = Effect.fn("PluginRemove.remove")(function* (options:
     return { pluginName: options.name, removed: false, trustStatus };
   }
 
+  const location = { pluginsRoot, name: options.name, moduleDir, versionedDir };
+  const previewed = options.confirm === undefined ? undefined : yield* inspectInstall(location);
+  if (options.confirm !== undefined && previewed?.installed === true)
+    yield* options.confirm({
+      name: options.name,
+      entry: previewed.entry,
+      trustStatus: yield* trustStatusOnRemove(options.name, revokeTrust),
+    });
+
   return yield* mutateInstalledPluginRegistry(
     { pluginsRoot, mutation: { operation: "remove", name: options.name } },
     (commit) =>
       Effect.gen(function* () {
-        const registry = yield* Effect.tryPromise({
-          try: () => readInstalledPluginRegistry(pluginsRoot),
-          catch: (cause) => removeIoError(options.name, "read installed plugin registry", cause),
-        });
-        const previous = registry[options.name];
-        const recordedPath =
-          previous !== undefined && previous.source !== "linked" ? resolve(previous.path) : undefined;
-        const candidateRecordedPath = (() => {
-          if (
-            recordedPath === undefined ||
-            recordedPath === resolvedRoot ||
-            recordedPath === versionedDir ||
-            isPathWithin(versionedDir, recordedPath) ||
-            !isPathWithin(resolvedRoot, recordedPath)
-          ) {
-            return undefined;
-          }
-          const [firstSegment] = relative(resolvedRoot, recordedPath).split(sep);
-          if (firstSegment === undefined || RESERVED_PLUGIN_ROOT_NAMES.has(firstSegment)) return undefined;
-          for (const [otherName, otherEntry] of Object.entries(registry)) {
-            if (otherName === options.name) continue;
-            const otherPath = resolve(otherEntry.path);
-            if (
-              otherPath === recordedPath ||
-              isPathWithin(recordedPath, otherPath) ||
-              isPathWithin(otherPath, recordedPath)
-            ) {
-              return undefined;
-            }
-          }
-          return recordedPath;
-        })();
-
-        const checkPath = (targetPath: string, allowLeafSymlink: boolean) =>
-          Effect.tryPromise({
-            try: () => inspectRemovablePath(resolvedRoot, targetPath, options.name, { allowLeafSymlink }),
-            catch: (cause) =>
-              cause instanceof PluginOperationError
-                ? cause
-                : removeIoError(options.name, `inspect ${targetPath}`, cause),
+        const current = yield* inspectInstall(location);
+        if (previewed !== undefined && current.installed && !Bun.deepEquals(previewed, current))
+          return yield* new PluginOperationError({
+            message: `Plugin ${options.name} changed before Lando could remove it, so it was left in place.`,
+            commandId: PLUGIN_REMOVE_COMMAND_ID,
+            pluginName: options.name,
+            reason: "manifest-changed",
+            remediation: `Run \`lando plugin:remove ${options.name}\` again to review what is installed now.`,
           });
-        const hasModuleDir = (yield* checkPath(moduleDir, false)) === "present";
-        const hasVersionedDir = (yield* checkPath(versionedDir, true)) === "present";
-        const safeRecordedPath =
-          candidateRecordedPath !== undefined &&
-          (yield* checkPath(candidateRecordedPath, false)) === "present"
-            ? candidateRecordedPath
-            : undefined;
-        if (!hasModuleDir && !hasVersionedDir && safeRecordedPath === undefined) {
+        const { installed, hasModuleDir, hasVersionedDir, safeRecordedPath } = current;
+        if (!installed) {
           yield* Effect.tryPromise({
             try: commit,
             catch: (cause) => removeIoError(options.name, "update plugin registry", cause),
@@ -470,6 +521,44 @@ export const pluginRemove = Effect.fn("PluginRemove.remove")(function* (options:
     ),
   );
 }, Effect.scoped);
+
+const removalFacts = (entry: PluginRemoval["entry"]) => {
+  if (entry === undefined)
+    return {
+      subject: "",
+      effect:
+        "Its files are deleted. It has no install record, so Lando cannot tell its version or where it came from.",
+    };
+  if (entry.source === "linked") {
+    const checkout = entry.linkedPath ?? entry.path;
+    return {
+      subject: ` ${entry.version}, linked from ${checkout}`,
+      effect: `Your files there are kept. Apps lose what it adds until you run \`lando plugin:link ${checkout}\`.`,
+    };
+  }
+  const spec = entry.git?.spec ?? `${entry.name}@${entry.version}`;
+  return {
+    subject: ` ${entry.version}, installed from ${entry.git === undefined ? "npm" : `${spec} at ${entry.git.commit.slice(0, 7)}`}`,
+    effect: `Its files are deleted. Apps lose what it adds until you run \`lando plugin:add ${spec}\`.`,
+  };
+};
+
+/** What plugin:remove asks before it removes an installed plugin. */
+export const pluginRemovalQuestion = ({ name, entry, trustStatus }: PluginRemoval) => {
+  const { subject, effect } = removalFacts(entry);
+  const trust = {
+    none: "",
+    retained: " Its saved trust grant is kept.",
+    revoked: " Its saved trust grant is revoked too.",
+  }[trustStatus];
+  return {
+    message: `Remove plugin ${name}${subject}? ${effect}${trust}`,
+    steps: [
+      `Remove plugin ${name}${subject}.`,
+      ...(trustStatus === "revoked" ? [`Revoke the saved trust grant for ${name}.`] : []),
+    ],
+  };
+};
 
 const trustSubtitle = (result: PluginRemoveResult): string | undefined => {
   if (result.trustStatus === "revoked") return "Trust grant revoked.";

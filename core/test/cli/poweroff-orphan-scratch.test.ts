@@ -44,7 +44,9 @@ test.each(["orphan", "registered", "destroy-failure"] as const)(
     });
     try {
       // When: poweroff reaps the discovered scratch through its lifecycle service.
-      const result = await Effect.runPromise(poweroff().pipe(Effect.result, Effect.provide(fixture.layer)));
+      const result = await Effect.runPromise(
+        poweroff({ yes: true }).pipe(Effect.result, Effect.provide(fixture.layer)),
+      );
       // Then: an orphan is destroyed once, and a failure keeps the runtime available.
       if (mode === "destroy-failure") {
         expect(result._tag).toBe("Failure");

@@ -122,6 +122,7 @@ export const compileToolingCommands = (
         input: task.input,
         ...(runs === undefined ? {} : { runs }),
         ...(task.wrapper ? { wrapper: true as const } : {}),
+        ...(task.destructive ? { destructive: true as const } : {}),
       };
     });
 };
@@ -145,6 +146,7 @@ export const compileBunShellScriptCommand = (script: DiscoveredBunShellScript) =
         : { runs: { kind: "script" as const, path: `.lando/scripts/${script.relativePath}` } }),
       input: task.input,
       ...(task.readsRouteFacts ? { readsRouteFacts: true as const } : {}),
+      ...(task.destructive ? { destructive: true as const } : {}),
     };
   });
 

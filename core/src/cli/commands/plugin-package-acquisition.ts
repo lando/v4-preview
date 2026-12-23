@@ -16,6 +16,7 @@ import { parseNpmPackageSpec } from "@lando/source-acquisition/npm";
 import { Effect, Scope } from "effect";
 import type { PluginAddOptions } from "./plugin-add-options";
 import { type PluginGitLocator, acquireGitPlugin } from "./plugin-git";
+import { pluginPackageTreeProblem } from "./plugin-package-tree";
 
 export const readPackagePostinstallScript = async (packageDir: string): Promise<string | undefined> => {
   const packageJson: unknown = JSON.parse(await readFile(join(packageDir, "package.json"), "utf8"));
@@ -316,7 +317,18 @@ export const acquirePluginPackage = Effect.fn("PluginAdd.acquirePackage")(functi
     return { ...npm, manifest, packageDir, stagingRoot: undefined, targetDir: undefined };
   }
   const snapshot = yield* session.materializeNpm(pin).pipe(mapFailures(mapSource("materialize")));
-  const staged = yield* stage(join(snapshot.root, "package"), packageDir);
+  const source = join(snapshot.root, "package");
+  const problem = yield* Effect.tryPromise({
+    try: () => pluginPackageTreeProblem(source),
+    catch: (cause) => failure("extract", cause),
+  });
+  if (problem !== undefined)
+    return yield* failure(
+      "extract",
+      problem,
+      "Publish the package without symbolic links, then retry plugin installation.",
+    );
+  const staged = yield* stage(source, packageDir);
   if (staged.manifest.name !== pin.name || staged.manifest.version !== pin.version)
     return yield* failure(
       "verify",

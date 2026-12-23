@@ -38,6 +38,7 @@ export interface ResolveLandofileLayersOptions
   readonly stateStore?: StateStoreShape;
   readonly lockfilePath?: string;
   readonly projectFiles?: ProjectIncludeReader;
+  readonly onSkipNonLocalInclude?: () => void;
 }
 
 const resolveIncludes: (
@@ -104,6 +105,9 @@ const resolveIncludes: (
       networkPolicy: session.readOnly ? "read-only" : "online",
       loadPolicy: options.loadPolicy ?? DEFAULT_LANDOFILE_LOAD_POLICY,
       ...(options.projectFiles === undefined ? {} : { projectFiles: options.projectFiles }),
+      ...(options.onSkipNonLocalInclude === undefined
+        ? {}
+        : { onSkipNonLocalInclude: options.onSkipNonLocalInclude }),
       ...(options.ports === undefined ? {} : { ports: options.ports }),
       ...(sourceSession === undefined ? {} : { sourceSession }),
       ...(session.readOnly && options.stateStore !== undefined

@@ -161,6 +161,9 @@
       "setup:(options:CaSetupOptions) => Effect.Effect<CaSetupReport,CaError|HostChangeApplyError>",
       "trustStores:Effect.Effect<ReadonlyArray<TrustStoreStatus>,CaError>"
     ],
+    "CommandConfirmation": [
+      "require:(request:{ message:string;steps?:ReadonlyArray<string>;}) => Effect.Effect<void,CommandConfirmationError>"
+    ],
     "CommandFramework": ["id:string"],
     "CommandRegistry": ["list:Effect.Effect<ReadonlyArray<RegisteredCommand>,never>"],
     "ConfigService": [
@@ -193,7 +196,7 @@
       "removeOrphanedSnapshot:(artifact:VolumeSnapshotArtifact) => Effect.Effect<void,DataMoverError>",
       "removeSnapshot:(handle:SnapshotHandle) => Effect.Effect<void,DataMoverError>",
       "resolveSnapshot:(reference:string,scope:SnapshotFilter) => Effect.Effect<SnapshotInfo,DataMoverError>",
-      "restore:(handle:SnapshotHandle,target:VolumeRef,opts?:SnapshotRestoreOptions) => Effect.Effect<void,DataMoverError,Scope.Scope>",
+      "restore:<E = never,R = never>(handle:SnapshotHandle,target:VolumeRef,opts?:SnapshotRestoreOptions&{ beforeCommit?:Effect.Effect<void,E,R>}) => Effect.Effect<void,DataMoverError|E,Scope.Scope|R>",
       "snapshot:(store:VolumeRef,opts?:SnapshotOptions,onCommit?:(handle:SnapshotHandle) => void) => Effect.Effect<SnapshotHandle,DataMoverError,Scope.Scope>",
       "transfer:(spec:DataTransferSpec) => Effect.Effect<DataTransferResult,DataMoverError,Scope.Scope>",
       "transferWithProgress:(spec:DataTransferSpec) => Stream.Stream<DataTransferProgress,DataMoverError,Scope.Scope>",
@@ -263,7 +266,7 @@
       "remove:(path:string) => Effect.Effect<void,FileSystemError>",
       "stat:(path:string) => Effect.Effect<FileStat,FileSystemError>",
       "write:(path:string,content:string|Uint8Array) => Effect.Effect<void,FileSystemError>",
-      "writeAtomic:(path:string,content:string|Uint8Array) => Effect.Effect<void,FileSystemError>",
+      "writeAtomic:(path:string,content:string|Uint8Array,options?:{ readonly mode?:0o644|0o755 }) => Effect.Effect<void,FileSystemError>",
       "writeFile:(path:string,content:string) => Effect.Effect<void,FileSystemError>"
     ],
     "GlobalAppService": [
@@ -1737,6 +1740,7 @@
       "DesktopServiceConfig",
       "DestroyAppOutcome",
       "DestroyAppResult",
+      "DestructivePolicy",
       "DoctorAppIdentity",
       "DoctorExecutableLocation",
       "DoctorResourceInspection",
@@ -2026,6 +2030,7 @@
       "ROUTE_PATH_WEIGHT_CAP",
       "ROUTE_PRIORITY_DIAGNOSTIC",
       "ROUTE_PRIORITY_EXACT_BASE",
+      "ROUTE_PRIORITY_HTTPS_UPGRADE",
       "ROUTE_PRIORITY_MAX",
       "ROUTE_PRIORITY_WILDCARD_BASE",
       "RabbitMQServiceConfig",
@@ -2231,6 +2236,7 @@
       "TemplateQuestion",
       "TemplateRenderContext",
       "TemplateSource",
+      "TemplateTarget",
       "TmpfsMountPlan",
       "TomcatServiceConfig",
       "ToolArtifactEntry",
@@ -2455,6 +2461,7 @@
       "routeHostnameUrlProblem",
       "routeListenerPreference",
       "routeUrlPartFact",
+      "routerPortPairIssues",
       "sameImageReference",
       "sameRecipeFamily",
       "sameRecipeVersion",
@@ -2560,6 +2567,7 @@
       "BuildOrchestrator",
       "CacheService",
       "CertificateAuthority",
+      "CommandConfirmation",
       "CommandFramework",
       "CommandRegistry",
       "CommandStop",

@@ -74,6 +74,7 @@ const taskLeaf = (
   task: step.task,
   ...shared(step, authoredIndex, source),
   ...(step.vars === undefined ? {} : { vars: step.vars }),
+  ...(step.flags === undefined ? {} : { flags: step.flags }),
 });
 
 const commandLeaf = (

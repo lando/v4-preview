@@ -70,7 +70,7 @@
     },
     {
       "fixture": "docs/guides/backdrop-workflow/fixtures/backdrop-dev",
-      "digest": "c3d9ed74d62b4e9319852da4f50e269fc62f4a42398154b340d9646ec9c9dc03"
+      "digest": "9853867cc9dd63b20ad39b943d1ea72fda739f36bfcc3fa7b66f3a5542e0ae52"
     },
     {
       "fixture": "docs/guides/build-steps/fixtures/artifact-inputs",
@@ -650,6 +650,10 @@
       "digest": "5abda856ba577d0797d9a84a46a91a9882b78f8b08667615bd89c4ba37165aa0"
     },
     {
+      "fixture": "docs/guides/create-project/fixtures/add-to-project/shop",
+      "digest": "312e497eeb3776d8b18a2ce10e873d7aef1783258e7c7d946e28b4a395ec2c34"
+    },
+    {
       "fixture": "docs/guides/db-creds-apply/fixtures/mariadb",
       "digest": "07df80f3494bc7cfca784ee84f4359bb1cd1fa254915aa8bb99c37f6a16c2651"
     },
@@ -973,7 +977,7 @@
     },
     {
       "fixture": "docs/guides/fastapi-workflow/fixtures/venv-and-env",
-      "digest": "e81e6976f9e0142ba115ca670ada691b09f7afe3806dc216c8d0bf5eac710019"
+      "digest": "e9bd42b5bb4bb1a17de31caa1073cc05cb93eb3e239acfce6a8a385c0bb14286"
     },
     {
       "fixture": "docs/guides/file-ownership/fixtures/process-user-sources",
@@ -1030,6 +1034,10 @@
     {
       "fixture": "docs/guides/fixtures/orphan-leftovers",
       "digest": "f6d5f16cf3e6b65f43e5cc0452cb61550a9e14aebd0d1ff644d23fe9cbe6cbf4"
+    },
+    {
+      "fixture": "docs/guides/flags-and-args/fixtures/destructive-task",
+      "digest": "1d63c16281c6e9fa13e17333ec30849dded04f098964d3728d06c57ae3a652db"
     },
     {
       "fixture": "docs/guides/flags-and-args/fixtures/env-here-document",
@@ -1163,8 +1171,12 @@
       }
     },
     {
+      "fixture": "docs/guides/interactive-prompts/fixtures/confirm-demo",
+      "digest": "9d8cca607caccc033fc75d183d33b27859b1cf172126a96c0c9517900fac7cdf"
+    },
+    {
       "fixture": "docs/guides/jekyll-workflow/fixtures/serve-built-site",
-      "digest": "911741247851de10c9274cad2c85e1e42ecce45824a2e6a815990e166019fd9a"
+      "digest": "c66d221019705de4a457610aaf90fe0fbff3dbaa0e9b2b20484b89d7b332594a"
     },
     {
       "fixture": "docs/guides/keycloak/fixtures/keycloak-demo",
@@ -1180,7 +1192,7 @@
     },
     {
       "fixture": "docs/guides/laravel-vite/fixtures/laravel-vite",
-      "digest": "969289328be4816cdca1387c0920939e2836749d9c06577c396d39508348f632"
+      "digest": "e77ee95db5e5e6af50f20c9af62d35b9eaa51c5b2e61adadb1efd4b9f068a959"
     },
     {
       "fixture": "docs/guides/list-and-info/fixtures/scratch-info-web",
@@ -1475,7 +1487,7 @@
     },
     {
       "fixture": "docs/guides/node-theme-assets/fixtures/php-theme-drupal",
-      "digest": "6570dfd1e569f8837c5d5e6cc03f694a09e4dd7ddac2673eced055bdf04bbefe"
+      "digest": "0ba929b65dfa457f0aff0eec9b47524e9dacd5ce5a5fa0ffb0c638cdf986e7ea"
     },
     {
       "fixture": "docs/guides/node-theme-assets/fixtures/php-theme-infer",
@@ -1837,7 +1849,7 @@
     },
     {
       "fixture": "docs/guides/rails-solid-queue/fixtures/rails-jobs",
-      "digest": "6e4eac832d803099dfb76ffb55a3320de316d1aea696affa7dda22e038310851"
+      "digest": "96597106b91fb8fc11c68f7796cff372b3b3bcc39e251952bf312fae471694e1"
     },
     {
       "fixture": "docs/guides/rails-testing/fixtures/rails-database-shadow",
@@ -2184,7 +2196,7 @@
     },
     {
       "fixture": "docs/guides/symfony-messenger/fixtures/symfony-messenger",
-      "digest": "d33faa5dd055594d93d870442b765467c2fd425b9da5deab81a1be599ce458c3"
+      "digest": "49134ea5375fbbfcdf9c7db9211c5fcdc5203323f37775d33adf27a3f1b9cceb"
     },
     {
       "fixture": "docs/guides/task-events/fixtures/bracket-starts-target",
@@ -2213,6 +2225,22 @@
     {
       "fixture": "docs/guides/task-events/fixtures/unknown-event",
       "digest": "8dd96a06bff95824e44abcd9c59d92cc58d747be4d01f07d92c0682767bc20d7"
+    },
+    {
+      "fixture": "docs/guides/template-mailpit/fixtures/name-taken",
+      "digest": "7c15b5eb4edf0a3bdf020c4bfca48e072af3b22ee3a2f0964be1518e3cc1538d"
+    },
+    {
+      "fixture": "docs/guides/template-mailpit/fixtures/php-app",
+      "digest": "033123943fd08c8e8b2094be71d4621b9e108f5984b51e383707bcc8b0b513d4"
+    },
+    {
+      "fixture": "docs/guides/template-redis/fixtures/node-app",
+      "digest": "dec52dfdb83dd1f9984acc1e2510104c9c1cdc0dc91d7a2f3ebcfc352d1f624a"
+    },
+    {
+      "fixture": "docs/guides/template-redis/fixtures/two-services",
+      "digest": "fc08ab76cea8be4ac04ddca25f318adbd75a5d0cb3db3056fa0b7c0f53d8bb28"
     },
     {
       "fixture": "docs/guides/terminal-ui-polish/fixtures/task-tree-labels",
@@ -2363,11 +2391,11 @@
     },
     {
       "fixture": "docs/guides/wordpress-multisite/fixtures/wp-network",
-      "digest": "469ca6cbe7c7cb704fdadce4a5100b4ea637bdf34e660647a09a0bc44f29d7d5"
+      "digest": "8d2acbd80598cf3d9285e26a3cb1622bbf6011c0b5c7b47f43bf5a171437d687"
     },
     {
       "fixture": "docs/guides/wordpress-vite/fixtures/wordpress-vite",
-      "digest": "db626b75031ee246c39295f5ccb9e79841bfd0f81a206a9f25cc0d2eccf9d2a8"
+      "digest": "0568b2fcfc3dc1d1750c04b1b63f4ccbddfd0afbfd0d0d0da7347297789328ab"
     },
     {
       "fixture": "docs/guides/xdebug-phpstorm/fixtures/xdebug-authored-task",

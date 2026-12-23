@@ -20,6 +20,7 @@
     "./bundled-templates": "./src/bundled-templates.ts",
     "./catalog": "./src/generated/catalog.ts",
     "./local-source-locator": "./src/local-source-locator.ts",
+    "./manifest-yaml": "./src/manifest-yaml.ts",
     "./prompt-validation": "./src/prompt-validation.ts",
     "./template": "./src/template.ts"
   },

@@ -2,6 +2,7 @@ import { runEventToolingCommand } from "@lando/engine/operations/event-tooling-c
 import { effectiveToolingForPlan } from "@lando/engine/planner/effective-tooling";
 import { PluginContributionGraph } from "@lando/engine/plugins/contribution-graph";
 import { inlineScratchInvocation } from "@lando/engine/services/event-command-executor";
+import { takeNamedConsent } from "@lando/landofile/tooling-input";
 import { type NormalizedToolingTask, normalizeToolingTask } from "@lando/landofile/tooling-normalize";
 import { commandCompletionFromExitCode } from "@lando/sdk/command-result";
 import {
@@ -25,8 +26,10 @@ import {
 } from "@lando/sdk/schema";
 import { Context, Effect, Option, Schema } from "effect";
 import type { BuiltInCommandEntry } from "./built-in-command-registry";
+import type { DestructivePolicy } from "./destructive-policy";
 import { eventCommandOwner } from "./event-command-owner";
 import { resolveEventScriptTarget } from "./event-script-target";
+import { resolvePluginCommandPolicy } from "./plugin-command-policy";
 import type { LandoCommandSpec } from "./spec/command-spec";
 import { commandTypoBudget } from "./unknown-command-error";
 
@@ -44,15 +47,18 @@ const commandDeclaration = Schema.Struct({
 });
 const commandMetadata = Schema.Struct({
   summary: Schema.optionalKey(Schema.NonEmptyString.check(Schema.isPattern(/\S/u))),
-  destructive: Schema.optionalKey(Schema.Literal(true)),
   flags: Schema.optionalKey(Schema.Record(Schema.String, commandDeclaration)),
   args: Schema.optionalKey(Schema.Record(Schema.String, commandDeclaration)),
 });
 const executableSpecRemediation =
-  'Return a spec with a nonempty summary, a run function, valid flags/args, and id, namespace, bootstrap, and resultSchema matching the manifest declaration. Set streamingMode only to "live". Declare any `yes` flag as a plain boolean; the CLI owns --yes/-y. Declare `destructive: true` when the command can destroy or overwrite durable state; a destructive command must declare `yes`.';
+  'Return a spec with a nonempty summary, a run function, valid flags/args, and id, namespace, bootstrap, and resultSchema matching the manifest declaration. Set streamingMode only to "live". Declare any `yes` flag as a plain boolean; the CLI owns --yes/-y.';
 
 const canonicalCommandIdPattern = /^[a-z][a-z0-9-]*(:[a-z][a-z0-9-]*)+$/u;
-export type ResolvedPluginCommandSpec = ExecutableCommandSpec & { readonly summary: string };
+/** A loaded command as every surface sees it: the manifest's summary and policy, and its effective flags. */
+export type ResolvedPluginCommandSpec = ExecutableCommandSpec & {
+  readonly summary: string;
+  readonly destructive?: DestructivePolicy;
+};
 const coreNamespaces = new Set<ExecutableCommandNamespace>(["app", "apps", "meta"]);
 
 const isToolingTarget = (command: string): boolean => command.startsWith("app:") && command.length > 4;
@@ -68,7 +74,7 @@ export const loadPluginSpec = (
   id: string,
   pluginName: string,
   load: ExecutableCommandLoader,
-  descriptor?: CommandContribution,
+  descriptor: CommandContribution,
 ): Effect.Effect<ResolvedPluginCommandSpec, PluginDescriptorMismatchError | PluginLoadError> =>
   Effect.tryPromise({
     try: async () => {
@@ -127,10 +133,8 @@ export const loadPluginSpec = (
           remediation:
             "Rename the flag, or declare `json` as a boolean flag and `format` as a value flag; `--format`, `--json`, and `-j` are always Lando's on plugin commands.",
         });
-      if (descriptor !== undefined && spec.summary !== undefined && spec.summary !== descriptor.summary)
+      if (spec.summary !== undefined && spec.summary !== descriptor.summary)
         issues.push("module summary differs from the manifest summary");
-      const summary = descriptor?.summary ?? spec.summary;
-      if (summary === undefined) issues.push("manifest summary is missing");
       if (Object.values(spec.args ?? {}).some((arg) => arg.type !== "option" && arg.type !== "string"))
         issues.push("args must use option or string declarations");
       if (Object.values(spec.flags ?? {}).some((flag) => "parse" in flag && typeof flag.parse !== "function"))
@@ -146,9 +150,9 @@ export const loadPluginSpec = (
       const streamingMode: unknown = spec.streamingMode;
       if (streamingMode !== undefined && !Schema.is(CommandStreamingMode)(streamingMode))
         issues.push(`streamingMode ${String(streamingMode)} is not "live"`);
+      const declared = resolvePluginCommandPolicy(spec, descriptor);
+      issues.push(...declared.issues);
       const yes = spec.flags?.yes;
-      if (spec.destructive === true && yes === undefined)
-        issues.push("destructive commands must declare a yes flag");
       const compatibleYes =
         yes === undefined ||
         (yes.type === "boolean" &&
@@ -170,7 +174,7 @@ export const loadPluginSpec = (
             "resultSchema=schema",
             "streamingMode=absent-or-live",
             "flags.yes=absent-or-optional-boolean-default-false",
-            "destructive=absent-or-true-with-yes-flag",
+            "module.destructive=absent",
           ],
           provided: [
             `id=${String(spec.id)}`,
@@ -179,14 +183,19 @@ export const loadPluginSpec = (
             `resultSchema=${Schema.isSchema(spec.resultSchema) ? "schema" : "non-schema"}`,
             `streamingMode=${streamingMode === undefined ? "absent" : String(streamingMode)}`,
             `flags.yes=${yesDeclaration}`,
-            `destructive=${spec.destructive === true ? "true" : "absent"}`,
+            `module.destructive=${"destructive" in spec ? "present" : "absent"}`,
           ],
           message: `Plugin ${pluginName} command loader ${id} returned an invalid executable command spec: ${issues.join("; ")}.`,
-          remediation: executableSpecRemediation,
+          remediation: declared.remediation ?? executableSpecRemediation,
         });
       }
       if (cached === undefined) loaderCache.set(load, Promise.resolve(spec));
-      return { ...spec, summary: summary ?? "" };
+      return {
+        ...spec,
+        summary: descriptor.summary,
+        ...(declared.flags === undefined ? {} : { flags: declared.flags }),
+        ...(declared.policy === undefined ? {} : { destructive: declared.policy }),
+      };
     },
     catch: (cause) =>
       cause instanceof PluginDescriptorMismatchError || cause instanceof PluginLoadError
@@ -222,13 +231,16 @@ const toolingSpec = (
   bootstrap: "tooling",
   resultSchema: Schema.Unknown,
   run: (input) =>
-    runEventToolingCommand({
-      plan,
-      name: declaration.name,
-      task,
-      input: { _tag: "NamedMaps", flags: input.flags, args: input.args, passthroughArgv: input.argv },
-      expectedInputRevision: declaration.input.revision,
-    }),
+    Effect.flatMap(Effect.fromResult(takeNamedConsent(declaration, input.flags)), ({ yes, flags }) =>
+      runEventToolingCommand({
+        plan,
+        name: declaration.name,
+        task,
+        input: { _tag: "NamedMaps", flags, args: input.args, passthroughArgv: input.argv },
+        expectedInputRevision: declaration.input.revision,
+        yes,
+      }),
+    ),
   completion: (result) =>
     commandCompletionFromExitCode(
       Schema.decodeUnknownSync(Schema.Struct({ exitCode: Schema.Number }))(result).exitCode,
@@ -243,7 +255,7 @@ type BuiltInEventCommandTarget = {
 
 type PluginEventCommandTarget = {
   readonly kind: "plugin";
-  readonly spec: ExecutableCommandSpec;
+  readonly spec: ResolvedPluginCommandSpec;
 };
 
 type ToolingEventCommandTarget = {

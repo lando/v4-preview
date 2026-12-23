@@ -52,8 +52,13 @@ export const TemplateQuestion = Schema.Struct({
 export type TemplateQuestion = typeof TemplateQuestion.Type;
 
 const TemplateCheck = Schema.Struct({
-  assert: text.annotate({ description: "Boolean expression over declared answers." }),
+  assert: text.annotate({
+    description: "Boolean expression over declared answers and values, the instance name, and the project.",
+  }),
   message: text.annotate({ description: "Literal explanation shown when the assertion is false." }),
+  remediation: Schema.optionalKey(
+    text.annotate({ description: "Literal instruction that tells the user how to satisfy the check." }),
+  ),
 });
 
 const mergeFields = {
@@ -65,13 +70,14 @@ const TemplateMergeSchema = Schema.Union([
     ...mergeFields,
     format: Schema.Literals(["json", "yaml", "env"]),
     set: Schema.Record(Schema.String, Schema.Json).annotate({
-      description: "Values to add without replacing existing values.",
+      description:
+        "Values to add without replacing existing values. Keys and strings at any depth accept {{ }} expressions, and a string that is one whole expression keeps the value's type.",
     }),
   }),
   Schema.Struct({
     ...mergeFields,
     format: Schema.Literal("text"),
-    block: text.annotate({ description: "Managed text block." }),
+    block: text.annotate({ description: "Managed text block. Accepts {{ }} expressions." }),
   }),
 ]);
 export type TemplateMerge = typeof TemplateMergeSchema.Type;
@@ -121,6 +127,9 @@ const TemplateApplicationStepSource = Schema.Struct({
 
 const { authors, tags, deprecated } = RecipeSource.fields;
 
+export const TemplateTarget = Schema.Literals(["new", "existing", "either"]);
+export type TemplateTarget = typeof TemplateTarget.Type;
+
 /** Author input, not a compiled plan. Compilation validates references, ordering and merge assignment. */
 export const TemplateSource = Schema.Struct({
   id: patternString(KEBAB_CASE_ID_PATTERN, {
@@ -148,8 +157,14 @@ export const TemplateSource = Schema.Struct({
     }),
   ),
   target: Schema.optionalKey(
-    Schema.Literals(["new", "existing", "either"]).annotate({
+    TemplateTarget.annotate({
       description: "Supported project modes; defaults to new during compilation.",
+    }),
+  ),
+  addTo: Schema.optionalKey(
+    text.annotate({
+      description:
+        "Project-relative parent folder for an --add run without a destination. Lando creates <addTo>/<name>, where <name> is --name or else the template ID. A literal path or an expression over the project.",
     }),
   ),
   requires: Schema.optionalKey(

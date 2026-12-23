@@ -4,7 +4,7 @@ import { Effect, Schema } from "effect";
 
 import { makeToolVariant, unionTool } from "../src/tool-variants.ts";
 
-const entry = (destructive?: true): McpCommandEntry => ({
+const entry = (destructive?: "always"): McpCommandEntry => ({
   kind: "command",
   spec: {
     id: "fixture:reset",
@@ -16,7 +16,7 @@ const entry = (destructive?: true): McpCommandEntry => ({
 });
 
 test("single-variant tool carries the declared destructive hint", () => {
-  const destructive = unionTool("fixture:reset", [makeToolVariant(entry(true), undefined)]);
+  const destructive = unionTool("fixture:reset", [makeToolVariant(entry("always"), undefined)]);
   expect(destructive.tool.annotations?.destructiveHint).toBe(true);
   const benign = unionTool("fixture:reset", [makeToolVariant(entry(), undefined)]);
   expect(benign.tool.annotations?.destructiveHint).toBe(false);
@@ -24,7 +24,7 @@ test("single-variant tool carries the declared destructive hint", () => {
 
 test("variants differing only in destructiveness do not dedupe", () => {
   const benign = makeToolVariant(entry(), "app-a");
-  const destructive = makeToolVariant(entry(true), "app-b");
+  const destructive = makeToolVariant(entry("always"), "app-b");
   expect(benign.signature).not.toBe(destructive.signature);
   const union = unionTool("fixture:reset", [benign, destructive]);
   expect(union.signatures.size).toBe(2);

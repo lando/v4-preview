@@ -3,6 +3,7 @@ import { copyFile, mkdir, mkdtemp, stat, symlink, writeFile } from "node:fs/prom
 import { tmpdir } from "node:os";
 import { join, parse, relative, resolve } from "node:path";
 import * as Schema from "effect/Schema";
+import { removeFixtureRoot } from "../../../scripts/test-fixture-cleanup.ts";
 import { lastEnvelope } from "../cli/subprocess-support.ts";
 import {
   expectHostDirectory as expectDirectory,
@@ -11,7 +12,6 @@ import {
   runCaptured,
   runHostShellPty,
 } from "./fixtures/host-execution-process.ts";
-import { removeAcceptanceRoot } from "./fixtures/opentui-acceptance-cleanup.ts";
 
 const suppliedBinary = process.env.LANDO_TEST_COMPILED_CLI;
 const windows = process.platform === "win32";
@@ -116,7 +116,7 @@ describe.skipIf(suppliedBinary === undefined)("supplied compiled host execution"
   }, 60_000);
 
   afterAll(async () => {
-    if (root !== "") await removeAcceptanceRoot(root);
+    if (root !== "") await removeFixtureRoot(root);
   });
 
   test.each(["host-inspect", "host-link-parent"])(

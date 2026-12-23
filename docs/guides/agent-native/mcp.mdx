@@ -211,7 +211,9 @@ Send integer flags as JSON numbers without a fractional part. For example, the
 `20.5` and `"20"` are rejected with `McpToolInputError` naming `flags.tail`.
 For tooling tasks, send declared flags and arguments by name in `flags` and
 `args`. Use JSON booleans, including `false`, rather than strings for boolean
-flags. Hyphen-leading strings remain values, not new options.
+flags. Hyphen-leading strings remain values, not new options. A task marked
+`destructive: true` also accepts `flags.yes`; [Confirm changes to an app](#confirm-changes-to-an-app)
+explains what happens without it.
 
 For `app:exec`, send `args.command` as an array of exact arguments. An optional
 service name may come first; shell syntax runs only when you explicitly invoke
@@ -397,15 +399,33 @@ don't need to kill leftover processes yourself.
 `app:rebuild` asks before it recreates containers. It is not in the default
 allowlist; expose it with `--allow app:rebuild` or `mcp.allow`. `app:destroy`
 stays forbidden unless you allowlist it explicitly the same way. Plugin commands
-follow the same rule. A command is destructive when its spec declares
-`destructive: true`, which it must do when it can destroy or overwrite durable
-state, even conditionally: `db:reset`, `db:import` into a non-empty database,
-and `db:export` over an existing file all declare it, so none of them is on by
-default. The command id and a `yes` flag say nothing by themselves, since `yes`
-also accepts prompt defaults and consent. Once exposed, any destructive
-command proceeds without a question when the call sends `flags.yes: true`.
+follow the same rule. A command is destructive when it declares so: a built-in
+in Lando itself, a plugin command with `destructive` in its manifest, and a
+tooling task with `destructive: true` in the Landofile. It must declare that
+when it can destroy or overwrite durable state, even conditionally: `db:reset`,
+`db:import` into a non-empty database, and `db:export` over an existing file
+all do, so none of them is on by default. The command id and a `yes` flag say
+nothing by themselves, since `yes` also accepts prompt defaults and consent.
+Once exposed, a destructive command proceeds without a question when the call
+sends `flags.yes: true`.
 
-Without `yes`, what happens depends on the client. A client that advertised the
+Without `yes`, when Lando asks depends on where the command comes from:
+
+| Command | When Lando asks |
+| --- | --- |
+| Built-in, or from a bundled plugin such as `@lando/sql` | When the command would on the command line, with the same question. `db:import` of a file into a database with no tables doesn't ask. |
+| Built-in that never asks on the command line, such as `scratch:destroy` | Before every call |
+| From a plugin you installed or linked | Before every call, even when its manifest says `when-needed` |
+| Tooling task with `destructive: true` | Before every call |
+| Approved by its own flag, such as `global:reconcile --allow-disruption` | Never. That flag in `flags` approves what the command would otherwise refuse or only report. |
+
+`lando help <command> --format=json` reports which case applies in
+`result.target.confirmation`; see [Confirm a destructive command](../cli/interactive-prompts.mdx#confirm-a-destructive-command).
+A destructive tooling task stays in the `--tooling` catalog with
+`destructive: true`, and its tool carries the `destructiveHint` annotation.
+`flags.yes` is the approval. Lando doesn't pass it to the task as input.
+
+What a question looks like depends on the client. A client that advertised the
 `elicitation` capability in `initialize` gets an `elicitation/create` request
 with a `{ confirm: boolean }` form; the message names the tool, the app's
 directory, and what the command is about to do. Accept with `confirm: true` and the command runs.

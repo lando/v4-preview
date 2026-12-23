@@ -15,7 +15,7 @@ lando init --recipe lamp --yes
 lando setup --no-interactive
 ```
 
-Commands that ask for confirmation or destroy state accept `--yes`/`-y`. A destructive command that never prompts accepts it and ignores it, so your scripts and agents can pass it to every destructive command.
+`--yes`/`-y` also answers the question a destructive command asks. [Confirm a destructive command](#confirm-a-destructive-command) covers that rule.
 
 During recipe initialization, `--yes`/`-y` resolves every prompt from recipe defaults and never opens a prompt surface. `--no-interactive` disables prompting and fails with a tagged missing-answer error when a required value has no answer or default.
 
@@ -23,7 +23,87 @@ Values supplied via `--answer` or an `--answers` file are validated and used dir
 
 These controls appear wherever Lando asks for input: recipe prompts during `apps:init`, the provider choice during `lando setup` when you have not pinned it, and the trust confirmation before a plugin runs as trusted host code.
 
-Your own tooling tasks can ask too. A flag or argument that declares `prompt` asks for its value when you leave it out on a terminal. A task has no `--yes` or `--no-interactive` of its own: pass the value to skip its question, and a run without a terminal never asks. See [Ask for a missing value](../tooling/flags-and-args.mdx#ask-for-a-missing-value).
+Your own tooling tasks can ask too. A flag or argument that declares `prompt` asks for its value when you leave it out on a terminal. Pass the value to skip its question; `--yes` doesn't answer it, and a run without a terminal never asks. See [Ask for a missing value](../tooling/flags-and-args.mdx#ask-for-a-missing-value).
+
+## Confirm a destructive command
+
+A command that can delete or overwrite data you would miss asks first. `lando destroy`, `lando rebuild`, `lando db:reset`, `lando pull`, and a tooling task marked `destructive: true` all follow this rule. The question names what you lose. Answer it, or pass `--yes`/`-y` to answer ahead of time:
+
+```sh
+lando destroy --yes
+```
+
+Some commands ask on every run. Others ask only after they find something to delete: `lando poweroff` asks when scratch apps exist, `lando plugin:remove` when the plugin is installed, `lando snapshots:gc --prune` when it found orphaned snapshots, `lando db:import` when the database has tables, and `lando global:rebuild` when it would replace containers. A run with nothing to delete finishes without a question.
+
+`--yes` answers the question and nothing else. It never widens what a command deletes: flags such as `--purge` and `--prune` still choose that. `--no-interactive` isn't an answer either. `lando pull --no-interactive` without `--yes` fails before it transfers anything.
+
+### When nobody can answer
+
+Lando asks only when a person can answer: stdin and stderr are terminals, the run isn't in CI, and the output is for a person. With `--format=json` or another machine format, or with the `json` renderer, it doesn't ask. Lando also won't ask a question too long to show in full, so you never approve something you couldn't see. In each case the command exits `1` with `CommandConfirmationError` and changes nothing:
+
+```json
+{
+  "ok": false,
+  "error": {
+    "_tag": "CommandConfirmationError",
+    "steps": [
+      "Delete containers and networks, including container writable layers and unused anonymous volumes.",
+      "Delete app and service data volumes (including databases)."
+    ],
+    "reason": "non-interactive",
+    "commandId": "app:destroy",
+    "flag": "yes"
+  }
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `reason` | `non-interactive` when Lando couldn't ask, `declined` when you answered no or cancelled |
+| `commandId` | The command that asked |
+| `flag` | The flag that answers the question, without the dashes |
+| `steps` | What the command would have done, in order, when it can say. A long list stops at 50 entries and the last one reads `and N more`. |
+
+`error.message` and `error.remediation` say the same thing in words. Text output prints the `steps` under `This would:`. Read them, then run the command again with `--yes`.
+
+### See whether a command asks
+
+`lando <command> --help` says so in one line under the summary:
+
+```
+Destructive. Asks before it runs; pass --yes to skip the question.
+```
+
+A command that asks only sometimes reads `Asks when it finds something to delete or overwrite`. `lando help <command> --format=json` carries the same facts as data. `result.target.destructive` is `true` or `false`, and a destructive command adds `confirmation`:
+
+```json
+{ "destructive": true, "confirmation": { "asks": "always", "flag": "yes" } }
+```
+
+`asks` is `always`, `when-needed`, `mcp-only`, or `never`. A command with `mcp-only` deletes something disposable, such as a scratch app. It runs without a question on the command line, accepts `--yes` anyway, and still needs approval when an [MCP client](../agent-native/mcp.mdx) calls it. A command with `never` doesn't ask at all. The flag named in `flag` approves what the command would otherwise refuse or only report, and its help line reads `Destructive. Never asks; pass --<flag> to approve what it would otherwise refuse or only report.`
+
+<Guide>
+  <Scenario id="refuse-without-an-answer" render={false} reason="A destructive command refuses a run nobody can answer, reports the retry as data, and runs with --yes">
+    <Step name="start">
+      <UseFixture name="confirm-demo" />
+      <Run command="lando start" />
+    </Step>
+    <Step name="refuse">
+      <Verify command="lando destroy --format=json" expectExit={1} expect={{ stdout: { regex: "\"_tag\":\\s*\"CommandConfirmationError\"[\\s\\S]*\"steps\":\\s*\\[\"Delete [\\s\\S]*\"reason\":\\s*\"non-interactive\",\\s*\"commandId\":\\s*\"app:destroy\",\\s*\"flag\":\\s*\"yes\"" } }} />
+      <Verify command="lando info --format=json" expect={{ stdout: { regex: "\"confirm-demo\"" } }} />
+    </Step>
+    <Step name="help">
+      <Verify command="lando help destroy --format=json" expect={{ stdout: { regex: "\"destructive\":\\s*true[\\s\\S]*\"confirmation\":\\s*\\{\\s*\"asks\":\\s*\"always\",\\s*\"flag\":\\s*\"yes\"\\s*\\}" } }} />
+      <Verify command="lando help poweroff --format=json" expect={{ stdout: { regex: "\"asks\":\\s*\"when-needed\"" } }} />
+      <Verify command="lando help info --format=json" expect={{ stdout: { regex: "\"destructive\":\\s*false", not: { regex: "\"confirmation\"" } } }} />
+      <Verify command="lando destroy --help" expect={{ stdout: { regex: "Destructive\\. Asks before it runs; pass --yes to skip the question\\." } }} />
+    </Step>
+    <Step name="approve">
+      <Cleanup />
+      <Verify command="lando destroy --yes --format=json" expect={{ stdout: { regex: "\"ok\":\\s*true" } }} />
+    </Step>
+  </Scenario>
+</Guide>
 
 ## How prompts look
 

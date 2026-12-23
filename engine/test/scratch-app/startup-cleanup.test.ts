@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { existsSync } from "node:fs";
-import { readFile } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { DEPENDENCY_GATE_OPERATION } from "@lando/container-runtime/start-failure";
 import {
@@ -446,3 +446,31 @@ test("real scratch acquisition brackets materialization and app startup exactly 
     },
   );
 });
+
+test.skipIf(process.platform === "win32")(
+  "a scratch app root is open to container users while its parents follow the umask",
+  async () => {
+    await withStartupFixture({ inspect: running }, async (f) => {
+      const umask = process.umask(0o077);
+      try {
+        const modes = await Effect.runPromise(
+          acquire().pipe(
+            Effect.flatMap((handle) =>
+              Effect.promise(async () => {
+                const instance = join(f.root, "scratch", String(handle.id));
+                return Promise.all(
+                  [instance, join(instance, "root")].map(async (path) => (await stat(path)).mode & 0o777),
+                );
+              }),
+            ),
+            Effect.scoped,
+            Effect.provide(f.layer),
+          ),
+        );
+        expect(modes).toEqual([0o700, 0o755]);
+      } finally {
+        process.umask(umask);
+      }
+    });
+  },
+);

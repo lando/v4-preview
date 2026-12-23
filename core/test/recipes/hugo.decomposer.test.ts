@@ -69,7 +69,7 @@ describe("hugo decomposition", () => {
           type: "static:nginx",
           appMount: { target: "/app" },
           webroot: "public",
-          routes: [{ hostname: "{{ app.name }}.{{ proxy.defaultDomain }}", scheme: "both" }],
+          routes: [{ hostname: "{{ app.name }}.{{ proxy.defaultDomain }}" }],
         },
       },
       tooling: {

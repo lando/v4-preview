@@ -13,14 +13,16 @@ the app in your current directory. Apps from another data root stay running,
 even on the same container engine.
 
 Warning: this command reaches beyond the current app. Run it only when you
-mean to stop everything. It removes scratch apps and their disposable data
-unless you pass `--keep-scratch`.
+mean to stop everything. It also deletes scratch apps and their data, and it
+asks before it does. Pass `--keep-scratch` to keep them.
 
 Run this from any directory on your host:
 
 ```sh
-lando poweroff -y
+lando poweroff
 ```
+
+With no scratch apps, nothing is deleted, so poweroff doesn't ask.
 
 Each app stops through the same lifecycle as `lando stop` from its own app root, so its Landofile stop steps, file-sync drain, and route withdrawal still run. An app whose applied record is gone is stopped anyway: Lando stops the containers it can prove belong to that root and keeps them and their named volumes. Like `lando stop`, poweroff keeps every user app's containers, so the next `lando start` starts them again in place. Apps whose containers have already exited are skipped, so their stop steps do not run again.
 
@@ -40,11 +42,11 @@ A failed `post-stop` step does not prevent poweroff from continuing or change it
       <Verify event="post-start" />
     </Step>
     <Step name="poweroff">
-      <Verify command="lando poweroff -y --format=json" expect={{ stdout: { regex: "\"outcome\":\\s*\"stopped\"" } }} />
+      <Verify command="lando poweroff --format=json" expect={{ stdout: { regex: "\"outcome\":\\s*\"stopped\"" } }} />
     </Step>
     <Hidden reason="A second poweroff finds every kept container already stopped, global services included">
       <Step name="poweroff-again">
-        <Verify command="lando poweroff -y --format=json" expect={{ stdout: { not: { regex: "\"outcome\":\\s*\"stopped\"" } } }} />
+        <Verify command="lando poweroff --format=json" expect={{ stdout: { not: { regex: "\"outcome\":\\s*\"stopped\"" } } }} />
       </Step>
     </Hidden>
     <Step name="cleanup">
@@ -52,7 +54,49 @@ A failed `post-stop` step does not prevent poweroff from continuing or change it
       <Run command="lando destroy -y" />
     </Step>
   </Scenario>
+  <Scenario id="ask-before-deleting-scratch-apps" render={false} reason="Poweroff refuses to delete a scratch app nobody approved, keeps it with --keep-scratch, and deletes it with --yes">
+    <Step name="fork">
+      <UseFixture name="poweroff-demo" />
+      <Run command="lando scratch:start --fork --detach --format=json" />
+    </Step>
+    <Step name="refuse">
+      <Verify command="lando poweroff --format=json" expectExit={1} expect={{ stdout: { regex: "\"steps\":\\s*\\[\"Stop running Lando apps\\.\",\\s*\"Delete scratch app scratch-poweroff-demo-[0-9a-f]{6} and its data\\.\"\\][\\s\\S]*\"reason\":\\s*\"non-interactive\",\\s*\"commandId\":\\s*\"apps:poweroff\",\\s*\"flag\":\\s*\"yes\"" } }} />
+      <Verify command="lando scratch:list --format=json" expect={{ stdout: { regex: "scratch-poweroff-demo-[0-9a-f]{6}" } }} />
+    </Step>
+    <Step name="keep">
+      <Verify command="lando poweroff --keep-scratch --format=json" expect={{ stdout: { regex: "\"keptScratchApps\":\\s*1" } }} />
+      <Verify command="lando scratch:list --format=json" expect={{ stdout: { regex: "scratch-poweroff-demo-[0-9a-f]{6}" } }} />
+    </Step>
+    <Step name="approve">
+      <Verify command="lando poweroff --yes --format=json" expect={{ stdout: { regex: "\"outcome\":\\s*\"destroyed\"" } }} />
+      <Verify command="lando scratch:list --format=json" expect={{ stdout: { not: { regex: "scratch-poweroff-demo-[0-9a-f]{6}" } } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y" />
+    </Step>
+  </Scenario>
 </Guide>
+
+## Delete or keep scratch apps
+
+Before it stops anything, poweroff looks for scratch apps. If it finds any, it
+lists them and asks whether to delete them and their data. Answer yes, or pass
+`--yes`/`-y` to answer ahead of time:
+
+```sh
+lando poweroff --yes
+```
+
+Poweroff deletes only the scratch apps it listed. One you start after
+answering is kept and counted in `keptScratchApps`, and the managed runtime
+stays up for it.
+
+When nobody can answer (a script, a CI job, or `--format=json`), poweroff
+exits `1` with `CommandConfirmationError` and stops nothing. The error's
+`steps` name each scratch app it would have deleted. Choose `--yes` or
+`--keep-scratch` and run it again. [Answer or skip prompts](./interactive-prompts.mdx#confirm-a-destructive-command)
+describes the rule every destructive command follows.
 
 ## Scope flags
 
@@ -62,9 +106,6 @@ disposable throwaway apps stay up while every other app stops.
 Use both flags to keep both kinds of app. The command reports what it kept
 even if another app fails to stop. With `--format=json`, look for
 `keptGlobalApp` and `keptScratchApps` in `result` on success or `error` on failure.
-
-Poweroff does not prompt for confirmation. `-y`/`--yes` is accepted, but is
-not required for scripts.
 
 User apps stop first, followed by scratch cleanup, then the global app.
 The next `lando start` brings back the global services that app uses,

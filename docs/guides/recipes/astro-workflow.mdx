@@ -15,7 +15,7 @@ cd astro-demo
 lando start
 ```
 
-`--yes` skips prompts. Defaults are Node lts and no database. First start builds `web`. When the router isn't on ports 80 and 443, `lando info` shows the port it chose, usually `:8080` / `:8443`. [Fallback ports](../subsystems/proxy-traefik.mdx#fallback-ports) explains when that happens.
+`--yes` skips prompts. Defaults are Node lts and no database. First start builds `web`. When the router serves HTTPS on a port other than 443, `lando info` includes that port in the URL, for example `:8443`. [Fallback ports](../subsystems/proxy-traefik.mdx#fallback-ports) explains when that happens.
 
 ## Scaffold Astro, then run it
 
@@ -80,7 +80,7 @@ Init writes only `.lando.yml`; it does not create the Astro application. Follow 
 | `database` | omitted by default; `postgres` with `--answer=database=postgres`; `mariadb` with `--answer=database=mariadb` |
 | Tooling | `lando astro` on `web`, which runs your project's installed `astro` binary. The `web` service adds `lando npm` and `lando npx` |
 
-Routes use `{{ app.name }}.{{ proxy.defaultDomain }}` on HTTP and HTTPS. Pick a database and `web` waits on that service.
+Routes use `{{ app.name }}.{{ proxy.defaultDomain }}` on HTTPS. HTTP requests redirect to HTTPS; set `scheme: both` on the route to serve plain HTTP too. Pick a database and `web` waits on that service.
 
 ## Init, start, and tear down
 

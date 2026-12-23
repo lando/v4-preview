@@ -70,8 +70,11 @@ describe("CommandConfirmationError", () => {
     (reason) => {
       const error = new CommandConfirmationError({
         reason,
-        message: "Reset will destroy data in database. Steps: reset database (destructive).",
+        commandId: "db:reset",
+        flag: "yes",
+        message: "Command cancelled; nothing was changed.",
         remediation: "Re-run with --yes.",
+        steps: ["reset database"],
       });
 
       expect(error._tag).toBe("CommandConfirmationError");
@@ -82,7 +85,7 @@ describe("CommandConfirmationError", () => {
 
       expect(decoded._tag).toBe("CommandConfirmationError");
       expect(decoded.reason).toBe(reason);
-      expect(decoded.message).toContain("reset database (destructive)");
+      expect(decoded).toMatchObject({ commandId: "db:reset", flag: "yes", steps: ["reset database"] });
       expect(decoded.remediation).toBe("Re-run with --yes.");
     },
   );

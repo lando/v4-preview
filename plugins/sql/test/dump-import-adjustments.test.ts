@@ -150,7 +150,7 @@ describe("db:import and db:seed of a dump from another server", () => {
                 return yield* harness.deps.transfer(spec);
               }),
           },
-          { action: input.action, yes: true, file: "dump.sql" },
+          { action: input.action, file: "dump.sql" },
         ),
       ),
     );

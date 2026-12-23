@@ -2,6 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { PluginContributionGraph } from "@lando/engine/plugins/contribution-graph";
+import { makeMcpAllowPolicy } from "@lando/mcp/catalog";
 import { LandoEvent } from "@lando/sdk/events";
 import { AbsolutePath, LandofileShape, LoadScopedLandofile } from "@lando/sdk/schema";
 import { AppPlanner, EventService } from "@lando/sdk/services";
@@ -54,9 +55,15 @@ const sessionRuntime = (session: FixtureApp, layers: ReadonlyArray<Layer.Layer<n
   );
 
 /** Open a session host and its generation manager inside the surrounding scope. */
-const openSession = Effect.fnUntraced(function* (runtime: LandoGenerationRuntime) {
+const openSession = Effect.fnUntraced(function* (
+  runtime: LandoGenerationRuntime,
+  policy = makeMcpAllowPolicy({
+    defaults: [],
+    allow: ["fixture:shared", "fixture:b-only", "fixture:lazy"],
+  }),
+) {
   const host = yield* Layer.build(runtime.host);
-  return yield* makeMcpAppGenerations({ runtime, host });
+  return yield* makeMcpAppGenerations({ runtime, host, policy });
 });
 
 /** One call's acquisition, with its own discovery memo. */
@@ -382,4 +389,59 @@ test("app-independent calls in different apps share one host plugins generation 
   expect(second.graph).toBe(first.graph);
   expect(first.graph.plugins.filter(({ source }) => source === "app")).toEqual([]);
   expect(first.commands).toEqual([]);
+}, 30_000);
+
+const IMPORTS_KEY = "__landoMcpImportedCommandModules";
+
+test("a plugin command the session cannot expose is never imported, in any app (#3920)", async () => {
+  // Given two apps whose lazy commands record their own import
+  const parent = await fixtureRoot("unauthorized-import");
+  roots.push(parent);
+  const app = async (letter: string, lazyCommand: string) => {
+    const written = await writeFixtureApp(parent, letter, {
+      commands: ["fixture:shared"],
+      serviceType: `${letter}-thing`,
+      lazyCommand,
+    });
+    await writeFile(
+      written.lazyModule,
+      `(globalThis["${IMPORTS_KEY}"] ??= []).push("${letter}");\n${lazyCommandSource(lazyCommand)}`,
+    );
+    return written;
+  };
+  const a = await app("a", "fixture:lazy");
+  const b = await app("b", "fixture:lazy");
+  const visit = async (policy: Parameters<typeof openSession>[1]) => {
+    const imported: string[] = [];
+    Reflect.set(globalThis, IMPORTS_KEY, imported);
+    try {
+      const tags = await Effect.runPromise(
+        Effect.scoped(
+          Effect.gen(function* () {
+            const apps = yield* openSession(sessionRuntime(a), policy);
+            const own = yield* acquireIn(apps, a.root);
+            const other = yield* acquireIn(apps, b.root);
+            return [own, other].map(({ commands }) => commands.get("fixture:lazy")?._tag);
+          }),
+        ),
+      );
+      return { imported, tags };
+    } finally {
+      Reflect.deleteProperty(globalThis, IMPORTS_KEY);
+    }
+  };
+
+  // When the session does not allow the command, denies it, or allows it
+  const unallowed = await visit(
+    makeMcpAllowPolicy({ defaults: ["fixture:lazy"], allow: ["fixture:shared"] }),
+  );
+  const denied = await visit(
+    makeMcpAllowPolicy({ defaults: [], allow: ["fixture:lazy"], deny: ["fixture:lazy"] }),
+  );
+  const allowed = await visit(makeMcpAllowPolicy({ defaults: [], allow: ["fixture:lazy"] }));
+
+  // Then only the allowing session imports it, and a skipped owner still holds its id
+  expect(unallowed).toEqual({ imported: [], tags: ["Unauthorized", "Unauthorized"] });
+  expect(denied).toEqual({ imported: [], tags: ["Unauthorized", "Unauthorized"] });
+  expect(allowed).toEqual({ imported: ["a", "b"], tags: ["Eligible", "Eligible"] });
 }, 30_000);

@@ -65,7 +65,7 @@ describe("node-postgres decomposition", () => {
           volumes: ["./:/app"],
           command: ["node", "/app/server.js"],
           depends_on: ["database"],
-          routes: [{ hostname: "{{ app.name }}.{{ proxy.defaultDomain }}", scheme: "both" }],
+          routes: [{ hostname: "{{ app.name }}.{{ proxy.defaultDomain }}" }],
         },
         database: { type: "postgres" },
       },

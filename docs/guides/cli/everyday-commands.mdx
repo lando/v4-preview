@@ -249,9 +249,10 @@ Lando reports and keeps unreadable worker and data-identity records, as well as
 older records that name no folder. By themselves, these records don't make a
 prune fail. Listing never starts a runtime.
 
-Run `lando apps:gc --prune` to review what Lando will delete or keep. Before
-asking once for confirmation, Lando starts any idle runtime that holds reported
-resources so it can list their containers and volumes. The confirmation also
+Run `lando apps:gc --prune` to review what Lando will delete or keep. It asks
+once for all reported roots, and doesn't ask when it found nothing to delete.
+Before asking, Lando starts any idle runtime that holds reported resources so it
+can list their containers and volumes. The confirmation also
 includes completed start journals, but doesn't inventory snapshots. If a root
 or its ownership changes after confirmation, Lando keeps it for another review.
 

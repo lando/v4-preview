@@ -33,7 +33,7 @@ test.each([
     } as const;
 
     const error = await Effect.runPromise(
-      executeDbCommand(harness.deps, { ...input[command], yes: true }).pipe(Effect.flip),
+      executeDbCommand(harness.deps, { ...input[command] }).pipe(Effect.flip),
     );
 
     expect(error).toMatchObject({

@@ -88,6 +88,7 @@ export const selectVariants = Effect.fnUntraced(function* (
   const dependencies = [...provenance.referencedFiles];
   const skippedServices: { source: AuthoredOrigin; when: string | false }[] = [];
   const skippedTooling = new Set<string>();
+  const skippedVariantKeys = new Set<string>();
   const authored = documents.find((document) => document.file === file);
   const wholeFileLando =
     authored?.form === "yaml" &&
@@ -102,6 +103,7 @@ export const selectVariants = Effect.fnUntraced(function* (
       entry.when !== true &&
       valueAtPath(conditions.value, ["variants", part, "when"]) !== true
     ) {
+      for (const key of Object.keys(entry.config)) skippedVariantKeys.add(key);
       const services = isLandofileOverride(entry.config.services)
         ? entry.config.services.value
         : entry.config.services;
@@ -152,6 +154,7 @@ export const selectVariants = Effect.fnUntraced(function* (
         ...provenance,
         skippedServices,
         ...(skippedTooling.size === 0 ? {} : { skippedTooling: [...skippedTooling] }),
+        ...(skippedVariantKeys.size === 0 ? {} : { skippedVariantKeys: [...skippedVariantKeys] }),
         referencedFiles: normalizeReferencedFiles(dependencies),
       },
     },

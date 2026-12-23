@@ -23,6 +23,7 @@ import type {
   CaError,
   CacheError,
   CommandAliasConflictError,
+  CommandConfirmationError,
   ConfigError,
   ConfigWriteConflictError,
   DebuggerHostUnavailableError,
@@ -177,7 +178,6 @@ import type {
   FileSystem,
   FileSystemError,
   GlobalAppService,
-  InteractionError,
   LandofileService,
   Logger,
   ManagedFileService,
@@ -504,11 +504,17 @@ export interface ToolingOptions {
   readonly cacheRoot?: string;
   /** Explicitly request a provider PTY. Omission remains noninteractive. */
   readonly tty?: boolean;
+  /**
+   * Approves a task or script declared `destructive: true`, which otherwise fails with
+   * `CommandConfirmationError` before it runs. The library never asks. Other tasks ignore it.
+   */
+  readonly yes?: boolean;
 }
 
 export type ToolingError =
   | StartAppError
   | CommandAliasConflictError
+  | CommandConfirmationError
   | ProviderError
   | BunShellScriptEmptyError
   | BunShellScriptFrontMatterError
@@ -561,7 +567,9 @@ export interface RemoteSyncOptions {
   readonly only?: ReadonlyArray<DatasetKind>;
   readonly noSnapshot?: boolean;
   readonly force?: boolean;
+  /** Approve the overwrite. Without it the host's InteractionService is asked, or the call fails. */
   readonly yes?: boolean;
+  /** Never ask. It is not consent: without `yes` the call fails. */
   readonly noInteractive?: boolean;
 }
 
@@ -588,14 +596,14 @@ export type ShareAppError =
   | StateStoreError
   | Schema.SchemaError;
 
-export type RemoteSyncError =
-  | UserLandofileError
-  | RemoteSourceError
-  | DatasetServiceError
-  | DataMoverError
-  | InteractionError;
+export type RemoteSyncError = UserLandofileError | RemoteSourceError | DatasetServiceError | DataMoverError;
 
-export type PullAppError = RemoteSyncError | AppPlanResolutionError | AppResolveError | StateStoreError;
+export type PullAppError =
+  | RemoteSyncError
+  | CommandConfirmationError
+  | AppPlanResolutionError
+  | AppResolveError
+  | StateStoreError;
 export type PushAppError = PullAppError | RemoteProtectedEnvError | RemoteProviderUnavailableError;
 
 export interface AppRemoteMutationOptions {

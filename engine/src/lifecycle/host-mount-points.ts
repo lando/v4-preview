@@ -15,8 +15,11 @@
  * bind's host source and stay inside the canonical app root; `..` and a symlink
  * that leaves the root are refused, existing paths are never modified, and a
  * bind source the CLI cannot see (an accelerated or remote mount) is a no-op.
+ * A created directory is as readable and searchable as its parent, whatever the
+ * umask, so a container user that reaches the parent reaches it too.
  */
-import { lstat, mkdir, realpath, stat, writeFile } from "node:fs/promises";
+import { constants } from "node:fs";
+import { lstat, mkdir, open, realpath, stat, writeFile } from "node:fs/promises";
 import { isAbsolute, join, posix, sep } from "node:path";
 
 import { isErrnoCode, safeFileIoError } from "@lando/sdk/errors";
@@ -148,6 +151,19 @@ const isFileMountPoint = async (directory: HostMountDirectory): Promise<boolean>
   return source !== undefined && !source.isDirectory();
 };
 
+/** Adds the read and search bits the umask took from a new directory but its parent has; never write. */
+const shareWithParent = async (path: string, parent: string): Promise<void> => {
+  if (process.platform === "win32") return;
+  const shared = (await stat(parent)).mode & 0o055;
+  const handle = await open(path, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
+  try {
+    const mode = (await handle.stat()).mode & 0o7777;
+    if ((mode & shared) !== shared) await handle.chmod(mode | shared);
+  } finally {
+    await handle.close();
+  }
+};
+
 /**
  * Creates every missing segment below `root` and reports whether the walk
  * reached the last one.
@@ -164,6 +180,7 @@ const createDirectory = async (root: string, segments: ReadonlyArray<string>): P
     if (info === undefined) {
       try {
         await mkdir(next);
+        await shareWithParent(next, current);
       } catch (cause) {
         if (!isErrnoCode(cause, "EEXIST")) throw cause;
       }
@@ -190,7 +207,7 @@ const createDirectory = async (root: string, segments: ReadonlyArray<string>): P
 /** Creates an empty file mount point; any existing path, a symlink included, is left alone. */
 const createFile = async (path: string): Promise<void> => {
   try {
-    await writeFile(path, "", { flag: "wx" });
+    await writeFile(path, "", { flag: "wx", mode: 0o644 });
   } catch (cause) {
     if (!isErrnoCode(cause, "EEXIST")) throw cause;
   }
