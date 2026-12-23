@@ -122,7 +122,7 @@ No defaults, no statuses, just the `{{ recipe.* }}` sites that exist in the file
       <Run command="lando app:config:explain" />
       <Run command="lando app:config:explain --format=json" />
       <Verify command="lando app:config:explain --format=json" expect={{ stdout: { regex: "\"status\":\\s*\"matched\"" } }} />
-      <Verify command="lando app:config:explain --format=json" expect={{ stdout: { regex: "\"name\":\\s*\"php\",\\s*\"value\":\\s*\"8\\.2\",\\s*\"default\":\\s*\"8\\.4\",\\s*\"status\":\\s*\"chosen-by-value\"" } }} />
+      <Verify command="lando app:config:explain --format=json" expect={{ stdout: { regex: "\"name\":\\s*\"php\",\\s*\"value\":\\s*\"8\\.2\",\\s*\"default\":\\s*\"8\\.5\",\\s*\"status\":\\s*\"chosen-by-value\"" } }} />
       <Verify command="lando app:config:explain --format=json" expect={{ stdout: { regex: "\"name\":\\s*\"webroot\",\\s*\"value\":\\s*\"[.]\",\\s*\"default\":\\s*\"[.]\",\\s*\"status\":\\s*\"accepted-by-value\"" } }} />
       <Verify command="lando app:config:explain --format=json" expect={{ stdout: { regex: "\"path\":\\s*\"services\\.appserver\\.webroot\",\\s*\"expression\":\\s*\"[^\"]*recipe\\.webroot" } }} />
     </Step>
