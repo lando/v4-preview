@@ -26,7 +26,7 @@ const discoverBundledAppFeatures = (): Promise<ReadonlyArray<DiscoveredAppFeatur
       for (const manifest of manifests) {
         for (const entry of manifest.contributes?.appFeatures ?? []) {
           const id = typeof entry === "string" ? entry : entry.id;
-          const definition = yield* registry.loadAppFeature(id);
+          const { definition } = yield* registry.loadAppFeature(id);
           features.push({ plugin: String(manifest.name), id, definition });
         }
       }
