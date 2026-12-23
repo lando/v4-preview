@@ -44,11 +44,12 @@ export const classifyRecoveryEntry = async (
   root: string,
   journal: BatchJournal,
   entry: BatchEntry,
+  allowMissingParents = false,
 ): Promise<RecoveryStep> => {
   const { absolutePath: targetAbs } = await resolveContainedPath({
     root,
     relativePath: entry.path,
-    allowMissingParents: true,
+    allowMissingParents,
   });
   const stagePath = entry.stageFile === undefined ? undefined : join(journal.stagingDir, entry.stageFile);
   const [targetStats, stageStats] = await Promise.all([

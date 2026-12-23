@@ -4,10 +4,11 @@ import { isErrnoCode } from "@lando/sdk/errors";
 import { syncDirectory } from "@lando/state-store/atomic";
 import { PathSafetyError, resolveContainedPath, statMaybe } from "./fs-safety.ts";
 
-/** Create missing directories one level at a time inside `root`, rejecting symlinks. */
+/** Create missing directories one level at a time inside `root`, rejecting symlinks. Appends each new one to `made`. */
 export const ensureContainedDirectories = async (
   root: string,
   relParents: readonly string[],
+  made: string[] = [],
 ): Promise<void> => {
   const dirsToSync = new Set<string>();
   for (const relParent of relParents) {
@@ -25,6 +26,7 @@ export const ensureContainedDirectories = async (
     }
     try {
       await mkdir(absolutePath, { mode: 0o755 });
+      made.push(relParent);
     } catch (cause) {
       if (!isErrnoCode(cause, "EEXIST")) throw cause;
     }
@@ -38,9 +40,9 @@ export const ensureContainedDirectories = async (
   for (const dir of dirsToSync) await syncDirectory(dir);
 };
 
-/** Remove the directories a batch planned, deepest first, keeping any that hold a file. */
-export const removeEmptyDirectories = async (root: string, relParents: readonly string[]): Promise<void> => {
-  for (const relParent of relParents.toReversed()) {
+/** Undo `ensureContainedDirectories`: remove what it made, deepest first, keeping any that hold a file. */
+export const removeEmptyDirectories = async (root: string, made: readonly string[]): Promise<void> => {
+  for (const relParent of made.toReversed()) {
     const { absolutePath } = await resolveContainedPath({
       root,
       relativePath: relParent,

@@ -224,12 +224,14 @@ export const makeManagedFileBatches = (options: BatchOptions) => {
   const publishEntries = Effect.fnUntraced(function* (
     journal: BatchJournal,
     entriesWithBackups: readonly BatchEntry[],
+    madeDirectories: string[],
   ) {
     yield* fireCheckpoint("committing");
     yield* batchIO("commit", () =>
       ensureContainedDirectories(
         journal.root,
         journal.directoryPolicy.map((dir) => dir.path),
+        madeDirectories,
       ),
     );
 
@@ -278,23 +280,21 @@ export const makeManagedFileBatches = (options: BatchOptions) => {
   const dropUntouched = (
     journal: BatchJournal,
     entries: readonly BatchEntry[],
+    madeDirectories: readonly string[],
     store: BatchJournalStore,
     lock: BatchLock,
   ) =>
     Effect.gen(function* () {
       for (const entry of entries) {
-        const step = yield* batchIO("cleanup", () => classifyRecoveryEntry(journal.root, journal, entry));
+        const step = yield* batchIO("cleanup", () =>
+          classifyRecoveryEntry(journal.root, journal, entry, true),
+        );
         if (step !== "pending") return;
       }
       yield* batchIO("cleanup", () => cleanupCrossFsTemps(journal.root, journal));
-      yield* batchIO("cleanup", () =>
-        removeEmptyDirectories(
-          journal.root,
-          journal.directoryPolicy.map((dir) => dir.path),
-        ),
-      );
       yield* batchIO("cleanup", () => removeStagingWorkspace(journal.stagingDir, store.dir));
       yield* store.finish(lock);
+      yield* batchIO("cleanup", () => removeEmptyDirectories(journal.root, madeDirectories));
     }).pipe(Effect.uninterruptible, Effect.ignore);
 
   const commitPrepared = Effect.fn("ManagedFileBatch.commit")(function* (
@@ -315,10 +315,13 @@ export const makeManagedFileBatches = (options: BatchOptions) => {
     const finishPublication = beginPhase("batch-publication");
     yield* store.beginCommit(lock, entriesWithBackups);
     onCommitted?.();
-    yield* publishEntries(journal, entriesWithBackups).pipe(
+    const madeDirectories: string[] = [];
+    yield* publishEntries(journal, entriesWithBackups, madeDirectories).pipe(
       Effect.tapError((error) =>
         // A checkpoint failure stands for a killed process, which cleans nothing up.
-        error.reason === "checkpoint" ? Effect.void : dropUntouched(journal, entriesWithBackups, store, lock),
+        error.reason === "checkpoint"
+          ? Effect.void
+          : dropUntouched(journal, entriesWithBackups, madeDirectories, store, lock),
       ),
     );
     finishPublication();

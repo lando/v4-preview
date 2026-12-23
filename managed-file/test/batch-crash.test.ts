@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { chmod, lstat, mkdir, readFile, readdir, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdir, readFile, readdir, rmdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { sha256Hex } from "@lando/sdk/digest";
 import { Effect } from "effect";
@@ -250,6 +250,48 @@ test.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
     expect(await scoped(batches.readJournal(appRoot))).toBeNull();
   },
 );
+
+test("a failed commit keeps an empty directory that appeared after planning", async () => {
+  const { appRoot, batches } = await fixture(undefined, {
+    ...ownerOnlyFileAccess,
+    verify: async (path) => {
+      if (path.endsWith(".stage")) throw new Error("private stage verification failed");
+      await ownerOnlyFileAccess.verify(path);
+    },
+  });
+  await failure(
+    Effect.gen(function* () {
+      const prepared = yield* batches.prepare({
+        appRoot,
+        operations: [{ kind: "create", path: "apps/pay/file.txt", content: "public" }],
+      });
+      yield* Effect.promise(() => mkdir(join(appRoot, "apps")));
+      return yield* batches.commit(prepared);
+    }),
+  );
+  expect(await readdir(appRoot, { recursive: true })).toEqual(["apps"]);
+  expect(await scoped(batches.readJournal(appRoot))).toBeNull();
+});
+
+test("recovery publishes nothing when the user removed a parent directory", async () => {
+  const { appRoot, dataRoot, batches } = await fixture();
+  await mkdir(join(appRoot, "docs"));
+  crash(dataRoot, "committing", {
+    appRoot,
+    operations: [
+      { kind: "create", path: "first.txt", content: "first" },
+      { kind: "create", path: "docs/second.txt", content: "second" },
+    ],
+  });
+  await rmdir(join(appRoot, "docs"));
+
+  expect(await failure(batches.recover(appRoot))).toMatchObject({ phase: "recover" });
+
+  expect(await readdir(appRoot)).toEqual([]);
+  await mkdir(join(appRoot, "docs"));
+  expect(await scoped(batches.recover(appRoot))).toMatchObject({ action: "recovered" });
+  expect(await readFile(join(appRoot, "docs/second.txt"), "utf8")).toBe("second");
+});
 
 test("a failed parallel create waits for its sibling and recovers a non-prefix result", async () => {
   const { appRoot, dataRoot, batches } = await fixture();
