@@ -17,7 +17,12 @@ import type { OutputAdmission } from "./already-applied";
 import type { ExistingFileReader } from "./existing-file";
 import { type Output, conflict } from "./files";
 import { portableTemplateInstancePattern, templateFragmentPath } from "./instance-name";
-import { type PlannedFragmentInfo, checkAuthoredAuthority, refuseAuthority } from "./lando-authority";
+import {
+  type PlannedFragmentInfo,
+  checkFragmentAuthority,
+  checkRecipeAuthority,
+  refuseAuthority,
+} from "./lando-authority";
 import { decodeCandidate } from "./lando-candidate";
 import { type ResolvedTemplateRecipe, prepareTemplateRecipe } from "./lando-recipe";
 import { renderTemplateValue } from "./render-value";
@@ -179,7 +184,7 @@ export const planLandoPart = Effect.fn("Template.planLando")(function* (input: {
       if (existingRoot !== undefined) return yield* failConflict(existingRoot);
       if (!isPlainRecord(prepared.source))
         return yield* invalidManifest("Expected a recipe Landofile mapping.");
-      yield* checkAuthoredAuthority(prepared.source, rootFile);
+      yield* checkRecipeAuthority(projectRoot, prepared.source, rootFile);
       for (const recipeOutput of prepared.outputs) {
         const { destination: path, content, mode: fileMode } = recipeOutput;
         if (
@@ -234,7 +239,7 @@ export const planLandoPart = Effect.fn("Template.planLando")(function* (input: {
   if (["name", "runtime", "recipe"].some((key) => Object.hasOwn(fragment, key)))
     return yield* invalidManifest("A Lando fragment cannot declare the project's name, runtime, or recipe.");
   const fragmentFile = join(projectRoot, fragmentPath);
-  yield* checkAuthoredAuthority(fragment, fragmentFile);
+  yield* checkFragmentAuthority(projectRoot, fragment, fragmentFile);
   yield* Schema.decodeUnknownEffect(LandofileAuthoringFragment)(fragment, { onExcessProperty: "error" }).pipe(
     mapFailures(() =>
       invalidManifest("The rendered Lando fragment does not match the Landofile authoring schema."),

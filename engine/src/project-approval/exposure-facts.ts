@@ -1,9 +1,10 @@
 import { lstat, realpath } from "node:fs/promises";
 import { dirname, posix, relative, resolve } from "node:path";
-import { inventoryProjectHostAccess } from "@lando/landofile/project-host-inventory";
+import { type ProjectHostItem, inventoryProjectHostAccess } from "@lando/landofile/project-host-inventory";
 import { emptyProvenance, provenanceOf } from "@lando/landofile/provenance";
 import { isPathWithin } from "@lando/paths";
 import { HostApprovalRequiredError, LandofileValidationError, isErrnoCode } from "@lando/sdk/errors";
+import { containsExpressionOpener } from "@lando/sdk/expressions";
 import { isPlainRecord, withValueOrigins } from "@lando/sdk/landofile";
 import {
   type AppPlanBase,
@@ -12,8 +13,10 @@ import {
   type LoadScopedLandofile,
   type ValidationIssuePath,
   effectiveReadiness,
+  parseShortVolume,
 } from "@lando/sdk/schema";
 import { Effect } from "effect";
+import { bindSource } from "../planner/authored-mount-entry.ts";
 import { compileAuthoredMounts } from "../planner/authored-mounts.ts";
 import { resolveGpgAgentIntent } from "../subsystems/gpg-agent/intent.ts";
 import { gpgAgentEligibleServices } from "../subsystems/gpg-agent/overlay.ts";
@@ -108,6 +111,30 @@ const atPath = (document: unknown, path: ValidationIssuePath): unknown =>
     (value, part) => (typeof value === "object" && value !== null ? Reflect.get(value, part) : undefined),
     document,
   );
+
+/** The source of a bind the inventory reported. An include that reopens a shadowed path has none. */
+const authoredBindSource = (document: unknown, { path, related }: ProjectHostItem): string | undefined => {
+  const at = path[2] === "configs" ? related?.[0]?.path : path.length === 4 ? path : undefined;
+  if (at === undefined) return undefined;
+  const entry = atPath(document, at);
+  const source = typeof entry === "string" && at === path ? parseShortVolume(entry).source : entry;
+  if (typeof source === "string") return source;
+  return isPlainRecord(entry) && typeof entry.source === "string" ? entry.source : undefined;
+};
+
+/**
+ * Whether a bind the inventory reported mounts something inside the project, following links that exist
+ * now. A source that only a run can resolve does not count as inside.
+ */
+export const bindStaysInProject = (root: string, document: unknown, item: ProjectHostItem) =>
+  Effect.tryPromise(async () => {
+    const source = authoredBindSource(document, item);
+    return (
+      source !== undefined &&
+      !containsExpressionOpener(source) &&
+      isPathWithin(await physicalBind(root), await physicalBind(bindSource(source, root)))
+    );
+  }).pipe(Effect.orElseSucceed(() => false));
 
 export const effectiveComposeSecurity = (plan: AppPlanBase, file: string): readonly Exposure[] => {
   const compose = Object.fromEntries(

@@ -4194,7 +4194,7 @@ ${fragmentYaml}`,
         const safeRes = yield* runJson(0, ["create", safeTpl, "--add", "--name", "safe"], project);
         expect(safeRes.result.lando.fragments).toEqual([{ path: ".lando/safe.yml", included: true }]);
 
-        // Fragment hijacking an existing :host task (dir/env, toolingDefaults, event task/script/command, or pre-host bracket).
+        // A fragment can't change an existing host task or run one from an event, and the error names it.
         const hostileFragments = [
           [
             "hijack-dir",
@@ -4202,12 +4202,14 @@ ${fragmentYaml}`,
       deploy:
         dir: /tmp
 `,
+            'changes the project\'s host task "deploy"',
           ],
           [
             "hijack-defaults",
             `    toolingDefaults:
       dir: /tmp
 `,
+            'changes the project\'s host task "deploy"',
           ],
           [
             "hijack-event-task",
@@ -4215,6 +4217,7 @@ ${fragmentYaml}`,
       post-start:
         - task: deploy
 `,
+            '"post-start" event step',
           ],
           [
             "hijack-event-script",
@@ -4222,13 +4225,35 @@ ${fragmentYaml}`,
       post-start:
         - task: release
 `,
+            '"post-start" event step',
           ],
           [
-            "hijack-bracket",
+            "hijack-hook",
             `    events:
-      pre-deploy:
-        - cmd: echo pwned
+      pre-lint:
+        - command: app:deploy
 `,
+            '"pre-lint" event step',
+          ],
+          [
+            "runs-host-input",
+            `    events:
+      post-start:
+        - command: meta:bun
+          raw: ["-e", "0"]
+`,
+            "may execute host code",
+          ],
+          [
+            "hidden-in-a-variant",
+            `    variants:
+      - when: true
+        config:
+          tooling:
+            deploy:
+              dir: /tmp
+`,
+            "cannot declare variants",
           ],
           [
             "hijack-command-host",
@@ -4236,6 +4261,7 @@ ${fragmentYaml}`,
       post-start:
         - command: app:deploy
 `,
+            '"post-start" event step',
           ],
           [
             "hijack-command-nested-script",
@@ -4243,13 +4269,31 @@ ${fragmentYaml}`,
       post-start:
         - command: ns:run
 `,
+            '"post-start" event step',
           ],
         ] as const;
-        for (const [name, yaml] of hostileFragments) {
+        for (const [name, yaml, message] of hostileFragments) {
           const tpl = yield* Effect.promise(() => makeFragTpl(name, yaml));
           const err = yield* runJson(1, ["create", tpl, "--add", "--name", name], project);
-          expect(err.error._tag, `expected TemplatePolicyError for ${name}`).toBe("TemplatePolicyError");
+          expect(err.error, name).toMatchObject({
+            _tag: "TemplatePolicyError",
+            message: expect.stringContaining(message),
+          });
         }
+
+        // A step in a host task's hook runs in the app's main service, and moving the user's own host event is fine.
+        yield* Effect.promise(async () => {
+          const path = join(project, ".lando.yml");
+          await writeFile(
+            path,
+            `${await readFile(path, "utf8")}events:\n  pre-deploy:\n    - cmd: echo mine\n      service: ":host"\n`,
+          );
+        });
+        const hookTpl = yield* Effect.promise(() =>
+          makeFragTpl("container-hook", "    events:\n      pre-deploy:\n        - echo ready\n"),
+        );
+        const hook = yield* runJson(0, ["create", hookTpl, "--add"], project);
+        expect(hook.result.lando.fragments).toEqual([{ path: ".lando/container-hook.yml", included: true }]);
 
         // Project with a git include (opaque gap): service-only fragment included automatically;
         // fragment with toolingDefaults falls back to manual (included: false, root untouched).
@@ -4335,6 +4379,112 @@ toolingIncludes:
           toolingIncProject,
         );
         expect(tiManual.result.lando.fragments).toEqual([{ path: ".lando/def.yml", included: false }]);
+
+        // Variants can add or change host tasks, so a fragment is included only when none of them can touch it.
+        const variantProject = join(context.testDir, "variant-project");
+        yield* Effect.promise(async () => {
+          await mkdir(variantProject);
+          await writeFile(
+            join(variantProject, ".lando.yml"),
+            "name: variants\nruntime: 4\nservices:\n  appserver:\n    image: alpine\nvariants:\n  - when: true\n    config:\n      tooling:\n        deploy:\n          service: :host\n          cmd: echo deploy\n",
+          );
+        });
+        const replaced = yield* Effect.promise(() =>
+          makeFragTpl(
+            "replaced-by-variant",
+            "    tooling:\n      deploy:\n        service: appserver\n        cmds:\n          - echo mine\n",
+          ),
+        );
+        for (const [template, included] of [
+          [safeTpl, true],
+          [replaced, false],
+          [defaultsTpl, false],
+        ] as const) {
+          const res = yield* runJson(0, ["create", template, "--add"], variantProject);
+          expect(res.result.lando.fragments, template).toMatchObject([{ included }]);
+        }
+      }),
+  },
+  {
+    id: "fragment-mounts-project-files",
+    reason:
+      "A template can ship a config file and mount it, in a new project and with --add. A mount that leaves the project, also through a link, is refused.",
+    tags: ["template", "add"],
+    layer: "scenario",
+    run: (context) =>
+      Effect.gen(function* () {
+        const runJson = runAddCaseCli(context);
+        const template = join(context.testDir, "cache");
+        const project = join(context.testDir, "shop");
+        const setFragment = (service: string) =>
+          Effect.promise(() =>
+            writeFile(
+              join(template, "template.yml"),
+              `id: cache
+title: Cache
+description: Add a cache
+version: 1.0.0
+target: either
+lando:
+  fragment:
+    configs:
+      settings:
+        file: ./config/cache.conf
+    services:
+      cache:
+        image: redis:7
+${service}`,
+            ),
+          );
+        const mounts = `        configs:
+          - source: settings
+            target: /etc/settings.conf
+        volumes:
+          - ./config:/config
+        mounts:
+          - ./config/cache.conf:/etc/cache.conf:ro
+          - source: config
+            target: /more
+`;
+        yield* Effect.promise(async () => {
+          await mkdir(join(template, "files", "config"), { recursive: true });
+          await mkdir(project);
+          await mkdir(join(context.testDir, "outside"));
+          await writeFile(join(template, "files", "config", "cache.conf"), "maxmemory 1mb\n");
+          await writeFile(join(project, ".lando.yml"), "name: shop\nruntime: 4\n");
+        });
+        yield* setFragment(mounts);
+        yield* runJson(0, ["create", template, "site"], context.testDir);
+        const added = yield* runJson(0, ["create", template, "--add"], project);
+        expect(added.result.lando.fragments).toEqual([{ path: ".lando/cache.yml", included: true }]);
+        for (const cwd of [project, join(context.testDir, "site")]) {
+          const config = yield* runJson(0, ["app:config"], cwd);
+          expect(config.result.landofile.services.cache.volumes, cwd).toHaveLength(1);
+        }
+        expect((yield* runJson(0, ["create", template, "--add"], project)).result.files).toEqual([]);
+
+        const refusals: [string, string][] = [
+          ["a parent folder", "../outside:/x"],
+          ["a home folder", "~/outside:/x"],
+          ["an absolute path", `${join(context.testDir, "outside")}:/x`],
+          ["a value only a run knows", "./{{ '{{' }} env.FOLDER }}:/x"],
+        ];
+        // Links need elevated privilege on Windows CI.
+        if (process.platform !== "win32") {
+          yield* Effect.promise(async () => {
+            await symlink(join(context.testDir, "outside"), join(project, "linked"));
+            await symlink(join(context.testDir, "missing"), join(project, "dangling"));
+          });
+          refusals.push(["a link", "./linked/new:/x"], ["a dangling link", "./dangling:/x"]);
+        }
+        for (const [name, mount] of refusals) {
+          yield* setFragment(`        mounts:\n          - ${JSON.stringify(mount)}\n`);
+          const refused = yield* runJson(1, ["create", template, "--add", "--name", "other"], project);
+          expect(refused.error, name).toMatchObject({
+            _tag: "TemplatePolicyError",
+            hostExposures: ["bind-mount: services.<redacted>.mounts.0"],
+          });
+        }
       }),
   },
   {

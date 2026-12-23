@@ -108,6 +108,25 @@ const hasUnresolvedToolingIncludes = (value: unknown): boolean =>
   ((isPlainRecord(value.toolingIncludes) && Object.keys(value.toolingIncludes).length > 0) ||
     (Array.isArray(value.includes) && value.includes.length > 0));
 
+/** The tasks the project's variants declare, or undefined when no variant touches tooling or events. */
+const variantTaskNames = ({
+  variants,
+}: Readonly<Record<string, unknown>>): ReadonlySet<string> | undefined => {
+  if (variants === undefined) return undefined;
+  const configs = (Array.isArray(variants) ? variants : [variants]).map((variant) =>
+    isPlainRecord(variant) && isPlainRecord(variant.config) ? variant.config : undefined,
+  );
+  const touched = configs.filter(
+    (config) =>
+      config === undefined ||
+      ["tooling", "toolingDefaults", "events"].some((key) => Object.hasOwn(config, key)),
+  );
+  if (touched.length === 0) return undefined;
+  return new Set(
+    touched.flatMap((config) => (isPlainRecord(config?.tooling) ? Object.keys(config.tooling) : [])),
+  );
+};
+
 /**
  * Compose the project's pre-run declarative YAML layers in `--add` mode.
  * Never evaluates TypeScript or template directives, never uses the network, and skips non-local includes.
@@ -149,10 +168,17 @@ export const composeAddLandoBefore = Effect.fn("Template.composeAddLandoBefore")
 
   if (Result.isFailure(composed)) return { status: "failed" as const, hasGap: true };
   const document = composed.success;
+  // Composition leaves variants unmerged, so host code they add or change stays out of sight.
+  const variantTasks = variantTaskNames(document.value);
   return {
     status: "composed" as const,
     document,
-    hasGap: hasOpaqueLayer || skippedNonLocal || hasUnresolvedToolingIncludes(document.value),
+    variantTasks: variantTasks ?? new Set<string>(),
+    hasGap:
+      hasOpaqueLayer ||
+      skippedNonLocal ||
+      variantTasks !== undefined ||
+      hasUnresolvedToolingIncludes(document.value),
   };
 });
 
@@ -193,14 +219,18 @@ const isLiteralNonHostService = (value: unknown): boolean =>
 /**
  * Whether a rendered fragment's execution surface is self-evidently service-only
  * (every tooling task and event command names a literal non-host service, no toolingDefaults,
- * and no event step invokes a task, command, or script we cannot inspect).
+ * no event step invokes a task, command, or script we cannot inspect, and no variant of the project
+ * could move one of its tasks to the host).
  */
-export const isFragmentSelfEvidentlyServiceOnly = (fragment: Record<string, unknown>): boolean => {
+export const isFragmentSelfEvidentlyServiceOnly = (
+  fragment: Record<string, unknown>,
+  variantTasks: ReadonlySet<string>,
+): boolean => {
   if (Object.hasOwn(fragment, "toolingDefaults") && fragment.toolingDefaults !== undefined) return false;
   if (Object.hasOwn(fragment, "tooling") && fragment.tooling !== undefined) {
     if (!isPlainRecord(fragment.tooling)) return false;
-    for (const task of Object.values(fragment.tooling)) {
-      if (!isPlainRecord(task)) return false;
+    for (const [name, task] of Object.entries(fragment.tooling)) {
+      if (!isPlainRecord(task) || variantTasks.has(name)) return false;
       if (!isLiteralNonHostService(task.service)) return false;
       if (Array.isArray(task.cmds)) {
         for (const step of task.cmds) {

@@ -1,7 +1,9 @@
 import { join } from "node:path";
-import { bunShellScriptPaths, canonicalIdFromRelativePath } from "@lando/landofile/bun-sh-discovery";
+import { bindStaysInProject } from "@lando/engine/project-approval/exposure-facts";
+import { type HostCodeGrant, projectHostCodeGrants } from "@lando/engine/project-approval/host-code";
+import { bunShellScriptPaths } from "@lando/landofile/bun-sh-discovery";
 import { type ProjectHostItem, inventoryProjectHostAccess } from "@lando/landofile/project-host-inventory";
-import { authoredDocumentFrom } from "@lando/landofile/provenance";
+import { type AuthoredDocument, authoredDocumentFrom } from "@lando/landofile/provenance";
 import { invalidManifest } from "@lando/scaffold/template";
 import { canonicalJson } from "@lando/sdk/digest";
 import { TemplatePolicyError } from "@lando/sdk/errors";
@@ -20,11 +22,10 @@ import {
 const isHostTarget = (value: unknown) =>
   typeof value === "string" && (value === ":host" || containsExpressionOpener(value));
 
-export const refuseAuthority = (message: string) =>
-  new TemplatePolicyError({
-    message,
-    remediation: "Remove the host-facing declaration or use a plugin for host work.",
-  });
+export const refuseAuthority = (
+  message: string,
+  remediation = "Remove the host-facing declaration or use a plugin for host work.",
+) => new TemplatePolicyError({ message, remediation });
 
 const describeLandoExposures = (exposures: readonly ProjectHostItem[]) => [
   ...new Set(
@@ -38,27 +39,36 @@ const describeLandoExposures = (exposures: readonly ProjectHostItem[]) => [
   ),
 ];
 
-const refuseHostAccess = (items: readonly ProjectHostItem[]) => {
-  if (items.length === 0) return Effect.void;
+/** Refuse host access, except a mount from inside the project, which containers already see. */
+const refuseHostAccess = Effect.fnUntraced(function* (
+  root: string,
+  document: AuthoredDocument,
+  items: readonly ProjectHostItem[],
+) {
+  const refused = yield* Effect.filter(items, (item) =>
+    item.kind === "bind-mount"
+      ? Effect.map(bindStaysInProject(root, document.value, item), (inside) => !inside)
+      : Effect.succeed(true),
+  );
+  if (refused.length === 0) return;
   if (
-    items.some(
+    refused.some(
       ({ kind }) => kind.endsWith("-command") || kind === "tooling-var" || kind === "unavailable-authority",
     )
   )
-    return refuseAuthority("The Lando part may execute host code.");
-  return Effect.fail(
-    new TemplatePolicyError({
-      message: "The Lando part requires project approval for its host exposure.",
-      remediation: "Review the listed declarations before applying the fragment.",
-      hostExposures: describeLandoExposures(items),
-    }),
-  );
-};
+    return yield* refuseAuthority("The Lando part may execute host code.");
+  return yield* new TemplatePolicyError({
+    message: "The Lando part requires project approval for its host exposure.",
+    remediation: "Review the listed declarations before applying the fragment.",
+    hostExposures: describeLandoExposures(refused),
+  });
+});
 
-const hostItems = (document: Parameters<typeof inventoryProjectHostAccess>[0]["document"]) =>
+const hostItems = (document: AuthoredDocument) =>
   inventoryProjectHostAccess({ document, identity: "", layers: [], scripts: [], unavailable: [] }).items;
 
 export const checkAuthoredAuthority = Effect.fnUntraced(function* (
+  root: string,
   value: Record<string, unknown>,
   file: string,
 ) {
@@ -75,11 +85,37 @@ export const checkAuthoredAuthority = Effect.fnUntraced(function* (
     )
   )
     return yield* refuseAuthority("Shell variables in tooling defaults need an explicit non-host service.");
-  yield* refuseHostAccess(hostItems(authoredDocumentFrom(value, { file, layer: "canonical", path: [] })));
+  const document = authoredDocumentFrom(value, { file, layer: "canonical", path: [] });
+  yield* refuseHostAccess(root, document, hostItems(document));
   if (["includes", "include", "toolingIncludes"].some((key) => Object.hasOwn(value, key)))
     return yield* refuseAuthority(
       "An authored include in the Lando part requires inspection of the included files.",
     );
+});
+
+/** A composed document keeps `variants:` unmerged, so no check could tell what one changes. */
+export const checkFragmentAuthority = Effect.fnUntraced(function* (
+  root: string,
+  fragment: Record<string, unknown>,
+  file: string,
+) {
+  if (Object.hasOwn(fragment, "variants"))
+    return yield* refuseAuthority(
+      "The Lando fragment cannot declare variants.",
+      "Choose what to write with template expressions, and leave out variants.",
+    );
+  yield* checkAuthoredAuthority(root, fragment, file);
+});
+
+export const checkRecipeAuthority = Effect.fnUntraced(function* (
+  root: string,
+  source: Record<string, unknown>,
+  file: string,
+) {
+  yield* checkAuthoredAuthority(root, source, file);
+  for (const variant of Array.isArray(source.variants) ? source.variants : [])
+    if (isPlainRecord(variant) && isPlainRecord(variant.config))
+      yield* checkAuthoredAuthority(root, variant.config, file);
 });
 
 export const validateFinalLandoOutputs = Effect.fn("Template.validateLandoOutputs")(function* (
@@ -92,7 +128,7 @@ export const validateFinalLandoOutputs = Effect.fn("Template.validateLandoOutput
     if (!document.provenance.localIncludePaths.includes(join(root, path)))
       return yield* invalidManifest("The candidate Landofile does not load the new fragment.");
 
-  yield* refuseHostAccess(hostItems(document));
+  yield* refuseHostAccess(root, document, hostItems(document));
 });
 
 export interface PlannedFragmentInfo {
@@ -102,97 +138,52 @@ export interface PlannedFragmentInfo {
   readonly value: Record<string, unknown>;
 }
 
-const existingHostTasks = (items: readonly ProjectHostItem[]): ReadonlySet<string> => {
-  const tasks = new Set<string>();
-  for (const item of items) {
-    if (
-      (item.kind === "tooling-command" || item.kind === "tooling-var") &&
-      item.path[0] === "tooling" &&
-      typeof item.path[1] === "string"
-    ) {
-      tasks.add(item.path[1]);
-    }
-  }
-  return tasks;
+/** A task is the same while its content is, an event step while its authored line is: others can move it. */
+const hostCodeKey = ({ scope, digest, items }: HostCodeGrant) =>
+  scope.startsWith("event:") ? canonicalJson(items) : `${scope} ${digest}`;
+
+const introducedHostCode = (after: HostCodeGrant, before: readonly HostCodeGrant[]) => {
+  const [kind = "", name = ""] = after.scope.split(":");
+  if (kind === "event")
+    return `A "${name}" event step in the Lando fragment reaches the host, directly or through a task, script, or hook.`;
+  return before.some(({ scope }) => scope === after.scope)
+    ? `The Lando fragment changes the project's host task "${name}".`
+    : `The Lando fragment makes the task "${name}" run on the host.`;
 };
 
-const discoverProjectScriptNames = Effect.fnUntraced(function* (root: string) {
-  const entries = yield* bunShellScriptPaths(root).pipe(Effect.catch(() => Effect.succeed([])));
-  const names = new Set<string>();
-  for (const entry of entries) {
-    const parsed = canonicalIdFromRelativePath(entry.relativePath);
-    if (parsed !== null) names.add(parsed.name);
-  }
-  return names;
-});
+/** Exposures and probes. The grants cover host code in tooling and events. */
+const exposureItems = (document: AuthoredDocument) =>
+  hostItems(document).filter(({ path }) => path[0] !== "tooling" && path[0] !== "events");
 
-const checkEventTarget = (
-  eventName: string,
-  rawTarget: string,
-  hostTasks: ReadonlySet<string>,
-  projectScripts: ReadonlySet<string>,
-) => {
-  const name = rawTarget.startsWith("app:") ? rawTarget.slice(4) : rawTarget;
-  if (hostTasks.has(name) || containsExpressionOpener(rawTarget)) {
-    return refuseAuthority(`Event "${eventName}" cannot invoke existing host tooling task "${rawTarget}".`);
-  }
-  if (projectScripts.has(name.toLowerCase())) {
-    return refuseAuthority(`Event "${eventName}" cannot invoke project host script "${name}".`);
-  }
-  return Effect.void;
-};
+const exposureKey = ({ kind, status, source }: ProjectHostItem) => canonicalJson([kind, status, source]);
 
-const checkFragmentAgainstHostTasks = Effect.fnUntraced(function* (
-  fragment: Record<string, unknown>,
-  hostTasks: ReadonlySet<string>,
-  projectScripts: ReadonlySet<string>,
+/** Refuse host access the project gains or changes with the planned files. What it had is not the template's. */
+const refuseAddedHostAccess = Effect.fnUntraced(function* (
+  root: string,
+  before: AuthoredDocument | undefined,
+  after: AuthoredDocument,
 ) {
-  if (isPlainRecord(fragment.tooling)) {
-    for (const taskName of Object.keys(fragment.tooling)) {
-      if (hostTasks.has(taskName)) {
-        return yield* refuseAuthority(
-          `The Lando fragment cannot modify existing host tooling task "${taskName}".`,
-        );
-      }
-    }
-  }
-  if (
-    Object.hasOwn(fragment, "toolingDefaults") &&
-    fragment.toolingDefaults !== undefined &&
-    hostTasks.size > 0
-  ) {
+  const scripts = yield* bunShellScriptPaths(root).pipe(Effect.orElseSucceed(() => []));
+  const grants = (document: AuthoredDocument) =>
+    projectHostCodeGrants({
+      document,
+      file: join(root, ".lando.yml"),
+      scripts: scripts.map(({ absolutePath }) => absolutePath),
+    });
+  const had = before === undefined ? [] : grants(before);
+  const known = new Set(had.map(hostCodeKey));
+  const added = grants(after).find((grant) => !known.has(hostCodeKey(grant)));
+  if (added !== undefined)
     return yield* refuseAuthority(
-      "The Lando fragment cannot declare toolingDefaults in a project with existing host tasks.",
+      introducedHostCode(added, had),
+      "Use another task name or a step that runs in a service, or use a plugin for host work.",
     );
-  }
-  if (isPlainRecord(fragment.events)) {
-    for (const [eventName, steps] of Object.entries(fragment.events)) {
-      if (!Array.isArray(steps)) continue;
-      const bracketMatch = /^(?:pre|post)-(.+)$/u.exec(eventName);
-      const bracketedHostTask =
-        bracketMatch !== null && bracketMatch[1] !== undefined && hostTasks.has(bracketMatch[1]);
-      for (const step of steps) {
-        if (bracketedHostTask) {
-          const lacksExplicitService =
-            typeof step === "string" ||
-            (isPlainRecord(step) &&
-              (step.cmd !== undefined || typeof step.defer === "string") &&
-              (step.service === undefined || isHostTarget(step.service)));
-          if (lacksExplicitService) {
-            return yield* refuseAuthority(
-              `Event "${eventName}" would inherit host execution from an existing host task.`,
-            );
-          }
-        }
-        if (isPlainRecord(step) && typeof step.task === "string") {
-          yield* checkEventTarget(eventName, step.task, hostTasks, projectScripts);
-        }
-        if (isPlainRecord(step) && typeof step.command === "string") {
-          yield* checkEventTarget(eventName, step.command, hostTasks, projectScripts);
-        }
-      }
-    }
-  }
+  const exposed = new Set(before === undefined ? [] : exposureItems(before).map(exposureKey));
+  yield* refuseHostAccess(
+    root,
+    after,
+    exposureItems(after).filter((item) => !exposed.has(exposureKey(item))),
+  );
 });
 
 export const validateAddLandoOutputs = Effect.fn("Template.validateAddLandoOutputs")(function* (input: {
@@ -202,46 +193,32 @@ export const validateAddLandoOutputs = Effect.fn("Template.validateAddLandoOutpu
   readonly existingFiles: ExistingFileReader;
 }) {
   const { root, outputs, fragments, existingFiles } = input;
-  const newFragmentPaths = new Set(fragments.map(({ path }) => path));
-  const before = yield* composeAddLandoBefore(root, existingFiles, newFragmentPaths);
-  const beforeItems = before.status === "composed" ? hostItems(before.document) : [];
-  const hostTasks = existingHostTasks(beforeItems);
-  const projectScripts = yield* discoverProjectScriptNames(root);
+  const included = fragments.filter((fragment) => fragment.included);
+  const before = yield* composeAddLandoBefore(
+    root,
+    existingFiles,
+    new Set(fragments.map(({ path }) => path)),
+  );
 
-  const downgradeToManual = new Set<string>();
-  for (const fragment of fragments) {
-    if (!fragment.included) continue;
-    yield* checkFragmentAgainstHostTasks(fragment.value, hostTasks, projectScripts);
-    if (before.hasGap && !isFragmentSelfEvidentlyServiceOnly(fragment.value)) {
-      downgradeToManual.add(fragment.path);
+  if (before.status !== "failed" && (included.length > 0 || outputs.has(".lando.yml"))) {
+    const composed = yield* composeAddLandoAfter(root, outputs, existingFiles).pipe(Effect.result);
+    if (Result.isFailure(composed))
+      return yield* invalidManifest("The template produced an invalid Landofile configuration.");
+    const after = composed.success;
+    if (after !== undefined) {
+      for (const { path } of included)
+        if (!after.provenance.localIncludePaths.includes(join(root, path)))
+          return yield* invalidManifest("The candidate Landofile does not load the new fragment.");
+      yield* refuseAddedHostAccess(root, before.status === "composed" ? before.document : undefined, after);
     }
   }
 
-  if (downgradeToManual.size > 0) {
-    return { downgradeToManual };
-  }
-
-  const remainingIncluded = fragments.filter((f) => f.included);
-  if (before.status === "failed" || (remainingIncluded.length === 0 && !outputs.has(".lando.yml"))) {
-    return { downgradeToManual };
-  }
-
-  const afterResult = yield* composeAddLandoAfter(root, outputs, existingFiles).pipe(Effect.result);
-  if (Result.isFailure(afterResult)) {
-    return yield* invalidManifest("The template produced an invalid Landofile configuration.");
-  }
-  const afterDoc = afterResult.success;
-  if (afterDoc === undefined) return { downgradeToManual };
-
-  for (const fragment of remainingIncluded) {
-    if (!afterDoc.provenance.localIncludePaths.includes(join(root, fragment.path))) {
-      return yield* invalidManifest("The candidate Landofile does not load the new fragment.");
-    }
-  }
-
-  const afterItems = hostItems(afterDoc);
-  const beforeKeys = new Set(beforeItems.map((item) => canonicalJson(item)));
-  const introduced = afterItems.filter((item) => !beforeKeys.has(canonicalJson(item)));
-  yield* refuseHostAccess(introduced);
-  return { downgradeToManual };
+  const variantTasks = before.status === "composed" ? before.variantTasks : new Set<string>();
+  return {
+    downgradeToManual: new Set(
+      included
+        .filter(({ value }) => before.hasGap && !isFragmentSelfEvidentlyServiceOnly(value, variantTasks))
+        .map(({ path }) => path),
+    ),
+  };
 });
