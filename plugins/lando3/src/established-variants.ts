@@ -93,6 +93,13 @@ export const settingsUnder = (
   }));
 };
 
+/** Settings these files add only when an option that is off now is turned on. */
+export const settingsWhenOn = (
+  files: readonly V4Wire[],
+  options: V4Wire,
+): readonly { readonly when: string; readonly config: V4Wire }[] =>
+  files.flatMap((file) => layerParts(file).conditional).filter(({ when }) => !mayApply(when, options));
+
 export const followEstablishedVariants = (layers: readonly ConvertedLayer[]): readonly ConvertedLayer[] => {
   const options = optionsOf(layers.map(({ fragment }) => fragment));
   const resolve = (files: readonly ConvertedLayer[]) =>

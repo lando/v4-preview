@@ -35,6 +35,11 @@ export interface LoweredRecipes {
   readonly decomposeCalls: number;
   /** Layers that load before the established file naming the recipe, so they can't set its options. */
   readonly covered: ReadonlySet<LandofileLayer>;
+  /**
+   * Whether these files name the recipe, so they hold it with its variants. Over a converted file that names
+   * it they hold only what changes, and each fragment includes the converted files below it.
+   */
+  readonly live: boolean;
   /** What the established recipe defines at its options, once a file above it sets recipe config. */
   readonly established: V4Wire | undefined;
 }
@@ -166,7 +171,8 @@ export const lowerRecipeViews = Effect.fnUntraced(function* (
   let establishedDefaults: V4Wire | undefined;
   // Files below the one that names the recipe can't set its options.
   const covering = establishedRecipe(mergeLandofiles(established.map(({ fragment }) => fragment)));
-  for (const view of established.length === 0 ? requiredOptionViews(folded) : folded) {
+  const live = covering === undefined && folded.some(({ recipe }) => recipe !== undefined);
+  for (const view of live ? requiredOptionViews(folded) : folded) {
     const rank = landofileLayerRank(view.targetLayer);
     const layers = established.filter(({ layer }) => landofileLayerRank(layer) <= rank);
     const establishedPrefix = mergeLandofiles(layers.map(({ fragment }) => fragment));
@@ -286,18 +292,17 @@ export const lowerRecipeViews = Effect.fnUntraced(function* (
           ? { provenance: current.provenance, fragment: {} }
           : yield* recipeViewWithLiveVariants(priorGenerated, isLive);
     const generated = yield* generation.generate({ recipeId, options: mapped.options }, view);
-    // A full conversion keeps the recipe's variants live. A layer converted over established files is a
-    // delta against the variants those files hold, so the rest of its recipe is selected first.
-    const { variants, fragment: recipeBase } =
-      established.length === 0
-        ? liveRecipe(generated.fragment)
-        : {
-            variants: undefined,
-            fragment: (yield* recipeViewWithLiveVariants(
-              generated,
-              current?.provenance.id === recipeId ? isLive : undefined,
-            )).fragment,
-          };
+    // The files that name the recipe keep its variants live. A layer converted over a file that already
+    // holds the recipe is a delta against its variants, so the rest of its recipe is selected first.
+    const { variants, fragment: recipeBase } = live
+      ? liveRecipe(generated.fragment)
+      : {
+          variants: undefined,
+          fragment: (yield* recipeViewWithLiveVariants(
+            generated,
+            current?.provenance.id === recipeId ? isLive : undefined,
+          )).fragment,
+        };
     const composer =
       mapped.composer === undefined
         ? undefined
@@ -333,18 +338,12 @@ export const lowerRecipeViews = Effect.fnUntraced(function* (
     prefixes.push({
       targetLayer: view.targetLayer,
       sourceIds: view.sourceIds,
-      fragment:
-        rebased?.fragment ??
-        (established.length === 0
-          ? {
-              ...record(sorted(newRecipe)),
-              ...(variants === undefined
-                ? {}
-                : { variants: stripVariants ? variants.map(withoutVariantComposer) : variants }),
-            }
-          : record(
-              sorted(layers.length === 0 ? newRecipe : mergeLandofiles([establishedPrefix, newRecipe])),
-            )),
+      fragment: rebased?.fragment ?? {
+        ...record(sorted(newRecipe)),
+        ...(variants === undefined
+          ? {}
+          : { variants: stripVariants ? variants.map(withoutVariantComposer) : variants }),
+      },
     });
     diagnostics.push(generatedRecipe({ recipeId, occurrence }));
   }
@@ -353,6 +352,7 @@ export const lowerRecipeViews = Effect.fnUntraced(function* (
     diagnostics,
     decomposeCalls: generation.decomposeCalls,
     covered,
+    live,
     established: establishedDefaults,
   };
 });

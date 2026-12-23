@@ -4,6 +4,7 @@
  * Each case writes a few Lando 3 settings below or above the file that names the recipe, converts that
  * file first and the other after it, and compares the resolved app with a full conversion of both. A
  * setting that does not end up the same needs a diagnostic at its own key, or must stop the conversion.
+ * Both apps are compared again after changing each option that turns a part of the recipe on or off.
  */
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -11,12 +12,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { makeConfigTranslators } from "@lando/lando3";
 import { loadLandofileLayers } from "@lando/landofile/service";
-import { isPlainRecord } from "@lando/sdk/landofile";
+import { isPlainRecord, landofileLayerRank } from "@lando/sdk/landofile";
 import {
   type ConfigTranslateDiagnostic,
   type ConfigTranslateOutput,
   ConfigTranslateSourceId,
   type RecipeOptionType,
+  type RecipeOptionValue,
 } from "@lando/sdk/schema";
 import { serviceTypeFacts } from "@lando/service-lando";
 import { Effect, Result } from "effect";
@@ -76,7 +78,9 @@ const convert = async (
   return result.success;
 };
 
-const load = async (outputs: readonly ConfigTranslateOutput[]): Promise<unknown> => {
+type Converted = Pick<ConfigTranslateOutput, "targetLayer"> & { readonly fragment: unknown };
+
+const load = async (outputs: readonly Converted[]): Promise<unknown> => {
   const app = await mkdtemp(join(root, "app-"));
   await Promise.all(
     outputs.map(({ targetLayer, fragment }) =>
@@ -96,6 +100,47 @@ const load = async (outputs: readonly ConfigTranslateOutput[]): Promise<unknown>
 };
 
 const mapping = (value: unknown): Readonly<Record<string, unknown>> => (isPlainRecord(value) ? value : {});
+
+type Change = readonly [option: string, value: RecipeOptionValue];
+/** For each recipe, one value for every condition its variants have. */
+const CHANGES: Readonly<Record<string, readonly Change[]>> = {
+  lamp: [["composer", false]],
+  joomla: [["composer", false]],
+  backdrop: [["composer", false]],
+  laravel: [
+    ["worker", true],
+    ["scheduler", true],
+    ["database", "sqlite"],
+  ],
+  wordpress: [
+    ["cron", true],
+    ["redis", true],
+  ],
+  drupal: [
+    ["webserver", "apache"],
+    ["webserver", "nginx"],
+    ["cron", true],
+    ["testing", true],
+  ],
+  mean: [["redis", true]],
+};
+
+/** The converted files after `lando app:config:set recipe.options.<name>`, which edits the last file with it. */
+const withOption = (
+  outputs: readonly Converted[],
+  recipe: string,
+  [name, value]: Change,
+): readonly Converted[] | undefined => {
+  const recipeIn = (output: Converted | undefined) => mapping(mapping(output?.fragment).recipe);
+  const naming = outputs.findLast((output) => recipeIn(output).id !== undefined);
+  if (naming === undefined || recipeIn(naming).id !== recipe) return undefined;
+  const file = outputs.findLast((output) => Object.hasOwn(mapping(recipeIn(output).options), name)) ?? naming;
+  const { options, ...rest } = recipeIn(file);
+  const next = { ...rest, options: { ...mapping(options), [name]: value } };
+  return outputs.map((output) =>
+    output === file ? { ...output, fragment: { ...mapping(output.fragment), recipe: next } } : output,
+  );
+};
 
 interface Snippet {
   /** The Lando 3 settings, one flow mapping per file. */
@@ -342,15 +387,18 @@ const lostSettings = async (
   if (without === undefined) throw new Error("Expected the app to convert without the settings.");
   const unchanged = await load(without.outputs);
   const lost: unknown[] = [];
+  const options = mapping(mapping(mapping(unchanged).recipe).options);
+  const changes = (CHANGES[id] ?? []).filter(([name, value]) => options[name] !== value);
   for (const { yaml, key, same } of [...snippets, ...optionSnippets(id, established)]) {
     const files = { ".lando.yml": recipe, [file]: `${yaml}\n`, ...others };
     const partial = await convert(files, { established, selected: [file, ...Object.keys(others)] });
     if (partial === undefined) continue;
     const written = new Set(partial.outputs.map(({ targetLayer }) => targetLayer));
-    const app = await load([
+    const outputs = [
       ...established.outputs.filter(({ targetLayer }) => !written.has(targetLayer)),
       ...partial.outputs,
-    ]);
+    ].toSorted((left, right) => landofileLayerRank(left.targetLayer) - landofileLayerRank(right.targetLayer));
+    const app = await load(outputs);
     const reported = partial.diagnostics.some(
       ({ kind, sourceId, keyPath }) =>
         (kind === "dropped" || kind === "needs-review") && sourceId === file && startsWith(keyPath, key),
@@ -361,6 +409,14 @@ const lostSettings = async (
     const expected = full === undefined ? undefined : await load(full.outputs);
     if (expected !== undefined && !Bun.deepEquals(app, expected)) lost.push({ yaml, app, expected });
     else if (same !== true && Bun.deepEquals(app, unchanged)) lost.push({ yaml, silent: true });
+    else if (full !== undefined)
+      for (const change of changes) {
+        const [now, wanted] = [withOption(outputs, id, change), withOption(full.outputs, id, change)];
+        if (now === undefined || wanted === undefined) continue;
+        const [changed, expectedChange] = await Promise.all([load(now), load(wanted)]);
+        if (!Bun.deepEquals(changed, expectedChange))
+          lost.push({ yaml, change, app: changed, expected: expectedChange });
+      }
   }
   return lost;
 };
@@ -373,6 +429,19 @@ const cases = placements.flatMap((placement) =>
         hasSettings || placement.place === "below" || (configOnly === true && placement.place === "above"),
     )
     .map((app) => ({ ...placement, ...app })),
+);
+test.each(recipes.map(({ id }) => id))(
+  "the option checks reach every variant of the %s recipe",
+  async (id) => {
+    const converted = await convert({
+      ".lando.yml": `name: app\nrecipe: ${id === "drupal" ? "drupal11" : id}\n`,
+    });
+    const variants = converted?.outputs.flatMap(({ fragment }) => mapping(fragment).variants ?? []);
+    const conditions = variants?.map((entry) => String(mapping(entry).when));
+    const reached = (condition: string) =>
+      (CHANGES[id] ?? []).some(([option]) => condition.includes(`recipe.${option}`));
+    expect(conditions?.filter((condition) => !reached(condition))).toEqual([]);
+  },
 );
 test.each(cases)(
   "no setting $place the $label file is lost when it converts alone",

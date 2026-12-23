@@ -149,8 +149,7 @@ export const recipePrefixFacts = (
       ? []
       : [
           {
-            fragment:
-              below.length === 0 ? recipe.fragment : fragmentDelta(mergeLandofiles(below), recipe.fragment),
+            fragment: lowered.live ? recipe.fragment : fragmentDelta(mergeLandofiles(below), recipe.fragment),
             established: false,
           },
         ]),

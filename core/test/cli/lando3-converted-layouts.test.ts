@@ -3,7 +3,8 @@
  *
  * Each layout picks the files an app has, the one that names the recipe, and the ones already converted. The
  * rest convert in one command and one after another. Every setting must then work as in a full conversion,
- * have a note at its own key, or have stopped the conversion.
+ * have a note at its own key, or have stopped the conversion. The same holds after someone changes an option
+ * of the recipe, which only works while the recipe's variants are still there.
  */
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -65,7 +66,9 @@ services:
   appserver: {overrides: {environment: {FROM_${tag}: "1"}}}
   appserver_nginx: {overrides: {environment: {EDGE_${tag}: "1"}}}
 events: {post-start: [{appserver: echo ${tag}}]}
-tooling: {task-${tag}: {service: appserver, cmd: echo ${tag}}}
+tooling:
+  task-${tag}: {service: appserver, cmd: echo ${tag}}
+  phpunit: {description: ${tag}}
 `;
 };
 /** What someone could write in Lando 4 form beside a recipe they have not converted yet. */
@@ -87,6 +90,7 @@ const settingsOf = (
       now: ["services", "appserver", "environment", "DRUSH_OPTIONS_URI"],
       shared: true,
     },
+    { key: ["tooling", "phpunit"], now: ["tooling", "phpunit", "description"], shared: true },
     {
       key: ["services", "appserver", "overrides", "environment", `FROM_${tag}`],
       now: ["services", "appserver", "environment", `FROM_${tag}`],
@@ -172,6 +176,33 @@ const load = async (app: string): Promise<unknown> => {
   return JSON.parse(JSON.stringify(document));
 };
 
+/** One value for each condition of the recipe's variants that the converted files don't already meet. */
+const CHANGES = [undefined, ["webserver", "apache"], ["cron", "true"], ["testing", "true"]] as const;
+type Change = (typeof CHANGES)[number];
+
+/** What `lando app:config:set recipe.options.<name> <value>` does: edit the last file that has the option. */
+const withOption = (files: Files, change: Change): Files => {
+  if (change === undefined) return files;
+  const [name, value] = change;
+  const names = FILES.filter((file) => files[file] !== undefined);
+  const recipeIn = (file: File) => mapping(mapping(Bun.YAML.parse(files[file] ?? "")).recipe);
+  const file =
+    names.findLast((item) => Object.hasOwn(mapping(recipeIn(item).options), name)) ??
+    names.find((item) => recipeIn(item).id !== undefined);
+  if (file === undefined) throw new Error("Expected a converted file to name the recipe.");
+  const text = files[file] ?? "";
+  const line = new RegExp(`^    ${name}: .*$`, "mu");
+  const next = line.test(text)
+    ? text.replace(line, `    ${name}: ${value}`)
+    : text.replace(/^ {2}options:$/mu, `  options:\n    ${name}: ${value}`);
+  expect(mapping(mapping(mapping(Bun.YAML.parse(next)).recipe).options)).toHaveProperty(name);
+  return { ...files, [file]: next };
+};
+
+/** The app after each change. */
+const loadChanged = (files: Files): Promise<readonly unknown[]> =>
+  Promise.all(CHANGES.map(async (change) => load(await newApp(withOption(files, change)))));
+
 const filesIn = (command: string) => [...command.matchAll(/--file (\S+)/gu)].map(([, file = ""]) => file);
 
 /** The settings of one file under those of another, which win. Lando 3 joined lists. */
@@ -189,12 +220,13 @@ const moveSettings = async (app: string, remediation: string) => {
   const moved: unknown = Bun.YAML.parse(await Bun.file(join(app, from)).text());
   const target = Bun.file(join(app, to));
   const own: unknown = (await target.exists()) ? Bun.YAML.parse(await target.text()) : {};
-  const { config, ...rest } = mapping(moved);
+  const { config, tooling, ...rest } = mapping(moved);
+  const { phpunit: _phpunit, ...tasks } = mapping(tooling);
   const { webroot: _webroot, drush_uri: _uri, ...options } = mapping(config);
   const upstream = Bun.file(join(app, UPSTREAM));
   const isSet = to !== UPSTREAM && (await upstream.exists()) && (await upstream.text()).includes("webroot:");
   if (isSet) expect(remediation).toContain(`Leave out any that ${UPSTREAM}`);
-  const kept = isSet ? { ...rest, config: options } : moved;
+  const kept = isSet ? { ...rest, config: options, tooling: tasks } : moved;
   await Bun.write(target, JSON.stringify(under(kept, own)));
   await rm(join(app, from));
   return true;
@@ -234,7 +266,10 @@ const pick = (texts: Files, names: readonly File[]): Files =>
   Object.fromEntries(names.map((name) => [name, texts[name] ?? ""]));
 
 /** A full conversion of these files; several layouts start from or compare with the same one. */
-const fullConversions = new Map<string, Promise<{ readonly files: Files; readonly loaded: unknown }>>();
+const fullConversions = new Map<
+  string,
+  Promise<{ readonly files: Files; readonly loaded: readonly unknown[] }>
+>();
 const convertAll = (texts: Files) => {
   const key = JSON.stringify(texts);
   const known = fullConversions.get(key);
@@ -242,7 +277,8 @@ const convertAll = (texts: Files) => {
   const converting = (async () => {
     const app = await newApp(texts);
     expect(await translate(app, [])).toMatchObject({ _tag: "converted" });
-    return { files: await readApp(app), loaded: await load(app) };
+    const files = await readApp(app);
+    return { files, loaded: await loadChanged(files) };
   })();
   fullConversions.set(key, converting);
   return converting;
@@ -254,6 +290,7 @@ const convertRest = async (app: string, commands: readonly (readonly string[])[]
   const refusals: string[] = [];
   const queue = [...commands];
   let moved = false;
+  let byHand = false;
   for (let selected = queue.shift(); selected !== undefined; selected = queue.shift()) {
     const present = await readApp(app);
     const left = selected.filter((file) => present[file]?.startsWith(HEADER) === false);
@@ -263,16 +300,21 @@ const convertRest = async (app: string, commands: readonly (readonly string[])[]
       diagnostics.push(...outcome.diagnostics);
       continue;
     }
-    if (outcome._tag === "blocked") return { blocked: outcome.diagnostics, diagnostics, moved };
+    if (outcome._tag === "blocked") return { blocked: outcome.diagnostics, diagnostics, moved, byHand };
     const { message, remediation } = outcome;
     expect(refusals).not.toContain(message);
     refusals.push(message);
     moved = (await moveSettings(app, remediation)) || moved;
+    if (/by hand/u.test(remediation)) {
+      // Nothing after it converts before that, so only its own recipe ends the conversion here.
+      byHand = true;
+      if (mapping(Bun.YAML.parse((await readApp(app))[RECIPE] ?? "")).recipe !== undefined) break;
+      await rm(join(app, RECIPE));
+    }
     const next = filesIn(remediation);
     if (next.length > 0) queue.unshift(next);
-    else expect(remediation).toMatch(/by hand/u);
   }
-  return { diagnostics, moved };
+  return { diagnostics, moved, byHand };
 };
 
 /** The settings that neither work as in a full conversion nor have a note. */
@@ -287,34 +329,46 @@ const lostSettings = async (layout: Layout, oneByOne: boolean): Promise<readonly
     ...pick(texts, rest),
   });
   const result = await convertRest(app, oneByOne ? rest.map((file) => [file]) : [rest]);
-  // Settings someone has to convert by hand are still in their file, which can be the one with the recipe.
-  const waiting = (await readApp(app))[RECIPE] !== undefined;
-  if (result.blocked !== undefined) return waiting && recipe === RECIPE ? [] : [{ blocked: result.blocked }];
-  const { diagnostics, moved } = result;
-  const now = await load(app);
-  const legacy = files.filter((file) => texts[file] !== lando4Text(file) && !(waiting && file === RECIPE));
-  return legacy.flatMap((file, index) =>
-    settingsOf(file).flatMap(({ key, now: path, shared }) => {
-      // Of a value every file sets, only the last one can work.
-      if (shared === true && index < legacy.length - 1) return [];
-      const [value, wanted] = [at(now, path), at(expected, path)];
-      if (Bun.deepEquals(value, wanted)) return [];
-      if (Array.isArray(value) && Array.isArray(wanted)) {
-        const ran = (steps: readonly unknown[]) => steps.map((step) => String(at(step, ["cmd"])));
-        // This file's own step has to run, and after the ones it ran after, unless the file itself moved.
-        const before = ran(wanted).slice(0, ran(wanted).indexOf(`echo ${tagOf(file)}`));
-        const own = ran(value).indexOf(`echo ${tagOf(file)}`);
-        if (own >= 0 && (moved || before.every((step) => ran(value).indexOf(step) < own))) return [];
-      }
-      const isNoted = diagnostics.some(
-        ({ kind, keyPath, sourceId }) =>
-          (kind === "dropped" || kind === "needs-review") &&
-          key.every((part, position) => keyPath[position] === part) &&
-          (moved || rest.includes(file) ? moved || sourceId === file : true),
-      );
-      return isNoted ? [] : [{ file, key: key.join("."), value, wanted }];
-    }),
+  if (result.blocked !== undefined) return [{ blocked: result.blocked }];
+  const { diagnostics, moved, byHand } = result;
+  if (byHand && recipe === RECIPE) {
+    expect((await readApp(app))[RECIPE]).toBe(texts[RECIPE]);
+    return [];
+  }
+  const loaded = await loadChanged(await readApp(app));
+  const legacy = files.filter((file) => texts[file] !== lando4Text(file) && !(byHand && file === RECIPE));
+  const names = (app: unknown) =>
+    ["services", "tooling"].map((section) => Object.keys(mapping(at(app, [section]))).toSorted());
+  const missing = CHANGES.flatMap((change, position) =>
+    byHand || Bun.deepEquals(names(loaded[position]), names(expected[position]))
+      ? []
+      : [{ change, names: names(loaded[position]), wanted: names(expected[position]) }],
   );
+  const lost = CHANGES.flatMap((change, position) =>
+    legacy.flatMap((file, index) =>
+      settingsOf(file).flatMap(({ key, now: path, shared }) => {
+        // Of a value every file sets, only the last one can work.
+        if (shared === true && index < legacy.length - 1) return [];
+        const [value, wanted] = [at(loaded[position], path), at(expected[position], path)];
+        if (Bun.deepEquals(value, wanted)) return [];
+        if (Array.isArray(value) && Array.isArray(wanted)) {
+          const ran = (steps: readonly unknown[]) => steps.map((step) => String(at(step, ["cmd"])));
+          // This file's own step has to run, and after the ones it ran after, unless the file itself moved.
+          const before = ran(wanted).slice(0, ran(wanted).indexOf(`echo ${tagOf(file)}`));
+          const own = ran(value).indexOf(`echo ${tagOf(file)}`);
+          if (own >= 0 && (moved || before.every((step) => ran(value).indexOf(step) < own))) return [];
+        }
+        const isNoted = diagnostics.some(
+          ({ kind, keyPath, sourceId }) =>
+            (kind === "dropped" || kind === "needs-review") &&
+            key.every((part, depth) => keyPath[depth] === part) &&
+            (moved || rest.includes(file) ? moved || sourceId === file : true),
+        );
+        return isNoted ? [] : [{ change, file, key: key.join("."), value, wanted }];
+      }),
+    ),
+  );
+  return [...missing, ...lost];
 };
 
 // Four files repeat what three show. All five can also leave .lando.recipe.yml nowhere to go, and an odd number

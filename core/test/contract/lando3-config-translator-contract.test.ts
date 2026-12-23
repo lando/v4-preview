@@ -1966,6 +1966,37 @@ test("a file below a converted one uses the recipe a file above it names", async
 });
 
 const NAMED = "recipe: drupal11\n";
+const TASK = { tooling: { hi: { service: "appserver", cmd: "echo hi" } } };
+test.each([
+  ["above", ".lando.local.yml", TASK],
+  ["below", ".lando.base.yml", TASK],
+  ["below, defining a service", ".lando.base.yml", { services: { extra: { type: "node:24" } } }],
+])("the recipe stays live with a Lando 4 file %s", async (_name, other, fragment) => {
+  const files = { ".lando.yml": NAMED };
+  const alone = Result.getOrThrow(await convertSelected(files, [".lando.yml"]));
+  const beside = Result.getOrThrow(
+    await convertSelected({ ...files, [other]: JSON.stringify(fragment) }, [".lando.yml"], {
+      [other]: fragment,
+    }),
+  );
+  expect(alone.outputs[0]?.fragment).toHaveProperty("variants");
+  expect(beside.outputs).toEqual(alone.outputs);
+});
+
+test("a setting that a later file's variant replaces says which option does that", async () => {
+  const { outputs } = Result.getOrThrow(await convertSelected({ ".lando.yml": NAMED }, [".lando.yml"]));
+  const { diagnostics } = Result.getOrThrow(
+    await convertSelected(
+      { ".lando.dist.yml": 'config: {drush_uri: "https://low.test"}\n', ".lando.yml": NAMED },
+      [".lando.dist.yml"],
+      { ".lando.yml": outputs[0]?.fragment },
+    ),
+  );
+  expect(diagnostics.filter(({ kind }) => kind === "needs-review")).toMatchObject([
+    { keyPath: ["config", "drush_uri"], message: expect.stringContaining("when {{ recipe.cron }}") },
+  ]);
+});
+
 const XDEBUG = "config: {xdebug: true}\n";
 test.each([
   [

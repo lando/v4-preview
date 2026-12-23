@@ -6,11 +6,10 @@ import { type Lando3Source, lando3TargetLayer } from "./contract.ts";
 export const completeLando3CommitSet = (
   converted: readonly Lando3Source[],
   planned: readonly ConfigTranslateOutput[],
-  overConvertedFiles: boolean,
+  isBlocked: boolean,
 ): Pick<ConfigTranslateResult, "outputs" | "deletions"> => {
-  // With nothing converted below, an empty plan means lowering failed: completion must not write or delete.
-  // Above converted layers it means the file changes nothing, and its legacy bytes must still go.
-  if (planned.length === 0 && !overConvertedFiles) return { outputs: [], deletions: [] };
+  // A file with nothing to say in Lando 4 still loses its legacy bytes. One that failed to convert keeps them.
+  if (planned.length === 0 && isBlocked) return { outputs: [], deletions: [] };
 
   const outputs = [...planned];
   for (const { layer, sourceId } of converted) {

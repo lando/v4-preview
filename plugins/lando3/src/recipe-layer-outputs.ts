@@ -30,6 +30,7 @@ import {
   followEstablishedVariants,
   settingsNow,
   settingsUnder,
+  settingsWhenOn,
 } from "./established-variants.ts";
 import { type DesiredPrefix, fragmentDelta, planLayerDeltas } from "./layer-delta.ts";
 import { type PlannedLayer, replayDecodedDeltas } from "./layer-delta-replay.ts";
@@ -47,13 +48,16 @@ import type { EstablishedLayer, LoweredRecipes } from "./recipe-lowering.ts";
 import { spanOf } from "./service-diagnostics.ts";
 import type { LoweredServicePrefix } from "./service-lowering.ts";
 
+const byLayer = (left: { readonly layer: LandofileLayer }, right: { readonly layer: LandofileLayer }) =>
+  landofileLayerRank(left.layer) - landofileLayerRank(right.layer);
+
 interface RecipeLayerOutputPlan {
   readonly outputs: ReadonlyArray<ConfigTranslateOutput>;
   readonly diagnostics: ReadonlyArray<ConfigTranslateDiagnostic>;
   readonly required: ReadonlyArray<LandofileLayer>;
 }
 
-/** Files beside established ones hold what they add to the documents below them, which stay as they are. */
+/** Files beside the one that holds the recipe hold what they add to the documents below them. */
 const planEstablishedLayers = (
   layers: readonly (readonly [LandofileLayer, readonly ConfigTranslateSourceId[]])[],
   input: {
@@ -87,6 +91,32 @@ const planEstablishedLayers = (
     desired,
     fragment: emitted[index]?.fragment ?? {},
   }));
+};
+
+/** Settings without what converted files below already say about services the recipe does not have. */
+const withoutHeld = (
+  settings: V4Wire,
+  under: readonly EstablishedLayer[],
+  { prefixes }: LoweredRecipes,
+): V4Wire => {
+  const { services: held } = mergeLandofiles(under.map(({ fragment }) => fragment));
+  const { services } = settings;
+  if (!isPlainRecord(held) || !isPlainRecord(services)) return settings;
+  const recipe = new Set(
+    prefixes.flatMap(({ fragment: { variants, ...base } }) =>
+      [
+        base,
+        ...(Array.isArray(variants) ? variants.map((entry: unknown) => mapping(mapping(entry).config)) : []),
+      ].flatMap((config) => Object.keys(mapping(config.services))),
+    ),
+  );
+  const known = Object.fromEntries(Object.entries(held).filter(([name]) => !recipe.has(name)));
+  if (Object.keys(known).length === 0) return settings;
+  const { services: changed, ...rest } = fragmentDelta(
+    { services: known },
+    mergeLandofiles([{ services: known }, { ...settings }]),
+  );
+  return changed === undefined ? rest : { ...rest, services: changed };
 };
 
 const layerSettings = (
@@ -238,6 +268,11 @@ const crossFileReviews = (
       const replaced = settingsUnder(fragment, files(true), options).flatMap(({ config, over }) =>
         conflicts(settings(config), over, []),
       );
+      const later = settingsWhenOn(files(true), options).flatMap(({ when, config }) =>
+        conflicts(settings(fragment), config, [])
+          .filter((path) => !replaced.some((other) => equal(other, path)))
+          .map((path) => ({ when, path })),
+      );
       const below = settingsNow(files(false), options);
       const valueAt = (value: unknown, path: readonly string[]) =>
         path.reduce<unknown>((current, key) => mapping(current)[key], value);
@@ -249,6 +284,12 @@ const crossFileReviews = (
           message: `A file that loads after this one also sets ${setting}, so this value has no effect. If the recipe set it there, Lando 3 used this value instead.`,
           remediation: `To use it, set ${setting} in the later file instead.`,
         })),
+        ...later.flatMap(({ when, path }) =>
+          reviewSettings([path], fileAt(layer), (setting) => ({
+            message: `A file that loads after this one also sets ${setting} when ${when}, and this value has no effect then.`,
+            remediation: `Before turning that option on, set ${setting} in the later file instead.`,
+          })),
+        ),
         // Lando 3 kept every file's own sections over recipe config, whichever file came last.
         ...reviewSettings(
           replacing,
@@ -347,25 +388,34 @@ export const recipeLayerOutputs: (
     view: folded.find(({ targetLayer }) => targetLayer === layer),
     names: authored.find(({ targetLayer }) => targetLayer === layer)?.legacyNames ?? new Map(),
   });
-  const settings = established.length === 0 ? layerSettings(ordered, lowered, authored) : [];
-  const replayed =
-    established.length === 0
-      ? yield* replayDecodedDeltas(planLiveRecipeLayers(settings), "select-variants")
-      : yield* replayDecodedDeltas(
-          planEstablishedLayers(ordered, { lowered, established, authored }),
-          "fold",
-        );
+  const isEstablished = (layer: LandofileLayer) => established.some((item) => item.layer === layer);
+  const own = ordered.filter(([layer]) => !isEstablished(layer));
+  const under = established.filter(({ layer }) =>
+    own.some(([other]) => landofileLayerRank(layer) < landofileLayerRank(other)),
+  );
+  const settings = lowered.live
+    ? layerSettings(
+        own,
+        lowered,
+        authored.map((prefix) => ({ ...prefix, fragment: withoutHeld(prefix.fragment, under, lowered) })),
+      )
+    : [];
+  const replayed = lowered.live
+    ? yield* replayDecodedDeltas(planLiveRecipeLayers(settings), "select-variants", under)
+    : yield* replayDecodedDeltas(planEstablishedLayers(ordered, { lowered, established, authored }), "fold");
   const hidden = hiddenVariantSettings(settings, replayed).flatMap((setting) =>
     hiddenVariantReview(setting, fileAt(setting.layer)),
   );
+  const everything = lowered.live ? [...established, ...replayed].toSorted(byLayer) : replayed;
+  // Live files already keep the recipe's conditions, so only a converted file's own are left to follow.
   const written =
-    established.length === 0
-      ? replayed
+    lowered.live && !established.some(({ fragment }) => fragment.variants !== undefined)
+      ? everything
       : followEstablishedVariants(
-          replayed.map(({ layer, fragment }) => ({
+          everything.map(({ layer, fragment }) => ({
             layer,
             fragment,
-            authored: established.some((item) => item.layer === layer)
+            authored: isEstablished(layer)
               ? undefined
               : (authored.findLast(
                   ({ targetLayer }) => landofileLayerRank(targetLayer) <= landofileLayerRank(layer),
@@ -394,7 +444,7 @@ export const recipeLayerOutputs: (
     if (Object.keys(combined).length === 0) continue;
     // A layer's sources are its whole prefix in layer order; the last one is the layer's own file.
     const sourceId = layers.get(layer)?.at(-1);
-    const tooling = replayed[index]?.fragment.tooling;
+    const tooling = everything[index]?.fragment.tooling;
     if (sourceId !== undefined && isPlainRecord(tooling)) {
       for (const [task, entry] of Object.entries(tooling)) {
         if (!isPlainRecord(entry)) continue;

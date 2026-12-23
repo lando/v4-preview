@@ -50,7 +50,7 @@ export interface PlannedLayer extends EmittedLayer {
   readonly source?: V4Wire;
 }
 
-/** Fold established layers as written, or resolve a full conversion the way loading it will. */
+/** Fold layers over a file that holds the recipe as written, or resolve live ones the way loading will. */
 export type LayerResolution = "fold" | "select-variants";
 
 const resolved = (layers: readonly V4Wire[], resolution: LayerResolution) =>
@@ -59,6 +59,8 @@ const resolved = (layers: readonly V4Wire[], resolution: LayerResolution) =>
 export const replayDecodedDeltas = Effect.fnUntraced(function* (
   planned: ReadonlyArray<PlannedLayer>,
   resolution: LayerResolution,
+  /** Files already converted below all of these, which the plans leave out. */
+  under: readonly EmittedLayer[] = [],
 ): Effect.fn.Return<ReadonlyArray<EmittedLayer>, ConfigTranslateError> {
   const resolve = (layers: readonly V4Wire[]) =>
     Effect.fromResult(resolved(layers, resolution)).pipe(
@@ -71,13 +73,15 @@ export const replayDecodedDeltas = Effect.fnUntraced(function* (
           }),
       ),
     );
-  const written: V4Wire[] = [];
+  const written: V4Wire[] = under.map(({ fragment }) => fragment);
+  const base = yield* resolve(written);
+  const over = (settings: V4Wire) => (under.length === 0 ? settings : mergeLandofiles([base, settings]));
   const result: EmittedLayer[] = [];
   for (const { layer, desired, source = desired, fragment } of planned) {
     let candidate = fragment;
     const lower = yield* resolve(written);
     const expected = mergeLandofiles([
-      yield* decodeLandofileAuthoringLayer(layer, desired).pipe(
+      yield* decodeLandofileAuthoringLayer(layer, over(desired)).pipe(
         mapFailures(
           (cause) =>
             new ConfigTranslateError({
@@ -113,7 +117,7 @@ export const replayDecodedDeltas = Effect.fnUntraced(function* (
           }),
         );
       replaced.add(JSON.stringify(path));
-      const replacement = valueAt(source, path);
+      const replacement = valueAt(over(source), path);
       candidate = replaceAt(candidate, path, replacement === undefined ? reset() : override(replacement));
     }
   }

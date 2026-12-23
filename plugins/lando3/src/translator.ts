@@ -161,12 +161,6 @@ const convertGroup = Effect.fnUntraced(function* (
       ),
     );
   }
-  const { outputs, deletions } = completeLando3CommitSet(
-    sources,
-    planned.outputs,
-    input.currentLowerV4Fragments.length > 0,
-  );
-
   const recipePresent =
     establishedRecipe(lower) !== undefined || folded.some((view) => view.recipe !== undefined);
   const diagnostics = [
@@ -183,6 +177,11 @@ const convertGroup = Effect.fnUntraced(function* (
     ...unknownKeyDiagnostics(decoded.unknownKeys, merged, fallback),
   ];
 
+  const { outputs, deletions } = completeLando3CommitSet(
+    sources,
+    planned.outputs,
+    diagnostics.some(({ kind }) => kind === "unsupported"),
+  );
   const outputServices = configTranslateOutputServices(input.currentLowerV4Fragments, outputs);
   const legacy = mergedToPlain(merged);
   const authoredServices = isPlainRecord(legacy) && isPlainRecord(legacy.services) ? legacy.services : {};
@@ -258,7 +257,7 @@ export const makeLando3ConfigTranslator = (ports: Lando3TranslatorPorts): Config
       if (fallback === undefined) return result;
       const files = input.currentLowerV4Fragments.map(({ layerId, fragment }) => ({
         layer: layerId,
-        hasRecipe: isPlainRecord(fragment) && isPlainRecord(fragment.recipe),
+        hasRecipe: isPlainRecord(fragment) && establishedRecipe(fragment) !== undefined,
       }));
       for (const group of conversionGroups(sources, files)) {
         const next = yield* convertGroup(

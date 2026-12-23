@@ -15,7 +15,7 @@ test("preserves an empty planned commit set", () => {
     value: undefined,
   }));
   // When
-  const result = completeLando3CommitSet(sources, [], false);
+  const result = completeLando3CommitSet(sources, [], true);
   // Then
   expect(result).toEqual({ outputs: [], deletions: [] });
 });
@@ -27,8 +27,8 @@ test("deletes a recipe file only when it is one of the converted sources", () =>
     file: layer,
     value: undefined,
   });
-  expect(completeLando3CommitSet([source("local")], [], true).deletions).toEqual([]);
-  expect(completeLando3CommitSet([source("recipe")], [], true).deletions).toMatchObject([
+  expect(completeLando3CommitSet([source("local")], [], false).deletions).toEqual([]);
+  expect(completeLando3CommitSet([source("recipe")], [], false).deletions).toMatchObject([
     { sourceId: "app:recipe" },
   ]);
 });
