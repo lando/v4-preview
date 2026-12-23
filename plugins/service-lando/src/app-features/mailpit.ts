@@ -18,6 +18,7 @@ export const mailpitWireFeature: AppFeatureDefinition = {
   priority: 100,
   activatedBy: { services: { type: "mailpit" } },
   selectors: { types: ["mailpit"], hasFeature: [PHP_FEATURE_ID] },
+  mutates: { hasFeature: [PHP_FEATURE_ID] },
   apply: Effect.fn("MailpitWireFeature.apply")(function* (ctx) {
     const php = new Map(
       ctx.selected
