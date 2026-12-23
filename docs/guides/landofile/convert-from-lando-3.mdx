@@ -67,7 +67,7 @@ Each Lando 3 layer converts to the v4 layer of the same name:
 | `.lando.user.yml` | `.lando.user.yml` |
 | `.lando.recipe.yml` | folded into `.lando.dist.yml`, then removed |
 
-`.lando.recipe.yml` has no v4 counterpart. Its recipe and config land in `.lando.dist.yml`, and the preview lists the file under `deletions` with the reason. `--write` removes it in the same transaction that writes the others, with a backup like every other replaced file.
+`.lando.recipe.yml` has no v4 counterpart. Its recipe and config land in `.lando.dist.yml`, and the preview lists the file under `deletions` with the reason. `--write` removes it in the same transaction that writes the others, with a backup like every other replaced file. If `.lando.dist.yml` is already Lando 4, conversion leaves both files alone and names the file to move those settings to.
 
 ### Recipes
 
@@ -87,7 +87,7 @@ A Lando 3 `recipe:` with its `config:` map becomes the matching bundled Lando 4 
 
 A `config` key that isn't an option of the Lando 4 recipe becomes a setting on its services, as it did in Lando 3. `webroot`, `xdebug`, and your PHP config files go to the PHP service, `database` sets the database service's `type`, `composer` lists global Composer packages for the PHP service, and `cache` adds a cache service. The same setting under `services` wins. A key Lando 3 ignored, or one Lando 4 can't follow, is `dropped` with the reason.
 
-A `mean` app keeps two Lando 3 defaults. If your file sets no port, its `api` service listens on port 80, where a new Lando 4 MEAN app uses 3000. If your file sets a `command` but no `build`, `npm install` still runs first. Each gets a `generated` note.
+A `mean` app keeps two Lando 3 defaults. If your file sets no port, including `PORT` in the environment, its `api` service listens on port 80, where a new Lando 4 MEAN app uses 3000. If your file sets a `command` but no `build`, `npm install` still runs first. Each gets a `generated` note.
 
 A value the Lando 4 option doesn't accept, such as a PHP version the recipe no longer ships or a `webroot` with spaces, stops the conversion with a `ConfigTranslateError` that names the accepted values.
 
@@ -453,6 +453,8 @@ lando app:config:translate --from lando3 --file .lando.local.yml --write
 `--file <layer>` writes only that layer. The lower layers are read as v4 context. Lando refuses, before writing anything, when doing the job right would need edits to a layer you did not select. The most common case is a `.lando.yml` that is still Lando 3: the error tells you to convert it first or run the full conversion without `--file`.
 
 Use this when `.lando.yml` was converted upstream and only your `.lando.local.yml` is still Lando 3. A recipe option the layer changes becomes a `recipe.options` entry in that layer, and the converted files below it keep the services and tooling you added. A setting for a service that only an option adds goes under that option's `when`, as in a full conversion.
+
+A file that loads before `.lando.yml`, such as `.lando.upstream.yml`, converts the same way, but `.lando.yml` wins where both set something. A recipe option there is `dropped`, and any other setting `.lando.yml` also sets gets a `needs-review` note. Both say what to change in `.lando.yml` instead.
 
 The layer can't name a different recipe. Lando refuses a `recipe:` line that switches the app, for example from `lamp` to `lemp`, and leaves the file alone. Remove the line, or create the other app with `lando init --recipe <recipe>`.
 
