@@ -186,8 +186,9 @@ export const openBatchJournal = Effect.fnUntraced(function* (input: OpenBatchJou
     ),
   );
 
+  const lockPath = join(dir, `transaction${ADVISORY_LOCK_SUFFIX}`);
   const acquireLock = Effect.fn("ManagedFileBatch.acquireLock")(function* (phase: "prepare" | "recover") {
-    yield* acquireAdvisoryLockAt(join(dir, `transaction${ADVISORY_LOCK_SUFFIX}`), "transaction", {
+    yield* acquireAdvisoryLockAt(lockPath, "transaction", {
       wait: "operation",
       resource: "managed project files",
       privateFileAccess,
@@ -256,6 +257,7 @@ export const openBatchJournal = Effect.fnUntraced(function* (input: OpenBatchJou
   return {
     dir,
     path: bucket.path,
+    lockPath,
     read,
     acquireLock,
     stage: (lock: BatchLock, body: BatchJournalBody) => write(lock, { operation: "stage", body }),
