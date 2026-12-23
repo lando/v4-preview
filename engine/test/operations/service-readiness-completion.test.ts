@@ -125,6 +125,44 @@ test("a completion job settles from the shared per-tick observation", async () =
   ).toHaveLength(2);
 });
 
+test("a completion job that outlasts the wait is not described as stopped", async () => {
+  const dependent = ServiceName.make("dependent");
+  const plannedApp = {
+    ...plan,
+    services: {
+      [web.name]: web,
+      [dependent]: {
+        ...web,
+        name: dependent,
+        dependsOn: [
+          { service: web.name, condition: "service_completed_successfully" as const, required: true },
+        ],
+      },
+    },
+  };
+  const provider = {
+    ...TestRuntimeProvider,
+    inspect: () =>
+      Effect.succeed({
+        app: plan.id,
+        service: web.name,
+        providerId: plan.provider,
+        publications: { status: "unknown" as const },
+        containerId: "job",
+        status: "running" as const,
+      }),
+  };
+  const timed = await runExitUnderClock(
+    waitForServiceReadiness({ provider, plan: plannedApp, services: [web.name] }),
+    "2 minutes",
+  );
+  expect(failureOf(timed.exit)).toMatchObject({
+    reason: "not-running",
+    state: "running",
+    message: "Service web is still running, but Lando expected its command to finish.",
+  });
+});
+
 test("a three-service app inspects each service once per readiness tick", async () => {
   const job = ServiceName.make("job");
   const api = ServiceName.make("api");

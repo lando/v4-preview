@@ -24,8 +24,9 @@ export const ConfigDescribeResultSchema = Schema.Struct({
   ...ConfigKeyDescription.fields,
 });
 export type ConfigDescribeResult = typeof ConfigDescribeResultSchema.Type;
-const documents = new Map<ConfigSchemaName, ReturnType<typeof getJsonSchema>>();
-const documentFor = (name: ConfigSchemaName) => {
+type InspectionSchema = ConfigSchemaName | "LandofileAuthoringShape";
+const documents = new Map<InspectionSchema, ReturnType<typeof getJsonSchema>>();
+const documentFor = (name: InspectionSchema) => {
   const cached = documents.get(name);
   if (cached !== undefined) return cached;
   const document = getJsonSchema(name);
@@ -33,8 +34,10 @@ const documentFor = (name: ConfigSchemaName) => {
   return document;
 };
 
-const descriptionFor = (name: ConfigSchemaName, path: ValidationIssuePath) =>
-  describeJsonSchemaPath(documentFor(name), path);
+const descriptionFor = (name: ConfigSchemaName, path: ValidationIssuePath) => {
+  const authored = name === "LandofileShape" && (path.length === 0 || path[0] === "variants");
+  return describeJsonSchemaPath(documentFor(authored ? "LandofileAuthoringShape" : name), path);
+};
 
 /**
  * A `[field=value]` segment describes any entry of its list, so the description names keys the way the

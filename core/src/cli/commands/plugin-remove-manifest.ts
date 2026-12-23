@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { NotImplementedError } from "@lando/sdk/errors";
+import { PluginManifestError } from "@lando/sdk/errors";
 import { writeFileAtomic } from "@lando/state-store/atomic";
 import { Schema } from "effect";
 
@@ -14,10 +14,10 @@ const dependencyFields = [
 ] as const;
 
 const manifestError = (path: string, cause: unknown) =>
-  new NotImplementedError({
+  new PluginManifestError({
     message: `Managed plugin root package.json is not readable JSON: ${path}.`,
-    commandId: "meta:plugin:remove",
-    remediation: `Repair or remove ${path}, then retry plugin removal. Cause: ${String(cause)}`,
+    issues: [{ path: [], message: String(cause) }],
+    remediation: `Repair or remove ${path}, then retry plugin removal.`,
   });
 
 export const updateManagedRootManifest = async (pluginsRoot: string, name: string): Promise<void> => {

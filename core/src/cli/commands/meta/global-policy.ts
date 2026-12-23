@@ -142,7 +142,6 @@ export const renderGlobalPolicyChangeResult = (
       ],
       ...(sections.length === 0 ? {} : { sections }),
       ...(result.operation === "enable" ? { nextSteps: ["lando global:start"] } : {}),
-      footer: result.dryRun ? "dry-run · no changes saved" : `revision ${result.revision}`,
     }),
     ctx,
     () =>

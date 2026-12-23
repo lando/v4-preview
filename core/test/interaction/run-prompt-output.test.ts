@@ -1,13 +1,31 @@
 import { expect, test } from "bun:test";
+import { createHash } from "node:crypto";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { PassThrough, Readable } from "node:stream";
+import { makePluginTrustStore } from "@lando/engine/plugins/trust-store";
 import { RedactionService, makeRedactionService } from "@lando/redaction/service";
 import { createBufferedRendererIO } from "@lando/renderer/io";
-import { Renderer } from "@lando/sdk/services";
+import {
+  ConfigService,
+  InteractionService,
+  PluginTrustStore,
+  ProcessRunner,
+  Renderer,
+} from "@lando/sdk/services";
+import type { NpmRegistryTransport } from "@lando/source-acquisition";
+import { makeTestStateStore } from "@lando/state-store/testing";
 import { Effect, Fiber, type Scope } from "effect";
+import { initApp } from "../../src/cli/commands/init";
+import { pluginAdd } from "../../src/cli/commands/plugin-add";
 import { withRunOutput } from "../../src/cli/run-output";
 import { type InteractionServiceDeps, makeInteractionService } from "../../src/interaction/service";
 import { PromptCancelledError } from "../../src/recipes/prompts/driver";
+import { recipeTsConsent } from "../../src/recipes/ts-consent";
 import { CliInvocation } from "../../src/runtime/invocation-context";
+import { ownerOnlyFileAccess } from "../_support/private-file-access";
+import { processRunnerFor } from "../_support/process-runner";
 import { recordingRenderer } from "../cli/run-output-fixture";
 
 const question = { name: "name", type: "text", message: "Name" } as const;
@@ -243,3 +261,176 @@ test.each(["driver", "session", "editor"] as const)(
     );
   },
 );
+
+test.each(["fiber-interrupt", "abort-signal"] as const)(
+  "apps:init prompts share the invocation output barrier, redaction context, and join %s cancellation",
+  async (cancelMode) => {
+    const dir = await mkdtemp(join(tmpdir(), "lando-init-prompt-barrier-"));
+    const started = Promise.withResolvers<void>();
+    const aborted = Promise.withResolvers<void>();
+    const settle = Promise.withResolvers<void>();
+    const events: string[] = [];
+    const controller = new AbortController();
+    const view = fixture(
+      recordingRenderer({
+        waitForWrite: () =>
+          Effect.sync(() => {
+            events.push("paint");
+          }),
+      }),
+    );
+    const service = makeInteractionService(
+      readerDeps("driver", async (signal) => {
+        signal?.addEventListener("abort", () => aborted.resolve(), { once: true });
+        started.resolve();
+        await settle.promise;
+        events.push(signal?.aborted === true ? "reader aborted" : "reader not aborted");
+        throw new PromptCancelledError("Init prompt cancelled.");
+      }),
+    );
+
+    try {
+      await view.run(
+        Effect.gen(function* () {
+          yield* view.redaction.registerValues([canary], { match: "whole-token" });
+          const { output } = yield* Renderer;
+          const initFiber = yield* Effect.forkChild(
+            initApp({
+              cwd: dir,
+              userDataRoot: join(dir, "data"),
+              recipe: "lamp",
+              nonInteractive: false,
+              ...(cancelMode === "abort-signal" ? { signal: controller.signal } : {}),
+              recipeTsConsent: recipeTsConsent.refuse("non-interactive"),
+              privateFileAccess: ownerOnlyFileAccess,
+            }).pipe(
+              Effect.provideService(InteractionService, service),
+              Effect.provideService(
+                ProcessRunner,
+                processRunnerFor(() => Effect.succeed({ exitCode: 0 })),
+              ),
+              Effect.provide(makeTestStateStore().layer),
+            ),
+          );
+          yield* Effect.promise(() => started.promise);
+          // Submit deferred narration containing a registered secret while the init prompt holds the barrier.
+          yield* output.stderr(`${canary}\n`);
+          yield* Effect.yieldNow;
+          expect(events).toEqual([]);
+          const cancel =
+            cancelMode === "abort-signal"
+              ? yield* Effect.sync(() => controller.abort()).pipe(
+                  Effect.andThen(Effect.forkChild(Fiber.await(initFiber).pipe(Effect.asVoid))),
+                )
+              : yield* Effect.forkChild(Fiber.interrupt(initFiber));
+          try {
+            yield* Effect.promise(() => aborted.promise).pipe(Effect.timeout("1 second"));
+          } finally {
+            settle.resolve();
+          }
+          yield* Fiber.join(cancel);
+        }),
+      );
+      expect(events).toEqual(["reader aborted", "paint"]);
+      expect(view.text()).toBe("[redacted]\n");
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  },
+);
+
+test("plugin:add trust prompt shares the invocation output barrier, redaction context, and joins cancellation", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "lando-plugin-prompt-barrier-"));
+  const started = Promise.withResolvers<void>();
+  const aborted = Promise.withResolvers<void>();
+  const settle = Promise.withResolvers<void>();
+  const events: string[] = [];
+  const view = fixture(
+    recordingRenderer({
+      waitForWrite: () =>
+        Effect.sync(() => {
+          events.push("paint");
+        }),
+    }),
+  );
+  const service = makeInteractionService(
+    readerDeps("driver", async (signal) => {
+      signal?.addEventListener("abort", () => aborted.resolve(), { once: true });
+      started.resolve();
+      await settle.promise;
+      events.push(signal?.aborted === true ? "reader aborted" : "reader not aborted");
+      throw new PromptCancelledError("Plugin trust prompt cancelled.");
+    }),
+  );
+
+  try {
+    const bytes = await new Bun.Archive(
+      {
+        "package/package.json": JSON.stringify({
+          name: "@scope/barrier-plugin",
+          version: "1.0.0",
+          scripts: { postinstall: "true" },
+          landoPlugin: { name: "@scope/barrier-plugin", version: "1.0.0", api: 4, entry: "index.js" },
+        }),
+        "package/index.js": "export {};\n",
+      },
+      { compress: "gzip" },
+    ).bytes();
+    const integrity = `sha512-${createHash("sha512").update(bytes).digest("base64")}`;
+    const npmRegistry: NpmRegistryTransport = {
+      registryFor: () => "https://registry.example/",
+      packument: async () => ({
+        "dist-tags": { latest: "1.0.0" },
+        versions: {
+          "1.0.0": { dist: { tarball: "https://registry.example/pkg.tgz", integrity } },
+        },
+      }),
+      tarball: async () => bytes,
+    };
+
+    await view.run(
+      Effect.gen(function* () {
+        yield* view.redaction.registerValues([canary], { match: "whole-token" });
+        const { output } = yield* Renderer;
+        const addFiber = yield* Effect.forkChild(
+          pluginAdd({
+            spec: "@scope/barrier-plugin",
+            npmRegistry,
+            userDataRoot: join(dir, "data"),
+          }).pipe(
+            Effect.provideService(InteractionService, service),
+            Effect.provideService(
+              ConfigService,
+              ConfigService.of({
+                get: () => Effect.succeed(undefined as never),
+                getEffective: () => Effect.succeed({} as never),
+                load: Effect.succeed({} as never),
+              } as never),
+            ),
+            Effect.provideService(PluginTrustStore, makePluginTrustStore(join(dir, "trust.yml"))),
+            Effect.provideService(
+              ProcessRunner,
+              processRunnerFor(() => Effect.succeed({ exitCode: 0 })),
+            ),
+            Effect.provide(makeTestStateStore().layer),
+          ),
+        );
+        yield* Effect.promise(() => started.promise);
+        yield* output.stderr(`${canary}\n`);
+        yield* Effect.yieldNow;
+        expect(events).toEqual([]);
+        const cancel = yield* Effect.forkChild(Fiber.interrupt(addFiber));
+        try {
+          yield* Effect.promise(() => aborted.promise).pipe(Effect.timeout("1 second"));
+        } finally {
+          settle.resolve();
+        }
+        yield* Fiber.join(cancel);
+      }),
+    );
+    expect(events).toEqual(["reader aborted", "paint"]);
+    expect(view.text()).toBe("[redacted]\n");
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});

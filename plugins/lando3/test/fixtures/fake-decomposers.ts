@@ -10,6 +10,7 @@ import type {
   RecipeDecomposerPorts,
 } from "@lando/sdk/services";
 import { Effect, Schema } from "effect";
+import { recipeOptions } from "./recipe-options.ts";
 
 export const document = (path: string, text: string) => ({
   sourceId: ConfigTranslateSourceId.make(path),
@@ -63,12 +64,15 @@ export const fakeDecomposers = (nested = false, withEndpoint: boolean | "scalar"
                       services: {
                         appserver: {
                           image: "php:8.3",
-                          environment: {
-                            KEEP: "yes",
-                            ...(input.options.redis === true ? { REMOVE: "yes" } : {}),
-                          },
+                          environment: { KEEP: "yes" },
                         },
                       },
+                      variants: [
+                        {
+                          when: "{{ recipe.redis }}",
+                          config: { services: { appserver: { environment: { REMOVE: "yes" } } } },
+                        },
+                      ],
                     }
                   : {
                       services: {
@@ -96,5 +100,5 @@ export const fakeDecomposers = (nested = false, withEndpoint: boolean | "scalar"
       };
     });
   }
-  return { decomposers, calls, receivedPorts, results, methods };
+  return { decomposers, recipeOptions, calls, receivedPorts, results, methods };
 };

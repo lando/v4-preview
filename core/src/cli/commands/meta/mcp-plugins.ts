@@ -65,7 +65,10 @@ const pluginSpec = (candidate: GraphCommandCandidate, spec: ResolvedPluginComman
       yield* recordDeprecatedCommand(candidate);
       const destructive = isMcpDestructiveCommand(spec);
       if (destructive) {
-        yield* requireConfirmation({ yes: input.flags.yes === true, message: `Run ${spec.id}?` });
+        yield* requireConfirmation({
+          yes: input.flags.yes === true,
+          message: `${spec.summary} Run ${spec.id}?`,
+        });
       }
       // Accepted general confirmation answers the plugin's own `yes` prompt; protected-target
       // typed confirmation stays the plugin's to collect.

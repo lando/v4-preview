@@ -29,6 +29,7 @@ import { missingRootAppliedTarget } from "./applied-state-target.ts";
 import { currentDataRoot, serviceInDataRoot } from "./data-root-scope.ts";
 import { withDestroyProgress } from "./destroy-progress.ts";
 import { removeGlobalResources, stopGlobalResources } from "./global-teardown-resources.ts";
+import { listLeftovers } from "./owned-containers.ts";
 import { withShutdownObservations } from "./shutdown-observations.ts";
 import { preflightStopApp, runStopPlan } from "./stop-internal.ts";
 import { unknownPlanServiceError } from "./unknown-service.ts";
@@ -106,7 +107,19 @@ export const resolveGlobalStopSelection = Effect.fn("GlobalApp.resolveStopSelect
       return unreachable;
     }
   }
-  const available = Object.fromEntries(services.map((service) => [String(service.name), service]));
+  const recorded = new Set(services.map((service) => service.name));
+  const leftovers =
+    evidence.kind === "applied" &&
+    requested.some((name) => !recorded.has(name)) &&
+    (yield* runtimeOnline(resolved.provider))
+      ? yield* listLeftovers(evidence.plan, resolved.provider)
+      : [];
+  const available = Object.fromEntries(
+    [...services, ...leftovers.map(({ service }) => ({ name: service }))].map((service) => [
+      service.name,
+      service,
+    ]),
+  );
   const missing = requested.find((name) => !Object.hasOwn(available, name));
   if (missing !== undefined)
     return yield* Effect.fail(
@@ -183,13 +196,16 @@ export const resolveGlobalStopSelection = Effect.fn("GlobalApp.resolveStopSelect
   );
   return {
     plan: evidence.plan,
-    services: Object.values(evidence.plan.services)
-      .reverse()
-      .flatMap((service) =>
-        selected.has(String(service.name))
-          ? owned.filter((observation) => observation.service === service.name)
-          : [],
-      ),
+    services: [
+      ...leftovers.filter(({ service }) => selected.has(service)),
+      ...Object.values(evidence.plan.services)
+        .reverse()
+        .flatMap((service) =>
+          selected.has(String(service.name))
+            ? owned.filter((observation) => observation.service === service.name)
+            : [],
+        ),
+    ],
     routes: updateRoutes ? retainedRoutes.filter((route) => !disabled.has(String(route.service))) : undefined,
     routePolicyError: routePolicy?._tag === "Failure" ? routePolicy.failure : undefined,
   };

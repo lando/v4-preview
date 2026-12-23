@@ -39,6 +39,7 @@ test.each([
     const load = makeConfigTranslators({
       serviceFacts: serviceTypeFacts(),
       decomposers: new Map(),
+      recipeOptions: new Map(),
       redactor: createRedactor("secrets"),
     }).get("lando3");
     if (load === undefined) throw new Error("Missing lando3 translator");

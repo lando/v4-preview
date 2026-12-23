@@ -338,9 +338,9 @@ describe("check:codegen-drift package wiring", () => {
     // When / Then: gate:pr holds one slot for the whole chain.
     expect(scripts["gate:pr"]).toBe("bun run scripts/heavy-command.ts gate-pr -- bun run gate:pr:steps");
 
-    // Then: the chain runs typecheck, lint, unused exports, codegen:check, test ownership, boundaries, then guide-drift.
+    // Then: the chain runs typecheck:tsc, lint, unused exports, codegen:check, test ownership, boundaries, then guide-drift.
     expect(scripts["gate:pr:steps"]).toBe(
-      "bun run typecheck && bun run lint && bun run check:unused-exports && bun run codegen:check && bun run check:test-ownership && bun run check:boundaries && bun run check:guide-drift",
+      "bun run typecheck:tsc && bun run lint && bun run check:unused-exports && bun run codegen:check && bun run check:test-ownership && bun run check:boundaries && bun run check:guide-drift",
     );
   });
 });

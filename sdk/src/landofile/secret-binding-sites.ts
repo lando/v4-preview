@@ -2,6 +2,7 @@ import { SchemaAST as AST } from "effect";
 import { LandofileShape } from "../schema/landofile.ts";
 import { type SecretReferenceSiteKind, getSecretReferenceSite } from "../schema/secret-site-annotation.ts";
 import { type ExecutionSiteMatch, executionSiteAt } from "./execution-site-paths.ts";
+import { landofilePolicyPath } from "./variant-path.ts";
 
 type ConfigPath = readonly (string | number)[];
 
@@ -54,7 +55,7 @@ const stepSchemaChildren = (node: AST.AST, key: string | number): ReadonlyArray<
  */
 export const secretReferenceSite = (path: ConfigPath): SecretReferenceSiteKind | undefined => {
   let nodes: ReadonlyArray<AST.AST> = [LandofileShape.ast];
-  for (const segment of path) {
+  for (const segment of landofilePolicyPath(path)) {
     nodes = nodes.flatMap((node) => stepSchemaChildren(node, segment));
     if (nodes.length === 0) return undefined;
   }

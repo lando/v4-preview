@@ -10,7 +10,7 @@
   "type": "module",
   "private": true,
   "engines": {
-    "bun": ">=1.4.5"
+    "bun": ">=1.5.0"
   },
   "bin": {
     "lando": "./bin/lando.ts"
@@ -127,7 +127,7 @@
     "build:compile": "bun run ../scripts/build-compiled-binary.ts --outfile ./dist/lando --minify --sourcemap=external",
     "clean": "rm -rf dist .tsbuildinfo",
     "test": "bun --cwd=.. test ./core/test",
-    "typecheck": "tsc -b",
+    "typecheck": "bun check --no-script -b -i",
     "prepack": "bun run ../scripts/check-compiled-binary-notices.ts --core-dist"
   }
 }

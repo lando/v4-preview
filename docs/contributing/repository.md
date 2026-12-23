@@ -16,7 +16,7 @@ You need Git and Bun. Use the version pinned in [`.bun-version`](../../.bun-vers
 
 Don't export `NODE_PRESERVE_SYMLINKS` in your shell profile. With it set, Bun loads each workspace package twice, so error checks fail in confusing ways. Repo commands, tests, the source CLI, and compiled builds refuse to run until you remove it. To clear it for a single command, put `env -u NODE_PRESERVE_SYMLINKS` in front.
 
-`bun install` provides TypeScript 7 as `tsc` and the TypeScript 6 compiler API as `@typescript/typescript6`. The [TypeScript 7 toolchain decision](./decisions.md#typescript-7-toolchain-decision) explains the layout.
+`bun run typecheck` uses the type checker built into Bun. `bun install` provides TypeScript 7 as `tsc`, which `bun run typecheck:tsc` and the pre-PR gate run, and the TypeScript 6 compiler API as `@typescript/typescript6`. The [TypeScript 7 toolchain decision](./decisions.md#typescript-7-toolchain-decision) explains the layout.
 
 Follow the [source-build steps](../alpha-install-and-bug-reports.md#option-2-build-from-source)
 to clone the repository, install dependencies, and generate sources.
@@ -204,7 +204,9 @@ comments in this repository require the `.jsonc` name.
 
 Run `bun run fix` to apply every fixable diagnostic. Use `bun run format` when
 you want formatting without lint changes, and `bun run lint` to report without
-writing. `bun run lint` also runs the deprecation check.
+writing. `bun run lint` also runs Bun's built-in `bun lint` with one rule Biome
+lacks, `bun:test/valid-expect`: a `.resolves` or `.rejects` assertion that isn't
+awaited can never fail its test.
 
 Biome 2's `recommended` preset stopped reporting rules that Biome 1 raised as
 errors. Every demoted rule this repository relied on is pinned back to `error`

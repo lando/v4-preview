@@ -1,11 +1,15 @@
 import { expect, test } from "bun:test";
 import type { ToolingRunSummary, ToolingRunTarget } from "@lando/sdk/schema";
 import { ToolingInputRevision } from "@lando/sdk/schema";
-import { type ToolingHelpEntry, renderToolingHelp } from "../../src/cli/cli-help.ts";
+import { type ToolingHelpEntry, toolingHelpPage } from "../../src/cli/cli-help.ts";
+import { renderHelpPage } from "../../src/cli/help-page.ts";
 
 /** Help for a task reached by its own name and its canonical id. */
 const renderTask = (entry: ToolingHelpEntry) =>
-  renderToolingHelp(entry, { names: { primary: entry.id.slice("app:".length), extras: [entry.id] } });
+  renderHelpPage(
+    toolingHelpPage(entry, { names: { primary: entry.id.slice("app:".length), extras: [entry.id] } }),
+    { styled: false },
+  );
 
 const input = {
   acceptsArguments: true,

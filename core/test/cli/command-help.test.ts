@@ -3,24 +3,27 @@ import { ToolingInputRevision } from "@lando/sdk/schema";
 
 import { resolveBuiltInCommand } from "../../src/cli/built-in-command-registry.ts";
 import {
-  type CommandHelpOptions,
   type CommandHelpSpec,
   type ToolingHelpEntry,
-  renderCommandHelp,
-  renderToolingHelp,
+  commandHelpPage,
+  toolingHelpPage,
 } from "../../src/cli/cli-help.ts";
 import { builtInCommandNames } from "../../src/cli/cold-help.ts";
 import { commandStructureExample } from "../../src/cli/command-input.ts";
+import { renderHelpPage } from "../../src/cli/help-page.ts";
 import { helpColorMode, shouldStyleHelp } from "../../src/cli/help-style.ts";
 import { Flags } from "../../src/cli/spec/metadata.ts";
 
 /** Built-in help as dispatch renders it, with the names the command namespace gives the command. */
-const renderHelp = (spec: CommandHelpSpec, options?: CommandHelpOptions) =>
-  renderCommandHelp(spec, builtInCommandNames(spec.id), options);
+const renderHelp = (spec: CommandHelpSpec, layout = { styled: false }) =>
+  renderHelpPage(commandHelpPage(spec, builtInCommandNames(spec.id)), layout);
 
 /** Help for a task reached by its own name and its canonical id. */
 const renderTask = (entry: ToolingHelpEntry) =>
-  renderToolingHelp(entry, { names: { primary: entry.id.slice("app:".length), extras: [entry.id] } });
+  renderHelpPage(
+    toolingHelpPage(entry, { names: { primary: entry.id.slice("app:".length), extras: [entry.id] } }),
+    { styled: false },
+  );
 
 const requireBuiltIn = (token: string) => {
   const entry = resolveBuiltInCommand(token);
@@ -44,10 +47,10 @@ const sectionBody = (text: string, heading: string): string => {
 const flagRows = (text: string): ReadonlyArray<string> =>
   sectionBody(text, "FLAGS")
     .split("\n")
-    .map((line) => line.trim())
+    .map((line) => line.trim().replace(/ {2,}/u, "  "))
     .filter((line) => line.startsWith("--"));
 
-describe("renderCommandHelp", () => {
+describe("command help page", () => {
   test("renders value syntax, aliases, descriptions, and descriptionless choices from flag metadata", () => {
     const help = renderHelp({
       id: "app:example",
@@ -62,11 +65,11 @@ describe("renderCommandHelp", () => {
     });
 
     expect(flagRows(help)).toEqual([
-      "--count <integer> Number of results.",
-      "--enabled, -e Enable processing.",
-      "--label <value> Repeat for each label.",
-      "--mode <value> (local, remote)",
-      "--target, -t <value> Target name.",
+      "--count <integer>  Number of results.",
+      "--enabled, -e  Enable processing.",
+      "--label <value>  Repeat for each label.",
+      "--mode <value>  (local, remote)",
+      "--target, -t <value>  Target name.",
     ]);
     expect(help).toContain("--json [fields]");
     expect(help).not.toContain("--json <value>");
@@ -76,12 +79,12 @@ describe("renderCommandHelp", () => {
     const help = renderHelp(requireBuiltIn("logs"));
     const rows = flagRows(help);
 
-    expect(rows).toContain("--follow, -f Stream new log lines until interrupted.");
-    expect(rows).toContain("--service, -s <value> Filter logs to a specific planned service (repeatable).");
-    expect(rows).toContain("--timestamps, -t Show each line's timestamp in text output.");
-    expect(rows).toContain("--tail <integer> Show last N lines per service.");
+    expect(rows).toContain("--follow, -f  Stream new log lines until interrupted.");
+    expect(rows).toContain("--service, -s <value>  Filter logs to a specific planned service (repeatable).");
+    expect(rows).toContain("--timestamps, -t  Show each line's timestamp in text output.");
+    expect(rows).toContain("--tail <integer>  Show last N lines per service.");
     expect(rows).toContain(
-      "--since <value> Only show logs since a duration (e.g. 30s, 15m, 2h) or an RFC3339 timestamp.",
+      "--since <value>  Only show logs since a duration (e.g. 30s, 15m, 2h) or an RFC3339 timestamp.",
     );
   });
 
@@ -178,7 +181,6 @@ describe("renderCommandHelp", () => {
 
     // Then FLAGS lists command flags only
     const rows = flagRows(help);
-    expect(rows.some((row) => row.startsWith("--force"))).toBe(true);
     expect(rows.some((row) => row.startsWith("--trust"))).toBe(true);
     expect(rows.some((row) => row.startsWith("--format"))).toBe(false);
     expect(rows.some((row) => row.startsWith("--json"))).toBe(false);
@@ -315,7 +317,7 @@ const rawToolingInput = {
   revision: ToolingInputRevision.make("raw-help-fixture"),
 };
 
-describe("renderToolingHelp", () => {
+describe("tooling help page", () => {
   test("renders summary, typeable usage, extras, and service when present", () => {
     // Given a cache-shaped tooling entry with a service
     const entry = {
@@ -393,7 +395,7 @@ describe("renderToolingHelp", () => {
 
     // Then FLAGS lists the flag token, alias, description, default, and choices
     const rows = flagRows(help);
-    expect(rows.some((row) => row.startsWith("--env=<value>, -e"))).toBe(true);
+    expect(rows.some((row) => row.startsWith("--env, -e <value>"))).toBe(true);
     expect(rows.some((row) => row.includes("Target environment"))).toBe(true);
     expect(rows.some((row) => row.includes("[default: dev]"))).toBe(true);
     expect(rows.some((row) => row.includes("(dev, prod)"))).toBe(true);
@@ -430,7 +432,7 @@ describe("renderToolingHelp", () => {
     // Then the boolean flag token has no value placeholder
     const row = flagRows(help).find((line) => line.startsWith("--verbose"));
     expect(row).toBeDefined();
-    expect(row).toContain("--verbose[=true|false], -v");
+    expect(row).toContain("--verbose, -v  Verbose output");
     expect(row).not.toContain("--verbose=");
     expect(row).not.toContain("<verbose>");
     expect(row).not.toContain(" VERBOSE");
@@ -659,4 +661,18 @@ describe("tooling ownership hints", () => {
     );
     expect(help.match(/`[^`]+`/g) ?? []).toEqual([]);
   });
+});
+
+test("command help distinguishes flag tokens from their descriptions without changing plain text", () => {
+  const spec = {
+    id: "demo",
+    summary: "Show a preview.",
+    flags: { brief: { type: "boolean", char: "b", description: "Use one line." } },
+  } as const;
+  const names = { primary: "demo", extras: [] };
+  const page = commandHelpPage(spec, names);
+  const styled = renderHelpPage(page, { styled: true });
+  expect(styled).toContain("\x1b[2mFLAGS\x1b[0m");
+  expect(styled).toContain("\x1b[36m--brief, -b\x1b[0m  Use one line.\n");
+  expect(Bun.stripANSI(styled)).toBe(renderHelpPage(page, { styled: false }));
 });

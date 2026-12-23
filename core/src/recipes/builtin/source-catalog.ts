@@ -1,6 +1,7 @@
 import type { RecipeSource } from "@lando/sdk/schema";
 import { source as astro } from "./astro/source.ts";
 import { source as backdrop } from "./backdrop/source.ts";
+import { source as bedrock } from "./bedrock/source.ts";
 import { source as craft } from "./craft/source.ts";
 import { source as django } from "./django/source.ts";
 import { source as drupal } from "./drupal/source.ts";
@@ -30,6 +31,7 @@ import { source as wordpressPlugin } from "./wordpress-plugin/source.ts";
 export const BUNDLED_RECIPE_SOURCES: ReadonlyMap<string, RecipeSource> = new Map<string, RecipeSource>([
   ["node-postgres", nodePostgres],
   ["wordpress", wordpress],
+  ["bedrock", bedrock],
   ["laravel", laravel],
   ["symfony", symfony],
   ["lamp", lamp],

@@ -58,7 +58,7 @@ export const source = {
   },
   variants: [
     {
-      when: "{{ options.celery }}",
+      when: "{{ recipe.celery }}",
       config: {
         services: {
           worker: {
@@ -74,17 +74,17 @@ export const source = {
       },
     },
     {
-      when: '{{ eq(options.database, "postgres") }}',
+      when: '{{ eq(recipe.database, "postgres") }}',
       config: {
         services: { web: { depends_on: ["database", "cache"] }, database: { type: "postgres" } },
       },
     },
     {
-      when: '{{ and(options.celery, eq(options.database, "postgres")) }}',
+      when: '{{ and(recipe.celery, eq(recipe.database, "postgres")) }}',
       config: { services: { worker: { depends_on: ["database", "cache"] } } },
     },
     {
-      when: '{{ eq(options.database, "sqlite") }}',
+      when: '{{ eq(recipe.database, "sqlite") }}',
       config: {
         services: {
           web: {
@@ -96,7 +96,7 @@ export const source = {
       },
     },
     {
-      when: '{{ and(options.celery, eq(options.database, "sqlite")) }}',
+      when: '{{ and(recipe.celery, eq(recipe.database, "sqlite")) }}',
       config: { services: { worker: { environment: { DATABASE_URL: "sqlite:////app/db.sqlite3" } } } },
     },
   ],

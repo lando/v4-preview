@@ -1,6 +1,7 @@
 import type { GlobalDestroyResult } from "@lando/engine/operations/global-destroy";
 import { uiVerdict } from "@lando/sdk/ui";
 import { type RenderContext, renderUiResult } from "../../renderer-boundary";
+import { countFooter } from "../panel-counts";
 import { builtImageCleanupLines, teardownLine, volumesTrailer } from "../service-summary";
 import { shutdownServiceRows } from "../shutdown-summary";
 
@@ -16,9 +17,7 @@ export const renderGlobalDestroyResult = (result: GlobalDestroyResult, ctx?: Ren
       ...(unchanged ? { subtitle: "nothing to destroy" } : { subtitle: trailer }),
       rows: rows.map((label) => ({ label, tone: "ok", value: "removed" })),
       ...(imageNotes.length === 0 ? {} : { notes: imageNotes }),
-      footer: unchanged
-        ? "0 services destroyed"
-        : `${result.servicesDestroyed.length} ${result.servicesDestroyed.length === 1 ? "service" : "services"} destroyed`,
+      ...countFooter(result.servicesDestroyed.length, "service", " destroyed"),
     }),
     ctx,
     () => [teardownLine(result.outcome, result.app, rows, trailer), ...imageNotes].join("\n"),

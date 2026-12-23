@@ -43,9 +43,14 @@ export class FileIoError extends Schema.TaggedError<FileIoError>()("FileIoError"
 /**
  * Construct at the filesystem I/O boundary with an owner-selected operation and path.
  * Native messages, stacks, custom fields and nested causes are deliberately discarded.
+ * Pass `reason` only for a failure that is not a filesystem errno, such as a refused privacy check.
  */
-export const safeFileIoError = (operation: FileIoOperation, path: string, cause: unknown): FileIoError => {
-  const reason = fileIoReason(cause);
+export const safeFileIoError = (
+  operation: FileIoOperation,
+  path: string,
+  cause: unknown,
+  reason: FileIoReason = fileIoReason(cause),
+): FileIoError => {
   const location = {
     read: "readable source",
     stage: "writable staging location",
@@ -58,6 +63,7 @@ export const safeFileIoError = (operation: FileIoOperation, path: string, cause:
     "quota-exceeded": "The storage quota is exhausted",
     "not-found": "The path or a parent directory is missing",
     "invalid-path": "The path is invalid for this file operation",
+    "not-private": "Owner-only access could not be confirmed",
     io: "The filesystem reported an I/O failure",
     unknown: "The filesystem operation failed",
   } satisfies Record<FileIoReason, string>;
@@ -70,6 +76,7 @@ export const safeFileIoError = (operation: FileIoOperation, path: string, cause:
       "Check that the path and required parent directories exist, or correct the path, then retry.",
     "invalid-path":
       "Check the path length, directory components, symlink targets and file type, or choose another path, then retry.",
+    "not-private": `Check that you own the path and that its permissions or access control list (ACL) can be limited to your account, or choose a ${location} on another filesystem, then retry.`,
     io: "Check the host filesystem and storage device health, or choose another filesystem, then retry.",
     unknown:
       "Check that the path and its parent directories are accessible and the host filesystem is healthy, then retry.",

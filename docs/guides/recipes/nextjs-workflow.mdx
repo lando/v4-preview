@@ -99,7 +99,7 @@ neither `lando npm` nor `lando pnpm`. See
 - If a generated top-level file collides with one you already have, the command stops and names the first conflicting path. Nothing is copied. Move or remove yours, then run it again.
 - If `npm install` fails, the generated sources stay. Fix the npm error, then run `lando npm install`. Don't scaffold again.
 
-Prefer Node 22, no database, or NextAuth at init?
+Prefer Node 22, no database, or NextAuth? Pass the answers at init, or set them under `recipe.options` in `.lando.yml` later and restart ([Change recipe options after init](./recipe-options.mdx)):
 
 ```sh
 lando init --recipe nextjs --name=nextjs-alt --yes \
@@ -115,7 +115,7 @@ Init writes `.lando.yml` only and downloads nothing. The Next.js app itself come
 
 | Piece | What you get |
 | --- | --- |
-| `web` | `node:lts` (or `node:22` when you pass `--answer=node=22`), port `3000`, `NEXTAUTH_PROVIDER` set from the auth answer |
+| `web` | `node:lts` by default, or the version selected by the `node` answer; port `3000`, `NEXTAUTH_PROVIDER` set from the auth answer |
 | `database` | `type: postgres` by default; `mariadb` with `--answer=database=mariadb`; omitted with `--answer=database=none` |
 | Tooling | `lando next` and `lando nextjs-scaffold` on `web`. The `web` service adds `lando npm` and `lando npx`, or the Yarn or pnpm commands when `package.json` declares one of those |
 

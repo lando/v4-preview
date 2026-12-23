@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { CommandStdioError } from "@lando/sdk/errors";
 import { Cause, Effect, Exit, Option, Stream } from "effect";
-import { prepareImportDump } from "../src/dump-file.ts";
+import { prepareDumpFile } from "../src/dump-file.ts";
 
 let root = "";
 beforeEach(async () => {
@@ -18,12 +18,10 @@ const prepare = (
   stdin: Stream.Stream<Uint8Array, CommandStdioError> = Stream.make(new TextEncoder().encode("select 1;")),
 ) =>
   Effect.scoped(
-    prepareImportDump({
+    prepareDumpFile({
       file: "-",
-      appRoot: root,
       stagingDir,
       stdin,
-      completeness: undefined,
       privateFileAccess: { enforce: async () => undefined, verify: async () => undefined },
     }),
   );
@@ -47,7 +45,7 @@ test("stdin staging reports an invalid staging path without a codec diagnosis", 
 
 test("stdin staging normalizes a full filesystem at the directory creation owner", async () => {
   const stagingDir = join(root, "stage");
-  const create = spyOn(fs, "mkdtemp").mockRejectedValueOnce(
+  const create = spyOn(fs, "mkdir").mockRejectedValueOnce(
     Object.assign(new Error("private bytes"), { code: "ENOSPC" }),
   );
   try {
@@ -58,7 +56,7 @@ test("stdin staging normalizes a full filesystem at the directory creation owner
       cause: { _tag: "FileIoError", path: stagingDir, operation: "stage", reason: "no-space" },
     });
     expect(JSON.stringify(error)).not.toContain("private bytes");
-    expect(await fs.readdir(stagingDir)).toEqual([]);
+    expect(await fs.readdir(root)).toEqual([]);
   } finally {
     create.mockRestore();
   }
@@ -104,7 +102,7 @@ test.each(["gzip", "zstd"] as const)(
         operation: "decompress",
         cause,
       });
-      expect(await fs.readdir(join(root, "stage"))).toEqual([]);
+      expect(await fs.readdir(root)).toEqual([]);
     } finally {
       globalThis.DecompressionStream = codec;
     }

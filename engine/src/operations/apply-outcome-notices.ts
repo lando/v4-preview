@@ -32,8 +32,8 @@ const replacementReason = (reason: ServiceContainerChange["reason"]): string => 
 
 const anonymousVolumeNotice = (volumes: ReadonlyArray<string>): string =>
   volumes.length <= 1
-    ? `Its anonymous volume at ${volumes[0] ?? ""} went with it; declare that path under storage: to keep its data.`
-    : `Its anonymous volumes at ${joinItems(volumes)} went with it; declare those paths under storage: to keep their data.`;
+    ? `The new container doesn't use the old one's volume at ${volumes[0] ?? ""}.`
+    : `The new container doesn't use the old one's volumes at ${joinItems(volumes)}.`;
 
 const replacedNotice = (name: string, change: ServiceContainerChange): string =>
   `Lando replaced ${name}'s container ${replacementReason(change.reason)}.${

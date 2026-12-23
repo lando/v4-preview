@@ -53,7 +53,7 @@ test.each(["copy.sqlite", "dump.sql", "-"])(
     const result = await Effect.runPromise(
       executeSqliteCommand(
         f.deps,
-        { action: "export", file, yes: false, stdio: { stdout: () => Effect.void } },
+        { action: "export", file, yes: true, stdio: { stdout: () => Effect.void } },
         f.target,
       ),
     );

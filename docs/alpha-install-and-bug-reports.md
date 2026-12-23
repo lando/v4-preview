@@ -205,3 +205,5 @@ Include these artifacts when available:
 - Host details: operating system, architecture, Bun version, and provider runtime details when the bug involves setup/start/stop/destroy.
 
 Do not paste secrets or credentials. Lando's own diagnostics redact secret-shaped values plus any secret value Lando resolved during that command, but shell transcripts and logs you copy from other tools or your project can still contain sensitive data.
+
+To report a security vulnerability, follow [SECURITY.md](../SECURITY.md) instead of opening a public issue.

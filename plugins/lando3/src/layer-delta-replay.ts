@@ -62,7 +62,9 @@ export const replayDecodedDeltas = Effect.fnUntraced(function* (
     const expected = mergeLandofiles([expectedOverlay]);
     const replaced = new Set<string>();
     while (true) {
-      const decoded = yield* Effect.result(decodeLandofileAuthoringLayer(prefix.layer, candidate));
+      const decoded = yield* Effect.result(
+        decodeLandofileAuthoringLayer(prefix.layer, candidate, accumulated),
+      );
       if (Result.isSuccess(decoded)) {
         const merged = mergeLandofiles([accumulated, decoded.success]);
         if (equal(merged, expected)) {

@@ -96,7 +96,7 @@ const fileSyncRowsAndNotes = (info: FileSyncInfo | undefined) => {
 export const fileSyncSection = (info: FileSyncInfo | undefined): UiSection | undefined => {
   const data = fileSyncRowsAndNotes(info);
   if (data === undefined) return undefined;
-  return uiSection("project files", [
+  return uiSection("Project files", [
     uiRows(data.rows),
     ...(data.notes.length === 0 ? [] : [uiList(data.notes, { style: "bullet" })]),
   ]);

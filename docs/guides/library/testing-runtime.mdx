@@ -170,7 +170,7 @@ TestRuntimeProvider implements the data-plane methods in memory so contract test
 
 runServiceCompositionContract replays service type resolution and requires stable base and normalizedConfig output.
 
-runServiceFeatureContract validates service feature requires entries, deterministic drafts and endpoint declarations, and storage, mount, and extension intents without realization decisions. Endpoint declarations run through `declareEndpoints` with immutable facts, not application mutators. Features may validate their final inherited configuration through `validateEffective` before declaration. Test field claims, typed issues, and both omitted and explicit empty endpoint lists; an endpoint override must not turn invalid feature input into a successful plan.
+runServiceFeatureContract validates service feature requires entries, deterministic drafts and endpoint declarations, and storage, mount, and extension intents without realization decisions. Endpoint declarations run through `declareEndpoints` with immutable facts, not application mutators. Features may validate their final inherited configuration through `validateEffective` before declaration. Test field claims, typed issues, lint warnings, and both omitted and explicit empty endpoint lists; an endpoint override must not turn invalid feature input into a successful plan.
 
 runHttpClientContract accepts an optional timeout probe so HttpClient implementations prove timeoutMs aborts and reaps hung request or stream connections without leaking sockets.
 
@@ -180,7 +180,7 @@ makeTestHttpClient records fetchInitForNetwork output with injected host roots s
 
 `runAppFeatureContract` runs one app feature against the service facts you seed. It fails with a `ContractFailure` that names the broken guarantee.
 
-It uses the same activation, selector, and conflict rules the planner uses. A `fromConfig` selector reads the app name and root, each service's normalized configuration, `env` (the environment snapshot, empty by default), and `config` (the feature configuration). A selector failure becomes a contract failure.
+It uses the same activation, selector, declared-write (`mutates`), and conflict rules the planner uses, so a feature that writes a selected service outside its `mutates` declaration fails the contract the way it would fail planning. A `fromConfig` selector reads the app name and root, each service's normalized configuration, `env` (the environment snapshot, empty by default), and `config` (the feature configuration). A selector failure becomes a contract failure.
 
 The contract also checks global service requirements and deterministic endpoint declarations. It runs an active feature twice. Both passes must record the same mutator calls with the same arguments, queue the same clone requests, and agree on every write. Set `outcome` to state what the seeded services should make the feature do:
 
@@ -289,7 +289,7 @@ const fromConfig: import("@lando/sdk/services").AppFeatureDefinition = {
   selectors: { fromConfig: "{{ [env.SCHEDULE_TARGET] }}" },
   apply: (ctx) =>
     Effect.sync(() =>
-      ctx.forEachSelected((service) =>
+      ctx.forEachMutable((service) =>
         ctx.addClonedService({
           from: service.service.serviceName,
           name: service.service.serviceName + "-scheduler",
@@ -312,7 +312,7 @@ const divergent: import("@lando/sdk/services").AppFeatureDefinition = {
   selectors: { types: ["php"] },
   apply: (ctx) =>
     Effect.sync(() =>
-      ctx.forEachSelected((service) => {
+      ctx.forEachMutable((service) => {
         service.setCommand(["crond", "-f"]);
         service.setCommand(["sleep", "infinity"]);
       }),
@@ -339,7 +339,7 @@ const fromConfig: AppFeatureDefinition = {
   selectors: { fromConfig: "{{ [env.SCHEDULE_TARGET] }}" },
   apply: (ctx) =>
     Effect.sync(() =>
-      ctx.forEachSelected((service) =>
+      ctx.forEachMutable((service) =>
         ctx.addClonedService({
           from: service.service.serviceName,
           name: service.service.serviceName + "-scheduler",
@@ -369,7 +369,7 @@ test("two different commands for one service are a conflict", async () => {
     selectors: { types: ["php"] },
     apply: (ctx) =>
       Effect.sync(() =>
-        ctx.forEachSelected((service) => {
+        ctx.forEachMutable((service) => {
           service.setCommand(["crond", "-f"]);
           service.setCommand(["sleep", "infinity"]);
         }),

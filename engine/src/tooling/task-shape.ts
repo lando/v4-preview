@@ -96,30 +96,17 @@ export const resolveToolingTaskShape = Effect.fnUntraced(function* <E = never, R
             ...(cause.source === undefined ? {} : { source: cause.source }),
           });
         if (cause instanceof ToolingInputError) return cause;
-        const inputs = ["flags", "args"].flatMap((scope) => {
-          const reads = expressionScopeMembers(site.template, scope);
-          if (!reads.analyzable) return [scope];
-          return [...reads.members]
-            .filter(
-              (name) =>
-                !Object.hasOwn(scope === "flags" ? (context.flags ?? {}) : (context.args ?? {}), name),
-            )
-            .map((name) => `${scope}.${name}`);
-        });
-        if (
-          cause instanceof ConfigExpressionError &&
-          cause.message.includes("missing value") &&
-          inputs.length > 0
-        )
-          return new ToolingInputError({
-            tool,
-            field: inputs[0],
-            message: `${site.source.path.join(".")}: Missing invocation input ${inputs.join(", ")}.`,
-            remediation: `Pass the input, declare a default, or wrap the reference at ${site.source.path.join(".")} with default().`,
-          });
-        return cause instanceof ConfigExpressionError
+        if (!(cause instanceof ConfigExpressionError))
+          return compiledValueError(cause, { filePath: "<tooling-task>", pendingSites: [site] });
+        const field = cause.missingInput;
+        return field === undefined
           ? cause
-          : compiledValueError(cause, { filePath: "<tooling-task>", pendingSites: [site] });
+          : new ToolingInputError({
+              tool,
+              field,
+              message: `${site.source.path.join(".")}: Missing invocation input ${field}.`,
+              remediation: `Pass the input, declare a default, or wrap the reference at ${site.source.path.join(".")} with default().`,
+            });
       },
     });
   const evaluate = (site: InvocationProgram[number], values = vars) =>

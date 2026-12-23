@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 
 import { BUILT_IN_COMMAND_META, BUILT_IN_COMMAND_META_BY_ID } from "../../src/cli/built-in-command-meta.ts";
-import { type CommandHelpOptions, type CommandHelpSpec, renderCommandHelp } from "../../src/cli/cli-help.ts";
+import { type CommandHelpSpec, commandHelpPage } from "../../src/cli/cli-help.ts";
 import { builtInCommandNames } from "../../src/cli/cold-help.ts";
 import { flagDefinitionsForCommand } from "../../src/cli/command-input.ts";
 import {
@@ -10,12 +10,13 @@ import {
   commandResultFormats,
   supportsResultFormat,
 } from "../../src/cli/format-flags.ts";
+import { renderHelpPage } from "../../src/cli/help-page.ts";
 import { universalFormatFlagDefs } from "../../src/cli/spec/format-capabilities.ts";
 import { loadedBuiltIns } from "../_support/built-in-specs.ts";
 
 /** Built-in help as dispatch renders it, with the names the command namespace gives the command. */
-const renderHelp = (spec: CommandHelpSpec, options?: CommandHelpOptions) =>
-  renderCommandHelp(spec, builtInCommandNames(spec.id), options);
+const renderHelp = (spec: CommandHelpSpec) =>
+  renderHelpPage(commandHelpPage(spec, builtInCommandNames(spec.id)), { styled: false });
 
 /**
  * Commands whose own render produces a table. Write-verb and prose-only

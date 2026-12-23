@@ -10,20 +10,6 @@ import {
   phpAppserver,
 } from "../source-php.ts";
 
-const scaffold = (testing: boolean) => ({
-  services: {
-    appserver: {
-      build: {
-        app: [
-          {
-            run: `lando-drupal-scaffold {{ recipe.drupal }} "$LANDO_WEBROOT" --testing=${testing}`,
-          },
-        ],
-      },
-    },
-  },
-});
-
 export const source = {
   id: "drupal",
   title: "Drupal",
@@ -48,7 +34,13 @@ export const source = {
     services: {
       appserver: {
         ...phpAppserver(),
-        ...scaffold(false).services.appserver,
+        build: {
+          app: [
+            {
+              run: 'lando-drupal-scaffold {{ recipe.drupal }} "$LANDO_WEBROOT" --testing={{ recipe.testing }}',
+            },
+          ],
+        },
       },
       database: { type: "{{ recipe.database }}" },
     },
@@ -59,15 +51,7 @@ export const source = {
       ...siteQualityTooling,
     },
   },
-  variants: [
-    ...drupalWebVariants,
-    drupalCronVariant,
-    {
-      when: "{{ options.testing }}",
-      config: scaffold(true),
-    },
-    ...drupalSiteTestingVariants,
-  ],
+  variants: [...drupalWebVariants, drupalCronVariant, ...drupalSiteTestingVariants],
   messages: [
     {
       text: "Run 'lando start' to start the stack and scaffold Drupal with project-local Drush.",

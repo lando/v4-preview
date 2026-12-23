@@ -53,6 +53,7 @@ import { lintCapabilityIssues } from "../planner/lint-capabilities.ts";
 import { planningLintFindings } from "../planner/lint-planning.ts";
 import { expressionPlannerIssue } from "../planner/resolved-validation.ts";
 import { routerTlsTerminationIssues } from "../planner/router-tls-lint.ts";
+import { serviceSettingsWarnings } from "../planner/service-settings-lint.ts";
 import { contributionId, unsupportedServiceType } from "../planner/service-types.ts";
 import { serviceUrlLintFacts, serviceUrlLintIssues } from "../planner/service-url-lint.ts";
 import { toolingDeclarationIssues } from "../planner/tooling-declaration-issues.ts";
@@ -78,6 +79,7 @@ import {
   readRailsDatabaseConfig,
   selectRailsDatabaseLintViolations,
 } from "./rails-database-env.ts";
+import { recipeOptionFindings } from "./recipe-options.ts";
 import { systemDatabaseLintFindings } from "./system-database-lint.ts";
 
 /** Lint candidate bytes in memory as the app a recipe would initialize, not as an installed app. */
@@ -232,6 +234,7 @@ const lintConfig = Effect.fnUntraced(function* (
   }
   const violations = mergeLintFindings([
     ...snapshot.result.violations,
+    ...(yield* recipeOptionFindings(snapshot.recipe, snapshot.documents)).map(({ issue }) => issue),
     ...scriptFindings,
     ...approvalFindings,
     ...survivingTypeFindings,
@@ -432,6 +435,7 @@ const lintConfig = Effect.fnUntraced(function* (
       routes: resolution.routes,
       routerEnabled: routerEnabledFrom(resolution.globalConfig?.router, resolution.landofile.router),
     }),
+    ...serviceSettingsWarnings(resolution.endpointProjection.services),
   ];
   const evaluated = issues
     .filter(

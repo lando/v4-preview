@@ -94,6 +94,8 @@ const featureError = (feature: string, cause: unknown, fallback: string) =>
     ...issueFields(cause, `Correct the ${feature} feature configuration in the Landofile, then re-run.`),
   });
 
+export type ServiceConfigWarning = NonNullable<ServiceFeatureValidationResult["warnings"]>[number];
+
 export const serviceFeatureValidateEffective =
   (
     featureId: string,

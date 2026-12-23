@@ -39,13 +39,13 @@ const TIMEOUT_MS = 60_000;
 const LOOP_LIMIT = "1200"; // turns of 0.05 s
 const SLICE = "lando-heavy.slice";
 const SHARD_SHAPE = "1/4";
-const TYPECHECK_COMMAND = ["tsc", "-b", "--builders", "1"] as const;
+const TSC_COMMAND = ["tsc", "-b", "--builders", "1"] as const;
 
 let scratch = "";
 let poolDir = "";
 let memTotal = 0;
 let shared = 0;
-let typecheck: Reservation;
+let tscBuild: Reservation;
 let shard: Reservation;
 let large: Reservation;
 let largeEnv: Readonly<Record<string, string>>;
@@ -109,14 +109,14 @@ const heavy = (
   options: { readonly env?: Readonly<Record<string, string>> } = {},
 ) => track(label, [process.execPath, "scripts/heavy-command.ts", label, "--", ...command], options);
 
-const typecheckToy = (command: readonly string[], env: Readonly<Record<string, string>>) => {
-  const tsc = join(scratch, "tsc");
-  if (!existsSync(tsc))
-    writeFileSync(tsc, '#!/bin/sh\n[ "$1 $2 $3" = "-b --builders 1" ] || exit 2\nshift 3\nexec "$@"\n', {
-      mode: 0o755,
-    });
-  return heavy("typecheck", [...TYPECHECK_COMMAND, ...command], {
-    env: { ...env, PATH: `${scratch}:${process.env.PATH ?? ""}` },
+/** Runs `command` under the measured tsc command line, through a stand-in `tsc` on PATH. */
+const tscToy = (command: readonly string[], env: Readonly<Record<string, string>>) => {
+  const bin = mkdtempSync(join(scratch, "tsc-"));
+  writeFileSync(join(bin, "tsc"), `#!/bin/sh\nexec ${command.map((arg) => Bun.$.escape(arg)).join(" ")}\n`, {
+    mode: 0o755,
+  });
+  return heavy("typecheck-tsc", TSC_COMMAND, {
+    env: { ...env, PATH: `${bin}:${process.env.PATH ?? ""}` },
   });
 };
 
@@ -324,10 +324,10 @@ describe.skipIf(!enabled)("heavy-command on a real host", () => {
     poolDir = poolDirectory(userInfo().uid, (path) => (existsSync(path) ? statSync(path).uid : undefined));
     memTotal = realHost().memTotal();
     shared = sharedBytes(memTotal);
-    typecheck = reservation({ label: "typecheck", command: TYPECHECK_COMMAND }, memTotal, {});
+    tscBuild = reservation({ label: "typecheck-tsc", command: TSC_COMMAND }, memTotal, {});
     shard = reservation({ label: "test-unit-shard", command: [SHARD_SHAPE] }, memTotal, {});
     largeEnv = { [HEAVY_ENV.memoryMax]: `${Math.floor(shared / 2) + 1}` };
-    large = reservation({ label: "typecheck", command: TYPECHECK_COMMAND }, memTotal, largeEnv);
+    large = reservation({ label: "typecheck-tsc", command: TSC_COMMAND }, memTotal, largeEnv);
   });
 
   test(
@@ -336,7 +336,7 @@ describe.skipIf(!enabled)("heavy-command on a real host", () => {
       expect(large.reserve + shard.reserve).toBeLessThanOrEqual(shared);
       expect(2 * large.reserve).toBeGreaterThan(shared);
       const work = handshake("first");
-      const first = typecheckToy(work.command, largeEnv);
+      const first = tscToy(work.command, largeEnv);
       const firstPid = await work.pid();
 
       const beside = heavy("test-unit-shard", [
@@ -351,7 +351,7 @@ describe.skipIf(!enabled)("heavy-command on a real host", () => {
         stderr: "",
       });
 
-      const second = typecheckToy(
+      const second = tscToy(
         ["sh", "-c", `kill -0 ${firstPid} 2>/dev/null && echo overlap || echo alone`],
         largeEnv,
       );
@@ -362,8 +362,8 @@ describe.skipIf(!enabled)("heavy-command on a real host", () => {
       expect(await second.child.exited).toBe(0);
       expect(await second.stdout.done).toBe("alone\n");
       expect(await second.stderr.done).toStartWith(
-        `[heavy] typecheck is waiting for ${formatBytes(large.reserve)} of ${formatBytes(shared)}: ` +
-          `${formatBytes(large.reserve)} reserved by typecheck (pid ${first.pid} in ${worktree}: tsc -b --builders 1 sh -c echo $$`,
+        `[heavy] typecheck-tsc is waiting for ${formatBytes(large.reserve)} of ${formatBytes(shared)}: ` +
+          `${formatBytes(large.reserve)} reserved by typecheck-tsc (pid ${first.pid} in ${worktree}: tsc -b --builders 1, `,
       );
       expect(await scopesWith("lando-heavy-")).toEqual([]);
     },
@@ -516,14 +516,14 @@ describe.skipIf(!enabled)("heavy-command on a real host", () => {
     "a cap override raises the reservation with it, so it waits instead of overcommitting",
     async () => {
       const override = Math.ceil((shared - shard.reserve + GIB) / 4096) * 4096;
-      expect(typecheck.reserve + shard.reserve).toBeLessThanOrEqual(shared);
+      expect(tscBuild.reserve + shard.reserve).toBeLessThanOrEqual(shared);
       expect(override + shard.reserve).toBeGreaterThan(shared);
       const work = handshake("shard");
       const holder = heavy("test-unit-shard", [...work.command, SHARD_SHAPE]);
       await work.pid();
 
       const show = `systemctl --user show "$${HEAVY_ENV.held}.scope"`;
-      const big = typecheckToy(
+      const big = tscToy(
         ["sh", "-c", `${show} -P MemoryMax && ${show} -P Description || echo "systemctl exited $?"`],
         { [HEAVY_ENV.memoryMax]: `${override}` },
       );
@@ -533,7 +533,7 @@ describe.skipIf(!enabled)("heavy-command on a real host", () => {
       expect(await holder.child.exited).toBe(0);
       expect(await big.child.exited).toBe(0);
       expect(await big.stderr.done).toStartWith(
-        `[heavy] typecheck is waiting for ${formatBytes(override)} of ${formatBytes(shared)}: ` +
+        `[heavy] typecheck-tsc is waiting for ${formatBytes(override)} of ${formatBytes(shared)}: ` +
           `${formatBytes(shard.reserve)} reserved by test-unit-shard (pid ${holder.pid} in ${worktree}: `,
       );
       const [memoryMax = "", description = ""] = (await big.stdout.done).trim().split("\n");
@@ -567,12 +567,12 @@ describe.skipIf(!enabled)("heavy-command on a real host", () => {
         ].join("\n"),
       );
       const noSwap = { [HEAVY_ENV.swapMax]: "0" };
-      // On hosts with room for two default typechecks, exercise their concurrent admission too.
+      // On hosts with room for two tsc builds, exercise their concurrent admission too.
       const second = [process.execPath, toy, join(scratch, "b.started"), go];
       const toys = [
-        typecheckToy([process.execPath, toy, join(scratch, "a.started"), go], noSwap),
-        shared >= 20 * GIB
-          ? typecheckToy(second, noSwap)
+        tscToy([process.execPath, toy, join(scratch, "a.started"), go], noSwap),
+        shared >= 2 * tscBuild.reserve
+          ? tscToy(second, noSwap)
           : heavy("test-unit-shard", [...second, SHARD_SHAPE], { env: noSwap }),
       ];
       await until(
@@ -632,7 +632,7 @@ describe.skipIf(!enabled)("heavy-command on a real host", () => {
       const gate = heavy("gate-pr", [
         "sh",
         "-c",
-        `bun run typecheck --help >/dev/null && bun run check:unused-exports --version && echo "$${HEAVY_ENV.held}"`,
+        `bun run typecheck:tsc --help >/dev/null && bun run typecheck --help >/dev/null && bun run check:unused-exports --version && echo "$${HEAVY_ENV.held}"`,
       ]);
       const seen = new Set<string>();
       while (gate.child.exitCode === null && gate.child.signalCode === null) {

@@ -40,4 +40,4 @@ Those services run in containers on a runtime you control: Lando-managed Podman 
 
 ## Report a problem
 
-If you hit a problem, follow [Alpha install and bug reports](./alpha-install-and-bug-reports/) to collect the diagnostics maintainers need.
+If you hit a problem, follow [Alpha install and bug reports](./alpha-install-and-bug-reports/) to collect the diagnostics maintainers need. To report a security vulnerability, follow [SECURITY.md](../SECURITY.md) instead of opening a public issue.

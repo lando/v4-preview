@@ -8,6 +8,7 @@ import {
   databaseJourneyTimeout,
   databaseTransferFixture,
   mssqlTransferLandofile,
+  mssqlUnsupported,
 } from "./database-transfer-fixture.ts";
 import { expectMssqlTransferPhaseSuccess } from "./mssql-transfer-evidence.ts";
 import { liveEnabled } from "./scanner-live-fixture.ts";
@@ -22,8 +23,10 @@ const sqlFailure = Schema.Struct({
 });
 const snapshotListing = Schema.Struct({ snapshots: Schema.Array(SnapshotInfo) });
 
+if (mssqlUnsupported !== undefined) console.log("MSSQL_TRANSFER_SKIP", mssqlUnsupported);
+
 for (const version of ["2019", "2022"] as const) {
-  test.skipIf(!liveEnabled)(
+  test.skipIf(!liveEnabled || mssqlUnsupported !== undefined)(
     `MSSQL ${version} failed BACKUP publishes no stale dump and invalid RESTORE retains its recovery points`,
     async () => {
       const fixture = await databaseTransferFixture(`mssql-${version}-failure`);

@@ -66,7 +66,7 @@ describe("Landofile package seam", () => {
       build: "tsc -b",
       clean: "rm -rf dist .tsbuildinfo",
       test: "bun --cwd=.. test ./landofile/test",
-      typecheck: "tsc -b",
+      typecheck: "bun check --no-script -b -i",
     });
     expect(packageEntry).toEndWith("/landofile/src/index.ts");
     expect(Predicate.isObject(packageModule)).toBe(true);
@@ -174,6 +174,7 @@ describe("Landofile package seam", () => {
         "SECRET_BINDING_SITES",
         "SECRET_BINDING_SITES_SUGGESTION",
         "SECRET_LOWERED_COMMAND_SITES",
+        "VARIANT_EXCLUDED_FIELDS",
         "assertLayerMergeCompleteness",
         "compareKeyPaths",
         "compiledLandofileSource",
@@ -200,11 +201,13 @@ describe("Landofile package seam", () => {
         "isPlainRecord",
         "keyValueEntryPath",
         "landofileLayerRank",
+        "landofilePolicyPath",
         "landofileValueHooks",
         "listLayerMergeRules",
         "mergeLandofiles",
         "mergeValues",
         "mergeValuesWithOrigins",
+        "normalizeEnvironmentSites",
         "override",
         "parseLandofile",
         "parseLegacyLandofile",

@@ -1,3 +1,4 @@
+import { serviceCursor } from "./claims.ts";
 import type { Lando3Path, Lando3ServiceFacts } from "./contract.ts";
 import { normalizeAssignments } from "./environment.ts";
 import {
@@ -5,7 +6,12 @@ import {
   type ServiceLoweringContext,
   hasPlainObjectPrototype,
 } from "./lowering-contract.ts";
-import { needsReviewServiceKey, unsupportedServiceKey } from "./service-diagnostics.ts";
+import { needsReviewServiceKey, rewrittenServiceKey, unsupportedServiceKey } from "./service-diagnostics.ts";
+
+export const numericPort = (value: unknown): number | undefined => {
+  const port = typeof value === "string" && /^\d+$/.test(value) ? Number(value) : value;
+  return typeof port === "number" && Number.isInteger(port) && port > 0 && port <= 65535 ? port : undefined;
+};
 
 export type ListenPortResolution = {
   readonly variable: string;
@@ -49,6 +55,47 @@ export const resolveListenPort = (
     return { ...authored, kind: "literal", port };
   }
   return undefined;
+};
+
+export const lowerPortforward = (
+  service: Record<string, unknown>,
+  listener: { readonly authored: ListenPortResolution | undefined; readonly catalogPort: number | undefined },
+  ctx: ServiceLoweringContext,
+): LoweringPatch => {
+  const cursor = serviceCursor(service, ctx);
+  const relative = ["portforward"];
+  const requested = cursor.take(relative);
+  if (requested === undefined || requested === false) return { patch: {}, diagnostics: [] };
+  const published =
+    numericPort(service.port) ??
+    (listener.authored?.kind === "literal" ? listener.authored.port : undefined) ??
+    (ctx.inherited?.port === undefined ? listener.catalogPort : numericPort(ctx.inherited.port));
+  const hostPort = numericPort(requested);
+  if (published === undefined || (requested !== true && hostPort === undefined)) {
+    return {
+      patch: {},
+      diagnostics: [
+        cursor.dropTree(
+          relative,
+          published === undefined
+            ? "Port forwarding has no catalog container port to publish."
+            : "Port forwarding requires true or a numeric host port.",
+          "Configure the equivalent behavior by hand in the generated service if needed.",
+        ),
+      ],
+    };
+  }
+  return {
+    patch: { ports: [requested === true ? String(published) : `${hostPort}:${published}`] },
+    diagnostics: [
+      rewrittenServiceKey({
+        ctx,
+        relative,
+        message: "Rewrote portforward as a ports publication.",
+        remediation: "Review the generated service fields before starting the app.",
+      }),
+    ],
+  };
 };
 
 /** Apply after merging: a deletion patch would resurrect the variable in the deep merge. */

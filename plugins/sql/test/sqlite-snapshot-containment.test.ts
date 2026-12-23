@@ -1,14 +1,14 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { sqliteSnapshotStore } from "@lando/data-mover/snapshot-paths";
 import { makeLandoPaths } from "@lando/paths";
 import { AbsolutePath, AppId, planAppIdentity } from "@lando/sdk/schema";
 import { StateStore } from "@lando/sdk/services";
 import * as DiskStateStore from "@lando/state-store/service";
 import { DateTime, Effect, Exit } from "effect";
 import { packSqliteTarFile } from "../src/sqlite-archive.ts";
-import { sqliteSnapshotStore } from "../src/sqlite-path.ts";
 import { persistSqliteSnapshot } from "../src/sqlite-snapshot.ts";
 import { copySqliteSnapshotArchive } from "../src/sqlite-snapshot-transfer.ts";
 
@@ -29,7 +29,7 @@ for (const operation of ["publish", "read"] as const) {
     await symlink(outside, join(paths.ownerSnapshotsDir(owner.ownerKey), store.store));
     const payload = join(root, "db.sqlite");
     await writeFile(payload, "SQLite format 3\0private data");
-    const packed = await packSqliteTarFile(payload, join(outside, "snapshot.tar"));
+    const packed = await Effect.runPromise(packSqliteTarFile(payload, join(outside, "snapshot.tar"), "tar"));
     const stateStore = await Effect.runPromise(StateStore.pipe(Effect.provide(DiskStateStore.layer)));
     const deps = { paths, stateStore };
     const result = await Effect.runPromiseExit(
@@ -41,7 +41,7 @@ for (const operation of ["publish", "read"] as const) {
             payload,
             "3.45.0",
             { id: "new" },
-          )
+          ).pipe(Effect.asVoid)
         : copySqliteSnapshotArchive(
             deps,
             {
@@ -55,10 +55,10 @@ for (const operation of ["publish", "read"] as const) {
             },
             join(root, "staged.tar"),
             "appserver",
-          ),
+          ).pipe(Effect.asVoid),
     );
     expect(Exit.isFailure(result)).toBe(true);
-    expect(await Bun.file(join(outside, "new.tar")).exists()).toBe(false);
+    expect(await readdir(outside)).toEqual(["snapshot.tar"]);
     expect(await Bun.file(join(root, "staged.tar")).exists()).toBe(false);
   });
 }

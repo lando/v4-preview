@@ -151,7 +151,7 @@ describe("askMissingToolingInput", () => {
         source,
         message: "Input for lando deploy was not given: the question was cancelled.",
         remediation:
-          "Run lando deploy again and answer, or pass --note=<value>, --token=<value>, --force, <target> on the command line.",
+          "Run lando deploy again and answer, or pass --note <value>, --token <value>, --force, <target> on the command line.",
       },
     });
   });

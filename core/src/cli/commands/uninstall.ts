@@ -227,7 +227,7 @@ export const buildUninstallSummary = (result: UninstallResult): UiDocument => {
           }
         : {}),
     sections: [
-      uiSection("targets", [
+      uiSection("Targets", [
         uiRows(
           result.steps.map((step): UiRow => {
             const outcome = step.outcome === undefined ? "" : ` [${step.outcome}]`;
@@ -247,7 +247,7 @@ export const buildUninstallSummary = (result: UninstallResult): UiDocument => {
       ...(engines.length === 0
         ? []
         : [
-            uiSection("engines", [
+            uiSection("Engines", [
               uiRows(
                 engines.map((engine) => ({
                   label: purgeEngineLabel(engine),
@@ -261,7 +261,7 @@ export const buildUninstallSummary = (result: UninstallResult): UiDocument => {
       ...(result.unverifiedEngines === undefined || result.unverifiedEngines.length === 0
         ? []
         : [
-            uiSection("unverified engines", [
+            uiSection("Unverified engines", [
               uiRows(
                 groupClaimsByEngine(result.unverifiedEngines).map((group) => ({
                   label: group.id,
@@ -275,7 +275,7 @@ export const buildUninstallSummary = (result: UninstallResult): UiDocument => {
       ...(result.unattributableRecords === undefined || result.unattributableRecords.length === 0
         ? []
         : [
-            uiSection("records with no engine", [
+            uiSection("Records with no engine", [
               uiRows(
                 result.unattributableRecords.map((record) => ({
                   label: record.providerId,
@@ -288,7 +288,7 @@ export const buildUninstallSummary = (result: UninstallResult): UiDocument => {
           ]),
     ],
     nextSteps: [...uninstallNextSteps(result)],
-    footer: `${result.steps.length} targets · mode ${result.mode}`,
+    ...(result.steps.length === 0 ? {} : { footer: plural(result.steps.length, "target") }),
   };
 };
 

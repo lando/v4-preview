@@ -167,8 +167,8 @@ const applyFeature = (views: ReadonlyArray<AppFeatureServiceView>) => {
     appRoot: "/srv/apps/php-db-client",
     config: {},
     selected: views,
-    forEachSelected: (mutate) => {
-      for (const view of views) mutate(mutatorsFor(view));
+    forEachMutable: (mutate) => {
+      for (const view of views) if (view.featureIds.includes(PHP_FEATURE_ID)) mutate(mutatorsFor(view));
     },
     select: (name) => {
       const view = views.find((candidate) => candidate.serviceName === name);

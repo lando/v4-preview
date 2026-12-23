@@ -25,6 +25,7 @@ import { requireAppliedSqliteTargets } from "./applied-sqlite.ts";
 import { validateExportCompression } from "./command-input.ts";
 import { providerSqlExec } from "./dispatch.ts";
 import { type DbCommandInput, executeDbCommand } from "./execute.ts";
+import { confirmWithInteraction } from "./progress.ts";
 import { type SqlRuntimeObservation, recoveryUnavailable } from "./runtime-observation.ts";
 import { resolveSqlTarget } from "./target.ts";
 import { toSqlLandofile, toSqlPlan } from "./views.ts";
@@ -98,6 +99,7 @@ export const runDbCommand = Effect.fn("Sql.runDbCommand")(function* (input: DbCo
       hostEnvironment,
       environmentResolver,
       transfer: (spec) => Effect.scoped(mover.transfer(spec)),
+      prepareServiceTransfer: (input) => mover.prepareServiceTransfer(input),
       read: (from) => mover.read(from),
       snapshot: (store, opts) => Effect.scoped(mover.snapshot(store, opts)),
       restore: (handle, store, opts) => Effect.scoped(mover.restore(handle, store, opts)),
@@ -268,7 +270,7 @@ export const runDbCommand = Effect.fn("Sql.runDbCommand")(function* (input: DbCo
               }),
             )
           : mover.volumeInitialization(identity),
-      confirm: (message) => Effect.scoped(interaction.confirm({ message, default: false })),
+      confirm: confirmWithInteraction(interaction),
       publish: (event) => events.publish(event),
     },
     input,

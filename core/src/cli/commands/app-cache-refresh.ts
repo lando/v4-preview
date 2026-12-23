@@ -151,7 +151,7 @@ export const buildAppCacheRefreshDocument = (result: AppCacheRefreshResult): UiD
       ...(result.services.length === 0
         ? []
         : [
-            uiSection("services", [
+            uiSection("Services", [
               uiRows(
                 result.services.map((service) => ({
                   label: service.service,
@@ -164,7 +164,7 @@ export const buildAppCacheRefreshDocument = (result: AppCacheRefreshResult): UiD
       ...(result.unavailableTasks.length === 0
         ? []
         : [
-            uiSection("unavailable tooling", [
+            uiSection("Unavailable tooling", [
               uiRows(
                 result.unavailableTasks.map((task) => ({
                   label: task.task,

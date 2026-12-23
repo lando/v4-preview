@@ -213,7 +213,7 @@ export const renderConfigTranslateResult = (
         uiDocument({
           title: "Config translators",
           tone: "info",
-          subtitle: `${result.translators.length} installed`,
+          ...(result.translators.length === 0 ? {} : { subtitle: `${result.translators.length} installed` }),
           blocks: [
             uiTable(
               ["Translator", "Inputs", "Summary"],
@@ -242,7 +242,9 @@ export const renderConfigTranslateResult = (
         uiDocument({
           title: "Detected config translators",
           tone: result.matches.length > 0 ? "ok" : "info",
-          subtitle: `${result.matches.length} match${result.matches.length === 1 ? "" : "es"}`,
+          ...(result.matches.length === 0
+            ? {}
+            : { subtitle: `${result.matches.length} match${result.matches.length === 1 ? "" : "es"}` }),
           blocks: [
             uiTable(
               ["Translator", "Confidence", "Sources"],
@@ -299,7 +301,6 @@ export const renderConfigTranslateResult = (
         uiDocument({
           title: "Config translated",
           tone: needsReview > 0 || dropped > 0 ? "warn" : "ok",
-          subtitle: `${result.written.length} written`,
           blocks: [uiKv(kv)],
           ...(sections.length === 0 ? {} : { sections }),
           nextSteps: ["lando app:config:lint"],

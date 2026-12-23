@@ -152,11 +152,12 @@ export const persistVerifiedStream = Effect.fn("VerifiedStream.persist")(functio
 
   if (params.beforeWrite !== undefined) {
     const beforeWrite = params.beforeWrite;
+    // Left running after an interrupt, it could still hold the temp file when the finalizer deletes it.
     yield* Effect.tryPromise({
       try: () => beforeWrite(tempPath),
       catch: (cause) =>
         new VerifiedStreamError({ reason: "persist", message: "Failed to prepare temp file.", cause }),
-    });
+    }).pipe(Effect.uninterruptible);
   }
 
   const hash = createHash("sha256");
@@ -210,7 +211,7 @@ export const persistVerifiedStream = Effect.fn("VerifiedStream.persist")(functio
   yield* Effect.uninterruptible(
     Effect.tryPromise({
       try: async () => {
-        await handle.sync().catch(() => undefined);
+        await handle.sync();
         await handle.close();
         // The destination can change while the body streams; check again right before replacing it.
         await assertReplaceableDestination(params.destinationPath);

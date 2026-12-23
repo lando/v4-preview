@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { join } from "node:path";
 import { makeHostChangeApplier } from "@lando/engine/host-changes/apply";
 import { PrivilegeCredentialsRequiredError, ProviderSetupUnsupportedHostError } from "@lando/sdk/errors";
 import type { HostChangeProposal, PrivilegeSession } from "@lando/sdk/services";
@@ -109,6 +110,31 @@ const only = (proposals: ReadonlyArray<HostChangeProposal>): HostChangeProposal 
   if (proposal === undefined) throw new Error("expected one proposal");
   return proposal;
 };
+
+test.skipIf(process.platform === "win32")(
+  "ignores login variables when resolving the process account",
+  () => {
+    const id = Bun.spawnSync(["id", "-un"]);
+    expect(id.exitCode, id.stderr.toString()).toBe(0);
+    const account = id.stdout.toString().trim();
+    const modulePath = join(import.meta.dir, "../src/user-manager.ts");
+
+    const child = Bun.spawnSync(
+      [
+        process.execPath,
+        "-e",
+        `import { resolveProcessUserName } from ${JSON.stringify(modulePath)};
+         process.stdout.write(resolveProcessUserName() ?? "");`,
+      ],
+      {
+        env: { ...process.env, USER: `${account}-wrong`, LOGNAME: `${account}-other`, HOME: "/nonexistent" },
+      },
+    );
+
+    expect(child.exitCode, child.stderr.toString()).toBe(0);
+    expect(child.stdout.toString()).toBe(account);
+  },
+);
 
 describe("parseUserManagerShow", () => {
   test("reads a stopped instance's configured delegation", () => {

@@ -22,7 +22,7 @@ const AMBIGUOUS_PLAIN_WORD = /^(?:true|false|null|yes|no|on|off|y|n)$/iu;
 
 // YAML 1.1 readers fold NEL, LS, and PS; libyaml also rejects raw controls.
 // Keep the extra escapes JSON-compatible for consumers of this scalar subset.
-export const quoteYamlScalar = (value: string): string => {
+export const doubleQuoteYamlScalar = (value: string): string => {
   if (!isWellFormedUtf16(value))
     throw new YamlEmitError("YAML cannot represent an unpaired UTF-16 surrogate.");
   return JSON.stringify(value).replace(
@@ -30,6 +30,11 @@ export const quoteYamlScalar = (value: string): string => {
     (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`,
   );
 };
+
+export const quoteYamlScalar = (value: string): string =>
+  /["\\]/u.test(value) && !/['\p{Cc}\p{Cs}\u2028\u2029\ufeff\ufffe\uffff]/u.test(value)
+    ? `'${value}'`
+    : doubleQuoteYamlScalar(value);
 
 export const isYamlPlainSafe = (value: string): boolean => {
   if (!SAFE_PLAIN_SCALAR.test(value) || value === "~" || value.endsWith(":") || INDICATORS.has(value))
@@ -63,7 +68,7 @@ export const yamlMappingKeyText = (key: string, indent: string, style?: "quoted"
   const text =
     style === undefined && SAFE_PLAIN_KEY.test(key) && !AMBIGUOUS_PLAIN_WORD.test(key) && !EXPONENT.test(key)
       ? key
-      : quoteYamlScalar(key);
+      : doubleQuoteYamlScalar(key);
   // Implicit keys must fit within 1024 characters after escaping.
   if (text.length <= YAML_IMPLICIT_KEY_LIMIT) return text;
   return style === "flow" ? `? ${text} ` : `? ${text}\n${indent}`;

@@ -1,10 +1,11 @@
-import { expect, spyOn, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import * as fs from "node:fs/promises";
 import { join } from "node:path";
 import { DataTransferError, FileIoError } from "@lando/sdk/errors";
 import { AbsolutePath } from "@lando/sdk/schema";
 import { TestRuntimeProvider } from "@lando/sdk/test";
 import { VerifiedStreamError } from "@lando/sdk/verified-stream";
+import { PrivateFileAccessError } from "@lando/state-store/private-file-access";
 import { Effect, Schema, Stream } from "effect";
 import { stageVerifiedStream } from "../src/staged-stream.ts";
 import { withFileTransport } from "./file-transport-fixture.ts";
@@ -60,15 +61,27 @@ for (const operation of ["mkdir", "chmod"] as const) {
   });
 }
 
-for (const location of ["directory", "file"] as const) {
-  test(`DataMover keeps callback-owned ${location} failure identity even with an errno code`, async () => {
+describe.each(["directory", "file"] as const)("a privacy failure on the staging %s", (location) => {
+  test.each([
+    ["ENOSPC", Object.assign(new Error("secret"), { code: "ENOSPC" }), "no-space"],
+    ["EROFS", Object.assign(new Error("secret"), { code: "EROFS" }), "read-only"],
+    ["EPERM", Object.assign(new Error("secret"), { code: "EPERM" }), "permission-denied"],
+    ["a refused check", new PrivateFileAccessError("/secret"), "not-private"],
+    [
+      "a check that timed out",
+      new PrivateFileAccessError("/secret", new DOMException("secret", "TimeoutError")),
+      "not-private",
+    ],
+  ])("from %s has a FileIoError cause", async (_label, failure, reason) => {
     await withFileTransport(async ({ root, paths, mover }) => {
       const source = join(root, "source");
       await fs.writeFile(source, "payload");
-      const callbackError = Object.assign(new Error("ACL policy rejected"), { code: "ENOSPC" });
+      let refused = "";
       const access = {
         enforce: async (path: string) => {
-          if ((path === paths.transferStagingDir) === (location === "directory")) throw callbackError;
+          if ((path === paths.transferStagingDir) !== (location === "directory")) return;
+          refused = path;
+          throw failure;
         },
         verify: async () => {},
       };
@@ -80,17 +93,15 @@ for (const location of ["directory", "file"] as const) {
           })
           .pipe(Effect.scoped, Effect.flip),
       );
-      expect(error).toBeInstanceOf(DataTransferError);
       if (!(error instanceof DataTransferError)) throw new Error("Expected transfer error");
-      if (location === "directory") expect(error.cause).toBe(callbackError);
-      else {
-        expect(error.cause).toBeInstanceOf(VerifiedStreamError);
-        if (!(error.cause instanceof VerifiedStreamError)) throw new Error("Expected callback wrapper");
-        expect(error.cause.cause).toBe(callbackError);
-      }
+      expect(error.operation).toBe("stage");
+      expect(error.cause).toBeInstanceOf(FileIoError);
+      expect(error.cause).toMatchObject({ operation: "stage", path: refused, reason });
+      expect(error.cause).toHaveProperty("remediation", error.remediation);
+      expect(JSON.stringify(error)).not.toContain("secret");
     });
   });
-}
+});
 
 test("staging size mismatch remains verification failure without filesystem diagnostics", async () => {
   await withFileTransport(async ({ paths }) => {

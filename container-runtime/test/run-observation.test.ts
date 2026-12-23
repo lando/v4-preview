@@ -54,6 +54,18 @@ describe("runObservationFromInspectState", () => {
       status: "exited",
       exitCode: 17,
     });
+    expect(runObservationFromInspectState({ Status: "exited", ExitCode: 137, OOMKilled: true })).toEqual({
+      status: "exited",
+      exitCode: 137,
+      oomKilled: true,
+    });
+    expect(runObservationFromInspectState({ Status: "exited", ExitCode: 137, OOMKilled: false })).toEqual({
+      status: "exited",
+      exitCode: 137,
+    });
+    expect(runObservationFromInspectState({ Status: "running", OOMKilled: true })).toEqual({
+      status: "running",
+    });
     expect(runObservationFromInspectState({ Status: "dead", ExitCode: 137 })).toEqual({
       status: "dead",
     });

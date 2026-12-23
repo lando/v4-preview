@@ -108,7 +108,7 @@ Edit the Landofile to change these settings.
 
 PHP reads the files in `/usr/local/etc/php/conf.d/` in name order, and the last file to set a directive wins. From first to last:
 
-1. `10-lando-baseline.ini`, [Lando's PHP baseline](./php-customization.mdx#see-the-php-baseline): a 512M memory limit, 100M uploads, and a 128M post size.
+1. `10-lando-baseline.ini`, [Lando's PHP baseline](./php-customization.mdx#see-the-php-baseline): a 512M memory limit, 100M uploads, a 128M post size, and OPcache checks for edits on every web request.
 2. Lando's own `zz-lando-xdebug.ini` and `zz-lando-mailpit.ini`, when you use those features.
 3. A file you mount yourself, such as `zz-custom.ini`. See [Mount a custom php.ini](./php-customization.mdx#mount-a-custom-phpini).
 4. `zzz-landofile.ini`, your `ini:` settings.
@@ -116,6 +116,14 @@ PHP reads the files in `/usr/local/etc/php/conf.d/` in name order, and the last 
 So `ini:` overrides the baseline and a mounted file on any directive they share. The mounted file still supplies every directive `ini:` doesn't mention.
 
 Anything that sets a value after PHP starts still wins over all four, as on any PHP install: `php -d memory_limit=64M` on a command line, or `ini_set()` in your code.
+
+## Keep size limits in order
+
+Keep `upload_max_filesize` below `post_max_size`, and `post_max_size` below `memory_limit`. PHP discards every file and form field of a request larger than `post_max_size`, and a script that reads a large request needs memory for it.
+
+`lando app:config:lint` warns when `post_max_size` is below `upload_max_filesize`, or `memory_limit` is below `post_max_size`. It counts the values you didn't set, too. If you only raise `upload_max_filesize` to 256M, lint warns because the baseline's `post_max_size` is still 128M. The warning names both values and the one to change, and it doesn't stop `lando start`.
+
+`post_max_size: 0` and `memory_limit: -1` mean no limit, so they don't warn. Lint skips `via: cli` services, which don't receive uploads, and it doesn't read ini files you mount yourself.
 
 ## Change Xdebug settings
 
@@ -212,6 +220,37 @@ If a value doesn't change after a restart, look for a later override. Run `lando
         <Verify command="lando app:config:lint --jq .result.valid" expect={{ stdout: "true\n" }} />
       </Step>
     </Hidden>
+  </Scenario>
+
+  <Scenario id="size-limit-warnings" render={false} reason="Size limits that work against each other are lint warnings at the authored key, and the app still plans">
+    <Step name="both-limits-low">
+      <UseFixture name="php-ini" />
+      <Run command="lando app:config:set services.appserver.ini.post_max_size 200M" />
+      <Run command="lando app:config:set services.appserver.ini.memory_limit 128M" />
+      <Verify command={`lando app:config:lint --jq '[.result.violations[] | select(.rule == "service.settings") | .path | map(tostring) | join(".")] | join(",")'`} expect={{ stdout: "services.appserver.ini.post_max_size,services.appserver.ini.memory_limit\n" }} />
+      <Verify command="lando app:config:lint --format=json" expect={{ stdout: { regex: "\"reason\":\\s*\"settings\\.upload-exceeds-post\",\\s*\"severity\":\\s*\"warning\"[\\s\\S]*post_max_size is 200M, below upload_max_filesize at 256M\\." } }} />
+      <Verify command="lando app:config:lint --format=json" expect={{ stdout: { regex: "\"reason\":\\s*\"settings\\.post-exceeds-memory\",\\s*\"severity\":\\s*\"warning\"[\\s\\S]*memory_limit is 128M, below post_max_size at 200M\\." } }} />
+      <Verify command="lando app:config:lint --jq .result.valid" expect={{ stdout: "true\n" }} />
+      <Run command="lando app:cache:refresh" />
+    </Step>
+    <Step name="baseline-counts">
+      <Run command="lando app:config:unset services.appserver.ini.post_max_size" />
+      <Run command="lando app:config:unset services.appserver.ini.memory_limit" />
+      <Verify command={`lando app:config:lint --jq '[.result.violations[] | select(.rule == "service.settings") | .path | map(tostring) | join(".")] | join(",")'`} expect={{ stdout: "services.appserver.ini.upload_max_filesize\n" }} />
+    </Step>
+    <Step name="unlimited">
+      <Run command="lando app:config:set services.appserver.ini.post_max_size 0 --type number" />
+      <Run command="lando app:config:set services.appserver.ini.memory_limit 64M" />
+      <Verify command={`lando app:config:lint --jq '[.result.violations[] | select(.rule == "service.settings") | .path | map(tostring) | join(".")] | join(",")'`} expect={{ stdout: "\n" }} />
+      <Run command="lando app:config:set services.appserver.ini.post_max_size 2G" />
+      <Run command="lando app:config:set services.appserver.ini.memory_limit --type number -- -1" />
+      <Verify command={`lando app:config:lint --jq '[.result.violations[] | select(.rule == "service.settings") | .path | map(tostring) | join(".")] | join(",")'`} expect={{ stdout: "\n" }} />
+    </Step>
+    <Step name="cli-service">
+      <Run command="lando app:config:set services.appserver.ini.memory_limit 64M" />
+      <Run command="lando app:config:set services.appserver.via cli" />
+      <Verify command={`lando app:config:lint --jq '[.result.violations[] | select(.rule == "service.settings") | .path | map(tostring) | join(".")] | join(",")'`} expect={{ stdout: "\n" }} />
+    </Step>
   </Scenario>
 
   <Scenario id="nested-map-lint" render={false} reason="A nested map authored under ini is a lint error that names the dotted key and the bracket selector">

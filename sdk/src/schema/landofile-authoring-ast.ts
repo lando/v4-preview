@@ -116,6 +116,14 @@ const deriveTree = (
   const derive = (node: AST.AST, mode: ValueMode): AST.AST => {
     const executionSource = executionSiteSources.get(node);
     if (executionSource !== undefined) return derive(executionSource, mode);
+    // A partial overlay in the editor is not a partial decoded value. Keep
+    // descriptors atomic and share their definitions with the enclosing file.
+    if (
+      options.partial &&
+      !options.directives &&
+      /^(?:SecretRef|BoundText|RouteText|StringImportRef)$/u.test(AST.resolveIdentifier(node) ?? "")
+    )
+      return deriveTree(node, { ...options, partial: false }, semantic, mode);
     const key = `${options.partial}:${mode}:${options.directives === true}:${options.nativeDirectives === true}:${semantic}`;
     let memo = variants.get(key);
     if (memo === undefined) {

@@ -31,6 +31,7 @@ export const makeUrlScanner = (
     id: SCANNER_ID,
     scan: Effect.fn("UrlScanner.scan")(function* (appId, options) {
       const redactor = yield* resolveScanRedactor;
+      const { publishedOrigins } = options;
       const candidates = options.urls.flatMap((target) => {
         const parsed = URL.parse(target.url);
         if (
@@ -66,6 +67,7 @@ export const makeUrlScanner = (
           return scanTarget(scanDeps, config, redactor, {
             service: target.service,
             url: target.url,
+            ...(publishedOrigins === undefined ? {} : { publishedOrigins }),
             ...(idlePort === undefined ? {} : { idlePort }),
           });
         },

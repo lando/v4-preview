@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
+  CommandConfirmationError,
   SqlCommandFailedError,
-  SqlConfirmRequiredError,
   SqlDumpCompressionError,
   SqlDumpNotFoundError,
   SqlSeedSourceError,
@@ -64,40 +64,28 @@ describe("SqlServiceAmbiguousError", () => {
   });
 });
 
-describe("SqlConfirmRequiredError", () => {
-  test("encodes and decodes with _tag intact when confirmation is required", () => {
-    const error = new SqlConfirmRequiredError({
-      message: "Confirmation is required before dropping the database.",
-      service: "database",
-      steps: [
-        {
-          id: "drop",
-          label: "Drop database",
-          target: "database",
-          destructive: true,
-        },
-      ],
-      remediation: "Re-run with --yes.",
-    });
+describe("CommandConfirmationError", () => {
+  test.each(["declined", "non-interactive"] as const)(
+    "encodes and decodes with _tag and reason %s intact",
+    (reason) => {
+      const error = new CommandConfirmationError({
+        reason,
+        message: "Reset will destroy data in database. Steps: reset database (destructive).",
+        remediation: "Re-run with --yes.",
+      });
 
-    expect(error._tag).toBe("SqlConfirmRequiredError");
-    expect(Schema.is(SqlConfirmRequiredError)(error)).toBe(true);
+      expect(error._tag).toBe("CommandConfirmationError");
+      expect(Schema.is(CommandConfirmationError)(error)).toBe(true);
 
-    const encoded = Schema.encodeUnknownSync(SqlConfirmRequiredError)(error);
-    const decoded = Schema.decodeUnknownSync(SqlConfirmRequiredError)(encoded);
+      const encoded = Schema.encodeUnknownSync(CommandConfirmationError)(error);
+      const decoded = Schema.decodeUnknownSync(CommandConfirmationError)(encoded);
 
-    expect(decoded._tag).toBe("SqlConfirmRequiredError");
-    expect(decoded.service).toBe("database");
-    expect(decoded.steps).toEqual([
-      {
-        id: "drop",
-        label: "Drop database",
-        target: "database",
-        destructive: true,
-      },
-    ]);
-    expect(decoded.remediation).toBe("Re-run with --yes.");
-  });
+      expect(decoded._tag).toBe("CommandConfirmationError");
+      expect(decoded.reason).toBe(reason);
+      expect(decoded.message).toContain("reset database (destructive)");
+      expect(decoded.remediation).toBe("Re-run with --yes.");
+    },
+  );
 });
 
 describe("SqlCommandFailedError", () => {

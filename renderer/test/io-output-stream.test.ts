@@ -55,7 +55,9 @@ describe("renderer IO output stream seam", () => {
       try {
         // When
         const piped = createStdioRendererIO(stdoutOnFd(pipeFd), process.stderr);
-        const redirected = createStdioRendererIO(stdoutOnFd(fileFd), process.stderr);
+        const redirected = createStdioRendererIO(stdoutOnFd(fileFd), process.stderr, undefined, {
+          env: { TERM: "xterm-256color" },
+        });
 
         // Then
         expect(piped.externalOutputStream).toBeUndefined();
@@ -135,7 +137,10 @@ describe("native terminal line endings", () => {
   test("Windows TTY channels return to column zero and preserve split CRLF", () => {
     const stdout = terminalStream(true);
     const stderr = terminalStream(true);
-    const io = createStdioRendererIO(stdout.stream, stderr.stream, undefined, { platform: "win32" });
+    const io = createStdioRendererIO(stdout.stream, stderr.stream, undefined, {
+      platform: "win32",
+      env: { TERM: "xterm-256color" },
+    });
 
     io.writeStdout("Started\n  app is ready\r\nURLs\r");
     io.writeStderr("Error\n  remediation\n");

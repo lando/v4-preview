@@ -99,7 +99,7 @@ test("the real shared recipe fixture selects all four existing consumer guides",
   const result = await selectAffectedGuides({
     root: resolve(import.meta.dir, "../../.."),
     changed: ["docs/guides/fixtures/tool-runner-recipes/.lando.stop"],
-    hostPlatform: "linux",
+    host: { platform: "linux", arch: "x64" },
   });
   expect(result.diagnostics).toEqual([]);
   expect(result.guides.map((guide) => guide.guideId)).toEqual(

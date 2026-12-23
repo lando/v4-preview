@@ -16,7 +16,7 @@ lando start
 lando info
 ```
 
-The named init creates `my-node-api/`. Change into it before app commands. `--yes` uses Node lts, Express, and Postgres. Pass `--answer` to change those.
+The named init creates `my-node-api/`. Change into it before app commands. `--yes` uses Node lts, Express, and Postgres. Pass `--answer` to change those. After init, change an answer under `recipe.options` in `.lando.yml` and run `lando restart`. See [Change recipe options after init](https://lando.github.io/v4-preview/guides/recipes/recipe-options/).
 
 To choose a different stack, use this initialization command instead of the
 default one above. Run it from the parent directory, not inside the app:
@@ -30,7 +30,7 @@ lando init --recipe node-api --name=my-node-api --yes \
 
 | Option | Values | Default |
 | --- | --- | --- |
-| `node` | `lts`, `22` | `lts` |
+| `node` | `lts`, `22`, `24`, `26` | `lts` |
 | `framework` | `express`, `fastify`, `hono` | `express` |
 | `database` | `postgres`, `none` | `postgres` |
 
@@ -51,7 +51,7 @@ When Postgres is present, `api` starts with `DATABASE_URL` set to `postgresql://
 
 To remove containers and networks but keep named data volumes, run `lando destroy --keep-data`. Without `--keep-data`, Lando deletes those volumes, including any databases stored there. See [Keep data across stop, restart, and destroy](https://lando.github.io/v4-preview/guides/tutorial/app-lifecycle/#keep-data-across-stop-restart-and-destroy).
 
-For day-to-day tooling and `DATABASE_URL` from Node, see [Run the Node API recipe](/guides/recipes/node-api-workflow/).
+For day-to-day tooling and `DATABASE_URL` from Node, see [Run the Node API recipe](https://lando.github.io/v4-preview/guides/recipes/node-api-workflow/).
 
 ## 1. scaffold
 

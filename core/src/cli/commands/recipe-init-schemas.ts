@@ -20,6 +20,9 @@ export const RecipeReadinessFields = {
   readiness: Schema.Literals(["requires-input", "ready", "conflict"]).annotate({
     description: "Preparation only; the generated Landofile is not linted here.",
   }),
+  conflicts: Schema.Array(Schema.String).annotate({
+    description: "Existing files that block init.",
+  }),
   missingAnswers: Schema.Array(Schema.String),
   historyEligible: Schema.Boolean,
   preview: Schema.optionalKey(RecipeInitPreviewSchema),

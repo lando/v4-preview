@@ -15,16 +15,17 @@ import { LandofileShape } from "@lando/sdk/schema";
 import { Effect, Result } from "effect";
 import { authoredSiteId } from "./compiled-sites.ts";
 import { recordExpressionEnvironment } from "./environment-dependencies.ts";
-import {
-  hasIncludeConditions,
-  includeConditionPath,
-  withoutIncludeCondition,
-} from "./include-condition-shape.ts";
+import { conditionPath, hasIncludeConditions, withoutIncludeCondition } from "./include-condition-shape.ts";
 import type { ResolveLandofileIncludesOptions } from "./include-context.ts";
 import { resolveLandofileLoadExpressions } from "./load-expression.ts";
 import type { LandofileLoadPolicy, LandofileLoadSource } from "./load-expression-file.ts";
 import { expressionRefusal, parseRefusal } from "./load-expression-refusal.ts";
-import { createLoadFailureRecorder, finishLoadStage, loadPathBlocked } from "./load-failures.ts";
+import {
+  type LoadFailureRecorder,
+  createLoadFailureRecorder,
+  finishLoadStage,
+  loadPathBlocked,
+} from "./load-failures.ts";
 import { type LandofileLoadScope, materializeLandofileLayer } from "./pipeline/materialize.ts";
 import { type AuthoredDocument, type AuthoredOrigin, normalizeReferencedFiles } from "./provenance.ts";
 import { routeUrlSiteError } from "./route-url-expression.ts";
@@ -37,14 +38,14 @@ export interface IncludeMaterializationContext {
   readonly onRelaxedRead?: ResolveLandofileIncludesOptions["onRelaxedRead"];
 }
 
-export const materializeIncludeConditions = Effect.fnUntraced(function* (
-  source: AuthoredDocument,
-  context: IncludeMaterializationContext,
-) {
+interface ConditionTarget {
+  readonly key: "includes" | "toolingIncludes" | "variants";
+  readonly part: string | number;
+  readonly value: unknown;
+}
+
+const includeCandidates = (source: AuthoredDocument) => {
   const document = source.value;
-  if (!hasIncludeConditions(document)) return source;
-  const recorder = context.scope.recorder ?? createLoadFailureRecorder();
-  const scope = { ...context.scope, recorder, pendingSites: context.scope.pendingSites ?? [] };
   const origins = source.provenance.origins;
   const projection = mergeValuesWithOrigins(
     LandofileShape,
@@ -67,11 +68,7 @@ export const materializeIncludeConditions = Effect.fnUntraced(function* (
     },
   );
   const projected = isPlainRecord(projection.value) ? projection.value : {};
-  const targets: {
-    readonly key: "includes" | "toolingIncludes";
-    readonly part: string | number;
-    readonly value: unknown;
-  }[] = [
+  const targets = [
     ...(Array.isArray(projected.includes)
       ? projected.includes.map((value: unknown, index) => ({
           key: "includes" as const,
@@ -87,7 +84,6 @@ export const materializeIncludeConditions = Effect.fnUntraced(function* (
         }))
       : []),
   ];
-  if (!targets.some(({ value }) => isPlainRecord(value) && Object.hasOwn(value, "when"))) return source;
   const candidates: AuthoredDocument = {
     value: {
       ...document,
@@ -96,77 +92,89 @@ export const materializeIncludeConditions = Effect.fnUntraced(function* (
     },
     provenance: { ...source.provenance, origins: projection.origins },
   };
-  const nodeAt = (target: (typeof targets)[number]): ValueOrigins<AuthoredOrigin> =>
-    valueOriginAt(projection.origins, [target.key, target.part]);
+  return { targets, candidates, projected };
+};
+
+export const materializeConditions = Effect.fnUntraced(function* (
+  candidates: AuthoredDocument,
+  targets: readonly ConditionTarget[],
+  scope: LandofileLoadScope &
+    Required<Pick<LandofileLoadScope, "pendingSites">> & { readonly recorder: LoadFailureRecorder },
+) {
+  if (scope.includeMode === "all") return candidates;
+  const { recorder } = scope;
   const conditionIds = new Set<string>();
-  if (scope.includeMode !== "all") {
-    for (const target of targets) {
-      if (!isPlainRecord(target.value) || typeof target.value.when !== "string") continue;
-      const node = nodeAt(target);
-      const source = node.children.get("when")?.source ?? {
-        ...node.source,
-        path: [...node.source.path, "when"],
-      };
-      if (loadPathBlocked(recorder, source)) continue;
-      const id = authoredSiteId(source);
-      conditionIds.add(id);
-      if (scope.pendingSites.some((site) => site.id === id)) continue;
-      const parsed = parseLandofileValueEither(target.value.when, {
-        filePath: source.file,
-      });
-      if (Result.isFailure(parsed)) {
-        recorder.record(
-          parseRefusal({ sourcePath: source.file, layer: source.layer }, source.path, {
-            message: parsed.failure.message,
-            suggestion: parsed.failure.remediation,
-          }),
-          { kind: "missing-content", source },
-        );
-        continue;
-      }
-      const routeError = routeUrlSiteError(parsed.success, source);
-      if (routeError !== undefined) {
-        recorder.record(routeError, { kind: "missing-content", source });
-        continue;
-      }
-      // A condition is an authored value: one the shared decision refuses fails as any value does.
-      const decision = decideAuthoredValue(target.value.when, source.path, { filePath: source.file });
-      if (decision._tag === "Refused" && decision.refusal.reason === "expression") {
-        recorder.record(
-          expressionRefusal({ sourcePath: source.file, layer: source.layer }, source.path, decision.refusal),
-          { kind: "missing-content", source },
-        );
-        continue;
-      }
-      if (scope.environmentRecorder !== undefined)
-        recordExpressionEnvironment(scope.environmentRecorder, parsed.success);
-      const references = parsed.success.segments.flatMap((segment) =>
-        segment.kind === "SecretRefSegment" ? [segment.name] : [],
+  for (const { key, part, value } of targets) {
+    if (!isPlainRecord(value) || typeof value.when !== "string") continue;
+    const node = valueOriginAt(candidates.provenance.origins, [key, part]);
+    const source = node.children.get("when")?.source ?? {
+      ...node.source,
+      path: [...node.source.path, "when"],
+    };
+    if (loadPathBlocked(recorder, source)) continue;
+    const id = authoredSiteId(source);
+    conditionIds.add(id);
+    if (scope.pendingSites.some((site) => site.id === id)) continue;
+    const parsed = parseLandofileValueEither(value.when, { filePath: source.file });
+    if (Result.isFailure(parsed)) {
+      recorder.record(
+        parseRefusal({ sourcePath: source.file, layer: source.layer }, source.path, {
+          message: parsed.failure.message,
+          suggestion: parsed.failure.remediation,
+        }),
+        { kind: "missing-content", source },
       );
-      if (references.length > 0) {
-        recorder.record(unsupportedSecretReferenceError({ source, references, value: target.value.when }), {
-          kind: "missing-content",
-          source,
-        });
-        continue;
-      }
-      scope.pendingSites.push({
-        id,
-        path: [target.key, target.part, "when"],
-        source,
-        template: parsed.success,
-      });
+      continue;
     }
+    const routeError = routeUrlSiteError(parsed.success, source);
+    if (routeError !== undefined) {
+      recorder.record(routeError, { kind: "missing-content", source });
+      continue;
+    }
+    const decision = decideAuthoredValue(value.when, source.path, { filePath: source.file });
+    if (decision._tag === "Refused" && decision.refusal.reason === "expression") {
+      recorder.record(
+        expressionRefusal({ sourcePath: source.file, layer: source.layer }, source.path, decision.refusal),
+        { kind: "missing-content", source },
+      );
+      continue;
+    }
+    if (scope.environmentRecorder !== undefined)
+      recordExpressionEnvironment(scope.environmentRecorder, parsed.success);
+    const references = parsed.success.segments.flatMap((segment) =>
+      segment.kind === "SecretRefSegment" ? [segment.name] : [],
+    );
+    if (references.length > 0) {
+      recorder.record(unsupportedSecretReferenceError({ source, references, value: value.when }), {
+        kind: "missing-content",
+        source,
+      });
+      continue;
+    }
+    scope.pendingSites.push({ id, path: [key, part, "when"], source, template: parsed.success });
   }
-  const materialized =
-    scope.includeMode === "all"
-      ? candidates
-      : yield* materializeLandofileLayer(context.source.sourcePath, candidates, {
-          ...scope,
-          siteFilter: (site) => includeConditionPath(site.path),
-        });
+  const file = candidates.provenance.origins.source.file;
+  const materialized = yield* materializeLandofileLayer(file, candidates, {
+    ...scope,
+    siteFilter: (site) => conditionPath(site.path),
+  });
   for (let index = scope.pendingSites.length - 1; index >= 0; index--)
     if (conditionIds.has(scope.pendingSites[index]?.id ?? "")) scope.pendingSites.splice(index, 1);
+  return materialized;
+});
+
+export const materializeIncludeConditions = Effect.fnUntraced(function* (
+  source: AuthoredDocument,
+  context: IncludeMaterializationContext,
+) {
+  const document = source.value;
+  if (!hasIncludeConditions(document)) return source;
+  const { targets, candidates, projected } = includeCandidates(source);
+  if (!targets.some(({ value }) => isPlainRecord(value) && Object.hasOwn(value, "when"))) return source;
+  const recorder = context.scope.recorder ?? createLoadFailureRecorder();
+  const scope = { ...context.scope, recorder, pendingSites: context.scope.pendingSites ?? [] };
+  const origins = source.provenance.origins;
+  const materialized = yield* materializeConditions(candidates, targets, scope);
   const materializedValue = materialized.value;
   const children = new Map(origins.children);
   const includes: unknown[] = [];
@@ -174,8 +182,9 @@ export const materializeIncludeConditions = Effect.fnUntraced(function* (
   const includeOrigins = new Map<string | number, ValueOrigins<AuthoredOrigin>>();
   const toolingOrigins = new Map<string | number, ValueOrigins<AuthoredOrigin>>();
   const dependencies = [...source.provenance.referencedFiles];
+  const skipped = new Set<string>();
   for (const target of targets) {
-    const node = nodeAt(target);
+    const node = valueOriginAt(candidates.provenance.origins, [target.key, target.part]);
     const container = materializedValue[target.key];
     const entry: unknown = Array.isArray(container)
       ? container[Number(target.part)]
@@ -183,12 +192,13 @@ export const materializeIncludeConditions = Effect.fnUntraced(function* (
         ? container[String(target.part)]
         : target.value;
     const conditional = isPlainRecord(entry) && Object.hasOwn(entry, "when");
-    if (
-      conditional &&
-      scope.includeMode !== "all" &&
-      (entry.when === false || loadPathBlocked(recorder, node.source))
-    )
-      continue;
+    if (conditional && scope.includeMode !== "all") {
+      if (entry.when === false) {
+        skipped.add(node.source.file);
+        continue;
+      }
+      if (loadPathBlocked(recorder, node.source)) continue;
+    }
     if (conditional && scope.includeMode !== "all" && typeof entry.when !== "boolean") {
       const source = node.children.get("when")?.source ?? {
         ...node.source,
@@ -264,6 +274,9 @@ export const materializeIncludeConditions = Effect.fnUntraced(function* (
     value: result,
     provenance: {
       ...materialized.provenance,
+      documents: materialized.provenance.documents.map((document) =>
+        skipped.has(document.file) ? { ...document, hasSkippedInclude: true as const } : document,
+      ),
       origins: { ...origins, children },
       referencedFiles: normalizeReferencedFiles(dependencies),
     },

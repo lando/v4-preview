@@ -579,6 +579,7 @@ const makeFixture = async (root: string, options: DestroyFixtureOptions) => {
                 }),
               )
             : Effect.die("unused transfer"),
+        prepareServiceTransfer: () => Effect.die("unused prepareServiceTransfer"),
         transferWithProgress: () => Stream.empty,
         read: () => Stream.empty,
         snapshot: () => Effect.die("unused snapshot"),

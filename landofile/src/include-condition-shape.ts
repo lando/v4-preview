@@ -1,8 +1,10 @@
 import { isLandofileOverride, isLandofileReset, isPlainRecord, override } from "@lando/sdk/landofile";
 import { includeEntryPath } from "@lando/sdk/landofile/execution-sites";
 
-export const includeConditionPath = (path: readonly (string | number)[]): boolean =>
-  path.at(-1) === "when" && includeEntryPath(path.slice(0, -1));
+export const conditionPath = (path: readonly (string | number)[]): boolean =>
+  path.length === 3 &&
+  path[2] === "when" &&
+  ((path[0] === "variants" && typeof path[1] === "number") || includeEntryPath(path.slice(0, -1)));
 
 const containsCondition = (value: unknown): boolean => {
   if (Array.isArray(value)) return value.some(containsCondition);

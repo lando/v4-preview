@@ -234,6 +234,29 @@ export const CONFIG_LINT_RULES = {
       "A project user the plan deliberately did not realize: an explicit `projectUser: false` opt-out, or a provider that cannot map one container id to the host user.",
     examplePaths: ["services.web.projectUser"],
   },
+  "service.settings": {
+    stages: ["resolve"],
+    severities: ["warning"],
+    summary:
+      "Valid service settings that probably do not do what the author meant, as reported by the features of the service's type. Plugins can report their own.",
+    examplePaths: ["services.appserver.ini.post_max_size", "services.web.uploadDirs[0]"],
+    reasons: [
+      {
+        id: "settings.upload-exceeds-post",
+        summary:
+          "PHP `post_max_size` is below `upload_max_filesize`, so the largest allowed upload arrives with no form data.",
+      },
+      {
+        id: "settings.post-exceeds-memory",
+        summary: "PHP `memory_limit` is below `post_max_size`, so a large request can exhaust memory.",
+      },
+      {
+        id: "upload-dirs.repeats-webroot",
+        summary:
+          "An `uploadDirs` entry starts with the webroot's own path, but entries are already relative to the webroot.",
+      },
+    ],
+  },
   "service.php-eol": {
     stages: ["planning"],
     severities: ["warning"],
@@ -430,6 +453,12 @@ export const CONFIG_LINT_RULES = {
       "services.web.image",
       "services.web.volumes[0]",
     ],
+  },
+  "landofile.recipe-option": {
+    stages: ["fragment"],
+    severities: ["warning"],
+    summary: "An authored option does not match the current bundled recipe's declared choices or type.",
+    examplePaths: ["recipe.options.webserver"],
   },
   "landofile.local-override-git": {
     stages: ["fragment"],

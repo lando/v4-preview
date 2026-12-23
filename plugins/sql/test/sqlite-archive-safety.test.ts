@@ -2,8 +2,8 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-
 import { encodeUstarHeader } from "@lando/container-runtime/tar";
+import { sqliteSnapshotStore } from "@lando/data-mover/snapshot-paths";
 import { makeLandoPaths } from "@lando/paths";
 import { SqlRecoveryUnavailableError, StateStoreError } from "@lando/sdk/errors";
 import { AbsolutePath, AppId, type SnapshotInfo, planAppIdentity } from "@lando/sdk/schema";
@@ -11,15 +11,10 @@ import { StateStore } from "@lando/sdk/services";
 import * as DiskStateStore from "@lando/state-store/service";
 import { DateTime, Effect, Exit } from "effect";
 
-import {
-  packSqliteTar,
-  packSqliteTarFile,
-  unpackSqliteTar,
-  unpackSqliteTarFile,
-} from "../src/sqlite-archive.ts";
-import { sqliteSnapshotStore } from "../src/sqlite-path.ts";
+import { packSqliteTarFile, unpackSqliteTarFile } from "../src/sqlite-archive.ts";
 import { persistSqliteSnapshot } from "../src/sqlite-snapshot.ts";
 import { copySqliteSnapshotArchive, stageVerifiedSqliteImport } from "../src/sqlite-snapshot-transfer.ts";
+import { sqliteTarFixture } from "./support/sqlite-tar.ts";
 
 const payload = new TextEncoder().encode("SQLite format 3\0snapshot payload");
 const roots: string[] = [];
@@ -32,40 +27,22 @@ afterEach(async () => {
   await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
 });
 
-const archiveWithHeader = (input: Parameters<typeof encodeUstarHeader>[0]) => {
-  const archive = packSqliteTar(payload);
-  archive.set(encodeUstarHeader(input));
-  return archive;
-};
-
 const invalidArchives = () => {
-  const damagedChecksum = packSqliteTar(payload);
+  const damagedChecksum = sqliteTarFixture(payload);
   damagedChecksum[100] = 55;
-  const extraEntry = new Uint8Array(packSqliteTar(payload).length + 512);
-  extraEntry.set(packSqliteTar(payload));
+  const extraEntry = new Uint8Array(sqliteTarFixture(payload).length + 512);
+  extraEntry.set(sqliteTarFixture(payload));
   extraEntry.set(encodeUstarHeader({ name: "other", size: 0, mode: 0o644, typeflag: "0" }), 1024);
-  const nonzeroPadding = packSqliteTar(payload);
+  const nonzeroPadding = sqliteTarFixture(payload);
   nonzeroPadding[512 + payload.length] = 1;
   return [
     ["checksum mismatch", damagedChecksum],
-    [
-      "wrong entry name",
-      archiveWithHeader({ name: "other.sqlite", size: payload.length, mode: 0o644, typeflag: "0" }),
-    ],
-    [
-      "symbolic link",
-      archiveWithHeader({
-        name: "database.sqlite",
-        size: payload.length,
-        mode: 0o644,
-        typeflag: "2",
-        linkName: "other",
-      }),
-    ],
-    ["truncated terminator", packSqliteTar(payload).slice(0, -1)],
+    ["wrong entry name", sqliteTarFixture(payload, { name: "other.sqlite" })],
+    ["symbolic link", sqliteTarFixture(payload, { typeflag: "2", linkName: "other" })],
+    ["truncated terminator", sqliteTarFixture(payload).slice(0, -1)],
     ["extra entry", extraEntry],
     ["nonzero padding", nonzeroPadding],
-    ["non-SQLite payload", packSqliteTar(new TextEncoder().encode("CREATE TABLE items(id);"))],
+    ["non-SQLite payload", sqliteTarFixture(new TextEncoder().encode("CREATE TABLE items(id);"))],
   ] as const;
 };
 
@@ -77,8 +54,8 @@ describe("SQLite snapshot archive validation", () => {
       const destination = join(root, "database.sqlite");
       await writeFile(source, archive);
       await writeFile(destination, "keep previous destination");
-      expect(unpackSqliteTar(archive)).toBeUndefined();
-      expect(await unpackSqliteTarFile(source, destination)).toBe(false);
+      const exit = await Effect.runPromiseExit(unpackSqliteTarFile(source, destination, "tar"));
+      expect(Exit.isFailure(exit)).toBe(true);
       expect(await readFile(destination, "utf8")).toBe("keep previous destination");
     });
   }
@@ -89,12 +66,12 @@ describe("SQLite snapshot archive validation", () => {
     const archive = join(root, "snapshot.tar");
     const destination = join(root, "restored.sqlite");
     await writeFile(source, payload);
-    const packed = await packSqliteTarFile(source, archive);
+    const packed = await Effect.runPromise(packSqliteTarFile(source, archive, "tar"));
     const archiveBytes = await readFile(archive);
     expect(packed.digest).toBe(new Bun.CryptoHasher("sha256").update(archiveBytes).digest("hex"));
     expect(packed.sizeBytes).toBe(archiveBytes.length);
     if (process.platform !== "win32") expect((await stat(archive)).mode & 0o777).toBe(0o600);
-    expect(await unpackSqliteTarFile(archive, destination)).toBe(true);
+    await Effect.runPromise(unpackSqliteTarFile(archive, destination, "tar"));
     expect(new Uint8Array(await readFile(destination))).toEqual(payload);
   });
 
@@ -104,7 +81,7 @@ describe("SQLite snapshot archive validation", () => {
     const owner = planAppIdentity({ root: AbsolutePath.make(root) });
     const directory = join(paths.ownerSnapshotsDir(owner.ownerKey), "sqlite-store");
     await mkdir(directory, { recursive: true });
-    const archive = packSqliteTar(payload);
+    const archive = sqliteTarFixture(payload);
     await writeFile(join(directory, "snapshot.tar"), archive);
     const destination = join(root, "staged.tar");
     const info = {
@@ -171,11 +148,13 @@ describe("SQLite snapshot archive validation", () => {
     const archive = join(
       paths.ownerSnapshotsDir(owner.ownerKey),
       sqliteSnapshotStore(target.path),
-      "retained.tar",
+      "retained.tar.zst",
     );
     expect(error.remediation).toContain(archive);
     expect(error.remediation).toContain("not cataloged");
-    expect(unpackSqliteTar(new Uint8Array(await readFile(archive)))).toEqual(payload);
+    expect(new Uint8Array(Bun.zstdDecompressSync(await readFile(archive)))).toEqual(
+      sqliteTarFixture(payload),
+    );
     expect(new Uint8Array(await readFile(source))).toEqual(payload);
   });
 

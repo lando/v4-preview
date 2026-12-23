@@ -39,7 +39,8 @@ export interface ProviderAcceptanceCellPlan {
     | "docker-engine-latest"
     | "managed-lando"
     | "homebrew-podman"
-    | "machine-lifecycle";
+    | "machine-lifecycle"
+    | "podman-desktop";
   readonly requiredEnv?: string;
   readonly requiredEnvValue?: string;
   readonly requiredCommand?: {
@@ -143,6 +144,14 @@ const podmanChecks = [
   },
 ] as const satisfies readonly ProviderAcceptanceCheckPlan[];
 
+const podmanDesktopChecks = [
+  {
+    id: "sdk-provider-contract",
+    label: "SDK provider contract against live Podman Desktop socket",
+    command: bunTest("plugins/provider-podman/test/desktop.integration.test.ts"),
+  },
+] as const satisfies readonly ProviderAcceptanceCheckPlan[];
+
 const dockerChecks = [
   {
     id: "storage-lifecycle",
@@ -242,10 +251,9 @@ export const PROVIDER_ACCEPTANCE_CELLS: readonly ProviderAcceptanceCellPlan[] = 
     provider: "podman",
     releaseBlocking: false,
     installPodman6: false,
-    setup: "advisory",
-    advisorySkipReason:
-      "Podman Desktop is not installable in GitHub-hosted CI; run this cell on a prepared self-hosted runner.",
-    checks: [],
+    setup: "podman-desktop",
+    requiredEnv: "LANDO_TEST_PODMAN_DESKTOP_SOCKET",
+    checks: podmanDesktopChecks,
   },
   ...MACHINE_LIFECYCLE_ACCEPTANCE_CELLS,
   {

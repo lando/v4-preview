@@ -8,6 +8,7 @@ export const APP_CONFIG_MCP_UNSAFE_IDS: ReadonlySet<string> = new Set([
   "app:config:validate",
 ]);
 
+/** Never-self-allow policy layer, separate from the destructive declaration on the spec. */
 export const MCP_ALLOWLIST_FORBIDDEN_IDS: ReadonlyArray<string> = [
   ...APP_CONFIG_MCP_UNSAFE_IDS,
   "app:destroy",
@@ -33,18 +34,6 @@ export const MCP_NEVER_ALLOWED_IDS: ReadonlySet<string> = new Set([
 
 export const isMcpNeverAllowed = (id: string): boolean => MCP_NEVER_ALLOWED_IDS.has(id);
 
-export const destructiveCommandVerbs: ReadonlySet<string> = new Set([
-  "destroy",
-  "remove",
-  "uninstall",
-  "prune",
-  "gc",
-  "reset",
-  "restore",
-  "rebuild",
-  "poweroff",
-]);
-
 export const isAppConfigMcpUnsafeId = (id: string): boolean => APP_CONFIG_MCP_UNSAFE_IDS.has(id);
 
 export const isMcpAllowlistForbidden = (id: string): boolean =>
@@ -53,18 +42,19 @@ export const isMcpAllowlistForbidden = (id: string): boolean =>
 interface McpAllowlistSpecView {
   readonly id: string;
   readonly mcpAllowed?: boolean;
-  readonly flags?: Readonly<Record<string, unknown>>;
+  readonly destructive?: true;
 }
 
-export const isMcpDestructiveCommand = (spec: McpAllowlistSpecView): boolean =>
-  isMcpAllowlistForbidden(spec.id) ||
-  destructiveCommandVerbs.has(spec.id.slice(spec.id.lastIndexOf(":") + 1)) ||
-  spec.flags?.yes !== undefined;
+/** Destructive exactly when the spec declares it; see `ExecutableCommandSpec.destructive`. */
+export const isMcpDestructiveCommand = (spec: McpAllowlistSpecView): boolean => spec.destructive === true;
 
 export const assertMcpAllowlistSafe = (spec: McpAllowlistSpecView): void => {
-  if (spec.mcpAllowed === true && isMcpDestructiveCommand(spec)) {
+  if (
+    spec.mcpAllowed === true &&
+    (isMcpDestructiveCommand(spec) || isMcpAllowlistForbidden(spec.id) || isMcpNeverAllowed(spec.id))
+  ) {
     throw new McpAllowlistConflictError({
-      message: `Command ${spec.id} is a destructive surface and must not set mcpAllowed: true.`,
+      message: `Command ${spec.id} is a destructive or MCP-forbidden surface and must not set mcpAllowed: true.`,
       commandId: spec.id,
       remediation:
         "Remove `mcpAllowed: true` from this command. Destructive commands are exposed to MCP only via explicit `mcp.allow` config, never by self-allowing.",

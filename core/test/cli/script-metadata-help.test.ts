@@ -7,7 +7,8 @@ import { writeAppCommandCacheStrict } from "@lando/engine/cache/command-index-wr
 import { discoverBunShellScripts } from "@lando/landofile/bun-sh-discovery";
 import { normalizeToolingInput } from "@lando/landofile/tooling-input-normalize";
 import { Effect, Result } from "effect";
-import { renderToolingHelp } from "../../src/cli/cli-help.ts";
+import { toolingHelpPage } from "../../src/cli/cli-help.ts";
+import { renderHelpPage } from "../../src/cli/help-page.ts";
 import { ownerPolicy } from "../../src/cli/invocation-owner.ts";
 import { splitCommandTokens } from "../../src/cli/invocation-parse.ts";
 import { type ToolingRoute, resolveToolingRoute } from "../../src/cli/tooling-router.ts";
@@ -196,9 +197,12 @@ test.each([
       await writeFile(join(root, ".lando/scripts/unrelated.bun.sh"), "invalid front matter");
       const route = await Effect.runPromise(fixtureRoute(root, cacheRoot, "greet"));
       if (route._tag !== "bun-script") throw new Error(`Expected script, got ${route._tag}`);
-      const expected = renderToolingHelp(
-        { ...route, id: route.commandId, source: "bun-script" },
-        { styled: false, names: route.names, resolution },
+      const expected = renderHelpPage(
+        toolingHelpPage(
+          { ...route, id: route.commandId, source: "bun-script" },
+          { names: route.names, resolution },
+        ),
+        { styled: false },
       );
       // When
       const child = Bun.spawn([process.execPath, cli, ...argv], {

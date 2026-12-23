@@ -92,23 +92,6 @@ export class SqlServiceAmbiguousError extends Schema.TaggedError<SqlServiceAmbig
   },
 ) {}
 
-export class SqlConfirmRequiredError extends Schema.TaggedError<SqlConfirmRequiredError>()(
-  "SqlConfirmRequiredError",
-  {
-    message: Schema.String,
-    service: Schema.String,
-    steps: Schema.Array(
-      Schema.Struct({
-        id: Schema.String,
-        label: Schema.String,
-        target: Schema.String,
-        destructive: Schema.Boolean,
-      }),
-    ),
-    remediation: Schema.NonEmptyString.check(Schema.isPattern(/\S/u)),
-  },
-) {}
-
 export class SqlCommandFailedError extends Schema.TaggedError<SqlCommandFailedError>()(
   "SqlCommandFailedError",
   {
@@ -154,6 +137,27 @@ export class SqlDumpIncompleteError extends Schema.TaggedError<SqlDumpIncomplete
     message: Schema.String,
     path: Schema.String,
     reason: Schema.Literals(["empty", "truncated"]),
+    remediation: Schema.NonEmptyString.check(Schema.isPattern(/\S/u)),
+  },
+) {}
+
+/**
+ * A MySQL or MariaDB dump names something the target server does not have. `unsupported`: found while
+ * the dump was read, before the recovery snapshot, so the database is untouched. `server-rejected`:
+ * the server refused it during the load, after earlier statements ran.
+ */
+export class SqlDumpIncompatibleError extends Schema.TaggedError<SqlDumpIncompatibleError>()(
+  "SqlDumpIncompatibleError",
+  {
+    message: Schema.String,
+    service: Schema.String,
+    feature: Schema.Literals(["collation", "sql-mode"]),
+    /** The missing collation or SQL mode. */
+    missing: Schema.String,
+    reason: Schema.Literals(["unsupported", "server-rejected"]),
+    exitCode: Schema.optional(Schema.Number),
+    stderrTail: Schema.optional(Schema.String),
+    recoverySnapshotId: Schema.optional(Schema.String),
     remediation: Schema.NonEmptyString.check(Schema.isPattern(/\S/u)),
   },
 ) {}

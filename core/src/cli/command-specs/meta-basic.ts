@@ -459,7 +459,6 @@ export const renderUpdateResult = (result: UpdateResult, ctx?: RenderContext): s
     uiDocument({
       title: result.hasFailures === true ? "Update failed" : "Lando update",
       tone: docTone,
-      subtitle: coreStatus,
       blocks: [uiRows([coreRow])],
       ...(sections.length === 0 ? {} : { sections }),
     }),

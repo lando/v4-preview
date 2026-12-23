@@ -154,6 +154,41 @@ describe("provider matrix acceptance reporting", () => {
     expect(docker).toEqual({ available: true });
   });
 
+  test("the Podman Desktop cell runs its live suite only when a runner names a Desktop socket", async () => {
+    const cell = buildProviderAcceptancePlan("podman-desktop-macos");
+    const run = async (env: Readonly<Record<string, string>>) => {
+      const commands: (readonly string[])[] = [];
+      const report = await runProviderAcceptanceCell({
+        cell,
+        prerequisites: preflightProviderAcceptanceCell({
+          cell,
+          env,
+          platform: "darwin",
+          isSocket: (path) => path === "/desktop/podman.sock",
+        }),
+        runCommand: async (command) => {
+          commands.push(command);
+          return { exitCode: 0, stdout: "", stderr: "" };
+        },
+      });
+      return { report, commands };
+    };
+
+    // A workflow passes an unset repository variable as an empty string.
+    const absent = await run({ LANDO_TEST_PODMAN_DESKTOP_SOCKET: "" });
+    expect(absent.commands).toEqual([]);
+    expect(absent.report).toMatchObject({
+      outcome: "skipped",
+      skip: { kind: "missing-prerequisite", blocksRelease: false },
+    });
+
+    const present = await run({ LANDO_TEST_PODMAN_DESKTOP_SOCKET: "/desktop/podman.sock" });
+    expect(present.commands).toEqual([
+      ["bun", "test", "./plugins/provider-podman/test/desktop.integration.test.ts"],
+    ]);
+    expect(present.report.outcome).toBe("passed");
+  });
+
   test("provider matrix runner records missing prerequisites as a structured skip", async () => {
     const blockingReport = await runProviderAcceptanceCell({
       cell: buildProviderAcceptancePlan("podman-podman6-linux"),

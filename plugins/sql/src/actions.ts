@@ -1,3 +1,4 @@
+import { mapFailures } from "@lando/sdk/command-result";
 import type { VolumeNotFoundError } from "@lando/sdk/errors";
 import {
   AbsolutePath,
@@ -17,14 +18,26 @@ import {
   type SnapshotRestoreOptions,
   type VolumeRef,
 } from "@lando/sdk/schema";
-import type { ExecChunk } from "@lando/sdk/services";
-import { Effect, type Scope, Stream } from "effect";
+import type {
+  ExecChunk,
+  PreparedServiceTransfer,
+  ServiceTransferInput,
+  ServiceTransferTarget,
+} from "@lando/sdk/services";
+import { Effect, Option, type Scope, Stream } from "effect";
 import { checkedSqlExecution } from "./checked-execution.ts";
+import { normalizeCommandFailure } from "./command-failure.ts";
 
 import type { DumpCompression } from "./compression.ts";
 import { compressDumpStream, withHostDumpCompression } from "./compression.ts";
 import type { SqlCreds } from "./creds.ts";
-import { type SqlCredentialSecrets, resolveSqlEnvironment } from "./environment.ts";
+import type { MysqlDumpTarget } from "./dump-adjustments.ts";
+import { rejectedDumpError } from "./dump-incompatible.ts";
+import {
+  type SqlCredentialSecrets,
+  type SqlEnvironmentSession,
+  resolveSqlEnvironment,
+} from "./environment.ts";
 import { type SqlFamily, dumpCommand, loadCommand, resetCommand } from "./families.ts";
 import {
   mssqlBackupCommand,
@@ -42,8 +55,15 @@ export type SqlExec = (
   env?: Environment,
 ) => Stream.Stream<ExecChunk, unknown, Scope.Scope>;
 
+export type PreparedSqlTransfer = Omit<PreparedServiceTransfer, "deliver"> & {
+  readonly deliver: Effect.Effect<DataTransferResult, unknown>;
+};
+
 export type SqlMover = {
   readonly transfer: (spec: DataTransferSpec) => Effect.Effect<DataTransferResult, unknown>;
+  readonly prepareServiceTransfer: <E, R>(
+    input: ServiceTransferInput<E, R>,
+  ) => Effect.Effect<PreparedSqlTransfer, unknown, Scope.Scope | R>;
   readonly read: (from: DataEndpoint) => Stream.Stream<Uint8Array, unknown, Scope.Scope>;
   readonly snapshot: (store: VolumeRef, opts?: SnapshotOptions) => Effect.Effect<SnapshotHandle, unknown>;
   readonly restore: (
@@ -155,69 +175,78 @@ export const runExport = Effect.fn("Sql.export")(function* (
   });
 });
 
-/** Imports a prepared plaintext dump (see prepareImportDump); `expectedDigest` guards it until transfer. */
-export const runImport = Effect.fn("Sql.import")(function* (
-  mover: SqlMover,
-  exec: SqlExec,
-  input: {
-    readonly plan: SqlPlan;
-    readonly service: string;
-    readonly family: SqlFamily;
-    readonly creds: SqlCreds;
-    readonly env: Environment;
-    readonly secrets: () => SqlCredentialSecrets;
-    readonly file: string;
-    readonly expectedDigest?: string;
-  },
-) {
+type SqlClientInput = {
+  readonly service: string;
+  readonly family: SqlFamily;
+  readonly creds: SqlCreds;
+  readonly env: Environment;
+  readonly secrets: () => SqlCredentialSecrets;
+};
+
+/** Where an import or seed dump goes: the backup file SQL Server restores, or the client's stdin. */
+export const importTarget = Effect.fnUntraced(function* (
+  input: SqlClientInput & { readonly plan: SqlPlan },
+): Effect.fn.Return<ServiceTransferTarget, unknown, SqlEnvironmentSession> {
   const app = AppId.make(input.plan.id);
   const service = ServiceName.make(input.service);
-  const from = {
-    _tag: "hostPath",
-    path: AbsolutePath.make(input.file),
-    trusted: true,
-  } satisfies DataEndpoint;
-  const digest = input.expectedDigest === undefined ? {} : { expectedDigest: input.expectedDigest };
-  if (input.family === "mssql") {
-    const prepare = mssqlPrepareBackupCommand(input.creds.database);
-    yield* checkedSqlExecution(exec(input.service, prepare, input.env), {
-      ...input,
-      command: prepare,
-      stdout: "discard",
-    });
-    const transfer = yield* mover.transfer({
-      from,
-      to: {
-        _tag: "servicePath",
-        app,
-        service,
-        path: PortablePath.make(mssqlBackupServicePath(input.creds.database)),
-      },
-      overwrite: true,
-      ...digest,
-    });
-    const restore = mssqlRestoreCommand(input.creds.database, input.creds.port);
-    yield* checkedSqlExecution(exec(input.service, restore, input.env), {
-      ...input,
-      command: restore,
-      stdout: "discard",
-      live: true,
-    });
-    return transfer;
-  }
-  return yield* mover.transfer({
-    from,
-    to: {
-      _tag: "serviceCmd",
+  if (input.family === "mssql")
+    return {
+      _tag: "servicePath",
       app,
       service,
-      command: loadCommand(input.family, input.creds),
-      env: yield* resolveSqlEnvironment(input.env),
-      secrets: input.secrets(),
-    },
-    overwrite: true,
-    ...digest,
+      path: PortablePath.make(mssqlBackupServicePath(input.creds.database)),
+    };
+  // Resolving the environment registers its secrets, so read them after it.
+  const env = yield* resolveSqlEnvironment(input.env);
+  return {
+    _tag: "serviceCmd",
+    app,
+    service,
+    command: loadCommand(input.family, input.creds),
+    env,
+    secrets: input.secrets(),
+  };
+});
+
+/** Loads a dump already prepared for `importTarget` (see prepareServiceDump). */
+export const runImport = Effect.fn("Sql.import")(function* (
+  exec: SqlExec,
+  input: SqlClientInput & {
+    readonly prepared: PreparedSqlTransfer;
+    /** The database a dump was adjusted for; `undefined` when nothing was. */
+    readonly dumpTarget: MysqlDumpTarget | undefined;
+  },
+) {
+  const { family } = input;
+  if (family === "mysql" || family === "mariadb")
+    return yield* input.prepared.deliver.pipe(
+      mapFailures((error, role) => {
+        // Only the load client's own exit counts; a failed cleanup beside it says nothing about SQL.
+        const failure =
+          role === undefined ? Option.getOrUndefined(normalizeCommandFailure(error)) : undefined;
+        return failure?._tag === "DataTransferError" &&
+          failure.operation === "exec" &&
+          failure.reason === "exit"
+          ? (rejectedDumpError(input.service, family, failure, input.dumpTarget?.server) ?? error)
+          : error;
+      }),
+    );
+  if (input.family !== "mssql") return yield* input.prepared.deliver;
+  const prepare = mssqlPrepareBackupCommand(input.creds.database);
+  yield* checkedSqlExecution(exec(input.service, prepare, input.env), {
+    ...input,
+    command: prepare,
+    stdout: "discard",
   });
+  const transfer = yield* input.prepared.deliver;
+  const restore = mssqlRestoreCommand(input.creds.database, input.creds.port);
+  yield* checkedSqlExecution(exec(input.service, restore, input.env), {
+    ...input,
+    command: restore,
+    stdout: "discard",
+    live: true,
+  });
+  return transfer;
 });
 
 export const runReset = Effect.fn("Sql.reset")(function* (

@@ -34,7 +34,12 @@ export type {
 export const prepareRecipeInit = Effect.fn("RecipeInit.prepare")(function* (
   input: RecipeInitPreparationRequest,
 ): Effect.fn.Return<
-  PreparedRecipeInit | { readonly status: "requires-input"; readonly missing: readonly string[] },
+  | PreparedRecipeInit
+  | {
+      readonly status: "requires-input";
+      readonly missing: readonly string[];
+      readonly conflicts: readonly string[];
+    },
   RecipeInitBlockedError
 > {
   const { secretAnswers: suppliedSecrets, ...inputWithoutSecrets } = input;
@@ -88,7 +93,20 @@ export const prepareRecipeInit = Effect.fn("RecipeInit.prepare")(function* (
   const answers = yield* Effect.fromResult(
     validateOptionValues(presentTypes, snapshot.defaults, supplied),
   ).pipe(mapFailures(() => blocked("validate")));
-  if (missing.length > 0) return { status: "requires-input", missing } as const;
+  const existingPaths = (paths: readonly string[]) =>
+    Effect.tryPromise({
+      try: async () =>
+        (
+          await Promise.all(
+            paths.map(async (path) =>
+              (await inspectInitOutputPath(join(appRoot, path))) ? path : undefined,
+            ),
+          )
+        ).filter((path): path is string => path !== undefined),
+      catch: () => blocked("validate"),
+    });
+  const conflicts = yield* existingPaths([LANDOFILE_NAME, LANDOFILE_TS_NAME]);
+  if (missing.length > 0) return { status: "requires-input", missing, conflicts } as const;
   const evaluateWhen = (when: string | undefined): boolean => {
     if (when === undefined) return true;
     const parsed = parseExpressionEither(when.includes("{{") ? when : `{{ ${when} }}`, {
@@ -146,21 +164,8 @@ export const prepareRecipeInit = Effect.fn("RecipeInit.prepare")(function* (
     },
     catch: () => blocked("validate"),
   });
-  const existing = yield* Effect.tryPromise({
-    try: async () => {
-      const paths = [...new Set([...outputs.map(({ destination }) => destination), LANDOFILE_TS_NAME])];
-      return (
-        await Promise.all(
-          paths.map(async (path) => ((await inspectInitOutputPath(join(appRoot, path))) ? path : undefined)),
-        )
-      ).filter((path): path is string => path !== undefined);
-    },
-    catch: () => blocked("validate"),
-  });
-  const conflicts = existing.filter((path) => path === LANDOFILE_NAME || path === LANDOFILE_TS_NAME);
-  const skippedScaffold = existing.some((path) => path !== LANDOFILE_NAME && path !== LANDOFILE_TS_NAME)
-    ? outputs.slice(1).map(({ destination }) => destination)
-    : [];
+  const scaffoldPaths = staticFiles.map(({ destination }) => destination);
+  const skippedScaffold = (yield* existingPaths(scaffoldPaths)).length > 0 ? scaffoldPaths : [];
   const messages = yield* Effect.try({
     try: () =>
       (manifest.messages ?? [])

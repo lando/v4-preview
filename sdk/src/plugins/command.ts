@@ -106,6 +106,22 @@ export interface ExecutableCommandSpec<
   readonly args?: Readonly<Record<string, ExecutableCommandArgSpec>>;
   readonly strict?: boolean;
   /**
+   * Declare `destructive: true` when the command can destroy or overwrite
+   * durable state. Conditional destruction counts: a `--prune` mode, an import
+   * into a non-empty target, or overwriting an existing destination file all
+   * qualify, even when a given invocation turns out to delete nothing. This
+   * declaration is the single definition of "destructive": it drives the MCP
+   * destructive annotation, forbids `mcpAllowed` self-allowance, requires a
+   * `yes` confirmation flag, and makes MCP plugin execution ask for
+   * confirmation before running. A `yes` flag alone does not make a command
+   * destructive (accepting prompt defaults, privileged setup consent, and
+   * template approval are not destruction), and neither does the command id.
+   * Plugin authors must declare it themselves; a spec without the field is
+   * treated as not destructive, so omitting it on a command that deletes or
+   * overwrites durable state exposes that command without MCP confirmation.
+   */
+  readonly destructive?: true;
+  /**
    * Declare `"live"` when `run` emits child output to `StreamFrameSink` (from
    * `@lando/sdk/services`) as it runs. The CLI then provides the sink: a terminal
    * shows the output as it arrives, `--format=json` and `--format=ndjson` emit

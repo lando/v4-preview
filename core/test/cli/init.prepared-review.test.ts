@@ -3,7 +3,7 @@ import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { PromptSpec } from "@lando/sdk/schema";
-import type { LandoEvent } from "@lando/sdk/services";
+import { InteractionService, type InteractionServiceShape, type LandoEvent } from "@lando/sdk/services";
 import { Effect } from "effect";
 import type { InitAppOptions } from "../../src/cli/commands/init-options.ts";
 import { prepareInitApp } from "../../src/cli/commands/init-preparation.ts";
@@ -20,16 +20,21 @@ const fixture = async () => {
   roots.push(root);
   const events: LandoEvent[] = [];
   let confirmations = 0;
-  const interaction = {
-    promptAll: async (prompts: readonly PromptSpec[]) =>
-      prompts.some(({ name }) => name === "__recipe__") ? { __recipe__: "toolbox" } : { name: "reviewed" },
-    confirm: async () => {
-      confirmations++;
-      return false;
-    },
-    select: async (): Promise<never> => {
-      throw new Error("Unexpected selection");
-    },
+  const interaction: InteractionServiceShape = {
+    id: "test-prepared-review",
+    isInteractive: Effect.succeed(true),
+    prompt: () => Effect.die("Unexpected prompt"),
+    promptAll: (prompts: readonly PromptSpec[]) =>
+      Effect.succeed(
+        prompts.some(({ name }) => name === "__recipe__") ? { __recipe__: "toolbox" } : { name: "reviewed" },
+      ),
+    confirm: () =>
+      Effect.sync(() => {
+        confirmations++;
+        return false;
+      }),
+    select: () => Effect.die(new Error("Unexpected selection")),
+    secret: () => Effect.die("Unexpected secret"),
   };
   const options: InitAppOptions = {
     cwd: root,
@@ -38,7 +43,6 @@ const fixture = async () => {
     destination: join(root, "output"),
     userDataRoot: join(root, "state"),
     privateFileAccess: ownerOnlyFileAccess,
-    interaction,
     events: {
       publish: (event) =>
         Effect.sync(() => {
@@ -49,7 +53,7 @@ const fixture = async () => {
   return { root, options, interaction, events, confirmations: () => confirmations };
 };
 
-test("shares the questionnaire prompter and signal while withholding all progress and publication during review", async () => {
+test("shares the questionnaire interaction service while withholding all progress and publication during review", async () => {
   // Given
   const f = await fixture();
   const controller = new AbortController();
@@ -58,17 +62,19 @@ test("shares the questionnaire prompter and signal while withholding all progres
   // When
   const completion = initApp({
     ...f.options,
+    interaction: f.interaction,
     signal: controller.signal,
-    onPrepared: async (review, context) => {
-      expect(context.interaction).toBe(f.interaction);
-      expect(context.signal).toBe(controller.signal);
-      expect(review).toMatchObject({ appName: "reviewed", appRoot: f.options.destination });
-      expect(await context.interaction.confirm({ name: "skip", message: "skip", default: false })).toBe(
-        false,
-      );
-      entered.resolve(review.outputs.find(({ destination }) => destination === ".lando.yml")?.digest);
-      await release.promise;
-    },
+    onPrepared: (review) =>
+      Effect.gen(function* () {
+        const ambient = yield* Effect.serviceOption(InteractionService);
+        expect(ambient._tag === "Some" ? ambient.value : undefined).toBe(f.interaction);
+        expect(review).toMatchObject({ appName: "reviewed", appRoot: f.options.destination });
+        expect(
+          yield* Effect.scoped(f.interaction.confirm({ name: "skip", message: "skip", default: false })),
+        ).toBe(false);
+        entered.resolve(review.outputs.find(({ destination }) => destination === ".lando.yml")?.digest);
+        yield* Effect.promise(() => release.promise);
+      }),
   });
   const reviewedDigest = await entered.promise;
   try {
@@ -95,9 +101,8 @@ test("propagates callback rejection by identity without creating progress or fil
   // When
   const completion = initApp({
     ...f.options,
-    onPrepared: async () => {
-      throw sentinel;
-    },
+    interaction: f.interaction,
+    onPrepared: () => Effect.die(sentinel),
   });
   // Then
   await expect(completion).rejects.toBe(sentinel);
@@ -105,7 +110,7 @@ test("propagates callback rejection by identity without creating progress or fil
   expect(f.events).toEqual([]);
 });
 
-test("aborts the review callback before progress or publication and supplies a cancellable signal", async () => {
+test("aborts the review callback before progress or publication via fiber interruption", async () => {
   // Given
   const f = await fixture();
   const controller = new AbortController();
@@ -113,18 +118,13 @@ test("aborts the review callback before progress or publication and supplies a c
   const stopped = Promise.withResolvers<void>();
   const completion = initApp({
     ...f.options,
+    interaction: f.interaction,
     signal: controller.signal,
-    onPrepared: async (_review, { signal }) => {
-      if (signal === undefined) throw new Error("Missing review signal");
-      try {
-        await new Promise<void>((_resolve, reject) => {
-          signal.addEventListener("abort", () => reject(signal.reason), { once: true });
-          entered.resolve();
-        });
-      } finally {
-        stopped.resolve();
-      }
-    },
+    onPrepared: () =>
+      Effect.sync(() => entered.resolve()).pipe(
+        Effect.andThen(Effect.never),
+        Effect.ensuring(Effect.sync(() => stopped.resolve())),
+      ),
   }).then(
     () => "success",
     () => "interrupted",
@@ -151,10 +151,12 @@ test.each([
   // When
   await initApp({
     ...f.options,
+    interaction: f.interaction,
     ...mode,
-    onPrepared: async () => {
-      reviews++;
-    },
+    onPrepared: () =>
+      Effect.sync(() => {
+        reviews++;
+      }),
   });
   // Then
   expect(reviews).toBe(0);
@@ -166,9 +168,12 @@ test("recipe selection makes review eligible even when the app name is supplied"
   const f = await fixture();
   const { recipe: _recipe, ...options } = f.options;
   // When
-  const result = await prepareInitApp({ ...options, name: "reviewed" });
+  const result = await Effect.runPromise(
+    prepareInitApp({ ...options, name: "reviewed" }).pipe(
+      Effect.provideService(InteractionService, f.interaction),
+    ),
+  );
   // Then
   expect(result.reviewEligible).toBe(true);
-  expect(result.interaction).toBe(f.interaction);
   expect(await readdir(f.root)).toEqual([]);
 });

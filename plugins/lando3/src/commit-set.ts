@@ -11,8 +11,10 @@ export const completeLando3CommitSet = (
   input: ConfigTranslateDocumentSetInput,
   planned: readonly ConfigTranslateOutput[],
 ): Pick<ConfigTranslateResult, "outputs" | "deletions"> => {
-  // Completion must not turn a cleared translation into writes or deletions.
-  if (planned.length === 0) return { outputs: [], deletions: [] };
+  // With nothing converted below, an empty plan means lowering failed: completion must not write or delete.
+  // Above converted layers it means the selected file changes nothing, and its legacy bytes must still go.
+  if (planned.length === 0 && input.currentLowerV4Fragments.length === 0)
+    return { outputs: [], deletions: [] };
 
   const selected = input.documents.filter(
     (document) =>
