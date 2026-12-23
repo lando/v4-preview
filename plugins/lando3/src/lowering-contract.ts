@@ -13,6 +13,7 @@ export interface ServiceLoweringContext {
   readonly serviceFacts: Lando3TranslatorPorts["serviceFacts"];
   readonly serviceName: string;
   readonly inheritedType?: string;
+  readonly inheritedPort?: number | string;
   readonly appSlug?: string;
   readonly cursor?: ClaimCursor;
   readonly keyPath: Lando3Path;

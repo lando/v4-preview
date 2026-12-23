@@ -16,17 +16,14 @@ import type { LegacyPrefixView } from "./effective-views.ts";
 import { mergedToPlain, occurrencesAt } from "./legacy-merge.ts";
 import { lowerApi4Service } from "./lower-api4.ts";
 import { lowerCatalogAppMountMasks } from "./lower-catalog-app-mount-masks.ts";
-import { lowerCatalogCommon } from "./lower-catalog-common.ts";
+import { lowerCatalogService } from "./lower-catalog-service.ts";
 import { lowerEvents } from "./lower-events.ts";
-import { lowerListenPort } from "./lower-listen-port.ts";
-import { lowerPhpOptions } from "./lower-php.ts";
 import { accountPrimary, legacyPrimaryClaims, lowerPrimary } from "./lower-primary.ts";
 import { bindPortlessRouteDefaults, lowerProxy } from "./lower-proxy.ts";
 import { lowerRawService } from "./lower-raw-service.ts";
 import { withHomeIntent } from "./lower-runtime-intent.ts";
 import { lowerTooling } from "./lower-tooling.ts";
 import { lowerTopLevel } from "./lower-top-level.ts";
-import { lowerTypeOptions } from "./lower-type-options.ts";
 import {
   type LoweringPatch,
   type ServiceLoweringContext,
@@ -38,7 +35,7 @@ import { type DocumentLoweringContext, makeReport } from "./lowering-report.ts";
 import { decodeLando3Landofile } from "./model.ts";
 import { slugifyAppName } from "./naming.ts";
 import type { RecipePrefixFacts } from "./recipe-prefix-facts.ts";
-import { missingImage, needsReviewServiceKey, unsupportedServiceKey } from "./service-diagnostics.ts";
+import { unsupportedServiceKey } from "./service-diagnostics.ts";
 
 export interface LoweredServicePrefix {
   readonly targetLayer: LandofileLayer;
@@ -69,52 +66,7 @@ const lowerService = (service: Record<string, unknown>, ctx: ServiceLoweringCont
   if (raw) {
     return mergePatches(lowerRawService(service, ctx, nested), overrides, hooks);
   }
-  const common = lowerCatalogCommon(service, ctx);
-  switch (common.resolution._tag) {
-    case "resolved":
-    case "unsupported-version":
-      return lowerListenPort(
-        mergePatches(
-          common,
-          lowerTypeOptions(common.resolution.id, service, ctx),
-          common.resolution.id === "php"
-            ? lowerPhpOptions(service, ctx, common.resolution.version)
-            : { patch: {}, diagnostics: [] },
-          hooks,
-          overrides,
-        ),
-        common.listenPort,
-        ctx,
-      );
-    case "unknown-type": {
-      const diagnostics = common.diagnostics.filter(
-        ({ keyPath }) => !(keyPath.length === ctx.keyPath.length + 1 && keyPath.at(-1) === "type"),
-      );
-      const image = hasPlainObjectPrototype(service.overrides) ? service.overrides.image : undefined;
-      if (typeof image !== "string" || image.length === 0) {
-        return mergePatches(
-          { patch: {}, blocked: true, diagnostics: [...diagnostics, missingImage({ ctx })] },
-          hooks,
-          overrides,
-        );
-      }
-      diagnostics.push(
-        needsReviewServiceKey({
-          ctx,
-          relative: ["type"],
-          message: `Service type ${common.resolution.id} uses a Compose fallback with its explicit image.`,
-          remediation: "Review the Compose service and its image before starting the app.",
-        }),
-      );
-      return mergePatches(
-        { patch: { ...common.patch, type: "compose", image }, diagnostics },
-        hooks,
-        overrides,
-      );
-    }
-    default:
-      return common.resolution satisfies never;
-  }
+  return lowerCatalogService(service, ctx, [hooks, overrides]);
 };
 
 export const lowerServiceViews = (
@@ -149,8 +101,8 @@ export const lowerServiceViews = (
       doc.events,
       {
         services: authored,
-        legacyPrimary: primaryClaims[0],
-        recipeServices: inherited === undefined ? [] : [...inherited.services.keys()],
+        primary: primaryClaims[0] ?? (inherited?.hasRecipe === false ? inherited.primary : undefined),
+        recipeServices: inherited?.hasRecipe === true ? [...inherited.services.keys()] : [],
         tasks: tooling.tasks,
         inheritedTools: inherited?.tools ?? new Set(),
       },
@@ -162,13 +114,16 @@ export const lowerServiceViews = (
     const services = new Map<string, V4Wire>();
     for (const [serviceName, service] of Object.entries(authored)) {
       if (service === false || service === null || service === undefined) continue;
-      const inheritedType = inherited?.hasEstablishedLayers
-        ? inherited.services.get(serviceName)?.type
+      const inheritedService = inherited?.hasEstablishedLayers
+        ? inherited.services.get(serviceName)
         : undefined;
+      const inheritedType = inheritedService?.type;
+      const inheritedPort = inheritedService?.port;
       const location: ServiceLoweringContext = {
         serviceFacts,
         serviceName,
         ...(typeof inheritedType === "string" ? { inheritedType } : {}),
+        ...(typeof inheritedPort === "number" || typeof inheritedPort === "string" ? { inheritedPort } : {}),
         appSlug,
         keyPath: ["services", serviceName],
         fallbackSourceId,

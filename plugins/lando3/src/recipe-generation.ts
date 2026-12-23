@@ -25,20 +25,31 @@ export const recipeFailure = (
     cause: new Lando3UnsupportedRecipeError({ ...details, sourceLayer: view.layer }),
   });
 
+export const staticRecipeView = (recipe: RecipeView) =>
+  Effect.fromResult(selectRecipeVariants(recipe.fragment, recipe.provenance.options)).pipe(
+    Effect.map((fragment) => ({ ...recipe, fragment })),
+    mapFailures(
+      (message) =>
+        new ConfigTranslateError({
+          translator: "lando3",
+          message,
+          remediation: `Correct the bundled ${recipe.provenance.id} recipe variant conditions.`,
+        }),
+    ),
+  );
+
 export const recipeGeneration = (ports: Lando3TranslatorPorts) => {
   const memo = new Map<string, RecipeView>();
   const generate = Effect.fnUntraced(function* (
     input: {
       readonly recipeId: string;
       readonly options: Readonly<Record<string, RecipeOptionValue>>;
-      readonly live: boolean;
     },
     view: LegacyPrefixView,
   ) {
-    const { recipeId, options, live } = input;
+    const { recipeId, options } = input;
     const key = JSON.stringify({
       recipeId,
-      live,
       options: Object.fromEntries(Object.entries(options).sort()),
     });
     const cached = memo.get(key);
@@ -73,21 +84,7 @@ export const recipeGeneration = (ports: Lando3TranslatorPorts) => {
         message: `The bundled ${recipeId} decomposer returned a non-mapping fragment.`,
         remediation: `Repair the bundled ${recipeId} decomposer to return an authoring mapping.`,
       });
-    const fragment = live
-      ? decomposed.fragment
-      : yield* Effect.fromResult(
-          selectRecipeVariants(decomposed.fragment, decomposed.provenance.options),
-        ).pipe(
-          mapFailures(
-            (message) =>
-              new ConfigTranslateError({
-                translator: "lando3",
-                message,
-                remediation: `Correct the bundled ${recipeId} recipe variant conditions.`,
-              }),
-          ),
-        );
-    const generated = { provenance: decomposed.provenance, fragment };
+    const generated = { provenance: decomposed.provenance, fragment: decomposed.fragment };
     memo.set(key, generated);
     return generated;
   });

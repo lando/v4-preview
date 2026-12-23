@@ -1,5 +1,5 @@
 import { ConfigTranslateError } from "@lando/sdk/errors";
-import { landofileLayerRank, mergeLandofiles } from "@lando/sdk/landofile";
+import { isPlainRecord, landofileLayerRank, mergeLandofiles } from "@lando/sdk/landofile";
 import type { ConfigTranslateDiagnostic, ConfigTranslateSourceId, LandofileLayer } from "@lando/sdk/schema";
 import { Effect } from "effect";
 import { withRecipeServiceComposer, withoutComposerTooling } from "./composer-version.ts";
@@ -9,7 +9,7 @@ import { type LegacyPrefixView, requiredOptionViews } from "./effective-views.ts
 import { establishedRecipe, reconcileEstablishedRecipe } from "./established-recipe.ts";
 import { record, sorted } from "./layer-delta-values.ts";
 import { occurrencesAt } from "./legacy-merge.ts";
-import { recipeFailure, recipeGeneration } from "./recipe-generation.ts";
+import { recipeFailure, recipeGeneration, staticRecipeView } from "./recipe-generation.ts";
 import { classifyRecipe, mapConfigOptions, replayableOptions } from "./recipe-options.ts";
 import { spanOf } from "./service-diagnostics.ts";
 
@@ -30,6 +30,13 @@ export interface EstablishedLayer {
   readonly fragment: Readonly<Record<string, unknown>>;
 }
 
+const variantConditions = (variants: unknown): readonly string[] =>
+  Array.isArray(variants)
+    ? variants.flatMap((entry: unknown) =>
+        isPlainRecord(entry) && typeof entry.when === "string" ? [entry.when] : [],
+      )
+    : [];
+
 export const lowerRecipeViews = Effect.fnUntraced(function* (
   ports: Lando3TranslatorPorts,
   folded: ReadonlyArray<LegacyPrefixView>,
@@ -42,7 +49,6 @@ export const lowerRecipeViews = Effect.fnUntraced(function* (
     const rank = landofileLayerRank(view.targetLayer);
     const layers = established.filter(({ layer }) => landofileLayerRank(layer) <= rank);
     const current = establishedRecipe(mergeLandofiles(layers.map(({ fragment }) => fragment)));
-    const live = layers.some(({ fragment }) => Array.isArray(fragment.variants));
     let classification = classifyRecipe(view.recipe);
     const serviceComposer = occurrencesAt(view.merged, ["services", "appserver", "composer_version"]).at(-1);
     if (
@@ -79,6 +85,24 @@ export const lowerRecipeViews = Effect.fnUntraced(function* (
         return classification satisfies never;
     }
     const { recipeId } = classification;
+    const oldMetadata = current === undefined ? undefined : ports.recipeOptions.get(current.provenance.id);
+    const oldOptions =
+      current === undefined || oldMetadata === undefined
+        ? undefined
+        : replayableOptions(current.provenance.options, oldMetadata.optionTypes);
+    const oldInput =
+      current === undefined || oldOptions === undefined || !ports.decomposers.has(current.provenance.id)
+        ? undefined
+        : { recipeId: current.provenance.id, options: oldOptions };
+    const authoredConditions = new Set(
+      layers.flatMap(({ fragment }) => variantConditions(fragment.variants)),
+    );
+    const live =
+      oldInput !== undefined &&
+      authoredConditions.size > 0 &&
+      variantConditions((yield* generation.generate(oldInput, view)).fragment.variants).some((when) =>
+        authoredConditions.has(when),
+      );
     if (live && current !== undefined && recipeId !== current.provenance.id) {
       const span = spanOf(occurrence);
       const location = `${occurrence.sourceId}${span.span === undefined ? "" : `:${span.span.start.line}`}`;
@@ -112,11 +136,6 @@ export const lowerRecipeViews = Effect.fnUntraced(function* (
         }),
       );
     const composerFacts = ports.serviceFacts.php?.composer;
-    const oldMetadata = current === undefined ? undefined : ports.recipeOptions.get(current.provenance.id);
-    const oldOptions =
-      current === undefined || oldMetadata === undefined
-        ? undefined
-        : replayableOptions(current.provenance.options, oldMetadata.optionTypes);
     const mapped = mapConfigOptions(classification, view, {
       metadata,
       baseOptions: current?.provenance.id === recipeId ? oldOptions : undefined,
@@ -155,13 +174,17 @@ export const lowerRecipeViews = Effect.fnUntraced(function* (
         diagnostics.push(droppedConfigKey({ recipeId, legacyKey: entry.legacyKey, occurrence: authored }));
       }
     diagnostics.push(...mapped.diagnostics);
+    const priorGenerated = oldInput === undefined ? undefined : yield* generation.generate(oldInput, view);
     const before =
       current === undefined
         ? undefined
-        : oldOptions === undefined || !ports.decomposers.has(current.provenance.id)
+        : priorGenerated === undefined
           ? { provenance: current.provenance, fragment: {} }
-          : yield* generation.generate({ recipeId: current.provenance.id, options: oldOptions, live }, view);
-    const recipe = yield* generation.generate({ recipeId, options: mapped.options, live }, view);
+          : live
+            ? priorGenerated
+            : yield* staticRecipeView(priorGenerated);
+    const generated = yield* generation.generate({ recipeId, options: mapped.options }, view);
+    const recipe = live ? generated : yield* staticRecipeView(generated);
     const composer =
       mapped.composer === undefined
         ? undefined

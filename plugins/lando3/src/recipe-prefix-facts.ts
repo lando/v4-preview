@@ -5,6 +5,7 @@ import {
 } from "@lando/sdk/expressions";
 import { isPlainRecord, landofileLayerRank, mergeLandofiles } from "@lando/sdk/landofile";
 import type { LandofileLayer } from "@lando/sdk/schema";
+import { establishedRecipe } from "./established-recipe.ts";
 import { fragmentDelta } from "./layer-delta.ts";
 import type { V4Wire } from "./lowering-contract.ts";
 import type { EstablishedLayer, LoweredRecipes } from "./recipe-lowering.ts";
@@ -13,6 +14,8 @@ export interface RecipePrefixFacts {
   readonly services: ReadonlyMap<string, V4Wire>;
   readonly tools: ReadonlySet<string>;
   readonly hasEstablishedLayers: boolean;
+  readonly hasRecipe: boolean;
+  readonly primary: string | undefined;
 }
 
 const mapping = (value: unknown): V4Wire => (isPlainRecord(value) ? value : {});
@@ -68,10 +71,21 @@ export const recipePrefixFacts = (
     for (const [name, service] of Object.entries(mapping(view.services))) {
       if (isPlainRecord(service)) {
         const type = recipeValue(service.type, options);
-        services.set(name, { ...service, ...(typeof type === "string" ? { type } : {}) });
+        const port = recipeValue(service.port, options);
+        services.set(name, {
+          ...service,
+          ...(typeof type === "string" ? { type } : {}),
+          ...(typeof port === "number" ? { port } : {}),
+        });
       }
     }
     for (const name of Object.keys(mapping(view.tooling))) tools.add(name);
   }
-  return { services, tools, hasEstablishedLayers: below.length > 0 || above.length > 0 };
+  return {
+    services,
+    tools,
+    hasEstablishedLayers: below.length > 0 || above.length > 0,
+    hasRecipe: establishedRecipe(effective) !== undefined,
+    primary: typeof effective.primary === "string" ? effective.primary : undefined,
+  };
 };

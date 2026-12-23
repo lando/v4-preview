@@ -240,6 +240,87 @@ const convertOverlay = async (
   );
 };
 
+test.each([
+  ["config: {via: nginx}\n", { services: { edge: { type: "nginx" } } }],
+  ["recipe: wordpress\n", { recipe: { id: "wordpress" } }],
+] as const)(
+  "an unrelated variant does not change static Drupal conversion of %s",
+  async (overlay, expected) => {
+    const fragment = (await convertRecipe("drupal")).outputs[0]?.fragment;
+    if (!isPlainRecord(fragment)) throw new Error("Expected a converted Drupal fragment.");
+    const personal = {
+      when: '{{ eq(env.ENABLE_PERSONAL_TOOL, "yes") }}',
+      config: { tooling: { personal: { service: "appserver", cmd: "echo ok" } } },
+    };
+    const baseline = await convertOverlay(overlay, [{ layerId: "canonical", fragment }]);
+    const customized = await convertOverlay(overlay, [
+      { layerId: "canonical", fragment: { ...fragment, variants: [personal] } },
+    ]);
+    expect(baseline.outputs[0]?.fragment).toMatchObject(expected);
+    expect(customized.outputs[0]?.fragment).toEqual(baseline.outputs[0]?.fragment);
+  },
+);
+
+test.each([
+  { recipe: true, primary: "database", expected: "appserver" },
+  { recipe: false, primary: "database", expected: "database" },
+  { recipe: false, primary: undefined, expected: "worker" },
+])("defaults an unqualified event to $expected (recipe: $recipe, primary: $primary)", async (input) => {
+  const base = input.recipe
+    ? (await convertRecipe("drupal")).outputs[0]?.fragment
+    : { services: { cache: { type: "redis" }, database: { type: "mariadb" } } };
+  if (!isPlainRecord(base)) throw new Error("Expected an established app fragment.");
+  const result = await convertOverlay(
+    "services:\n  worker:\n    type: node:24\nevents:\n  post-start: [echo ok]\n",
+    [
+      {
+        layerId: "canonical",
+        fragment: { ...base, ...(input.primary === undefined ? {} : { primary: input.primary }) },
+      },
+    ],
+  );
+  expect(result.outputs[0]?.fragment).toHaveProperty("events.post-start", [
+    { cmd: "echo ok", service: input.expected },
+  ]);
+});
+
+test.each([
+  ["port: 3316", "3316"],
+  ['environment: {MYSQL_TCP_PORT: "3317"}', "3317"],
+] as const)("portforward uses an already converted listener from %s", async (legacyPort, port) => {
+  const canonical = await convertRecipe(
+    "drupal",
+    `services:\n  database:\n    type: "mariadb:10.11"\n    ${legacyPort}\n`,
+  );
+  const fragment = canonical.outputs[0]?.fragment;
+  expect(fragment).toHaveProperty("services.database.port", Number(port));
+  const result = await convertOverlay("services: {database: {portforward: 3308}}\n", [
+    { layerId: "canonical", fragment },
+  ]);
+  expect(result.outputs[0]?.fragment).toEqual({ services: { database: { ports: [`3308:${port}`] } } });
+});
+
+test("preserves independent service settings and diagnoses an unavailable inherited version", async () => {
+  const result = await convertOverlay(
+    "services:\n  database:\n    environment: {MODE: dev}\n    command: custom-db\n    portforward: true\n    authentication: mysql_native_password\n",
+    [{ layerId: "canonical", fragment: { services: { database: { type: "mysql:42.0" } } } }],
+  );
+  expect(result.outputs[0]?.fragment).toEqual({
+    services: { database: { environment: { MODE: "dev" }, command: "custom-db" } },
+  });
+  expect(result.diagnostics).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        kind: "needs-review",
+        keyPath: ["services", "database"],
+        message: expect.stringContaining("mysql:42.0"),
+      }),
+      expect.objectContaining({ kind: "dropped", keyPath: ["services", "database", "portforward"] }),
+      expect.objectContaining({ kind: "dropped", keyPath: ["services", "database", "authentication"] }),
+    ]),
+  );
+});
+
 test("preserves established Composer tasks and names them for review when a later layer disables Composer", async () => {
   const first = await convertRecipe("wordpress");
   const fragment = first.outputs[0]?.fragment;

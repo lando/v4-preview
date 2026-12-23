@@ -12,7 +12,12 @@ import { lowerAssignments } from "./environment.ts";
 import { withoutHostIpVariable } from "./host-reachability.ts";
 import { lowerCatalogConfig } from "./lower-catalog-config.ts";
 import { catalogVersionDiagnostics } from "./lower-catalog-version.ts";
-import { type ListenPortResolution, resolveListenPort } from "./lower-listen-port.ts";
+import {
+  type ListenPortResolution,
+  lowerPortforward,
+  numericPort,
+  resolveListenPort,
+} from "./lower-listen-port.ts";
 import { lowerScannerAndHome } from "./lower-runtime-intent.ts";
 import { lowerServiceMemory } from "./lower-service-memory.ts";
 import { lowerLegacySsl } from "./lower-ssl.ts";
@@ -34,11 +39,6 @@ export interface CatalogCommonResult extends LoweringPatch {
   readonly listenPort: ListenPortResolution | undefined;
 }
 
-const numericPort = (value: unknown): number | undefined => {
-  const port = typeof value === "string" && /^\d+$/.test(value) ? Number(value) : value;
-  return typeof port === "number" && Number.isInteger(port) && port > 0 && port <= 65535 ? port : undefined;
-};
-
 export const lowerCatalogCommon = (
   service: Record<string, unknown>,
   ctx: ServiceLoweringContext,
@@ -46,13 +46,11 @@ export const lowerCatalogCommon = (
   const cursor = serviceCursor(service, ctx);
   const claimedContext = { ...ctx, cursor };
   cursor.take(["type"]);
+  const inheritedType = service.type === undefined ? ctx.inheritedType : undefined;
   const resolution = resolveCatalogType(
-    typeof service.type === "string"
-      ? service.type
-      : service.type === undefined
-        ? (ctx.inheritedType ?? "")
-        : "",
+    typeof service.type === "string" ? service.type : service.type === undefined ? (inheritedType ?? "") : "",
     ctx.serviceFacts,
+    inheritedType === undefined ? "legacy" : "established",
   );
   const patch: Record<string, unknown> = {};
   const diagnostics: ConfigTranslateDiagnostic[] = [];
@@ -75,9 +73,7 @@ export const lowerCatalogCommon = (
     );
   };
 
-  const versions = Object.hasOwn(ctx.serviceFacts, resolution.id)
-    ? (ctx.serviceFacts[resolution.id]?.versions ?? [])
-    : [];
+  const facts = Object.hasOwn(ctx.serviceFacts, resolution.id) ? ctx.serviceFacts[resolution.id] : undefined;
   switch (resolution._tag) {
     case "resolved":
       if (service.type !== undefined) patch.type = resolution.v4Type;
@@ -86,7 +82,7 @@ export const lowerCatalogCommon = (
       }
       break;
     case "unsupported-version":
-      blocked = true;
+      blocked = inheritedType === undefined;
       break;
     case "unknown-type":
       blocked = true;
@@ -102,27 +98,26 @@ export const lowerCatalogCommon = (
     default:
       return resolution satisfies never;
   }
-  if (service.type !== undefined) diagnostics.push(...catalogVersionDiagnostics(resolution, ctx, versions));
+  if (service.type !== undefined || inheritedType !== undefined)
+    diagnostics.push(
+      ...catalogVersionDiagnostics(resolution, ctx, { supported: facts?.versions ?? [], inheritedType }),
+    );
 
   const entry = Object.hasOwn(CATALOG, resolution.id) ? CATALOG[resolution.id] : undefined;
-  const facts = ctx.serviceFacts[resolution.id];
   const listenPort = resolveListenPort(service, facts, ctx);
-  const publishedPort =
-    numericPort(service.port) ??
-    (listenPort?.kind === "literal" ? listenPort.port : undefined) ??
-    facts?.listener?.port;
-  cursor.take(["portforward"]);
-  if (service.portforward !== undefined && service.portforward !== false) {
-    const hostPort = numericPort(service.portforward);
-    if (publishedPort === undefined) {
-      drop(["portforward"], "Port forwarding has no catalog container port to publish.");
-    } else if (service.portforward === true || hostPort !== undefined) {
-      patch.ports = [service.portforward === true ? String(publishedPort) : `${hostPort}:${publishedPort}`];
-      rewrite(["portforward"], "Rewrote portforward as a ports publication.");
-    } else {
-      drop(["portforward"], "Port forwarding requires true or a numeric host port.");
-    }
-  }
+  const portforward = lowerPortforward(
+    service,
+    {
+      authored: listenPort,
+      catalogPort:
+        resolution._tag === "unsupported-version" && inheritedType !== undefined
+          ? undefined
+          : facts?.listener?.port,
+    },
+    claimedContext,
+  );
+  Object.assign(patch, portforward.patch);
+  diagnostics.push(...portforward.diagnostics);
 
   const ssl = lowerLegacySsl(service, claimedContext, resolution.id);
   Object.assign(patch, ssl.patch);
