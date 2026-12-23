@@ -39,6 +39,7 @@ import { stringArrayFlag, stringFlag } from "../spec/input-coercion";
 import { TEMPLATE_CAPABILITIES } from "./capabilities";
 import { type LoadedTemplate, bundledTemplate } from "./files";
 import { portableTemplateInstancePattern } from "./instance-name";
+import type { TemplateProjectView } from "./project";
 
 const reserved = new Set([
   ...Object.keys(builtInMeta("apps:create").flags ?? {}),
@@ -420,10 +421,13 @@ const resolvePrompts = Effect.fnUntraced(function* (
     } else if (!(acceptingInput && Object.hasOwn(input.explicit, address))) {
       value = yield* evaluateDefault(initial, address);
     }
-    const choices =
+    const listed =
       choicesFrom === undefined
         ? question.choices
         : yield* evaluateAt(choicesFrom, scopes, `Question ${address} choices`);
+    // A null list means the choices are unknown, so a select takes free text instead.
+    const freeText = question.type === "select" && listed === null;
+    const choices = freeText ? undefined : listed;
     if (usingMapping && !Schema.is(PromptAnswer)(value))
       return yield* invalidManifest(`Mapped answer ${address} must produce a scalar or a list of scalars.`);
     if (
@@ -431,7 +435,7 @@ const resolvePrompts = Effect.fnUntraced(function* (
       (choices !== undefined && !Schema.is(Schema.Array(PromptChoice))(choices))
     )
       return yield* Effect.fail(invalidManifest(`Invalid default or choices for ${address}.`));
-    const validation = suppliedTyped ? mappingValidation(declaration) : question.validate;
+    const validation = suppliedTyped && !freeText ? mappingValidation(declaration) : question.validate;
     if (
       suppliedTyped &&
       question.type === "path" &&
@@ -477,7 +481,7 @@ const resolvePrompts = Effect.fnUntraced(function* (
     const pending: PendingPrompt = {
       spec: {
         ...question,
-        type: question.type === "editor" && !useEditor ? "text" : question.type,
+        type: freeText || (question.type === "editor" && !useEditor) ? "text" : question.type,
         name: address,
         message: prefix === undefined ? message : `${message} (${address})`,
         ...(validation === undefined ? {} : { validate: validation }),
@@ -524,7 +528,11 @@ export const resolveTemplatePrompts = Effect.fnUntraced(function* (
   template: LoadedTemplate,
   base: Omit<TemplateScopes, "answers" | "values">,
   input: TemplatePromptInput,
-  options?: { readonly rootOutputPrefix?: string; readonly skipRecipeQuestions?: boolean },
+  options?: {
+    readonly rootOutputPrefix?: string;
+    readonly skipRecipeQuestions?: boolean;
+    readonly project?: TemplateProjectView;
+  },
 ) {
   const skipRecipe = options?.skipRecipeQuestions === true;
   const skipped = skippedRecipeQuestions(template, skipRecipe);
@@ -545,6 +553,7 @@ export const resolveTemplatePrompts = Effect.fnUntraced(function* (
     ...(options?.rootOutputPrefix === undefined ? {} : { outputPrefix: options.rootOutputPrefix }),
   };
   const pending: ResolvedTemplateApplication[] = [root];
+  const instances = [base.instance];
   for (const parent of pending) {
     if (parent.template.kind !== "local") continue;
     for (const [id, child] of parent.template.children) {
@@ -611,6 +620,7 @@ export const resolveTemplatePrompts = Effect.fnUntraced(function* (
           : suggested);
       if (typeof instance !== "string")
         return yield* invalidManifest(`Step ${address}: expected a template instance name.`);
+      instances.push(instance);
       const childSkipped = skippedRecipeQuestions(child.template, skipRecipe);
       const local = yield* resolvePrompts(
         {
@@ -620,6 +630,7 @@ export const resolveTemplatePrompts = Effect.fnUntraced(function* (
         },
         {
           ...base,
+          ...options?.project?.(...instances),
           instance,
           destination,
           template: { id: source.id, version: source.version },

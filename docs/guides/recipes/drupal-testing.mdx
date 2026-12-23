@@ -77,7 +77,7 @@ Pass a test path with this task. Without one, PHPUnit discovers the full configu
 Drupal needs a module's info file to discover its test namespace. From the app directory on your host, [create the module](../../../templates/drupal-module/README.mdx#add-a-module-to-a-drupal-project) and its test directories:
 
 ```sh
-lando create drupal-module web/modules/custom/hello --add --yes
+lando create drupal-module --add --name hello --yes
 mkdir -p web/modules/custom/hello/tests/src/Functional web/modules/custom/hello/tests/src/FunctionalJavascript
 ```
 
@@ -218,7 +218,7 @@ Without `--keep-data`, Lando deletes the app's named data volumes, including the
       <Verify command="lando phpunit web/core/modules/user/tests/src/Kernel/UserEntityLabelTest.php" expect={{ stdout: { regex: "OK \\(" } }} />
       <Run command="lando exec appserver -- mkdir -p web/modules/custom" />
       <Run command="lando exec appserver -- mv hello web/modules/custom/hello" />
-      <Run command="lando create drupal-module web/modules/custom/hello --add --yes" />
+      <Run command="lando create drupal-module --add --name hello --yes" />
       <Verify file="browser-module/web/modules/custom/hello/hello.info.yml" expect={{ regex: "core_version_requirement" }} />
       <Verify command="lando phpunit web/modules/custom/hello" expect={{ stdout: { regex: "(?:OK \\(2 tests|Tests:\\s*2, Assertions:)" } }} />
       <Verify command="lando phpunit --filter testLoginPageInChrome web/modules/custom/hello" expect={{ stdout: { regex: "(?:OK \\(1 test|Tests:\\s*1, Assertions:)" } }} />

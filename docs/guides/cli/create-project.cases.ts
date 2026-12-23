@@ -1,5 +1,16 @@
 import { expect } from "bun:test";
-import { chmod, mkdir, readFile, readdir, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
+import {
+  chmod,
+  cp,
+  mkdir,
+  readFile,
+  readdir,
+  realpath,
+  rm,
+  stat,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { join, resolve } from "node:path";
 import type { ScenarioCliProcess, ScenarioContext } from "@lando/core/testing";
 import { layer as eventLayer } from "@lando/engine/services/event-service";
@@ -710,7 +721,7 @@ version: 1.0.0
         const list = yield* createInTerminal(terminal, [], ["templates", "--format=json"]);
         expect(list.exit, list.text).toBe(0);
         const { result, warnings } = JSON.parse(list.text);
-        expect(result.templates).toContainEqual({ id: "hugo", title: "Hugo site" });
+        expect(result.templates).toContainEqual({ id: "hugo", title: "Hugo site", target: "new" });
         expect(result.templates.at(-1)).toEqual({ id: "index:hugo", title: reviewedHugoTitle });
         expect(warnings).toEqual([]);
 
@@ -778,7 +789,7 @@ version: 1.0.0
         expect(refused.exit, refused.text).toBe(0);
         expect(refused.text).not.toContain("hunter2");
         const { result, warnings } = JSON.parse(refused.text);
-        expect(result.templates).toContainEqual({ id: "hugo", title: "Hugo site" });
+        expect(result.templates).toContainEqual({ id: "hugo", title: "Hugo site", target: "new" });
         expect(warnings).toHaveLength(1);
         expect(warnings[0]).toMatchObject({
           code: "LANDO_TEMPLATE_INDEX_UNAVAILABLE",
@@ -999,8 +1010,8 @@ version: 1.0.0
       }),
   },
   {
-    id: "validate-runs-checks-preview-does-not",
-    reason: "templates:validate evaluates declared checks while create --dry-run stops before them.",
+    id: "previews-run-checks",
+    reason: "A failed check stops templates:validate and create --dry-run, as it stops the real run.",
     tags: ["cli", "template"],
     layer: "scenario",
     timeout: 60_000,
@@ -1016,14 +1027,18 @@ checks:
 `;
         const { root, invoke } = yield* prepareStarter(context, manifest, {});
         yield* Effect.promise(() => writeFile(join(root, "starter", "files", "README.md.tmpl"), "Static\n"));
-        const { error } = yield* invoke(1, "templates:validate", "missing", "--yes");
-        expect(error).toMatchObject({
-          _tag: "TemplateRequirementError",
-          message: "Choose valid answers.",
-        });
-        const { result } = yield* invoke(0, "create", "missing", "--dry-run", "--yes");
-        expect(result.files).toContainEqual(expect.objectContaining({ path: "README.md" }));
-        yield* expectMissing(join(root, "missing"));
+        for (const [command, ...flags] of [
+          ["templates:validate"],
+          ["create", "--dry-run"],
+          ["create"],
+        ] as const) {
+          const { error } = yield* invoke(1, command, "missing", "--yes", ...flags);
+          expect(error).toMatchObject({
+            _tag: "TemplateRequirementError",
+            message: "Choose valid answers.",
+          });
+          yield* expectMissing(join(root, "missing"));
+        }
       }),
   },
   {
@@ -3671,6 +3686,297 @@ lando:
           );
           expect(filesOnlySym.result.status).toBe("created");
         }
+      }),
+  },
+  {
+    id: "listed-target-and-exact-command",
+    reason: "The list says how each bundled template is used, and a refusal gives the whole command to run.",
+    tags: ["template", "add"],
+    layer: "scenario",
+    run: (context) =>
+      Effect.gen(function* () {
+        const { env } = yield* serveReviewedHugo(context.testDir);
+        const run = (exit: number, ...args: string[]) =>
+          context.runCli(["lando", ...args], { env }).pipe(
+            Effect.map(({ exitCode, stdout, stderr }) => {
+              expect(exitCode, stdout + stderr).toBe(exit);
+              return stdout + stderr;
+            }),
+          );
+        const listed = JSON.parse(yield* run(0, "templates", "--format=json")).result.templates;
+        expect(listed).toContainEqual({ id: "redis", title: "Redis", target: "existing" });
+        expect(listed).toContainEqual({ id: "drupal-module", title: "Drupal module", target: "either" });
+        expect(listed).toContainEqual({ id: "hugo", title: "Hugo site", target: "new" });
+        // The reviewed index carries no target, so its rows don't guess one.
+        expect(listed).toContainEqual({ id: "index:hugo", title: reviewedHugoTitle });
+        const text = yield* run(0, "templates");
+        expect(text).toMatch(/^redis\s+Redis\s+add to a project$/mu);
+        expect(text).toMatch(/^hugo\s+Hugo site\s+new project$/mu);
+        expect(text).toMatch(/^drupal-module\s+Drupal module\s+new project or add to one$/mu);
+        expect(text).toMatch(new RegExp(`^index:hugo\\s+${reviewedHugoTitle}\\s+-$`, "mu"));
+
+        const refused = JSON.parse(yield* run(1, "create", "redis", "--format=json")).error;
+        expect(refused).toMatchObject({
+          _tag: "TemplateTargetError",
+          remediation: expect.stringContaining("`lando create redis --add`"),
+        });
+        const mistyped = JSON.parse(yield* run(1, "create", "rediss", "--add", "--format=json")).error;
+        expect(mistyped).toMatchObject({
+          _tag: "TemplateSourceError",
+          remediation: expect.stringContaining("redis"),
+        });
+        const described = yield* run(0, "templates:describe", "drupal-module");
+        expect(described).toContain("lando create drupal-module --add");
+        expect(described).toMatch(/^Adds to: .*modules\/custom\/<name>$/mu);
+        expect(yield* run(0, "templates:describe", "redis")).toMatch(/^Use: add to a project/mu);
+      }),
+  },
+  {
+    id: "add-to-folder",
+    reason:
+      "addTo sets the folder of an --add run without a destination, and only a safe one inside the project.",
+    tags: ["template", "add"],
+    layer: "scenario",
+    run: (context) =>
+      Effect.gen(function* () {
+        const runJson = runAddCaseCli(context);
+        const project = join(context.testDir, "site");
+        const nested = join(project, "deep");
+        const template = join(context.testDir, "module");
+        const setManifest = (rest: string) =>
+          Effect.promise(() =>
+            writeFile(
+              join(template, "template.yml"),
+              `id: module\ntitle: Module\ndescription: Adds a module\nversion: 1.0.0\n${rest}`,
+            ),
+          );
+        yield* Effect.promise(async () => {
+          await mkdir(nested, { recursive: true });
+          await mkdir(join(template, "files"), { recursive: true });
+          await writeFile(join(project, ".lando.yml"), "name: site\nruntime: 4\n");
+          await writeFile(join(template, "files", "module.txt"), "module\n");
+        });
+        const paths = (args: readonly string[], cwd = project) =>
+          runJson(0, ["create", template, "--add", ...args], cwd).pipe(
+            Effect.map(({ result }) => result.files.map(({ path }: { path: string }) => path)),
+          );
+        yield* setManifest("target: either\naddTo: lib/{{ project.landofile.name }}\n");
+        expect(yield* paths([])).toEqual(["lib/site/module/module.txt"]);
+        // The folder belongs to the project, wherever the command runs. A typed one belongs to the caller.
+        expect(yield* paths(["--name", "news"], nested)).toEqual(["lib/site/news/module.txt"]);
+        expect(yield* paths(["here", "--name", "news"], nested)).toEqual(["deep/here/module.txt"]);
+        expect(yield* paths(["."])).toEqual(["module.txt"]);
+        // A new project ignores it.
+        const created = yield* runJson(0, ["create", template, "fresh"], context.testDir);
+        expect(created.result.files).toMatchObject([{ path: "module.txt" }]);
+
+        for (const [name, addTo] of [
+          ["escape", "../outside"],
+          ["absolute", "/tmp"],
+          ["git", ".git/hooks"],
+          ["reserved", "con"],
+        ] as const) {
+          yield* setManifest(`target: existing\naddTo: ${addTo}\n`);
+          const refused = yield* runJson(1, ["create", template, "--add", "--name", name], project);
+          expect(refused.error._tag, addTo).toBe("TemplatePolicyError");
+        }
+        yield* setManifest("target: existing\naddTo: lib\n");
+        const badName = yield* runJson(1, ["create", template, "--add", "--name", "../../up"], project);
+        expect(badName.error._tag).toBe("TemplateTargetError");
+        yield* expectMissing(join(context.testDir, "outside"), join(context.testDir, "up"));
+
+        for (const manifest of ["addTo: lib\n", 'target: existing\naddTo: "{{ answers.folder }}"\n']) {
+          yield* setManifest(manifest);
+          const refused = yield* runJson(1, ["create", template, "--describe"], project);
+          expect(refused.error).toMatchObject({
+            _tag: "TemplateManifestError",
+            issues: [{ path: ["addTo"] }],
+          });
+        }
+      }),
+  },
+  {
+    id: "add-to-folder-prompt",
+    reason: "A terminal run without a destination or --name asks for the folder and offers the addTo one.",
+    tags: ["template", "add"],
+    layer: "scenario",
+    platforms: ["linux", "darwin"],
+    run: (context) =>
+      Effect.gen(function* () {
+        const root = yield* Effect.promise(() => realpath(context.testDir));
+        const project = join(root, "site");
+        yield* Effect.promise(async () => {
+          await mkdir(join(project, "web"), { recursive: true });
+          await writeFile(join(project, ".lando.yml"), "name: site\nruntime: 4\n");
+        });
+        const env = {
+          PATH: process.env.PATH,
+          TERM: "xterm",
+          LANDO_NO_OPENTUI_PROMPTS: "1",
+          LANDO_USER_CONF_ROOT: join(root, "conf"),
+          LANDO_USER_DATA_ROOT: join(root, "data"),
+          LANDO_USER_CACHE_ROOT: join(root, "cache"),
+          LANDO_SYSTEM_PLUGIN_ROOT: join(root, "sys"),
+        };
+        const question = "Where in this project should Lando add the files?";
+        const add = (answers: readonly string[], ...args: string[]) =>
+          createInTerminal(
+            { cwd: project, env },
+            answers,
+            ["create", "drupal-module", "--add", "--project=site_news", ...args],
+            question,
+          );
+        const accepted = yield* add(["\r"]);
+        expect(accepted.exit, accepted.text).toBe(0);
+        expect(accepted.prompts).toBe(1);
+        const typed = yield* add(["web/other\r"]);
+        expect(typed.exit, typed.text).toBe(0);
+        const named = yield* add([], "--name", "blog");
+        expect(named.exit, named.text).toBe(0);
+        expect(named.prompts).toBe(0);
+        yield* Effect.promise(async () => {
+          expect(await readdir(join(project, "web/modules/custom/drupal-module"))).toEqual([
+            "site_news.info.yml",
+          ]);
+          expect(await readdir(join(project, "web/other"))).toEqual(["site_news.info.yml"]);
+          expect(await readdir(join(project, "web/modules/custom/blog"))).toEqual(["site_news.info.yml"]);
+        });
+      }),
+  },
+  {
+    id: "add-on-template-building-blocks",
+    reason:
+      "A template can test for a readable Landofile, take free text for an unknown list, drop a fragment key, and explain a failed check.",
+    tags: ["template", "add"],
+    layer: "scenario",
+    run: (context) =>
+      Effect.gen(function* () {
+        const runJson = runAddCaseCli(context);
+        const template = join(context.testDir, "queue");
+        const listed = join(context.testDir, "listed");
+        const typescript = join(context.testDir, "typescript");
+        yield* Effect.promise(async () => {
+          for (const dir of [template, listed, typescript, join(listed, ".lando")])
+            await mkdir(dir, { recursive: true });
+          await writeFile(
+            join(template, "template.yml"),
+            `id: queue
+title: Queue
+description: Adds a queue service
+version: 1.0.0
+target: existing
+values:
+  services: '{{ landofileReadable() ? keys(default(project.landofile.services, {})) : [] }}'
+  settings: '{{ contains(values.services, "web") ? keys(default(project.landofile.services.web.environment, {})) : [] }}'
+questions:
+  - name: service
+    type: select
+    message: Which service needs the queue?
+    choicesFrom: '{{ length(values.services) > 0 ? values.services : null }}'
+    default: '{{ length(values.services) > 0 ? values.services[0] : "" }}'
+checks:
+  - assert: '{{ !contains(values.services, instance) }}'
+    message: The name is taken.
+    remediation: Pass --name to pick another.
+lando:
+  fragment:
+    services:
+      '{{ instance }}':
+        type: redis
+      '{{ answers.service }}':
+        environment:
+          QUEUE_HOST: '{{ instance }}'
+          SEEN: '{{ json(values.settings) }}'
+`,
+          );
+          await writeFile(
+            join(listed, ".lando.yml"),
+            `name: listed
+runtime: 4
+includes:
+  - .lando/early.yml
+services:
+  web:
+    type: node:22
+    environment:
+      - MODE=dev
+`,
+          );
+          await writeFile(join(listed, ".lando", "early.yml"), "services:\n  assets:\n    type: node:22\n");
+          await writeFile(join(typescript, ".lando.ts"), 'export default { name: "typed", runtime: 4 };\n');
+        });
+        const stack = join(context.testDir, "stack");
+        yield* Effect.promise(async () => {
+          await cp(template, join(stack, "queue"), { recursive: true });
+          await writeFile(
+            join(stack, "template.yml"),
+            `id: stack
+title: Stack
+description: Adds the queue template under its own name
+version: 1.0.0
+target: existing
+merges:
+  - path: settings.json
+    format: json
+    set:
+      '{{ instance == "stack" ? "" : "named" }}': true
+steps:
+  - id: files
+    files: {}
+  - id: jobs
+    template: ./queue
+    instance: jobs
+`,
+          );
+        });
+        const services = (project: string, name: string) =>
+          Effect.promise(async () =>
+            Bun.YAML.parse(await readFile(join(project, ".lando", `${name}.yml`), "utf8")),
+          );
+
+        // The root's own service is first, ahead of the included one, and its list of variables reads as names.
+        const added = yield* runJson(0, ["create", template, "--add"], listed);
+        expect(added.result.answers).toEqual({ service: "web" });
+        expect(yield* services(listed, "queue")).toEqual({
+          services: {
+            queue: { type: "redis" },
+            web: { environment: { QUEUE_HOST: "queue", SEEN: '["MODE"]' } },
+          },
+        });
+        const unknown = yield* runJson(
+          1,
+          ["create", template, "--add", "--name", "other", "--service", "nope"],
+          listed,
+        );
+        expect(unknown.error._tag).toBe("PromptValidationError");
+        const taken = yield* runJson(1, ["create", template, "--add", "--name", "assets"], listed);
+        expect(taken.error).toMatchObject({
+          _tag: "TemplateRequirementError",
+          message: "The name is taken.",
+          remediation: "Pass --name to pick another.",
+        });
+
+        // A repeat reads the project without what the template added, also when another template applies it.
+        expect((yield* runJson(0, ["create", template, "--add"], listed)).result.files).toEqual([]);
+        const stacked = yield* runJson(0, ["create", stack, "--add"], listed);
+        expect(stacked.result.files.map(({ path }: { path: string }) => path)).toEqual([
+          ".lando/jobs.yml",
+          ".lando.yml",
+        ]);
+        expect((yield* runJson(0, ["create", stack, "--add"], listed)).result.files).toEqual([]);
+
+        // Lando can't list a TypeScript project's services, so any name is accepted and none is guessed.
+        yield* runJson(0, ["create", template, "--add"], typescript);
+        expect(yield* services(typescript, "queue")).toEqual({ services: { queue: { type: "redis" } } });
+        yield* runJson(
+          0,
+          ["create", template, "--add", "--name", "second", "--service", "anything"],
+          typescript,
+        );
+        expect(yield* services(typescript, "second")).toHaveProperty("services.anything.environment", {
+          QUEUE_HOST: "second",
+          SEEN: "[]",
+        });
       }),
   },
   {

@@ -59,7 +59,7 @@ async function fixture() {
         const { source } = template;
         const destination = yield* canonicalMissingAppRoot(requested);
         const { identity } = yield* observeDestination(destination);
-        const projectScope = yield* templateProjectContext(destination, identity);
+        const projectScope = (yield* templateProjectContext(destination, identity))();
         const { root: application, children } = yield* resolveTemplatePrompts(
           template,
           {
@@ -272,7 +272,7 @@ test.skipIf(!projectReadsSupported)(
     await Effect.runPromise(
       Effect.scoped(
         Effect.gen(function* () {
-          const scope = yield* templateProjectContext(site.project, identity);
+          const scope = (yield* templateProjectContext(site.project, identity))();
           yield* Effect.promise(async () => {
             await rename(site.project, displaced);
             await rename(replacement, site.project);
@@ -307,13 +307,13 @@ test.skipIf(!projectReadsSupported)("glob refuses an opened directory with the w
     Effect.scoped(
       Effect.gen(function* () {
         let substituted: number | undefined;
-        const scope = yield* templateProjectContext(site.project, identity, {
+        const scope = (yield* templateProjectContext(site.project, identity, {
           openDirectory: (path, flags) => {
             if (!path.endsWith("/inputs")) return openSync(path, flags);
             substituted = openSync(other, flags);
             return substituted;
           },
-        });
+        }))();
         expect(() => scope.projectHelpers?.glob?.(["inputs/*.txt"], {})).toThrow(
           "Project directory changed during open.",
         );
@@ -333,15 +333,15 @@ test("refuses a destination when the original identity cannot be verified", asyn
   await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
-        const scope = yield* templateProjectContext(site.project, { ...identity, birthtimeNs: 0n });
+        const scope = (yield* templateProjectContext(site.project, { ...identity, birthtimeNs: 0n }))();
         expect(() => scope.projectHelpers?.["fs.exists"]?.(["inputs/a.txt"], {})).toThrow(
           "Project reads require a verified destination identity and directory handles.",
         );
-        const pathScope = yield* templateProjectContext(
+        const pathScope = (yield* templateProjectContext(
           site.project,
           { ...identity, ino: 0n },
           { strategy: "path" },
-        );
+        ))();
         expect(() => pathScope.projectHelpers?.["fs.exists"]?.(["inputs/a.txt"], {})).toThrow(
           "Project reads require a verified destination identity.",
         );
@@ -362,7 +362,7 @@ for (const strategy of strategies) {
     await Effect.runPromise(
       Effect.scoped(
         Effect.gen(function* () {
-          const scope = yield* templateProjectContext(site.project, identity, { strategy });
+          const scope = (yield* templateProjectContext(site.project, identity, { strategy }))();
           expect(scope.projectHelpers?.["fs.exists"]?.(["inputs/a.txt"], {})).toBe(true);
           expect(scope.projectHelpers?.["fs.isFile"]?.(["inputs/a.txt"], {})).toBe(true);
           expect(scope.projectHelpers?.["fs.isDir"]?.(["inputs"], {})).toBe(true);

@@ -1,6 +1,6 @@
 import { Schema } from "effect";
 import { PromptAnswer } from "./prompt.ts";
-import { TemplateQuestion, TemplateSource } from "./template-source.ts";
+import { TemplateQuestion, TemplateSource, TemplateTarget } from "./template-source.ts";
 
 export const TemplateConsentVia = Schema.Literals([
   "exempt",
@@ -112,9 +112,10 @@ const DescribedTemplateQuestion = TemplateQuestion.mapFields(
 const describedFields = {
   status: Schema.Literal("described").annotate({ description: "The template was described, not planned." }),
   template: TemplateIdentity,
-  target: Schema.Literals(["new", "existing", "either"]).annotate({
+  target: TemplateTarget.annotate({
     description: "Whether the template creates a new project, extends an existing one, or both.",
   }),
+  addTo: TemplateSource.fields.addTo,
   extends: Schema.optionalKey(
     Schema.Struct({
       id: Schema.String.annotate({ description: "Parent template ID." }),

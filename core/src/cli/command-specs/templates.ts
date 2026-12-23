@@ -6,13 +6,19 @@ import type { McpRunInput } from "@lando/mcp/dispatch";
 import type { McpCommandSpec } from "@lando/mcp/registry";
 import { CommandInputValidationError, InteractionRequiredError, McpToolInputError } from "@lando/sdk/errors";
 import { escapeDiagnosticText } from "@lando/sdk/renderer";
-import { CreateResult, PromptAnswer, TemplateDescription, TemplatePlanResult } from "@lando/sdk/schema";
+import {
+  CreateResult,
+  PromptAnswer,
+  TemplateDescription,
+  TemplatePlanResult,
+  TemplateTarget,
+} from "@lando/sdk/schema";
 import { InteractionService, Renderer, RuntimeCwd } from "@lando/sdk/services";
 import { uiDocument, uiTable } from "@lando/sdk/ui";
 import { Effect, Predicate, Result, Schema } from "effect";
 import { CliInvocation } from "../../runtime/invocation-context";
 import { TEMPLATE_MCP_META, builtInMeta } from "../built-in-command-meta";
-import { renderCreateResult, renderTemplateDescription } from "../commands/create";
+import { renderCreateResult, renderTemplateDescription, templateUse } from "../commands/create";
 import { countFooter } from "../commands/panel-counts";
 import { isMachineResultFormat } from "../format-flags";
 import type { LandoCommandSpec } from "../spec/command-spec";
@@ -101,15 +107,23 @@ const templateCatalog = Effect.fnUntraced(function* (indexUrl: string | undefine
   const bundled = addMode
     ? listBundledTemplates().filter(({ target }) => target === "existing" || target === "either")
     : listBundledTemplates();
-  return [
-    ...bundled.map(({ id, title }) => ({ id, title })),
-    ...reviewed.map(({ name, summary }) => ({ id: `index:${name}`, title: summary })),
-  ];
+  return [...bundled, ...reviewed.map(({ name, summary }) => ({ id: `index:${name}`, title: summary }))];
 });
 
 const List = Schema.Struct({
-  templates: Schema.Array(Schema.Struct({ id: Schema.String, title: Schema.String })),
+  templates: Schema.Array(
+    Schema.Struct({
+      id: Schema.String,
+      title: Schema.String,
+      target: Schema.optionalKey(TemplateTarget),
+    }),
+  ),
 });
+type ListedTemplate = (typeof List.Type)["templates"][number];
+
+/** The reviewed index doesn't record a target; `lando templates:describe` reads it from the template. */
+const listedUse = ({ target }: ListedTemplate) => (target === undefined ? "-" : templateUse(target));
+
 export const listSpec: LandoCommandSpec<typeof List.Type> = {
   ...builtInMeta("meta:templates:list"),
   resultSchema: List,
@@ -124,14 +138,23 @@ export const listSpec: LandoCommandSpec<typeof List.Type> = {
         title: "Templates",
         blocks: [
           uiTable(
-            ["ID", "TITLE"],
-            templates.map(({ id, title }) => [escapeDiagnosticText(id), escapeDiagnosticText(title)]),
+            ["ID", "TITLE", "USE"],
+            templates.map((template) => [
+              escapeDiagnosticText(template.id),
+              escapeDiagnosticText(template.title),
+              listedUse(template),
+            ]),
             { empty: "No templates available." },
           ),
         ],
         ...countFooter(templates.length, "template"),
       }),
-      () => templates.map(({ id, title }) => escapeDiagnosticText(`${id}  ${title}`)).join("\n"),
+      () =>
+        templates
+          .map((template) =>
+            escapeDiagnosticText(`${template.id}  ${template.title}  ${listedUse(template)}`),
+          )
+          .join("\n"),
     ),
 };
 

@@ -2229,6 +2229,7 @@
       "TemplateQuestion",
       "TemplateRenderContext",
       "TemplateSource",
+      "TemplateTarget",
       "TmpfsMountPlan",
       "TomcatServiceConfig",
       "ToolArtifactEntry",

@@ -215,6 +215,15 @@ test.each([
   });
 });
 
+test("says a Git template cannot set addTo", async () => {
+  const { root, files } = await fixture("target: existing\naddTo: lib\n");
+  await Bun.write(join(files, "readme"), "starter");
+  expect(await Effect.runPromise(Effect.result(inspectTemplate(root, "starter")))).toMatchObject({
+    _tag: "Failure",
+    failure: { _tag: "TemplateManifestError", issues: [{ path: ["addTo"] }] },
+  });
+});
+
 test("accepts target: existing on a Git template", async () => {
   const { root, files } = await fixture("target: existing\n");
   await Bun.write(join(files, "readme"), "starter");

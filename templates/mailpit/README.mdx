@@ -1,0 +1,77 @@
+---
+id: template-mailpit
+provider: test
+platforms: [darwin, linux, win32]
+timeout: 60000
+tags: [template, mailpit]
+---
+
+# Catch your app's mail with Mailpit
+
+Give an app you already have its own inbox, so mail it sends while you develop never reaches a real address.
+Run these commands from the app's folder on your host, the one that holds `.lando.yml`. This app has a PHP service named `web`:
+
+<Guide>
+  <Scenario id="add-mailpit" layer="e2e" timeout={600000} platforms={["linux", "darwin"]} render>
+    <Hidden reason="Start from a small PHP app">
+      <Step name="existing-app">
+        <UseFixture name="php-app" />
+      </Step>
+    </Hidden>
+    <Step name="add">
+      <Run command="lando create mailpit --add" />
+    </Step>
+    <Step name="start">
+      <Run command="lando start" />
+    </Step>
+    <Step name="send">
+      <Run command={`lando exec web -- php -r 'exit(mail("you@example.test", "Hello from PHP", "It works.") ? 0 : 1);'`} />
+    </Step>
+    <Step name="find-inbox">
+      <Run command="lando info" />
+    </Step>
+    <Hidden reason="Mailpit's own API lists the message PHP sent">
+      <Step name="read-inbox">
+        <Verify command={`lando exec web -- php -r 'echo file_get_contents("http://mailpit:8025/api/v1/messages");'`} expect={{ stdout: { regex: "\"Address\":\"you@example[.]test\"[\\s\\S]*\"Subject\":\"Hello from PHP\"" } }} />
+      </Step>
+    </Hidden>
+    <Hidden reason="Remove the app this scenario created">
+      <Step name="cleanup">
+        <Cleanup />
+        <Run command="lando destroy -y --volumes" />
+      </Step>
+    </Hidden>
+  </Scenario>
+
+Open the `mailpit` URL that `lando info` shows. The message is in the inbox.
+
+## Send mail from another language
+
+PHP services need no setup: Lando points PHP's `mail()` at the inbox. For any other service, set your app's SMTP host to `mailpit` and the port to `1025`. Leave the username and password empty and turn encryption off.
+
+## See what changed
+
+Your own services keep their configuration. Lando writes the `mailpit` service to `.lando/mailpit.yml` and adds one line under `includes:` in `.lando.yml` to load it. To preview the change first, add `--dry-run`.
+
+Edit that file like the rest of your Landofile. [Add Mailpit](../../docs/guides/services/mailpit.mdx) covers choosing which PHP services send here, moving the ports, and the inbox that every app on your machine can share.
+
+## If the name is taken
+
+When your app already has a service called `mailpit`, Lando stops before writing anything. Pass `--name` to call the new one something else:
+
+  <Scenario id="named-inbox" render>
+    <Hidden reason="Start from an app whose own service is called mailpit">
+      <Step name="existing-app">
+        <UseFixture name="name-taken" />
+      </Step>
+    </Hidden>
+    <Step name="add">
+      <Run command="lando create mailpit --add --name inbox" />
+      <Verify file="name-taken/.lando/inbox.yml" expect={{ regex: "^services:\\s+inbox:\\s+type: mailpit\\s*$" }} />
+    </Step>
+  </Scenario>
+
+The SMTP host is then `inbox`. If the project already has a Mailpit service, PHP keeps sending to that one, and only the services you point at the new inbox use it.
+
+Lando doesn't run your configuration to add a template, so it can't see a service named `mailpit` in a `.lando.ts` file, a file with a `template:` directive, or a Git include. In that case it adds the inbox and tells you what to do if the name was taken.
+</Guide>

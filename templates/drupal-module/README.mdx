@@ -53,19 +53,19 @@ expect(JSON.parse(config.stdout).result.landofile).toMatchObject({
 
 ## Add a module to a Drupal project
 
-In a Drupal project that already has a Landofile, pass the module's folder and `--add`.
-Run this from the project root, the directory that holds `.lando.yml`:
+In a Drupal project that already has a Landofile, pass `--add` and the module's name. You can run
+this from any folder in the project:
 
   <Scenario id="add-module">
     <Step name="add-to-project">
-      <Run runtime="library" displayCode="lando create drupal-module web/modules/custom/site_news --add --yes" code={`const { mkdirSync, writeFileSync, readFileSync } = yield* Effect.promise(() => import("node:fs"));
+      <Run runtime="library" displayCode="lando create drupal-module --add --name site_news" code={`const { mkdirSync, writeFileSync, readFileSync } = yield* Effect.promise(() => import("node:fs"));
 const project = join(context.testDir, "drupal-site");
 const landofile = "name: drupal-site\nruntime: 4\n";
 mkdirSync(join(project, "web"), { recursive: true });
 writeFileSync(join(project, ".lando.yml"), landofile);
 writeFileSync(join(project, "composer.json"), "{}\n");
 const added = yield* context.runCli(
-  ["create", "drupal-module", "web/modules/custom/site_news", "--add", "--yes", "--format=json"],
+  ["create", "drupal-module", "--add", "--name", "site_news", "--format=json"],
   { cwd: project },
 );
 expect(added.exitCode, added.stdout).toBe(0);
@@ -79,11 +79,32 @@ expect(Bun.YAML.parse(info)).toEqual({ name: "site_news", type: "module", core_v
 expect(readFileSync(join(project, ".lando.yml"), "utf8")).toBe(landofile);
 expect(readFileSync(join(project, "composer.json"), "utf8")).toBe("{}\n");`} />
     </Step>
+    <Hidden reason="A docroot folder moves the default, and a named folder or the project root still wins">
+      <Step name="other-folders">
+        <Run runtime="library" displayCode="" code={`const { mkdirSync } = yield* Effect.promise(() => import("node:fs"));
+const project = join(context.testDir, "drupal-site");
+mkdirSync(join(project, "docroot"));
+const add = (cwd: string, ...args: string[]) =>
+  context.runCli(["create", "drupal-module", ...args, "--add", "--yes", "--format=json"], { cwd }).pipe(
+    Effect.map((run) => {
+      expect(run.exitCode, run.stdout).toBe(0);
+      return JSON.parse(run.stdout).result.files.map((file: { path: string }) => file.path);
+    }),
+  );
+expect(yield* add(join(project, "web"), "--name", "site_blog")).toEqual(["docroot/modules/custom/site_blog/site_blog.info.yml"]);
+expect(yield* add(project)).toEqual(["docroot/modules/custom/drupal-module/drupal_module.info.yml"]);
+expect(yield* add(project, "custom/events", "--name", "ignored")).toEqual(["custom/events/events.info.yml"]);
+expect(yield* add(project, ".", "--project=at_root")).toEqual(["at_root.info.yml"]);`} />
+      </Step>
+    </Hidden>
   </Scenario>
 
 Lando creates `web/modules/custom/site_news/site_news.info.yml` and changes nothing else:
 the template has no Lando configuration, so your Landofile stays as it is. The machine
-name comes from the folder name, with hyphens turned into underscores. The folder may
+name comes from the folder name, with hyphens turned into underscores. A project with a
+`docroot` folder gets the module under `docroot/modules/custom` instead. Leave out `--name`
+in a terminal and Lando asks for the folder. To put the module anywhere else, pass the
+folder: `lando create drupal-module modules/site_news --add`. The folder may
 already hold files, but Lando won't replace an existing `site_news.info.yml`. For what
 `--add` does in general, see
 [Add a template to an existing project](../../docs/guides/cli/create-project.mdx#add-a-template-to-an-existing-project).
