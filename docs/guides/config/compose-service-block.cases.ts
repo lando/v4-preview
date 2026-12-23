@@ -18,6 +18,8 @@ export const cases: readonly GuideCase[] = [
 x-mode: &decimal 440
 x-grant: &grant
   mode: 644
+x-octal: &octal
+  mode: 0670
 configs:
   ini:
     file: ./.lando.yml
@@ -37,6 +39,18 @@ services:
       - source: ini
         target: /octal
         mode: 0400
+      - source: ini
+        target: /octal-0670
+        mode: 0670
+      - source: ini
+        target: /merged-octal
+        <<: *octal
+      - source: ini
+        target: /decimal-over-merged-octal
+        <<: [*grant, *octal]
+        mode: 440
+    environment:
+      PIN: 0670
     secrets:
       - source: key
         <<: *grant
@@ -68,6 +82,10 @@ variants:
               suggestion: expect.stringContaining('"0440"'),
             },
             {
+              path: ["services", "web", "configs", 5, "mode"],
+              suggestion: expect.stringContaining('"0440"'),
+            },
+            {
               path: ["services", "web", "secrets", 0, "mode"],
               suggestion: expect.stringContaining('"0644"'),
             },
@@ -81,7 +99,7 @@ variants:
             },
           ]),
         );
-        expect(JSON.parse(lint.stdout)).toHaveLength(4);
+        expect(JSON.parse(lint.stdout)).toHaveLength(5);
       }),
   },
   {
