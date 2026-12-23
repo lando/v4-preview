@@ -13,7 +13,6 @@ services:
       - database
     routes:
       - hostname: "{{ app.name }}.{{ proxy.defaultDomain }}"
-        scheme: both
     xdebug: true
     build:
       artifact:

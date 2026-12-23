@@ -64,7 +64,7 @@ describe("node-api decomposition", () => {
             DATABASE_URL:
               "postgresql://{{ url.encodeComponent(services.database.creds.user) }}:{{ url.encodeComponent(services.database.creds.password) }}@database:{{ services.database.port }}/{{ url.encodeComponent(services.database.creds.database) }}",
           },
-          routes: [{ hostname: "{{ app.name }}.{{ proxy.defaultDomain }}", scheme: "both" }],
+          routes: [{ hostname: "{{ app.name }}.{{ proxy.defaultDomain }}" }],
           depends_on: ["database"],
         },
         database: { type: "{{ recipe.database }}" },

@@ -77,7 +77,7 @@ describe("drupal decomposition", () => {
           port: 80,
           depends_on: ["database"],
           build: { app: [scaffoldAppStep] },
-          routes: [{ hostname: "{{ app.name }}.{{ proxy.defaultDomain }}", scheme: "both" }],
+          routes: [{ hostname: "{{ app.name }}.{{ proxy.defaultDomain }}" }],
         },
         database: { type: "{{ recipe.database }}" },
       },
@@ -146,7 +146,7 @@ describe("drupal decomposition", () => {
       backend: "appserver",
       webroot: "{{ recipe.webroot }}",
       uploadDirs: ["sites/*/files"],
-      routes: [{ hostname: "{{ app.name }}.{{ proxy.defaultDomain }}", scheme: "both" }],
+      routes: [{ hostname: "{{ app.name }}.{{ proxy.defaultDomain }}" }],
     });
   });
 

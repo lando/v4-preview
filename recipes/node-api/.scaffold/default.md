@@ -47,7 +47,7 @@ lando node --version
 
 When Postgres is present, `api` starts with `DATABASE_URL` set to `postgresql://lando:<password>@database:5432/<app-name>`. Hand it to your client, for example `new pg.Pool({ connectionString: process.env.DATABASE_URL })`. The password comes from the database service's resolved credentials; `lando info` shows the user and database name and redacts the rest. With `database=none` there is no `DATABASE_URL` either.
 
-`lando start` prints the app URL at `https://<app-name>.lndo.site`. `lando info` repeats it.
+`lando start` prints the app URL at `https://<app-name>.lndo.site`. `lando info` repeats it. HTTP requests redirect to HTTPS; set `scheme: both` on the route to serve plain HTTP too.
 
 To remove containers and networks but keep named data volumes, run `lando destroy --keep-data`. Without `--keep-data`, Lando deletes those volumes, including any databases stored there. See [Keep data across stop, restart, and destroy](https://lando.github.io/v4-preview/guides/tutorial/app-lifecycle/#keep-data-across-stop-restart-and-destroy).
 

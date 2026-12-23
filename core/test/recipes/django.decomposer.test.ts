@@ -98,7 +98,7 @@ describe("django decomposition", () => {
             REDIS_URL: "redis://cache:6379",
           },
           depends_on: ["cache", "database"],
-          routes: [{ hostname: "{{ app.name }}.{{ proxy.defaultDomain }}", scheme: "both" }],
+          routes: [{ hostname: "{{ app.name }}.{{ proxy.defaultDomain }}" }],
         },
         database: { type: "postgres" },
         cache: { type: "redis" },

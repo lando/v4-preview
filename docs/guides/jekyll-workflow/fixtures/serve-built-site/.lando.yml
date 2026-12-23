@@ -5,7 +5,7 @@ recipe:
   id: jekyll
   options: {}
   producer:
-    contentDigest: sha256:766d8d72dcfa970ae405ed9aae47afeb8a684b3fc0a80e8ccbfc61a6c7d3639e
+    contentDigest: sha256:4898fcc3ae687a129b59e5423a47105d505f81ad8cdff9275a7dda7af79de966
     manifestVersion: 0.1.0
     packageName: "@lando/recipe-jekyll"
     recipeId: jekyll
@@ -26,7 +26,6 @@ services:
       target: /app
     routes:
       - hostname: "{{ app.name }}.{{ proxy.defaultDomain }}"
-        scheme: both
     type: static:nginx
     webroot: _site
 tooling:

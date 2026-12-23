@@ -24,7 +24,7 @@ lando create-project statamic/statamic "^6"
 
 `lando create-project` installs the latest Statamic 6 release in the app root and leaves `.lando.yml` alone. `lando start` already wrote `.env` with Lando's settings block, so `create-project` puts Statamic's `.env.example` above that block. Statamic's Composer hooks then generate the app key, publish the control panel assets to `public/vendor/statamic`, and create an empty `database/database.sqlite`. The starter keeps content, users, sessions, and cache in files, so nothing writes to that database until you add a feature that does.
 
-Open the HTTPS URL `lando info` prints. The starter home page says "Your blank canvas is ready." When the router isn't on port 443, `lando info` shows the port it chose, usually `:8443`. [Fallback ports](../subsystems/proxy-traefik.mdx#fallback-ports) explains when that happens.
+Open the HTTPS URL `lando info` prints. HTTP requests redirect to HTTPS; set `scheme: both` on the route to serve plain HTTP too. The starter home page says "Your blank canvas is ready." When the router isn't on port 443, `lando info` shows the port it chose, usually `:8443`. [Fallback ports](../subsystems/proxy-traefik.mdx#fallback-ports) explains when that happens.
 
 ## Create a control panel user
 
@@ -102,12 +102,14 @@ Open the URL `lando info` prints, then add `/cp` and sign in with an account fro
       <Run command="lando start" />
       <Run command={`lando create-project statamic/statamic "^6"`} />
     </Step>
-    <Hidden reason="Prove the starter home page renders on the plain and native TLS listeners from the prebuilt assets it ships, both routed URLs answer, and create-project put Statamic's .env.example above Lando's block">
+    <Hidden reason="Prove the starter home page renders on the plain and native TLS listeners from the prebuilt assets it ships, only the HTTPS route is scanned, HTTP redirects to HTTPS, and create-project put Statamic's .env.example above Lando's block">
       <Step name="home">
         <Verify command="lando exec appserver -- curl -fsS http://localhost/" expect={{ stdout: { regex: "Your blank canvas is ready" } }} />
         <Verify command="lando exec appserver -- curl -ksS https://localhost/" expect={{ stdout: { regex: "Your blank canvas is ready" } }} />
         <Verify command="lando exec appserver -- test -f public/build/manifest.json" />
-        <Verify command="lando start --format=json" expect={{ stdout: { regex: '"checks"(?=[\\s\\S]*"service":"appserver","url":"http://statamic-demo[.][^"]+","verdict":"ready","statusCode":200)(?=[\\s\\S]*"service":"appserver","url":"https://statamic-demo[.][^"]+","verdict":"ready","statusCode":200)' } }} />
+        <Verify command="lando start --format=json" expect={{ stdout: { regex: '"checks"(?![\\s\\S]*"service":"appserver","url":"http://statamic-demo[.])(?=[\\s\\S]*"service":"appserver","url":"https://statamic-demo[.][^"]+","verdict":"ready","statusCode":200)' } }} />
+        <Run command="lando info --service appserver --format=json" capture={{ name: "siteUrl", json: "services.0.url" }} />
+        <Verify command={`lando exec appserver -- sh -c 'url="\${1%/}"; host="\${url#https://}"; host="\${host%%:*}"; got="$(curl -sS -o /dev/null -w "%{http_code} %{redirect_url}" "http://\${host}/cp?x=1")"; test "$got" = "302 \${url}/cp?x=1"' sh {{capture:siteUrl}}`} />
         <Verify file="statamic-workflow/.env" expect={{ regex: "^(?!# >>> lando:dotenv)(?=[\\s\\S]*\nAPP_KEY=base64:[^\n]+\n)[\\s\\S]*\n# >>> lando:dotenv >>>\n# Lando rewrites[^\n]*\nDB_CONNECTION=sqlite\n# <<< lando:dotenv <<<\n$" }} />
       </Step>
     </Hidden>

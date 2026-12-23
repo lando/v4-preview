@@ -17,7 +17,7 @@ lando start
 
 `--yes` keeps Celery off. The named init creates `django-demo/` and writes only `.lando.yml` there. Change into that directory before app commands. Start brings up Python, Postgres, and Redis. The web container stays up without starting Django. Drop a Django project in so `manage.py` exists, then serve it.
 
-When the router isn't on ports 80 and 443, `lando info` shows the port it chose, usually `:8080` / `:8443`. [Fallback ports](../subsystems/proxy-traefik.mdx#fallback-ports) explains when that happens.
+When the router serves HTTPS on a port other than 443, `lando info` includes that port in the URL, for example `:8443`. [Fallback ports](../subsystems/proxy-traefik.mdx#fallback-ports) explains when that happens.
 
 ## Scaffold Django with pip and django-admin
 
@@ -131,13 +131,16 @@ Django also rejects requests for hostnames it doesn't know. Pass it the hostname
 DJANGO_ALLOWED_HOSTS: "{{ service.hostname }}"
 ```
 
-Then read it in `config/settings.py`:
+Then read it in `config/settings.py`, and tell Django which header carries the public scheme:
 
 ```python
 ALLOWED_HOSTS = [os.environ["DJANGO_ALLOWED_HOSTS"]]
+SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
 ```
 
-Lando fills in the value when it creates the container, so run `lando start` to apply it. The hostname follows the app's route, and Django still rejects every other host. See [Read a service's public URL](../landofile/expressions.mdx#read-a-services-public-url).
+Lando fills in the hostname when it creates the container, so run `lando start` to apply it. The hostname follows the app's route, and Django still rejects every other host. See [Read a service's public URL](../landofile/expressions.mdx#read-a-services-public-url).
+
+Lando's proxy handles HTTPS and passes plain HTTP to Django. Without `SECURE_PROXY_SSL_HEADER`, Django sees a form posted from an `https://` page as coming from another site and answers 403, including on the admin login.
 
 ```sh
 lando django migrate --noinput
@@ -199,7 +202,7 @@ On PostgreSQL, Django creates and destroys `test_<database>` for each run so you
 
 Existing Django checkouts whose settings package is not named `config` work without editing `.lando.yml`, and `pytest-django` honors its configured test settings module. Port `8000` is editable on `web`; keep your server bind in sync.
 
-Routes use `{{ app.name }}.{{ proxy.defaultDomain }}` on HTTP and HTTPS. They reach Django only after you start its server.
+Routes use `{{ app.name }}.{{ proxy.defaultDomain }}` on HTTPS. HTTP requests redirect to HTTPS; set `scheme: both` on the route to serve plain HTTP too. They reach Django only after you start its server.
 
 ## Init, start, and tear down
 
@@ -303,6 +306,28 @@ expect(JSON.parse(config.stdout).result.landofile.services.web.environment.DJANG
       <Verify command={`lando django shell -c 'from django.contrib.auth.models import User; print("DEV_USER_COUNT=" + str(User.objects.filter(username="dev_user").count()))'`} expect={{ stdout: { regex: "DEV_USER_COUNT=1" } }} />
       <Run command={`lando exec web -- sh -c 'printf "from .settings import *\\nLANDO_TEST_MARKER = \\"from-test-settings\\"\\n" > /app/mysite/test_settings.py && printf "[pytest]\\nDJANGO_SETTINGS_MODULE = mysite.test_settings\\n" > /app/pytest.ini && printf "from django.conf import settings\\n\\ndef test_uses_test_settings():\\n    assert getattr(settings, \\"LANDO_TEST_MARKER\\", None) == \\"from-test-settings\\"\\n" > /app/test_settings_check.py'`} />
       <Verify command="lando exec web -- pytest -q" expect={{ stdout: { regex: "1 passed" } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
+    </Step>
+  </Scenario>
+  <Scenario id="https-forms" layer="e2e" timeout={600000} render={false} reason="Regression for #4034: the documented settings let Django accept a form posted from the public HTTPS URL">
+    <Step name="serve">
+      <UseFixture name="https-forms" />
+      <Run command="lando init . --recipe django --name=django-https-forms --answer=database=sqlite --yes" />
+      <Run command={`lando app:config:set services.web.environment.DJANGO_ALLOWED_HOSTS "{{ service.hostname }}"`} />
+      <Run command="lando pip install 'Django>=5,<6'" />
+      <Run command="lando exec web -- django-admin startproject config ." />
+      <Run command="lando exec web -- sh -c 'cat settings_https.py >> config/settings.py'" />
+      <Run command="lando django migrate --noinput" />
+      <Run command="lando exec web -- sh -c 'DJANGO_SUPERUSER_PASSWORD=dev-password python manage.py createsuperuser --noinput --username dev --email dev@example.com'" />
+      <Run command="lando start --format=json" />
+      <Run command="lando exec web -- sh -c 'nohup python manage.py runserver --noreload 0.0.0.0:8000 >/tmp/django.log 2>&1 &'" />
+    </Step>
+    <Step name="sign-in">
+      <Run command="lando info --service web --format=json" capture={{ name: "siteUrl", json: "services.0.url" }} />
+      <Verify command="lando exec web -- python admin_login.py {{capture:siteUrl}}" />
     </Step>
     <Step name="cleanup">
       <Cleanup />
