@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { makeLandoPaths } from "@lando/paths";
 import { GlobalAppError, ServiceStartError, appliedStateVersionError } from "@lando/sdk/errors";
 import {
@@ -687,6 +687,38 @@ test("bundled Mailpit and Traefik sources can take the verified warm path", asyn
     await f.ensure(["mailpit", "traefik"]);
     expect(f.calls).toMatchObject({ generation: 1, planning: 1, build: 1, apply: 1 });
     expect(f.calls.list).toBeGreaterThan(firstLists);
+  });
+});
+
+test("new recorded router ports invalidate a warm Traefik record", async () => {
+  const recorded = join(
+    makeLandoPaths().globalAppRoot,
+    "proxy-traefik",
+    "dynamic",
+    ".lando-port-acquisition.json",
+  );
+  await withFixture(async (f) => {
+    const modules = bundledPluginModules().filter((plugin) => plugin.name === "@lando/proxy-traefik");
+    f.setCatalog(modules.map((plugin) => plugin.manifest));
+    await writeFile(f.paths.userLandofile, "# User overrides for the global Lando app.\n");
+    f.setCapabilities({ ...TestRuntimeProvider.capabilities, sharedCrossAppNetwork: true });
+    await f.ensure(["traefik"]);
+    await mkdir(dirname(recorded), { recursive: true });
+    try {
+      await writeFile(
+        recorded,
+        JSON.stringify({
+          mode: "needs-helper",
+          httpPort: 8080,
+          httpsPort: 8443,
+          fingerprint: { bindAddress: "127.0.0.1", http: [8080], https: [8443] },
+        }),
+      );
+      await f.ensure(["traefik"]);
+    } finally {
+      await rm(recorded, { force: true });
+    }
+    expect(f.calls).toMatchObject({ generation: 2, planning: 2, build: 2, apply: 2 });
   });
 });
 

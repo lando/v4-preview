@@ -328,7 +328,7 @@ describe("router container app-network rejoin", () => {
     { action: "replaced" as const, service: "traefik", rejoins: true },
     { action: "unreported" as const, service: "traefik", rejoins: true },
     { action: "kept" as const, service: "traefik", rejoins: false },
-    { action: "started" as const, service: "traefik", rejoins: false },
+    { action: "started" as const, service: "traefik", rejoins: true },
     { action: "created" as const, service: "mailpit", rejoins: false },
   ])(
     "ensureGlobalServicesRunning rejoins=$rejoins when $service is $action",
@@ -408,7 +408,7 @@ describe("router container app-network rejoin", () => {
     { action: "replaced" as const, target: traefik, rejoins: true },
     { action: "unreported" as const, target: traefik, rejoins: true },
     { action: "kept" as const, target: traefik, rejoins: false },
-    { action: "started" as const, target: traefik, rejoins: false },
+    { action: "started" as const, target: traefik, rejoins: true },
     { action: "created" as const, target: mailpit, rejoins: false },
   ])(
     "applyGlobalServiceGroups rejoins=$rejoins when $target is $action",

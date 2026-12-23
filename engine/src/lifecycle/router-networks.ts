@@ -61,8 +61,9 @@ const publishReconcileOutcome = (
 const actionNeedsAppNetworkRejoin = (action: ServiceContainerChange["action"] | undefined): boolean => {
   switch (action) {
     case "kept":
-    case "started":
       return false;
+    // An app may have been destroyed, or an earlier rejoin missed, while this container was stopped.
+    case "started":
     case "created":
     case "replaced":
     case undefined:
@@ -71,8 +72,8 @@ const actionNeedsAppNetworkRejoin = (action: ServiceContainerChange["action"] | 
 };
 
 /**
- * Rejoin applied apps' networks when a global apply created or replaced a service backing the
- * selected router. Runs right after apply succeeds, before readiness or route publication, using
+ * Rejoin applied apps' networks when a global apply created, replaced or started a service backing
+ * the selected router. Runs right after apply succeeds, before readiness or route publication, using
  * the provider and recorded global plan already in hand. Warnings are published outside the leaf
  * membership lock and never fail the command.
  */
