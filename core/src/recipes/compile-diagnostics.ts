@@ -1,7 +1,7 @@
 import { sourceCoordinates } from "@lando/landofile/source-coordinates";
 import { RecipeManifestValidationError } from "@lando/sdk/errors";
 import type { RecipeSourceCompileError } from "@lando/sdk/recipes";
-import type { ValidationIssuePath, ValidationIssueSource } from "@lando/sdk/schema";
+import type { ValidationIssue, ValidationIssuePath, ValidationIssueSource } from "@lando/sdk/schema";
 import type { ResolvedAuthoredSource, ResolvedRecipeSource } from "./resolved-source-types.ts";
 
 /** The composed declaration a compiler coordinate (`options.<name>`, `configLayers[n]`, ...) names. */
@@ -35,35 +35,87 @@ export const recipeSource = (
   }
 };
 
-/** Map each compiler issue to its declaring recipe, ordering issues by that recipe's place in the chain. */
-export const compileDiagnostic = (resolution: ResolvedRecipeSource, error: RecipeSourceCompileError) => {
-  const mapped = error.issues.map((issue) => {
-    const entry = declaredEntry(resolution, issue.path);
-    if (entry !== undefined) {
-      const path = [...entry.prefix, ...issue.path.slice(2)];
-      const { authoredYaml } = entry.declaration;
-      return {
-        order: resolution.sources.indexOf(entry.declaration),
-        issue: {
-          ...issue,
-          path,
-          source: recipeSource(entry.declaration, path),
-          ...(authoredYaml === undefined ? {} : sourceCoordinates(authoredYaml, path)),
-        },
-      };
+/** One composition of the chain, from its oldest recipe down to `resolution.source`, that did not compile. */
+export interface CompositionFailure {
+  readonly resolution: ResolvedRecipeSource;
+  readonly error: RecipeSourceCompileError;
+  /** Failed asset reads by the file's position in the composition. */
+  readonly unreadable: ReadonlyMap<number, ValidationIssue>;
+}
+
+interface Finding {
+  /** Place in the chain of the recipe that declares the failure, or whose addition causes it. */
+  readonly order: number;
+  readonly issue: ValidationIssue;
+  /** The composed configuration failed as a whole, not one declared element. */
+  readonly composed: boolean;
+}
+
+const located = (
+  declaration: ResolvedAuthoredSource,
+  issue: ValidationIssue,
+  path: ValidationIssuePath,
+): ValidationIssue => ({
+  ...issue,
+  path,
+  source: recipeSource(declaration, path),
+  ...(declaration.authoredYaml === undefined ? {} : sourceCoordinates(declaration.authoredYaml, path)),
+});
+
+const finding = (resolution: ResolvedRecipeSource, issue: ValidationIssue): Finding => {
+  const entry = declaredEntry(resolution, issue.path);
+  if (entry !== undefined)
+    return {
+      order: resolution.sources.indexOf(entry.declaration),
+      issue: located(entry.declaration, issue, [...entry.prefix, ...issue.path.slice(2)]),
+      composed: false,
+    };
+  const order = resolution.sources.length - 1;
+  const path = issue.path[0] === "configLayers" ? ["variants"] : issue.path;
+  const [only, ...others] = resolution.sources;
+  if (only !== undefined && others.length === 0)
+    return { order, issue: located(only, issue, path), composed: true };
+  // The variant budget counts the whole chain, so it has no single declaring recipe.
+  const message =
+    issue.reason === "variant-budget" ? `Across all recipe variants, ${issue.message}` : issue.message;
+  return { order, issue: { ...issue, path, message }, composed: true };
+};
+
+/**
+ * Report every independent failure of a chain once, ancestors first. `failures` runs from the oldest
+ * composition to the requested one. Each composition repeats its ancestors' elements and builds on
+ * their configuration, so neither a repeated failure nor a composed check an ancestor failed is news.
+ */
+export const chainDiagnostic = (
+  requested: ResolvedRecipeSource,
+  failures: readonly CompositionFailure[],
+): RecipeManifestValidationError => {
+  const kept = new Map<string, Finding>();
+  for (const { resolution, error, unreadable } of failures) {
+    for (const compiled of error.issues) {
+      const [section, index, field] = compiled.path;
+      // The compiler reports a file it was given no digest for; the failed read is why.
+      const unread = section === "files" && field === "dest" ? unreadable.get(Number(index)) : undefined;
+      const found = finding(resolution, unread ?? compiled);
+      const { path, reason, message } = found.issue;
+      const key = JSON.stringify(found.composed ? [path, reason] : [found.order, path, reason, message]);
+      if (!kept.has(key)) kept.set(key, found);
     }
-    // The variant budget counts the whole chain, so it has no single declaring recipe.
-    if (issue.reason === "variant-budget" && issue.path.length === 1 && issue.path[0] === "configLayers")
-      return {
-        order: -1,
-        issue: { ...issue, path: ["variants"], message: `Across all recipe variants, ${issue.message}` },
-      };
-    return { order: -1, issue };
-  });
+  }
+  const issues = [...kept.values()].sort((left, right) => left.order - right.order).map(({ issue }) => issue);
+  const [first, ...rest] = issues;
+  const remediation = failures[0]?.error.remediation;
   return new RecipeManifestValidationError({
-    source: resolution.source.id,
-    message: error.message,
-    remediation: error.remediation,
-    issues: mapped.sort((left, right) => left.order - right.order).map(({ issue }) => issue),
+    source: requested.source.id,
+    message:
+      first !== undefined && rest.length === 0
+        ? first.message
+        : `Recipe source is invalid (${issues.length} issues).`,
+    ...(remediation === undefined ? {} : { remediation }),
+    issues,
   });
 };
+
+/** Map one composition's compiler issues to their declaring recipes, ancestors first. */
+export const compileDiagnostic = (resolution: ResolvedRecipeSource, error: RecipeSourceCompileError) =>
+  chainDiagnostic(resolution, [{ resolution, error, unreadable: new Map() }]);
