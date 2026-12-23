@@ -4500,7 +4500,7 @@ ${service}`,
           });
         }
 
-        // The project mounts a config whose file an include names. A template can't point it at another host file.
+        // An include names the file of a config the project mounts. A template can't point it at another host file.
         const redirected = join(context.testDir, "redirected");
         yield* Effect.promise(async () => {
           await mkdir(redirected);
@@ -4518,7 +4518,7 @@ ${service}`,
         const redirect = yield* runJson(1, ["create", template, "--add"], redirected);
         expect(redirect.error).toMatchObject({
           _tag: "TemplatePolicyError",
-          hostExposures: ["bind-mount: services.<redacted>.configs.0"],
+          hostExposures: ["bind-mount: configs.<redacted>.file"],
         });
       }),
   },

@@ -1,6 +1,10 @@
 import { join } from "node:path";
 import { installedPluginCommands } from "@lando/engine/plugins/contribution-graph";
-import { bindStaysInProject, exposedValues } from "@lando/engine/project-approval/exposure-facts";
+import {
+  bindStaysInProject,
+  exposedValues,
+  sourceStaysInProject,
+} from "@lando/engine/project-approval/exposure-facts";
 import { type HostCodeGrant, projectHostCodeGrants } from "@lando/engine/project-approval/host-code";
 import { bunShellScriptPaths } from "@lando/landofile/bun-sh-discovery";
 import { type ProjectHostItem, inventoryProjectHostAccess } from "@lando/landofile/project-host-inventory";
@@ -37,6 +41,13 @@ const itemLocation = ({ path }: ProjectHostItem) => {
 const isHostCode = ({ kind }: ProjectHostItem) =>
   kind.endsWith("-command") || kind === "tooling-var" || kind === "unavailable-authority";
 
+const exposureRefused = (hostExposures: readonly string[]) =>
+  new TemplatePolicyError({
+    message: "The Lando part requires project approval for its host exposure.",
+    remediation: "Review the listed declarations before applying the fragment.",
+    hostExposures: [...new Set(hostExposures)],
+  });
+
 /** Refuse host access, except a mount from inside the project, which containers already see. */
 const refuseHostAccess = Effect.fnUntraced(function* (
   root: string,
@@ -52,11 +63,7 @@ const refuseHostAccess = Effect.fnUntraced(function* (
   const code = refused.find(isHostCode);
   if (code !== undefined)
     return yield* refuseAuthority(`The Lando part may execute host code at ${itemLocation(code)}.`);
-  return yield* new TemplatePolicyError({
-    message: "The Lando part requires project approval for its host exposure.",
-    remediation: "Review the listed declarations before applying the fragment.",
-    hostExposures: [...new Set(refused.map((item) => `${item.kind}: ${itemLocation(item)}`))],
-  });
+  return yield* exposureRefused(refused.map((item) => `${item.kind}: ${itemLocation(item)}`));
 });
 
 const hostItems = (document: AuthoredDocument) =>
@@ -88,7 +95,7 @@ export const checkAuthoredAuthority = Effect.fnUntraced(function* (
     );
 });
 
-/** Whether a variant applies can differ from run to run, so no check could tell what one changes. */
+/** Whether a variant applies can differ from run to run, so a fragment can't declare one. */
 export const checkFragmentAuthority = Effect.fnUntraced(function* (
   root: string,
   fragment: Record<string, unknown>,
@@ -100,6 +107,14 @@ export const checkFragmentAuthority = Effect.fnUntraced(function* (
       "Choose what to write with template expressions, and leave out variants.",
     );
   yield* checkAuthoredAuthority(root, fragment, file);
+  // The project may mount a config of this name from a place no offline check can see.
+  for (const config of Object.values(isPlainRecord(fragment.configs) ? fragment.configs : {}))
+    if (
+      isPlainRecord(config) &&
+      config.file !== undefined &&
+      !(yield* sourceStaysInProject(root, config.file))
+    )
+      return yield* exposureRefused(["bind-mount: configs.<redacted>.file"]);
 });
 
 export const checkRecipeAuthority = Effect.fnUntraced(function* (

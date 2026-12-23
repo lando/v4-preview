@@ -127,18 +127,20 @@ const authoredBindSource = (document: unknown, { path, related }: ProjectHostIte
 };
 
 /**
- * Whether a bind the inventory reported mounts something inside the project, following links that exist
- * now. A source that only a run can resolve does not count as inside.
+ * Whether an authored bind source is inside the project, following links that exist now. A source that
+ * only a run can resolve does not count as inside.
  */
-export const bindStaysInProject = (root: string, document: unknown, item: ProjectHostItem) =>
-  Effect.tryPromise(async () => {
-    const source = authoredBindSource(document, item);
-    return (
-      source !== undefined &&
+export const sourceStaysInProject = (root: string, source: unknown) =>
+  Effect.tryPromise(
+    async () =>
+      typeof source === "string" &&
       !containsExpressionOpener(source) &&
-      isPathWithin(await physicalBind(root), await physicalBind(bindSource(source, root)))
-    );
-  }).pipe(Effect.orElseSucceed(() => false));
+      isPathWithin(await physicalBind(root), await physicalBind(bindSource(source, root))),
+  ).pipe(Effect.orElseSucceed(() => false));
+
+/** Whether a bind the inventory reported mounts something inside the project. */
+export const bindStaysInProject = (root: string, document: unknown, item: ProjectHostItem) =>
+  sourceStaysInProject(root, authoredBindSource(document, item));
 
 export const effectiveComposeSecurity = (plan: AppPlanBase, file: string): readonly Exposure[] => {
   const compose = Object.fromEntries(
