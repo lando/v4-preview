@@ -31,7 +31,7 @@ describe("service-lando catalog x app-feature contract suite", () => {
       requires: { globalServices: ["mailpit"] },
       apply: (ctx) =>
         Effect.sync(() => {
-          ctx.forEachSelected((service) => {
+          ctx.forEachMutable((service) => {
             service.addEnv("MAIL_HOST", "mailpit.global.internal");
             service.addEnv("MAIL_PORT", "1025");
           });

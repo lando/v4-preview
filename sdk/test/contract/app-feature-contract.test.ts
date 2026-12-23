@@ -144,7 +144,7 @@ describe("runAppFeatureContract", () => {
       priority: 100,
       selectors: { types: ["php"] },
       declareEndpoints: (ctx) => {
-        expect("forEachSelected" in ctx).toBe(false);
+        expect("forEachMutable" in ctx).toBe(false);
         return Effect.succeed({ php: [{ kind: "internal", protocol: "http", port: 8080 }] });
       },
       apply: () => Effect.void,
@@ -187,7 +187,7 @@ describe("runAppFeatureContract", () => {
       id: "unexpected-contribution",
       priority: 100,
       selectors: { types: ["php"] },
-      apply: (ctx) => Effect.sync(() => ctx.forEachSelected((service) => service.addEnv("X", "1"))),
+      apply: (ctx) => Effect.sync(() => ctx.forEachMutable((service) => service.addEnv("X", "1"))),
     };
     await expectAppFeatureFailure(
       { feature, services, outcome: "active-no-op" },
@@ -231,7 +231,7 @@ describe("runAppFeatureContract", () => {
       selectors: { types: ["php"] },
       apply: (ctx) =>
         Effect.sync(() => {
-          if (++calls === 2) ctx.forEachSelected((service) => service.addEnv("X", "1"));
+          if (++calls === 2) ctx.forEachMutable((service) => service.addEnv("X", "1"));
         }),
     };
     await expectAppFeatureFailure(
@@ -250,7 +250,7 @@ describe("runAppFeatureContract", () => {
       apply: (ctx) =>
         Effect.sync(() => {
           calls += 1;
-          ctx.forEachSelected((service) => service.addEnv("X", String(calls)));
+          ctx.forEachMutable((service) => service.addEnv("X", String(calls)));
         }),
     };
     // When / Then
@@ -282,7 +282,7 @@ describe("runAppFeatureContract", () => {
       requires: { globalServices: ["mailpit"] },
       apply: (ctx) =>
         Effect.sync(() => {
-          ctx.forEachSelected((service) => {
+          ctx.forEachMutable((service) => {
             service.addEnv("MAIL_HOST", "mailpit.global.internal");
             service.addEnv("MAIL_PORT", "1025");
           });
@@ -301,7 +301,7 @@ describe("runAppFeatureContract", () => {
       selectors: { types: ["php"] },
       apply: (ctx) =>
         Effect.sync(() => {
-          ctx.forEachSelected((service) => service.setCommand(["sleep", "infinity"]));
+          ctx.forEachMutable((service) => service.setCommand(["sleep", "infinity"]));
         }),
     };
 
@@ -318,7 +318,7 @@ describe("runAppFeatureContract", () => {
       apply: (ctx) =>
         Effect.sync(() => {
           void (ctx as unknown as { capabilities?: unknown }).capabilities;
-          ctx.forEachSelected((service) => service.addEnv("X", "1"));
+          ctx.forEachMutable((service) => service.addEnv("X", "1"));
         }),
     };
 
@@ -335,7 +335,7 @@ describe("runAppFeatureContract", () => {
       selectors: { types: ["php"] },
       apply: (ctx) =>
         Effect.sync(() => {
-          ctx.forEachSelected((service) => {
+          ctx.forEachMutable((service) => {
             service.addEnv("K", "one");
             service.addEnv("K", "two");
           });
@@ -353,7 +353,7 @@ describe("runAppFeatureContract", () => {
       id: "unmatched",
       priority: 100,
       selectors: { types: ["mysql"] },
-      apply: (ctx) => Effect.sync(() => ctx.forEachSelected((service) => service.addEnv("X", "1"))),
+      apply: (ctx) => Effect.sync(() => ctx.forEachMutable((service) => service.addEnv("X", "1"))),
     };
 
     await expectAppFeatureFailure(
@@ -370,7 +370,7 @@ describe("runAppFeatureContract", () => {
       selectors: { types: ["php"] },
       apply: (ctx) =>
         Effect.sync(() => {
-          ctx.forEachSelected((service) => service.addEnv("SHOULD_NOT_MUTATE", "1"));
+          ctx.forEachMutable((service) => service.addEnv("SHOULD_NOT_MUTATE", "1"));
         }),
     };
 
@@ -494,7 +494,7 @@ describe("runAppFeatureContract shared selection", () => {
       id: "from-config",
       priority: 100,
       selectors: { fromConfig: "{{ vars.pick == env.TARGET ? [env.TARGET] : [] }}" },
-      apply: (ctx) => Effect.sync(() => ctx.forEachSelected((service) => service.addEnv("SELECTED", "1"))),
+      apply: (ctx) => Effect.sync(() => ctx.forEachMutable((service) => service.addEnv("SELECTED", "1"))),
     };
 
     // When
@@ -556,7 +556,7 @@ describe("runAppFeatureContract shared selection", () => {
       apply: (ctx) =>
         Effect.sync(() => {
           observed = ctx.selected[0]?.resolutionMetadata;
-          ctx.forEachSelected((service) => service.setUser("1000"));
+          ctx.forEachMutable((service) => service.setUser("1000"));
         }),
     };
 
@@ -585,7 +585,7 @@ describe("runAppFeatureContract shared mutation ledger", () => {
       selectors: { types: ["php"] },
       apply: (ctx) =>
         Effect.sync(() => {
-          ctx.forEachSelected((service) => {
+          ctx.forEachMutable((service) => {
             service.setCommand(["serve", "one"]);
             service.setCommand(["serve", "two"]);
           });
@@ -609,7 +609,7 @@ describe("runAppFeatureContract shared mutation ledger", () => {
       apply: (ctx) =>
         Effect.sync(() => {
           invocations += 1;
-          ctx.forEachSelected((service) =>
+          ctx.forEachMutable((service) =>
             service.addMount({
               type: "bind",
               source: `/host/${invocations}`,
@@ -653,7 +653,7 @@ describe("runAppFeatureContract shared mutation ledger", () => {
       selectors: { types: ["php"] },
       apply: (ctx) =>
         Effect.sync(() => {
-          ctx.forEachSelected((service) => service.setCommand(argv));
+          ctx.forEachMutable((service) => service.setCommand(argv));
           argv[0] = argv[0] === "serve" ? "sleep" : "serve";
         }),
     };
@@ -673,10 +673,10 @@ describe("runAppFeatureContract shared mutation ledger", () => {
         Effect.sync(() => {
           invocations += 1;
           if (invocations === 1) {
-            ctx.forEachSelected((service) => service.setCommand(["serve"]));
+            ctx.forEachMutable((service) => service.setCommand(["serve"]));
             return;
           }
-          ctx.forEachSelected((service) => {
+          ctx.forEachMutable((service) => {
             service.setCommand(["serve", "one"]);
             service.setCommand(["serve", "two"]);
           });
@@ -706,7 +706,7 @@ describe("runAppFeatureContract shared mutation ledger", () => {
             }),
           );
         }
-        ctx.forEachSelected((service) => service.addEnv("OK", "1"));
+        ctx.forEachMutable((service) => service.addEnv("OK", "1"));
         return Effect.void;
       },
     };
@@ -729,7 +729,8 @@ describe("runAppFeatureContract shared mutation ledger", () => {
 });
 
 describe("runAppFeatureContract mutates declaration", () => {
-  test("passes for a broad-read feature that writes only its declared mutates set", async () => {
+  test("passes for a broad-read feature that writes only its declared mutates set via forEachMutable", async () => {
+    const visited: string[] = [];
     const feature: AppFeatureDefinition = {
       id: "broad-read",
       priority: 100,
@@ -737,13 +738,16 @@ describe("runAppFeatureContract mutates declaration", () => {
       mutates: { types: ["php"] },
       apply: (ctx) =>
         Effect.sync(() => {
-          ctx.forEachSelected((service) => {
-            if (service.service.serviceType === "php") service.addEnv("SEEN", String(ctx.selected.length));
+          expect("forEachSelected" in ctx).toBe(false);
+          ctx.forEachMutable((service) => {
+            visited.push(service.service.serviceName);
+            service.addEnv("SEEN", String(ctx.selected.length));
           });
         }),
     };
 
     await expect(Effect.runPromise(runAppFeatureContract({ feature, services }))).resolves.toBeUndefined();
+    expect(visited).toEqual(["php", "php"]);
   });
 
   test("fails when apply writes a selected service outside its mutates declaration", async () => {
@@ -902,7 +906,7 @@ describe("runAppFeatureContract read-only views (#4025)", () => {
     "primary",
     "featureIds",
     "resolutionMetadata",
-  ] as const)("rejects apply mutation of %s across selected, select, and forEachSelected", async (field) => {
+  ] as const)("rejects apply mutation of %s across selected, select, and forEachMutable", async (field) => {
     const sharedStorage = { store: "composer-cache", target: PortablePath.make("/cache"), readOnly: false };
     const seededServices: AppFeatureContractHarness["services"] = [
       {
@@ -921,7 +925,7 @@ describe("runAppFeatureContract read-only views (#4025)", () => {
     ];
     const seededConfig = { nested: { port: 8080 } };
 
-    for (const accessor of ["selected", "select", "forEachSelected"] as const) {
+    for (const accessor of ["selected", "select", "forEachMutable"] as const) {
       const feature: AppFeatureDefinition = {
         id: `apply-mutates-${field}-${accessor}`,
         priority: 100,
@@ -930,8 +934,8 @@ describe("runAppFeatureContract read-only views (#4025)", () => {
           Effect.sync(() => {
             let service = ctx.selected[0];
             if (accessor === "select") service = ctx.select("php")?.service;
-            if (accessor === "forEachSelected") {
-              ctx.forEachSelected((mutators) => {
+            if (accessor === "forEachMutable") {
+              ctx.forEachMutable((mutators) => {
                 service = mutators.service;
               });
             }
@@ -974,7 +978,7 @@ describe("runAppFeatureContract read-only views (#4025)", () => {
     }
   });
 
-  test("reuses one frozen view per service across selected, select, and forEachSelected", async () => {
+  test("reuses one frozen view per service across selected, select, and forEachMutable", async () => {
     let fromSelected: unknown;
     let fromSelect: unknown;
     let fromForEach: unknown;
@@ -986,7 +990,7 @@ describe("runAppFeatureContract read-only views (#4025)", () => {
         Effect.sync(() => {
           fromSelected = ctx.selected[0];
           fromSelect = ctx.select("php")?.service;
-          ctx.forEachSelected((mutators) => {
+          ctx.forEachMutable((mutators) => {
             fromForEach = mutators.service;
             mutators.addEnv("OK", "1");
           });

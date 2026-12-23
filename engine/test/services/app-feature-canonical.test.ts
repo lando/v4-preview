@@ -35,7 +35,7 @@ const environmentFeature = (
     definition: {
       id,
       priority: index,
-      apply: (ctx) => Effect.sync(() => ctx.forEachSelected((service) => service.addEnv("SHARED", value))),
+      apply: (ctx) => Effect.sync(() => ctx.forEachMutable((service) => service.addEnv("SHARED", value))),
     },
   };
 };
@@ -56,7 +56,7 @@ for (const [first, second, conflict] of [
         priority: index,
         apply: (ctx) =>
           Effect.sync(() =>
-            ctx.forEachSelected((service) => {
+            ctx.forEachMutable((service) => {
               Reflect.apply(service.setCommand, service, [value]);
             }),
           ),

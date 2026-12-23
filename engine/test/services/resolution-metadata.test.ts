@@ -38,7 +38,7 @@ test("direct composition projects resolution facts into declarations, applicatio
       }),
     apply: (ctx) =>
       Effect.sync(() =>
-        ctx.forEachSelected((selected) => {
+        ctx.forEachMutable((selected) => {
           seen.push(selected.service.resolutionMetadata);
         }),
       ),

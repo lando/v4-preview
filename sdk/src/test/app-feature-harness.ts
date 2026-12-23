@@ -236,6 +236,7 @@ export const makeRecordingAppFeatureContext = (input: {
   const selected = input.services
     .filter((view) => selectedSet.has(view.serviceName))
     .map((view) => ({ view, mutators: makeMutators(view) }));
+  const mutable = selected.filter((entry) => writableSet.has(entry.view.serviceName));
 
   const context: AppFeatureContext = Object.freeze<AppFeatureContext>({
     featureId: input.harness.feature.id,
@@ -243,8 +244,8 @@ export const makeRecordingAppFeatureContext = (input: {
     appRoot: input.harness.appRoot ?? "/srv/apps/myapp",
     config: freezeAppFeatureValue(input.harness.config ?? {}),
     selected: Object.freeze(selected.map((entry) => entry.view)),
-    forEachSelected: (mutate) => {
-      for (const entry of selected) mutate(entry.mutators);
+    forEachMutable: (mutate) => {
+      for (const entry of mutable) mutate(entry.mutators);
     },
     select: (name) => selected.find((entry) => entry.view.serviceName === name)?.mutators,
     addClonedService: (request) => {

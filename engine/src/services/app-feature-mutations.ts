@@ -171,14 +171,15 @@ export const makeAppFeatureContext = (input: {
     return { name, view, mutators };
   });
   const selectedByName = new Map(selected.map((entry) => [entry.name, entry.mutators]));
+  const mutable = selected.filter((entry) => writableSet.has(entry.name));
   const context: AppFeatureContext = Object.freeze<AppFeatureContext>({
     featureId: input.feature.definition.id,
     appName: input.composition.appName,
     appRoot: input.composition.appRoot,
     config: input.config,
     selected: Object.freeze(selected.map((entry) => entry.view)),
-    forEachSelected: (mutate) => {
-      for (const entry of selected) mutate(entry.mutators);
+    forEachMutable: (mutate) => {
+      for (const entry of mutable) mutate(entry.mutators);
     },
     select: (name) => selectedByName.get(name),
     addClonedService: (request) => {

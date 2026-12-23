@@ -67,7 +67,7 @@ describe("composeAppFeatures activation gating", () => {
       id: "app.init",
       priority: 100,
       selectors: { names: ["web"] },
-      apply: (ctx) => Effect.sync(() => ctx.forEachSelected((s) => s.setInit(!init))),
+      apply: (ctx) => Effect.sync(() => ctx.forEachMutable((s) => s.setInit(!init))),
     };
     // When
     await run(inputFor([service], [feature(initFeature)]));
@@ -82,7 +82,7 @@ describe("composeAppFeatures activation gating", () => {
       id: "app.init",
       priority: 100,
       selectors: { names: ["web"] },
-      apply: (ctx) => Effect.sync(() => ctx.forEachSelected((s) => s.setInit(init))),
+      apply: (ctx) => Effect.sync(() => ctx.forEachMutable((s) => s.setInit(init))),
     };
     // When
     await run(inputFor([service], [feature(initFeature)]));
@@ -98,7 +98,7 @@ describe("composeAppFeatures activation gating", () => {
         id: `app.init.${init}`,
         priority: 100,
         selectors: { names: ["web"] },
-        apply: (ctx) => Effect.sync(() => ctx.forEachSelected((s) => s.setInit(init))),
+        apply: (ctx) => Effect.sync(() => ctx.forEachMutable((s) => s.setInit(init))),
       }),
     );
     // When
@@ -129,7 +129,7 @@ describe("composeAppFeatures activation gating", () => {
       selectors: { types: ["php"] },
       apply: (ctx) =>
         Effect.sync(() => {
-          ctx.forEachSelected((service) => service.addEnv("MAIL_HOST", "mailpit.global.internal"));
+          ctx.forEachMutable((service) => service.addEnv("MAIL_HOST", "mailpit.global.internal"));
         }),
     };
 
@@ -152,7 +152,7 @@ describe("composeAppFeatures activation gating", () => {
       apply: (ctx) =>
         Effect.sync(() => {
           calls.push("applied");
-          ctx.forEachSelected((service) => service.addEnv("X", "1"));
+          ctx.forEachMutable((service) => service.addEnv("X", "1"));
         }),
     };
 
@@ -175,7 +175,7 @@ describe("composeAppFeatures activation gating", () => {
       selectors: { names: ["php", "php2"] },
       apply: (ctx) =>
         Effect.sync(() => {
-          ctx.forEachSelected((service) => service.addEnv("BOTH", "1"));
+          ctx.forEachMutable((service) => service.addEnv("BOTH", "1"));
         }),
     };
 
@@ -193,7 +193,7 @@ describe("composeAppFeatures selectors", () => {
     const all: AppFeatureDefinition = {
       id: "all",
       priority: 100,
-      apply: (ctx) => Effect.sync(() => ctx.forEachSelected((s) => s.addEnv("ALL", "1"))),
+      apply: (ctx) => Effect.sync(() => ctx.forEachMutable((s) => s.addEnv("ALL", "1"))),
     };
 
     const result = await run(inputFor(services, [feature(all)]));
@@ -212,7 +212,7 @@ describe("composeAppFeatures selectors", () => {
       id: "union",
       priority: 100,
       selectors: { types: ["php"], framework: ["drupal"], names: ["php"] },
-      apply: (ctx) => Effect.sync(() => ctx.forEachSelected((s) => s.addEnv("U", "1"))),
+      apply: (ctx) => Effect.sync(() => ctx.forEachMutable((s) => s.addEnv("U", "1"))),
     };
 
     const result = await run(inputFor(services, [feature(f)]));
@@ -229,7 +229,7 @@ describe("composeAppFeatures selectors", () => {
       id: "by-feature",
       priority: 100,
       selectors: { hasFeature: ["lando.app-mount"] },
-      apply: (ctx) => Effect.sync(() => ctx.forEachSelected((s) => s.addEnv("HF", "1"))),
+      apply: (ctx) => Effect.sync(() => ctx.forEachMutable((s) => s.addEnv("HF", "1"))),
     };
 
     const result = await run(inputFor(services, [feature(f)]));
@@ -243,7 +243,7 @@ describe("composeAppFeatures selectors", () => {
       id: "empty",
       priority: 100,
       selectors: { types: ["php"] },
-      apply: (ctx) => Effect.sync(() => ctx.forEachSelected((s) => s.addEnv("E", "1"))),
+      apply: (ctx) => Effect.sync(() => ctx.forEachMutable((s) => s.addEnv("E", "1"))),
     };
 
     const exit = await runExit(inputFor(services, [feature(f)]));
@@ -267,7 +267,7 @@ describe("composeAppFeatures selectors", () => {
       id: "from-config",
       priority: 100,
       selectors: { fromConfig: "{{ services.smtp.config.targets }}" },
-      apply: (ctx) => Effect.sync(() => ctx.forEachSelected((s) => s.addEnv("FC", "1"))),
+      apply: (ctx) => Effect.sync(() => ctx.forEachMutable((s) => s.addEnv("FC", "1"))),
     };
     const resolveFromConfig: ComposeAppFeaturesInput["resolveFromConfig"] = () => Effect.succeed(["php"]);
 
@@ -292,7 +292,7 @@ describe("composeAppFeatures selectors", () => {
           fromConfig:
             '{{ app.name == "myapp" && env.LANDO_TEST_SELECTOR_TARGET == "php" ? vars.targets : [] }}',
         },
-        apply: (ctx) => Effect.sync(() => ctx.forEachSelected((s) => s.addEnv("FC_CONTEXT", "1"))),
+        apply: (ctx) => Effect.sync(() => ctx.forEachMutable((s) => s.addEnv("FC_CONTEXT", "1"))),
       };
 
       const result = await run(inputFor(services, [feature(f, { targets: ["php"] })]));
@@ -316,7 +316,7 @@ describe("composeAppFeatures idempotency and conflicts", () => {
       selectors: { types: ["php"] },
       apply: (ctx) =>
         Effect.sync(() => {
-          ctx.forEachSelected((s) => {
+          ctx.forEachMutable((s) => {
             s.addEnv("K", "v");
             s.addEnv("K", "v");
           });
@@ -335,13 +335,13 @@ describe("composeAppFeatures idempotency and conflicts", () => {
       id: "a",
       priority: 100,
       selectors: { types: ["php"] },
-      apply: (ctx) => Effect.sync(() => ctx.forEachSelected((s) => s.addEnv("K", "one"))),
+      apply: (ctx) => Effect.sync(() => ctx.forEachMutable((s) => s.addEnv("K", "one"))),
     };
     const b: AppFeatureDefinition = {
       id: "b",
       priority: 200,
       selectors: { types: ["php"] },
-      apply: (ctx) => Effect.sync(() => ctx.forEachSelected((s) => s.addEnv("K", "two"))),
+      apply: (ctx) => Effect.sync(() => ctx.forEachMutable((s) => s.addEnv("K", "two"))),
     };
 
     const exit = await runExit(inputFor(services, [feature(a), feature(b)]));
@@ -358,7 +358,7 @@ describe("composeAppFeatures idempotency and conflicts", () => {
       id: "overwrite",
       priority: 100,
       selectors: { types: ["php"] },
-      apply: (ctx) => Effect.sync(() => ctx.forEachSelected((s) => s.addEnv("K", "feature"))),
+      apply: (ctx) => Effect.sync(() => ctx.forEachMutable((s) => s.addEnv("K", "feature"))),
     };
 
     const exit = await runExit(inputFor(services, [feature(f)]));
@@ -373,13 +373,13 @@ describe("composeAppFeatures idempotency and conflicts", () => {
       id: "a",
       priority: 100,
       selectors: { types: ["php"] },
-      apply: (ctx) => Effect.sync(() => ctx.forEachSelected((s) => s.setCommand(["one"]))),
+      apply: (ctx) => Effect.sync(() => ctx.forEachMutable((s) => s.setCommand(["one"]))),
     };
     const b: AppFeatureDefinition = {
       id: "b",
       priority: 200,
       selectors: { types: ["php"] },
-      apply: (ctx) => Effect.sync(() => ctx.forEachSelected((s) => s.setCommand(["two"]))),
+      apply: (ctx) => Effect.sync(() => ctx.forEachMutable((s) => s.setCommand(["two"]))),
     };
 
     const exit = await runExit(inputFor(services, [feature(a), feature(b)]));
@@ -407,13 +407,13 @@ describe("composeAppFeatures idempotency and conflicts", () => {
       id: "a",
       priority: 100,
       selectors: { types: ["php"] },
-      apply: (ctx) => Effect.sync(() => ctx.forEachSelected((s) => s.setAppMount(appMount("/a")))),
+      apply: (ctx) => Effect.sync(() => ctx.forEachMutable((s) => s.setAppMount(appMount("/a")))),
     };
     const b: AppFeatureDefinition = {
       id: "b",
       priority: 200,
       selectors: { types: ["php"] },
-      apply: (ctx) => Effect.sync(() => ctx.forEachSelected((s) => s.setAppMount(appMount("/b")))),
+      apply: (ctx) => Effect.sync(() => ctx.forEachMutable((s) => s.setAppMount(appMount("/b")))),
     };
 
     const exit = await runExit(inputFor(services, [feature(a), feature(b)]));
@@ -430,13 +430,13 @@ describe("composeAppFeatures idempotency and conflicts", () => {
       id: "a",
       priority: 100,
       selectors: { types: ["php"] },
-      apply: (ctx) => Effect.sync(() => ctx.forEachSelected((s) => s.setCommand(["serve"]))),
+      apply: (ctx) => Effect.sync(() => ctx.forEachMutable((s) => s.setCommand(["serve"]))),
     };
     const b: AppFeatureDefinition = {
       id: "b",
       priority: 200,
       selectors: { types: ["php"] },
-      apply: (ctx) => Effect.sync(() => ctx.forEachSelected((s) => s.setCommand(["serve"]))),
+      apply: (ctx) => Effect.sync(() => ctx.forEachMutable((s) => s.setCommand(["serve"]))),
     };
 
     const exit = await runExit(inputFor(services, [feature(a), feature(b)]));
@@ -451,7 +451,7 @@ describe("composeAppFeatures idempotency and conflicts", () => {
       id: "overwrite",
       priority: 100,
       selectors: { types: ["php"] },
-      apply: (ctx) => Effect.sync(() => ctx.forEachSelected((s) => s.setCommand(["feature"]))),
+      apply: (ctx) => Effect.sync(() => ctx.forEachMutable((s) => s.setCommand(["feature"]))),
     };
 
     const exit = await runExit(inputFor(services, [feature(f)]));
@@ -502,14 +502,14 @@ describe("composeAppFeatures cycle detection", () => {
       priority: 100,
       activatedBy: { services: { type: "alpha" } },
       selectors: { types: ["beta"] },
-      apply: (ctx) => Effect.sync(() => ctx.forEachSelected((s) => s.addEnv("A", "1"))),
+      apply: (ctx) => Effect.sync(() => ctx.forEachMutable((s) => s.addEnv("A", "1"))),
     };
     const b: AppFeatureDefinition = {
       id: "feat-b",
       priority: 200,
       activatedBy: { services: { type: "beta" } },
       selectors: { types: ["alpha"] },
-      apply: (ctx) => Effect.sync(() => ctx.forEachSelected((s) => s.addEnv("B", "1"))),
+      apply: (ctx) => Effect.sync(() => ctx.forEachMutable((s) => s.addEnv("B", "1"))),
     };
 
     const exit = await runExit(inputFor(services, [feature(a), feature(b)]));
@@ -532,7 +532,7 @@ describe("composeAppFeatures cycle detection", () => {
       priority: 100,
       activatedBy: { services: { type: "php" } },
       selectors: { types: ["php"] },
-      apply: (ctx) => Effect.sync(() => ctx.forEachSelected((s) => s.addEnv("S", "1"))),
+      apply: (ctx) => Effect.sync(() => ctx.forEachMutable((s) => s.addEnv("S", "1"))),
     };
 
     const exit = await runExit(inputFor(services, [feature(f)]));
@@ -556,7 +556,7 @@ describe("composeAppFeatures cycle detection", () => {
         Effect.sync(() => {
           // Reads every selected view; writes only its own type.
           expect(ctx.selected.map((view) => view.serviceName)).toEqual(["alpha", "beta"]);
-          ctx.forEachSelected((service) => {
+          ctx.forEachMutable((service) => {
             if (service.service.serviceType === own) service.addEnv("WIRED", id);
           });
         }),
@@ -649,9 +649,11 @@ describe("composeAppFeatures mutates declaration", () => {
       mutates: { types: ["alpha"] },
       apply: (ctx) =>
         Effect.sync(() => {
-          ctx.forEachSelected((service) => {
+          const beta = ctx.select("beta")?.service;
+          if (beta !== undefined) seen.push(beta.serviceType);
+          ctx.forEachMutable((service) => {
             seen.push(service.service.serviceType);
-            if (service.service.serviceType === "alpha") service.addEnv("OK", "1");
+            service.addEnv("OK", "1");
           });
         }),
     };
@@ -659,7 +661,7 @@ describe("composeAppFeatures mutates declaration", () => {
     const exit = await runExit(inputFor(services, [feature(f)]));
 
     expect(Exit.isSuccess(exit)).toBe(true);
-    expect(seen).toEqual(["alpha", "beta"]);
+    expect(seen).toEqual(["beta", "alpha"]);
     expect(services[0]?.environment.OK).toBe("1");
   });
 
@@ -717,7 +719,7 @@ describe("composeAppFeatures mutates declaration", () => {
     const f: AppFeatureDefinition = {
       id: "all",
       priority: 100,
-      apply: (ctx) => Effect.sync(() => ctx.forEachSelected((s) => s.addEnv("ALL", "1"))),
+      apply: (ctx) => Effect.sync(() => ctx.forEachMutable((s) => s.addEnv("ALL", "1"))),
     };
 
     const result = await run(inputFor(services, [feature(f)]));
@@ -817,7 +819,7 @@ describe("composeAppFeatures mutates declaration", () => {
       priority: 100,
       apply: (ctx) =>
         Effect.sync(() => {
-          ctx.forEachSelected((service) => {
+          ctx.forEachMutable((service) => {
             service.setCommand(["one"]);
             try {
               service.setCommand(["two"]);
@@ -846,14 +848,14 @@ describe("composeAppFeatures requires aggregation", () => {
       priority: 100,
       selectors: { types: ["php"] },
       requires: { globalServices: ["mailpit"], providerCapabilities: ["sharedCrossAppNetwork"] },
-      apply: (ctx) => Effect.sync(() => ctx.forEachSelected((s) => s.addEnv("MAIL", "1"))),
+      apply: (ctx) => Effect.sync(() => ctx.forEachMutable((s) => s.addEnv("MAIL", "1"))),
     };
     const tracing: AppFeatureDefinition = {
       id: "tracing",
       priority: 200,
       selectors: { types: ["php"] },
       requires: { globalServices: ["mailpit", "otel"] },
-      apply: (ctx) => Effect.sync(() => ctx.forEachSelected((s) => s.addEnv("OTEL", "1"))),
+      apply: (ctx) => Effect.sync(() => ctx.forEachMutable((s) => s.addEnv("OTEL", "1"))),
     };
 
     const result = await run(inputFor(services, [feature(mailpit), feature(tracing)]));
@@ -870,7 +872,7 @@ describe("composeAppFeatures requires aggregation", () => {
       activatedBy: { services: { type: "php" } },
       selectors: { types: ["php"] },
       requires: { globalServices: ["mailpit"] },
-      apply: (ctx) => Effect.sync(() => ctx.forEachSelected((s) => s.addEnv("X", "1"))),
+      apply: (ctx) => Effect.sync(() => ctx.forEachMutable((s) => s.addEnv("X", "1"))),
     };
 
     const result = await run(inputFor(services, [feature(phpOnly)]));
@@ -890,7 +892,7 @@ describe("composeAppFeatures ordering and schema decode", () => {
       apply: (ctx: AppFeatureContext) =>
         Effect.sync(() => {
           order.push(id);
-          ctx.forEachSelected((s) => s.addEnv(id, "1"));
+          ctx.forEachMutable((s) => s.addEnv(id, "1"));
         }),
     });
 
@@ -901,7 +903,7 @@ describe("composeAppFeatures ordering and schema decode", () => {
 });
 
 describe("composeAppFeatures read-only views (#4025)", () => {
-  test("stray writes through selected, select, forEachSelected, and config throw and leave drafts untouched", async () => {
+  test("stray writes through selected, select, forEachMutable, and config throw and leave drafts untouched", async () => {
     const sharedStorage = { store: "composer-cache", target: "/cache", readOnly: false };
     const callerConfig = { nested: { port: 8080 } };
     const web = draft({
@@ -936,7 +938,7 @@ describe("composeAppFeatures read-only views (#4025)", () => {
         Object.assign(creds, { user: "pwned" });
       },
       (ctx: AppFeatureContext) => {
-        ctx.forEachSelected((mutators) => {
+        ctx.forEachMutable((mutators) => {
           (mutators.service.featureIds as string[]).push("injected");
         });
       },
@@ -981,7 +983,7 @@ describe("composeAppFeatures read-only views (#4025)", () => {
     }
   });
 
-  test("reuses one copied, deep-frozen view per service across selected, select, forEachSelected, and features", async () => {
+  test("reuses one copied, deep-frozen view per service across selected, select, forEachMutable, and features", async () => {
     const web = draft({ serviceName: "web", serviceType: "php" });
     const seenByFirst: unknown[] = [];
     const seenBySecond: unknown[] = [];
@@ -992,7 +994,7 @@ describe("composeAppFeatures read-only views (#4025)", () => {
       apply: (ctx) =>
         Effect.sync(() => {
           seenByFirst.push(ctx.selected[0], ctx.select("web")?.service);
-          ctx.forEachSelected((mutators) => seenByFirst.push(mutators.service));
+          ctx.forEachMutable((mutators) => seenByFirst.push(mutators.service));
         }),
     };
     const second: AppFeatureDefinition = {
@@ -1036,5 +1038,68 @@ describe("composeAppFeatures read-only views (#4025)", () => {
     await run(inputFor([web], [feature(featureWithDuration, { timeout: 45_000, nested: { retries: 3 } })]));
 
     expect(web.environment.TIMEOUT_MS).toBe("45000");
+  });
+});
+
+describe("composeAppFeatures forEachMutable (#4024)", () => {
+  test("iterates only services matching mutates in service order, and omits forEachMutable", async () => {
+    const db = draft({ serviceName: "db", serviceType: "postgres" });
+    const webA = draft({ serviceName: "web-a", serviceType: "nginx" });
+    const cache = draft({ serviceName: "cache", serviceType: "redis" });
+    const webB = draft({ serviceName: "web-b", serviceType: "nginx" });
+    const visited: string[] = [];
+    let hasForEachSelected = true;
+    const wire: AppFeatureDefinition = {
+      id: "wire.nginx",
+      priority: 100,
+      activatedBy: { services: { type: "nginx" } },
+      mutates: { types: ["nginx"] },
+      apply: (ctx) =>
+        Effect.sync(() => {
+          hasForEachSelected = "forEachSelected" in ctx;
+          ctx.forEachMutable((service) => {
+            visited.push(service.service.serviceName);
+            service.addEnv("WIRED", String(ctx.selected.length));
+          });
+        }),
+    };
+
+    await run(inputFor([db, webA, cache, webB], [feature(wire)]));
+
+    expect(hasForEachSelected).toBe(false);
+    expect(visited).toEqual(["web-a", "web-b"]);
+    expect(webA.environment.WIRED).toBe("4");
+    expect(webB.environment.WIRED).toBe("4");
+    expect(db.environment.WIRED).toBeUndefined();
+    expect(cache.environment.WIRED).toBeUndefined();
+  });
+
+  test("iterates the whole selection in service order when mutates is absent, and none when mutates is empty", async () => {
+    const a = draft({ serviceName: "a", serviceType: "php" });
+    const b = draft({ serviceName: "b", serviceType: "node" });
+    const allVisited: string[] = [];
+    const noneVisited: string[] = [];
+    const writeAll: AppFeatureDefinition = {
+      id: "write-all",
+      priority: 100,
+      apply: (ctx) =>
+        Effect.sync(() => {
+          ctx.forEachMutable((service) => allVisited.push(service.service.serviceName));
+        }),
+    };
+    const readOnly: AppFeatureDefinition = {
+      id: "read-only",
+      priority: 200,
+      mutates: {},
+      apply: (ctx) =>
+        Effect.sync(() => {
+          ctx.forEachMutable((service) => noneVisited.push(service.service.serviceName));
+        }),
+    };
+
+    await run(inputFor([a, b], [feature(writeAll), feature(readOnly)]));
+
+    expect(allVisited).toEqual(["a", "b"]);
+    expect(noneVisited).toEqual([]);
   });
 });

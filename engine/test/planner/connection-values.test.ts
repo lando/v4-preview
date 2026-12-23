@@ -82,7 +82,7 @@ test("carries typed connection through service and app feature views and finaliz
             priority: 1,
             apply: (ctx) =>
               Effect.sync(() =>
-                ctx.forEachSelected((selected) => {
+                ctx.forEachMutable((selected) => {
                   const value = selected.service.connection?.creds.password;
                   if (value === undefined) throw new Error("missing app view connection");
                   selected.addEnv("CLIENT", value);
