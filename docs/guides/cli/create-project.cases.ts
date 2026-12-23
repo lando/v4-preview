@@ -1,5 +1,16 @@
 import { expect } from "bun:test";
-import { chmod, mkdir, readFile, readdir, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
+import {
+  chmod,
+  cp,
+  mkdir,
+  readFile,
+  readdir,
+  realpath,
+  rm,
+  stat,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { join, resolve } from "node:path";
 import type { ScenarioCliProcess, ScenarioContext } from "@lando/core/testing";
 import { layer as eventLayer } from "@lando/engine/services/event-service";
@@ -999,8 +1010,8 @@ version: 1.0.0
       }),
   },
   {
-    id: "validate-runs-checks-preview-does-not",
-    reason: "templates:validate evaluates declared checks while create --dry-run stops before them.",
+    id: "previews-run-checks",
+    reason: "A failed check stops templates:validate and create --dry-run, as it stops the real run.",
     tags: ["cli", "template"],
     layer: "scenario",
     timeout: 60_000,
@@ -1016,14 +1027,18 @@ checks:
 `;
         const { root, invoke } = yield* prepareStarter(context, manifest, {});
         yield* Effect.promise(() => writeFile(join(root, "starter", "files", "README.md.tmpl"), "Static\n"));
-        const { error } = yield* invoke(1, "templates:validate", "missing", "--yes");
-        expect(error).toMatchObject({
-          _tag: "TemplateRequirementError",
-          message: "Choose valid answers.",
-        });
-        const { result } = yield* invoke(0, "create", "missing", "--dry-run", "--yes");
-        expect(result.files).toContainEqual(expect.objectContaining({ path: "README.md" }));
-        yield* expectMissing(join(root, "missing"));
+        for (const [command, ...flags] of [
+          ["templates:validate"],
+          ["create", "--dry-run"],
+          ["create"],
+        ] as const) {
+          const { error } = yield* invoke(1, command, "missing", "--yes", ...flags);
+          expect(error).toMatchObject({
+            _tag: "TemplateRequirementError",
+            message: "Choose valid answers.",
+          });
+          yield* expectMissing(join(root, "missing"));
+        }
       }),
   },
   {
@@ -3697,7 +3712,7 @@ lando:
         const text = yield* run(0, "templates");
         expect(text).toMatch(/^redis\s+Redis\s+add to a project$/mu);
         expect(text).toMatch(/^hugo\s+Hugo site\s+new project$/mu);
-        expect(text).toMatch(/^drupal-module\s+Drupal module\s+either$/mu);
+        expect(text).toMatch(/^drupal-module\s+Drupal module\s+new project or add to one$/mu);
         expect(text).toMatch(new RegExp(`^index:hugo\\s+${reviewedHugoTitle}\\s+-$`, "mu"));
 
         const refused = JSON.parse(yield* run(1, "create", "redis", "--format=json")).error;
@@ -3890,6 +3905,30 @@ services:
           await writeFile(join(listed, ".lando", "early.yml"), "services:\n  assets:\n    type: node:22\n");
           await writeFile(join(typescript, ".lando.ts"), 'export default { name: "typed", runtime: 4 };\n');
         });
+        const stack = join(context.testDir, "stack");
+        yield* Effect.promise(async () => {
+          await cp(template, join(stack, "queue"), { recursive: true });
+          await writeFile(
+            join(stack, "template.yml"),
+            `id: stack
+title: Stack
+description: Adds the queue template under its own name
+version: 1.0.0
+target: existing
+merges:
+  - path: settings.json
+    format: json
+    set:
+      '{{ instance == "stack" ? "" : "named" }}': true
+steps:
+  - id: files
+    files: {}
+  - id: jobs
+    template: ./queue
+    instance: jobs
+`,
+          );
+        });
         const services = (project: string, name: string) =>
           Effect.promise(async () =>
             Bun.YAML.parse(await readFile(join(project, ".lando", `${name}.yml`), "utf8")),
@@ -3916,6 +3955,15 @@ services:
           message: "The name is taken.",
           remediation: "Pass --name to pick another.",
         });
+
+        // A repeat reads the project without what the template added, also when another template applies it.
+        expect((yield* runJson(0, ["create", template, "--add"], listed)).result.files).toEqual([]);
+        const stacked = yield* runJson(0, ["create", stack, "--add"], listed);
+        expect(stacked.result.files.map(({ path }: { path: string }) => path)).toEqual([
+          ".lando/jobs.yml",
+          ".lando.yml",
+        ]);
+        expect((yield* runJson(0, ["create", stack, "--add"], listed)).result.files).toEqual([]);
 
         // Lando can't list a TypeScript project's services, so any name is accepted and none is guessed.
         yield* runJson(0, ["create", template, "--add"], typescript);

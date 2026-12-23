@@ -382,6 +382,8 @@ export const planFiles = Effect.fn("Template.planFiles")(function* (
       }
       const marker = `${template.source.id}:${scopes.instance}`;
       const rendered = yield* renderMerge(merge, path, scopes, { location, marker });
+      // Every key rendered to nothing, so there is nothing to add and no file to create.
+      if (rendered.format !== "text" && Object.keys(rendered.set).length === 0) continue;
       const { content, added } = yield* mergeContent(
         rendered,
         text,

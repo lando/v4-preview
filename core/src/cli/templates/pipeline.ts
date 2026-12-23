@@ -54,7 +54,7 @@ import { observeTemplateAcquire, observeTemplatePublication } from "./lifecycle"
 import { planFiles } from "./plan";
 import { templatePlanDigest } from "./plan-digest";
 import { planPluginFiles, publishPluginFiles } from "./plugin";
-import { templateProjectContext } from "./project";
+import { type TemplateProjectView, templateProjectContext } from "./project";
 import {
   type TemplateCommandId,
   describeTemplateQuestions,
@@ -83,7 +83,6 @@ type DescribedQuestions = Effect.Success<ReturnType<typeof describeTemplateQuest
 
 interface Acquired {
   readonly [acquiredBrand]: true;
-  readonly operation: TemplateOperation;
   readonly commandId: TemplateCommandId;
   readonly caller: TemplateCaller;
   readonly cwd: string;
@@ -219,7 +218,6 @@ export const acquire = Effect.fnUntraced(function* (
   const questions = yield* describeTemplateQuestions(template);
   return {
     [acquiredBrand]: true as const,
-    operation: located.operation,
     commandId: located.commandId,
     caller: located.caller,
     cwd,
@@ -337,7 +335,7 @@ const addToFolder = Effect.fnUntraced(function* (
 });
 
 export const plan = Effect.fn("Template.plan")(function* (acquired: Acquired, input: TemplatePlanInput) {
-  const { operation, commandId, caller, cwd, sessionCwd, template } = acquired;
+  const { commandId, caller, cwd, sessionCwd, template } = acquired;
   const mode = input.mode;
   const { source } = template;
   const { id, title, description, version, target, values } = source;
@@ -393,8 +391,10 @@ export const plan = Effect.fn("Template.plan")(function* (acquired: Acquired, in
 
   // Restricted sources see the destination as spelled, without host or project context.
   const projectScopes = ({ root, identity }: DestinationTarget) =>
-    capabilities.scopes === "full" ? templateProjectContext(root, identity) : Effect.succeed({ project: {} });
-  let project: Effect.Success<ReturnType<typeof projectScopes>>;
+    capabilities.scopes === "full"
+      ? templateProjectContext(root, identity)
+      : Effect.succeed<TemplateProjectView>(() => ({ project: {} }));
+  let project: TemplateProjectView;
   let addProject: AddProjectContext | undefined;
   let projectTarget: DestinationTarget;
   let destinationTarget: DestinationTarget;
@@ -406,7 +406,7 @@ export const plan = Effect.fn("Template.plan")(function* (acquired: Acquired, in
     const suggested =
       source.addTo === undefined || input.destination !== undefined
         ? undefined
-        : yield* addToFolder(source.addTo, input.name ?? id, projectTarget.root, project);
+        : yield* addToFolder(source.addTo, input.name ?? id, projectTarget.root, project());
     const canAsk =
       input.interaction.mode !== "non-interactive" &&
       !input.interaction.yes &&
@@ -462,7 +462,7 @@ export const plan = Effect.fn("Template.plan")(function* (acquired: Acquired, in
       instance,
       destination: { path: scopePath, name: basename(scopePath) },
       host: { os: process.platform, arch: process.arch },
-      ...project,
+      ...project(instance),
     },
     {
       explicit: input.answers,
@@ -473,6 +473,7 @@ export const plan = Effect.fn("Template.plan")(function* (acquired: Acquired, in
     {
       ...(outputPrefix === undefined ? {} : { rootOutputPrefix: outputPrefix }),
       skipRecipeQuestions: (addProject?.layers.length ?? 0) > 0,
+      project,
     },
   );
   const verifyOutput = recovering ? checkOutputPath : undefined;
@@ -509,10 +510,7 @@ export const plan = Effect.fn("Template.plan")(function* (acquired: Acquired, in
     }
   };
   const outputs = publication.kind === "plugin-authoring-kit" ? publication.plan.outputs : ordinary.outputs;
-  const missing = yield* missingTemplatePlugins(
-    [root, ...children.values()],
-    operation === "validate" || !dryRun,
-  );
+  const missing = yield* missingTemplatePlugins([root, ...children.values()]);
   if (publication.kind === "export-checkpoint") {
     const approved = new Set([...publication.files, ...publication.directories]);
     if (

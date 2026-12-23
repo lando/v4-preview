@@ -11,8 +11,14 @@ import { Effect, Result } from "effect";
 import type { ExistingFileReader } from "./existing-file";
 import type { Output } from "./files";
 
-const EMPTY_FRAGMENT_BYTES = new TextEncoder().encode("{}\n");
-const EMPTY_FRAGMENT_DIGEST = landofileSourceDigest(EMPTY_FRAGMENT_BYTES);
+const EMPTY_FRAGMENT_DIGEST = landofileSourceDigest(new Uint8Array());
+
+/** Stands in for an included fragment that composition should treat as adding nothing. */
+export const emptyFragment = (filePath: string) => ({
+  content: "",
+  digest: EMPTY_FRAGMENT_DIGEST,
+  filePath,
+});
 
 /** Inspect only the planned project files. This never reads or evaluates an authored root on disk. */
 export const inspectLandoCandidate = Effect.fn("Template.inspectLandoCandidate")(function* (
@@ -129,7 +135,7 @@ export const composeAddLandoBefore = Effect.fn("Template.composeAddLandoBefore")
         const existing = yield* existingFiles(rel);
         if (existing === undefined) {
           if (ignoredMissingPaths?.has(rel)) {
-            return { content: "{}\n", digest: EMPTY_FRAGMENT_DIGEST, filePath };
+            return emptyFragment(filePath);
           }
           return yield* invalidManifest(`Missing included Landofile ${rel}.`);
         }

@@ -77,7 +77,7 @@ export const cases: readonly GuideCase[] = [
   },
   {
     id: "two-instances",
-    reason: "PHP mail keeps going to the first inbox after a second one is added",
+    reason: "PHP mail keeps going to the first inbox after a second one is added, and repeats change nothing",
     tags: ["template", "mailpit"],
     layer: "scenario",
     run: (context) =>
@@ -88,6 +88,8 @@ export const cases: readonly GuideCase[] = [
         const { services } = (yield* run(0, "app:config")).landofile;
         expect(services.mailpit).toEqual({ type: "mailpit" });
         expect(services.audit).toEqual({ type: "mailpit", mailFrom: false });
+        for (const name of [[], ["--name", "audit"]])
+          expect((yield* run(0, "create", "mailpit", "--add", ...name)).files).toEqual([]);
         yield* run(0, "app:cache:refresh");
       }),
   },

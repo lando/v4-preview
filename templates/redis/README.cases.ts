@@ -1,5 +1,5 @@
 import { expect } from "bun:test";
-import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { ScenarioContext } from "@lando/core/testing";
 import { Effect } from "effect";
@@ -60,6 +60,37 @@ services:
         });
         expect(landofile.services.assets).toEqual({ type: "node:22" });
         expect(landofile.tooling["redis-cli"]).toMatchObject({ service: "redis", cmds: ["redis-cli"] });
+      }),
+  },
+  {
+    id: "repeat",
+    reason: "Repeating either of two Redis services changes nothing, and a deleted one comes back connected",
+    tags: ["template", "redis"],
+    layer: "scenario",
+    run: (context) =>
+      Effect.gen(function* () {
+        const { root, run } = yield* appWith(
+          context,
+          ".lando.yml",
+          "name: shop\nruntime: 4\nservices:\n  web:\n    type: node:22\n",
+        );
+        const named = [[], ["--name", "sessions"]];
+        for (const name of named) yield* run(0, "create", "redis", "--add", ...name);
+        const { landofile } = yield* run(0, "app:config");
+        for (const name of named)
+          expect(yield* run(0, "create", "redis", "--add", ...name)).toMatchObject({
+            files: [],
+            unchanged: expect.arrayContaining([".lando.yml"]),
+          });
+
+        yield* Effect.promise(() => rm(join(root, ".lando", "redis.yml")));
+        const restored = yield* run(0, "create", "redis", "--add");
+        expect(restored.files.map(({ path }: { path: string }) => path)).toEqual([".lando/redis.yml"]);
+        expect((yield* run(0, "app:config")).landofile).toEqual(landofile);
+        expect(yield* run(1, "create", "redis", "--add", "--name", "web", "--dry-run")).toMatchObject({
+          _tag: "TemplateRequirementError",
+          remediation: expect.stringContaining("--name"),
+        });
       }),
   },
   {

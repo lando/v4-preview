@@ -39,6 +39,7 @@ import { stringArrayFlag, stringFlag } from "../spec/input-coercion";
 import { TEMPLATE_CAPABILITIES } from "./capabilities";
 import { type LoadedTemplate, bundledTemplate } from "./files";
 import { portableTemplateInstancePattern } from "./instance-name";
+import type { TemplateProjectView } from "./project";
 
 const reserved = new Set([
   ...Object.keys(builtInMeta("apps:create").flags ?? {}),
@@ -527,7 +528,11 @@ export const resolveTemplatePrompts = Effect.fnUntraced(function* (
   template: LoadedTemplate,
   base: Omit<TemplateScopes, "answers" | "values">,
   input: TemplatePromptInput,
-  options?: { readonly rootOutputPrefix?: string; readonly skipRecipeQuestions?: boolean },
+  options?: {
+    readonly rootOutputPrefix?: string;
+    readonly skipRecipeQuestions?: boolean;
+    readonly project?: TemplateProjectView;
+  },
 ) {
   const skipRecipe = options?.skipRecipeQuestions === true;
   const skipped = skippedRecipeQuestions(template, skipRecipe);
@@ -548,6 +553,7 @@ export const resolveTemplatePrompts = Effect.fnUntraced(function* (
     ...(options?.rootOutputPrefix === undefined ? {} : { outputPrefix: options.rootOutputPrefix }),
   };
   const pending: ResolvedTemplateApplication[] = [root];
+  const instances = [base.instance];
   for (const parent of pending) {
     if (parent.template.kind !== "local") continue;
     for (const [id, child] of parent.template.children) {
@@ -614,6 +620,7 @@ export const resolveTemplatePrompts = Effect.fnUntraced(function* (
           : suggested);
       if (typeof instance !== "string")
         return yield* invalidManifest(`Step ${address}: expected a template instance name.`);
+      instances.push(instance);
       const childSkipped = skippedRecipeQuestions(child.template, skipRecipe);
       const local = yield* resolvePrompts(
         {
@@ -623,6 +630,7 @@ export const resolveTemplatePrompts = Effect.fnUntraced(function* (
         },
         {
           ...base,
+          ...options?.project?.(...instances),
           instance,
           destination,
           template: { id: source.id, version: source.version },

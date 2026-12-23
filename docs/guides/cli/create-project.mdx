@@ -469,6 +469,8 @@ checks:
 
 `landofileReadable()` is false when the project uses a `.lando.ts` file, a `template:` directive or a Git include, because Lando doesn't run or download configuration to add a template. Test it first: reading `project.landofile` from such a project stops the run.
 
+`project.landofile` leaves out the fragment this template added earlier under the same `--name`. The check above therefore passes when someone repeats the command, and still catches a service that came from anywhere else.
+
 When `choicesFrom` produces `null`, a `select` question takes any text instead of offering a list.
 
 In a fragment or a merge's `set`, a key that renders to an empty string drops its whole entry. With the question above, `'{{ answers.service }}':` under `services` adds nothing when the answer is empty.
@@ -616,22 +618,18 @@ Save this as `licensed-starter/files/README.md.tmpl`:
 License: {{ answers.license }}
 ```
 
-Preview the files, then validate with the same answers. The preview succeeds, but validation asks you to choose a license. Neither command creates the project. Add `--license=MIT` to create it.
+Preview a public project without choosing a license. Lando stops with your message, as it would without `--dry-run`, and writes nothing. Add `--license=MIT` to create the project.
 
   <Scenario id="local-checks" render>
     <Step name="preview">
       <UseFixture name="checked-template" />
       <Run runtime="library" displayCode="lando create ./licensed-starter public-site --visibility=public --yes --dry-run" code={`{
-const preview = yield* context.runCli("lando create ./licensed-starter public-site --visibility=public --yes --dry-run");
-expect(preview.exitCode, preview.stderr).toBe(0);
-expect(preview.stdout).toContain("README.md");
-}`}/>
-    </Step>
-    <Step name="validate">
-      <Run runtime="library" displayCode="lando templates:validate ./licensed-starter public-site --visibility=public --yes" code={`{
-const validation = yield* context.runCli("lando templates:validate ./licensed-starter public-site --visibility=public --yes");
-expect(validation.exitCode, validation.stdout).toBe(1);
-expect(validation.stderr).toContain("Choose a license for a public project.");
+const answers = "./licensed-starter public-site --visibility=public --yes";
+for (const command of ["lando create " + answers + " --dry-run", "lando templates:validate " + answers]) {
+  const preview = yield* context.runCli(command);
+  expect(preview.exitCode, preview.stdout).toBe(1);
+  expect(preview.stderr).toContain("Choose a license for a public project.");
+}
 const { lstat } = yield* Effect.promise(() => import("node:fs/promises"));
 yield* Effect.promise(async () => {
   await expect(lstat(join(context.testDir, "checked-template", "public-site"))).rejects.toMatchObject({ code: "ENOENT" });

@@ -16,7 +16,7 @@ import { Effect, Result, Schema } from "effect";
 import type { OutputAdmission } from "./already-applied";
 import type { ExistingFileReader } from "./existing-file";
 import { type Output, conflict } from "./files";
-import { portableTemplateInstancePattern } from "./instance-name";
+import { portableTemplateInstancePattern, templateFragmentPath } from "./instance-name";
 import { type PlannedFragmentInfo, checkAuthoredAuthority, refuseAuthority } from "./lando-authority";
 import { decodeCandidate } from "./lando-candidate";
 import { type ResolvedTemplateRecipe, prepareTemplateRecipe } from "./lando-recipe";
@@ -221,7 +221,7 @@ export const planLandoPart = Effect.fn("Template.planLando")(function* (input: {
     return { outputs, messages, fragment: undefined };
   }
 
-  const fragmentPath = `.lando/${instance}.yml`;
+  const fragmentPath = templateFragmentPath(instance);
   if (planned.has(fragmentPath) || outputs.has(fragmentPath)) return yield* failConflict(fragmentPath, true);
   const occupiedDigest = yield* admitOutput(fragmentPath);
 
