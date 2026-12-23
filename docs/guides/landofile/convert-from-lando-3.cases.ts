@@ -61,6 +61,15 @@ const convertDatabasePort =
       });
     });
 
+const legacyServiceOverlay =
+  "services:\n  appserver:\n    overrides:\n      environment:\n        A: local\n";
+const legacyOverlays = [
+  legacyServiceOverlay,
+  "services:\n  appserver: {xdebug: true, overrides: {environment: {A: b}}}\n",
+  "config: {xdebug: true}\n",
+  "config:\n  xdebug: true\n",
+] as const;
+
 const diagnoseLegacyLayer =
   (style: "init" | "converted"): GuideCase["run"] =>
   (context) =>
@@ -72,18 +81,41 @@ const diagnoseLegacyLayer =
         style === "init" ? "lando init . --recipe drupal --name=mixed --yes" : `${preview} --write`,
       );
       expect(created.exitCode, created.stdout + created.stderr).toBe(0);
-      const local = join(context.testDir, ".lando.local.yml");
-      yield* Effect.promise(() =>
-        Bun.write(local, "services:\n  appserver:\n    overrides:\n      environment:\n        A: local\n"),
-      );
-      const config = yield* context.runCli("lando app:config --format=json");
-      expect(config.exitCode, config.stdout).toBe(1);
-      expect(JSON.parse(config.stdout).error).toMatchObject({
-        _tag: "LandofileDialectMixError",
-        canonicalFile: canonical,
-        conflictingLayer: local,
-        remediation: "Run `lando app:config:translate --from lando3 --file .lando.local.yml --write`.",
-      });
+      const conflictingLayer = join(context.testDir, ".lando.local.yml");
+      const tag = "LandofileDialectMixError";
+      const message = `Lando 3 layer .lando.local.yml conflicts with v4 canonical Landofile ${canonical}.`;
+      const remediation = "Run `lando app:config:translate --from lando3 --file .lando.local.yml --write`.";
+      for (const content of style === "init" ? legacyOverlays : [legacyServiceOverlay]) {
+        yield* Effect.promise(() => Bun.write(conflictingLayer, content));
+        for (const command of ["start", "app:config", "app:config:lint"]) {
+          const text = yield* context.runCli(`lando ${command} --renderer=plain`);
+          const output = text.stdout + text.stderr;
+          expect(text.exitCode, output).toBe(1);
+          if (command !== "app:config:lint") expect(output).toContain(tag);
+          expect(output).toContain(message);
+          expect(output).toContain(remediation);
+          const json = yield* context.runCli(`lando ${command} --format=json`);
+          expect(json.exitCode, json.stdout + json.stderr).toBe(1);
+          const payload = JSON.parse(json.stdout.trim().split("\n").at(-1) ?? "");
+          const envelope = payload._tag === "result" ? payload.envelope : payload;
+          if (command === "app:config:lint") {
+            expect(envelope).toMatchObject({
+              ok: true,
+              result: {
+                valid: false,
+                violations: [
+                  { reason: tag, message, suggestion: remediation, source: { file: conflictingLayer } },
+                ],
+              },
+            });
+          } else {
+            expect(envelope).toMatchObject({
+              ok: false,
+              error: { _tag: tag, canonicalFile: canonical, conflictingLayer, message, remediation },
+            });
+          }
+        }
+      }
     });
 
 export const cases: readonly GuideCase[] = [
