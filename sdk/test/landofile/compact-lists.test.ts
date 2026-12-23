@@ -10,7 +10,8 @@ const readLandofile = (content: string) =>
 test.each([
   { items: ["database"], spelling: "[database]" },
   { items: [":drupal-local", "drush"], spelling: '[":drupal-local", drush]' },
-  { items: [true, null, -0, "1e3"], spelling: '[true, null, -0, "1e3"]' },
+  { items: [true, -0, "1e3"], spelling: '[true, -0, "1e3"]' },
+  { items: [true, null, -0], spelling: "\n    - true\n    - null\n    - -0" },
   {
     items: ["a,b", "a[b]", "{a}", "a#b", "{{env.X}}"],
     spelling: '["a,b", "a[b]", "{a}", "a#b", "{{env.X}}"]',

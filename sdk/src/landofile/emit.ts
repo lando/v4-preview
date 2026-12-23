@@ -34,7 +34,7 @@ export interface EmitLandofileOptions {
    * `order` are read, in declaration order.
    */
   readonly sortKeys?: boolean;
-  /** Write short, untagged scalar lists on one line. Defaults to block lists. */
+  /** Write short, untagged lists of strings, numbers, and booleans on one line. Defaults to block lists. */
   readonly compactLists?: boolean;
   /**
    * Prepend exactly one fixed, named comment block, emitted but never parsed as
@@ -96,8 +96,8 @@ const childPath = (path: string, key: string): string => (path === "" ? key : `$
 const compactListLine = (items: readonly unknown[], prefix: string, path: string): string | undefined => {
   let line = `${prefix} [`;
   for (const [index, item] of items.entries()) {
-    if (item !== null && typeof item !== "number" && typeof item !== "boolean" && typeof item !== "string")
-      return undefined;
+    // Config set can create a field beneath a null block item, but not beneath a null flow item.
+    if (typeof item !== "number" && typeof item !== "boolean" && typeof item !== "string") return undefined;
     if (typeof item === "string" && /\p{White_Space}/u.test(item)) return undefined;
     line += `${index === 0 ? "" : ", "}${emitScalar(item, `${path}[${index}]`, "flow")}`;
     if (line.length >= COMPACT_LIST_WIDTH) return undefined;
