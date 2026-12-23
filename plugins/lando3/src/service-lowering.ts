@@ -26,7 +26,7 @@ import type { LegacyPrefixView } from "./effective-views.ts";
 import { withoutUnsetSections } from "./empty-sections.ts";
 import { moveToFrontend } from "./frontend-move.ts";
 import { equal } from "./layer-delta-values.ts";
-import { mergeValue, mergedToPlain, occurrencesAt } from "./legacy-merge.ts";
+import { mergedToPlain, occurrencesAt } from "./legacy-merge.ts";
 import { lowerApi4Service } from "./lower-api4.ts";
 import { lowerCatalogAppMountMasks } from "./lower-catalog-app-mount-masks.ts";
 import { lowerCatalogService } from "./lower-catalog-service.ts";
@@ -171,34 +171,29 @@ const lowerService = (service: Record<string, unknown>, ctx: ServiceLoweringCont
 export const lowerServiceViews = (
   folded: ReadonlyArray<LegacyPrefixView>,
   serviceFacts: Lando3TranslatorPorts["serviceFacts"],
-  /** What the recipe, the established files, and the files lowered so far define at each layer. */
-  factsWith: (
-    lowered: readonly LoweredServicePrefix[],
-  ) => ReadonlyMap<LandofileLayer, RecipePrefixFacts> = () => new Map(),
+  /** What the recipe and the established files define at each layer. */
+  facts: ReadonlyMap<LandofileLayer, RecipePrefixFacts> = new Map(),
 ): LoweredServices => {
   const prefixes: LoweredServicePrefix[] = [];
   const diagnostics: ConfigTranslateDiagnostic[] = [];
   const expectations = new Map<string, ConfigTranslateExpectation>();
-  // A later file can add the task an event brackets, so the last view that holds the event decides.
-  const unbracketed: {
-    readonly view: LegacyPrefixView;
-    readonly diagnostics: ConfigTranslateDiagnostic[];
-  }[] = [];
+  // A later file can add the task an event brackets, so the last view decides.
+  let unbracketed: ConfigTranslateDiagnostic[] = [];
   // Lando 3 put the recipe under every file, so a file below the one that names it can change it too.
-  const recipeAt = ({ targetLayer }: LegacyPrefixView, facts: ReturnType<typeof factsWith>) =>
+  const recipeAt = ({ targetLayer }: LegacyPrefixView) =>
     [...facts]
       .sort(([left], [right]) => landofileLayerRank(left) - landofileLayerRank(right))
       .find(
         ([layer, { hasRecipe }]) => hasRecipe && landofileLayerRank(layer) >= landofileLayerRank(targetLayer),
       )?.[1] ?? facts.get(targetLayer);
-  const initial = factsWith([]);
-  let everything: LegacyPrefixView["merged"];
+  // A companion exists when the options at any layer add it, so it has a name even where they do not.
   const elsewhere = new Map(
     folded
       .flatMap((view) => {
-        everything = mergeValue(everything, view.merged);
-        const doc = mapping(mergedToPlain(everything));
-        return [...nginxCompanions(doc, recipeAt(view, initial), () => {}).companions];
+        const doc = mapping(mergedToPlain(view.merged));
+        return [recipeAt(view), ...[...facts.values()].filter(({ hasRecipe }) => hasRecipe)].flatMap(
+          (recipe) => [...nginxCompanions(doc, recipe, () => {}).companions],
+        );
       })
       .toReversed(),
   );
@@ -220,9 +215,8 @@ export const lowerServiceViews = (
     );
     const sections = new ClaimCursor(Object.fromEntries(entries), { ...provenance, keyPath: [] });
     const reporting = claimReporter(sections, report);
-    const facts = prefixes.length === 0 ? initial : factsWith(prefixes);
     const inherited = facts.get(view.targetLayer);
-    const recipe = recipeAt(view, facts);
+    const recipe = recipeAt(view);
     const { companions, missing } = nginxCompanions(doc, recipe, report, {
       elsewhere,
       canSetOptions: inherited?.hasRecipe === true || recipe?.hasEstablishedRecipe !== true,
@@ -241,8 +235,7 @@ export const lowerServiceViews = (
     const routing = renameRoutes(lowerProxy(doc.proxy, reporting).fragment, renames);
     const authored = hasPlainObjectPrototype(doc.services) ? doc.services : {};
     const primaryClaims = legacyPrimaryClaims(authored);
-    const outside: ConfigTranslateDiagnostic[] = [];
-    unbracketed.push({ view, diagnostics: outside });
+    unbracketed = [];
     const loweredEvents = lowerEvents(
       doc.events,
       {
@@ -254,7 +247,7 @@ export const lowerServiceViews = (
         below: inherited?.establishedEvents ?? {},
       },
       reporting,
-      makeReport(provenance, outside),
+      makeReport(provenance, unbracketed),
     );
     const events = renameEvents(loweredEvents, renames);
     reportCompanions(doc, events, renames, (kind, path, ...text) => {
@@ -473,12 +466,7 @@ export const lowerServiceViews = (
   }
   return {
     prefixes,
-    diagnostics: dedupeDiagnostics([
-      ...diagnostics,
-      ...unbracketed.flatMap(({ view, diagnostics }, index) =>
-        unbracketed[index + 1]?.view.sourceIds[0] === view.sourceIds[0] ? [] : diagnostics,
-      ),
-    ]),
+    diagnostics: dedupeDiagnostics([...diagnostics, ...unbracketed]),
     expectations: [...expectations.values()],
   };
 };

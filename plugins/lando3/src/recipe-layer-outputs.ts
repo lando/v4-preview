@@ -63,7 +63,6 @@ const planEstablishedLayers = (
   },
 ): readonly PlannedLayer[] => {
   const { lowered, established, authored } = input;
-  // Lowered prefixes restart above every established file, so each builds on the last one below it.
   let base: V4Wire = {};
   let recipe: V4Wire = {};
   let own: V4Wire = {};
@@ -204,11 +203,19 @@ const reviewSettings = (
   isAbout: (occurrence: LegacyOccurrence) => boolean = () => true,
 ): readonly ConfigTranslateDiagnostic[] =>
   paths.flatMap((path) => {
-    const occurrence = closestOccurrence(path, file);
-    if (occurrence === undefined || !isAbout(occurrence)) return [];
-    const { sourceId, keyPath } = occurrence;
+    const closest = closestOccurrence(path, file);
+    if (closest === undefined || !isAbout(closest)) return [];
     const text = describe(formatValidationIssuePath(path));
-    return [{ kind: "needs-review" as const, sourceId, keyPath, ...spanOf(occurrence), ...text }];
+    // Lando 3 joined lists, so each file that added to one has settings at stake.
+    const isList = valueAtPath(file.view?.merged, closest.keyPath.map(String))?.kind === "sequence";
+    const places = isList ? occurrencesAt(file.view?.merged, closest.keyPath) : [closest];
+    return places.map((occurrence) => ({
+      kind: "needs-review" as const,
+      sourceId: occurrence.sourceId,
+      keyPath: occurrence.keyPath,
+      ...spanOf(occurrence),
+      ...text,
+    }));
   });
 
 /** Settings of a converted file that a file already converted decides instead, or that it may not mean to. */

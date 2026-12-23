@@ -1338,15 +1338,18 @@ test("a full conversion that meets a Lando 4 recipe file names the files left to
   const dist = { ".lando.dist.yml": lando4, ".lando.recipe.yml": legacy };
   const header = `# yaml-language-server: $schema=${LANDOFILE_EDITOR_SCHEMA_URL}\n`;
   const blocked = ".lando.recipe.yml converts into .lando.dist.yml, which is already a Lando 4 Landofile.";
-  const move = (file: string) =>
-    `Move the settings from .lando.recipe.yml to ${file}, which loads after it, and delete .lando.recipe.yml. Then run: ${command} ${file}`;
+  const move = (file: string, leaveOut = "") =>
+    `Move the settings from .lando.recipe.yml to ${file}, which loads after it, and delete .lando.recipe.yml.${leaveOut} Then run: ${command} ${file}`;
   for (const [files, remediation] of [
     [{ ...dist, ".lando.yml": `${header}name: app\n` }, `${move(".lando.upstream.yml")} --write`],
     [
       { ...dist, ".lando.yml": `${header}name: app\n`, ".lando.local.yml": legacy },
       `${move(".lando.upstream.yml")} --file .lando.local.yml --write`,
     ],
-    [{ ...dist, ".lando.upstream.yml": header, ".lando.yml": legacy }, `${move(".lando.yml")} --write`],
+    [
+      { ...dist, ".lando.upstream.yml": header, ".lando.yml": legacy },
+      `${move(".lando.yml", " Leave out any that .lando.upstream.yml or .lando.yml also sets.")} --write`,
+    ],
     [
       { ...dist, ".lando.upstream.yml": header, ".lando.yml": `${header}name: app\n` },
       "Every file its settings could move to is already Lando 4. Add them to .lando.dist.yml by hand in Lando 4 form, then delete .lando.recipe.yml.",
@@ -1925,6 +1928,93 @@ const convertSelected = async (
       .pipe(Effect.result),
   );
 };
+
+test("files on both sides of a converted one share the recipe one of them names", async () => {
+  const established = { services: { extra: { type: "node:24" } } };
+  const files = {
+    ".lando.dist.yml": "recipe: lamp\nconfig: {xdebug: true, webroot: web}\n",
+    ".lando.yml": 'name: w\nservices: {extra: {type: "node:24"}}\n',
+    ".lando.local.yml": 'config: {php: "8.2"}\n',
+  };
+  const { outputs, diagnostics } = Result.getOrThrow(
+    await convertSelected(files, [".lando.dist.yml", ".lando.local.yml"], { ".lando.yml": established }),
+  );
+  expect(outputs.map(({ targetLayer }) => targetLayer)).toEqual(["dist", "local"]);
+  expect(diagnostics.filter(({ kind }) => kind !== "generated")).toEqual([]);
+  expect(outputs[1]?.fragment).toEqual({ recipe: { options: { php: "8.2" } } });
+  expect(loadedSettings(outputs[0]?.fragment)).toHaveProperty("services.appserver.xdebug", true);
+});
+
+test("a file below a converted one uses the recipe a file above it names", async () => {
+  const { outputs, diagnostics } = Result.getOrThrow(
+    await convertSelected(
+      {
+        ".lando.dist.yml": 'recipe: lemp\nconfig: {xdebug: true, php: "8.2"}\n',
+        ".lando.yml": "name: w\n",
+        ".lando.local.yml": "recipe: lamp\n",
+      },
+      [".lando.dist.yml", ".lando.local.yml"],
+      { ".lando.yml": { name: "w" } },
+    ),
+  );
+  expect(outputs[0]?.fragment).toEqual({ services: { appserver: { xdebug: true } } });
+  expect(outputs[1]?.fragment).toHaveProperty("recipe.id", "lamp");
+  expect(diagnostics.filter(({ kind }) => kind === "dropped").map(({ keyPath }) => keyPath)).toEqual([
+    ["recipe"],
+    ["config", "php"],
+  ]);
+});
+
+const NAMED = "recipe: drupal11\n";
+const XDEBUG = "config: {xdebug: true}\n";
+test.each([
+  [
+    "a recipe file beside a converted .lando.dist.yml",
+    { ".lando.dist.yml": NAMED, ".lando.recipe.yml": XDEBUG, ".lando.local.yml": 'config: {php: "8.2"}\n' },
+    [".lando.recipe.yml", ".lando.local.yml"],
+    { ".lando.dist.yml": { recipe: { id: "drupal" } } },
+    ".lando.recipe.yml converts into .lando.dist.yml, which is already a Lando 4 Landofile.",
+    /to \.lando\.upstream\.yml.* --file \.lando\.upstream\.yml --file \.lando\.local\.yml --write$/u,
+  ],
+  [
+    ".lando.dist.yml without .lando.recipe.yml",
+    { ".lando.dist.yml": NAMED, ".lando.recipe.yml": XDEBUG },
+    [".lando.dist.yml"],
+    {},
+    ".lando.recipe.yml still has Lando 3 settings, and they load before the selected files.",
+    / --file \.lando\.dist\.yml --file \.lando\.recipe\.yml --write$/u,
+  ],
+  [
+    ".lando.recipe.yml without .lando.dist.yml",
+    { ".lando.dist.yml": NAMED, ".lando.recipe.yml": XDEBUG },
+    [".lando.recipe.yml"],
+    {},
+    ".lando.recipe.yml converts into .lando.dist.yml, so they can't convert separately.",
+    / --file \.lando\.dist\.yml --file \.lando\.recipe\.yml --write$/u,
+  ],
+  [
+    "recipe config before the file that names the recipe",
+    {
+      ".lando.dist.yml": XDEBUG,
+      ".lando.upstream.yml": "services: {appserver: {xdebug: true}}\n",
+      ".lando.yml": "services:\n  extra:\n    type: node:24\n",
+      ".lando.local.yml": NAMED,
+    },
+    [".lando.dist.yml"],
+    {},
+    ".lando.local.yml names the recipe these settings belong to, and it is still a Lando 3 file.",
+    / --file \.lando\.dist\.yml( --file \.lando\.upstream\.yml)? --file \.lando\.local\.yml --write$/u,
+  ],
+])(
+  "%s is refused with a command that works",
+  async (_name, files, selected, established, message, command) => {
+    const result = await convertSelected(files, selected, established);
+    expect(Result.isFailure(result) ? result.failure : result).toMatchObject({
+      message,
+      remediation: expect.stringMatching(command),
+    });
+  },
+);
 
 const sections = [
   "compose",

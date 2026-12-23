@@ -29,7 +29,8 @@ type LegacyFile = { readonly sourceId: string; readonly name: string; readonly b
 /** Every Lando 3 file of one app, as the full conversion reads it. */
 export const legacyDocumentSet = (files: readonly LegacyFile[]) => {
   const documents = files.map(({ sourceId, name, bytes }) => {
-    const layer = /^\.lando\.(base|dist|upstream|local|user)\.yml$/.exec(name)?.[1] ?? "canonical";
+    const file = /^\.lando\.(base|dist|recipe|upstream|local|user)\.yml$/.exec(name)?.[1] ?? "canonical";
+    const layer = file === "recipe" ? "dist" : file;
     return {
       sourceId,
       path: name,

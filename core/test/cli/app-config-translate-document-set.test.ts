@@ -226,6 +226,7 @@ describe("translate document set", () => {
 
   test.each([
     'recipe: lamp\nconfig:\n  php: "7.4"\n',
+    "recipe: lamp\n",
     "runtime: [\n",
     "services:\n  web:\n    routes:\n      - hostname: !override web.test\n",
   ])("fails closed naming a lower layer that is not valid v4", async (content) => {
@@ -244,6 +245,26 @@ describe("translate document set", () => {
     expect(failure?._tag).toBe("ConfigTranslateError");
     expect(failure?.message).toContain(".lando.yml is not a v4 Landofile fragment");
     expect(failure?.remediation).toContain("--file .lando.yml");
+  });
+
+  test("includes the Lando 4 files above the selected layer and skips the Lando 3 ones", async () => {
+    const files = {
+      ".lando.dist.yml": "recipe: lamp\n",
+      ".lando.yml": "services:\n  web:\n    type: node:24\n",
+      ".lando.local.yml": 'config:\n  php: "8.2"\n',
+      ".lando.user.yml": "recipe: lamp\n",
+    };
+    const appRoot = await makeAppDir(files);
+    const fragments = await Effect.runPromise(
+      lowerV4LayerFragments({
+        appRoot,
+        selectedSourceIds: [".lando.dist.yml"],
+        documents: Object.entries(files).map(([name, text]) => yamlDocument(name, text)),
+      }),
+    );
+    expect(fragments).toEqual([
+      { layerId: "canonical", fragment: { services: { web: { type: "node:24" } } } },
+    ]);
   });
 
   test("surfaces a Landofile form conflict unchanged", async () => {
