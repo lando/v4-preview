@@ -394,6 +394,64 @@ describe("composeAppFeatures idempotency and conflicts", () => {
     }
   });
 
+  test("setCommand with differing projectUser options raises MutationConflict", async () => {
+    const services = [draft({ serviceName: "php", serviceType: "php" })];
+    const a: AppFeatureDefinition = {
+      id: "a",
+      priority: 100,
+      selectors: { types: ["php"] },
+      apply: (ctx) =>
+        Effect.sync(() => ctx.forEachMutable((s) => s.setCommand(["serve"], { projectUser: true }))),
+    };
+    const b: AppFeatureDefinition = {
+      id: "b",
+      priority: 200,
+      selectors: { types: ["php"] },
+      apply: (ctx) => Effect.sync(() => ctx.forEachMutable((s) => s.setCommand(["serve"]))),
+    };
+
+    const exit = await runExit(inputFor(services, [feature(a), feature(b)]));
+
+    expect(Exit.isFailure(exit)).toBe(true);
+    if (Exit.isFailure(exit)) {
+      const error = Option.getOrThrow(Cause.findErrorOption(exit.cause));
+      expect(error._tag).toBe("MutationConflict");
+      if (error._tag === "MutationConflict") {
+        expect(error.field).toBe("command");
+      }
+    }
+  });
+
+  test("setCommand treats omitted, undefined, and runtime false projectUser as equal", async () => {
+    const services = [draft({ serviceName: "php", serviceType: "php" })];
+    const omitted: AppFeatureDefinition = {
+      id: "omitted",
+      priority: 100,
+      selectors: { types: ["php"] },
+      apply: (ctx) => Effect.sync(() => ctx.forEachMutable((s) => s.setCommand(["serve"]))),
+    };
+    const explicitUndefined: AppFeatureDefinition = {
+      id: "explicit-undefined",
+      priority: 200,
+      selectors: { types: ["php"] },
+      apply: (ctx) => Effect.sync(() => ctx.forEachMutable((s) => s.setCommand(["serve"], {}))),
+    };
+    const runtimeFalse: AppFeatureDefinition = {
+      id: "runtime-false",
+      priority: 300,
+      selectors: { types: ["php"] },
+      apply: (ctx) =>
+        Effect.sync(() =>
+          ctx.forEachMutable((s) => s.setCommand(["serve"], { projectUser: false as unknown as true })),
+        ),
+    };
+
+    await run(inputFor(services, [feature(omitted), feature(explicitUndefined), feature(runtimeFalse)]));
+
+    expect(services[0]?.command).toEqual(["serve"]);
+    expect(services[0]?.launcherProjectUser === true).toBe(false);
+  });
+
   test("divergent setAppMount writes across features raise MutationConflict", async () => {
     const services = [draft({ serviceName: "php", serviceType: "php" })];
     const appMount = (source: string): ServiceAppMountIntent => ({

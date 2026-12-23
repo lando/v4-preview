@@ -99,7 +99,12 @@ const makeMutators = (
     },
     setCommand: (command, options) => {
       assertWritable();
-      record({ feature, serviceName: draft.serviceName, field: "command", value: command });
+      record({
+        feature,
+        serviceName: draft.serviceName,
+        field: "command",
+        value: { command, projectUser: options?.projectUser === true },
+      });
       writeServiceCommand(draft, command, options);
     },
     setInit: (init) => {

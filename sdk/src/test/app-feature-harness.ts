@@ -203,7 +203,7 @@ export const makeRecordingAppFeatureContext = (input: {
         service: view,
         mutator: "setCommand",
         args: [command, options],
-        write: { field: "command", value: command },
+        write: { field: "command", value: { command, projectUser: options?.projectUser === true } },
       }),
     setInit: (init) =>
       record({ service: view, mutator: "setInit", args: [init], write: { field: "init", value: init } }),

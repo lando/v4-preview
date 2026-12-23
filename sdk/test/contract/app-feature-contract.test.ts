@@ -599,6 +599,44 @@ describe("runAppFeatureContract shared mutation ledger", () => {
     );
   });
 
+  test("rejects setCommand with differing projectUser options within one pass", async () => {
+    const feature: AppFeatureDefinition = {
+      id: "divergent-command-project-user",
+      priority: 100,
+      selectors: { types: ["php"] },
+      apply: (ctx) =>
+        Effect.sync(() => {
+          ctx.forEachMutable((service) => {
+            service.setCommand(["serve"], { projectUser: true });
+            service.setCommand(["serve"]);
+          });
+        }),
+    };
+
+    await expectAppFeatureFailure(
+      { feature, services },
+      "app feature mutations are idempotent (no divergent writes)",
+    );
+  });
+
+  test("treats omitted, undefined, and runtime false projectUser as equal in setCommand", async () => {
+    const feature: AppFeatureDefinition = {
+      id: "equivalent-command-project-user",
+      priority: 100,
+      selectors: { types: ["php"] },
+      apply: (ctx) =>
+        Effect.sync(() => {
+          ctx.forEachMutable((service) => {
+            service.setCommand(["serve"]);
+            service.setCommand(["serve"], {});
+            service.setCommand(["serve"], { projectUser: false as unknown as true });
+          });
+        }),
+    };
+
+    await expect(Effect.runPromise(runAppFeatureContract({ feature, services }))).resolves.toBeUndefined();
+  });
+
   test("rejects non-env mutation arguments that change on replay", async () => {
     // Given an apply whose mount source depends on how often it ran
     let invocations = 0;
