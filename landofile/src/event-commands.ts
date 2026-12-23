@@ -3,7 +3,8 @@
  *
  * - run, build, or load code that its input or the project names, outside a container;
  * - grant trust or approval, or publish a host port;
- * - read or write a file outside the project, or copy or delete data the app doesn't own, caches aside;
+ * - move data between the app and a file outside the project, or copy or delete data the app doesn't
+ *   own, caches aside;
  * - change Lando itself, its plugins, or settings that every app shares.
  *
  * `flags` needs it when one of those flags is set, `outside` when that argument may name a path outside
