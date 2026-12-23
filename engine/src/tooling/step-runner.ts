@@ -40,6 +40,7 @@ const ResolvedTask = Schema.Struct({
   kind: Schema.Literal("task"),
   task: Schema.String,
   vars: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
+  flags: Schema.optionalKey(Schema.Struct({ yes: Schema.optionalKey(Schema.Boolean) })),
 });
 const ResolvedCommand = Schema.Struct({
   ...Base,

@@ -41,7 +41,7 @@ import { publishShutdownWarnings } from "../commands/shutdown-summary";
 import { buildStartSummary, renderPlainStartAppResult } from "../commands/start-result";
 import { buildStopAppDocument, renderPlainStopAppResult } from "../commands/stop";
 import { uiDocumentResult } from "../renderer-boundary";
-import { requireConfirmation } from "../require-confirmation";
+import { confirmCommand } from "../require-confirmation";
 import type { LandoCommandSpec } from "../spec/command-spec";
 import { booleanFlag, serviceNamesFlag, specFlagsOf, stringArrayFlag } from "../spec/input-coercion";
 import { activationOptionsFromInput, prepareWebInfo, prepareWebStart } from "./app-lifecycle-input";
@@ -128,17 +128,30 @@ export const restartSpec = {
 export const rebuildOptionsFromInput = (input: unknown): NonNullable<Parameters<typeof rebuildApp>[0]> =>
   activationOptionsFromInput(input);
 
-const rebuildConfirmationMessage = (services: ReadonlyArray<string> | undefined): string => {
+const rebuildQuestion = (services: ReadonlyArray<string> | undefined) => {
   const target =
     services === undefined ? "this app" : `services ${services.join(", ")} and their prerequisites`;
-  return `Rebuild ${target}? This recreates containers and discards anything not in the Landofile or a volume.`;
+  return {
+    message: `Rebuild ${target}? This recreates containers and discards anything not in the Landofile or a volume.`,
+    steps:
+      services === undefined
+        ? ["Delete and recreate the containers of this app. Files kept only inside them are lost."]
+        : [
+            ...services.map(
+              (service) =>
+                `Delete and recreate the ${service} container. Files kept only inside it are lost.`,
+            ),
+            `Delete and recreate the containers of the services ${services.length === 1 ? "it depends" : "they depend"} on. Files kept only inside them are lost.`,
+          ],
+  };
 };
 
 export const runRebuildCommand = Effect.fn("RebuildCommand.run")(function* (input: unknown) {
-  const flags = specFlagsOf(input);
   const options = rebuildOptionsFromInput(input);
-  const yes = booleanFlag(flags, "yes");
-  yield* requireConfirmation({ yes, message: rebuildConfirmationMessage(options.services) });
+  yield* confirmCommand(input, {
+    commandId: "app:rebuild",
+    ...rebuildQuestion(options.services),
+  });
   return yield* withIncompleteStartNotice(
     Effect.andThen(refreshAppCache({ capabilities: "live", purpose: "create" }), rebuildApp(options)),
     {

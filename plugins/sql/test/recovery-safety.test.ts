@@ -24,7 +24,7 @@ test.each([true, false])("preserves version failure diagnostics (running=%s)", a
   };
 
   // When: snapshot capture needs the observed database version.
-  const exit = await Effect.runPromiseExit(executeDbCommand(deps, { action: "snapshot", yes: false }));
+  const exit = await Effect.runPromiseExit(executeDbCommand(deps, { action: "snapshot" }));
 
   // Then: actionable command diagnostics survive, and a resumed runtime is stopped again.
   if (!Exit.isFailure(exit)) throw new Error("expected version failure");
@@ -49,7 +49,6 @@ test("rejects restore when a stopped target has no observed image identity", asy
     executeDbCommand(harness.deps, {
       action: "restore",
       snapshotId: "recovery",
-      yes: true,
     }),
   );
   // Then: source metadata cannot substitute for target observation before mutation.
@@ -60,9 +59,7 @@ test("rejects restore when a stopped target has no observed image identity", asy
 test("temporarily resumes the exact stopped runtime for observation and returns it to stopped", async () => {
   const harness = makeSqlTestDeps({ password: "test-password", initiallyRunning: false });
 
-  const exit = await Effect.runPromiseExit(
-    executeDbCommand(harness.deps, { action: "snapshot", yes: false }),
-  );
+  const exit = await Effect.runPromiseExit(executeDbCommand(harness.deps, { action: "snapshot" }));
 
   expect(Exit.isSuccess(exit)).toBe(true);
   expect(harness.lifecycle()).toEqual(["lock", "resume", "suspend", "snapshot"]);
@@ -71,9 +68,7 @@ test("temporarily resumes the exact stopped runtime for observation and returns 
 test("does not treat a missing container as a stopped runtime", async () => {
   const harness = makeSqlTestDeps({ password: "test-password", runtimeExists: false });
 
-  const exit = await Effect.runPromiseExit(
-    executeDbCommand(harness.deps, { action: "snapshot", yes: false }),
-  );
+  const exit = await Effect.runPromiseExit(executeDbCommand(harness.deps, { action: "snapshot" }));
 
   expect(Exit.isFailure(exit)).toBe(true);
   expect(harness.lifecycle()).toEqual([]);
@@ -101,7 +96,7 @@ test("rejects a replaced container after the lock-held version query", async () 
       ),
   };
 
-  const exit = await Effect.runPromiseExit(executeDbCommand(deps, { action: "snapshot", yes: false }));
+  const exit = await Effect.runPromiseExit(executeDbCommand(deps, { action: "snapshot" }));
 
   expect(Exit.isFailure(exit)).toBe(true);
   expect(harness.snapshots()).toEqual([]);
@@ -124,7 +119,7 @@ test("uses the inspected identity instead of an edited-plan name-based start", a
       }).pipe(Effect.andThen(harness.deps.resume(_service, identity))),
   };
 
-  const exit = await Effect.runPromiseExit(executeDbCommand(deps, { action: "snapshot", yes: false }));
+  const exit = await Effect.runPromiseExit(executeDbCommand(deps, { action: "snapshot" }));
 
   expect(Exit.isSuccess(exit)).toBe(true);
   expect(resumed).toEqual([{ containerId: "container:immutable", imageIdentity: "sha256:mysql-runtime" }]);
@@ -133,9 +128,7 @@ test("uses the inspected identity instead of an edited-plan name-based start", a
 test("fails closed and returns to stopped when exact temporary resume fails", async () => {
   const harness = makeSqlTestDeps({ password: "test-password", initiallyRunning: false, startFails: true });
 
-  const exit = await Effect.runPromiseExit(
-    executeDbCommand(harness.deps, { action: "snapshot", yes: false }),
-  );
+  const exit = await Effect.runPromiseExit(executeDbCommand(harness.deps, { action: "snapshot" }));
 
   expect(Exit.isFailure(exit)).toBe(true);
   expect(harness.lifecycle()).toEqual(["lock", "resume", "suspend"]);
@@ -150,7 +143,7 @@ test("returns a running database to running when nonmutating snapshot capture fa
       harness.deps.snapshot(...args).pipe(Effect.andThen(Effect.fail(new FakeRestoreError()))),
   };
 
-  const exit = await Effect.runPromiseExit(executeDbCommand(deps, { action: "snapshot", yes: false }));
+  const exit = await Effect.runPromiseExit(executeDbCommand(deps, { action: "snapshot" }));
 
   expect(Exit.isFailure(exit)).toBe(true);
   expect(harness.lifecycle()).toEqual(["lock", "suspend", "snapshot", "resume"]);
@@ -183,7 +176,7 @@ test("rejects a replaced volume when replacement occurs while waiting for its lo
   };
 
   // When: reset acquires the old instance's lock.
-  const exit = await Effect.runPromiseExit(executeDbCommand(deps, { action: "reset", yes: true }));
+  const exit = await Effect.runPromiseExit(executeDbCommand(deps, { action: "reset" }));
 
   // Then: no recovery capture or mutation is allowed against the replacement.
   expect(Exit.isFailure(exit)).toBe(true);
@@ -225,7 +218,6 @@ for (const mismatch of ["owner", "appRoot", "service"] as const) {
       executeDbCommand(deps, {
         action: "restore",
         snapshotId: "recovery",
-        yes: true,
       }),
     );
 
@@ -245,7 +237,7 @@ test("binds physical ownership to canonical appRoot when plan.root differs", asy
   };
 
   // When: a recovery snapshot is captured.
-  const exit = await Effect.runPromiseExit(executeDbCommand(deps, { action: "snapshot", yes: false }));
+  const exit = await Effect.runPromiseExit(executeDbCommand(deps, { action: "snapshot" }));
 
   // Then: provenance matches the labeled owner root, not the unresolved plan path.
   expect(Exit.isSuccess(exit)).toBe(true);

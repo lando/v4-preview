@@ -3,6 +3,7 @@
  */
 
 import { withAppDiscovery } from "@lando/landofile/operation-discovery";
+import type { McpAllowPolicy } from "@lando/mcp/catalog";
 import type { LandoRuntimeBootstrapError } from "@lando/sdk/errors";
 import { type Context, Effect, Layer, type Result } from "effect";
 import { CliInvocation } from "../../../runtime/invocation-context";
@@ -19,11 +20,12 @@ export interface McpSession {
 
 export const openMcpSession = Effect.fnUntraced(function* (
   runtimeResult: Result.Result<LandoGenerationRuntime, LandoRuntimeBootstrapError>,
+  policy: McpAllowPolicy,
 ) {
   const runtime = yield* Effect.fromResult(runtimeResult);
   // A fresh memo map: the host never reuses services the command runtime already built.
   const host = yield* Layer.buildWithMemoMap(runtime.host, Layer.makeMemoMapUnsafe(), yield* Effect.scope);
-  const apps = yield* makeMcpAppGenerations({ runtime, host });
+  const apps = yield* makeMcpAppGenerations({ runtime, host, policy });
   return { host, apps } satisfies McpSession;
 });
 

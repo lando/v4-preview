@@ -22,6 +22,7 @@ const acceptedSteps = [
   },
   { defer: "php artisan down", service: "appserver", if: true, silent: true },
   { defer: true, task: "cleanup", vars: { MODE: "safe" } },
+  { task: "reset", flags: { yes: true } },
   { defer: true, command: "app:info", raw: ["--json"], ignoreError: true },
   { for: ["one", "two"], cmd: "echo {{ item }}" },
   { for: { var: "TARGETS" }, task: "build" },
@@ -44,7 +45,18 @@ describe("EventStep", () => {
     "if",
     "silent",
   ] as const;
-  const taskKeys = ["cmd", "task", "command", "defer", "for", "vars", "ignoreError", "if", "silent"] as const;
+  const taskKeys = [
+    "cmd",
+    "task",
+    "command",
+    "defer",
+    "for",
+    "vars",
+    "flags",
+    "ignoreError",
+    "if",
+    "silent",
+  ] as const;
   const cmdKeys = [
     "cmd",
     "task",
@@ -118,6 +130,7 @@ describe("EventStep", () => {
       { for: { sources: false }, cmd: "echo" },
       { for: { generates: "dist/**" }, cmd: "echo" },
       { cmd: "echo", unknown: true },
+      { task: "reset", flags: { yes: true, force: true } },
     ] as const;
 
     // When / Then

@@ -215,7 +215,6 @@ describe("sqlite seed", () => {
     const exit = await Effect.runPromiseExit(
       executeDbCommand(deps, {
         action: "seed",
-        yes: true,
         file: "dump.sql",
       }),
     );
@@ -477,10 +476,9 @@ describe("sqlite export dump", () => {
       executeSqliteCommand(
         deps,
         failing
-          ? { action: "export", yes: true, file: join(harness.root, "dump.sql") }
+          ? { action: "export", file: join(harness.root, "dump.sql") }
           : {
               action: "export",
-              yes: true,
               file: fileOutput ? destination : "-",
               ...(mode === "none" || mode === "gzip" || mode === "zstd" ? { compression: mode } : {}),
               stdio: {
@@ -543,9 +541,9 @@ describe("sqlite command input", () => {
       dbInputFromCommand("import", {
         argv: [],
         parsedArgv: [],
-        flags: { force: true, yes: true },
+        flags: { force: true },
         args: { file: "dump.sql" },
       }),
-    ).toEqual({ action: "import", yes: true, file: "dump.sql" });
+    ).toEqual({ action: "import", file: "dump.sql" });
   });
 });

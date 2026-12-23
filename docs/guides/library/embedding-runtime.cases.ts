@@ -136,6 +136,7 @@ export const cases: readonly GuideCase[] = [
           resolveApp().pipe(
             Effect.provideService(InteractionService, {
               ...makeTestInteractionService().service,
+              isInteractive: Effect.succeed(true),
               confirm: () =>
                 Deferred.succeed(prompting, undefined).pipe(Effect.andThen(Deferred.await(answer))),
             }),
@@ -155,6 +156,34 @@ export const cases: readonly GuideCase[] = [
         expect(stopped.outcome).toBe("unchanged");
         yield* Deferred.succeed(answer, true);
         expect((yield* Fiber.join(push)).remote).toBe("test");
+      }),
+  },
+  {
+    id: "approve-destructive-work",
+    reason:
+      "A destructive task and a push are refused unless the call passes yes, and the library never asks.",
+    tags: ["library"],
+    layer: "scenario",
+    run: (context) =>
+      Effect.gen(function* () {
+        const remote = yield* makeTestRemoteSource();
+        const { dataset } = yield* makeTestDataset();
+        const { app } = yield* openTestApp(context.testDir, {
+          webYaml:
+            "remotes:\n  test:\n    source: test\ntooling:\n  wipe:\n    service: web\n    destructive: true\n    cmd: echo wiped\n",
+          layers: [withService(RemoteSource, remote.source), withService(Dataset, dataset)],
+        });
+        const refusal = {
+          failure: { _tag: "CommandConfirmationError", reason: "non-interactive", flag: "yes" },
+        };
+        expect(yield* Effect.result(app.tooling("wipe"))).toMatchObject({
+          failure: { ...refusal.failure, commandId: "app:wipe" },
+        });
+        expect((yield* app.tooling("wipe", { yes: true })).exitCode).toBe(0);
+        const push = { env: remote.supportedEnv, only: [dataset.kind] };
+        expect(yield* Effect.result(app.push(push))).toMatchObject(refusal);
+        expect(yield* remote.observations.datasetDelegations()).toEqual([]);
+        expect((yield* app.push({ ...push, yes: true })).remote).toBe("test");
       }),
   },
   {

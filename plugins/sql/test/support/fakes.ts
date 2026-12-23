@@ -5,7 +5,11 @@ import { gzipSync } from "node:zlib";
 
 import { stageVerifiedStream } from "@lando/data-mover/staged-stream";
 import { DATABASE_FAMILY_DEFAULT_PORTS } from "@lando/sdk/database-creds";
-import { SnapshotNotFoundError, SqlRecoveryUnavailableError } from "@lando/sdk/errors";
+import {
+  CommandConfirmationError,
+  SnapshotNotFoundError,
+  SqlRecoveryUnavailableError,
+} from "@lando/sdk/errors";
 import type {
   DataEndpoint,
   DataTransferResult,
@@ -23,10 +27,10 @@ import {
   SnapshotInfo,
   planAppIdentity,
 } from "@lando/sdk/schema";
-import type { LandoEvent } from "@lando/sdk/services";
+import type { CommandConfirmation, LandoEvent } from "@lando/sdk/services";
 import { makeTestStateStore } from "@lando/state-store/testing";
 import { volumeInitialization } from "@lando/state-store/volume-initialization";
-import { DateTime, Effect, Stream, absurd } from "effect";
+import { type Context, DateTime, Effect, Stream, absurd } from "effect";
 import { familyFromServiceType } from "../../src/families.ts";
 
 import type { SqlCommandDeps } from "../../src/run.ts";
@@ -41,6 +45,19 @@ import {
   type SqlTestOptions,
   fixtureDataDestination,
 } from "./types.ts";
+
+/** The host's `CommandConfirmation.require` when this invocation does not approve the change. */
+export const refuseConfirmation: Context.Service.Shape<typeof CommandConfirmation>["require"] = ({ steps }) =>
+  Effect.fail(
+    new CommandConfirmationError({
+      reason: "declined",
+      commandId: "db:test",
+      flag: "yes",
+      message: "Command cancelled; nothing was changed.",
+      remediation: "Re-run and confirm, or pass --yes.",
+      ...(steps === undefined ? {} : { steps }),
+    }),
+  );
 
 export { FakeRestoreError } from "./errors.ts";
 export type * from "./types.ts";
@@ -344,7 +361,7 @@ export const makeSqlTestDeps = (options: SqlTestOptions): SqlTestHarness => {
         stderr: options.execStderr ?? "",
       });
     },
-    confirm: () => Effect.succeed(false),
+    confirm: () => Effect.void,
     waitForReady: () => Effect.void,
     resume: Effect.fnUntraced(function* () {
       lifecycle.push("resume");

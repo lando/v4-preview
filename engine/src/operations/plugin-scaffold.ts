@@ -94,7 +94,7 @@ const renderPackageJson = (input: PluginScaffoldPlanInput, manifest: AuthoredPlu
   )}\n`;
 };
 
-const renderPluginYaml = (manifest: AuthoredPluginManifest): string => {
+const renderPluginYaml = (manifest: AuthoredPluginManifest, cspace: string): string => {
   const lines = [
     `name: ${quoteYamlScalar(manifest.name)}`,
     `version: ${manifest.version}`,
@@ -111,6 +111,13 @@ const renderPluginYaml = (manifest: AuthoredPluginManifest): string => {
       for (const value of values) lines.push(`    - ${yamlScalarText(value)}`);
     }
   }
+  lines.push(
+    "",
+    "# Example only. Declare commands in package.json under landoPlugin.contributes.commands.",
+    `# - id: ${quoteYamlScalar(`${cspace}:reset`)}`,
+    "#   summary: Reset saved data.",
+    "#   destructive: true",
+  );
   return `${lines.join("\n")}\n`;
 };
 
@@ -197,7 +204,7 @@ const renderReadme = (input: PluginScaffoldPlanInput): string =>
 
 const renderFiles = (input: PluginScaffoldPlanInput, manifest: AuthoredPluginManifest) => ({
   "package.json": renderPackageJson(input, manifest),
-  "plugin.yaml": renderPluginYaml(manifest),
+  "plugin.yaml": renderPluginYaml(manifest, input.cspace),
   "src/index.ts": renderIndexTs(manifest),
   "src/config.ts": renderConfigTs(),
   "src/service.ts": renderServiceTs(manifest.name),

@@ -21,6 +21,8 @@ export interface EventToolingInvocation {
   readonly task: ToolingTaskShape;
   readonly input: ToolingInvocationInput;
   readonly expectedInputRevision?: ToolingInputRevision;
+  /** The step's own `flags: { yes: true }`; the outer command's answer is never passed here. */
+  readonly yes?: boolean;
 }
 
 /**
@@ -46,6 +48,7 @@ export const runEventToolingCommand = Effect.fnUntraced(function* (input: EventT
     lookupKey: name,
     task: client.task,
     input: input.input,
+    yes: input.yes,
     ...(scratch === undefined ? {} : { agentEnvAllowlist: scratch.agentEnvAllowlist }),
     ...(input.expectedInputRevision === undefined
       ? {}

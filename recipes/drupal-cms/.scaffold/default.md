@@ -24,17 +24,22 @@ lando info
 
 The scaffold installs Git in `appserver` and pins the upstream SVG Image security patch from [merge request 65](https://git.drupalcode.org/project/svg_image/-/merge_requests/65) at commit `c788b1e2f2be29f62c9812b2b0558472afa61d6d`. This is a `3.x-dev` development build, not a tagged release. It lets Drupal CMS use the fixed `enshrined/svg-sanitize` 1.0 release without ignoring security advisories. The source pin and its package metadata stay in your `composer.json` and `composer.lock`; a mismatch or failed audit stops scaffolding before it touches your app.
 
-After start, install the site. Drush comes from the project's Composer manifest:
+After start, install the site:
 
 ```sh
 lando drupal-cms-install
+```
+
+Drush comes from the project's Composer manifest:
+
+```sh
 lando drush --version
 lando drush user:login --no-browser
 ```
 
 The first start also installs Drupal Coder and PHPStan and writes `phpcs.xml.dist` and `phpstan.neon.dist`, so `lando phpcs`, `lando phpcbf`, and `lando phpstan` check your custom modules and themes and skip Drupal CMS's contrib code. See [Lint PHP](https://lando.github.io/v4-preview/guides/recipes/drupal-workflow/#lint-php).
 
-`lando drupal-cms-install` prints the admin username and a generated password when it finishes. Then open the site:
+`lando drupal-cms-install` asks before it runs because installing replaces any existing site database; pass `--yes` in a script. It prints the admin username and a generated password when it finishes. Then open the site:
 
 ```sh
 lando open
@@ -102,7 +107,7 @@ lando start
 ## 3. install-cms
 
 ```bash
-lando drupal-cms-install
+lando drupal-cms-install --yes
 ```
 
 ## 4. check-drush

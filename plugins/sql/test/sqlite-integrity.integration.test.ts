@@ -240,11 +240,7 @@ test.skipIf(socket === undefined)(
       expect(validReceipt.stdout.trim()).toBe("integrity-passed");
 
       const imported = await Effect.runPromiseExit(
-        executeSqliteCommand(
-          deps,
-          { action: "import", yes: true, file: join(root, "source.sqlite") },
-          target,
-        ),
+        executeSqliteCommand(deps, { action: "import", file: join(root, "source.sqlite") }, target),
       );
       expect(Exit.isFailure(imported)).toBe(true);
       expect(captured).toHaveLength(0);
@@ -255,7 +251,7 @@ test.skipIf(socket === undefined)(
         expect(Reflect.get(failure as object, "recoverySnapshotId")).toBeUndefined();
       }
 
-      await Effect.runPromise(executeSqliteCommand(deps, { action: "snapshot", yes: true }, target));
+      await Effect.runPromise(executeSqliteCommand(deps, { action: "snapshot" }, target));
       expect(captured).toHaveLength(1);
       const snapshot = captured[0];
       if (snapshot === undefined) throw new Error("Expected captured snapshot");
@@ -266,7 +262,7 @@ test.skipIf(socket === undefined)(
       // Matching archive digest/size must not make physically corrupt SQLite pages valid.
       restoreInfo = { ...snapshot, digest: packed.digest, sizeBytes: packed.sizeBytes };
       const restored = await Effect.runPromiseExit(
-        executeSqliteCommand(deps, { action: "restore", yes: true, snapshotId: snapshot.id }, target),
+        executeSqliteCommand(deps, { action: "restore", snapshotId: snapshot.id }, target),
       );
       expect(Exit.isFailure(restored)).toBe(true);
       if (Exit.isFailure(restored)) {
@@ -277,9 +273,7 @@ test.skipIf(socket === undefined)(
 
       await writeFile(join(root, target.path), source);
       const beforeReset = await readFile(join(root, target.path));
-      const reset = await Effect.runPromiseExit(
-        executeSqliteCommand(deps, { action: "reset", yes: true }, target),
-      );
+      const reset = await Effect.runPromiseExit(executeSqliteCommand(deps, { action: "reset" }, target));
       expect(Exit.isFailure(reset)).toBe(true);
       if (Exit.isFailure(reset)) {
         const failure = Option.getOrUndefined(Cause.findErrorOption(reset.cause));

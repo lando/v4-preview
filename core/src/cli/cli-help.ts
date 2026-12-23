@@ -10,6 +10,7 @@ import {
 import { Schema } from "effect";
 import type { TypeableName } from "./cold-help";
 import { argStdioDescription } from "./command-input";
+import { type DestructivePolicy, destructiveNotice } from "./destructive-policy";
 import type { HelpPage, HelpRow, HelpSection } from "./help-page";
 import { commandOwnedLandoFlags, specOwnerPolicy } from "./invocation-parse";
 import { LANDO_FLAGS, type LandoFlag, type LandoFlagMatch, landoFlagFooterLabels } from "./lando-flags";
@@ -149,6 +150,9 @@ const descriptorFields = {
   advertisedFormats: Schema.optionalKey(Schema.Array(Schema.String)).annotate({
     description: "Result formats this command advertises (text, json, yaml plus any opt-in formats).",
   }),
+  destructive: Schema.optionalKey(Schema.Boolean).annotate({
+    description: "True when the command can delete or overwrite durable state.",
+  }),
 };
 
 const toolingDiagnostic = Schema.Struct({
@@ -219,7 +223,29 @@ export const HelpLandoFlags = Schema.Struct({
   description: "Placement of Lando's own flags for one help target.",
 });
 
-const targetFields = { landoFlags: HelpLandoFlags, resolution: HelpTokenResolution };
+const HelpConfirmation = Schema.Struct({
+  asks: Schema.Literals(["always", "when-needed", "mcp-only", "never"]).annotate({
+    description:
+      "When the command asks: before every run, once it finds something to delete or overwrite, only when an MCP client calls it, or never.",
+  }),
+  flag: Schema.String.annotate({
+    description: "Flag, without dashes, that answers the question or unlocks the destructive part.",
+  }),
+}).annotate({
+  identifier: "HelpConfirmation",
+  description: "How a destructive command gets consent.",
+});
+
+const targetFields = {
+  destructive: Schema.Boolean.annotate({
+    description: "Whether the command can delete or overwrite durable state.",
+  }),
+  confirmation: Schema.optionalKey(HelpConfirmation).annotate({
+    description: "How a destructive command gets consent; present only when destructive is true.",
+  }),
+  landoFlags: HelpLandoFlags,
+  resolution: HelpTokenResolution,
+};
 
 export const HelpCommandTargetDescriptor = Schema.Union([
   Schema.Struct({ ...builtInDescriptor.fields, ...targetFields }),
@@ -307,6 +333,7 @@ export type CommandHelpSpec = {
   readonly rendersNdjson?: true;
   readonly advertisedFormats?: ReadonlyArray<OptInResultFormat>;
   readonly unavailable?: { readonly summary: string };
+  readonly destructive?: DestructivePolicy;
 };
 
 export type CommandHelpOptions = {
@@ -465,6 +492,7 @@ export const commandHelpPage = (
   );
   return {
     summary: spec.summary,
+    ...(spec.destructive === undefined ? {} : { destructive: destructiveNotice(spec.destructive) }),
     ...resolutionField(options),
     usage: commandUsage(names.primary, spec, flags),
     sections: [
@@ -520,9 +548,12 @@ export const toolingHelpPage = (
     ? `Arguments and flags after \`${primary}\` go to the command. Put Lando's own flags before it, as in \`lando --verbose ${primary}\`. Run \`lando help ${primary}\` to see this page.`
     : entry.source === "bun-script"
       ? `Run \`lando ${primary} -- --help\` to pass --help to the script.`
-      : `Run \`lando ${primary} -- --help\` to pass --help to the command, or set wrapper: true if the task wraps a CLI tool.`;
+      : availability.destructive === true
+        ? `Run \`lando ${primary} -- --help\` to pass --help to the command.`
+        : `Run \`lando ${primary} -- --help\` to pass --help to the command, or set wrapper: true if the task wraps a CLI tool.`;
   return {
     summary: entry.summary,
+    ...(availability.destructive === true ? { destructive: destructiveNotice("always") } : {}),
     ...resolutionField(options),
     usage: helpUsage(
       primary,

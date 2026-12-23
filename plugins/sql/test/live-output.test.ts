@@ -29,7 +29,7 @@ describe("db command live output", () => {
 
       // When
       const exit = await Effect.runPromiseExit(
-        Effect.scoped(executeDbCommand(harness.deps, { action: "reset", yes: true })).pipe(
+        Effect.scoped(executeDbCommand(harness.deps, { action: "reset" })).pipe(
           Effect.provideService(StreamFrameSink, sink),
         ),
       );

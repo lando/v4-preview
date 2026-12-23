@@ -42,7 +42,7 @@ const fixture = async (input: {
         ? Stream.die("upgrade rollback must not query a live server version")
         : f.deps.exec(...args),
   };
-  return { ...f, deps, point, options: { action: "restore", yes: true, snapshotId: point.id } as const };
+  return { ...f, deps, point, options: { action: "restore", snapshotId: point.id } as const };
 };
 
 test.each([

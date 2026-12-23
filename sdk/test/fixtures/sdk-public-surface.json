@@ -161,6 +161,9 @@
       "setup:(options:CaSetupOptions) => Effect.Effect<CaSetupReport,CaError|HostChangeApplyError>",
       "trustStores:Effect.Effect<ReadonlyArray<TrustStoreStatus>,CaError>"
     ],
+    "CommandConfirmation": [
+      "require:(request:{ message:string;steps?:ReadonlyArray<string>;}) => Effect.Effect<void,CommandConfirmationError>"
+    ],
     "CommandFramework": ["id:string"],
     "CommandRegistry": ["list:Effect.Effect<ReadonlyArray<RegisteredCommand>,never>"],
     "ConfigService": [
@@ -1735,6 +1738,7 @@
       "DesktopServiceConfig",
       "DestroyAppOutcome",
       "DestroyAppResult",
+      "DestructivePolicy",
       "DoctorAppIdentity",
       "DoctorExecutableLocation",
       "DoctorResourceInspection",
@@ -2561,6 +2565,7 @@
       "BuildOrchestrator",
       "CacheService",
       "CertificateAuthority",
+      "CommandConfirmation",
       "CommandFramework",
       "CommandRegistry",
       "CommandStop",

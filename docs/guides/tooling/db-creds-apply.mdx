@@ -101,7 +101,7 @@ lando db:creds:apply --service db --format=json
 lando db:creds:apply --service db --yes --format=json
 ```
 
-Replace `db` with your service name, or omit `--service` if there's only one database service. The first command doesn't change the database and reports `planned` or `already-matched`. An `already-matched` result also ends start's retries for that service. The second applies the changes and reports `applied` if any were needed. If the result includes `next`, run that command to refresh Lando-managed container settings, then check that your app can read its data. Applying credentials doesn't update an open client session or rewrite app-owned config files.
+Replace `db` with your service name, or omit `--service` if there's only one database service. The first command doesn't change the database and reports `planned` or `already-matched`. An `already-matched` result also ends start's retries for that service. The second applies the changes and reports `applied` if any were needed. Neither asks for confirmation: `--yes` is the approval, and without it nothing changes. If the result includes `next`, run that command to refresh Lando-managed container settings, then check that your app can read its data. Applying credentials doesn't update an open client session or rewrite app-owned config files.
 
 If the known administrator logins fail, enter the **current** administrator password at the masked prompt. For PostgreSQL or MongoDB, pass `--admin-user <login>` if you're using a different existing administrator login. To supply the password non-interactively, pipe it to either command and add the `-` argument. Lando reads it only if its known administrator paths fail. Keep the password out of command arguments and shell history.
 
@@ -293,6 +293,12 @@ Lando uses its own `lando_admin` account for routine changes. If the warning say
     <Step name="cleanup">
       <Cleanup />
       <Run command="lando destroy -y --volumes" />
+    </Step>
+  </Scenario>
+  <Scenario id="yes-applies-without-a-question" render={false} reason="Help publishes that db:creds:apply never asks and that --yes is what applies the preview">
+    <Step name="read-the-policy">
+      <Verify command="lando help db:creds:apply --format=json" expect={{ stdout: { regex: "\"destructive\":\\s*true[\\s\\S]*\"confirmation\":\\s*\\{\\s*\"asks\":\\s*\"never\",\\s*\"flag\":\\s*\"yes\"\\s*\\}" } }} />
+      <Verify command="lando db:creds:apply --help" expect={{ stdout: { regex: "Destructive\\. Never asks; pass --yes to approve what it would otherwise refuse or only report\\." } }} />
     </Step>
   </Scenario>
   <Scenario id="lint-system-database" render={false} reason="Config lint reports an authored system database before anything starts">

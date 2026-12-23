@@ -162,6 +162,18 @@ const fixture = (
   };
 };
 
+test("runTooling runs a destructive task only for a caller that passes yes", async () => {
+  const f = fixture({ service: ":host", cmd: "reset", destructive: true });
+  for (const refused of [{}, { yes: false }])
+    expect(await f.run(refused)).toMatchObject({
+      _tag: "Failure",
+      failure: { _tag: "CommandConfirmationError", reason: "non-interactive", commandId: "app:custom" },
+    });
+  expect(f.calls).toEqual([]);
+  expect((await f.run({ yes: true }))._tag).toBe("Success");
+  expect(f.calls.map((call) => call.command)).toEqual([["reset"]]);
+});
+
 test("host dynamic vars run before commands without forwarding env or argv", async () => {
   const f = fixture(
     {

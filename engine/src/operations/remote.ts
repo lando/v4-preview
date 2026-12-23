@@ -25,6 +25,7 @@ import {
   type RuntimeProviderRegistry,
 } from "@lando/sdk/services";
 import { Effect, Schema } from "effect";
+import { type RemoteSyncConfirmation, refuseRemoteSync } from "../app/remote-confirmation.ts";
 import {
   type ResolvedAppTarget,
   loadUserLandofileAt,
@@ -52,10 +53,9 @@ export interface RemoteSyncOptions {
   readonly noSnapshot?: boolean;
   readonly force?: boolean;
   readonly yes?: boolean;
+  /** Never ask. It is not consent: without `yes` the sync is refused. */
   readonly noInteractive?: boolean;
 }
-
-type RemoteSyncConfirmation = (message: string) => Effect.Effect<boolean | undefined, RemoteSyncError>;
 
 export interface RemoteListOptions {
   readonly cwd?: string;
@@ -187,30 +187,37 @@ const datasetContext = (plan: AppPlanBase, kind: DatasetKind, landofile: typeof 
   ...(landofile.sync?.[kind] === undefined ? {} : { binding: landofile.sync[kind] }),
 });
 
-const confirmDestructive = Effect.fnUntraced(function* (
-  message: string,
+const confirmOverwrite = Effect.fnUntraced(function* (
+  sync: {
+    readonly direction: "pull" | "push";
+    readonly remote: string;
+    readonly env: string;
+    readonly kinds: ReadonlyArray<DatasetKind>;
+  },
   options: RemoteSyncOptions,
-  confirm?: RemoteSyncConfirmation,
+  confirm: RemoteSyncConfirmation | undefined,
 ) {
-  if (options.yes === true || options.noInteractive === true) return;
-  const confirmed = confirm === undefined ? undefined : yield* confirm(message);
-  if (confirmed === undefined) {
-    return yield* Effect.fail(
-      new RemoteProtectedEnvError({
-        message: "Remote sync requires confirmation, but no InteractionService is available.",
-        remediation:
-          "Provide an InteractionService or re-run with -y/--yes after verifying the remote target.",
-      }),
-    );
-  }
-  if (!confirmed) {
-    return yield* Effect.fail(
-      new RemoteProtectedEnvError({
-        message: "Remote sync was not confirmed.",
-        remediation: "Re-run with -y/--yes after verifying the selected remote and environment.",
-      }),
-    );
-  }
+  if (options.yes === true) return;
+  const redactor = yield* outputRedactor("secrets");
+  const target = redactor.redactString(`${sync.remote}@${sync.env}`);
+  const kinds = new Intl.ListFormat("en").format(sync.kinds);
+  const question =
+    sync.direction === "pull"
+      ? {
+          commandId: "app:pull" as const,
+          message: `Overwrite this app's local ${kinds} with data from ${target}?${
+            options.noSnapshot === true ? " No safety snapshot will be taken." : ""
+          }`,
+          steps: sync.kinds.map((kind) => `Overwrite local ${kind} with data from ${target}.`),
+        }
+      : {
+          commandId: "app:push" as const,
+          message: `Overwrite ${kinds} on ${target} with this app's local data?`,
+          steps: sync.kinds.map((kind) => `Overwrite ${kind} on ${target} with local data.`),
+        };
+  if (options.noInteractive === true || confirm === undefined)
+    return yield* refuseRemoteSync(question, "non-interactive");
+  yield* confirm(question);
 });
 
 const snapshotBeforeApply = Effect.fnUntraced(function* (
@@ -306,7 +313,7 @@ export const appPull = Effect.fn("AppOperation.pull")(function* (
   const artifacts: DataEndpoint[] = [];
   const snapshots = [];
   let changed = false;
-  yield* confirmDestructive(`Pull ${kinds.join(", ")} from ${entry.name}@${env}?`, options, confirm);
+  yield* confirmOverwrite({ direction: "pull", remote: entry.name, env, kinds }, options, confirm);
   for (const kind of kinds) {
     const locator = yield* source.resolve(entry.config, env, kind);
     const artifact = yield* Effect.scoped(
@@ -370,7 +377,7 @@ export const appPush = Effect.fn("AppOperation.push")(function* (
   }
   const plan = yield* resolvePlan;
   const artifacts: DataEndpoint[] = [];
-  yield* confirmDestructive(`Push ${kinds.join(", ")} to ${entry.name}@${env}?`, options, confirm);
+  yield* confirmOverwrite({ direction: "push", remote: entry.name, env, kinds }, options, confirm);
   for (const kind of kinds) {
     const ctx = datasetContext(plan, kind, document);
     const artifact = yield* Effect.scoped(dataset.value.capture(ctx));

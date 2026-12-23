@@ -19,9 +19,7 @@ test("does not fabricate command evidence for a malformed wire failure", async (
     transfer: () => Effect.fail({ _tag: "DataTransferError", message: "failed", exitCode: "invalid" }),
   };
 
-  const exit = await Effect.runPromiseExit(
-    executeDbCommand(deps, { action: "import", file: "dump.sql", yes: true }),
-  );
+  const exit = await Effect.runPromiseExit(executeDbCommand(deps, { action: "import", file: "dump.sql" }));
 
   if (!Exit.isFailure(exit)) throw new Error("expected malformed failure");
   const error = Option.getOrThrow(Cause.findErrorOption(exit.cause));
@@ -66,9 +64,7 @@ test.each(["transfer", "resume"] as const)(
         ? { ...fixture.deps, transfer: () => Effect.fail(wire) }
         : { ...fixture.deps, resume: () => Effect.fail(wire) };
 
-    const exit = await Effect.runPromiseExit(
-      executeDbCommand(deps, { action: "import", file: "dump.sql", yes: true }),
-    );
+    const exit = await Effect.runPromiseExit(executeDbCommand(deps, { action: "import", file: "dump.sql" }));
 
     if (!Exit.isFailure(exit)) throw new Error("expected command failure");
     const error = Option.getOrThrow(Cause.findErrorOption(exit.cause));
@@ -101,9 +97,7 @@ test("keeps the provider failure behind a transfer failure as its cause", async 
   });
   const deps = { ...fixture.deps, transfer: () => Effect.fail(failure) };
 
-  const exit = await Effect.runPromiseExit(
-    executeDbCommand(deps, { action: "import", file: "dump.sql", yes: true }),
-  );
+  const exit = await Effect.runPromiseExit(executeDbCommand(deps, { action: "import", file: "dump.sql" }));
 
   if (!Exit.isFailure(exit)) throw new Error("expected transfer failure");
   const error = Option.getOrThrow(Cause.findErrorOption(exit.cause));
@@ -134,7 +128,6 @@ test.each(["import", "reset", "restore", "snapshot"] as const)(
     const exit = await Effect.runPromiseExit(
       executeDbCommand(deps, {
         action,
-        yes: true,
         file: "dump.sql",
         ...(source === undefined ? {} : { snapshotId: source.id }),
       }),
@@ -166,7 +159,7 @@ test("a manual snapshot remains discoverable with provider remediation when resu
   });
   const deps = { ...fixture.deps, resume: () => Effect.fail(providerCause) };
 
-  const exit = await Effect.runPromiseExit(executeDbCommand(deps, { action: "snapshot", yes: false }));
+  const exit = await Effect.runPromiseExit(executeDbCommand(deps, { action: "snapshot" }));
 
   if (!Exit.isFailure(exit)) throw new Error("expected resume failure");
   const error = Option.getOrThrow(Cause.findErrorOption(exit.cause));
@@ -186,7 +179,7 @@ test("interruption after capture stays interruption and retains the saved snapsh
   const fixture = await makeRetentionTestDeps();
   const deps = { ...fixture.deps, resume: () => Effect.interrupt };
 
-  const exit = await Effect.runPromiseExit(executeDbCommand(deps, { action: "reset", yes: true }));
+  const exit = await Effect.runPromiseExit(executeDbCommand(deps, { action: "reset" }));
 
   if (!Exit.isFailure(exit)) throw new Error("expected interruption");
   expect(Cause.hasInterruptsOnly(exit.cause)).toBe(true);
@@ -201,7 +194,7 @@ test("capture failure does not manufacture a recovery receipt", async () => {
   const failure = new FakeRestoreError();
   const deps = { ...fixture.deps, snapshot: () => Effect.fail(failure) };
 
-  const exit = await Effect.runPromiseExit(executeDbCommand(deps, { action: "reset", yes: true }));
+  const exit = await Effect.runPromiseExit(executeDbCommand(deps, { action: "reset" }));
 
   if (!Exit.isFailure(exit)) throw new Error("expected capture failure");
   expect(Option.getOrThrow(Cause.findErrorOption(exit.cause))).toBe(failure);

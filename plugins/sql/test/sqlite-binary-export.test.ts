@@ -7,7 +7,7 @@ import { AbsolutePath } from "@lando/sdk/schema";
 import { Effect, Result } from "effect";
 import { executeDbCommand } from "../src/run.ts";
 import { sqliteExportFormat } from "../src/sqlite-dump.ts";
-import { cleanupSqlTestDeps } from "./support/fakes.ts";
+import { cleanupSqlTestDeps, refuseConfirmation } from "./support/fakes.ts";
 import { executeSqliteCommand } from "./support/sqlite-command.ts";
 import { sqlitePayloadFixture } from "./support/sqlite-payload.ts";
 
@@ -41,7 +41,6 @@ test.each(["copy.sqlite", "copy.db.gz", "copy.sqlite3.zst", "COPY.DB.GZ", "COPY.
       executeDbCommand(f.deps, {
         action: "export",
         file,
-        yes: true,
         ...(name.toLowerCase().endsWith(".gz") || name.toLowerCase().endsWith(".zst")
           ? { compressionLevel: 1 }
           : {}),
@@ -81,7 +80,7 @@ test("exports a relative SQLite copy from the invocation directory", async () =>
   const result = await Effect.runPromise(
     executeDbCommand(
       { ...f.deps, invocationDirectory: Effect.succeed(AbsolutePath.make(hostCwd)) },
-      { action: "export", file: "copy.sqlite", yes: false },
+      { action: "export", file: "copy.sqlite" },
     ),
   );
   const file = join(hostCwd, "copy.sqlite");
@@ -97,7 +96,7 @@ test.each([false, true])(
     const file = join(f.root, "copy.sqlite");
     if (existing) await writeFile(file, "old export");
     const result = await Effect.runPromise(
-      Effect.result(executeSqliteCommand(f.deps, { action: "export", file, yes: true }, f.target)),
+      Effect.result(executeSqliteCommand(f.deps, { action: "export", file }, f.target)),
     );
     expect(Result.isFailure(result)).toBe(true);
     if (Result.isFailure(result)) expect(result.failure).toBeInstanceOf(SqlRecoveryUnavailableError);
@@ -111,7 +110,7 @@ test("binary export refuses a hardlink to the live database before capture", asy
   const file = join(f.root, "alias.db");
   await link(f.databasePath, file);
   const result = await Effect.runPromise(
-    Effect.result(executeSqliteCommand(f.deps, { action: "export", file, yes: true }, f.target)),
+    Effect.result(executeSqliteCommand(f.deps, { action: "export", file }, f.target)),
   );
   expect(Result.isFailure(result)).toBe(true);
   if (Result.isFailure(result))
@@ -128,14 +127,47 @@ test("export over an existing file asks first and a decline leaves it untouched"
   const file = join(f.root, "copy.sqlite");
   await writeFile(file, "old export");
   const result = await Effect.runPromise(
-    Effect.result(executeSqliteCommand(f.deps, { action: "export", file, yes: false }, f.target)),
+    Effect.result(
+      executeSqliteCommand({ ...f.deps, confirm: refuseConfirmation }, { action: "export", file }, f.target),
+    ),
   );
   expect(Result.isFailure(result)).toBe(true);
   if (Result.isFailure(result))
     expect(result.failure).toMatchObject({
       _tag: "CommandConfirmationError",
       reason: "declined",
-      message: expect.stringContaining("overwrite the existing file"),
+      steps: [`Overwrite ${file}.`],
     });
   expect(await Bun.file(file).text()).toBe("old export");
+});
+
+test("the reset question keeps the SQLite scope and names the lost data", async () => {
+  const f = await sqlitePayloadFixture();
+  const asked: string[] = [];
+  const result = await Effect.runPromise(
+    Effect.result(
+      executeSqliteCommand(
+        {
+          ...f.deps,
+          confirm: (request) =>
+            Effect.andThen(
+              Effect.sync(() => asked.push(request.message)),
+              refuseConfirmation(request),
+            ),
+        },
+        { action: "reset" },
+        f.target,
+      ),
+    ),
+  );
+  expect(asked).toEqual([
+    `Reset the SQLite database ${f.target.path} on ${f.target.name}? This deletes all of its data. Recovery covers only this SQLite database; service, configuration, and other databases are preserved. No migrations or seeds will run.`,
+  ]);
+  expect(result).toMatchObject({
+    _tag: "Failure",
+    failure: {
+      _tag: "CommandConfirmationError",
+      steps: [`Delete all data in the SQLite database ${f.target.path} on ${f.target.name}.`],
+    },
+  });
 });

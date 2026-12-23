@@ -32,20 +32,41 @@
     "entry": "./src/index.ts",
     "contributes": {
       "commands": [
-        { "id": "db:import", "summary": "Import a database dump into a service." },
-        { "id": "db:export", "summary": "Export a database dump from a service." },
+        {
+          "id": "db:import",
+          "summary": "Import a database dump into a service.",
+          "destructive": "when-needed"
+        },
+        {
+          "id": "db:export",
+          "summary": "Export a database dump from a service.",
+          "destructive": "when-needed"
+        },
         { "id": "db:snapshot", "summary": "Create a named snapshot of a database service." },
         {
           "id": "db:snapshots",
           "summary": "List database snapshots and recovery points.",
           "mcpAllowed": true
         },
-        { "id": "db:snapshots:prune", "summary": "Preview or apply database snapshot retention." },
-        { "id": "db:restore", "summary": "Restore a database service from a snapshot." },
-        { "id": "db:reset", "summary": "Reset a database service to an empty state." },
+        {
+          "id": "db:snapshots:prune",
+          "summary": "Preview or apply database snapshot retention.",
+          "destructive": "when-needed"
+        },
+        {
+          "id": "db:restore",
+          "summary": "Restore a database service from a snapshot.",
+          "destructive": "when-needed"
+        },
+        {
+          "id": "db:reset",
+          "summary": "Reset a database service to an empty state.",
+          "destructive": "when-needed"
+        },
         {
           "id": "db:creds:apply",
-          "summary": "Preview or repair credentials for a running database service."
+          "summary": "Preview or repair credentials for a running database service.",
+          "destructive": { "acknowledgeWith": "yes" }
         },
         { "id": "db:seed", "summary": "Seed a fresh database from a dump, snapshot, or running app." }
       ]
