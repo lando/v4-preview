@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { parseLandofile } from "@lando/sdk/landofile";
+import { override, parseLandofile } from "@lando/sdk/landofile";
 import { Effect } from "effect";
 
 describe("single-quoted YAML scalars", () => {
@@ -123,4 +123,38 @@ test("accepts a flow list nested in a block sequence", () => {
   expect(
     Effect.runSync(parseLandofile({ file: ".lando.yml", cwd: "/app", content: "x:\n  - [80]\n" })),
   ).toEqual({ x: [[80]] });
+});
+test("projects a shared YAML scalar as octal only at permission mode fields", async () => {
+  const content = `x-pin: &digits 0440
+x-grants: &grants
+  - mode: *digits
+services:
+  web:
+    environment:
+      PIN: *digits
+    configs:
+      - source: ini
+        <<: *grants
+    secrets:
+      - source: key
+        mode: *digits
+    volumes:
+      - type: tmpfs
+        target: /scratch
+        tmpfs:
+          mode: !override *digits
+`;
+  const parsed = await Effect.runPromise(parseLandofile({ file: ".lando.yml", cwd: "/app", content }));
+  expect(parsed).toMatchObject({
+    "x-pin": 440,
+    "x-grants": [{ mode: 440 }],
+    services: {
+      web: {
+        environment: { PIN: 440 },
+        configs: [{ source: "ini", mode: 288 }],
+        secrets: [{ source: "key", mode: 288 }],
+        volumes: [{ type: "tmpfs", target: "/scratch", tmpfs: { mode: override(288) } }],
+      },
+    },
+  });
 });
