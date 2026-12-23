@@ -236,10 +236,10 @@ describe("API-4 service lowering", () => {
     expect(paths(result, "rewritten")).toEqual([path("ports")]);
   });
   test.each([false, "custom.crt", { cert: "custom.crt", key: "custom.key" }] as const)(
-    "keeps an authored certs value (%j) over a translated HTTPS publication",
+    "preserves generation intent for certs (%j) with a translated HTTPS publication",
     (certs) => {
       const result = lowerApi4Service({ certs, ports: ["8443/https"] }, ctx);
-      expect(result.patch.certs).toEqual(certs);
+      expect(result.patch.certs).toBe(certs !== false);
     },
   );
   test("converts healthcheck timing and preserves its user", () => {
@@ -290,7 +290,7 @@ describe("API-4 service lowering", () => {
   });
   test("keeps scanner false as the typed scanner switch", () => {
     const result = lowerApi4Service({ scanner: false }, ctx);
-    expect(result.patch).toEqual({ type: "lando", scanner: false });
+    expect(result.patch).toEqual({ type: "lando", certs: true, scanner: false });
     expect(result.diagnostics).toEqual([]);
   });
   test("drops home true and moreHttpPorts without blocking", () => {
@@ -302,7 +302,7 @@ describe("API-4 service lowering", () => {
   });
   test("removes an authored LANDO_HOST_IP so capability decides it", () => {
     const result = lowerApi4Service({ environment: { LANDO_HOST_IP: "10.0.2.2", KEEP: "1" } }, ctx);
-    expect(result.patch).toEqual({ type: "lando", environment: { KEEP: "1" } });
+    expect(result.patch).toEqual({ type: "lando", certs: true, environment: { KEEP: "1" } });
     expect(paths(result, "rewritten")).toEqual([path("environment", "LANDO_HOST_IP")]);
   });
   test("preserves ordinary fields and ignores fields owned by other lowerers", () => {
@@ -333,7 +333,7 @@ describe("API-4 service lowering", () => {
       environment: { A: "x=y" },
       volumes: ["data:/data"],
       networks: ["default"],
-      certs: { cert: "cert.pem", key: "key.pem" },
+      certs: true,
       ports: ["8080:80"],
     });
     expect(() => Schema.decodeUnknownSync(ServiceConfig)(result.patch)).not.toThrow();

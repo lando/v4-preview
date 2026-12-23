@@ -242,22 +242,6 @@
     "reason": "The Landofile references compose.yml or a script that is not part of the Landofile-only corpus. No missing file or include content is fabricated."
   },
   {
-    "fixture": "core/examples/certs",
-    "outcome": {
-      "stage": "lint",
-      "valid": false,
-      "violations": [
-        {
-          "message": "path /certs/cert.crt must stay inside the app root.",
-          "path": ["services", "web3", "certs"],
-          "rule": "landofile.validation"
-        }
-      ]
-    },
-    "category": "conversion-gap",
-    "reason": "Lando 3 API 4 certs: names the in-container certificate path; the translation keeps it as custom certificate material outside the app root, which final planning rejects (#2061)."
-  },
-  {
     "fixture": "core/examples/command",
     "outcome": {
       "stage": "unsupported",
@@ -625,22 +609,6 @@
     },
     "category": "missing-external-context",
     "reason": "The Landofile references compose.yml or a script that is not part of the Landofile-only corpus. No missing file or include content is fabricated."
-  },
-  {
-    "fixture": "core/examples/scanner",
-    "outcome": {
-      "stage": "lint",
-      "valid": false,
-      "violations": [
-        {
-          "message": "path /certs/cert.crt must stay inside the app root.",
-          "path": ["services", "web4", "certs"],
-          "rule": "landofile.validation"
-        }
-      ]
-    },
-    "category": "conversion-gap",
-    "reason": "Lando 3 API 4 certs: names the in-container certificate path; the translation keeps it as custom certificate material outside the app root, which final planning rejects (#2061)."
   },
   {
     "fixture": "core/examples/security",
@@ -1161,22 +1129,6 @@
     },
     "category": "unsupported-diagnostics",
     "reason": "Translation emitted the exact blocking diagnostics recorded here; lint is deliberately not attempted. Catalog-version rejections include known hand-copied catalog drift, not just genuine unavailable versions."
-  },
-  {
-    "fixture": "mailpit/.",
-    "outcome": {
-      "stage": "lint",
-      "valid": false,
-      "violations": [
-        {
-          "message": "A Compose service requires an image or build artifact.",
-          "path": ["services", "node", "type"],
-          "rule": "landofile.validation"
-        }
-      ]
-    },
-    "category": "conversion-gap",
-    "reason": "The translation drops the top-level image of a type: lando service, so final planning finds no image or build artifact (#2061)."
   },
   {
     "fixture": "mailpit/examples/advanced",
@@ -3773,22 +3725,6 @@
     },
     "category": "unsupported-diagnostics",
     "reason": "Translation emitted the exact blocking diagnostics recorded here; lint is deliberately not attempted. Catalog-version rejections include known hand-copied catalog drift, not just genuine unavailable versions."
-  },
-  {
-    "fixture": "upsun/.",
-    "outcome": {
-      "stage": "lint",
-      "valid": false,
-      "violations": [
-        {
-          "message": "A Compose service requires an image or build artifact.",
-          "path": ["services", "node", "type"],
-          "rule": "landofile.validation"
-        }
-      ]
-    },
-    "category": "conversion-gap",
-    "reason": "The translation drops the top-level image of a type: lando service, so final planning finds no image or build artifact (#2061)."
   },
   {
     "fixture": "upsun/examples/fixed-magento",

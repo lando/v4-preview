@@ -7,6 +7,7 @@ import { lowerComposeFields } from "./compose-fields.ts";
 import type { Lando3Path } from "./contract.ts";
 import { lowerAssignments } from "./environment.ts";
 import { withoutHostIpVariable } from "./host-reachability.ts";
+import { lowerApi4Certs } from "./lower-api4-certs.ts";
 import { lowerApi4Mounts } from "./lower-api4-mounts.ts";
 import { lowerHealthcheck } from "./lower-healthcheck.ts";
 import { lowerL337 } from "./lower-l337.ts";
@@ -167,9 +168,13 @@ export const lowerApi4Service = (
       );
     } else if (value !== undefined) patch[key] = value;
   }
-  for (const key of ["user", "hostnames", "certs", "volumes", "networks"]) {
+  for (const key of ["user", "hostnames", "volumes", "networks"]) {
     if (service[key] !== undefined) patch[key] = cursor.mapTo([key]);
   }
+  const certs = lowerApi4Certs(cursor, ctx.serviceName, service.type === "l337");
+  Object.assign(patch, certs.patch);
+  diagnostics.push(...certs.diagnostics);
+  blocked ||= certs.blocked === true;
   if (service.working_dir !== undefined) {
     cursor.take(["working_dir"]);
     patch.working_dir = service.working_dir;
@@ -264,12 +269,6 @@ export const lowerApi4Service = (
   }
   if (endpoints.length > 0) {
     patch.endpoints = endpoints;
-    // A translated HTTPS publication means the app serves TLS on that listener.
-    // Ask for a generated leaf unless the author already decided `certs`, so the
-    // router can verify the backend instead of rejecting a self-signed listener.
-    if (patch.certs === undefined && endpoints.some((entry) => entry.protocol === "https")) {
-      patch.certs = true;
-    }
     rewrite(["ports"]);
   }
   if (ports.length > 0) patch.ports = ports;

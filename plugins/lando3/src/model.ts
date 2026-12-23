@@ -105,6 +105,8 @@ export type Lando3Api3CatalogService = typeof Lando3Api3CatalogService.Type;
 export const Lando3Api3RawService = open({
   ...api3,
   type: Schema.Literals(["lando", "compose"]),
+  // API 3 ignored this spelling; conversion can recover the intended image.
+  image: optional(Text),
   services: optional(Bag),
   user: optional(Text),
   scriptsDir: optional(Text),
@@ -171,7 +173,7 @@ export const Lando3Api4Service = open({
   appMount: optional(Schema.Union([Toggle, Mount])),
   appmount: optional(Schema.Union([Toggle, Mount])),
   "app-mount": optional(Schema.Union([Toggle, Mount])),
-  certs: optional(Schema.Union([Toggle, open({ cert: optional(Text), key: optional(Text) })])),
+  certs: optional(Schema.Union([Toggle, open({ cert: optional(TextOrList), key: optional(TextOrList) })])),
   security: optional(
     open({
       ca: optional(TextOrList),

@@ -167,6 +167,8 @@ Nothing falls through silently. When a key has both a supported form and a rejec
 | `PGPORT`, `MYSQL_TCP_PORT`, `MSSQL_TCP_PORT`, `RABBITMQ_NODE_PORT`, or `APACHE_PORT` on the service type that owns it | `port:`, with a `needs-review` note. See [Service ports](#service-ports) | No |
 | `ssl: true` on a catalog service | `certs: true`, plus a `needs-review` note when Lando 3 also published the HTTPS port | No |
 | `ssl: <port>` on a `node` service | `certs: true` and an HTTPS endpoint on that port, which the app serves as it did in Lando 3 | No |
+| Top-level `image:` on a raw API-3 `lando` or `compose` service | Uses the image with `needs-review` unless `services:` or `overrides:` supplies an image or build. In that case the nested setting wins and the top-level image is `dropped`. | No for a valid image |
+| `certs:` on an API-4 `lando` service | Generates a certificate by default and keeps `certs: false` disabled. An authored certificate or key destination gets a `needs-review` note with the new container paths. Update your server config to use those paths or read `LANDO_SERVICE_CERT` and `LANDO_SERVICE_KEY`. | No for valid settings |
 | `api: 4` `type: l337` | A Lando 4 `compose` service. See [`l337` services](#l337-services) | No |
 | One of those variables that disagrees with `port:` or isn't a port number | `unsupported` | Yes |
 | `api: 4` app-mount `source`, mount ownership, a camelCase `readOnly`, and `endpoints` | `dropped`. See [Mounts on `api: 4` services](#mounts-on-api-4-services) | No |
@@ -318,7 +320,7 @@ Conversion reads `app-mount`, `mounts`, and `storage` on `api: 4` services the w
 
 ### `l337` services
 
-An `api: 4` `type: l337` service converts to a Lando 4 `compose` service, which runs the image and Compose settings without the Lando service layer, as `l337` did. Lando 3 mounted the app into an `l337` service only through its `volumes`, so the converted service sets `appMount: false`. When one of its `volumes` binds the app root, that bind becomes the app mount at the same container path instead of a second copy. Settings that only exist on Lando 4 `lando` services get a `needs-review` note.
+An `api: 4` `type: l337` service converts to a Lando 4 `compose` service, which runs the image and Compose settings without the Lando service layer, as `l337` did. Lando 3 mounted the app into an `l337` service only through its `volumes`, so the converted service sets `appMount: false`. When one of its `volumes` binds the app root, that bind becomes the app mount at the same container path instead of a second copy. Settings that only exist on Lando 4 `lando` services get a `needs-review` note. An authored `certs` is dropped because bare `l337` services did not install generated certificates.
 
 ## Tooling service options
 

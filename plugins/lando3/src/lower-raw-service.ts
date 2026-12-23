@@ -1,3 +1,4 @@
+import { isValidImageReference } from "@lando/sdk/schema";
 import { serviceCursor } from "./claims.ts";
 import { lowerCatalogCommon } from "./lower-catalog-common.ts";
 import { lowerHealthcheck } from "./lower-healthcheck.ts";
@@ -20,6 +21,39 @@ export const lowerRawService = (
   const common = lowerCatalogCommon(commonFields, { ...ctx, cursor });
   const diagnostics: LoweringPatch["diagnostics"][number][] = [];
   const patch: Record<string, unknown> = { type: "compose" };
+  const image = cursor.peek(["image"]);
+  if (image !== undefined) {
+    const nestedArtifact = [service.services, service.overrides].some(
+      (value) => hasPlainObjectPrototype(value) && (value.image != null || value.build != null),
+    );
+    if (nestedArtifact) {
+      diagnostics.push(
+        cursor.dropTree(
+          ["image"],
+          "Lando 3 ignored this top-level image on API 3 services; the nested image or build takes precedence.",
+          "Keep the image or build from services or overrides in the converted service.",
+        ),
+      );
+    } else if (typeof image === "string" && isValidImageReference(image)) {
+      patch.image = image;
+      diagnostics.push(
+        cursor.reviewTree(
+          ["image"],
+          "Lando 3 read this image spelling only with api: 4; API 3 read image under services or overrides. Conversion used the top-level image because no nested image or build was set.",
+          "Confirm the converted Compose service uses the image you intended.",
+        ),
+      );
+    } else {
+      diagnostics.push(
+        cursor.rejectTree(
+          ["image"],
+          "This top-level API 3 image is not a valid literal image reference.",
+          "Supply a literal image under services.image or an explicit Compose build.",
+        ),
+      );
+      return { patch, diagnostics, blocked: true };
+    }
+  }
   if (typeof service.meUser === "string") {
     cursor.take(["meUser"]);
     patch.user = service.meUser;

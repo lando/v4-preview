@@ -436,6 +436,7 @@ test("dispatches API-4 services with hooks and Compose overrides", async () => {
           image: "alpine:3",
           build: { artifact: [{ run: "touch /ready" }] },
           command: ["serve"],
+          certs: true,
         },
       },
     },
@@ -482,14 +483,16 @@ test("keeps top-level excludes on API-4 default and string app mounts", async ()
         leet: {
           type: "lando",
           image: "custom:1",
+          certs: true,
           appMount: { target: "/app", excludes: ["vendor"] },
         },
         rooted: {
           type: "lando",
           image: "custom:1",
+          certs: true,
           appMount: { target: "/srv/app", excludes: ["vendor"] },
         },
-        quiet: { type: "lando", image: "custom:1", appMount: false },
+        quiet: { type: "lando", image: "custom:1", appMount: false, certs: true },
       },
     },
   ]);

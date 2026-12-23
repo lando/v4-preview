@@ -162,11 +162,8 @@ export const nestedDispositions: readonly DispositionEntry[] = [
   ...rows(
     ["services", "*", "certs"],
     ["cert", "key"],
-    "lower-api4",
-    output(service("certs: {cert: cert.pem, key: key.pem}"), ["services", "s", "certs"], {
-      cert: "cert.pem",
-      key: "key.pem",
-    }),
+    "lower-api4-certs",
+    output(service("certs: {cert: cert.pem, key: key.pem}"), ["services", "s", "certs"], true),
   ),
   ...rows(
     ["services", "*", "security"],

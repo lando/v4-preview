@@ -56,7 +56,6 @@ export const lowerL337 = (
   const differences = ["mounts", "storage"].filter(
     (key) => Array.isArray(lowered.patch[key]) && lowered.patch[key].length > 0,
   );
-  if (lowered.patch.certs) differences.push("certs");
   const security = lowered.patch.security;
   if (hasPlainObjectPrototype(security) && Array.isArray(security.ca) && security.ca.length > 0)
     differences.push("security.ca");
