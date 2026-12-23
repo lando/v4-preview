@@ -38,12 +38,9 @@ test("uses exact authored paths when a mapping follows a mount array", () => {
   // When
   const diagnostic = droppedServiceKey({
     ctx: {
-      serviceFacts: {},
-      serviceName: "web",
       keyPath: ["services", "web"],
       fallbackSourceId: ".lando.local.yml",
       occurrenceAt: (relative) => occurrencesAt(merged, ["services", "web", ...relative]).at(-1),
-      topLevel: { excludes: [], includes: [] },
     },
     relative: ["mounts", 1, "owner"],
     message: "Unsupported ownership",
