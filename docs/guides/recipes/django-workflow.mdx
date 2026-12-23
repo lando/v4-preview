@@ -17,7 +17,7 @@ lando start
 
 `--yes` keeps Celery off. The named init creates `django-demo/` and writes only `.lando.yml` there. Change into that directory before app commands. Start brings up Python, Postgres, and Redis. The web container stays up without starting Django. Drop a Django project in so `manage.py` exists, then serve it.
 
-When the router isn't on ports 80 and 443, `lando info` shows the port it chose, usually `:8080` / `:8443`. [Fallback ports](../subsystems/proxy-traefik.mdx#fallback-ports) explains when that happens.
+When the router serves HTTPS on a port other than 443, `lando info` includes that port in the URL, for example `:8443`. [Fallback ports](../subsystems/proxy-traefik.mdx#fallback-ports) explains when that happens.
 
 ## Scaffold Django with pip and django-admin
 
@@ -199,7 +199,7 @@ On PostgreSQL, Django creates and destroys `test_<database>` for each run so you
 
 Existing Django checkouts whose settings package is not named `config` work without editing `.lando.yml`, and `pytest-django` honors its configured test settings module. Port `8000` is editable on `web`; keep your server bind in sync.
 
-Routes use `{{ app.name }}.{{ proxy.defaultDomain }}` on HTTP and HTTPS. They reach Django only after you start its server.
+Routes use `{{ app.name }}.{{ proxy.defaultDomain }}` on HTTPS. HTTP requests redirect to HTTPS; set `scheme: both` on the route to serve plain HTTP too. They reach Django only after you start its server.
 
 ## Init, start, and tear down
 

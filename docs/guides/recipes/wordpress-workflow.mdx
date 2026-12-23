@@ -21,7 +21,7 @@ The recipe gives `appserver` a `WP_HOME` variable holding the URL the router pub
 
 The recipe's `wp-install` and `wp-replace-url` tasks pass the same URL to WP-CLI, so you never type the site address. `lando wp-install` runs `wp core install --url=<site URL>` followed by the options you give it, and `lando wp-replace-url <old URL>` rewrites an imported database to the local address. Lando fills in the URL each time a task runs, from the routes the last `lando start` published, so both need a started app. See [Use the URL in tooling and events](../landofile/expressions.mdx#use-the-url-in-tooling-and-events).
 
-The recipe publishes only HTTPS. The router redirects HTTP requests to the same path and query on the published HTTPS port.
+The recipe publishes only HTTPS. HTTP requests redirect to HTTPS; set `scheme: both` on the route to serve plain HTTP too.
 
 When the router serves HTTPS on a port other than 443, `lando info` includes that port in the URL, for example `:8443`. [Fallback ports](../subsystems/proxy-traefik.mdx#fallback-ports) explains when that happens. `WP_HOME` carries that port too:
 

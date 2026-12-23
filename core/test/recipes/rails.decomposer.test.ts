@@ -107,7 +107,7 @@ describe("rails decomposition", () => {
             ],
           },
           depends_on: ["cache", "database"],
-          routes: [{ hostname: "{{ app.name }}.{{ proxy.defaultDomain }}", scheme: "both" }],
+          routes: [{ hostname: "{{ app.name }}.{{ proxy.defaultDomain }}" }],
         },
         database: { type: "postgres", creds: { database: "app_development" } },
         cache: { type: "redis" },

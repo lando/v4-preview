@@ -5,8 +5,6 @@ WP-CLI tooling. Starting the stock PHP service builds in mysqli,
 checksum-verified WP-CLI, and a 512M memory limit for CLI and web requests.
 The recipe does not download WordPress. Install it after starting the app. To run a subdomain network, follow the [WordPress multisite guide](https://lando.github.io/v4-preview/guides/recipes/wordpress-multisite/).
 
-The recipe publishes only HTTPS. The router redirects HTTP requests to the same path and query on the published HTTPS port.
-
 Before you begin, install Lando and complete provider setup. For a new app,
 run the initialization command from the directory that will contain it. If this
 README is already in a generated app, skip the `lando init` and `cd` lines below. Run
@@ -26,7 +24,7 @@ Page loads trigger WP-Cron by default. To run due events every five minutes as `
 
 `lando wp-config` makes `wp-config.php` read `DISABLE_WP_CRON` from the environment. Switch `cron` back to `false` and restart to let page loads trigger WP-Cron again. You don't need to recreate `wp-config.php`.
 
-`lando start` prints the app URL. `lando info` repeats it.
+`lando start` prints the app's HTTPS URL. `lando info` repeats it. HTTP requests redirect to HTTPS; set `scheme: both` on the route to serve plain HTTP too.
 
 To install WordPress on the started app:
 

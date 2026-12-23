@@ -52,7 +52,7 @@ lando npm install
 
 `lando svelte` runs the `svelte-kit` binary your project installed, through the project's package manager, so `lando svelte sync` runs the SvelteKit CLI in the container, not on your host. `lando dev` runs the project's `vite` binary the same way. Neither downloads anything, so install your dependencies first. A project that declares Yarn or pnpm in `package.json` gets `lando yarn`, or `lando pnpm` and `lando pnpx`, in place of `lando npm` and `lando npx`.
 
-`lando start` prints the app URL at `https://<app-name>.lndo.site`. `lando info` repeats it.
+`lando start` prints the app URL at `https://<app-name>.lndo.site`. `lando info` repeats it. HTTP requests redirect to HTTPS; set `scheme: both` on the route to serve plain HTTP too.
 
 To remove containers and networks but keep named data volumes, run `lando destroy --keep-data`. Without `--keep-data`, Lando deletes those volumes, including any databases stored there. See [Keep data across stop, restart, and destroy](https://lando.github.io/v4-preview/guides/tutorial/app-lifecycle/#keep-data-across-stop-restart-and-destroy).
 

@@ -17,7 +17,7 @@ lando start
 lando info
 ```
 
-The named init creates `my-laravel-app/`. Change into it before app commands. `lando start` prints the app URL. `lando info` repeats it.
+The named init creates `my-laravel-app/`. Change into it before app commands. `lando start` prints the app's HTTPS URL. `lando info` repeats it. HTTP requests redirect to HTTPS; set `scheme: both` on the route to serve plain HTTP too.
 
 The recipe writes a Landofile, not a Laravel application. Create the Laravel
 project in the app root with the bundled `create-project` tool. It stages

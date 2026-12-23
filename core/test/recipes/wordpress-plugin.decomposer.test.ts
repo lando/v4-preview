@@ -100,7 +100,7 @@ describe("wordpress-plugin decomposition", () => {
           allowOverride: true,
           uploadDirs: ["wp-content/uploads"],
           port: 80,
-          routes: [{ hostname: "{{ app.name }}.{{ proxy.defaultDomain }}", scheme: "https" }],
+          routes: [{ hostname: "{{ app.name }}.{{ proxy.defaultDomain }}" }],
         },
         database: { type: "{{ recipe.database }}" },
       },
@@ -144,7 +144,7 @@ describe("wordpress-plugin decomposition", () => {
       backend: "appserver",
       webroot: pluginDir,
       uploadDirs: ["wp-content/uploads"],
-      routes: [{ hostname: "{{ app.name }}.{{ proxy.defaultDomain }}", scheme: "https" }],
+      routes: [{ hostname: "{{ app.name }}.{{ proxy.defaultDomain }}" }],
       appMount: { target: pluginAppMount },
       mounts: ["site:/app:ro"],
     });

@@ -35,7 +35,7 @@ lando init --recipe lamp --name=my-lamp-app --yes \
   --answer=webroot=public
 ```
 
-`lando start` prints the app URL. `lando info` repeats it.
+`lando start` prints the app's HTTPS URL. `lando info` repeats it. HTTP requests redirect to HTTPS; set `scheme: both` on the route to serve plain HTTP too.
 
 To add a Composer project to an initialized app, run `lando create-project <package> [<version>]`. It stages the package outside the app root, then moves it into the mounted `/app` without overwriting `.lando.yml` or files you added. It fills empty mounted directories such as `vendor`, installs dependencies in place, and runs the project's Composer hooks. Pass `--no-scripts` to skip those hooks and install scripts:
 

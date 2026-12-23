@@ -60,7 +60,7 @@ The recipe puts these settings on `appserver` in `.lando.yml`:
 - `webroot: web` serves Bedrock's public directory, so `config/`, `vendor/`, and `.env` stay out of reach.
 - `uploadDirs: [app/uploads]` is relative to the webroot, so it covers `web/app/uploads`. A PHP request there gets Lando's 403 page instead of running.
 - `WP_HOME` is the URL `lando info` prints, including the port when the router isn't on 80 and 443. `WP_SITEURL` is the same URL with `/wp` added. If the port changes later, the next `lando start` recreates `appserver` with the new URL. [Fallback ports](../subsystems/proxy-traefik.mdx#fallback-ports) explains when that happens.
-- `routes` publishes only HTTPS. The router redirects HTTP requests to the same path and query on the published HTTPS port.
+- `routes` publishes only HTTPS. HTTP requests redirect to HTTPS; set `scheme: both` on the route to serve plain HTTP too.
 - `DB_PASSWORD` is set in the container, so Lando never writes the password to a file.
 
 The rest goes in a fenced block at the end of `.env`:

@@ -38,7 +38,6 @@ services:
     port: 3000
     routes:
       - hostname: "{{ app.name }}.{{ proxy.defaultDomain }}"
-        scheme: both
     type: ruby:3.3
     webroot: public
   worker:

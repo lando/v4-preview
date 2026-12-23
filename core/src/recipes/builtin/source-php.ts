@@ -1,4 +1,4 @@
-import type { RecipeConfigLayer, RecipeSourceOption, RouteInput } from "@lando/sdk/schema";
+import type { RecipeConfigLayer, RecipeSourceOption } from "@lando/sdk/schema";
 import { defaultRoutes } from "./source-web.ts";
 
 export const phpOption = {
@@ -132,7 +132,6 @@ export const drupalCronVariant = {
 export const phpWebVariantsFor = (options: {
   readonly webroot: string;
   readonly uploadDirs: readonly string[];
-  readonly routes?: readonly RouteInput[];
   readonly fpmAppserver?: Readonly<Record<string, unknown>>;
   readonly edge?: Readonly<Record<string, unknown>>;
 }) =>
@@ -141,12 +140,7 @@ export const phpWebVariantsFor = (options: {
       when: '{{ eq(recipe.webserver, "apache") }}',
       config: {
         services: {
-          appserver: {
-            allowOverride: true,
-            port: 80,
-            routes: options.routes ?? defaultRoutes,
-            uploadDirs: options.uploadDirs,
-          },
+          appserver: { allowOverride: true, port: 80, routes: defaultRoutes, uploadDirs: options.uploadDirs },
         },
       },
     },
@@ -160,7 +154,7 @@ export const phpWebVariantsFor = (options: {
             backend: "appserver",
             webroot: options.webroot,
             uploadDirs: options.uploadDirs,
-            routes: options.routes ?? defaultRoutes,
+            routes: defaultRoutes,
             ...options.edge,
           },
         },

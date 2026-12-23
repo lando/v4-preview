@@ -26,9 +26,7 @@ services:
     port: 80
     routes:
       - hostname: "{{ app.name }}.{{ proxy.defaultDomain }}"
-        scheme: both
       - hostname: "*.{{ app.name }}.{{ proxy.defaultDomain }}"
-        scheme: both
     type: "php:{{ recipe.php }}"
     uploadDirs:
       - wp-content/uploads

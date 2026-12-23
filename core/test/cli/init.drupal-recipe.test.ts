@@ -95,7 +95,7 @@ describe("lando init Drupal recipe", () => {
         const appserver = loaded.services?.[ServiceName.make("appserver")];
         expect(appserver).toMatchObject({ type: "php:8.3", webroot: "web", allowOverride: true });
         expect(appserver?.routes).toEqual([
-          { hostname: "{{ app.name }}.{{ proxy.defaultDomain }}", scheme: "both" },
+          { hostname: "{{ app.name }}.{{ proxy.defaultDomain }}" },
         ]);
       } finally {
         process.chdir(previousCwd);

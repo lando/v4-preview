@@ -27,8 +27,9 @@ Change the machine name with `--answer=project=my_module` so it matches
 the info file says so.
 
 The first `lando start` builds the Drupal site around your extension, which
-takes a few minutes while Composer downloads Drupal. `lando info` shows the app
-URL. The site lives in a named volume at `/app`, and your extension is mounted
+takes a few minutes while Composer downloads Drupal. `lando info` shows the app's
+HTTPS URL. HTTP requests redirect to HTTPS; set `scheme: both` on the route to
+serve plain HTTP too. The site lives in a named volume at `/app`, and your extension is mounted
 at `/app/web/modules/custom/<project>` (or `themes` / `profiles`). Drupal core
 and `vendor/` stay in that volume, so your repository holds only your extension.
 Host IDEs do not index those volume-only files from the checkout alone.
