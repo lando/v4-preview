@@ -1147,22 +1147,6 @@
     "reason": "The authored recipe or recipe-option value is outside the supported conversion policy. This is a tagged refusal, not an unhandled crash."
   },
   {
-    "fixture": "lemp/examples/lemp-custom",
-    "outcome": {
-      "stage": "lint",
-      "valid": false,
-      "violations": [
-        {
-          "rule": "landofile.route",
-          "path": ["proxy", "appserver_nginx", 0],
-          "message": "Proxy route another.lemp-custom.lndo.site targets undeclared service appserver_nginx."
-        }
-      ]
-    },
-    "category": "lint-rejection",
-    "reason": "The fixture routes a hostname to the nginx companion by its Lando 3 name."
-  },
-  {
     "fixture": "mailhog/examples/mailhog",
     "outcome": {
       "stage": "unsupported",
@@ -2646,12 +2630,6 @@
           "kind": "unsupported",
           "keyPath": ["services", "custom", "type"],
           "message": "php version 5.6 is not available in Lando 4."
-        },
-        {
-          "sourceId": "php/examples/5.6/.lando.yml",
-          "kind": "unsupported",
-          "keyPath": ["services", "custom_nginx"],
-          "message": "Service custom_nginx has no image to convert."
         }
       ]
     },
@@ -2692,12 +2670,6 @@
           "kind": "unsupported",
           "keyPath": ["services", "custom", "type"],
           "message": "php version 7.0 is not available in Lando 4."
-        },
-        {
-          "sourceId": "php/examples/7.0/.lando.yml",
-          "kind": "unsupported",
-          "keyPath": ["services", "custom_nginx"],
-          "message": "Service custom_nginx has no image to convert."
         }
       ]
     },
@@ -2738,12 +2710,6 @@
           "kind": "unsupported",
           "keyPath": ["services", "custom", "type"],
           "message": "php version 7.1 is not available in Lando 4."
-        },
-        {
-          "sourceId": "php/examples/7.1/.lando.yml",
-          "kind": "unsupported",
-          "keyPath": ["services", "custom_nginx"],
-          "message": "Service custom_nginx has no image to convert."
         }
       ]
     },
@@ -2784,12 +2750,6 @@
           "kind": "unsupported",
           "keyPath": ["services", "custom", "type"],
           "message": "php version 7.2 is not available in Lando 4."
-        },
-        {
-          "sourceId": "php/examples/7.2/.lando.yml",
-          "kind": "unsupported",
-          "keyPath": ["services", "custom_nginx"],
-          "message": "Service custom_nginx has no image to convert."
         }
       ]
     },
@@ -2824,12 +2784,6 @@
           "kind": "unsupported",
           "keyPath": ["services", "custom", "type"],
           "message": "php version 7.3 is not available in Lando 4."
-        },
-        {
-          "sourceId": "php/examples/7.3/.lando.yml",
-          "kind": "unsupported",
-          "keyPath": ["services", "custom_nginx"],
-          "message": "Service custom_nginx has no image to convert."
         }
       ]
     },
@@ -2870,12 +2824,6 @@
           "kind": "unsupported",
           "keyPath": ["services", "custom", "type"],
           "message": "php version 7.4 is not available in Lando 4."
-        },
-        {
-          "sourceId": "php/examples/7.4/.lando.yml",
-          "kind": "unsupported",
-          "keyPath": ["services", "custom_nginx"],
-          "message": "Service custom_nginx has no image to convert."
         }
       ]
     },
@@ -2910,92 +2858,6 @@
           "kind": "unsupported",
           "keyPath": ["services", "custom", "type"],
           "message": "php version 8.0 is not available in Lando 4."
-        },
-        {
-          "sourceId": "php/examples/8.0/.lando.yml",
-          "kind": "unsupported",
-          "keyPath": ["services", "custom_nginx"],
-          "message": "Service custom_nginx has no image to convert."
-        }
-      ]
-    },
-    "category": "unsupported-diagnostics",
-    "reason": "Translation emitted the exact blocking diagnostics recorded here; lint is deliberately not attempted. Catalog-version rejections include known hand-copied catalog drift, not just genuine unavailable versions."
-  },
-  {
-    "fixture": "php/examples/8.1",
-    "outcome": {
-      "stage": "unsupported",
-      "diagnostics": [
-        {
-          "sourceId": "php/examples/8.1/.lando.yml",
-          "kind": "unsupported",
-          "keyPath": ["services", "custom_nginx"],
-          "message": "Service custom_nginx has no image to convert."
-        }
-      ]
-    },
-    "category": "unsupported-diagnostics",
-    "reason": "Translation emitted the exact blocking diagnostics recorded here; lint is deliberately not attempted. Catalog-version rejections include known hand-copied catalog drift, not just genuine unavailable versions."
-  },
-  {
-    "fixture": "php/examples/8.2",
-    "outcome": {
-      "stage": "unsupported",
-      "diagnostics": [
-        {
-          "sourceId": "php/examples/8.2/.lando.yml",
-          "kind": "unsupported",
-          "keyPath": ["services", "custom_nginx"],
-          "message": "Service custom_nginx has no image to convert."
-        }
-      ]
-    },
-    "category": "unsupported-diagnostics",
-    "reason": "Translation emitted the exact blocking diagnostics recorded here; lint is deliberately not attempted. Catalog-version rejections include known hand-copied catalog drift, not just genuine unavailable versions."
-  },
-  {
-    "fixture": "php/examples/8.3",
-    "outcome": {
-      "stage": "unsupported",
-      "diagnostics": [
-        {
-          "sourceId": "php/examples/8.3/.lando.yml",
-          "kind": "unsupported",
-          "keyPath": ["services", "custom_nginx"],
-          "message": "Service custom_nginx has no image to convert."
-        }
-      ]
-    },
-    "category": "unsupported-diagnostics",
-    "reason": "Translation emitted the exact blocking diagnostics recorded here; lint is deliberately not attempted. Catalog-version rejections include known hand-copied catalog drift, not just genuine unavailable versions."
-  },
-  {
-    "fixture": "php/examples/8.4",
-    "outcome": {
-      "stage": "unsupported",
-      "diagnostics": [
-        {
-          "sourceId": "php/examples/8.4/.lando.yml",
-          "kind": "unsupported",
-          "keyPath": ["services", "custom_nginx"],
-          "message": "Service custom_nginx has no image to convert."
-        }
-      ]
-    },
-    "category": "unsupported-diagnostics",
-    "reason": "Translation emitted the exact blocking diagnostics recorded here; lint is deliberately not attempted. Catalog-version rejections include known hand-copied catalog drift, not just genuine unavailable versions."
-  },
-  {
-    "fixture": "php/examples/8.5",
-    "outcome": {
-      "stage": "unsupported",
-      "diagnostics": [
-        {
-          "sourceId": "php/examples/8.5/.lando.yml",
-          "kind": "unsupported",
-          "keyPath": ["services", "custom_nginx"],
-          "message": "Service custom_nginx has no image to convert."
         }
       ]
     },
@@ -4043,18 +3905,18 @@
   {
     "fixture": "wordpress/examples/wordpress-custom",
     "outcome": {
-      "stage": "lint",
-      "valid": false,
-      "violations": [
+      "stage": "unsupported",
+      "diagnostics": [
         {
-          "rule": "landofile.route",
-          "path": ["proxy", "appserver_nginx", 0],
-          "message": "Proxy route another.wordpress-custom.lndo.site targets undeclared service appserver_nginx."
+          "sourceId": "wordpress/examples/wordpress-custom/.lando.yml",
+          "kind": "unsupported",
+          "keyPath": ["proxy", "appserver_nginx"],
+          "message": "No nginx service fronts appserver in the converted app, so appserver_nginx does not exist."
         }
       ]
     },
-    "category": "lint-rejection",
-    "reason": "The fixture routes a hostname to the nginx companion by its Lando 3 name."
+    "category": "unsupported-diagnostics",
+    "reason": "The Lando 4 wordpress recipe serves PHP with Apache only, so the route to Lando 3's nginx companion has no destination."
   },
   {
     "fixture": "wordpress/examples/wordpress-nginx",

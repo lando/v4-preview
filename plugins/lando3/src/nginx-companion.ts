@@ -1,0 +1,266 @@
+/**
+ * Lando 3's `<service>_nginx` companion under its Lando 4 name.
+ *
+ * Lando 3 added `<service>_nginx` beside every PHP service that ran `via: nginx` and let the app
+ * customize it, route to it, and run commands in it by that name. Lando 4 splits the pair into two
+ * ordinary services, so every converted use of the legacy name has to follow the service that now
+ * fronts that PHP service. Claims, lookups, and diagnostics keep the legacy name the author wrote.
+ */
+import type { Lando3Path } from "./contract.ts";
+import { type V4Wire, hasPlainObjectPrototype } from "./lowering-contract.ts";
+import type { Report } from "./lowering-report.ts";
+import type { RecipePrefixFacts } from "./recipe-prefix-facts.ts";
+
+/** Legacy companion name to the Lando 4 nginx service that replaces it. */
+export type NginxCompanions = ReadonlyMap<string, string>;
+
+const COMPANION = /^(.+)_nginx$/u;
+const mapping = (value: unknown): V4Wire => (hasPlainObjectPrototype(value) ? value : {});
+
+interface ServiceUse {
+  readonly name: string;
+  readonly path: Lando3Path;
+}
+
+/** Every place a Lando 3 file names a service. */
+const serviceUses = (doc: V4Wire): readonly ServiceUse[] => {
+  const uses: ServiceUse[] = [];
+  const at = (path: Lando3Path, name: unknown) => {
+    if (typeof name === "string") uses.push({ name, path });
+  };
+  const list = (value: unknown, path: Lando3Path) => {
+    if (Array.isArray(value)) for (const [index, name] of value.entries()) at([...path, index], name);
+    else if (hasPlainObjectPrototype(value)) for (const name of Object.keys(value)) at([...path, name], name);
+    else at(path, value);
+  };
+  /** The one service a `{service: command}` step names, since Lando 3 ran only the first. */
+  const step = (value: unknown, path: Lando3Path) => {
+    const [name] = Object.keys(mapping(value));
+    if (name !== undefined) at([...path, name], name);
+    return name;
+  };
+  for (const [name, value] of Object.entries(mapping(doc.services))) {
+    const service = mapping(value);
+    const path = ["services", name];
+    at(path, name);
+    list(service.depends_on, [...path, "depends_on"]);
+    for (const nested of ["overrides", "services"])
+      list(mapping(service[nested]).depends_on, [...path, nested, "depends_on"]);
+    for (const key of ["backend", "backends"]) list(service[key], [...path, key]);
+  }
+  for (const name of Object.keys(mapping(doc.proxy))) at(["proxy", name], name);
+  for (const [name, value] of Object.entries(mapping(doc.tooling))) {
+    const task = mapping(value);
+    const path = ["tooling", name];
+    at([...path, "service"], task.service);
+    const targets = [
+      task.service,
+      ...(Array.isArray(task.cmd)
+        ? task.cmd.map((entry: unknown, index) => step(entry, [...path, "cmd", index]))
+        : [step(task.cmd, [...path, "cmd"])]),
+    ];
+    // `service: :site` runs the task in the service its own `site` option names.
+    for (const [option, settings] of Object.entries(mapping(task.options)))
+      if (targets.includes(`:${option}`))
+        for (const key of ["default", "choices"])
+          list(mapping(settings)[key], [...path, "options", option, key]);
+  }
+  for (const [event, steps] of Object.entries(mapping(doc.events)))
+    if (Array.isArray(steps))
+      for (const [index, entry] of steps.entries()) step(entry, ["events", event, index]);
+  return uses;
+};
+
+const definesItself = (service: V4Wire): boolean => service.type !== undefined || service.api === 4;
+
+/** Decide each companion once for a file prefix, from the PHP service's own `via` or its known frontends. */
+export const nginxCompanions = (
+  doc: V4Wire,
+  facts: RecipePrefixFacts | undefined,
+  report: Report,
+): NginxCompanions => {
+  const services = mapping(doc.services);
+  const companions = new Map<string, string>();
+  const decided = new Set<string>();
+  for (const { name: legacy, path } of serviceUses(doc)) {
+    if (decided.has(legacy)) continue;
+    decided.add(legacy);
+    const base = COMPANION.exec(legacy)?.[1];
+    if (base === undefined) continue;
+    const own = mapping(services[legacy]);
+    if (definesItself(own)) continue;
+    const { via } = mapping(services[base]);
+    if (typeof via === "string" && /^nginx(?::|$)/u.test(via)) {
+      companions.set(legacy, `${base}-nginx`);
+      continue;
+    }
+    const [frontend, ...others] = via === undefined ? (facts?.nginxFrontends.get(base) ?? []) : [];
+    if (frontend === undefined) {
+      const known = hasPlainObjectPrototype(services[base]) || facts?.services.has(base) === true;
+      if (known && !hasPlainObjectPrototype(services[legacy]))
+        report(
+          "unsupported",
+          path,
+          `No nginx service fronts ${base} in the converted app, so ${legacy} does not exist.`,
+          `Use ${base} instead of ${legacy}, or define a service named ${legacy} with its own type, then convert again.`,
+        );
+      continue;
+    }
+    if (others.length > 0) {
+      report(
+        "unsupported",
+        path,
+        `${legacy} could be any of ${[frontend, ...others].join(", ")}, which all serve ${base}.`,
+        `Use the Lando 4 service name you mean instead of ${legacy}, then convert again.`,
+      );
+      continue;
+    }
+    if (definesItself(mapping(services[frontend]))) {
+      report(
+        "unsupported",
+        ["services", frontend],
+        `${legacy} is now ${frontend}, but this file already defines another service named ${frontend}.`,
+        `Rename the authored ${frontend} service and update references to it before converting.`,
+      );
+      continue;
+    }
+    companions.set(legacy, frontend);
+  }
+  return companions;
+};
+
+/** Lando 3 read only `overrides` from a companion's own entry. */
+export const companionOverrides = (
+  legacy: string,
+  service: V4Wire,
+  target: string,
+  report: Report,
+): Record<string, unknown> => {
+  for (const key of Object.keys(service))
+    if (key !== "overrides")
+      report(
+        "dropped",
+        ["services", legacy, key],
+        `Lando 3 read only overrides here, so ${key} never applied to ${legacy}.`,
+        `Set it on services.${target} if you want it to apply in Lando 4.`,
+      );
+  return service.overrides === undefined ? {} : { overrides: service.overrides };
+};
+
+const renamedKeys = (value: unknown, rename: (name: string) => string): unknown => {
+  if (Array.isArray(value))
+    return value.map((entry: unknown) => (typeof entry === "string" ? rename(entry) : entry));
+  if (!hasPlainObjectPrototype(value)) return typeof value === "string" ? rename(value) : value;
+  return Object.fromEntries(Object.entries(value).map(([name, entry]) => [rename(name), entry]));
+};
+
+const renamedStep = (step: unknown, rename: (name: string) => string): unknown =>
+  hasPlainObjectPrototype(step) && typeof step.service === "string"
+    ? { ...step, service: rename(step.service) }
+    : step;
+
+const SERVICE_REFERENCES = ["depends_on", "backend"] as const;
+
+/** Point one converted service's references at the companions' Lando 4 names. */
+export const renameServiceReferences = (service: V4Wire, companions: NginxCompanions): V4Wire => {
+  const rename = (name: string) => companions.get(name) ?? name;
+  return {
+    ...service,
+    ...Object.fromEntries(
+      SERVICE_REFERENCES.flatMap((key) =>
+        service[key] === undefined ? [] : [[key, renamedKeys(service[key], rename)]],
+      ),
+    ),
+  };
+};
+
+/** Point converted tasks at the companions, including an option that chooses the task's service. */
+export const renameTasks = (
+  tasks: Readonly<Record<string, V4Wire | false>>,
+  companions: NginxCompanions,
+): Readonly<Record<string, V4Wire | false>> => {
+  const rename = (name: string) => companions.get(name) ?? name;
+  return Object.fromEntries(
+    Object.entries(tasks).map(([name, task]) => {
+      if (task === false) return [name, task];
+      const steps = Array.isArray(task.cmds) ? task.cmds : [];
+      const selectors = new Set(
+        [task, ...steps].flatMap((entry: unknown) => {
+          const { service } = mapping(entry);
+          return typeof service === "string" && service.startsWith(":") ? [service.slice(1)] : [];
+        }),
+      );
+      const flags = mapping(task.flags);
+      return [
+        name,
+        {
+          ...task,
+          ...(typeof task.service === "string" ? { service: rename(task.service) } : {}),
+          ...(steps.length === 0 ? {} : { cmds: steps.map((step: unknown) => renamedStep(step, rename)) }),
+          ...(task.flags === undefined
+            ? {}
+            : {
+                flags: Object.fromEntries(
+                  Object.entries(flags).map(([flag, value]) => {
+                    if (!selectors.has(flag) || !hasPlainObjectPrototype(value)) return [flag, value];
+                    return [
+                      flag,
+                      {
+                        ...value,
+                        ...(value.default === undefined
+                          ? {}
+                          : { default: renamedKeys(value.default, rename) }),
+                        ...(value.choices === undefined
+                          ? {}
+                          : { choices: renamedKeys(value.choices, rename) }),
+                      },
+                    ];
+                  }),
+                ),
+              }),
+        },
+      ];
+    }),
+  );
+};
+
+export const renameEvents = (events: V4Wire, companions: NginxCompanions): V4Wire => {
+  const rename = (name: string) => companions.get(name) ?? name;
+  return Object.fromEntries(
+    Object.entries(events).map(([event, steps]) => [
+      event,
+      Array.isArray(steps) ? steps.map((step: unknown) => renamedStep(step, rename)) : steps,
+    ]),
+  );
+};
+
+/** Routes for a companion join the routes written for its Lando 4 name. */
+export const renameRoutes = (fragment: V4Wire, companions: NginxCompanions): V4Wire => {
+  if (!hasPlainObjectPrototype(fragment.proxy)) return fragment;
+  const proxy: Record<string, unknown> = {};
+  for (const [service, routes] of Object.entries(fragment.proxy)) {
+    const target = companions.get(service) ?? service;
+    const existing = proxy[target];
+    proxy[target] = Array.isArray(existing) && Array.isArray(routes) ? [...existing, ...routes] : routes;
+  }
+  return { ...fragment, proxy };
+};
+
+/** Report every converted use of a legacy companion name once, at the place the author wrote it. */
+export const reportCompanions = (
+  doc: V4Wire,
+  events: V4Wire,
+  companions: NginxCompanions,
+  report: Report,
+): void => {
+  for (const { name, path } of serviceUses(doc)) {
+    const target = companions.get(name);
+    if (target === undefined || (path[0] === "events" && !Object.hasOwn(events, String(path[1])))) continue;
+    report(
+      "rewritten",
+      path,
+      `Lando 3's ${name} is the ${target} service in Lando 4.`,
+      `Use ${target} instead of ${name} from now on.`,
+    );
+  }
+};

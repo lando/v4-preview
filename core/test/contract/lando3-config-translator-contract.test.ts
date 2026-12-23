@@ -519,6 +519,110 @@ test("an image override gives an untyped recipe service the same result as repea
   expect(untyped).toHaveProperty("services.appserver.type", "php:{{ recipe.php }}");
 });
 
+test("a recipe's nginx companion converts under its Lando 4 name everywhere the file uses it", async () => {
+  const result = await convertRecipe(
+    "drupal11",
+    [
+      "config: {via: nginx}",
+      "services:",
+      "  appserver_nginx: {portforward: 8080, overrides: {environment: {FOO: bar}}}",
+      "  worker: {type: 'node:24', overrides: {depends_on: [appserver_nginx]}}",
+      "proxy: {appserver_nginx: [mine.lndo.site]}",
+      "tooling:",
+      "  reload: {service: appserver_nginx, cmd: nginx -s reload}",
+      "  pick: {service: ':site', cmd: id, options: {site: {default: appserver_nginx}}}",
+      "  both: {cmd: [{appserver_nginx: nginx -t}, {appserver: php -v}]}",
+      "events: {post-start: [{appserver_nginx: echo appserver_nginx}]}",
+      "",
+    ].join("\n"),
+  );
+  const fragment = result.outputs[0]?.fragment;
+  expect(fragment).toMatchObject({
+    services: { edge: { type: "nginx", environment: { FOO: "bar" } }, worker: { depends_on: ["edge"] } },
+    proxy: { edge: [{ hostname: "mine.lndo.site" }] },
+    tooling: {
+      reload: { service: "edge" },
+      pick: { service: ":site", flags: { site: { default: "edge" } } },
+      both: { cmds: [{ service: "edge" }, { service: "appserver" }] },
+    },
+    events: { "post-start": [{ service: "edge", cmd: "echo appserver_nginx" }] },
+  });
+  expect(fragment).not.toHaveProperty("services.appserver_nginx");
+  const reported = (kind: string) =>
+    result.diagnostics
+      .filter((entry) => entry.kind === kind && /appserver_nginx/.test(entry.message))
+      .map(({ keyPath }) => keyPath.join("."))
+      .sort();
+  expect(reported("rewritten")).toEqual([
+    "events.post-start.0.appserver_nginx",
+    "proxy.appserver_nginx",
+    "services.appserver_nginx",
+    "services.worker.overrides.depends_on.0",
+    "tooling.both.cmd.0.appserver_nginx",
+    "tooling.pick.options.site.default",
+    "tooling.reload.service",
+  ]);
+  expect(reported("dropped")).toEqual(["services.appserver_nginx.portforward"]);
+  expect(reported("unsupported")).toEqual([]);
+});
+
+test("a companion of an authored PHP service converts onto the nginx service generated for it", async () => {
+  const result = await convertRecipe(
+    "drupal11",
+    [
+      "services:",
+      "  site: {type: 'php:8.4', via: nginx, webroot: web}",
+      "  site_nginx: {overrides: {environment: {FOO: bar}}}",
+      "  search: {type: varnish, backend: site_nginx}",
+      "",
+    ].join("\n"),
+  );
+  const fragment = result.outputs[0]?.fragment;
+  expect(fragment).toHaveProperty("services.site-nginx", {
+    type: "nginx",
+    backend: "site",
+    webroot: "web",
+    environment: { FOO: "bar" },
+  });
+  expect(fragment).toHaveProperty("services.search.backend", "site-nginx");
+});
+
+test.each([
+  ["a catalog type", "services: {appserver_nginx: {type: 'node:24'}}\n", { type: "node:24" }],
+  [
+    "a Compose image",
+    "services: {appserver_nginx: {type: compose, services: {image: redis}}}\n",
+    { image: "redis" },
+  ],
+])("a service named like a companion stays its own service with %s", async (_label, services, expected) => {
+  const fragment = await recipeFragment(`config: {via: nginx}\n${services}`);
+  expect(fragment).toMatchObject({ services: { appserver_nginx: expected, edge: { type: "nginx" } } });
+});
+
+test("a route to a companion is refused when the converted recipe serves PHP without nginx", async () => {
+  const result = await convertRecipe(
+    "wordpress",
+    "config: {via: nginx}\nproxy: {appserver_nginx: [a.lndo.site]}\n",
+  );
+  expect(result.diagnostics.filter(({ kind }) => kind === "unsupported")).toMatchObject([
+    { keyPath: ["proxy", "appserver_nginx"], span: expect.any(Object) },
+  ]);
+});
+
+test("a companion whose Lando 4 name is already taken is refused where the other service is defined", async () => {
+  const result = await convertRecipe(
+    "drupal11",
+    "config: {via: nginx}\nservices: {edge: {type: 'node:24'}}\nproxy: {appserver_nginx: [mine.lndo.site]}\n",
+  );
+  expect(result.diagnostics).toContainEqual(
+    expect.objectContaining({
+      kind: "unsupported",
+      keyPath: ["services", "edge"],
+      message: expect.stringContaining("appserver_nginx"),
+    }),
+  );
+});
+
 test("a service nobody defines is told to add its type or an image", async () => {
   const result = await convertRecipe("drupal11", "services: {extra: {overrides: {environment: {A: b}}}}\n");
   expect(result.diagnostics).toContainEqual(

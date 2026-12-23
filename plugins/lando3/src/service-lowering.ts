@@ -35,6 +35,15 @@ import {
 import { type DocumentLoweringContext, makeReport } from "./lowering-report.ts";
 import { decodeLando3Landofile } from "./model.ts";
 import { slugifyAppName } from "./naming.ts";
+import {
+  companionOverrides,
+  nginxCompanions,
+  renameEvents,
+  renameRoutes,
+  renameServiceReferences,
+  renameTasks,
+  reportCompanions,
+} from "./nginx-companion.ts";
 import type { RecipePrefixFacts } from "./recipe-prefix-facts.ts";
 import { unsupportedServiceKey } from "./service-diagnostics.ts";
 
@@ -65,6 +74,11 @@ const replacedTaskFields = (task: V4Wire, inherited: ReadonlySet<string>): V4Wir
   return Object.fromEntries(
     replaced.filter((key) => inherited.has(key) && task[key] === undefined).map((key) => [key, reset()]),
   );
+};
+
+const mergeService = (service: V4Wire | undefined, patch: V4Wire): V4Wire => {
+  const merged = mergeValues(ServiceConfig, service ?? {}, patch);
+  return isPlainRecord(merged) ? merged : patch;
 };
 
 const lowerService = (service: Record<string, unknown>, ctx: ServiceLoweringContext): LoweringPatch => {
@@ -115,20 +129,21 @@ export const lowerServiceViews = (
         .slice(index)
         .map(({ targetLayer }) => factsAt(targetLayer))
         .find((facts) => facts?.hasRecipe === true) ?? inherited;
+    const companions = nginxCompanions(doc, recipe, report);
     const tooling = lowerTooling(doc.tooling, report, recipe?.runnableTasks);
     const tasks = Object.fromEntries(
-      Object.entries(tooling.tooling).map(([name, task]) => [
+      Object.entries(renameTasks(tooling.tooling, companions)).map(([name, task]) => [
         name,
         task === false
           ? task
           : { ...task, ...replacedTaskFields(task, recipe?.taskFields.get(name) ?? new Set()) },
       ]),
     );
-    const proxy = lowerProxy(doc.proxy, report);
+    const routing = renameRoutes(lowerProxy(doc.proxy, report).fragment, companions);
     const authored = hasPlainObjectPrototype(doc.services) ? doc.services : {};
     const primaryClaims = legacyPrimaryClaims(authored);
     unbracketed = [];
-    const events = lowerEvents(
+    const loweredEvents = lowerEvents(
       doc.events,
       {
         services: authored,
@@ -140,12 +155,23 @@ export const lowerServiceViews = (
       report,
       makeReport(provenance, unbracketed),
     );
+    const events = renameEvents(loweredEvents, companions);
+    reportCompanions(doc, events, companions, report);
     const unknownKeys = decodeLando3Landofile(doc).unknownKeys;
     const appSlug = slugifyAppName(typeof doc.name === "string" ? doc.name : "app");
     const services = new Map<string, V4Wire>();
     const frontendMounts: FrontendMounts[] = [];
-    for (const [serviceName, service] of Object.entries(authored)) {
-      if (service === false || service === null || service === undefined) continue;
+    // A companion's overrides apply to the nginx service the PHP service generates, so they go last.
+    const authoredServices = Object.entries(authored).sort(
+      ([left], [right]) => Number(companions.has(left)) - Number(companions.has(right)),
+    );
+    for (const [serviceName, entry] of authoredServices) {
+      if (entry === false || entry === null || entry === undefined) continue;
+      const companion = companions.get(serviceName);
+      const service =
+        companion !== undefined && hasPlainObjectPrototype(entry) && !isLegacyTagged(entry)
+          ? companionOverrides(serviceName, entry, companion, report)
+          : entry;
       const inheritedFromRecipe =
         inherited?.establishedServices.has(serviceName) !== true &&
         recipe?.recipeServices.has(serviceName) === true &&
@@ -156,7 +182,10 @@ export const lowerServiceViews = (
         : inherited?.establishedServices.has(serviceName)
           ? inherited
           : undefined;
-      const inheritedService = source?.services.get(serviceName);
+      const inheritedService =
+        companion === undefined
+          ? source?.services.get(serviceName)
+          : (recipe?.services.get(companion) ?? { type: "nginx" });
       const frontends = inheritedService?.via === "fpm" ? source?.nginxFrontends.get(serviceName) : undefined;
       const frontend = frontends?.length === 1 ? frontends[0] : undefined;
       const location: ServiceLoweringContext = {
@@ -212,10 +241,16 @@ export const lowerServiceViews = (
       if (lowered.blocked === true) continue;
       const patch =
         service.api === 4 ? lowered.patch : lowerCatalogAppMountMasks(lowered.patch, top, serviceFacts);
-      services.set(serviceName, patch);
+      services.set(
+        companion ?? serviceName,
+        renameServiceReferences(
+          companion === undefined ? patch : mergeService(services.get(companion), patch),
+          companions,
+        ),
+      );
       frontendMounts.push(...(lowered.frontendMounts ?? []));
       topLevel = mergeLandofiles([topLevel, lowered.topLevel ?? {}]);
-      for (const [name, companion] of Object.entries(lowered.companions ?? {})) {
+      for (const [name, generated] of Object.entries(lowered.companions ?? {})) {
         if (Object.hasOwn(authored, name)) {
           diagnostics.push(
             unsupportedServiceKey({
@@ -226,8 +261,7 @@ export const lowerServiceViews = (
             }),
           );
         } else {
-          const merged = mergeValues(ServiceConfig, services.get(name) ?? {}, companion);
-          if (isPlainRecord(merged)) services.set(name, merged);
+          services.set(name, mergeService(services.get(name), generated));
         }
       }
     }
@@ -238,7 +272,7 @@ export const lowerServiceViews = (
         mounts: [...(Array.isArray(patch.mounts) ? patch.mounts : []), ...mounts],
       });
     }
-    bindPortlessRouteDefaults(proxy.fragment, services, report, {
+    bindPortlessRouteDefaults(routing, services, report, {
       serviceFacts,
       external: inherited?.services ?? new Map(),
     });
@@ -250,7 +284,7 @@ export const lowerServiceViews = (
         ...(services.size === 0 ? {} : { services: Object.fromEntries(services) }),
         ...(Object.keys(tasks).length === 0 ? {} : { tooling: tasks }),
         ...(Object.keys(events).length === 0 ? {} : { events }),
-        ...proxy.fragment,
+        ...routing,
         ...topLevel,
         ...(primary === undefined ? {} : { primary }),
       },
