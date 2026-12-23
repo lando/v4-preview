@@ -21,7 +21,7 @@ import {
 
 import type { RedactComponent } from "../diagnostic-report";
 import { type RenderContext, isDecoratedContext, renderUiResult } from "../renderer-boundary";
-import { configLintDiagnosticCode, lintComponent, renderConfigLintViolations } from "./config-lint-rendering";
+import { lintComponent, renderConfigLintViolations } from "./config-lint-rendering";
 import { countFooter } from "./panel-counts";
 
 const distinctViolationFiles = (result: ConfigLintResult): number => {
@@ -101,7 +101,7 @@ const violationRow = (
   return {
     label: where,
     tone: severityTone(violation.severity),
-    value: `[${text(configLintDiagnosticCode(violation))}] ${text(violation.message)}`,
+    value: `[${text(violation.rule)}] ${text(violation.message)}`,
     ...(fields.length === 0 ? {} : { fields, fieldLayout: "aligned" as const }),
     ...(remedy === undefined ? {} : { remedy }),
   };
