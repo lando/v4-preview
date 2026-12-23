@@ -184,7 +184,7 @@ export const lowerListenPort = (
             relative,
             ...(resolution.kind === "unused"
               ? {
-                  message: `Removed ${variable} ${raw}. Lando 3 ignored it and reached this service on port ${resolution.keeps}, and Lando 4 sets ${variable} from port:.`,
+                  message: `Removed ${variable} ${raw}. ${port === undefined ? "Lando 3 ignored it, and this service already listens" : "Lando 3 ignored it and reached this service"} on port ${resolution.keeps}. Lando 4 sets ${variable} from port:.`,
                   remediation: `If the app listens on ${raw}, set port: ${raw} on the converted service.`,
                 }
               : {

@@ -6,6 +6,7 @@
  * legacy document here, under what the author wrote, and convert like any other setting. The merged
  * values keep their authored locations, so diagnostics point at `config`.
  */
+import { landofileLayerRank } from "@lando/sdk/landofile";
 import type { ConfigTranslateDiagnostic } from "@lando/sdk/schema";
 import type { Lando3TranslatorPorts, LegacyOccurrence, MergedLegacyValue } from "./contract.ts";
 import { recipeSetting } from "./diagnostics.ts";
@@ -294,6 +295,10 @@ export const withLando3Versions = (
   if (recipeId === undefined || snapshot === undefined) return { views: folded, diagnostics: [] };
   const changes = new Map<string, VersionChange>();
   let noteAt: LegacyOccurrence | undefined;
+  // A later file can pick the version, but a local one does so for one person only.
+  const shared = folded.findLast(
+    ({ targetLayer }) => landofileLayerRank(targetLayer) <= landofileLayerRank("canonical"),
+  );
   const views = folded.map((view) => {
     const fallback =
       occurrencesAt(view.recipe, []).at(-1) ??
@@ -313,10 +318,11 @@ export const withLando3Versions = (
       },
       { snapshot, serviceFacts: ports.serviceFacts },
     );
-    for (const change of settled.changes) {
-      changes.set(change.setting, change);
-      noteAt ??= fallback;
-    }
+    if (view === shared || view === folded.at(-1))
+      for (const change of settled.changes) {
+        changes.set(change.text, change);
+        noteAt ??= fallback;
+      }
     const entries = new Map(authored?.entries);
     const at = (key: string) => occurrencesAt(view.config, [key]).at(-1) ?? fallback;
     const database = at("database");

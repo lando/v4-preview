@@ -1618,7 +1618,7 @@ test.each([
     for (const service of services)
       if (service.webroot !== undefined)
         expect([runs.webroot, "{{ recipe.webroot }}"]).toContain(String(service.webroot));
-  const recipeOptions = Object(outputs[0]?.fragment.recipe).options;
+  const recipeOptions = Object(loadedSettings(outputs[0]?.fragment)).recipe.options;
   if (recipe !== "lemp" && recipe !== "wordpress" && recipe !== "mean")
     expect(recipeOptions).toHaveProperty("webroot", ".");
   const notes = diagnostics.filter(({ message }) => message.includes("version"));
@@ -2014,4 +2014,47 @@ test.each([
 
 test("a web server Lando 4 doesn't have is still refused", async () => {
   await expect(convertRecipe("drupal11", "config: {via: 'caddy:2'}\n")).rejects.toThrow();
+});
+
+const versionNotes = (diagnostics: readonly { readonly message: string }[]) =>
+  diagnostics.flatMap(({ message }) => (message.includes("every version") ? [message] : []));
+
+test("the version note leaves out a service that runs the app's own image", async () => {
+  const { diagnostics } = await convertRecipe(
+    "wordpress",
+    "services: {appserver: {overrides: {image: 'example/php:7.4'}}}\n",
+  );
+  expect(versionNotes(diagnostics)).toEqual([expect.not.stringContaining("PHP")]);
+});
+
+test("the version note leaves out versions a later shared file picks", async () => {
+  const translator = await loadBundledTranslator();
+  const files = [
+    ["dist", ".lando.dist.yml", "name: legacy-app\nrecipe: lamp\n"],
+    ["canonical", ".lando.yml", "config: {php: '8.2'}\n"],
+    ["local", ".lando.local.yml", "config: {database: 'mysql:8.0'}\n"],
+  ] as const;
+  const { diagnostics } = await Effect.runPromise(
+    translator.translate(
+      Schema.decodeUnknownSync(ConfigTranslateInput)({
+        ...translateInput,
+        documents: files.map(([layerId, name, text]) => ({
+          ...document(`app:${name}`, name, text),
+          layerId,
+        })),
+        selectedSourceIds: files.map(([, name]) => `app:${name}`),
+        writableLayerIds: ["dist", "canonical", "local"],
+      }),
+    ),
+  );
+  // The local file is one person's, so the others still move from MySQL 5.7.
+  expect(versionNotes(diagnostics)).toEqual([expect.stringContaining("these change: MySQL 5.7 to 8.0.")]);
+});
+
+test("the recipe's database option follows the app's own database service", async () => {
+  const { outputs } = await convertRecipe(
+    "drupal11",
+    "config: {database: 'postgres:16'}\nservices: {database: {type: 'mysql:8.0'}}\n",
+  );
+  expect(outputs[0]?.fragment).toHaveProperty("recipe.options.database", "mysql:8.0");
 });

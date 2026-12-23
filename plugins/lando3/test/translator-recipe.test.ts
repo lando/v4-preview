@@ -34,7 +34,9 @@ const setup = (nested = false) => {
   };
 };
 /** The recipe over the database Lando 3 ran, which the fake recipe doesn't define. */
-const wordpressApp = (recipe: { readonly provenance: unknown; readonly fragment: unknown } | undefined) => {
+const wordpressApp = (
+  recipe: { readonly provenance: unknown; readonly fragment: unknown } | undefined,
+): Record<string, unknown> => {
   const fragment = asRecord(recipe?.fragment);
   return {
     recipe: recipe?.provenance,

@@ -81,10 +81,11 @@ export const settleVersions = (
     const type = hasOption(key) ? optionTypes[key] : undefined;
     return type !== undefined && optionValueMatchesDescriptor(type, value);
   };
-  // The app's own service decides its version, whatever the recipe's config says.
+  // The app's own service or image decides its version, whatever the recipe's config says.
   const decides = (name: string): boolean => {
     const service = app.services[name];
-    return service === false || mapping(service).type !== undefined;
+    const { type, overrides } = mapping(service);
+    return service === false || type !== undefined || mapping(overrides).image !== undefined;
   };
   const isUnset = (key: string): boolean => app.isNamed && !Object.hasOwn(app.config, key);
 
@@ -120,9 +121,9 @@ export const settleVersions = (
 
   const authored = app.config.database;
   // The recipe's option writes connection settings, so it follows the database the service runs.
-  const requested = Object.hasOwn(app.config, "database")
-    ? authored
-    : (mapping(app.services.database).type ?? (app.isNamed ? lando3.database : undefined));
+  const requested =
+    mapping(app.services.database).type ??
+    (Object.hasOwn(app.config, "database") ? authored : app.isNamed ? lando3.database : undefined);
   const resolved =
     typeof requested === "string" ? resolveCatalogType(requested, ports.serviceFacts) : undefined;
   const id = resolved?._tag === "unknown-type" ? undefined : resolved?.id;
