@@ -128,7 +128,7 @@ describe("createLineReader", () => {
 
 describe("createStdioPromptIO on a terminal", () => {
   /** stdin as a terminal reports it: a TTY that switches raw mode; stderr captures the transcript. */
-  const terminal = (chunks: ReadonlyArray<string> = [], signal?: AbortSignal) => {
+  const terminal = (chunks: ReadonlyArray<string> = [], signal?: AbortSignal, stderrIsTTY = true) => {
     const rawModes: boolean[] = [];
     const writes: { text: string; raw: boolean }[] = [];
     const stdin = Object.assign(new PassThrough(), {
@@ -140,7 +140,7 @@ describe("createStdioPromptIO on a terminal", () => {
         return stdin;
       },
     });
-    const stderr = Object.assign(new PassThrough(), { isTTY: true });
+    const stderr = Object.assign(new PassThrough(), { isTTY: stderrIsTTY });
     stderr.on("data", (chunk: Buffer) => writes.push({ text: chunk.toString(), raw: stdin.isRaw }));
     for (const chunk of chunks) stdin.write(chunk);
     const io = createStdioPromptIO({
@@ -163,6 +163,16 @@ describe("createStdioPromptIO on a terminal", () => {
     expect(answer).toBe("answer");
     expect(writes.map(({ raw }) => raw)).toEqual([true, false]);
     expect(writes.at(-1)?.text).toBe("\n");
+  });
+
+  test("masks a secret typed into a terminal while stderr goes to a file", async () => {
+    const { io, rawModes, writes } = terminal(["answer\r"], undefined, false);
+
+    const answer = await runInteractivePrompt(secretPrompt, { io, cwd: "." });
+
+    expect(answer).toBe("answer");
+    expect(rawModes).toEqual([true, false]);
+    expect(writes[0]?.raw).toBe(true);
   });
 
   test("restores line mode when an in-flight secret read is aborted", async () => {

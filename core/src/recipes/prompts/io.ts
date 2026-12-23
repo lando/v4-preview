@@ -210,11 +210,13 @@ export const createStdioPromptIO = (options: StdioPromptIOOptions = {}): PromptI
   const stderr = options.stderr ?? process.stderr;
   const signal = options.signal;
   const reader = options.lineReader ?? createLineReader(stdin);
-  const isTTY = "isTTY" in stdin && stdin.isTTY === true && "isTTY" in stderr && stderr.isTTY === true;
+  const stdinIsTTY = "isTTY" in stdin && stdin.isTTY === true;
+  const isTTY = stdinIsTTY && "isTTY" in stderr && stderr.isTTY === true;
 
   const readLine = async (readOptions?: PromptReadOptions): Promise<string | undefined> => {
     if (readOptions === undefined) return reader.readLine(signal);
-    if (isTTY && canSetRawMode(stdin)) {
+    // The terminal echoes what stdin reads, wherever stderr goes.
+    if (stdinIsTTY && canSetRawMode(stdin)) {
       const wasRaw = stdin.isRaw;
       try {
         stdin.setRawMode(true);

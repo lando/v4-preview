@@ -4,6 +4,7 @@ import { join, sep } from "node:path";
 import { commandFailureCause, mapFailures, orDieWithRole } from "@lando/sdk/command-result";
 import type { PrivateFileAccess } from "@lando/state-store/private-file-access";
 import { Effect, Schema } from "effect";
+import { classifyRecoveryEntry, cleanupCrossFsTemps } from "./batch-classify.ts";
 import {
   type BatchCheckpoint,
   type BatchReceipt,
@@ -219,24 +220,10 @@ export const makeManagedFileBatches = (options: BatchOptions) => {
     };
   });
 
-  const commitPrepared = Effect.fn("ManagedFileBatch.commit")(function* (
-    prepared: PreparedBatch,
-    onCommitted?: () => void,
-  ): Effect.fn.Return<BatchReceipt, ManagedFileTransactionError> {
-    const lease = leases.get(prepared);
-    if (lease === undefined) return yield* Effect.fail(batchError("journal", "commit"));
-    leases.delete(prepared);
-    const { journal, entriesWithBackups, store, lock } = lease;
-
-    const finishVerification = beginPhase("batch-verification");
-    yield* batchIO("commit", () =>
-      verifyReadConditions({ root: journal.root, conditions: journal.readConditions, phase: "commit" }),
-    );
-    yield* batchIO("commit", () => verifyCommitEntries(journal.root, entriesWithBackups));
-    finishVerification();
-    const finishPublication = beginPhase("batch-publication");
-    yield* store.beginCommit(lock, entriesWithBackups);
-    onCommitted?.();
+  const publishEntries = Effect.fnUntraced(function* (
+    journal: BatchJournal,
+    entriesWithBackups: readonly BatchEntry[],
+  ) {
     yield* fireCheckpoint("committing");
     yield* batchIO("commit", () =>
       ensureContainedDirectories(
@@ -284,6 +271,49 @@ export const makeManagedFileBatches = (options: BatchOptions) => {
     if (touchedPaths.length > 0) {
       yield* batchIO("commit", () => syncUniqueDirectories(touchedPaths)).pipe(Effect.uninterruptible);
     }
+  });
+
+  /** A commit that failed before it changed a target has nothing to recover, so its staged copies go too. */
+  const dropUntouched = (
+    journal: BatchJournal,
+    entries: readonly BatchEntry[],
+    store: BatchJournalStore,
+    lock: BatchLock,
+  ) =>
+    Effect.gen(function* () {
+      for (const entry of entries) {
+        const step = yield* batchIO("cleanup", () => classifyRecoveryEntry(journal.root, journal, entry));
+        if (step !== "pending") return;
+      }
+      yield* batchIO("cleanup", () => cleanupCrossFsTemps(journal.root, journal));
+      yield* batchIO("cleanup", () => removeStagingWorkspace(journal.stagingDir, store.dir));
+      yield* store.finish(lock);
+    }).pipe(Effect.uninterruptible, Effect.ignore);
+
+  const commitPrepared = Effect.fn("ManagedFileBatch.commit")(function* (
+    prepared: PreparedBatch,
+    onCommitted?: () => void,
+  ): Effect.fn.Return<BatchReceipt, ManagedFileTransactionError> {
+    const lease = leases.get(prepared);
+    if (lease === undefined) return yield* Effect.fail(batchError("journal", "commit"));
+    leases.delete(prepared);
+    const { journal, entriesWithBackups, store, lock } = lease;
+
+    const finishVerification = beginPhase("batch-verification");
+    yield* batchIO("commit", () =>
+      verifyReadConditions({ root: journal.root, conditions: journal.readConditions, phase: "commit" }),
+    );
+    yield* batchIO("commit", () => verifyCommitEntries(journal.root, entriesWithBackups));
+    finishVerification();
+    const finishPublication = beginPhase("batch-publication");
+    yield* store.beginCommit(lock, entriesWithBackups);
+    onCommitted?.();
+    yield* publishEntries(journal, entriesWithBackups).pipe(
+      Effect.tapError((error) =>
+        // A checkpoint failure stands for a killed process, which cleans nothing up.
+        error.reason === "checkpoint" ? Effect.void : dropUntouched(journal, entriesWithBackups, store, lock),
+      ),
+    );
     finishPublication();
     const finishCleanup = beginPhase("batch-cleanup");
     yield* batchIO("cleanup", () => bumpGeneration(store.dir)).pipe(Effect.uninterruptible);

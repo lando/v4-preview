@@ -70,21 +70,23 @@ export const classifyRecoveryEntry = async (
 
   if (entry.kind === "create" && entry.secret === true) {
     if (targetStats === null) return "pending";
-    const stage = join(journal.stagingDir, entry.stageFile);
-    if (stageStats === null) {
-      // Publication removes the stage. A later edit to the target belongs to the user.
-      return targetStats.isFile() &&
-        targetStats.nlink === 1 &&
-        modesMatch(targetStats.mode, 0o600) &&
-        !modesMatch(entry.after.mode, 0o600)
+    const landed =
+      targetStats.isFile() &&
+      targetStats.nlink === 1 &&
+      modesMatch(targetStats.mode, 0o600) &&
+      !modesMatch(entry.after.mode, 0o600)
         ? "applied-needs-mode"
         : "applied";
-    }
+    // Publication removes the stage. A later edit to the target belongs to the user.
+    if (stageStats === null) return landed;
     if (!stageStats.isFile() || !isOwnerPrivateStats(stageStats)) return "conflict";
     if (linkedCreate) return "linked-create";
     if (!targetStats.isFile() || targetStats.nlink !== 1 || stageStats.nlink !== 1) return "conflict";
-    const [target, staged] = await Promise.all([readVerifiedFile(targetAbs), readVerifiedFile(stage)]);
-    return target.present && staged.present && target.digest === staged.digest ? "applied" : "conflict";
+    const [target, staged] = await Promise.all([
+      readVerifiedFile(targetAbs),
+      readVerifiedFile(join(journal.stagingDir, entry.stageFile)),
+    ]);
+    return target.present && staged.present && target.digest === staged.digest ? landed : "conflict";
   }
 
   if (linkedCreate) {

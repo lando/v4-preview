@@ -626,14 +626,14 @@ export const publishInPlace = Effect.fn("Template.publishInPlace")(function* (
     }),
   ).pipe(
     // The inner scope has cleaned its stages before this runs. Under the app
-    // mutation lock, only discard our own empty leaf on a pre-commit failure;
+    // mutation lock, only discard our own empty leaf when no file landed;
     // retain any recovery journal, adopted root or independently added contents.
     // A failed restart may remove its own empty leaf without touching the older journal.
     Effect.onExit((exit) =>
-      Exit.isFailure(exit) && !prepared && created?.isDirectory() && created.ino !== 0n
+      Exit.isFailure(exit) && created?.isDirectory() && created.ino !== 0n
         ? Effect.gen(function* () {
             if ((yield* canonicalMissingAppRoot(root)) !== root) return;
-            if (restart === undefined && (yield* batches.readJournal(root)) !== null) return;
+            if ((restart === undefined || prepared) && (yield* batches.readJournal(root)) !== null) return;
             yield* Effect.tryPromise({
               try: async () => {
                 const current = await lstat(root, { bigint: true });

@@ -204,6 +204,32 @@ test("allows siblings that merely share a file-name prefix", async () => {
   expect(await readFile(join(appRoot, "root/file-other/child"), "utf8")).toBe("second");
 });
 
+test("a commit that fails before changing any target leaves no transaction or staged copy", async () => {
+  const { appRoot, dataRoot, batches } = await fixture(undefined, {
+    ...ownerOnlyFileAccess,
+    verify: async (path) => {
+      if (path.endsWith(".stage")) throw new Error("private stage verification failed");
+      await ownerOnlyFileAccess.verify(path);
+    },
+  });
+  await writeFile(join(appRoot, "public.txt"), "old text");
+  const result = await failure(
+    batches.run({
+      appRoot,
+      operations: [
+        { kind: "create", path: ".secret", content: secretContent, secret: true },
+        { kind: "write", path: "public.txt", content: "new text" },
+      ],
+    }),
+  );
+  expect(result).toMatchObject({ reason: "io", phase: "commit" });
+  expect(await readFile(join(appRoot, "public.txt"), "utf8")).toBe("old text");
+  await expect(lstat(join(appRoot, ".secret"))).rejects.toMatchObject({ code: "ENOENT" });
+  expect(await scoped(batches.readJournal(appRoot))).toBeNull();
+  const kept = await readdir(managedStateDirForRoot(appRoot, dataRoot), { recursive: true });
+  expect(kept.filter((path) => path.endsWith(".stage"))).toEqual([]);
+});
+
 test("a failed parallel create waits for its sibling and recovers a non-prefix result", async () => {
   const { appRoot, dataRoot, batches } = await fixture();
   const rightStarted = Promise.withResolvers<void>();
