@@ -1,0 +1,6 @@
+# lando-lint: expect-invalid lando3 recipe translation input
+name: explain-converted
+recipe: drupal11
+config:
+  webroot: web
+  via: nginx
