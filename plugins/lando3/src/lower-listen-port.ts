@@ -127,7 +127,7 @@ export const lowerListenPort = (
             ctx,
             relative,
             message: `Moved ${variable} to port: ${resolution.port}; Lando 4 sets ${variable} from port:.`,
-            remediation: `Lando 3 never read ${variable}; if it only pointed clients in this container at another server, remove port: and configure that connection instead.`,
+            remediation: `Lando 3 itself never read ${variable}; if it only pointed clients in this container at another server, remove port: and configure that connection instead.`,
           }),
         ],
       };
