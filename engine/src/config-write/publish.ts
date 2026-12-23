@@ -32,14 +32,14 @@ const replacedMode = async (file: string, snapshot: ConfigSnapshot): Promise<num
   const info = await stat(file).catch((cause: unknown) => {
     throw isErrnoCode(cause, "ENOENT") ? new AtomicCommitAborted() : cause;
   });
-  return info.mode & 0o7777;
+  return info.mode & 0o777;
 };
 
 /**
  * Publish `content` only while `file` still holds `snapshot`, failing with `stale()` otherwise.
- * A replaced file keeps its permission bits; an absent snapshot publishes through a no-clobber
- * create, with bits from the umask. A writer that ignores Lando's locks can still replace an
- * existing file between the comparison and the rename.
+ * A replaced file keeps its permission bits, and changing them meanwhile is stale too. An absent
+ * snapshot publishes through a no-clobber create, with bits from the umask. A writer that ignores
+ * Lando's locks can still replace an existing file between the comparison and the rename.
  */
 export const publishIfUnchanged = <EStale, EWrite>(options: {
   readonly file: string;
@@ -58,7 +58,10 @@ export const publishIfUnchanged = <EStale, EWrite>(options: {
           createOnly: options.snapshot === undefined,
           ...(mode === undefined ? {} : { mode }),
           beforeCommit: async () => {
-            if (!configSnapshotsMatch(options.snapshot, await readConfigSnapshotBytes(options.file)))
+            if (
+              !configSnapshotsMatch(options.snapshot, await readConfigSnapshotBytes(options.file)) ||
+              mode !== (await replacedMode(options.file, options.snapshot))
+            )
               throw new AtomicCommitAborted();
           },
         }),
