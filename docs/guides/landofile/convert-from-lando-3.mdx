@@ -85,7 +85,9 @@ A Lando 3 `recipe:` with its `config:` map becomes the matching bundled Lando 4 
 | `joomla` | `joomla` |
 | `mean` | `mean` |
 
-A `config` key that isn't an option of the Lando 4 recipe becomes a setting on its services, as it did in Lando 3. `webroot`, `xdebug`, and your PHP config files go to the PHP service, `database` sets the database service's `type`, and `cache` adds a cache service. The same setting under `services` wins. A key Lando 3 ignored, or one Lando 4 can't follow, is `dropped` with the reason.
+A `config` key that isn't an option of the Lando 4 recipe becomes a setting on its services, as it did in Lando 3. `webroot`, `xdebug`, and your PHP config files go to the PHP service, `database` sets the database service's `type`, `composer` lists global Composer packages for the PHP service, and `cache` adds a cache service. The same setting under `services` wins. A key Lando 3 ignored, or one Lando 4 can't follow, is `dropped` with the reason.
+
+A `mean` app keeps two Lando 3 defaults. Its `api` service listens on port 80, where a new Lando 4 MEAN app uses 3000, and `npm install` still runs before a `command` you set. Each gets a `generated` note.
 
 A value the Lando 4 option doesn't accept, such as a PHP version the recipe no longer ships or a `webroot` with spaces, stops the conversion with a `ConfigTranslateError` that names the accepted values.
 
@@ -145,6 +147,8 @@ variants:
 ```
 
 The `reload` task needs the nginx service, which exists only while `webserver` is `nginx`, so conversion puts the task under that condition. Run `lando app:config:set recipe.options.webserver apache` and `lando restart`, and both the `edge` service and `reload` are gone. [Change recipe options after init](../recipes/recipe-options.mdx) covers the options and the `variants:` list.
+
+An event that mixes nginx steps with other steps is written twice: once without the nginx steps, and once in full under the condition. Change both copies when you edit it. If a `depends_on` entry can't move under a condition, a `needs-review` note says what to remove before you change the option.
 
 Your Lando 3 settings convert once, for the options the file had, and then stay as you'd typed them. After you switch the database or the web server, review your own settings on that service. Here, switching `database` to `postgres:18` keeps `3307:3306`, which still points at the MariaDB port.
 

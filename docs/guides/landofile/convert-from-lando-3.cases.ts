@@ -415,4 +415,58 @@ export const cases: readonly GuideCase[] = [
         }
       }),
   },
+  {
+    id: "convert-mean-defaults",
+    reason: "A converted MEAN app keeps Lando 3's port 80 and its install before the app's own command.",
+    tags: ["translate"],
+    layer: "scenario",
+    run: (context) =>
+      Effect.gen(function* () {
+        yield* Effect.promise(() =>
+          Bun.write(
+            join(context.testDir, ".lando.yml"),
+            "name: legacy-mean\nrecipe: mean\nconfig:\n  command: npm run dev\n",
+          ),
+        );
+        const written = yield* context.runCli(`${preview} --write`);
+        expect(written.exitCode, written.stdout).toBe(0);
+        const config = yield* context.runCli("lando app:config --format=json");
+        expect(config.exitCode, config.stdout).toBe(0);
+        expect(JSON.parse(config.stdout).result.landofile.services.api).toMatchObject({
+          port: 80,
+          command: "npm run dev",
+          build: { prepare: [{ run: "npm install" }] },
+        });
+      }),
+  },
+  {
+    id: "mixed-event-follows-web-server",
+    reason: "An event that mixes nginx and PHP steps drops only the nginx steps when the web server changes.",
+    tags: ["translate"],
+    layer: "scenario",
+    run: (context) =>
+      Effect.gen(function* () {
+        yield* Effect.promise(() =>
+          Bun.write(
+            join(context.testDir, ".lando.yml"),
+            "name: legacy-drupal\nrecipe: drupal11\nconfig:\n  via: nginx\nevents:\n  post-start:\n    - appserver: echo a\n    - appserver_nginx: nginx -t\n    - appserver: echo c\n",
+          ),
+        );
+        const written = yield* context.runCli(`${preview} --write`);
+        expect(written.exitCode, written.stdout).toBe(0);
+        const steps = Effect.fnUntraced(function* () {
+          const config = yield* context.runCli("lando app:config --format=json");
+          expect(config.exitCode, config.stdout).toBe(0);
+          return JSON.parse(config.stdout).result.landofile.events["post-start"];
+        });
+        const php = [
+          { cmd: "echo a", service: "appserver" },
+          { cmd: "echo c", service: "appserver" },
+        ];
+        expect(yield* steps()).toEqual([php[0], { cmd: "nginx -t", service: "edge" }, php[1]]);
+        const switched = yield* context.runCli("lando app:config:set recipe.options.webserver apache");
+        expect(switched.exitCode, switched.stdout).toBe(0);
+        expect(yield* steps()).toEqual(php);
+      }),
+  },
 ];
