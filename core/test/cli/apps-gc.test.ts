@@ -286,6 +286,14 @@ test.each<{ readonly name: string; readonly found: Partial<AppsGcReport>; readon
     asks: true,
   },
   {
+    name: "only records it keeps",
+    found: {
+      unreadableRecords: [{ path: "/w.json", kind: "worker-state", message: "Bad.", remediation: "Fix." }],
+      unattributableRecords: 1,
+    },
+    asks: false,
+  },
+  {
     name: "an unreadable journal",
     found: {
       unreadableJournals: [
@@ -311,9 +319,68 @@ test("the steps of apps:gc name what each missing root loses under the given fla
   const unsupported = first.map((root) => ({ ...root, fileSyncCopiesRemovable: false }));
   expect(stepsFor({ volumes: true }, unsupported)).toEqual([
     sweep,
-    "Leave /missing/first unchanged, because Lando cannot remove its file-sync copies.",
+    "Leave /missing/first unchanged, because Lando cannot remove its file-sync copies. Rerun without --volumes to remove everything else.",
   ]);
   expect(stepsFor({}, unsupported)).toEqual(stepsFor({}));
+});
+
+test("the steps of apps:gc claim only what a root known from host records loses", () => {
+  const hostOnly = report.candidates.slice(0, 1).map((root) => ({
+    ...root,
+    appliedState: false,
+    services: [],
+    dataVolumes: [],
+    cacheVolumes: [],
+    journals: [],
+    workerState: true,
+    dataIdentity: true,
+  }));
+  const stepFor = (options: Parameters<typeof appsGcQuestion>[1], candidates = hostOnly) =>
+    asked({ ...report, candidates }, options).steps[1];
+  expect(stepFor({})).toBe("Delete the host workers left by /missing/first.");
+  expect(stepFor({ volumes: true })).toBe(
+    "Delete the host workers and data-identity record left by /missing/first.",
+  );
+  expect(stepFor({ volumes: true, providerId: ProviderId.make("lando") })).toBe(
+    "Delete the host workers left by /missing/first.",
+  );
+  const identityOnly = hostOnly.map((root) => ({ ...root, workerState: false }));
+  expect(stepFor({}, identityOnly)).toBe(
+    "Keep the data-identity record of /missing/first, which only --volumes deletes.",
+  );
+  const recordedOnly = identityOnly.map((root) => ({
+    ...root,
+    dataIdentity: false,
+    ownershipMembers: ["volume:app-database"],
+  }));
+  expect(stepFor({ volumes: true }, recordedOnly)).toContain("data volumes");
+});
+
+test.each<{ readonly name: string; readonly kept: Partial<AppsGcReport["candidates"][number]> }>([
+  {
+    name: "recorded on another engine",
+    kept: {
+      foreignEngines: [
+        {
+          providerId: ProviderId.make("lando"),
+          recorded: { fingerprint: "old-engine", endpoint: "unix:///old.sock" },
+        },
+      ],
+    },
+  },
+  { name: "with file-sync copies Lando cannot remove", kept: { fileSyncCopiesRemovable: false } },
+])("apps:gc says it leaves a root $name unchanged", ({ kept }) => {
+  const candidates = report.candidates
+    .slice(0, 1)
+    .map((root) => ({ ...root, workerState: true, dataIdentity: true, ...kept }));
+  const question = asked({ ...report, candidates }, { volumes: true, purgeCaches: true });
+  expect(question.steps[1]).toMatch(/^Leave \/missing\/first unchanged/u);
+  const [, ...root] = question.message.slice(question.message.indexOf("\n/missing/first")).trim().split("\n");
+  expect(root[0]).toMatch(/^ {2}Leave unchanged, because/u);
+  const lines = root.filter((line) => line.startsWith("  "));
+  expect(lines).toContain("  Keep data volumes: app-database");
+  expect(lines).toContain("  Keep file-sync copies: app-code-copy");
+  expect(lines.join("\n")).not.toMatch(/Delete|Retire|delete/u);
 });
 
 test.each([false, true])(

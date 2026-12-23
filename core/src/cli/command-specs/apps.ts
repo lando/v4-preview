@@ -1,4 +1,9 @@
-import { type AppsGcIntent, AppsGcReport, prepareAppsGc } from "@lando/engine/operations/apps-gc";
+import {
+  type AppsGcIntent,
+  AppsGcReport,
+  isHostOnlyRoot,
+  prepareAppsGc,
+} from "@lando/engine/operations/apps-gc";
 import type { DestroyAppOptions } from "@lando/sdk/app";
 import { CommandInputValidationError, MalformedCliFlagValueError } from "@lando/sdk/errors";
 import { ProviderId } from "@lando/sdk/schema";
@@ -71,20 +76,42 @@ const nothingToPrune = (report: AppsGcReport): boolean =>
   !report.orphanScans.some((scan) => scan.status === "failed") &&
   !report.runtimeStorageScans.some((scan) => scan.status === "failed" || scan.reason === "unverified");
 
+type MissingRoot = AppsGcReport["candidates"][number];
+
+/** Why a prune keeps everything this root left, or undefined when it can delete some of it. */
+const leftUnchanged = (root: MissingRoot, options: DestroyAppOptions): string | undefined => {
+  if (root.foreignEngines !== undefined && root.foreignEngines.length > 0)
+    return "its records name an engine Lando is not connected to";
+  if (options.volumes && !root.fileSyncCopiesRemovable)
+    return "Lando cannot remove its file-sync copies. Rerun without --volumes to remove everything else";
+  return undefined;
+};
+
+const missingRootStep = (root: MissingRoot, options: DestroyAppOptions): string => {
+  const kept = leftUnchanged(root, options);
+  if (kept !== undefined) return `Leave ${root.root} unchanged, because ${kept}.`;
+  const engineHeld = !isHostOnlyRoot(root);
+  const deleted = [
+    ...(engineHeld ? ["containers"] : []),
+    ...(engineHeld && options.volumes ? ["data volumes", "file-sync copies"] : []),
+    ...(engineHeld && options.purgeCaches ? ["cache volumes"] : []),
+    ...(options.purgeCaches ? ["built images"] : []),
+    ...(options.purgeSnapshots ? ["snapshots"] : []),
+    ...(root.workerState ? ["host workers"] : []),
+    ...(root.dataIdentity && options.volumes && options.providerId === undefined
+      ? ["data-identity record"]
+      : []),
+  ];
+  return deleted.length === 0
+    ? `Keep the data-identity record of ${root.root}, which only --volumes deletes.`
+    : `Delete the ${new Intl.ListFormat("en").format(deleted)} left by ${root.root}.`;
+};
+
 const appsGcSteps = (report: AppsGcReport, options: DestroyAppOptions): ReadonlyArray<string> => {
   const items = new Intl.ListFormat("en");
   return [
     "Remove records of finished accelerated starts.",
-    ...report.candidates.map((root) =>
-      options.volumes && !root.fileSyncCopiesRemovable
-        ? `Leave ${root.root} unchanged, because Lando cannot remove its file-sync copies.`
-        : `Delete the ${items.format([
-            "containers",
-            ...(options.volumes ? ["data volumes", "file-sync copies"] : []),
-            ...(options.purgeCaches ? ["cache volumes", "built images"] : []),
-            ...(options.purgeSnapshots ? ["snapshots"] : []),
-          ])} left by ${root.root}.`,
-    ),
+    ...report.candidates.map((root) => missingRootStep(root, options)),
     ...report.orphanedDataRoots.map(
       (row) =>
         `Remove ${items.format([counted(row.containers.length, "container"), counted(row.networks.length, "network")].filter((part) => part !== undefined))} left by the missing Lando data root ${row.dataRoot}.`,
@@ -121,20 +148,23 @@ export const appsGcQuestion = (report: AppsGcReport, options: DestroyAppOptions)
   ];
   const candidates = report.candidates.map((root) => {
     const targets = root.journals.flatMap((journal) => journal.targets.map((target) => target.volumeName));
+    const kept = leftUnchanged(root, options);
+    const verb = (deletes: boolean | undefined) => (deletes && kept === undefined ? "Delete" : "Keep");
     return [
       `${root.root}${root.providers.length === 0 ? "" : ` (${root.providers.join(", ")})`}`,
-      `  Delete containers: ${root.services.join(", ") || "none observed"}`,
-      `  ${options.volumes ? "Delete" : "Keep"} data volumes: ${root.dataVolumes.join(", ") || "none observed"}`,
-      `  ${options.volumes && root.fileSyncCopiesRemovable ? "Delete" : "Keep"} file-sync copies: ${targets.join(", ") || "none recorded"}${root.fileSyncCopiesRemovable ? "" : "; Lando cannot remove this provider's file-sync copies of a deleted app yet. Rerun without --volumes to remove everything else."}`,
-      `  ${options.purgeCaches ? "Delete" : "Keep"} cache volumes: ${root.cacheVolumes.join(", ") || "none observed"}`,
+      ...(kept === undefined ? [] : [`  Leave unchanged, because ${kept}.`]),
+      `  ${verb(true)} containers: ${root.services.join(", ") || "none observed"}`,
+      `  ${verb(options.volumes)} data volumes: ${root.dataVolumes.join(", ") || "none observed"}`,
+      `  ${verb(options.volumes)} file-sync copies: ${targets.join(", ") || "none recorded"}`,
+      `  ${verb(options.purgeCaches)} cache volumes: ${root.cacheVolumes.join(", ") || "none observed"}`,
       `  Recorded applied state: ${root.appliedState ? "yes" : "no"}; unfinished journals: ${root.journals.length}`,
       ...(root.ownershipMembers.length === 0
         ? []
         : [`  Ownership records: ${root.ownershipMembers.join(", ")}`]),
-      ...(root.workerState ? ["  Retire recorded host workers"] : []),
+      ...(root.workerState ? [`  ${kept === undefined ? "Retire" : "Keep"} recorded host workers`] : []),
       ...(root.dataIdentity
         ? [
-            `  Data-identity record: ${options.providerId !== undefined ? "keep (--provider)" : options.volumes ? "delete once no data volumes remain" : "keep with data volumes"}`,
+            `  Data-identity record: ${kept !== undefined ? "keep" : options.providerId !== undefined ? "keep (--provider)" : options.volumes ? "delete once no data volumes remain" : "keep with data volumes"}`,
           ]
         : []),
       ...(root.runtimeObserved ? [] : ["  Runtime not observed; live holdings are unknown."]),
