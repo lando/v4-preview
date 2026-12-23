@@ -33,7 +33,7 @@ describe("legacy tree — structural boundaries", () => {
     ["a:\n\tb: c", /[Tt]ab/, 2, 1],
     ["a:\n  \tb: c", /[Tt]ab/, 2, 3],
     ["---\na: b\n---\nc: d", /document/, 3, 1],
-    ["a: b\n...", /document/, 2, 1],
+    ["a: b\n...\n---\nc: d", /document/, 3, 1],
     ["%YAML 1.2\na: b", /directive/, 1, 1],
     ["%TAG !x! example\na: b", /directive/, 1, 1],
     ["[a: b]", /[Ss]ingle-pair/, 1, 3],

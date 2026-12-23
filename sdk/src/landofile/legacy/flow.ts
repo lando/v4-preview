@@ -4,6 +4,8 @@ import { parseQuotedScalar } from "./quoted-scalar.ts";
 import type { LegacyScanner } from "./scanner.ts";
 
 const REFERENCE = new RegExp(`^(?:${YAML_REFERENCE_NAME_PATTERN.source})`);
+type InlineValueContext = "flow" | { readonly minIndent: number };
+
 interface NodeProperties {
   readonly anchor: string | undefined;
   readonly tag: string | undefined;
@@ -82,12 +84,12 @@ export class LegacyInlineParser {
     return name;
   }
 
-  read(depth: number, flow = false): LegacyNode {
+  read(depth: number, context: InlineValueContext): LegacyNode {
     const s = this.scan;
     s.depth(depth);
     s.structural();
     const props = this.properties();
-    if (flow) s.flowSpace();
+    if (context === "flow") s.flowSpace();
     const start = s.offset;
     let node: LegacyNode;
     if (s.char === "*") {
@@ -102,13 +104,15 @@ export class LegacyInlineParser {
       s.aliasCount += 1;
       node = { kind: "alias", name, span: s.span(start) };
     } else if (s.char === "[" || s.char === "{") node = this.collection(depth);
-    else node = this.scalar(flow);
+    else node = this.scalar(context);
     return this.decorate(node, props);
   }
 
-  scalar(flow: boolean, key = false): LegacyScalarNode {
+  scalar(context: InlineValueContext | "block-key" | "flow-key"): LegacyScalarNode {
     const s = this.scan;
     if (s.char === "'" || s.char === '"') return parseQuotedScalar(s);
+    const key = context === "block-key" || context === "flow-key";
+    const flow = context === "flow" || context === "flow-key";
     const start = s.offset;
     const parts: string[] = [];
     let lineStart = start;
@@ -116,13 +120,18 @@ export class LegacyInlineParser {
     let end = start;
     while (!s.done) {
       if (s.atBreak) {
-        if (!flow || key) break;
+        if (key) break;
         if (end > lineStart) parts.push(fold, s.content.slice(lineStart, end));
-        s.consumeBreak();
-        const breaks = 1 + s.significant();
-        s.structural();
+        let breaks: number;
+        if (context === "flow") {
+          s.consumeBreak();
+          breaks = 1 + s.significant();
+          s.structural();
+        } else {
+          breaks = s.blockPlainBreak(context.minIndent);
+        }
         lineStart = s.offset;
-        if (s.done || /[,[\]{}]/.test(s.char)) break;
+        if (breaks === 0 || s.done || (flow && /[,[\]{}]/.test(s.char))) break;
         fold = breaks === 1 ? " " : "\n".repeat(breaks - 1);
       }
       const char = s.char;
@@ -133,13 +142,21 @@ export class LegacyInlineParser {
         (/\s|^$/.test(s.content[s.offset + 1] ?? "") ||
           (flow && /[,\]}]/.test(s.content[s.offset + 1] ?? "")))
       ) {
+        if (typeof context === "object" && lineStart !== start)
+          s.fail(
+            "Malformed YAML indentation: a plain scalar continuation contains a mapping separator.",
+            lineStart,
+            "Quote the complete scalar or use a block scalar for text containing ': '. For a nested mapping, put the child keys below a parent key with no inline value. Keep implicit keys on one line.",
+          );
         if (!key)
           s.fail(
             flow
               ? "Single-pair flow entries are not supported."
               : "Unexpected mapping separator in a scalar.",
             s.offset,
-            "Use an explicit {key: value} mapping or quote the scalar.",
+            flow
+              ? "Use an explicit {key: value} mapping or quote the scalar."
+              : "Quote the text or use a block scalar if the colon is literal. Otherwise, start a nested mapping below a parent key with no inline value.",
           );
         break;
       }
@@ -164,17 +181,17 @@ export class LegacyInlineParser {
       if (s.done || /[\]}]/.test(s.char)) s.fail("Malformed flow collection: expected a closing delimiter.");
       s.structural();
       if (mapping) {
-        const key = this.scalar(true, true);
+        const key = this.scalar("flow-key");
         if (key.text === "" && key.style === "plain") s.fail("Expected a scalar flow mapping key.");
         s.flowSpace();
         if (s.char !== ":") s.fail("Expected ':' after flow mapping key.");
         const projectedKey = s.uniqueKey(keys, key);
         s.offset += 1;
         s.flowSpace();
-        const value = this.read(depth + 1, true);
+        const value = this.read(depth + 1, "flow");
         entries.push({ key, projectedKey, value, span: { start: key.span.start, end: value.span.end } });
       } else {
-        const value = this.read(depth + 1, true);
+        const value = this.read(depth + 1, "flow");
         if (
           value.kind === "scalar" &&
           value.text === "" &&

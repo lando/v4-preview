@@ -9,6 +9,8 @@ import { legacyParseError } from "./errors.ts";
 import type { ResolvedLegacyLimits } from "./limits.ts";
 import { resolvePlainScalar } from "./scalars.ts";
 
+const DOCUMENT_MARKER = /^(---|\.\.\.)(?:[ \t\r\n]|$)/;
+
 export class LegacyScanner {
   offset = 0;
   aliasCount = 0;
@@ -37,6 +39,13 @@ export class LegacyScanner {
   }
   get atBreak(): boolean {
     return this.char === "\n" || this.char === "\r";
+  }
+  get atDocumentMarker(): boolean {
+    const previous = this.content[this.offset - 1];
+    return (
+      (this.offset === 0 || previous === "\r" || previous === "\n") &&
+      DOCUMENT_MARKER.test(this.content.slice(this.offset, this.offset + 4))
+    );
   }
 
   position(offset = this.offset): LegacySourcePosition {
@@ -112,8 +121,12 @@ export class LegacyScanner {
     let breaks = 0;
     while (!this.done) {
       while (this.char === " ") this.offset += 1;
-      if (this.char === "\t")
-        this.fail("Tab indentation is not supported.", this.offset, "Use spaces for YAML indentation.");
+      if (this.char === "\t") {
+        const tab = this.offset;
+        this.spaces();
+        if (!this.done && !this.atBreak && this.content[this.offset] !== "#")
+          this.fail("Tab indentation is not supported.", tab, "Use spaces for YAML indentation.");
+      }
       if (this.char === "#") {
         while (!this.done && !this.atBreak) this.offset += 1;
       }
@@ -124,15 +137,34 @@ export class LegacyScanner {
     return breaks;
   }
 
+  blockPlainBreak(minIndent: number): number {
+    const start = this.offset;
+    let breaks = 0;
+    do {
+      this.consumeBreak();
+      breaks += 1;
+      const lineStart = this.offset;
+      while (this.char === " ") this.offset += 1;
+      const indent = this.offset - lineStart;
+      this.spaces();
+      if (this.atBreak) continue;
+      // A comment terminates the scalar instead of acting as an empty line.
+      if (indent >= minIndent && !this.done && this.char !== "#" && !this.atDocumentMarker) return breaks;
+      break;
+    } while (this.atBreak);
+    this.offset = start;
+    return 0;
+  }
+
   structural(): void {
     // Markers below are at most 5 characters. One extra character keeps `$`
     // from matching a truncated slice when the line continues.
     const text = this.content.slice(this.offset, this.offset + 6);
-    if (/^(---|\.\.\.)(?:\s|$)/.test(text)) {
+    if (DOCUMENT_MARKER.test(text)) {
       this.fail(
-        "Multiple YAML documents and document end markers are not supported.",
+        "Unexpected YAML document marker.",
         this.offset,
-        "Keep one document and remove additional document markers.",
+        "Keep one YAML document. Use '---' only at its start and '...' only at its end.",
       );
     }
     if (/^%(YAML|TAG)(?:\s|$)/.test(text)) {
