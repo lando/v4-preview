@@ -99,9 +99,7 @@ const JsonFrontend = Schema.fromJsonString(Schema.Struct({ syntax: Schema.String
 
 /** The syntax frontend BuildKit would run: a `#` directive, else a `//` one, else a JSON `syntax` key. */
 const syntaxFrontend = (source: string): string | undefined =>
-  /^(?:[ \t]*#[ \t]*(?:escape|check)[ \t]*=[^\n]*\n)*[ \t]*#[ \t]*syntax[ \t]*=[ \t]*(\S+)/iu.exec(
-    source,
-  )?.[1] ??
+  /^(?:#[ \t]*(?:escape|check)[ \t]*=[^\n]*\n)*#[ \t]*syntax[ \t]*=[ \t]*(\S+)/iu.exec(source)?.[1] ??
   /^(?:\/\/[ \t]*(?:escape|check)[ \t]*=[^\n]*\n)*\/\/[ \t]*syntax[ \t]*=[ \t]*(\S+)/iu.exec(source)?.[1] ??
   Option.getOrUndefined(Schema.decodeUnknownOption(JsonFrontend)(source))?.syntax;
 
@@ -111,7 +109,7 @@ const hasDockerfileFrom = (inline: string): boolean => {
   const frontend = syntaxFrontend(source);
   if (frontend !== undefined && !/(?:^|\/)docker\/dockerfile(?:[:@]|$)/u.test(frontend)) return true;
   const backtickEscape =
-    /^(?:[ \t]*#[ \t]*(?:syntax|check)[ \t]*=[^\r\n]*\r?\n)*[ \t]*#[ \t]*escape[ \t]*=[ \t]*`[ \t]*(?:\r?\n|$)/iu.test(
+    /^(?:#[ \t]*(?:syntax|check)[ \t]*=[^\r\n]*\r?\n)*#[ \t]*escape[ \t]*=[ \t]*`[ \t]*(?:\r?\n|$)/iu.test(
       source,
     );
   const continuation = backtickEscape ? /(^|[^`\r\n])`[ \t]*\r?\n/gmu : /(^|[^\\\r\n])\\[ \t]*\r?\n/gmu;

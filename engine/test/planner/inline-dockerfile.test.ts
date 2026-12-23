@@ -83,14 +83,16 @@ test.each([
   ]);
 });
 
-test.each(["#!/bin/sh\nRUN true", "// syntax=docker/dockerfile:1\nRUN true", '{ "build": "app" }'])(
-  "lint requires FROM when no other frontend is named: %j",
-  async (inline) => {
-    expect((await lint(inline)).violations).toEqual([
-      expect.objectContaining({ path, reason: "build.dockerfile-missing-from" }),
-    ]);
-  },
-);
+test.each([
+  "#!/bin/sh\nRUN true",
+  " # syntax=ghcr.io/acme/buildpack:1\nRUN true",
+  "// syntax=docker/dockerfile:1\nRUN true",
+  '{ "build": "app" }',
+])("lint requires FROM when no other frontend is named: %j", async (inline) => {
+  expect((await lint(inline)).violations).toEqual([
+    expect.objectContaining({ path, reason: "build.dockerfile-missing-from" }),
+  ]);
+});
 
 test("lint lists every inline Dockerfile without FROM", async () => {
   const cwd = await mkdtemp(join(tmpdir(), "lando-inline-dockerfile-"));
