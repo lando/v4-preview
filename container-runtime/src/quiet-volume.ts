@@ -32,7 +32,7 @@ export type QuietVolumePurpose = "read" | "replace";
  * The app's own authored services block a replacement but not a read. Plan services are inspected
  * only when an executing holder other than the occupant is left.
  */
-const blockingVolumeHolders = Effect.fnUntraced(function* (input: {
+export const blockingVolumeHolders = Effect.fnUntraced(function* (input: {
   readonly provider: Pick<RuntimeProviderShape, "inspect">;
   readonly plans: readonly AppPlanBase[];
   readonly store: string;

@@ -104,6 +104,37 @@ const isOlderPatch = (server: string | undefined, snapshot: string | undefined):
   return BigInt(server.split(".")[2] ?? "0") < BigInt(snapshot.split(".")[2] ?? "0");
 };
 
+/** The patch and series of the server in the current container. */
+const containerServer = (input: {
+  readonly runningVersion: string | undefined;
+  readonly appliedImage: string | undefined;
+  readonly appliedSeries: string | undefined;
+  readonly depth: 1 | 2;
+}) => ({
+  patch: exactPatch(input.runningVersion) ?? imagePatch(input.appliedImage),
+  series: seriesOfVersion(input.runningVersion, input.depth) ?? input.appliedSeries,
+});
+
+/** Whether the current container is known to open data whose files record `onDisk`. */
+export const containerOpens = (input: {
+  readonly onDisk: string;
+  readonly service: SqlPlanService;
+  readonly family: SqlFamily;
+  readonly depth: 1 | 2;
+  readonly runningVersion: string | undefined;
+}): boolean => {
+  const { onDisk, service, family, depth } = input;
+  const { patch, series } = containerServer({
+    ...input,
+    appliedImage: service.image,
+    appliedSeries: service.dataVersion?.series?.image,
+  });
+  if (series === undefined || compareDataSeries(series, onDisk, depth) !== 0) return false;
+  if (family === "postgres") return true;
+  const needed = exactPatch(onDisk);
+  return patch !== undefined && needed !== undefined && !isOlderPatch(patch, needed);
+};
+
 /**
  * Decides which server opens the restored data: the running container when it can, otherwise the one
  * the Landofile selects. Refuses when that server is known to be an older MySQL or MariaDB patch.
@@ -122,8 +153,12 @@ export const planRestoreResume = (input: {
   const { depth, label } = plan.desiredSeries;
   // PostgreSQL opens data from any minor release of the same major version.
   const snapshotPatch = family === "postgres" ? undefined : exactPatch(plan.snapshotVersion);
-  const containerPatch = exactPatch(runningVersion) ?? imagePatch(appliedImage);
-  const containerSeries = seriesOfVersion(runningVersion, depth) ?? plan.appliedDataVersion?.series;
+  const { patch: containerPatch, series: containerSeries } = containerServer({
+    runningVersion,
+    appliedImage,
+    appliedSeries: plan.appliedDataVersion?.series,
+    depth,
+  });
   const containerIsOlder = isOlderPatch(containerPatch, snapshotPatch);
   const sameSeries =
     restoredSeries !== undefined &&

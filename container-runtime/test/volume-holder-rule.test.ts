@@ -3,6 +3,7 @@ import {
   type AppPlan,
   type DataStorePlan,
   PortablePath,
+  ProviderId,
   ServiceName,
   type ServiceRunStatus,
   planAppIdentity,
@@ -10,8 +11,12 @@ import {
 } from "@lando/sdk/schema";
 import type { RuntimeProviderShape, ServiceRuntimeInfo } from "@lando/sdk/services";
 import { TestRuntimeProvider, makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { makeTestStateStore, recordInterruptedPublication } from "@lando/state-store/testing";
+import { withPhysicalVolumeLock } from "@lando/state-store/volume-lock";
 import { Effect } from "effect";
 import type { VolumeHolder } from "../src/ephemeral-data-helpers.ts";
+import { dataHelperImage } from "../src/helper-images.ts";
+import { finishInterruptedPublication } from "../src/interrupted-publication.ts";
 import { APP_LABEL, STORE_LABEL, VOLUME_INSTANCE_LABEL } from "../src/labels.ts";
 import { type QuietVolumePurpose, proveQuietVolume } from "../src/quiet-volume.ts";
 import { STORAGE_SCOPE_LABEL } from "../src/volume-classes.ts";
@@ -37,6 +42,7 @@ const plan: AppPlan = makeAppPlanFixture({
 });
 const appRoot = planAppIdentity(plan).appRoot;
 const key = "coord:db-data";
+const ref = { app: planDataId(plan), store: store.name, scope: store.scope };
 
 const ask = async (input: {
   readonly holders: readonly VolumeHolder[];
@@ -46,6 +52,9 @@ const ask = async (input: {
   const provider: RuntimeProviderShape = {
     ...TestRuntimeProvider,
     id: plan.provider,
+    capabilities: { ...TestRuntimeProvider.capabilities, artifactPull: true },
+    pullArtifact: ({ ref: image }) =>
+      Effect.succeed({ providerId: ProviderId.make("test"), ref: image, digest: dataHelperImage.digest }),
     locateVolume: () =>
       Effect.succeed({
         coordinationKey: key,
@@ -82,6 +91,7 @@ const ask = async (input: {
           mounts: { status: "missing" },
         };
       }),
+    run: () => Effect.succeed({ exitCode: 0, stdout: "lando-volume-reconcile:nothing-to-do\n", stderr: "" }),
   };
   const prove = (purpose: QuietVolumePurpose) =>
     proveQuietVolume({
@@ -93,12 +103,19 @@ const ask = async (input: {
       occupant: { kind: "none" },
       purpose,
     });
+  const state = makeTestStateStore().service;
   return Effect.runPromise(
     Effect.gen(function* () {
       const read = yield* prove("read");
       const readInspects = inspected.splice(0).length - 1;
       const replace = yield* prove("replace");
-      return { read, replace, readInspects };
+      yield* recordInterruptedPublication(state, { key, nativeName: store.name });
+      const finished = yield* withPhysicalVolumeLock(
+        state,
+        { key, name: store.name, mode: "exclusive" },
+        finishInterruptedPublication({ stateStore: state, provider, plan, ref, coordinationKey: key }),
+      );
+      return { read, replace, finished, readInspects };
     }),
   );
 };
@@ -111,20 +128,23 @@ test("a running generated companion never blocks", async () => {
   const result = await ask({ holders: [sidecar] });
   expect(result.read.kind).toBe("quiet");
   expect(result.replace.kind).toBe("quiet");
+  expect(result.finished.kind).toBe("reconciled");
 });
 
 test("a stopped container never blocks and costs no plan inspection", async () => {
   const result = await ask({ holders: [{ ...foreign, idle: true }] });
   expect(result.read.kind).toBe("quiet");
   expect(result.replace.kind).toBe("quiet");
+  expect(result.finished.kind).toBe("reconciled");
   expect(result.readInspects).toBe(0);
 });
 
-test("any other executing container blocks both purposes alike", async () => {
+test("any other executing container blocks both purposes and the finisher alike", async () => {
   const result = await ask({ holders: [sidecar, foreign] });
   const refused = { kind: "refused", holders: [foreign] };
   expect(result.read).toMatchObject({ ...refused, reason: "volume-held" });
   expect(result.replace).toMatchObject({ ...refused, reason: "volume-held" });
+  expect(result.finished).toMatchObject({ ...refused, reason: "held" });
 });
 
 test.each(["running", "paused", "restarting", "unknown"] as const)(
@@ -134,10 +154,12 @@ test.each(["running", "paused", "restarting", "unknown"] as const)(
     const holders = [{ ...sharer, service: ServiceName.make("reports") }];
     expect(result.read.kind).toBe("quiet");
     expect(result.replace).toEqual({ kind: "refused", reason: "volume-held", holders });
+    expect(result.finished).toEqual({ kind: "refused", reason: "held", holders });
   },
 );
 
 test("the app's own service that inspects as stopped does not block, even if the listing missed it", async () => {
   const result = await ask({ holders: [sharer], status: "exited" });
   expect(result.replace.kind).toBe("quiet");
+  expect(result.finished.kind).toBe("reconciled");
 });

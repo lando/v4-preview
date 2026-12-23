@@ -15,7 +15,11 @@ const exact = { kind: "exact", source } as const;
 
 const STATES: readonly DatabaseState[] = ["running", "restarted", "stopped", "still-stopped"];
 const START = "Run `lando start` to start it.";
-const AGAIN = "lando db:restore snap --service db";
+const FINISHES = "`lando start` finishes or discards the restore.";
+const REMOVED =
+  "its volume was removed while Lando was restoring it. Check what removed it. `lando start` creates an empty database.";
+const REPLACED =
+  "its volume was replaced by another one while Lando was restoring it. Check what replaced it before you use db again.";
 
 /** What each state says, by how far replacing the data got. Nothing means the error already says it all. */
 const EXPECTED: Record<DataReplacement, Record<DatabaseState, string | undefined>> = {
@@ -25,11 +29,29 @@ const EXPECTED: Record<DataReplacement, Record<DatabaseState, string | undefined
     stopped: `db is stopped. Lando did not change its data. ${START}`,
     "still-stopped": undefined,
   },
+  earlier: {
+    running: undefined,
+    restarted: "db is running again.",
+    stopped: `db is stopped. ${START}`,
+    "still-stopped": undefined,
+  },
   attempted: {
-    running: `db is running, but its data may be incomplete. Run \`${AGAIN}\`, then \`lando start\`.`,
-    restarted: `db is running, but its data may be incomplete. Run \`${AGAIN}\`, then \`lando start\`.`,
-    stopped: `db is stopped, and its data may be incomplete. Run \`${AGAIN}\`, then \`lando start\`.`,
-    "still-stopped": `db is stopped, and its data may be incomplete. Run \`${AGAIN}\`, then \`lando start\`.`,
+    running: `db is running, but its data may be incomplete. ${FINISHES}`,
+    restarted: `db is running, but its data may be incomplete. ${FINISHES}`,
+    stopped: `db is stopped, and its data may be incomplete. ${FINISHES}`,
+    "still-stopped": `db is stopped, and its data may be incomplete. ${FINISHES}`,
+  },
+  "volume-absent": {
+    running: `db is running, but ${REMOVED}`,
+    restarted: `db is running, but ${REMOVED}`,
+    stopped: `db is stopped, and ${REMOVED}`,
+    "still-stopped": `db is stopped, and ${REMOVED}`,
+  },
+  "generation-changed": {
+    running: `db is running, but ${REPLACED}`,
+    restarted: `db is running, but ${REPLACED}`,
+    stopped: `db is stopped, and ${REPLACED}`,
+    "still-stopped": `db is stopped, and ${REPLACED}`,
   },
   replaced: {
     running: "db is running on the snapshot's data.",
@@ -46,34 +68,20 @@ const line = (input: Parameters<typeof describeState>[0]) => {
 
 describe("what a failed or cancelled command says about the database", () => {
   test.each(
-    (["none", "attempted", "replaced"] as const).flatMap((replacement) =>
-      STATES.map((state) => ({ replacement, state })),
+    (["none", "earlier", "attempted", "volume-absent", "generation-changed", "replaced"] as const).flatMap(
+      (replacement) => STATES.map((state) => ({ replacement, state })),
     ),
   )("replacement $replacement, database $state", ({ replacement, state }) => {
     expect(line({ service: "db", state, replacement, restore: exact })).toBe(EXPECTED[replacement][state]);
   });
 
   test.each([
-    ["replaced", series, `db is stopped and holds the snapshot's data. ${startAfterRestore(plan)}`],
-    [
-      "attempted",
-      series,
-      `db is stopped, and its data may be incomplete. Run \`${AGAIN}\`, then \`lando app:config:set services.db.type mysql:8.0\`, then \`lando start\`.`,
-    ],
-    [
-      "attempted",
-      unverified,
-      `db is stopped, and its data may be incomplete. Run \`${AGAIN}\`. ${startAfterRestore(unverified.plan)}`,
-    ],
-    [
-      "attempted",
-      undefined,
-      "db is stopped, and its data may be incomplete. The next `lando db:` command for db finishes replacing it.",
-    ],
-  ] as const)(
-    "%s data names the commands of the restore that replaced it",
-    (replacement, restore, expected) => {
-      expect(line({ service: "db", state: "stopped", replacement, restore })).toBe(expected);
-    },
-  );
+    ["the snapshot's series", series, startAfterRestore(plan)],
+    ["a series nobody verified", unverified, startAfterRestore(unverified.plan)],
+    ["a seed", undefined, START],
+  ] as const)("complete data of %s names how to start it", (_title, restore, next) => {
+    expect(line({ service: "db", state: "stopped", replacement: "replaced", restore })).toBe(
+      `db is stopped and holds the snapshot's data. ${next}`,
+    );
+  });
 });

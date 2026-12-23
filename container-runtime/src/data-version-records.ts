@@ -34,7 +34,12 @@ export type DataVersionRead =
   | ParsedDataVersionRecords
   /** Every record is missing; an offline read also proves that the volume holds no data. */
   | { readonly kind: "empty" }
-  | { readonly kind: "unavailable"; readonly reason: string };
+  | {
+      readonly kind: "unavailable";
+      readonly reason: string;
+      /** The volume holds a restore or import that was cut short; finishing it may make it readable. */
+      readonly interrupted?: true;
+    };
 
 const RECORD_READ_LOOP = `while [ "$#" -ge 2 ]; do
   kind=$1
@@ -149,6 +154,7 @@ export const decodeOfflineVersionRecords = (
     return {
       kind: "unavailable",
       reason: "an interrupted volume import or restore left the database storage in a partial state",
+      interrupted: true,
     };
   if (rootState !== "empty" && rootState !== "populated") return UNREADABLE_RECORD;
   const decoded = decodeVersionRecords(

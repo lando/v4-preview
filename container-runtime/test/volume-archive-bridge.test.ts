@@ -334,6 +334,25 @@ describe("staged archive discard (#3997)", () => {
     expect(kinds).toEqual(["extract", "discard"]);
   });
 
+  test.each(["publish", "dispose"] as const)(
+    "reports the commit once the contents are in place, not before (%s fails)",
+    async (kind) => {
+      const fake = makeBridgeFake();
+      fake.setExit(kind, 1);
+      const seen: number[] = [];
+      await runImport(fake, {
+        target,
+        archive: Stream.make(safeArchive()),
+        beforeCommit: Effect.void,
+        onCommit: () => {
+          seen.push(fake.commands.length);
+        },
+      });
+      // Extract and publish ran; the old copy was not disposed yet.
+      expect(seen).toEqual(kind === "publish" ? [] : [2]);
+    },
+  );
+
   test("failed disposal after publication skips the discard helper", async () => {
     const fake = makeBridgeFake();
     fake.setExit("dispose", 1);
@@ -505,12 +524,19 @@ describe("beforeCommit boundary ordering and helper removal", () => {
               liveAtBeforeCommit = f.liveContainers.size;
               f.events.push("beforeCommit");
             }),
+            onCommit: () => {
+              f.events.push("commit");
+            },
           },
         ),
       ),
     );
 
     expect(Exit.isSuccess(exit)).toBe(true);
+    expect(f.events.filter((event) => event === "beforeCommit" || event === "commit")).toEqual([
+      "beforeCommit",
+      "commit",
+    ]);
     expect(liveAtBeforeCommit).toBe(0);
     const beforeIdx = f.events.indexOf("beforeCommit");
     const lastPullIdx = f.events.lastIndexOf("pull-helper");

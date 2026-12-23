@@ -438,6 +438,8 @@ export interface VolumeArchiveImportSpec<E, R> {
    * before publication. A failure leaves the live contents unchanged.
    */
   readonly beforeCommit: Effect.Effect<void, E, R>;
+  /** Called as soon as the new contents are in place, before the previous ones are removed. */
+  readonly onCommit?: () => void;
 }
 
 export interface LogTarget extends ServiceSelector {
@@ -916,13 +918,14 @@ export class RuntimeProvider extends Context.Service<
     readonly listVolumeSnapshots?: () => Effect.Effect<ReadonlyArray<VolumeSnapshotArtifact>, ProviderError>;
     /**
      * Restore a native snapshot into a target volume. `beforeCommit`, when given, runs
-     * after staging and target verification and immediately before publication. Requires
-     * the caller to hold the physical-volume lock for the target; DataMover is the caller
+     * after staging and target verification and immediately before publication. `onCommit` is
+     * called as soon as the new contents are in place, before the previous ones are removed.
+     * Requires the caller to hold the physical-volume lock for the target; DataMover is the caller
      * that does.
      */
     readonly restoreVolume: <E = never>(
       spec: VolumeRestoreSpec,
-      options?: { readonly beforeCommit?: Effect.Effect<void, E> },
+      options?: { readonly beforeCommit?: Effect.Effect<void, E>; readonly onCommit?: () => void },
     ) => Effect.Effect<void, ProviderError | E, Scope.Scope>;
     /**
      * Streams the volume's contents as an uncompressed tar, excluding Lando's reserved

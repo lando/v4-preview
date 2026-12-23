@@ -3,13 +3,15 @@ import { AbsolutePath, AppId, type VolumeIdentity, type VolumeRef } from "@lando
 import { EventService, StateStore, type StateStoreShape, physicalVolumeLockKey } from "@lando/sdk/services";
 import { TestRuntimeProvider } from "@lando/sdk/test";
 import { readVolumeInitialization, volumeInitialization } from "@lando/state-store/volume-initialization";
+import { withPhysicalVolumeLock } from "@lando/state-store/volume-lock";
+import { readVolumePublication } from "@lando/state-store/volume-publication";
 import { Effect, Stream } from "effect";
 import {
   removeExactVolumes,
   settleAbsentVolume,
   settleGoneVolume,
 } from "../../src/lifecycle/volume-removal.ts";
-import { makeTestStateStore } from "../../src/testing/state-store.ts";
+import { makeTestStateStore, recordInterruptedPublication } from "../../src/testing/state-store.ts";
 
 const appId = AppId.make("app");
 const ownerRoot = AbsolutePath.make("/apps/app");
@@ -163,4 +165,42 @@ test("settleAbsentVolume retires only a receipt whose name and owner root match"
     }).pipe(Effect.provideService(StateStore, raw.service)),
   );
   expect(await Effect.runPromise(readReceipt(raw.service, identity))).toBeNull();
+});
+
+const recordInterruptedRestore = (
+  store: StateStoreShape,
+  { coordinationKey, nativeName, generation }: VolumeIdentity,
+) => recordInterruptedPublication(store, { key: coordinationKey, nativeName, generation });
+
+test.each(["removed", "absent", "changed"] as const)(
+  "a volume whose removal reports %s keeps an interrupted restore only when it still exists",
+  async (outcome) => {
+    const store = makeTestStateStore().service;
+    const volume = volumeOf("alpha", "gen-one");
+    await Effect.runPromise(recordInterruptedRestore(store, volume.identity));
+    await Effect.runPromise(
+      removeExactVolumes(
+        { ...TestRuntimeProvider, id: "lando", removeVolume: () => Effect.succeed({ outcome }) },
+        "test-op",
+        [volume],
+        () => Effect.void,
+      ).pipe(Effect.provideService(StateStore, store)),
+    );
+    const record = await Effect.runPromise(readVolumePublication(store, volume.identity.coordinationKey));
+    expect(record === null).toBe(outcome !== "changed");
+  },
+);
+
+test("an absent volume with no initialization receipt still forgets its interrupted restore", async () => {
+  const store = makeTestStateStore().service;
+  const identity = identityOf("alpha", "gen-one");
+  await Effect.runPromise(recordInterruptedRestore(store, identity));
+  await Effect.runPromise(
+    withPhysicalVolumeLock(
+      store,
+      { key: identity.coordinationKey, name: identity.nativeName, mode: "exclusive" },
+      settleAbsentVolume(identity),
+    ).pipe(Effect.provideService(StateStore, store)),
+  );
+  expect(await Effect.runPromise(readVolumePublication(store, identity.coordinationKey))).toBeNull();
 });

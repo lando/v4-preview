@@ -1234,10 +1234,22 @@ describe("executeDbCommand", () => {
     expect(harness.countAttempts()).toBe(2);
   });
 
-  test("leaves the service stopped after a failed restore", async () => {
+  test.each([
+    ["starts the service again after a failed restore that changed nothing", { kind: "none" }, ["resume"]],
+    [
+      "leaves the service stopped after a failed restore that may have changed the data",
+      { kind: "refused", reason: "lock-not-held" },
+      [],
+    ],
+  ] as const)("%s", async (_title, settled, afterwards) => {
     const harness = makeSqlTestDeps({ password: SECRET, restoreFails: true });
+    const deps = {
+      ...harness.deps,
+      finishInterrupted: () =>
+        Effect.sync(() => (harness.lifecycle().includes("restore") ? settled : { kind: "none" as const })),
+    };
 
-    const exit = await run(harness.deps, { action: "restore", snapshotId: "before-change" });
+    const exit = await run(deps, { action: "restore", snapshotId: "before-change" });
 
     expect(Exit.isFailure(exit)).toBe(true);
     if (!Exit.isFailure(exit)) throw new Error("expected failure");
@@ -1247,7 +1259,7 @@ describe("executeDbCommand", () => {
       expect(error.cause).toBeInstanceOf(FakeRestoreError);
       expect(error.recoverySnapshotId).toMatch(/^snap-/u);
     }
-    expect(harness.lifecycle()).toEqual(["lock", "suspend", "snapshot", "restore"]);
+    expect(harness.lifecycle()).toEqual(["lock", "suspend", "snapshot", "restore", ...afterwards]);
   });
 
   test("does not start a previously stopped service after successful restore", async () => {
