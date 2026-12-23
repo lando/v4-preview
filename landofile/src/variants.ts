@@ -120,7 +120,8 @@ export const selectVariants = Effect.fnUntraced(function* (
       if (isPlainRecord(tooling) && !isLandofileReset(tooling)) {
         for (const [name, raw] of Object.entries(tooling)) {
           const task = isLandofileOverride(raw) ? raw.value : raw;
-          if (task !== false && !isLandofileReset(task)) skippedTooling.add(name);
+          const disabled = task === false || (isPlainRecord(task) && task.disabled === true);
+          if (!disabled && !isLandofileReset(task)) skippedTooling.add(name);
         }
       }
       continue;

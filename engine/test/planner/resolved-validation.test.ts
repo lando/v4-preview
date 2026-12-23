@@ -167,6 +167,7 @@ test("inactive variant resets and false tooling do not make typo events valid", 
 events:
   post-reset-task: [echo typo]
   post-false-task: [echo typo]
+  post-disabled-task: [echo typo]
 `,
     async (root) => {
       await writeFile(
@@ -177,11 +178,14 @@ events:
       tooling:
         reset-task: !reset
         false-task: false
+        disabled-task:
+          disabled: true
 `,
       );
       await compareIssues(root, [
         ["events", "post-reset-task"],
         ["events", "post-false-task"],
+        ["events", "post-disabled-task"],
       ]);
     },
   ));

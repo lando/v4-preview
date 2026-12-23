@@ -330,6 +330,44 @@ test.each([
   );
 });
 
+test("keeps a switched recipe's old option when a lower file's variant reads it", async () => {
+  const fragment = (await convertRecipe("drupal")).outputs[0]?.fragment;
+  if (!isPlainRecord(fragment)) throw new Error("Expected a converted Drupal fragment.");
+  const variant = (when: string) => ({ when, config: { tooling: { personal: { cmd: "echo ok" } } } });
+  const result = await convertOverlay("recipe: wordpress\n", [
+    { layerId: "base", fragment: { variants: [variant("{{ recipe.testing }}")] } },
+    { layerId: "canonical", fragment: { ...fragment, variants: [variant(personalCondition)] } },
+  ]);
+  expect(result.outputs[0]?.fragment).toHaveProperty("recipe.id", "wordpress");
+  expect(result.outputs[0]?.fragment).not.toHaveProperty("recipe.options.testing");
+});
+
+test.each([
+  { ports: [3310, 3310], published: ["3307:3310"] },
+  { ports: [3310, 3311], published: undefined },
+])("forwards to a port undecided variants set only when they agree: $ports", async ({ ports, published }) => {
+  const result = await convertOverlay("services: {legacy: {portforward: 3307}}\n", [
+    {
+      layerId: "canonical",
+      fragment: {
+        name: "legacy-app",
+        runtime: 4,
+        variants: ports.map((port, index) => ({
+          when: `{{ eq(env.LEGACY_DB, "${index}") }}`,
+          config: { services: { legacy: { type: "mariadb", port } } },
+        })),
+      },
+    },
+  ]);
+  const local = result.outputs[0]?.fragment;
+  if (published === undefined) {
+    expect(local).not.toHaveProperty("services.legacy.ports");
+    expect(result.diagnostics).toContainEqual(
+      expect.objectContaining({ kind: "dropped", keyPath: ["services", "legacy", "portforward"] }),
+    );
+  } else expect(local).toHaveProperty("services.legacy.ports", published);
+});
+
 test("an overlay lowers only authored settings on inherited services", async () => {
   const result = await convertOverlay(
     `services:

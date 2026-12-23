@@ -97,7 +97,7 @@ const guardDelta = (input: {
   return { fragment: isPlainRecord(fragment) ? fragment : {}, skipped };
 };
 
-const recipeReaders = (fragment: V4Wire, options: ReadonlySet<string>, shadowedBy?: V4Wire) => {
+const recipeReaders = (fragments: readonly V4Wire[], options: ReadonlySet<string>, shadowedBy?: V4Wire) => {
   const readers = new Map<string, Map<string, string>>();
   const visit = (value: unknown, path: Path): void => {
     if (shadowedBy !== undefined && path[0] === "variants") return;
@@ -117,12 +117,14 @@ const recipeReaders = (fragment: V4Wire, options: ReadonlySet<string>, shadowedB
       for (const [key, child] of Object.entries(value)) visit(child, [...path, key]);
     }
   };
-  visit(fragment, []);
+  for (const fragment of fragments) visit(fragment, []);
   return readers;
 };
 
 export const reconcileEstablishedRecipe = (input: {
   readonly established: RecipeView;
+  /** Each file selects its own variants, but folding the files keeps only the highest list. */
+  readonly establishedVariants: readonly unknown[];
   readonly before: RecipeView;
   readonly after: RecipeView;
   readonly occurrence: LegacyOccurrence;
@@ -163,7 +165,13 @@ export const reconcileEstablishedRecipe = (input: {
     ([key]) => !Object.hasOwn(after.options, key),
   );
   const retainedReaders = switched
-    ? recipeReaders(effective, new Set(oldOptions.map(([key]) => key)))
+    ? recipeReaders(
+        [
+          { ...effective, variants: undefined },
+          ...input.establishedVariants.map((variants) => ({ variants })),
+        ],
+        new Set(oldOptions.map(([key]) => key)),
+      )
     : new Map<string, Map<string, string>>();
   const options = switched
     ? {
@@ -219,7 +227,7 @@ export const reconcileEstablishedRecipe = (input: {
     );
   if (kept.length > 0 && (keptAt !== occurrence || (!switched && !digestMismatch)))
     diagnostics.push(review(keptAt, keptMessage, "Check those values before you start the app."));
-  for (const [option, readers] of recipeReaders(body, new Set(nextOptions.map(([key]) => key)), fragment)) {
+  for (const [option, readers] of recipeReaders([body], new Set(nextOptions.map(([key]) => key)), fragment)) {
     const authored = optionOccurrences.get(option);
     if (authored === undefined) continue;
     diagnostics.push(

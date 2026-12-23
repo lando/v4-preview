@@ -201,6 +201,7 @@ export const lowerRecipeViews = Effect.fnUntraced(function* (
         ? undefined
         : reconcileEstablishedRecipe({
             established: current,
+            establishedVariants: layers.map(({ fragment }) => fragment.variants),
             before,
             after,
             occurrence,

@@ -8,6 +8,7 @@ import { BuildBlock, type LandofileLayer } from "@lando/sdk/schema";
 import { Result, Schema } from "effect";
 import { establishedRecipe } from "./established-recipe.ts";
 import { fragmentDelta } from "./layer-delta.ts";
+import { equal } from "./layer-delta-values.ts";
 import type { V4Wire } from "./lowering-contract.ts";
 import type { EstablishedLayer, LoweredRecipes } from "./recipe-lowering.ts";
 
@@ -29,6 +30,12 @@ const definesService = (service: V4Wire): boolean => {
   const build = decodeBuild(service.build);
   return Result.isSuccess(build) && build.success.context !== undefined;
 };
+
+/** `null` marks a setting as present but unknown, so nothing falls back to a catalog default for it. */
+const agreedSettings = (left: V4Wire, right: V4Wire): V4Wire =>
+  Object.fromEntries(
+    Object.keys({ ...left, ...right }).map((key) => [key, equal(left[key], right[key]) ? left[key] : null]),
+  );
 
 const recipeValue = (value: unknown, options: V4Wire): unknown => {
   if (typeof value !== "string") return value;
@@ -93,7 +100,8 @@ export const recipePrefixFacts = (
     }
   }
   const effective = mergeLandofiles(selected);
-  // Unknown conditions can supply names but cannot prove a known service or task was removed.
+  // Unknown conditions can supply names but cannot prove a known service or task was removed. They
+  // supply a setting only while every candidate agrees on it.
   const services = new Map<string, V4Wire>();
   const tools = new Set<string>();
   for (const view of [...possible, effective]) {
@@ -101,11 +109,13 @@ export const recipePrefixFacts = (
       if (isPlainRecord(service)) {
         const type = recipeValue(service.type, options);
         const port = recipeValue(service.port, options);
-        services.set(name, {
+        const facts: V4Wire = {
           ...service,
           ...(typeof type === "string" ? { type } : {}),
           ...(typeof port === "number" ? { port } : {}),
-        });
+        };
+        const other = view === effective ? undefined : services.get(name);
+        services.set(name, other === undefined ? facts : agreedSettings(other, facts));
       }
     }
     for (const name of Object.keys(mapping(view.tooling))) tools.add(name);

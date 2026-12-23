@@ -41,6 +41,7 @@ export const lowerPhpOptions = (
   }
   let companions: Readonly<Record<string, V4Wire>> | undefined;
   const via = service.via;
+  const webroot = service.webroot ?? ctx.inherited?.webroot;
 
   if (Object.hasOwn(service, "via")) {
     if (via === "apache" || (typeof via === "string" && via.startsWith("apache:"))) {
@@ -65,9 +66,7 @@ export const lowerPhpOptions = (
         [companionName]: {
           type: "nginx",
           backend: ctx.serviceName,
-          ...(service.webroot !== undefined || ctx.inherited?.webroot !== undefined
-            ? { webroot: service.webroot ?? ctx.inherited?.webroot }
-            : {}),
+          ...(webroot === undefined || webroot === null ? {} : { webroot }),
         },
       };
       diagnostics.push(
