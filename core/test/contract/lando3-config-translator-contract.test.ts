@@ -1292,7 +1292,8 @@ test("a full conversion that meets a Lando 4 recipe file names the files left to
   const failure = async (files: Readonly<Record<string, string>>) => {
     const documents = Object.entries(files).map(([name, text]) => ({
       ...document(name, name, text),
-      layerId: name === ".lando.yml" ? "canonical" : name.split(".")[2],
+      layerId:
+        name === ".lando.yml" ? "canonical" : name === ".lando.recipe.yml" ? "dist" : name.split(".")[2],
     }));
     const result = await Effect.runPromise(
       Effect.result(
@@ -1301,7 +1302,7 @@ test("a full conversion that meets a Lando 4 recipe file names the files left to
             ...translateInput,
             documents,
             selectedSourceIds: Object.keys(files),
-            writableLayerIds: ["base", "dist", "canonical", "local", "user"],
+            writableLayerIds: ["base", "dist", "upstream", "canonical", "local", "user"],
           }),
         ),
       ),
@@ -1332,6 +1333,34 @@ test("a full conversion that meets a Lando 4 recipe file names the files left to
     expect(await failure({ ".lando.yml": lando4, ".lando.local.yml": converted })).toMatchObject({
       remediation: nothingLeft,
     });
+  // .lando.recipe.yml converts into .lando.dist.yml, so a command naming it could only refuse again.
+  const command = "lando app:config:translate --from lando3 --file";
+  const dist = { ".lando.dist.yml": lando4, ".lando.recipe.yml": legacy };
+  const header = `# yaml-language-server: $schema=${LANDOFILE_EDITOR_SCHEMA_URL}\n`;
+  const blocked = ".lando.recipe.yml converts into .lando.dist.yml, which is already a Lando 4 Landofile.";
+  const move = (file: string) =>
+    `Move the settings from .lando.recipe.yml to ${file}, which loads after it, and delete .lando.recipe.yml. Then run: ${command} ${file}`;
+  for (const [files, remediation] of [
+    [{ ...dist, ".lando.yml": `${header}name: app\n` }, `${move(".lando.upstream.yml")} --write`],
+    [
+      { ...dist, ".lando.yml": `${header}name: app\n`, ".lando.local.yml": legacy },
+      `${move(".lando.upstream.yml")} --file .lando.local.yml --write`,
+    ],
+    [{ ...dist, ".lando.upstream.yml": header, ".lando.yml": legacy }, `${move(".lando.yml")} --write`],
+    [
+      { ...dist, ".lando.upstream.yml": header, ".lando.yml": `${header}name: app\n` },
+      "Every file its settings could move to is already Lando 4. Add them to .lando.dist.yml by hand in Lando 4 form, then delete .lando.recipe.yml.",
+    ],
+    [
+      {
+        ".lando.dist.yml": `${header}services: {}\n`,
+        ".lando.recipe.yml": legacy,
+        ".lando.yml": "name: app\n",
+      },
+      `${move(".lando.upstream.yml")} --file .lando.yml --write`,
+    ],
+  ] as const)
+    expect(await failure(files)).toMatchObject({ message: blocked, remediation });
   expect(await failure({ ".lando.yml": "name: legacy-app\nrecipe: {options: {}}\n" })).toMatchObject({
     message: "recipe must be a plain string id.",
     cause: { reason: "non-string" },
