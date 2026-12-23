@@ -514,7 +514,7 @@ describe("cloned services in a planned app", () => {
         selectors: { names: ["web"] },
         apply: (ctx) =>
           Effect.sync(() => {
-            ctx.forEachSelected((service) => service.addBuildStep(credentialedStep));
+            ctx.forEachMutable((service) => service.addBuildStep(credentialedStep));
           }),
       } satisfies AppFeatureDefinition,
     ],

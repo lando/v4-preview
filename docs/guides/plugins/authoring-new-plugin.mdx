@@ -263,31 +263,6 @@ reference that may have changed.
 import { Effect } from "effect";
 import type { AppFeatureDefinition } from "@lando/sdk/services";
 
-export const adminListeners: AppFeatureDefinition = {
-  id: "acme.admin-listeners",
-  priority: 700,
-  selectors: { names: ["web"] },
-  declareEndpoints: (ctx) => Effect.succeed(Object.fromEntries(
-    ctx.selected.map((service) => [service.serviceName, [
-      "admin=http:9000",
-    ]]),
-  )),
-  apply: (ctx) => Effect.sync(() => {
-    ctx.forEachSelected((service) => service.addEnv("ADMIN_PORT", "9000"));
-  }),
-};
-```
-
-Declarations compose in stable feature-priority order, service features before app
-features. Authored `endpoints:` overrides the contributions, including an empty
-list. `ports:` adds publication facets without turning a TCP-only listener into HTTP.
-
-An app feature's `selectors` choose the services it may read. Leave `selectors`
-out to read every service, for example to discover database services by their
-connection facts. When `apply` writes fewer services than it reads, declare the
-written subset as `mutates`, using the same selector clauses:
-
-```ts
 export const dbWire: AppFeatureDefinition = {
   id: "acme.db-wire",
   priority: 100,
@@ -295,13 +270,22 @@ export const dbWire: AppFeatureDefinition = {
   mutates: { types: ["acme-admin"] },
   apply: (ctx) => Effect.sync(() => {
     const databases = ctx.selected.filter((service) => service.connection !== undefined);
-    ctx.forEachSelected((service) => {
-      if (service.service.serviceType !== "acme-admin") return;
+    ctx.forEachMutable((service) => {
       service.addEnv("ACME_DATABASES", databases.map((db) => db.serviceName).join(","));
     });
   }),
 };
 ```
+
+An app feature's `selectors` choose the services it may read. Leave `selectors`
+out to read every service, for example to discover database services by their
+connection facts. When `apply` writes fewer services than it reads, declare the
+written subset as `mutates` with the same selector clauses, and loop them with
+`ctx.forEachMutable`. `ctx.selected` holds the read-only views for every
+selected service, while `ctx.forEachMutable` visits only the services `apply`
+may write (the `mutates` set, or the whole selection when `mutates` is omitted)
+in service order. `ctx.select(name)` looks up any selected service and refuses
+writes outside `mutates`.
 
 Planning checks the declaration. A write to a selected service outside `mutates`
 fails with a typed error naming the feature and service, and `mutates` matching
@@ -315,6 +299,26 @@ other's trigger services still fail as a mutation cycle. Endpoint declarations
 and `addClonedService` requests are not writes to a selected draft, so `mutates`
 does not bound them. A clone's parent service must be selected, but it does not
 need to be in `mutates`.
+
+```ts
+export const adminListeners: AppFeatureDefinition = {
+  id: "acme.admin-listeners",
+  priority: 700,
+  selectors: { names: ["web"] },
+  declareEndpoints: (ctx) => Effect.succeed(Object.fromEntries(
+    ctx.selected.map((service) => [service.serviceName, [
+      "admin=http:9000",
+    ]]),
+  )),
+  apply: (ctx) => Effect.sync(() => {
+    ctx.forEachMutable((service) => service.addEnv("ADMIN_PORT", "9000"));
+  }),
+};
+```
+
+Declarations compose in stable feature-priority order, service features before app
+features. Authored `endpoints:` overrides the contributions, including an empty
+list. `ports:` adds publication facets without turning a TCP-only listener into HTTP.
 
 `declareEndpoints` returns the same encoded endpoint wire form Landofiles use:
 shorthand strings and `kind: internal` / `kind: published` objects. Core decodes

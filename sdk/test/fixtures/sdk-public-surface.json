@@ -592,6 +592,7 @@
       "appFeatureMutatorRefusal",
       "appFeatureServiceView",
       "appFeatureUndeclaredMutationError",
+      "freezeAppFeatureValue",
       "makeAppFeatureMutationLedger",
       "selectAppFeatureServices",
       "triggeredAppFeatureServices",

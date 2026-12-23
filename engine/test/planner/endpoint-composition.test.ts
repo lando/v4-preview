@@ -32,7 +32,7 @@ const lateHttp: AppFeatureDefinition = {
     ),
   apply: (ctx) =>
     Effect.sync(() =>
-      ctx.forEachSelected((service) => {
+      ctx.forEachMutable((service) => {
         if (service.service.connection !== undefined)
           service.addEnv("CLIENT_PASSWORD", service.service.connection.creds.password);
       }),
