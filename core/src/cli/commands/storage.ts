@@ -63,7 +63,6 @@ export const storageResetQuestion = (preview: StorageResetPreview, redactor: Red
     .join("\n");
   return {
     message,
-    complete: true,
     steps: [
       ...(preview.holders.length === 0
         ? []

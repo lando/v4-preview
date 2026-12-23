@@ -90,8 +90,8 @@ const baseLayer = Layer.mergeAll(
 );
 const layer = Layer.mergeAll(baseLayer, BunDataMover.layer.pipe(Layer.provide(baseLayer)));
 
-/** One provider still holding the data volume of an app whose folder is gone. */
-const leftoverRegistry = (root: AbsolutePath) => {
+/** One provider still holding the data volumes of apps whose folders are gone. */
+const leftoverRegistry = (...roots: ReadonlyArray<AbsolutePath>) => {
   const providerId = ProviderId.make("test");
   return makeTestRuntimeProviderRegistry({
     base: registry,
@@ -102,19 +102,17 @@ const leftoverRegistry = (root: AbsolutePath) => {
         runtimeObservation: { state: "running" },
         appliedPlans: [],
         services: [],
-        volumes: [
-          {
-            ref: { app: AppId.make("kept"), store: "database" },
-            labels: { [LANDO_DATA_ROOT_LABEL]: makeLandoPaths().roots.userDataRoot },
-            identity: {
-              nativeName: "kept-data",
-              coordinationKey: "key",
-              generation: "1",
-              ownerRoot: root,
-              origin: "created" as const,
-            },
+        volumes: roots.map((root, index) => ({
+          ref: { app: AppId.make("kept"), store: "database" },
+          labels: { [LANDO_DATA_ROOT_LABEL]: makeLandoPaths().roots.userDataRoot },
+          identity: {
+            nativeName: `kept-data-${index}`,
+            coordinationKey: "key",
+            generation: "1",
+            ownerRoot: root,
+            origin: "created" as const,
           },
-        ],
+        })),
       },
     ]),
   });
@@ -185,6 +183,33 @@ test("apps:gc --prune completes without a question when its inventory finds noth
     runAppsGcCommand({ flags: { prune: true } }).pipe(Effect.provide(layer)),
   );
   expect(result).toMatchObject({ prune: true, roots: [], orphans: [], runtimeStorageOutcomes: [] });
+});
+
+test("apps:gc --prune deletes nothing when its question is too long to show whole", async () => {
+  const interaction = makeTestInteractionService({ answers: { confirm: "true" } });
+  const error = await Effect.runPromise(
+    runAppsGcCommand({ flags: { prune: true } }).pipe(
+      Effect.provideService(
+        RuntimeProviderRegistry,
+        leftoverRegistry(
+          ...Array.from({ length: 100 }, (_, index) => AbsolutePath.make(`/missing/worktree-${index}`)),
+        ),
+      ),
+      Effect.provideService(
+        InteractionService,
+        InteractionService.of({ ...interaction.service, isInteractive: Effect.succeed(true) }),
+      ),
+      Effect.provide(layer),
+      Effect.flip,
+    ),
+  );
+  expect(error).toMatchObject({
+    _tag: "CommandConfirmationError",
+    reason: "non-interactive",
+    message: expect.stringContaining("too long"),
+    remediation: expect.stringContaining("`lando apps:gc`"),
+  });
+  expect(interaction.transcript()).toEqual([]);
 });
 
 const lando = ProviderId.make("lando");

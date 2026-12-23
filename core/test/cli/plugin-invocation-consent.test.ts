@@ -233,11 +233,16 @@ describe("a plugin command on the CLI", () => {
   });
 
   test("a question cannot leak a secret, drive the terminal, or flood it", async () => {
-    const { spec } = fixture(1, `Delete hunter2-secret?\u001b[2J\n${"x".repeat(10_000)}`);
+    const { spec } = fixture(1, "Delete hunter2-secret?\u001b[2J\nAll of it.");
     const { questions } = await runOnCli(spec, "when-needed", { argv: ["--token", "hunter2-secret"] });
-    expect(questions).toHaveLength(1);
-    expect(questions[0]).toStartWith("Delete [redacted]?\\u001b[2J\nx");
-    expect(Buffer.byteLength(questions[0] ?? "")).toBeLessThanOrEqual(16_384);
+    expect(questions).toEqual(["Delete [redacted]?\\u001b[2J\nAll of it."]);
+    const flooding = fixture(1, `Delete this?\n${"x".repeat(20_000)}`);
+    const flooded = await runOnCli(flooding.spec, "when-needed", { argv: [] });
+    expect(flooded.error).toMatchObject({
+      reason: "non-interactive",
+      message: expect.stringContaining("too long"),
+    });
+    expect([flooded.questions, flooding.deleted]).toEqual([[], []]);
   });
 
   test("a long list of steps says how many it leaves out", async () => {

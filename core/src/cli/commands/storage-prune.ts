@@ -66,7 +66,6 @@ export const storagePruneQuestion = (
     .join("\n");
   return {
     message,
-    complete: true,
     steps: [
       ...[...leftoverById.values()].map((leftover) => `Remove ${leftoverContainers([leftover])}.`),
       ...removed.map(({ store }) => `Delete volume ${store}.`),

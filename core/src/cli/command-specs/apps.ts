@@ -146,7 +146,11 @@ export const appsGcQuestion = (report: AppsGcReport, options: DestroyAppOptions)
     "Remove completed accelerated-start journal documents (revalidated during the sweep).",
     "Revalidate each root and its ownership before deletion; changed evidence is retained.",
   ].join("\n");
-  return { message, steps: appsGcSteps(report, options) };
+  return {
+    message,
+    steps: appsGcSteps(report, options),
+    alternative: "or review the list with `lando apps:gc` first",
+  };
 };
 
 export const runAppsGcCommand = Effect.fn("AppsGcCommand.run")(function* (input: unknown) {

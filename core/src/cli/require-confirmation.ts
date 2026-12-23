@@ -8,7 +8,6 @@ import { isUnattendedRun } from "./unattended-run";
 const MAX_MESSAGE_BYTES = 16 * 1024;
 const MAX_STEP_BYTES = 1024;
 const MAX_STEPS = 50;
-const CUT_NOTICE = "\n(The rest of this question is too long and is not shown.)";
 
 /** Keep whole characters up to a byte limit. */
 export const boundedText = (text: string, maxBytes: number): string => {
@@ -21,13 +20,6 @@ export const boundedText = (text: string, maxBytes: number): string => {
   }
   return result;
 };
-
-const fitsQuestion = (message: string): boolean => Buffer.byteLength(message) <= MAX_MESSAGE_BYTES;
-
-const boundedQuestion = (message: string): string =>
-  fitsQuestion(message)
-    ? message
-    : `${boundedText(message, MAX_MESSAGE_BYTES - Buffer.byteLength(CUT_NOTICE))}${CUT_NOTICE}`;
 
 const boundedSteps = (steps: ReadonlyArray<string>): ReadonlyArray<string> => {
   const shown = steps.length > MAX_STEPS ? steps.slice(0, MAX_STEPS - 1) : steps;
@@ -42,10 +34,8 @@ export interface ConfirmationRequest {
   readonly yes: boolean;
   /** The flag that answers the question; `yes` unless the command declares its own acknowledgement. */
   readonly flag?: string;
-  /** The question, naming what will be deleted or overwritten. */
+  /** The question, naming what will be deleted or overwritten; refused when too long to show whole. */
   readonly message: string;
-  /** Refuse a question too long to show whole instead of cutting it. */
-  readonly complete?: boolean;
   /** What the command will do, in order; carried on the error when nobody approves. */
   readonly steps?: ReadonlyArray<string>;
   /** The caller asked never to be prompted, so only `yes` can approve. */
@@ -127,14 +117,14 @@ export const askForConsent = Effect.fnUntraced(function* (message: string) {
 export const requireConfirmation = Effect.fnUntraced(function* (request: ConfirmationRequest) {
   if (request.yes) return;
   const mayAsk = request.noInteractive !== true && request.stdinIsData !== true;
-  if (mayAsk && request.complete === true && !fitsQuestion(request.message)) {
+  if (mayAsk && Buffer.byteLength(request.message) > MAX_MESSAGE_BYTES) {
     const alternative = request.alternative === undefined ? "" : `, ${request.alternative}`;
     return yield* confirmationRefusal("non-interactive", request, {
       message: "This command requires confirmation, but its question is too long to show in full.",
       remediation: `Pass --${request.flag ?? "yes"} to approve it without the question${alternative}.`,
     });
   }
-  const answer = mayAsk ? yield* askForConsent(boundedQuestion(request.message)) : ("unavailable" as const);
+  const answer = mayAsk ? yield* askForConsent(request.message) : ("unavailable" as const);
   switch (answer) {
     case "accepted":
       return;
@@ -153,7 +143,7 @@ export const requireConfirmation = Effect.fnUntraced(function* (request: Confirm
  */
 export const confirmCommand = Effect.fnUntraced(function* (
   input: unknown,
-  question: Pick<ConfirmationRequest, "commandId" | "message" | "complete" | "steps" | "alternative">,
+  question: Pick<ConfirmationRequest, "commandId" | "message" | "steps" | "alternative">,
 ) {
   yield* requireConfirmation({
     ...question,

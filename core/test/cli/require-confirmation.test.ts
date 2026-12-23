@@ -75,10 +75,10 @@ describe("requireConfirmation", () => {
     expect(result).toBeUndefined();
   });
 
-  const asked = async (request: { readonly message: string; readonly complete?: boolean }) => {
+  const asked = async (message: string) => {
     const interaction = makeTestInteractionService({ answers: { confirm: "true" } });
     const result = await Effect.runPromise(
-      requireConfirmation({ commandId: "app:storage:prune", yes: false, ...request }).pipe(
+      requireConfirmation({ commandId: "app:storage:prune", yes: false, message }).pipe(
         Effect.provideService(
           InteractionService,
           InteractionService.of({ ...interaction.service, isInteractive: Effect.succeed(true) }),
@@ -89,20 +89,10 @@ describe("requireConfirmation", () => {
     return { result, questions: interaction.transcript().map(({ message }) => message) };
   };
 
-  test("a question over 16 KiB is cut on a whole character and says so", async () => {
-    const { result, questions } = await asked({ message: `Delete these?\n${"é".repeat(10_000)}` });
-    expect(result._tag).toBe("Success");
-    expect(Buffer.byteLength(questions[0] ?? "")).toBeLessThanOrEqual(16_384);
-    expect(questions[0]).toMatch(/^Delete these\?\né+\n\(.*not shown.*\)$/u);
-  });
-
-  test("a question that must be complete is shown whole or refused, never cut", async () => {
+  test("a question is shown whole or refused, never cut", async () => {
     const fits = `Delete these?\n${"x".repeat(16_384 - 14)}`;
-    expect(await asked({ message: fits, complete: true })).toMatchObject({
-      result: { _tag: "Success" },
-      questions: [fits],
-    });
-    const { result, questions } = await asked({ message: `${fits}y`, complete: true });
+    expect(await asked(fits)).toMatchObject({ result: { _tag: "Success" }, questions: [fits] });
+    const { result, questions } = await asked(`${fits}y`);
     expect(questions).toEqual([]);
     expect(result).toMatchObject({
       failure: {
