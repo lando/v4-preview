@@ -1,4 +1,12 @@
+import { recipeOptionScope } from "@lando/landofile/recipe-expressions";
+import {
+  containsExpressionOpener,
+  evaluateTemplateEither,
+  expressionTouchesOnlyScopes,
+  parseLandofileValueEither,
+} from "@lando/sdk/expressions";
 import { compareKeyPaths, isPlainRecord } from "@lando/sdk/landofile";
+import { SNAPSHOT_RENDER_BUDGET } from "@lando/sdk/recipes";
 import {
   type ConfigTranslateDiagnostic,
   type ConfigTranslateExpectation,
@@ -7,6 +15,45 @@ import {
 import { PluginRegistry } from "@lando/sdk/services";
 import { Effect, Option, Result, Schema } from "effect";
 import { assessServiceHome } from "./home-assessment.ts";
+
+const unresolved = (reason: string) => ({ kind: "unresolved", reason }) as const;
+
+const resolveHomeSetting = (
+  value: unknown,
+  recipe: ReturnType<typeof recipeOptionScope>,
+): Option.Option<unknown> => {
+  if (typeof value !== "string" || !containsExpressionOpener(value)) return Option.some(value);
+  const parsed = parseLandofileValueEither(value, { filePath: "<converted Landofile>" });
+  if (
+    Result.isFailure(parsed) ||
+    !expressionTouchesOnlyScopes(parsed.success, recipe === undefined ? [] : ["recipe"])
+  )
+    return Option.none();
+  const evaluated = evaluateTemplateEither(parsed.success, { recipe }, { budget: SNAPSHOT_RENDER_BUDGET });
+  return Result.isSuccess(evaluated) ? Option.some(evaluated.success) : Option.none();
+};
+
+const homeFields = (
+  raw: unknown,
+  recipe: ReturnType<typeof recipeOptionScope>,
+): Result.Result<ServiceConfig, string> | undefined => {
+  if (!isPlainRecord(raw)) return Result.fail("the service is not in the converted Landofile");
+  const fields: Record<string, unknown> = {};
+  for (const key of ["home", "type", "image", "user", "build"] as const) {
+    if (!Object.hasOwn(raw, key)) continue;
+    const resolved = resolveHomeSetting(raw[key], recipe);
+    if (Option.isNone(resolved))
+      return Result.fail(`the service's ${key} setting could not be resolved during conversion`);
+    const value = resolved.value;
+    if (key === "home" && (value === false || (isPlainRecord(value) && value.path !== undefined)))
+      return undefined;
+    fields[key] = value;
+  }
+  const decoded = Schema.decodeUnknownResult(ServiceConfig)(fields);
+  return Result.isSuccess(decoded)
+    ? Result.succeed(decoded.success)
+    : Result.fail("the converted service settings are incomplete or invalid");
+};
 
 export const orderTranslateDiagnostics = (
   diagnostics: readonly ConfigTranslateDiagnostic[],
@@ -26,63 +73,56 @@ export const assessTranslateExpectations = Effect.fn("ConfigTranslate.assessExpe
 ): Effect.fn.Return<readonly ConfigTranslateDiagnostic[]> {
   if (expectations === undefined || expectations.length === 0) return [];
   const registry = Option.getOrUndefined(yield* Effect.serviceOption(PluginRegistry));
+  const recipe = recipeOptionScope(context);
+  const services = isPlainRecord(context.services) ? context.services : {};
   const diagnostics: ConfigTranslateDiagnostic[] = [];
   const seen = new Set<string>();
   for (const expectation of expectations) {
     if (seen.has(expectation.service)) continue;
     seen.add(expectation.service);
-    const services = isPlainRecord(context.services) ? context.services : {};
     const raw = services[expectation.service];
-    if (
-      isPlainRecord(raw) &&
-      (raw.home === false || (isPlainRecord(raw.home) && raw.home.path !== undefined))
-    )
-      continue;
-    const fields = isPlainRecord(raw)
-      ? Object.fromEntries(
-          ["type", "image", "user", "home", "build"]
-            .filter((key) => Object.hasOwn(raw, key))
-            .map((key) => [key, raw[key]]),
-        )
-      : raw;
-    const decoded = Schema.decodeUnknownResult(ServiceConfig)(fields);
+    const decoded = homeFields(raw, recipe);
+    if (decoded === undefined) continue;
     const assessment =
       registry === undefined
-        ? ({ kind: "unresolved", reason: "the service catalog is unavailable" } as const)
-        : Result.isSuccess(decoded)
-          ? yield* assessServiceHome(registry, expectation.service, decoded.success)
-          : ({
-              kind: "unresolved",
-              reason: "service configuration is expression-valued or incomplete",
-            } as const);
+        ? unresolved("the service catalog is unavailable")
+        : Result.isFailure(decoded)
+          ? unresolved(decoded.failure)
+          : yield* assessServiceHome(registry, expectation.service, decoded.success);
     const location = {
       sourceId: expectation.sourceId,
       keyPath: expectation.keyPath,
       kind: "needs-review" as const,
     };
+    const service = expectation.service;
+    const homeSetting = `services.${service}.home.path in the converted Landofile to the user's absolute home path`;
+    const backup = "Back up any files you need from the Lando 3 home before switching.";
     switch (assessment.kind) {
       case "persisted":
         break;
       case "not-persisted": {
-        const type = isPlainRecord(raw) && typeof raw.type === "string" ? raw.type : expectation.service;
+        const type = Result.isSuccess(decoded) ? (decoded.success.type ?? service) : service;
         const reason =
           assessment.reason === "custom-image"
-            ? "its image comes from the Landofile"
+            ? "it uses a custom image"
             : assessment.reason === "no-identity"
-              ? `service type ${type} declares no image users`
-              : `service type ${type} doesn't know where ${assessment.user}'s home is`;
+              ? `Lando doesn't know the home directory for service type ${type}`
+              : `Lando doesn't know where ${assessment.user}'s home is for service type ${type}`;
         diagnostics.push({
           ...location,
-          message: `Lando 3 kept this service's home, but Lando 4 won't keep it automatically: ${reason}.`,
-          remediation: `Set services.${expectation.service}.home.path to keep a home.`,
+          message: `Lando 4 won't automatically keep files in the ${service} service's home directory across rebuilds: ${reason}.`,
+          remediation: `${backup} Set ${homeSetting}.`,
         });
         break;
       }
       case "unresolved":
         diagnostics.push({
           ...location,
-          message: `Lando 3 kept this service's home; Lando 4 can't confirm it will keep it automatically (${assessment.reason}).`,
-          remediation: `After lando start, check the home row in lando info, or set services.${expectation.service}.home.path.`,
+          message: `Lando 4 may not automatically keep files in the ${service} service's home directory across rebuilds: ${assessment.reason}.`,
+          remediation:
+            raw === undefined
+              ? backup
+              : `${backup} After lando start, check the home row in lando info. If the home isn't kept, set ${homeSetting}.`,
         });
         break;
       default:
