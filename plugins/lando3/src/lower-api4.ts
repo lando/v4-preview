@@ -101,7 +101,7 @@ export const lowerApi4Service = (
   for (const key of ["user", "hostnames", "volumes", "networks"]) {
     if (service[key] !== undefined) patch[key] = cursor.mapTo([key]);
   }
-  const certs = lowerApi4Certs(cursor, ctx.serviceName, service.type === "l337");
+  const certs = lowerApi4Certs(cursor, ctx, service.type === "l337");
   Object.assign(patch, certs.patch);
   diagnostics.push(...certs.diagnostics);
   blocked ||= certs.blocked === true;

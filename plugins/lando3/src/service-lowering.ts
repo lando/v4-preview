@@ -1,4 +1,11 @@
-import { isLegacyTagged, isPlainRecord, mergeLandofiles, mergeValues, reset } from "@lando/sdk/landofile";
+import {
+  isLegacyTagged,
+  isPlainRecord,
+  landofileLayerRank,
+  mergeLandofiles,
+  mergeValues,
+  reset,
+} from "@lando/sdk/landofile";
 import type {
   ConfigTranslateDiagnostic,
   ConfigTranslateExpectation,
@@ -10,6 +17,7 @@ import { Result, Schema } from "effect";
 import { lowerBuildHooks } from "./build-hooks.ts";
 import { ClaimCursor, claimReporter } from "./claims.ts";
 import { lowerComposeFields } from "./compose-fields.ts";
+import { withoutServices } from "./conditional-settings.ts";
 import type { Lando3TranslatorPorts } from "./contract.ts";
 import { dedupeDiagnostics } from "./diagnostics.ts";
 import type { LegacyPrefixView } from "./effective-views.ts";
@@ -109,14 +117,28 @@ const lowerService = (service: Record<string, unknown>, ctx: ServiceLoweringCont
 export const lowerServiceViews = (
   folded: ReadonlyArray<LegacyPrefixView>,
   serviceFacts: Lando3TranslatorPorts["serviceFacts"],
-  factsAt: (layer: LandofileLayer) => RecipePrefixFacts | undefined = () => undefined,
+  /** What the recipe and established files define at each layer. */
+  facts: ReadonlyMap<LandofileLayer, RecipePrefixFacts> = new Map(),
 ): LoweredServices => {
   const prefixes: LoweredServicePrefix[] = [];
   const diagnostics: ConfigTranslateDiagnostic[] = [];
   const expectations = new Map<string, ConfigTranslateExpectation>();
   // Views accumulate, and a later file can add the task an event brackets, so only the last view decides.
   let unbracketed: ConfigTranslateDiagnostic[] = [];
-  for (const [index, view] of folded.entries()) {
+  // Lando 3 put the recipe under every file, so a file below the one that names it can change it too.
+  const byLayer = [...facts].sort(([left], [right]) => landofileLayerRank(left) - landofileLayerRank(right));
+  const recipeAt = ({ targetLayer }: LegacyPrefixView) =>
+    byLayer.find(
+      ([layer, { hasRecipe }]) => hasRecipe && landofileLayerRank(layer) >= landofileLayerRank(targetLayer),
+    )?.[1] ?? facts.get(targetLayer);
+  const elsewhere = new Map(
+    folded
+      .flatMap((view) => [
+        ...nginxCompanions(mapping(mergedToPlain(view.merged)), recipeAt(view), () => {}).companions,
+      ])
+      .toReversed(),
+  );
+  for (const view of folded) {
     const doc = mergedToPlain(view.merged);
     const fallbackSourceId = view.sourceIds.at(-1);
     if (!hasPlainObjectPrototype(doc) || fallbackSourceId === undefined) continue;
@@ -133,14 +155,9 @@ export const lowerServiceViews = (
     );
     const sections = new ClaimCursor(Object.fromEntries(entries), { ...provenance, keyPath: [] });
     const reporting = claimReporter(sections, report);
-    const inherited = factsAt(view.targetLayer);
-    // Lando 3 put the recipe under every file, so a file below the one that names it can change it too.
-    const recipe =
-      folded
-        .slice(index)
-        .map(({ targetLayer }) => factsAt(targetLayer))
-        .find((facts) => facts?.hasRecipe === true) ?? inherited;
-    const { companions, missing } = nginxCompanions(doc, recipe, report);
+    const inherited = facts.get(view.targetLayer);
+    const recipe = recipeAt(view);
+    const { companions, missing } = nginxCompanions(doc, recipe, report, elsewhere);
     const appserver = renamedAppserver(doc, recipe, report);
     const renames = new Map([...companions, ...appserver]);
     const tooling = lowerTooling(doc.tooling, reporting, recipe?.runnableTasks);
@@ -199,9 +216,7 @@ export const lowerServiceViews = (
         authoredService.type === undefined;
       const source = inheritedFromRecipe
         ? recipe
-        : inherited?.establishedServices.has(serviceName)
-          ? inherited
-          : undefined;
+        : [inherited, recipe].find((facts) => facts?.establishedServices.has(serviceName));
       const inheritedService =
         companion === undefined
           ? source?.services.get(serviceName)
@@ -319,7 +334,13 @@ export const lowerServiceViews = (
           services.set(name, mergeService(mergeService(moved.frontend, services.get(name) ?? {}), generated));
           for (const [task, settings] of Object.entries(moved.tasks)) {
             const authoredTask = tasks[task];
-            if (authoredTask !== false) tasks[task] = { ...mapping(settings), ...authoredTask };
+            const env = { ...mapping(mapping(settings).env), ...mapping(mapping(authoredTask).env) };
+            if (authoredTask !== false)
+              tasks[task] = {
+                ...mapping(settings),
+                ...authoredTask,
+                ...(Object.keys(env).length === 0 ? {} : { env }),
+              };
           }
         }
       }
@@ -334,20 +355,27 @@ export const lowerServiceViews = (
     for (const [service, webroot] of webroots) services.set(service, { webroot, ...services.get(service) });
     bindPortlessRouteDefaults(routing, services, report, {
       serviceFacts,
-      external: inherited?.services ?? new Map(),
+      // A companion the current options leave out is still nginx when it comes back.
+      external: new Map<string, V4Wire>([
+        ...[...companions.values()].map((name) => [name, { type: "nginx" }] as const),
+        ...(inherited?.services ?? []),
+      ]),
     });
     const primary = lowerPrimary(primaryClaims, services, report);
     prefixes.push({
       targetLayer: view.targetLayer,
       sourceIds: view.sourceIds,
-      fragment: {
-        ...(services.size === 0 ? {} : { services: Object.fromEntries(services) }),
-        ...(Object.keys(tasks).length === 0 ? {} : { tooling: tasks }),
-        ...(Object.keys(events).length === 0 ? {} : { events }),
-        ...routing,
-        ...topLevel,
-        ...(primary === undefined ? {} : { primary }),
-      },
+      fragment: withoutServices(
+        {
+          ...(services.size === 0 ? {} : { services: Object.fromEntries(services) }),
+          ...(Object.keys(tasks).length === 0 ? {} : { tooling: tasks }),
+          ...(Object.keys(events).length === 0 ? {} : { events }),
+          ...routing,
+          ...topLevel,
+          ...(primary === undefined ? {} : { primary }),
+        },
+        missing,
+      ),
     });
   }
   return {

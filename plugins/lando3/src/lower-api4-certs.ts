@@ -1,9 +1,18 @@
 import { posix } from "node:path";
 import { serviceLeafCertificatePaths } from "@lando/sdk/certificates";
 import type { ClaimCursor } from "./claims.ts";
-import { type LoweringPatch, asStringArray, hasPlainObjectPrototype } from "./lowering-contract.ts";
+import {
+  type LoweringPatch,
+  type ServiceLoweringContext,
+  asStringArray,
+  hasPlainObjectPrototype,
+} from "./lowering-contract.ts";
 
-export const lowerApi4Certs = (cursor: ClaimCursor, serviceName: string, bare: boolean): LoweringPatch => {
+export const lowerApi4Certs = (
+  cursor: ClaimCursor,
+  { serviceName, inherited }: Pick<ServiceLoweringContext, "serviceName" | "inherited">,
+  bare: boolean,
+): LoweringPatch => {
   const path = ["certs"];
   const value = cursor.take(path);
   if (bare) {
@@ -21,9 +30,9 @@ export const lowerApi4Certs = (cursor: ClaimCursor, serviceName: string, bare: b
             ],
     };
   }
-  if (value === undefined || typeof value === "boolean") {
-    return { patch: { certs: value ?? true }, diagnostics: [] };
-  }
+  // The file that defines the service already holds the default, or the owner's change to it.
+  if (value === undefined) return { patch: inherited === undefined ? { certs: true } : {}, diagnostics: [] };
+  if (typeof value === "boolean") return { patch: { certs: value }, diagnostics: [] };
   const object = hasPlainObjectPrototype(value) ? value : undefined;
   const authoredCert = typeof value === "string" ? value : object?.cert;
   const certs = asStringArray(authoredCert);

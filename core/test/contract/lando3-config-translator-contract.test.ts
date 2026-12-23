@@ -1586,3 +1586,139 @@ test("a MEAN app's own api service is not merged into the app", async () => {
     }),
   ]);
 });
+
+const NGINX_APP = "config: {via: nginx}\n";
+test("a dependency no condition can hold is reported where it was written", async () => {
+  const { diagnostics, outputs } = await convertRecipe(
+    "drupal11",
+    `${NGINX_APP}services: {worker: {type: "node:24", overrides: {depends_on: [appserver_nginx, database]}}}\n`,
+  );
+  expect(outputs[0]?.fragment).toHaveProperty("services.worker.depends_on", ["edge", "database"]);
+  expect(diagnostics.filter(({ message }) => message.includes("exists only when"))).toEqual([
+    expect.objectContaining({
+      kind: "needs-review",
+      keyPath: ["services", "worker", "overrides", "depends_on", 0],
+      message: expect.stringMatching(/needs edge, which exists only when .*recipe\.webserver, "nginx"/u),
+      remediation: expect.stringContaining("services.worker.depends_on"),
+    }),
+  ]);
+});
+
+test("event steps that need different conditional services stay in order and are each reported", async () => {
+  const { diagnostics, outputs } = await convertRecipe(
+    "drupal11",
+    "config: {via: nginx, testing: true}\nevents: {post-start: [{appserver: echo a}, {appserver_nginx: nginx -t}, {chrome: echo b}]}\n",
+  );
+  expect(outputs[0]?.fragment).toHaveProperty("events.post-start", [
+    { service: "appserver", cmd: "echo a" },
+    { service: "edge", cmd: "nginx -t" },
+    { service: "chrome", cmd: "echo b" },
+  ]);
+  expect(
+    diagnostics
+      .filter(({ message }) => message.includes("exists only when"))
+      .map(({ kind, keyPath }) => [kind, keyPath]),
+  ).toEqual([
+    ["needs-review", ["events", "post-start", 1, "appserver_nginx"]],
+    ["needs-review", ["events", "post-start", 2, "chrome"]],
+  ]);
+});
+
+test("a service another file defines keeps its own API 4 defaults", async () => {
+  const lower = [
+    {
+      layerId: "canonical",
+      fragment: {
+        services: {
+          web: { type: "lando", image: "nginx:1.27", certs: false },
+          raw: { type: "compose", image: "nginx:1.27", appMount: "/app" },
+        },
+      },
+    },
+  ] as const;
+  const { outputs } = await convertOverlay(
+    "services: {web: {api: 4, type: lando, overrides: {environment: {A: b}}}, raw: {api: 4, type: l337, environment: {A: b}}}\n",
+    lower,
+  );
+  expect(outputs[0]?.fragment).toEqual({
+    services: { web: { environment: { A: "b" } }, raw: { environment: { A: "b" } } },
+  });
+});
+
+test("a lower file says which of its settings the recipe file above it replaces", async () => {
+  const translator = await loadBundledTranslator();
+  const fragment = (await convertRecipe("drupal11")).outputs[0]?.fragment;
+  const { diagnostics, outputs } = await Effect.runPromise(
+    translator.translate(
+      Schema.decodeUnknownSync(ConfigTranslateInput)({
+        ...translateInput,
+        documents: [
+          {
+            ...document(
+              "app:.lando.upstream.yml",
+              ".lando.upstream.yml",
+              'config: {xdebug: true, php: "8.3", composer_version: "2"}\nservices: {appserver: {webroot: other}}\n',
+            ),
+            layerId: "upstream",
+          },
+          document("app:.lando.yml", ".lando.yml", "name: legacy-app\n"),
+        ],
+        mode: "single-layer",
+        selectedSourceIds: ["app:.lando.upstream.yml"],
+        writableLayerIds: ["upstream"],
+        currentLowerV4Fragments: [{ layerId: "canonical", fragment }],
+      }),
+    ),
+  );
+  expect(outputs.map(({ targetLayer, fragment }) => [targetLayer, fragment])).toEqual([
+    ["upstream", { services: { appserver: { xdebug: true, webroot: "other" } } }],
+  ]);
+  expect(diagnostics.map(({ kind, keyPath, remediation }) => [kind, keyPath, remediation])).toEqual([
+    ["dropped", ["config", "php"], expect.stringContaining("recipe.options.php to 8.3")],
+    ["needs-review", ["services", "appserver", "webroot"], expect.stringContaining("in the later file")],
+  ]);
+});
+
+test.each([
+  ["off", "nginx", "apache"],
+  ["on", "apache", "nginx"],
+])(
+  "a generated nginx service turned %s by a higher file takes its settings along",
+  async (_way, low, high) => {
+    const translator = await loadBundledTranslator();
+    const { diagnostics, outputs } = await Effect.runPromise(
+      translator.translate(
+        Schema.decodeUnknownSync(ConfigTranslateInput)({
+          ...translateInput,
+          documents: [
+            document(
+              "app:.lando.yml",
+              ".lando.yml",
+              `name: legacy-app\nrecipe: lamp\nservices: {appserver: {via: ${low}}, appserver_nginx: {overrides: {environment: {FOO: bar}}}}\nproxy: {appserver_nginx: [mine.lndo.site]}\n`,
+            ),
+            {
+              ...document(
+                "app:.lando.local.yml",
+                ".lando.local.yml",
+                `services: {appserver: {via: ${high}}}\n`,
+              ),
+              layerId: "local",
+            },
+          ],
+          selectedSourceIds: ["app:.lando.yml", "app:.lando.local.yml"],
+        }),
+      ),
+    );
+    expect(diagnostics.filter(({ kind }) => kind === "unsupported")).toEqual([]);
+    const native = outputs.map(({ fragment }) => decodeLandofileSourceValue(fragment)).filter(isPlainRecord);
+    const nginx = {
+      services: { "appserver-nginx": { type: "nginx", environment: { FOO: "bar" } } },
+      proxy: { "appserver-nginx": [{ hostname: "mine.lndo.site" }] },
+    };
+    const states = [native.slice(0, 1), native].map((layers) => Result.getOrThrow(mergeRecipeLayers(layers)));
+    const [on, off] = low === "nginx" ? states : states.toReversed();
+    expect(on).toMatchObject(nginx);
+    expect(off).not.toHaveProperty(["services", "appserver-nginx"]);
+    expect(off).not.toHaveProperty(["proxy", "appserver-nginx"]);
+  },
+);

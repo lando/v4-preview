@@ -7,7 +7,12 @@
  */
 import { isMergeDirective, isPlainRecord, mergeLandofiles } from "@lando/sdk/landofile";
 import type { LandofileLayer } from "@lando/sdk/schema";
-import { conditionalSettings, ownServices } from "./conditional-settings.ts";
+import {
+  type UngatedReference,
+  conditionalSettings,
+  ownServices,
+  settingsInForce,
+} from "./conditional-settings.ts";
 import { equal, sorted } from "./layer-delta-values.ts";
 import { type V4Wire, definesService, mapping } from "./lowering-contract.ts";
 import { recipeValue } from "./recipe-prefix-facts.ts";
@@ -17,6 +22,7 @@ export interface ConvertedLayer {
   readonly fragment: V4Wire;
   /** The complete converted settings through this layer, or `undefined` for an established file. */
   readonly authored: V4Wire | undefined;
+  readonly ungated?: readonly UngatedReference[];
 }
 
 const layerParts = ({ variants, ...own }: V4Wire) => {
@@ -63,8 +69,7 @@ export const followEstablishedVariants = (layers: readonly ConvertedLayer[]): re
     const others = result.filter((_, other) => other !== index);
     const definitions = {
       base: mergeLandofiles(others.flatMap(({ fragment }) => layerParts(fragment).unconditional)),
-      variants: result
-        .slice(0, index)
+      variants: others
         .flatMap(({ fragment }) => layerParts(fragment).conditional)
         .map((variant) => ({ ...variant, selected: mayApply(variant.when) })),
     };
@@ -75,20 +80,27 @@ export const followEstablishedVariants = (layers: readonly ConvertedLayer[]): re
         .filter((name) => !definesService(mapping(definitions.base.services)[name])),
     );
     const { variants, ...own } = current.fragment;
-    const { always, byCondition } = conditionalSettings(
-      ownServices(withCompleteServices(own, current.authored, variantServices), definitions),
-      definitions,
-    );
+    const settings = ownServices(withCompleteServices(own, current.authored, variantServices), definitions);
+    const { always, byCondition, ungated } = conditionalSettings(settings, definitions);
+    const held = Array.isArray(variants) ? variants : [];
     const entries = [
-      ...(Array.isArray(variants) ? variants : []),
+      ...held,
       ...[...byCondition].map(([when, config]) => ({ when, config: sorted(config) })),
     ];
     const next = {
       ...current,
       fragment: { ...always, ...(entries.length === 0 ? {} : { variants: entries }) },
+      ungated,
+    };
+    const now = {
+      ...current,
+      fragment: {
+        ...settingsInForce(settings, definitions),
+        ...(held.length === 0 ? {} : { variants: held }),
+      },
     };
     // Moving a setting must not change what the files resolve to now; otherwise leave it in place.
-    if (equal(resolve(result), resolve(result.with(index, next)))) result[index] = next;
+    if (equal(resolve(result.with(index, now)), resolve(result.with(index, next)))) result[index] = next;
   }
   return result;
 };

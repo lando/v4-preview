@@ -17,7 +17,7 @@ export type NginxCompanions = ReadonlyMap<string, string>;
 
 export interface CompanionDecisions {
   readonly companions: NginxCompanions;
-  /** Companions with settings but no nginx service to apply them to, already reported. */
+  /** Companions with no nginx service in this file's app: reported, or converted by another file. */
   readonly missing: ReadonlySet<string>;
 }
 
@@ -110,11 +110,15 @@ export const renamedAppserver = (
   return new Map(renames ? [["appserver", primary]] : []);
 };
 
-/** Decide each companion once for a file prefix, from the PHP service's own `via` or its known frontends. */
+/**
+ * Decide each companion once for a file prefix, from the PHP service's own `via` or its known frontends.
+ * Another file can turn nginx on or off, so `elsewhere` holds what the other prefixes decided.
+ */
 export const nginxCompanions = (
   doc: V4Wire,
   facts: RecipePrefixFacts | undefined,
   report: Report,
+  elsewhere: NginxCompanions = new Map(),
 ): CompanionDecisions => {
   const services = mapping(doc.services);
   const missing = new Set<string>();
@@ -141,6 +145,13 @@ export const nginxCompanions = (
       const known = hasPlainObjectPrototype(services[base]) || facts?.services.has(base) === true;
       if (!known || facts?.services.has(legacy) === true || hasOwnImage(own)) continue;
       const optional = via === undefined ? facts?.frontendOptions.get(base) : undefined;
+      const placed = elsewhere.get(legacy);
+      if (placed !== undefined) {
+        // The recipe can hold its settings under the option; otherwise they go where nginx is added.
+        if (optional?.service === placed) companions.set(legacy, placed);
+        else missing.add(legacy);
+        continue;
+      }
       const instead = `use ${base} instead of ${legacy}, or define a service named ${legacy} with its own type, then convert again.`;
       report(
         "unsupported",

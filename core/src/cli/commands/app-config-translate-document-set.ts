@@ -3,7 +3,7 @@ import { LANDOFILE_LAYER_POSITIONS, presentLandofileLayers } from "@lando/landof
 import { parseLandofile } from "@lando/landofile/parser";
 import { mapFailures } from "@lando/sdk/command-result";
 import { ConfigTranslateError, type LandofileFormConflictError } from "@lando/sdk/errors";
-import { decodeLandofileAuthoringLayer } from "@lando/sdk/landofile";
+import { decodeLandofileAuthoringLayer, isPlainRecord } from "@lando/sdk/landofile";
 import { mergeRecipeLayers } from "@lando/sdk/recipes";
 import type {
   ConfigTranslateDocument,
@@ -12,7 +12,7 @@ import type {
   PortablePath,
 } from "@lando/sdk/schema";
 import { LandofileAuthoringFragment, LandofileAuthoringFragmentNative } from "@lando/sdk/schema";
-import { Effect, Schema } from "effect";
+import { Effect, Option, Schema } from "effect";
 
 const longestBasenamesFirst = LANDOFILE_LAYER_POSITIONS.toSorted(
   (left, right) => right.basename.length - left.basename.length,
@@ -92,6 +92,27 @@ interface LowerV4LayerFragmentsOptions {
   readonly documents: ReadonlyArray<ConfigTranslateDocument>;
 }
 
+/** The file above the selected ones that names the app's Lando 4 recipe, which reaches down to them. */
+const recipeFileAbove = Effect.fnUntraced(function* (
+  higher: readonly { readonly layer: LandofileLayer; readonly filePath: string }[],
+  args: LowerV4LayerFragmentsOptions,
+) {
+  for (const candidate of higher) {
+    const path = relative(args.appRoot, candidate.filePath).replaceAll("\\", "/");
+    const document = args.documents.find((item) => String(item.path ?? item.sourceId) === path);
+    if (document === undefined) continue;
+    const parsed = yield* parseLandofile({
+      file: candidate.filePath,
+      content: new TextDecoder().decode(document.bytes),
+      cwd: args.appRoot,
+    }).pipe(Effect.option);
+    const recipe = Option.isSome(parsed) && isPlainRecord(parsed.value) ? parsed.value.recipe : undefined;
+    if (isPlainRecord(recipe) && typeof recipe.id === "string") return [candidate];
+  }
+  return [];
+});
+
+/** The established Lando 4 files a conversion of the selected files builds on, in layer order. */
 export const lowerV4LayerFragments: (
   args: LowerV4LayerFragmentsOptions,
 ) => Effect.Effect<
@@ -106,13 +127,19 @@ export const lowerV4LayerFragments: (
   if (args.selectedSourceIds.length === 0) return [];
   const highest = Math.max(...args.selectedSourceIds.map((id) => layerOrder(layerForSourcePath(id))));
   const present = yield* presentLandofileLayers(args.appRoot);
-  const lower = present
+  const unselected = present
     .filter(
-      ({ order, filePath }) =>
-        order < highest &&
+      ({ filePath }) =>
         !args.selectedSourceIds.includes(relative(args.appRoot, filePath).replaceAll("\\", "/")),
     )
     .toSorted((left, right) => left.order - right.order);
+  const lower = [
+    ...unselected.filter(({ order }) => order < highest),
+    ...(yield* recipeFileAbove(
+      unselected.filter(({ order }) => order > highest),
+      args,
+    )),
+  ];
   const established: Readonly<Record<string, unknown>>[] = [];
   return yield* Effect.forEach(lower, ({ layer, filePath }) => {
     const relativePath = relative(args.appRoot, filePath).replaceAll("\\", "/");

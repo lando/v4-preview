@@ -6,11 +6,16 @@
  * condition, and the few a variant would otherwise override come last. A higher file holds only what
  * its Lando 3 file changed, and changing an option there reselects the variants below it.
  */
-import { isMergeDirective, isPlainRecord, splitLayerConfig } from "@lando/sdk/landofile";
+import { isMergeDirective, isPlainRecord, mergeLandofiles, splitLayerConfig } from "@lando/sdk/landofile";
 import { mergeRecipeLayers } from "@lando/sdk/recipes";
 import type { LandofileLayer } from "@lando/sdk/schema";
 import { Result } from "effect";
-import { conditionalSettings, ownServices } from "./conditional-settings.ts";
+import {
+  type UngatedReference,
+  conditionalSettings,
+  ownServices,
+  settingsInForce,
+} from "./conditional-settings.ts";
 import { fragmentDelta } from "./layer-delta.ts";
 import type { PlannedLayer } from "./layer-delta-replay.ts";
 import { sorted } from "./layer-delta-values.ts";
@@ -106,13 +111,34 @@ export const hiddenVariantSettings = (
   });
 };
 
-export const planLiveRecipeLayers = (settings: readonly LayerSettings[]): readonly PlannedLayer[] => {
+/** The first file of the last recipe named; the recipe stays live from there up. */
+const liveFrom = (settings: readonly LayerSettings[]): number => {
   const recipeId = (recipe: V4Wire | undefined) => mapping(recipe?.recipe).id;
   const last = settings.at(-1)?.recipe;
-  const live =
-    last === undefined
-      ? settings.length
-      : settings.findLastIndex(({ recipe }) => recipeId(recipe) !== recipeId(last)) + 1;
+  return last === undefined
+    ? settings.length
+    : settings.findLastIndex(({ recipe }) => recipeId(recipe) !== recipeId(last)) + 1;
+};
+
+const userSettings = (recipe: V4Wire, authored: V4Wire) => {
+  const definitions = definitionsOf(recipeParts(recipe));
+  return conditionalSettings(ownServices(authored, definitions), definitions);
+};
+
+/** References each file keeps to a service that only one of the recipe's variants defines. */
+export const ungatedSettings = (
+  settings: readonly LayerSettings[],
+): readonly (UngatedReference & { readonly layer: LandofileLayer })[] =>
+  settings
+    .slice(liveFrom(settings))
+    .flatMap(({ layer, recipe, authored }) =>
+      recipe === undefined
+        ? []
+        : userSettings(recipe, authored).ungated.map((reference) => ({ ...reference, layer })),
+    );
+
+export const planLiveRecipeLayers = (settings: readonly LayerSettings[]): readonly PlannedLayer[] => {
+  const live = liveFrom(settings);
   const owner = settings[live]?.recipe;
   const introduced = owner === undefined ? undefined : recipeParts(owner);
   const planned: PlannedLayer[] = [];
@@ -135,19 +161,19 @@ export const planLiveRecipeLayers = (settings: readonly LayerSettings[]): readon
     }
     const parts = recipeParts(recipe);
     const definitions = definitionsOf(parts);
-    const user = conditionalSettings(ownServices(authored, definitions), definitions);
-    const conditional = (config: (when: string) => V4Wire) =>
-      [...user.byCondition.keys()].flatMap((when) => {
+    const user = userSettings(recipe, authored);
+    const conditional = (conditions: Iterable<string>, config: (when: string) => V4Wire) =>
+      [...conditions].flatMap((when) => {
         const changes = config(when);
         return Object.keys(changes).length === 0 ? [] : [{ when, config: sorted(changes) }];
       });
-    const desired = resolve([recipe, ownServices(authored, definitions)]);
+    const desired = resolve([recipe, settingsInForce(ownServices(authored, definitions), definitions)]);
     if (previous === undefined) {
       const [moved, kept] = splitLayerConfig(user.always, parts.configs);
       const source = resolve([parts.base, moved]);
       const variants = [
         ...parts.entries,
-        ...conditional((when) => user.byCondition.get(when) ?? {}),
+        ...conditional(user.byCondition.keys(), (when) => user.byCondition.get(when) ?? {}),
         ...(Object.keys(kept).length === 0 ? [] : [{ config: sorted(kept) }]),
       ];
       planned.push({
@@ -158,17 +184,27 @@ export const planLiveRecipeLayers = (settings: readonly LayerSettings[]): readon
       });
     } else {
       const { user: below } = previous;
-      const variants = conditional((when) =>
-        fragmentDelta(below.byCondition.get(when) ?? {}, user.byCondition.get(when) ?? {}),
+      const always = fragmentDelta(below.always, user.always);
+      // Compare what the files load to under each condition, so a removal stays under it too.
+      const variants = conditional(
+        new Set([...below.byCondition.keys(), ...user.byCondition.keys()]),
+        (when) => {
+          const shared = [
+            parts.base,
+            ...parts.conditional.flatMap((variant) => (variant.when === when ? [variant.config] : [])),
+          ];
+          const at = ({ always, byCondition }: typeof user) => [always, byCondition.get(when) ?? {}];
+          return fragmentDelta(
+            mergeLandofiles([...shared, ...at(below), always]),
+            mergeLandofiles([...shared, ...at(user)]),
+          );
+        },
       );
       planned.push({
         layer,
         desired,
         fragment: {
-          ...overlay(
-            fragmentDelta(recipeParts(previous.recipe).base, parts.base),
-            fragmentDelta(below.always, user.always),
-          ),
+          ...overlay(fragmentDelta(recipeParts(previous.recipe).base, parts.base), always),
           ...(variants.length === 0 ? {} : { variants }),
         },
       });

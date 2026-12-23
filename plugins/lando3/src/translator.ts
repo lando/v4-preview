@@ -174,12 +174,19 @@ export const makeLando3ConfigTranslator = (ports: Lando3TranslatorPorts): Config
         establishedRecipe(lower)?.provenance.id,
         ports.recipeOptions,
       );
-      const authored = lowerServiceViews(settled.views, ports.serviceFacts, (layer) => facts.get(layer));
+      const establishedFacts = [...establishedTargets].map(
+        (layer) => [layer, recipePrefixFacts(layer, established, lowered, ports.recipeOptions)] as const,
+      );
+      const authored = lowerServiceViews(
+        settled.views,
+        ports.serviceFacts,
+        new Map([...establishedFacts, ...facts]),
+      );
       const decoded = decodeLando3Landofile(mergedToPlain(merged));
 
       const writable = new Set<LandofileLayer>(input.writableLayerIds);
       const planned = yield* recipeLayerOutputs(
-        folded,
+        settled.views,
         lowered,
         lowerAppNames(sources, writable),
         established,

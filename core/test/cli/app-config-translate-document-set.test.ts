@@ -180,6 +180,29 @@ describe("translate document set", () => {
     ]);
   });
 
+  test("includes the established recipe file above the selected layer", async () => {
+    const recipe = `recipe:
+  id: lamp
+  version: 1.0.0
+  producer:
+    sourceKind: bundled
+    packageName: "@lando/recipe-lamp"
+    recipeId: lamp
+    manifestVersion: 1.0.0
+    contentDigest: sha256:${"a".repeat(64)}
+  options: {}
+`;
+    const appRoot = await makeAppDir({ ".lando.yml": recipe, ".lando.local.yml": "recipe: [\n" });
+    const fragments = await Effect.runPromise(
+      lowerV4LayerFragments({
+        appRoot,
+        selectedSourceIds: [".lando.upstream.yml"],
+        documents: [yamlDocument(".lando.yml", recipe), yamlDocument(".lando.local.yml", "recipe: [\n")],
+      }),
+    );
+    expect(fragments.map(({ layerId }) => layerId)).toEqual(["canonical"]);
+  });
+
   test("ignores present layers at or above the selected layer", async () => {
     // Given
     const appRoot = await makeAppDir({

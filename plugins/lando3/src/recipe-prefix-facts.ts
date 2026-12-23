@@ -16,6 +16,8 @@ export interface FrontendOption {
   readonly recipeId: string;
   readonly option: string;
   readonly value: string;
+  /** The nginx service the option adds. */
+  readonly service: string;
 }
 
 export interface RecipePrefixFacts {
@@ -95,14 +97,14 @@ const optionalFrontends = (
       const options = { ...current, [option]: value };
       for (const { when, config } of variants) {
         if (recipeValue(when, current) !== false || recipeValue(when, options) !== true) continue;
-        for (const service of Object.values(mapping(mapping(config).services))) {
+        for (const [name, service] of Object.entries(mapping(mapping(config).services))) {
           const { type: serviceType, backend } = mapping(service);
           if (
             typeof backend === "string" &&
             isNginx(recipeValue(serviceType, options)) &&
             !found.has(backend)
           )
-            found.set(backend, { recipeId, option, value: String(value) });
+            found.set(backend, { recipeId, option, value: String(value), service: name });
         }
       }
     }

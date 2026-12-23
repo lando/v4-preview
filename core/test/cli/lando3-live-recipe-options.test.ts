@@ -198,7 +198,107 @@ const NPM_INSTALL = { prepare: [{ run: "npm install" }] };
 const composerPackages = (version: RecipeOptionValue | undefined, packages: Mapping): Mapping => ({
   services: { appserver: { composer: { version, packages } } },
 });
+const EDGE_USES = `services:
+  appserver_nginx: {overrides: {environment: {FOO: bar}}}
+  worker: {type: "node:24", overrides: {depends_on: [database, appserver_nginx]}}
+proxy: {appserver_nginx: [mine.lndo.site]}
+tooling: {reload: {service: appserver_nginx, cmd: nginx -s reload}}
+events: {post-start: [{appserver_nginx: nginx -t}, {appserver: echo a}]}
+`;
+/** `EDGE_USES` in Lando 4: everything that names the companion comes and goes with nginx. */
+const edgeUses = ({ webserver }: Options): readonly Mapping[] => [
+  {
+    services: { worker: { type: "node:24", depends_on: ["database"] } },
+    events: { "post-start": [{ service: "appserver", cmd: "echo a" }] },
+  },
+  when(webserver === "nginx", {
+    services: { edge: { environment: { FOO: "bar" } }, worker: { depends_on: ["edge"] } },
+    proxy: { edge: [route("mine.lndo.site")] },
+    tooling: { reload: { service: "edge", cmd: "nginx -s reload", wrapper: true } },
+    events: {
+      "post-start": [
+        { service: "edge", cmd: "nginx -t" },
+        { service: "appserver", cmd: "echo a" },
+      ],
+    },
+  }),
+];
+const D11_NGINX = 'name: app\nrecipe: drupal11\nconfig: {webroot: web, php: "8.3", via: nginx}\n';
 const fixtures: readonly Fixture[] = [
+  {
+    name: "companion settings below a file that turns nginx off",
+    recipe: "drupal",
+    files: { ".lando.yml": `${D11_NGINX}${EDGE_USES}`, ".lando.local.yml": "config: {via: apache}\n" },
+    authored: edgeUses,
+  },
+  {
+    name: "companion settings below a file that turns nginx on",
+    recipe: "drupal",
+    files: { ".lando.yml": `name: app\n${D11}${EDGE_USES}`, ".lando.local.yml": "config: {via: nginx}\n" },
+    authored: edgeUses,
+  },
+  {
+    name: "companion settings in the file that turns nginx on",
+    recipe: "drupal",
+    files: { ".lando.yml": `name: app\n${D11}`, ".lando.local.yml": `config: {via: nginx}\n${EDGE_USES}` },
+    authored: edgeUses,
+  },
+  {
+    name: "companion settings with a middle file that turns nginx off",
+    recipe: "drupal",
+    files: {
+      ".lando.yml": `${D11_NGINX}${EDGE_USES}`,
+      ".lando.local.yml": "config: {via: apache}\nservices: {appserver: {xdebug: true}}\n",
+      ".lando.user.yml": "config: {via: nginx}\n",
+    },
+    authored: (options) => [{ services: { appserver: { xdebug: true } } }, ...edgeUses(options)],
+  },
+  {
+    name: "a mapping of dependencies that names the companion",
+    recipe: "drupal",
+    files: {
+      ".lando.yml": `${D11_NGINX}services:
+  worker: {type: "node:24", overrides: {depends_on: {appserver_nginx: {condition: service_healthy}, database: {condition: service_started}}}}
+`,
+    },
+    authored: ({ webserver }) => [
+      {
+        services: { worker: { type: "node:24", depends_on: { database: { condition: "service_started" } } } },
+      },
+      when(webserver === "nginx", {
+        services: { worker: { depends_on: { edge: { condition: "service_healthy" } } } },
+      }),
+    ],
+  },
+  {
+    name: "a higher file that removes the companion's settings and moves its task",
+    recipe: "drupal",
+    files: {
+      ".lando.yml": `${D11_NGINX}services: {appserver_nginx: {overrides: {environment: {FOO: bar}}}}
+tooling: {reload: {service: appserver_nginx, cmd: nginx -s reload}}
+`,
+      ".lando.local.yml":
+        "services: {appserver_nginx: null}\ntooling: {reload: {service: appserver, cmd: echo hi}}\n",
+    },
+    authored: () => [{ tooling: { reload: { service: "appserver", cmd: "echo hi", wrapper: true } } }],
+  },
+  {
+    name: "a higher file that changes one companion setting and keeps another",
+    recipe: "drupal",
+    files: {
+      ".lando.yml": `${D11_NGINX}services: {appserver_nginx: {overrides: {environment: {FOO: low, LOW: a}}}}
+proxy: {appserver_nginx: [low.lndo.site]}
+`,
+      ".lando.local.yml": "services: {appserver_nginx: {overrides: {environment: {FOO: high}}}}\n",
+    },
+    authored: ({ webserver }) => [
+      when(webserver === "nginx", {
+        services: { edge: { environment: { FOO: "high", LOW: "a" } } },
+        proxy: { edge: [route("low.lndo.site")] },
+      }),
+    ],
+  },
+
   {
     name: "untyped overrides, including a variable the testing variant sets",
     recipe: "drupal",
@@ -754,3 +854,101 @@ test.each(layerFixtures)(
     await expectFollowsOptions([...established, ...outputs], fixture);
   },
 );
+
+const mapping = (value: unknown): Mapping => (isPlainRecord(value) ? value : {});
+
+const convertOver = async (
+  established: readonly ConfigTranslateOutput[],
+  files: Files,
+  selected: readonly string[],
+) => {
+  const outputs = await convert({
+    ...legacy(files),
+    mode: "single-layer",
+    selectedSourceIds: selected.map((name) => ConfigTranslateSourceId.make(name)),
+    writableLayerIds: selected.map((name) => (name.includes("upstream") ? "upstream" : "local")),
+    currentLowerV4Fragments: established.map(({ targetLayer, fragment }) => ({
+      layerId: targetLayer,
+      fragment,
+    })),
+  });
+  if (outputs === undefined) throw new Error("Expected the later files to convert.");
+  return outputs;
+};
+const COMPANION = "services: {appserver_nginx: {overrides: {environment: {FOO: bar}}}}\n";
+const companion = ({ webserver }: Options) => [
+  when(webserver === "nginx", { services: { edge: { environment: { FOO: "bar" } } } }),
+];
+
+test.each([
+  ["settings alone", D11_NGINX, { ".lando.upstream.yml": COMPANION }, companion],
+  [
+    "settings, with nginx turned off above",
+    D11_NGINX,
+    { ".lando.upstream.yml": COMPANION, ".lando.local.yml": "config: {via: apache}\n" },
+    companion,
+  ],
+  [
+    "settings, with nginx turned on above",
+    `name: app\n${D11}`,
+    { ".lando.upstream.yml": COMPANION, ".lando.local.yml": "config: {via: nginx}\n" },
+    companion,
+  ],
+  [
+    "recipe config",
+    `name: app\n${D11}`,
+    {
+      ".lando.upstream.yml": "config: {xdebug: true}\n",
+      ".lando.local.yml": "services: {appserver: {overrides: {environment: {FOO: bar}}}}\n",
+    },
+    () => [{ services: { appserver: { xdebug: true, environment: { FOO: "bar" } } } }],
+  ],
+] as const)(
+  "a file below the established recipe file survives every recipe option: %s",
+  async (_name, canonical, files, authored) => {
+    const established = await convert(legacy({ ".lando.yml": canonical }));
+    if (established === undefined) throw new Error("Expected the established file to convert.");
+    const outputs = await convertOver(established, { ".lando.yml": canonical, ...files }, Object.keys(files));
+    const order = ["upstream", "canonical", "local"];
+    const all = [...established, ...outputs].toSorted(
+      (left, right) => order.indexOf(left.targetLayer) - order.indexOf(right.targetLayer),
+    );
+    await expectFollowsOptions(all, { recipe: "drupal", authored });
+  },
+);
+
+test("a task's own env joins the env that reads the moved URL", async () => {
+  const wordpress = ports.decomposers.get("wordpress");
+  if (wordpress === undefined) throw new Error("Missing the wordpress recipe.");
+  const withEnv: RecipeDecomposerFactory = (recipePorts) => {
+    const decomposer = wordpress(recipePorts);
+    return {
+      ...decomposer,
+      decompose: (input) =>
+        decomposer.decompose(input).pipe(
+          Effect.map((result) => ({
+            ...result,
+            fragment: {
+              ...mapping(result.fragment),
+              tooling: {
+                ...mapping(mapping(result.fragment).tooling),
+                probe: { cmd: "probe", service: "appserver", env: { SITE: "{{ services.appserver.url }}" } },
+              },
+            },
+          })),
+        ),
+    };
+  };
+  const outputs = await convert(
+    legacy({
+      ".lando.yml":
+        "name: app\nrecipe: wordpress\nservices: {appserver: {via: nginx}}\ntooling: {probe: {env: {MINE: a}}}\n",
+    }),
+    new Map([...ports.decomposers, ["wordpress", withEnv]]),
+  );
+  if (outputs === undefined) throw new Error("Expected the app to convert.");
+  expect(await load(edited(outputs, {}))).toHaveProperty("tooling.probe.env", {
+    MINE: "a",
+    SITE: '{{ services["appserver-nginx"].url }}',
+  });
+});

@@ -7,6 +7,7 @@
  * option changes.
  */
 import { isLandofileOverride, isPlainRecord, override } from "@lando/sdk/landofile";
+import { equal } from "./layer-delta-values.ts";
 import { type V4Wire, definesService, mapping } from "./lowering-contract.ts";
 
 export interface ConditionalSettings {
@@ -14,9 +15,18 @@ export interface ConditionalSettings {
   readonly always: V4Wire;
   /** Settings to apply with a recipe variant, by that variant's own condition. */
   readonly byCondition: ReadonlyMap<string, V4Wire>;
+  /** References to a conditional service that no condition can hold, still in `always`. */
+  readonly ungated: readonly UngatedReference[];
 }
 
-interface Definitions {
+/** One event step or dependency that needs a service only a recipe variant defines. */
+export interface UngatedReference {
+  readonly path: readonly (string | number)[];
+  readonly service: string;
+  readonly when: readonly string[];
+}
+
+export interface Definitions {
   readonly base: V4Wire;
   /** The recipe's conditional configs, and whether the converted options select each. */
   readonly variants: readonly {
@@ -45,7 +55,7 @@ const variantOnly = (
   const names = new Map<string, Definitions["variants"][number][]>();
   for (const variant of variants)
     for (const [name, value] of Object.entries(mapping(unwrap(variant.config[section]))))
-      if (defines(unwrap(value)) && !defines(mapping(base[section])[name]) && !defines(own[name]))
+      if (defines(unwrap(value)) && !defines(mapping(base[section])[name]) && !defines(unwrap(own[name])))
         names.set(name, [...(names.get(name) ?? []), variant]);
   return names;
 };
@@ -64,26 +74,93 @@ const place = (target: Record<string, unknown>, [head, ...tail]: readonly string
 const withoutKeys = (value: V4Wire, keys: ReadonlySet<string>): V4Wire =>
   Object.fromEntries(Object.entries(value).filter(([key]) => !keys.has(key)));
 
+/** The task an event runs around. */
+const bracketedTask = (event: string): string | undefined => /^(?:pre|post)-(.+)$/u.exec(event)?.[1];
+
 const taskTargets = (task: V4Wire): readonly string[] =>
   [task, ...(Array.isArray(task.cmds) ? task.cmds : [])].flatMap((entry: unknown) => {
     const { service } = mapping(entry);
     return typeof service === "string" ? [service] : [];
   });
 
-/** Separate the settings that depend on a service or task only the recipe's variants define. */
-export const conditionalSettings = (authored: V4Wire, recipe: Definitions): ConditionalSettings => {
-  const live = (names: ReturnType<typeof variantOnly>) =>
-    new Map(
-      [...names].flatMap(([name, variants]) =>
-        variants.some(({ selected }) => selected)
-          ? [[name, [...new Set(variants.map(({ when }) => when))]] as const]
-          : [],
+const stepService = (step: unknown): string => {
+  const { service } = mapping(step);
+  return typeof service === "string" ? service : "";
+};
+
+/** The settings without what needs one of these services or tasks. */
+export const withoutServices = (
+  settings: V4Wire,
+  services: ReadonlySet<string>,
+  tasks: ReadonlySet<string> = new Set(),
+): V4Wire => {
+  if (services.size === 0 && tasks.size === 0) return settings;
+  const filled = (entries: readonly (readonly [string, unknown])[]) =>
+    entries.filter(([, value]) => !Array.isArray(value) || value.length > 0);
+  const sections = {
+    services: Object.entries(mapping(settings.services)).flatMap(([name, service]) => {
+      if (services.has(name)) return [];
+      if (!isPlainRecord(service) || service.depends_on === undefined) return [[name, service] as const];
+      const { depends_on: dependencies, ...rest } = service;
+      const kept: unknown = Array.isArray(dependencies)
+        ? dependencies.filter((entry: unknown) => typeof entry !== "string" || !services.has(entry))
+        : isPlainRecord(dependencies)
+          ? withoutKeys(dependencies, services)
+          : dependencies;
+      const removed =
+        !equal(kept, dependencies) && (Array.isArray(kept) ? kept : Object.keys(mapping(kept))).length === 0;
+      return removed && Object.keys(rest).length === 0
+        ? []
+        : [[name, removed ? rest : { ...rest, depends_on: kept }] as const];
+    }),
+    proxy: Object.entries(withoutKeys(mapping(settings.proxy), services)),
+    tooling: Object.entries(mapping(settings.tooling)).filter(
+      ([name, task]) =>
+        !isPlainRecord(task) ||
+        !(tasks.has(name) || taskTargets(task).some((target) => services.has(target))),
+    ),
+    events: filled(
+      Object.entries(mapping(settings.events))
+        .filter(([name]) => !tasks.has(bracketedTask(name) ?? ""))
+        .map(([name, steps]) => [
+          name,
+          Array.isArray(steps) ? steps.filter((step: unknown) => !services.has(stepService(step))) : steps,
+        ]),
+    ),
+  };
+  return {
+    ...withoutKeys(settings, new Set(Object.keys(sections))),
+    ...Object.fromEntries(
+      Object.entries(sections).flatMap(([section, entries]) =>
+        entries.length === 0 ? [] : [[section, Object.fromEntries(entries)]],
+      ),
+    ),
+  };
+};
+
+/** The settings that apply at the current options: without those for variants that are switched off. */
+export const settingsInForce = (authored: V4Wire, recipe: Definitions): V4Wire => {
+  const off = (section: keyof typeof PATHS) =>
+    new Set(
+      [...variantOnly(recipe, authored, section)].flatMap(([name, variants]) =>
+        variants.some(({ selected }) => selected) ? [] : [name],
       ),
     );
-  const services = live(variantOnly(recipe, authored, "services"));
-  const tasks = live(variantOnly(recipe, authored, "tooling"));
-  if (services.size === 0 && tasks.size === 0) return { always: authored, byCondition: new Map() };
+  return withoutServices(authored, off("services"), off("tooling"));
+};
 
+/** Separate the settings that depend on a service or task only the recipe's variants define. */
+export const conditionalSettings = (authored: V4Wire, recipe: Definitions): ConditionalSettings => {
+  const conditionsOf = (names: ReturnType<typeof variantOnly>) =>
+    new Map(
+      [...names].map(([name, variants]) => [name, [...new Set(variants.map(({ when }) => when))]] as const),
+    );
+  const services = conditionsOf(variantOnly(recipe, authored, "services"));
+  const tasks = conditionsOf(variantOnly(recipe, authored, "tooling"));
+  if (services.size === 0 && tasks.size === 0)
+    return { always: authored, byCondition: new Map(), ungated: [] };
+
+  const ungated: UngatedReference[] = [];
   const conditional = new Map<string, Record<string, unknown>>();
   const add = (conditions: readonly string[], path: readonly string[], value: unknown) => {
     for (const when of conditions) {
@@ -94,18 +171,47 @@ export const conditionalSettings = (authored: V4Wire, recipe: Definitions): Cond
   };
   const move = (
     section: string,
-    conditionsOf: (name: string, value: unknown) => readonly string[] | undefined,
+    conditionsFor: (name: string, value: unknown) => readonly string[] | undefined,
   ) => {
     const moved = new Set<string>();
     const values = mapping(authored[section]);
     for (const [name, value] of Object.entries(values)) {
-      const conditions = conditionsOf(name, value);
+      const conditions = conditionsFor(name, value);
       if (conditions === undefined) continue;
       add(conditions, [section, name], value);
       moved.add(name);
     }
     return withoutKeys(values, moved);
   };
+  const variantSets = (...path: readonly string[]) =>
+    recipe.variants.some(
+      ({ config }) => path.reduce<unknown>((value, key) => mapping(unwrap(value))[key], config) !== undefined,
+    );
+
+  const events = Object.entries(mapping(authored.events)).flatMap(([name, steps]) => {
+    const task = bracketedTask(name);
+    const whole = task === undefined ? undefined : tasks.get(task);
+    if (whole !== undefined) {
+      add(whole, ["events", name], steps);
+      return [];
+    }
+    if (!Array.isArray(steps)) return [[name, steps] as const];
+    const needs = steps.flatMap((step: unknown, index) => {
+      const service = stepService(step);
+      const when = services.get(service);
+      return when === undefined ? [] : [{ path: ["events", name, index], service, when }];
+    });
+    const [first] = needs;
+    if (first === undefined) return [[name, steps] as const];
+    // A list replaces the one below it, so the condition holds the complete list. Only one can win.
+    if (variantSets("events", name) || needs.some(({ when }) => !equal(when, first.when))) {
+      ungated.push(...needs);
+      return [[name, steps] as const];
+    }
+    add(first.when, ["events", name], steps);
+    const kept = steps.filter((step: unknown) => !services.has(stepService(step)));
+    return kept.length === 0 ? [] : [[name, kept] as const];
+  });
 
   const sections: Record<string, V4Wire> = {
     proxy: move("proxy", (name) => services.get(name)),
@@ -114,43 +220,48 @@ export const conditionalSettings = (authored: V4Wire, recipe: Definitions): Cond
       const target = taskTargets(task).find((service) => services.has(service));
       return target === undefined ? tasks.get(name) : services.get(target);
     }),
-    events: move("events", (name, steps) => {
-      const task = /^(?:pre|post)-(.+)$/u.exec(name)?.[1];
-      const conditions = task === undefined ? undefined : tasks.get(task);
-      if (conditions !== undefined || !Array.isArray(steps)) return conditions;
-      const targets = steps.map((step: unknown) => mapping(step).service);
-      const [first] = targets;
-      return typeof first === "string" && targets.every((target) => target === first)
-        ? services.get(first)
-        : undefined;
-    }),
+    events: Object.fromEntries(events),
     services: move("services", (name) => services.get(name)),
   };
 
-  // A list keeps its order only if the conditional names come last and no variant adds to it.
   const kept = Object.entries(sections.services ?? {}).map(([name, value]) => {
     if (!isPlainRecord(value)) return [name, value] as const;
     const dependencies: unknown = value.depends_on;
-    if (
-      !Array.isArray(dependencies) ||
-      recipe.variants.some(({ config }) => {
-        const service = unwrap(mapping(unwrap(config.services))[name]);
-        return isPlainRecord(service) && Object.hasOwn(service, "depends_on");
-      })
-    )
-      return [name, value] as const;
-    const names = dependencies.map((entry: unknown) => (typeof entry === "string" ? entry : ""));
+    const listed = Array.isArray(dependencies);
+    const names = listed
+      ? dependencies.map((entry: unknown) => (typeof entry === "string" ? entry : ""))
+      : Object.keys(mapping(dependencies));
     const first = names.findIndex((entry) => services.has(entry));
-    if (first < 0 || !names.slice(first).every((entry) => services.has(entry))) return [name, value] as const;
-    for (const entry of names.slice(first)) {
-      const conditions = services.get(entry) ?? [];
-      for (const when of conditions) {
-        const placed = mapping(mapping(conditional.get(when)?.services)[name]).depends_on;
-        add([when], ["services", name, "depends_on"], [...(Array.isArray(placed) ? placed : []), entry]);
+    if (first < 0) return [name, value] as const;
+    // A list keeps its order only if the conditional names come last and no variant adds to it.
+    if (
+      variantSets("services", name, "depends_on") ||
+      (listed && !names.slice(first).every((entry) => services.has(entry)))
+    ) {
+      for (const [index, service] of names.entries()) {
+        const when = services.get(service);
+        if (when !== undefined)
+          ungated.push({ path: ["services", name, "depends_on", listed ? index : service], service, when });
       }
+      return [name, value] as const;
     }
+    const path = ["services", name, "depends_on"];
+    for (const entry of names)
+      for (const when of services.get(entry) ?? []) {
+        const placed = mapping(mapping(conditional.get(when)?.services)[name]).depends_on;
+        add(
+          [when],
+          path,
+          listed
+            ? [...(Array.isArray(placed) ? placed : []), entry]
+            : { ...mapping(placed), [entry]: mapping(dependencies)[entry] },
+        );
+      }
     const { depends_on: _dependencies, ...rest } = value;
-    return [name, first === 0 ? rest : { ...rest, depends_on: dependencies.slice(0, first) }] as const;
+    const always = listed
+      ? dependencies.slice(0, first)
+      : withoutKeys(mapping(dependencies), new Set(services.keys()));
+    return [name, Object.keys(always).length === 0 ? rest : { ...rest, depends_on: always }] as const;
   });
   // An overlay whose only setting moved has nothing left to say.
   sections.services = Object.fromEntries(
@@ -170,6 +281,7 @@ export const conditionalSettings = (authored: V4Wire, recipe: Definitions): Cond
         return config === undefined ? [] : [[when, config] as const];
       }),
     ),
+    ungated,
   };
 };
 
