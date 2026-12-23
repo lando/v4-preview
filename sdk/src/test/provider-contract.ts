@@ -1129,8 +1129,11 @@ const checkBringDownDispositions = Effect.fnUntraced(function* (
       .volumeHolders(volume)
       .pipe(providerContractStep("volumeHolders observes the stopped service"));
     yield* requireContract(
-      holders.length === 1 && holders[0]?.id === before.containerId && isNonEmptyString(holders[0]?.name),
-      "a stopped container is still a holder of its mounted volume",
+      holders.length === 1 &&
+        holders[0]?.id === before.containerId &&
+        isNonEmptyString(holders[0]?.name) &&
+        holders[0].idle === true,
+      "a stopped container is still a holder of its mounted volume, marked idle",
       holders,
     );
   }

@@ -57,6 +57,18 @@ export const makeTestProviderContainers = (options: TestProviderVolumesOptions =
     container.status === "running" && parkedContainers.has(container.containerId)
       ? { ...container, parked: true as const }
       : container;
+  const volumeHolders: RuntimeProviderShape["volumeHolders"] = (ref) =>
+    Effect.sync(() =>
+      volumes
+        .holders(ref)
+        .map((holder) =>
+          [...containers.values()].some(
+            ({ containerId, status }) => containerId === holder.id && status === "exited",
+          )
+            ? { ...holder, idle: true as const }
+            : holder,
+        ),
+    );
   const inspect = Effect.fn("RuntimeProvider.inspect")((target: ServiceSelector, operation = "inspect") =>
     Effect.suspend(() => {
       const container = containers.get(key(target));
@@ -318,6 +330,7 @@ export const makeTestProviderContainers = (options: TestProviderVolumesOptions =
     });
   return {
     volumes,
+    volumeHolders,
     apply,
     inspect,
     restart,

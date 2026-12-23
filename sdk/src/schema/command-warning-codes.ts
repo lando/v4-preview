@@ -216,8 +216,9 @@ export const COMMAND_WARNING_CODES = {
     owner: "@lando/engine",
   },
   LANDO_DATABASE_VERSION_UNVERIFIED: {
-    summary: "Lando could not verify the database version on an upgrade volume.",
-    remediation: "Check the reported reason before relying on the database version for an upgrade.",
+    summary: "Lando could not verify the version of the data in a database volume.",
+    remediation:
+      "Check the reported reason, and confirm that the data matches the selected database version.",
     context: { service: "Database service name.", reason: "Why the version could not be verified." },
     owner: "@lando/engine",
   },

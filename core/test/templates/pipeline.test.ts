@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { makeLandoRuntime } from "@lando/core";
 import { makeLandoPaths } from "@lando/paths";
+import { RedactionService } from "@lando/redaction/service";
 import { createBufferedRendererIO } from "@lando/renderer/io";
 import { makePlainRenderer } from "@lando/renderer/runtime";
 import { InteractionService, PathsService, Renderer, StateStore } from "@lando/sdk/services";
@@ -19,6 +20,7 @@ import { acquire, locate, plan } from "../../src/cli/templates/pipeline.ts";
 import { planPluginFiles, publishPluginFiles } from "../../src/cli/templates/plugin.ts";
 import { makeInteractionService } from "../../src/interaction/service.ts";
 import { CliInvocation, processInvocationContext } from "../../src/runtime/invocation-context.ts";
+import { makeTestSecretStore } from "../../src/testing/secret-store.ts";
 import { createSourceKit } from "../plugins/fixtures/authoring-kit-fixture.ts";
 
 const roots: string[] = [];
@@ -71,6 +73,7 @@ const planLocal = (root: string, ref: string) => {
       Effect.provideService(StateStore, stateStore),
       Effect.provideService(HttpClient.HttpClient, client),
       Effect.provideService(InteractionService, makeInteractionService()),
+      Effect.provide([makeTestSecretStore().layer, RedactionService.layer]),
       Effect.provideService(Renderer, makePlainRenderer(createBufferedRendererIO())),
     );
   }).pipe(Effect.provide(PrivateFileAccessService.layer), Effect.scoped);

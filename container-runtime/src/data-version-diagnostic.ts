@@ -2,6 +2,7 @@ import {
   type AppPlanBase,
   type ServiceDataVersionFinding,
   type ServicePlan,
+  imageReferenceWithVersion,
   parseContainerDestination,
 } from "@lando/sdk/schema";
 import type { LogChunk } from "@lando/sdk/services";
@@ -68,6 +69,16 @@ export const shellWord = (arg: string): string =>
 export const resetDatabaseStorageCommand = (service: string, target: string): string =>
   `lando storage:reset -s ${shellWord(service)} --path ${shellWord(target)}`;
 
+/** Where to select `version`. A Debian and an Alpine image can sort text differently, so a variant is kept. */
+const versionPinAdvice = (service: ServicePlan, family: string, version: string): string => {
+  const image = service.artifact?.kind === "ref" ? service.artifact.ref : undefined;
+  // Service types publish plain tags such as `postgres:17`. The author wrote anything else.
+  if (image === undefined || (image.startsWith(`${family}:`) && /:[\d.]+$/u.test(image)))
+    return `set \`services.${service.name}.type\` back to \`${family}:${version}\` if it is a catalog version, or `;
+  const pinned = imageReferenceWithVersion(image, version);
+  return pinned === undefined ? "" : `set \`services.${service.name}.image\` to \`${pinned}\`, or `;
+};
+
 export const dataVersionRemediation = (
   plan: AppPlanBase,
   service: ServicePlan,
@@ -78,11 +89,11 @@ export const dataVersionRemediation = (
   const current =
     finding.dataVersion === undefined ? `the previous ${label} version` : `${label} ${finding.dataVersion}`;
   const family = service.serviceTypeId?.split(":")[0] ?? service.type;
-  const catalogPin =
+  const versionPin =
     finding.dataVersion !== undefined && (family === "mariadb" || family === "mysql" || family === "postgres")
-      ? `set \`services.${service.name}.type\` back to \`${family}:${finding.dataVersion}\` if it is a catalog version, or `
+      ? versionPinAdvice(service, family, finding.dataVersion)
       : "";
-  const restore = `${catalogPin}restore the previous compatible \`image:\` under \`services.${service.name}\` with an unversioned type.`;
+  const restore = `${versionPin}restore the previous compatible \`image:\` under \`services.${service.name}\` with an unversioned type.`;
   const extra = hint === undefined ? "" : ` ${hint}`;
   if (plan.extensions["@lando/core/scratch"] !== undefined)
     return `Use ${current} in the scratch source configuration before creating another scratch.${extra}`;

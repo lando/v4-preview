@@ -14,6 +14,7 @@ import {
   AppPlan,
   AppliedAppPlan,
   MountPlan,
+  PortablePath,
   ProviderId,
   ServiceName,
   appliedPlanRecord,
@@ -646,10 +647,88 @@ describe("applied plan records", () => {
       layout === "per-app"
         ? Schema.decodeUnknownSync(AppliedPlan)(raw)
         : Schema.decodeUnknownSync(AppliedPlans)(raw)[plan.id];
-    expect(APPLIED_STATE_VERSION).toBe(23);
+    expect(APPLIED_STATE_VERSION).toBe(24);
     expect(decoded).toEqual(Schema.decodeUnknownSync(AppliedAppPlan)(historicalWriterValue));
     expect(decoded).toEqual(record);
   });
+
+  test.each(["per-app", "record"] as const)("migrates v23 %s with text data-version records", (layout) => {
+    const v23Plan = makeAppPlanFixture({
+      ...plan,
+      services: {
+        [service.name]: makeServicePlanFixture({
+          ...currentService,
+          name: service.name,
+          dataVersion: {
+            target: PortablePath.make("/var/lib/mysql"),
+            label: "MySQL",
+            series: {
+              image: "8.0",
+              depth: 2,
+              upgrade: "in-place",
+              records: [
+                {
+                  path: PortablePath.make("/var/lib/mysql/mysql_upgrade_history"),
+                  pattern: String.raw`"version"\s*:\s*"(\d+\.\d+\.\d+)"`,
+                },
+              ],
+            },
+            refusals: [],
+          },
+        }),
+      },
+      primaryService: undefined,
+    });
+    const v23Record = appliedPlanRecord(v23Plan);
+    const encoded = Schema.encodeSync(AppliedAppPlan)(v23Record);
+    const migrated =
+      layout === "per-app"
+        ? migrateAppliedPlan(encoded, 23)
+        : migrateAppliedPlansRecordWithCoordinate({ [v23Plan.id]: encoded }, 23);
+    expect(migrated).toEqual(layout === "per-app" ? v23Record : { [v23Plan.id]: v23Record });
+  });
+
+  test.each(["per-app", "record"] as const)(
+    "round-trips v24 %s with innodb-dictionary-header data-version record",
+    (layout) => {
+      const v24Plan = makeAppPlanFixture({
+        ...plan,
+        services: {
+          [service.name]: makeServicePlanFixture({
+            ...currentService,
+            name: service.name,
+            dataVersion: {
+              target: PortablePath.make("/var/lib/mysql"),
+              label: "MySQL",
+              series: {
+                image: "8.0",
+                depth: 2,
+                upgrade: "in-place",
+                records: [
+                  {
+                    path: PortablePath.make("/var/lib/mysql/mysql.ibd"),
+                    format: "innodb-dictionary-header",
+                  },
+                ],
+              },
+              refusals: [],
+            },
+          }),
+        },
+        primaryService: undefined,
+      });
+      const v24Record = appliedPlanRecord(v24Plan);
+      const encoded = Schema.encodeSync(AppliedAppPlan)(v24Record);
+      const raw: unknown = JSON.parse(
+        JSON.stringify(layout === "per-app" ? encoded : { [v24Plan.id]: encoded }),
+      );
+      const decoded =
+        layout === "per-app"
+          ? Schema.decodeUnknownSync(AppliedPlan)(raw)
+          : Schema.decodeUnknownSync(AppliedPlans)(raw)[v24Plan.id];
+      expect(decoded).toEqual(v24Record);
+    },
+  );
 
   test.each(["per-app", "record"] as const)("migrates v13 %s without a data version contract", (layout) => {
     const encoded = Schema.encodeSync(AppliedAppPlan)(record);

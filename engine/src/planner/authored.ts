@@ -3,11 +3,12 @@ import { LandofileValidationError, ServiceFeatureError } from "@lando/sdk/errors
 import {
   type ServiceConfig,
   canonicalSqlitePath,
+  isValidImageReference,
   sameImageReference,
   serviceAppMount,
   validationIssue,
 } from "@lando/sdk/schema";
-import { Effect } from "effect";
+import { Effect, Option, Schema } from "effect";
 import { catalogDatabaseKey } from "../operations/database-convergence/catalog.ts";
 import { applyAuthoredDependencies } from "../services/authored-dependencies.ts";
 import { composeBuildToArtifact, isComposeBuild } from "../services/compose-build-artifact.ts";
@@ -93,6 +94,70 @@ export const applyAuthoredSqlite = Effect.fnUntraced(function* (
 });
 
 export { applyAuthoredDependencies } from "../services/authored-dependencies.ts";
+
+const JsonFrontend = Schema.fromJsonString(Schema.Struct({ syntax: Schema.String }));
+
+/** The syntax frontend BuildKit would run: a `#` directive, else a `//` one, else a JSON `syntax` key. */
+const syntaxFrontend = (source: string): string | undefined =>
+  /^(?:#[ \t]*(?:escape|check)[ \t]*=[^\n]*\n)*#[ \t]*syntax[ \t]*=[ \t]*(\S+)/iu.exec(source)?.[1] ??
+  /^(?:\/\/[ \t]*(?:escape|check)[ \t]*=[^\n]*\n)*\/\/[ \t]*syntax[ \t]*=[ \t]*(\S+)/iu.exec(source)?.[1] ??
+  Option.getOrUndefined(Schema.decodeUnknownOption(JsonFrontend)(source))?.syntax;
+
+const hasDockerfileFrom = (inline: string): boolean => {
+  const source = inline.replace(/^\uFEFF/u, "").replace(/^#![^\n]*(?:\n|$)/u, "");
+  // Another syntax frontend defines its own grammar, which may not have FROM.
+  const frontend = syntaxFrontend(source);
+  if (frontend !== undefined && !/(?:^|\/)docker\/dockerfile(?:[:@]|$)/u.test(frontend)) return true;
+  const backtickEscape =
+    /^(?:#[ \t]*(?:syntax|check)[ \t]*=[^\r\n]*\r?\n)*#[ \t]*escape[ \t]*=[ \t]*`[ \t]*(?:\r?\n|$)/iu.test(
+      source,
+    );
+  const continuation = backtickEscape ? /(^|[^`\r\n])`[ \t]*\r?\n/gmu : /(^|[^\\\r\n])\\[ \t]*\r?\n/gmu;
+  const instructions = source.replace(/^[ \t]*(?:#[^\r\n]*)?\r?\n/gmu, "").replace(continuation, "$1");
+  // This is an instruction-presence check, not a parser. Ambiguous heredoc lines stay builder-owned.
+  return /^[ \t]*FROM[ \t]+\S/imu.test(instructions);
+};
+
+/** Validate materialized build text before a cached plan can bypass authored checks. */
+export const validateAuthoredInlineDockerfiles = Effect.fnUntraced(function* (
+  services: readonly ResolvedService[],
+  file: string,
+): Effect.fn.Return<void, LandofileValidationError> {
+  const missing = services.flatMap(({ name, service: { build } }) => {
+    if (build === undefined || !isComposeBuild(build) || build.dockerfileInline === undefined) return [];
+    const inline = build.dockerfileInline;
+    if (hasDockerfileFrom(inline)) return [];
+    const ref = inline.trim();
+    const image = isValidImageReference(ref) ? `image: ${ref}` : undefined;
+    const message =
+      image === undefined
+        ? "The inline Dockerfile has no FROM instruction."
+        : `The inline Dockerfile has no FROM instruction. Use ${image} to run that image directly.`;
+    const remediation =
+      image === undefined
+        ? "Add a base image to build.dockerfile_inline, for example FROM alpine:3.22 before the first build step."
+        : `Set ${image} on the service. Remove its build block, or keep only artifact, prepare, and app steps.`;
+    return [{ name, message, remediation }];
+  });
+  const [first, ...others] = missing;
+  if (first === undefined) return;
+  return yield* new LandofileValidationError({
+    message:
+      others.length === 0
+        ? first.message
+        : `The inline Dockerfiles of these services have no FROM instruction: ${missing.map(({ name }) => name).join(", ")}.`,
+    file,
+    remediation:
+      others.length === 0
+        ? first.remediation
+        : "Fix each listed service: name a base image with FROM, or use image.",
+    issues: missing.map(({ name, message, remediation }) => ({
+      ...validationIssue(["services", name, "build", "dockerfile_inline"], message, remediation),
+      rule: "landofile.validation",
+      reason: "build.dockerfile-missing-from",
+    })),
+  });
+});
 
 export const planServiceDrafts = Effect.fn("AppPlanner.planServices")(function* (input: {
   readonly landofilePath?: string;

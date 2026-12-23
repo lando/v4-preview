@@ -255,7 +255,7 @@ For vector search on Postgres 18, [use a pgvector image](./postgres-pgvector.mdx
 
 ## Change versions
 
-PostgreSQL can't open an existing data directory from a different major. If you change `postgres:16` to `postgres:17` while 16 is still running, `lando start --format=json` reports `ServiceDataVersionError` with `dataVersion.direction: "upgrade"` and leaves 16 running. If the old server was stopped, the native refusal reports the same versions under `ServiceNotReadyError` for a standalone service, or `ServiceStartError` if a dependent service is blocked.
+PostgreSQL can't open an existing data directory from a different major. If you change `postgres:16` to `postgres:17`, `lando start --format=json` reports `ServiceDataVersionError` with `dataVersion.direction: "upgrade"` and doesn't touch the data. A running 16 keeps running. Lando reads the major from the data volume, so a stopped database is refused the same way, and so is one whose container is gone after `lando destroy --keep-data`.
 
 Lando doesn't save a restore point for this change because it isn't an in-place upgrade. Export the data, give `db` a fresh data volume on the new major, and import the export. The reset in step 3 deletes everything in `db`'s data volume without a snapshot, so check the export before you run it. Other services keep their data.
 
@@ -274,6 +274,16 @@ Then check the server version with `lando psql -c 'SHOW server_version;'` and th
         <Run command={`lando psql -c "CREATE TABLE notes (body TEXT); INSERT INTO notes VALUES ('still here');"`} />
       </Step>
     </Hidden>
+    <Hidden reason="With the container removed and the volume kept, postgres:17 is refused from the major recorded in the data before any container is created (#2998)">
+      <Step name="retained-refusal">
+        <Run command="lando destroy --keep-data -y" />
+        <Run command="lando app:config:set services.db.type postgres:17" />
+        <Verify command="lando start --format=json" expectExit={1} expect={{ stdout: { regex: '(?=.*"_tag":"ServiceDataVersionError")(?=.*"direction":"upgrade")(?=.*"dataVersion":"16")(?=.*"imageVersion":"17")(?=.*"evidence":"record")' } }} />
+        <Run command="lando app:config:set services.db.type postgres" />
+        <Run command="lando start" />
+        <Verify command="lando psql -tA -c 'SELECT body FROM notes'" expect={{ stdout: { regex: "still here" } }} />
+      </Step>
+    </Hidden>
     <Step name="export">
       <Run command="lando db:export dump.sql.gz --service db" />
     </Step>
@@ -281,10 +291,10 @@ Then check the server version with `lando psql -c 'SHOW server_version;'` and th
       <Run command="lando app:config:set services.db.type postgres:17" />
       <Verify command="lando start --format=json" expectExit={1} expect={{ stdout: { regex: '(?=.*"_tag":"ServiceDataVersionError")(?=.*"direction":"upgrade")(?=.*"dataVersion":"16")(?=.*"imageVersion":"17")' } }} />
     </Step>
-    <Hidden reason="Check the native refusal when the previous server was already stopped">
+    <Hidden reason="A stopped PostgreSQL 16 is refused from the major recorded in its data, before the container is replaced">
       <Step name="stopped-refusal">
         <Run command="lando stop" />
-        <Verify command="lando start --format=json" expectExit={1} expect={{ stdout: { regex: '(?=.*"_tag":"ServiceNotReadyError")(?=.*"direction":"upgrade")(?=.*"dataVersion":"16")(?=.*"imageVersion":"17")(?=.*"evidence":"server")' } }} />
+        <Verify command="lando start --format=json" expectExit={1} expect={{ stdout: { regex: '(?=.*"_tag":"ServiceDataVersionError")(?=.*"direction":"upgrade")(?=.*"dataVersion":"16")(?=.*"imageVersion":"17")(?=.*"evidence":"record")' } }} />
       </Step>
     </Hidden>
     <Step name="reset-and-import">

@@ -1,5 +1,6 @@
 import { relative, sep } from "node:path";
 import { landofileRuntimeInputs } from "@lando/engine/composition";
+import { type IgnoreRules, isIgnoredByRules, parseIgnoreRules } from "@lando/git/ignore-rules";
 import type { PresentLandofileLayer } from "@lando/landofile/layers";
 import { buildTemplateEngineRegistry } from "@lando/landofile/template-render";
 import { isPathWithin } from "@lando/paths";
@@ -10,6 +11,7 @@ import {
   evaluate,
   invalidManifest,
   manifestAt,
+  secretQuestionNames,
   templateStepId,
 } from "@lando/scaffold/template";
 import { mapFailures } from "@lando/sdk/command-result";
@@ -17,7 +19,7 @@ import { sha256Hex } from "@lando/sdk/digest";
 import { type TemplateManifestError, TemplatePolicyError } from "@lando/sdk/errors";
 import type { TemplateRenderContext } from "@lando/sdk/schema";
 import { type TemplateEngine, landoTemplateEngine } from "@lando/sdk/template";
-import { Effect, Predicate } from "effect";
+import { Effect, Predicate, Record, Redacted } from "effect";
 import { matchingSuffix } from "../../recipes/support-files";
 import { contentLines, insertedLines } from "./added-lines";
 import { isAlreadyApplied, outputAdmission, settleOutputs } from "./already-applied";
@@ -124,6 +126,41 @@ const outputPath = Effect.fnUntraced(function* (path: string, scopes: TemplateSc
   return segments.join("/");
 });
 
+const namedSecret = (text: string, secrets: ReadonlySet<string>) =>
+  [...secrets].find((name) =>
+    new RegExp(`\\banswers\\s*(?:\\.\\s*${name}(?![\\w-])|\\[\\s*["']${name}["']\\s*\\])`, "u").test(text),
+  );
+
+/** Only the project's own rules count, so the answer never depends on the machine or an enclosing repository. */
+const checkSecretsIgnored = Effect.fnUntraced(function* (
+  outputs: ReadonlyMap<string, Output>,
+  existingFiles: ExistingFileReader,
+  mode: TemplateScopes["mode"],
+) {
+  const rules = new Map<string, IgnoreRules>();
+  for (const { path, secret } of outputs.values()) {
+    if (!secret) continue;
+    const folders = path.split("/").slice(0, -1);
+    for (let depth = 0; depth <= folders.length; depth++) {
+      const file = [...folders.slice(0, depth), ".gitignore"].join("/");
+      const content = (outputs.get(file) ?? (yield* existingFiles(file)))?.content;
+      if (content !== undefined) rules.set(file, parseIgnoreRules(new TextDecoder().decode(content)));
+    }
+    if (isIgnoredByRules(rules, path)) continue;
+    return yield* new TemplatePolicyError(
+      mode === "add"
+        ? {
+            message: `Refused to write secret file ${path} because the project's .gitignore files do not ignore it.`,
+            remediation: `Add ${path} to the project's .gitignore and rerun, or have the template merge it in.`,
+          }
+        : {
+            message: `Refused to write secret file ${path} because the template's .gitignore files do not ignore it.`,
+            remediation: `Add ${path} to a .gitignore file that this template writes.`,
+          },
+    );
+  }
+});
+
 const compileRules = (rules: CompiledTemplateSource["rules"]) =>
   Effect.try({
     try: () => rules.map((rule) => ({ ...rule, glob: new Bun.Glob(rule.match) })),
@@ -149,6 +186,8 @@ export interface PlanFilesOptions {
   readonly existingFiles?: ExistingFileReader;
   readonly existingLayers?: readonly PresentLandofileLayer[];
   readonly loadedConfigPaths?: ReadonlySet<string>;
+  /** Secret answers are placeholders, so a secret file cannot be compared with the project's copy. */
+  readonly preview?: boolean;
 }
 
 const loadedConfigPolicyError = (path: string) =>
@@ -206,7 +245,7 @@ export const planFiles = Effect.fn("Template.planFiles")(function* (
   });
 
   const planStep = Effect.fnUntraced(function* (
-    { scopes, template, prefix, outputPrefix }: ResolvedTemplateApplication,
+    { scopes, secrets, template, prefix, outputPrefix }: ResolvedTemplateApplication,
     step: CompiledTemplateSource["steps"][number],
     index: number,
     rules: Effect.Success<ReturnType<typeof compileRules>>,
@@ -254,6 +293,7 @@ export const planFiles = Effect.fn("Template.planFiles")(function* (
       return;
     }
     const directory = step.files.directory;
+    const secretNames = secretQuestionNames(template.source.questions);
     const inherited = template.kind === "local" ? template.inheritedAssets?.get(index) : undefined;
     const assetOwner = inherited?.source ?? template;
     const stepRules = inherited === undefined ? rules : yield* compileRules(inherited.rules);
@@ -298,6 +338,7 @@ export const planFiles = Effect.fn("Template.planFiles")(function* (
       const replace = matches.findLast((rule) => rule.replace !== undefined)?.replace;
       const render = matches.findLast((rule) => rule.render !== undefined)?.render;
       const fileMode = matches.findLast((rule) => rule.mode !== undefined)?.mode;
+      const secret = matches.findLast((rule) => rule.secret !== undefined)?.secret === true;
       if (!(yield* enabled(when, scopes, location))) continue;
       const suffix = render === false ? undefined : matchingSuffix(file, engines);
       const engine = typeof render === "string" ? engines.get(render) : suffix?.engine;
@@ -309,6 +350,11 @@ export const planFiles = Effect.fn("Template.planFiles")(function* (
         return yield* Effect.fail(
           invalidManifest(`${location}: expected a safe whole-file template engine.`),
         );
+      const pathSecret = namedSecret(file, secretNames);
+      if (pathSecret !== undefined)
+        return yield* invalidManifest(
+          `${location}: Question ${pathSecret} is secret, so file path ${file} cannot use its answer.`,
+        );
       const renderedPath = yield* outputPath(
         suffix ? file.slice(0, -suffix.suffix.length) : file,
         scopes,
@@ -319,6 +365,10 @@ export const planFiles = Effect.fn("Template.planFiles")(function* (
       );
       if (renderedPath === undefined) continue;
       const path = outputPrefix === undefined ? renderedPath : `${outputPrefix}/${renderedPath}`;
+      if (secret && fileMode !== undefined && (fileMode & 0o077) !== 0)
+        return yield* invalidManifest(
+          `${location}: secret file ${path} must be private to its owner. Remove its rule mode or use "0600".`,
+        );
       yield* rejectLoadedConfig(path);
       const previous = outputs.get(path);
       if (
@@ -326,14 +376,32 @@ export const planFiles = Effect.fn("Template.planFiles")(function* (
         (previous.expectedBeforeDigest !== undefined || !replace || previous.landoOrigin !== undefined)
       )
         return yield* Effect.fail(failConflict(path));
-      const occupied = yield* admitOutput(path);
+      const occupied = yield* admitOutput(path, secret);
       const bytes = yield* assets.read(file);
       const { project, projectHelpers, ...vars } = scopes;
       const rendersWithProject = engine === landoTemplateEngine;
+      const name =
+        secret || engine === undefined
+          ? undefined
+          : namedSecret(new TextDecoder().decode(bytes), secretNames);
+      // Rendering can't catch this: a fallback or another engine turns the missing answer into ordinary text.
+      if (name !== undefined)
+        return yield* manifestAt(
+          location,
+          invalidManifest(
+            `Cannot render ${file}. Question ${name} is secret. Add a rule that matches ${file} with secret: true.`,
+          ),
+        );
       const output = yield* planFileOutput(
         path,
         { path: file, bytes },
-        { ...vars, project: rendersWithProject ? project : {} },
+        {
+          ...vars,
+          ...(secret
+            ? { answers: { ...scopes.answers, ...Record.map(secrets, (value) => Redacted.value(value)) } }
+            : {}),
+          project: rendersWithProject ? project : {},
+        },
         engine,
         (error) => manifestAt(location, error),
         rendersWithProject ? projectHelpers : undefined,
@@ -342,7 +410,7 @@ export const planFiles = Effect.fn("Template.planFiles")(function* (
       outputs.set(path, {
         ...output,
         replaced: previous !== undefined,
-        ...(fileMode === undefined ? {} : { mode: fileMode }),
+        ...(secret ? { mode: fileMode ?? 0o600, secret } : fileMode === undefined ? {} : { mode: fileMode }),
         ...(occupied === undefined ? {} : { occupied }),
       });
     }
@@ -359,12 +427,13 @@ export const planFiles = Effect.fn("Template.planFiles")(function* (
       if (previous?.landoOrigin !== undefined) return yield* failConflict(path);
       yield* checkOutputPath(writeRoot, path);
       let text: string | undefined;
-      let base: Pick<Output, "mode" | "expectedBeforeDigest" | "occupied" | "added"> = {};
+      let base: Pick<Output, "mode" | "secret" | "expectedBeforeDigest" | "occupied" | "added"> = {};
       if (previous !== undefined) {
         text = yield* utf8(previous.content);
-        const { mode: previousMode, expectedBeforeDigest, occupied, added } = previous;
+        const { mode: previousMode, secret, expectedBeforeDigest, occupied, added } = previous;
         base = {
           ...(previousMode === undefined ? {} : { mode: previousMode }),
+          ...(secret === undefined ? {} : { secret }),
           ...(expectedBeforeDigest === undefined ? {} : { expectedBeforeDigest }),
           ...(occupied === undefined ? {} : { occupied }),
           ...(added === undefined ? {} : { added }),
@@ -495,13 +564,18 @@ export const planFiles = Effect.fn("Template.planFiles")(function* (
       );
   }
   yield* checkDistinctOutputs(outputs.keys());
+  yield* checkSecretsIgnored(outputs, existingFiles, mode);
   // Publish the Landofile after the fragment and recipe support files.
   const finalLandofile = outputs.get(TEMPLATE_LANDOFILE);
   if (finalLandofile !== undefined) {
     outputs.delete(TEMPLATE_LANDOFILE);
     outputs.set(TEMPLATE_LANDOFILE, finalLandofile);
   }
-  const { pending, applied, messages: notes } = yield* settleOutputs(outputs.values());
+  const {
+    pending,
+    applied,
+    messages: notes,
+  } = yield* settleOutputs(outputs.values(), options.preview === true);
   messages.push(...notes);
   const rootIncludesFragment = fragments.some(
     ({ root: path, included }) => included && path === TEMPLATE_LANDOFILE,

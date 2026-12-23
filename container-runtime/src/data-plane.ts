@@ -14,7 +14,12 @@ import {
   readVolumeHolders,
 } from "./ephemeral-data-helpers.ts";
 import { ensureEphemeral2xx, runtimeRemediation } from "./ephemeral-http-failure.ts";
-import { type PinnedHelperImage, dataHelperImage, volumeWitnessImage } from "./helper-images.ts";
+import {
+  type PinnedHelperImage,
+  dataHelperImage,
+  verifyPinnedHelperDigest,
+  volumeWitnessImage,
+} from "./helper-images.ts";
 import {
   type HelperReclaimOptions,
   helperOwnerIdentityFor,
@@ -599,8 +604,6 @@ const ensureHelperImage = (
   helper: PinnedHelperImage,
 ): Effect.Effect<void, ProviderError> => {
   const pull = options.pullHelperImage;
-  const remediation =
-    "Check network and registry access, then retry. Lando only runs data-plane helpers from pinned image digests; run `lando doctor` if the problem persists.";
   if (pull === undefined) {
     return Effect.fail(
       redactProviderError(
@@ -616,30 +619,15 @@ const ensureHelperImage = (
     );
   }
   return pull(helper.ref).pipe(
-    redactFailures(options.redactor),
     Effect.flatMap((pulled) =>
-      pulled.digest === helper.digest
-        ? Effect.void
-        : Effect.fail(
-            redactProviderError(
-              new ProviderInternalError({
-                providerId: options.providerId,
-                operation,
-                message:
-                  "Lando refused to run its helper because the image doesn't match its verified digest.",
-                remediation,
-                details: {
-                  reference: helper.ref,
-                  expectedDigest: helper.digest,
-                  ...(typeof pulled.digest === "string" && /^sha256:[0-9a-f]{64}$/u.test(pulled.digest)
-                    ? { actualDigest: pulled.digest }
-                    : {}),
-                },
-              }),
-              options.redactor,
-            ),
-          ),
+      verifyPinnedHelperDigest({
+        helper,
+        actualDigest: pulled.digest,
+        providerId: options.providerId,
+        operation,
+      }),
     ),
+    redactFailures(options.redactor),
   );
 };
 

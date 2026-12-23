@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { parseLegacyLandofile } from "@lando/sdk/landofile";
 import { ConfigTranslateInput, ConfigTranslateSourceId } from "@lando/sdk/schema";
 import { Effect, Schema } from "effect";
 
@@ -108,13 +109,19 @@ describe("lando3 document set", () => {
     ]);
   });
 
-  test("omits source text from a parse failure", async () => {
+  test("passes through parse remediation without revealing source text", async () => {
     const secret = "canary-secret-value";
-    const result = await translate([document(".lando.yml", `name: app\n${secret}: 1\n${secret}: 2\n`)]);
+    const file = ".lando.yml";
+    const content = `name: app\n${secret}: 1\n${secret}: 2\n`;
+    const parserError = Effect.runSync(Effect.flip(parseLegacyLandofile({ mode: "legacy", file, content })));
+    const result = await translate([document(file, content)]);
     expect(result._tag).toBe("Failure");
     if (result._tag !== "Failure") return;
     expect(result.failure.message).not.toContain(secret);
-    expect(result.failure.message).toContain(".lando.yml");
+    expect(result.failure.message).toContain(file);
+    expect(result.failure.remediation).not.toContain(secret);
+    expect(result.failure.remediation).toContain(parserError.remediation);
+    expect(result.failure.remediation).not.toBe(parserError.remediation);
   });
 });
 

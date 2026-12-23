@@ -2,7 +2,7 @@
  * Node model for the source-preserving `LEGACY` Landofile parse mode.
  *
  * `LEGACY` reads the Lando 3 dialect for translation: quoted and block
- * scalars, populated flow collections, anchors, bounded aliases, and arbitrary
+ * scalars, populated flow collections, anchors, bounded aliases, and value
  * tags kept as data. Every node records where it came from so a translator can
  * point a diagnostic at the exact source text. The v4 parse path in
  * `../parser.ts` is untouched by this model and keeps its own restrictions.
@@ -42,6 +42,8 @@ export interface LegacyScalarNode {
 
 export interface LegacyMappingEntry {
   readonly key: LegacyScalarNode;
+  /** The projected property name, or undefined for a YAML merge entry. */
+  readonly projectedKey: string | undefined;
   readonly value: LegacyNode;
   readonly span: LegacySourceSpan;
 }

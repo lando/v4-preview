@@ -881,7 +881,7 @@ Run `lando destroy` from the app directory when you no longer need its container
 lando destroy
 ```
 
-To tear down the app but keep named data, run `lando destroy --keep-data`. You can't combine `--keep-data` with `--volumes` or `--purge`. `--volumes` explicitly selects the default deletion.
+To tear down the app but keep named data, run `lando destroy --keep-data`. You can't combine `--keep-data` with `--volumes` or `--purge`. `--volumes` explicitly selects the default deletion. The next `lando start` reuses the kept data. If Lando finds that a kept database holds data newer than the version you select now, start refuses before it creates a container. To go back to the older version, see [MySQL](../services/mysql.mdx#go-back-to-the-old-version) or [MariaDB](../services/mariadb.mdx#go-back-to-the-old-version).
 
 **Check your scripts:** `lando destroy -y` deletes data without asking. If a script relies on an earlier Lando 4 build keeping your database, change it to `lando destroy --keep-data -y`.
 
