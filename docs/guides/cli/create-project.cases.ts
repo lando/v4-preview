@@ -2795,12 +2795,18 @@ lando:
           `${expectedAfterFirst}  - .lando/second.yml\n`,
         );
 
-        // Same instance twice fails with TemplateConflictError naming --name.
+        // Same instance twice writes nothing. An edited fragment is refused and offers another --name.
+        const fragmentPath = join(root, ".lando", "first.yml");
+        const fragment = yield* Effect.promise(() => readFile(fragmentPath, "utf8"));
+        expect((yield* runAdd(0, ["create", starter, "--add", "--name", "first"])).result.files).toEqual([]);
+        yield* Effect.promise(() => writeFile(fragmentPath, `${fragment}# mine\n`));
         const taken = yield* runAdd(1, ["create", starter, "--add", "--name", "first"]);
         expect(taken.error).toMatchObject({
           _tag: "TemplateConflictError",
+          path: ".lando/first.yml",
           remediation: expect.stringContaining("--name"),
         });
+        expect(yield* Effect.promise(() => readFile(fragmentPath, "utf8"))).toBe(`${fragment}# mine\n`);
 
         // Root already includes fragment path whose file is absent -> writes fragment, leaves root bytes alone.
         yield* Effect.promise(() => rm(join(root, ".lando", "first.yml")));
@@ -2987,7 +2993,7 @@ merges:
         }
 
         // Default instance at project root uses the template ID, so two different templates apply without --name;
-        // applying the same template twice without --name conflicts and names --name.
+        // applying the same template again without --name finds everything in place.
         const multiProj = join(context.testDir, "shop");
         const redisTpl = join(context.testDir, "redis-tpl");
         const workerTpl = join(context.testDir, "worker-tpl");
@@ -3025,11 +3031,326 @@ lando:
         const shopRoot = yield* Effect.promise(() => readFile(join(multiProj, ".lando.yml"), "utf8"));
         expect(shopRoot).toContain(".lando/redis.yml");
         expect(shopRoot).toContain(".lando/worker.yml");
-        const dupRedis = yield* runAdd(1, ["create", redisTpl, "--add"], multiProj);
-        expect(dupRedis.error).toMatchObject({
-          _tag: "TemplateConflictError",
-          remediation: expect.stringContaining("--name"),
+        const dupRedis = yield* runAdd(0, ["create", redisTpl, "--add"], multiProj);
+        expect(dupRedis.result).toMatchObject({ files: [], unchanged: [".lando/redis.yml", ".lando.yml"] });
+        expect(yield* Effect.promise(() => readFile(join(multiProj, ".lando.yml"), "utf8"))).toBe(shopRoot);
+      }),
+  },
+  {
+    id: "add-mode-preview-and-repeat",
+    reason:
+      "Covers merge expressions, style-preserving JSON merges, previews of added text only, no-op and partial repeats, edited-file refusals, and the start hint.",
+    tags: ["template", "add"],
+    layer: "scenario",
+    run: (context) =>
+      Effect.gen(function* () {
+        const root = join(context.testDir, "shop");
+        const starter = join(context.testDir, "worker");
+        const read = (path: string) => Effect.promise(() => readFile(join(root, path), "utf8"));
+        const write = (path: string, text: string) => Effect.promise(() => writeFile(join(root, path), text));
+        const packageJson =
+          '{\n\t"name": "shop",\n\t"files": ["src", "lib"],\n\t"scripts": {\n\t\t"dev": "vite --token=user-sentinel"\n\t}\n}';
+        const landofile = "name: shop\nruntime: 4\nservices:\n  web:\n    type: node:22\n";
+        yield* Effect.promise(async () => {
+          await mkdir(root);
+          await mkdir(join(starter, "files"), { recursive: true });
+          await writeFile(join(root, ".lando.yml"), landofile);
+          await writeFile(join(root, "package.json"), packageJson);
+          await writeFile(join(root, "compact.json"), '{"password":"user-sentinel"}');
+          await writeFile(join(root, ".env"), "KEY=user-sentinel\n");
+          await writeFile(join(root, "notes.txt"), "user-sentinel\n");
+          await writeFile(
+            join(starter, "template.yml"),
+            `id: worker
+title: Worker
+description: Add a worker
+version: 1.0.0
+target: either
+questions:
+  - name: port
+    type: number
+    message: Port
+    default: 8080
+merges:
+  - path: package.json
+    format: json
+    set:
+      scripts:
+        "{{ instance }}": node {{ instance }}.js
+      "{{ instance }}":
+        port: "{{ answers.port }}"
+        url: ":{{ answers.port }}"
+        shell: "echo \${HOME} $USER"
+  - path: compact.json
+    format: json
+    set:
+      "{{ instance }}": ["{{ answers.port > 1 }}"]
+  - path: .env
+    format: env
+    set:
+      "{{ upper(instance) }}_PORT": "{{ answers.port }}"
+  - path: notes.txt
+    format: text
+    block: "{{ instance }} notes"
+lando:
+  fragment:
+    services:
+      "{{ instance }}":
+        type: node:22
+`,
+          );
+          await writeFile(
+            join(starter, "files", "{{ instance }}.js.tmpl"),
+            "console.log('{{ instance }}');\n",
+          );
         });
+        const add = (expectedExit: number, ...flags: string[]) =>
+          runAddCaseCli(context)(expectedExit, ["create", starter, "--add", "--yes", ...flags], root);
+        const human = Effect.fnUntraced(function* (args: readonly string[], cwd = root) {
+          const run = yield* context.runCli(["create", ...args, "--yes"], { cwd });
+          expect(run.exitCode, `${run.stdout}\n${run.stderr}`).toBe(0);
+          return run.stdout;
+        });
+
+        // The preview lists what each existing file and the Lando config gains, never the text around it.
+        const preview = yield* add(0, "--name", "mail", "--dry-run");
+        expect(JSON.stringify(preview)).not.toContain("user-sentinel");
+        expect(preview.result.unchanged).toEqual([]);
+        const added = Object.fromEntries(
+          preview.result.files.map((file: { path: string; added?: string[] }) => [file.path, file.added]),
+        );
+        expect(added).toEqual({
+          "mail.js": undefined,
+          "package.json": [
+            '\t\t"mail": "node mail.js"',
+            '\t"mail": {',
+            '\t\t"port": 8080,',
+            '\t\t"url": ":8080",',
+            '\t\t"shell": "echo ${HOME} $USER"',
+            "\t}",
+          ],
+          "compact.json": ['"mail":[true]'],
+          ".env": ["MAIL_PORT=8080"],
+          "notes.txt": ["# >>> lando:worker:mail >>>", "mail notes", "# <<< lando:worker:mail <<<"],
+          ".lando/mail.yml": ["services:", "  mail:", "    type: node:22"],
+          ".lando.yml": ["includes:", "  - .lando/mail.yml"],
+        });
+        const humanPreview = yield* human([starter, "--add", "--name", "mail", "--dry-run"]);
+        expect(humanPreview).toContain('Adds to compact.json:\n+ "mail":[true]\n');
+        expect(humanPreview).not.toContain("user-sentinel");
+        expect(humanPreview).not.toContain("lando start");
+        expect(yield* read("package.json")).toBe(packageJson);
+
+        // Applying keeps the file's tabs, one-line arrays and missing final newline, and omits the preview.
+        const applied = yield* add(0, "--name", "mail");
+        expect(applied.result.files.some((file: object) => "added" in file)).toBe(false);
+        const mailPackage =
+          '{\n\t"name": "shop",\n\t"files": ["src", "lib"],\n\t"scripts": {\n\t\t"dev": "vite --token=user-sentinel",\n\t\t"mail": "node mail.js"\n\t},\n\t"mail": {\n\t\t"port": 8080,\n\t\t"url": ":8080",\n\t\t"shell": "echo ${HOME} $USER"\n\t}\n}';
+        expect(yield* read("package.json")).toBe(mailPackage);
+        expect(yield* read("compact.json")).toBe('{"password":"user-sentinel","mail":[true]}');
+        expect(yield* read(".env")).toBe("KEY=user-sentinel\nMAIL_PORT=8080\n");
+
+        // Running it again writes nothing and says so.
+        const everything = [
+          "mail.js",
+          ".lando/mail.yml",
+          "package.json",
+          "compact.json",
+          ".env",
+          "notes.txt",
+          ".lando.yml",
+        ];
+        const repeated = yield* add(0, "--name", "mail");
+        expect(repeated.result).toMatchObject({ status: "created", files: [], unchanged: everything });
+        const repeatedText = yield* human([starter, "--add", "--name", "mail"]);
+        expect(repeatedText).toContain("This project already has everything worker adds. Nothing to write.");
+        expect(repeatedText).not.toContain("lando start");
+        expect(yield* read("package.json")).toBe(mailPackage);
+
+        // A partial repeat restores a deleted file and a deleted include, and nothing else.
+        yield* Effect.promise(() => rm(join(root, "mail.js")));
+        yield* write(".lando.yml", landofile);
+        const restored = yield* add(0, "--name", "mail");
+        expect(restored.result.files.map((file: { path: string }) => file.path)).toEqual([
+          "mail.js",
+          ".lando.yml",
+        ]);
+        expect(restored.result.unchanged).toEqual(
+          everything.filter((path) => path !== "mail.js" && path !== ".lando.yml"),
+        );
+        expect(yield* read(".lando.yml")).toBe(`${landofile}includes:\n  - .lando/mail.yml\n`);
+
+        // An edited file or text block is refused with ways out, and stays as the user left it.
+        for (const [path, from, to, advice] of [
+          ["mail.js", "mail", "mine", "To keep your version"],
+          ["notes.txt", "mail notes", "my notes", "delete the block"],
+        ] as const) {
+          const before = yield* read(path);
+          const edited = before.replace(from, to);
+          yield* write(path, edited);
+          expect((yield* add(1, "--name", "mail")).error).toMatchObject({
+            _tag: "TemplateConflictError",
+            path,
+            message: expect.stringContaining("different"),
+            remediation: expect.stringContaining(advice),
+          });
+          expect(yield* read(path)).toBe(edited);
+          yield* write(path, before);
+        }
+
+        // Another name adds its own keys beside the first one's.
+        yield* add(0, "--name", "sms");
+        expect(JSON.parse(yield* read("package.json"))).toMatchObject({
+          scripts: { mail: "node mail.js", sms: "node sms.js" },
+          mail: { port: 8080 },
+          sms: { port: 8080 },
+        });
+
+        // A run that adds Lando config names the start command, with the new project's folder when it needs one.
+        expect(yield* human([starter, "--add", "--name", "push"])).toEndWith("Next:\n  lando start\n");
+        expect(yield* human([starter, "my-site", "--name", "site"], context.testDir)).toEndWith(
+          "Next:\n  cd my-site\n  lando start\n",
+        );
+        const fresh = yield* runAddCaseCli(context)(
+          0,
+          ["create", starter, "othersite", "--yes", "--dry-run"],
+          context.testDir,
+        );
+        expect(fresh.result.unchanged).toEqual([]);
+
+        // Files alone need no start, and a long preview is cut with the way to see the rest.
+        const filesOnly = join(context.testDir, "long-notes");
+        yield* Effect.promise(async () => {
+          await mkdir(join(filesOnly, "files"), { recursive: true });
+          await writeFile(
+            join(filesOnly, "template.yml"),
+            `id: long-notes
+title: Long notes
+description: Add a long text block
+version: 1.0.0
+target: existing
+merges:
+  - path: notes.txt
+    format: text
+    block: |
+${Array.from({ length: 30 }, (_, index) => `      line ${index + 1}`).join("\n")}
+`,
+          );
+        });
+        const long = yield* human([filesOnly, "--add", "--dry-run"]);
+        expect(long).toContain("+ line 19\n… 12 more lines. Use --format=json to see them all.\n");
+        expect(long).not.toContain("line 20");
+        expect(yield* human([filesOnly, "--add"])).not.toContain("lando start");
+
+        // A fragment the user must include by hand gets no start hint, before or after a repeat.
+        const typed = join(context.testDir, "typed");
+        yield* Effect.promise(async () => {
+          await mkdir(typed);
+          await writeFile(join(typed, ".lando.ts"), "export default { name: 'typed', runtime: 4 };\n");
+        });
+        expect(yield* human([starter, "--add"], typed)).not.toContain("lando start");
+        const typedRepeat = yield* human([starter, "--add"], typed);
+        expect(typedRepeat).toContain("Every file is already in place.");
+        expect(typedRepeat).not.toContain("already has everything");
+        expect(typedRepeat).toContain('Add ".lando/worker.yml" to includes in .lando.ts');
+
+        // An expression that renders to something a merge can't use names the step and the merge.
+        for (const [format, adds] of [
+          ["json", 'set:\n      "{{ instance }}": 1\n      worker: 2'],
+          ["json", "set:\n      nested:\n        \"{{ '__proto__' }}\": 1"],
+          ["text", "block: \"{{ '' }}\""],
+        ] as const) {
+          yield* Effect.promise(() =>
+            writeFile(
+              join(starter, "template.yml"),
+              `id: worker\ntitle: Worker\ndescription: Bad merge\nversion: 1.0.0\ntarget: existing\nmerges:\n  - path: "{{ instance }}.out"\n    format: ${format}\n    ${adds}\n`,
+            ),
+          );
+          expect((yield* add(1, "--dry-run")).error, adds).toMatchObject({
+            _tag: "TemplateManifestError",
+            message: expect.stringMatching(/Step \S+, merge worker\.out/u),
+          });
+        }
+      }),
+  },
+  {
+    id: "merge-conflict-messages",
+    reason:
+      "Covers merge refusals that name the entry, line and cause without the user's value, and that blame the template for its own collisions.",
+    tags: ["template", "add"],
+    layer: "scenario",
+    run: (context) =>
+      Effect.gen(function* () {
+        const root = join(context.testDir, "shop");
+        const starter = join(context.testDir, "clash");
+        yield* Effect.promise(async () => {
+          await mkdir(root);
+          await mkdir(join(starter, "files"), { recursive: true });
+          await writeFile(join(root, ".lando.yml"), "name: shop\nruntime: 4\n");
+          await writeFile(join(root, "package.json"), '{"scripts":{"dev":"user-sentinel"}}\n');
+          await writeFile(join(root, "site.yml"), "name: shop\ntags: [user-sentinel]\n");
+          await writeFile(join(root, ".env"), "TOKEN=user-sentinel\n");
+          await writeFile(join(root, "legacy.env"), "A=1\nexport TOKEN=user-sentinel\n");
+          await writeFile(join(root, "latin.txt"), new Uint8Array([0xe9, 0x0a]));
+        });
+        const refused = Effect.fnUntraced(function* (merges: string, args: readonly string[], cwd: string) {
+          yield* Effect.promise(() =>
+            writeFile(
+              join(starter, "template.yml"),
+              `id: clash\ntitle: Clash\ndescription: Conflicting merges\nversion: 1.0.0\ntarget: either\nsteps:\n  - files: {}\nmerges:\n${merges}`,
+            ),
+          );
+          const run = yield* runAddCaseCli(context)(1, ["create", starter, ...args], cwd);
+          expect(JSON.stringify(run)).not.toContain("user-sentinel");
+          return run.error;
+        });
+        const merge = (path: string, format: string, entry: string) =>
+          `  - path: ${path}\n    format: ${format}\n    set:\n      ${entry}\n`;
+
+        for (const [merges, message] of [
+          [
+            merge("package.json", "json", "scripts:\n        dev: vite"),
+            "package.json already sets scripts.dev to a different value.",
+          ],
+          [
+            merge("package.json", "json", "scripts: vite"),
+            "package.json already sets scripts to a mapping, but this template sets text.",
+          ],
+          [merge(".env", "env", "TOKEN: x"), ".env already sets TOKEN to a different value."],
+          [merge("site.yml", "yaml", "tags:\n        - new"), "site.yml writes tags on line 2 in flow style"],
+          [merge("legacy.env", "env", "B: x"), "comment or a blank on line 2"],
+          ["  - path: latin.txt\n    format: text\n    block: notes\n", "latin.txt isn't UTF-8 text"],
+          // The second merge collides with the user's value, not with what the first one added.
+          [
+            merge("package.json", "json", "extra: 1") +
+              merge("package.json", "json", "scripts:\n        dev: vite"),
+            "package.json already sets scripts.dev to a different value.",
+          ],
+        ] as const)
+          expect(yield* refused(merges, ["--add"], root), message).toMatchObject({
+            _tag: "TemplateConflictError",
+            message: expect.stringContaining(message),
+            remediation: expect.stringContaining("leave this template out"),
+          });
+
+        // Two merges that disagree are the template's mistake, in a new project and beside the user's own text.
+        const disagree = (path: string) => merge(path, "json", "port: 1") + merge(path, "json", "port: 2");
+        for (const [path, args, cwd] of [
+          ["package.json", ["--add"], root],
+          ["settings.json", ["fresh", "--yes"], context.testDir],
+        ] as const)
+          expect(yield* refused(disagree(path), args, cwd)).toMatchObject({
+            _tag: "TemplateConflictError",
+            message: `This template's own ${path} already sets port to a different value.`,
+            remediation: "This is a mistake in the template. Make its files and merges agree on port.",
+          });
+        expect(
+          yield* refused(merge(".env", "env", '"{{ instance }} KEY": x'), ["--add"], root),
+        ).toMatchObject({
+          _tag: "TemplateManifestError",
+          message: expect.stringMatching(/Step \S+, merge \.env: "clash KEY" is not a valid environment/u),
+        });
+        yield* expectMissing(join(context.testDir, "fresh"));
       }),
   },
   {
@@ -3499,6 +3820,16 @@ includes:
           gitIncProject,
         );
         expect(serviceOnlyRes.result.lando.fragments).toEqual([{ path: ".lando/svc.yml", included: true }]);
+        const serviceOnlyAgain = yield* runJson(
+          0,
+          ["create", safeTpl, "--add", "--name", "svc"],
+          gitIncProject,
+        );
+        expect(serviceOnlyAgain.result).toMatchObject({
+          files: [],
+          unchanged: [".lando/svc.yml", ".lando.yml"],
+          lando: { fragments: [{ path: ".lando/svc.yml", included: true }] },
+        });
 
         const defaultsTpl = yield* Effect.promise(() =>
           makeFragTpl(
@@ -3515,6 +3846,17 @@ includes:
         expect(yield* Effect.promise(() => readFile(join(gitIncProject, ".lando.yml"), "utf8"))).toBe(
           rootBefore,
         );
+        // Once the user adds the line by hand, a repeat accepts it instead of asking for it again.
+        yield* Effect.promise(() =>
+          writeFile(join(gitIncProject, ".lando.yml"), `${rootBefore}  - .lando/def.yml\n`),
+        );
+        const adopted = yield* runJson(0, ["create", defaultsTpl, "--add", "--name", "def"], gitIncProject);
+        expect(adopted.result).toMatchObject({
+          files: [],
+          unchanged: [".lando/def.yml", ".lando.yml"],
+          messages: [],
+          lando: { fragments: [{ path: ".lando/def.yml", included: true }] },
+        });
 
         // toolingIncludes creates an inspection gap even when all files are local.
         const toolingIncProject = join(context.testDir, "tooling-inc-project");
@@ -3745,6 +4087,15 @@ questions:
         });
         const receipts = yield* runJson(0, ["templates:trust"], checkProj);
         expect(receipts.result.receipts).toEqual([]);
+
+        // With nothing left to write there is nothing to approve. An edited file is still refused.
+        const settled = yield* runJson(0, ["create", gitUrl, "--add", "--yes"], checkProj);
+        expect(settled.result).toMatchObject({ consent: "exempt", files: [], unchanged: ["ADDED.md"] });
+        const settledPlan = yield* runJson(0, ["create", gitUrl, "--add", "--yes", "--dry-run"], checkProj);
+        expect(settledPlan.result.approval).toEqual({ requirement: "exempt", trustReasons: [], items: [] });
+        yield* Effect.promise(() => writeFile(join(checkProj, "ADDED.md"), "mine\n"));
+        const edited = yield* runJson(1, ["create", gitUrl, "--add", "--yes", "--trust"], checkProj);
+        expect(edited.error._tag).toBe("TemplateConflictError");
       }),
   },
 ];

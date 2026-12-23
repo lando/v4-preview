@@ -13,12 +13,14 @@ import { isPlainRecord } from "@lando/sdk/landofile";
 import { LandofileAuthoringFragment, type TemplateSource } from "@lando/sdk/schema";
 import { emitYamlDocument } from "@lando/sdk/yaml";
 import { Effect, Result, Schema } from "effect";
+import type { OutputAdmission } from "./already-applied";
 import type { ExistingFileReader } from "./existing-file";
-import { type Output, type checkOutput, conflict } from "./files";
+import { type Output, conflict } from "./files";
 import { portableTemplateInstancePattern } from "./instance-name";
 import { type PlannedFragmentInfo, checkAuthoredAuthority, refuseAuthority } from "./lando-authority";
 import { decodeCandidate } from "./lando-candidate";
 import { type ResolvedTemplateRecipe, prepareTemplateRecipe } from "./lando-recipe";
+import { renderTemplateValue } from "./render-value";
 
 type LandoPart = NonNullable<TemplateSource["lando"]>;
 
@@ -58,26 +60,6 @@ function encodeLiteralResult(value: unknown): unknown {
     );
   return value;
 }
-
-const renderTemplateFragment = (
-  value: unknown,
-  scopes: TemplateScopes,
-): Effect.Effect<unknown, ReturnType<typeof invalidManifest>> =>
-  Effect.suspend(() => {
-    if (typeof value === "string") return resolveFragmentString(value, scopes);
-    if (Array.isArray(value)) return Effect.forEach(value, (entry) => renderTemplateFragment(entry, scopes));
-    if (value === null || typeof value !== "object") return Effect.succeed(value);
-    return Effect.gen(function* () {
-      const properties = new Map<string, unknown>();
-      for (const [key, entry] of Object.entries(value)) {
-        const name = yield* resolveFragmentString(key, scopes);
-        if (typeof name !== "string" || properties.has(name))
-          return yield* invalidManifest("Lando fragment keys must render to distinct strings.");
-        properties.set(name, yield* renderTemplateFragment(entry, scopes));
-      }
-      return Object.fromEntries(properties);
-    });
-  });
 
 const checkAppName = (appName: string, mode: "new" | "add") =>
   literalLandoName.test(appName) && appName.trim() === appName
@@ -156,9 +138,9 @@ export const planLandoPart = Effect.fn("Template.planLando")(function* (input: {
   readonly planned: ReadonlyMap<string, Output>;
   readonly existingFiles: ExistingFileReader;
   readonly existingLayers: readonly PresentLandofileLayer[];
-  readonly verifyOutput: typeof checkOutput;
+  readonly admitOutput: OutputAdmission;
 }) {
-  const { part, scopes, planned, verifyOutput, projectRoot, existingFiles, existingLayers } = input;
+  const { part, scopes, planned, admitOutput, projectRoot, existingFiles, existingLayers } = input;
   const { instance, mode } = scopes;
   const failConflict = (path: string, fragment?: boolean) =>
     conflict(path, { mode, ...(fragment ? { fragment } : {}) });
@@ -210,13 +192,14 @@ export const planLandoPart = Effect.fn("Template.planLando")(function* (input: {
           return yield* refuseAuthority("A recipe cannot publish host scripts in a template run.");
         if (planned.has(path) && (path !== rootPath || plannedRoot?.landoOrigin !== "minimal"))
           return yield* failConflict(path);
-        if (path !== rootPath) yield* verifyOutput(projectRoot, path, mode);
+        const occupiedDigest = path === rootPath ? undefined : yield* admitOutput(path);
         outputs.set(path, {
           path,
           content,
           mode: fileMode,
           action: "render",
           ...(path === rootPath ? { landoOrigin: "recipe" as const } : {}),
+          ...(occupiedDigest === undefined ? {} : { occupiedDigest }),
         });
       }
       initialRoot = outputs.get(rootPath);
@@ -239,15 +222,14 @@ export const planLandoPart = Effect.fn("Template.planLando")(function* (input: {
   }
 
   const fragmentPath = `.lando/${instance}.yml`;
-  if (
-    planned.has(fragmentPath) ||
-    outputs.has(fragmentPath) ||
-    (yield* existingFiles(fragmentPath)) !== undefined
-  )
-    return yield* failConflict(fragmentPath, true);
-  yield* verifyOutput(projectRoot, fragmentPath, mode);
+  if (planned.has(fragmentPath) || outputs.has(fragmentPath)) return yield* failConflict(fragmentPath, true);
+  const occupiedDigest = yield* admitOutput(fragmentPath);
 
-  const fragment = yield* renderTemplateFragment(part.fragment, scopes);
+  const fragment = yield* renderTemplateValue(
+    part.fragment,
+    (text) => resolveFragmentString(text, scopes),
+    "Lando fragment",
+  );
   if (!isPlainRecord(fragment)) return yield* invalidManifest("Expected a Lando fragment mapping.");
   if (["name", "runtime", "recipe"].some((key) => Object.hasOwn(fragment, key)))
     return yield* invalidManifest("A Lando fragment cannot declare the project's name, runtime, or recipe.");
@@ -264,6 +246,7 @@ export const planLandoPart = Effect.fn("Template.planLando")(function* (input: {
     content: encode.encode(emitYamlDocument(fragment)),
     action: "render",
     landoOrigin: "fragment",
+    ...(occupiedDigest === undefined ? {} : { occupiedDigest }),
   });
 
   let fragmentRoot = rootPath;

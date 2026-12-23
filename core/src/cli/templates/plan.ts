@@ -19,6 +19,8 @@ import type { TemplateRenderContext } from "@lando/sdk/schema";
 import { type TemplateEngine, landoTemplateEngine } from "@lando/sdk/template";
 import { Effect, Predicate } from "effect";
 import { matchingSuffix } from "../../recipes/support-files";
+import { contentLines, insertedLines } from "./added-lines";
+import { isAlreadyApplied, outputAdmission, settleOutputs } from "./already-applied";
 import { type ExistingFileReader, emptyExistingFileReader } from "./existing-file";
 import { type Output, checkOutput, checkOutputPath, conflict, policy, templateAssets } from "./files";
 import {
@@ -33,7 +35,8 @@ import {
   planLandoPart,
   rebuildRootLandoOutput,
 } from "./lando-part";
-import { mergeContent } from "./merges";
+import { mergeConflicts } from "./merge-conflicts";
+import { mergeContent, renderMerge } from "./merges";
 import { type ResolvedTemplateApplication, enabled } from "./questions";
 
 const utf8 = (content: Uint8Array) =>
@@ -165,6 +168,7 @@ export const planFiles = Effect.fn("Template.planFiles")(function* (
   const existingLayers = options.existingLayers ?? [];
   const engines = buildTemplateEngineRegistry(landofileRuntimeInputs().templates.modules);
   const outputs = new Map<string, Output>();
+  const unchangedMerges = new Set<string>();
   const fileOutputs = new Set<string>();
   const sourceFiles: TemplateSourceFileDigest[] = [];
   const steps: PlannedStep[] = [];
@@ -175,6 +179,7 @@ export const planFiles = Effect.fn("Template.planFiles")(function* (
   const mode = root.scopes.mode;
   const appName = options.appName ?? root.scopes.instance;
   const failConflict = (path: string) => conflict(path, { mode });
+  const admitOutput = outputAdmission({ root: writeRoot, mode, verifyOutput, existingFiles });
 
   const loadedConfigPaths = new Set<string>(options.loadedConfigPaths ?? []);
   if (mode === "add" && existingLayers.length > 0) {
@@ -189,6 +194,16 @@ export const planFiles = Effect.fn("Template.planFiles")(function* (
   }
   const rejectLoadedConfig = (path: string) =>
     loadedConfigPaths.has(path.toLowerCase()) ? Effect.fail(loadedConfigPolicyError(path)) : Effect.void;
+
+  /** Record the added lines of the Landofile and its fragments. Merges already recorded theirs. */
+  const withAddedLines = Effect.fnUntraced(function* (output: Output) {
+    if (output.landoOrigin !== undefined)
+      return { ...output, added: contentLines(yield* utf8(output.content)) };
+    if (output.path !== TEMPLATE_LANDOFILE || output.expectedBeforeDigest === undefined) return output;
+    const before = yield* existingFiles(output.path);
+    if (before === undefined) return output;
+    return { ...output, added: insertedLines(yield* utf8(before.content), yield* utf8(output.content)) };
+  });
 
   const planStep = Effect.fnUntraced(function* (
     { scopes, template, prefix, outputPrefix }: ResolvedTemplateApplication,
@@ -228,7 +243,7 @@ export const planFiles = Effect.fn("Template.planFiles")(function* (
         planned: outputs,
         existingFiles,
         existingLayers,
-        verifyOutput,
+        admitOutput,
       });
       for (const [path, output] of lando.outputs) {
         fileOutputs.delete(path);
@@ -258,7 +273,7 @@ export const planFiles = Effect.fn("Template.planFiles")(function* (
         const path = outputPrefix === undefined ? file.path : `${outputPrefix}/${file.path}`;
         yield* rejectLoadedConfig(path);
         if (outputs.has(path)) return yield* failConflict(path);
-        yield* verifyOutput(writeRoot, path, mode);
+        const occupiedDigest = yield* admitOutput(path);
         const bytes = yield* file.read;
         sourceFiles.push({
           path: file.path,
@@ -273,7 +288,7 @@ export const planFiles = Effect.fn("Template.planFiles")(function* (
           assets.renderError,
         );
         fileOutputs.add(path);
-        outputs.set(path, output);
+        outputs.set(path, { ...output, ...(occupiedDigest === undefined ? {} : { occupiedDigest }) });
       }
       return;
     }
@@ -311,7 +326,7 @@ export const planFiles = Effect.fn("Template.planFiles")(function* (
         (previous.expectedBeforeDigest !== undefined || !replace || previous.landoOrigin !== undefined)
       )
         return yield* Effect.fail(failConflict(path));
-      yield* verifyOutput(writeRoot, path, mode);
+      const occupiedDigest = yield* admitOutput(path);
       const bytes = yield* assets.read(file);
       const { project, projectHelpers, ...vars } = scopes;
       const rendersWithProject = engine === landoTemplateEngine;
@@ -328,6 +343,7 @@ export const planFiles = Effect.fn("Template.planFiles")(function* (
         ...output,
         replaced: previous !== undefined,
         ...(fileMode === undefined ? {} : { mode: fileMode }),
+        ...(occupiedDigest === undefined ? {} : { occupiedDigest }),
       });
     }
     for (const merge of merges) {
@@ -343,36 +359,57 @@ export const planFiles = Effect.fn("Template.planFiles")(function* (
       if (previous?.landoOrigin !== undefined) return yield* failConflict(path);
       yield* checkOutputPath(writeRoot, path);
       let text: string | undefined;
-      let base: Pick<Output, "mode" | "expectedBeforeDigest"> = {};
+      let base: Pick<Output, "mode" | "expectedBeforeDigest" | "occupiedDigest" | "added"> = {};
       if (previous !== undefined) {
         text = yield* utf8(previous.content);
+        const { mode: previousMode, expectedBeforeDigest, occupiedDigest, added } = previous;
         base = {
-          ...(previous.mode === undefined ? {} : { mode: previous.mode }),
-          ...(previous.expectedBeforeDigest === undefined
-            ? {}
-            : { expectedBeforeDigest: previous.expectedBeforeDigest }),
+          ...(previousMode === undefined ? {} : { mode: previousMode }),
+          ...(expectedBeforeDigest === undefined ? {} : { expectedBeforeDigest }),
+          ...(occupiedDigest === undefined ? {} : { occupiedDigest }),
+          ...(added === undefined ? {} : { added }),
         };
       } else {
         const existing = yield* existingFiles(path);
         if (existing !== undefined) {
-          text = yield* utf8(existing.content);
+          text = yield* utf8(existing.content).pipe(
+            mapFailures(() => mergeConflicts(path, "project").encoding()),
+          );
           base = { mode: existing.mode, expectedBeforeDigest: existing.digest };
         } else {
           yield* verifyOutput(writeRoot, path, mode);
         }
       }
-      const result = yield* mergeContent(
-        { ...merge, path },
+      const marker = `${template.source.id}:${scopes.instance}`;
+      const rendered = yield* renderMerge(merge, path, scopes, { location, marker });
+      const { content, added } = yield* mergeContent(
+        rendered,
         text,
-        `${template.source.id}:${scopes.instance}`,
+        marker,
+        previous === undefined ? "project" : "run",
+      ).pipe(
+        // An earlier merge in this run also carries the project's own text. Blame the run only for its part.
+        Effect.tapError(() =>
+          previous?.expectedBeforeDigest === undefined
+            ? Effect.void
+            : Effect.gen(function* () {
+                const existing = yield* existingFiles(path);
+                if (existing !== undefined)
+                  yield* mergeContent(rendered, yield* utf8(existing.content), marker, "project");
+              }),
+        ),
       );
-      if (result === text) continue;
+      if (content === text) {
+        unchangedMerges.add(path);
+        continue;
+      }
       fileOutputs.add(path);
       outputs.set(path, {
         path,
-        content: new TextEncoder().encode(result),
+        content: new TextEncoder().encode(content),
         action: "merge",
         ...base,
+        ...(base.expectedBeforeDigest === undefined ? {} : { added: [...(base.added ?? []), ...added] }),
       });
     }
   });
@@ -415,11 +452,16 @@ export const planFiles = Effect.fn("Template.planFiles")(function* (
   if (mode === "add") {
     const gapReason =
       "automatic inclusion was skipped because part of the project's Landofile configuration could not be inspected offline";
+    // A fragment the project already loads adds nothing, so its own tasks are not a collision with it.
+    const loaded = (path: string) => {
+      const output = outputs.get(path);
+      return output !== undefined && isAlreadyApplied(output) && loadedConfigPaths.has(path.toLowerCase());
+    };
     while (fragments.length > 0 || outputs.has(TEMPLATE_LANDOFILE)) {
       const { downgradeToManual } = yield* validateAddLandoOutputs({
         root: writeRoot,
         outputs,
-        fragments,
+        fragments: fragments.filter(({ path }) => !loaded(path)),
         existingFiles,
       });
       if (downgradeToManual.size === 0) break;
@@ -457,9 +499,22 @@ export const planFiles = Effect.fn("Template.planFiles")(function* (
     outputs.delete(TEMPLATE_LANDOFILE);
     outputs.set(TEMPLATE_LANDOFILE, finalLandofile);
   }
+  const { pending, applied } = yield* settleOutputs(outputs.values());
+  const rootIncludesFragment = fragments.some(
+    ({ root: path, included }) => included && path === TEMPLATE_LANDOFILE,
+  );
+  const unchanged = [
+    ...applied,
+    ...[...unchangedMerges].filter((path) => !outputs.has(path)),
+    ...(rootIncludesFragment && finalLandofile === undefined ? [TEMPLATE_LANDOFILE] : []),
+  ];
   return {
-    outputs: [...outputs.values()],
-    hasFileOutputs: fileOutputs.size > 0,
+    /** Files to write. */
+    outputs: yield* Effect.forEach(pending, withAddedLines),
+    /** Every planned file, with the ones the project already has. Approval binds to this list. */
+    plannedOutputs: [...outputs.values()],
+    unchanged,
+    hasFileOutputs: pending.some(({ path }) => fileOutputs.has(path)),
     sourceFiles,
     steps,
     messages,

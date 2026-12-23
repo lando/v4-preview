@@ -91,6 +91,7 @@ test.each([
   ["a layer it only read changed", ".lando.dist.yml", "tooling:\n  ping:\n    service: :host\n    cmd: id\n"],
   ["an absent layer appeared", ".lando.local.yml", "tooling:\n  ping:\n    service: :host\n    cmd: id\n"],
   ["an included file changed", ".lando/base.yml", "tooling:\n  ping:\n    service: :host\n    cmd: id\n"],
+  ["a file it leaves unchanged was edited", "same.txt", "mine\n"],
 ])("add mode writes nothing when %s between plan and apply", async (_reason, path, changed) => {
   await using ws = await setupWorkspace();
   const landofile = "name: demo\nruntime: 4\nincludes:\n  - .lando/base.yml\n";
@@ -120,6 +121,8 @@ lando:
 `,
   );
   await writeFile(join(ws.starter, "files", "added.txt"), "hello\n");
+  await writeFile(join(ws.starter, "files", "same.txt"), "same\n");
+  await writeFile(join(ws.project, "same.txt"), "same\n");
 
   const run = await Effect.runPromise(
     Effect.gen(function* () {

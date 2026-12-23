@@ -12,7 +12,7 @@ export const TemplateConsentVia = Schema.Literals([
   "review",
 ]).annotate({
   description:
-    "How template approval was satisfied: exempt (bundled or local source), stored receipt, one-time --yes, exact --approve plan digest, saved --trust, one-time trust, or interactive review.",
+    "How template approval was satisfied: exempt (bundled or local source, or nothing to write), stored receipt, one-time --yes, exact --approve plan digest, saved --trust, one-time trust, or interactive review.",
 });
 export type TemplateConsentVia = typeof TemplateConsentVia.Type;
 
@@ -177,6 +177,16 @@ const TemplateFileEntry = Schema.Struct({
   }),
 }).annotate({ description: "One planned output file." });
 
+const PlannedTemplateFileEntry = TemplateFileEntry.mapFields((fields) => ({
+  ...fields,
+  added: Schema.optionalKey(
+    Schema.Array(Schema.String).annotate({
+      description:
+        "Lines this plan adds, without the lines already around them. Present for a file that existed before the run, a Landofile fragment, and the root Landofile. A line extended in place lists only its new text.",
+    }),
+  ),
+})).annotate({ description: "One planned output file, with the text it adds to the project." });
+
 const stepEntry = <const S extends readonly [string, ...string[]]>(statuses: S) =>
   Schema.Struct({
     id: Schema.String.annotate({ description: "Step ID, qualified for nested templates." }),
@@ -199,7 +209,13 @@ const planFields = {
   answers: Schema.Record(Schema.String, PromptAnswer).annotate({
     description: "Answers by question address.",
   }),
-  files: Schema.Array(TemplateFileEntry).annotate({ description: "Output files in publication order." }),
+  files: Schema.Array(TemplateFileEntry).annotate({
+    description: "Files the run writes, in publication order. Empty when the project already has them all.",
+  }),
+  unchanged: Schema.Array(Schema.String).annotate({
+    description:
+      "Project-relative paths the template covers that already have its content, so the run does not write them. Always empty for a new project.",
+  }),
   messages: Schema.Array(Schema.String).annotate({ description: "Notes from message steps." }),
   lando: Schema.optionalKey(
     Schema.Struct({
@@ -218,20 +234,29 @@ const planFields = {
           }),
         }).annotate({ description: "One Landofile fragment." }),
       ).annotate({ description: "Landofile fragments. Empty for a recipe-only plan." }),
-    }).annotate({ description: "Landofile the run writes. Absent when it writes none." }),
+    }).annotate({
+      description:
+        "Landofile and fragments the template covers, written or already in place. Absent when it covers none.",
+    }),
   ),
 };
 
 export const TemplatePlanResult = Schema.Struct({
   status: Schema.Literal("planned").annotate({ description: "The run was planned; no files were written." }),
   ...planFields,
+  files: Schema.Array(PlannedTemplateFileEntry).annotate({
+    description:
+      "Files the run would write, in publication order. Empty when the project already has them all.",
+  }),
   steps: Schema.Array(stepEntry(["planned", "skipped"])).annotate({ description: "Steps in run order." }),
   approval: PlannedTemplateApproval,
 }).annotate({ description: "The files a template run would write." });
 export type TemplatePlanResult = typeof TemplatePlanResult.Type;
 
 const TemplateCreatedResult = Schema.Struct({
-  status: Schema.Literal("created").annotate({ description: "The run wrote its files." }),
+  status: Schema.Literal("created").annotate({
+    description: "The run finished and wrote its files, if any were missing.",
+  }),
   ...planFields,
   steps: Schema.Array(stepEntry(["completed", "skipped"])).annotate({ description: "Steps in run order." }),
   consent: TemplateConsentVia,

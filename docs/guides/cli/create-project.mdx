@@ -371,16 +371,46 @@ From the directory that holds `checks` and `shop`, look at the template. Then mo
       <Run command="lando app:config --format=json" />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"check\":\\s*\\{\\s*\"service\":\\s*\"web\"" } }} />
     </Step>
+    <Hidden reason="A repeat finds everything in place">
+      <Step name="repeat">
+        <Verify command="lando create ../checks --add --format=json" expect={{ stdout: { regex: "\"files\":\\s*\\[\\]" } }} />
+      </Step>
+    </Hidden>
   </Scenario>
 
-The preview lists four paths: the new `scripts/check.sh`, the merge into `package.json`, the new fragment `.lando/checks.yml`, and `.lando.yml`. After the last command, `package.json` still has its `name` and now has a `check` script. `.lando.yml` keeps its comment and ends with these two lines:
+The preview lists four files, then the lines it adds to the files you already have and to your Lando configuration:
 
-```yaml nolint
-includes:
-  - .lando/checks.yml
+```text
+copy  scripts/check.sh
+merge  package.json
+render  .lando/checks.yml
+merge  .lando.yml
+Adds to package.json:
++   "scripts": {
++     "check": "sh scripts/check.sh"
++   }
+Adds to .lando/checks.yml:
++ tooling:
++   check:
++     service: web
++     cmds:
++       - "sh scripts/check.sh"
+Adds to .lando.yml:
++ includes:
++   - .lando/checks.yml
 ```
 
-`lando app:config --format=json` shows the `check` task under `tooling`, so `lando check` is ready the next time you start the app.
+Everything else in those files stays as it was, including comments and formatting. `lando app:config --format=json` shows the `check` task under `tooling`, so `lando check` is ready the next time you run `lando start`.
+
+### Run it again
+
+Running the same command again changes nothing. Lando finds every file, merge and `includes:` line in place and says that the project already has everything. If you deleted some of it, the run puts back only what's missing.
+
+If you edited a file or text block the template wrote, the run stops with `TemplateConflictError` before writing anything. You can:
+
+- move your version somewhere else
+- pass a different `--name`, if the template uses the name in that file's path
+- delete your version and run the command again to get the template's
 
 ### Say which projects a template supports
 
@@ -400,13 +430,15 @@ The project is the one that contains your current directory. Lando looks for the
 
 The optional destination is a folder inside that project, relative to where you run the command. It may already contain files. The template's files and merge paths land under it, while the fragment always goes in `.lando/` at the project root. Leave the destination off to use the project root. Lando refuses a destination outside the project, or one that belongs to another Lando app nested inside it.
 
-`--name` names this use of the template, and templates read it as `{{ instance }}`. Without it, Lando uses the template's `id` at the project root, or the folder's name when you pass a destination. The name also names the fragment file, so to add the same template twice, give each use its own `--name`. A template whose file paths use `{{ instance }}` then writes separate files each time. It doesn't rename your app.
+`--name` names this use of the template, and templates read it as `{{ instance }}`. Without it, Lando uses the template's `id` at the project root, or the folder's name when you pass a destination. The name also names the fragment file, so to add the same template twice, give each use its own `--name`. It doesn't rename your app.
+
+A template can use `{{ instance }}` and its other expressions in file paths, in the keys and values under a merge's `set`, and in a text merge's `block`. Each name then gets its own files, scripts and settings. When a `set` value is one whole expression, such as `"{{ answers.port }}"`, it keeps its type, so a number stays a number.
 
 ### Know what Lando changes
 
-- **New files** are created. If a file is already there, the run stops with `TemplateConflictError` before writing anything, even when a rule sets `replace: true`. Move your file or pick another destination.
-- **Merges** update the JSON, YAML, env or text files the template names and keep their permissions. A merge that would change nothing drops out of the plan.
-- **A fragment** is written to `.lando/<name>.yml`, and Lando appends one line under `includes:` in `.lando.yml`. Comments and formatting stay as they were.
+- **New files** are created. A file that's already there with different content is a [conflict](#run-it-again), even when a rule sets `replace: true`.
+- **Merges** add to the JSON, YAML, env or text files the template names. They keep each file's permissions, and a JSON merge follows the file's own indentation. If a merge would change a value you already have, or can't edit the file safely, the run stops and names the entry or line and how to fix it. It never prints your value.
+- **A fragment** is written to `.lando/<name>.yml`, and Lando appends one line under `includes:` in `.lando.yml`.
 - **A recipe** the template names is skipped, with a message, when the project already has a Landofile. In a project without one, the recipe creates it. A template with only a fragment gets a minimal `.lando.yml` with your folder's name.
 
 A template can't change or trigger a task that your project runs on your host, and it can't write a file that your Landofile already loads. Lando refuses those plans.
@@ -422,7 +454,7 @@ The command then prints the line to add, such as `Add "- .lando/checks.yml" unde
 
 ### Add a Git template
 
-Bundled and local templates need no approval. A Git or index template can only be applied with `--add` after you approve that run: pass `--trust`, or choose **Approve once** at the prompt, which offers only **Cancel** and **Approve once**. Lando refuses `--yes` and `--approve` here with `TemplateConsentRequiredError`. Nothing is saved, so the next `--add` asks again.
+Bundled and local templates need no approval. A Git or index template can only be applied with `--add` after you approve that run: pass `--trust`, or choose **Approve once** at the prompt, which offers only **Cancel** and **Approve once**. Lando refuses `--yes` and `--approve` here with `TemplateConsentRequiredError`. Nothing is saved, so the next `--add` asks again, unless it has nothing to write.
 
 ### Preview, and recover from an interrupted run
 
@@ -792,10 +824,12 @@ Without `--add`, Lando reports `TemplateTargetError` for a nonempty directory in
 Every `lando create --format=json` result that describes, plans or creates files has the same shape, whatever the template source. The checkpoint operations (`--inspect-checkpoint`, `--capture-export-checkpoint` and `--export-checkpoint`) return their own results. `result.status` names the variant:
 
 - `described` (`--describe` and `lando templates:describe`): the template, its source, questions, values, steps, requirements and the approval it needs. A Git or index template also lists its declared files. It has no destination or file digests.
-- `planned` (`--dry-run` and `lando templates:validate`): `mode` (`new`, or `add` with `--add`), the `project` root, the `destination`, answers, each file's path, action, digest, byte count and mode, the steps, and `approval`. File paths are relative to `project`, and `existed` is true for a file that was already there, such as the target of a merge. For a new project, `project` and `destination` are the same directory. When `approval.requirement` is `consent`, `approval.planDigest` holds the digest for `--approve`.
-- `created`: the same plan with completed steps, `consent` saying how approval was satisfied (`exempt` for bundled and local templates, `yes` for one-time `--yes`, `review` for Approve once, `trust` for `--trust` or Approve and trust, `stored` for a matching saved approval, `approved` for an exact `--approve` plan, or `trust-once` for `--trust` with `--add`, which saves nothing), and `started: false`.
+- `planned` (`--dry-run` and `lando templates:validate`): `mode` (`new`, or `add` with `--add`), the `project` root, the `destination`, answers, each file's path, action, digest, byte count and mode, the steps, and `approval`. File paths are relative to `project`, and `existed` is true for a file that was already there, such as the target of a merge. A file that was already there, a fragment and the root Landofile also have `added`, the lines the plan adds. It leaves out the text around them, and a line extended in place lists only its new text. For a new project, `project` and `destination` are the same directory. When `approval.requirement` is `consent`, `approval.planDigest` holds the digest for `--approve`.
+- `created`: the same plan without `added`, with completed steps, `consent` saying how approval was satisfied (`exempt` for bundled and local templates or when there was nothing to write, `yes` for one-time `--yes`, `review` for Approve once, `trust` for `--trust` or Approve and trust, `stored` for a matching saved approval, `approved` for an exact `--approve` plan, or `trust-once` for `--trust` with `--add`, which saves nothing), and `started: false`.
 
-`result.source.kind` is `bundled`, `local`, `git` or `index`. A Git or index source adds `url`, `commit` and an optional `subdir`. When the plan writes a Landofile or a fragment, `result.lando` names the app, the root Landofile and its fragments. Each fragment has `included`, which is false when [you have to add the `includes:` line yourself](#when-lando-leaves-your-landofile-alone). With `--add`, `lando.app` is missing when Lando can't read the app name without running your configuration. Template errors such as `TemplateTargetError` and `TemplateConsentRequiredError` are importable from `@lando/sdk/errors`.
+With `planned` and `created`, `result.unchanged` lists the paths that already had the template's content, so the run doesn't write them. When a repeat run has nothing to do, `files` is empty and `unchanged` lists everything. It's always `[]` for a new project.
+
+`result.source.kind` is `bundled`, `local`, `git` or `index`. A Git or index source adds `url`, `commit` and an optional `subdir`. When the template adds a Landofile or a fragment, `result.lando` names the app, the root Landofile and its fragments. Each fragment has `included`, which is false when [you have to add the `includes:` line yourself](#when-lando-leaves-your-landofile-alone). With `--add`, `lando.app` is missing when Lando can't read the app name without running your configuration. Template errors such as `TemplateTargetError` and `TemplateConsentRequiredError` are importable from `@lando/sdk/errors`.
 
 ## Create from an MCP client
 

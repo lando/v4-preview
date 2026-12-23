@@ -9,7 +9,7 @@ import { escapeDiagnosticText } from "@lando/sdk/renderer";
 import { CreateResult, PromptAnswer, TemplateDescription, TemplatePlanResult } from "@lando/sdk/schema";
 import { InteractionService, Renderer, RuntimeCwd } from "@lando/sdk/services";
 import { uiDocument, uiTable } from "@lando/sdk/ui";
-import { Effect, Predicate, Schema } from "effect";
+import { Effect, Predicate, Result, Schema } from "effect";
 import { CliInvocation } from "../../runtime/invocation-context";
 import { TEMPLATE_MCP_META, builtInMeta } from "../built-in-command-meta";
 import { renderCreateResult, renderTemplateDescription } from "../commands/create";
@@ -296,6 +296,22 @@ const createTemplate = Effect.fnUntraced(function* (input: unknown) {
   return run.dryRun ? run.planned : yield* run.apply;
 });
 
+const renderCreateCommand = (result: typeof CreateCommandResult.Type, cwd?: string) => {
+  if ("export" in result) return `Checkpoint exported to ${escapeDiagnosticText(result.folder)}.`;
+  if ("inspection" in result) {
+    const heading = `Verified initial checkpoint for ${escapeDiagnosticText(result.destination)} (run phase ${result.phase})`;
+    const lines = result.entries.map(
+      ({ kind, path, mode }) => `  ${mode.toString(8).padStart(4, "0")}  ${kind}  ${path}`,
+    );
+    const coverage =
+      result.exportScope.status === "unrecorded"
+        ? "Export authorization was not recorded for this checkpoint."
+        : `Export authorization covers ${result.exportScope.allowed} entries. Capture excluded ${result.exportScope.excluded} and withheld ${result.exportScope.protected} from export.`;
+    return [heading, ...lines, coverage, "No files were restored or exported."].join("\n");
+  }
+  return result.status === "described" ? renderTemplateDescription(result) : renderCreateResult(result, cwd);
+};
+
 export const createSpec: LandoCommandSpec<typeof CreateCommandResult.Type> = {
   ...builtInMeta("apps:create"),
   resultSchema: CreateCommandResult,
@@ -391,21 +407,10 @@ export const createSpec: LandoCommandSpec<typeof CreateCommandResult.Type> = {
       });
     return yield* createTemplate(input);
   }, Effect.scoped),
-  render: (result) => {
-    if ("export" in result) return `Checkpoint exported to ${escapeDiagnosticText(result.folder)}.`;
-    if ("inspection" in result) {
-      const heading = `Verified initial checkpoint for ${escapeDiagnosticText(result.destination)} (run phase ${result.phase})`;
-      const lines = result.entries.map(
-        ({ kind, path, mode }) => `  ${mode.toString(8).padStart(4, "0")}  ${kind}  ${path}`,
-      );
-      const coverage =
-        result.exportScope.status === "unrecorded"
-          ? "Export authorization was not recorded for this checkpoint."
-          : `Export authorization covers ${result.exportScope.allowed} entries. Capture excluded ${result.exportScope.excluded} and withheld ${result.exportScope.protected} from export.`;
-      return [heading, ...lines, coverage, "No files were restored or exported."].join("\n");
-    }
-    return result.status === "described" ? renderTemplateDescription(result) : renderCreateResult(result);
-  },
+  // The start hint spells a new project's path from the folder the user ran the command in.
+  prepareExecution: ({ context }) =>
+    Result.succeed({ render: (result) => renderCreateCommand(result, context.cwd) }),
+  render: (result) => renderCreateCommand(result),
 };
 export const describeSpec: LandoCommandSpec<TemplateDescription> = {
   ...builtInMeta("meta:templates:describe"),
@@ -426,7 +431,7 @@ export const validateSpec: LandoCommandSpec<TemplatePlanResult> = {
       Effect.map(({ planned }) => planned),
       Effect.scoped,
     ),
-  render: renderCreateResult,
+  render: (result) => renderCreateResult(result),
 };
 
 const mcpArg = (

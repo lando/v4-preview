@@ -1,3 +1,5 @@
+import { isAbsolute, relative, sep } from "node:path";
+import { quoteShellPath } from "@lando/paths/shell-quote";
 import { templateStepId } from "@lando/scaffold/template";
 import { escapeDiagnosticText } from "@lando/sdk/renderer";
 import type { CreateResult, PromptAnswer, TemplateDescription, TemplateProvenance } from "@lando/sdk/schema";
@@ -185,9 +187,57 @@ export const renderTemplateDescription = (result: TemplateDescription) => {
   );
 };
 
-export const renderCreateResult = (result: TemplateRunResult) => {
+const PREVIEW_LINES = 20;
+
+/** What a dry run adds to each file, cut to a readable length. Escape tabs as spaces, not as codes. */
+const additionPreviews = (result: TemplateRunResult) =>
+  result.status !== "planned"
+    ? []
+    : result.files.flatMap(({ path, added = [] }) => {
+        if (added.length === 0) return [];
+        const rest = added.length - PREVIEW_LINES;
+        const lines = added
+          .slice(0, PREVIEW_LINES)
+          .map((line) => escapeDiagnosticText(`+ ${line.replaceAll("\t", "    ")}`));
+        const more =
+          rest > 0
+            ? `… ${rest} more ${rest === 1 ? "line" : "lines"}. Use --format=json to see them all.`
+            : undefined;
+        return [{ title: `Adds to ${escapeDiagnosticText(path)}`, lines, more }];
+      });
+
+/** Commands that start the app after a run wrote configuration the project loads. No `cwd` gives a full path. */
+const startCommands = (result: TemplateRunResult, cwd: string | undefined): string[] => {
+  const { lando } = result;
+  if (result.status !== "created" || lando === undefined) return [];
+  const loaded = new Set([
+    lando.root,
+    ...lando.fragments.flatMap(({ path, included }) => (included ? [path] : [])),
+  ]);
+  if (!result.files.some(({ path }) => loaded.has(path))) return [];
+  // Commands work from any folder inside the project, where --add always runs.
+  if (result.mode === "add" || result.project === cwd) return ["lando start"];
+  const nearby = cwd === undefined ? result.project : relative(cwd, result.project);
+  const outside = nearby === ".." || nearby.startsWith(`..${sep}`) || isAbsolute(nearby);
+  const folder = outside ? result.project : nearby;
+  return [`cd ${/^[\w./][\w./-]*$/u.test(folder) ? folder : quoteShellPath(folder)}`, "lando start"];
+};
+
+export const renderCreateResult = (result: TemplateRunResult, cwd?: string) => {
   const planned = result.status === "planned";
-  const heading = `${planned ? "Planned" : "Applied"} ${result.template.id}`;
+  const { unchanged } = result;
+  const inPlace = result.files.length === 0 && unchanged.length > 0;
+  const complete = inPlace && !result.lando?.fragments.some(({ included }) => !included);
+  const settled = complete
+    ? `This project already has everything ${result.template.id} adds. Nothing to write.`
+    : inPlace
+      ? "Every file is already in place. Nothing to write."
+      : undefined;
+  const heading = complete
+    ? `${result.template.id} is already added`
+    : `${planned ? "Planned" : "Applied"} ${result.template.id}`;
+  const previews = additionPreviews(result);
+  const nextSteps = startCommands(result, cwd);
   const remote = result.source.kind === "git" || result.source.kind === "index";
   const approval = planned ? result.approval.requirement : result.consent;
   const planDigest =
@@ -200,11 +250,19 @@ export const renderCreateResult = (result: TemplateRunResult) => {
     [
       `${heading} at ${result.project}`,
       ...kv.map(({ label, value }) => `${label[0]?.toUpperCase()}${label.slice(1)}: ${value}`),
+      ...(settled === undefined ? [] : [settled]),
       ...result.files.map((f) => `${f.action}  ${f.path}`),
+      ...unchanged.map((path) => `unchanged  ${path}`),
+      ...previews.flatMap(({ title, lines, more }) => [
+        `${title}:`,
+        ...lines,
+        ...(more === undefined ? [] : [more]),
+      ]),
       ...result.messages,
       ...(planDigest === undefined
         ? []
         : [`--approve ${planDigest}`, "Rerun the same command with this flag to write these files."]),
+      ...(nextSteps.length === 0 ? [] : ["Next:", ...nextSteps.map((step) => `  ${step}`)]),
     ]
       .map((line) => escapeDiagnosticText(line))
       .join("\n");
@@ -214,22 +272,34 @@ export const renderCreateResult = (result: TemplateRunResult) => {
       tone: planned ? "info" : "ok",
       subtitle: escapeDiagnosticText(result.project),
       blocks: [
-        ...(planned
-          ? [uiCallout("Dry run — no files were written.", { tone: "warn", title: "Preview" })]
-          : []),
+        ...(settled !== undefined
+          ? [uiText(escapeDiagnosticText(settled))]
+          : planned
+            ? [uiCallout("Dry run — no files were written.", { tone: "warn", title: "Preview" })]
+            : []),
         ...(kv.length === 0 ? [] : [uiKv(kv)]),
       ],
       sections: [
         uiSection("Files", [
           uiDiff(
-            result.files.map((f) => ({
-              kind: f.existed ? ("change" as const) : ("add" as const),
-              path: escapeDiagnosticText(f.path),
-              after: escapeDiagnosticText(f.action),
-            })),
+            [
+              ...result.files.map((f) => ({
+                kind: f.existed ? ("change" as const) : ("add" as const),
+                path: escapeDiagnosticText(f.path),
+                after: escapeDiagnosticText(f.action),
+              })),
+              ...unchanged.map((path) => ({
+                kind: "unchanged" as const,
+                path: escapeDiagnosticText(path),
+                after: "unchanged",
+              })),
+            ],
             { empty: "(none)" },
           ),
         ]),
+        ...previews.map(({ title, lines, more }) =>
+          uiSection(title, [uiCode(lines.join("\n")), ...(more === undefined ? [] : [uiText(more)])]),
+        ),
         ...(result.messages.length === 0
           ? []
           : [
@@ -249,6 +319,7 @@ export const renderCreateResult = (result: TemplateRunResult) => {
               ]),
             ]),
       ],
+      ...(nextSteps.length === 0 ? {} : { nextSteps: nextSteps.map((step) => escapeDiagnosticText(step)) }),
       ...countFooter(result.files.length, "file"),
     }),
     plain,
