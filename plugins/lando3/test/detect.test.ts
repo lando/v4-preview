@@ -3,13 +3,10 @@ import { parseLandofile } from "@lando/sdk/landofile";
 import type { ConfigTranslateDocument } from "@lando/sdk/schema";
 import { ConfigTranslateSourceId, LandofileAuthoringShape, PortablePath } from "@lando/sdk/schema";
 import { Effect, Schema } from "effect";
-import {
-  LANDO3_TRANSLATOR_ID,
-  type Lando3Signal,
-  detectLando3,
-  lando3Signals,
-  sourceLayerForDocument,
-} from "../src/detect.ts";
+import { LANDO3_TRANSLATOR_ID } from "../src/contract.ts";
+import { detectLando3 } from "../src/detect.ts";
+import { type Lando3Signal, lando3Signals } from "../src/signals.ts";
+import { sourceLayerForDocument } from "../src/source-layers.ts";
 
 const document = (content: string, source = ".lando.yml"): ConfigTranslateDocument => ({
   sourceId: ConfigTranslateSourceId.make(source),
@@ -75,14 +72,13 @@ describe("Lando 3 snapshot detection", () => {
     });
   }
 
-  const negatives = [
+  const withoutSignals = [
     "services: {web: {type: php:8.3}}",
     "services: {web: {api: 4}}",
     "name: valid-v4\nservices: {web: {image: nginx}}",
     "recipe: drupal",
     "config: {}",
     "name: unmarked",
-    "runtime: 4",
     'services: {web: {api: "3"}}',
     "services: {web: {api: 4, type: lando, services: {image: nginx}}}",
     "services: {web: {type: php:8.4, services: {image: nginx}}}",
@@ -103,11 +99,11 @@ describe("Lando 3 snapshot detection", () => {
     "name: [unterminated",
     "plugins: {}\nservices: [unterminated",
   ];
-  for (const yaml of negatives) {
-    it(`returns no match when given ${yaml}`, () => {
+  for (const yaml of withoutSignals) {
+    it(`never reports more than a possible match when given ${yaml}`, () => {
       const input = document(yaml);
       expect(lando3Signals(input)).toEqual([]);
-      expect(detect([input])).toEqual([]);
+      expect(detect([input]).filter(({ confidence }) => confidence !== "possible")).toEqual([]);
     });
   }
 
@@ -119,32 +115,27 @@ describe("Lando 3 snapshot detection", () => {
     ]);
   });
 
-  for (const name of [".lando.recipe.yml", "nested/.lando.recipe.yml", "C:\\app\\.lando.recipe.yml"]) {
-    it(`detects the recipe layer when its fallback filename is ${name}`, () => {
-      const input = document("name: innocuous", name);
-      expect(lando3Signals(input)).toEqual(["recipe-layer"]);
-      expect(detect([document("name: base"), input])).toMatchObject([
-        { confidence: "exact", sourceIds: [input.sourceId] },
-      ]);
-    });
-  }
+  it("detects .lando.recipe.yml by its name, along with the files that convert with it", () => {
+    const base = document("name: base");
+    const recipe = document("name: innocuous", ".lando.recipe.yml");
+    expect(lando3Signals(recipe)).toEqual(["recipe-layer"]);
+    expect(detect([base, recipe])).toMatchObject([
+      { confidence: "exact", sourceIds: [recipe.sourceId, base.sourceId] },
+    ]);
+  });
   it("prefers the supplied path over the source identity", () => {
     const recipe = {
       ...document("name: innocuous", "snapshot-1"),
-      path: PortablePath.make("dir/.lando.recipe.yml"),
+      path: PortablePath.make(".lando.recipe.yml"),
     };
-    const ordinary = {
-      ...document("name: innocuous", ".lando.recipe.yml"),
-      path: PortablePath.make(".lando.yml"),
-    };
-    expect(detect([ordinary, recipe])).toMatchObject([{ sourceIds: [recipe.sourceId] }]);
+    expect(detect([recipe])).toMatchObject([{ confidence: "exact", sourceIds: [recipe.sourceId] }]);
   });
-  it("does not infer a recipe layer from a parent directory, layer id, or invalid bytes", () => {
+  it("matches only Landofiles in the app root", () => {
     expect(
       detect([
-        document("name: app", ".lando.recipe.yml/.lando.yml"),
-        { ...document("name: app"), layerId: "recipe" },
-        document("name: [broken", ".lando.recipe.yml"),
+        document("services: {web: {api: 3}}", "nested/.lando.yml"),
+        document("services: {web: {api: 3}}", ".lando.recipe.yml/.lando.yml"),
+        document("services: {web: {api: 3}}", "compose.yml"),
       ]),
     ).toEqual([]);
   });
@@ -155,7 +146,7 @@ describe("Lando 3 snapshot detection", () => {
   }
   for (const mediaType of ["application/json", "text/plain", "application/typescript"]) {
     it(`ignores signals and filenames with media type ${mediaType}`, () => {
-      expect(detect([{ ...document("plugins: {}", ".lando.recipe.yml"), mediaType }])).toEqual([]);
+      expect(lando3Signals({ ...document("plugins: {}", ".lando.recipe.yml"), mediaType })).toEqual([]);
     });
   }
   it("uses tagged commands as data without opening their references", () => {
@@ -164,27 +155,19 @@ describe("Lando 3 snapshot detection", () => {
     );
     expect(lando3Signals(input)).toEqual(["build-as-root", "tooling-service-commands"]);
   });
-  it("preserves input order, ignores failed documents, deduplicates signals, and is deterministic", () => {
+  it("reports files in load order with each signal once", () => {
     const documents = [
-      document("plugins: {}", "z"),
-      document("name: app", "a"),
-      document("bad: [", "b"),
-      document("services: {a: {api: 3}, b: {api: 3}}", "c"),
+      document("services: {a: {api: 3}, b: {api: 3}}", ".lando.local.yml"),
+      document("plugins: {}", ".lando.base.yml"),
     ];
-    const first = detect(documents);
-    expect(first).toEqual(detect(documents));
-    expect(first).toMatchObject([
+    expect(lando3Signals(documents[0] ?? document(""))).toEqual(["service-api-3"]);
+    expect(detect(documents)).toMatchObject([
       {
-        sourceIds: [ConfigTranslateSourceId.make("z"), ConfigTranslateSourceId.make("c")],
+        sourceIds: [".lando.base.yml", ".lando.local.yml"].map((id) => ConfigTranslateSourceId.make(id)),
         confidence: "exact",
       },
     ]);
-    expect(lando3Signals(documents[3] ?? document(""))).toEqual(["service-api-3"]);
-    expect(
-      first
-        .flatMap((match) => match.sourceIds)
-        .every((id) => documents.some((entry) => entry.sourceId === id)),
-    ).toBe(true);
+    expect(detect(documents)).toEqual(detect(documents.toReversed()));
   });
   it("returns no match for an empty document set", () => {
     expect(detect([])).toEqual([]);

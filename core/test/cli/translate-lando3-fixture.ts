@@ -42,6 +42,7 @@ export const withFixture = async (
     readonly translators: readonly ConfigTranslatorShape[];
     readonly run: (options?: AppConfigTranslateOptions) => ReturnType<typeof appConfigTranslate>;
   }) => Promise<void>,
+  files: Readonly<Record<string, string>> = originals,
 ) => {
   const root = await mkdtemp(join(tmpdir(), "lando3-commit-"));
   const loader = configTranslators.get("lando4");
@@ -55,7 +56,7 @@ export const withFixture = async (
   if (legacyLoader === undefined) throw new Error("missing lando3 translator");
   const translators = [await legacyLoader(), await loader()];
   try {
-    for (const [name, bytes] of Object.entries(originals)) await Bun.write(join(root, name), bytes);
+    for (const [name, bytes] of Object.entries(files)) await Bun.write(join(root, name), bytes);
     await withEnvVar("LANDO_USER_DATA_ROOT", join(root, "journal"), () =>
       body({
         root,

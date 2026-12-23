@@ -128,29 +128,6 @@ test.each(["pantheon", "unknown-id", "drupal9"])(
   },
 );
 
-test.each([false, true])(
-  "single-layer conversion requires all hoist layers: writable=%s",
-  async (writable) => {
-    const { translator } = setup();
-    const input = documentSet(redisDocuments());
-    const result = await Effect.runPromise(
-      Effect.result(
-        translator.translate({
-          ...input,
-          mode: "single-layer",
-          selectedSourceIds: [document(".lando.local.yml", "").sourceId],
-          writableLayerIds: writable ? ["dist", "local"] : ["local"],
-        }),
-      ),
-    );
-    expect(result._tag).toBe(writable ? "Success" : "Failure");
-    if (result._tag === "Failure")
-      expect(result.failure.remediation).toBe(
-        "This layer's conversion also needs edits to dist; run the full conversion instead of --file.",
-      );
-  },
-);
-
 test("emits deterministic outputs and diagnostics", async () => {
   const { translator } = setup();
   const input = documentSet(redisDocuments());
@@ -284,6 +261,9 @@ test("reports config that has no recipe", async () => {
   );
 });
 
+/** Stands for the converted file whose fragment the request holds. */
+const LANDO4 = "recipe:\n  id: wordpress\n";
+
 test("single-layer conversion merges established deltas before applying a later option", async () => {
   const { fake, translator } = setup();
   const full = await Effect.runPromise(
@@ -298,11 +278,7 @@ test("single-layer conversion merges established deltas before applying a later 
   const canonical = full.outputs.find(({ targetLayer }) => targetLayer === "canonical");
   if (dist === undefined || canonical === undefined) throw new Error("expected dist and canonical outputs");
   const local = document(".lando.local.yml", 'config: {php: "8.2"}\n');
-  const input = documentSet([
-    document(".lando.dist.yml", "recipe: wordpress\n"),
-    document(".lando.yml", "recipe: wordpress\n"),
-    local,
-  ]);
+  const input = documentSet([document(".lando.dist.yml", LANDO4), document(".lando.yml", LANDO4), local]);
   const result = await Effect.runPromise(
     translator.translate({
       ...input,
@@ -351,7 +327,7 @@ test.each([false, true])(
     const local = document(".lando.local.yml", 'config: {database: "postgres:16"}\n');
     const result = await Effect.runPromise(
       translator.translate({
-        ...documentSet([base, local]),
+        ...documentSet([document(".lando.yml", LANDO4), local]),
         mode: "single-layer",
         selectedSourceIds: [local.sourceId],
         writableLayerIds: ["local"],

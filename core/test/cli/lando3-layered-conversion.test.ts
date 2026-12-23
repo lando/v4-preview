@@ -1,10 +1,10 @@
 /**
- * Converting one Lando 3 file with `--file` over an app already converted must not lose a setting.
+ * Converting a later Lando 3 file over an app that is already Lando 4 must not lose a setting.
  *
- * Each case writes a few Lando 3 settings below or above the file that names the recipe, converts that
- * file first and the other after it, and compares the resolved app with a full conversion of both. A
- * setting that does not end up the same needs a diagnostic at its own key, or must stop the conversion.
- * Both apps are compared again after changing each option that turns a part of the recipe on or off.
+ * Each case converts the file that names the recipe, then one with a single Lando 3 setting above it, and
+ * compares the resolved app with a full conversion of both. A setting that does not end up the same needs a
+ * diagnostic at its own key, or must stop the conversion. Both apps are compared again after changing each
+ * option that turns a part of the recipe on or off.
  */
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -12,13 +12,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { makeConfigTranslators } from "@lando/lando3";
 import { loadLandofileLayers } from "@lando/landofile/service";
-import { isPlainRecord, landofileLayerRank } from "@lando/sdk/landofile";
-import {
-  type ConfigTranslateDiagnostic,
-  type ConfigTranslateOutput,
-  ConfigTranslateSourceId,
-  type RecipeOptionType,
-  type RecipeOptionValue,
+import { isPlainRecord } from "@lando/sdk/landofile";
+import type {
+  ConfigTranslateDiagnostic,
+  ConfigTranslateOutput,
+  RecipeOptionType,
+  RecipeOptionValue,
 } from "@lando/sdk/schema";
 import { serviceTypeFacts } from "@lando/service-lando";
 import { Effect, Result } from "effect";
@@ -44,35 +43,34 @@ interface Conversion {
   readonly diagnostics: readonly ConfigTranslateDiagnostic[];
 }
 
-/** `undefined` when the conversion is refused. */
+/** Convert the Lando 3 files over the ones already converted. `undefined` when the conversion is refused. */
 const convert = async (
   files: Files,
-  over?: { readonly established: Conversion; readonly selected: readonly string[] },
+  established: readonly ConfigTranslateOutput[] = [],
 ): Promise<Conversion | undefined> => {
-  const everything = legacyDocumentSet(
-    Object.entries(files).map(([name, text]) => ({
-      sourceId: name,
-      name,
-      bytes: new TextEncoder().encode(text),
-    })),
+  const lando4: Files = Object.fromEntries(
+    established.map(({ targetLayer, fragment }) => [
+      convertedFileName(targetLayer),
+      Result.getOrThrow(emitConverted(fragment)),
+    ]),
   );
-  const { documents } = everything;
-  const input: typeof everything =
-    over === undefined
-      ? everything
-      : {
-          ...everything,
-          mode: "single-layer",
-          selectedSourceIds: over.selected.map((name) => ConfigTranslateSourceId.make(name)),
-          writableLayerIds: everything.writableLayerIds.filter((layer) =>
-            documents.some(({ path, layerId }) => layerId === layer && over.selected.includes(String(path))),
-          ),
-          currentLowerV4Fragments: over.established.outputs.map(({ targetLayer, fragment }) => ({
-            layerId: targetLayer,
-            fragment,
+  const result = await Effect.runPromise(
+    translator
+      .translate({
+        ...legacyDocumentSet(
+          Object.entries({ ...files, ...lando4 }).map(([name, text]) => ({
+            sourceId: name,
+            name,
+            bytes: new TextEncoder().encode(text),
           })),
-        };
-  const result = await Effect.runPromise(translator.translate(input).pipe(Effect.result));
+        ),
+        currentLowerV4Fragments: established.map(({ targetLayer, fragment }) => ({
+          layerId: targetLayer,
+          fragment,
+        })),
+      })
+      .pipe(Effect.result),
+  );
   if (Result.isFailure(result) || result.success.diagnostics.some(({ kind }) => kind === "unsupported"))
     return undefined;
   return result.success;
@@ -345,17 +343,14 @@ proxy: {appserver_nginx: [high.lndo.site]}
 tooling: {nginx: {service: appserver_nginx, cmd: nginx -v}}
 events: {post-start: [{appserver_nginx: nginx -v}]}
 `;
-const LOCAL = "services: {database: {overrides: {environment: {LOCAL: a}}}}\n";
 
 const apps = recipes.flatMap(({ id, snippets, configOnly }) =>
   [
-    ["", ""],
-    ...(configOnly ? [] : [[" with its own settings", RICH]]),
+    // An app with settings of its own has more to lose, so the bare one has nothing to add.
+    configOnly ? ["", ""] : [" with its own settings", RICH],
     ...(id === "drupal" ? [[" behind nginx", RICH_NGINX]] : []),
   ].map(([label = "", settings = ""]) => ({
     id,
-    configOnly,
-    hasSettings: settings !== "",
     label: `${id}${label}`,
     recipe: `name: app\nrecipe: ${id === "drupal" ? "drupal11" : id}\n${settings}`,
     snippets: [
@@ -366,50 +361,39 @@ const apps = recipes.flatMap(({ id, snippets, configOnly }) =>
   })),
 );
 
-const LOWER = ".lando.upstream.yml";
-const HIGHER = ".lando.local.yml";
-const placements = [
-  { place: "below", file: LOWER, others: {} },
-  { place: "below, beside a file above", file: LOWER, others: { [HIGHER]: LOCAL } },
-  { place: "above", file: HIGHER, others: {} },
-] as const;
+const LOCAL = ".lando.local.yml";
 
 const startsWith = (path: Path, prefix: Path) => prefix.every((key, index) => path[index] === key);
 
+const written = (outputs: readonly Converted[]) =>
+  outputs.map(({ targetLayer, fragment }) => [targetLayer, fragment]);
+
 /** The settings that neither took effect nor said why. */
-const lostSettings = async (
-  { id, recipe, snippets }: (typeof apps)[number],
-  { file, others }: { readonly file: string; readonly others: Files },
-) => {
+const lostSettings = async ({ id, recipe, snippets }: (typeof apps)[number]) => {
   const established = await convert({ ".lando.yml": recipe });
   if (established === undefined) throw new Error("Expected the recipe file to convert.");
-  const without = await convert({ ".lando.yml": recipe, ...others });
-  if (without === undefined) throw new Error("Expected the app to convert without the settings.");
-  const unchanged = await load(without.outputs);
+  const unchanged = await load(established.outputs);
   const lost: unknown[] = [];
   const options = mapping(mapping(mapping(unchanged).recipe).options);
   const changes = (CHANGES[id] ?? []).filter(([name, value]) => options[name] !== value);
   for (const { yaml, key, same } of [...snippets, ...optionSnippets(id, established)]) {
-    const files = { ".lando.yml": recipe, [file]: `${yaml}\n`, ...others };
-    const partial = await convert(files, { established, selected: [file, ...Object.keys(others)] });
+    const partial = await convert({ [LOCAL]: `${yaml}\n` }, established.outputs);
     if (partial === undefined) continue;
-    const written = new Set(partial.outputs.map(({ targetLayer }) => targetLayer));
-    const outputs = [
-      ...established.outputs.filter(({ targetLayer }) => !written.has(targetLayer)),
-      ...partial.outputs,
-    ].toSorted((left, right) => landofileLayerRank(left.targetLayer) - landofileLayerRank(right.targetLayer));
-    const app = await load(outputs);
+    expect(partial.outputs.filter(({ targetLayer }) => targetLayer !== "local")).toEqual([]);
     const reported = partial.diagnostics.some(
       ({ kind, sourceId, keyPath }) =>
-        (kind === "dropped" || kind === "needs-review") && sourceId === file && startsWith(keyPath, key),
+        (kind === "dropped" || kind === "needs-review") && sourceId === LOCAL && startsWith(keyPath, key),
     );
     if (reported) continue;
-    const full = await convert(files);
+    const outputs = [...established.outputs, ...partial.outputs];
+    const app = await load(outputs);
+    if (same !== true && Bun.deepEquals(app, unchanged)) lost.push({ yaml, silent: true });
+    const full = await convert({ ".lando.yml": recipe, [LOCAL]: `${yaml}\n` });
     // A full conversion can refuse what this one can use, such as a service only the other file defines.
-    const expected = full === undefined ? undefined : await load(full.outputs);
-    if (expected !== undefined && !Bun.deepEquals(app, expected)) lost.push({ yaml, app, expected });
-    else if (same !== true && Bun.deepEquals(app, unchanged)) lost.push({ yaml, silent: true });
-    else if (full !== undefined)
+    if (full === undefined || Bun.deepEquals(written(outputs), written(full.outputs))) continue;
+    const expected = await load(full.outputs);
+    if (!Bun.deepEquals(app, expected)) lost.push({ yaml, app, expected });
+    else
       for (const change of changes) {
         const [now, wanted] = [withOption(outputs, id, change), withOption(full.outputs, id, change)];
         if (now === undefined || wanted === undefined) continue;
@@ -421,15 +405,6 @@ const lostSettings = async (
   return lost;
 };
 
-// An app with settings of its own has more to lose, so the bare one repeats only the first placement.
-const cases = placements.flatMap((placement) =>
-  apps
-    .filter(
-      ({ hasSettings, configOnly }) =>
-        hasSettings || placement.place === "below" || (configOnly === true && placement.place === "above"),
-    )
-    .map((app) => ({ ...placement, ...app })),
-);
 test.each(recipes.map(({ id }) => id))(
   "the option checks reach every variant of the %s recipe",
   async (id) => {
@@ -443,10 +418,10 @@ test.each(recipes.map(({ id }) => id))(
     expect(conditions?.filter((condition) => !reached(condition))).toEqual([]);
   },
 );
-test.each(cases)(
-  "no setting $place the $label file is lost when it converts alone",
-  async ({ file, others, ...app }) => {
-    expect(await lostSettings(app, { file, others })).toEqual([]);
+test.each(apps)(
+  "no setting above the $label file is lost when it converts later",
+  async (app) => {
+    expect(await lostSettings(app)).toEqual([]);
   },
   60_000,
 );

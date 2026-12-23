@@ -40,8 +40,6 @@ export interface RecipePrefixFacts {
   /** Services only the recipe being converted defines; one the Lando 3 files add is not inherited. */
   readonly recipeServices: ReadonlySet<string>;
   readonly hasRecipe: boolean;
-  /** Whether a converted file names the recipe, so a file below it cannot set an option. */
-  readonly hasEstablishedRecipe: boolean;
   readonly primary: string | undefined;
 }
 
@@ -134,15 +132,9 @@ export const recipePrefixFacts = (
 ): RecipePrefixFacts => {
   const rank = landofileLayerRank(layer);
   const recipe = lowered.prefixes.findLast(({ targetLayer }) => landofileLayerRank(targetLayer) <= rank);
-  const recipeRank = recipe === undefined ? -1 : landofileLayerRank(recipe.targetLayer);
-  const below: V4Wire[] = [];
-  const above: V4Wire[] = [];
-  for (const known of established) {
-    const knownRank = landofileLayerRank(known.layer);
-    if (knownRank <= recipeRank) below.push(known.fragment);
-    else if (knownRank <= rank) above.push(known.fragment);
-  }
-  // Replay the recipe delta above the established layers, after their individual variants.
+  const below = established
+    .filter((known) => landofileLayerRank(known.layer) <= rank)
+    .map(({ fragment }) => fragment);
   const layers = [
     ...below.map((fragment) => ({ fragment, established: true })),
     ...(recipe === undefined
@@ -153,7 +145,6 @@ export const recipePrefixFacts = (
             established: false,
           },
         ]),
-    ...above.map((fragment) => ({ fragment, established: true })),
   ];
   const options = mapping(mapping(mergeLandofiles(layers.map(({ fragment }) => fragment)).recipe).options);
   const selected: V4Wire[] = [];
@@ -251,7 +242,6 @@ export const recipePrefixFacts = (
     establishedEvents: mapping(establishedNow.events),
     recipeServices,
     hasRecipe: establishedRecipe(effective) !== undefined,
-    hasEstablishedRecipe: establishedRecipe(establishedNow) !== undefined,
     primary: typeof effective.primary === "string" ? effective.primary : undefined,
   };
 };

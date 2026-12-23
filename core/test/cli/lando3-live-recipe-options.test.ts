@@ -6,12 +6,7 @@ import { makeConfigTranslators } from "@lando/lando3";
 import { loadLandofileLayers } from "@lando/landofile/service";
 import { isPlainRecord, mergeLandofiles, override, reset } from "@lando/sdk/landofile";
 import { selectRecipeVariants } from "@lando/sdk/recipes";
-import {
-  type ConfigTranslateOutput,
-  ConfigTranslateSourceId,
-  type RecipeOptionType,
-  type RecipeOptionValue,
-} from "@lando/sdk/schema";
+import type { ConfigTranslateOutput, RecipeOptionType, RecipeOptionValue } from "@lando/sdk/schema";
 import type { RecipeDecomposerFactory } from "@lando/sdk/services";
 import { serviceTypeFacts } from "@lando/service-lando";
 import { Effect, Result } from "effect";
@@ -647,7 +642,7 @@ test.each(fixtures)("$name survives every recipe option", async ({ files, ...fix
 });
 
 interface LayerFixture extends Fixture {
-  /** The Lando 3 file converted on its own over `files`, which were converted before it. */
+  /** The Lando 3 file converted after `files`, which are already Lando 4. */
   readonly local: string;
   /** Variants the owner added to the converted `.lando.yml`. */
   readonly added?: readonly { readonly when: string; readonly config: Mapping }[];
@@ -821,7 +816,7 @@ services: {chrome: {overrides: {environment: {FOO: bar}}}}
 ];
 
 test.each(layerFixtures)(
-  "$name survives every recipe option when converted on its own",
+  "$name survives every recipe option when converted later",
   async ({ files, local, added, ...fixture }) => {
     const converted = await convert(legacy(files));
     if (converted === undefined) throw new Error("Expected the established files to convert.");
@@ -840,10 +835,7 @@ test.each(layerFixtures)(
           },
     );
     const outputs = await convert({
-      ...legacy({ ...files, ".lando.local.yml": local }),
-      mode: "single-layer",
-      selectedSourceIds: [ConfigTranslateSourceId.make(".lando.local.yml")],
-      writableLayerIds: ["local"],
+      ...legacy({ ...edited(established, {}), ".lando.local.yml": local }),
       currentLowerV4Fragments: established.map(({ targetLayer, fragment }) => ({
         layerId: targetLayer,
         fragment,
@@ -856,66 +848,6 @@ test.each(layerFixtures)(
 );
 
 const mapping = (value: unknown): Mapping => (isPlainRecord(value) ? value : {});
-
-const convertOver = async (
-  established: readonly ConfigTranslateOutput[],
-  files: Files,
-  selected: readonly string[],
-) => {
-  const outputs = await convert({
-    ...legacy(files),
-    mode: "single-layer",
-    selectedSourceIds: selected.map((name) => ConfigTranslateSourceId.make(name)),
-    writableLayerIds: selected.map((name) => (name.includes("upstream") ? "upstream" : "local")),
-    currentLowerV4Fragments: established.map(({ targetLayer, fragment }) => ({
-      layerId: targetLayer,
-      fragment,
-    })),
-  });
-  if (outputs === undefined) throw new Error("Expected the later files to convert.");
-  return outputs;
-};
-const COMPANION = "services: {appserver_nginx: {overrides: {environment: {FOO: bar}}}}\n";
-const companion = ({ webserver }: Options) => [
-  when(webserver === "nginx", { services: { edge: { environment: { FOO: "bar" } } } }),
-];
-
-test.each([
-  ["settings alone", D11_NGINX, { ".lando.upstream.yml": COMPANION }, companion],
-  [
-    "settings, with nginx turned off above",
-    D11_NGINX,
-    { ".lando.upstream.yml": COMPANION, ".lando.local.yml": "config: {via: apache}\n" },
-    companion,
-  ],
-  [
-    "settings, with nginx turned on above",
-    `name: app\n${D11}`,
-    { ".lando.upstream.yml": COMPANION, ".lando.local.yml": "config: {via: nginx}\n" },
-    companion,
-  ],
-  [
-    "recipe config",
-    `name: app\n${D11}`,
-    {
-      ".lando.upstream.yml": "config: {xdebug: true}\n",
-      ".lando.local.yml": "services: {appserver: {overrides: {environment: {FOO: bar}}}}\n",
-    },
-    () => [{ services: { appserver: { xdebug: true, environment: { FOO: "bar" } } } }],
-  ],
-] as const)(
-  "a file below the established recipe file survives every recipe option: %s",
-  async (_name, canonical, files, authored) => {
-    const established = await convert(legacy({ ".lando.yml": canonical }));
-    if (established === undefined) throw new Error("Expected the established file to convert.");
-    const outputs = await convertOver(established, { ".lando.yml": canonical, ...files }, Object.keys(files));
-    const order = ["upstream", "canonical", "local"];
-    const all = [...established, ...outputs].toSorted(
-      (left, right) => order.indexOf(left.targetLayer) - order.indexOf(right.targetLayer),
-    );
-    await expectFollowsOptions(all, { recipe: "drupal", authored });
-  },
-);
 
 test("a task's own env joins the env that reads the moved URL", async () => {
   const wordpress = ports.decomposers.get("wordpress");

@@ -1,0 +1,250 @@
+/** Which files `lando app:config:translate --from lando3` converts when some of them are already Lando 4. */
+import { expect, test } from "bun:test";
+import { LANDOFILE_EDITOR_SCHEMA_URL } from "@lando/sdk/schema";
+import { Effect, Result } from "effect";
+import {
+  type AppConfigTranslateOptions,
+  renderConfigTranslateResult,
+} from "../../src/cli/commands/app-config-translate.ts";
+import { snapshot, withFixture } from "./translate-lando3-fixture.ts";
+
+type Files = Readonly<Record<string, string>>;
+
+const COMMAND = "lando app:config:translate --from lando3";
+const PLAIN = `${COMMAND} --write`;
+const HEADER = `# yaml-language-server: $schema=${LANDOFILE_EDITOR_SCHEMA_URL}\n`;
+const NOTHING = "Already Lando 4, nothing to convert";
+
+const MAIN = ".lando.yml";
+const LOCAL = ".lando.local.yml";
+const DIST = ".lando.dist.yml";
+const UPSTREAM = ".lando.upstream.yml";
+const RECIPE = ".lando.recipe.yml";
+
+/** Lando 3 ignored `ports` on a service. */
+const lando4 =
+  "name: a\nservices:\n  web:\n    type: php:8.3\n    via: apache\n    webroot: web\n    ports:\n      - 8080:80\n";
+const lando4Recipe = "name: a\nrecipe:\n  id: lamp\n";
+const lando3 = "services:\n  web:\n    overrides:\n      environment: {FOO: bar}\n";
+const lando3Recipe = "name: a\nrecipe: lamp\nconfig: {php: '8.3'}\n";
+const lando3Appserver = lando3.replace("web:", "appserver:");
+const both = "services:\n  web:\n    type: node:24\n";
+const lando3Task = "tooling:\n  hi:\n    service: appserver\n    cmd: echo hi\nexcludes: [tmp]\n";
+
+/** Run the command on an app and say what happened to its files. */
+const translate = async (files: Files, ...selections: readonly (readonly string[])[]) => {
+  const outcomes: {
+    readonly changed: readonly string[];
+    readonly text: string;
+    readonly notes: readonly string[];
+  }[] = [];
+  let after: Files = files;
+  await withFixture(async ({ root, run }) => {
+    for (const selected of selections) {
+      const before = await snapshot(root);
+      const options: AppConfigTranslateOptions = { write: true, files: selected };
+      const result = await Effect.runPromise(Effect.result(run(options)));
+      after = await snapshot(root);
+      const names = [...new Set([...Object.keys(before), ...Object.keys(after)])];
+      const changed = names.filter((name) => before[name] !== after[name]).toSorted();
+      if (Result.isFailure(result)) {
+        const { message, remediation = "" } = result.failure;
+        outcomes.push({ changed, text: `${message}\n${remediation}`, notes: ["failed"] });
+        continue;
+      }
+      if (result.success.mode !== "write") throw new Error("Expected a write.");
+      outcomes.push({
+        changed,
+        text: renderConfigTranslateResult(result.success),
+        notes: result.success.diagnostics.map(({ message }) => message),
+      });
+    }
+  }, files);
+  const [first] = outcomes;
+  if (first === undefined) throw new Error("Expected at least one run.");
+  return { ...first, outcomes, after };
+};
+
+test("a Lando 3 local file converts beside a Lando 4 .lando.yml, which stays as written", async () => {
+  const files = { [MAIN]: lando4, [LOCAL]: lando3 };
+  const plain = await translate(files, [], []);
+  expect(plain.changed).toEqual([LOCAL]);
+  expect(plain.after[MAIN]).toBe(lando4);
+  expect(Bun.YAML.parse(plain.after[LOCAL] ?? "")).toEqual({
+    services: { web: { environment: { FOO: "bar" } } },
+  });
+  expect(plain.outcomes[1]).toMatchObject({ changed: [], notes: [], text: expect.stringContaining(NOTHING) });
+  const selected = await translate(files, [LOCAL]);
+  expect(selected.after).toEqual(plain.after);
+  expect(selected.notes).toEqual(plain.notes);
+});
+
+test("a Lando 4 local file stays as written above a Lando 3 .lando.yml, and the recipe keeps its variants", async () => {
+  const local = "services:\n  appserver:\n    ports:\n      - 8080:80\n";
+  const { changed, after, outcomes } = await translate({ [MAIN]: lando3Recipe, [LOCAL]: local }, [], []);
+  expect(changed).toEqual([MAIN]);
+  expect(after[LOCAL]).toBe(local);
+  expect(Bun.YAML.parse(after[MAIN] ?? "")).toHaveProperty("variants");
+  expect(outcomes[1]).toMatchObject({ changed: [], notes: [] });
+});
+
+test.each([
+  ["with a recipe", { [MAIN]: lando3Recipe, [LOCAL]: "config: {php: '8.2'}\n" }],
+  ["without a recipe", { [MAIN]: "name: a\nservices: {web: {type: node:24, api: 3}}\n", [LOCAL]: lando3 }],
+  [
+    "with a file that has no settings left",
+    { [MAIN]: "name: a\nservices: {web: {type: node:24, api: 3}}\n", [LOCAL]: "excludes: []\n" },
+  ],
+  ["that is all Lando 4 already", { [MAIN]: lando4 }],
+] as const)("a second run on an app %s writes nothing and succeeds", async (_name, files) => {
+  const { outcomes } = await translate(files, [], [], [MAIN]);
+  for (const outcome of outcomes.slice(1))
+    expect(outcome).toMatchObject({ changed: [], notes: [], text: expect.stringContaining(NOTHING) });
+});
+
+test("a file valid in both versions converts unless another file is Lando 4", async () => {
+  expect((await translate({ [MAIN]: `name: a\n${both}` }, [])).changed).toEqual([MAIN]);
+  expect((await translate({ [MAIN]: `name: a\n${both}`, [LOCAL]: lando3 }, [])).changed).toEqual([
+    LOCAL,
+    MAIN,
+  ]);
+  const command = `${COMMAND} --file ${LOCAL} --write`;
+  const beside = await translate({ [MAIN]: lando4, [LOCAL]: both }, [], [LOCAL], []);
+  expect(beside.changed).toEqual([]);
+  expect(beside.notes).toEqual([expect.stringContaining(command)]);
+  expect(beside.text.split("\n").filter((line) => line.includes(command))).toHaveLength(1);
+  expect(beside.outcomes[1]?.changed).toEqual([LOCAL]);
+  expect(beside.outcomes[2]).toMatchObject({ changed: [], notes: [] });
+});
+
+test("selecting a Lando 4 file says what is left to convert", async () => {
+  const { changed, notes } = await translate({ [MAIN]: lando4, [LOCAL]: lando3 }, [MAIN]);
+  expect(changed).toEqual([]);
+  expect(notes).toEqual([expect.stringMatching(/^\.lando\.yml is already Lando 4\..*\.lando\.local\.yml/u)]);
+  expect(notes[0]).toContain(PLAIN);
+});
+
+const byHand = (lower: string, upper: string) =>
+  new RegExp(
+    `Move the settings from ${lower} into ${upper} by hand in Lando 4 form`.replaceAll(".", "\\."),
+    "u",
+  );
+test.each([
+  [
+    "a Lando 4 file above names the recipe",
+    { [DIST]: lando3Task, [MAIN]: lando4Recipe },
+    [],
+    byHand(DIST, MAIN),
+  ],
+  [
+    "a Lando 4 file with the recipe sits between two Lando 3 files",
+    { [DIST]: lando3Task, [MAIN]: lando4Recipe, [LOCAL]: "config: {php: '8.2'}\n" },
+    [],
+    byHand(DIST, MAIN),
+  ],
+  [
+    "the recipe is named above a Lando 4 file in between",
+    { [DIST]: "config: {php: '8.2'}\n", [UPSTREAM]: lando4, [MAIN]: lando3Recipe },
+    [],
+    byHand(DIST, UPSTREAM),
+  ],
+  [
+    ".lando.recipe.yml would change a Lando 4 .lando.dist.yml",
+    { [DIST]: lando4, [RECIPE]: lando3, [UPSTREAM]: lando3, [MAIN]: "name: a\n" },
+    [],
+    byHand(RECIPE, DIST),
+  ],
+  [
+    ".lando.recipe.yml still has settings below the selected file",
+    { [DIST]: lando4, [RECIPE]: lando3, [LOCAL]: lando3 },
+    [LOCAL],
+    /Rename \.lando\.recipe\.yml to \.lando\.upstream\.yml/u,
+  ],
+] as const)("nothing is written when %s", async (_name, files, selected, advice) => {
+  const { changed, notes, text } = await translate(files, selected);
+  expect(changed).toEqual([]);
+  expect(notes).toEqual(["failed"]);
+  expect(text).toMatch(advice);
+});
+
+test("a Lando 4 file between two Lando 3 files gets commands that convert both", async () => {
+  const files = {
+    [DIST]: lando3Recipe,
+    [UPSTREAM]: "services:\n  web:\n    type: node:24\n    ports:\n      - 8080:80\n",
+    [LOCAL]: "config: {php: '8.2'}\n",
+  };
+  const { changed, text, outcomes, after } = await translate(files, [], [DIST], []);
+  expect(changed).toEqual([]);
+  for (const name of [DIST, UPSTREAM, LOCAL]) expect(text).toContain(name);
+  expect(text).toContain(`${COMMAND} --file ${DIST} --write`);
+  expect(outcomes.slice(1).map((outcome) => outcome.changed)).toEqual([[DIST], [LOCAL]]);
+  expect(after[UPSTREAM]).toBe(files[UPSTREAM]);
+});
+
+test.each([
+  ["unselected Lando 3 files below", { [MAIN]: lando3Recipe, [LOCAL]: lando3Appserver }, [LOCAL], MAIN],
+  [
+    "the recipe in an unselected Lando 3 file above",
+    { [DIST]: lando3Task, [MAIN]: lando3Recipe },
+    [DIST],
+    MAIN,
+  ],
+  [
+    ".lando.dist.yml without .lando.recipe.yml",
+    { [DIST]: lando3Recipe, [RECIPE]: lando3Appserver },
+    [DIST],
+    RECIPE,
+  ],
+  [
+    ".lando.recipe.yml without .lando.dist.yml",
+    { [DIST]: lando3Recipe, [RECIPE]: lando3Appserver },
+    [RECIPE],
+    DIST,
+  ],
+] as const)("--file with %s names the plain command, which works", async (_name, files, selected, other) => {
+  const { changed, notes, text, outcomes } = await translate(files, selected, []);
+  expect(changed).toEqual([]);
+  expect(notes).toEqual(["failed"]);
+  expect(text).toContain(other);
+  expect(text).toContain(PLAIN);
+  expect(outcomes[1]?.changed).toEqual(Object.keys(files).toSorted());
+});
+
+test("an app whose files would not load together is left alone", async () => {
+  const local = "recipe:\n  options:\n    php: '8.2'\n";
+  const { changed, notes, text } = await translate(
+    { [MAIN]: "name: a\nservices: {web: {type: node:24, api: 3}}\n", [LOCAL]: local },
+    [],
+  );
+  expect({ changed, notes }).toEqual({ changed: [], notes: ["failed"] });
+  expect(text).toContain(`${LOCAL} would not load`);
+});
+
+test("a Lando 4 file with an error is never converted as Lando 3", async () => {
+  for (const broken of [`${HEADER}services:\n  web:\n    nope: true\n`, `${lando4Recipe}nope: true\n`]) {
+    const { changed, text } = await translate({ [MAIN]: broken }, []);
+    expect(changed).toEqual([]);
+    expect(text).toContain("lando app:config:lint");
+  }
+});
+
+const detected = async (files: Files) => {
+  let matches: readonly (readonly [string, readonly string[]])[] = [];
+  await withFixture(async ({ run }) => {
+    const result = await Effect.runPromise(run({ detect: true }));
+    if (result.mode !== "detect") throw new Error("Expected detection.");
+    matches = result.matches
+      .filter(({ translator }) => translator === "lando3")
+      .map(({ confidence, sourceIds }) => [String(confidence), sourceIds.map(String)]);
+  }, files);
+  return matches;
+};
+test.each([
+  ["the team case", { [MAIN]: lando4, [LOCAL]: lando3 }, [["exact", [LOCAL]]]],
+  ["a Lando 4 file with a shorthand route", { [MAIN]: `${lando4}proxy:\n  web:\n    - a.lndo.site\n` }, []],
+  ["both valid beside Lando 3", { [MAIN]: `name: a\n${both}`, [LOCAL]: lando3 }, [["exact", [MAIN, LOCAL]]]],
+  ["both valid beside Lando 4", { [MAIN]: lando4, [LOCAL]: both }, []],
+  ["both valid alone", { [MAIN]: `name: a\n${both}` }, [["possible", [MAIN]]]],
+] as const)("--detect reports what the plain command converts: %s", async (_name, files, expected) => {
+  expect(await detected(files)).toEqual(expected.map(([confidence, names]) => [confidence, [...names]]));
+});

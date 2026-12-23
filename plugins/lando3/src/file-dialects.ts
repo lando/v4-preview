@@ -1,0 +1,140 @@
+/**
+ * Which version of Lando each of an app's files is written for. Detection and conversion both start here,
+ * so they always agree.
+ *
+ * A file is Lando 4 only when it is valid Lando 4 and has something Lando 3 could not have meant.
+ */
+import { isMarkedLando4, isPlainRecord, readLandofileFragment } from "@lando/sdk/landofile";
+import type { ConfigTranslateDocument, LandofileLayer } from "@lando/sdk/schema";
+import { Effect, Option } from "effect";
+import {
+  type Lando3Path,
+  type Lando3SourceLayer,
+  lando3SourceLayerOrder,
+  lando3TargetLayer,
+} from "./contract.ts";
+import { mergedToPlain } from "./legacy-merge.ts";
+import { type V4Wire, mapping } from "./lowering-contract.ts";
+import { decodeLando3Landofile } from "./model.ts";
+import { type Lando3Signal, lando3Signals } from "./signals.ts";
+import { isAppRootLando3Layer, sourceLayerForDocument } from "./source-layers.ts";
+import { hasTopLevelDisposition } from "./top-level-dispositions.ts";
+import { readSource } from "./translator-source.ts";
+
+export interface AppFile {
+  readonly document: ConfigTranslateDocument;
+  readonly name: string;
+  readonly layer: Lando3SourceLayer;
+  readonly target: LandofileLayer;
+  /** `both` is valid Lando 4 that Lando 3 reads too. `broken-lando4` says it is Lando 4 but is not valid. */
+  readonly dialect: "lando3" | "lando4" | "both" | "broken-lando4";
+  readonly signals: readonly Lando3Signal[];
+  readonly hasSettings: boolean;
+  /** The recipe the file names, and how: Lando 3 used a plain string, Lando 4 a mapping with an id. */
+  readonly recipe: { readonly name: string; readonly isLando4: boolean } | undefined;
+}
+
+const DIRECTIVES: ReadonlySet<string> = new Set(["!reset", "!override"]);
+
+/** Whether a valid Lando 4 file holds something Lando 3 would have ignored or could not read. */
+const isOnlyLando4 = (value: V4Wire, lower: ReadonlyMap<string, V4Wire>, isLegacy: boolean): boolean => {
+  const services = Object.entries(mapping(value.services)).map(([name, service]) => [
+    name,
+    // Which keys a service accepts depends on its api and type, which a lower file can set.
+    isPlainRecord(service) ? { ...lower.get(name), ...service } : service,
+  ]);
+  const { unknownKeys, tags } = decodeLando3Landofile({
+    ...value,
+    ...(services.length === 0 ? {} : { services: Object.fromEntries(services) }),
+  });
+  const isIgnored = (path: Lando3Path) => path.length > 1 || !hasTopLevelDisposition(String(path[0]));
+  return (
+    isPlainRecord(value.recipe) ||
+    (value.runtime === 4 && !isLegacy) ||
+    unknownKeys.some(isIgnored) ||
+    tags.some(({ tag }) => DIRECTIVES.has(tag))
+  );
+};
+
+const recipeOf = ({ recipe }: V4Wire): AppFile["recipe"] => {
+  if (typeof recipe === "string") return { name: recipe, isLando4: false };
+  const { id } = mapping(recipe);
+  return typeof id === "string" ? { name: id, isLando4: true } : undefined;
+};
+
+/** The Landofiles in an app's root, in the order Lando 3 loaded them. */
+export const readAppFiles = Effect.fnUntraced(function* (
+  documents: readonly ConfigTranslateDocument[],
+): Effect.fn.Return<readonly AppFile[], never> {
+  const files: AppFile[] = [];
+  const lower = new Map<string, V4Wire>();
+  const ordered = documents
+    .filter(isAppRootLando3Layer)
+    .toSorted(
+      (left, right) =>
+        lando3SourceLayerOrder(sourceLayerForDocument(left)) -
+        lando3SourceLayerOrder(sourceLayerForDocument(right)),
+    );
+  for (const document of ordered) {
+    const name = document.path ?? String(document.sourceId);
+    const layer = sourceLayerForDocument(document);
+    const content = new TextDecoder().decode(document.bytes);
+    const legacy = yield* Effect.option(readSource(document));
+    const value = Option.isSome(legacy) ? mapping(mergedToPlain(legacy.value.source.value)) : {};
+    const signals = lando3Signals(document);
+    const isValid = Option.isSome(
+      yield* Effect.option(readLandofileFragment({ file: name, content, cwd: "." })),
+    );
+    const dialect = (): AppFile["dialect"] => {
+      // Lando 4 never reads this file, whatever it holds.
+      if (layer === "recipe") return "lando3";
+      if (!isValid) return isMarkedLando4(content, value) ? "broken-lando4" : "lando3";
+      if (isMarkedLando4(content, value) || isOnlyLando4(value, lower, signals.length > 0)) return "lando4";
+      return signals.length > 0 ? "lando3" : "both";
+    };
+    files.push({
+      document,
+      name,
+      layer,
+      target: lando3TargetLayer(layer),
+      dialect: dialect(),
+      signals,
+      hasSettings: Option.isNone(legacy) || Object.keys(value).length > 0,
+      recipe: recipeOf(value),
+    });
+    for (const [service, settings] of Object.entries(mapping(value.services))) {
+      const { api, type } = mapping(settings);
+      const known = {
+        ...(api === undefined ? {} : { api }),
+        ...(type === undefined ? {} : { type }),
+      };
+      lower.set(service, { ...lower.get(service), ...known });
+    }
+  }
+  return files;
+});
+
+/** The files a conversion of the whole app replaces. A file valid in both follows the rest of the app. */
+export const convertibleFiles = (files: readonly AppFile[]): readonly AppFile[] => {
+  const isMixed = files.some(({ dialect }) => dialect === "lando4" || dialect === "broken-lando4");
+  const recipe = files.find(({ layer, hasSettings }) => layer === "recipe" && hasSettings);
+  return files.filter((file) => {
+    switch (file.dialect) {
+      case "lando3":
+        // Without settings, .lando.recipe.yml has nothing to add to a file that is already Lando 4.
+        return (
+          file.layer !== "recipe" ||
+          file.hasSettings ||
+          !files.some(({ layer, dialect }) => layer === "dist" && dialect === "lando4")
+        );
+      case "both":
+        // .lando.recipe.yml becomes part of .lando.dist.yml, so the two convert together.
+        return !isMixed || (file.layer === "dist" && recipe !== undefined);
+      case "lando4":
+      case "broken-lando4":
+        return false;
+      default:
+        return file.dialect satisfies never;
+    }
+  });
+};

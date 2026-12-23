@@ -27,8 +27,8 @@ import { CliInvocation } from "../../runtime/invocation-context";
 import { invocationSnapshotBoundary } from "./app-config-migrate-write.ts";
 import {
   buildDocumentSetShape,
-  lowerV4LayerFragments,
   orderSourcePaths,
+  readLando4Layers,
 } from "./app-config-translate-document-set.ts";
 import { encodeTranslateOutputs } from "./app-config-translate-encode.ts";
 import { validateTranslatedIncludeTargets } from "./app-config-translate-includes.ts";
@@ -183,14 +183,7 @@ export const appConfigTranslate = Effect.fn("AppConfigTranslate.translate")(func
     sourceIds: files,
     selected: explicit.length === 0 ? undefined : explicit.map(String),
   });
-  const currentLowerV4Fragments =
-    shape.mode === "single-layer"
-      ? yield* lowerV4LayerFragments({
-          appRoot,
-          selectedSourceIds: shape.selectedSourceIds,
-          documents,
-        })
-      : [];
+  const { fragments: currentLowerV4Fragments, unreadable } = yield* readLando4Layers({ appRoot, documents });
   const {
     outputs,
     diagnostics: frontendDiagnostics,
@@ -205,13 +198,19 @@ export const appConfigTranslate = Effect.fn("AppConfigTranslate.translate")(func
     writableLayerIds: shape.writableLayerIds,
   });
 
-  const encoded = frontendDiagnostics.some((diagnostic) => diagnostic.kind === "unsupported")
-    ? []
-    : yield* encodeTranslateOutputs(
-        { appRoot, inputPath },
-        { outputs, currentLowerV4Fragments, ...(expectations === undefined ? {} : { expectations }) },
-        target.encode,
-      );
+  const encoded =
+    outputs.length === 0 || frontendDiagnostics.some((diagnostic) => diagnostic.kind === "unsupported")
+      ? []
+      : yield* encodeTranslateOutputs(
+          { appRoot, inputPath },
+          {
+            outputs,
+            currentLowerV4Fragments,
+            unreadable,
+            ...(expectations === undefined ? {} : { expectations }),
+          },
+          target.encode,
+        );
   const { redactor } = yield* resolveSecretsRedactor({ sourceEnv: (yield* CliInvocation).env });
   const encodingDiagnostics = [...frontendDiagnostics, ...encoded.flatMap((result) => result.diagnostics)];
   const includeDiagnostics = yield* validateTranslatedIncludeTargets(appRoot, outputs);

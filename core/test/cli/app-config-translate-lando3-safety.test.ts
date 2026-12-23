@@ -50,7 +50,7 @@ test("single-layer conversion refuses legacy context before staging", () =>
     // Then
     expect(result).toMatchObject({ _tag: "Failure", failure: { _tag: "ConfigTranslateError" } });
     if (result._tag === "Failure" && result.failure._tag === "ConfigTranslateError")
-      expect(result.failure.remediation).toContain("full conversion");
+      expect(result.failure.remediation).toContain("lando app:config:translate --from lando3 --write");
     expect(await snapshot(root)).toEqual(originals);
     expect((await readdir(root)).sort()).toEqual(Object.keys(originals).sort());
   }));

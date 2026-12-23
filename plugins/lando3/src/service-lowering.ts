@@ -217,10 +217,7 @@ export const lowerServiceViews = (
     const reporting = claimReporter(sections, report);
     const inherited = facts.get(view.targetLayer);
     const recipe = recipeAt(view);
-    const { companions, missing } = nginxCompanions(doc, recipe, report, {
-      elsewhere,
-      canSetOptions: inherited?.hasRecipe === true || recipe?.hasEstablishedRecipe !== true,
-    });
+    const { companions, missing } = nginxCompanions(doc, recipe, report, elsewhere);
     const appserver = renamedAppserver(doc, recipe, report);
     const renames = new Map([...companions, ...appserver]);
     const tooling = lowerTooling(doc.tooling, reporting, recipe?.runnableTasks);

@@ -1,8 +1,9 @@
+import { basename } from "node:path";
 import { assessTranslateExpectations } from "@lando/engine/planner/home-expectations";
 import { landofileLayerPaths } from "@lando/landofile/layers";
 import { rejectUnsupportedToolingFeatures } from "@lando/landofile/tooling-unsupported";
 import { mapFailures } from "@lando/sdk/command-result";
-import { ConfigTranslateError } from "@lando/sdk/errors";
+import { ConfigTranslateError, LandofileValidationError, causeMessage } from "@lando/sdk/errors";
 import { containsReservedBinding } from "@lando/sdk/expressions";
 import { decodeLandofileAuthoringLayer, isPlainRecord } from "@lando/sdk/landofile";
 import { mergeRecipeLayers } from "@lando/sdk/recipes";
@@ -13,26 +14,47 @@ import {
   LandofileAuthoringFragment,
   LandofileAuthoringFragmentNative,
   LandofileAuthoringShape,
+  type LandofileLayer,
+  formatValidationIssuePath,
 } from "@lando/sdk/schema";
 import type { ConfigTranslatorShape } from "@lando/sdk/services";
 import { Effect, Schema } from "effect";
 import { lookupRecipeSnapshot } from "../../recipes/builtin/snapshots.ts";
-import { layerOrder } from "./app-config-translate-document-set.ts";
+import { type UnreadableLayer, layerOrder } from "./app-config-translate-document-set.ts";
+
+/** The first problem, with the setting it is about. */
+const describeFailure = (cause: unknown): string => {
+  const [issue] = cause instanceof LandofileValidationError ? (cause.issues ?? []) : [];
+  if (issue !== undefined) return `${formatValidationIssuePath(issue.path)}: ${issue.message}`;
+  return typeof cause === "string" ? cause : causeMessage(cause);
+};
 
 export const encodeTranslateOutputs = Effect.fnUntraced(function* (
   location: { readonly appRoot: string; readonly inputPath: string },
   fragments: {
     readonly outputs: readonly ConfigTranslateOutput[];
     readonly currentLowerV4Fragments: readonly ConfigTranslateLayerFragment[];
+    readonly unreadable: readonly UnreadableLayer[];
     readonly expectations?: readonly ConfigTranslateExpectation[];
   },
   encode: NonNullable<ConfigTranslatorShape["encode"]>,
 ) {
   const outputs = fragments.outputs.toSorted((a, b) => layerOrder(a.targetLayer) - layerOrder(b.targetLayer));
+  const isReplaced = (layer: LandofileLayer) => outputs.some(({ targetLayer }) => targetLayer === layer);
+  const highest = Math.max(...outputs.map(({ targetLayer }) => layerOrder(targetLayer)));
+  const missing = fragments.unreadable.find(({ layer }) => !isReplaced(layer) && layerOrder(layer) < highest);
+  if (missing !== undefined)
+    return yield* new ConfigTranslateError({
+      message: `${missing.file} loads before the translated files, and Lando can't check them against it.`,
+      cause: missing.cause,
+      remediation: `Make ${missing.file} a valid Lando 4 YAML file of at most 1 MiB, then translate again. Nothing was written.`,
+    });
+  const kept = fragments.currentLowerV4Fragments.filter(({ layerId }) => !isReplaced(layerId));
   const ordered = [
-    ...fragments.currentLowerV4Fragments.map((f) => ({ layer: f.layerId, fragment: f.fragment })),
+    ...kept.map((f) => ({ layer: f.layerId, fragment: f.fragment })),
     ...outputs.map((o) => ({ layer: o.targetLayer, fragment: o.fragment })),
   ].sort((a, b) => layerOrder(a.layer) - layerOrder(b.layer));
+  const layers = landofileLayerPaths(location.appRoot);
   const native: Record<string, unknown>[] = [];
   const recipeIdsByLayer = new Map<ConfigTranslateOutput["targetLayer"], string | undefined>();
   let merged: Record<string, unknown> = {};
@@ -42,12 +64,19 @@ export const encodeTranslateOutputs = Effect.fnUntraced(function* (
         message: `The translation for ${entry.layer} contains a reserved environment binding object.`,
         remediation: "Write an authored expression rather than a runtime environment descriptor.",
       });
+    const file = basename(layers.find(({ layer }) => layer === entry.layer)?.yamlPath ?? entry.layer);
     const invalidPrefix = (cause: unknown) =>
-      new ConfigTranslateError({
-        message: `Invalid merge prefix at layer ${entry.layer}.`,
-        cause,
-        remediation: `Correct the merge prefix on layer ${entry.layer} so it is a plain object, then retry translation.`,
-      });
+      isReplaced(entry.layer)
+        ? new ConfigTranslateError({
+            message: `Invalid merge prefix at layer ${entry.layer}.`,
+            cause,
+            remediation: `Correct the merge prefix on layer ${entry.layer} so it is a plain object, then retry translation.`,
+          })
+        : new ConfigTranslateError({
+            message: `${file} would not load with the translated files: ${describeFailure(cause)}`,
+            cause,
+            remediation: `Fix ${file}, then translate again. Nothing was written.`,
+          });
     const authored = yield* Schema.decodeUnknownEffect(LandofileAuthoringFragment)(entry.fragment, {
       onExcessProperty: "error",
     }).pipe(
@@ -80,7 +109,6 @@ export const encodeTranslateOutputs = Effect.fnUntraced(function* (
   );
   yield* rejectUnsupportedToolingFeatures(location.inputPath, merged);
   const assessmentDiagnostics = yield* assessTranslateExpectations(fragments.expectations, merged);
-  const layers = landofileLayerPaths(location.appRoot);
   return yield* Effect.forEach(outputs, (output) =>
     Effect.gen(function* () {
       const layer = layers.find((item) => item.layer === output.targetLayer);

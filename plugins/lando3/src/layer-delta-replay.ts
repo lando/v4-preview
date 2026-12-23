@@ -59,7 +59,7 @@ const resolved = (layers: readonly V4Wire[], resolution: LayerResolution) =>
 export const replayDecodedDeltas = Effect.fnUntraced(function* (
   planned: ReadonlyArray<PlannedLayer>,
   resolution: LayerResolution,
-  /** Files already converted below all of these, which the plans leave out. */
+  /** The Lando 4 files below all of these. Folded documents include them, and live ones leave them out. */
   under: readonly EmittedLayer[] = [],
 ): Effect.fn.Return<ReadonlyArray<EmittedLayer>, ConfigTranslateError> {
   const resolve = (layers: readonly V4Wire[]) =>
@@ -84,7 +84,8 @@ export const replayDecodedDeltas = Effect.fnUntraced(function* (
       ...under.map((file) => file.fragment),
       ...(recipe === undefined ? [] : [{ recipe }]),
     ]);
-    const over = (settings: V4Wire) => (under.length === 0 ? settings : mergeLandofiles([base, settings]));
+    const over = (settings: V4Wire) =>
+      under.length === 0 || resolution === "fold" ? settings : mergeLandofiles([base, settings]);
     const expected = mergeLandofiles([
       yield* decodeLandofileAuthoringLayer(layer, over(desired)).pipe(
         mapFailures(

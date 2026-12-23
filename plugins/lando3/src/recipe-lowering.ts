@@ -1,15 +1,10 @@
 import { ConfigTranslateError } from "@lando/sdk/errors";
-import {
-  decodeLandofileSourceValue,
-  isPlainRecord,
-  landofileLayerRank,
-  mergeLandofiles,
-} from "@lando/sdk/landofile";
+import { decodeLandofileSourceValue, isPlainRecord, mergeLandofiles } from "@lando/sdk/landofile";
 import type { ConfigTranslateDiagnostic, ConfigTranslateSourceId, LandofileLayer } from "@lando/sdk/schema";
 import { Effect } from "effect";
 import { withRecipeServiceComposer, withoutComposerTooling } from "./composer-version.ts";
-import type { Lando3TranslatorPorts, LegacyOccurrence } from "./contract.ts";
-import { generatedRecipe, invalidOptionValue, recipeSetting, unsupportedRecipe } from "./diagnostics.ts";
+import type { Lando3TranslatorPorts } from "./contract.ts";
+import { generatedRecipe, invalidOptionValue, unsupportedRecipe } from "./diagnostics.ts";
 import { type LegacyPrefixView, requiredOptionViews } from "./effective-views.ts";
 import { establishedRecipe, reconcileEstablishedRecipe } from "./established-recipe.ts";
 import { record, sorted } from "./layer-delta-values.ts";
@@ -33,8 +28,6 @@ export interface LoweredRecipes {
   readonly prefixes: ReadonlyArray<LoweredPrefix>;
   readonly diagnostics: ReadonlyArray<ConfigTranslateDiagnostic>;
   readonly decomposeCalls: number;
-  /** Layers that load before the established file naming the recipe, so they can't set its options. */
-  readonly covered: ReadonlySet<LandofileLayer>;
   /**
    * Whether these files name the recipe, so they hold it with its variants. Over a converted file that names
    * it they hold only what changes, and each fragment includes the converted files below it.
@@ -46,7 +39,6 @@ export interface LoweredRecipes {
 /** A layer already validated as v4, not a legacy source. */
 export interface EstablishedLayer {
   readonly layer: LandofileLayer;
-  readonly sourceIds: ReadonlyArray<ConfigTranslateSourceId>;
   readonly fragment: Readonly<Record<string, unknown>>;
 }
 
@@ -63,102 +55,6 @@ const withoutVariantComposer = (entry: V4Wire): V4Wire =>
     ? { ...entry, config: withoutComposerTooling(entry.config) }
     : entry;
 
-/** The options a file's `config` maps to, or the reason it can't convert. */
-const validOptions = (
-  mapped: ReturnType<typeof mapConfigOptions>,
-  {
-    view,
-    recipeId,
-    occurrence,
-  }: {
-    readonly view: LegacyPrefixView;
-    readonly recipeId: string;
-    readonly occurrence: LegacyOccurrence;
-  },
-): Effect.Effect<ReturnType<typeof mapConfigOptions>, ConfigTranslateError> => {
-  if (mapped.blocked)
-    return Effect.fail(
-      new ConfigTranslateError({
-        translator: "lando3",
-        message: "config is a tagged file reference and was not read.",
-        remediation:
-          "Inline config as a mapping before converting, or run the app with Lando 3. File tags are not resolved during conversion.",
-      }),
-    );
-  const invalid = mapped.invalid[0];
-  if (invalid === undefined) return Effect.succeed(mapped);
-  const diagnostic = invalidOptionValue({
-    recipeId,
-    legacyKey: invalid.legacyKey,
-    option: invalid.option,
-    occurrence: invalid.occurrences.at(-1) ?? occurrence,
-    descriptor: invalid.spec,
-  });
-  return Effect.fail(
-    recipeFailure(view, {
-      recipeId,
-      reason: "invalid-option",
-      keyPath: ["config", invalid.legacyKey],
-      message: diagnostic.message,
-      remediation: diagnostic.remediation ?? "Choose a supported option value.",
-    }),
-  );
-};
-
-/** A recipe this file names that Lando 3 ignored too, since the file that names the last one wins. */
-const ignoredRecipe = (
-  classification: Extract<ReturnType<typeof classifyRecipe>, { _tag: "supported" }>,
-  { provenance }: NonNullable<ReturnType<typeof establishedRecipe>>,
-  occurrence: LegacyOccurrence,
-): readonly ConfigTranslateDiagnostic[] =>
-  classification.recipeId === provenance.id &&
-  Object.entries(classification.pinned).every(([option, value]) => provenance.options[option] === value)
-    ? []
-    : [
-        recipeSetting({
-          kind: "dropped",
-          occurrence,
-          message: `A file that loads after this one names the ${provenance.id} recipe, so Lando 3 ignored this one too.`,
-          remediation: "Nothing is lost. To change the recipe, change the file that names it.",
-        }),
-      ];
-
-/** Options this file changed in Lando 3, which the established file above it now holds. */
-const uncarriedOptions = Effect.fnUntraced(function* (
-  ports: Lando3TranslatorPorts,
-  view: LegacyPrefixView,
-  { provenance, fragment }: NonNullable<ReturnType<typeof establishedRecipe>>,
-  occurrence: LegacyOccurrence,
-): Effect.fn.Return<readonly ConfigTranslateDiagnostic[], ConfigTranslateError> {
-  const metadata = ports.recipeOptions.get(provenance.id);
-  if (metadata === undefined) return [];
-  const mapped = yield* validOptions(
-    mapConfigOptions({ _tag: "supported", recipeId: provenance.id, pinned: {} }, view, {
-      metadata,
-      baseOptions: replayableOptions(provenance.options, metadata.optionTypes),
-      established: fragment,
-      serviceFacts: ports.serviceFacts,
-    }),
-    { view, recipeId: provenance.id, occurrence },
-  );
-  return [
-    // Nothing moves out of this file, so a note that a value moved does not apply.
-    ...mapped.diagnostics.filter(({ kind }) => kind !== "rewritten"),
-    ...[...mapped.optionOccurrences].flatMap(([option, changed]) =>
-      mapped.options[option] === provenance.options[option]
-        ? []
-        : [
-            recipeSetting({
-              kind: "dropped",
-              occurrence: changed,
-              message: `The file that names the ${provenance.id} recipe sets ${option} to ${provenance.options[option]} and loads after this one, so this value would have no effect.`,
-              remediation: `To use it, set recipe.options.${option} to ${mapped.options[option]} in the file that names the recipe.`,
-            }),
-          ],
-    ),
-  ];
-});
-
 export const lowerRecipeViews = Effect.fnUntraced(function* (
   ports: Lando3TranslatorPorts,
   folded: ReadonlyArray<LegacyPrefixView>,
@@ -166,17 +62,12 @@ export const lowerRecipeViews = Effect.fnUntraced(function* (
 ): Effect.fn.Return<LoweredRecipes, ConfigTranslateError, never> {
   const prefixes: LoweredPrefix[] = [];
   const diagnostics: ConfigTranslateDiagnostic[] = [];
-  const covered = new Set<LandofileLayer>();
   const generation = recipeGeneration(ports);
   let establishedDefaults: V4Wire | undefined;
-  // Files below the one that names the recipe can't set its options.
-  const covering = establishedRecipe(mergeLandofiles(established.map(({ fragment }) => fragment)));
-  const live = covering === undefined && folded.some(({ recipe }) => recipe !== undefined);
+  const layers = established.map(({ fragment }) => fragment);
+  const current = establishedRecipe(mergeLandofiles(layers));
+  const live = current === undefined && folded.some(({ recipe }) => recipe !== undefined);
   for (const view of live ? requiredOptionViews(folded) : folded) {
-    const rank = landofileLayerRank(view.targetLayer);
-    const layers = established.filter(({ layer }) => landofileLayerRank(layer) <= rank);
-    const establishedPrefix = mergeLandofiles(layers.map(({ fragment }) => fragment));
-    const current = establishedRecipe(establishedPrefix);
     let classification = classifyRecipe(view.recipe);
     const serviceComposer = occurrencesAt(view.merged, ["services", "appserver", "composer_version"]).at(-1);
     if (
@@ -193,8 +84,6 @@ export const lowerRecipeViews = Effect.fnUntraced(function* (
     const occurrence =
       occurrencesAt(view.recipe, []).at(-1) ?? occurrencesAt(view.config, []).at(-1) ?? serviceComposer;
     if (occurrence === undefined) continue;
-    const isCovered = covering !== undefined && current === undefined;
-    if (isCovered) covered.add(view.targetLayer);
     switch (classification?._tag) {
       case undefined:
         break;
@@ -215,13 +104,6 @@ export const lowerRecipeViews = Effect.fnUntraced(function* (
       default:
         return classification satisfies never;
     }
-    if (isCovered) {
-      const named = occurrencesAt(view.recipe, []).at(-1);
-      if (classification !== undefined && named !== undefined)
-        diagnostics.push(...ignoredRecipe(classification, covering, named));
-      diagnostics.push(...(yield* uncarriedOptions(ports, view, covering, occurrence)));
-      continue;
-    }
     if (classification === undefined) continue;
     const { recipeId } = classification;
     const oldMetadata = current === undefined ? undefined : ports.recipeOptions.get(current.provenance.id);
@@ -233,7 +115,7 @@ export const lowerRecipeViews = Effect.fnUntraced(function* (
       current === undefined || oldOptions === undefined || !ports.decomposers.has(current.provenance.id)
         ? undefined
         : { recipeId: current.provenance.id, options: oldOptions };
-    const isLive = liveRecipeVariantMatcher(layers.map(({ fragment }) => fragment));
+    const isLive = liveRecipeVariantMatcher(layers);
     const switching = current !== undefined && recipeId !== current.provenance.id;
     const switchVariants =
       switching && oldInput !== undefined && isLive !== undefined
@@ -272,15 +154,40 @@ export const lowerRecipeViews = Effect.fnUntraced(function* (
         }),
       );
     const composerFacts = ports.serviceFacts.php?.composer;
-    const mapped = yield* validOptions(
-      mapConfigOptions(classification, view, {
-        metadata,
-        baseOptions: current?.provenance.id === recipeId ? oldOptions : undefined,
-        established: current?.fragment,
-        serviceFacts: ports.serviceFacts,
-      }),
-      { view, recipeId, occurrence },
-    );
+    const mapped = mapConfigOptions(classification, view, {
+      metadata,
+      baseOptions: current?.provenance.id === recipeId ? oldOptions : undefined,
+      established: current?.fragment,
+      serviceFacts: ports.serviceFacts,
+    });
+    if (mapped.blocked)
+      return yield* Effect.fail(
+        new ConfigTranslateError({
+          translator: "lando3",
+          message: "config is a tagged file reference and was not read.",
+          remediation:
+            "Inline config as a mapping before converting, or run the app with Lando 3. File tags are not resolved during conversion.",
+        }),
+      );
+    const invalid = mapped.invalid[0];
+    if (invalid !== undefined) {
+      const diagnostic = invalidOptionValue({
+        recipeId,
+        legacyKey: invalid.legacyKey,
+        option: invalid.option,
+        occurrence: invalid.occurrences.at(-1) ?? occurrence,
+        descriptor: invalid.spec,
+      });
+      return yield* Effect.fail(
+        recipeFailure(view, {
+          recipeId,
+          reason: "invalid-option",
+          keyPath: ["config", invalid.legacyKey],
+          message: diagnostic.message,
+          remediation: diagnostic.remediation ?? "Choose a supported option value.",
+        }),
+      );
+    }
     diagnostics.push(...mapped.diagnostics);
     const priorGenerated = oldInput === undefined ? undefined : yield* generation.generate(oldInput, view);
     if (priorGenerated !== undefined)
@@ -322,7 +229,7 @@ export const lowerRecipeViews = Effect.fnUntraced(function* (
         ? undefined
         : reconcileEstablishedRecipe({
             established: current,
-            establishedVariants: layers.map(({ fragment }) => fragment.variants),
+            establishedVariants: layers.map(({ variants }) => variants),
             before,
             after,
             occurrence,
@@ -351,7 +258,6 @@ export const lowerRecipeViews = Effect.fnUntraced(function* (
     prefixes,
     diagnostics,
     decomposeCalls: generation.decomposeCalls,
-    covered,
     live,
     established: establishedDefaults,
   };

@@ -39,6 +39,18 @@ export const writeTranslateTargets = Effect.fnUntraced(function* ({
         remediation: "Use --to lando4 to write.",
       }),
     );
+  const written = (receipt: {
+    readonly written: readonly string[];
+    readonly backups: readonly string[];
+    readonly removed: readonly string[];
+  }) => ({
+    mode: "write" as const,
+    inputPath: preview.inputPath,
+    target: preview.target,
+    ...receipt,
+    diagnostics: preview.diagnostics,
+    deletions: preview.deletions,
+  });
   const blocking = preview.diagnostics.filter(
     (diagnostic) => diagnostic.kind === "unsupported" || diagnostic.kind === "non-portable",
   );
@@ -52,6 +64,8 @@ export const writeTranslateTargets = Effect.fnUntraced(function* ({
       }),
     );
   }
+  const nothing = { written: [], backups: [], removed: [] };
+  if (preview.targets.length === 0 && preview.deletions.length === 0) return written(nothing);
   const writable = landofileLayerPaths(appRoot).filter((layer) =>
     shape.writableLayerIds.includes(layer.layer),
   );
@@ -132,14 +146,9 @@ export const writeTranslateTargets = Effect.fnUntraced(function* ({
           }),
       ),
     );
-  return {
-    mode: "write" as const,
-    inputPath: preview.inputPath,
-    target: preview.target,
+  return written({
     written: receipt.written.map((path) => join(appRoot, path)),
     backups: receipt.backups.map((path) => join(appRoot, path)),
     removed: receipt.removed.map((path) => join(appRoot, path)),
-    diagnostics: preview.diagnostics,
-    deletions: preview.deletions,
-  };
+  });
 });

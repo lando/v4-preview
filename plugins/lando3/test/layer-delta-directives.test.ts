@@ -10,13 +10,14 @@ test("mapping removals preserve every decoded prefix without relocation", () => 
     { services: { web: { environment: { KEEP: "yes" } } } },
   ];
   const plan = planLayerDeltas(
-    desired.map((value, index) => ({ layer: index === 0 ? "dist" : "local", sourceIds: [], desired: value })),
+    {},
+    desired.map((value, index) => ({ layer: index === 0 ? "dist" : "local", desired: value })),
   );
-  expect(plan.emitted[1]?.fragment).toEqual({
+  expect(plan[1]?.fragment).toEqual({
     services: { cache: reset(), web: { environment: { OLD: reset() } } },
   });
   let effective = {};
-  for (const [index, layer] of plan.emitted.entries()) {
+  for (const [index, layer] of plan.entries()) {
     effective = mergeLandofiles([
       effective,
       Effect.runSync(decodeLandofileLayer("fragment.yml", layer.fragment)),
@@ -26,11 +27,11 @@ test("mapping removals preserve every decoded prefix without relocation", () => 
 });
 
 test("keyed collection removal becomes a native override", () => {
-  const plan = planLayerDeltas([
-    { layer: "dist", sourceIds: [], desired: { services: { web: { routes: ["a.test", "b.test"] } } } },
-    { layer: "local", sourceIds: [], desired: { services: { web: { routes: ["b.test"] } } } },
+  const plan = planLayerDeltas({}, [
+    { layer: "dist", desired: { services: { web: { routes: ["a.test", "b.test"] } } } },
+    { layer: "local", desired: { services: { web: { routes: ["b.test"] } } } },
   ]);
-  expect(plan.emitted[1]?.fragment).toEqual({ services: { web: { routes: override(["b.test"]) } } });
+  expect(plan[1]?.fragment).toEqual({ services: { web: { routes: override(["b.test"]) } } });
 });
 
 test("decoded replay rejects an invalid desired prefix rather than proving raw replay", () => {
@@ -44,20 +45,11 @@ test("decoded replay keeps a valid partial credential delta narrow", () => {
   const first = { services: { db: { creds: { user: "app", password: "old", database: "app" } } } };
   const second = { services: { db: { creds: { user: "app", password: "new", database: "app" } } } };
   const prefixes = [
-    { layer: "dist" as const, sourceIds: [], desired: first },
-    { layer: "canonical" as const, sourceIds: [], desired: second },
+    { layer: "dist" as const, desired: first },
+    { layer: "canonical" as const, desired: second },
   ];
-  const { emitted } = planLayerDeltas(prefixes);
-  const layers = Effect.runSync(
-    replayDecodedDeltas(
-      prefixes.map(({ layer, desired }, index) => ({
-        layer,
-        desired,
-        fragment: emitted[index]?.fragment ?? {},
-      })),
-      "fold",
-    ),
-  );
+  const emitted = planLayerDeltas({}, prefixes);
+  const layers = Effect.runSync(replayDecodedDeltas(emitted, "fold"));
   expect(layers[1]?.fragment).toEqual({ services: { db: { creds: { password: "new" } } } });
   let effective = {};
   for (const [index, layer] of layers.entries()) {

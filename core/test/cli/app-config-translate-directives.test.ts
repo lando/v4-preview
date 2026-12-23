@@ -27,6 +27,7 @@ test.each([
             },
           ],
           currentLowerV4Fragments: [],
+          unreadable: [],
         },
         (input) => {
           encoded.push(input);

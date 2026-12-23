@@ -81,13 +81,15 @@ const ordered = <A>(values: readonly A[], compare: (left: A, right: A) => number
   });
 
 // ==== Output ownership and authoring validation
-/** Services the outputs hold, including those a variant adds under the options of every layer together. */
+/** Services the outputs hold, including those a variant adds under the options of every file that stays. */
 export const configTranslateOutputServices = (
   established: readonly ConfigTranslateLayerFragment[],
   outputs: ConfigTranslateResult["outputs"],
 ): ReadonlySet<string> => {
+  const replaced = new Set(outputs.map(({ targetLayer }) => targetLayer));
+  const kept = established.filter(({ layerId }) => !replaced.has(layerId));
   const layers = [
-    ...established.map(({ layerId, fragment }) => ({
+    ...kept.map(({ layerId, fragment }) => ({
       layer: layerId,
       fragment:
         isPlainRecord(fragment) && Object.hasOwn(fragment, "recipe") ? { recipe: fragment.recipe } : {},

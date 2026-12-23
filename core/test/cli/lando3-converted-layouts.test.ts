@@ -1,46 +1,49 @@
 /**
- * Converting some of an app's Lando 3 files with `--file` while others are already Lando 4.
+ * What `lando app:config:translate --from lando3` does to an app when some of its files are already Lando 4.
  *
- * Each layout picks the files an app has, the one that names the recipe, and the ones already converted. The
- * rest convert in one command and one after another. Every setting must then work as in a full conversion,
- * have a note at its own key, or have stopped the conversion. The same holds after someone changes an option
- * of the recipe, which only works while the recipe's variants are still there.
+ * Each layout picks the files an app has, the ones that are Lando 4, and the one that names the recipe. Either
+ * the converted app matches a full conversion of the same Lando 3 files, or nothing is converted and the
+ * refusal names the files. A Lando 4 file never changes, and a second run does nothing.
  */
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { layerWith as pluginRegistryLayer } from "@lando/engine/plugins/registry";
 import { makeConfigTranslators } from "@lando/lando3";
+import { configTranslators } from "@lando/lando4";
 import { loadLandofileLayers } from "@lando/landofile/service";
 import { isPlainRecord } from "@lando/sdk/landofile";
-import {
-  type ConfigTranslateDiagnostic,
-  ConfigTranslateSourceId,
-  LANDOFILE_EDITOR_SCHEMA_URL,
-} from "@lando/sdk/schema";
+import type { ConfigTranslateDiagnostic } from "@lando/sdk/schema";
 import { serviceTypeFacts } from "@lando/service-lando";
-import { Effect, Result } from "effect";
-import {
-  buildDocumentSetShape,
-  lowerV4LayerFragments,
-} from "../../src/cli/commands/app-config-translate-document-set.ts";
+import { Effect, ManagedRuntime, Result } from "effect";
+import { appConfigTranslate } from "../../src/cli/commands/app-config-translate.ts";
 import { loadLando3TranslatorPorts } from "../../src/recipes/lando3-ports.ts";
-import { convertedFileName, emitConverted, legacyDocumentSet } from "./lando3-corpus-fixture.ts";
+import { ownerOnlyFileAccess } from "../_support/private-file-access.ts";
 
 type Files = Readonly<Record<string, string>>;
 type Path = readonly (string | number)[];
 
-const loader = makeConfigTranslators(await loadLando3TranslatorPorts(serviceTypeFacts, undefined, {})).get(
-  "lando3",
+const loaders = [
+  makeConfigTranslators(await loadLando3TranslatorPorts(serviceTypeFacts, undefined, {})).get("lando3"),
+  configTranslators.get("lando4"),
+];
+const translators = await Promise.all(
+  loaders.map((load) => {
+    if (load === undefined) throw new Error("Missing a production translator");
+    return load();
+  }),
 );
-if (loader === undefined) throw new Error("Missing production lando3 translator");
-const translator = await loader();
+const runtime = ManagedRuntime.make(pluginRegistryLayer({ user: false, app: false }));
 
 let root = "";
 beforeAll(async () => {
   root = await mkdtemp(join(tmpdir(), "lando3-layouts-"));
 });
-afterAll(() => rm(root, { recursive: true, force: true }));
+afterAll(async () => {
+  await runtime.dispose();
+  await rm(root, { recursive: true, force: true });
+});
 
 /** Every file Lando 3 read from an app, in load order. */
 const FILES = [
@@ -51,20 +54,18 @@ const FILES = [
   ".lando.local.yml",
 ] as const;
 type File = (typeof FILES)[number];
-const [DIST, RECIPE, UPSTREAM] = FILES;
-
-/** How every converted file starts. */
-const HEADER = `# yaml-language-server: $schema=${LANDOFILE_EDITOR_SCHEMA_URL}\n`;
+const [DIST, RECIPE, , MAIN] = FILES;
 
 const tagOf = (file: string) => file.replace(/^\.lando\.?|\.?yml$/gu, "") || "main";
 
-/** One recipe option, other config key, recipe service, companion, event, and task, each naming its file. */
-const legacyText = (file: File, recipe: boolean): string => {
+/** Recipe config, a recipe service, its companion, a service of its own, an event, and tasks. */
+const legacyText = (file: File, isRecipe: boolean): string => {
   const tag = tagOf(file);
-  return `${recipe ? "recipe: drupal11\n" : ""}config: {${recipe ? "via: nginx, " : ""}webroot: ${tag}, drush_uri: "https://${tag}.lndo.site"}
+  return `${isRecipe ? "recipe: drupal11\n" : ""}config: {${isRecipe ? "via: nginx, " : ""}webroot: ${tag}, drush_uri: "https://${tag}.lndo.site"}
 services:
   appserver: {overrides: {environment: {FROM_${tag}: "1"}}}
   appserver_nginx: {overrides: {environment: {EDGE_${tag}: "1"}}}
+  worker: {type: "node:24", overrides: {environment: {FROM_${tag}: "1"}}}
 events: {post-start: [{appserver: echo ${tag}}]}
 tooling:
   task-${tag}: {service: appserver, cmd: echo ${tag}}
@@ -72,25 +73,37 @@ tooling:
 `;
 };
 /** What someone could write in Lando 4 form beside a recipe they have not converted yet. */
-const lando4Text = (file: File): string => `services:\n  extra-${tagOf(file)}:\n    type: node:24\n`;
+const lando4Text = (file: File): string => {
+  const tag = tagOf(file);
+  return `services:
+  appserver:
+    environment:
+      FROM_${tag}: "1"
+  worker:
+    type: node:24
+    environment:
+      FROM_${tag}: "1"
+    ports:
+      - "8080:80"
+tooling:
+  task-${tag}:
+    service: appserver
+    cmd: echo ${tag}
+`;
+};
 
 const mapping = (value: unknown): Readonly<Record<string, unknown>> => (isPlainRecord(value) ? value : {});
-const at = (value: unknown, path: Path) =>
-  path.reduce<unknown>((current, key) => mapping(current)[key], value);
 
 /** Each setting: where Lando 3 wrote it, and where the converted app shows it. */
-const settingsOf = (
-  file: File,
-): readonly { readonly key: Path; readonly now: Path; readonly shared?: true }[] => {
+const settingsOf = (file: File): readonly { readonly key: Path; readonly now: Path }[] => {
   const tag = tagOf(file);
   return [
-    { key: ["config", "webroot"], now: ["services", "appserver", "webroot"], shared: true },
+    { key: ["config", "webroot"], now: ["services", "appserver", "webroot"] },
     {
       key: ["config", "drush_uri"],
       now: ["services", "appserver", "environment", "DRUSH_OPTIONS_URI"],
-      shared: true,
     },
-    { key: ["tooling", "phpunit"], now: ["tooling", "phpunit", "description"], shared: true },
+    { key: ["tooling", "phpunit"], now: ["tooling", "phpunit", "description"] },
     {
       key: ["services", "appserver", "overrides", "environment", `FROM_${tag}`],
       now: ["services", "appserver", "environment", `FROM_${tag}`],
@@ -104,74 +117,59 @@ const settingsOf = (
   ];
 };
 
-type Outcome =
-  | { readonly _tag: "converted"; readonly diagnostics: readonly ConfigTranslateDiagnostic[] }
-  | { readonly _tag: "refused"; readonly message: string; readonly remediation: string }
-  | { readonly _tag: "blocked"; readonly diagnostics: readonly ConfigTranslateDiagnostic[] };
-
 const newApp = async (files: Files): Promise<string> => {
   const app = await mkdtemp(join(root, "app-"));
   await Promise.all(Object.entries(files).map(([name, text]) => Bun.write(join(app, name), text)));
   return app;
 };
-const readApp = async (app: string): Promise<Files> => {
-  const present: Record<string, string> = {};
-  for (const name of FILES) {
-    const file = Bun.file(join(app, name));
-    if (await file.exists()) present[name] = await file.text();
-  }
-  return present;
-};
 
-/** What `lando app:config:translate --from lando3 --write` does to an app, for these `--file` options. */
-const translate = async (app: string, selected: readonly string[]): Promise<Outcome> => {
-  const everything = legacyDocumentSet(
-    Object.entries(await readApp(app)).map(([name, text]) => ({
-      sourceId: name,
-      name,
-      bytes: new TextEncoder().encode(text),
-    })),
-  );
-  const shape = buildDocumentSetShape({
-    sourceIds: everything.selectedSourceIds,
-    selected,
-  });
-  const result = await Effect.runPromise(
-    lowerV4LayerFragments({
-      appRoot: app,
-      selectedSourceIds: selected,
-      documents: everything.documents,
-    }).pipe(
-      Effect.flatMap((currentLowerV4Fragments) =>
-        translator.translate({
-          ...everything,
-          ...shape,
-          selectedSourceIds: shape.selectedSourceIds.map((id) => ConfigTranslateSourceId.make(id)),
-          currentLowerV4Fragments,
-        }),
-      ),
-      Effect.result,
-    ),
+type Outcome =
+  | {
+      readonly _tag: "converted";
+      readonly files: Files;
+      readonly changed: readonly string[];
+      readonly diagnostics: readonly ConfigTranslateDiagnostic[];
+    }
+  | { readonly _tag: "refused"; readonly text: string };
+
+/** The app after `lando app:config:translate --from lando3`, for these `--file` options. */
+const translate = async (files: Files, selected: readonly string[] = []): Promise<Outcome> => {
+  const cwd = await newApp(files);
+  const result = await runtime.runPromise(
+    appConfigTranslate({
+      cwd,
+      from: "lando3",
+      files: selected,
+      translators,
+      privateFileAccess: ownerOnlyFileAccess,
+    }).pipe(Effect.result),
   );
   if (Result.isFailure(result)) {
     const { message, remediation = "" } = result.failure;
-    return { _tag: "refused", message, remediation };
+    return { _tag: "refused", text: `${message}\n${remediation}` };
   }
-  const { outputs, deletions, diagnostics } = result.success;
-  if (diagnostics.some(({ kind }) => kind === "unsupported")) return { _tag: "blocked", diagnostics };
-  await Promise.all([
-    ...outputs.map(({ targetLayer, fragment }) =>
-      Bun.write(
-        join(app, convertedFileName(targetLayer)),
-        `${HEADER}${Result.getOrThrow(emitConverted(fragment))}`,
-      ),
-    ),
-    ...deletions.map(({ sourceId }) => rm(join(app, sourceId))),
-  ]);
-  return { _tag: "converted", diagnostics };
+  if (result.success.mode !== "preview") throw new Error("Expected a preview.");
+  const { targets, deletions, diagnostics } = result.success;
+  expect(diagnostics.filter(({ kind }) => kind === "unsupported")).toEqual([]);
+  const next = new Map(Object.entries(files));
+  for (const { sourceId } of deletions) next.delete(String(sourceId));
+  for (const { path, content } of targets) next.set(path.slice(cwd.length + 1), content);
+  const names = new Set([...Object.keys(files), ...next.keys()]);
+  return {
+    _tag: "converted",
+    files: Object.fromEntries(next),
+    changed: [...names].filter((name) => files[name] !== next.get(name)),
+    diagnostics,
+  };
+};
+const converted = async (files: Files, selected?: readonly string[]) => {
+  const outcome = await translate(files, selected);
+  if (outcome._tag === "refused") throw new Error(outcome.text);
+  return outcome;
 };
 
-const load = async (app: string): Promise<unknown> => {
+const load = async (files: Files): Promise<unknown> => {
+  const app = await newApp(files);
   const { document } = await Effect.runPromise(loadLandofileLayers(app, join(app, ".lando.yml")));
   return JSON.parse(JSON.stringify(document));
 };
@@ -201,194 +199,126 @@ const withOption = (files: Files, change: Change): Files => {
 
 /** The app after each change. */
 const loadChanged = (files: Files): Promise<readonly unknown[]> =>
-  Promise.all(CHANGES.map(async (change) => load(await newApp(withOption(files, change)))));
+  Promise.all(CHANGES.map((change) => load(withOption(files, change))));
 
-const filesIn = (command: string) => [...command.matchAll(/--file (\S+)/gu)].map(([, file = ""]) => file);
-
-/** The settings of one file under those of another, which win. Lando 3 joined lists. */
-const under = (low: unknown, high: unknown): unknown => {
-  if (Array.isArray(low) && Array.isArray(high)) return [...low, ...high];
-  if (!isPlainRecord(low) || !isPlainRecord(high)) return high ?? low;
-  const keys = new Set([...Object.keys(low), ...Object.keys(high)]);
-  return Object.fromEntries([...keys].map((key) => [key, under(low[key], high[key])]));
+/** Every path where two apps differ. */
+const differences = (value: unknown, wanted: unknown, path: Path = []): readonly Path[] => {
+  if (Bun.deepEquals(value, wanted)) return [];
+  if (!isPlainRecord(value) || !isPlainRecord(wanted)) return [path];
+  return [...new Set([...Object.keys(value), ...Object.keys(wanted)])].flatMap((key) =>
+    differences(value[key], wanted[key], [...path, key]),
+  );
 };
-
-/** Do what a refusal says before its command: move the settings it names, without the ones to leave out. */
-const moveSettings = async (app: string, remediation: string) => {
-  const [, from, to] = /Move the settings from (\S+) to (\S+),/u.exec(remediation) ?? [];
-  if (from === undefined || to === undefined) return false;
-  const moved: unknown = Bun.YAML.parse(await Bun.file(join(app, from)).text());
-  const target = Bun.file(join(app, to));
-  const own: unknown = (await target.exists()) ? Bun.YAML.parse(await target.text()) : {};
-  const { config, tooling, ...rest } = mapping(moved);
-  const { phpunit: _phpunit, ...tasks } = mapping(tooling);
-  const { webroot: _webroot, drush_uri: _uri, ...options } = mapping(config);
-  const upstream = Bun.file(join(app, UPSTREAM));
-  const isSet = to !== UPSTREAM && (await upstream.exists()) && (await upstream.text()).includes("webroot:");
-  if (isSet) expect(remediation).toContain(`Leave out any that ${UPSTREAM}`);
-  const kept = isSet ? { ...rest, config: options, tooling: tasks } : moved;
-  await Bun.write(target, JSON.stringify(under(kept, own)));
-  await rm(join(app, from));
-  return true;
-};
+const startsWith = (path: Path, prefix: Path) => prefix.every((key, index) => path[index] === key);
 
 interface Layout {
   readonly files: readonly File[];
   readonly recipe: File;
-  readonly converted: readonly File[];
+  readonly lando4: readonly File[];
 }
 const subsets = <A>(items: readonly A[]): readonly (readonly A[])[] =>
   Array.from({ length: 2 ** items.length }, (_, mask) => items.filter((_item, index) => mask & (1 << index)));
 
+/** .lando.recipe.yml is never Lando 4. */
 const layoutsOf = (files: readonly File[]): readonly Layout[] =>
   files.flatMap((recipe) =>
     subsets(files)
-      .filter(({ length }) => length > 0 && length < files.length)
-      .filter(
-        (converted) =>
-          !converted.includes(RECIPE) ||
-          // It converts into .lando.dist.yml, so never while that one is still Lando 3 or on its own.
-          (converted.includes(recipe) && (converted.includes(DIST) || !files.includes(DIST))),
-      )
-      .map((converted) => ({ files, recipe, converted })),
+      .filter((lando4) => lando4.length > 0 && lando4.length < files.length && !lando4.includes(RECIPE))
+      .map((lando4) => ({ files, recipe, lando4 })),
   );
 
-const textsOf = ({ files, recipe, converted }: Layout): Files =>
-  Object.fromEntries(
-    files.map((file) => [
-      file,
-      converted.includes(file) && !converted.includes(recipe)
-        ? lando4Text(file)
-        : legacyText(file, file === recipe),
-    ]),
-  );
 const pick = (texts: Files, names: readonly File[]): Files =>
   Object.fromEntries(names.map((name) => [name, texts[name] ?? ""]));
 
-/** A full conversion of these files; several layouts start from or compare with the same one. */
-const fullConversions = new Map<
-  string,
-  Promise<{ readonly files: Files; readonly loaded: readonly unknown[] }>
->();
-const convertAll = (texts: Files) => {
+/** A full conversion of these files, and of the .lando.yml every app needs. Several layouts start from or compare with the same one. */
+const fullConversions = new Map<string, Promise<Files>>();
+const convertAll = (texts: Files): Promise<Files> => {
   const key = JSON.stringify(texts);
-  const known = fullConversions.get(key);
-  if (known !== undefined) return known;
-  const converting = (async () => {
-    const app = await newApp(texts);
-    expect(await translate(app, [])).toMatchObject({ _tag: "converted" });
-    const files = await readApp(app);
-    return { files, loaded: await loadChanged(files) };
-  })();
-  fullConversions.set(key, converting);
-  return converting;
+  const known = fullConversions.get(key) ?? converted({ [MAIN]: "", ...texts }).then(({ files }) => files);
+  fullConversions.set(key, known);
+  return known;
+};
+const loads = new Map<string, Promise<readonly unknown[]>>();
+const loadOnce = (files: Files) => {
+  const key = JSON.stringify(files);
+  const known = loads.get(key) ?? loadChanged(files);
+  loads.set(key, known);
+  return known;
 };
 
-/** Convert the files that are left, doing what each refusal says, until everything is Lando 4 or can't be. */
-const convertRest = async (app: string, commands: readonly (readonly string[])[]) => {
-  const diagnostics: ConfigTranslateDiagnostic[] = [];
-  const refusals: string[] = [];
-  const queue = [...commands];
-  let moved = false;
-  let byHand = false;
-  for (let selected = queue.shift(); selected !== undefined; selected = queue.shift()) {
-    const present = await readApp(app);
-    const left = selected.filter((file) => present[file]?.startsWith(HEADER) === false);
-    if (left.length === 0) continue;
-    const outcome = await translate(app, left);
-    if (outcome._tag === "converted") {
-      diagnostics.push(...outcome.diagnostics);
-      continue;
-    }
-    if (outcome._tag === "blocked") return { blocked: outcome.diagnostics, diagnostics, moved, byHand };
-    const { message, remediation } = outcome;
-    expect(refusals).not.toContain(message);
-    refusals.push(message);
-    moved = (await moveSettings(app, remediation)) || moved;
-    if (/by hand/u.test(remediation)) {
-      // Nothing after it converts before that, so only its own recipe ends the conversion here.
-      byHand = true;
-      if (mapping(Bun.YAML.parse((await readApp(app))[RECIPE] ?? "")).recipe !== undefined) break;
-      await rm(join(app, RECIPE));
-    }
-    const next = filesIn(remediation);
-    if (next.length > 0) queue.unshift(next);
-  }
-  return { diagnostics, moved, byHand };
-};
-
-/** The settings that neither work as in a full conversion nor have a note. */
-const lostSettings = async (layout: Layout, oneByOne: boolean): Promise<readonly unknown[]> => {
-  const { files, converted, recipe } = layout;
-  const texts = textsOf(layout);
-  const { loaded: expected } = await convertAll(texts);
-  const established = pick(texts, converted);
-  const rest = files.filter((file) => !converted.includes(file));
-  const app = await newApp({
-    ...(converted.includes(recipe) ? (await convertAll(established)).files : established),
-    ...pick(texts, rest),
-  });
-  const result = await convertRest(app, oneByOne ? rest.map((file) => [file]) : [rest]);
-  if (result.blocked !== undefined) return [{ blocked: result.blocked }];
-  const { diagnostics, moved, byHand } = result;
-  if (byHand && recipe === RECIPE) {
-    expect((await readApp(app))[RECIPE]).toBe(texts[RECIPE]);
-    return [];
-  }
-  const loaded = await loadChanged(await readApp(app));
-  const legacy = files.filter((file) => texts[file] !== lando4Text(file) && !(byHand && file === RECIPE));
-  const names = (app: unknown) =>
-    ["services", "tooling"].map((section) => Object.keys(mapping(at(app, [section]))).toSorted());
-  const missing = CHANGES.flatMap((change, position) =>
-    byHand || Bun.deepEquals(names(loaded[position]), names(expected[position]))
-      ? []
-      : [{ change, names: names(loaded[position]), wanted: names(expected[position]) }],
+/** The Lando 4 file that stops the conversion, and a Lando 3 file it stops. .lando.recipe.yml becomes .lando.dist.yml. */
+const blockersOf = ({ files, recipe, lando4 }: Layout): readonly [File, File] | undefined => {
+  const place = (file: File) => FILES.indexOf(file === RECIPE ? DIST : file);
+  const lando3 = files.filter((file) => !lando4.includes(file));
+  if (lando3.includes(RECIPE) && lando4.includes(DIST)) return [DIST, RECIPE];
+  const [lowest] = lando3;
+  const highest = lando3.at(-1);
+  if (lowest === undefined || highest === undefined) return undefined;
+  const blocker = lando4.find(
+    (file) => place(file) > place(lowest) && (file === recipe || place(file) < place(highest)),
   );
-  const lost = CHANGES.flatMap((change, position) =>
-    legacy.flatMap((file, index) =>
-      settingsOf(file).flatMap(({ key, now: path, shared }) => {
-        // Of a value every file sets, only the last one can work.
-        if (shared === true && index < legacy.length - 1) return [];
-        const [value, wanted] = [at(loaded[position], path), at(expected[position], path)];
-        if (Bun.deepEquals(value, wanted)) return [];
-        if (Array.isArray(value) && Array.isArray(wanted)) {
-          const ran = (steps: readonly unknown[]) => steps.map((step) => String(at(step, ["cmd"])));
-          // This file's own step has to run, and after the ones it ran after, unless the file itself moved.
-          const before = ran(wanted).slice(0, ran(wanted).indexOf(`echo ${tagOf(file)}`));
-          const own = ran(value).indexOf(`echo ${tagOf(file)}`);
-          if (own >= 0 && (moved || before.every((step) => ran(value).indexOf(step) < own))) return [];
-        }
-        const isNoted = diagnostics.some(
-          ({ kind, keyPath, sourceId }) =>
-            (kind === "dropped" || kind === "needs-review") &&
-            key.every((part, depth) => keyPath[depth] === part) &&
-            (moved || rest.includes(file) ? moved || sourceId === file : true),
-        );
-        return isNoted ? [] : [{ change, file, key: key.join("."), value, wanted }];
-      }),
+  return blocker === undefined ? undefined : [blocker, lowest];
+};
+
+const check = async (layout: Layout): Promise<readonly unknown[]> => {
+  const { files, recipe, lando4 } = layout;
+  const legacy = Object.fromEntries(files.map((file) => [file, legacyText(file, file === recipe)]));
+  const lando3 = files.filter((file) => !lando4.includes(file));
+  // Files that share a recipe were converted together. Without one, someone wrote them by hand.
+  const isConverted = lando4.includes(recipe);
+  const kept = isConverted
+    ? await convertAll(pick(legacy, lando4))
+    : Object.fromEntries(lando4.map((file) => [file, lando4Text(file)]));
+  const app = { ...kept, ...pick(legacy, lando3) };
+
+  const plain = await translate(app);
+  const blockers = blockersOf(layout);
+  if (plain._tag === "refused" || blockers !== undefined) {
+    const named = blockers?.every((file) => plain._tag === "refused" && plain.text.includes(file));
+    return named === true ? [] : [{ blockers, plain }];
+  }
+  const problems: unknown[] = [];
+  const touched = lando4.filter((file) => plain.files[file] !== app[file]);
+  if (touched.length > 0) problems.push({ touched });
+  const again = await converted(plain.files);
+  if (again.changed.length + again.diagnostics.length > 0) problems.push({ again });
+  const selected = await converted(app, lando3);
+  if (!Bun.deepEquals(selected, plain)) problems.push({ selected });
+
+  // Lando 4 files below count as part of the full conversion, and the ones above win as written.
+  const top = files.indexOf(lando3.at(-1) ?? MAIN);
+  const compared = isConverted ? files.slice(0, top + 1) : lando3;
+  const above = pick(app, isConverted ? files.slice(top + 1) : lando4);
+  const full = { ...(await convertAll(pick(legacy, compared))), ...above };
+  if (Bun.deepEquals(plain.files, full)) return problems;
+  const [loaded, expected] = await Promise.all([loadOnce(plain.files), loadOnce(full)]);
+  const noted = lando3.flatMap((file) =>
+    settingsOf(file).filter(({ key }) =>
+      plain.diagnostics.some(
+        ({ kind, sourceId, keyPath }) =>
+          (kind === "dropped" || kind === "needs-review") && sourceId === file && startsWith(keyPath, key),
+      ),
     ),
   );
-  return [...missing, ...lost];
+  for (const [index, change] of CHANGES.entries())
+    for (const path of differences(loaded[index], expected[index]))
+      if (!noted.some(({ now }) => startsWith(path, now))) problems.push({ change, path });
+  return problems;
 };
 
-// Four files repeat what three show. All five can also leave .lando.recipe.yml nowhere to go, and an odd number
-// of converted ones covers that and every order.
+// Every app has a .lando.yml. Four files repeat what three and five show.
 const cases = subsets(FILES)
-  .filter(({ length }) => length > 1 && length !== 4)
-  .map((files) => ({
-    label: files.join(", "),
-    layouts: layoutsOf(files).filter(({ converted }) => files.length < 5 || converted.length % 2 === 1),
-  }));
+  .filter((files) => files.includes(MAIN) && files.length > 1 && files.length !== 4)
+  .map((files) => ({ label: files.join(", "), layouts: layoutsOf(files) }));
 test.each(cases)(
-  "no setting is lost however far an app with $label has been converted",
+  "an app with $label converts as a whole or not at all, whichever files are Lando 4",
   async ({ layouts }) => {
-    const lost: unknown[] = [];
-    for (const layout of layouts)
-      for (const oneByOne of layout.files.length - layout.converted.length > 1 ? [false, true] : [false]) {
-        const settings = await lostSettings(layout, oneByOne);
-        if (settings.length > 0) lost.push({ ...layout, oneByOne, settings });
-      }
-    expect(lost).toEqual([]);
+    const failed: unknown[] = [];
+    for (const layout of layouts) {
+      const problems = await check(layout);
+      if (problems.length > 0) failed.push({ ...layout, problems });
+    }
+    expect(failed).toEqual([]);
   },
   60_000,
 );

@@ -161,14 +161,7 @@ export class Lando3UnsupportedRecipeError extends Schema.TaggedError<Lando3Unsup
     remediation: Schema.NonEmptyString.check(Schema.isPattern(/\S/u)),
     recipeId: Schema.String,
     sourceLayer: Schema.String,
-    reason: Schema.Literals([
-      "hoster",
-      "unknown",
-      "non-string",
-      "already-lando4",
-      "no-v4-version",
-      "invalid-option",
-    ]),
+    reason: Schema.Literals(["hoster", "unknown", "non-string", "no-v4-version", "invalid-option"]),
     keyPath: Schema.Array(Schema.String),
   },
 ) {}

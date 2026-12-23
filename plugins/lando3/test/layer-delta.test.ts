@@ -1,18 +1,15 @@
 import { describe, expect, test } from "bun:test";
 import { isPlainRecord, mergeLandofiles, override, reset } from "@lando/sdk/landofile";
-import { ConfigTranslateSourceId, type LandofileLayer } from "@lando/sdk/schema";
+import type { LandofileLayer } from "@lando/sdk/schema";
 import { type DesiredPrefix, planLayerDeltas } from "../src/layer-delta.ts";
 
 const prefix = (layer: LandofileLayer, desired: Readonly<Record<string, unknown>>): DesiredPrefix => ({
   layer,
   desired,
-  sourceIds: [ConfigTranslateSourceId.make(layer)],
 });
 const check = (prefixes: readonly DesiredPrefix[]) => {
-  const result = planLayerDeltas(prefixes);
-  expect(mergeLandofiles(result.emitted.map(({ fragment }) => fragment))).toEqual(
-    prefixes.at(-1)?.desired ?? {},
-  );
+  const result = planLayerDeltas({}, prefixes);
+  expect(mergeLandofiles(result.map(({ fragment }) => fragment))).toEqual(prefixes.at(-1)?.desired ?? {});
   return result;
 };
 const endpoints = (items: readonly unknown[]) => ({ services: { web: { endpoints: items } } });
@@ -33,7 +30,7 @@ describe("layer deltas", () => {
     // When the translator computes the minimal higher-layer fragment.
     const result = check([prefix("dist", routes([inherited])), prefix("local", routes([inherited, added]))]);
     // Then the new route stays authored and the inherited route is not rewritten.
-    expect(result.emitted.map(({ fragment }) => fragment)).toEqual([routes([inherited]), routes([added])]);
+    expect(result.map(({ fragment }) => fragment)).toEqual([routes([inherited]), routes([added])]);
   });
   test("route-spelling additions and event replacements replay without relocation", () => {
     const base = {
@@ -50,14 +47,14 @@ describe("layer deltas", () => {
       events: { "post-start": [{ service: "web", cmd: "local" }] },
     };
     const result = check([prefix("dist", base), prefix("local", desired)]);
-    expect(result.emitted[1]?.fragment).toEqual({
+    expect(result[1]?.fragment).toEqual({
       ...routes([{ hostname: "a.test", pathPrefix: "/api" }]),
       events: desired.events,
     });
   });
   test("a route removal overrides the collection identified by its opaque route keys", () => {
     const result = check([prefix("dist", routes(["a.test", "b.test"])), prefix("local", routes(["b.test"]))]);
-    expect(result.emitted[1]?.fragment).toEqual({ services: { web: { routes: override(["b.test"]) } } });
+    expect(result[1]?.fragment).toEqual({ services: { web: { routes: override(["b.test"]) } } });
   });
   test("emits complete tooling cmds in the higher layer without relocation", () => {
     // Given an inherited list and a local list with one changed and one unchanged step.
@@ -84,7 +81,7 @@ describe("layer deltas", () => {
     // When translation plans replayable layer deltas.
     const result = check([prefix("dist", base), prefix("local", local)]);
     // Then the local list is emitted whole, including the unchanged step.
-    expect(result.emitted.map(({ fragment }) => fragment)).toEqual([base, local]);
+    expect(result.map(({ fragment }) => fragment)).toEqual([base, local]);
   });
 
   test("replaces tooling cmds across layers without relocating the inherited list", () => {
@@ -103,7 +100,7 @@ describe("layer deltas", () => {
     // When translation plans replayable layer deltas.
     const result = check([prefix("dist", base), prefix("local", local)]);
     // Then both effective prefixes are preserved without relocation.
-    expect(result.emitted.map(({ fragment }) => fragment)).toEqual([base, local]);
+    expect(result.map(({ fragment }) => fragment)).toEqual([base, local]);
   });
 
   test("dist-redis/local-false preserves php in dist", () => {
@@ -111,7 +108,7 @@ describe("layer deltas", () => {
       prefix("dist", { services: { redis: { type: "redis" }, php: { type: "php:8.3" } } }),
       prefix("local", { services: { php: { type: "php:8.3" } } }),
     ]);
-    expect(result.emitted.map(({ fragment }) => fragment)).toEqual([
+    expect(result.map(({ fragment }) => fragment)).toEqual([
       { services: { php: { type: "php:8.3" }, redis: { type: "redis" } } },
       { services: { redis: reset() } },
     ]);
@@ -121,7 +118,7 @@ describe("layer deltas", () => {
       prefix("dist", { services: { php: { type: "php:8.3", config: { a: "1", b: "2" } } } }),
       prefix("local", { services: { php: { type: "php:8.3", config: { a: "1" } } } }),
     ]);
-    expect(result.emitted.map(({ fragment }) => fragment)).toEqual([
+    expect(result.map(({ fragment }) => fragment)).toEqual([
       { services: { php: { type: "php:8.3", config: { a: "1", b: "2" } } } },
       { services: { php: { config: { b: reset() } } } },
     ]);
@@ -142,13 +139,13 @@ describe("layer deltas", () => {
         },
       }),
     ]);
-    const dist = result.emitted[0]?.fragment;
+    const dist = result[0]?.fragment;
     const depends_on =
       isPlainRecord(dist) && isPlainRecord(dist.services) && isPlainRecord(dist.services.appserver)
         ? dist.services.appserver.depends_on
         : undefined;
     expect(depends_on).toEqual(["database", "cache"]);
-    expect(result.emitted[1]?.fragment).toMatchObject({
+    expect(result[1]?.fragment).toMatchObject({
       services: { appserver: { depends_on: override(["database"]) }, cache: reset() },
     });
     expect(dist).toHaveProperty("services.cache");
@@ -156,15 +153,15 @@ describe("layer deltas", () => {
 
   test("scalar array shrink is representable", () => {
     const result = check([prefix("dist", { items: ["a", "b"] }), prefix("local", { items: ["a"] })]);
-    expect(result.emitted[1]?.fragment).toEqual({ items: ["a"] });
+    expect(result[1]?.fragment).toEqual({ items: ["a"] });
   });
   test("removed identity element overrides the whole array", () => {
     const result = check([
       prefix("dist", endpoints([{ name: "a" }, { name: "b" }])),
       prefix("local", endpoints([{ name: "a" }])),
     ]);
-    expect(result.emitted[0]?.fragment).toEqual(endpoints([{ name: "a" }, { name: "b" }]));
-    expect(result.emitted[1]?.fragment).toEqual({
+    expect(result[0]?.fragment).toEqual(endpoints([{ name: "a" }, { name: "b" }]));
+    expect(result[1]?.fragment).toEqual({
       services: { web: { endpoints: override([{ name: "a" }]) } },
     });
   });
@@ -173,7 +170,7 @@ describe("layer deltas", () => {
       prefix("dist", endpoints([{ name: "a", x: 1 }, { name: "b" }])),
       prefix("local", endpoints([{ name: "a", x: 2 }, { name: "b" }])),
     ]);
-    expect(result.emitted[1]?.fragment).toEqual(endpoints([{ name: "a", x: 2 }]));
+    expect(result[1]?.fragment).toEqual(endpoints([{ name: "a", x: 2 }]));
   });
   test("additive changes retain every effective prefix and minimal map deltas", () => {
     const prefixes = [
@@ -183,11 +180,9 @@ describe("layer deltas", () => {
     ];
     const result = check(prefixes);
     prefixes.forEach(({ desired }, index) => {
-      expect(mergeLandofiles(result.emitted.slice(0, index + 1).map(({ fragment }) => fragment))).toEqual(
-        desired,
-      );
+      expect(mergeLandofiles(result.slice(0, index + 1).map(({ fragment }) => fragment))).toEqual(desired);
     });
-    expect(result.emitted[1]?.fragment).toEqual({ config: { b: 2 } });
+    expect(result[1]?.fragment).toEqual({ config: { b: 2 } });
   });
   test("add/remove/re-add keeps the reset in the removal layer", () => {
     const result = check([
@@ -195,7 +190,7 @@ describe("layer deltas", () => {
       prefix("canonical", {}),
       prefix("user", { service: { type: "redis:7" } }),
     ]);
-    expect(result.emitted.map(({ fragment }) => fragment)).toEqual([
+    expect(result.map(({ fragment }) => fragment)).toEqual([
       { service: { type: "redis" } },
       { service: reset() },
       { service: { type: "redis:7" } },
@@ -207,7 +202,7 @@ describe("layer deltas", () => {
     const result = check(prefixes);
     expect(check(prefixes)).toEqual(result);
     expect(prefixes).toEqual(before);
-    for (const { fragment } of result.emitted) sorted(fragment);
+    for (const { fragment } of result) sorted(fragment);
   });
   test("unrelated base field stays at base", () => {
     const result = check([
@@ -215,7 +210,7 @@ describe("layer deltas", () => {
       prefix("dist", { name: "app", services: { redis: {} } }),
       prefix("local", { name: "app", services: {} }),
     ]);
-    expect(result.emitted.map(({ fragment }) => fragment)).toEqual([
+    expect(result.map(({ fragment }) => fragment)).toEqual([
       { name: "app" },
       { services: { redis: {} } },
       { services: { redis: reset() } },
@@ -226,7 +221,7 @@ describe("layer deltas", () => {
       prefix("dist", endpoints([{ name: "a", config: { x: 1, y: 2 } }, { name: "b" }])),
       prefix("local", endpoints([{ name: "a", config: { x: 1 } }, { name: "b" }])),
     ]);
-    expect(result.emitted[1]?.fragment).toEqual({
+    expect(result[1]?.fragment).toEqual({
       services: { web: { endpoints: override([{ name: "a", config: { x: 1 } }, { name: "b" }]) } },
     });
   });
@@ -243,19 +238,16 @@ describe("layer deltas", () => {
     const result = check([
       prefix("dist", { config: { a: 1, b: 2 } }),
       prefix("canonical", { config: { a: 3, b: 2 } }),
-      {
-        ...prefix("local", { config: { a: 3 } }),
-        sourceIds: [ConfigTranslateSourceId.make("dist"), ConfigTranslateSourceId.make("local")],
-      },
+      prefix("local", { config: { a: 3 } }),
     ]);
-    expect(result.emitted.map(({ fragment }) => fragment)).toEqual([
+    expect(result.map(({ fragment }) => fragment)).toEqual([
       { config: { a: 1, b: 2 } },
       { config: { a: 3 } },
       { config: { b: reset() } },
     ]);
   });
   test("empty input has an empty result", () => {
-    expect(check([])).toEqual({ emitted: [] });
+    expect(check([])).toEqual([]);
   });
   test.each([
     {
@@ -273,8 +265,8 @@ describe("layer deltas", () => {
     },
   ])("opaque arrays replace without relocation: $label", ({ before, after }) => {
     const result = check([prefix("dist", { items: before }), prefix("local", { items: after })]);
-    expect(mergeLandofiles(result.emitted.map(({ fragment }) => fragment))).toEqual({ items: after });
-    expect(result.emitted.map(({ fragment }) => fragment)).toEqual([{ items: before }, { items: after }]);
+    expect(mergeLandofiles(result.map(({ fragment }) => fragment))).toEqual({ items: after });
+    expect(result.map(({ fragment }) => fragment)).toEqual([{ items: before }, { items: after }]);
   });
   test("reintroduced item precedes a retained item exactly", () => {
     const result = check([
@@ -282,7 +274,7 @@ describe("layer deltas", () => {
       prefix("canonical", endpoints([{ name: "b" }])),
       prefix("user", endpoints([{ name: "a" }, { name: "b" }])),
     ]);
-    expect(result.emitted[2]?.fragment).toEqual({
+    expect(result[2]?.fragment).toEqual({
       services: { web: { endpoints: override([{ name: "a" }, { name: "b" }]) } },
     });
   });
@@ -291,7 +283,7 @@ describe("layer deltas", () => {
       prefix("dist", endpoints([{ name: "a" }])),
       prefix("local", endpoints([{ name: "a" }, { name: "b" }])),
     ]);
-    expect(result.emitted[1]?.fragment).toEqual(endpoints([{ name: "b" }]));
+    expect(result[1]?.fragment).toEqual(endpoints([{ name: "b" }]));
   });
   test("emits an empty object route array in the higher layer without relocation", () => {
     // Given translated Lando 3 prefixes that clear inherited object routes.
@@ -300,7 +292,7 @@ describe("layer deltas", () => {
     // When the translator plans replayable layer fragments.
     const result = check([prefix("dist", base), prefix("local", local)]);
     // Then clearing stays in the higher layer, without a needs-review relocation.
-    expect(result.emitted.map(({ fragment }) => fragment)).toEqual([base, local]);
+    expect(result.map(({ fragment }) => fragment)).toEqual([base, local]);
   });
   test("clearing nested filters emits the changed route without relocation", () => {
     const result = check([
@@ -318,7 +310,7 @@ describe("layer deltas", () => {
         services: { web: { routes: [{ hostname: "a.test", filters: [] }, { hostname: "b.test" }] } },
       }),
     ]);
-    expect(result.emitted[1]?.fragment).toEqual({
+    expect(result[1]?.fragment).toEqual({
       services: { web: { routes: [{ hostname: "a.test", filters: [] }] } },
     });
   });

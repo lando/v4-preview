@@ -75,7 +75,8 @@ export const ConfigTranslateDocumentSetInput = Schema.Struct({
     description: "Selected sources; nonempty for single-layer conversion.",
   }),
   currentLowerV4Fragments: Schema.Array(ConfigTranslateLayerFragment).annotate({
-    description: "Already validated lower-layer context.",
+    description:
+      "Every root layer file that is valid Lando 4, in layer order. Build on the ones no output replaces.",
   }),
   writableLayerIds: Schema.Array(LandofileLayer).annotate({
     description: "Nonempty output-layer allowlist.",

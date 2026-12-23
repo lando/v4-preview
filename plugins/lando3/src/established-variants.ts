@@ -15,13 +15,14 @@ import {
 } from "./conditional-settings.ts";
 import { equal, sorted } from "./layer-delta-values.ts";
 import { type V4Wire, definesService, mapping } from "./lowering-contract.ts";
+import type { EstablishedLayer } from "./recipe-lowering.ts";
 import { recipeValue } from "./recipe-prefix-facts.ts";
 
 export interface ConvertedLayer {
   readonly layer: LandofileLayer;
   readonly fragment: V4Wire;
-  /** The complete converted settings through this layer, or `undefined` for an established file. */
-  readonly authored: V4Wire | undefined;
+  /** The complete converted settings through this layer. */
+  readonly authored?: V4Wire;
   readonly ungated?: readonly UngatedReference[];
 }
 
@@ -67,54 +68,25 @@ export const settingsNow = (files: readonly V4Wire[], options: V4Wire = optionsO
     ]),
   );
 
-/**
- * A file's settings by their condition, each beside what the files that load after it set then. Settings
- * for an option that is off compare only with settings under that same condition.
- */
-export const settingsUnder = (
-  file: V4Wire,
-  above: readonly V4Wire[],
-  options: V4Wire,
-): readonly { readonly config: V4Wire; readonly over: V4Wire }[] => {
-  const { variants, ...own } = file;
-  const parts = above.map(layerParts);
-  return [{ when: undefined, config: own }, ...layerParts({ variants }).entries].map(({ when, config }) => ({
-    config,
-    over: mergeLandofiles([
-      ...parts.flatMap(({ unconditional }) => unconditional),
-      ...parts.flatMap(({ conditional }) =>
-        conditional
-          .filter(
-            (entry) => entry.when === when || (mayApply(when, options) && mayApply(entry.when, options)),
-          )
-          .map((entry) => entry.config),
-      ),
-    ]),
-  }));
-};
-
-/** Settings these files add only when an option that is off now is turned on. */
-export const settingsWhenOn = (
-  files: readonly V4Wire[],
-  options: V4Wire,
-): readonly { readonly when: string; readonly config: V4Wire }[] =>
-  files.flatMap((file) => layerParts(file).conditional).filter(({ when }) => !mayApply(when, options));
-
-export const followEstablishedVariants = (layers: readonly ConvertedLayer[]): readonly ConvertedLayer[] => {
-  const options = optionsOf(layers.map(({ fragment }) => fragment));
+export const followEstablishedVariants = (
+  established: readonly EstablishedLayer[],
+  layers: readonly ConvertedLayer[],
+): readonly ConvertedLayer[] => {
+  const known = established.map(({ fragment }) => fragment);
+  const options = optionsOf([...known, ...layers.map(({ fragment }) => fragment)]);
   const resolve = (files: readonly ConvertedLayer[]) =>
-    settingsNow(
-      files.map(({ fragment }) => fragment),
-      options,
-    );
+    settingsNow([...known, ...files.map(({ fragment }) => fragment)], options);
   const result = [...layers];
   for (const [index, current] of layers.entries()) {
     if (current.authored === undefined) continue;
-    const others = result.filter((_, other) => other !== index);
+    const others = [
+      ...known,
+      ...result.filter((_, other) => other !== index).map(({ fragment }) => fragment),
+    ];
     const definitions = {
-      base: mergeLandofiles(others.flatMap(({ fragment }) => layerParts(fragment).unconditional)),
+      base: mergeLandofiles(others.flatMap((fragment) => layerParts(fragment).unconditional)),
       variants: others
-        .flatMap(({ fragment }) => layerParts(fragment).conditional)
+        .flatMap((fragment) => layerParts(fragment).conditional)
         .map((variant) => ({ ...variant, selected: mayApply(variant.when, options) })),
     };
     if (definitions.variants.length === 0) continue;

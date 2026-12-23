@@ -6,7 +6,7 @@
  * legacy document here, under what the author wrote, and convert like any other setting. The merged
  * values keep their authored locations, so diagnostics point at `config`.
  */
-import type { ConfigTranslateDiagnostic, LandofileLayer } from "@lando/sdk/schema";
+import type { ConfigTranslateDiagnostic } from "@lando/sdk/schema";
 import type { Lando3TranslatorPorts, LegacyOccurrence, MergedLegacyValue } from "./contract.ts";
 import { recipeSetting } from "./diagnostics.ts";
 import type { LegacyPrefixView } from "./effective-views.ts";
@@ -153,15 +153,7 @@ const unused = (recipeId: string, path: readonly string[], value: MergedLegacyVa
 
 const settingsOf = (
   config: MergedLegacyValue,
-  {
-    recipeId,
-    options,
-    covered,
-  }: {
-    readonly recipeId: string;
-    readonly options: Readonly<Record<string, unknown>>;
-    readonly covered: boolean;
-  },
+  { recipeId, options }: { readonly recipeId: string; readonly options: Readonly<Record<string, unknown>> },
   diagnostics: ConfigTranslateDiagnostic[],
 ): MergedLegacyValue | undefined => {
   const keys = CONFIG_KEYS[recipeId] ?? {};
@@ -191,9 +183,6 @@ const settingsOf = (
         (key === "composer_version" && value.kind === "scalar" && isEmpty(value))
       )
         visit(value, [key]);
-      // A covered file converts no recipe, so with no option to hold it this is a setting on the service.
-      else if (covered && key === "composer_version" && !Object.hasOwn(options, "composer"))
-        settings = mergeValue(settings, nested(["services", "appserver", "composer_version"], value));
     }
   return settings;
 };
@@ -280,10 +269,7 @@ const withoutEmptySections = (
 /** Each view with its recipe's `config` settings merged under the sections the author wrote. */
 export const withConfigSettings = (
   folded: readonly LegacyPrefixView[],
-  {
-    establishedId,
-    covered,
-  }: { readonly establishedId: string | undefined; readonly covered: ReadonlySet<LandofileLayer> },
+  establishedId: string | undefined,
   recipeOptions: Lando3TranslatorPorts["recipeOptions"],
 ): {
   readonly views: readonly LegacyPrefixView[];
@@ -291,15 +277,13 @@ export const withConfigSettings = (
 } => {
   const diagnostics: ConfigTranslateDiagnostic[] = [];
   // Lando 3 built one recipe from every file: the last one named, whichever file configured it.
-  const named = classifyRecipe(folded.findLast(({ targetLayer }) => !covered.has(targetLayer))?.recipe);
+  const named = classifyRecipe(folded.at(-1)?.recipe);
   const recipeId = named?._tag === "supported" ? named.recipeId : establishedId;
   if (recipeId === undefined) return { views: folded, diagnostics };
   const options = recipeOptions.get(recipeId)?.optionTypes ?? {};
   const views = folded.map((view) => {
     const settings =
-      view.config === undefined
-        ? undefined
-        : settingsOf(view.config, { recipeId, options, covered: covered.has(view.targetLayer) }, diagnostics);
+      view.config === undefined ? undefined : settingsOf(view.config, { recipeId, options }, diagnostics);
     const under = (above: LegacyPrefixView, added: MergedLegacyValue | undefined): LegacyPrefixView =>
       added === undefined
         ? above

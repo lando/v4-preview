@@ -9,7 +9,6 @@ import {
 } from "@lando/sdk/landofile";
 import type {
   ConfigTranslateDetectInput,
-  ConfigTranslateDocument,
   ConfigTranslateDocumentSetInput,
   ConfigTranslateInput,
   ConfigTranslateResult,
@@ -41,15 +40,15 @@ import {
   LANDO3_TRANSLATOR_ID,
   type Lando3Source,
   type Lando3TranslatorPorts,
-  lando3SourceLayerOrder,
   lando3TargetLayer,
 } from "./contract.ts";
-import { detectLando3, isAppRootLando3Layer, sourceLayerForDocument } from "./detect.ts";
+import { conversionScope } from "./conversion-scope.ts";
+import { detectLando3 } from "./detect.ts";
 import { dedupeDiagnostics, orderDiagnostics } from "./diagnostics.ts";
-import { conversionGroups, foldToTargetLayers, legacyPrefixViews } from "./effective-views.ts";
+import { foldToTargetLayers, legacyPrefixViews } from "./effective-views.ts";
 import { emptySectionDiagnostics } from "./empty-sections.ts";
 import { establishedRecipe } from "./established-recipe.ts";
-import { hasSettings, recipeNamedLater, rejectLando4Files, rejectUnselected } from "./lando4-sources.ts";
+import { readAppFiles } from "./file-dialects.ts";
 import { mergeLegacySources, mergedToPlain, occurrencesAt } from "./legacy-merge.ts";
 import { legacyReferenceDiagnostics } from "./legacy-references.ts";
 import { lowerAppNames } from "./lower-top-level.ts";
@@ -70,37 +69,19 @@ const withoutAppName = (fragment: Readonly<Record<string, unknown>>): Readonly<R
   return rest;
 };
 
-const establishedLayers = (
-  fragments: ReadonlyArray<{ readonly layerId: LandofileLayer; readonly fragment: unknown }>,
-  layers: ReadonlyArray<ConfigTranslateDocument>,
-): ReadonlyArray<EstablishedLayer> =>
-  [...fragments]
-    .sort((left, right) => landofileLayerRank(left.layerId) - landofileLayerRank(right.layerId))
-    .flatMap((fragment): EstablishedLayer[] => {
-      if (!isPlainRecord(fragment.fragment)) return [];
-      return [
-        {
-          layer: fragment.layerId,
-          sourceIds: layers
-            .filter((document) => lando3TargetLayer(sourceLayerForDocument(document)) === fragment.layerId)
-            .map((document) => document.sourceId),
-          fragment: withoutAppName(fragment.fragment),
-        },
-      ];
-    });
-
-/** Convert files with no converted file between them on top of the converted ones around them. */
-const convertGroup = Effect.fnUntraced(function* (
+/** Convert these files on top of the Lando 4 files below them. */
+const convertFiles = Effect.fnUntraced(function* (
   ports: Lando3TranslatorPorts,
   input: ConfigTranslateDocumentSetInput,
   sources: readonly Lando3Source[],
   fallback: ConfigTranslateSourceId,
 ): Effect.fn.Return<ConfigTranslateResult, ConfigTranslateError> {
   let lower: Readonly<Record<string, unknown>> = {};
-  const lowerFragments = yield* Effect.forEach(
-    input.currentLowerV4Fragments.toSorted(
-      (left, right) => landofileLayerRank(left.layerId) - landofileLayerRank(right.layerId),
-    ),
+  const lowest = Math.min(...sources.map(({ layer }) => landofileLayerRank(lando3TargetLayer(layer))));
+  const established = yield* Effect.forEach(
+    input.currentLowerV4Fragments
+      .filter(({ layerId }) => landofileLayerRank(layerId) < lowest)
+      .toSorted((left, right) => landofileLayerRank(left.layerId) - landofileLayerRank(right.layerId)),
     (entry) =>
       Schema.decodeUnknownEffect(LandofileAuthoringFragment)(entry.fragment, {
         onExcessProperty: "error",
@@ -114,7 +95,12 @@ const convertGroup = Effect.fnUntraced(function* (
             lower = mergeLandofiles([lower, value]);
           }),
         ),
-        Effect.map((fragment) => ({ layerId: entry.layerId, fragment })),
+        Effect.map(
+          (fragment): EstablishedLayer => ({
+            layer: entry.layerId,
+            fragment: withoutAppName(fragment),
+          }),
+        ),
         mapFailures(
           (cause) =>
             new ConfigTranslateError({
@@ -126,7 +112,6 @@ const convertGroup = Effect.fnUntraced(function* (
         ),
       ),
   );
-  const established = establishedLayers(lowerFragments, input.documents);
   const writable = new Set<LandofileLayer>(input.writableLayerIds);
   const merged = mergeLegacySources(sources);
   const prefixes = legacyPrefixViews(sources);
@@ -137,11 +122,7 @@ const convertGroup = Effect.fnUntraced(function* (
       (layer) => [layer, recipePrefixFacts(layer, established, lowered, ports.recipeOptions)] as const,
     ),
   );
-  const settled = withConfigSettings(
-    folded,
-    { establishedId: establishedRecipe(lower)?.provenance.id, covered: lowered.covered },
-    ports.recipeOptions,
-  );
+  const settled = withConfigSettings(folded, establishedRecipe(lower)?.provenance.id, ports.recipeOptions);
   const authored = lowerServiceViews(settled.views, ports.serviceFacts, facts);
   const decoded = decodeLando3Landofile(mergedToPlain(merged));
 
@@ -152,15 +133,6 @@ const convertGroup = Effect.fnUntraced(function* (
     established,
     authored.prefixes,
   );
-  const missing = planned.required.filter((layer) => !writable.has(layer));
-  if (input.mode === "single-layer" && missing.length > 0) {
-    return yield* Effect.fail(
-      translateError(
-        "The conversion needs edits outside the writable layers.",
-        `This layer's conversion also needs edits to ${missing.join(", ")}; run the full conversion instead of --file.`,
-      ),
-    );
-  }
   const recipePresent =
     establishedRecipe(lower) !== undefined || folded.some((view) => view.recipe !== undefined);
   const diagnostics = [
@@ -231,81 +203,17 @@ export const makeLando3ConfigTranslator = (ports: Lando3TranslatorPorts): Config
         );
       }
 
-      const layers = input.documents.filter(isAppRootLando3Layer);
-      const converted = new Set(input.currentLowerV4Fragments.map(({ layerId }) => layerId));
-      const lastRank =
-        input.mode === "full"
-          ? Number.POSITIVE_INFINITY
-          : Math.max(...input.writableLayerIds.map(landofileLayerRank));
-      const isSelected = ({ sourceId }: { readonly sourceId: ConfigTranslateSourceId }) =>
-        input.mode === "full" || input.selectedSourceIds.includes(sourceId);
-      const parsed = yield* Effect.forEach(
-        layers.filter((document) => {
-          const layer = lando3TargetLayer(sourceLayerForDocument(document));
-          return landofileLayerRank(layer) <= lastRank && !converted.has(layer);
-        }),
-        parseSource(ports),
-      );
-      yield* rejectLando4Files(
-        {
-          sources: parsed,
-          documents: layers,
-          converted,
-          // Every file after .lando.recipe.yml builds on its settings, so none converts before they move.
-          needs: (source) =>
-            isSelected(source) || (hasSettings(source) && lastRank > landofileLayerRank("dist")),
-        },
-        parseSource(ports),
-      );
-      yield* rejectUnselected(parsed, isSelected);
-      const sources = parsed.filter((source) => source.layer !== "recipe" || isSelected(source));
-      const [fallback] = layers;
-      let result: ConfigTranslateResult = { outputs: [], diagnostics: [], deletions: [] };
-      if (fallback === undefined) return result;
-      const files = input.currentLowerV4Fragments.map(({ layerId, fragment }) => ({
-        layer: layerId,
-        hasRecipe: isPlainRecord(fragment) && establishedRecipe(fragment) !== undefined,
-      }));
-      for (const group of conversionGroups(sources, files)) {
-        const next = yield* convertGroup(
-          ports,
-          {
-            ...input,
-            currentLowerV4Fragments: [
-              ...input.currentLowerV4Fragments,
-              ...result.outputs.map(({ targetLayer, fragment }) => ({ layerId: targetLayer, fragment })),
-            ],
-          },
-          group,
-          fallback.sourceId,
-        );
-        result = {
-          outputs: [...result.outputs, ...next.outputs],
-          diagnostics: [...result.diagnostics, ...next.diagnostics],
-          deletions: [...result.deletions, ...next.deletions],
-          expectations: [
-            ...(result.expectations ?? []).filter(
-              ({ service }) => !next.expectations?.some((expectation) => expectation.service === service),
-            ),
-            ...(next.expectations ?? []),
-          ],
-        };
-      }
-      if (
-        !files.some(({ hasRecipe }) => hasRecipe) &&
-        result.diagnostics.some(({ kind }) => kind === "unsupported")
-      ) {
-        const refusal = yield* recipeNamedLater(sources, layers, parseSource(ports));
-        if (refusal !== undefined) return yield* Effect.fail(refusal);
-      }
-      const ranks = new Map(sources.map((source) => [source.sourceId, lando3SourceLayerOrder(source.layer)]));
+      const files = yield* readAppFiles(input.documents);
+      const { convert, notes } = yield* conversionScope(files, input);
+      const [first] = convert;
+      if (first === undefined) return { outputs: [], diagnostics: notes, deletions: [] };
+      const sources = yield* Effect.forEach(convert, ({ document }) => parseSource(ports)(document));
+      const result = yield* convertFiles(ports, input, sources, first.document.sourceId);
+      const ranks = new Map(files.map(({ document }, index) => [document.sourceId, index]));
       return {
         ...result,
-        outputs: result.outputs.toSorted(
-          (left, right) => landofileLayerRank(left.targetLayer) - landofileLayerRank(right.targetLayer),
-        ),
         diagnostics: orderDiagnostics(
-          dedupeDiagnostics(result.diagnostics),
+          dedupeDiagnostics([...notes, ...result.diagnostics]),
           (sourceId) => ranks.get(sourceId) ?? 0,
         ),
       };

@@ -118,10 +118,7 @@ export const nginxCompanions = (
   doc: V4Wire,
   facts: RecipePrefixFacts | undefined,
   report: Report,
-  { elsewhere, canSetOptions }: { readonly elsewhere: NginxCompanions; readonly canSetOptions: boolean } = {
-    elsewhere: new Map(),
-    canSetOptions: true,
-  },
+  elsewhere: NginxCompanions = new Map(),
 ): CompanionDecisions => {
   const services = mapping(doc.services);
   const missing = new Set<string>();
@@ -162,7 +159,7 @@ export const nginxCompanions = (
         `No nginx service fronts ${base} in the converted app, so ${legacy} does not exist.`,
         optional === undefined
           ? `${instead.charAt(0).toUpperCase()}${instead.slice(1)}`
-          : `The ${optional.recipeId} recipe adds one when its ${optional.option} option is ${optional.value}: set ${canSetOptions ? `${legacyConfigKey(optional.recipeId, optional.option)}: ${optional.value} under config here` : `recipe.options.${optional.option} to ${optional.value} in the file that names the recipe`}. Otherwise ${instead}`,
+          : `The ${optional.recipeId} recipe adds one when its ${optional.option} option is ${optional.value}: set ${legacyConfigKey(optional.recipeId, optional.option)}: ${optional.value} under config here. Otherwise ${instead}`,
       );
       missing.add(legacy);
       continue;

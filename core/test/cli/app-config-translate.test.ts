@@ -258,10 +258,26 @@ describe("appConfigTranslate", () => {
       appConfigTranslate({
         cwd,
         files: [".lando.local.yml"],
-        translators: withEncoder([makeTranslator("v3", { name: "demo" })]),
+        translators: withEncoder([
+          {
+            ...makeTranslator("v3", {}),
+            translate: () =>
+              Effect.succeed({
+                outputs: [
+                  {
+                    targetLayer: "local",
+                    fragment: { name: "demo" },
+                    sourceIds: [ConfigTranslateSourceId.make(".lando.local.yml")],
+                  },
+                ],
+                diagnostics: [],
+                deletions: [],
+              }),
+          },
+        ]),
       }),
     );
-    expect(failureValue(exit)?.message).toContain(".lando.yml is not a v4 Landofile fragment");
+    expect(failureValue(exit)?.message).toContain(".lando.yml loads before the translated files");
   });
   test("single-layer --write fails closed when the target file exists and is not selected", async () => {
     const original = "name: original\n";
@@ -474,7 +490,7 @@ describe("appConfigTranslate", () => {
     expect(result.content).toContain("name: demo");
     expect(result.content).not.toContain("config");
   });
-  test("--file switches to single-layer mode with lower v4 layers as context", async () => {
+  test("--file switches to single-layer mode with every v4 layer as context", async () => {
     const cwd = await makeAppDir("name: demo\nruntime: 4\n");
     await Bun.write(join(cwd, ".lando.local.yml"), "services: {}\n");
     const inputs: ConfigTranslateInput[] = [];
@@ -505,6 +521,7 @@ describe("appConfigTranslate", () => {
     expect(input.writableLayerIds).toEqual(["local"]);
     expect(input.currentLowerV4Fragments).toEqual([
       { layerId: "canonical", fragment: { name: "demo", runtime: 4 } },
+      { layerId: "local", fragment: { services: {} } },
     ]);
     expect(input.documents.map((d) => String(d.sourceId))).toEqual([".lando.yml", ".lando.local.yml"]);
   });
@@ -542,7 +559,10 @@ describe("appConfigTranslate", () => {
     expect(input.documents.map((d) => d.layerId)).toEqual(["canonical", "canonical", "local"]);
     expect(input.mode).toBe("full");
     expect(input.writableLayerIds).toEqual(["base", "dist", "upstream", "canonical", "local", "user"]);
-    expect(input.currentLowerV4Fragments).toEqual([]);
+    expect(input.currentLowerV4Fragments).toEqual([
+      { layerId: "canonical", fragment: { name: "demo", runtime: 4 } },
+      { layerId: "local", fragment: { services: {} } },
+    ]);
   });
   test.each(["generated", "dropped", "rewritten", "unsupported", "non-portable", "needs-review"] as const)(
     "renders source-attributed %s diagnostics in preview and write results",
@@ -643,7 +663,7 @@ describe("appConfigTranslate", () => {
         ],
         mode: "single-layer",
         selectedSourceIds: ["docker-compose.yml"],
-        currentLowerV4Fragments: [],
+        currentLowerV4Fragments: [{ layerId: "canonical", fragment: { name: "demo" } }],
         writableLayerIds: ["canonical"],
       },
     ]);
