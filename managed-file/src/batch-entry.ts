@@ -4,6 +4,12 @@ import { dirname, join, relative, resolve } from "node:path";
 import { isPathWithin } from "@lando/paths";
 import { isErrnoCode } from "@lando/sdk/errors";
 import type { PrivateFileAccess } from "@lando/state-store/private-file-access";
+import {
+  type FileAccess,
+  adoptFileGroup,
+  applyFileAccess,
+  readFileAccess,
+} from "@lando/state-store/replaced-access";
 import { batchError } from "./batch-error.ts";
 import type { BatchEntry } from "./batch-journal.ts";
 import {
@@ -97,11 +103,30 @@ export const verifyCommitEntries = async (root: string, entries: readonly BatchE
 export const crossFsTempName = (batchId: string, index: number): string =>
   `.lando-tmp.${batchId.slice(0, 8)}.${index}`;
 
-export const applyTargetMode = async (path: string, mode: number): Promise<void> => {
+export const applyTargetMode = async (path: string, mode: number, replaced?: FileAccess): Promise<void> => {
   const handle = await open(path, constants.O_RDWR | constants.O_NOFOLLOW);
   try {
-    await handle.chmod(mode);
+    if (replaced === undefined) await handle.chmod(mode);
+    else await applyFileAccess(handle, path, { ...replaced, mode });
     await handle.sync();
+  } finally {
+    await handle.close();
+  }
+};
+
+/**
+ * Give a stage the group of the file it replaces while it is still owner-only, and return the mode it
+ * ends with. The journal then records a mode that recovery can apply without knowing the group.
+ */
+const settleStageGroup = async (stage: string, target: string, mode: number): Promise<number> => {
+  if (process.platform === "win32") return mode;
+  const replaced = await readFileAccess(target);
+  if (replaced === undefined) return mode;
+  const handle = await open(stage, constants.O_RDWR | constants.O_NOFOLLOW);
+  try {
+    const settled = await adoptFileGroup(handle, replaced.gid, mode);
+    await handle.sync();
+    return settled;
   } finally {
     await handle.close();
   }
@@ -173,7 +198,12 @@ export const stagePlannedEntry = async (input: {
       ownerPrivate: true,
       privateFileAccess: input.privateFileAccess,
     });
-    await rename(temp.path, join(input.stagingDir, entry.stageFile));
+    const stage = join(input.stagingDir, entry.stageFile);
+    await rename(temp.path, stage);
+    if (entry.kind === "write" && entry.secret !== true) {
+      const mode = await settleStageGroup(stage, resolve(input.root, entry.path), entry.after.mode);
+      entry = { ...entry, after: { ...entry.after, mode } };
+    }
     await input.onStage?.();
   }
   return backupPath === undefined ? { entry } : { entry, backupPath };
@@ -247,6 +277,10 @@ export const publishBatchEntry = async (input: PublishEntryInput): Promise<strin
   const stage = await verifyStagePath(input);
   const mode = input.entry.after.present ? input.entry.after.mode : 0o600;
   const ownerPrivate = input.entry.secret === true || mode === 0o600;
+  const replaced =
+    input.entry.kind === "write" && input.entry.secret !== true
+      ? await readFileAccess(absolutePath)
+      : undefined;
 
   try {
     if (input.entry.kind === "create") {
@@ -258,7 +292,8 @@ export const publishBatchEntry = async (input: PublishEntryInput): Promise<strin
       return absolutePath;
     }
     await rename(stage.path, absolutePath);
-    if (!modesMatch(0o600, mode)) await applyTargetMode(absolutePath, mode);
+    if (replaced !== undefined || !modesMatch(0o600, mode))
+      await applyTargetMode(absolutePath, mode, replaced);
     return absolutePath;
   } catch (cause) {
     if (isErrnoCode(cause, "EEXIST")) {
@@ -279,6 +314,7 @@ export const publishBatchEntry = async (input: PublishEntryInput): Promise<strin
     exactName: crossFsTempName(input.batchId, input.index),
     bytes: stage.bytes,
     mode,
+    replaced,
     ownerPrivate,
     privateFileAccess: input.privateFileAccess,
   });

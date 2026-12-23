@@ -97,7 +97,10 @@ const affectsProviders = (path: string): boolean =>
   );
 
 const platformBuildSelections = TEST_SELECTIONS.filter(
-  ({ id, jobs }) => id === "native-lock" || jobs.some(({ job }) => job.startsWith("build-")),
+  ({ id, jobs }) =>
+    id === "native-lock" ||
+    id === "windows-private-file-access" ||
+    jobs.some(({ job }) => job.startsWith("build-")),
 );
 
 export const arm64PlanningPaths: ReadonlySet<string> = new Set([
@@ -167,6 +170,8 @@ const affectsPlatformBuild = (path: string): boolean =>
   path.startsWith("templates/plugin/files/") ||
   /^core\/src\/cli\/commands\/plugin-(?:test|build(?:-files|-package)?|publish)\.ts$/u.test(path) ||
   NATIVE_LOCK_SOURCE.test(path) ||
+  // Windows access lists: only the Windows runners exercise them.
+  /^state-store\/src\/(?:private-file-(?:access|worker|worker-deadline)|replaced-access)\.ts$/.test(path) ||
   platformBuildSelections.some((selection) => selectionMatches(selection, path)) ||
   platformBuildTestSupport.has(path) ||
   /^scripts\/(?:codegen|codegen-catalog|build-sdk-declarations|build-compiled-binary|smoke-windows-binary|check-compiled-binary-notices)\.ts$/.test(

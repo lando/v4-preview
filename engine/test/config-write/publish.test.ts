@@ -41,8 +41,8 @@ test.skipIf(process.platform === "win32").each([
 ] as const)("keeps the replaced file's %s permissions", async (_label, mode) => {
   const file = join(dir, "config.yml");
   await writeFile(file, "a: 1\n");
-  await chmod(file, mode);
   const snapshot = await readConfigSnapshotBytes(file);
+  await chmod(file, mode);
   expect(await publish(file, "a: 2\n", snapshot)).toBe("published");
   expect((await stat(file)).mode & 0o777).toBe(mode);
 });

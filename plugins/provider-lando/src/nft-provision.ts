@@ -291,14 +291,14 @@ export const installManagedNftLayout = async (
   },
 ): Promise<void> => {
   const libDir = managedNftLibDir(runtimeBinDir);
-  await mkdir(libDir, { recursive: true });
-  await mkdir(runtimeBinDir, { recursive: true });
+  await mkdir(libDir, { recursive: true, mode: 0o755 });
+  await mkdir(runtimeBinDir, { recursive: true, mode: 0o755 });
   await writeAtomic(join(libDir, "nft"), payload.nft, BINARY_MODE);
   for (const lib of payload.libs) {
     await writeAtomic(join(libDir, lib.name), lib.bytes, 0o644);
   }
   await writeAtomic(managedNftBinPath(runtimeBinDir), Buffer.from(NFT_WRAPPER_SCRIPT), WRAPPER_MODE);
-  await writeFile(managedNftVersionPath(runtimeBinDir), `${NFT_TOOL_VERSION}\n`, "utf8");
+  await writeFile(managedNftVersionPath(runtimeBinDir), `${NFT_TOOL_VERSION}\n`, { mode: 0o644 });
 };
 
 export interface EnsureManagedNftOptions {
@@ -324,7 +324,7 @@ export const ensureManagedNft = Effect.fn("ProviderLando.ensureManagedNft")(
     }
 
     yield* Effect.tryPromise({
-      try: () => mkdir(options.cacheDir, { recursive: true }),
+      try: () => mkdir(options.cacheDir, { recursive: true, mode: 0o755 }),
       catch: (cause) => provisionError("Failed to create the nft helper cache directory.", cause),
     });
 

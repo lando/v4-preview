@@ -298,9 +298,9 @@ export const makeSystemPodmanServiceRunner = (
       return yield* Effect.try({
         try: () => {
           const logPath = podmanServiceLogPath(spec.socketPath);
-          mkdirSync(dirname(logPath), { recursive: true });
-          if (spec.cwd !== undefined) mkdirSync(spec.cwd, { recursive: true });
-          const logFile = openSync(logPath, "w");
+          mkdirSync(dirname(logPath), { recursive: true, mode: 0o700 });
+          if (spec.cwd !== undefined) mkdirSync(spec.cwd, { recursive: true, mode: 0o700 });
+          const logFile = openSync(logPath, "w", 0o644);
           const proc = (() => {
             try {
               return spawn(launch.argv, {
