@@ -26,7 +26,13 @@ import { routerEnabledFrom } from "../config/router-config.ts";
 import { hostProviderIdFrom } from "../providers/host-provider.ts";
 import { resolveGpgAgentIntent } from "../subsystems/gpg-agent/intent.ts";
 import { resolveUserAppDefaults } from "./app-defaults.ts";
-import { resolveEffectiveTooling } from "./effective-tooling.ts";
+import {
+  dormantEventCandidates,
+  dormantEventNames,
+  isEventSite,
+  withoutDormantEvents,
+} from "./dormant-events.ts";
+import { compileEffectiveTooling, resolveEffectiveTooling } from "./effective-tooling.ts";
 import { requireServiceProjection } from "./endpoint-availability.ts";
 import { projectEndpoints } from "./endpoint-projection.ts";
 import { validEventNames } from "./event-names.ts";
@@ -105,6 +111,7 @@ const resolveLandofile = Effect.fn("AppPlanner.resolve")(function* <
       : unavailableSites.map(({ path }) => unavailableEntryPath(path));
   const heldSites =
     loadBlocked && input.landofile.pendingSites.filter((site) => pathIsBlocked(loadBlocked, site.path));
+  const candidates = dormantEventCandidates(landofile.events, provenanceOf(input.landofile)?.skippedTooling);
   const materialized = yield* materializeLandofileScopes({
     landofile: !heldSites?.length
       ? input.landofile
@@ -115,6 +122,7 @@ const resolveLandofile = Effect.fn("AppPlanner.resolve")(function* <
     appRoot,
     landofilePath,
     globalConfig,
+    deferredEvents: candidates,
   });
   const { provenance } = materialized;
   const { appSlug, defaultDomain, deferredSites } = materialized;
@@ -135,7 +143,7 @@ const resolveLandofile = Effect.fn("AppPlanner.resolve")(function* <
         }),
     ),
   );
-  const seeds = yield* resolveServiceSeeds({
+  const resolvedSeeds = yield* resolveServiceSeeds({
     dataName,
     nativeDataSlug: landoNativeAppSlug({
       slug: appSlug,
@@ -163,6 +171,17 @@ const resolveLandofile = Effect.fn("AppPlanner.resolve")(function* <
     ...(unavailableSites.length === 0 ? {} : { unavailableSites }),
     ...(mode === undefined ? {} : { mode }),
   });
+  const dormant =
+    candidates === undefined
+      ? undefined
+      : dormantEventNames(
+          candidates,
+          compileEffectiveTooling({
+            landofile: resolvedSeeds.document,
+            services: toolingServices(resolvedSeeds.document, resolvedSeeds.services),
+          }),
+        );
+  const seeds = dormant === undefined ? resolvedSeeds : withoutDormantEvents(resolvedSeeds, dormant);
   const { available, blocked, dependentSkips } = pendingAfterSeeds(seeds, landofilePath);
   const scoped = yield* materializeWholeDocument({
     landofile: seeds.document,
@@ -251,7 +270,13 @@ const resolveLandofile = Effect.fn("AppPlanner.resolve")(function* <
     compiled: ServiceScopedLandofile.make({
       stage: "service-scoped",
       document: landofile,
-      pendingSites: [...pendingSites, ...blocked, ...(heldSites ?? [])],
+      pendingSites: [
+        ...pendingSites,
+        ...blocked,
+        ...(dormant === undefined
+          ? (heldSites ?? [])
+          : (heldSites?.filter((site) => !isEventSite(site, dormant)) ?? [])),
+      ],
       context: materialized.context,
       provenance,
     }),

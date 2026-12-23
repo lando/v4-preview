@@ -91,6 +91,8 @@ Each root layer and included Landofile fragment MAY declare `variants:`, an orde
 
 Within each file the fold order is included fragments, the file's own settings, then a separate overlay for each matching entry in list order. Each uses §7.2 merge rules including directives and keyed collections. Higher layers still win. `variants` MUST NOT enter the composed document or plan as configuration. Site policy uses paths relative to `config`; identity, origins, coordinates and source lookups retain `variants[n].config` in the real file. A partial service left without a definition because its defining variant did not apply MUST report both locations and the condition.
 
+A non-reserved `pre-<task>` or `post-<task>` event whose task is defined only by inactive variants MUST remain dormant, with no planner resolution or checks and no dispatch, though its `recipe` and `env` expressions still resolve during load.
+
 Within that file, selected payloads MUST normalize `KEY=value` sites (including service environments, labels, build arguments and tooling environments) before folding, just like included fragments. Lists and maps merge by name in either order. `!override` still replaces the whole value. Inactive payloads skip normalization at load. Across root layers, a list or a change of form still replaces the earlier value.
 
 Explicit `get`, `set` and `unset` selectors MAY address `variants[n].config` directly. A variant `get` defaults to raw inspection and traverses `!override` payloads by their authored paths. Indexed writes under a tag MAY refuse with the editor's tagged-path diagnostic (§8.2.1).

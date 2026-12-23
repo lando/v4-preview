@@ -6,6 +6,58 @@ import type { GuideCase } from "../../../scripts/guides/guide-case.ts";
 
 export const cases: readonly GuideCase[] = [
   {
+    id: "toggle-testing-with-task-event",
+    reason: "Switching testing off leaves its task event dormant and switching it on re-enables the bracket.",
+    tags: ["recipes"],
+    layer: "scenario",
+    run: (context) =>
+      Effect.gen(function* () {
+        const init = yield* context.runCli(
+          "lando init . --recipe drupal --name=testing-event --yes --answer=testing=true --format=json",
+        );
+        expect(init.exitCode, init.stdout).toBe(0);
+        yield* Effect.promise(() =>
+          writeFile(
+            join(context.testDir, ".lando.local.yml"),
+            `events:
+  post-phpunit:
+    - service: ':host'
+      cmd: >-
+        echo {{ recipe.testing ? "ran" : services.chrome.creds.user }} >> phpunit-event.txt
+`,
+          ),
+        );
+        const started = yield* context.runCli("lando start --format=json");
+        expect(started.exitCode, started.stdout).toBe(0);
+        const marker = Bun.file(join(context.testDir, "phpunit-event.txt"));
+        const first = yield* context.runCli("lando --trust-project phpunit");
+        expect(first.exitCode, first.stdout + first.stderr).toBe(0);
+        expect(yield* Effect.promise(() => marker.text())).toBe("ran\n");
+        const disabled = yield* context.runCli(
+          "lando app:config:set recipe.options.testing false --format=json",
+        );
+        expect(disabled.exitCode, disabled.stdout).toBe(0);
+        const lint = yield* context.runCli("lando app:config:lint --format=json");
+        expect(lint.exitCode, lint.stdout).toBe(0);
+        const info = yield* context.runCli("lando info --format=json");
+        expect(info.exitCode, info.stdout).toBe(0);
+        const refresh = yield* context.runCli("lando app:cache:refresh --format=json");
+        expect(refresh.exitCode, refresh.stdout).toBe(0);
+        const inactive = yield* context.runCli("lando phpunit");
+        expect(inactive.exitCode).not.toBe(0);
+        const drush = yield* context.runCli("lando --trust-project drush --version");
+        expect(drush.exitCode, drush.stdout + drush.stderr).toBe(0);
+        expect(yield* Effect.promise(() => marker.text())).toBe("ran\n");
+        const enabled = yield* context.runCli(
+          "lando app:config:set recipe.options.testing true --format=json",
+        );
+        expect(enabled.exitCode, enabled.stdout).toBe(0);
+        const again = yield* context.runCli("lando --trust-project phpunit");
+        expect(again.exitCode, again.stdout + again.stderr).toBe(0);
+        expect(yield* Effect.promise(() => marker.text())).toBe("ran\nran\n");
+      }),
+  },
+  {
     id: "factory-option-edit",
     reason: "A generated app selects variants without running the trusted recipe factory again.",
     tags: ["recipes"],

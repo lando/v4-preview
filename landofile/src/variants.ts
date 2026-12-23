@@ -3,6 +3,7 @@ import {
   VARIANT_EXCLUDED_FIELDS,
   type ValueWithOrigins,
   isLandofileOverride,
+  isLandofileReset,
   isPlainRecord,
   valueOriginAt,
 } from "@lando/sdk/landofile";
@@ -86,6 +87,7 @@ export const selectVariants = Effect.fnUntraced(function* (
   );
   const dependencies = [...provenance.referencedFiles];
   const skippedServices: { source: AuthoredOrigin; when: string | false }[] = [];
+  const skippedTooling = new Set<string>();
   const authored = documents.find((document) => document.file === file);
   const wholeFileLando =
     authored?.form === "yaml" &&
@@ -112,6 +114,15 @@ export const selectVariants = Effect.fnUntraced(function* (
             });
         }
       }
+      const tooling = isLandofileOverride(entry.config.tooling)
+        ? entry.config.tooling.value
+        : entry.config.tooling;
+      if (isPlainRecord(tooling) && !isLandofileReset(tooling)) {
+        for (const [name, raw] of Object.entries(tooling)) {
+          const task = isLandofileOverride(raw) ? raw.value : raw;
+          if (task !== false && !isLandofileReset(task)) skippedTooling.add(name);
+        }
+      }
       continue;
     }
     const resolved = yield* resolveLandofileLoadExpressions({
@@ -136,7 +147,12 @@ export const selectVariants = Effect.fnUntraced(function* (
   return {
     document: {
       value,
-      provenance: { ...provenance, skippedServices, referencedFiles: normalizeReferencedFiles(dependencies) },
+      provenance: {
+        ...provenance,
+        skippedServices,
+        ...(skippedTooling.size === 0 ? {} : { skippedTooling: [...skippedTooling] }),
+        referencedFiles: normalizeReferencedFiles(dependencies),
+      },
     },
     overlays,
   };
