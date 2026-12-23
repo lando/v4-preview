@@ -86,12 +86,13 @@ variants:
   },
   {
     id: "ordinary-decimal-bits",
-    reason: "Modes written as ordinary numeric permission bits do not generate octal advice.",
+    reason:
+      "Ordinary numeric permission bits, and octal modes whose value looks like another octal, get no advice.",
     tags: ["compose"],
     layer: "scenario",
     run: (context) =>
       Effect.gen(function* () {
-        const grants = [420, 511, 416, 256, 292, 493]
+        const grants = [420, 511, 416, 256, 292, 493, "0670"]
           .map((mode) => `      - source: ini\n        target: /mode-${mode}\n        mode: ${mode}\n`)
           .join("");
         yield* Effect.promise(() =>

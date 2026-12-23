@@ -195,13 +195,16 @@ const decimalModeWarnings = (source: SourceDocument): ConfigLintViolation[] => {
     if (!tmpfs && matrixPath !== "configs.mode" && matrixPath !== "secrets.mode") return [];
     const value = valueAtPath(source.document, path);
     if (typeof value !== "number" || !AMBIGUOUS_DECIMAL_MODES.has(value)) return [];
+    const actual = value.toString(8);
+    // The author spelled this mode out in octal, so the number is not a decimal slip.
+    if (new RegExp(`\\b0o?${actual}\\b`, "u").test(source.content)) return [];
     const octal = source.form === "typescript" ? `0o${value}` : tmpfs ? `0${value}` : `"0${value}"`;
     return [
       attributeLintIssue(
         {
           path,
           severity: "warning",
-          message: `Mode ${value} is octal 0${value.toString(8)}.`,
+          message: `Mode ${value} is octal 0${actual}.`,
           suggestion: `If you meant 0${value}, write \`${octal}\`.`,
           source: { file: source.file, layer: source.layer, path },
         },
