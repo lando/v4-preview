@@ -71,8 +71,7 @@ const globSource = (glob: string): string | undefined => {
     if (byte === "*") {
       const first = at;
       while (glob[at + 1] === "*") at += 1;
-      // Git compares the literal prefix separately, so the first wildcard also starts a component.
-      const starts = glob[first - 1] === "/" || !/[*?[\\]/u.test(glob.slice(0, first));
+      const starts = first === 0 || glob[first - 1] === "/";
       const component = at > first && starts && (at + 1 === glob.length || glob[at + 1] === "/");
       if (!component) source += "[^/]*";
       else if (at + 1 === glob.length) source += ".*";

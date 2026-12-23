@@ -27,7 +27,6 @@ const cases = [
   ["directory-only is not a file match", "x", { ".gitignore": "x/\n" }],
   ["directory-only matches a directory", "x/", { ".gitignore": "x/\n" }],
   ["globstar", "a/b/c/secret", { ".gitignore": "a/**/secret\n" }],
-  ["double star after a literal name crosses folders", "aa/b/x", { ".gitignore": "aa**/x\n" }],
   ["double star after a wildcard stays in one folder", "ab/b/x", { ".gitignore": "?b**/x\n" }],
   ["inverted range", "x-", { ".gitignore": "x[z-a]\n" }],
   ["unterminated class", "x[a", { ".gitignore": "x[a\n" }],
@@ -95,4 +94,11 @@ test.each(cases)("agrees with git check-ignore: %s", async (_label, path, rules)
   } finally {
     await rm(root, { recursive: true, force: true });
   }
+});
+
+// Git before 2.52 let this cross folders, so the host's Git cannot be the oracle.
+test("double star after a literal name stays in one folder", () => {
+  const rules = new Map([[".gitignore", parseIgnoreRules("aa**/x\n")]]);
+  expect(isIgnoredByRules(rules, "aab/x")).toBe(true);
+  expect(isIgnoredByRules(rules, "aa/b/x")).toBe(false);
 });
