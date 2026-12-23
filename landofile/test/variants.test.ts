@@ -3,8 +3,9 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { emitLandofileYaml } from "@lando/sdk/landofile";
+import { selectRecipeVariants } from "@lando/sdk/recipes";
 import { ServiceName } from "@lando/sdk/schema";
-import { Effect } from "effect";
+import { Effect, Result } from "effect";
 import { lintLandofileSnapshot } from "../src/lint.ts";
 import { provenanceOf } from "../src/provenance.ts";
 import { loadLandofileLayers } from "../src/service.ts";
@@ -86,17 +87,18 @@ for (const lower of ["own", "include"]) {
     async ({ base, overlay }) => {
       const settings = { services: { web: { image: "alpine", environment: base, labels: base } } };
       if (lower === "include") await write(emitLandofileYaml(settings), "base.yml");
-      await write(
-        emitLandofileYaml({
-          name: "demo",
-          ...(lower === "own" ? settings : { includes: ["base.yml"] }),
-          variants: [{ config: { services: { web: { environment: overlay, labels: overlay } } } }],
-        }),
-      );
-      expect((await load()).document.services?.[ServiceName.make("web")]).toMatchObject({
+      const fragment = {
+        name: "demo",
+        ...(lower === "own" ? settings : { includes: ["base.yml"] }),
+        variants: [{ config: { services: { web: { environment: overlay, labels: overlay } } } }],
+      };
+      await write(emitLandofileYaml(fragment));
+      const document = (await load()).document;
+      expect(document.services?.[ServiceName.make("web")]).toMatchObject({
         environment: { A: "1", B: "2" },
         labels: { A: "1", B: "2" },
       });
+      if (lower === "own") expect(Result.getOrThrow(selectRecipeVariants(fragment, {}))).toEqual(document);
     },
   );
 }

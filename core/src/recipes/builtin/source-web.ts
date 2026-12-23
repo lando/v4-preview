@@ -29,7 +29,7 @@ export const nodeWebService = (port: number, environment: Readonly<Record<string
 });
 
 export const optionalWebDatabase = {
-  when: '{{ ne(options.database, "none") }}',
+  when: '{{ ne(recipe.database, "none") }}',
   config: {
     services: {
       web: { depends_on: ["database"] },

@@ -263,6 +263,7 @@ They document everyday CLI, config, service, tooling, install, and Landofile cap
 | - | - | opt-in project-local agent skill pack | `docs/guides/agent-native/project-skills.mdx` | Shipped |
 | - | - | app name edge cases and validation | `docs/guides/landofile/app-name-edge-cases.mdx` | Shipped |
 | - | - | Landofile with zero services | `docs/guides/landofile/zero-services.mdx` | Shipped |
+| - | - | Change recipe options after init: live options, per-machine overrides, and the generated `variants:` block | `docs/guides/recipes/recipe-options.mdx` | Shipped |
 | - | - | Drupal stack service and tooling overrides | `docs/guides/recipes/drupal-stack-overrides.mdx` | Shipped |
 | - | - | Drupal multisite configuration | `docs/guides/recipes/drupal-multisite.mdx` | Shipped |
 | - | - | Run Drupal 11 PHPUnit suites with headless Chrome and check the Drupal 12 limitation | `docs/guides/recipes/drupal-testing.mdx` | Shipped |

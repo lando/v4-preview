@@ -91,6 +91,8 @@ export interface LintLandofileOptions {
 }
 export interface LandofileLintSnapshot {
   readonly result: ConfigLintResult;
+  readonly documents: readonly SourceDocument[];
+  readonly recipe: unknown;
   /** `result.skipped` before its one bound, for a caller that adds omissions of its own. */
   readonly skipFacts: {
     readonly entries: readonly UnavailableSkipFact[];
@@ -128,7 +130,7 @@ export const lintLandofileSnapshot = Effect.fn("Landofile.lintSnapshot")(functio
   const violations: ConfigLintViolation[] = [];
   let recordedFailures: readonly LandofileLoadFailure[] = [];
   let deferredRefusals: readonly DeferredLoadRefusal[] = [];
-  let composed: unknown;
+  let composed: Record<string, unknown> | undefined;
   let assembled: AuthoredDocument | undefined;
   let diagnostic: LandofileLintDiagnostic | undefined;
   let blockedLoad: RecordedLoadFailure | undefined;
@@ -354,6 +356,8 @@ export const lintLandofileSnapshot = Effect.fn("Landofile.lintSnapshot")(functio
   const trailing = diagnostic?.unavailable.length ? [] : (skipped ?? []);
   skipped = renderSkips(entries, trailing);
   return {
+    documents,
+    recipe: composed?.recipe,
     skipFacts: { entries, trailing, refused: refusedReads },
     landofilePath: file,
     result: {

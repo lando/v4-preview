@@ -107,7 +107,7 @@ export const drupalSiteOptions = {
 } as const satisfies Readonly<Record<string, RecipeSourceOption>>;
 
 export const drupalCronVariant = {
-  when: "{{ options.cron }}",
+  when: "{{ recipe.cron }}",
   config: {
     services: {
       appserver: {
@@ -137,7 +137,7 @@ export const phpWebVariantsFor = (options: {
 }) =>
   [
     {
-      when: '{{ eq(options.webserver, "apache") }}',
+      when: '{{ eq(recipe.webserver, "apache") }}',
       config: {
         services: {
           appserver: { allowOverride: true, port: 80, routes: defaultRoutes, uploadDirs: options.uploadDirs },
@@ -145,7 +145,7 @@ export const phpWebVariantsFor = (options: {
       },
     },
     {
-      when: '{{ eq(options.webserver, "nginx") }}',
+      when: '{{ eq(recipe.webserver, "nginx") }}',
       config: {
         services: {
           appserver: { via: "fpm", ...options.fpmAppserver },
@@ -162,7 +162,7 @@ export const phpWebVariantsFor = (options: {
     },
   ] as const satisfies readonly RecipeConfigLayer[];
 
-export const drupalWebVariantsFor = (webroot: string) =>
-  phpWebVariantsFor({ webroot, uploadDirs: ["sites/*/files"] });
+export const drupalWebVariantsFor = (webroot: string, edge: Readonly<Record<string, unknown>> = {}) =>
+  phpWebVariantsFor({ webroot, uploadDirs: ["sites/*/files"], edge });
 
 export const drupalWebVariants = drupalWebVariantsFor("{{ recipe.webroot }}");

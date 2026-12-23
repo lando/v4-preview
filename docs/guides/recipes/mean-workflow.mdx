@@ -155,7 +155,7 @@ Use `process.env.MONGO_URL` from Node. Do not hardcode credentials in app code y
 lando create mean mean-redis --yes --answer=node=22 --answer=redis=true
 ```
 
-That adds `cache` (`type: redis`) and sets `REDIS_URL=redis://cache:6379` on `api`.
+That adds `cache` (`type: redis`) and sets `REDIS_URL=redis://cache:6379` on `api`. In an existing app, set `recipe.options.redis` to `true` in `.lando.yml` and run `lando restart` for the same result; see [Change recipe options after init](./recipe-options.mdx).
 
 ## Destroy without surprises
 

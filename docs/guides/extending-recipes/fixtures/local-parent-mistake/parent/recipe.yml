@@ -9,7 +9,7 @@ config:
       image: busybox:1.37
       command: sleep infinity
 variants:
-  - when: options.missing
+  - when: '{{ recipe.missing }}'
     config:
       services:
         web:

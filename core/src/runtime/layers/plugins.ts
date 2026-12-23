@@ -3,6 +3,7 @@ import * as DeprecationPluginRegistry from "@lando/engine/deprecation/plugin-reg
 import * as ConfigTranslatorRegistryLayer from "@lando/engine/plugins/config-translator-registry";
 import * as PluginContributionGraphLayer from "@lando/engine/plugins/contribution-graph";
 import * as PluginRegistryLayer from "@lando/engine/plugins/registry";
+import { RecipeOptionCheck } from "@lando/engine/services/recipe-option-check";
 import { EventService } from "@lando/sdk/services";
 import { Context, Effect, Layer, Scope } from "effect";
 import { BuiltInCommandCatalog } from "../../cli/built-in-command-catalog-service.ts";
@@ -54,6 +55,16 @@ export const makePluginsBootstrapBaseLayer = <R>(inputs: MinimalBootstrapLayerIn
     deprecationRegistryLayer,
     configTranslatorRegistryLayer,
     refreshLayer,
+    Layer.effect(
+      RecipeOptionCheck,
+      Effect.map(
+        Effect.cached(Effect.promise(() => import("../../recipes/builtin/check-option.ts"))),
+        (catalog) =>
+          RecipeOptionCheck.of({
+            check: (...args) => Effect.flatMap(catalog, ({ checkOption }) => checkOption(...args)),
+          }),
+      ),
+    ),
     Layer.suspend(() => BuiltInCommandCatalog.layerWith(builtInCommandEntries)),
   ).pipe(Layer.tap((context) => inputs.lifecycle.complete("plugins", Context.get(context, EventService))));
 };

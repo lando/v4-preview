@@ -8,6 +8,7 @@
  */
 
 import { resolveProxyDefaultDomain } from "@lando/engine/config/proxy-default-domain";
+import { withFreshProviderSelectionScope } from "@lando/engine/providers/selection-cache";
 import type { CommandWarningsShape } from "@lando/engine/services/command-warnings";
 import { publishCommandWarnings } from "@lando/engine/services/command-warnings";
 import { GlobalConfigSnapshot } from "@lando/engine/services/config";
@@ -307,7 +308,9 @@ export const runCommandInScope = <A, E, R, RE>(
     const commandExit =
       invocation === undefined
         ? yield* Effect.exit(
-            run.pipe(Effect.map((value) => resolveCommandCompletion(command, value, options.completion))),
+            withFreshProviderSelectionScope(run).pipe(
+              Effect.map((value) => resolveCommandCompletion(command, value, options.completion)),
+            ),
           )
         : yield* runCommandLifecycle(run, {
             invocation,

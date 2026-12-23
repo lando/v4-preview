@@ -28,23 +28,25 @@ export const encodeLandofileSourceValue = (value: unknown): unknown => {
   return envelope(value) ? { _tag: "LandofileLiteral", value: mapping } : mapping;
 };
 
-const decodeOpaque = (value: unknown): unknown => {
-  if (Array.isArray(value)) return value.map(decodeOpaque);
+export const decodeLandofileSourceValue = (value: unknown): unknown => {
+  if (Array.isArray(value)) return value.map(decodeLandofileSourceValue);
   if (!isPlainRecord(value)) return value;
   if (envelope(value)) {
     switch (value._tag) {
       case "LandofileReset":
         return reset();
       case "LandofileOverride":
-        return override(decodeOpaque(value.value));
+        return override(decodeLandofileSourceValue(value.value));
       case "LandofileLiteral":
         if (isPlainRecord(value.value))
           return Object.fromEntries(
-            Object.entries(value.value).map(([key, entry]) => [key, decodeOpaque(entry)]),
+            Object.entries(value.value).map(([key, entry]) => [key, decodeLandofileSourceValue(entry)]),
           );
     }
   }
-  return Object.fromEntries(Object.entries(value).map(([key, entry]) => [key, decodeOpaque(entry)]));
+  return Object.fromEntries(
+    Object.entries(value).map(([key, entry]) => [key, decodeLandofileSourceValue(entry)]),
+  );
 };
 
 export const SchemaExtensionValueAnnotationId = "lando/schema/ExtensionValue" as const;
@@ -63,7 +65,10 @@ const opaqueFor = (value: Schema.Top): Schema.Top => {
   return Schema.Union([LandofileLiteralWire, Schema.Unknown]).pipe(
     Schema.decodeTo(
       decodedTarget,
-      SchemaTransformation.transform({ decode: decodeOpaque, encode: encodeLandofileSourceValue }),
+      SchemaTransformation.transform({
+        decode: decodeLandofileSourceValue,
+        encode: encodeLandofileSourceValue,
+      }),
     ),
   );
 };

@@ -5,7 +5,7 @@ recipe:
   options:
     database: postgres
   producer:
-    contentDigest: sha256:7f32cdebe82573547d6fc8afedb84cbad66883a4f1316b917043db367af0e916
+    contentDigest: sha256:b7f700261afdfaf02d188db0d607bba1d435502a4d149cd30997139d5e9aa6c0
     manifestVersion: 0.1.0
     packageName: "@lando/recipe-rails"
     recipeId: rails

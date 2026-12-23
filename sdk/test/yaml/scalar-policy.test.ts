@@ -14,12 +14,24 @@ import { parse } from "yaml";
 import { checkProperty } from "../../../test/property.ts";
 import { yamlKey, yamlText } from "./property-inputs.ts";
 
-test("quoteYamlScalar always double-quotes with JSON escapes", () => {
-  // Given: strings with quotes, whitespace, backslashes, and a control character.
-  const values = ["plain", "", '"q"', "line\nbreak", "\ttab", "back\\slash", "\u0001"];
-  // When / Then: quoting produces the JSON-escaped double-quoted scalar.
+test.each(['{{ eq(recipe.webserver, "nginx") }}', " C:\\path\\ # name: $HOME ", '\\n\\"\\', '"q"'])(
+  "block values show literal quotes and backslashes in %j without changing keys or content",
+  (value) => {
+    expect(quoteYamlScalar(value)).toBe(`'${value}'`);
+    expect(yamlMappingKeyText(value, "")).toBe(JSON.stringify(value));
+    expect(yamlMappingKeyText(value, "", "flow")).toBe(JSON.stringify(value));
+    const text = yamlScalarText(value);
+    const doc = readYamlDocument(`k: ${text} # note\nlist:\n  - ${text}\n`, PLAIN_YAML_POLICY);
+    expect(yamlDocumentValue(doc)).toEqual({ k: value, list: [value] });
+  },
+);
+
+test("other quoted values keep double quotes and portable escapes", () => {
+  const values = ["plain", "", 'it\'s "quoted"', "line\n\\break", '\t"tab', "back\\'slash", "\u0001"];
   for (const value of values) expect(quoteYamlScalar(value)).toBe(JSON.stringify(value));
-  expect(quoteYamlScalar("\u0001")).toBe('"\\u0001"');
+  for (const code of ["007f", "0085", "2028", "2029", "feff", "fffe", "ffff"]) {
+    expect(quoteYamlScalar(`"${String.fromCharCode(Number.parseInt(code, 16))}`)).toBe(`"\\"\\u${code}"`);
+  }
 });
 
 test("isYamlPlainSafe rejects the Bun.YAML core danger list", () => {

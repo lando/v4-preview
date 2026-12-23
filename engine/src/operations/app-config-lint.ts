@@ -79,6 +79,7 @@ import {
   readRailsDatabaseConfig,
   selectRailsDatabaseLintViolations,
 } from "./rails-database-env.ts";
+import { recipeOptionFindings } from "./recipe-options.ts";
 import { systemDatabaseLintFindings } from "./system-database-lint.ts";
 
 /** Lint candidate bytes in memory as the app a recipe would initialize, not as an installed app. */
@@ -233,6 +234,7 @@ const lintConfig = Effect.fnUntraced(function* (
   }
   const violations = mergeLintFindings([
     ...snapshot.result.violations,
+    ...(yield* recipeOptionFindings(snapshot.recipe, snapshot.documents)).map(({ issue }) => issue),
     ...scriptFindings,
     ...approvalFindings,
     ...survivingTypeFindings,

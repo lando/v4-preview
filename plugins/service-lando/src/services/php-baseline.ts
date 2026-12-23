@@ -14,6 +14,7 @@ export const PHP_DEVELOPMENT_DEFAULTS: ReadonlyArray<PhpIniSetting> = [
   { setting: "memory_limit", value: "512M" },
   { setting: "post_max_size", value: "128M" },
   { setting: "upload_max_filesize", value: "100M" },
+  { setting: "opcache.revalidate_freq", value: "0" },
 ];
 
 export interface PhpSecurityBaselineEntry extends PhpIniSetting {

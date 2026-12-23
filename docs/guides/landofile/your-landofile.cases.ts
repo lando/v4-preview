@@ -8,7 +8,7 @@ recipe:
   id: lamp
   version: "0.1.0"
   producer:
-    sourceKind: bundled
+    sourceKind: local
     packageName: "@lando/recipe-lamp"
     recipeId: lamp
     manifestVersion: "0.1.0"

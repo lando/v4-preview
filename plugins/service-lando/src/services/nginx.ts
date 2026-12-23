@@ -235,8 +235,7 @@ const applyNginxPhpFpmWire = (ctx: AppFeatureContext): void => {
     fpmPortByService.set(view.serviceName, phpListenPort("fpm", view.normalizedConfig.port));
   }
 
-  ctx.forEachSelected((mutator) => {
-    if (mutator.service.serviceType !== "nginx") return;
+  ctx.forEachMutable((mutator) => {
     const service = mutator.service.normalizedConfig;
     if (!usesGeneratedLauncher(service)) return;
     const backend = service.backend?.trim() ?? "";

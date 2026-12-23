@@ -4,7 +4,11 @@ import {
   parseLandofileValueEither,
 } from "@lando/sdk/expressions";
 import { isMergeDirective, isPlainRecord, mergeLandofiles } from "@lando/sdk/landofile";
-import { type ConfigTranslateDiagnostic, LandofileRecipeProvenance } from "@lando/sdk/schema";
+import {
+  type ConfigTranslateDiagnostic,
+  LandofileRecipeProvenance,
+  formatValidationIssuePath,
+} from "@lando/sdk/schema";
 import { Schema } from "effect";
 import {
   isAppserverComposerTask,
@@ -86,22 +90,26 @@ const guardDelta = (input: {
       });
       return children.length === 0 ? undefined : Object.fromEntries(children);
     }
-    skipped.push(path.join("."));
+    skipped.push(formatValidationIssuePath(path));
     return undefined;
   };
   const fragment = guard(fragmentDelta(input.before, input.after), []);
   return { fragment: isPlainRecord(fragment) ? fragment : {}, skipped };
 };
 
-const recipeReaders = (fragment: V4Wire, options: ReadonlySet<string>, shadowedBy?: V4Wire) => {
+const recipeReaders = (fragments: readonly V4Wire[], options: ReadonlySet<string>, shadowedBy?: V4Wire) => {
   const readers = new Map<string, Map<string, string>>();
   const visit = (value: unknown, path: Path): void => {
+    if (shadowedBy !== undefined && path[0] === "variants") return;
     if (typeof value === "string" && containsExpressionOpener(value) && value !== at(shadowedBy, path)) {
       const parsed = parseLandofileValueEither(value, { filePath: "recipe conversion" });
       if (parsed._tag === "Failure") return;
       for (const option of expressionScopeMembers(parsed.success, "recipe").members) {
         if (options.has(option))
-          readers.set(option, new Map([...(readers.get(option) ?? []), [path.join("."), value]]));
+          readers.set(
+            option,
+            new Map([...(readers.get(option) ?? []), [formatValidationIssuePath(path), value]]),
+          );
       }
     } else if (Array.isArray(value)) {
       for (const [index, child] of value.entries()) visit(child, [...path, index]);
@@ -109,12 +117,14 @@ const recipeReaders = (fragment: V4Wire, options: ReadonlySet<string>, shadowedB
       for (const [key, child] of Object.entries(value)) visit(child, [...path, key]);
     }
   };
-  visit(fragment, []);
+  for (const fragment of fragments) visit(fragment, []);
   return readers;
 };
 
 export const reconcileEstablishedRecipe = (input: {
   readonly established: RecipeView;
+  /** Each file selects its own variants, but folding the files keeps only the highest list. */
+  readonly establishedVariants: readonly unknown[];
   readonly before: RecipeView;
   readonly after: RecipeView;
   readonly occurrence: LegacyOccurrence;
@@ -155,7 +165,13 @@ export const reconcileEstablishedRecipe = (input: {
     ([key]) => !Object.hasOwn(after.options, key),
   );
   const retainedReaders = switched
-    ? recipeReaders(effective, new Set(oldOptions.map(([key]) => key)))
+    ? recipeReaders(
+        [
+          { ...effective, variants: undefined },
+          ...input.establishedVariants.map((variants) => ({ variants })),
+        ],
+        new Set(oldOptions.map(([key]) => key)),
+      )
     : new Map<string, Map<string, string>>();
   const options = switched
     ? {
@@ -211,7 +227,7 @@ export const reconcileEstablishedRecipe = (input: {
     );
   if (kept.length > 0 && (keptAt !== occurrence || (!switched && !digestMismatch)))
     diagnostics.push(review(keptAt, keptMessage, "Check those values before you start the app."));
-  for (const [option, readers] of recipeReaders(body, new Set(nextOptions.map(([key]) => key)), fragment)) {
+  for (const [option, readers] of recipeReaders([body], new Set(nextOptions.map(([key]) => key)), fragment)) {
     const authored = optionOccurrences.get(option);
     if (authored === undefined) continue;
     diagnostics.push(

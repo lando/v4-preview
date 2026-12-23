@@ -13,7 +13,7 @@ config:
       type: lando
       image: busybox:1.37
 variants:
-  - when: env.CI
+  - when: "{{ env.CI }}"
     config:
       services:
         worker:

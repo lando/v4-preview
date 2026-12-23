@@ -2,8 +2,8 @@ import { expect, test } from "bun:test";
 import { type ExpressionNode, evaluateTemplateEither } from "@lando/sdk/expressions";
 import { encodeLandofileSourceValue, reset } from "@lando/sdk/landofile";
 import { compileRecipeSource, renderCompiledRecipeSnapshot } from "@lando/sdk/recipes";
-import { AbsolutePath } from "@lando/sdk/schema";
-import { Result } from "effect";
+import { AbsolutePath, RecipeSource } from "@lando/sdk/schema";
+import { Result, Schema } from "effect";
 
 const context = { sourceKind: "local", packageName: "example", assets: [] } as const;
 const base = { id: "example", title: "Example", description: "Example", version: "1.0.0" };
@@ -96,7 +96,10 @@ test("rejects active shell syntax even in an unselected binding-site variant", (
     ...base,
     config: {},
     variants: [
-      { when: "false", config: { services: { app: { type: "nginx", environment: { HOME: "${HOME}" } } } } },
+      {
+        when: "{{ false }}",
+        config: { services: { app: { type: "nginx", environment: { HOME: "${HOME}" } } } },
+      },
     ],
   };
   // When
@@ -350,30 +353,36 @@ const route = "{{ services.web.hostname }}.yml";
 
 test.each([
   {
-    site: "a variant payload under an inherited when: false",
+    site: "a child include payload under an inherited when: false",
     base: { toolingIncludes: { off: { when: false, file: "./unused.yml" } } },
     variant: { toolingIncludes: { off: { file: route } } },
     composed: { toolingIncludes: { off: { when: false, file: route } } },
   },
   {
-    site: "a variant payload under an inherited when: true",
+    site: "a child include payload under an inherited when: true",
     base: { toolingIncludes: { on: { when: true, file: "./used.yml" } } },
     variant: { toolingIncludes: { on: { file: route } } },
     composed: { toolingIncludes: { on: { when: true, file: route } } },
-    refusedAt: ["variants", 0, "config", "toolingIncludes", "on", "file"],
+    refusedAt: ["configLayers", 1, "config", "toolingIncludes", "on", "file"],
   },
   {
-    site: "a variant that resets the inherited when",
+    site: "a child include that resets the inherited when",
     base: { toolingIncludes: { off: { when: false, file: "./unused.yml" } } },
     variant: encodeLandofileSourceValue({ toolingIncludes: { off: { when: reset(), file: route } } }),
     composed: { toolingIncludes: { off: { file: route } } },
-    refusedAt: ["variants", 0, "config", "toolingIncludes", "off", "file"],
+    refusedAt: ["configLayers", 1, "config", "toolingIncludes", "off", "file"],
   },
 ] as const)("compilation and snapshot rendering agree on $site", (row) => {
-  // Given a variant composed over the base config, and a snapshot of that composed branch
+  // Given a child composed over the base config, and a snapshot of that composition
   const compiled = compileRecipeSource(
-    { ...base, config: row.base, variants: [{ when: "true", config: row.variant }] },
-    context,
+    { ...base, config: row.base },
+    {
+      ...context,
+      configLayers: [
+        { config: row.base },
+        { config: Schema.decodeUnknownSync(RecipeSource)({ ...base, config: row.variant }).config },
+      ],
+    },
   );
   const rendered = renderCompiledRecipeSnapshot(
     {
@@ -464,7 +473,7 @@ test("makes service command advice conditional when the layer cannot tell whethe
   const source = {
     ...base,
     config: { services: { web: { type: "nginx" }, worker: { from: "web", command: "run" } } },
-    variants: [{ when: "true", config: { services: { worker: { command: "run ${secret:TOKEN}" } } } }],
+    variants: [{ when: "{{ true }}", config: { services: { worker: { command: "run ${secret:TOKEN}" } } } }],
   };
   // When
   const result = compileRecipeSource(source, context);

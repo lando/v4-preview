@@ -1,5 +1,5 @@
 import type { ValidationIssuePath } from "@lando/sdk/schema";
-import { type YamlDocument, quoteYamlScalar } from "@lando/sdk/yaml";
+import { type YamlDocument, doubleQuoteYamlScalar, isYamlPlainSafe } from "@lando/sdk/yaml";
 import { Result } from "effect";
 import { type UnsupportedEdit, unsupported } from "./unsupported-edit";
 import { fragment, itemFragment } from "./yaml-fragment";
@@ -8,6 +8,12 @@ import type { FlowListTarget } from "./yaml-locate";
 type Change =
   | { readonly start: number; readonly end: number; readonly text: string }
   | { readonly children: string };
+
+const flowScalar = (value: unknown, ending: string) => {
+  if (typeof value === "string" && value.isWellFormed())
+    return Result.succeed(isYamlPlainSafe(value) ? value : doubleQuoteYamlScalar(value));
+  return Result.map(fragment("value", value, 0, ending), (line) => line.slice("value: ".length));
+};
 
 export const editFlowList = (
   doc: YamlDocument,
@@ -34,16 +40,16 @@ export const editFlowList = (
   }
   const lastItem = flow.items.at(-1)?.value;
   if ((value === null || typeof value !== "object") && lastItem) {
-    const emitted = fragment("value", value, 0, ending);
+    const emitted = flowScalar(value, ending);
     if (Result.isFailure(emitted)) return refuse(emitted.failure);
-    let text = emitted.success.slice("value: ".length);
+    let text = emitted.success;
     if (!node) return change(lastItem.end, lastItem.end, `, ${text}`);
     if (typeof value === "string" && node.kind === "scalar") {
-      if (node.style === "double") text = quoteYamlScalar(value);
+      if (node.style === "double") text = doubleQuoteYamlScalar(value);
       if (node.style === "single") {
         // A single-quoted scalar cannot encode control characters on one line.
         text = /[\p{Cc}\u2028\u2029\ufeff\ufffe\uffff]/u.test(value)
-          ? quoteYamlScalar(value)
+          ? doubleQuoteYamlScalar(value)
           : `'${value.replaceAll("'", "''")}'`;
       }
     }
@@ -75,9 +81,9 @@ export const editFlowList = (
           "Cannot emit a nested flow collection inside the new list item.",
           path,
         );
-      const emitted = fragment("value", element, 0, ending);
+      const emitted = flowScalar(element, ending);
       if (Result.isFailure(emitted)) return refuse(emitted.failure);
-      elements.push(emitted.success.slice("value: ".length));
+      elements.push(emitted.success);
     }
     item = `[${elements.join(", ")}]`;
   } else {

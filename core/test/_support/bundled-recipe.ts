@@ -1,5 +1,6 @@
 import { BUNDLED_RECIPES } from "@lando/scaffold/bundled-recipes";
-import { compileRecipeSource } from "@lando/sdk/recipes";
+import { isPlainRecord } from "@lando/sdk/landofile";
+import { compileRecipeSource, selectRecipeVariants } from "@lando/sdk/recipes";
 import type { RecipeManifest, RecipeProducer } from "@lando/sdk/schema";
 import { Effect, Result } from "effect";
 import { lookupRecipeDecomposer } from "../../src/recipes/builtin/decomposers.ts";
@@ -7,6 +8,12 @@ import { bundledRecipeContentSource } from "../../src/recipes/builtin/scaffold-a
 import { BUNDLED_RECIPE_SOURCES } from "../../src/recipes/builtin/source-catalog.ts";
 import { resolveBundledRecipeSource } from "../../src/recipes/bundled-resolution.ts";
 import { observedRecipeContent } from "../../src/recipes/compiled-source-assets.ts";
+
+export const selectedFragment = (fragment: unknown) => {
+  if (!isPlainRecord(fragment) || !isPlainRecord(fragment.recipe) || !isPlainRecord(fragment.recipe.options))
+    throw new TypeError("Expected a recipe fragment with answers");
+  return Result.getOrThrow(selectRecipeVariants(fragment, fragment.recipe.options));
+};
 
 export const bundledRecipe = (id: string) => {
   const entry = BUNDLED_RECIPES.find((recipe) => recipe.id === id);

@@ -454,6 +454,12 @@ export const CONFIG_LINT_RULES = {
       "services.web.volumes[0]",
     ],
   },
+  "landofile.recipe-option": {
+    stages: ["fragment"],
+    severities: ["warning"],
+    summary: "An authored option does not match the current bundled recipe's declared choices or type.",
+    examplePaths: ["recipe.options.webserver"],
+  },
   "landofile.local-override-git": {
     stages: ["fragment"],
     severities: ["warning"],

@@ -14,7 +14,7 @@ config:
       image: busybox:1.37
       webroot: false
 variants:
-  - when: options.wroker
+  - when: '{{ recipe.wroker }}'
     config:
       services:
         worker:
