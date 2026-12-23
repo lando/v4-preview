@@ -1022,8 +1022,8 @@ Every routed recipe publishes an HTTPS-only route (`scheme` omitted), so plain H
 | `drupal` | Drupal, PHP, MariaDB, MySQL, or PostgreSQL; project-local Drush (`drush`), Drupal core CLI (`dr`), Drupal Coder (`phpcs`, `phpcbf`), and PHPStan (`phpstan`) tasks; optional cron; Apache appserver or nginx edge defaults to `uploadDirs: [sites/*/files]` |
 | `drupal-cms` | Drupal CMS starter on `drupal`; shares its Drush, `dr`, Drupal Coder, and PHPStan tasks, optional cron, and both webserver upload protection defaults |
 | `drupal-contrib` | Drupal module, theme, or profile checkout bind-mounted at `web/<type>s/custom/<project>` in an app-scoped `site` volume at `/app` that the nginx `edge` mounts read-only when using nginx; a `post-start` task keeps the site in sync; Chrome and SIMPLETEST configuration; `drush` and `dr` tasks that run in `/app`; PHPUnit, Drupal Coder, and PHPStan tasks that run from the invoking directory |
-| `laravel` | Laravel, PHP, SQL, Redis, optional worker; database settings kept in `.env` through `dotenv` with the password a runtime binding; appserver `uploadDirs: [storage]` beneath webroot `public` |
-| `symfony` | Symfony, PHP, PostgreSQL or MariaDB, Redis |
+| `laravel` | Laravel, PHP, MariaDB (default: `mariadb:11.4`), PostgreSQL, SQLite or MySQL (`mysql:8.0`, `mysql:8.4`, `mysql:9.7`), Redis, optional worker; database settings kept in `.env` through `dotenv` with the password a runtime binding; appserver `uploadDirs: [storage]` beneath webroot `public` |
+| `symfony` | Symfony, PHP, PostgreSQL (default: `postgres:16`), MariaDB or MySQL (`mysql:8.0`, `mysql:8.4`, `mysql:9.7`), Redis |
 | `backdrop` | Backdrop on `lamp`; appserver `uploadDirs: [files]` |
 | `joomla` | Joomla on `lamp`; appserver `uploadDirs: [images]` |
 | `craft` | Craft CMS 5 on `lamp`, PHP 8.2 or newer, webroot `web`; database settings kept in `.env` through `dotenv` with `CRAFT_DB_PASSWORD` a runtime binding and `PRIMARY_SITE_URL` the URL published for `appserver`; a 512M PHP memory limit drop-in; `craft` and prompt-free `craft-install` tasks; appserver `uploadDirs: [cpresources]` |

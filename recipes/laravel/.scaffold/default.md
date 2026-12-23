@@ -1,7 +1,7 @@
 # Start a Laravel app
 
 Create a Laravel development stack with PHP, Composer, Node 22, MariaDB,
-PostgreSQL or SQLite, Redis, an optional queue worker, and an optional scheduler job.
+PostgreSQL, SQLite or MySQL, Redis, an optional queue worker, and an optional scheduler job.
 The recipe adds Artisan and npm tooling, but writes a Landofile rather than a Laravel
 application.
 
@@ -85,11 +85,11 @@ See [Run scheduled jobs](https://lando.github.io/v4-preview/guides/services/sche
 
 | Option | Values | Default |
 | --- | --- | --- |
-| `database` | `mariadb:10.11`, `mariadb:11.4`, `mariadb:11.8`, `postgres:15` through `postgres:19`, `sqlite` | `mariadb:11.4` |
+| `database` | `mariadb:10.11`, `mariadb:11.4`, `mariadb:11.8`, `postgres:15` through `postgres:19`, `sqlite`, `mysql:8.0`, `mysql:8.4`, `mysql:9.7` | `mariadb:11.4` |
 
 Lando keeps a block in `.env` with `DB_CONNECTION` for the chosen database. Each start
 appends the block if `.env` has none, updates it in place if its values changed, and
-leaves the file untouched otherwise. MariaDB and PostgreSQL also get host, port, database, and user
+leaves the file untouched otherwise. MariaDB, PostgreSQL, and MySQL also get host, port, database, and user
 from the database service. The values live in `.env`, not in the container's environment,
 so `phpunit.xml` can still send tests to another database. Add your own line below the
 block to override one. The database password is the exception: Lando sets `DB_PASSWORD` in the
