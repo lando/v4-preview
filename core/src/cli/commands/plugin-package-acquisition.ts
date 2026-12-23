@@ -163,7 +163,7 @@ export const acquirePluginPackage = Effect.fn("PluginAdd.acquirePackage")(functi
     );
     const packageDir = join(stagingRoot, "package");
     yield* Effect.tryPromise({
-      try: () => cp(source, packageDir, { recursive: true, errorOnExist: true }),
+      try: () => cp(source, packageDir, { recursive: true, errorOnExist: true, verbatimSymlinks: true }),
       catch: (cause) => failure("extract", cause),
     });
     const { manifest } = yield* Effect.tryPromise({
