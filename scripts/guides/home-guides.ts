@@ -601,6 +601,11 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     ],
   },
   {
+    feature: "php-baseline",
+    guide: "docs/guides/services/php-customization.mdx",
+    sources: ["plugins/service-lando/src/services/php-baseline.ts"],
+  },
+  {
     feature: "php-composer-cache",
     guide: "docs/guides/tooling/php-composer-workflows.mdx",
     sources: ["plugins/service-lando/src/services/php-composer-cache.ts"],
@@ -620,11 +625,6 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
       "sdk/src/settings/php-ini.ts",
       "sdk/src/settings/render.ts",
     ],
-  },
-  {
-    feature: "php-upload-limits",
-    guide: "docs/guides/services/php-upload-limits.mdx",
-    sources: ["plugins/service-lando/src/services/php-baseline.ts"],
   },
   {
     feature: "php-xdebug",
