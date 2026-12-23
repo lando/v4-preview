@@ -137,6 +137,25 @@ An applied-only handle has no authored plan of its own, and each operation reads
 
 That is a privacy boundary: an existing handle does not observe a later app `agentEnv: false` edit. Invocation-time `ConfigService.get("agentEnv")` and the current `LANDO_AGENT_ENV=0` emergency veto still disable automatic forwarding. Global config is a snapshot taken when the runtime was built, so a later `config.yml` edit is not seen until you build a new runtime. Vetoes do not remove explicit service or command env and do not revoke commands already running. Provider status remains live, including shallow `info`, which does not load a Landofile for a supplied target.
 
+## Approve a destructive task or sync
+
+The library never asks on a terminal. A call that would delete or overwrite data needs your approval in its options, and without it fails with `CommandConfirmationError` before anything changes:
+
+```ts
+yield* app.tooling("wipe", { yes: true });
+yield* app.pull({ remote: "dev", yes: true });
+yield* app.push({ remote: "dev", env: "test", yes: true });
+```
+
+| Call | What approves it |
+| --- | --- |
+| `app.tooling(id)` for a task or script marked `destructive: true`, and `runTooling({ name })` from `@lando/core/cli/operations` | `yes: true`. Other tasks ignore it. |
+| `app.pull()` and `app.push()` | `yes: true`, or a yes from an `InteractionService` your host provides and reports as interactive |
+| `poweroff()` from `@lando/core/cli/operations`, when scratch apps exist | `yes: true` to delete them, or `keepScratch: true` to keep them |
+| `app.destroy()`, `app.rebuild()`, and a storage reset | Nothing. Calling the method is the request. |
+
+The error's `commandId` and `flag` name what was refused and the option that approves it, the same fields the CLI reports in [Confirm a destructive command](../cli/interactive-prompts.mdx#confirm-a-destructive-command). Approval covers that one call. A task that the call starts through an event step still needs the step's own `flags: { yes: true }`.
+
 ## Layer-native hosts with `makeLandoRuntime`
 
 Hosts that build their own Effect program provide `makeLandoRuntime()` as a `Layer`

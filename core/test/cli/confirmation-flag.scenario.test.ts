@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { CommandResultEnvelope } from "@lando/sdk/schema";
 import { Schema } from "effect";
+import { removeFixtureRoot } from "../../../scripts/test-fixture-cleanup.ts";
 
 import { ensureCompiledCli } from "../_support/compiled-cli.ts";
 
@@ -44,7 +45,7 @@ for (const mode of ["source", "relocated compiled"] as const) {
       }, 120_000);
 
       afterAll(async () => {
-        if (binaryRoot !== undefined) await rm(binaryRoot, { recursive: true, force: true });
+        if (binaryRoot !== undefined) await removeFixtureRoot(binaryRoot);
       });
 
       for (const { argv, command, tag } of cases) {

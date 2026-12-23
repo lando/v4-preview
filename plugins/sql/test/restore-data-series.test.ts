@@ -48,7 +48,7 @@ const fixture = async (input: {
     plan: { ...f.deps.plan, services: { database: { ...service, dataVersion: testSeries(input.applied) } } },
     desiredDataVersion: () => Effect.succeed(testSeries(input.desired)),
   };
-  return { ...f, deps, point, options: { action: "restore", yes: true, snapshotId: point.id } as const };
+  return { ...f, deps, point, options: { action: "restore", snapshotId: point.id } as const };
 };
 
 test.each([
@@ -479,7 +479,7 @@ const manualFixture = async (input: {
     desiredDataVersion: () => Effect.succeed(contract),
     desiredImageRef: () => Effect.succeed(input.desiredImage ?? input.appliedImage),
   };
-  return { ...f, deps, point, options: { action: "restore", yes: true, snapshotId: point.id } as const };
+  return { ...f, deps, point, options: { action: "restore", snapshotId: point.id } as const };
 };
 
 test.each([
@@ -689,7 +689,7 @@ test("a running schedule container and a stopped container don't block a restore
 
 test("db:snapshot works while another service of the app uses the volume", async () => {
   const f = await besideRunning("web");
-  await Effect.runPromise(executeDbCommand(f.deps, { action: "snapshot", yes: true, service: "database" }));
+  await Effect.runPromise(executeDbCommand(f.deps, { action: "snapshot", service: "database" }));
   expect(f.captured).toHaveLength(1);
 });
 
@@ -812,7 +812,7 @@ test("a failed copy stays the primary error when the database can't start again"
   const exit = await Effect.runPromiseExit(
     executeDbCommand(
       { ...f.deps, snapshot: () => Effect.fail(new FakeRestoreError()) },
-      { action: "snapshot", yes: true },
+      { action: "snapshot" },
     ),
   );
   const { error, additionalErrors } = failureOutcomeFromCause(

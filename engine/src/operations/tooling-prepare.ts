@@ -14,17 +14,19 @@ import { preserveInvocationRefusal } from "../tooling/event-errors.ts";
 import { resolveToolingTaskShape } from "../tooling/step-runner.ts";
 import { resolveInvocationServiceUrls } from "./invocation-service-urls.ts";
 import { type CompileToolingInput, compileToolingInvocations } from "./tooling-compile.ts";
+import type { ToolingConsent } from "./tooling-consent.ts";
 import { makeDynamicToolingVarResolver } from "./tooling-dynamic-vars.ts";
 import { type AskMissingToolingInput, admitToolingTask } from "./tooling-input-admission.ts";
 import { validateToolingTargets } from "./tooling-targets.ts";
 
 export const prepareToolingInvocation = Effect.fnUntraced(function* (input: {
   readonly plan: AppPlan;
-  readonly options: Omit<CompileToolingInput, "admitted"> & {
-    readonly input?: ToolingInvocationInput;
-    readonly expectedInputRevision?: ToolingInputRevision;
-    readonly askMissingInput?: AskMissingToolingInput;
-  };
+  readonly options: Omit<CompileToolingInput, "admitted"> &
+    ToolingConsent & {
+      readonly input?: ToolingInvocationInput;
+      readonly expectedInputRevision?: ToolingInputRevision;
+      readonly askMissingInput?: AskMissingToolingInput;
+    };
   readonly sites: InvocationProgram;
   readonly context?: ExpressionContext;
 }) {

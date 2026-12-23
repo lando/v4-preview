@@ -30,10 +30,10 @@ import {
 } from "@lando/sdk/schema";
 import {
   AppPlanner,
+  CommandConfirmation,
   DataMover,
   EnvironmentValueResolver,
   EventService,
-  InteractionService,
   PathsService,
   RuntimeCwd,
   RuntimeProviderRegistry,
@@ -50,12 +50,13 @@ import {
 } from "@lando/sdk/test";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import * as DiskStateStore from "@lando/state-store/service";
-import { Effect, Layer, Schema, Stream } from "effect";
+import { type Context, Effect, Layer, Schema, Stream } from "effect";
 import { runDbCommand } from "../src/command-runtime.ts";
 import type { DbCommandInput } from "../src/command-types.ts";
 import { renderRecoveryHint } from "../src/commands/recovery-hint.ts";
 import { renderDbSnapshots } from "../src/commands/snapshots.ts";
 import type { DbCommandResult } from "../src/schemas.ts";
+import { refuseConfirmation } from "./support/fakes.ts";
 
 const roots: string[] = [];
 afterEach(() => {
@@ -332,6 +333,7 @@ const makeVolumeLocator = (
 
 const makeHarness = async (
   options: {
+    readonly confirm?: Context.Service.Shape<typeof CommandConfirmation>["require"];
     readonly family?: "mysql" | "mariadb" | "postgres" | "mongodb";
     readonly desiredSeries?: string;
     readonly desiredImageRef?: string;
@@ -587,15 +589,7 @@ const makeHarness = async (
           return Effect.die("retained path must not open an environment session");
         },
       }),
-      Layer.succeed(InteractionService, {
-        id: "test",
-        isInteractive: Effect.succeed(false),
-        prompt: () => unused,
-        promptAll: () => unused,
-        confirm: () => unused,
-        select: () => unused,
-        secret: () => unused,
-      }),
+      Layer.succeed(CommandConfirmation, { require: options.confirm ?? (() => Effect.void) }),
       Layer.succeed(
         EventService,
         EventService.of({
@@ -665,12 +659,30 @@ const makeHarness = async (
   };
 };
 
+test("a declined restore of a database without a container saves and changes nothing", async () => {
+  const h = await makeHarness({
+    desiredSeries: "8.0",
+    onDiskRecord: "8.4.13",
+    confirm: refuseConfirmation,
+  });
+  const point = await h.seedSnapshot(seriesPoint);
+  h.calls.length = 0;
+
+  const outcome = await h.run({ action: "restore", snapshotId: point.id });
+
+  expect(outcome).toMatchObject({
+    _tag: "Failure",
+    failure: { _tag: "CommandConfirmationError", steps: [expect.stringContaining(point.id)] },
+  });
+  expect(h.calls.filter((call) => /snapshot|restore|suspend/iu.test(call))).toEqual([]);
+});
+
 test("restores a series snapshot with no applied plan, tags undo metadata, and restores the undo point without --any-series", async () => {
   const h = await makeHarness({ desiredSeries: "8.0", onDiskRecord: "8.4.13" });
   const point = await h.seedSnapshot(seriesPoint);
   h.calls.length = 0;
 
-  const outcome = await h.run({ action: "restore", yes: true, snapshotId: point.id });
+  const outcome = await h.run({ action: "restore", snapshotId: point.id });
   expect(outcome._tag).toBe("Success");
   if (outcome._tag !== "Success") return;
   const result: DbCommandResult = outcome.success;
@@ -727,7 +739,6 @@ test("restores a series snapshot with no applied plan, tags undo metadata, and r
   h.setOnDiskRecord("8.0.46");
   const undoOutcome = await h.run({
     action: "restore",
-    yes: true,
     snapshotId: result.recoverySnapshotId ?? "missing",
   });
   expect(undoOutcome._tag).toBe("Success");
@@ -750,7 +761,7 @@ test("restores a series snapshot with an applied plan when the container is abse
   });
   h.calls.length = 0;
 
-  const outcome = await h.run({ action: "restore", yes: true, snapshotId: point.id });
+  const outcome = await h.run({ action: "restore", snapshotId: point.id });
   expect(outcome._tag).toBe("Success");
   if (outcome._tag !== "Success") return;
   const result: DbCommandResult = outcome.success;
@@ -768,7 +779,7 @@ test("restores a series snapshot with an applied plan when the container is abse
 test("an authored image is what the undo instructions tell the user to change", async () => {
   const h = await makeHarness({ desiredSeries: "8.0", authoredImage: "mysql:8.0", onDiskRecord: "8.4.13" });
   const point = await h.seedSnapshot(seriesPoint);
-  const outcome = await h.run({ action: "restore", yes: true, snapshotId: point.id });
+  const outcome = await h.run({ action: "restore", snapshotId: point.id });
   expect(outcome).toMatchObject({
     success: {
       undoPrerequisite: { command: "lando app:config:set services.database.image mysql:8.4" },
@@ -779,7 +790,7 @@ test("an authored image is what the undo instructions tell the user to change", 
 test("a restore without a container that is cancelled during the replacement says how to finish", async () => {
   const h = await makeHarness({ desiredSeries: "8.0", replacement: "cancelled" });
   const point = await h.seedSnapshot(seriesPoint);
-  await h.run({ action: "restore", yes: true, snapshotId: point.id }).catch(() => undefined);
+  await h.run({ action: "restore", snapshotId: point.id }).catch(() => undefined);
   expect(h.notices).toEqual([
     `database is stopped, and its data may be incomplete. Run \`lando db:restore ${point.id} --service database\`, then \`lando start\`.`,
   ]);
@@ -788,7 +799,7 @@ test("a restore without a container that is cancelled during the replacement say
 test("a restore without a container that fails during the replacement says how to finish", async () => {
   const h = await makeHarness({ desiredSeries: "8.0", replacement: "fails" });
   const point = await h.seedSnapshot(seriesPoint);
-  const outcome = await h.run({ action: "restore", yes: true, snapshotId: point.id });
+  const outcome = await h.run({ action: "restore", snapshotId: point.id });
   expect(outcome).toMatchObject({
     failure: {
       _tag: "DataTransferError",
@@ -809,7 +820,7 @@ test.each([
   const h = await makeHarness({ desiredSeries: "8.0", appliedSeries: "8.0", ...options });
   await h.seedSnapshot(manualPoint);
   const restoresInto = async (input: Partial<DbCommandInput>) => {
-    const listed = await h.run({ action: "snapshots", yes: true, ...input });
+    const listed = await h.run({ action: "snapshots", ...input });
     if (listed._tag !== "Success") throw new Error("listing failed");
     return renderDbSnapshots(listed.success, Date.now());
   };
@@ -828,7 +839,7 @@ test("refuses retained restore when a container holds the volume, without overwr
   const point = await h.seedSnapshot(seriesPoint);
   h.captured.length = 0;
 
-  const outcome = await h.run({ action: "restore", yes: true, snapshotId: point.id });
+  const outcome = await h.run({ action: "restore", snapshotId: point.id });
   expect(outcome._tag).toBe("Failure");
   if (outcome._tag !== "Failure") return;
   expect(outcome.failure).toMatchObject({ _tag: "SqlRecoveryUnavailableError" });
@@ -844,7 +855,7 @@ test("refuses retained restore on swapped generation, foreign owner, absent volu
     const point = await h.seedSnapshot(seriesPoint);
     h.setGeneration("vol-gen-2");
     h.captured.length = 0;
-    const outcome = await h.run({ action: "restore", yes: true, snapshotId: point.id });
+    const outcome = await h.run({ action: "restore", snapshotId: point.id });
     expect(outcome).toMatchObject({ _tag: "Failure", failure: { _tag: "SqlRecoveryUnavailableError" } });
     expect(h.captured).toEqual([]);
     expect(h.restored).toEqual([]);
@@ -856,7 +867,7 @@ test("refuses retained restore on swapped generation, foreign owner, absent volu
     const point = await h.seedSnapshot(seriesPoint);
     h.setOwnerRoot("/other/app");
     h.captured.length = 0;
-    const outcome = await h.run({ action: "restore", yes: true, snapshotId: point.id });
+    const outcome = await h.run({ action: "restore", snapshotId: point.id });
     expect(outcome).toMatchObject({ _tag: "Failure", failure: { _tag: "SqlRecoveryUnavailableError" } });
     expect(h.captured).toEqual([]);
     expect(h.restored).toEqual([]);
@@ -868,7 +879,7 @@ test("refuses retained restore on swapped generation, foreign owner, absent volu
     const point = await h.seedSnapshot(seriesPoint);
     h.setVolumePresence("absent");
     h.captured.length = 0;
-    const outcome = await h.run({ action: "restore", yes: true, snapshotId: point.id });
+    const outcome = await h.run({ action: "restore", snapshotId: point.id });
     expect(outcome._tag).toBe("Failure");
     if (outcome._tag === "Failure") {
       expect(outcome.failure).toMatchObject({ _tag: "SqlRecoveryUnavailableError" });
@@ -890,7 +901,7 @@ test("refuses retained restore on swapped generation, foreign owner, absent volu
       recoveryReason: "manual",
     });
     h.captured.length = 0;
-    const outcome = await h.run({ action: "restore", yes: true, snapshotId: point.id });
+    const outcome = await h.run({ action: "restore", snapshotId: point.id });
     expect(outcome._tag).toBe("Failure");
     if (outcome._tag === "Failure") {
       expect(outcome.failure).toMatchObject({ _tag: "SqlRecoveryUnavailableError" });
@@ -917,12 +928,12 @@ test("refuses retained restore on swapped generation, foreign owner, absent volu
       recoveryReason: "restore",
     });
     h.captured.length = 0;
-    const refused = await h.run({ action: "restore", yes: true, snapshotId: point.id });
+    const refused = await h.run({ action: "restore", snapshotId: point.id });
     expect(refused).toMatchObject({ _tag: "Failure", failure: { _tag: "SqlRecoveryUnavailableError" } });
     expect(h.captured).toEqual([]);
     expect(h.restored).toEqual([]);
 
-    const accepted = await h.run({ action: "restore", yes: true, snapshotId: point.id, anySeries: true });
+    const accepted = await h.run({ action: "restore", snapshotId: point.id, anySeries: true });
     expect(accepted._tag).toBe("Success");
     if (accepted._tag === "Success") {
       const acceptedResult: DbCommandResult = accepted.success;
@@ -942,7 +953,7 @@ test("a holder appearing between undo capture and publication blocks publication
   h.captured.length = 0;
   setLateHolder = () => h.setHolders([{ id: "c-late", name: "late-writer" }]);
 
-  const outcome = await h.run({ action: "restore", yes: true, snapshotId: point.id });
+  const outcome = await h.run({ action: "restore", snapshotId: point.id });
   expect(outcome._tag).toBe("Failure");
   if (outcome._tag !== "Failure") return;
   expect(outcome.failure).toMatchObject({
@@ -957,14 +968,14 @@ test("snapshots and prune with no applied plan touch no provider volume or conta
   const point = await h.seedSnapshot(seriesPoint);
   h.calls.length = 0;
 
-  const listed = await h.run({ action: "snapshots", yes: true });
+  const listed = await h.run({ action: "snapshots" });
   expect(listed._tag).toBe("Success");
   if (listed._tag === "Success") {
     expect(listed.success.snapshots?.map((s) => s.id)).toContain(point.id);
   }
   expect(h.calls).toEqual([]);
 
-  const pruned = await h.run({ action: "prune", yes: true, preview: true, recovery: true, keepLatest: 0 });
+  const pruned = await h.run({ action: "prune", preview: true, recovery: true, keepLatest: 0 });
   expect(pruned._tag).toBe("Success");
   if (pruned._tag === "Success") {
     expect(pruned.success.pruneCandidates).toEqual([point.id]);
@@ -975,11 +986,11 @@ test("snapshots and prune with no applied plan touch no provider volume or conta
 test("import, export, reset, seed, snapshot, and SQLite still require an applied plan", async () => {
   const h = await makeHarness({ desiredSeries: "8.0" });
   const serverActions: ReadonlyArray<DbCommandInput> = [
-    { action: "import", yes: true, file: "dump.sql" },
-    { action: "export", yes: true, file: "dump.sql" },
-    { action: "reset", yes: true },
-    { action: "seed", yes: true, file: "dump.sql" },
-    { action: "snapshot", yes: true },
+    { action: "import", file: "dump.sql" },
+    { action: "export", file: "dump.sql" },
+    { action: "reset" },
+    { action: "seed", file: "dump.sql" },
+    { action: "snapshot" },
   ];
   for (const action of serverActions) {
     const outcome = await h.run(action);
@@ -988,9 +999,9 @@ test("import, export, reset, seed, snapshot, and SQLite still require an applied
 
   const sqliteHarness = await makeHarness({ sqlite: { path: "db/app.sqlite" } });
   const sqliteActions: ReadonlyArray<DbCommandInput> = [
-    { action: "snapshots", yes: true },
-    { action: "prune", yes: true, preview: true },
-    { action: "restore", yes: true, snapshotId: "snap-1" },
+    { action: "snapshots" },
+    { action: "prune", preview: true },
+    { action: "restore", snapshotId: "snap-1" },
   ];
   for (const action of sqliteActions) {
     const outcome = await sqliteHarness.run(action);
@@ -1002,7 +1013,7 @@ test("retained restore with no applied plan and unreadable disk record still suc
   const h = await makeHarness({ desiredSeries: "8.0", onDiskRecord: "not-a-version" });
   const point = await h.seedSnapshot(seriesPoint);
 
-  const outcome = await h.run({ action: "restore", yes: true, snapshotId: point.id });
+  const outcome = await h.run({ action: "restore", snapshotId: point.id });
   expect(outcome._tag).toBe("Success");
   if (outcome._tag !== "Success") return;
   const result: DbCommandResult = outcome.success;
@@ -1026,7 +1037,7 @@ test("retained restore forwards non-default store scope to locateVolume and volu
   const h = await makeHarness({ desiredSeries: "8.0", onDiskRecord: "8.4.13", storeScope: "app" });
   const point = await h.seedSnapshot(seriesPoint);
 
-  const outcome = await h.run({ action: "restore", yes: true, snapshotId: point.id });
+  const outcome = await h.run({ action: "restore", snapshotId: point.id });
   expect(outcome._tag).toBe("Success");
   expect(h.seenScopes).toContain("locate:app");
   expect(h.seenScopes).toContain("holders:app");
@@ -1035,7 +1046,7 @@ test("retained restore forwards non-default store scope to locateVolume and volu
 test("exact snapshot refusal omits app:config:set when version maps to no catalog series", async () => {
   const h = await makeHarness({ desiredSeries: "8.0", noDataVersionContract: true });
   const point = await h.seedSnapshot(manualPoint);
-  const outcome = await h.run({ action: "restore", yes: true, snapshotId: point.id });
+  const outcome = await h.run({ action: "restore", snapshotId: point.id });
   expect(outcome._tag).toBe("Failure");
   if (outcome._tag === "Failure") {
     expect(outcome.failure).toMatchObject({ _tag: "SqlRecoveryUnavailableError" });
@@ -1070,7 +1081,7 @@ test.each([
       });
       const point = await h.seedSnapshot(exactMeta);
       h.setVolumePresence("absent");
-      const outcome = await h.run({ action: "restore", yes: true, snapshotId: point.id });
+      const outcome = await h.run({ action: "restore", snapshotId: point.id });
       expect(outcome._tag).toBe("Failure");
       if (outcome._tag === "Failure") {
         expect(outcome.failure).toMatchObject({ _tag: "SqlRecoveryUnavailableError" });
@@ -1091,7 +1102,7 @@ test.each([
       });
       const point = await h.seedSnapshot(exactMeta);
       h.setGeneration("vol-gen-2");
-      const outcome = await h.run({ action: "restore", yes: true, snapshotId: point.id });
+      const outcome = await h.run({ action: "restore", snapshotId: point.id });
       expect(outcome._tag).toBe("Failure");
       if (outcome._tag === "Failure") {
         expect(outcome.failure).toMatchObject({ _tag: "SqlRecoveryUnavailableError" });
@@ -1109,7 +1120,7 @@ test.each([
         ...(appliedSeries === undefined ? {} : { appliedSeries }),
       });
       const point = await h.seedSnapshot(exactMeta);
-      const outcome = await h.run({ action: "restore", yes: true, snapshotId: point.id });
+      const outcome = await h.run({ action: "restore", snapshotId: point.id });
       expect(outcome._tag).toBe("Failure");
       if (outcome._tag === "Failure") {
         expect(outcome.failure).toMatchObject({ _tag: "SqlRecoveryUnavailableError" });
@@ -1128,7 +1139,7 @@ test("manual MySQL snapshot with only version restores without a container and i
   const point = await h.seedSnapshot(manualPoint);
   h.calls.length = 0;
 
-  const outcome = await h.run({ action: "restore", yes: true, snapshotId: point.id });
+  const outcome = await h.run({ action: "restore", snapshotId: point.id });
   expect(outcome._tag).toBe("Success");
   if (outcome._tag !== "Success") return;
   const result: DbCommandResult = outcome.success;
@@ -1143,7 +1154,7 @@ test("manual MySQL snapshot with only version restores without a container and i
 
   // Undo point of this restore can itself be restored without --any-series
   const undoId = result.recoverySnapshotId ?? "missing";
-  const undoOutcome = await h.run({ action: "restore", yes: true, snapshotId: undoId });
+  const undoOutcome = await h.run({ action: "restore", snapshotId: undoId });
   expect(undoOutcome._tag).toBe("Success");
   if (undoOutcome._tag !== "Success") return;
   const undoResult: DbCommandResult = undoOutcome.success;
@@ -1162,7 +1173,7 @@ test("refuses mysql:8.0.30 for an 8.0.46 manual snapshot without a container bef
   h.captured.length = 0;
   h.restored.length = 0;
 
-  const outcome = await h.run({ action: "restore", yes: true, snapshotId: point.id });
+  const outcome = await h.run({ action: "restore", snapshotId: point.id });
   expect(outcome._tag).toBe("Failure");
   if (outcome._tag !== "Failure") return;
   expect(outcome.failure).toMatchObject({ _tag: "SqlRecoveryUnavailableError" });
@@ -1194,7 +1205,7 @@ test("refuses mariadb:10.11.6 for a 10.11.8 manual snapshot before any overwrite
     recoveryReason: "manual",
   });
   refusedHarness.captured.length = 0;
-  const refused = await refusedHarness.run({ action: "restore", yes: true, snapshotId: point.id });
+  const refused = await refusedHarness.run({ action: "restore", snapshotId: point.id });
   expect(refused._tag).toBe("Failure");
   expect(refusedHarness.captured).toEqual([]);
   expect(refusedHarness.restored).toEqual([]);
@@ -1214,7 +1225,7 @@ test("refuses mariadb:10.11.6 for a 10.11.8 manual snapshot before any overwrite
     imageIdentity: "sha256:mariadb-10118",
     recoveryReason: "manual",
   });
-  const allowed = await allowedHarness.run({ action: "restore", yes: true, snapshotId: allowedPoint.id });
+  const allowed = await allowedHarness.run({ action: "restore", snapshotId: allowedPoint.id });
   expect(allowed._tag).toBe("Success");
   if (allowed._tag === "Success") {
     const allowedResult: DbCommandResult = allowed.success;
@@ -1237,7 +1248,7 @@ test("allows PostgreSQL 16.16 manual snapshot to restore onto postgres:16.15 wit
     imageIdentity: "sha256:pg-1616",
     recoveryReason: "manual",
   });
-  const outcome = await h.run({ action: "restore", yes: true, snapshotId: point.id });
+  const outcome = await h.run({ action: "restore", snapshotId: point.id });
   expect(outcome._tag).toBe("Success");
   if (outcome._tag !== "Success") return;
   const result: DbCommandResult = outcome.success;
@@ -1258,7 +1269,7 @@ test("old manual snapshot without a parseable version keeps the exact rule", asy
     recoveryReason: "manual",
   });
   h.captured.length = 0;
-  const outcome = await h.run({ action: "restore", yes: true, snapshotId: point.id });
+  const outcome = await h.run({ action: "restore", snapshotId: point.id });
   expect(outcome._tag).toBe("Failure");
   if (outcome._tag === "Failure") {
     expect(outcome.failure).toMatchObject({ _tag: "SqlRecoveryUnavailableError" });
@@ -1277,7 +1288,7 @@ test("exact snapshot with missing container fails with absent-volume error and r
   h.calls.length = 0;
   h.onFirstLocate(() => h.setVolumePresence("absent"));
 
-  const outcome = await h.run({ action: "restore", yes: true, snapshotId: point.id });
+  const outcome = await h.run({ action: "restore", snapshotId: point.id });
   expect(outcome._tag).toBe("Failure");
   if (outcome._tag === "Failure") {
     expect(outcome.failure).toMatchObject({ _tag: "SqlRecoveryUnavailableError" });
@@ -1295,7 +1306,7 @@ test("retained restore succeeds when applied contract has no series.image", asyn
     onDiskRecord: "8.4.13",
   });
   const point = await h.seedSnapshot(seriesPoint);
-  const outcome = await h.run({ action: "restore", yes: true, snapshotId: point.id });
+  const outcome = await h.run({ action: "restore", snapshotId: point.id });
   expect(outcome._tag).toBe("Success");
   if (outcome._tag === "Success") {
     const result: DbCommandResult = outcome.success;
@@ -1308,7 +1319,7 @@ test("retained restore refuses shared store or subpath mount before capture", as
   const shared = await makeHarness({ desiredSeries: "8.0", sharedWithService: "appserver" });
   const point = await shared.seedSnapshot(seriesPoint);
   shared.captured.length = 0;
-  const sharedOutcome = await shared.run({ action: "restore", yes: true, snapshotId: point.id });
+  const sharedOutcome = await shared.run({ action: "restore", snapshotId: point.id });
   expect(sharedOutcome._tag).toBe("Failure");
   if (sharedOutcome._tag === "Failure") {
     expect(sharedOutcome.failure).toMatchObject({ _tag: "SqlRecoveryUnavailableError" });
@@ -1324,7 +1335,7 @@ test("retained restore refuses shared store or subpath mount before capture", as
   const subpath = await makeHarness({ desiredSeries: "8.0", subpath: "data" });
   const subpathPoint = await subpath.seedSnapshot(seriesPoint);
   subpath.captured.length = 0;
-  const subpathOutcome = await subpath.run({ action: "restore", yes: true, snapshotId: subpathPoint.id });
+  const subpathOutcome = await subpath.run({ action: "restore", snapshotId: subpathPoint.id });
   expect(subpathOutcome._tag).toBe("Failure");
   if (subpathOutcome._tag === "Failure") {
     expect(subpathOutcome.failure).toMatchObject({ _tag: "SqlRecoveryUnavailableError" });
@@ -1336,13 +1347,13 @@ test("retained restore refuses shared store or subpath mount before capture", as
 test("a database with scheduled jobs restores without a container, but not beside a service that shares its volume", async () => {
   const scheduled = await makeHarness({ scheduled: true });
   const point = await scheduled.seedSnapshot(seriesPoint);
-  const outcome = await scheduled.run({ action: "restore", yes: true, snapshotId: point.id });
+  const outcome = await scheduled.run({ action: "restore", snapshotId: point.id });
   expect(outcome).toMatchObject({ _tag: "Success", success: { databaseLeftStopped: true } });
   expect(scheduled.restored).toEqual([point.id]);
 
   const shared = await makeHarness({ scheduled: true, sharedWithService: "web" });
   const sharedPoint = await shared.seedSnapshot(seriesPoint);
-  const refused = await shared.run({ action: "restore", yes: true, snapshotId: sharedPoint.id });
+  const refused = await shared.run({ action: "restore", snapshotId: sharedPoint.id });
   expect(refused).toMatchObject({
     _tag: "Failure",
     failure: {
@@ -1365,13 +1376,13 @@ test("db:snapshots and db:snapshots:prune scope by service on a shared store", a
     recoveryReason: "upgrade",
   });
 
-  const listed = await h.run({ action: "snapshots", yes: true });
+  const listed = await h.run({ action: "snapshots" });
   expect(listed._tag).toBe("Success");
   if (listed._tag === "Success") {
     expect(listed.success.snapshots?.map((s) => s.id)).toEqual([dbSnap.id]);
   }
 
-  const pruned = await h.run({ action: "prune", yes: true, recovery: true, keepLatest: 0 });
+  const pruned = await h.run({ action: "prune", recovery: true, keepLatest: 0 });
   expect(pruned._tag).toBe("Success");
   if (pruned._tag === "Success") {
     expect(pruned.success.prunedSnapshotIds).toEqual([dbSnap.id]);
@@ -1387,7 +1398,7 @@ test("beforeCommit checks holders without reclaiming, and blocks publication on 
     const point = await h.seedSnapshot(seriesPoint);
     h.calls.length = 0;
 
-    const outcome = await h.run({ action: "restore", yes: true, snapshotId: point.id });
+    const outcome = await h.run({ action: "restore", snapshotId: point.id });
     expect(outcome._tag).toBe("Success");
     expect(h.restored).toEqual([point.id]);
     const restoreCallIndex = h.calls.indexOf("restoreVolume");
@@ -1409,7 +1420,7 @@ test("beforeCommit checks holders without reclaiming, and blocks publication on 
     setOtherHelper = () =>
       h.setHolders([{ id: "c-other-helper", name: "other-writable-helper", helper: true }]);
 
-    const outcome = await h.run({ action: "restore", yes: true, snapshotId: point.id });
+    const outcome = await h.run({ action: "restore", snapshotId: point.id });
     expect(outcome._tag).toBe("Failure");
     if (outcome._tag === "Failure") {
       expect(outcome.failure).toMatchObject({
@@ -1431,7 +1442,7 @@ test("beforeCommit checks holders without reclaiming, and blocks publication on 
     h.captured.length = 0;
     setExternalHolder = () => h.setHolders([{ id: "c-external", name: "external-during-extract" }]);
 
-    const outcome = await h.run({ action: "restore", yes: true, snapshotId: point.id });
+    const outcome = await h.run({ action: "restore", snapshotId: point.id });
     expect(outcome._tag).toBe("Failure");
     if (outcome._tag === "Failure") {
       expect(outcome.failure).toMatchObject({

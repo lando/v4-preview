@@ -23,7 +23,6 @@ import type {
 import { LANDOFILE_YAML_POLICY, readYamlDocument, yamlDocumentValue } from "@lando/sdk/yaml";
 import { Context, Effect, Layer, Option, Result } from "effect";
 import { recipeSource } from "./compile-diagnostics.ts";
-import type { CompiledRecipe } from "./compiled-source.ts";
 import type { PreparedRecipeInit } from "./prepared-init-types.ts";
 import type { ResolvedRecipeSource } from "./resolved-source-types.ts";
 
@@ -76,26 +75,37 @@ const valueAt = (
   return { found: true, value: current };
 };
 
+interface RecipeAttribution {
+  readonly layers: ResolvedRecipeSource["configLayers"];
+  readonly authoredConfig: ReturnType<typeof generatedRecipeConfig>;
+}
+
+/** What the recipe itself declares, which no answer changes. */
+export const prepareRecipeAttribution = (resolution: ResolvedRecipeSource): RecipeAttribution => ({
+  layers: resolution.configLayers,
+  authoredConfig: generatedRecipeConfig(
+    resolution.source,
+    resolution.configLayers.map(({ value }) => value),
+  ),
+});
+
 /**
  * Move a generated-Landofile finding to the recipe that declares the value, when the value the
  * compiler emits is the value the generated Landofile holds there. Anything else keeps the
  * generated Landofile location.
  */
-const recipeAttribution = (resolution: ResolvedRecipeSource, generated: unknown) => {
-  const compiled = generatedRecipeConfig(
-    resolution.source,
-    resolution.configLayers.map(({ value }) => value),
-  );
-  return (violation: ConfigLintViolation, generatedFile: string): ConfigLintViolation => {
+const recipeAttribution =
+  ({ layers, authoredConfig }: RecipeAttribution, generated: unknown) =>
+  (violation: ConfigLintViolation, generatedFile: string): ConfigLintViolation => {
     const source = violation.source;
     if (
-      Result.isFailure(compiled) ||
+      Result.isFailure(authoredConfig) ||
       source === undefined ||
       !("file" in source) ||
       source.file !== generatedFile
     )
       return violation;
-    let origin = compiled.success.origins;
+    let origin = authoredConfig.success.origins;
     let depth = 0;
     for (const key of source.path) {
       const child = origin.children.get(key);
@@ -104,10 +114,10 @@ const recipeAttribution = (resolution: ResolvedRecipeSource, generated: unknown)
       depth += 1;
     }
     const [collection, index, ...authored] = origin.source;
-    const layer = typeof index === "number" ? resolution.configLayers[index] : undefined;
+    const layer = typeof index === "number" ? layers[index] : undefined;
     if (collection !== "configLayers" || layer === undefined || origin.deleted) return violation;
     const anchor = source.path.slice(0, depth);
-    const declared = valueAt(compiled.success.value, anchor);
+    const declared = valueAt(authoredConfig.success.value, anchor);
     const written = valueAt(generated, anchor);
     if (!declared.found || !written.found || !isDeepStrictEqual(declared.value, written.value))
       return violation;
@@ -120,7 +130,6 @@ const recipeAttribution = (resolution: ResolvedRecipeSource, generated: unknown)
       ...(authoredYaml === undefined ? {} : sourceCoordinates(authoredYaml, path)),
     };
   };
-};
 
 /**
  * Mask any app-scoped graph, registry, or manifest resolution inherited from the caller.
@@ -169,8 +178,7 @@ export const hostPlugins: Effect.Effect<HostPluginView> = Effect.map(
  */
 export const lintRecipeCandidate = Effect.fn("RecipeInit.lintCandidate")(function* (input: {
   readonly prepared: PreparedRecipeInit;
-  readonly compiled: CompiledRecipe;
-  readonly resolution: ResolvedRecipeSource;
+  readonly attribution: RecipeAttribution;
   readonly plugins: HostPluginView;
 }) {
   const { prepared } = input;
@@ -191,7 +199,7 @@ export const lintRecipeCandidate = Effect.fn("RecipeInit.lintCandidate")(functio
     }),
   );
   const attribute = recipeAttribution(
-    input.resolution,
+    input.attribution,
     yamlDocumentValue(readYamlDocument(text, LANDOFILE_YAML_POLICY)),
   );
   return { ...result, violations: result.violations.map((violation) => attribute(violation, generatedFile)) };

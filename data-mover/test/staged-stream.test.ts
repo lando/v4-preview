@@ -7,6 +7,7 @@ import { RedactionService } from "@lando/redaction/service";
 import { DataTransferError } from "@lando/sdk/errors";
 import { AbsolutePath } from "@lando/sdk/schema";
 import { DataMover, EventService, PathsService, StateStore } from "@lando/sdk/services";
+import { persistVerifiedStream } from "@lando/sdk/verified-stream";
 import {
   type PrivateFileAccess,
   PrivateFileAccessError,
@@ -15,7 +16,7 @@ import {
 import { makeTestStateStore } from "@lando/state-store/testing";
 import { Effect, Layer, Stream } from "effect";
 import { layerWithPrivateFileAccess } from "../src/service.ts";
-import { stageVerifiedStream } from "../src/staged-stream.ts";
+import { replacedAccessWrite, stageVerifiedStream } from "../src/staged-stream.ts";
 import { privateFileAccess } from "./private-file-access.ts";
 import { registryLayer } from "./support.ts";
 
@@ -52,6 +53,42 @@ for (const existing of [false, true]) {
     },
   );
 }
+
+test.skipIf(process.platform === "win32")(
+  "a replacement has the replaced file's mode before its first payload byte and after its last",
+  async () => {
+    const root = await mkdtemp(join(tmpdir(), "lando-replaced-access-"));
+    const target = join(root, "dump.sql");
+    const mode = async (path: string) => (await stat(path)).mode & 0o777;
+    let duringBody: number | undefined;
+    try {
+      await writeFile(target, "old");
+      await chmod(target, 0o640);
+      await Effect.runPromise(
+        Effect.scoped(
+          Effect.flatMap(replacedAccessWrite(target), (access) =>
+            persistVerifiedStream({
+              body: Stream.fromEffect(
+                Effect.promise(async () => {
+                  duringBody = await mode(`${target}.tmp-test`);
+                  return new TextEncoder().encode("new");
+                }),
+              ),
+              destinationPath: target,
+              randomId: () => "test",
+              ...access,
+            }),
+          ),
+        ),
+      );
+      expect(duringBody).toBe(0o640);
+      expect(await mode(target)).toBe(0o640);
+      expect(await readFile(target, "utf8")).toBe("new");
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+);
 
 test("injected Windows ACL access enforces and verifies the directory and empty file before payload writes", async () => {
   const root = await mkdtemp(join(tmpdir(), "lando-stage-acl-"));

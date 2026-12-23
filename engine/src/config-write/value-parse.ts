@@ -11,6 +11,8 @@
  */
 
 import { causeMessage } from "@lando/sdk/errors";
+import { isLandofileOverride, isPlainRecord, landofileValueHooks } from "@lando/sdk/landofile";
+import type { ValidationIssuePath } from "@lando/sdk/schema";
 import { Result } from "effect";
 
 export type ValueType = "string" | "number" | "boolean" | "json" | "yaml";
@@ -163,6 +165,74 @@ const parseYamlDocument = (raw: string): Result.Result<unknown, ValueParseFailur
       return fail("yaml", raw, "The value is too deeply nested to store as config data.");
     throw cause;
   }
+};
+
+/** Probe the spelling through the CLI's YAML parser, which also accepts populated flow mappings. */
+export const projectYamlPermissionModes = (
+  raw: string,
+  value: unknown,
+  edit: { readonly tree: unknown; readonly project: (marked: unknown) => unknown },
+): unknown => {
+  const token = /(^|[\s:[{,])(0[0-7]+)(?![0-9]|\s*:)(?=$|[\s,}\]])/gu;
+  if (raw.search(token) < 0) return value;
+  const marker = tagSentinel(raw, [value, edit.tree]);
+  let marked: unknown;
+  try {
+    marked = Bun.YAML.parse(raw.replaceAll(token, `$1${marker}$2`));
+  } catch (cause) {
+    if (cause instanceof SyntaxError || cause instanceof RangeError) return value;
+    throw cause;
+  }
+
+  // Use the ordinary decode for everything except numeric leaves whose marker proves their spelling.
+  const modes = new Map<string, { readonly spelling: string; readonly value: number }>();
+  const mark = (original: unknown, probe: unknown): unknown => {
+    if (typeof original === "number" && typeof probe === "string" && probe.startsWith(marker)) {
+      const spelling = probe.slice(marker.length);
+      if (Number(spelling) === original) {
+        const key = `${marker}${modes.size}`;
+        modes.set(key, { spelling, value: original });
+        return key;
+      }
+    }
+    if (Array.isArray(original) && Array.isArray(probe))
+      return original.map((entry, index) => mark(entry, probe[index]));
+    if (isPlainRecord(original) && isPlainRecord(probe)) {
+      const fields = new Map(
+        Object.entries(probe).map(([key, entry]) => [key.replaceAll(marker, ""), entry]),
+      );
+      return Object.fromEntries(
+        Object.entries(original).map(([key, entry]) => [key, mark(entry, fields.get(key))]),
+      );
+    }
+    return original;
+  };
+  const candidate = mark(value, marked);
+  if (modes.size === 0) return value;
+  // The definition edit expands its aliases before we decide which spellings are permission modes.
+  const next = edit.project(candidate);
+  if (next === undefined) return value;
+  const collect = (entry: unknown, path: ValidationIssuePath): void => {
+    if (typeof entry === "string") {
+      const mode = modes.get(entry);
+      if (mode === undefined) return;
+      const octal = landofileValueHooks.plainScalar(mode.spelling, path);
+      if (typeof octal === "number") modes.set(entry, { ...mode, value: octal });
+    } else if (isLandofileOverride(entry)) collect(entry.value, path);
+    else if (Array.isArray(entry))
+      for (const [index, child] of entry.entries()) collect(child, [...path, index]);
+    else if (isPlainRecord(entry))
+      for (const [key, child] of Object.entries(entry)) collect(child, [...path, key]);
+  };
+  collect(next, []);
+  const restore = (entry: unknown): unknown => {
+    if (typeof entry === "string") return modes.get(entry)?.value ?? entry;
+    if (Array.isArray(entry)) return entry.map(restore);
+    return isPlainRecord(entry)
+      ? Object.fromEntries(Object.entries(entry).map(([key, child]) => [key, restore(child)]))
+      : entry;
+  };
+  return restore(candidate);
 };
 
 export const parseTypedValue = (raw: string, type: ValueType): Result.Result<unknown, ValueParseFailure> => {

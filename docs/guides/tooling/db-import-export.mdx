@@ -399,7 +399,13 @@ If Lando couldn't read the version of the data it saved, `lando db:snapshots` ma
 
 ## Confirm destructive work
 
-`db:import` into a non-empty database, every `db:reset`, and `db:export` over an existing file ask first. `--yes` skips the prompt. Runs that cannot prompt fail without `--yes` with `CommandConfirmationError` (`reason: "non-interactive"`; a declined prompt reports `reason: "declined"`), and the message lists the steps. `db:import -` always needs `--yes`, and fails before it reads stdin without it.
+`db:reset` and `db:restore` ask before they change a database. `db:import` asks when the database has tables, and when Lando can't count them. Importing a file into a database with no tables doesn't ask, because there is no data to replace. `db:export` asks when the file already exists, and `db:snapshots:prune` asks when it found snapshots to delete. Each question names what is lost:
+
+```
+Reset database? This deletes all of its data.
+```
+
+`--yes` answers ahead of time. A run that can't ask fails without `--yes` with `CommandConfirmationError` (`reason: "non-interactive"`; a declined prompt reports `reason: "declined"`) and changes nothing. `error.steps` says what the run would have done, for example `Delete all data in database.` or `Replace the data in database with dump.sql.`, and text output prints the same lines under `This would:`. `db:import -` always needs `--yes`, and fails before it reads stdin without it. [Confirm a destructive command](../cli/interactive-prompts.mdx#confirm-a-destructive-command) covers the error's other fields.
 
 ```sh
 lando db:reset --yes
@@ -439,7 +445,7 @@ lando db:reset --yes
       <UseFixture name="one-db" />
       <Run command="lando start" />
       <Run command="lando db:reset --format=ndjson" expectExit={1} />
-      <Verify errorTag="CommandConfirmationError" expect={{ regex: "Reset will destroy" }} />
+      <Verify errorTag="CommandConfirmationError" expect={{ regex: "\"steps\":\\s*\\[\"Delete all data in database\\.\"\\]" }} />
       <Verify command="lando db:reset --format=ndjson" expectExit={1} expect={{ stdout: { regex: "^([{]\"_tag\":\"(event|stderr)\",[^\\n]*\\n)*[{]\"_tag\":\"result\",\"envelope\":[{]\"apiVersion\":\"v4\",\"command\":\"db:reset\",\"ok\":false,[^\\n]*\\n?$" } }} />
       <Run command="lando db:snapshots --format=ndjson" expectExit={2} />
       <Verify errorTag="RendererSelectionError" expect={{ regex: "Allowed: text, json, yaml[.]" }} />
@@ -484,7 +490,7 @@ lando db:reset --yes
       <UseFixture name="one-db" />
       <Run command="lando start" />
       <Run command="lando db:import - --format=json" expectExit={1} />
-      <Verify errorTag="CommandConfirmationError" expect={{ regex: "--yes" }} />
+      <Verify errorTag="CommandConfirmationError" expect={{ regex: "\"steps\":\\s*\\[\"Replace the data in database with the dump on stdin\\.\"\\][\\s\\S]*\"commandId\":\\s*\"db:import\",\\s*\"flag\":\\s*\"yes\"" }} />
     </Step>
     <Step name="cleanup">
       <Cleanup />
@@ -548,14 +554,13 @@ expect(envelope).toMatchObject({ ok: false, error: { _tag: "SqlDumpNotFoundError
     </Step>
   </Scenario>
 
-  <Scenario id="prune-recovery-bucket" render={false} reason="Regression for pruning automatic recovery snapshots">
+  <Scenario id="prune-recovery-bucket" render={false} reason="A recovery prune previews without applying, and one with nothing to delete finishes without a question">
     <Step name="preview-and-confirm">
       <UseFixture name="one-db" />
       <Run command="lando start" />
       <Run command="lando db:snapshots:prune --recovery --keep-latest 0 --preview --format=json" />
       <Verify command="lando db:snapshots:prune --recovery --keep-latest 0 --preview --format=json" expect={{ stdout: { regex: "\"retentionApplied\":false" } }} />
-      <Run command="lando db:snapshots:prune --recovery --keep-latest 0 --format=json" expectExit={1} />
-      <Verify errorTag="CommandConfirmationError" expect={{ regex: "recovery snapshot" }} />
+      <Verify command="lando db:snapshots:prune --recovery --keep-latest 0 --format=json" expect={{ stdout: { regex: "\"prunedSnapshotIds\":\\[\\],\"retentionApplied\":true" } }} />
     </Step>
     <Step name="cleanup">
       <Cleanup />
@@ -714,7 +719,7 @@ expect(envelope).toMatchObject({ ok: false, error: { _tag: "SqlDumpNotFoundError
       <UseFixture name="one-db" />
       <Run command="lando start" />
       <Run command="lando db:reset --format=json" expectExit={1} />
-      <Verify errorTag="CommandConfirmationError" expect={{ regex: "Reset will destroy" }} />
+      <Verify errorTag="CommandConfirmationError" expect={{ regex: "\"steps\":\\s*\\[\"Delete all data in database\\.\"\\]" }} />
     </Step>
     <Step name="cleanup">
       <Cleanup />

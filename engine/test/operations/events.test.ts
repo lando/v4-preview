@@ -816,6 +816,55 @@ describe("runAppEvent tooling-step kernel", () => {
     expect(canonical[0]).toMatchObject({ command: "info", args: { target: "one" } });
   });
 
+  const resetPlan = (steps: Parameters<typeof withProjectEvents>[1]) =>
+    withProjectEvents(
+      attachEffectiveTooling(eventPlan(), { reset: { cmd: "wipe", destructive: true } }),
+      steps,
+    );
+
+  test("a task step runs a destructive task only when the step itself approves it", async () => {
+    // Given
+    const refused: ToolingInvocation[] = [];
+    const approved: ToolingInvocation[] = [];
+    // When
+    const error = await Effect.runPromise(
+      runAppEvent(resetPlan({ "post-start": [{ task: "reset" }, "after"] }), "post-start").pipe(
+        Effect.provide(eventRuntime(refused)),
+        Effect.flip,
+      ),
+    );
+    await Effect.runPromise(
+      runAppEvent(resetPlan({ "post-start": [{ task: "reset", flags: { yes: true } }] }), "post-start").pipe(
+        Effect.provide(eventRuntime(approved)),
+      ),
+    );
+    // Then
+    expect(error).toMatchObject({
+      _tag: "LandofileEventStepFailedError",
+      kind: "task",
+      message:
+        "Event post-start step 1 did not run: app:reset is destructive, and this step does not approve it.",
+      remediation: expect.stringContaining("flags: { yes: true }"),
+    });
+    expect(refused).toEqual([]);
+    expect(approved).toHaveLength(1);
+  });
+
+  test("ignoreError does not hide a destructive step nobody approved", async () => {
+    // Given
+    const invocations: ToolingInvocation[] = [];
+    // When
+    const exit = await Effect.runPromiseExit(
+      runAppEvent(
+        resetPlan({ "post-start": [{ task: "reset", ignoreError: true, flags: { yes: false } }, "after"] }),
+        "post-start",
+      ).pipe(Effect.provide(eventRuntime(invocations))),
+    );
+    // Then
+    expect(exit._tag).toBe("Failure");
+    expect(invocations).toEqual([]);
+  });
+
   test("passes repeated secret-bearing canonical inputs as executor redaction tokens", async () => {
     // Given
     const invocations: ToolingInvocation[] = [];

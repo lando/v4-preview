@@ -4,11 +4,11 @@ import { FileIoError, PlanReplanRequiredError, SqlRecoveryUnavailableError } fro
 import { AbsolutePath, AppId, PortablePath, ServiceName, isIdleRunStatus } from "@lando/sdk/schema";
 import {
   AppPlanner,
+  CommandConfirmation,
   DataMover,
   EnvironmentValueResolver,
   EventService,
   HostEnvironment,
-  InteractionService,
   PathsService,
   RuntimeCwd,
   RuntimeProvider,
@@ -25,7 +25,6 @@ import { requireAppliedSqliteTargets } from "./applied-sqlite.ts";
 import { validateExportCompression } from "./command-input.ts";
 import { providerSqlExec } from "./dispatch.ts";
 import { type DbCommandInput, executeDbCommand } from "./execute.ts";
-import { confirmWithInteraction } from "./progress.ts";
 import { makeDatabaseVolumeDeps, makeOfflineSeriesReader } from "./retained-target.ts";
 import { type SqlRuntimeObservation, recoveryUnavailable } from "./runtime-observation.ts";
 import { resolveSqlTarget } from "./target.ts";
@@ -52,7 +51,7 @@ export const runDbCommand = Effect.fn("Sql.runDbCommand")(function* (input: DbCo
   const registry = yield* RuntimeProviderRegistry;
   const mover = yield* DataMover;
   const readiness = yield* ServiceReadiness;
-  const interaction = yield* InteractionService;
+  const confirmation = yield* CommandConfirmation;
   const events = yield* EventService;
   const stateStore = yield* StateStore;
   const paths = yield* PathsService;
@@ -325,7 +324,7 @@ export const runDbCommand = Effect.fn("Sql.runDbCommand")(function* (input: DbCo
               }),
             )
           : mover.volumeInitialization(identity),
-      confirm: confirmWithInteraction(interaction),
+      confirm: confirmation.require,
       publish: (event) => events.publish(event),
     },
     input,

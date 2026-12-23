@@ -539,6 +539,13 @@ export const COMMAND_WARNING_CODES = {
     },
     owner: "@lando/engine",
   },
+  LANDO_PLUGIN_COMMAND_DESTRUCTIVE_UNDECLARED: {
+    summary: "A plugin authoring command found an apparently destructive command without a declared policy.",
+    remediation:
+      "Set `destructive` on the command in `package.json#landoPlugin.contributes.commands`, or set it to false if the command is not destructive.",
+    context: { commandId: "Canonical id of the command with no declared policy." },
+    owner: "@lando/core",
+  },
   LANDO_PROCESS_USER_CHANGED: {
     summary:
       "An applied service starts its main process as the realized project user instead of the image's default user.",

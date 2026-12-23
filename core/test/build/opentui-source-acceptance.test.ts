@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { resolve } from "node:path";
+import { removeFixtureRoot } from "../../../scripts/test-fixture-cleanup.ts";
 import {
   capturedTranscript,
   cleanEnv,
@@ -14,7 +15,6 @@ import {
   repoRoot,
   scrubPtyNoise,
 } from "./fixtures/opentui-acceptance.ts";
-import { removeAcceptanceRoot } from "./fixtures/opentui-acceptance-cleanup.ts";
 import { runPrompt } from "./fixtures/opentui-prompt.ts";
 
 describe.skipIf(process.platform === "win32")("source OpenTUI renderer-mode acceptance", () => {
@@ -40,7 +40,7 @@ describe.skipIf(process.platform === "win32")("source OpenTUI renderer-mode acce
         const normal = await runPrompt(command, appRoot, args, probeEnv(baseEnv, tracePath));
         if (renderer === "json") {
           expectMachineInit(normal, appRoot);
-          await removeAcceptanceRoot(appRoot);
+          await removeFixtureRoot(appRoot);
           await mkdir(appRoot);
         }
         const withoutOpenTui = await runPrompt(command, appRoot, args, {

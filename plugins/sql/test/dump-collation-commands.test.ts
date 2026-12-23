@@ -25,9 +25,7 @@ const setup = async (dump: string, options: Partial<SqlTestOptions> = {}) => {
   return harness;
 };
 const run = (deps: SqlCommandDeps, action: "import" | "seed", input: Partial<DbCommandInput> = {}) =>
-  Effect.runPromiseExit(
-    Effect.scoped(executeDbCommand(deps, { action, yes: true, file: "dump.sql", ...input })),
-  );
+  Effect.runPromiseExit(Effect.scoped(executeDbCommand(deps, { action, file: "dump.sql", ...input })));
 const failureOf = (exit: Exit.Exit<unknown, unknown>) =>
   Exit.isFailure(exit) ? Option.getOrUndefined(Cause.findErrorOption(exit.cause)) : undefined;
 
@@ -161,7 +159,7 @@ test("a collation query that never answers times out", async () => {
               exec: (service, command, env) =>
                 asking(command) ? Stream.never : harness.deps.exec(service, command, env),
             },
-            { action: "import", yes: true, file: "dump.sql" },
+            { action: "import", file: "dump.sql" },
           ),
         ),
       );

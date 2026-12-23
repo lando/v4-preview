@@ -129,7 +129,7 @@ import {
 import { snapshotArchivePath, stateFailure } from "./snapshot-paths.ts";
 import { removeCatalogSnapshot } from "./snapshot-removal.ts";
 import { requireSnapshotSeedTarget } from "./snapshot-seed.ts";
-import { ownerOnlyWrite, stageVerifiedStream } from "./staged-stream.ts";
+import { ownerOnlyWrite, replacedAccessWrite, stageVerifiedStream } from "./staged-stream.ts";
 import {
   endpointName,
   failUnsupported,
@@ -824,11 +824,17 @@ const writeStreamToEndpoint = Effect.fnUntraced(function* (
   const target = spec.to;
   switch (target._tag) {
     case "hostPath": {
-      const result = yield* persistVerifiedStream({
-        body,
-        destinationPath: target.path,
-        expectedSha256: spec.expectedDigest,
-      }).pipe(mapVerifiedStreamFailures((error) => mapVerifiedError(error, spec)));
+      const result = yield* replacedAccessWrite(target.path).pipe(
+        Effect.flatMap((access) =>
+          persistVerifiedStream({
+            body,
+            destinationPath: target.path,
+            expectedSha256: spec.expectedDigest,
+            ...access,
+          }),
+        ),
+        mapVerifiedStreamFailures((error) => mapVerifiedError(error, spec)),
+      );
       return { accelerated: false, sizeBytes: result.sizeBytes, digest: result.sha256 };
     }
     case "hostArchive": {
@@ -842,15 +848,21 @@ const writeStreamToEndpoint = Effect.fnUntraced(function* (
           error instanceof VerifiedStreamError ? mapVerifiedError(error, spec) : error,
         ),
       );
-      yield* persistVerifiedStream({
-        body: encodeArchiveStream({
-          body: byteStreamFromHost(staged.path),
-          sizeBytes: staged.verified.sizeBytes,
-          format: target.format,
-          path: target.path,
-        }),
-        destinationPath: target.path,
-      }).pipe(mapVerifiedStreamFailures((error) => mapVerifiedError(error, spec)));
+      yield* replacedAccessWrite(target.path).pipe(
+        Effect.flatMap((access) =>
+          persistVerifiedStream({
+            body: encodeArchiveStream({
+              body: byteStreamFromHost(staged.path),
+              sizeBytes: staged.verified.sizeBytes,
+              format: target.format,
+              path: target.path,
+            }),
+            destinationPath: target.path,
+            ...access,
+          }),
+        ),
+        mapVerifiedStreamFailures((error) => mapVerifiedError(error, spec)),
+      );
       return {
         accelerated: false,
         sizeBytes: staged.verified.sizeBytes,

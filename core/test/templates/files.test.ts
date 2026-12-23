@@ -12,7 +12,7 @@ import { publish } from "../../src/cli/templates/files.ts";
 async function fixture() {
   const directory = await realpath(await mkdtemp(join(tmpdir(), "lando-template-publish-")));
   const root = join(directory, "site");
-  const outputs = ["first", "second"].map((path) => ({
+  const outputs = ["apps/first", "second"].map((path) => ({
     path,
     content: new TextEncoder().encode(path),
     action: "copy" as const,
@@ -21,15 +21,18 @@ async function fixture() {
   return {
     root,
     directory,
-    run: (onFailure: () => Promise<void>) => {
+    run: (onFailure: () => Promise<void>, failing: "staging" | "publication" = "staging") => {
+      const fail = async (path: string) => {
+        await onFailure();
+        throw new PrivateFileAccessError(path);
+      };
       const access = {
         enforce: async (path: string) => {
-          if (basename(path).startsWith(".tmp-1.")) {
-            await onFailure();
-            throw new PrivateFileAccessError(path);
-          }
+          if (failing === "staging" && basename(path).startsWith(".tmp-1.")) await fail(path);
         },
-        verify: async () => undefined,
+        verify: async (path: string) => {
+          if (failing === "publication" && path.endsWith(".stage")) await fail(path);
+        },
       };
       return Effect.runPromise(
         Effect.flip(publish(root, outputs)).pipe(
@@ -50,6 +53,13 @@ test("a staging failure removes a newly created empty template destination", asy
   await using site = await fixture();
   const failure = await site.run(async () => undefined);
   expect(failure).toMatchObject({ _tag: "ManagedFileTransactionError", phase: "prepare" });
+  await expect(readdir(site.root)).rejects.toMatchObject({ code: "ENOENT" });
+});
+
+test("a publication failure before the first file removes a newly created template destination", async () => {
+  await using site = await fixture();
+  const failure = await site.run(async () => undefined, "publication");
+  expect(failure).toMatchObject({ _tag: "ManagedFileTransactionError", phase: "commit" });
   await expect(readdir(site.root)).rejects.toMatchObject({ code: "ENOENT" });
 });
 

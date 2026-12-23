@@ -108,7 +108,7 @@ describe("apps:poweroff command", () => {
       appliedPlans: [planAt(dataRoot)],
       scratch: [scratchSummary(dataRoot)],
     });
-    const result = await Effect.runPromise(poweroff().pipe(Effect.provide(fixture.layer)));
+    const result = await Effect.runPromise(poweroff({ yes: true }).pipe(Effect.provide(fixture.layer)));
     expect(fixture.calls.slice(0, 3)).toEqual([
       `stop:${dataRoot}`,
       "scratch:scratch-1",

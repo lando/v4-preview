@@ -22,7 +22,6 @@
     "./app/handle": "./src/app/handle.ts",
     "./app/lifecycle": "./src/app/lifecycle.ts",
     "./app/operations": "./src/app/operations.ts",
-    "./app/remote-confirmation": "./src/app/remote-confirmation.ts",
     "./app/selector": "./src/app/selector.ts",
     "./cache/app-plan": "./src/cache/app-plan.ts",
     "./cache/atomic": "./src/cache/atomic.ts",

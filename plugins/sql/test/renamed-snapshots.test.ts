@@ -22,7 +22,7 @@ test.each([undefined, "renamed", "sibling"])(
         },
       },
     };
-    const snapshot = await Effect.runPromise(executeDbCommand(original, { action: "snapshot", yes: true }));
+    const snapshot = await Effect.runPromise(executeDbCommand(original, { action: "snapshot" }));
     if (snapshot.snapshotId === undefined) throw new Error("Expected captured snapshot");
     const deps = {
       ...fixture.deps,
@@ -43,7 +43,7 @@ test.each([undefined, "renamed", "sibling"])(
         identity: { ...fixture.deps.plan.identity, dataName: "sql-app", repoGroupKey: "repository:sql-app" },
       },
     };
-    const selected = { ...(fromApp === undefined ? {} : { fromApp }), yes: true };
+    const selected = { ...(fromApp === undefined ? {} : { fromApp }) };
     const listed = await Effect.runPromise(executeDbCommand(deps, { ...selected, action: "snapshots" }));
     expect(listed.snapshots?.map((info) => info.id)).toEqual([snapshot.snapshotId]);
     expect(listed.snapshots?.map((info) => info.store.app)).toEqual([AppId.make("sql-app")]);

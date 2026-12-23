@@ -327,6 +327,71 @@ Run `lando build -- --help` or `lando build -- --format=csv`. Lando consumes onl
 
 A lone `lando build --version` fails with `ToolingInputError` before execution because a project task has no version of its own. Run `lando version` for Lando's version, or `lando build -- --version` to pass the option to the command. If the task has one command, no declared flags or args, and accepts arguments, the error also suggests `wrapper: true`. Set it in your Landofile if the task wraps one CLI tool and you want `--version`, `--help`, and other flags to reach that tool. A declared flag named `version` owns that input instead. `--version` with other tokens is ordinary input. `.bun.sh` scripts follow the same help and lone-version rules; `wrapper` is not a front-matter key.
 
+## Ask before a task deletes something
+
+Set `destructive: true` on a task that deletes or overwrites something you would miss, such as a database reset or a cache wipe. Lando then asks before it runs the task, the same way it asks before `lando destroy`:
+
+```yaml fixture="destructive-task/.lando.yml"
+name: destructive-task
+tooling:
+  wipe:
+    description: Delete the build cache
+    service: ":host"
+    destructive: true
+    cmd: echo wiped
+  clean:
+    description: Remove build output
+    service: ":host"
+    cmd: echo cleaned
+  fresh:
+    description: Start from an empty cache
+    service: ":host"
+    cmd: echo fresh
+events:
+  pre-clean:
+    - task: wipe
+  pre-fresh:
+    - task: wipe
+      flags:
+        yes: true
+```
+
+On a terminal, `lando wipe` asks `Delete the build cache. Run \`lando wipe\`?` and runs only if you answer yes. The question starts with the task's `description`, so write one that says what is lost. `lando wipe --yes` or `lando wipe -y` answers ahead of time. When nobody can answer (a script, a CI job, `--format=json`), the task doesn't run and the command exits `1` with `CommandConfirmationError`. [Confirm a destructive command](../cli/interactive-prompts.mdx#confirm-a-destructive-command) describes that error and when Lando can ask.
+
+`lando wipe --help` gains the line `Destructive. Asks before it runs; pass --yes to skip the question.`, and the [MCP tooling catalog](../agent-native/mcp.mdx#confirm-changes-to-an-app) lists the task with `destructive: true`.
+
+### Where `--yes` goes
+
+For a destructive task, Lando reads `--yes` and `-y` between the task name and the first `--`. It takes them out before the task sees its input, so `lando wipe --yes extra` runs `echo wiped extra`. Everything after `--` belongs to the task:
+
+| You run | Approved | The command gets |
+| --- | --- | --- |
+| `lando wipe --yes` | Yes | Nothing |
+| `lando wipe -- --yes` | No | Doesn't run |
+| `lando wipe --yes -- --yes` | Yes | `--yes` |
+
+`--yes=true` and `--yes=false` work too, and the last one wins. The task's own flags keep what they declare. If one of them has `alias: y`, `-y` is that flag and only `--yes` approves. A value flag keeps the value that follows it, so with a declared `--tag` flag, `--tag --yes` sets the tag to `--yes` and approves nothing.
+
+A task without `destructive: true` keeps every token. There, `--yes` is ordinary input.
+
+Two declarations can't be combined with `destructive: true`, because Lando couldn't tell who owns `--yes`. A flag or argument named `yes` is one: Lando already provides it. `wrapper: true` is the other, since a wrapper hands every token to its tool. Either makes that one task [unavailable](#fix-an-unavailable-task) with a `ToolingCompileError` that names the fix. If the wrapped tool asks for itself, leave `destructive` off.
+
+### Approve a task from an event, MCP, or the library
+
+Approval belongs to one run and never passes to a task that run starts.
+
+In the file above, `pre-clean` runs `wipe` as a step. `lando clean` fails before `clean` runs, with `LandofileEventStepFailedError` and this message, and `lando clean --yes` fails the same way:
+
+```
+Event pre-clean step 1 did not run: app:wipe is destructive, and this step does not approve it.
+```
+
+A step approves with its own `flags: { yes: true }`, as `pre-fresh` does, so `lando fresh` wipes the cache and then prints `fresh`. That works for `task:` and `command:` steps in a Landofile. A `hostEvents` step in your global config takes no flags, so it can't run a destructive task or command.
+
+An MCP client approves with `flags.yes: true` in the call, or answers the question Lando sends it. A library call passes `yes: true`; see [Approve a destructive task or sync](../library/embedding-runtime.mdx#approve-a-destructive-task-or-sync).
+
+A service type or recipe can contribute a task that is already marked. Set `destructive: false` on your own definition of that task to turn the question off.
+
 ## Run a command through the project's toolchain
 
 A project pins its own tools: `vite` in `node_modules`, `rake` in the bundle.
@@ -772,6 +837,47 @@ expect(JSON.parse(lastRun.stdout).result.value).toEqual([":node-install-run", "s
       <Verify command="lando summary --help" expect={{ stdout: { regex: "`--verbose`, `--format` after `summary`[\\s\\S]*`lando --verbose summary`" } }} />
     </Step>
     <Step name="cleanup-shared-flag-names">
+      <Cleanup />
+    </Step>
+  </Scenario>
+  <Scenario id="ask-before-a-destructive-task" render>
+    <Step name="scaffold-destructive-task">
+      <UseFixture name="destructive-task" />
+      <Run command="lando app:trust --format=json" />
+    </Step>
+    <Step name="refuse-without-yes">
+      <Run command="lando wipe --format=json" expectExit={1} />
+      <Verify errorTag="CommandConfirmationError" expect={{ regex: "could not present the prompt" }} />
+    </Step>
+    <Step name="approve-with-yes">
+      <Verify command="lando wipe --yes --format=json" expect={{ stdout: { regex: "\"stdout\":\\s*\"wiped\\\\n\"" } }} />
+    </Step>
+    <Step name="pass-yes-to-the-command">
+      <Run command="lando wipe --format=json -- --yes" expectExit={1} />
+      <Verify errorTag="CommandConfirmationError" />
+      <Verify command="lando wipe --yes --format=json -- --yes" expect={{ stdout: { regex: "\"stdout\":\\s*\"wiped --yes\\\\n\"" } }} />
+    </Step>
+    <Step name="event-step-needs-its-own-approval">
+      <Run command="lando clean --yes --format=json" expectExit={1} />
+      <Verify errorTag="LandofileEventStepFailedError" expect={{ regex: "Event pre-clean step 1 did not run: app:wipe is destructive, and this step does not approve it\\." }} />
+      <Verify command="lando fresh --format=json" expect={{ stdout: { regex: "\"stdout\":\\s*\"wiped\\\\nfresh\\\\n\"" } }} />
+    </Step>
+    <Hidden reason="The refusal carries the retry as data, the short flag and value forms answer, help and the MCP catalog publish the policy, and an unmarked task keeps --yes">
+      <Step name="destructive-task-edges">
+        <Verify command="lando wipe --format=json" expectExit={1} expect={{ stdout: { regex: "\"reason\":\\s*\"non-interactive\",\\s*\"commandId\":\\s*\"app:wipe\",\\s*\"flag\":\\s*\"yes\"" } }} />
+        <Verify command="lando wipe" expectExit={1} expect={{ stderr: { regex: "CommandConfirmationError" } }} />
+        <Verify command="lando wipe -y --format=json" expect={{ stdout: { regex: "\"stdout\":\\s*\"wiped\\\\n\"" } }} />
+        <Verify command="lando wipe --yes extra --format=json" expect={{ stdout: { regex: "\"stdout\":\\s*\"wiped extra\\\\n\"" } }} />
+        <Verify command="lando wipe --yes=true --yes=false --format=json" expectExit={1} expect={{ stdout: { regex: "\"_tag\":\\s*\"CommandConfirmationError\"" } }} />
+        <Verify command="lando clean --format=json" expectExit={1} expect={{ stdout: { regex: "\"_tag\":\\s*\"LandofileEventStepFailedError\"", not: { regex: "cleaned" } } }} />
+        <Verify command="lando wipe --help" expect={{ stdout: { regex: "Destructive\\. Asks before it runs; pass --yes to skip the question\\." } }} />
+        <Verify command="lando help wipe --format=json" expect={{ stdout: { regex: "\"destructive\":\\s*true[\\s\\S]*\"confirmation\":\\s*\\{\\s*\"asks\":\\s*\"always\",\\s*\"flag\":\\s*\"yes\"\\s*\\}" } }} />
+        <Verify command="lando help fresh --format=json" expect={{ stdout: { regex: "\"destructive\":\\s*false" } }} />
+        <Verify command="lando mcp --tooling --list --format=json" expect={{ stdout: { regex: "\"id\":\\s*\"app:wipe\"[^}]*\"destructive\":\\s*true" } }} />
+        <Verify command="lando fresh --yes --format=json" expect={{ stdout: { regex: "\"stdout\":\\s*\"wiped\\\\nfresh --yes\\\\n\"" } }} />
+      </Step>
+    </Hidden>
+    <Step name="cleanup-destructive-task">
       <Cleanup />
     </Step>
   </Scenario>

@@ -7,6 +7,7 @@ import {
   setParsedFlag,
   validateCommandCliFlags,
 } from "./command-input";
+import type { DestructivePolicy } from "./destructive-policy";
 import { type ResultFormat, advertisedOptInFormats } from "./format-flags";
 import type { HelpPage } from "./help-page";
 import { type CommandTokens, specTailKind } from "./invocation-parse";
@@ -54,7 +55,7 @@ export const pluginOwnedCommandInputFromArgv = (
 };
 
 export const pluginCommandHelpPage = (
-  spec: ExecutableCommandSpec,
+  spec: ExecutableCommandSpec & { readonly destructive?: DestructivePolicy },
   options?: CommandHelpOptions & { readonly aliases?: readonly string[] },
 ): HelpPage => {
   const args: CommandHelpSpec["args"] = Object.fromEntries(
@@ -77,6 +78,7 @@ export const pluginCommandHelpPage = (
     args,
     flags: pluginFlagDefinitions(spec),
     ...(spec.strict === undefined ? {} : { strict: spec.strict }),
+    ...(spec.destructive === undefined ? {} : { destructive: spec.destructive }),
     ...(advertisedFormats.length === 0 ? {} : { advertisedFormats }),
   };
   const names = typeableName({ canonicalId: spec.id, builtInAliases: options?.aliases ?? [] });

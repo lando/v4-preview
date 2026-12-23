@@ -23,7 +23,7 @@ await Effect.runPromise(
       },
       checkpoint: (name, index) =>
         Effect.sync(() => {
-          if (name === point && index === 0) process.exit(137);
+          if (name === point && (name === "committing" || index === 0)) process.exit(137);
         }),
     });
     yield* batches.run(request);

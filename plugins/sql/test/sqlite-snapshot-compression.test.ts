@@ -131,7 +131,7 @@ test.each([
   ["none", { compression: "none" }, "tar", (bytes: Uint8Array<ArrayBuffer>) => bytes],
 ] as const)("%s compression stores a snapshot that restores", async (_name, flags, format, decode) => {
   const f = await fixture();
-  const { snapshotId } = await Effect.runPromise(f.run({ action: "snapshot", yes: true, ...flags }));
+  const { snapshotId } = await Effect.runPromise(f.run({ action: "snapshot", ...flags }));
   if (snapshotId === undefined) throw new Error("Expected a snapshot ID");
   const path = join(f.directory, `${snapshotId}.${format}`);
   const stored = new Uint8Array(await readFile(path));
@@ -141,7 +141,7 @@ test.each([
   if (process.platform !== "win32") expect((await stat(path)).mode & 0o777).toBe(0o600);
 
   await writeFile(f.databasePath, LIVE);
-  await Effect.runPromise(f.run({ action: "restore", snapshotId, yes: true }));
+  await Effect.runPromise(f.run({ action: "restore", snapshotId }));
   expect(new Uint8Array(await readFile(f.databasePath))).toEqual(f.bytes);
 });
 
@@ -150,9 +150,7 @@ test("an existing uncompressed snapshot still lists and restores, and its recove
   await legacySnapshot(f, "legacy");
   await writeFile(f.databasePath, LIVE);
 
-  const { recoverySnapshotId } = await Effect.runPromise(
-    f.run({ action: "restore", snapshotId: "legacy", yes: true }),
-  );
+  const { recoverySnapshotId } = await Effect.runPromise(f.run({ action: "restore", snapshotId: "legacy" }));
 
   expect(new Uint8Array(await readFile(f.databasePath))).toEqual(f.bytes);
   const formats = Object.fromEntries((await f.list()).map((info) => [info.id, info.format]));
@@ -163,10 +161,10 @@ test("pruning removes the archives of every stored format", async () => {
   const f = await fixture();
   await legacySnapshot(f, "legacy");
   for (const compression of ["zstd", "gzip"] as const)
-    await Effect.runPromise(f.run({ action: "snapshot", yes: true, compression }));
+    await Effect.runPromise(f.run({ action: "snapshot", compression }));
   expect(await f.list()).toHaveLength(3);
 
-  const { prunedSnapshotIds } = await Effect.runPromise(f.run({ action: "prune", keepLatest: 0, yes: true }));
+  const { prunedSnapshotIds } = await Effect.runPromise(f.run({ action: "prune", keepLatest: 0 }));
 
   expect(prunedSnapshotIds).toHaveLength(3);
   expect((await f.files()).filter((name) => name.includes(".tar"))).toEqual([]);
@@ -211,7 +209,7 @@ for (const [format, compression, encode] of codecs) {
     `restoring a ${format} snapshot refuses %s before touching the database`,
     async (_name, damage) => {
       const f = await fixture();
-      const { snapshotId } = await Effect.runPromise(f.run({ action: "snapshot", yes: true, compression }));
+      const { snapshotId } = await Effect.runPromise(f.run({ action: "snapshot", compression }));
       const [info] = await f.list();
       if (snapshotId === undefined || info === undefined) throw new Error("Expected a snapshot");
       // Matching digest and size leave the archive's own structure as the only thing that can refuse it.
@@ -221,9 +219,7 @@ for (const [format, compression, encode] of codecs) {
       await writeFile(f.databasePath, LIVE);
       const before = await f.files();
 
-      const error = await Effect.runPromise(
-        f.run({ action: "restore", snapshotId, yes: true }).pipe(Effect.flip),
-      );
+      const error = await Effect.runPromise(f.run({ action: "restore", snapshotId }).pipe(Effect.flip));
 
       expect(error).toBeInstanceOf(SqlRecoveryUnavailableError);
       expect(await readFile(f.databasePath, "utf8")).toBe(LIVE);
@@ -331,9 +327,7 @@ test.each([
     try {
       await Effect.runPromise(
         Effect.gen(function* () {
-          const reset = yield* Effect.forkChild(
-            executeSqliteCommand(deps, { action: "reset", yes: true }, f.target),
-          );
+          const reset = yield* Effect.forkChild(executeSqliteCommand(deps, { action: "reset" }, f.target));
           yield* Effect.promise(() => reached.promise);
           const cancel = yield* Effect.forkChild(Fiber.interrupt(reset));
           yield* Effect.sleep("50 millis");

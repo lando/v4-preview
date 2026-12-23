@@ -50,9 +50,14 @@ result rather than parse human-readable tables. Universal `--format` and
 
 ## Confirmation
 
-Commands that ask for confirmation or destroy state accept `--yes`/`-y`. A
-destructive command that never prompts accepts it and ignores it, so scripts
-and agents can pass it to every destructive command.
+A command that can delete or overwrite something says so below, and says when it
+asks. Pass `--yes` (`-y`) to answer in advance. Lando cannot ask when there is no
+terminal, in CI, or with `--format=json`, so there the command fails with
+`CommandConfirmationError` and changes nothing until you add `--yes`. The error
+names the command and the flag to add.
+
+Some commands remove only what you can easily recreate and run without asking.
+They accept `--yes` too. An MCP client is asked before every one of them.
 
 ## Default service
 
@@ -72,6 +77,8 @@ Aliases: `lando agent:skills:install`
 ## `lando app:agent:skills:remove`
 
 Delete Lando-owned agent skill files in this app. Adopted or user files stay.
+
+Destructive. Runs without asking.
 
 Aliases: `lando agent:skills:remove`
 
@@ -162,6 +169,8 @@ Check Landofile configuration, declared listeners, routes, and event names.
 
 Migrate managed recipe configuration through satisfied recipe history.
 
+Destructive. Asks when it finds something to delete or overwrite; pass --yes to skip the question.
+
 
 Flags:
 
@@ -230,6 +239,8 @@ Validate the app's Landofile against the schema.
 ## `lando app:destroy`
 
 Destroy the current Lando app and its data volumes, including databases.
+
+Destructive. Asks before it runs; pass --yes to skip the question.
 
 Aliases: `lando destroy`
 
@@ -354,6 +365,8 @@ Flags:
 
 Pull remote datasets into the current app. Omit the environment only for a sole choice or unique default.
 
+Destructive. Asks before it runs; pass --yes to skip the question.
+
 Aliases: `lando pull`
 
 Arguments:
@@ -377,6 +390,8 @@ Flags:
 
 Push local datasets to an explicitly selected remote environment.
 
+Destructive. Asks before it runs; pass --yes to skip the question.
+
 Aliases: `lando push`
 
 Arguments:
@@ -399,6 +414,8 @@ Flags:
 ## `lando app:rebuild`
 
 Rebuild artifacts and restart the current app.
+
+Destructive. Asks before it runs; pass --yes to skip the question.
 
 Aliases: `lando rebuild`
 
@@ -453,6 +470,8 @@ Flags:
 ## `lando app:remote:remove`
 
 Remove a remote from the current app Landofile.
+
+Destructive. Runs without asking.
 
 
 Arguments:
@@ -547,6 +566,8 @@ Flags:
 
 Stop a public tunnel session.
 
+Destructive. Runs without asking.
+
 Aliases: `lando share:stop`
 
 Arguments:
@@ -638,6 +659,8 @@ Aliases: `lando storage:list`
 
 Delete this app's volumes that no service in the Landofile mounts.
 
+Destructive. Asks when it finds something to delete or overwrite; pass --yes to skip the question.
+
 Aliases: `lando storage:prune`
 
 Flags:
@@ -650,6 +673,8 @@ Flags:
 ## `lando app:storage:reset`
 
 Replace selected services' data volumes and start on fresh storage.
+
+Destructive. Asks before it runs; pass --yes to skip the question.
 
 Aliases: `lando storage:reset`
 
@@ -711,6 +736,8 @@ Flags:
 ## `lando apps:gc`
 
 Report or clean up apps whose folders no longer exist and leftovers of deleted Lando data roots.
+
+Destructive. Asks when it finds something to delete or overwrite; pass --yes to skip the question.
 
 
 Flags:
@@ -779,6 +806,8 @@ Flags:
 
 Stop every Lando-managed service across apps.
 
+Destructive. Asks when it finds something to delete or overwrite; pass --yes to skip the question.
+
 Aliases: `lando poweroff`
 
 Flags:
@@ -787,11 +816,13 @@ Flags:
 | --- | --- |
 | `--keep-global` | Do not stop the global app. |
 | `--keep-scratch` | Do not stop scratch apps. |
-| `--yes, -y` | Skip confirmation prompts. |
+| `--yes, -y` | Skip the confirmation prompt for deleting scratch apps. |
 
 ## `lando apps:scratch:destroy`
 
 Destroy a scratch Lando app.
+
+Destructive. Runs without asking.
 
 Aliases: `lando scratch:destroy`
 
@@ -811,6 +842,8 @@ Flags:
 ## `lando apps:scratch:gc`
 
 Inspect scratch Lando app orphans.
+
+Destructive. Runs without asking.
 
 Aliases: `lando scratch:gc`
 
@@ -924,6 +957,8 @@ Examples:
 
 Stop and destroy a scratch Lando app.
 
+Destructive. Runs without asking.
+
 Aliases: `lando scratch:stop`
 
 Arguments:
@@ -941,6 +976,8 @@ Flags:
 ## `lando db:creds:apply`
 
 Preview or repair credentials for a running database service.
+
+Destructive. Never asks; pass --yes to approve what it would otherwise refuse or only report.
 
 Provided by `@lando/sql`.
 
@@ -962,6 +999,8 @@ Flags:
 
 Export a database dump from a service.
 
+Destructive. Asks when it finds something to delete or overwrite; pass --yes to skip the question.
+
 Provided by `@lando/sql`.
 
 Arguments:
@@ -977,11 +1016,13 @@ Flags:
 | `--compression` | Compress a dump written to stdout (-). File exports use the .gz or .zst suffix instead. (one of `gzip`, `zstd`) |
 | `--compression-level` | Host compression level: gzip 0-9 or zstd 1-22, chosen by the .gz or .zst suffix, or by --compression with -. |
 | `--service` | Source database service. |
-| `--yes, -y` | Skip confirmation prompts. |
+| `--yes, -y` | Skip the confirmation prompt. |
 
 ## `lando db:import`
 
 Import a database dump into a service.
+
+Destructive. Asks when it finds something to delete or overwrite; pass --yes to skip the question.
 
 Provided by `@lando/sql`.
 
@@ -996,11 +1037,13 @@ Flags:
 | Flag | Description |
 | --- | --- |
 | `--service` | Target database service. |
-| `--yes, -y` | Skip confirmation prompts. |
+| `--yes, -y` | Skip the confirmation prompt. |
 
 ## `lando db:reset`
 
 Reset a database service to an empty state.
+
+Destructive. Asks when it finds something to delete or overwrite; pass --yes to skip the question.
 
 Provided by `@lando/sql`.
 
@@ -1009,11 +1052,13 @@ Flags:
 | Flag | Description |
 | --- | --- |
 | `--service` | Target database service. |
-| `--yes, -y` | Skip confirmation prompts. |
+| `--yes, -y` | Skip the confirmation prompt. |
 
 ## `lando db:restore`
 
 Restore a database service from a snapshot.
+
+Destructive. Asks when it finds something to delete or overwrite; pass --yes to skip the question.
 
 Provided by `@lando/sql`.
 
@@ -1029,7 +1074,7 @@ Flags:
 | --- | --- |
 | `--any-series` | Allow an unverified or different database series. Ownership and volume checks still apply. |
 | `--service` | Target database service. |
-| `--yes, -y` | Skip confirmation prompts. |
+| `--yes, -y` | Skip the confirmation prompt. |
 
 ## `lando db:seed`
 
@@ -1066,7 +1111,6 @@ Flags:
 | `--compression` | Store the snapshot as an archive with this compression. Archives use zstd by default. (one of `gzip`, `zstd`, `none`) |
 | `--label` | Optional snapshot label. |
 | `--service` | Source database service. |
-| `--yes, -y` | Skip confirmation prompts. |
 
 ## `lando db:snapshots`
 
@@ -1086,6 +1130,8 @@ Flags:
 
 Preview or apply database snapshot retention.
 
+Destructive. Asks when it finds something to delete or overwrite; pass --yes to skip the question.
+
 Provided by `@lando/sql`.
 
 Flags:
@@ -1098,7 +1144,7 @@ Flags:
 | `--preview` | Show deletions without removing snapshots. |
 | `--recovery` | Select recovery snapshots, including upgrade restore points, instead of manual snapshots. |
 | `--service` | Database service to prune. |
-| `--yes, -y` | Confirm snapshot deletion. |
+| `--yes, -y` | Skip the confirmation prompt. |
 
 ## `lando github-actions:list`
 
@@ -1292,6 +1338,8 @@ Aliases: `lando global:config:validate`
 
 Destroy the host-level global Lando app provider resources.
 
+Destructive. Asks before it runs; pass --yes to skip the question.
+
 Aliases: `lando global:destroy`
 
 Flags:
@@ -1306,6 +1354,8 @@ Flags:
 ## `lando meta:global:disable`
 
 Disable selected global contributions or a plugin's current and future contributions.
+
+Destructive. Never asks; pass --allow-disruption to approve what it would otherwise refuse or only report.
 
 Aliases: `lando global:disable`
 
@@ -1380,17 +1430,21 @@ Flags:
 
 Rebuild the host-level global Lando app.
 
+Destructive. Asks when it finds something to delete or overwrite; pass --yes to skip the question.
+
 Aliases: `lando global:rebuild`
 
 Flags:
 
 | Flag | Description |
 | --- | --- |
-| `--yes, -y` | Accepted so scripts can confirm every destructive command the same way. This command does not prompt. |
+| `--yes, -y` | Skip the confirmation prompt. |
 
 ## `lando meta:global:reconcile`
 
 Reconcile saved global policy and retry pending cleanup without starting services.
+
+Destructive. Never asks; pass --allow-disruption to approve what it would otherwise refuse or only report.
 
 Aliases: `lando global:reconcile`
 
@@ -1510,6 +1564,8 @@ Flags:
 
 Remove an installed Lando plugin.
 
+Destructive. Asks when it finds something to delete or overwrite; pass --yes to skip the question.
+
 Aliases: `lando plugin:remove`
 
 Arguments:
@@ -1523,7 +1579,7 @@ Flags:
 | Flag | Description |
 | --- | --- |
 | `--revoke-trust` | Also revoke any saved trust grant for this plugin. |
-| `--yes, -y` | Accepted so scripts can confirm every destructive command the same way. This command does not prompt. |
+| `--yes, -y` | Skip the confirmation prompt. |
 
 ## `lando meta:plugin:test`
 
@@ -1556,6 +1612,8 @@ Arguments:
 ## `lando meta:plugin:unlink`
 
 Remove a previously linked plugin (authoring command).
+
+Destructive. Runs without asking.
 
 
 Arguments:
@@ -1654,6 +1712,8 @@ Flags:
 
 Inspect orphaned native volume snapshots.
 
+Destructive. Asks when it finds something to delete or overwrite; pass --yes to skip the question.
+
 Aliases: `lando snapshots:gc`
 
 Flags:
@@ -1661,11 +1721,13 @@ Flags:
 | Flag | Description |
 | --- | --- |
 | `--prune` | Remove orphaned snapshot images after rechecking the snapshot index. |
-| `--yes, -y` | Accepted so scripts can confirm every destructive command the same way. This command does not prompt. |
+| `--yes, -y` | With --prune, skip the confirmation prompt. |
 
 ## `lando meta:sources:gc`
 
 Inspect unused entries in the remote source cache.
+
+Destructive. Runs without asking.
 
 Aliases: `lando sources:gc`
 
@@ -1749,6 +1811,8 @@ Flags:
 ## `lando meta:uninstall`
 
 Remove Lando-owned installed files after confirmation.
+
+Destructive. Never asks; pass --yes to approve what it would otherwise refuse or only report.
 
 Aliases: `lando uninstall`
 

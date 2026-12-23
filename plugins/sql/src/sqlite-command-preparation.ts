@@ -5,9 +5,16 @@ import { Effect } from "effect";
 
 import type { BoundDbCommandInput } from "./command-paths.ts";
 import type { SqlCommandDeps } from "./command-types.ts";
+import {
+  importQuestion,
+  overwriteQuestion,
+  resetQuestion,
+  restoreQuestion,
+} from "./confirmation-questions.ts";
 import { ensureDumpFile, prepareDumpFile } from "./dump-file.ts";
 import { ensureExportDestination } from "./export-destination.ts";
-import { confirmOrFail, confirmationFailure, publishTree } from "./progress.ts";
+import { publishTree } from "./progress.ts";
+import { pruneQuestion } from "./prune-question.ts";
 import { DEFAULT_SNAPSHOT_KEEP_LATEST } from "./snapshot-retention.ts";
 import { resolveSnapshotSource } from "./snapshot-source.ts";
 import { sqlitePruneSelection } from "./sqlite-retention.ts";
@@ -64,46 +71,10 @@ export const prepareSqliteCommand = Effect.fn("Sql.prepareSqliteCommand")(functi
     },
   ];
   if (exportOverwrites && exportDestination !== undefined)
-    yield* confirmOrFail(
-      input,
-      deps.confirm,
-      steps,
-      `Export will overwrite the existing file ${exportDestination}.`,
-    );
-  if (input.action === "import" && input.dump.stdio?._tag === "stdin" && !input.yes) {
-    return yield* Effect.fail(
-      confirmationFailure(
-        "non-interactive",
-        `Import from stdin into ${target.name} requires --yes.`,
-        steps,
-        "Pass --yes. Stdin carries the dump, so Lando cannot prompt for confirmation.",
-      ),
-    );
-  }
-  if (input.action === "import") {
-    yield* confirmOrFail(
-      input,
-      deps.confirm,
-      steps,
-      `Import will replace SQLite data at ${target.path} on ${target.name}.`,
-    );
-  }
-  if (input.action === "reset") {
-    yield* confirmOrFail(
-      input,
-      deps.confirm,
-      steps,
-      `Reset will empty ${target.path} on ${target.name}. Recovery covers only this SQLite database; service, configuration, and other databases are preserved. No migrations or seeds will run.`,
-    );
-  }
-  if (input.action === "restore") {
-    yield* confirmOrFail(
-      input,
-      deps.confirm,
-      steps,
-      `Restore will replace SQLite data at ${target.path} on ${target.name}.`,
-    );
-  }
+    yield* deps.confirm(overwriteQuestion(exportDestination));
+  if (input.action === "import") yield* deps.confirm(importQuestion(target, input.dump));
+  if (input.action === "reset") yield* deps.confirm(resetQuestion(target));
+  if (input.action === "restore") yield* deps.confirm(restoreQuestion(target, input.snapshotId));
 
   let restoreSource: SnapshotInfo | undefined;
   if (input.action === "restore") {
@@ -138,12 +109,15 @@ export const prepareSqliteCommand = Effect.fn("Sql.prepareSqliteCommand")(functi
     pruneFilter = filter;
     const recovery = input.recovery === true;
     pruneCandidates = sqlitePruneSelection(snapshots, keepLatest, recovery).candidates;
-    if (input.preview !== true) {
-      yield* confirmOrFail(
-        input,
-        deps.confirm,
-        steps,
-        `Retention will delete ${pruneCandidates.length} ${recovery ? "recovery" : "manual"} SQLite snapshot(s) for ${target.name} from ${input.sourceRoot ?? input.fromApp ?? owner.appRoot}, keeping ${keepLatest} per service and path.`,
+    if (input.preview !== true && pruneCandidates.length > 0) {
+      yield* deps.confirm(
+        pruneQuestion({
+          count: pruneCandidates.length,
+          kind: `${recovery ? "recovery" : "manual"} SQLite`,
+          scope: `${target.name} from ${input.sourceRoot ?? input.fromApp ?? owner.appRoot}`,
+          keepLatest,
+          keptPer: "service and path",
+        }),
       );
     }
   }

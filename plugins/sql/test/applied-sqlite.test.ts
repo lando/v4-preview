@@ -20,9 +20,7 @@ test.each(["changed.sqlite", undefined])(
         services: { database: { ...database, ...(path === undefined ? {} : { sqlite: { path } }) } },
       },
     };
-    const error = await Effect.runPromise(
-      executeDbCommand(deps, { action: "reset", yes: true }).pipe(Effect.flip),
-    );
+    const error = await Effect.runPromise(executeDbCommand(deps, { action: "reset" }).pipe(Effect.flip));
     expect(error).toBeInstanceOf(PlanReplanRequiredError);
     expect(error).toHaveProperty("remediation", "Run `lando start` to apply the SQLite target, then retry.");
   },

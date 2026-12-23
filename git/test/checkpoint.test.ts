@@ -104,6 +104,25 @@ test("captures ordinary and managed ignored files without using the project's Gi
   );
 });
 
+test("captures names that differ in case from project ignore rules", async () => {
+  await using box = await fixture();
+  const { root, gitdir } = box;
+  await fs.writeFile(join(root, ".gitignore"), "build/\n*.log\n");
+  await fs.mkdir(join(root, "Build"));
+  await fs.writeFile(join(root, "Build", "Release.php"), "release");
+  await fs.writeFile(join(root, "CHANGES.LOG"), "changelog");
+  await fs.writeFile(join(root, "trace.log"), "ignored");
+
+  const { checkpoint } = await captureCheckpointTree({ root, gitdir, managedPaths: [] });
+  const captured = await readCheckpointManifest({ root, gitdir, checkpoint });
+
+  expect(captured.filter(({ kind }) => kind === "file").map(({ path }) => path)).toEqual([
+    ".gitignore",
+    "Build/Release.php",
+    "CHANGES.LOG",
+  ]);
+});
+
 test("refuses in-project storage and unsafe managed paths before initializing Git", async () => {
   await using box = await fixture();
   const localStorage = join(box.root, "snapshot.git");
@@ -158,6 +177,15 @@ test("does not read ignore rules from a symbolic link outside the project", asyn
   await expect(
     captureCheckpointTree({ root: box.root, gitdir: box.gitdir, managedPaths: [] }),
   ).rejects.toThrow("Checkpoint path changed");
+});
+
+test("refuses a nested directory in place of a regular ignore file", async () => {
+  await using box = await fixture();
+  const { root, gitdir } = box;
+  await fs.mkdir(join(root, "nested", ".gitignore"), { recursive: true });
+  await fs.writeFile(join(root, "nested", "ordinary.txt"), "ordinary bytes");
+
+  await expect(captureCheckpointTree({ root, gitdir, managedPaths: [] })).rejects.toThrow("regular file");
 });
 
 test("refuses to write through redirected object storage", async () => {

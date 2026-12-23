@@ -3,7 +3,7 @@ import { AbsolutePath, AppId, type VolumeIdentity, type VolumeInfo } from "@land
 import { Effect, Exit } from "effect";
 
 import { executeDbCommand } from "../src/execute.ts";
-import { cleanupSqlTestDeps, makeSqlTestDeps } from "./support/fakes.ts";
+import { cleanupSqlTestDeps, makeSqlTestDeps, refuseConfirmation } from "./support/fakes.ts";
 
 afterEach(cleanupSqlTestDeps);
 
@@ -51,7 +51,7 @@ test("adopts an observed legacy mount under its physical lock before an explicit
     },
   };
 
-  const exit = await Effect.runPromiseExit(executeDbCommand(deps, { action: "snapshot", yes: false }));
+  const exit = await Effect.runPromiseExit(executeDbCommand(deps, { action: "snapshot" }));
 
   expect(Exit.isSuccess(exit)).toBe(true);
   expect(adoptCalls).toBe(1);
@@ -104,10 +104,12 @@ test("adopts a legacy mount for recovery backup only after destructive confirmat
       }),
   };
 
-  const refused = await Effect.runPromiseExit(executeDbCommand(deps, { action: "reset", yes: false }));
+  const refused = await Effect.runPromiseExit(
+    executeDbCommand({ ...deps, confirm: refuseConfirmation }, { action: "reset" }),
+  );
   expect(Exit.isFailure(refused)).toBe(true);
   expect(adoptCalls).toBe(0);
-  const confirmed = await Effect.runPromiseExit(executeDbCommand(deps, { action: "reset", yes: true }));
+  const confirmed = await Effect.runPromiseExit(executeDbCommand(deps, { action: "reset" }));
 
   expect(Exit.isSuccess(confirmed)).toBe(true);
   expect(adoptCalls).toBe(1);
@@ -139,7 +141,7 @@ test("refuses to adopt a legacy mount labeled for a foreign owner", async () => 
       }),
   };
 
-  const exit = await Effect.runPromiseExit(executeDbCommand(deps, { action: "snapshot", yes: false }));
+  const exit = await Effect.runPromiseExit(executeDbCommand(deps, { action: "snapshot" }));
 
   expect(Exit.isFailure(exit)).toBe(true);
   expect(locateCalls).toBe(0);
@@ -184,7 +186,7 @@ for (const conflict of ["witness", "native-name"] as const) {
         }),
     };
 
-    const exit = await Effect.runPromiseExit(executeDbCommand(deps, { action: "snapshot", yes: false }));
+    const exit = await Effect.runPromiseExit(executeDbCommand(deps, { action: "snapshot" }));
 
     expect(Exit.isFailure(exit)).toBe(true);
     expect(adoptCalls).toBe(0);

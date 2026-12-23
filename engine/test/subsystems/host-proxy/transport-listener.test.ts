@@ -86,3 +86,40 @@ for (const kind of ["private", "permissive", "symlink", "foreign"] as const) {
     },
   );
 }
+
+test.skipIf(process.platform === "win32")("listening never changes the process umask", async () => {
+  const root = await mkdtemp(join(tmpdir(), "lando-listener-umask-"));
+  const directory = join(root, "run");
+  const socketPath = join(directory, "container", "proxy.sock");
+  const server = createServer();
+  const before = process.umask();
+  const during: number[] = [];
+  const listen = server.listen.bind(server);
+  server.listen = ((...args: Parameters<typeof listen>) => {
+    during.push(process.umask());
+    return listen(...args);
+  }) as typeof server.listen;
+  try {
+    await mkdir(directory, { mode: 0o700 });
+    await Effect.runPromise(
+      listenHostProxyServer(
+        server,
+        {
+          stateDir: directory,
+          containerDir: join(directory, "container"),
+          socketPath,
+          shimPath: join(directory, "lando"),
+          platform: process.platform,
+          transport: "unix-socket",
+        },
+        {},
+      ),
+    );
+    expect(during).toEqual([before]);
+    expect(process.umask()).toBe(before);
+    expect((await lstat(socketPath)).mode & 0o777).toBe(0o666);
+  } finally {
+    await closeListeningServer(server);
+    await rm(root, { recursive: true, force: true });
+  }
+});

@@ -30,6 +30,7 @@ import { invocationColorMode } from "./color-selection";
 import { type CommandView, buildCommandCatalog, indexCommandView } from "./command-catalog";
 import { validateCommandCliFlags } from "./command-input";
 import { emitResultLine, runCompiledCommand } from "./compiled-runtime";
+import { destructiveHelpFields } from "./destructive-policy";
 import { renderAliasResolutionFailure } from "./dynamic-tooling";
 import { commandResultFormats, isEnvelopeResultFormat } from "./format-flags";
 import {
@@ -206,6 +207,7 @@ export const printCommandHelp = (
         advertisedFormats: [...commandResultFormats(entry.meta)],
         input: commandHelpInput(entry.meta),
         ...(entry.meta.examples === undefined ? {} : { examples: entry.meta.examples }),
+        ...destructiveHelpFields(entry.meta.destructive),
         landoFlags: landoFlagsForPolicy(specOwnerPolicy(entry.meta, formatFlagDefsForCommand(entry.meta))),
         resolution,
       },
@@ -247,7 +249,10 @@ export const printToolingHelp = async (
   let policy: ReturnType<typeof toolingPolicy>;
   switch (availability._tag) {
     case "Ready":
-      policy = toolingPolicy(availability.input, availability.wrapper === true ? { wrapper: true } : {});
+      policy = toolingPolicy(availability.input, {
+        ...(availability.wrapper === true ? { wrapper: true as const } : {}),
+        ...(availability.destructive === true ? { destructive: true as const } : {}),
+      });
       break;
     case "Disabled":
       policy = toolingPolicy(undefined, { disabled: true });
@@ -268,6 +273,9 @@ export const printToolingHelp = async (
         summary: entry.summary,
         source: "tooling",
         ...toolingHelpFields(availability),
+        ...destructiveHelpFields(
+          availability._tag === "Ready" && availability.destructive === true ? "always" : undefined,
+        ),
         landoFlags: landoFlagsForPolicy(policy),
         resolution,
       },
@@ -333,6 +341,7 @@ export const tryPluginCommandHelp = async (
         provenance: row.source,
         implementation: "validated",
         input: commandHelpInput(spec, definitions),
+        ...destructiveHelpFields(spec.destructive),
         landoFlags: landoFlagsForPolicy(specOwnerPolicy(spec, definitions)),
         resolution: reached,
       },

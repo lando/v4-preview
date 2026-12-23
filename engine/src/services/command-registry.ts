@@ -61,6 +61,7 @@ const toRegisteredCommands = (entries: ReadonlyArray<CommandIndexEntry>): Readon
           _tag: "Ready",
           input: entry.input,
           ...(entry.runs === undefined ? {} : { runs: entry.runs }),
+          ...(entry.destructive === undefined ? {} : { destructive: entry.destructive }),
         };
       case "Disabled":
         return { ...identity, _tag: "Disabled", source: entry.source };

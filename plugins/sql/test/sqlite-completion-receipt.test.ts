@@ -17,7 +17,9 @@ const database = (corrupt: boolean): string => {
   const path = join(root, "site.sqlite");
   const setup = new Database(path);
   setup.run("CREATE TABLE items(name TEXT)");
-  for (let index = 0; index < 200; index += 1) setup.run("INSERT INTO items VALUES (?)", [`row-${index}`]);
+  setup.transaction(() => {
+    for (let index = 0; index < 200; index += 1) setup.run("INSERT INTO items VALUES (?)", [`row-${index}`]);
+  })();
   const rootPage = setup
     .query<{ rootpage: number }, []>("SELECT rootpage FROM sqlite_schema WHERE name='items'")
     .get()?.rootpage;

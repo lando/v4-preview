@@ -16,6 +16,7 @@ import { join } from "node:path";
 import { privateRuntimeDirName } from "@lando/container-runtime/podman/managed-invocation";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect } from "effect";
+import { removeFixtureRoot } from "../../../scripts/test-fixture-cleanup.ts";
 import {
   LANDO_SHELLENV_BEGIN,
   LANDO_SHELLENV_END,
@@ -358,8 +359,9 @@ describe("uninstall runtime overlay removal", () => {
         } catch {
           // Already reaped by SIGTERM.
         }
+        await child.exited;
       }
-      rmSync(roots.root, { recursive: true, force: true });
+      await removeFixtureRoot(roots.root);
     }
   });
 

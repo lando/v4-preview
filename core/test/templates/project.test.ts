@@ -7,6 +7,7 @@ import { landofileRuntimeInputs } from "@lando/engine/composition";
 import { supportsProcFd } from "@lando/engine/host/proc-fd";
 import { canonicalMissingAppRoot } from "@lando/engine/operations/app-mutation-lock";
 import { composeLandofileRootLayers } from "@lando/landofile/root-compile";
+import { RedactionService } from "@lando/redaction/service";
 import { validateTemplateChecks } from "@lando/scaffold/template";
 import { InteractionService } from "@lando/sdk/services";
 import { makeTestStateStore } from "@lando/state-store/testing";
@@ -16,6 +17,7 @@ import { planFiles } from "../../src/cli/templates/plan.ts";
 import { type ProjectReadStrategy, templateProjectContext } from "../../src/cli/templates/project.ts";
 import { resolveTemplatePrompts } from "../../src/cli/templates/questions.ts";
 import { makeInteractionService } from "../../src/interaction/service.ts";
+import { makeTestSecretStore } from "../../src/testing/secret-store.ts";
 
 const projectReadsSupported = supportsProcFd({
   platform: process.platform,
@@ -74,6 +76,7 @@ async function fixture() {
             explicit: {},
             mode: "non-interactive",
             yes: true,
+            preview: false,
           },
         );
         const result = yield* planFiles(application, children, { projectRoot: destination });
@@ -83,7 +86,11 @@ async function fixture() {
           destination: application.scopes.destination.path,
           landofile: compareLandofile ? application.scopes.project.landofile : undefined,
         };
-      }).pipe(Effect.scoped, Effect.provideService(InteractionService, makeInteractionService())),
+      }).pipe(
+        Effect.scoped,
+        Effect.provideService(InteractionService, makeInteractionService()),
+        Effect.provide([makeTestSecretStore().layer, RedactionService.layer]),
+      ),
     );
   const expectUntouched = async (entries: readonly string[]) => {
     expect((await readdir(project)).sort()).toEqual([...entries, "inputs"].sort());

@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { existsSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
-import { mkdir, readFile, readdir, rm, symlink, unlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readFile, readdir, rm, stat, symlink, unlink, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { containerHostConfigFragment } from "@lando/container-runtime/plan";
 import * as DataMoverLive from "@lando/data-mover/service";
@@ -536,12 +536,22 @@ test.each([false, true])(
         const invocationRoot = join(f.root, "invocation");
         await mkdir(invocationRoot);
         await writeFile(join(invocationRoot, "keep.txt"), "wrong workspace");
+        await chmod(f.sourceRoot, 0o750);
+        const modes: number[] = [];
+        const recordMode = (path: string) =>
+          Effect.promise(async () => modes.push((await stat(path)).mode & 0o777));
         const runtime = configMover(f);
         const result = await Effect.runPromise(
           Effect.gen(function* () {
             const mover = Context.get(yield* Layer.build(runtime), DataMover);
             const { acquireConfig, service } = yield* scratchRuntime.pipe(
-              Effect.provideService(DataMover, mover),
+              Effect.provideService(DataMover, {
+                ...mover,
+                transfer: (spec) =>
+                  (spec.to._tag === "hostPath" ? recordMode(spec.to.path) : Effect.void).pipe(
+                    Effect.andThen(mover.transfer(spec)),
+                  ),
+              }),
             );
             const wire = {
               ...configWire,
@@ -566,6 +576,8 @@ test.each([false, true])(
             expect(JSON.stringify(summary)).not.toContain("supplied");
             expect(target.landofile.document.name).toBe("supplied");
             expect(target.root).not.toBe(f.sourceRoot);
+            yield* recordMode(target.root);
+            if (process.platform !== "win32") expect(modes).toEqual([0o700, 0o750]);
             expect(provenanceOf(target.landofile)?.appRoot).toBe(target.root);
             const bytes = yield* Effect.promise(() => readFile(join(target.root, "keep.txt"), "utf8"));
             expect(bytes).toBe("source survives");

@@ -34,6 +34,8 @@ type ScratchTarget = {
   readonly id: string;
   readonly appRoot: AbsolutePath;
   readonly providerId: ProviderId;
+  /** When it was registered; absent for a container whose registry entry is gone. */
+  readonly created?: string;
 };
 type JournalRecord = Effect.Success<ReturnType<typeof readAcceleratedStartInventory>>["records"][number];
 
@@ -167,12 +169,14 @@ const readScratchTargets = Effect.fnUntraced(function* (scratchObserved: Readonl
   const failures: InventoryFailure[] = [];
   if (Result.isSuccess(scratchList)) {
     for (const summary of scratchList.success) {
-      if (!scratchTargets.has(summary.id))
-        scratchTargets.set(summary.id, {
+      scratchTargets.set(summary.id, {
+        ...(scratchTargets.get(summary.id) ?? {
           id: summary.id,
           appRoot: summary.app.root,
           providerId: ProviderId.make("lando"),
-        });
+        }),
+        created: summary.created,
+      });
     }
   } else {
     failures.push({

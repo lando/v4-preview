@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { resolve } from "node:path";
 import { DataTransferError, errnoCode } from "@lando/sdk/errors";
 import { DataTransferProgressEvent, PostDataTransferEvent } from "@lando/sdk/events";
+import { AbsolutePath } from "@lando/sdk/schema";
 import { Effect, Result, Schema } from "effect";
 import { type HostTreeCopyEntry, HostTreeCopyGuard } from "../src/host-tree-copy-guard.ts";
 import { hostTransfer, moveLocal, runLocal } from "./local-provider-free-fixture.ts";
@@ -25,6 +26,35 @@ test("copies local bytes with no RuntimeProvider binding or provider selection",
     await runLocal(dir, moveLocal(hostTransfer(source, target)));
     expect(await fs.readFile(target, "utf8")).toBe("local-bytes");
   }));
+
+test.skipIf(process.platform === "win32").each(["file", "archive"] as const)(
+  "a %s export keeps the access of the file it replaces and starts a new one at 0644",
+  (kind) =>
+    withLocalDir(async (dir, source, target) => {
+      const transfer =
+        kind === "file"
+          ? hostTransfer(source, target)
+          : {
+              ...hostTransfer(source, target),
+              to: { _tag: "hostArchive" as const, path: AbsolutePath.make(target), format: "tar" as const },
+            };
+      const mode = async (path: string) => (await fs.stat(path)).mode & 0o777;
+      await fs.writeFile(source, "first");
+      const umask = process.umask(0o002);
+      try {
+        await runLocal(dir, moveLocal(transfer));
+        expect(await mode(target)).toBe(0o644);
+        const first = await fs.readFile(target);
+        await fs.chmod(target, 0o600);
+        await fs.writeFile(source, "second");
+        await runLocal(dir, moveLocal(transfer));
+        expect(await fs.readFile(target)).not.toEqual(first);
+        expect(await mode(target)).toBe(0o600);
+      } finally {
+        process.umask(umask);
+      }
+    }),
+);
 
 test("filters the tree before descending, classifies links, and reports only retained file bytes", () =>
   withLocalDir(async (dir, source, target) => {

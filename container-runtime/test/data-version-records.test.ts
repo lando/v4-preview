@@ -229,6 +229,20 @@ describe("offlineVersionRecordCommand (real host sh)", () => {
     ).toMatchObject({ kind: "unavailable" });
   });
 
+  test("does not trust mysql.ibd alone when mysql_upgrade_history is too large to read", async () => {
+    const root = await makeTempDir();
+    await writeFile(join(root, "mysql.ibd"), MYSQL_HEADER_BYTES["8.0"]);
+    await writeFile(join(root, "mysql_upgrade_history"), `${" ".repeat(4096)}{"version":"8.4.13"}`);
+    const contract = mysqlContractAt(root);
+    const records = contract.series?.records ?? [];
+
+    for (const read of [
+      decodeOfflineVersionRecords(runShell(offlineVersionRecordCommand(records, root)), records, contract),
+      decodeVersionRecords(runShell(versionRecordCommand(records)), records, contract),
+    ])
+      expect(read).toEqual({ kind: "unavailable", reason: "its version record could not be read" });
+  });
+
   test.each([
     ["valid 8.0 header", MYSQL_HEADER_BYTES["8.0"]],
     ["zero page type", new Uint8Array(38)],

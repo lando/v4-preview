@@ -86,7 +86,7 @@ export const writeDownloadedBinary = (
 ): Effect.Effect<void, UpdatePermissionError> =>
   Effect.tryPromise({
     try: async () => {
-      await writeFile(path, bytes);
+      await writeFile(path, bytes, { mode: 0o755 });
       await chmod(path, 0o755);
     },
     catch: (cause) =>
