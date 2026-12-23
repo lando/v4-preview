@@ -202,6 +202,8 @@ export const makeScratchReaper = Effect.gen(function* () {
                 : entry?.layout === "managed"
                   ? [managedOwner]
                   : [routeOwnerFromScratch(input.id), managedOwner];
+          // Before owned cleanup, which drops the ownership record: after a failed withdrawal, that can
+          // be all a retry finds this scratch by.
           for (const routeOwner of routeOwners)
             yield* withdrawOwnerRoutes(routeOwner).pipe(
               Effect.provideService(EventService, events),
