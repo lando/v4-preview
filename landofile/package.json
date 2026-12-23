@@ -41,6 +41,8 @@
     "./operation-scope": "./src/operation-scope.ts",
     "./env-file": "./src/env-file.ts",
     "./environment-dependencies": "./src/environment-dependencies.ts",
+    "./event-commands": "./src/event-commands.ts",
+    "./host-code": "./src/host-code.ts",
     "./include-guard": "./src/include-guard.ts",
     "./includes": "./src/includes.ts",
     "./include-lockfile": "./src/include-lockfile.ts",
