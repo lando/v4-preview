@@ -289,6 +289,10 @@ export const createDependencyEnvironments = (input: {
   return { prepare, finish, stores, consumers };
 };
 
+export const isGeneratedJob = (service: ServicePlan | undefined) =>
+  Schema.is(DependencyEnvironmentJob)(service?.extensions[DEPENDENCY_ENVIRONMENT_EXTENSION_KEY]) ||
+  Schema.is(BuildPrepareJob)(service?.extensions[BUILD_PREPARE_JOB_EXTENSION_KEY]);
+
 /**
  * The selected services plus the generated jobs (environment and prepare) they wait on. A
  * selected prepare job brings its service: the job runs only for that service.
@@ -304,12 +308,7 @@ export const withGeneratedJobs = (
   }
   for (const service of [...names]) {
     for (const { service: dependency } of services[service]?.dependsOn ?? []) {
-      const extensions = services[dependency]?.extensions;
-      if (
-        Schema.is(DependencyEnvironmentJob)(extensions?.[DEPENDENCY_ENVIRONMENT_EXTENSION_KEY]) ||
-        Schema.is(BuildPrepareJob)(extensions?.[BUILD_PREPARE_JOB_EXTENSION_KEY])
-      )
-        names.add(dependency);
+      if (isGeneratedJob(services[dependency])) names.add(dependency);
     }
   }
   return [...names];

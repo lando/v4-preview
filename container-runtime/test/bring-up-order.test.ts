@@ -1448,34 +1448,100 @@ const lifecycleRequests = (requests: ReadonlyArray<string>, container: string, i
 const selectedWeb = "lando-bring-up-order-app--web";
 const unselectedDb = "lando-bring-up-order-app--db";
 
-test("a selected consumer waits for a running unselected dependency's health without touching it", async () => {
-  // Given: only web is applied; db is running outside the selection and healthy.
-  const { full, selected } = unselectedDependencyCase("service_healthy", true);
-  const fake = makePodmanApi(0, [unselectedDb], [], [unselectedDb]);
-  const dbId = fake.ids.get(unselectedDb);
+test.each([false, true])(
+  "a selected consumer probes a dependency without touching it (earlier apply: %p)",
+  async (earlier) => {
+    // Given: only web is applied; db is running outside the selection and healthy.
+    const { full, selected } = unselectedDependencyCase("service_healthy", true);
+    const fake = makePodmanApi(0, [unselectedDb], [], [unselectedDb]);
+    const dbId = fake.ids.get(unselectedDb);
+    const continued: string[] = [];
 
-  // When
-  await Effect.runPromise(
-    bringUp(selected, {
-      api: fake.api,
-      ctx,
-      ...supervisedExecFixtureOptions(fake.api),
-      completionPlan: full,
-    }),
-  );
+    // When
+    await Effect.runPromise(
+      bringUp(selected, {
+        api: fake.api,
+        ctx,
+        ...supervisedExecFixtureOptions(fake.api),
+        completionPlan: full,
+        ...(earlier ? { activationServices: [dbName, dependentNames.web] } : {}),
+        continueHealthyDependency: ({ containerId }) =>
+          Effect.sync(() => {
+            continued.push(containerId);
+            return undefined;
+          }),
+      }),
+    );
 
-  // Then: db was probed before web started, and db itself was never started, stopped, or replaced.
-  const dbExec = fake.requests.indexOf(`POST /containers/${unselectedDb}/exec`);
-  const webStart = fake.requests.findIndex(
-    (request) =>
-      request.startsWith("POST /containers/") && request.endsWith("/start") && request.includes("web"),
-  );
-  expect(fake.execCommands).toEqual([["pg_isready"]]);
-  expect(dbExec).toBeGreaterThanOrEqual(0);
-  expect(webStart).toBeGreaterThan(dbExec);
-  expect(lifecycleRequests(fake.requests, unselectedDb, dbId)).toEqual([]);
-  expect(fake.ids.get(unselectedDb)).toBe(dbId);
-});
+    // Then: db was probed before web started, and db itself was never started, stopped, or replaced.
+    const dbExec = fake.requests.indexOf(`POST /containers/${unselectedDb}/exec`);
+    const webStart = fake.requests.findIndex(
+      (request) =>
+        request.startsWith("POST /containers/") && request.endsWith("/start") && request.includes("web"),
+    );
+    expect(fake.execCommands).toEqual([["pg_isready"]]);
+    expect(continued).toEqual(earlier ? [`id-${unselectedDb}-original`] : []);
+    expect(dbExec).toBeGreaterThanOrEqual(0);
+    expect(webStart).toBeGreaterThan(dbExec);
+    expect(lifecycleRequests(fake.requests, unselectedDb, dbId)).toEqual([]);
+    expect(fake.ids.get(unselectedDb)).toBe(dbId);
+  },
+);
+
+test.each(["exited", "missing", "restarting"])(
+  "an earlier healthy dependency is %s before admission",
+  async (state) => {
+    const { full, selected } = unselectedDependencyCase("service_healthy", true);
+    const fake = makePodmanApi(0, state === "missing" ? [] : [unselectedDb]);
+    const request = fake.api.request;
+    if (!request) throw new TypeError("Expected request transport");
+    const api = {
+      ...fake.api,
+      request: (input: EngineHttpRequest) =>
+        request(input).pipe(
+          Effect.map((response) => {
+            if (response.status !== 200 || input.path !== `/containers/${unselectedDb}/json`) return response;
+            if (state === "restarting") fake.running.add(unselectedDb);
+            return {
+              ...response,
+              body: JSON.stringify({
+                ...JSON.parse(response.body),
+                HostConfig: { RestartPolicy: { Name: "no" } },
+                State: { Running: false, Status: state, Restarting: state === "restarting", ExitCode: 7 },
+              }),
+            };
+          }),
+        ),
+    };
+    const result = await Effect.runPromise(
+      Effect.result(
+        bringUp(selected, {
+          api,
+          ctx,
+          ...supervisedExecFixtureOptions(api),
+          completionPlan: full,
+          activationServices: [dbName, dependentNames.web],
+        }),
+      ),
+    );
+    expect(lifecycleRequests(fake.requests, unselectedDb, fake.ids.get(unselectedDb))).toEqual([]);
+    if (state === "restarting") {
+      expect(result._tag).toBe("Success");
+      expect(fake.execCommands).toEqual([["pg_isready"]]);
+      return;
+    }
+    if (Result.isSuccess(result)) throw new TypeError("Expected failed gate");
+    expect(result.failure).toMatchObject({
+      _tag: "ServiceStartError",
+      service: "web",
+      details:
+        state === "missing"
+          ? { dependencyUnavailable: { service: "db", reason: "missing" } }
+          : { dependencyExit: { service: "db", status: "exited", exitCode: 7 } },
+    });
+    expect(result.failure.remediation).toContain("lando logs -s db");
+  },
+);
 
 test("a selected consumer is blocked by an unhealthy running unselected dependency", async () => {
   // Given

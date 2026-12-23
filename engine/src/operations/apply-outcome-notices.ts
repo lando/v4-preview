@@ -55,17 +55,16 @@ const createdNotice = (services: ReadonlyArray<string>): string =>
 export const publishApplyOutcomeNotices = Effect.fnUntraced(function* (
   events: Pick<EventService["Service"], "publish">,
   services: Readonly<Record<string, ServiceContainerChange>> | undefined,
-  options: { readonly created: boolean },
+  createdAcrossWaves: Readonly<Record<string, ServiceContainerChange>> | undefined,
 ) {
-  if (services === undefined) return;
-  for (const [name, change] of Object.entries(services)) {
+  for (const [name, change] of Object.entries(services ?? {})) {
     if (change.action !== "replaced") continue;
     yield* events.publish(
       MessageInfoEvent.make({ body: replacedNotice(name, change), timestamp: DateTime.nowUnsafe() }),
     );
   }
-  if (!options.created) return;
-  const created = Object.entries(services)
+  if (createdAcrossWaves === undefined) return;
+  const created = Object.entries(createdAcrossWaves)
     .filter(([, change]) => change.action === "created")
     .map(([name]) => name);
   if (created.length === 0) return;

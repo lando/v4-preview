@@ -365,6 +365,7 @@ export interface BringUpOptions {
   readonly daemonUrl?: string;
   readonly probeBind?: ServicePublishProbe;
   readonly completionPlan?: AppPlanBase;
+  readonly activationServices?: ApplyOptions["activationServices"];
   readonly userDataRoot?: string | undefined;
 }
 
@@ -2109,7 +2110,20 @@ export const bringUp = Effect.fn("RuntimeProvider.bringUp")(function* (
     options.completionPlan === undefined
       ? plan
       : { ...plan, services: { ...options.completionPlan.services, ...plan.services } };
+  const { activationServices } = options;
   const result = yield* runServiceStartSchedule(scheduledPlan, {
+    ...(activationServices === undefined
+      ? {}
+      : {
+          activationPlan: {
+            ...gatePlan,
+            services: Object.fromEntries(
+              Object.entries(gatePlan.services).filter(([name]) =>
+                activationServices.includes(ServiceName.make(name)),
+              ),
+            ),
+          },
+        }),
     redactor: deps.redactor,
     redactProbeError: (error) =>
       deps.redactor.redactString(
@@ -2189,7 +2203,9 @@ export const bringUp = Effect.fn("RuntimeProvider.bringUp")(function* (
       if (service === undefined) return { _tag: "Unplanned" };
       const container = containerName(plan, service);
       const inspected = yield* inspectContainer(deps, container);
-      if (!inspected.running) return { _tag: "Stopped" };
+      // A service this activation started keeps its exit evidence.
+      if (!inspected.exists || (!inspected.running && activationServices?.includes(name) !== true))
+        return { _tag: "Stopped" };
       const nativeId = yield* verifiedNativeId(
         JSON.stringify(inspected.body),
         containerOwnershipLabels(plan, service.name),
@@ -2198,11 +2214,12 @@ export const bringUp = Effect.fn("RuntimeProvider.bringUp")(function* (
       );
       // The exit watch and host probe follow this incarnation, as they do a started one.
       startedIds.set(service.name, nativeId);
-      startedIncarnations.set(
-        service.name,
-        observationIncarnation(nativeId, startObservation(inspected.body)),
-      );
-      return inspected.labels?.[PARKED_LABEL] === "true" ? { _tag: "Parked" } : { _tag: "Running", service };
+      if (inspected.labels?.[PARKED_LABEL] === "true") return { _tag: "Parked" };
+      const observed = startObservation(inspected.body);
+      const exit = terminalDependency(observed, nativeId);
+      if (exit !== undefined) return { _tag: "Exited", service, exit };
+      startedIncarnations.set(service.name, observationIncarnation(nativeId, observed));
+      return { _tag: "Running", service };
     }),
     checkHostProbeGreen: Effect.fnUntraced(function* (service): Effect.fn.Return<
       HostProbeObservation,
@@ -2379,12 +2396,14 @@ export const bringUp = Effect.fn("RuntimeProvider.bringUp")(function* (
         ...(options.signal === undefined ? {} : { signal: options.signal }),
       }).pipe(
         Effect.onInterrupt(() =>
-          stopCompletionJob(deps, {
-            appId: plan.id,
-            providerId: plan.provider,
-            service: service.name,
-            containerId: nativeId,
-          }).pipe(Effect.catchCause((cause) => Effect.failCause(annotateFailureRole(cause, "cleanup")))),
+          plan.services[service.name] === undefined
+            ? Effect.void
+            : stopCompletionJob(deps, {
+                appId: plan.id,
+                providerId: plan.provider,
+                service: service.name,
+                containerId: nativeId,
+              }).pipe(Effect.catchCause((cause) => Effect.failCause(annotateFailureRole(cause, "cleanup")))),
         ),
       );
       if (waited._tag === "Missing") return { dependencyUnavailable: { reason: "missing" } };

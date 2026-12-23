@@ -88,6 +88,7 @@ If you are looking for a public surface or policy:
 | Plugin manifest contribution registration | 04 | §4.4 |
 | Mandatory abstraction guarantees | 04 | §4.5 |
 | `RuntimeProvider` service and capability schema | 05 | §5.3 + §5.4 |
+| Multi-apply activation scope: `ApplyOptions.activationServices`, earlier-wave dependency gates and requiredness across waves | 05 + 06 | §5.3 + §6.7 |
 | Exec completion when the container run ends mid-command (`ExecExit`, `ExecContainerEnded`) and the `LANDO_EXEC_CONTAINER_ENDED` warning | 05 + 08 | §5.3 + §8.11.1 |
 | Stable creation-time helper mount, single supervised exec with framed stdin for TTY and non-TTY commands (helper-owned pty for TTY), keyboard attachment and quiet SIGINT presentation, cancellation/disconnect join budget, normal background descendants, missing-mount refusal, `CommandSpec.raw`, and managed Windows limitation | 05 + 08 + 20 | §5.3 + §5.8.1 + §8.4.1 + §22.5 |
 | Early volume creation receipts, seed eligibility after failed apply, and fresh-volume root initialization (`VolumeRootInitialization`, `VolumeRootInitializationPhase`) | 05 + 11 + 12 | §5.3 + §5.5.2 + §10.7 + §12.7.2 |
@@ -107,7 +108,7 @@ If you are looking for a public surface or policy:
 | Scheduled jobs: per-service `schedule`, schedule text and cadence, clock changes, per-job overlap, the helper scheduler (`schedule-serve`) and manual-run client (`schedule-run`) contracts, the state directory and run record with output tails, timezone and built-in zone data, identity, sidecar grouping and naming, and the `schedule:list` (bound copy-out, host-side tail redaction) / `schedule:run` commands | 01 + 05 + 06 + 08 + 11 + 15 | §1.4 + §5.3 + §6.2.2 + §8.2.8 + §10.14 + §17.3 |
 | Project user, main process user, and user-command execution identity | 05 + 06 + 08 | §5.3.2 + §5.5 + §6.2.3 + §6.10 + §8.12 |
 | App primary service: top-level `primary` over sole-service and `web` defaults, `unknown-primary-service` validation, and desired or observed `ServiceInfo.primary` projection | 06 | §6.2.5 |
-| Authored derived services: `from`, process replacement, command supervision, stop-setting inheritance and overrides, shared builds and mounted dependencies, and independent service selection | 06 | §6.2.1 + §6.2.7 |
+| Authored derived services: `from`, process replacement, command supervision, stop-setting inheritance and overrides, shared builds and mounted dependencies, independent selection, app-build waves (`ApplyOptions.activationServices`) and accelerated recovery | 06 + 11 | §6.2.1 + §6.2.7 + §6.7 + §10.6.3 |
 | Artifact build contract and authored versus decoded inline Dockerfile spelling | 06 | §6.3 |
 | App mounts and mount realization | 06 | §6.4 |
 | File-sync eligibility, shared policy, and provider prepared-volume support | 04 + 05 | §4.3 + §4.4 + §5.4 |
