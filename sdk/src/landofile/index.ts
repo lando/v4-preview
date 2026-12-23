@@ -73,6 +73,7 @@ export {
   override,
   reset,
 } from "./merge-directives.ts";
+export { normalizeEnvironmentSites } from "./normalize-environment-sites.ts";
 export {
   type RouteFilterIdentity,
   isPlainRecord,

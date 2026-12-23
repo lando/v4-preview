@@ -21,6 +21,7 @@ export { validateLandofileReplacement } from "./replacement.ts";
 export {
   acquireLandofileRootLayers,
   composeLandofileRootLayers,
+  inspectReplacementRecipe,
   inspectReplacementSources,
   prepareLandofileRootLayers,
 } from "./root-compile.ts";

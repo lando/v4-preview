@@ -5,7 +5,7 @@ version: 1.0.0
 extends: ../parent
 config:
 variants:
-  - when: options.wroker
+  - when: '{{ recipe.wroker }}'
     config:
       services:
         extra:

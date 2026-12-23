@@ -1,18 +1,18 @@
 name: conditional-includes
 recipe:
-  id: lamp
+  id: drupal
   version: "0.1.0"
   producer:
     sourceKind: bundled
-    packageName: "@lando/recipe-lamp"
-    recipeId: lamp
+    packageName: "@lando/recipe-drupal"
+    recipeId: drupal
     manifestVersion: "0.1.0"
     contentDigest: sha256:0000000000000000000000000000000000000000000000000000000000000000
   options:
-    cache: none
+    testing: false
 includes:
   - source: ./cache.yml
-    when: "{{ recipe.cache == 'redis' }}"
+    when: "{{ recipe.testing }}"
 services:
   web:
     type: compose

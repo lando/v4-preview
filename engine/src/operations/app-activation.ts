@@ -29,6 +29,7 @@ import { validateDesiredFileSyncEngine } from "./file-sync-acquire.ts";
 import { preflightSelectedStartFileSync } from "./file-sync-plan.ts";
 import { requireSelectableRouter } from "./global-consumer-admission.ts";
 import { parkedServiceNames, selectParkedStartPlan } from "./parked-start.ts";
+import { publishRecipeOptionWarnings } from "./recipe-options.ts";
 import { preflightSelectedRelaunch } from "./selected-relaunch.ts";
 import { selectRebuildPlan, selectRestartPlan } from "./service-selection.ts";
 import type { StartManagedScope } from "./start-file-sync.ts";
@@ -161,6 +162,8 @@ function activate<A, E, R, TE, TR>(
           { capabilities: "live", purpose: "create" },
         );
         const plan = target.plan;
+        if (target.app.kind === "user" && target.landofile)
+          yield* publishRecipeOptionWarnings(target.landofile);
         let scoped = false;
         let selectedPlan = plan;
         let resetSelection: StorageResetSelection | undefined;

@@ -69,13 +69,17 @@ export const setCandidates = (
   document: ReturnType<typeof readEditDocument>,
   input: EditLocation & {
     readonly raw: string;
+    readonly checkedValue?: unknown;
     readonly type?: ValueType | undefined;
     readonly schema?: ConfigSchemaName | undefined;
   },
   selected: Resolved,
 ): Result.Result<readonly (WriteIntent & { readonly value: unknown })[], LandofileWriteValidationError> => {
   const inferred = input.type === undefined ? recipeOptionKind(input) : undefined;
-  const value = parseConfigValue(input.raw, input.type ?? inferred ?? "string", input.file);
+  const value =
+    input.checkedValue === undefined
+      ? parseConfigValue(input.raw, input.type ?? inferred ?? "string", input.file)
+      : Result.succeed(input.checkedValue);
   if (Result.isFailure(value) && inferred !== undefined) {
     const message = `${input.key} is a ${inferred}.`;
     const remediation = inferred === "boolean" ? "Enter true or false." : "Enter a finite number, such as 2.";
@@ -91,7 +95,7 @@ export const setCandidates = (
   }
   if (Result.isFailure(value)) return Result.fail(value.failure);
   const values = [value.success];
-  if (input.type === undefined && inferred === undefined) {
+  if (input.checkedValue === undefined && input.type === undefined && inferred === undefined) {
     const parsed = parseTypedValue(input.raw, "yaml");
     if (Result.isSuccess(parsed) && typeof parsed.success !== "string") values.push(parsed.success);
   }

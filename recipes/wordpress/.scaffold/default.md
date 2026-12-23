@@ -18,9 +18,11 @@ lando wp --info
 lando info
 ```
 
-`--yes` uses PHP 8.4 and no Redis cache. Pass `--answer` to change those. PHP 8.6 is a valid `--answer=php=8.6`. The 512M memory limit and 100 MB upload limit come from Lando's stock PHP baseline (`10-lando-baseline.ini`). Change them under `ini:` on `appserver`, for example `lando app:config:set services.appserver.ini.upload_max_filesize 256M`, then run `lando restart`.
+`--yes` uses PHP 8.4 and no Redis cache. Pass `--answer` to change those. After init, change an answer under `recipe.options` in `.lando.yml` and run `lando restart`. See [Change recipe options after init](https://lando.github.io/v4-preview/guides/recipes/recipe-options/). PHP 8.6 is a valid `--answer=php=8.6`. The 512M memory limit and 100 MB upload limit come from Lando's stock PHP baseline (`10-lando-baseline.ini`). Change them under `ini:` on `appserver`, for example `lando app:config:set services.appserver.ini.upload_max_filesize 256M`, then run `lando restart`.
 
-Pass `--answer=cron=true` at init to run due WP-Cron events every five minutes as `www-data`. Scheduled cron is off by default. With it on, `lando wp-config` also sets `DISABLE_WP_CRON`, so page loads stop spawning WP-Cron. After installation, `lando schedule:run wp-cron` runs the due events immediately.
+Page loads trigger WP-Cron by default. To run due events every five minutes as `www-data` instead, set `recipe.options.cron` to `true` in `.lando.yml` and run `lando restart`. You can also pass `--answer=cron=true` at init. With the schedule enabled, `lando schedule:run wp-cron` runs due events immediately.
+
+`lando wp-config` makes `wp-config.php` read `DISABLE_WP_CRON` from the environment. Switch `cron` back to `false` and restart to let page loads trigger WP-Cron again. You don't need to recreate `wp-config.php`.
 
 `lando start` prints the app URL. `lando info` repeats it.
 

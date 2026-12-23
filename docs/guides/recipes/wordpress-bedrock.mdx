@@ -84,7 +84,7 @@ Page loads start WP-Cron by default. To run due events every five minutes instea
 lando init . --recipe bedrock --name=bedrock-demo --yes --answer=cron=true
 ```
 
-The recipe adds a `wp-cron` job to `appserver` and sets `DISABLE_WP_CRON=true` in the `.env` block. `lando schedule:run wp-cron` runs the due events right away. See [Run scheduled jobs](../services/schedule.mdx).
+In an existing app, set `recipe.options.cron` to `true` in `.lando.yml` and run `lando restart`; set it to `false` to go back to page-load cron. With the option on, `appserver` gets a `wp-cron` job and `DISABLE_WP_CRON=true` in the `.env` block, so you don't edit `.env` yourself. Redis works the same way through `recipe.options.redis`; see [Change recipe options after init](./recipe-options.mdx). `lando schedule:run wp-cron` runs the due events right away. See [Run scheduled jobs](../services/schedule.mdx).
 
 ## Add a plugin
 
@@ -126,6 +126,14 @@ lando destroy -y
     </Step>
     <Step name="reject-old-php">
       <Verify command="lando init --recipe bedrock --name=bedrock-old --yes --answer=php=8.2" expectExit={1} />
+    </Step>
+    <Step name="enable-cron">
+      <Run command={`lando bun -e 'await Bun.write(".lando.local.yml", "recipe:\\n  options:\\n    cron: true\\n")'`} />
+      <Verify command={`lando app:config --jq '.result.landofile.services.appserver | [.schedule[0].name, .dotenv.values.DISABLE_WP_CRON]'`} expect={{ stdout: "[\"wp-cron\",\"true\"]\n" }} />
+    </Step>
+    <Step name="disable-cron">
+      <Run command={`lando bun -e 'await Bun.write(".lando.local.yml", "recipe:\\n  options:\\n    cron: false\\n")'`} />
+      <Verify command={`lando app:config --jq '.result.landofile.services.appserver | [has("schedule"), (.dotenv.values | has("DISABLE_WP_CRON"))]'`} expect={{ stdout: "[false,false]\n" }} />
     </Step>
   </Scenario>
 

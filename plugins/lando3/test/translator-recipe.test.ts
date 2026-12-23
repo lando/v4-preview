@@ -65,6 +65,7 @@ test("removes redis across layers while preserving appserver and final equivalen
 test("resets the removed nested key and retains its earlier prefix", async () => {
   const { translator } = setup(true);
   const result = await Effect.runPromise(translator.translate(documentSet(redisDocuments())));
+  for (const { fragment } of result.outputs) expect(fragment).not.toHaveProperty("variants");
   expect(result.outputs.find(({ targetLayer }) => targetLayer === "dist")?.fragment).toMatchObject({
     services: { appserver: { image: "php:8.3" } },
   });

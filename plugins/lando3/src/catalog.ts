@@ -111,6 +111,7 @@ const VERSION_REQUIRED: ReadonlySet<string> = new Set(["php", "go", "python", "r
 export const resolveCatalogType = (
   legacyType: string,
   serviceFacts: Lando3TranslatorPorts["serviceFacts"],
+  source: "legacy" | "established" = "legacy",
 ): CatalogResolution => {
   const separator = legacyType.indexOf(":");
   const legacyId = separator === -1 ? legacyType : legacyType.slice(0, separator);
@@ -119,20 +120,27 @@ export const resolveCatalogType = (
   if (entry === undefined) return { _tag: "unknown-type", id };
   const authored = separator === -1 ? undefined : legacyType.slice(separator + 1);
   const lando3Default =
-    authored === undefined && entry.versions.length > 0 ? CATALOG[id]?.lando3Default : undefined;
+    source === "legacy" && authored === undefined && entry.versions.length > 0
+      ? CATALOG[id]?.lando3Default
+      : undefined;
   const requested = authored ?? lando3Default;
   // An exact Lando 3 release such as 24.7.0 maps to the longest shipped line it belongs to.
   const version =
     requested === undefined || entry.versions.includes(requested)
       ? requested
-      : entry.versions
-          .filter(
-            (line) =>
-              requested.startsWith(`${line}.`) && /^\d+(?:\.\d+)*$/.test(requested.slice(line.length + 1)),
-          )
-          .sort((left, right) => right.length - left.length)[0];
+      : source === "established"
+        ? undefined
+        : entry.versions
+            .filter(
+              (line) =>
+                requested.startsWith(`${line}.`) && /^\d+(?:\.\d+)*$/.test(requested.slice(line.length + 1)),
+            )
+            .sort((left, right) => right.length - left.length)[0];
   const defaulted = lando3Default === undefined ? {} : { lando3Default };
-  if (version === undefined && (authored !== undefined || VERSION_REQUIRED.has(id))) {
+  if (
+    version === undefined &&
+    (authored !== undefined || (source === "legacy" && VERSION_REQUIRED.has(id)))
+  ) {
     return {
       _tag: "unsupported-version",
       id,
