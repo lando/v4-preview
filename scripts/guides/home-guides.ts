@@ -110,6 +110,15 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     sources: ["core/src/cli/commands/app-config-translate.ts"],
   },
   {
+    feature: "cli-confirmation",
+    guide: "docs/guides/cli/interactive-prompts.mdx",
+    sources: [
+      "core/src/cli/destructive-policy.ts",
+      "core/src/cli/require-confirmation.ts",
+      "core/src/cli/unattended-run.ts",
+    ],
+  },
+  {
     feature: "cli-create-project",
     guide: "docs/guides/cli/create-project.mdx",
     sources: [
@@ -134,6 +143,8 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
       "core/src/cli/templates/pipeline.ts",
       "core/src/cli/templates/plan-digest.ts",
       "engine/src/templates/consent-receipts.ts",
+      "core/src/cli/templates/existing-project.ts",
+      "core/src/cli/templates/lando-authority.ts",
       "core/src/cli/templates/lando-part.ts",
       "core/src/cli/templates/lando-candidate.ts",
       "core/src/cli/templates/lando-recipe.ts",
@@ -241,6 +252,7 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
       "plugins/sql/src/command-runtime.ts",
       "plugins/sql/src/command-types.ts",
       "plugins/sql/src/compression.ts",
+      "plugins/sql/src/confirmation-questions.ts",
       "plugins/sql/src/dump-adjustments.ts",
       "plugins/sql/src/dump-completeness.ts",
       "plugins/sql/src/dump-file.ts",
@@ -506,6 +518,18 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     sources: ["container-runtime/src/podman/bring-up.ts"],
   },
   {
+    feature: "host-code-approval",
+    guide: "docs/guides/landofile/events.mdx",
+    sources: [
+      "engine/src/operations/event-host-admission.ts",
+      "engine/src/planner/contributed-tooling.ts",
+      "engine/src/project-approval/events.ts",
+      "engine/src/project-approval/host-code.ts",
+      "landofile/src/event-commands.ts",
+      "landofile/src/host-code.ts",
+    ],
+  },
+  {
     feature: "landofile-author-packages",
     guide: "docs/guides/landofile/your-landofile.mdx",
     sources: ["landofile/src/author-modules.ts", "landofile/src/ts-loader.ts"],
@@ -562,7 +586,7 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
   {
     feature: "library-app-handle",
     guide: "docs/guides/library/embedding-runtime.mdx",
-    sources: ["engine/src/app/handle.ts"],
+    sources: ["engine/src/app/handle.ts", "engine/src/app/remote-confirmation.ts"],
   },
   {
     feature: "macos-loopback-forwarder-inspection",
@@ -642,6 +666,7 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     sources: [
       "core/src/cli/command-specs/meta-plugin.ts",
       "core/src/cli/commands/plugin-add-trust.ts",
+      "core/src/cli/commands/plugin-remove.ts",
       "core/src/cli/commands/plugin-git.ts",
       "core/src/cli/commands/update-plugins.ts",
     ],
@@ -654,10 +679,12 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
       "core/src/cli/commands/plugin-build.ts",
       "core/src/cli/commands/plugin-publish.ts",
       "core/src/cli/commands/plugin-test.ts",
+      "core/src/cli/plugin-invocation-consent.ts",
       "core/src/cli/run-output-machine.ts",
       "core/src/cli/run-output.ts",
       "core/src/plugins/authoring-kit/catalog.ts",
       "core/src/plugins/authoring-kit/closure.ts",
+      "core/src/plugins/authoring-kit/command-warnings.ts",
       "core/src/plugins/authoring-kit/dependencies.ts",
       "core/src/plugins/authoring-kit/descriptor.ts",
       "core/src/plugins/authoring-kit/exclusive.ts",
@@ -763,11 +790,35 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     sources: ["core/src/recipes/init-pipeline/encoding.ts", "sdk/src/recipes/select-variants.ts"],
   },
   {
+    feature: "recipe-web-defaults",
+    guide: "docs/guides/recipes/statamic-workflow.mdx",
+    sources: ["core/src/recipes/builtin/source-web.ts"],
+  },
+  {
+    feature: "router-dynamic-file-escaping",
+    guide: "docs/guides/proxy/route-shorthand.mdx",
+    sources: ["plugins/proxy-traefik/src/dynamic-yaml.ts"],
+  },
+  {
     feature: "router-file-watcher-diagnostics",
     guide: "docs/guides/global/doctor-walkthrough.mdx",
     sources: [
       "plugins/proxy-traefik/src/doctor-watcher.ts",
       "plugins/proxy-traefik/src/watcher-diagnostics.ts",
+    ],
+  },
+  {
+    feature: "router-https-upgrade",
+    guide: "docs/guides/services/router-and-scanner.mdx",
+    sources: ["plugins/proxy-traefik/src/https-upgrade.ts"],
+  },
+  {
+    feature: "router-inside-app-networks",
+    guide: "docs/guides/subsystems/service-dns.mdx",
+    sources: [
+      "engine/src/global-app/app-networks.ts",
+      "engine/src/lifecycle/router-networks.ts",
+      "plugins/proxy-traefik/src/entrypoints.ts",
     ],
   },
   {
@@ -1143,6 +1194,11 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     sources: ["templates/hugo/template.yml", "templates/hugo/files/**"],
   },
   {
+    feature: "template-mailpit",
+    guide: "templates/mailpit/README.mdx",
+    sources: ["templates/mailpit/template.yml"],
+  },
+  {
     feature: "template-mean",
     guide: "templates/mean/README.mdx",
     sources: ["templates/mean/template.yml", "templates/mean/files/**"],
@@ -1160,6 +1216,16 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     feature: "template-rails",
     guide: "templates/rails/README.mdx",
     sources: ["templates/rails/template.yml", "templates/rails/files/**"],
+  },
+  {
+    feature: "template-redis",
+    guide: "templates/redis/README.mdx",
+    sources: ["templates/redis/template.yml"],
+  },
+  {
+    feature: "tooling-consent",
+    guide: "docs/guides/tooling/flags-and-args.mdx",
+    sources: ["engine/src/operations/tooling-consent.ts"],
   },
   {
     feature: "tooling-data-binding",

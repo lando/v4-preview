@@ -16,6 +16,7 @@ import {
   type ValidationIssue,
   formatHostEventsIssueMessage,
   hostEventsSemanticIssues,
+  routerPortPairIssues,
   suggestionForUnknownKey,
   validationIssuesFromCause,
 } from "@lando/sdk/schema";
@@ -132,6 +133,16 @@ export const decodeGlobalConfigSources = (
       ...hostEventsSemanticIssues(decoded.success.hostEvents),
       ...(options.excessKeys === "error" ? hostEventsShellIssues(decoded.success.hostEvents) : []),
     );
+  if (Result.isSuccess(decoded) && decoded.success.router !== undefined) {
+    // Equal ports are the fault of whichever source overrides the other.
+    const precedence = (key: string) => stack.indexOf(merged.originAt(["router", key]).layer);
+    issues.push(
+      ...routerPortPairIssues(
+        decoded.success.router,
+        precedence("httpPort") > precedence("httpsPort") ? "httpPort" : "httpsPort",
+      ),
+    );
+  }
   let cause: AgentEnvPatternError | undefined;
   if (Result.isSuccess(decoded) && decoded.success.notify?.enabled && options.commandIds !== undefined) {
     const commandIds = options.commandIds;

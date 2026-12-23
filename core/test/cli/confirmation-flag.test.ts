@@ -1,7 +1,10 @@
 import { beforeAll, describe, expect, test } from "bun:test";
 import type { ExecutableCommandSpec } from "@lando/sdk/plugins";
+import { Effect } from "effect";
 import { flagDefinitionsForCommand, validateCommandCliFlags } from "../../src/cli/command-input.ts";
 import { appsScratchDestroySpec } from "../../src/cli/command-specs/apps-scratch.ts";
+import { confirmationFacts } from "../../src/cli/destructive-policy.ts";
+import { type ResolvedPluginCommandSpec, loadPluginSpec } from "../../src/cli/event-command-target.ts";
 import { BUNDLED_COMMAND_DESCRIPTORS } from "../../src/cli/generated/bundled-command-descriptors.ts";
 import { renderHelpPage } from "../../src/cli/help-page.ts";
 import { specOwnerPolicy, splitCommandTokens } from "../../src/cli/invocation-parse.ts";
@@ -12,7 +15,6 @@ import {
   pluginOwnedCliFlagError,
   pluginOwnedCommandInputFromArgv,
 } from "../../src/cli/run-plugin-owned-command.ts";
-import { nonPromptingYesFlag } from "../../src/cli/spec/confirmation-flag.ts";
 import { BUNDLED_PLUGIN_MODULES } from "../../src/plugins/generated/bundled.ts";
 import { loadedBuiltIns } from "../_support/built-in-specs.ts";
 
@@ -31,12 +33,14 @@ const DESTRUCTIVE_VERBS = new Set([
   "poweroff",
 ]);
 
-const pluginSpecs: ExecutableCommandSpec[] = [];
+const pluginSpecs: ResolvedPluginCommandSpec[] = [];
 
 beforeAll(async () => {
   for (const plugin of BUNDLED_PLUGIN_MODULES) {
-    for (const load of plugin.commands?.values() ?? []) {
-      pluginSpecs.push(await load());
+    for (const descriptor of plugin.manifest.contributes?.commands ?? []) {
+      const load = plugin.commands?.get(descriptor.id);
+      if (load === undefined) throw new Error(`Missing bundled loader ${descriptor.id}`);
+      pluginSpecs.push(await Effect.runPromise(loadPluginSpec(descriptor.id, plugin.name, load, descriptor)));
     }
   }
 });
@@ -49,36 +53,36 @@ const effectiveCommands = () => [
   ...loadedBuiltIns.map(({ spec }) => ({
     id: spec.id,
     flags: flagDefinitionsForCommand(spec),
-    destructive: spec.destructive === true,
+    destructive: spec.destructive,
     mcpAllowed: spec.mcpAllowed === true,
-    yesDescription: spec.flags?.yes?.description,
   })),
   ...pluginSpecs.map((spec) => ({
     id: spec.id,
     flags: pluginFlagDefinitions(spec),
-    destructive: spec.destructive === true,
+    destructive: spec.destructive,
     // A plugin command's MCP nomination lives on its manifest descriptor, not its spec module.
     mcpAllowed: bundledDescriptorById.get(spec.id)?.mcpAllowed === true,
-    yesDescription: spec.flags?.yes?.description,
   })),
 ];
 
 /**
- * Destructive commands whose acknowledgement is deliberately not `yes`:
- * global policy cleanup requires the invocation-only `allow-disruption`
- * acknowledgement instead of a generic confirmation.
+ * Commands that change something a reader could take for destructive, reviewed and left without a
+ * policy. A new command ending in a destructive verb needs a policy or an entry here.
  */
-const DESTRUCTIVE_WITHOUT_YES: Readonly<Record<string, string>> = {
-  "meta:global:disable": "allow-disruption acknowledgement, no generic confirmation",
-  "meta:global:reconcile": "allow-disruption acknowledgement, no generic confirmation",
+const NOT_DESTRUCTIVE: Readonly<Record<string, string>> = {
+  "app:config:edit": "opens the user's own editor on the user's own file",
+  "app:config:set": "writes the one value the caller typed",
+  "app:config:unset": "removes the one key the caller named",
+  "app:config:translate": "writes a new v4 Landofile and keeps verified backups of what it replaces",
+  "meta:config": "reads and writes only the config keys the caller named",
+  "meta:global:config:edit": "opens the user's own editor on the user's own file",
+  "meta:global:config:set": "writes the one value the caller typed",
+  "meta:global:config:unset": "removes the one key the caller named",
+  "meta:update": "replaces the Lando binary with a verified release; user data is untouched",
+  "app:agent:skills:update": "refreshes the skill files Lando generated; adopted and user files stay",
+  "app:includes:update": "rewrites the lockfile from the sources the Landofile names",
+  "apps:list": "--prune forgets records of apps that are already gone",
 };
-
-/**
- * Commands ending in a destructive verb that are deliberately not declared
- * destructive, with the reason. Empty today: every verb-ending command
- * destroys or overwrites durable state and declares it.
- */
-const UNDECLARED_DESTRUCTIVE_VERBS: Readonly<Record<string, string>> = {};
 
 const sqlSpec = (id: string) => {
   const spec = pluginSpecs.find((candidate) => candidate.id === id);
@@ -112,125 +116,101 @@ describe("registry-wide confirmation flags", () => {
     expect(collisions).toEqual([]);
   });
 
-  test("every destructive command declares yes", () => {
+  test("every policy names a flag the command declares", () => {
     // Given
-    const commands = effectiveCommands();
-    // When
-    const missing = commands.filter(
-      ({ id, flags, destructive }) =>
-        destructive && flags.yes === undefined && !(id in DESTRUCTIVE_WITHOUT_YES),
+    const commands = effectiveCommands().flatMap(({ destructive, ...command }) =>
+      destructive === undefined ? [] : [{ ...command, answeredBy: confirmationFacts(destructive).flag }],
     );
+    // When
+    const missing = commands.filter(({ flags, answeredBy }) => flags[answeredBy]?.type !== "boolean");
     // Then
-    expect(commands.some(({ destructive }) => destructive)).toBe(true);
+    expect(commands.length).toBeGreaterThan(0);
     expect(missing.map(({ id }) => id)).toEqual([]);
-    // The exceptions stay honest: each still declares its own acknowledgement.
-    for (const id of Object.keys(DESTRUCTIVE_WITHOUT_YES)) {
-      const command = commands.find((candidate) => candidate.id === id);
-      expect(command?.destructive).toBe(true);
-      expect(command?.flags["allow-disruption"]).toBeDefined();
-    }
   });
 
   test("no destructive command self-allows into MCP", () => {
     // Given
     const commands = effectiveCommands();
     // When
-    const selfAllowed = commands.filter(({ destructive, mcpAllowed }) => destructive && mcpAllowed);
+    const selfAllowed = commands.filter(
+      ({ destructive, mcpAllowed }) => destructive !== undefined && mcpAllowed,
+    );
     // Then
     expect(selfAllowed.map(({ id }) => id)).toEqual([]);
   });
 
-  test("every non-prompting yes belongs to a destructive command", () => {
-    // Given
-    const commands = effectiveCommands();
-    // When: a no-op yes exists so scripts confirm destructive commands uniformly;
-    // on a non-destructive command it would hide an undeclared destruction.
-    const undeclared = commands.filter(
-      ({ destructive, yesDescription }) => yesDescription === nonPromptingYesFlag.description && !destructive,
-    );
-    // Then
-    expect(undeclared.map(({ id }) => id)).toEqual([]);
-    // The non-prompting destructive built-ins MCP must confirm itself.
-    expect(
-      commands
-        .filter(({ yesDescription }) => yesDescription === nonPromptingYesFlag.description)
-        .map(({ id }) => id)
-        .sort(),
-    ).toEqual([
-      "app:agent:skills:remove",
-      "app:remote:remove",
-      "app:share:stop",
-      "apps:scratch:destroy",
-      "apps:scratch:gc",
-      "apps:scratch:stop",
-      "meta:global:rebuild",
-      "meta:plugin:remove",
-      "meta:plugin:unlink",
-      "meta:snapshots:gc",
-      "meta:sources:gc",
-    ]);
-  });
-
-  test("no destructive-verb command is undeclared without a recorded reason", () => {
+  test("every destructive-verb command declares a policy or a recorded reason", () => {
     // Given
     const commands = effectiveCommands();
     // When
     const undeclared = commands.filter(
       ({ id, destructive }) =>
         DESTRUCTIVE_VERBS.has(id.split(":").at(-1) ?? "") &&
-        !destructive &&
-        !(id in UNDECLARED_DESTRUCTIVE_VERBS),
+        destructive === undefined &&
+        !(id in NOT_DESTRUCTIVE),
     );
     // Then
     expect(undeclared.map(({ id }) => id)).toEqual([]);
   });
 
-  test("the declaration, not the yes flag or the verb, classifies borderline commands", () => {
-    // Given
-    const byId = new Map(effectiveCommands().map((command) => [command.id, command.destructive]));
-    // Then: yes for defaults, consent, or template approval is not destruction.
-    for (const id of [
-      "apps:init",
-      "apps:create",
-      "apps:scratch:start",
-      "meta:setup",
-      "meta:templates:validate",
-      "app:share",
-      "db:snapshot",
-      "db:seed",
-      "db:snapshots",
-    ]) {
-      expect(byId.get(id)).toBe(false);
+  test("every recorded reason still belongs to a command without a policy", () => {
+    const byId = new Map(effectiveCommands().map((command) => [command.id, command]));
+    for (const id of Object.keys(NOT_DESTRUCTIVE)) {
+      expect([id, byId.has(id), byId.get(id)?.destructive]).toEqual([id, true, undefined]);
     }
-    // And: conditional destruction declares itself even without a destructive verb.
-    for (const id of [
-      "app:share:stop",
-      "apps:scratch:stop",
-      "app:pull",
-      "app:push",
-      "db:import",
-      "db:export",
-      "db:reset",
-      "db:restore",
-      "db:snapshots:prune",
-      "db:creds:apply",
-      // Rewriting Landofile migration hunks overwrites durable state.
-      "app:config:migrate",
-    ]) {
-      expect(byId.get(id)).toBe(true);
+  });
+
+  test("each destructive command asks when its data calls for it", () => {
+    const asks: Record<string, string[]> = {};
+    for (const { id, destructive } of effectiveCommands()) {
+      if (destructive === undefined) continue;
+      const policy = typeof destructive === "string" ? destructive : `--${destructive.acknowledgeWith}`;
+      asks[policy] = [...(asks[policy] ?? []), id];
     }
+    for (const ids of Object.values(asks)) ids.sort();
+    expect(asks).toEqual({
+      always: [
+        "app:destroy",
+        "app:pull",
+        "app:push",
+        "app:rebuild",
+        "app:storage:reset",
+        "meta:global:destroy",
+      ],
+      "when-needed": [
+        "app:config:migrate",
+        "app:storage:prune",
+        "apps:gc",
+        "apps:poweroff",
+        "db:export",
+        "db:import",
+        "db:reset",
+        "db:restore",
+        "db:snapshots:prune",
+        "meta:global:rebuild",
+        "meta:plugin:remove",
+        "meta:snapshots:gc",
+      ],
+      // Only what the user can recreate in one command: a new entry skips the CLI question.
+      "mcp-only": [
+        "app:agent:skills:remove",
+        "app:remote:remove",
+        "app:share:stop",
+        "apps:scratch:destroy",
+        "apps:scratch:gc",
+        "apps:scratch:stop",
+        "meta:plugin:unlink",
+        "meta:sources:gc",
+      ],
+      "--allow-disruption": ["meta:global:disable", "meta:global:reconcile"],
+      // Without the flag these report a plan and change nothing, so there is no question to ask.
+      "--yes": ["db:creds:apply", "meta:uninstall"],
+    });
   });
 });
 
 describe("confirmation argv and help", () => {
-  const dbCommandIds = [
-    "db:restore",
-    "db:import",
-    "db:export",
-    "db:reset",
-    "db:snapshot",
-    "db:snapshots:prune",
-  ];
+  const dbCommandIds = ["db:restore", "db:import", "db:export", "db:reset", "db:snapshots:prune"];
 
   for (const id of dbCommandIds) {
     test(`${id} parses -y as yes without consuming its positional`, () => {

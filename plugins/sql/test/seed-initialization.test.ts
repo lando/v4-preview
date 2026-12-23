@@ -19,7 +19,7 @@ const setup = (type = "mysql:8.0", version = "8.0") => {
 afterEach(() => {
   for (const harness of harnesses.splice(0)) harness.dispose();
 });
-const input = { action: "seed", file: "dump.sql.gz", yes: false } as const;
+const input = { action: "seed", file: "dump.sql.gz" } as const;
 
 test("seed failure persists quarantine and refuses another claim", async () => {
   const harness = setup();
@@ -161,7 +161,7 @@ test.each([
   };
 
   const result = await Effect.runPromise(
-    executeDbCommand(deps, { action: "seed", snapshotId: "before-reset", yes: false }),
+    executeDbCommand(deps, { action: "seed", snapshotId: "before-reset" }),
   );
 
   expect(result.seedStatus).toBe("seeded");

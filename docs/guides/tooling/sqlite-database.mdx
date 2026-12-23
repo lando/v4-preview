@@ -65,7 +65,7 @@ Lando compresses snapshots with zstd, including the recovery snapshots it takes 
 
 ## Import a dump or database file
 
-**Import replaces the selected database's contents.** Lando accepts a SQL dump or a raw SQLite database file, detected from the file header rather than the suffix, plus `.gz` and `.zst` input decompressed on the host. `-` reads stdin and requires `--yes`.
+**Import replaces the selected database's contents.** Lando accepts a SQL dump or a raw SQLite database file, detected from the file header rather than the suffix, plus `.gz` and `.zst` input decompressed on the host. Every SQLite import asks first, and `--yes` answers ahead of time. `-` reads stdin and requires `--yes`.
 
 ```sh
 lando db:import backup.sql.gz --service appserver --yes
@@ -148,14 +148,13 @@ The helper image is a pinned `alpine/sqlite` build with FTS3, FTS4, FTS5, R*Tree
       <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "\"path\":\\s*\\[\\s*\"services\",\\s*\"database\",\\s*\"sqlite\"" } }} />
     </Step>
   </Scenario>
-  <Scenario id="prune-recovery-bucket" render={false} reason="Regression for pruning automatic SQLite recovery snapshots">
+  <Scenario id="prune-recovery-bucket" render={false} reason="A SQLite recovery prune previews without applying, and one with nothing to delete finishes without a question">
     <Step name="preview-and-confirm">
       <UseFixture name="sqlite-database-demo" />
       <Run command="lando start" />
       <Run command="lando db:snapshots:prune --recovery --keep-latest 0 --preview --format=json" />
       <Verify command="lando db:snapshots:prune --recovery --keep-latest 0 --preview --format=json" expect={{ stdout: { regex: "\"retentionApplied\":false" } }} />
-      <Run command="lando db:snapshots:prune --recovery --keep-latest 0 --format=json" expectExit={1} />
-      <Verify errorTag="CommandConfirmationError" expect={{ regex: "recovery SQLite snapshot" }} />
+      <Verify command="lando db:snapshots:prune --recovery --keep-latest 0 --format=json" expect={{ stdout: { regex: "\"retentionApplied\":true" } }} />
     </Step>
     <Step name="cleanup">
       <Cleanup />

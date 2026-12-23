@@ -43,7 +43,10 @@ export const cases: readonly GuideCase[] = [
             consent: "exempt",
             started: false,
           });
-          expect(result.files).toEqual(planned.files);
+          // Only the preview lists the lines of the new Landofile.
+          expect(result.files).toEqual(
+            planned.files.map(({ added: _, ...file }: Record<string, unknown>) => file),
+          );
           expect(result.files.map(({ path }: { path: string }) => path).sort()).toEqual([
             ".lando.yml",
             "Gemfile",

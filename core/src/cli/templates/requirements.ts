@@ -19,13 +19,12 @@ const inactivePlugin = (name: string, cause: PluginLoadError) =>
 
 export const missingTemplatePlugins = Effect.fn("Template.checkRequirements")(function* (
   applications: Iterable<ResolvedTemplateApplication>,
-  runChecks: boolean,
 ) {
   const required = new Set<string>();
   for (const { template, scopes } of applications) {
     if (scopes === undefined) continue;
     for (const name of template.source.requires?.plugins ?? []) required.add(name);
-    if (runChecks) yield* validateTemplateChecks(template.source, scopes);
+    yield* validateTemplateChecks(template.source, scopes);
   }
   if (required.size === 0) return [];
   const graph = yield* Effect.serviceOption(PluginContributionGraph);

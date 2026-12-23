@@ -7,6 +7,7 @@ import {
   LandofileShape,
   type ValidationIssue,
   type ValidationIssuePath,
+  routerPortPairIssues,
   schemaIssueLeaves,
   validationIssuesFromCause,
 } from "@lando/sdk/schema";
@@ -200,5 +201,22 @@ export const validateLandofile = (
   return Schema.decodeUnknownEffect(LandofileShape)(parsed, {
     onExcessProperty: "error",
     errors: "all",
-  }).pipe(mapFailures((cause) => validationErrorFromCause(file, parsed, cause, { provenance })));
+  }).pipe(
+    mapFailures((cause) => validationErrorFromCause(file, parsed, cause, { provenance })),
+    Effect.flatMap((decoded) => {
+      if (decoded.router === undefined) return Effect.succeed(decoded);
+      const routerIssues = routerPortPairIssues(decoded.router);
+      if (routerIssues.length === 0) return Effect.succeed(decoded);
+      const origins = provenance?.origins;
+      const attributed = routerIssues.map((issue) => ({
+        ...issue,
+        ...(origins === undefined ? {} : { source: valueOriginAt(origins, issue.path).source }),
+      }));
+      return Effect.fail(
+        landofileValidationError(file, attributed, {
+          ...(provenance && { documents: provenance.documents }),
+        }),
+      );
+    }),
+  );
 };

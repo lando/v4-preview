@@ -24,6 +24,7 @@ export const inspectToolingInput = (authored: {
   readonly flags?: Readonly<Record<string, ToolingFlagShape>>;
   readonly args?: Readonly<Record<string, ToolingArgShape>>;
   readonly arguments?: false;
+  readonly destructive?: boolean;
 }): ToolingInspection<ToolingInputDeclaration> => {
   const issues: ValidationIssue[] = [];
   const report = (...args: Parameters<typeof toolingIssue>) => {
@@ -131,6 +132,9 @@ export const inspectToolingInput = (authored: {
     if (optionalSeen && arg.required) report(["args", arg.name, "order"], "required-after-optional");
     optionalSeen ||= !arg.required;
   }
+  if (authored.destructive === true)
+    for (const group of ["flags", "args"] as const)
+      if (Object.hasOwn(authored[group] ?? {}, "yes")) report([group, "yes"], "destructive-yes");
   const acceptsArguments = authored.arguments !== false;
   const [first, ...rest] = issues;
   if (first !== undefined) return Result.fail([first, ...rest]);

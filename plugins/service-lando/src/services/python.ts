@@ -69,7 +69,12 @@ const runtime = makeLanguageRuntime({
   artifactFor: (version) => `python:${version}-slim`,
   frameworks: SUPPORTED_PYTHON_FRAMEWORKS,
   presets: FRAMEWORK_PRESETS,
-  baseEnv: { PYTHONUNBUFFERED: "1", PYTHONDONTWRITEBYTECODE: "1" },
+  baseEnv: {
+    PYTHONUNBUFFERED: "1",
+    PYTHONDONTWRITEBYTECODE: "1",
+    // The router ends HTTPS from an address Uvicorn and Gunicorn don't trust by default.
+    FORWARDED_ALLOW_IPS: "*",
+  },
   mountExcludes: ["__pycache__", ".venv"],
   includeWebrootInFeatureConfig: false,
   extensionKey: "lando-service-python",

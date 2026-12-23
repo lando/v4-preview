@@ -1,4 +1,3 @@
-import { RouterPortsExhausted } from "@lando/sdk/errors";
 import {
   DEFAULT_ROUTER_HTTPS_PORTS,
   DEFAULT_ROUTER_HTTP_PORTS,
@@ -12,6 +11,12 @@ import type {
   PortPair,
   SelectionProbes,
 } from "./port-acquisition-types.ts";
+import {
+  type PreferredPortSources,
+  portsExhausted,
+  preferredPortPairError,
+  selectAvailablePortPair,
+} from "./port-pair-selection.ts";
 import type { ProxyPaths } from "./proxy-types.ts";
 
 export type {
@@ -41,6 +46,7 @@ export type ClassifyAcquisitionInput = {
   readonly httpTryList?: readonly number[];
   readonly httpsTryList?: readonly number[];
   readonly bindAddress?: string;
+  readonly preferredSources?: PreferredPortSources;
 } & SelectionProbes;
 
 const assertNever = (value: never): never => {
@@ -74,15 +80,6 @@ export const defaultAcquisitionFingerprint = (
   bindAddress,
 });
 
-const firstAvailablePort = (
-  tryList: readonly number[],
-  binds: Readonly<Record<number, BindOutcome>> | undefined,
-  preferredBind: BindOutcome,
-): number | undefined =>
-  tryList.find(
-    (port, index) => (binds?.[port] ?? (index === 0 ? preferredBind : undefined))?.kind === "success",
-  );
-
 const preferredFallbackReason = (bind: BindOutcome): RouterFallbackReason => {
   switch (bind.kind) {
     case "success":
@@ -105,6 +102,7 @@ export const describePortSelection = (
 ): DirectOrFallback => {
   const preferredHttp = fingerprint.http[0] ?? DESIRED_HTTP_PORT;
   const preferredHttps = fingerprint.https[0] ?? DESIRED_HTTPS_PORT;
+  const httpsTakenByHttp = pair.httpsPort !== preferredHttps && pair.httpPort === preferredHttps;
   const httpReason =
     pair.httpPort === preferredHttp
       ? undefined
@@ -112,7 +110,9 @@ export const describePortSelection = (
   const httpsReason =
     pair.httpsPort === preferredHttps
       ? undefined
-      : (probes.https.engineRefusal ?? preferredFallbackReason(probes.https.bind));
+      : httpsTakenByHttp
+        ? "unknown"
+        : (probes.https.engineRefusal ?? preferredFallbackReason(probes.https.bind));
   const fallbackReasons =
     httpReason !== undefined
       ? { http: httpReason, ...(httpsReason === undefined ? {} : { https: httpsReason }) }
@@ -121,7 +121,8 @@ export const describePortSelection = (
         : { https: httpsReason };
   if (fallbackReasons === undefined) return { ...pair, fingerprint, mode: "direct", notices: [] };
   const httpRefusedByEngine = httpReason !== undefined && probes.http.engineRefusal !== undefined;
-  const httpsRefusedByEngine = httpsReason !== undefined && probes.https.engineRefusal !== undefined;
+  const httpsRefusedByEngine =
+    !httpsTakenByHttp && httpsReason !== undefined && probes.https.engineRefusal !== undefined;
   const noticeHolder = (probe: SelectionProbes["http"], refusedByEngine: boolean) =>
     refusedByEngine ? (probe.peer === undefined ? {} : { peer: probe.peer }) : probe;
   return {
@@ -160,43 +161,37 @@ export const describePortSelection = (
   };
 };
 
-const portsExhausted = (input: {
-  readonly bindAddress: string;
-  readonly httpTried: readonly number[];
-  readonly httpsTried: readonly number[];
-  readonly exhausted: "http" | "https" | "both";
-}): RouterPortsExhausted =>
-  new RouterPortsExhausted({
-    message: "No free host port remained on the router try list.",
-    proxyId: "traefik",
-    bindAddress: input.bindAddress,
-    httpTried: [...input.httpTried],
-    httpsTried: [...input.httpsTried],
-    exhausted: input.exhausted,
-    remediation:
-      "Set router.httpPort, router.httpsPort, or router.httpFallbacks / router.httpsFallbacks to unused host ports.",
-  });
-
 export const classifyAcquisition = (input: ClassifyAcquisitionInput): DirectOrFallback => {
   const httpTryList = input.httpTryList ?? DEFAULT_HTTP_TRY_LIST;
   const httpsTryList = input.httpsTryList ?? DEFAULT_HTTPS_TRY_LIST;
   const bindAddress = input.bindAddress ?? LOOPBACK_HOST;
   const preferredHttp = httpTryList[0] ?? DESIRED_HTTP_PORT;
   const preferredHttps = httpsTryList[0] ?? DESIRED_HTTPS_PORT;
+  const pairError = preferredPortPairError(
+    { httpPort: preferredHttp, httpsPort: preferredHttps },
+    input.preferredSources,
+  );
+  if (pairError !== undefined) throw pairError;
   const httpBind = input.httpBinds?.[preferredHttp] ?? input.http.bind;
   const httpsBind = input.httpsBinds?.[preferredHttps] ?? input.https.bind;
-  const httpPort = firstAvailablePort(httpTryList, input.httpBinds, httpBind);
-  const httpsPort = firstAvailablePort(httpsTryList, input.httpsBinds, httpsBind);
-  if (httpPort === undefined || httpsPort === undefined) {
+  const selected = selectAvailablePortPair({
+    httpTryList,
+    httpsTryList,
+    httpBinds: input.httpBinds,
+    httpsBinds: input.httpsBinds,
+    preferredHttpBind: httpBind,
+    preferredHttpsBind: httpsBind,
+  });
+  if (selected.kind === "exhausted") {
     throw portsExhausted({
       bindAddress,
       httpTried: httpTryList,
       httpsTried: httpsTryList,
-      exhausted: httpPort === undefined ? (httpsPort === undefined ? "both" : "http") : "https",
+      exhausted: selected.exhausted,
     });
   }
   return describePortSelection(
-    { httpPort, httpsPort },
+    { httpPort: selected.httpPort, httpsPort: selected.httpsPort },
     { http: httpTryList, https: httpsTryList, bindAddress },
     {
       http: { ...input.http, bind: httpBind },

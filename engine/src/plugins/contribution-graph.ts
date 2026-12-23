@@ -261,6 +261,15 @@ export class PluginContributionGraph extends Context.Service<
     );
 }
 
+/** Command ids the installed plugins register, or undefined where no plugins are loaded. */
+export const installedPluginCommands = Effect.map(
+  Effect.serviceOption(PluginContributionGraph),
+  Option.match({
+    onNone: (): ReadonlySet<string> | undefined => undefined,
+    onSome: ({ commands }) => new Set(commands.map(({ id }) => id)),
+  }),
+);
+
 export interface PluginContributionGraphPolicy<R = unknown> {
   readonly layers: ReadonlyArray<Layer.Layer<never, unknown, R>>;
   readonly manifests: ReadonlyArray<ResolvedPluginInput>;

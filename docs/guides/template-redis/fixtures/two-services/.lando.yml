@@ -1,0 +1,7 @@
+name: add-redis-worker
+runtime: 4
+services:
+  web:
+    type: node:22
+  worker:
+    type: node:22

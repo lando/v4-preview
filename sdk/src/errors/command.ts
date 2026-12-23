@@ -14,8 +14,9 @@ export class CommandStdioError extends Schema.TaggedError<CommandStdioError>()("
  * Confirmation for a destructive command was declined, or could not be
  * presented at all. `reason: "declined"` means the user (or MCP client) was
  * asked and said no, cancelled, or answered invalidly; `reason:
- * "non-interactive"` means no prompt could be presented. The message names
- * what would have happened; nothing was changed.
+ * "non-interactive"` means no prompt could be presented. The confirmed work
+ * did not start. `commandId` and `flag` are enough to build the retry:
+ * rerun that command with that flag once the change is wanted.
  */
 export class CommandConfirmationError extends Schema.TaggedError<CommandConfirmationError>()(
   "CommandConfirmationError",
@@ -23,6 +24,12 @@ export class CommandConfirmationError extends Schema.TaggedError<CommandConfirma
     message: Schema.String,
     remediation: Schema.NonEmptyString.check(Schema.isPattern(/\S/u)),
     reason: Schema.Literals(["declined", "non-interactive"]),
+    /** Canonical id of the command that asked. */
+    commandId: Schema.String,
+    /** Flag that answers the question, without dashes. */
+    flag: Schema.String,
+    /** What the command would have done, in order, when it can say so. */
+    steps: Schema.optionalKey(Schema.Array(Schema.String)),
   },
 ) {}
 

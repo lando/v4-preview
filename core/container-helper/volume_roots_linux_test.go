@@ -531,3 +531,193 @@ func TestVolumeRootInitCrashRecoveryAndDeferredMarkerWrite(t *testing.T) {
 		t.Fatalf("expected secondDir to be chowned on retry, got %v", chowned)
 	}
 }
+
+func TestVolumeRootInitSettleOnlyPreservesOwnerModeAndCopiedContent(t *testing.T) {
+	base := t.TempDir()
+	emptyDir := filepath.Join(base, "empty")
+	populatedDir := filepath.Join(base, "populated")
+	if err := os.Mkdir(emptyDir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(emptyDir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(populatedDir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(populatedDir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(populatedDir, "image-file.txt"), []byte("from-image"), 0o640); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := parseVolumeRootInitSpec(`{"targets":[{"path":"/var/lib/mysql","settleOnly":true}]}`); err == nil {
+		t.Fatal("expected parse error when settleOnly omits settleMarker")
+	}
+	if _, err := parseVolumeRootInitSpec(`{"targets":[{"path":"/var/lib/mysql","settleOnly":true,"settleMarker":".lando-volinit-0123456789ab-run000000001","user":"0:0"}]}`); err == nil {
+		t.Fatal("expected parse error when settleOnly also sets user")
+	}
+
+	markerEmpty := ".lando-volinit-0123456789ab-run000000001"
+	markerPop := ".lando-volinit-fedcba987654-run000000001"
+	rawSpec, err := json.Marshal(volumeRootInitSpec{
+		Targets: []volumeRootTarget{
+			{Path: emptyDir, SettleOnly: true, SettleMarker: markerEmpty},
+			{Path: populatedDir, SettleOnly: true, SettleMarker: markerPop},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec, err := parseVolumeRootInitSpec(string(rawSpec))
+	if err != nil {
+		t.Fatalf("parseVolumeRootInitSpec failed: %v", err)
+	}
+
+	chownCalls := 0
+	ops := volumeRootOps{
+		passwdPath: filepath.Join(base, "no-passwd"),
+		groupPath:  filepath.Join(base, "no-group"),
+		fchown: func(_ int, _ string, _, _ int) error {
+			chownCalls++
+			return nil
+		},
+		fchownat: func(_ int, _ string, _ string, _, _ int) error {
+			chownCalls++
+			return nil
+		},
+	}
+
+	needsSettle, err := executeVolumeRootInit(spec, ops)
+	if err != nil {
+		t.Fatalf("pass 1 failed: %v", err)
+	}
+	if !needsSettle {
+		t.Fatal("pass 1 expected needsSettle=true for emptyDir")
+	}
+	if chownCalls != 0 {
+		t.Fatalf("pass 1 called chown %d times, want 0", chownCalls)
+	}
+	if _, err := os.Lstat(filepath.Join(emptyDir, markerEmpty)); err != nil {
+		t.Fatalf("expected settle marker in emptyDir: %v", err)
+	}
+	if _, err := os.Lstat(filepath.Join(populatedDir, markerPop)); !os.IsNotExist(err) {
+		t.Fatalf("did not expect settle marker in populatedDir, got err=%v", err)
+	}
+
+	needsSettle, err = executeVolumeRootInit(spec, ops)
+	if err != nil {
+		t.Fatalf("pass 2 failed: %v", err)
+	}
+	if needsSettle {
+		t.Fatal("pass 2 expected needsSettle=false")
+	}
+	if chownCalls != 0 {
+		t.Fatalf("pass 2 called chown %d times, want 0", chownCalls)
+	}
+	if entries, err := os.ReadDir(emptyDir); err != nil || len(entries) != 0 {
+		t.Fatalf("expected emptyDir empty after pass 2, got entries=%v err=%v", entries, err)
+	}
+	for _, dir := range []string{emptyDir, populatedDir} {
+		var st syscall.Stat_t
+		if err := syscall.Lstat(dir, &st); err != nil {
+			t.Fatal(err)
+		}
+		if got := st.Mode & 0o7777; got != 0o0750 {
+			t.Fatalf("%s mode = %04o, want 0750", dir, got)
+		}
+	}
+	data, err := os.ReadFile(filepath.Join(populatedDir, "image-file.txt"))
+	if err != nil || string(data) != "from-image" {
+		t.Fatalf("populatedDir content changed: data=%q err=%v", string(data), err)
+	}
+}
+
+func TestVolumeRootInitFailureRemovesTheMarkersItWrote(t *testing.T) {
+	base := t.TempDir()
+	settled := filepath.Join(base, "settled")
+	blocked := filepath.Join(base, "blocked")
+	marker := ".lando-volinit-0123456789ab-run000000001"
+	for _, dir := range []string{settled, blocked} {
+		if err := os.Mkdir(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(settled, marker), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(blocked, marker), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	payload, err := json.Marshal(volumeRootInitSpec{Targets: []volumeRootTarget{
+		{Path: blocked, SettleOnly: true, SettleMarker: marker},
+		{Path: settled, SettleOnly: true, SettleMarker: marker},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out, stderr bytes.Buffer
+	streams := helperIO{stdout: &out, stderr: &stderr}
+	if code := dispatch("lando-container-helper", []string{initVolumeRootsCommand, string(payload)}, streams); code != 1 {
+		t.Fatalf("exit = %d, want 1; stderr=%s", code, stderr.String())
+	}
+	if _, err := os.Lstat(filepath.Join(settled, marker)); !os.IsNotExist(err) {
+		t.Fatalf("marker must be removed after a failure, got err=%v", err)
+	}
+}
+
+func TestDecisiveRootNeedsAnOwnerOrModeThatServesNonRoot(t *testing.T) {
+	cases := []struct {
+		name   string
+		uid    uint32
+		gid    uint32
+		mode   uint32
+		euid   int
+		groups []int
+		want   bool
+	}{
+		{"root alone", 0, 0, 0o755, 0, []int{0}, false},
+		{"root alone seen by a user", 0, 0, 0o755, 1000, []int{1000}, false},
+		{"image user", 1000, 1000, 0o755, 0, []int{0}, true},
+		{"world writable", 0, 0, 0o1777, 0, []int{0}, true},
+		{"group writable by the user's group", 0, 0, 0o775, 1001, []int{0}, true},
+		{"group writable by another group", 0, 50, 0o775, 1001, []int{0}, false},
+		{"group writable says nothing to root", 0, 0, 0o775, 0, []int{0}, false},
+	}
+	for _, tc := range cases {
+		st := syscall.Stat_t{Uid: tc.uid, Gid: tc.gid, Mode: tc.mode}
+		if got := decisiveRoot(st, tc.euid, tc.groups); got != tc.want {
+			t.Errorf("%s: decisiveRoot = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
+func TestVolumeRootInitDecisiveOnlyLeavesARootOwnedVolumeUntouched(t *testing.T) {
+	if os.Getuid() != 0 {
+		t.Skip("needs a root-owned directory")
+	}
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	run := func(decisiveOnly bool) int {
+		payload, err := json.Marshal(volumeRootInitSpec{Targets: []volumeRootTarget{{
+			Path: dir, SettleOnly: true, DecisiveOnly: decisiveOnly, SettleMarker: ".lando-volinit-0123456789ab-run000000001",
+		}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out, stderr bytes.Buffer
+		return dispatch("lando-container-helper", []string{initVolumeRootsCommand, string(payload)}, helperIO{stdout: &out, stderr: &stderr})
+	}
+	if code := run(true); code != initVolumeRootsIndecisiveCode {
+		t.Fatalf("decisiveOnly exit = %d, want %d", code, initVolumeRootsIndecisiveCode)
+	}
+	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 0 {
+		t.Fatalf("indecisive root must stay empty, got %v err=%v", entries, err)
+	}
+	if code := run(false); code != initVolumeRootsSettleExitCode {
+		t.Fatalf("unconditional exit = %d, want %d", code, initVolumeRootsSettleExitCode)
+	}
+}

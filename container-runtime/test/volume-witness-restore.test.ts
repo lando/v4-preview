@@ -180,8 +180,5 @@ test("native restore refuses to publish with an unverified data helper", async (
   );
 
   expect(result).toMatchObject({ _tag: "Failure", failure: { _tag: "ProviderInternalError" } });
-  const kinds = commands.map((command) => classifyVolumeArchiveCommand(command).kind);
-  expect(kinds).toContain("snapshot-extract");
-  expect(kinds).not.toContain("publish");
-  expect(kinds).not.toContain("dispose");
+  expect(commands).toEqual([]);
 });

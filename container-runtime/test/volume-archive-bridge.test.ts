@@ -2,10 +2,10 @@ import { describe, expect, test } from "bun:test";
 import type { DataPlaneHttpRequest } from "@lando/container-runtime/data-plane";
 import { dataHelperImage, makeProviderDataPlane } from "@lando/container-runtime/data-plane";
 import { createStandaloneRedactor } from "@lando/redaction/service";
-import { DataTransferError, VolumeOperationError } from "@lando/sdk/errors";
-import { AppId } from "@lando/sdk/schema";
+import { DataTransferError, ProviderUnavailableError, VolumeOperationError } from "@lando/sdk/errors";
+import { AppId, ProviderId } from "@lando/sdk/schema";
 import type { VolumeArchiveImportSpec } from "@lando/sdk/services";
-import { Effect, Exit, Option, Stream } from "effect";
+import { Deferred, Effect, Exit, Fiber, Option, Stream } from "effect";
 import { classifyVolumeArchiveCommand } from "../src/volume-archive.ts";
 
 const app = AppId.make("bridge-app");
@@ -45,12 +45,14 @@ interface BridgeFake {
   readonly exitCode: (code: number) => void;
   readonly waitForever: () => void;
   readonly setExit: (kind: string, code: number) => void;
+  readonly failDelete: (kind: string) => void;
 }
 
 const makeBridgeFake = (): BridgeFake => {
   const commands: Array<ReadonlyArray<string>> = [];
   const containers = new Map<string, { command: ReadonlyArray<string>; exitCode: number }>();
   const exits = new Map<string, number>();
+  const failedDeletes = new Set<string>();
   let exitCode = 0;
   let hangExtract = false;
   let deletions = 0;
@@ -87,6 +89,12 @@ const makeBridgeFake = (): BridgeFake => {
     }
     if (input.path.startsWith("/containers/") && input.method === "DELETE") {
       deletions += 1;
+      const name = decodeURIComponent(input.path.slice("/containers/".length).split("?")[0] ?? "");
+      const container = containers.get(name);
+      const kind = container === undefined ? "unknown" : classifyVolumeArchiveCommand(container.command).kind;
+      if (failedDeletes.has(kind)) {
+        return Effect.succeed({ status: 500, body: "delete failed" });
+      }
       return Effect.succeed({ status: 204, body: "" });
     }
     return Effect.succeed({ status: 200, body: "{}" });
@@ -109,6 +117,9 @@ const makeBridgeFake = (): BridgeFake => {
     },
     setExit: (kind: string, code: number) => {
       exits.set(kind, code);
+    },
+    failDelete: (kind: string) => {
+      failedDeletes.add(kind);
     },
   };
 };
@@ -264,5 +275,321 @@ describe("volume archive commit ordering", () => {
     const kinds = fake.commands.map((command) => classifyVolumeArchiveCommand(command).kind);
     expect(kinds).toContain("publish");
     expect(kinds).not.toContain("dispose");
+  });
+});
+
+describe("staged archive discard (#3997)", () => {
+  test("successful import skips the discard helper", async () => {
+    const fake = makeBridgeFake();
+    const outcome = await runImport(fake, {
+      target,
+      archive: Stream.make(safeArchive()),
+      beforeCommit: Effect.void,
+    });
+
+    expect(Option.isSome(outcome) && Exit.isSuccess(outcome.value)).toBe(true);
+    const kinds = fake.commands.map((command) => classifyVolumeArchiveCommand(command).kind);
+    expect(kinds).toEqual(["extract", "publish", "dispose"]);
+  });
+
+  test("pre-publication failure still runs the discard helper", async () => {
+    const fake = makeBridgeFake();
+    const outcome = await runImport(fake, {
+      target,
+      archive: Stream.make(safeArchive()),
+      beforeCommit: Effect.fail(
+        new DataTransferError({
+          message: "beforeCommit refused",
+          operation: "import",
+          remediation: "Retry.",
+        }),
+      ),
+    });
+
+    expect(Option.isSome(outcome) && Exit.isFailure(outcome.value)).toBe(true);
+    const kinds = fake.commands.map((command) => classifyVolumeArchiveCommand(command).kind);
+    expect(kinds).toEqual(["extract", "discard"]);
+  });
+
+  test("interruption before publication still runs the discard helper", async () => {
+    const fake = makeBridgeFake();
+    const entered = Deferred.makeUnsafe<void>();
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const fiber = yield* Effect.forkChild(
+          Effect.scoped(
+            makePlane(fake).importVolume({
+              target,
+              archive: Stream.make(safeArchive()),
+              beforeCommit: Deferred.succeed(entered, undefined).pipe(Effect.andThen(Effect.never)),
+            }),
+          ),
+        );
+        yield* Deferred.await(entered);
+        yield* Fiber.interrupt(fiber);
+      }),
+    );
+
+    const kinds = fake.commands.map((command) => classifyVolumeArchiveCommand(command).kind);
+    expect(kinds).toEqual(["extract", "discard"]);
+  });
+
+  test("failed disposal after publication skips the discard helper", async () => {
+    const fake = makeBridgeFake();
+    fake.setExit("dispose", 1);
+    const outcome = await runImport(fake, {
+      target,
+      archive: Stream.make(safeArchive()),
+      beforeCommit: Effect.void,
+    });
+
+    expect(Option.isSome(outcome) && Exit.isFailure(outcome.value)).toBe(true);
+    const kinds = fake.commands.map((command) => classifyVolumeArchiveCommand(command).kind);
+    expect(kinds).toEqual(["extract", "publish", "dispose"]);
+  });
+
+  test("failed DELETE of the publish helper after zero exit reports the cleanup failure and skips discard", async () => {
+    const fake = makeBridgeFake();
+    fake.failDelete("publish");
+    const outcome = await runImport(fake, {
+      target,
+      archive: Stream.make(safeArchive()),
+      beforeCommit: Effect.void,
+    });
+
+    expect(Option.isSome(outcome) && Exit.isFailure(outcome.value)).toBe(true);
+    const kinds = fake.commands.map((command) => classifyVolumeArchiveCommand(command).kind);
+    expect(kinds).toEqual(["extract", "publish"]);
+  });
+});
+
+describe("beforeCommit boundary ordering and helper removal", () => {
+  const makeOrderedPlane = (
+    input: { readonly failExtractDelete?: boolean; readonly failHelperPull?: boolean } = {},
+  ) => {
+    const events: string[] = [];
+    const liveContainers = new Set<string>();
+    const containers = new Map<string, string>();
+    const snapshotDigest = `sha256:${"b".repeat(64)}`;
+    const generation = "vol-gen-1";
+
+    const request = (req: DataPlaneHttpRequest) => {
+      if (req.path.startsWith("/images/") && req.path.endsWith("/json")) {
+        return Effect.succeed({
+          status: 200,
+          body: JSON.stringify({ Id: snapshotDigest, Size: 128 }),
+        });
+      }
+      if (req.path === `/volumes/${store}`) {
+        return Effect.succeed({
+          status: 200,
+          body: JSON.stringify({
+            Name: store,
+            Labels: {
+              "dev.lando.volume-instance": generation,
+              "dev.lando.volume-owner": "/srv/app",
+            },
+          }),
+        });
+      }
+      if (req.path.startsWith("/containers/create?name=")) {
+        const name = decodeURIComponent(req.path.slice("/containers/create?name=".length));
+        const body = req.body as { Cmd?: ReadonlyArray<string> } | undefined;
+        const kind = classifyVolumeArchiveCommand(body?.Cmd ?? []).kind;
+        containers.set(name, kind);
+        liveContainers.add(name);
+        events.push(`create:${kind}`);
+        return Effect.succeed({ status: 201, body: JSON.stringify({ Id: `${name}-id` }) });
+      }
+      if (req.path.startsWith("/containers/") && req.path.endsWith("/start")) {
+        return Effect.succeed({ status: 204, body: "" });
+      }
+      if (req.path.startsWith("/containers/") && req.path.endsWith("/wait")) {
+        return Effect.succeed({ status: 200, body: JSON.stringify({ StatusCode: 0 }) });
+      }
+      if (req.path.startsWith("/containers/") && req.path.endsWith("/json")) {
+        return Effect.succeed({ status: 200, body: JSON.stringify({ State: { ExitCode: 0 } }) });
+      }
+      if (req.path.startsWith("/containers/") && req.method === "DELETE") {
+        const name = decodeURIComponent(req.path.slice("/containers/".length).split("?")[0] ?? "");
+        const kind = containers.get(name) ?? "unknown";
+        if (input.failExtractDelete === true && (kind === "extract" || kind === "snapshot-extract")) {
+          events.push(`delete-failed:${kind}`);
+          return Effect.succeed({ status: 500, body: "delete failed" });
+        }
+        liveContainers.delete(name);
+        events.push(`delete:${kind}`);
+        return Effect.succeed({ status: 204, body: "" });
+      }
+      return Effect.succeed({ status: 200, body: "{}" });
+    };
+
+    const stream = (req: DataPlaneHttpRequest) => {
+      if (req.path.includes("/attach?")) req.onResponseHead?.();
+      return Stream.empty;
+    };
+
+    const plane = makeProviderDataPlane({
+      providerId: "bridge",
+      api: { request, stream },
+      capabilities: { volumeSnapshot: "native", volumeArchive: true },
+      redactor: createStandaloneRedactor("secrets", { sourceEnv: {} }),
+      pullHelperImage: (ref) =>
+        Effect.suspend(() => {
+          events.push("pull-helper");
+          return input.failHelperPull === true
+            ? Effect.fail(
+                new ProviderUnavailableError({
+                  providerId: "bridge",
+                  operation: "pull",
+                  message: "registry unreachable",
+                  remediation: "Retry.",
+                }),
+              )
+            : Effect.succeed({ ref, digest: dataHelperImage.digest });
+        }),
+    });
+
+    return { plane, events, liveContainers, snapshotDigest, generation };
+  };
+
+  test("importVolume verifies helper image and removes extract helper before beforeCommit", async () => {
+    const f = makeOrderedPlane();
+    let liveAtBeforeCommit = -1;
+
+    const exit = await Effect.runPromiseExit(
+      Effect.scoped(
+        f.plane.importVolume({
+          target,
+          archive: Stream.make(safeArchive()),
+          beforeCommit: Effect.sync(() => {
+            liveAtBeforeCommit = f.liveContainers.size;
+            f.events.push("beforeCommit");
+          }),
+        }),
+      ),
+    );
+
+    expect(Exit.isSuccess(exit)).toBe(true);
+    expect(liveAtBeforeCommit).toBe(0);
+    const beforeIdx = f.events.indexOf("beforeCommit");
+    const lastPullIdx = f.events.lastIndexOf("pull-helper");
+    const extractDeleteIdx = f.events.indexOf("delete:extract");
+    expect(lastPullIdx).toBeGreaterThanOrEqual(0);
+    expect(lastPullIdx).toBeLessThan(beforeIdx);
+    expect(extractDeleteIdx).toBeGreaterThanOrEqual(0);
+    expect(extractDeleteIdx).toBeLessThan(beforeIdx);
+  });
+
+  test("restoreVolume verifies helper image and removes staging helper before beforeCommit", async () => {
+    const f = makeOrderedPlane();
+    let liveAtBeforeCommit = -1;
+
+    const exit = await Effect.runPromiseExit(
+      Effect.scoped(
+        f.plane.restoreVolume(
+          {
+            snapshot: {
+              provider: ProviderId.make("bridge"),
+              id: "snap-1",
+              format: "native",
+              digest: f.snapshotDigest,
+              sizeBytes: 128,
+            },
+            target,
+            expectedTargetGeneration: f.generation,
+            overwrite: true,
+          },
+          {
+            beforeCommit: Effect.sync(() => {
+              liveAtBeforeCommit = f.liveContainers.size;
+              f.events.push("beforeCommit");
+            }),
+          },
+        ),
+      ),
+    );
+
+    expect(Exit.isSuccess(exit)).toBe(true);
+    expect(liveAtBeforeCommit).toBe(0);
+    const beforeIdx = f.events.indexOf("beforeCommit");
+    const lastPullIdx = f.events.lastIndexOf("pull-helper");
+    const extractDeleteIdx = f.events.indexOf("delete:snapshot-extract");
+    expect(lastPullIdx).toBeGreaterThanOrEqual(0);
+    expect(lastPullIdx).toBeLessThan(beforeIdx);
+    expect(extractDeleteIdx).toBeGreaterThanOrEqual(0);
+    expect(extractDeleteIdx).toBeLessThan(beforeIdx);
+  });
+
+  test("a native restore whose helper image cannot be pulled never touches the volume", async () => {
+    const f = makeOrderedPlane({ failHelperPull: true });
+    const error = await Effect.runPromise(
+      Effect.scoped(
+        f.plane.restoreVolume(
+          {
+            snapshot: {
+              provider: ProviderId.make("bridge"),
+              id: "snap-1",
+              format: "native",
+              digest: f.snapshotDigest,
+              sizeBytes: 128,
+            },
+            target,
+            expectedTargetGeneration: f.generation,
+            overwrite: true,
+          },
+          { beforeCommit: Effect.sync(() => f.events.push("beforeCommit")) },
+        ),
+      ).pipe(Effect.flip),
+    );
+
+    expect(error).toMatchObject({ _tag: "ProviderUnavailableError" });
+    expect(f.events).toEqual(["pull-helper"]);
+  });
+
+  test("a failed extract helper DELETE aborts before beforeCommit in both copy and native paths", async () => {
+    const copy = makeOrderedPlane({ failExtractDelete: true });
+    let copyBeforeCommit = 0;
+    const copyExit = await Effect.runPromiseExit(
+      Effect.scoped(
+        copy.plane.importVolume({
+          target,
+          archive: Stream.make(safeArchive()),
+          beforeCommit: Effect.sync(() => {
+            copyBeforeCommit += 1;
+          }),
+        }),
+      ),
+    );
+    expect(Exit.isFailure(copyExit)).toBe(true);
+    expect(copyBeforeCommit).toBe(0);
+
+    const native = makeOrderedPlane({ failExtractDelete: true });
+    let nativeBeforeCommit = 0;
+    const nativeExit = await Effect.runPromiseExit(
+      Effect.scoped(
+        native.plane.restoreVolume(
+          {
+            snapshot: {
+              provider: ProviderId.make("bridge"),
+              id: "snap-1",
+              format: "native",
+              digest: native.snapshotDigest,
+              sizeBytes: 128,
+            },
+            target,
+            expectedTargetGeneration: native.generation,
+            overwrite: true,
+          },
+          {
+            beforeCommit: Effect.sync(() => {
+              nativeBeforeCommit += 1;
+            }),
+          },
+        ),
+      ),
+    );
+    expect(Exit.isFailure(nativeExit)).toBe(true);
+    expect(nativeBeforeCommit).toBe(0);
   });
 });

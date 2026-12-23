@@ -1,4 +1,9 @@
-import { isPlainRecord, resolveLayerMergeRule, routeFilterIdentity } from "@lando/sdk/landofile";
+import {
+  isPlainRecord,
+  landofileValueHooks,
+  resolveLayerMergeRule,
+  routeFilterIdentity,
+} from "@lando/sdk/landofile";
 import {
   LandofileShape,
   type ValidationIssuePath,
@@ -13,9 +18,11 @@ import {
   YamlReadError,
   readYamlDocument,
   yamlChild,
+  yamlDocumentValue,
   yamlLine,
 } from "@lando/sdk/yaml";
 import type { SourceDocument } from "./provenance.ts";
+import { detectTemplateDirective } from "./template-render.ts";
 
 import { valueAtPath } from "./validation-suggestions.ts";
 
@@ -27,7 +34,10 @@ const locatedSource = (source: SourceText) => {
   const known = documentsBySnapshot.get(source);
   if (known !== undefined) return known;
   let doc: YamlDocument | null = null;
-  if (source.form === "plain-yaml" || (source.form === "yaml" && !/^template:/m.test(source.content))) {
+  if (
+    source.form === "plain-yaml" ||
+    (source.form === "yaml" && detectTemplateDirective(source.content) === undefined)
+  ) {
     try {
       doc = readYamlDocument(
         source.content,
@@ -39,6 +49,19 @@ const locatedSource = (source: SourceText) => {
   }
   documentsBySnapshot.set(source, doc);
   return doc;
+};
+
+/** Whether the permission mode at `path` was written in octal, wherever an alias or merge key takes it from. */
+export const isOctalMode = (source: SourceText, path: ValidationIssuePath, mode: number): boolean => {
+  const doc = locatedSource(source);
+  // TypeScript and templates don't keep a value's spelling, so any matching octal in the file counts.
+  if (!doc) return new RegExp(`\\b0[oO]?0*${mode.toString(8)}\\b`, "u").test(source.content);
+  const spelled = yamlDocumentValue(doc, {
+    ...landofileValueHooks,
+    plainScalar: (spelling, at) =>
+      landofileValueHooks.plainScalar(spelling, at) === undefined ? undefined : "octal",
+  });
+  return valueAtPath(spelled, path) === "octal";
 };
 
 export const knownCoordinates = ({

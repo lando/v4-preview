@@ -78,6 +78,15 @@ export interface AppsGcIntent {
   readonly orphansConfirmed?: boolean;
 }
 
+/** A root known only from worker or data-identity records, with nothing on an engine. */
+export const isHostOnlyRoot = (root: AppsGcReport["candidates"][number]): boolean =>
+  !root.appliedState &&
+  root.services.length === 0 &&
+  root.dataVolumes.length === 0 &&
+  root.cacheVolumes.length === 0 &&
+  root.journals.length === 0 &&
+  root.ownershipMembers.length === 0;
+
 const prepareOwners = Effect.fnUntraced(function* (providerIds: readonly string[]) {
   const registry = yield* RuntimeProviderRegistry;
   const providers = yield* Effect.forEach([...new Set(providerIds)], (id) =>
@@ -192,16 +201,9 @@ const pruneAppsGc = Effect.fn("AppOperation.pruneAppsGc")(function* (
           if (yield* fs.exists(candidate.root))
             return { outcome: "retained" as const, reason: "The app folder exists again." };
           // Revalidate against live holdings: holdings that appear only now differ from what was confirmed.
-          // A host-only candidate (worker or data-identity records, nothing on an
-          // engine) can still retire when its recorded provider is no longer
+          // A host-only candidate can still retire when its recorded provider is no longer
           // installed; anything engine-held stays blocked on that provider.
-          const hostOnly =
-            !candidate.appliedState &&
-            candidate.services.length === 0 &&
-            candidate.dataVolumes.length === 0 &&
-            candidate.cacheVolumes.length === 0 &&
-            candidate.journals.length === 0 &&
-            candidate.ownershipMembers.length === 0;
+          const hostOnly = isHostOnlyRoot(candidate);
           if (!hostOnly) yield* prepareOwners(candidate.providers);
           const current = yield* scanMissingAppRoots();
           const failedScan = current.scans.find(

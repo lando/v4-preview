@@ -1,7 +1,8 @@
 import { expect, test } from "bun:test";
-import { closeSync, constants, mkdtempSync, openSync, readFileSync, rmSync } from "node:fs";
+import { closeSync, constants, mkdtempSync, openSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { removeFixtureRoot } from "../../scripts/test-fixture-cleanup.ts";
 
 const root = resolve(import.meta.dir, "../..");
 const fixture = join(import.meta.dir, "fixtures/stdio-file-status.ts");
@@ -38,7 +39,7 @@ const withFifo = async (
       closeSync(read);
     }
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    await removeFixtureRoot(dir);
   }
 };
 

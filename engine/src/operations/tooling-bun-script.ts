@@ -32,13 +32,14 @@ import {
   prepareBunShellScript,
   withBunShellScriptInputs,
 } from "./tooling-bun-script-input.ts";
+import type { ToolingConsent } from "./tooling-consent.ts";
 import type { AskMissingToolingInput } from "./tooling-input-admission.ts";
 import { withToolingOutput } from "./tooling-output.ts";
 import { withLiveToolingTree } from "./tooling-progress.ts";
 
 const HOST_SERVICE = ":host";
 
-interface BunShellScriptOptions {
+interface BunShellScriptOptions extends ToolingConsent {
   readonly expectedInputRevision?: ToolingInputRevision;
   readonly input?: ToolingInvocationInput;
   readonly askMissingInput?: AskMissingToolingInput;
@@ -150,7 +151,7 @@ export const runBunShellScript = Effect.fnUntraced(function* (
 });
 
 export const runBunShellTooling = Effect.fn("AppOperation.bunShellTooling")(function* (
-  options: {
+  options: ToolingConsent & {
     readonly name: string;
     readonly expectedInputRevision?: ToolingInputRevision;
     readonly input?: ToolingInvocationInput;

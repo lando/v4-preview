@@ -680,7 +680,7 @@ describe("remote sync command skeleton", () => {
 
       expect(exit._tag).toBe("Failure");
       if (exit._tag === "Failure") {
-        expect(JSON.stringify(exit.cause.toJSON())).toContain("RemoteProtectedEnvError");
+        expect(JSON.stringify(exit.cause.toJSON())).toContain("CommandConfirmationError");
       }
     });
   });

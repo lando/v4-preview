@@ -421,8 +421,8 @@ const extractedFileMode = (safePath: string, mode: number): number => {
   if (!underLicenses) return 0o755;
   const bits = mode & 0o777;
   if (bits === 0) return 0o644;
-  // Drop execute bits on notice payloads while preserving owner/group/other read/write.
-  return bits & 0o666 || 0o644;
+  // Drop execute and shared write bits on notice payloads.
+  return bits & 0o644 || 0o644;
 };
 
 const helperReadyOnDisk = async (
@@ -490,13 +490,13 @@ export const installRuntimeBundle = Effect.fn("ProviderLando.installRuntimeBundl
           normalizedEntries.every((entry) => entry.safePath === "bin" || entry.safePath.startsWith("bin/"));
         let fileCount = 0;
         await rm(tempDir, { recursive: true, force: true });
-        await mkdir(tempDir, { recursive: true });
+        await mkdir(tempDir, { recursive: true, mode: 0o755 });
         for (const entry of normalizedEntries) {
           const safePath = stripRuntimeBinPrefix(entry.safePath, stripTopLevelBin);
           if (safePath === "") continue;
           const target = stringJoin(tempDir, safePath);
-          await mkdir(stringParentDir(target), { recursive: true });
-          await writeFile(target, entry.bytes);
+          await mkdir(stringParentDir(target), { recursive: true, mode: 0o755 });
+          await writeFile(target, entry.bytes, { mode: 0o644 });
           if (family !== "win32") {
             await chmod(target, extractedFileMode(safePath, entry.mode));
           }
@@ -548,8 +548,8 @@ export const installRuntimeBundle = Effect.fn("ProviderLando.installRuntimeBundl
             }
           }
         }
-        await writeFile(stringJoin(tempDir, MARKER_FILE), options.version);
-        await mkdir(stringParentDir(options.runtimeBinDir), { recursive: true });
+        await writeFile(stringJoin(tempDir, MARKER_FILE), options.version, { mode: 0o644 });
+        await mkdir(stringParentDir(options.runtimeBinDir), { recursive: true, mode: 0o755 });
         await replaceRuntimeBinDir(tempDir, options.runtimeBinDir, clock.currentTimeMillisUnsafe());
       } catch (cause) {
         await rm(tempDir, { recursive: true, force: true });

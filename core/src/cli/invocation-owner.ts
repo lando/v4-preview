@@ -10,12 +10,12 @@ import {
   type NotImplementedError,
   ToolingDisabledError,
 } from "@lando/sdk/errors";
-import type { ExecutableCommandSpec } from "@lando/sdk/plugins";
 import { Effect, Exit } from "effect";
 import { CliInvocation, type CliInvocationContext } from "../runtime/invocation-context";
 import { builtInCommandNamespace } from "./built-in-command-facts";
 import { type BuiltInCommandEntry, resolveBuiltInCommand } from "./built-in-command-registry";
 import { flagDefinitionsForCommand } from "./command-input";
+import type { ResolvedPluginCommandSpec } from "./event-command-target";
 import { preCommandOutputMode, staticCommandTailGlobals } from "./failure-output";
 import { hostProxyDenied } from "./host-proxy/call-context";
 import { interruptOnAbort } from "./interrupt-on-abort";
@@ -59,7 +59,7 @@ type AliasResolutionFailure =
 
 type UnavailablePluginRow = { readonly unavailable: PluginCommandDiagnostic };
 export type ResolvedPluginRow = ResolvedPluginCommandRow | UnavailablePluginRow;
-export type LoadedPluginRow = ResolvedPluginCommandRow & { readonly spec: ExecutableCommandSpec };
+export type LoadedPluginRow = ResolvedPluginCommandRow & { readonly spec: ResolvedPluginCommandSpec };
 
 /** Who owns the token typed as the command name, decided once per invocation. */
 export type InvocationOwner =
@@ -114,6 +114,7 @@ export const ownerPolicy = (owner: InvocationOwner): OwnerPolicy => {
         case "Ready":
           return toolingPolicy(owner.route.availability.input, {
             ...(owner.route.availability.wrapper === true ? { wrapper: true as const } : {}),
+            ...(owner.route.availability.destructive === true ? { destructive: true as const } : {}),
           });
         case "Disabled":
         case "Unavailable":

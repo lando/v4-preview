@@ -46,7 +46,6 @@ export const makeTestManagedFileStore = Effect.fnUntraced(
       },
       readMaybe: (abs) => Effect.succeed(files.get(abs) ?? null),
       readRawMaybe: (abs) => Effect.succeed(files.get(abs) ?? null),
-      modeOf: () => Effect.succeed(undefined),
       writeAtomic: ({ abs, content, operation, guard }) => {
         if (guard !== undefined) {
           const resolved = contain(guard.base, guard.relPath);

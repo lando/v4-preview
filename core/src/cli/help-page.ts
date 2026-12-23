@@ -17,6 +17,8 @@ export type HelpSection = {
 export type HelpPage = {
   readonly title?: string;
   readonly summary?: string;
+  /** One line saying the command is destructive and how it asks. */
+  readonly destructive?: string;
   /** One line saying what the typed token runs and why. */
   readonly resolution?: string;
   readonly usage?: string;
@@ -46,6 +48,7 @@ export const redactHelpPage = (page: HelpPage, redact: (text: string) => string)
   return {
     ...(page.title === undefined ? {} : { title: line(page.title) }),
     ...(page.summary === undefined ? {} : { summary: line(page.summary) }),
+    ...(page.destructive === undefined ? {} : { destructive: line(page.destructive) }),
     ...(page.resolution === undefined ? {} : { resolution: line(page.resolution) }),
     ...(page.usage === undefined ? {} : { usage: line(page.usage) }),
     sections: page.sections.map((section) => ({
@@ -206,6 +209,7 @@ export const renderHelpPage = (page: HelpPage, layout: HelpPageLayout): string =
   return [
     ...text(page.title, style.bold),
     ...text(page.summary, normal),
+    ...text(page.destructive, normal),
     ...text(page.resolution, style.dim),
     ...(page.usage === undefined
       ? []

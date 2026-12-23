@@ -17,7 +17,7 @@ lando start
 
 The named init creates `laravel-demo/` and writes only `.lando.yml` there. Change into it before app commands. `--yes` keeps PHP 8.4, MariaDB 11.4, Composer 2, webroot `public`, no worker, and no scheduler. Apache is up after start. Drop a Laravel app in so `artisan` exists.
 
-When the router isn't on ports 80 and 443, `lando info` shows the port it chose, usually `:8080` / `:8443`. [Fallback ports](../subsystems/proxy-traefik.mdx#fallback-ports) explains when that happens.
+When the router serves HTTPS on a port other than 443, `lando info` includes that port in the URL, for example `:8443`. [Fallback ports](../subsystems/proxy-traefik.mdx#fallback-ports) explains when that happens.
 
 ## Run Artisan, Composer, npm, and the clients
 
@@ -80,7 +80,7 @@ The appserver sets `uploadDirs: [storage]` beneath webroot `public` to keep PHP 
 | `worker` (optional) | `php:8.4`, `via: cli`, `command: php artisan queue:work` with `--answer=worker=true` |
 | Tooling | `lando artisan` (`php artisan` from the app root, wherever you run it) and `lando composer` on `appserver`. The `node` service adds `lando npm` and `lando npx` |
 
-Routes use `{{ app.name }}.{{ proxy.defaultDomain }}` on HTTP and HTTPS. Pass `--answer=database=postgres:16` when you want Postgres instead. After init, set `recipe.options.database` in `.lando.yml`, restart, and run `lando artisan migrate` against the new, empty database; Lando doesn't move data between engines. See [Change recipe options after init](./recipe-options.mdx).
+Routes use `{{ app.name }}.{{ proxy.defaultDomain }}` on HTTPS. HTTP requests redirect to HTTPS; set `scheme: both` on the route to serve plain HTTP too. Pass `--answer=database=postgres:16` when you want Postgres instead. After init, set `recipe.options.database` in `.lando.yml`, restart, and run `lando artisan migrate` against the new, empty database; Lando doesn't move data between engines. See [Change recipe options after init](./recipe-options.mdx).
 
 ## Init, start, and tear down
 

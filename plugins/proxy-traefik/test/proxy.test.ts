@@ -7,12 +7,28 @@ import { Cause, Effect, Exit, Option, Schema } from "effect";
 import { renderTraefikDiagnosticHtml } from "../src/diagnostics.ts";
 import type { SchemeProbe } from "../src/port-acquisition.ts";
 import { makeTraefikRouterService, renderTraefikDynamicConfig } from "../src/proxy.ts";
+import { persistedAuthorities } from "../src/routing.ts";
 import { makeApplyRuntime } from "./apply-runtime-fixture.ts";
 import { makeAckStore } from "./observe-routes-fixture.ts";
 import { observeFixtureTlsPeer, realCertificateAuthority } from "./real-certificate-authority.ts";
-import { routeFileBasename, routeMetadataLine, routeOwner } from "./route-owner-fixture.ts";
+import { routeFileBasename, routeMetadataLine, routeObjectName, routeOwner } from "./route-owner-fixture.ts";
 
 const app = routeOwner("demo");
+const fallbackPath = "/lando/global/proxy-traefik/dynamic/fallback.yml";
+const fallback = { rule: 'PathPrefix("/")', priority: 1, service: "traefik-diagnostics" };
+const fallbackConfig = {
+  http: {
+    routers: {
+      "lando-fallback-http": { ...fallback, entryPoints: ["web", "web-published"] },
+      "lando-fallback-https": { ...fallback, entryPoints: ["websecure", "websecure-published"], tls: {} },
+    },
+    services: {
+      "traefik-diagnostics": {
+        loadBalancer: { servers: [{ url: "http://traefik-diagnostics.global.internal:8080" }] },
+      },
+    },
+  },
+};
 const routes = [
   {
     hostname: "api.demo.lndo.site",
@@ -210,15 +226,23 @@ describe("Traefik RouterService", () => {
     },
   );
   test("renders resolved HTTPS and named non-80 backends", () => {
-    const rendered = renderTraefikDynamicConfig(routes, app);
-
-    expect(rendered).toContain("https://api.demo.internal:9443");
-    expect(rendered).toContain("http://web.demo.internal:8088");
-    expect(rendered).toContain('PathPrefix(\\"/v1\\")');
-    expect(rendered).toContain("tls: {}");
+    const config = Bun.YAML.parse(renderTraefikDynamicConfig(routes, app));
+    const api = routeObjectName(app, 0);
+    expect(config).toHaveProperty(`http.services.${api}.loadBalancer.servers`, [
+      { url: "https://api.demo.internal:9443" },
+    ]);
+    expect(config).toHaveProperty(`http.services.${routeObjectName(app, 1)}.loadBalancer.servers`, [
+      { url: "http://web.demo.internal:8088" },
+    ]);
+    expect(config).toHaveProperty(
+      `http.routers.${api}-https.rule`,
+      'Host("api.demo.lndo.site") && PathPrefix("/v1")',
+    );
+    expect(config).toHaveProperty(`http.routers.${api}-https.tls`, {});
   });
 
   test("dials an explicit backend host when the route cannot use .internal DNS", () => {
+    const shop = routeOwner("shop");
     const rendered = renderTraefikDynamicConfig(
       [
         {
@@ -234,47 +258,40 @@ describe("Traefik RouterService", () => {
           },
         },
       ],
-      routeOwner("shop"),
+      shop,
     );
 
-    expect(rendered).toContain("http://host.lando.internal:32768");
-    expect(rendered).not.toContain("web.shop.internal");
+    expect(Bun.YAML.parse(rendered)).toHaveProperty(
+      `http.services.${routeObjectName(shop, 0)}.loadBalancer.servers`,
+      [{ url: "http://host.lando.internal:32768" }],
+    );
   });
 
   test("namespaces routers and services by app", () => {
     const otherApp = routeOwner("other");
-    const objectNames = (content: string) =>
-      content.split("\n").flatMap((line) => line.match(/^ {4}([^ ]+):$/)?.[1] ?? []);
+    const Objects = Schema.Record(Schema.String, Schema.Unknown);
+    const Config = Schema.Struct({
+      http: Schema.Struct({ routers: Objects, services: Objects, middlewares: Objects }),
+    });
+    const objectNames = (owner: typeof app) =>
+      Object.values(
+        Schema.decodeUnknownSync(Config)(Bun.YAML.parse(renderTraefikDynamicConfig(routes, owner))).http,
+      ).flatMap(Object.keys);
 
-    const demoNames = new Set(objectNames(renderTraefikDynamicConfig(routes, app)));
-    const otherNames = objectNames(renderTraefikDynamicConfig(routes, otherApp));
+    const demoNames = new Set(objectNames(app));
+    const otherNames = objectNames(otherApp);
 
     expect(otherNames.every((name) => !demoNames.has(name))).toBe(true);
   });
 
-  test("setup keeps fallback routing on the host and diagnostic assets inside the service", async () => {
+  test("setup publishes separate lowest-priority HTTP and HTTPS fallbacks with in-service diagnostic assets", async () => {
     const harness = makeHarness();
 
     await Effect.runPromise(Effect.scoped(harness.service.setup({ defaultDomain: "lndo.site" })));
 
     expect([...harness.files.keys()].some((path) => path.includes("/diagnostic/"))).toBe(false);
-    expect(harness.files.get("/lando/global/proxy-traefik/dynamic/fallback.yml")).toContain(
-      "traefik-diagnostics.global.internal:8080",
-    );
+    expect(Bun.YAML.parse(harness.files.get(fallbackPath) ?? "")).toEqual(fallbackConfig);
     expect(harness.ensured).toEqual([["traefik", "traefik-diagnostics"]]);
-  });
-
-  test("fallback routing has separate lowest-priority HTTP and HTTPS routers", async () => {
-    const harness = makeHarness();
-
-    await Effect.runPromise(Effect.scoped(harness.service.setup({ defaultDomain: "lndo.site" })));
-
-    const fallback = harness.files.get("/lando/global/proxy-traefik/dynamic/fallback.yml") ?? "";
-    expect(fallback).toContain("entryPoints: [web]");
-    expect(fallback).toContain("entryPoints: [websecure]");
-    expect(fallback.match(/priority: 1/g)).toHaveLength(2);
-    expect(fallback.match(/tls: \{\}/g)).toHaveLength(1);
-    expect(fallback).toContain('rule: "PathPrefix(\\"/\\")"');
   });
 
   test("diagnostic page is private and offers actionable recovery commands", async () => {
@@ -319,10 +336,11 @@ describe("Traefik RouterService", () => {
       { scheme: "http", hostname: "web.demo.lndo.site", port: 8080 },
     ]);
     expect(second.appliedRoutes).toHaveLength(1);
-    expect(harness.files.get(`/lando/global/proxy-traefik/dynamic/${routeFileBasename(app)}`)).not.toContain(
-      "api.demo.lndo.site",
-    );
-    expect(harness.files.get("/lando/global/proxy-traefik/dynamic/fallback.yml")).toContain("priority: 1");
+    const file = `/lando/global/proxy-traefik/dynamic/${routeFileBasename(app)}`;
+    expect(persistedAuthorities(harness.files.get(file) ?? "", { http: 8080, https: 8443 })).toEqual([
+      { scheme: "http", hostname: "web.demo.lndo.site", port: 8080 },
+    ]);
+    expect(Bun.YAML.parse(harness.files.get(fallbackPath) ?? "")).toEqual(fallbackConfig);
   });
 
   test("uses acquisition decision ports for live and persisted authorities", async () => {
@@ -544,7 +562,6 @@ describe("Traefik RouterService", () => {
 describe("watcher diagnostics", () => {
   const recordPath = "/lando/global/proxy-traefik/watcher-diagnostic.json";
   const markerPath = "/lando/global/proxy-traefik/dynamic/.lando-routing-state";
-  const fallbackPath = "/lando/global/proxy-traefik/dynamic/fallback.yml";
   const failureText =
     'level=error msg="Cannot start the provider *file.Provider" error="error adding file watcher for /etc/traefik/dynamic: no space left on device"';
   const readFailure = () => Effect.succeed({ providerId: "lando", text: failureText });
@@ -738,10 +755,7 @@ describe("watcher diagnostics", () => {
     expect(harness.files.has(recordPath)).toBe(false);
     expect(harness.files.has(markerPath)).toBe(true);
     expect(harness.files.get(markerPath)).toBe("http://127.0.0.1:8080\nhttps://127.0.0.1:8443");
-    expect(harness.files.has(fallbackPath)).toBe(true);
-    expect(harness.files.get(fallbackPath)).toContain("http://traefik-diagnostics.global.internal:8080");
-    expect(harness.files.get(fallbackPath)).toContain("entryPoints: [web]");
-    expect(harness.files.get(fallbackPath)).toContain("entryPoints: [websecure]");
+    expect(Bun.YAML.parse(harness.files.get(fallbackPath) ?? "")).toEqual(fallbackConfig);
   });
 
   test("refreshes prior evidence when startup revalidation sees the same watcher failure", async () => {

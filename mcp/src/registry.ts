@@ -9,7 +9,7 @@
  * compiled CLI into scope.
  */
 import { McpToolInputError } from "@lando/sdk/errors";
-import type { CommandCompletion, ToolingInputDeclaration } from "@lando/sdk/schema";
+import type { CommandCompletion, DestructivePolicy, ToolingInputDeclaration } from "@lando/sdk/schema";
 import { appPathInputSchema, toolingInputSchema } from "./tooling-input-schema";
 
 export { appPathInputSchema } from "./tooling-input-schema";
@@ -23,8 +23,8 @@ export interface McpCommandSpec {
   readonly summary: string;
   readonly description?: string;
   readonly mcpAllowed?: boolean;
-  /** Declared on the command spec; drives the destructive annotation and confirmation. */
-  readonly destructive?: true;
+  /** The command's policy; drives the destructive annotation and confirmation. */
+  readonly destructive?: DestructivePolicy;
   /** Runs on host services, never in an app's generation: its result never depends on app plugins. */
   readonly appIndependent?: true;
   readonly bindInput?: (input: McpRunInput) => Effect.Effect<McpRunInput, unknown>;
@@ -144,7 +144,8 @@ const groupSchema = (members: Readonly<Record<string, unknown>> | undefined) => 
  * declare neither get a closed object with empty `flags`/`args` groups.
  */
 export const deriveToolInputSchema = (spec: McpCommandSpec): JsonSchemaObject => {
-  if (spec.toolingInput !== undefined) return toolingInputSchema(spec.toolingInput);
+  if (spec.toolingInput !== undefined)
+    return toolingInputSchema(spec.toolingInput, spec.destructive !== undefined);
   const groups = { flags: groupSchema(spec.flags), args: groupSchema(spec.args) };
   const required = (["flags", "args"] as const).filter((group) => groups[group].required !== undefined);
   return {

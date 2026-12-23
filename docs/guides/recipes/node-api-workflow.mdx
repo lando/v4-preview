@@ -17,7 +17,7 @@ lando start
 
 The named init creates `node-api-demo/` and writes only `.lando.yml` there. Change into it before app commands. `--yes` keeps Node `lts`, Express, and Postgres. First start brings `api` and `database` up. Until something listens on port `3000`, proxy URLs return HTTP 502. That is expected.
 
-When the router isn't on ports 80 and 443, `lando info` shows the port it chose, usually `:8080` / `:8443`. [Fallback ports](../subsystems/proxy-traefik.mdx#fallback-ports) explains when that happens.
+When the router serves HTTPS on a port other than 443, `lando info` includes that port in the URL, for example `:8443`. [Fallback ports](../subsystems/proxy-traefik.mdx#fallback-ports) explains when that happens.
 
 ## Install the framework and serve it
 
@@ -106,7 +106,7 @@ That binds port `3000` inside `api` until you stop it.
 | `database` | `type: postgres` by default; omitted with `--answer=database=none` |
 | Tooling | `lando node` on `api`; `lando psql` on `database` when Postgres is present. The `api` service adds `lando npm` and `lando npx` |
 
-Routes use `{{ app.name }}.{{ proxy.defaultDomain }}` on HTTP and HTTPS. Framework choices are `express`, `fastify`, and `hono`.
+Routes use `{{ app.name }}.{{ proxy.defaultDomain }}` on HTTPS. HTTP requests redirect to HTTPS; set `scheme: both` on the route to serve plain HTTP too. Framework choices are `express`, `fastify`, and `hono`.
 
 ## Init, start, and tear down
 

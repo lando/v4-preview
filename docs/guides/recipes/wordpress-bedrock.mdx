@@ -60,6 +60,7 @@ The recipe puts these settings on `appserver` in `.lando.yml`:
 - `webroot: web` serves Bedrock's public directory, so `config/`, `vendor/`, and `.env` stay out of reach.
 - `uploadDirs: [app/uploads]` is relative to the webroot, so it covers `web/app/uploads`. A PHP request there gets Lando's 403 page instead of running.
 - `WP_HOME` is the URL `lando info` prints, including the port when the router isn't on 80 and 443. `WP_SITEURL` is the same URL with `/wp` added. If the port changes later, the next `lando start` recreates `appserver` with the new URL. [Fallback ports](../subsystems/proxy-traefik.mdx#fallback-ports) explains when that happens.
+- `routes` publishes only HTTPS. HTTP requests redirect to HTTPS.
 - `DB_PASSWORD` is set in the container, so Lando never writes the password to a file.
 
 The rest goes in a fenced block at the end of `.env`:
@@ -148,6 +149,13 @@ lando destroy -y
       <Fetch url="{{route:appserver}}/" expect={{ status: 200, body: { regex: "<title>Bedrock Demo</title>" } }} />
       <Fetch url="{{route:appserver}}/wp/wp-admin/" expect={{ status: 302, headers: { location: { regex: "/wp/wp-login\\.php" } } }} />
       <Fetch url="{{route:appserver}}/wp/wp-login.php" expect={{ status: 200 }} />
+    </Step>
+    <Step name="check-published-url">
+      <Verify command={`lando info --service appserver --format=json --jq '[.result.services[].routes[].url]'`} expect={{ stdout: { regex: '^\\s*\\[\\s*"https://bedrock-demo\\.lndo\\.site(?::[0-9]+)?/?"\\s*\\]\\s*$' } }} />
+      <Run command="lando info --service appserver --format=json" capture={{ name: "siteUrl", json: "services.0.url" }} />
+      <Verify command={`lando exec appserver -- sh -c 'test "$WP_HOME" = "$1"' sh {{capture:siteUrl}}`} />
+      <Verify command={`lando wp eval '$path = "/wp/wp-admin/?x=1"; $url = untrailingslashit(getenv("WP_HOME")); $response = wp_remote_get("http://" . wp_parse_url($url, PHP_URL_HOST) . $path, ["redirection" => 0]); if (wp_remote_retrieve_response_code($response) !== 302 || wp_remote_retrieve_header($response, "location") !== $url . $path) WP_CLI::error("HTTP did not redirect to $url$path.");'`} />
+      <Verify command={`lando wp eval '$home = home_url("/"); if ($home !== trailingslashit(getenv("WP_HOME"))) WP_CLI::error("WordPress home does not match the published URL."); $response = wp_remote_get($home, ["sslverify" => false, "redirection" => 0]); if (is_wp_error($response)) WP_CLI::error($response); if (wp_remote_retrieve_response_code($response) !== 200) WP_CLI::error("Loopback did not return HTTP 200.");'`} />
     </Step>
     <Step name="permalinks">
       <Verify command="lando exec appserver -- grep -c apache_modules wp-cli.yml" expectExit={1} />

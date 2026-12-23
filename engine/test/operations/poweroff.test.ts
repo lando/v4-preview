@@ -350,7 +350,7 @@ describe("poweroff operation", () => {
       const harness = await makeHarness({ roots: [] });
       const result = await Effect.runPromise(
         Effect.flatMap(ScratchAppService, (scratch) =>
-          poweroff({ keepGlobal: true }).pipe(
+          poweroff({ keepGlobal: true, yes: true }).pipe(
             Effect.provideService(ScratchAppService, scratch),
             Effect.provide(harness.layer),
           ),

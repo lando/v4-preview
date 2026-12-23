@@ -8,7 +8,7 @@ import { createRedactor } from "@lando/sdk/secrets";
 import { InteractionService, type InteractionServiceShape, type LandoEvent } from "@lando/sdk/services";
 import { Deferred, Effect, Fiber } from "effect";
 import { storageResetSpec } from "../../../src/cli/command-specs/app-storage";
-import { storageResetConfirmation } from "../../../src/cli/commands/storage";
+import { storageResetQuestion } from "../../../src/cli/commands/storage";
 import { runWithRendererHandling } from "../../../src/cli/renderer-boundary";
 import { makeInteractionService } from "../../../src/interaction/service";
 import { makeTestInteractionService } from "../../../src/testing/interaction";
@@ -60,12 +60,12 @@ test("escapes injected line and terminal controls after redacting a mount", () =
   const file = "private-storage-token";
   const service = ServiceName.make("db\u001b");
   const target = PortablePath.make(`/var/${file}\nforged`);
-  const message = storageResetConfirmation(
+  const { message, steps } = storageResetQuestion(
     {
       app: "fixture",
       reset: [
         {
-          store: { name: "test-data", scope: "service", kind: "data" },
+          store: { name: `test-${file}`, scope: "service", kind: "data" },
           role: "data",
           mounts: [{ service, target }],
           databases: [],
@@ -83,6 +83,11 @@ test("escapes injected line and terminal controls after redacting a mount", () =
     createRedactor("secrets", { values: [file] }),
   );
 
+  expect(steps).toEqual([
+    "Remove the containers of db\\u001b that use the volumes.",
+    "Delete volume test-[redacted].",
+    "Start db\\u001b on fresh storage.",
+  ]);
   expect(message).not.toContain(file);
   expect(message).not.toContain("\u001b");
   expect(message).toContain("db\\u001b: /var/[redacted]\\u000aforged");

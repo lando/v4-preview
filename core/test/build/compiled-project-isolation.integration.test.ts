@@ -3,8 +3,8 @@ import { copyFile, mkdir, mkdtemp, realpath, symlink, writeFile } from "node:fs/
 import { tmpdir } from "node:os";
 import { join, resolve, win32 } from "node:path";
 import * as Schema from "effect/Schema";
+import { removeFixtureRoot } from "../../../scripts/test-fixture-cleanup.ts";
 import { runCaptured } from "./fixtures/host-execution-process.ts";
-import { removeAcceptanceRoot } from "./fixtures/opentui-acceptance-cleanup.ts";
 
 const suppliedBinary = process.env.LANDO_TEST_COMPILED_CLI;
 const readAppConfig = Schema.decodeUnknownSync(
@@ -75,7 +75,7 @@ describe.skipIf(suppliedBinary === undefined)("compiled CLI project isolation", 
   }, 60_000);
 
   afterAll(async () => {
-    if (root !== "") await removeAcceptanceRoot(root);
+    if (root !== "") await removeFixtureRoot(root);
   });
 
   describe.each([

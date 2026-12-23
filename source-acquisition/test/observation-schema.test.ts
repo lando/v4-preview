@@ -4,17 +4,18 @@ import { GcEntry, GcLeftover } from "../src/gc-schema.ts";
 import { EntryRecord } from "../src/records.ts";
 
 test.each([
-  { kind: "git", id: "a".repeat(40), treeDigest: "b".repeat(64), valid: true },
-  { kind: "archive", id: "a".repeat(64), treeDigest: "b".repeat(64), valid: true },
-  { kind: "git", id: "a".repeat(64), treeDigest: "b".repeat(64), valid: false },
-  { kind: "archive", id: "a".repeat(40), treeDigest: "b".repeat(64), valid: false },
-  { kind: "archive", id: "a".repeat(64), treeDigest: "bad", valid: false },
+  { kind: "git", format: 1, id: "a".repeat(40), treeDigest: "b".repeat(64), valid: true },
+  { kind: "archive", format: 2, id: "a".repeat(64), treeDigest: "b".repeat(64), valid: true },
+  { kind: "git", format: 1, id: "a".repeat(64), treeDigest: "b".repeat(64), valid: false },
+  { kind: "archive", format: 2, id: "a".repeat(40), treeDigest: "b".repeat(64), valid: false },
+  { kind: "archive", format: 2, id: "a".repeat(64), treeDigest: "bad", valid: false },
+  { kind: "archive", format: 1, id: "a".repeat(64), treeDigest: "b".repeat(64), valid: false },
 ])(
-  "entry record binds its kind to its identity and tree digest ($kind, $valid)",
+  "entry record binds its kind to its identity, tree format, and digest ($kind, $format, $valid)",
   ({ valid, ...identity }) => {
-    expect(
-      Schema.is(EntryRecord)({ version: 1, format: 1, ...identity, provenance: { source: "fixture" } }),
-    ).toBe(valid);
+    expect(Schema.is(EntryRecord)({ version: 1, ...identity, provenance: { source: "fixture" } })).toBe(
+      valid,
+    );
   },
 );
 

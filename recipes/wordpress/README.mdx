@@ -31,7 +31,7 @@ Page loads trigger WP-Cron by default. To run due events every five minutes as `
 
 `lando wp-config` makes `wp-config.php` read `DISABLE_WP_CRON` from the environment. Switch `cron` back to `false` and restart to let page loads trigger WP-Cron again. You don't need to recreate `wp-config.php`.
 
-`lando start` prints the app URL. `lando info` repeats it.
+`lando start` prints the app's HTTPS URL. `lando info` repeats it. HTTP requests redirect to HTTPS.
 
 To install WordPress on the started app:
 

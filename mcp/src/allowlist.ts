@@ -1,4 +1,5 @@
 import { McpAllowlistConflictError } from "@lando/sdk/errors";
+import type { DestructivePolicy } from "@lando/sdk/schema";
 
 export const APP_CONFIG_MCP_UNSAFE_IDS: ReadonlySet<string> = new Set([
   "app:config",
@@ -42,11 +43,12 @@ export const isMcpAllowlistForbidden = (id: string): boolean =>
 interface McpAllowlistSpecView {
   readonly id: string;
   readonly mcpAllowed?: boolean;
-  readonly destructive?: true;
+  readonly destructive?: DestructivePolicy;
 }
 
-/** Destructive exactly when the spec declares it; see `ExecutableCommandSpec.destructive`. */
-export const isMcpDestructiveCommand = (spec: McpAllowlistSpecView): boolean => spec.destructive === true;
+/** Destructive exactly when the command declares a policy, however that policy gets consent. */
+export const isMcpDestructiveCommand = (spec: McpAllowlistSpecView): boolean =>
+  spec.destructive !== undefined;
 
 export const assertMcpAllowlistSafe = (spec: McpAllowlistSpecView): void => {
   if (

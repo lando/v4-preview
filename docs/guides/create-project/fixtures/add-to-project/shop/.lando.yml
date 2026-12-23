@@ -1,0 +1,6 @@
+# The shop front end
+name: shop
+runtime: 4
+services:
+  web:
+    type: node:22

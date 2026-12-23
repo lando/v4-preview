@@ -132,7 +132,6 @@ export const dbCommandRedactionTokens = (result: unknown): ReadonlyArray<string>
 
 export const dbInputFromCommand = (action: DbAction, input: ExecutableCommandInput): DbCommandInput => ({
   action,
-  yes: input.flags.yes === true,
   ...(typeof input.flags.service === "string" ? { service: input.flags.service } : {}),
   ...(typeof input.args.file === "string" ? { file: input.args.file } : {}),
   ...(input.stdio === undefined ? {} : { stdio: input.stdio }),

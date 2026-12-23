@@ -12,6 +12,7 @@ import {
   readVolumeInitialization,
   volumeInitialization,
   volumeNeedsRootInitialization,
+  volumeRootSettleDeferred,
 } from "../src/volume-initialization.ts";
 
 const identity: VolumeIdentity = {
@@ -283,4 +284,32 @@ test("v1 receipt without root migrates as already initialized and refuses root r
       _tag: "Keep",
       result: false,
     });
+  }));
+
+test("a deferred root reads as settled, survives seeding, and only skipRoot ends it", () =>
+  isolated(async (store) => {
+    const state = await Effect.runPromise(volumeInitialization(store, identity));
+    await Effect.runPromise(state.recordCreation);
+    expect(await Effect.runPromise(state.deferRoot)).toBe(true);
+    const deferred = await Effect.runPromise(state.read);
+    expect(deferred).toEqual({
+      identity,
+      state: { _tag: "fresh" },
+      root: "initialized",
+      sharedRoot: "undecided",
+    });
+    expect(volumeNeedsRootInitialization(deferred, identity)).toBe(false);
+    expect(volumeRootSettleDeferred(deferred, identity)).toBe(true);
+    expect(await Effect.runPromise(state.beginRoot)).toBe(false);
+    expect(await Effect.runPromise(state.finishRoot)).toBe(false);
+    expect(await Effect.runPromise(state.begin("db-seed"))).toBe(true);
+    expect((await Effect.runPromise(state.read))?.sharedRoot).toBe("undecided");
+
+    expect(await Effect.runPromise(state.skipRoot)).toBe(true);
+    expect(await Effect.runPromise(state.read)).toEqual({
+      identity,
+      state: { _tag: "in-progress", operationId: "db-seed" },
+      root: "initialized",
+    });
+    expect(await Effect.runPromise(state.deferRoot)).toBe(false);
   }));

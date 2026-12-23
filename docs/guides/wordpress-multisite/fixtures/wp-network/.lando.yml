@@ -8,7 +8,7 @@ recipe:
     php: "8.4"
     redis: false
   producer:
-    contentDigest: sha256:af704d3646b8726fdc2256f7be887a1fffcd0262c4d7fa245b1847e6365f6634
+    contentDigest: sha256:d480c6fd82978c2da3b18f20476f0772bd1f2faa4e3b8c0045d718ff19f4f840
     manifestVersion: 0.1.0
     packageName: "@lando/recipe-wordpress"
     recipeId: wordpress
@@ -26,9 +26,7 @@ services:
     port: 80
     routes:
       - hostname: "{{ app.name }}.{{ proxy.defaultDomain }}"
-        scheme: both
       - hostname: "*.{{ app.name }}.{{ proxy.defaultDomain }}"
-        scheme: both
     type: "php:{{ recipe.php }}"
     uploadDirs:
       - wp-content/uploads

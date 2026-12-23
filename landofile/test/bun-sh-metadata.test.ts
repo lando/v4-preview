@@ -107,3 +107,17 @@ test("preserves explicit positional ordering from shared tooling semantics", () 
   // Then
   expect(result.input.args.map((arg) => arg.name)).toEqual(["first", "last"]);
 });
+
+test("a destructive script reserves yes for Lando", () => {
+  // Given / When
+  const accepted = Result.getOrThrow(normalizeBunShellScript(script({ destructive: true })));
+  const plain = Result.getOrThrow(normalizeBunShellScript(script({ flags: { yes: { boolean: true } } })));
+  const refused = Result.flip(
+    normalizeBunShellScript(script({ destructive: true, flags: { yes: { boolean: true } } })),
+  );
+  // Then
+  expect([accepted.destructive, plain.destructive]).toEqual([true, false]);
+  expect(Result.getOrThrow(refused).issues).toMatchObject([
+    { path: ["flags", "yes"], reason: "destructive-yes" },
+  ]);
+});

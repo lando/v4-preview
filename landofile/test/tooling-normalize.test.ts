@@ -38,6 +38,20 @@ describe("normalizeToolingTask", () => {
     },
   );
 
+  test("a task that is not destructive keeps its own yes flag and may be a wrapper", () => {
+    for (const task of [
+      { cmd: "a", flags: { yes: { boolean: true, alias: "y" } } },
+      { cmd: "a", destructive: false, flags: { yes: { boolean: true } } },
+      { cmd: "a", destructive: false, wrapper: true },
+    ] satisfies readonly ToolingTaskShape[])
+      expect(Result.getOrThrow(normalizeToolingTask("run", task)).destructive).toBe(false);
+    expect(
+      Result.getOrThrow(
+        normalizeToolingTask("run", { cmd: "a", destructive: true, flags: { force: { alias: "y" } } }),
+      ).destructive,
+    ).toBe(true);
+  });
+
   test("preserves mixed steps and independently inherits execution settings", () => {
     // Given
     const task: ToolingTaskShape = {
@@ -151,6 +165,17 @@ describe("normalizeToolingTask", () => {
     ["wrapper without a command", { wrapper: true }, ["wrapper"]],
     ["wrapper with flags", { cmd: "a", wrapper: true, flags: { loud: { boolean: true } } }, ["wrapper"]],
     ["wrapper with args", { cmd: "a", wrapper: true, args: { target: {} } }, ["wrapper"]],
+    ["wrapper that is destructive", { cmd: "a", wrapper: true, destructive: true }, ["wrapper"]],
+    [
+      "destructive task with its own yes flag",
+      { cmd: "a", destructive: true, flags: { yes: { boolean: true } } },
+      ["flags", "yes"],
+    ],
+    [
+      "destructive task with its own yes argument",
+      { cmd: "a", destructive: true, args: { yes: {} } },
+      ["args", "yes"],
+    ],
     ["wrapper with arguments disabled", { cmd: "a", wrapper: true, arguments: false }, ["wrapper"]],
     ["reserved task env", { env: { LANDO_X: "hidden" } }, ["env", "LANDO_X"]],
     [

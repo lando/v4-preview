@@ -87,7 +87,14 @@
       "import": "./src/config/paths.ts"
     }
   },
-  "files": ["./bin", "./dist", "!./dist/**/*.tsbuildinfo", "./src", "./container-helper"],
+  "files": [
+    "./bin",
+    "./dist",
+    "!./dist/**/*.tsbuildinfo",
+    "!dist/*.source-digest",
+    "./src",
+    "./container-helper"
+  ],
   "keywords": ["lando", "lando-core", "effect", "bun"],
   "dependencies": {
     "@gabrielbryk/jq-ts": "1.7.0",

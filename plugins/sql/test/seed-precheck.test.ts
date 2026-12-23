@@ -23,7 +23,7 @@ test.each([true, false])(
                 : undefined,
             ),
         },
-        { action: "seed", file: "-", yes: false, stdio: { stdin: Stream.empty } },
+        { action: "seed", file: "-", stdio: { stdin: Stream.empty } },
       ),
     );
     const error = Exit.isFailure(exit) ? Option.getOrUndefined(Cause.findErrorOption(exit.cause)) : undefined;
@@ -80,7 +80,6 @@ test.each(["seeded", "in-progress", "failed", "adopted", "foreign-owner"] as con
       executeDbCommand(deps, {
         action: "seed",
         file: "-",
-        yes: false,
         stdio: { stdin },
       }),
     );
@@ -151,7 +150,6 @@ test.each([
     executeDbCommand(deps, {
       action: "seed",
       file: "-",
-      yes: false,
       stdio: { stdin },
     }),
   );
@@ -175,7 +173,7 @@ test.each(["mysql:8.0", "postgres:16"])("refuses a stdin seed into a non-empty %
 
   // When the seed runs.
   const exit = await Effect.runPromiseExit(
-    executeDbCommand(harness.deps, { action: "seed", file: "-", yes: false, stdio: { stdin } }),
+    executeDbCommand(harness.deps, { action: "seed", file: "-", stdio: { stdin } }),
   );
 
   // Then it fails as not empty without reading stdin, claiming the volume, or transferring.
@@ -193,7 +191,7 @@ test("defers a failed early count to the locked check and still seeds", async ()
 
   // When the seed runs.
   const result = await Effect.runPromise(
-    executeDbCommand(harness.deps, { action: "seed", file: "-", yes: false, stdio: { stdin } }),
+    executeDbCommand(harness.deps, { action: "seed", file: "-", stdio: { stdin } }),
   );
 
   // Then the locked check counts again and the seed proceeds.

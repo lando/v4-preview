@@ -36,7 +36,7 @@ import * as HttpClient from "effect/http/HttpClient";
 import { makeRouteApplication } from "./apply-routes.ts";
 import { ensureDashboardFile } from "./dashboard.ts";
 import { deferredRouter } from "./deferred-router.ts";
-import { renderTraefikFallbackConfig } from "./diagnostics.ts";
+import { ensureFallbackFile } from "./diagnostics.ts";
 import { migrateLegacyRoutes } from "./legacy-routes.ts";
 import { stopLoopbackForwarder, userForwarderHost } from "./loopback-forwarder-host.ts";
 import { planLoopbackForwarder } from "./loopback-forwarder-plan.ts";
@@ -209,10 +209,7 @@ const finalizeRouterStartup = Effect.fn("TraefikRouter.finalizeRouterStartup")(f
   const ready = yield* assertAdvertisedForward(dependencies, advertised, context);
   yield* observeWatcherStartup(dependencies);
   if (ready) yield* confirmRouterAcquisition(dependencies);
-  yield* dependencies.fileSystem.writeAtomic(
-    fallbackConfigFile(dependencies.paths),
-    renderTraefikFallbackConfig(),
-  );
+  yield* ensureFallbackFile(dependencies);
   if (!ready) return;
   yield* dependencies.fileSystem.writeAtomic(
     routingStateFile(dependencies.paths),

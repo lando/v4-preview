@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { lstat, mkdtemp, readdir, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdtemp, readdir, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Effect } from "effect";
@@ -33,6 +33,18 @@ test("publishes over the bytes it read", async () => {
   const snapshot = await readConfigSnapshotBytes(file);
   expect(await publish(file, "a: 2\n", snapshot)).toBe("published");
   expect(await Bun.file(file).text()).toBe("a: 2\n");
+});
+
+test.skipIf(process.platform === "win32").each([
+  ["0600", 0o600],
+  ["0664", 0o664],
+] as const)("keeps the replaced file's %s permissions", async (_label, mode) => {
+  const file = join(dir, "config.yml");
+  await writeFile(file, "a: 1\n");
+  const snapshot = await readConfigSnapshotBytes(file);
+  await chmod(file, mode);
+  expect(await publish(file, "a: 2\n", snapshot)).toBe("published");
+  expect((await stat(file)).mode & 0o777).toBe(mode);
 });
 
 test("creates a file that was absent when it was read", async () => {

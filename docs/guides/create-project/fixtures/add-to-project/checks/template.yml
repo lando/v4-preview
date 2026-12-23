@@ -1,0 +1,18 @@
+id: checks
+title: Project checks
+description: Add a check script and a Lando task that runs it.
+version: 1.0.0
+target: existing
+merges:
+  - path: package.json
+    format: json
+    set:
+      scripts:
+        check: sh scripts/check.sh
+lando:
+  fragment:
+    tooling:
+      check:
+        service: web
+        cmds:
+          - sh scripts/check.sh

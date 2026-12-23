@@ -48,7 +48,6 @@ describe("automatic SQL recovery retention", () => {
           yield* TestClock.setTime(10000);
           const result = yield* executeDbCommand(fixture.deps, {
             action,
-            yes: true,
             file: "dump.sql",
             snapshotId: restoreSource,
           });
@@ -84,7 +83,6 @@ describe("automatic SQL recovery retention", () => {
           const exit = yield* Effect.exit(
             executeDbCommand(deps, {
               action,
-              yes: true,
               file: "dump.sql",
               snapshotId: restoreSource.id,
             }),
@@ -122,7 +120,7 @@ describe("automatic SQL recovery retention", () => {
 
           // When: a reset captures its undo point without a newer wall-clock timestamp.
           if (timing === "clock rollback") yield* TestClock.setTime(1000);
-          yield* executeDbCommand(fixture.deps, { action: "reset", yes: true });
+          yield* executeDbCommand(fixture.deps, { action: "reset" });
           return yield* fixture.mover.listSnapshots({ app: AppId.make("sql-app") });
         }).pipe(Effect.scoped, Effect.provide(TestClock.layer())),
       );
@@ -149,7 +147,7 @@ describe("automatic SQL recovery retention", () => {
 
         // When: the user restores from that oldest automatic snapshot.
         yield* TestClock.setTime(10000);
-        yield* executeDbCommand(fixture.deps, { action: "restore", yes: true, snapshotId: source });
+        yield* executeDbCommand(fixture.deps, { action: "restore", snapshotId: source });
         return { source, newest, listed: yield* fixture.mover.listSnapshots({}) };
       }).pipe(Effect.scoped, Effect.provide(TestClock.layer())),
     );
@@ -166,9 +164,7 @@ describe("automatic SQL recovery retention", () => {
     const deps = { ...fixture.deps, pruneSnapshots: () => Effect.fail(new FakeRestoreError()) };
 
     // When: SQL completes the mutation and attempts retention.
-    const result = await Effect.runPromise(
-      Effect.scoped(executeDbCommand(deps, { action: "reset", yes: true })),
-    );
+    const result = await Effect.runPromise(Effect.scoped(executeDbCommand(deps, { action: "reset" })));
 
     // Then: the result succeeds and the existing warning event surface reports cleanup failure.
     expect(result.service).toBe("database");
@@ -201,7 +197,7 @@ describe("automatic SQL recovery retention", () => {
     );
 
     // When: the current database is reset without an owner key.
-    await Effect.runPromise(Effect.scoped(executeDbCommand(deps, { action: "reset", yes: true })));
+    await Effect.runPromise(Effect.scoped(executeDbCommand(deps, { action: "reset" })));
 
     // Then: canonical root containment remains explicit rather than falling back to app id alone.
     expect(policies[0]?.filter).toEqual({
@@ -219,7 +215,7 @@ describe("automatic SQL recovery retention", () => {
     for (let index = 0; index < 5; index += 1) await Effect.runPromise(fixture.snapshot("reset"));
 
     // When: the user captures a manual snapshot.
-    await Effect.runPromise(Effect.scoped(executeDbCommand(fixture.deps, { action: "snapshot", yes: true })));
+    await Effect.runPromise(Effect.scoped(executeDbCommand(fixture.deps, { action: "snapshot" })));
 
     // Then: the automatic bucket is untouched.
     expect(fixture.removed).toEqual([]);
@@ -242,12 +238,11 @@ test("confirmed prune removes only the confirmed snapshots when one is saved dur
           Effect.gen(function* () {
             yield* TestClock.setTime(3000);
             savedDuringPrompt = (yield* fixture.snapshot("manual").pipe(Effect.orDie)).id;
-            return true;
           }),
       };
 
       // When: the user confirms keeping the newest manual snapshot.
-      const result = yield* executeDbCommand(deps, { action: "prune", yes: false, keepLatest: 1 });
+      const result = yield* executeDbCommand(deps, { action: "prune", keepLatest: 1 });
       const listed = yield* fixture.mover.listSnapshots({});
       if (savedDuringPrompt === undefined) throw new Error("the prompt did not open");
       return { older, newer, savedDuringPrompt, result, listed };
@@ -269,7 +264,7 @@ test("explicit recovery prune can preview and remove an upgrade restore point", 
       dataVersion: { label: "MySQL", series: "8.0", source: "record" },
     }),
   );
-  const options = { action: "prune", yes: true, keepLatest: 0, recovery: true } as const;
+  const options = { action: "prune", keepLatest: 0, recovery: true } as const;
   const preview = await Effect.runPromise(executeDbCommand(fixture.deps, { ...options, preview: true }));
   expect(preview.pruneCandidates).toEqual([point.id]);
   expect(fixture.removed).toEqual([]);

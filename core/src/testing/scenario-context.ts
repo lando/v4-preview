@@ -104,6 +104,8 @@ export interface ScenarioRunResult {
 export interface ScenarioRunOptions {
   /** Prompt answers keyed by prompt name. */
   readonly answers?: Readonly<Record<string, string>>;
+  /** Working directory for this run only. Defaults to the scenario's current working directory. */
+  readonly cwd?: string;
   /** Enter a scenario-local directory after a successful command such as create. */
   readonly enter?: string;
   /** Hard timeout for a compiled CLI child. */
@@ -879,7 +881,7 @@ const createRunCli = (
         traceIO.writeStderr(`authoring-step case=${authoringCase} step=${stepNumber} start\n`);
       });
     }
-    const cwd = getWorkingDirectory();
+    const cwd = options?.cwd ?? getWorkingDirectory();
     const result = yield* runner(args, cwd, resolveWorkspaceEnv(testDir, options));
     const durationMs = Math.max(0, (yield* Clock.currentTimeMillis) - started);
     yield* Effect.sync(() => {

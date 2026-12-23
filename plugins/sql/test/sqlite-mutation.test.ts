@@ -203,9 +203,7 @@ test("SQLite retains a 5000 ms busy timeout while holding one EXCLUSIVE connecti
 
 test("SQLite mutations suspend the exact running container and resume after catalogued recovery", async () => {
   const f = await fixture("success");
-  const result = await Effect.runPromise(
-    executeSqliteCommand(f.deps, { action: "reset", yes: true }, f.target),
-  );
+  const result = await Effect.runPromise(executeSqliteCommand(f.deps, { action: "reset" }, f.target));
   expect(f.transitions).toEqual(["suspend", "resume"]);
   const [snapshot] = await f.snapshots();
   expect(result.recoverySnapshotId).toBe(snapshot?.id);
@@ -223,9 +221,7 @@ test("SQLite warns when older recovery snapshots cannot be pruned after a comple
   const f = await fixture("retention-failure");
 
   // When: the mutation completes and its catalogue write succeeds.
-  const result = await Effect.runPromise(
-    executeSqliteCommand(f.deps, { action: "reset", yes: true }, f.target),
-  );
+  const result = await Effect.runPromise(executeSqliteCommand(f.deps, { action: "reset" }, f.target));
 
   // Then: the reset succeeds and one coded warning names the service, operation, and kept snapshot.
   expect(result.recoverySnapshotId).toBeDefined();
@@ -244,9 +240,7 @@ test("SQLite warns when older recovery snapshots cannot be pruned after a comple
 
 test("SQLite initializes missing targets without advertising a recovery snapshot", async () => {
   const f = await fixture("missing");
-  const result = await Effect.runPromise(
-    executeSqliteCommand(f.deps, { action: "reset", yes: true }, f.target),
-  );
+  const result = await Effect.runPromise(executeSqliteCommand(f.deps, { action: "reset" }, f.target));
   expect(result.recoverySkipped).toBe("database-missing");
   expect(result.recoverySnapshotId).toBeUndefined();
   expect(await f.snapshots()).toEqual([]);
@@ -278,9 +272,7 @@ for (const mode of [
 ] as const) {
   test(`SQLite resumes after ${mode} and preserves the correct recovery evidence`, async () => {
     const f = await fixture(mode);
-    const exit = await Effect.runPromiseExit(
-      executeSqliteCommand(f.deps, { action: "reset", yes: true }, f.target),
-    );
+    const exit = await Effect.runPromiseExit(executeSqliteCommand(f.deps, { action: "reset" }, f.target));
     if (!Exit.isFailure(exit)) throw new Error("Expected mutation failure");
     const error = Option.getOrThrow(Cause.findErrorOption(exit.cause));
     expect(f.transitions).toEqual(["suspend", "resume"]);
