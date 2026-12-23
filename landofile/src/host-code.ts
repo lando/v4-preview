@@ -117,7 +117,7 @@ const mayLeaveProject = (path: unknown): boolean =>
     isTemplated(path) ||
     path.startsWith("~") ||
     isAbsolute(path) ||
-    win32.isAbsolute(path) ||
+    win32.parse(path).root !== "" ||
     path.split(/[\\/]/u).includes(".."));
 
 /** Whether a listed command needs approval with this input. A value only a run can decide counts as set. */
