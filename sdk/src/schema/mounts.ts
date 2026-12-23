@@ -356,6 +356,7 @@ export type FileSyncCoverageEntry = Pick<FileSyncPlan, "session">;
 
 /** Plan shape required to verify accelerated session coverage. */
 export type FileSyncCoveragePlan = Pick<AppPlan, "id" | "name" | "root" | "extensions"> & {
+  readonly kind?: LandoAppKind | undefined;
   readonly services: Readonly<Record<string, MountListOwner>>;
   readonly fileSync: ReadonlyArray<FileSyncCoverageEntry>;
 };
@@ -373,8 +374,13 @@ export const hasStructuralFileSyncCoverage = (
     readonly pathEquals?: (left: string, right: string) => boolean;
   },
 ): boolean => {
-  const expected = plannedFileSyncSessions(plan);
   const sessions = options?.sessions ?? plan.fileSync.map((entry) => entry.session);
+  // The plan carries no app kind; the sessions record it. Derive it from them
+  // (an explicit plan kind wins) so scratch/global sessions verify against
+  // their own namespace instead of failing a hard-coded "user" check. The
+  // volume-name comparison below ties the claimed kind to the derived names.
+  const kind = plan.kind ?? sessions[0]?.app.kind ?? "user";
+  const expected = plannedFileSyncSessions({ ...plan, kind });
   const pathEquals = options?.pathEquals ?? ((left: string, right: string) => left === right);
   if (
     expected === undefined ||
@@ -388,6 +394,7 @@ export const hasStructuralFileSyncCoverage = (
   for (const entry of plan.fileSync) {
     const key = `${entry.session.service}/${entry.session.mountKey}`;
     if (
+      entry.session.app.kind !== kind ||
       plannedKeys.has(key) ||
       !expected.some(
         (mount) => mount.service === entry.session.service && mount.mountKey === entry.session.mountKey,
@@ -407,7 +414,7 @@ export const hasStructuralFileSyncCoverage = (
     if (mount === undefined) return false;
     const expectedExcludes = mount.excludes;
     return (
-      session.app.kind === "user" &&
+      session.app.kind === kind &&
       session.app.id === plan.id &&
       pathEquals(session.app.root, plan.root) &&
       session.permissions === undefined &&

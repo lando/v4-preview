@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { mergeAppliedPlan } from "@lando/container-runtime/plan";
 import { FileSyncStartError } from "@lando/sdk/errors";
-import { ServiceName } from "@lando/sdk/schema";
+import { ServiceName, fileSyncVolumeName, landoNativeAppSlug } from "@lando/sdk/schema";
 import { TestRuntimeProvider } from "@lando/sdk/test";
 import { Effect, Result } from "effect";
 import { requireFileSyncProvider } from "../../src/operations/file-sync-acquire.ts";
@@ -22,6 +22,39 @@ test("the executable bundle keeps persisted session bytes and one recorded engin
     expect(result.success.sessions).toEqual(acceleratedPlan.fileSync.map(({ session }) => session));
     expect(result.success.sessions[0]).toBe(acceleratedPlan.fileSync[0]?.session);
   }
+});
+
+test("scratch sessions verify against their own s-- namespace", () => {
+  const first = acceleratedPlan.fileSync[0];
+  if (first === undefined) throw new Error("Missing accelerated fixture");
+  const scratch = {
+    ...acceleratedPlan,
+    fileSync: [
+      {
+        ...first,
+        session: {
+          ...first.session,
+          app: { ...first.session.app, kind: "scratch" as const },
+          target: {
+            ...first.session.target,
+            name: fileSyncVolumeName(
+              landoNativeAppSlug({
+                slug: acceleratedPlan.name,
+                kind: "scratch",
+                extensions: acceleratedPlan.extensions,
+              }),
+              first.session.service,
+              first.session.mountKey,
+            ),
+          },
+        },
+      },
+    ],
+  };
+  expect(Result.isSuccess(normalizeFileSyncBundle(scratch))).toBe(true);
+  // A caller that knows the app kind still pins it.
+  expect(Result.isFailure(normalizeFileSyncBundle(scratch, "user"))).toBe(true);
+  expect(Result.isSuccess(normalizeFileSyncBundle(scratch, "scratch"))).toBe(true);
 });
 
 test("mixed, missing, duplicate and orphan sessions fail before acquisition", async () => {

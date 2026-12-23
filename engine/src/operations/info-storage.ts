@@ -125,7 +125,14 @@ export const plannedInfoMounts = (
               ...fact,
               type: "volume",
               source: fileSyncVolumeName(
-                landoNativeAppSlug({ slug: plan.name, extensions: plan.extensions }),
+                landoNativeAppSlug({
+                  slug: plan.name,
+                  kind: plan.fileSync.find(
+                    ({ session }) =>
+                      session.service === service.name && session.mountKey === mount.mountKey,
+                  )?.session.app.kind,
+                  extensions: plan.extensions,
+                }),
                 fileSyncOwner(String(service.name), mount),
                 mount.mountKey,
               ),

@@ -15,30 +15,20 @@ export type FileSyncExecutionBundle =
 
 export const normalizeFileSyncBundle = (
   plan: AppPlanBase,
-  kind: AppRef["kind"] = "user",
+  kind?: AppRef["kind"],
 ): Result.Result<FileSyncExecutionBundle, FileSyncStartError> => {
   const expected = plannedFileSyncSessions(plan);
   if (expected !== undefined && expected.length === 0 && plan.fileSync.length === 0)
     return Result.succeed({ kind: "ordinary", sessions: [] });
   const first = plan.fileSync[0];
+  const expectedKind = kind ?? first?.session.app.kind ?? "user";
   if (
     first !== undefined &&
     first.engineId.length > 0 &&
     plan.fileSync.every(
-      ({ engineId, session }) => engineId === first.engineId && session.app.kind === kind,
+      ({ engineId, session }) => engineId === first.engineId && session.app.kind === expectedKind,
     ) &&
-    hasStructuralFileSyncCoverage(
-      {
-        ...plan,
-        fileSync: plan.fileSync.map(({ session }) => ({
-          session: {
-            ...session,
-            app: { ...session.app, kind: "user" as const },
-          },
-        })),
-      },
-      { pathEquals: sameRealpath },
-    )
+    hasStructuralFileSyncCoverage({ ...plan, kind: expectedKind }, { pathEquals: sameRealpath })
   )
     return Result.succeed({
       kind: "accelerated",
@@ -57,7 +47,7 @@ export const normalizeFileSyncBundle = (
 
 export const fileSyncBundle = (
   plan: AppPlanBase,
-  kind: AppRef["kind"] = "user",
+  kind?: AppRef["kind"],
 ): Effect.Effect<FileSyncExecutionBundle, FileSyncStartError> =>
   Result.match(normalizeFileSyncBundle(plan, kind), {
     onFailure: Effect.fail,
