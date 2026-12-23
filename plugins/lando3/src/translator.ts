@@ -44,6 +44,7 @@ import { detectLando3, isAppRootLando3Layer, sourceLayerForDocument } from "./de
 import { dedupeDiagnostics, orderDiagnostics } from "./diagnostics.ts";
 import { foldToTargetLayers, legacyPrefixViews } from "./effective-views.ts";
 import { establishedRecipe } from "./established-recipe.ts";
+import { rejectLando4Recipe } from "./lando4-sources.ts";
 import { mergeLegacySources, mergedToPlain, occurrencesAt } from "./legacy-merge.ts";
 import { legacyReferenceDiagnostics } from "./legacy-references.ts";
 import { lowerAppNames } from "./lower-top-level.ts";
@@ -150,6 +151,13 @@ export const makeLando3ConfigTranslator = (ports: Lando3TranslatorPorts): Config
         return landofileLayerRank(layer) <= lastRank && !establishedTargets.has(layer);
       });
       const sources = yield* Effect.forEach(legacyLayers, parseSource(ports));
+      yield* rejectLando4Recipe(
+        sources,
+        layers.filter(
+          (document) => !establishedTargets.has(lando3TargetLayer(sourceLayerForDocument(document))),
+        ),
+        parseSource(ports),
+      );
       const merged = mergeLegacySources(sources);
       const prefixes = legacyPrefixViews(sources);
       const folded = foldToTargetLayers(prefixes);

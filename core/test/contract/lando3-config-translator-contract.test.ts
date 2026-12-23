@@ -10,6 +10,7 @@ import { mergeRecipeLayers } from "@lando/sdk/recipes";
 import {
   ConfigTranslateDetectInput,
   ConfigTranslateInput,
+  LANDOFILE_EDITOR_SCHEMA_URL,
   LandofileAuthoringFragment,
   LandofileAuthoringFragmentNative,
   type LandofileLayer,
@@ -1286,4 +1287,56 @@ test("a removal that would also hide a recipe option's setting asks for review a
     }),
   ]);
   expect(await hidden("ONLY_MINE")).toEqual([]);
+});
+
+test("a full conversion that meets a Lando 4 recipe file names the files left to convert", async () => {
+  const translator = await loadBundledTranslator();
+  const lando4 = "name: legacy-app\nrecipe: {id: drupal, options: {php: '8.4'}}\n";
+  const failure = async (files: Readonly<Record<string, string>>) => {
+    const documents = Object.entries(files).map(([name, text]) => ({
+      ...document(name, name, text),
+      layerId: name === ".lando.yml" ? "canonical" : name.split(".")[2],
+    }));
+    const result = await Effect.runPromise(
+      Effect.result(
+        translator.translate(
+          Schema.decodeUnknownSync(ConfigTranslateInput)({
+            ...translateInput,
+            documents,
+            selectedSourceIds: Object.keys(files),
+            writableLayerIds: ["base", "dist", "canonical", "local", "user"],
+          }),
+        ),
+      ),
+    );
+    if (Result.isSuccess(result)) throw new Error("Expected the conversion to refuse.");
+    return result.failure;
+  };
+  const legacy = "services: {appserver: {xdebug: true}}\n";
+  const nothingLeft = "There is nothing left to convert. Run lando app:config:lint to check the app.";
+  expect(await failure({ ".lando.yml": lando4 })).toMatchObject({
+    message: ".lando.yml is already a Lando 4 Landofile.",
+    remediation: nothingLeft,
+    cause: { _tag: "Lando3UnsupportedRecipeError", reason: "already-lando4", recipeId: "drupal" },
+  });
+  expect(await failure({ ".lando.yml": lando4, ".lando.local.yml": legacy })).toMatchObject({
+    remediation:
+      "Convert only what is still Lando 3: lando app:config:translate --from lando3 --file .lando.local.yml --write",
+  });
+  expect(
+    await failure({ ".lando.base.yml": legacy, ".lando.yml": lando4, ".lando.local.yml": legacy }),
+  ).toMatchObject({
+    remediation: expect.stringContaining(" --file .lando.base.yml --file .lando.local.yml --write"),
+  });
+  for (const converted of [
+    "recipe: {options: {php: '8.3'}}\n",
+    `# yaml-language-server: $schema=${LANDOFILE_EDITOR_SCHEMA_URL}\n${legacy}`,
+  ])
+    expect(await failure({ ".lando.yml": lando4, ".lando.local.yml": converted })).toMatchObject({
+      remediation: nothingLeft,
+    });
+  expect(await failure({ ".lando.yml": "name: legacy-app\nrecipe: {options: {}}\n" })).toMatchObject({
+    message: "recipe must be a plain string id.",
+    cause: { reason: "non-string" },
+  });
 });

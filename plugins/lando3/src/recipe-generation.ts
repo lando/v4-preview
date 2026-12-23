@@ -11,7 +11,7 @@ import { equal } from "./layer-delta-values.ts";
 import type { V4Wire } from "./lowering-contract.ts";
 
 export const recipeFailure = (
-  view: LegacyPrefixView,
+  view: Pick<LegacyPrefixView, "layer">,
   details: {
     readonly recipeId: string;
     readonly reason: Lando3UnsupportedRecipeError["reason"];
