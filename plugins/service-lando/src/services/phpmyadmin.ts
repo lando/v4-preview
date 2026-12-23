@@ -177,8 +177,7 @@ const applyPhpMyAdminWire = (ctx: AppFeatureContext): Effect.Effect<void, PhpMyA
     }
   }
 
-  ctx.forEachSelected((mutator) => {
-    if (mutator.service.serviceType !== "phpmyadmin") return;
+  ctx.forEachMutable((mutator) => {
     const override = authored.get(mutator.service.serviceName);
     if (override !== undefined) {
       applyPmaEnv(mutator, override, override.creds);

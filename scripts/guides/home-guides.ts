@@ -601,6 +601,11 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     ],
   },
   {
+    feature: "php-baseline",
+    guide: "docs/guides/services/php-customization.mdx",
+    sources: ["plugins/service-lando/src/services/php-baseline.ts"],
+  },
+  {
     feature: "php-composer-cache",
     guide: "docs/guides/tooling/php-composer-workflows.mdx",
     sources: ["plugins/service-lando/src/services/php-composer-cache.ts"],
@@ -620,11 +625,6 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
       "sdk/src/settings/php-ini.ts",
       "sdk/src/settings/render.ts",
     ],
-  },
-  {
-    feature: "php-upload-limits",
-    guide: "docs/guides/services/php-upload-limits.mdx",
-    sources: ["plugins/service-lando/src/services/php-baseline.ts"],
   },
   {
     feature: "php-xdebug",
@@ -754,11 +754,30 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     sources: ["core/src/recipes/init-pipeline/encoding.ts", "sdk/src/recipes/select-variants.ts"],
   },
   {
+    feature: "router-dynamic-file-escaping",
+    guide: "docs/guides/proxy/route-shorthand.mdx",
+    sources: ["plugins/proxy-traefik/src/dynamic-yaml.ts"],
+  },
+  {
     feature: "router-file-watcher-diagnostics",
     guide: "docs/guides/global/doctor-walkthrough.mdx",
     sources: [
       "plugins/proxy-traefik/src/doctor-watcher.ts",
       "plugins/proxy-traefik/src/watcher-diagnostics.ts",
+    ],
+  },
+  {
+    feature: "router-https-upgrade",
+    guide: "docs/guides/services/router-and-scanner.mdx",
+    sources: ["plugins/proxy-traefik/src/https-upgrade.ts"],
+  },
+  {
+    feature: "router-inside-app-networks",
+    guide: "docs/guides/subsystems/service-dns.mdx",
+    sources: [
+      "engine/src/global-app/app-networks.ts",
+      "engine/src/lifecycle/router-networks.ts",
+      "plugins/proxy-traefik/src/entrypoints.ts",
     ],
   },
   {

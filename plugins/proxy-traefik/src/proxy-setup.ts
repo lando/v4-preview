@@ -30,6 +30,7 @@ export const mapSetupError = (
   | RouterPortPinMismatch
   | RouterWatcherError => {
   if (cause instanceof AppPlacementError) return cause;
+  if (cause instanceof ProxySetupError) return cause;
   if (cause instanceof RouterPortsExhausted || cause instanceof RouterPortPinMismatch) {
     return cause;
   }

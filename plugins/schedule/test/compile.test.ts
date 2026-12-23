@@ -26,7 +26,7 @@ const context = (services: ReadonlyArray<ServiceView>, clones: ClonedServiceRequ
     appRoot,
     config: {},
     selected: services,
-    forEachSelected: () => undefined,
+    forEachMutable: () => undefined,
     select: () => undefined,
     addClonedService: (request) => {
       clones.push(request);

@@ -54,7 +54,7 @@ const buildPlugin = (
     declareEndpoints: (ctx) =>
       Effect.sync(() => {
         calls.push("app-declaration");
-        expect("forEachSelected" in ctx).toBe(false);
+        expect("forEachMutable" in ctx).toBe(false);
         expect(ctx.selected.map((view) => view.serviceName)).toEqual(["web"]);
         expect(ctx.selected[0]?.resolutionMetadata).toEqual(metadata);
         return { web: invalid === "app" ? [{ ...listener(9000), port: 65536 }] : ["late=http:9000"] };
@@ -62,7 +62,7 @@ const buildPlugin = (
     apply: (ctx) =>
       Effect.sync(() => {
         expect(ctx.selected[0]?.resolutionMetadata).toEqual(metadata);
-        ctx.forEachSelected((service) => expect(service.service.resolutionMetadata).toEqual(metadata));
+        ctx.forEachMutable((service) => expect(service.service.resolutionMetadata).toEqual(metadata));
         calls.push("app-apply");
       }),
   };

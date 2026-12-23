@@ -1,5 +1,6 @@
 import type { EnvironmentDependencies } from "@lando/landofile/environment-dependencies";
 import {
+  freezeAppFeatureValue,
   selectAppFeatureServices,
   triggeredAppFeatureServices,
   writableAppFeatureServices,
@@ -72,16 +73,18 @@ export const decodeAppFeatureConfig = (
   feature: ComposeAppFeature,
 ): Effect.Effect<Readonly<Record<string, unknown>>, AppFeatureError> => {
   const rawConfig = feature.config ?? {};
-  if (feature.definition.schema === undefined) return Effect.succeed(rawConfig);
+  if (feature.definition.schema === undefined) return Effect.succeed(freezeAppFeatureValue(rawConfig));
   const decoded = Schema.decodeUnknownResult(feature.definition.schema)(rawConfig, {
     onExcessProperty: "error",
   });
   if (Result.isSuccess(decoded)) {
     const value = decoded.success;
     return Effect.succeed(
-      typeof value === "object" && value !== null && !Array.isArray(value)
-        ? Object.fromEntries(Object.entries(value))
-        : rawConfig,
+      freezeAppFeatureValue(
+        typeof value === "object" && value !== null && !Array.isArray(value)
+          ? Object.fromEntries(Object.entries(value))
+          : rawConfig,
+      ),
     );
   }
   const details = validationIssuesFromSchemaIssue(decoded.failure.issue)

@@ -130,7 +130,7 @@ If you are looking for a public surface or policy:
 | `ServiceInfo.removedFromLandofile`, omission of absent removed services, and explicit selection refusal | 06 | §6.10 |
 | `InfoAppResult.appliedStateIssue` for a protected applied-state record | 05 + 06 + 08 | §5.5.2 + §6.10 + §8.2 |
 | `ServiceType` (including planned primary listen-port selection), `ServiceFeature`, and `AppFeature` contracts | 06 | §6.11 |
-| Shared app-feature activation, selection, declared-write resolution, undeclared-write refusal, and mutation-conflict rules (`@lando/sdk/app-features`), used by planning and the app-feature contract kit | 06 + 09 | §6.11.4 + §16.2 |
+| Shared app-feature activation, selection, read-only views, declared-write resolution (`mutates`, `forEachMutable`), undeclared-write refusal, and mutation-conflict rules (`@lando/sdk/app-features`), used by planning and the app-feature contract kit | 06 + 09 | §6.11.4 + §16.2 |
 | Provider-independent service/app endpoint declarations (`EndpointDeclaration.Encoded`, strict decode once, tagged feature failures), effective numeric route declarations before application, finalization replay from original inputs, immutable selection facts, and non-endpoint application | 06 | §6.11.0 + §6.11.4 |
 | Read-only service-type resolution metadata in app-feature declaration and application | 06 | §6.11.4 |
 | Generated companion services: `addClonedService`, `AppFeatureCloneError`, the shell requirement (`extraBuildSteps`, `requiresShell`), shared and non-inherited parent facts, naming, provenance, selection, and removal | 06 | §6.11.4 + §6.11.5 |
@@ -261,6 +261,7 @@ If you are looking for a public surface or policy:
 | macOS loopback forwarder, LaunchAgent ownership, setup consent, doctor, and uninstall | 08 + 11 | §8 + §10.2.3 + §10.8 |
 | `router.portHelper`: installation-only opt-out, owned helper removal, and doctor | 07 + 11 | §7.5 + §7.6 + §10.2.3 + §10.8 |
 | `RouterWatcherError` classification and plain-text detail | 11 | §10.2.1 |
+| In-network router listeners on published ports, HTTPS-upgrade companions, router port-pair rules, and app-network reconciliation when the router container changes | 07 + 11 | §7.5 + §10.2 |
 | Manifest-only router selection, static global-service requirements, and plan-cache identity | 04 + 10 + 11 | §4.3 + §9.5 + §10.2 |
 | Exact route-application acceptance, served-TLS proof, one-label default-domain certificates and proof hostnames, single-label HTTPS wildcard refusal, retained-route partition omission of uncoverable legacy HTTPS legs across selected stop/start/relaunch and global policy cleanup, router mutation lock, bounded convergence, warm-route reuse, and stopped-router withdrawal | 11 | §10.2.1 |
 | Certificate authority, proxy trust, Effect HTTP client, strict content decoding, redirect target policy (`network.redirects.allowPrivateHosts`), request policy, and downloads | 11 | §10.3 |

@@ -31,6 +31,7 @@ import { Effect, Stream } from "effect";
 import type { ResolvedAppTarget } from "../landofile/app-resolution.ts";
 import { requestedStopServices } from "../operations/stop-selection.ts";
 import { explicitToolingConsent } from "../operations/tooling-consent.ts";
+import { withProviderSelectionScope } from "../providers/selection-cache.ts";
 import { provideRuntime, provideRuntimeStream } from "../runtime/observability.ts";
 import type { AppLifecycle } from "./lifecycle.ts";
 import type { AppOperations } from "./operations.ts";
@@ -58,7 +59,8 @@ export const makeAppHandle = (
 ): App => {
   const { plan, app: ref, root } = target;
   const remotes = makeRemoteSnapshot(target);
-  const provide = <A, E, R>(program: Effect.Effect<A, E, R>) => provideRuntime(program, runtime);
+  const provide = <A, E, R>(program: Effect.Effect<A, E, R>) =>
+    provideRuntime(withProviderSelectionScope(program), runtime);
   const stageReplacement = Effect.fnUntraced(function* () {
     const current = yield* lifecycle.current;
     const resumeScope = current ?? (yield* lifecycle.stageFresh);

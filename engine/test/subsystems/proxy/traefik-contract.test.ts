@@ -74,8 +74,9 @@ test("bundled Traefik satisfies the RouterService contract suite", async () => {
   );
 
   expect([...files.keys()]).toEqual(["/lando/global/proxy-traefik/dynamic/.lando-port-acquisition.json"]);
-  expect(runtime.snapshots.some(({ routers }) => routers.length === 3)).toBe(true);
-  expect(runtime.snapshots.at(-1)?.routers).toHaveLength(1);
+  // Two schemes for the `both` route plus the HTTPS route and its HTTP upgrade companion.
+  expect(runtime.snapshots.some(({ routers }) => routers.length === 4)).toBe(true);
+  expect(runtime.snapshots.at(-1)?.routers).toHaveLength(2);
 });
 
 test("real filesystem status sees configured routing and stop removes route and certificate artifacts", async () => {
