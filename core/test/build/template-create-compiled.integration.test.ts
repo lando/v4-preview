@@ -20,6 +20,8 @@ import { BATCH_JOURNAL_KEY } from "@lando/managed-file/batch-journal";
 import { managedStateDirForRoot } from "@lando/managed-file/publish";
 import { sha256Hex } from "@lando/sdk/digest";
 import { appIdentityKey } from "@lando/sdk/schema";
+import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
+import { Effect } from "effect";
 import { removeFixtureRoot } from "../../../scripts/test-fixture-cleanup.ts";
 import { runCaptured } from "./fixtures/host-execution-process.ts";
 import { runPrompt } from "./fixtures/opentui-prompt.ts";
@@ -874,25 +876,6 @@ merges:
     const target = join(site.destination, "settings.json");
     expect(await readFile(target, "utf8")).toBe('{"name":"starter","enabled":true,"count":2}\n');
     if (process.platform !== "win32") expect((await stat(target)).mode & 0o7777).toBe(0o400);
-  }, 60_000);
-
-  test("rejects a secret declaration alongside a file mode and merge", async () => {
-    await using site = await fixture();
-    await site.file("settings.json", "{}\n");
-    await site.manifest(`rules:
-  - match: settings.json
-    mode: "0755"
-    secret: true
-merges:
-  - path: settings.json
-    format: json
-    set:
-      enabled: true
-`);
-    const result = await site.run(1, "create", "site-news", "--yes");
-    expect(result.error).toMatchObject({ _tag: "TemplateManifestError" });
-    expect(result.error.message).toContain("rules[0].secret");
-    await expect(readdir(site.destination)).rejects.toMatchObject({ code: "ENOENT" });
   }, 60_000);
 
   test.each(['"0788"', '"755"', "0755", '"1755"', '"2755"', '"4755"', '"0000"', '"0044"', '"0200"'])(
@@ -3038,4 +3021,331 @@ lando:
   );
   expect(result.exitCode, result.stdout + result.stderr).toBe(0);
   expect(JSON.parse(result.stdout).result.value).toBe(label);
+}, 60_000);
+
+const canary = "sk_live_canary-4f1c";
+const secretRule = `rules:
+  - match: .env.local.tmpl
+    secret: true
+`;
+const secretQuestions = `questions:
+  - name: title
+    type: text
+    message: Site title
+    default: News
+  - name: api_key
+    type: secret
+    message: Stripe API key
+    validate:
+      pattern: '^sk_'
+`;
+
+async function secretFixture(extraEnv: NodeJS.ProcessEnv = {}) {
+  const site = await fixture({
+    LANDO_NO_OPENTUI_PROMPTS: "1",
+    LANDO_SECRET_STRIPE_KEY: undefined,
+    ...extraEnv,
+  });
+  await site.manifest(secretQuestions + secretRule);
+  await site.file(".env.local.tmpl", "STRIPE_KEY={{ answers.api_key }}\nTITLE={{ answers.title }}\n");
+  await site.file(".gitignore", ".env.local\n");
+  const target = join(site.destination, ".env.local");
+  return {
+    ...site,
+    target,
+    /** Files outside the project, other than the authored inputs, that hold the secret. */
+    leaks: async () => {
+      const found: string[] = [];
+      for (const root of ["cache", "conf", "data"])
+        for (const entry of await readdir(join(site.root, root), {
+          recursive: true,
+          withFileTypes: true,
+        }).catch((error: NodeJS.ErrnoException) => {
+          if (error.code === "ENOENT") return [];
+          throw error;
+        })) {
+          const path = join(entry.parentPath, entry.name);
+          if (entry.isFile() && (await readFile(path)).includes(canary)) found.push(path);
+        }
+      return found;
+    },
+    expectNothingWritten: () => expect(lstat(site.destination)).rejects.toMatchObject({ code: "ENOENT" }),
+  };
+}
+
+const expectOwnerOnly = async (target: string) => {
+  if (process.platform !== "win32") return expect((await stat(target)).mode & 0o7777).toBe(0o600);
+  // Windows has no owner-only mode, so check the access list.
+  await Effect.runPromise(
+    PrivateFileAccessService.pipe(
+      Effect.flatMap((access) => Effect.promise(() => access.verify(target))),
+      Effect.provide(PrivateFileAccessService.layer),
+    ),
+  );
+};
+
+const expectSecretFile = async (target: string) => {
+  expect(await readFile(target, "utf8")).toBe(`STRIPE_KEY=${canary}\nTITLE=News\n`);
+  await expectOwnerOnly(target);
+};
+
+const secretEntry = {
+  path: ".env.local",
+  action: "render",
+  mode: "0600",
+  replaced: false,
+  existed: false,
+  secret: true,
+};
+
+test.skipIf(process.platform === "win32").each(["typed value", "typed reference"] as const)(
+  "a masked prompt writes an owner-only secret file and never shows its value (%s)",
+  async (input) => {
+    await using site = await secretFixture({ LANDO_SECRET_STRIPE_KEY: canary });
+    const resultFile = join(site.root, "create-result");
+    let output = "";
+    const decoder = new TextDecoder();
+    const child = Bun.spawn({
+      cmd: [
+        "sh",
+        "-c",
+        'exec "$@" > "$SECRET_RESULT"',
+        "redirect-stream",
+        ...cli,
+        "create",
+        "./starter",
+        "site-news",
+        "--log-level=debug",
+      ],
+      cwd: site.root,
+      env: { ...site.env, SECRET_RESULT: resultFile, TERM: "xterm-256color" },
+      signal: AbortSignal.timeout(45_000),
+      terminal: {
+        rows: 34,
+        cols: 100,
+        data: (_terminal, data) => {
+          output += decoder.decode(data, { stream: true });
+        },
+      },
+    });
+    const enter = async (prompt: string, line: string, count = 1) => {
+      for (let n = 0; n < 1000 && child.exitCode === null; n++) {
+        if (output.split(prompt).length > count) {
+          child.terminal?.write(`${line}\r`);
+          return;
+        }
+        await Bun.sleep(20);
+      }
+      throw new Error(`Missing prompt "${prompt}": ${Bun.stripANSI(output).slice(-2000)}`);
+    };
+    try {
+      await enter("Site title", "");
+      await enter("Stripe API key", "wrong-prefix-value");
+      await enter("Stripe API key", input === "typed value" ? canary : "${secret:STRIPE_KEY}", 2);
+      expect(await child.exited, Bun.stripANSI(output)).toBe(0);
+    } finally {
+      child.terminal?.close();
+      if (child.exitCode === null) child.kill("SIGKILL");
+      await child.exited;
+    }
+    await expectSecretFile(site.target);
+    const shown = Bun.stripANSI(output) + (await readFile(resultFile, "utf8"));
+    expect(shown).toContain("render (secret)  .env.local");
+    expect(shown).not.toContain(canary);
+    expect(shown).not.toContain("wrong-prefix-value");
+    expect(await site.leaks()).toEqual([]);
+  },
+  60_000,
+);
+
+test("an unattended create resolves a stored-secret reference and keeps the value out of its output", async () => {
+  await using site = await secretFixture({ LANDO_SECRET_STRIPE_KEY: canary });
+  const answersFile = join(site.root, "answers.json");
+  await writeFile(answersFile, JSON.stringify({ api_key: "${secret:STRIPE_KEY}" }));
+  const events = await runCaptured(
+    [
+      ...cli,
+      "create",
+      "./starter",
+      "site-news",
+      "--yes",
+      "--answer",
+      "api_key=${secret:STRIPE_KEY}",
+      "--renderer=json",
+      "--log-level=debug",
+    ],
+    site.root,
+    site.env,
+  );
+  expect(events.exitCode, events.stdout + events.stderr).toBe(0);
+  expect(events.stdout + events.stderr).not.toContain(canary);
+  await expectSecretFile(site.target);
+  const fromFile = await site.run(0, "create", "from-file", "--yes", "--answers", answersFile);
+  await expectSecretFile(join(site.root, "from-file", ".env.local"));
+  expect(fromFile.result.answers).toEqual({ title: "News" });
+  expect(fromFile.result.files).toContainEqual(secretEntry);
+  expect(await site.leaks()).toEqual([]);
+}, 60_000);
+
+test("a missing, empty, or invalid stored secret writes nothing", async () => {
+  await using site = await secretFixture();
+  const answer = "--answer=api_key=${secret:STRIPE_KEY}";
+  const missing = await site.run(1, "create", "site-news", "--yes", answer);
+  expect(missing.error).toMatchObject({ _tag: "SecretNotFoundError", secret: "STRIPE_KEY" });
+  await site.expectNothingWritten();
+  for (const value of ["", "wrong-prefix-value"]) {
+    const refused = await runCaptured(
+      [...cli, "create", "./starter", "site-news", "--yes", answer, "--format=json"],
+      site.root,
+      { ...site.env, LANDO_SECRET_STRIPE_KEY: value },
+    );
+    expect(refused.exitCode).toBe(1);
+    expect(JSON.parse(refused.stdout).error).toMatchObject({
+      _tag: "PromptValidationError",
+      promptName: "api_key",
+    });
+    expect(refused.stdout + refused.stderr).not.toContain("wrong-prefix-value");
+    await site.expectNothingWritten();
+  }
+  const unanswered = await site.run(1, "create", "site-news", "--yes");
+  expect(unanswered.error._tag).toBe("InteractionRequiredError");
+  expect(unanswered.error.remediation).toContain("--answer 'api_key=${secret:NAME}'");
+  await site.expectNothingWritten();
+}, 60_000);
+
+test.each([
+  ["inline", "PromptValidationError"],
+  ["answers file", "PromptValidationError"],
+  ["question flag", "InvalidCliInvocationError"],
+] as const)(
+  "refuses a literal secret without echoing it (%s)",
+  async (source, tag) => {
+    await using site = await secretFixture();
+    const answersFile = join(site.root, "answers.json");
+    await writeFile(answersFile, JSON.stringify({ api_key: canary }));
+    const supplied = {
+      inline: ["--answer", `api_key=${canary}`],
+      "answers file": ["--answers", answersFile],
+      "question flag": ["--api_key", canary],
+    }[source];
+    for (const format of ["--format=json", "--renderer=plain"]) {
+      const result = await runCaptured(
+        [...cli, "create", "./starter", "site-news", "--yes", ...supplied, "--log-level=debug", format],
+        site.root,
+        site.env,
+      );
+      expect(result.exitCode, result.stdout + result.stderr).toBe(1);
+      expect(result.stdout + result.stderr).toContain(tag);
+      expect(result.stdout + result.stderr).not.toContain(canary);
+    }
+    await site.expectNothingWritten();
+    expect(await site.leaks()).toEqual([]);
+  },
+  60_000,
+);
+
+test("previews and describes a secret template without its value", async () => {
+  await using site = await secretFixture();
+  const preview = await site.run(0, "create", "site-news", "--no-interactive", "--dry-run");
+  const validated = await site.run(
+    0,
+    "templates:validate",
+    "site-news",
+    "--no-interactive",
+    "--answer=api_key=${secret:STRIPE_KEY}",
+  );
+  for (const { result } of [preview, validated]) {
+    expect(result.files).toContainEqual(secretEntry);
+    expect(result.answers).toEqual({ title: "News" });
+  }
+  await site.expectNothingWritten();
+  const described = await site.run(0, "create", "--describe");
+  const question = described.result.questions.find(({ name }: { name: string }) => name === "api_key");
+  expect(question).toMatchObject({ type: "secret", address: "api_key" });
+  expect(question).not.toHaveProperty("flag");
+}, 60_000);
+
+test("a nested template asks for its own secret and its own .gitignore admits the file", async () => {
+  await using site = await secretFixture({ LANDO_SECRET_STRIPE_KEY: canary });
+  const nested = join(site.root, "starter", "payments");
+  await mkdir(join(nested, "files"), { recursive: true });
+  const declare = (rules: string) =>
+    writeFile(
+      join(nested, "template.yml"),
+      `id: payments\ntitle: Payments\ndescription: Payment settings\nversion: 1.0.0\n${secretQuestions}${rules}`,
+    );
+  await declare(secretRule);
+  await writeFile(
+    join(nested, "files", ".env.local.tmpl"),
+    "STRIPE_KEY={{ answers.api_key }}\nTITLE={{ answers.title }}\n",
+  );
+  await writeFile(join(nested, "files", ".gitignore"), "/.env.local\n");
+  await site.removeFile(".env.local.tmpl");
+  await site.removeFile(".gitignore");
+  await site.file("README.md", "site\n");
+  const steps = (answers: string) =>
+    site.manifest(`steps:
+  - files: {}
+  - id: pay
+    template: ./payments
+    path: apps/pay
+${answers}`);
+
+  await steps("    answers:\n      api_key: literal\n");
+  const mapped = await site.run(1, "create", "site-news", "--yes", "--dry-run");
+  expect(mapped.error._tag).toBe("TemplateManifestError");
+  expect(mapped.error.message).toContain("pay.api_key is secret");
+
+  await steps("");
+  const created = await site.run(
+    0,
+    "create",
+    "site-news",
+    "--yes",
+    "--answer=pay.api_key=${secret:STRIPE_KEY}",
+  );
+  expect(created.result.answers).toEqual({ "pay.title": "News" });
+  expect(created.result.files).toContainEqual({ ...secretEntry, path: "apps/pay/.env.local" });
+  await expectSecretFile(join(site.destination, "apps", "pay", ".env.local"));
+}, 60_000);
+
+test("a merge into a secret file keeps it secret", async () => {
+  await using site = await secretFixture({ LANDO_SECRET_STRIPE_KEY: canary });
+  await site.manifest(`${secretQuestions}${secretRule}merges:
+  - path: .env.local
+    format: env
+    set:
+      REGION: us
+`);
+  const created = await site.run(0, "create", "site-news", "--yes", "--answer=api_key=${secret:STRIPE_KEY}");
+  expect(created.result.files).toContainEqual({ ...secretEntry, action: "merge" });
+  const text = await readFile(site.target, "utf8");
+  expect(text).toContain(`STRIPE_KEY=${canary}\n`);
+  expect(text).toContain("REGION=us");
+  await expectOwnerOnly(site.target);
+}, 60_000);
+
+test("a child template keeps its parent's secret question and file rule", async () => {
+  await using site = await secretFixture({ LANDO_SECRET_STRIPE_KEY: canary });
+  // The parent has to live inside the child's directory.
+  const declare = (text: string) =>
+    writeFile(
+      join(site.root, "template.yml"),
+      `id: child\ntitle: Child\ndescription: Extended\nversion: 1.0.0\nextends: ./starter\n${text}`,
+    );
+  await declare("");
+  const answer = "--answer=api_key=${secret:STRIPE_KEY}";
+  const created = await site.runFor(0, "create", "./", "site-news", "--yes", answer);
+  expect(created.result.files).toContainEqual(secretEntry);
+  await expectSecretFile(site.target);
+
+  await declare("rules:\n  - match: .env.local.tmpl\n    drop: true\n");
+  const unprotected = await site.runFor(1, "create", "./", "unprotected", "--yes", "--dry-run");
+  expect(unprotected.error.message).toContain("Cannot render .env.local.tmpl. Question api_key is secret");
+
+  await site.manifest(`${secretQuestions}${secretRule}    when: '{{ eq(answers.title, "News") }}'\n`);
+  await declare("questions:\n  - name: title\n    type: secret\n    message: Hidden title\n");
+  const reclassified = await site.runFor(1, "create", "./", "reclassified", "--yes", "--dry-run");
+  expect(reclassified.error._tag).toBe("TemplateManifestError");
+  expect(reclassified.error.message).toContain("Question title is secret");
 }, 60_000);

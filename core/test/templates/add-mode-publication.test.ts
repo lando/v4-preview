@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { makeManagedFileBatches } from "@lando/managed-file/batch";
 import { makeLandoPaths } from "@lando/paths";
+import { RedactionService } from "@lando/redaction/service";
 import { createBufferedRendererIO, makePlainRenderer } from "@lando/renderer";
 import {
   ConfigService,
@@ -19,6 +20,7 @@ import * as HttpClient from "effect/http/HttpClient";
 import { acquire, locate, plan } from "../../src/cli/templates/pipeline.ts";
 import { makeInteractionService } from "../../src/interaction/service.ts";
 import { CliInvocation } from "../../src/runtime/invocation-context.ts";
+import { makeTestSecretStore } from "../../src/testing/secret-store.ts";
 import { ownerOnlyFileAccess } from "../_support/private-file-access.ts";
 
 async function setupWorkspace() {
@@ -39,6 +41,8 @@ async function setupWorkspace() {
     Layer.succeed(PathsService, paths),
     PrivateFileAccessService.layer,
     makeTestStateStore().layer,
+    makeTestSecretStore().layer,
+    RedactionService.layer,
     Layer.succeed(InteractionService, makeInteractionService()),
     Layer.succeed(Renderer, makePlainRenderer(createBufferedRendererIO())),
     Layer.succeed(CliInvocation, {

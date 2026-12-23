@@ -51,6 +51,7 @@ export interface BatchReceipt {
   readonly written: readonly string[];
   readonly removed: readonly string[];
   readonly backups: readonly string[];
+  /** Secret creates are listed only in `written` because they have no digest. */
   readonly created: readonly { readonly path: string; readonly digest: string; readonly mode: number }[];
 }
 
@@ -69,7 +70,7 @@ export const buildBatchReceipt = (id: string, entries: readonly BatchEntry[]): B
   ),
   created: entries
     .flatMap((entry) =>
-      entry.kind === "create" && entry.after.present
+      entry.kind === "create" && entry.secret !== true
         ? [{ path: entry.path, digest: entry.after.digest, mode: entry.after.mode }]
         : [],
     )
@@ -171,7 +172,7 @@ export const stagePlannedEntry = async (input: {
 }): Promise<{ readonly entry: BatchEntry; readonly backupPath?: string }> => {
   let entry = input.entry;
   let backupPath: string | undefined;
-  if (entry.before.present) {
+  if (entry.kind !== "create" && entry.before.present) {
     const backupRel =
       input.backupRetention === "transaction"
         ? await stageRecoveryBackup(input)
@@ -238,7 +239,8 @@ const verifyStagePath = async (
   }
   await input.privateFileAccess.verify(stagePath);
   const snap = await readVerifiedFile(stagePath);
-  if (!snap.present || snap.digest !== input.entry.after.digest) {
+  const digest = input.entry.after.digest;
+  if (!snap.present || (digest !== undefined && snap.digest !== digest)) {
     throw batchError("conflict", input.phase, { path: input.entry.path, conflicting: [input.entry.path] });
   }
   return { path: stagePath, bytes: snap.bytes };
@@ -308,12 +310,14 @@ export const publishBatchEntry = async (input: PublishEntryInput): Promise<strin
   }
 
   // Cross-filesystem fallback: deterministic temp name so recovery can reap it if killed mid-publish.
+  // Keep a secret create readable for byte comparison until its stage is removed.
+  const secretCreate = input.entry.kind === "create" && input.entry.secret === true;
   const temp = await createCompleteTempFile({
     directory: dirname(absolutePath),
     prefix: "",
     exactName: crossFsTempName(input.batchId, input.index),
     bytes: stage.bytes,
-    mode,
+    mode: secretCreate ? 0o600 : mode,
     replaced,
     ownerPrivate,
     privateFileAccess: input.privateFileAccess,
@@ -326,5 +330,6 @@ export const publishBatchEntry = async (input: PublishEntryInput): Promise<strin
   await unlink(stage.path).catch((cause: unknown) => {
     if (!isErrnoCode(cause, "ENOENT")) throw cause;
   });
+  if (secretCreate && !modesMatch(0o600, mode)) await applyTargetMode(absolutePath, mode);
   return absolutePath;
 };

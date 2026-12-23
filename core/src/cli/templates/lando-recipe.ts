@@ -65,6 +65,9 @@ export const recipeQuestions = Effect.fnUntraced(function* (
       return yield* invalidManifest(
         `Template question ${prompt.name} conflicts with a recipe option. Map that recipe option explicitly.`,
       );
+    // Recipe answers go into the Landofile, so a secret option takes a mapped reference, never a question.
+    if (prompt.type === "secret")
+      return yield* invalidManifest(`Recipe option ${prompt.name} needs an explicit option mapping.`);
     const candidate = yield* Schema.decodeUnknownEffect(TemplateQuestion)(prompt).pipe(
       mapFailures(() => invalidManifest(`Recipe option ${prompt.name} needs an explicit option mapping.`)),
     );

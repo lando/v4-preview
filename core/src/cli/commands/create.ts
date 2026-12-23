@@ -21,6 +21,7 @@ import {
   uiTable,
   uiText,
 } from "@lando/sdk/ui";
+import { secretAnswerFlag } from "../templates/questions";
 import { uiDocumentResult } from "../ui-render";
 import { countFooter } from "./panel-counts";
 
@@ -69,8 +70,13 @@ const provenanceText = (source: TemplateProvenance): string => {
 
 const answerText = (value: PromptAnswer): string => (Array.isArray(value) ? value.join(", ") : String(value));
 
-const questionInput = (question: TemplateDescription["questions"][number]) =>
-  question.flag ? `--${question.flag}` : `--answer ${question.address}=…`;
+const questionInput = (question: TemplateDescription["questions"][number]) => {
+  if (question.type === "secret") return secretAnswerFlag(question.address);
+  return question.flag ? `--${question.flag}` : `--answer ${question.address}=…`;
+};
+
+const fileAction = (file: TemplateRunResult["files"][number]) =>
+  "secret" in file ? `${file.action} (secret)` : file.action;
 
 const addToText = (addTo: string) =>
   addTo.includes("{{") ? "a folder chosen when you run it (preview it with --dry-run)" : `${addTo}/<name>`;
@@ -240,8 +246,9 @@ const PREVIEW_LINES = 20;
 const additionPreviews = (result: TemplateRunResult) =>
   result.status !== "planned"
     ? []
-    : result.files.flatMap(({ path, added = [] }) => {
-        if (added.length === 0) return [];
+    : result.files.flatMap((file) => {
+        if ("secret" in file || file.added === undefined || file.added.length === 0) return [];
+        const { path, added } = file;
         const rest = added.length - PREVIEW_LINES;
         const lines = added
           .slice(0, PREVIEW_LINES)
@@ -298,7 +305,7 @@ export const renderCreateResult = (result: TemplateRunResult, cwd?: string) => {
       `${heading} at ${result.project}`,
       ...kv.map(({ label, value }) => `${label[0]?.toUpperCase()}${label.slice(1)}: ${value}`),
       ...(settled === undefined ? [] : [settled]),
-      ...result.files.map((f) => `${f.action}  ${f.path}`),
+      ...result.files.map((f) => `${fileAction(f)}  ${f.path}`),
       ...unchanged.map((path) => `unchanged  ${path}`),
       ...previews.flatMap(({ title, lines, more }) => [
         `${title}:`,
@@ -333,7 +340,7 @@ export const renderCreateResult = (result: TemplateRunResult, cwd?: string) => {
               ...result.files.map((f) => ({
                 kind: f.existed ? ("change" as const) : ("add" as const),
                 path: escapeDiagnosticText(f.path),
-                after: escapeDiagnosticText(f.action),
+                after: escapeDiagnosticText(fileAction(f)),
               })),
               ...unchanged.map((path) => ({
                 kind: "unchanged" as const,

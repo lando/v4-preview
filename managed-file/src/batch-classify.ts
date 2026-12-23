@@ -44,11 +44,12 @@ export const classifyRecoveryEntry = async (
   root: string,
   journal: BatchJournal,
   entry: BatchEntry,
+  allowMissingParents = false,
 ): Promise<RecoveryStep> => {
   const { absolutePath: targetAbs } = await resolveContainedPath({
     root,
     relativePath: entry.path,
-    allowMissingParents: false,
+    allowMissingParents,
   });
   const stagePath = entry.stageFile === undefined ? undefined : join(journal.stagingDir, entry.stageFile);
   const [targetStats, stageStats] = await Promise.all([
@@ -56,9 +57,8 @@ export const classifyRecoveryEntry = async (
     stagePath === undefined ? Promise.resolve(null) : statMaybe(stagePath),
   ]);
 
-  if (
+  const linkedCreate =
     entry.kind === "create" &&
-    entry.after.present &&
     targetStats !== null &&
     stageStats !== null &&
     targetStats.isFile() &&
@@ -67,8 +67,30 @@ export const classifyRecoveryEntry = async (
     !stageStats.isSymbolicLink() &&
     targetStats.dev === stageStats.dev &&
     targetStats.ino === stageStats.ino &&
-    targetStats.nlink === 2
-  ) {
+    targetStats.nlink === 2;
+
+  if (entry.kind === "create" && entry.secret === true) {
+    if (targetStats === null) return "pending";
+    const landed =
+      targetStats.isFile() &&
+      targetStats.nlink === 1 &&
+      modesMatch(targetStats.mode, 0o600) &&
+      !modesMatch(entry.after.mode, 0o600)
+        ? "applied-needs-mode"
+        : "applied";
+    // Publication removes the stage. A later edit to the target belongs to the user.
+    if (stageStats === null) return landed;
+    if (!stageStats.isFile() || !isOwnerPrivateStats(stageStats)) return "conflict";
+    if (linkedCreate) return "linked-create";
+    if (!targetStats.isFile() || targetStats.nlink !== 1 || stageStats.nlink !== 1) return "conflict";
+    const [target, staged] = await Promise.all([
+      readVerifiedFile(targetAbs),
+      readVerifiedFile(join(journal.stagingDir, entry.stageFile)),
+    ]);
+    return target.present && staged.present && target.digest === staged.digest ? landed : "conflict";
+  }
+
+  if (linkedCreate) {
     return (await readLinkedDigest(targetAbs)) === entry.after.digest ? "linked-create" : "conflict";
   }
 

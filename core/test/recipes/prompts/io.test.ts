@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { PassThrough } from "node:stream";
 
 import { PromptCancelledError } from "../../../src/recipes/prompts/driver.ts";
+import { runInteractivePrompt } from "../../../src/recipes/prompts/interactive.ts";
 import { createLineReader, createStdioPromptIO } from "../../../src/recipes/prompts/io.ts";
 
 const expectReleased = (stream: PassThrough): void => {
@@ -127,8 +128,9 @@ describe("createLineReader", () => {
 
 describe("createStdioPromptIO on a terminal", () => {
   /** stdin as a terminal reports it: a TTY that switches raw mode; stderr captures the transcript. */
-  const terminal = (chunks: ReadonlyArray<string> = []) => {
+  const terminal = (chunks: ReadonlyArray<string> = [], signal?: AbortSignal, stderrIsTTY = true) => {
     const rawModes: boolean[] = [];
+    const writes: { text: string; raw: boolean }[] = [];
     const stdin = Object.assign(new PassThrough(), {
       isTTY: true,
       isRaw: false,
@@ -138,14 +140,73 @@ describe("createStdioPromptIO on a terminal", () => {
         return stdin;
       },
     });
-    const stderr = Object.assign(new PassThrough(), { isTTY: true });
+    const stderr = Object.assign(new PassThrough(), { isTTY: stderrIsTTY });
+    stderr.on("data", (chunk: Buffer) => writes.push({ text: chunk.toString(), raw: stdin.isRaw }));
     for (const chunk of chunks) stdin.write(chunk);
-    const io = createStdioPromptIO({ stdin, stderr, lineReader: createLineReader(stdin) });
-    return { io, stdin, rawModes };
+    const io = createStdioPromptIO({
+      stdin,
+      stderr,
+      lineReader: createLineReader(stdin),
+      ...(signal === undefined ? {} : { signal }),
+    });
+    return { io, stdin, rawModes, writes };
   };
+  const secretPrompt = { name: "token", type: "secret", message: "Fixture token" } as const;
+  const secretRead = (io: ReturnType<typeof terminal>["io"]) =>
+    io.readLine({ secret: true, writePrompt: () => io.write(secretPrompt.message) });
+
+  test("writes the secret prompt while masked and the closing newline after restoring line mode", async () => {
+    const { io, writes } = terminal(["answer\r"]);
+
+    const answer = await runInteractivePrompt(secretPrompt, { io, cwd: "." });
+
+    expect(answer).toBe("answer");
+    expect(writes.map(({ raw }) => raw)).toEqual([true, false]);
+    expect(writes.at(-1)?.text).toBe("\n");
+  });
+
+  test("masks a secret typed into a terminal while stderr goes to a file", async () => {
+    const { io, rawModes, writes } = terminal(["answer\r"], undefined, false);
+
+    const answer = await runInteractivePrompt(secretPrompt, { io, cwd: "." });
+
+    expect(answer).toBe("answer");
+    expect(rawModes).toEqual([true, false]);
+    expect(writes[0]?.raw).toBe(true);
+  });
+
+  test("restores line mode when an in-flight secret read is aborted", async () => {
+    const controller = new AbortController();
+    const { io, stdin, writes } = terminal([], controller.signal);
+    const reading = new Promise<void>((resolve) => stdin.once("resume", resolve));
+    const answer = runInteractivePrompt(secretPrompt, { io, cwd: "." });
+    await reading;
+
+    controller.abort();
+
+    await expect(answer).rejects.toBeInstanceOf(PromptCancelledError);
+    expect(stdin.isRaw).toBe(false);
+    expect(writes.map(({ raw }) => raw)).toEqual([true]);
+  });
+
+  test("masks input again before reprinting a required secret prompt after a blank answer", async () => {
+    const { io, writes } = terminal(["\ranswer\r"]);
+
+    const answer = await runInteractivePrompt(secretPrompt, { io, cwd: "." });
+
+    expect(answer).toBe("answer");
+    expect(writes.filter(({ text }) => text.includes(secretPrompt.message)).map(({ raw }) => raw)).toEqual([
+      true,
+      true,
+    ]);
+  });
+
   const ask = (io: ReturnType<typeof terminal>["io"], kinds: ReadonlyArray<"text" | "secret">) =>
     kinds.reduce<Promise<(string | undefined)[]>>(
-      async (answers, kind) => [...(await answers), await io.readLine({ secret: kind === "secret" })],
+      async (answers, kind) => [
+        ...(await answers),
+        await (kind === "secret" ? secretRead(io) : io.readLine()),
+      ],
       Promise.resolve([]),
     );
 
@@ -189,7 +250,7 @@ describe("createStdioPromptIO on a terminal", () => {
   test("a blank answer typed after the secret is read is still an answer", async () => {
     // Given
     const { io, stdin } = terminal(["s3cr3t\r"]);
-    const secret = await io.readLine({ secret: true });
+    const secret = await secretRead(io);
 
     // When: the next question's Enter arrives on its own.
     stdin.write("\n");
@@ -226,7 +287,7 @@ describe("createStdioPromptIO on a terminal", () => {
     const { io } = terminal(["pa\u{1F600}\x7fss\u{10400}\bword\r"]);
 
     // When
-    const secret = await io.readLine({ secret: true });
+    const secret = await secretRead(io);
 
     // Then
     expect(secret).toBe("password");
@@ -237,8 +298,8 @@ describe("createStdioPromptIO on a terminal", () => {
     const { io, rawModes } = terminal(["s3cx\x7fr3t\r", "abc\x03"]);
 
     // When
-    const secret = await io.readLine({ secret: true });
-    const cancelled = await io.readLine({ secret: true }).then(
+    const secret = await secretRead(io);
+    const cancelled = await secretRead(io).then(
       () => undefined,
       (error: unknown) => error,
     );
