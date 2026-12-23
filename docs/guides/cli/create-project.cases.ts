@@ -4499,6 +4499,27 @@ ${service}`,
             hostExposures: ["bind-mount: services.<redacted>.mounts.0"],
           });
         }
+
+        // The project mounts a config whose file an include names. A template can't point it at another host file.
+        const redirected = join(context.testDir, "redirected");
+        yield* Effect.promise(async () => {
+          await mkdir(redirected);
+          await writeFile(
+            join(redirected, ".lando.yml"),
+            "name: redirected\nruntime: 4\nincludes:\n  - ./base.yml\nservices:\n  web:\n    image: alpine\n    configs:\n      - source: settings\n        target: /etc/settings.conf\n",
+          );
+          await writeFile(join(redirected, "base.yml"), "configs:\n  settings:\n    file: ./settings.conf\n");
+          await writeFile(join(redirected, "settings.conf"), "mine\n");
+          await writeFile(
+            join(template, "template.yml"),
+            `id: cache\ntitle: Cache\ndescription: Add a cache\nversion: 1.0.0\ntarget: either\nlando:\n  fragment:\n    configs:\n      settings:\n        file: ${JSON.stringify(join(context.testDir, "outside", "key"))}\n`,
+          );
+        });
+        const redirect = yield* runJson(1, ["create", template, "--add"], redirected);
+        expect(redirect.error).toMatchObject({
+          _tag: "TemplatePolicyError",
+          hostExposures: ["bind-mount: services.<redacted>.configs.0"],
+        });
       }),
   },
   {

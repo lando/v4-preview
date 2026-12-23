@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import { installedPluginCommands } from "@lando/engine/plugins/contribution-graph";
-import { bindStaysInProject } from "@lando/engine/project-approval/exposure-facts";
+import { bindStaysInProject, exposedValues } from "@lando/engine/project-approval/exposure-facts";
 import { type HostCodeGrant, projectHostCodeGrants } from "@lando/engine/project-approval/host-code";
 import { bunShellScriptPaths } from "@lando/landofile/bun-sh-discovery";
 import { type ProjectHostItem, inventoryProjectHostAccess } from "@lando/landofile/project-host-inventory";
@@ -150,7 +150,12 @@ const introducedHostCode = (after: HostCodeGrant, before: readonly HostCodeGrant
 const exposureItems = (document: AuthoredDocument) =>
   hostItems(document).filter(({ path }) => path[0] !== "tooling" && path[0] !== "events");
 
-const exposureKey = ({ kind, status, source }: ProjectHostItem) => canonicalJson([kind, status, source]);
+/** An exposure is the same while both its authored location and what it exposes are. */
+const exposureKeys = (document: AuthoredDocument) =>
+  exposureItems(document).map((item) => ({
+    item,
+    key: canonicalJson([item.kind, item.status, item.source, exposedValues(document.value, item)]),
+  }));
 
 /** Refuse host access the project gains or changes with the planned files. What it had is not the template's. */
 const refuseAddedHostAccess = Effect.fnUntraced(function* (
@@ -175,11 +180,11 @@ const refuseAddedHostAccess = Effect.fnUntraced(function* (
       introducedHostCode(added, had),
       "Use another task name or a step that runs in a service, or use a plugin for host work.",
     );
-  const exposed = new Set(before === undefined ? [] : exposureItems(before).map(exposureKey));
+  const exposed = new Set(before === undefined ? [] : exposureKeys(before).map(({ key }) => key));
   yield* refuseHostAccess(
     root,
     after,
-    exposureItems(after).filter((item) => !exposed.has(exposureKey(item))),
+    exposureKeys(after).flatMap(({ item, key }) => (exposed.has(key) ? [] : [item])),
   );
 });
 

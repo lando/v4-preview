@@ -112,6 +112,10 @@ const atPath = (document: unknown, path: ValidationIssuePath): unknown =>
     document,
   );
 
+/** The values behind an item: its own, then each one it refers to, such as the file of a mounted config. */
+export const exposedValues = (document: unknown, { path, related = [] }: ProjectHostItem) =>
+  [path, ...related.map((location) => location.path)].map((at) => atPath(document, at));
+
 /** The source of a bind the inventory reported. An include that reopens a shadowed path has none. */
 const authoredBindSource = (document: unknown, { path, related }: ProjectHostItem): string | undefined => {
   const at = path[2] === "configs" ? related?.[0]?.path : path.length === 4 ? path : undefined;
@@ -220,7 +224,7 @@ export const projectInventory = (
 export const collectConfigurationExposures = (input: ExposureInput, file: string): readonly Exposure[] => {
   const { items, document, ssh, gpg } = projectInventory(input, file);
   const authored = items.flatMap((item) => {
-    const { kind, status, path, source, related } = item;
+    const { kind, status, path, source } = item;
     if (input.agent !== undefined && (kind !== "agent-forwarding" || path[0] !== `${input.agent}Agent`))
       return [];
     if (
@@ -249,8 +253,7 @@ export const collectConfigurationExposures = (input: ExposureInput, file: string
         scope: `${kind}:${JSON.stringify(path)}`,
         ...(status === "unresolved" ? { unresolved: true as const } : {}),
         content: [
-          atPath(document, path),
-          ...(related ?? []).map((location) => atPath(document, location.path)),
+          ...exposedValues(document, item),
           ...(kind === "agent-forwarding" ? [path[0] === "sshAgent" ? ssh : gpg] : []),
         ],
       },
