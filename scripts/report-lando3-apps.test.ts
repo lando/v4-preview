@@ -64,7 +64,7 @@ test("default text and JSON omit private identifiers and values, including in co
 services:
   fixture-private-service:
     api: 3
-    type: fixture-private-type
+    type: fixture-private-type:1.2
     environment:
       FIXTURE_PRIVATE_ENV: fixture-private-value
 tooling:
@@ -74,7 +74,7 @@ tooling:
   );
   await writeFile(
     join(root, ".lando.yml"),
-    "name: fixture-private-other\nrecipe: fixture-private-recipe\nconfig: {}\n",
+    "name: fixture-private-other\nrecipe: lamp\nconfig: {database: 'fixture-private-type:1.2'}\n",
   );
   for (const args of [[], ["--format=json"]]) {
     const result = run(root, ...args);
@@ -103,18 +103,85 @@ test("planning lint reads neither project code nor accompanying files and never 
   expect(result.exitCode).toBe(0);
   expect(JSON.parse(result.stdout.toString())).toMatchObject({
     outcomes: { converted: 1 },
-    lint: { outcomes: { valid: 0, invalid: 1, incomplete: 0, failed: 0 } },
+    lint: { outcomes: { valid: 0, invalid: 0, incomplete: 1, failed: 0 }, invalidFindings: {} },
   });
   expect((await readdir(root)).sort()).toEqual(Object.keys(files).sort());
   for (const [name, content] of Object.entries(files))
     expect(await Bun.file(join(root, name)).text()).toBe(content);
 });
 
+test("planning lint keeps a bad route invalid, but reports missing Node inference files as incomplete", async () => {
+  const root = await fixture();
+  for (const [name, config] of [
+    ["node", "services: {web: {api: 3, type: node}}\n"],
+    ["route", "services: {db: {type: mariadb:10.11}}\nproxy: {db: ['db.example.test:3306']}\n"],
+  ] as const) {
+    await mkdir(join(root, name));
+    await writeFile(join(root, name, ".lando.yml"), `name: example\n${config}`);
+  }
+  const result = run(root, "--lint", "--format=json");
+  expect(result.exitCode).toBe(0);
+  const { lint } = JSON.parse(result.stdout.toString());
+  expect(lint.outcomes).toEqual({ valid: 0, invalid: 1, incomplete: 1, failed: 0 });
+  expect(lint.invalidFindings).toEqual({ "error: landofile.route (proxy.<name>.<index>)": 1 });
+});
+
+test("folds only complete byte-identical layer sets apart from the top-level name value", async () => {
+  const root = await fixture();
+  const app = (name: string) => `name: ${name} # kept
+services:
+  web:
+    api: 3
+    type: mysql:5.7
+    environment: {name: keep}
+`;
+  for (const [dir, content, extra] of [
+    ["first", app("first"), ""],
+    ["copy", app("'copy'"), ""],
+    ["nested-name", app("nested-name").replace("name: keep", "name: different"), ""],
+    ["comment", app("comment").replace("# kept", "# different"), ""],
+    ["with-override", app("with-override"), ".lando.local.yml"],
+  ] as const) {
+    await mkdir(join(root, dir));
+    await writeFile(join(root, dir, ".lando.yml"), content);
+    if (extra) await writeFile(join(root, dir, extra), "name: overlay\n");
+  }
+  const result = run(root, "--format=json");
+  expect(result.exitCode).toBe(0);
+  expect(JSON.parse(result.stdout.toString())).toMatchObject({
+    appsFound: 4,
+    copiesFolded: 1,
+    fileCombinations: { ".lando.yml": 3, ".lando.yml+.lando.local.yml": 1 },
+    outcomes: { blocked: 4 },
+    diagnostics: {
+      byGroup: { "unsupported: services.<name>.type (mysql:5.7)": 4 },
+      missingVersions: { "mysql:5.7": 4 },
+    },
+  });
+});
+
+test("attributes a recipe refusal to the authored version and keeps diagnostics prose opt-in", async () => {
+  const root = await fixture();
+  await writeFile(join(root, ".lando.yml"), "name: example\nrecipe: lamp\nconfig:\n  php: 7.4\n");
+  const result = run(root, "--format=json");
+  const decoded = JSON.parse(result.stdout.toString());
+  expect(result.exitCode).toBe(0);
+  expect(decoded).toMatchObject({
+    reasons: { refused: { "Lando3UnsupportedRecipeError/invalid-option: config.php (php:7.4)": 1 } },
+    diagnostics: { missingVersions: { "php:7.4": 1 } },
+  });
+  expect(decoded).not.toHaveProperty("messages");
+  const local = run(root, "--format=json", "--show-paths");
+  expect(JSON.parse(local.stdout.toString()).messages).toMatchObject({
+    "Lando3UnsupportedRecipeError/invalid-option: config.php (php:7.4)": [expect.any(String)],
+  });
+});
+
 test("returns a crash exit code and still converts another app if one translator call defects", async () => {
   const root = await fixture();
   const healthy = join(root, "healthy");
   await mkdir(healthy);
-  await writeFile(join(root, ".lando.yml"), legacy.replace("example-app", "crash-fixture"));
+  await writeFile(join(root, ".lando.yml"), legacy.replace("web:", "crash-fixture:"));
   await writeFile(join(healthy, ".lando.yml"), legacy);
   const loader = makeConfigTranslators(await loadLando3TranslatorPorts(serviceTypeFacts, undefined, {})).get(
     "lando3",

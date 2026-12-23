@@ -1,7 +1,8 @@
 import type { Dirent } from "node:fs";
 import { lstat, readdir, realpath, stat } from "node:fs/promises";
-import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { isPlainRecord, parseLegacyLandofile } from "@lando/sdk/landofile";
+import { basename, join, resolve } from "node:path";
+import { isPathWithin } from "@lando/paths";
+import { type LegacyDocument, parseLegacyLandofile } from "@lando/sdk/landofile";
 import { type ConfigTranslateDocument, PortablePath } from "@lando/sdk/schema";
 import { Effect, Result } from "effect";
 import { orderSourcePaths } from "../core/src/cli/commands/app-config-translate-document-set.ts";
@@ -16,11 +17,6 @@ const layerFiles = new Set(LANDO3_LAYER_BASENAMES.map(([, stem]) => `${stem}.yml
 const pruned = new Set([".git", ".hg", ".svn", "node_modules", "vendor", "tmp", ".tmp", ".cache"]);
 type SkipReason = "unreadable-directory" | "unreadable-layer" | "oversized-layer" | "unsafe-layer";
 
-const covers = (root: string, path: string): boolean => {
-  const rel = relative(root, path);
-  return rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
-};
-
 export async function resolveScanRoots(inputs: readonly string[]): Promise<readonly string[]> {
   const roots = new Set<string>();
   const ordered: string[] = [];
@@ -34,7 +30,7 @@ export async function resolveScanRoots(inputs: readonly string[]): Promise<reado
     }
   }
   for (const root of [...roots].sort((a, b) => a.length - b.length || (a < b ? -1 : 1))) {
-    if (!ordered.some((other) => covers(other, root))) ordered.push(root);
+    if (!ordered.some((other) => isPathWithin(other, root))) ordered.push(root);
   }
   return ordered;
 }
@@ -60,7 +56,7 @@ export async function* walkApps(
     .filter((entry) => layerFiles.has(entry.name) && (entry.isFile() || entry.isSymbolicLink()))
     .map(({ name }) => PortablePath.make(name));
   if (paths.length > 0) yield { root, paths: orderSourcePaths(paths) };
-  for (const entry of entries) {
+  for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
     if (entry.isDirectory()) yield* walkApps(join(root, entry.name), policy);
   }
 }
@@ -73,18 +69,9 @@ export async function readAppDocuments(app: AppFiles, skip: (reason: SkipReason)
       skip("unsafe-layer");
       continue;
     }
-    try {
-      const info = await stat(resolved.success);
-      if (!info.isFile()) {
-        skip("unsafe-layer");
-        continue;
-      }
-      if (info.size > CONFIG_TRANSLATE_MAX_DOCUMENT_BYTES) {
-        skip("oversized-layer");
-        continue;
-      }
-    } catch {
-      skip("unreadable-layer");
+    const info = await stat(resolved.success).catch(() => undefined);
+    if (!info?.isFile() || info.size > CONFIG_TRANSLATE_MAX_DOCUMENT_BYTES) {
+      skip(info === undefined ? "unreadable-layer" : info.isFile() ? "oversized-layer" : "unsafe-layer");
       continue;
     }
     const read = await Effect.runPromise(
@@ -102,17 +89,43 @@ export async function readAppDocuments(app: AppFiles, skip: (reason: SkipReason)
   return documents;
 }
 
-export function namesRecipe(document: ConfigTranslateDocument): boolean {
-  const parsed = Effect.runSync(
-    parseLegacyLandofile({
-      mode: "legacy",
-      file: document.sourceId,
-      content: new TextDecoder().decode(document.bytes),
-    }).pipe(Effect.result),
-  );
-  return (
-    Result.isSuccess(parsed) &&
-    isPlainRecord(parsed.success.value) &&
-    typeof parsed.success.value.recipe === "string"
-  );
+export function snapshot(documents: readonly ConfigTranslateDocument[]) {
+  const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+  const identity = new Bun.CryptoHasher("sha256");
+  const parsed = new Map<string, LegacyDocument>();
+  for (const document of documents) {
+    let digest = document.contentDigest;
+    try {
+      const raw = decoder.decode(document.bytes);
+      const bom = raw.startsWith("\uFEFF") ? "\uFEFF" : "";
+      const content = raw.slice(bom.length);
+      const result = Effect.runSync(
+        parseLegacyLandofile({ mode: "legacy", file: document.sourceId, content }).pipe(Effect.result),
+      );
+      if (Result.isSuccess(result)) {
+        parsed.set(document.sourceId, result.success);
+        const root = result.success.root;
+        const name =
+          root?.kind === "mapping"
+            ? root.entries.find(({ key }) => key.text === "name" && key.tag === undefined)?.value
+            : undefined;
+        // Keep the bytes on either side of the value, including comments and line endings.
+        if (name?.kind === "scalar" && name.anchor === undefined && name.tag === undefined) {
+          digest = new Bun.CryptoHasher("sha256")
+            .update(
+              JSON.stringify([
+                bom + content.slice(0, name.span.start.offset),
+                content.slice(name.span.end.offset),
+              ]),
+            )
+            .digest("hex");
+        }
+      }
+    } catch (error) {
+      if (!(error instanceof TypeError)) throw error;
+      // Invalid UTF-8 can only be matched byte-for-byte.
+    }
+    identity.update(JSON.stringify([document.sourceId, digest]));
+  }
+  return { parsed, identity: identity.digest("hex") };
 }

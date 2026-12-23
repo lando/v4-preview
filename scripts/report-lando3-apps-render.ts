@@ -1,50 +1,33 @@
 import type { Report } from "./report-lando3-apps-data.ts";
 
-type Counts = Report["fileCombinations"];
-
-const inline = (counts: Counts) =>
+const inline = (counts: Report["fileCombinations"]) =>
   Object.entries(counts)
     .map(([key, n]) => `${key}: ${n}`)
     .join(", ") || "none";
 
-const top = (counts: Counts) => {
-  const rows = Object.entries(counts);
-  return [
-    ...rows.slice(0, 5).map(([key, n]) => `  ${n}  ${key}`),
-    ...(rows.length > 5 ? [`  … ${rows.length - 5} more groups in JSON`] : []),
-  ];
-};
-
 export function renderReport(report: Report, format: "json" | "text"): string {
   if (format === "json") return `${JSON.stringify(report, null, 2)}\n`;
+  const sections = {
+    ...report.reasons,
+    "Landofile sets": report.fileCombinations,
+    "Recipe declarations by file": report.recipeFiles,
+    "Diagnostic groups": report.diagnostics.byGroup,
+    "Residual keys": report.diagnostics.residualKeys,
+    "Missing versions": report.diagnostics.missingVersions,
+    "Invalid lint findings": report.lint?.invalidFindings ?? {},
+  };
   return [
-    `Lando 3 apps found: ${report.appsFound}`,
+    `Distinct Lando 3 apps: ${report.appsFound} (${report.copiesFolded} copies folded)`,
     `Outcomes: ${inline(report.outcomes)}`,
-    ...Object.entries(report.reasons).flatMap(([outcome, counts]) =>
-      Object.keys(counts).length === 0 ? [] : [`${outcome} reasons:`, ...top(counts)],
-    ),
-    "Landofile sets:",
-    ...top(report.fileCombinations),
-    "Recipe declarations (by file set):",
-    ...top(report.recipeFiles),
     `Diagnostics: ${inline(report.diagnostics.byKind)}`,
-    "Most frequent diagnostic groups:",
-    ...top(report.diagnostics.byMessage),
-    "Residual keys:",
-    ...(Object.keys(report.diagnostics.residualKeys).length
-      ? top(report.diagnostics.residualKeys)
-      : ["  none"]),
+    ...(report.lint ? [`Planning lint: ${inline(report.lint.outcomes)}`] : []),
+    ...Object.entries(sections).map(
+      ([label, counts]) => `${label}: ${inline(Object.fromEntries(Object.entries(counts).slice(0, 5)))}`,
+    ),
     `Scan skips: ${inline(report.skipped)}`,
-    ...(report.lint === undefined
-      ? []
-      : [
-          `Planning lint: ${inline(report.lint.outcomes)}`,
-          ...top(report.lint.findings),
-          `Lint skips: ${inline(report.lint.skipped)}`,
-        ]),
-    ...(report.apps ?? []).map(
-      ({ path, outcome, reasons }) =>
-        `${outcome}: ${JSON.stringify(path)}${reasons.length === 0 ? "" : ` (${reasons.join("; ")})`}`,
+    ...(report.apps ?? []).map((app) => JSON.stringify(app)),
+    ...Object.entries(report.messages ?? {}).map(
+      ([group, messages]) => `${group}: ${JSON.stringify(messages)}`,
     ),
     "",
   ].join("\n");

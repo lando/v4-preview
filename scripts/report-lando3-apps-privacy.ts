@@ -1,160 +1,131 @@
-import { Lando3UnsupportedRecipeError, LandofileValidationError } from "@lando/sdk/errors";
+import {
+  type ConfigTranslateError,
+  Lando3UnsupportedRecipeError,
+  LandofileValidationError,
+} from "@lando/sdk/errors";
+import { type LegacyDocument, isPlainRecord } from "@lando/sdk/landofile";
 import type { ConfigTranslateDiagnostic } from "@lando/sdk/schema";
+import { serviceTypeFacts } from "@lando/service-lando";
+import {
+  sourceLayerForSourcePath,
+  sourceLayerOrder,
+} from "../core/src/cli/commands/app-config-translate-document-set.ts";
+import { CATALOG, LEGACY_TYPE_ALIASES, resolveCatalogType } from "../plugins/lando3/src/catalog.ts";
 
-// The following segment is an authored identifier, not a configuration key.
-const namedEntries = new Set([
-  "additional_contexts",
-  "args",
-  "build",
-  "commandAliases",
-  "configFiles",
-  "configs",
-  "credentials",
-  "depends_on",
-  "env",
-  "environment",
-  "flags",
-  "globals",
-  "labels",
-  "networks",
-  "options",
-  "plugins",
-  "positionals",
-  "proxy",
-  "secrets",
-  "services",
-  "storage",
-  "tasks",
-  "tooling",
-  "volumes",
-  "xdebugConfig",
-]);
-const opaqueValues = new Set(["additional_contexts", "env", "environment", "globals", "labels", "plugins"]);
+type Key = ConfigTranslateDiagnostic["keyPath"];
+export type Parsed = ReadonlyMap<string, LegacyDocument>;
+export type Finding = { readonly group: string; readonly message: string; readonly missing?: string };
+const opaque = new Set(["additional_contexts", "env", "environment", "globals", "labels", "plugins"]);
+const named = new Set(
+  "args build commandAliases configFiles configs credentials depends_on events flags networks options positionals proxy secrets services storage tasks tooling volumes xdebugConfig".split(
+    " ",
+  ),
+);
+const facts = serviceTypeFacts();
 
-export function publicKey(path: readonly (string | number)[]): string {
-  const parts: string[] = [];
+export function publicKey(path: Key): string {
   let parent: string | undefined;
-  let commandList = false;
-  let insideOpaqueValue = false;
-  for (const key of path) {
-    if (typeof key === "number") {
-      parts.push("<index>");
-      commandList = parent === "cmd";
-      parent = undefined;
-    } else if (insideOpaqueValue) {
-      parts.push("<key>");
-    } else if (commandList || (parent !== undefined && (namedEntries.has(parent) || parent === "events"))) {
-      parts.push("<name>");
-      commandList = false;
-      insideOpaqueValue = parent !== undefined && opaqueValues.has(parent);
-      parent = key;
-    } else {
-      parts.push(/^[a-zA-Z_][a-zA-Z_0-9-]{0,63}$/u.test(key) ? key : "<key>");
-      parent = key;
+  let hidden = false;
+  let command = false;
+  return (
+    path
+      .map((key) => {
+        if (typeof key === "number") {
+          command = parent === "cmd";
+          parent = undefined;
+          return "<index>";
+        }
+        const isName = command || (parent !== undefined && (named.has(parent) || opaque.has(parent)));
+        hidden ||= parent !== undefined && opaque.has(parent);
+        parent = key;
+        command = false;
+        return isName ? "<name>" : !hidden && /^[a-zA-Z_][a-zA-Z_0-9-]{0,63}$/u.test(key) ? key : "<key>";
+      })
+      .join(".") || "<root>"
+  );
+}
+
+export const valueAt = (value: unknown, path: Key): unknown =>
+  path.reduce<unknown>(
+    (at, key) =>
+      Array.isArray(at) && typeof key === "number"
+        ? at[key]
+        : isPlainRecord(at) && Object.hasOwn(at, key)
+          ? at[key]
+          : undefined,
+    value,
+  );
+
+function publicVersion(document: LegacyDocument | undefined, path: Key): string | undefined {
+  const recipeOption = path[0] === "config" && path.length === 2 ? path[1] : undefined;
+  if (recipeOption === undefined && !(path[0] === "services" && path.at(-1) === "type")) return;
+  const known = (id: string) =>
+    Object.hasOwn(CATALOG, id) ||
+    Object.hasOwn(facts, id) ||
+    Object.hasOwn(LEGACY_TYPE_ALIASES, id) ||
+    resolveCatalogType(id, facts)._tag !== "unknown-type";
+  if (
+    recipeOption !== undefined &&
+    !(
+      typeof recipeOption === "string" &&
+      (known(recipeOption) || ["database", "via", "webserver"].includes(recipeOption))
+    )
+  )
+    return;
+  let text = valueAt(document?.value, path);
+  if (typeof text === "number") {
+    let node = document?.root;
+    for (const key of path) {
+      if (node?.kind !== "mapping") return;
+      node = node.entries.find((entry) => entry.key.text === key)?.value;
     }
+    text = node?.kind === "scalar" ? node.text : undefined;
   }
-  return parts.join(".") || "<root>";
+  if (typeof text !== "string") return;
+  const match = /^(?:([a-z][a-z0-9-]{0,38}):)?(\d{1,4}(?:\.\d{1,4}){0,3})$/u.exec(text);
+  const type = match?.[1] ?? recipeOption;
+  if (match !== null && typeof type === "string" && known(type)) return `${type}:${match[2]}`;
 }
 
-// Project data can occur anywhere in translator prose. Match known templates
-// but construct labels from constants, never from captured text or exceptions.
-const messageGroups: readonly (readonly [RegExp, string])[] = [
-  [/^Lando 4 recipe .* generated this layer/u, "Generated a Lando 4 recipe layer"],
-  [/^Lando 3 passed every argument and flag/u, "Enabled tooling wrapper to forward arguments and flags"],
-  [
-    /^Per-app Lando 3 plugin (?:pins|directories) have no Lando 4 target/u,
-    "Dropped per-app plugin configuration",
-  ],
-  [/^Compose file path moved to includes with kind compose/u, "Moved a Compose path to a Compose include"],
-  [
-    /^Split single-line .* into arguments as Lando 3 did/u,
-    "Split a command into arguments to run without a shell",
-  ],
-  [/^Split scalar Compose .* into arguments/u, "Split a Compose command into arguments"],
-  [/^Converted this Compose field to /u, "Converted a Compose field"],
-  [/^This setting was rewritten to Lando 4 authoring fields/u, "Rewrote to Lando 4 authoring fields"],
-  [/^No .* version was set, so Lando 3 used .*; pinned /u, "Pinned the Lando 3 default service version"],
-  [
-    /^No .* version was set, so Lando 3 used .*does not ship it/u,
-    "Default service version not shipped; Lando 4 chooses",
-  ],
-  [
-    /^No .* version was set, so Lando 3 used .*which Lando 4 does not ship/u,
-    "Default service version not shipped",
-  ],
-  [/^Lando 4 ships .*tracks the newest/u, "Narrowed service version to a shipped release line"],
-  [
-    /^No .* version was set, so Lando 3 used .*this converted to /u,
-    "Replaced the Lando 3 default with a shipped release line",
-  ],
-  [/^.* version .* is not available in Lando 4\.$/u, "Requested service version not shipped"],
-  [/^Service type .* is not in the Lando 4 catalog\.$/u, "Service type not in the Lando 4 catalog"],
-  [
-    /^Service type .* uses a Compose fallback with its explicit image\.$/u,
-    "Used Compose fallback with explicit image",
-  ],
-  [/^Service .* has no image to convert\.$/u, "Service has no image to convert"],
-  [/^.*can't switch the app from the .* recipe to /u, "Recipe switch would replace a live variant"],
-  [/^.* is not a supported value for the Lando 4 .* recipe option /u, "Recipe option value not supported"],
-  [/^.* has no option on the Lando 4 .* recipe/u, "No matching Lando 4 recipe option"],
-  [
-    /^.* is not a Lando 3 key and was ignored by Lando 3 as well\.$/u,
-    "Unknown key was ignored by Lando 3 too",
-  ],
-  [/^Set portless route endpoints to port /u, "Set an explicit endpoint for a portless route"],
-  [
-    /^Lando 3 published container port .* for SSL\./u,
-    "Legacy SSL publication needs an HTTPS route or listener",
-  ],
-  [/^Rewrote portforward as a ports publication\.$/u, "Rewrote port forwarding as a port publication"],
-  [
-    /^.* became a load\(\) expression with the .* decoder/u,
-    "Rewrote tagged file reference as a load expression",
-  ],
-  [/^This is runtime state Lando 3 computes each run/u, "Dropped Lando 3 runtime state"],
-  [/^This Lando 3 global setting is not imported/u, "Dropped a Lando 3 global setting"],
-  [/^Rewrote .* as /u, "Rewrote a legacy setting"],
-  [
-    /^.* is not an option of .* in Lando 3 or Lando 4\.$/u,
-    "Setting unsupported by this service type in both versions",
-  ],
-  [/^.*Lando 4 cannot convert this Composer /u, "Composer setting not supported"],
-];
-
-export function diagnosticGroup(diagnostic: ConfigTranslateDiagnostic): string {
-  if (diagnostic.message.startsWith("Conversion has no rule for ")) return "Conversion has no rule";
-  return messageGroups.find(([pattern]) => pattern.test(diagnostic.message))?.[1] ?? "Other translator note";
+export function diagnosticFinding(diagnostic: ConfigTranslateDiagnostic, parsed: Parsed): Finding {
+  const version = publicVersion(parsed.get(diagnostic.sourceId), diagnostic.keyPath);
+  return {
+    group: `${diagnostic.kind}: ${publicKey(diagnostic.keyPath)}${version === undefined ? "" : ` (${version})`}`,
+    message: diagnostic.message,
+    ...(diagnostic.kind === "unsupported" &&
+    version !== undefined &&
+    (diagnostic.keyPath[0] === "config" || resolveCatalogType(version, facts)._tag === "unsupported-version")
+      ? { missing: version }
+      : {}),
+  };
 }
 
-export function refusalReason(error: { readonly message: string; readonly cause?: unknown }): string {
-  if (error.cause instanceof Lando3UnsupportedRecipeError) {
-    const { reason, keyPath } = error.cause;
-    return reason === "invalid-option"
-      ? `unsupported-recipe/${reason} (${publicKey(keyPath)})`
-      : `unsupported-recipe/${reason}`;
+export function refusalFinding(error: ConfigTranslateError, parsed: Parsed): Finding {
+  const cause = error.cause;
+  if (cause instanceof Lando3UnsupportedRecipeError) {
+    const { keyPath, reason } = cause;
+    const document = [...parsed.values()].findLast(
+      ({ file }) =>
+        sourceLayerOrder(sourceLayerForSourcePath(file)) <=
+          sourceLayerOrder(sourceLayerForSourcePath(`.lando.${cause.sourceLayer}.yml`)) &&
+        valueAt(parsed.get(file)?.value, keyPath) !== undefined,
+    );
+    const version = publicVersion(document, keyPath);
+    return {
+      group: `${cause._tag}/${reason}: ${publicKey(keyPath)}${version === undefined ? "" : ` (${version})`}`,
+      message: error.message,
+      ...(reason === "invalid-option" && version !== undefined ? { missing: version } : {}),
+    };
   }
-  if (error.cause instanceof LandofileValidationError) {
-    const issue = error.cause.issues[0];
-    return `invalid-converted-layer/${issue?.kind ?? "validation"}/${publicKey(issue?.path ?? [])}`;
-  }
-  if (error.message.startsWith("Failed to read the Lando 3 layer ")) return "invalid-legacy-yaml";
-  if (error.message.startsWith("Cannot express the decoded ")) return "unrepresentable-layer-prefix";
-  if (error.message.includes("can't switch the app from the ")) return "recipe-switch-with-live-variant";
-  if (error.message === "config is a tagged file reference and was not read.") return "tagged-recipe-config";
-  const category = [
-    [/^Invalid (?:desired|directive fragment at) /u, "invalid-converted-layer"],
-    [
-      /^Translation emits |^Translation refers to |^Translation targets |^Diagnostics are not /u,
-      "invalid-translation-result",
-    ],
-  ] as const;
-  return category.find(([pattern]) => pattern.test(error.message))?.[1] ?? "other-translation-refusal";
-}
-
-export function defectReason(error: unknown): string {
-  if (error instanceof TypeError) return "TypeError";
-  if (error instanceof RangeError) return "RangeError";
-  if (error instanceof SyntaxError) return "SyntaxError";
-  if (error instanceof Error) return "Error";
-  return "unknown defect";
+  const issue = cause instanceof LandofileValidationError ? cause.issues[0] : undefined;
+  const source = issue?.source;
+  const document = source && "file" in source ? parsed.get(source.file) : undefined;
+  const version = issue === undefined ? undefined : publicVersion(document, issue.path);
+  const path = issue === undefined ? "" : publicKey(issue.path);
+  const group =
+    issue === undefined ? error._tag : `LandofileValidationError/${issue.kind ?? "validation"}: ${path}`;
+  return {
+    group: version === undefined ? group : `${group} (${version})`,
+    message: error.message,
+  };
 }
