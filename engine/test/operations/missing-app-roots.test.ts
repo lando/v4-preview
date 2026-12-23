@@ -27,6 +27,7 @@ const hostLayer = Layer.merge(BunFileSystem.layer, PrivateFileAccessService.laye
 
 const root = AbsolutePath.make("/missing/app");
 const dataRoot = "/missing/test-data-root";
+const paths = makeLandoPaths({ userDataRoot: dataRoot, userCacheRoot: "/missing/test-cache-root" });
 const labelsHere = { [LANDO_DATA_ROOT_LABEL]: dataRoot };
 const app = AppId.make("app");
 const providerId = ProviderId.make("lando");
@@ -86,10 +87,7 @@ const run = (
           }),
         ),
       );
-    }).pipe(
-      Effect.provide(hostLayer),
-      Effect.provideService(PathsService, makeLandoPaths({ userDataRoot: dataRoot })),
-    ),
+    }).pipe(Effect.provide(hostLayer), Effect.provideService(PathsService, paths)),
   );
 
 test("retains applied state without counting a service whose container is gone", async () => {
@@ -258,7 +256,7 @@ test.each(["none", "plan", "ownership", "unreadable"] as const)(
             observeRuntime: Effect.succeed([snapshot({ runtimeObservation: { state: "unobserved" } })]),
           }),
         ),
-        Effect.provideService(PathsService, makeLandoPaths({ userDataRoot: dataRoot })),
+        Effect.provideService(PathsService, paths),
         Effect.provide(hostLayer),
       ),
     );
@@ -308,7 +306,7 @@ test.each(["unreadable", "missing"] as const)(
     const result = await Effect.runPromise(
       scanMissingAppRoots().pipe(
         Effect.provide(hostLayer),
-        Effect.provideService(PathsService, makeLandoPaths({ userDataRoot: dataRoot })),
+        Effect.provideService(PathsService, paths),
         Effect.provideService(
           RuntimeProviderRegistry,
           makeTestRuntimeProviderRegistry({
@@ -384,10 +382,7 @@ test("verified adoption receipts keep unlabeled missing-root services", async ()
           }),
         ),
       );
-    }).pipe(
-      Effect.provide(hostLayer),
-      Effect.provideService(PathsService, makeLandoPaths({ userDataRoot: dataRoot })),
-    ),
+    }).pipe(Effect.provide(hostLayer), Effect.provideService(PathsService, paths)),
   );
   expect(result).toMatchObject([{ root, services: ["app/web"], appliedState: false }]);
 });
@@ -416,7 +411,7 @@ test.each([
         }),
       ),
       Effect.provide(hostLayer),
-      Effect.provideService(PathsService, makeLandoPaths({ userDataRoot: dataRoot })),
+      Effect.provideService(PathsService, paths),
     ),
   );
   expect(inventory.scans[0]).toMatchObject({

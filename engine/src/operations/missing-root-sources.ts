@@ -78,6 +78,7 @@ const makeRootGroups = () => {
 /** Reads every inventory once, so the sources below only attribute what it holds to app roots. */
 export const readRootInventories = Effect.fnUntraced(function* (
   snapshots: readonly ProviderRuntimeSnapshot[],
+  commandCachesOf?: AbsolutePath,
 ) {
   const registry = yield* RuntimeProviderRegistry;
   const dataRoot = yield* currentDataRoot;
@@ -138,6 +139,7 @@ export const readRootInventories = Effect.fnUntraced(function* (
     ),
     journals,
     rootRecords: yield* enumerateRootRecords(),
+    commandCachesOf,
     scanFailures,
   };
 });
@@ -300,9 +302,9 @@ export const missingRootSources = {
       }
     }),
   /** Only a sweep of every provider removes app caches, so a scoped one does not report them. */
-  commandCaches: Effect.fnUntraced(function* ({ selected, groupFor }: RootInventories) {
+  commandCaches: Effect.fnUntraced(function* ({ selected, commandCachesOf, groupFor }: RootInventories) {
     if (selected !== undefined) return;
-    for (const cache of yield* enumerateCommandCaches()) {
+    for (const cache of yield* enumerateCommandCaches(commandCachesOf)) {
       const group = groupFor(cache.root, cache.appId, undefined, true, false);
       group.appCaches = true;
       group.observations.add(digest(cache));

@@ -203,7 +203,7 @@ const pruneAppsGc = Effect.fn("AppOperation.pruneAppsGc")(function* (
             candidate.journals.length === 0 &&
             candidate.ownershipMembers.length === 0;
           if (!hostOnly) yield* prepareOwners(candidate.providers);
-          const current = yield* scanMissingAppRoots();
+          const current = yield* scanMissingAppRoots({ commandCachesOf: candidate.root });
           const failedScan = current.scans.find(
             (scan) => candidate.providers.includes(scan.providerId) && scan.errorTag !== undefined,
           );
@@ -259,7 +259,7 @@ const pruneAppsGc = Effect.fn("AppOperation.pruneAppsGc")(function* (
           // The GC provider filter scopes discovery, not permission to forget a different engine.
           const { providerId: _filter, ...cleanup } = options;
           const destroyed = yield* destroyAppAtRoot(candidate.root, { ...cleanup, yes: true });
-          const remaining = yield* scanMissingAppRoots();
+          const remaining = yield* scanMissingAppRoots({ commandCachesOf: candidate.root });
           if (
             !hostOnly &&
             remaining.scans.some((scan) => candidate.providers.includes(scan.providerId) && !scan.complete)

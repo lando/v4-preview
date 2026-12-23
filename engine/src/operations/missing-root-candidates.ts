@@ -1,4 +1,4 @@
-import { ProviderId } from "@lando/sdk/schema";
+import { type AbsolutePath, ProviderId } from "@lando/sdk/schema";
 import { FileSystem, type ProviderRuntimeSnapshot } from "@lando/sdk/services";
 import { Effect } from "effect";
 import { digest } from "./accelerated-start-record.ts";
@@ -9,9 +9,10 @@ import { missingRootSources, readRootInventories } from "./missing-root-sources.
 export const collectMissingAppRoots = Effect.fnUntraced(function* (
   snapshots: readonly ProviderRuntimeSnapshot[],
   placement?: PlacementLookup,
+  commandCachesOf?: AbsolutePath,
 ) {
   const fs = yield* FileSystem;
-  const inventories = yield* readRootInventories(snapshots);
+  const inventories = yield* readRootInventories(snapshots, commandCachesOf);
   for (const source of Object.values(missingRootSources)) yield* source(inventories);
   const { groups, registry, scanFailures, journals, rootRecords } = inventories;
   const results = yield* Effect.forEach(

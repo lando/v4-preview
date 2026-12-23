@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { join } from "node:path";
 import { makeLandoPaths } from "@lando/paths";
 import { ProviderUnavailableError } from "@lando/sdk/errors";
 import {
@@ -50,7 +51,10 @@ const fixture = (
   } = {},
 ) => {
   const harness = makeHarness();
-  const paths = makeLandoPaths({ userDataRoot: harness.userDataRoot });
+  const paths = makeLandoPaths({
+    userDataRoot: harness.userDataRoot,
+    userCacheRoot: join(harness.userDataRoot, "cache"),
+  });
   const here = at("here");
   const elsewhere = at("elsewhere");
   const recorded = engine("engine-a", "unix:///old.sock");

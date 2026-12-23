@@ -182,6 +182,31 @@ describe("a destroyed app whose folder is gone leaves nothing that names it", ()
     expect(await tracesOf(f.paths, f.root)).toEqual([]);
   });
 
+  test("one apps:gc --prune removes every deleted app that left only app caches", async () => {
+    const f = await fixture();
+    const shop = join(f.base, "sites", "shop");
+    await mkdir(shop);
+    await Effect.runPromise(
+      seedAppRecords(f.paths, { name: "shop", root: shop, landofile: true }).pipe(Effect.provide(f.layer)),
+    );
+    await rm(f.records.identity);
+    await rm(join(f.base, "sites"), { recursive: true });
+
+    const report = await Effect.runPromise(
+      prepareAppsGc({}, { prune: true }).pipe(
+        Effect.flatMap(({ prune }) => prune),
+        Effect.provide(f.layer),
+      ),
+    );
+
+    expect(report.roots).toMatchObject([
+      { root: f.root, outcome: "destroyed", reason: "Cleanup completed." },
+      { root: shop, outcome: "destroyed", reason: "Cleanup completed." },
+    ]);
+    expect(await tracesOf(f.paths, f.root)).toEqual([]);
+    expect(await tracesOf(f.paths, shop)).toEqual([]);
+  });
+
   test("apps:gc finds a deleted app whose command cache another Lando version wrote", async () => {
     const f = await fixture();
     const { userCacheRoot } = f.paths.roots;

@@ -280,20 +280,27 @@ export const enumerateRootRecords = Effect.fn("MissingRootRecords.enumerate")(fu
 
 /**
  * App roots named by a command cache, which any command run in an app folder writes and a destroy
- * keeps with that folder. A damaged cache is skipped, not reported.
+ * keeps with that folder. A damaged cache is skipped, not reported. `only` reads one root's caches.
  */
-export const enumerateCommandCaches = Effect.fnUntraced(function* () {
+export const enumerateCommandCaches = Effect.fnUntraced(function* (only?: AbsolutePath) {
   const paths = yield* PathsService;
   const directory = dirname(paths.appCacheDir("app", paths.globalAppRoot));
-  const { entries } = yield* readEntries(directory);
+  const listed = yield* readEntries(directory);
+  const entries =
+    only === undefined
+      ? listed.entries
+      : listed.entries.filter((entry) => entry.endsWith(`-${appRootFingerprint(only)}`));
+  const payloads = yield* Effect.forEach(
+    entries,
+    (entry) =>
+      Effect.tryPromise(() => Bun.file(join(directory, entry, "commands.bin")).bytes()).pipe(
+        Effect.map((bytes) => ({ entry, payload: readAppCommandIndexSource(bytes) })),
+        Effect.catch(() => Effect.succeed({ entry, payload: null })),
+      ),
+    { concurrency: 32 },
+  );
   const caches: CommandCacheRootRecord[] = [];
-  for (const entry of entries) {
-    const payload = yield* Effect.tryPromise(() =>
-      Bun.file(join(directory, entry, "commands.bin")).bytes(),
-    ).pipe(
-      Effect.map(readAppCommandIndexSource),
-      Effect.catch(() => Effect.succeed(null)),
-    );
+  for (const { entry, payload } of payloads) {
     if (payload === null) continue;
     const root = dirname(payload.sourceFile);
     if (!isAbsolute(root) || !entry.endsWith(`-${appRootFingerprint(root)}`)) continue;

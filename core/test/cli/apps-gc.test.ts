@@ -1,4 +1,7 @@
-import { expect, test } from "bun:test";
+import { afterAll, expect, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import * as BunDataMover from "@lando/data-mover/service";
 import { AppsGcReport } from "@lando/engine/operations/apps-gc";
 import * as BunFileSystem from "@lando/engine/services/file-system";
@@ -80,10 +83,13 @@ test("GC text renders aggregate image cleanup facts", () => {
     "Kept image busy: used by container web.",
   ]);
 });
+// Its own cache root: a prune removes the app caches of every deleted folder it finds there.
+const cacheRoot = mkdtempSync(join(tmpdir(), "lando-apps-gc-cache-"));
+afterAll(() => rmSync(cacheRoot, { recursive: true, force: true }));
 const baseLayer = Layer.mergeAll(
   makeTestRuntime({ bootstrap: "app" }).layer,
   Layer.succeed(RedactionService, makeRedactionService()),
-  Layer.succeed(PathsService, makeLandoPaths()),
+  Layer.succeed(PathsService, makeLandoPaths({ userCacheRoot: cacheRoot })),
   BunFileSystem.layer,
   makeTestStateStore().layer,
   Layer.succeed(RuntimeProviderRegistry, registry),
