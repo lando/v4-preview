@@ -1427,6 +1427,7 @@ const archiveFailure = (
 const collectHelperOutcome = (
   options: ProviderDataPlaneOptions,
   spec: EphemeralRunSpec,
+  onZeroExit?: () => void,
 ): Effect.Effect<{ readonly exitCode: number | undefined; readonly stderr: string }, ProviderError> =>
   Effect.scoped(
     Stream.runFold(
@@ -1438,6 +1439,7 @@ const collectHelperOutcome = (
             ? { exitCode: state.exitCode, stderr: appendStderrTail(state.stderr, chunk.chunk) }
             : state;
         }
+        if (chunk.exitCode === 0) onZeroExit?.();
         return { exitCode: chunk.exitCode, stderr: state.stderr };
       },
     ),
@@ -1449,19 +1451,30 @@ interface StagedArchive {
   readonly stagingId: string;
   readonly mount: ReturnType<typeof archiveMount>;
   readonly store: string;
+  /** Recorded when the publish helper observes exit code 0, before helper cleanup. */
+  readonly markPublished: () => void;
 }
 
 const runArchiveHelper = (
   options: ProviderDataPlaneOptions,
   staged: StagedArchive,
-  helper: { readonly phase: ArchivePhase; readonly command: readonly string[]; readonly replaced?: string },
+  helper: {
+    readonly phase: ArchivePhase;
+    readonly command: readonly string[];
+    readonly replaced?: string;
+    readonly onZeroExit?: () => void;
+  },
 ) =>
-  collectHelperOutcome(options, {
-    image: dataHelperImage.ref,
-    command: helper.command,
-    mounts: [staged.mount],
-    remove: true,
-  }).pipe(
+  collectHelperOutcome(
+    options,
+    {
+      image: dataHelperImage.ref,
+      command: helper.command,
+      mounts: [staged.mount],
+      remove: true,
+    },
+    helper.onZeroExit,
+  ).pipe(
     Effect.flatMap((outcome) =>
       outcome.exitCode === 0
         ? Effect.void
@@ -1571,22 +1584,24 @@ const extractStagedArchive = <E, R>(
     }),
   ).pipe(Effect.asVoid);
 
-/** Verify the helper image, publish staging uninterruptibly (the commit point), then dispose of the old copy. */
+/**
+ * Publish staging uninterruptibly (the commit point), then dispose of the old copy.
+ * Callers verify `dataHelperImage` before `beforeCommit` so no image pull sits between
+ * the caller's final proof and publication.
+ */
 const commitStagedArchive = (
   options: ProviderDataPlaneOptions,
   staged: StagedArchive,
 ): Effect.Effect<void, ProviderError> => {
   const replaced = `${VOLUME_REPLACED_PREFIX}${staged.stagingId}`;
-  return ensureHelperImage(options, staged.operation, dataHelperImage).pipe(
-    Effect.andThen(
-      Effect.uninterruptible(
-        runArchiveHelper(options, staged, {
-          phase: "publish",
-          command: volumeArchivePublishCommand(staged.stagingId),
-          replaced,
-        }),
-      ),
-    ),
+  return Effect.uninterruptible(
+    runArchiveHelper(options, staged, {
+      phase: "publish",
+      command: volumeArchivePublishCommand(staged.stagingId),
+      replaced,
+      onZeroExit: staged.markPublished,
+    }),
+  ).pipe(
     Effect.andThen(
       runArchiveHelper(options, staged, {
         phase: "dispose",
@@ -1599,25 +1614,40 @@ const commitStagedArchive = (
 
 /**
  * Run one staged replacement under a fresh staging id. Discarding this transaction's
- * staging is a best-effort finalizer; reconciliation removes anything it leaves.
+ * staging is a best-effort finalizer; once publication succeeded, staging is already
+ * committed and no discard helper is needed.
  */
 const withStagedArchive = <A, E, R>(
   options: ProviderDataPlaneOptions,
-  target: Omit<StagedArchive, "stagingId">,
+  target: Omit<StagedArchive, "stagingId" | "markPublished">,
   use: (staged: StagedArchive) => Effect.Effect<A, E, R>,
 ): Effect.Effect<A, E, R> =>
   Effect.acquireUseRelease(
-    Effect.sync((): StagedArchive => ({ ...target, stagingId: randomUUID() })),
-    use,
-    (staged) =>
-      runArchiveHelper(options, staged, {
-        phase: "extract",
-        command: volumeArchiveDiscardStagingCommand(staged.stagingId),
-      }).pipe(
-        Effect.timeoutOption(Duration.seconds(10)),
-        Effect.catchCause(() => Effect.void),
-        Effect.asVoid,
-      ),
+    Effect.sync(() => {
+      let published = false;
+      return {
+        staged: {
+          ...target,
+          stagingId: randomUUID(),
+          markPublished: () => {
+            published = true;
+          },
+        } satisfies StagedArchive,
+        isPublished: () => published,
+      };
+    }),
+    ({ staged }) => use(staged),
+    ({ staged, isPublished }) =>
+      isPublished()
+        ? Effect.void
+        : runArchiveHelper(options, staged, {
+            phase: "extract",
+            command: volumeArchiveDiscardStagingCommand(staged.stagingId),
+          }).pipe(
+            Effect.timeoutOption(Duration.seconds(10)),
+            Effect.catchCause(() => Effect.void),
+            Effect.asVoid,
+          ),
   );
 
 export const makeProviderDataPlane = (input: ProviderDataPlaneOptions) => {
@@ -2102,7 +2132,12 @@ export const makeProviderDataPlane = (input: ProviderDataPlaneOptions) => {
                       ),
                 ),
               )
-            : withStagedArchive(options, { operation: "restoreVolume", mount, store }, stagedRestore),
+            : // Discarding a staged copy needs this image too, so pull it before anything is staged.
+              ensureHelperImage(options, "restoreVolume", dataHelperImage).pipe(
+                Effect.andThen(
+                  withStagedArchive(options, { operation: "restoreVolume", mount, store }, stagedRestore),
+                ),
+              ),
         ),
       );
     }) satisfies RuntimeProviderShape["restoreVolume"],
