@@ -1,6 +1,7 @@
 import type { RecipeSource } from "@lando/sdk/schema";
 import { mysqlFamilyOption } from "../source-database.ts";
 import { composerOption, composerTool, phpAppserver, phpOption, phpWebVariantsFor } from "../source-php.ts";
+import { httpsRoutes } from "../source-web.ts";
 import { wordpressPluginMountTarget, wordpressPluginSyncArgv } from "./stack.ts";
 
 const pluginDir = "/app";
@@ -34,6 +35,7 @@ const pluginToolingDir = { dir: pluginDir } as const;
 const wordpressPluginWebVariants = phpWebVariantsFor({
   webroot: pluginDir,
   uploadDirs: ["wp-content/uploads"],
+  routes: httpsRoutes,
   fpmAppserver: { environment: { LANDO_SITE_URL: "{{ services.edge.url }}" } },
   edge: { appMount: pluginAppMount, mounts: [`${pluginSiteVolume}:ro`] },
 });

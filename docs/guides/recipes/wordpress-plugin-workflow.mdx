@@ -196,6 +196,7 @@ For breakpoints, map the checkout to its own path on the `appserver` service, no
       <Run command="lando start" />
       <Verify command="lando wp plugin list" expect={{ stdout: { regex: "example\\s+active" } }} />
       <Fetch url="{{route:appserver}}/" expect={{ status: 200, body: { regex: "<!-- example-plugin-active -->" } }} />
+      <Verify command={`lando info --service appserver --format=json --jq '[.result.services[].routes[].protocol]'`} expect={{ stdout: { regex: '^\\s*\\[\\s*"https"\\s*\\]\\s*$' } }} />
     </Step>
     <Step name="phpunit">
       <Verify command="lando phpunit" expect={{ stdout: { regex: "OK \\(1 test" } }} />

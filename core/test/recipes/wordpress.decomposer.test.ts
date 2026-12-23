@@ -67,7 +67,7 @@ describe("wordpress decomposition", () => {
             uploadDirs: ["wp-content/uploads"],
             port: 80,
             depends_on: options.redis ? ["database", "cache"] : ["database"],
-            routes: [{ hostname: "{{ app.name }}.{{ proxy.defaultDomain }}", scheme: "both" }],
+            routes: [{ hostname: "{{ app.name }}.{{ proxy.defaultDomain }}", scheme: "https" }],
             environment: { WP_HOME: "{{ service.url }}" },
           },
           database: { type: "mariadb" },

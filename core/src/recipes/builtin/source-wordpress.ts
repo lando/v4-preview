@@ -1,6 +1,6 @@
 import type { RecipeConfigLayer, RecipeSourceOption } from "@lando/sdk/schema";
 import { composerTool, createProjectTool } from "./source-php.ts";
-import { defaultRoutes, redisOption } from "./source-web.ts";
+import { httpsRoutes, redisOption } from "./source-web.ts";
 
 export const wordpressOptions = {
   redis: redisOption,
@@ -17,7 +17,7 @@ export const wordpressAppserver = {
   allowOverride: true,
   port: 80,
   depends_on: ["database"],
-  routes: defaultRoutes,
+  routes: httpsRoutes,
 } as const;
 
 export const wordpressTooling = {

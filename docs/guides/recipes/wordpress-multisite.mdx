@@ -29,12 +29,10 @@ services:
   appserver:
     routes:
       - hostname: "{{ app.name }}.{{ proxy.defaultDomain }}"
-        scheme: both
       - hostname: "*.{{ app.name }}.{{ proxy.defaultDomain }}"
-        scheme: both
 ```
 
-Quote the wildcard hostname, because YAML reads a bare leading `*` as an alias. Public DNS answers every `*.lndo.site` name with `127.0.0.1`, subdomains of your app included.
+Both routes default to HTTPS. Quote the wildcard hostname, because YAML reads a bare leading `*` as an alias. Public DNS answers every `*.lndo.site` name with `127.0.0.1`, subdomains of your app included.
 
 ```sh
 lando app:config:lint
@@ -54,7 +52,7 @@ lando wp-config
 lando wp core multisite-install --subdomains --title="WP Network" --admin_user=admin --admin_email=admin@example.com --skip-email
 ```
 
-`lando wp-config` supplies the database settings and the URL Lando publishes, so the install needs no `--url`. WP-CLI prints the generated admin password once, so save it. It also writes `MULTISITE`, `SUBDOMAIN_INSTALL`, and `DOMAIN_CURRENT_SITE` into `wp-config.php`. It may warn that wildcard DNS is not configured. WordPress runs that check from inside the `appserver` container, not along your browser's path, so trust the checks at the end instead.
+`lando wp-config` supplies the database settings and the URL Lando publishes, so the install needs no `--url`. WP-CLI prints the generated admin password once, so save it. It also writes `MULTISITE`, `SUBDOMAIN_INSTALL`, and `DOMAIN_CURRENT_SITE` into `wp-config.php`. It may warn that wildcard DNS is not configured. The installer requests a random subdomain over HTTP and expects a successful response after following redirects. Use the browser checks below to verify the wildcard route.
 
 ## Add the network rewrite rules
 
@@ -156,6 +154,14 @@ lando destroy --keep-data
       <Fetch url="{{route:appserver:blog.wp-network.lndo.site}}/sample-page/" expect={{ status: 200, body: { regex: "Sample Page[\\s\\S]*Team Blog" } }} />
       <Fetch url="{{route:appserver:nope.wp-network.lndo.site}}/" expect={{ status: 302, headers: { location: { regex: "^https://wp-network\\.lndo\\.site(?::[0-9]+)?/wp-signup\\.php\\?new=nope" } } }} />
       <Verify command="lando open blog.wp-network.lndo.site --print" expect={{ stdout: { regex: "\\thttps://blog\\.wp-network\\.lndo\\.site(?::[0-9]+)?/?\\s*$" } }} />
+    </Step>
+    <Step name="check-published-url">
+      <Verify command={`lando info --service appserver --format=json --jq '[.result.services[].routes[] | select(.hostMatch == "exact") | .url]'`} expect={{ stdout: { regex: '^\\s*\\[\\s*"https://wp-network\\.lndo\\.site(?::[0-9]+)?/?"\\s*\\]\\s*$' } }} />
+      <Run command="lando info --service appserver --format=json" capture={{ name: "siteUrl", json: "services.0.url" }} />
+      <Verify command={`lando exec appserver -- sh -c 'test "$WP_HOME" = "$1"' sh {{capture:siteUrl}}`} />
+      {/* Wildcard names aren't DNS aliases inside services. Reach the router using the main host. */}
+      <Verify command={`lando wp eval '$path = "/wp-admin/?x=1"; $url = untrailingslashit(getenv("WP_HOME")); $host = wp_parse_url($url, PHP_URL_HOST); foreach (["", "blog."] as $prefix) { $expected = str_replace("https://", "https://" . $prefix, $url) . $path; $response = wp_remote_get("http://" . $host . $path, ["headers" => ["Host" => $prefix . $host], "redirection" => 0]); if (wp_remote_retrieve_response_code($response) !== 302 || wp_remote_retrieve_header($response, "location") !== $expected) WP_CLI::error("HTTP did not redirect to $expected."); }'`} />
+      <Verify command={`lando wp eval '$home = home_url("/"); if ($home !== trailingslashit(getenv("WP_HOME"))) WP_CLI::error("WordPress home does not match the published URL."); $response = wp_remote_get($home, ["sslverify" => false, "redirection" => 0]); if (is_wp_error($response)) WP_CLI::error($response); if (wp_remote_retrieve_response_code($response) !== 200) WP_CLI::error("Loopback did not return HTTP 200.");'`} />
     </Step>
     <Step name="cleanup">
       <Cleanup />
