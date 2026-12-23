@@ -197,7 +197,8 @@ printf '%s%s\\n' ${shellQuote(VOLUME_ARCHIVE_RECONCILE_VERDICT_PREFIX)} "$reconc
 export const volumeArchiveReconcileCommand = (): readonly string[] => [
   "sh",
   "-c",
-  `# lando-volume-helper:reconcile
+  `set -e
+# lando-volume-helper:reconcile
 cd ${shellQuote(VOLUME_ARCHIVE_MOUNT)}
 ${volumeArchiveReconcileScript()}`,
 ];
@@ -234,7 +235,8 @@ publish_volume ${shellQuote(id)}`;
 export const volumeArchivePublishCommand = (id: string): readonly string[] => [
   "sh",
   "-c",
-  `# lando-volume-helper:publish
+  `set -e
+# lando-volume-helper:publish
 cd ${shellQuote(VOLUME_ARCHIVE_MOUNT)}
 ${volumeArchivePublishScript(id)}`,
 ];

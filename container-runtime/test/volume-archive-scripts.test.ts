@@ -15,6 +15,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { encodeUstarHeader } from "../src/tar.ts";
 import {
+  VOLUME_ARCHIVE_MOUNT,
   VOLUME_ARCHIVE_SWAP_HELD_EXIT,
   classifyVolumeArchiveCommand,
   parseVolumeArchiveReconcileVerdict,
@@ -707,4 +708,30 @@ describe("volume archive discard", () => {
       expect(await readFile(join(root, importName, "new.txt"), "utf8")).toBe("new");
     });
   });
+});
+
+test.each([
+  ["reconcile", volumeArchiveReconcileCommand()],
+  ["extract", volumeArchiveExtractCommand(id)],
+  ["publish", volumeArchivePublishCommand(id)],
+  ["dispose", volumeArchiveDisposeCommand(id)],
+  ["discard", volumeArchiveDiscardStagingCommand(id)],
+  ["export", volumeArchiveExportCommand()],
+  ["snapshot-capture", volumeSnapshotCaptureCommand()],
+  ["snapshot-extract", volumeSnapshotExtractCommand(id)],
+])("a %s helper that can't enter the volume fails without a verdict or a change", async (_name, command) => {
+  const cwd = await mkdtemp(join(tmpdir(), "lando-volume-unreachable-"));
+  try {
+    await mkdir(join(cwd, importName));
+    await writeFile(join(cwd, "outside"), "not the volume");
+    const script = (command[2] ?? "").replaceAll(VOLUME_ARCHIVE_MOUNT, join(cwd, "missing"));
+
+    const result = await runShell(cwd, script);
+
+    expect(result.exitCode).not.toBe(0);
+    expect(parseVolumeArchiveReconcileVerdict(result.stdout)).toBeUndefined();
+    expect((await readdir(cwd)).toSorted()).toEqual([importName, "outside"]);
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+  }
 });
