@@ -70,13 +70,16 @@ export const lowerBuildHooks = (
 
   const build = service.build;
   const api4Build = hasPlainObjectPrototype(build) && !("tag" in build) ? build : undefined;
+  // A hook Lando 3 added by default has its own note at the recipe.
+  const isAuthored = (hook: string) =>
+    service[hook] !== undefined && ctx.occurrenceAt([hook])?.keyPath[0] !== "recipe";
   let preStartHooks = false;
   for (const [hook, phase, root] of HOOKS) {
     if (hook === "build" && api4Build !== undefined) {
       steps.artifact.push(...lowerCommands(api4Build.image, ["build", "image"], meUser));
     } else {
       const lowered = lowerCommands(service[hook], [hook], root ? "root" : meUser);
-      preStartHooks ||= phase !== "app" && lowered.length > 0;
+      preStartHooks ||= phase !== "app" && lowered.length > 0 && isAuthored(hook);
       steps[phase].push(...lowered);
     }
   }
@@ -97,7 +100,7 @@ export const lowerBuildHooks = (
   }
 
   const hasSteps = steps.artifact.length > 0 || steps.prepare.length > 0 || steps.app.length > 0;
-  const authored = ["build", ...HOOKS.map(([hook]) => hook)].find((hook) => service[hook] !== undefined);
+  const authored = ["build", ...HOOKS.map(([hook]) => hook)].find(isAuthored);
   const relative = [authored ?? "build"];
   if (preStartHooks) {
     diagnostics.push(
@@ -110,7 +113,7 @@ export const lowerBuildHooks = (
           "Move a build_as_root hook that reads the project to build.app, and a build hook whose work must stay outside the project or volumes to build.artifact or build.app.",
       }),
     );
-  } else if (hasSteps) {
+  } else if (hasSteps && authored !== undefined) {
     diagnostics.push(
       rewrittenServiceKey({
         ctx,

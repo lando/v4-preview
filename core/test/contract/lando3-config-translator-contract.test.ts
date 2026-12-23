@@ -1577,6 +1577,16 @@ test("a later MEAN file adds no Lando 3 defaults to an app already converted", a
   }
 });
 
+test("only build hooks the author wrote ask for a review", async () => {
+  const reviews = async (config: string) =>
+    (await convertRecipe("mean", `config: ${config}\n`)).diagnostics
+      .filter(({ message }) => message.startsWith("Build hooks were split by phase"))
+      .map(({ kind, keyPath }) => [kind, keyPath.join(".")]);
+  // Lando 3 ran npm install before the command on its own.
+  expect(await reviews("{command: npm run dev}")).toEqual([]);
+  expect(await reviews("{command: npm run dev, build: [yarn]}")).toEqual([["needs-review", "config.build"]]);
+});
+
 test("a MEAN app's own api service is not merged into the app", async () => {
   const { diagnostics } = await convertRecipe("mean", 'services: {api: {type: "node:22"}}\n');
   expect(diagnostics.filter(({ kind }) => kind === "unsupported")).toEqual([
