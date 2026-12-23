@@ -37,7 +37,7 @@ lando rails server -b 0.0.0.0
 ```
 
 Rails adds `pg` to the application's Gemfile.
-Open the route shown by `lando info` after the server starts.
+Open the HTTPS route shown by `lando info` after the server starts. HTTP requests redirect to HTTPS; set `scheme: both` on the route to serve plain HTTP too.
 
 | Option | Values | Default |
 | --- | --- | --- |

@@ -19,12 +19,6 @@ export const cond = (test: ExpressionNode, consequent: ExpressionNode, alternate
 export const call = (callee: string, ...args: ExpressionNode[]) =>
   ({ kind: "Call", callee, args }) satisfies ExpressionNode;
 
-export const defaultRoute = () =>
-  obj([
-    ["hostname", lit("{{ app.name }}.{{ proxy.defaultDomain }}")],
-    ["scheme", lit("both")],
-  ]);
-
 export const toolNode = (
   service: string,
   description: string,

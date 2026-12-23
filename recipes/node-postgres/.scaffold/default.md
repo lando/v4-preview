@@ -23,7 +23,7 @@ The scaffold writes three files: `.lando.yml`, `package.json`, and `server.js`. 
 
 `server.js` uses Node's `http` module and listens on `PORT` (default `3000`). Lando derives `PORT` from `port:`; an unequal or malformed authored `environment.PORT` fails planning. If you change `port:`, also align the container-side port in the explicit `ports:` publication, or remove that publication and use the proxy route. The server closes on SIGTERM or SIGINT and exits within five seconds if connections linger.
 
-`lando start` prints the app URL at `https://<app-name>.lndo.site`. `lando info` repeats it.
+`lando start` prints the app URL at `https://<app-name>.lndo.site`. `lando info` repeats it. HTTP requests redirect to HTTPS; set `scheme: both` on the route to serve plain HTTP too.
 
 ## Use Yarn or pnpm
 

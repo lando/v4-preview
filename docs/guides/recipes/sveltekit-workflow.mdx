@@ -15,7 +15,7 @@ cd sveltekit-demo
 lando start
 ```
 
-`--yes` skips prompts. Defaults are Node lts, the `node` adapter hint, and no database. First start builds `web`. When the router isn't on ports 80 and 443, `lando info` shows the port it chose, usually `:8080` / `:8443`. [Fallback ports](../subsystems/proxy-traefik.mdx#fallback-ports) explains when that happens.
+`--yes` skips prompts. Defaults are Node lts, the `node` adapter hint, and no database. First start builds `web`. When the router serves HTTPS on a port other than 443, `lando info` includes that port in the URL, for example `:8443`. [Fallback ports](../subsystems/proxy-traefik.mdx#fallback-ports) explains when that happens.
 
 ## Scaffold SvelteKit, then run it
 
@@ -93,7 +93,7 @@ Init writes only `.lando.yml`. Add application code with the scaffold steps belo
 | `database` | omitted by default; `postgres` with `--answer=database=postgres`; `mariadb` with `--answer=database=mariadb` |
 | Tooling | `lando svelte` and `lando dev` on `web`, which run your project's installed `svelte-kit` and `vite` binaries. The `web` service adds `lando npm` and `lando npx` |
 
-Routes use `{{ app.name }}.{{ proxy.defaultDomain }}` on HTTP and HTTPS. Pick a database and `web` waits on that service. `SVELTEKIT_ADAPTER` is an environment hint (`node` or `auto`); install and wire the matching `@sveltejs/adapter-*` package yourself.
+Routes use `{{ app.name }}.{{ proxy.defaultDomain }}` on HTTPS. HTTP requests redirect to HTTPS; set `scheme: both` on the route to serve plain HTTP too. Pick a database and `web` waits on that service. `SVELTEKIT_ADAPTER` is an environment hint (`node` or `auto`); install and wire the matching `@sveltejs/adapter-*` package yourself.
 
 ## Init, start, and tear down
 
