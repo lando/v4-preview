@@ -138,7 +138,7 @@ export class YamlReadError extends Error {
 const fail = (problem: YamlProblem): never => {
   throw new YamlReadError(problem);
 };
-export const YAML_REFERENCE_NAME_PATTERN = /[^\s,[\]{}]+/;
+const YAML_REFERENCE_NAME_PATTERN = /[^\s,[\]{}]+/;
 const anchorPattern = new RegExp(`^&(${YAML_REFERENCE_NAME_PATTERN.source})(?:\\s+(.*))?$`);
 const aliasPattern = new RegExp(`^\\*(${YAML_REFERENCE_NAME_PATTERN.source})$`);
 const ANCHOR_PREFIX_PATTERN = new RegExp(`^&${YAML_REFERENCE_NAME_PATTERN.source}\\s+`);

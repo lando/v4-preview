@@ -157,7 +157,7 @@ describe("legacy foreign merge", () => {
       parseLegacyLandofile({
         mode: "legacy",
         file: ".lando.yml",
-        content: "original: &a {x: 1}\ncopy: *a\nmerged: {<<: *a}\n",
+        content: 'original: &a {x: 1}\ncopy: *a\nmerged: {<<: *a}\nquoted:\n  "<<": *a\n',
       }),
     );
     const index = indexLegacySpans(document.root);
@@ -166,6 +166,8 @@ describe("legacy foreign merge", () => {
     expect(lookupIdentityName(index, ["copy", "x"])).toBeUndefined();
     expect(lookupIdentityName(index, ["merged", "<<"])).toBeUndefined();
     expect(lookupSpan(index, ["copy", "x"])?.start.line).toBe(2);
+    expect(lookupIdentityName(index, ["quoted", "<<"])).toBe("a");
+    expect(lookupSpan(index, ["quoted", "<<"])?.start.line).toBe(5);
   });
 
   test("indexes projected numeric keys at the authored entry span", () => {

@@ -26,9 +26,12 @@ const scalar = (text: string, style: LegacyScalarStyle = "plain", tag?: string):
   anchor: undefined,
   span,
 });
-const mapping = (entries: ReadonlyArray<readonly [string, LegacyNode]>, tag?: string): LegacyNode => ({
+const mapping = (
+  entries: ReadonlyArray<readonly [string | undefined, LegacyNode]>,
+  tag?: string,
+): LegacyNode => ({
   kind: "mapping",
-  entries: entries.map(([key, value]) => ({ key: scalar(key), projectedKey: key, value, span })),
+  entries: entries.map(([key, value]) => ({ key: scalar(key ?? "<<"), projectedKey: key, value, span })),
   tag,
   anchor: undefined,
   span,
@@ -206,6 +209,29 @@ describe("legacy references", () => {
 });
 
 describe("legacy merges and tags", () => {
+  test.each([
+    'out:\n  explicit: own\n  "<<": literal\n  <<: *a\n  <<: *b',
+    'out: {<<: *a, <<: *b, "<<": literal, explicit: own}',
+  ])("projects repeated merge keys and an ordinary quoted key in %j", (target) => {
+    const a = { shared: "first", explicit: "a", one: 1 };
+    const b = { shared: "second", explicit: "b", two: 2 };
+    const content = `a: &a {shared: first, explicit: a, one: 1}\nb: &b {shared: second, explicit: b, two: 2}\n${target}`;
+    const { value } = Effect.runSync(parseLegacyLandofile({ mode: "legacy", file: "merge.yml", content }));
+    expect(value).toEqual({
+      a,
+      b,
+      out: { shared: "first", one: 1, two: 2, explicit: "own", "<<": "literal" },
+    });
+  });
+
+  test("rejects duplicate quoted merge-looking keys", () => {
+    const content = "out:\n  \"<<\": first\n  '<<': second";
+    const failure = Effect.runSync(
+      Effect.flip(parseLegacyLandofile({ mode: "legacy", file: "merge.yml", content })),
+    );
+    expect(failure).toMatchObject({ _tag: "LandofileParseError", line: 3, column: 3 });
+  });
+
   const anchors = new Map<string, LegacyNode>([
     [
       "a",
@@ -222,37 +248,9 @@ describe("legacy merges and tags", () => {
       ]),
     ],
   ]);
-  test.each([false, true])("explicit keys beat merges regardless of position (%s)", (explicitFirst) => {
-    // Given
-    const entries: ReadonlyArray<readonly [string, LegacyNode]> = [
-      ["shared", scalar("explicit")],
-      ["<<", alias("a")],
-    ];
-    // When
-    const { value } = project(tree(mapping(explicitFirst ? entries : [...entries].reverse()), anchors));
-    // Then: exact equality also excludes the merge key.
-    expect(value).toEqual({ shared: "explicit", a: 1 });
-  });
-  test.each(["double", "single"] as const)("keeps a %s-quoted << key instead of merging", (style) => {
-    // Given: only a plain untagged << is a merge key.
-    const root: LegacyNode = {
-      kind: "mapping",
-      entries: [
-        { key: scalar("<<", style), projectedKey: "<<", value: alias("a"), span },
-        { key: scalar("y"), projectedKey: "y", value: scalar("2"), span },
-      ],
-      tag: undefined,
-      anchor: undefined,
-      span,
-    };
-    // When
-    const { value } = project(tree(root, anchors));
-    // Then
-    expect(value).toEqual({ "<<": { shared: "first", a: 1 }, y: 2 });
-  });
   test("earlier merged sources win", () => {
     // Given / When
-    const { value } = project(tree(mapping([["<<", seq([alias("a"), alias("b")])]]), anchors));
+    const { value } = project(tree(mapping([[undefined, seq([alias("a"), alias("b")])]]), anchors));
     // Then
     expect(value).toEqual({ shared: "first", a: 1, b: 2 });
   });
@@ -261,7 +259,7 @@ describe("legacy merges and tags", () => {
     (target) => {
       // Given
       rejects(
-        () => project(tree(mapping([["<<", target]]))),
+        () => project(tree(mapping([[undefined, target]]))),
         "YAML merge target must be a mapping or a sequence of mappings.",
       );
     },

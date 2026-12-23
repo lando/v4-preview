@@ -9,7 +9,11 @@ import { legacyParseError } from "./errors.ts";
 import type { ResolvedLegacyLimits } from "./limits.ts";
 import { resolvePlainScalar } from "./scalars.ts";
 
-const DOCUMENT_MARKER = /^(---|\.\.\.)(?:[ \t\r\n]|$)/;
+export const isYamlWhitespace = (char: string | undefined): boolean =>
+  char === " " || char === "\t" || char === "\r" || char === "\n";
+
+export const isYamlBoundary = (char: string | undefined): boolean =>
+  char === undefined || isYamlWhitespace(char);
 
 export class LegacyScanner {
   offset = 0;
@@ -44,7 +48,8 @@ export class LegacyScanner {
     const previous = this.content[this.offset - 1];
     return (
       (this.offset === 0 || previous === "\r" || previous === "\n") &&
-      DOCUMENT_MARKER.test(this.content.slice(this.offset, this.offset + 4))
+      (this.content.startsWith("---", this.offset) || this.content.startsWith("...", this.offset)) &&
+      isYamlBoundary(this.content[this.offset + 3])
     );
   }
 
@@ -157,24 +162,24 @@ export class LegacyScanner {
   }
 
   structural(): void {
-    // Markers below are at most 5 characters. One extra character keeps `$`
-    // from matching a truncated slice when the line continues.
-    const text = this.content.slice(this.offset, this.offset + 6);
-    if (DOCUMENT_MARKER.test(text)) {
+    if (this.atDocumentMarker) {
       this.fail(
         "Unexpected YAML document marker.",
         this.offset,
         "Keep one YAML document. Use '---' only at its start and '...' only at its end.",
       );
     }
-    if (/^%(YAML|TAG)(?:\s|$)/.test(text)) {
+    if (
+      (this.content.startsWith("%YAML", this.offset) && isYamlBoundary(this.content[this.offset + 5])) ||
+      (this.content.startsWith("%TAG", this.offset) && isYamlBoundary(this.content[this.offset + 4]))
+    ) {
       this.fail(
         "YAML directives are not supported.",
         this.offset,
         "Remove the directive and use ordinary YAML nodes.",
       );
     }
-    if (/^\?(?:\s|$)/.test(text))
+    if (this.char === "?" && isYamlBoundary(this.content[this.offset + 1]))
       this.fail(
         "Complex keys are not supported.",
         this.offset,
@@ -218,13 +223,14 @@ export class LegacyScanner {
     if (quote === "[" || quote === "{" || quote === "|" || quote === ">") return -1;
     for (; index < end; index += 1) {
       const char = this.content[index];
-      if (char === "#" && (index === this.offset || /\s/.test(this.content[index - 1] ?? ""))) break;
-      if (char === ":" && /\s|^$/.test(this.content[index + 1] ?? "")) return index;
+      if (char === "#" && (index === this.offset || isYamlWhitespace(this.content[index - 1]))) break;
+      if (char === ":" && isYamlBoundary(this.content[index + 1])) return index;
     }
     return -1;
   }
 
-  uniqueKey(keys: Map<string, number>, key: LegacyScalarNode): string {
+  uniqueKey(keys: Map<string, number>, key: LegacyScalarNode): string | undefined {
+    if (key.text === "<<" && key.style === "plain" && key.tag === undefined) return undefined;
     const projectedKey =
       key.style === "plain" && key.tag === undefined ? String(resolvePlainScalar(key.text)) : key.text;
     const first = keys.get(projectedKey);

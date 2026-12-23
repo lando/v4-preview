@@ -90,15 +90,9 @@ export const projectLegacyTree = (input: {
         const explicit = new Map<string, unknown>();
         for (const entry of node.entries) {
           const key = entry.projectedKey;
-          const entryPath = [...path, key];
-          if (entry.key.tag !== undefined && stack.length === 0) {
-            tags.push({ tag: entry.key.tag, span: entry.key.span, path: entryPath });
-          }
+          const entryPath = [...path, key ?? entry.key.text];
           const resolved = resolve(entry.value, stack, entryPath);
-          // A merge key is only the plain untagged token. Quoted or tagged
-          // "<<" is an ordinary key whose text happens to look like one.
-          const merge = key === "<<" && entry.key.style === "plain" && entry.key.tag === undefined;
-          if (!merge) {
+          if (key !== undefined) {
             explicit.set(key, resolved);
             continue;
           }

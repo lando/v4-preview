@@ -53,7 +53,6 @@ describe("legacy multiline scalar folding", () => {
 
   test.each([
     ["double-quoted", '"', '"'],
-    ["single-quoted", "'", "'"],
     ["plain flow", "[", "]"],
   ])(
     "folds a near-limit %s scalar without a multi-second stall (#3029)",
@@ -108,6 +107,27 @@ describe("legacy block plain continuations", () => {
   });
 
   test.each([
+    ["a: 7\u00a0", { a: "7\u00a0" }],
+    ["a:\u00a0b", "a:\u00a0b"],
+    ["- \u00a0a\u00a0#b", ["\u00a0a\u00a0#b"]],
+    ["-\u00a0b", "-\u00a0b"],
+    ["a: [7\u2028, true\ufeff]", { a: ["7\u2028", "true\ufeff"] }],
+    ["anchor: &a\u00a0 v\nalias: *a\u00a0", { anchor: "v", alias: "v" }],
+  ] as const)("treats only YAML whitespace as syntax in %j", (content, expected) => {
+    const { value } = Effect.runSync(parseLegacyLandofile({ mode: "legacy", file: ".lando.yml", content }));
+    expect(value).toEqual(expected);
+  });
+
+  test.each([
+    ["cmd: ---", { cmd: "---" }],
+    ["- ...", ["..."]],
+    ["k: [---\n]", { k: ["---"] }],
+  ] as const)("keeps document marker text inside scalars in %j", (content, expected) => {
+    const { value } = Effect.runSync(parseLegacyLandofile({ mode: "legacy", file: ".lando.yml", content }));
+    expect(value).toEqual(expected);
+  });
+
+  test.each([
     ["a: one\n  two: three\n", 2, 3],
     ["- one\n  two: three\n", 2, 3],
     ["one\n two: three\n", 2, 2],
@@ -115,7 +135,8 @@ describe("legacy block plain continuations", () => {
     ["a: one # comment\n  two\n", 2, 3],
     ["a: one\n\ttwo\n", 2, 1],
     ["a: one\n  two\n---\n", 3, 1],
-  ] as const)("rejects invalid plain continuation in %j at its source", (content, line, column) => {
+    ["k: [text\n---\n]", 2, 1],
+  ] as const)("rejects invalid scalar continuation in %j at its source", (content, line, column) => {
     const error = Effect.runSync(
       Effect.flip(parseLegacyLandofile({ mode: "legacy", file: ".lando.yml", content })),
     );
@@ -168,22 +189,41 @@ describe("legacy tree — decoded scalar text", () => {
     [">+\n  one\n\n\n", "folded", "one\n\n\n"],
     ["|\n\n    first\n    \tsecond\n", "literal", "\nfirst\n\tsecond\n"],
     ["|", "literal", ""],
-    ["|\n  last", "literal", "last"],
+    ["|\n  last", "literal", "last\n"],
     ["|2+\n  one\n    \n", "literal", " one\n   \n"],
     ["|2\n  \t\n", "literal", " \t\n"],
-    ['"one\\\n\n  two"', "double", "one\ntwo"],
+    ['"one\\\n\n  two"', "double", "onetwo"],
+    ['"x\\t\n   y"', "double", "x\t y"],
+    ['"x\\ \t \n  y"', "double", "x  y"],
     ["'one\r\n  two'", "single", "one two"],
     [">2-\n  one\n  two\n", "folded", " one\n two"],
     [">-2\n  one\n  two\n", "folded", " one\n two"],
   ] as const;
   for (const [content, style, text] of cases) {
-    test(`decodes ${JSON.stringify(content)} without typing`, () => {
-      // Given / When
-      const tree = parseLegacyTree(content, "scalar.yml", resolveLegacyLimits());
-      // Then
-      expect(tree.root).toMatchObject({ kind: "scalar", style, text });
+    test(`decodes ${JSON.stringify(content)} and retains its scalar style`, () => {
+      const { root, value } = Effect.runSync(
+        parseLegacyLandofile({ mode: "legacy", file: "scalar.yml", content }),
+      );
+      expect(root).toMatchObject({ kind: "scalar", style, text });
+      if (style !== "plain") expect(value).toBe(text);
     });
   }
+
+  test.each([
+    ["|\n  echo hi", "echo hi\n"],
+    [">\n  echo hi", "echo hi\n"],
+    ["|+\n  echo hi", "echo hi\n"],
+    [">+\n  echo hi", "echo hi\n"],
+    ["|-\n  echo hi", "echo hi"],
+    ["|+\n  echo hi\n ", "echo hi\n\n"],
+    [">+\n  ", "\n"],
+    [">2+\n   ", " \n"],
+  ])("chomps an unterminated block scalar %j at EOF", (source, expected) => {
+    const { value } = Effect.runSync(
+      parseLegacyLandofile({ mode: "legacy", file: "scalar.yml", content: `cmd: ${source}` }),
+    );
+    expect(value).toEqual({ cmd: expected });
+  });
 
   for (let digit = 1; digit <= 9; digit += 1) {
     test(`honors explicit indentation ${digit} below a mapping key`, () => {

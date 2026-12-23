@@ -139,7 +139,7 @@ describe("legacy indentationless block sequences", () => {
     });
   });
 
-  test("folds an indented dash into the plain item, matching Lando 3 rather than rejecting it", () => {
+  test("folds an indented dash into the plain sequence item", () => {
     expect(parse("volumes:\n- x\n - y\n").value).toEqual({ volumes: ["x - y"] });
   });
 
