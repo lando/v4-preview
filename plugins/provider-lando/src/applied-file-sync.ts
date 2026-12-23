@@ -25,7 +25,7 @@ const expectedVolumeNames = (plan: AppPlanBase): ReadonlySet<string> =>
   new Set(
     plan.fileSync.map(({ session }) =>
       fileSyncVolumeName(
-        landoNativeAppSlug({ slug: plan.name, kind: session.app.kind, extensions: plan.extensions }),
+        landoNativeAppSlug({ slug: plan.name, extensions: plan.extensions }),
         session.service,
         session.mountKey,
       ),
@@ -44,11 +44,10 @@ const syncVolumeEvidence = (body: string, plan: AppPlanBase): "none" | "accelera
   if (volumes === null) return "none";
   if (!Array.isArray(volumes)) return "unknown";
   const expected = expectedVolumeNames(plan);
-  const appPrefix = `${landoNativeAppSlug({
-    slug: plan.name,
-    kind: plan.fileSync[0]?.session.app.kind,
-    extensions: plan.extensions,
-  })}-`.replace(/[^a-zA-Z0-9_.-]/gu, "-");
+  const appPrefix = `${landoNativeAppSlug({ slug: plan.name, extensions: plan.extensions })}-`.replace(
+    /[^a-zA-Z0-9_.-]/gu,
+    "-",
+  );
   const plausiblePreviousSyncName = (name: string): boolean =>
     name.startsWith(appPrefix) && (name.endsWith("-app-mount") || /-mount-[0-9a-f]{8}$/u.test(name));
   for (const item of volumes) {

@@ -34,13 +34,10 @@ export const acceleratedMountVolume = (
       )
     : Result.succeed(
         fileSyncVolumeName(
-          landoNativeAppSlug({
-            slug: plan.name,
-            kind: plan.fileSync.find(
-              ({ session }) => session.service === service.name && session.mountKey === mount.mountKey,
-            )?.session.app.kind,
-            extensions: plan.extensions,
-          }),
+          // Kind comes from the plan (scratch stamp), never the session: a
+          // syncOwner mount shares the owner's session, and a legacy session
+          // kind must not pull a stamped scratch plan out of s--.
+          landoNativeAppSlug({ slug: plan.name, extensions: plan.extensions }),
           fileSyncOwner(service.name, mount),
           mount.mountKey,
         ),

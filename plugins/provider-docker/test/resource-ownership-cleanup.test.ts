@@ -74,9 +74,10 @@ test.each(["old-four", "wrong-id", "empty"] as const)(
                 "dev.lando.scratch": "TRUE",
                 "dev.lando.scratch-id": "other",
               };
-      observations.set("/networks/lando-owned", {
+      // A scratch plan's bridge lives in the disjoint s-- namespace.
+      observations.set("/networks/lando-s--owned", {
         Id: "observed-network",
-        Name: "lando-owned",
+        Name: "lando-s--owned",
         Labels: labels,
       });
       expect(

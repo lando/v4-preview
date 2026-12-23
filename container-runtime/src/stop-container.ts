@@ -186,10 +186,13 @@ export const stopContainer = Effect.fn("ContainerShutdown.stop")(function* (
   if (request === undefined) return yield* Effect.fail(missingApi(options.ctx, "bringDown.stop"));
   // Effective grace comes from the container itself, not the plan: a changed stop_grace_period
   // only applies once the container is replaced. Callers that already inspected pass it in.
-  // Inspection is interruptible so its own bound fires even in an uninterruptible teardown.
+  // Inspections stay in the caller's interruptibility: observeShutdown bounds itself with a
+  // timeout, and wrapping it in Effect.interruptible would kill it instantly when this runs
+  // in interruption cleanup (a completion job stopping after cancellation), before the stop
+  // request is ever sent.
   let grace = identity.stopGrace;
   if (grace === undefined) {
-    const before = yield* Effect.interruptible(observeShutdown({ ...identity, containerId }, options));
+    const before = yield* observeShutdown({ ...identity, containerId }, options);
     if (before.observation.reason === "container-absent") return absent(identity);
     grace = before.stopGrace;
   }
@@ -198,16 +201,15 @@ export const stopContainer = Effect.fn("ContainerShutdown.stop")(function* (
     method: "POST",
     path: `/containers/${encodeURIComponent(containerId)}/stop`,
   }).pipe(Effect.timed);
-  // Interruptible so the deadline can cancel the transport even when the caller cannot be
-  // interrupted; caller cancellation still interrupts it and propagates untouched.
+  // The deadline race forks the transport, so it can cancel it even when the caller cannot
+  // be interrupted; caller cancellation still interrupts it and propagates untouched. With
+  // no deadline the stop simply inherits the caller's interruptibility.
   const outcome =
     deadline === undefined
-      ? { _tag: "Completed" as const, value: yield* Effect.interruptible(stop) }
+      ? { _tag: "Completed" as const, value: yield* stop }
       : yield* withDeadline(Effect.interruptible(stop), deadline);
   if (outcome._tag === "TimedOut") {
-    const { observation } = yield* Effect.interruptible(
-      observeShutdown({ ...identity, containerId }, options),
-    );
+    const { observation } = yield* observeShutdown({ ...identity, containerId }, options);
     if (observation.status === "exited")
       return { changed: true, action: "stopped", shutdownObservations: [observation] };
     if (observation.reason === "container-absent") return absent(identity);
@@ -231,9 +233,7 @@ export const stopContainer = Effect.fn("ContainerShutdown.stop")(function* (
   const [elapsed, response] = outcome.value;
   if (response.status === 404) return absent(identity);
   const stopped = response.status === 204 || response.status === 304;
-  const { observation, gracePeriodSeconds } = yield* Effect.interruptible(
-    observeShutdown({ ...identity, containerId }, options),
-  );
+  const { observation, gracePeriodSeconds } = yield* observeShutdown({ ...identity, containerId }, options);
   // A failed stop that still left the container exited has done its job: Podman records a container
   // whose monitor died as exited when its stop fails, so otherwise only a retry would succeed.
   if (!stopped && observation.status !== "exited")

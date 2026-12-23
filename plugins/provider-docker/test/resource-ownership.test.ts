@@ -27,7 +27,7 @@ test("ownership survives repeated attempts and renamed app identities without st
   });
 });
 
-test("scratch network proof survives store round trip and replaces an exact old four-label hint", async () => {
+test("scratch network proof survives store round trip beside the old four-label hint", async () => {
   await withInventory(async ({ store, plan, root, path }) => {
     const scratch = { ...plan, extensions: { "@lando/core/scratch": { id: plan.id } } };
     await Effect.runPromise(store.prepare(plan));
@@ -37,11 +37,18 @@ test("scratch network proof survives store round trip and replaces an exact old 
     expect(old?.kind === "network" && old.scratchId).toBeUndefined();
     await Effect.runPromise(store.prepare(scratch, plan));
     const resources = inventoryResources(await Effect.runPromise(store.load(root)));
-    expect(resources).toHaveLength(1);
-    expect(resources?.[0]).toMatchObject({ kind: "network", scratchId: plan.id });
-    expect(resources?.[0]?.identityDigest).not.toBe(old?.identityDigest);
+    // The s-- scratch bridge is a distinct physical network from the old
+    // ordinary-named one, so both hints stay: each proves itself at cleanup.
+    expect(resources).toHaveLength(2);
+    const scratchResource = resources.find((item) => item.scratchId !== undefined);
+    expect(scratchResource).toMatchObject({
+      kind: "network",
+      scratchId: plan.id,
+      nativeName: `lando-s--${plan.id}`,
+    });
+    expect(scratchResource?.identityDigest).not.toBe(old?.identityDigest);
     await Effect.runPromise(store.prepare(scratch, plan));
-    expect(inventoryResources(await Effect.runPromise(store.load(root)))).toHaveLength(1);
+    expect(inventoryResources(await Effect.runPromise(store.load(root)))).toHaveLength(2);
     const raw = await readFile(path, "utf8");
     expect(raw).toContain(`"scratchId": "${plan.id}"`);
     await writeFile(path, raw.replace(`"scratchId": "${plan.id}"`, '"scratchId": "foreign"'));
@@ -49,7 +56,7 @@ test("scratch network proof survives store round trip and replaces an exact old 
     const envelope = JSON.parse(raw) as {
       data: { groups: Array<{ resources: Array<Record<string, unknown>> }> };
     };
-    const entry = envelope.data.groups[0]?.resources[0];
+    const entry = envelope.data.groups[0]?.resources.find((item) => item.scratchId !== undefined);
     if (entry === undefined) throw new TypeError("missing scratch network identity");
     entry.scratchId = "foreign";
     const { identityDigest: _digest, ...identity } = entry;
@@ -59,7 +66,7 @@ test("scratch network proof survives store round trip and replaces an exact old 
   });
 });
 
-test("ordinary final plan cannot downgrade persisted scratch network proof", async () => {
+test("ordinary final plan keeps persisted scratch network proof beside its own hint", async () => {
   await withInventory(async ({ store, plan, root }) => {
     const scratch = { ...plan, extensions: { "@lando/core/scratch": { id: plan.id } } };
     await Effect.runPromise(store.prepare(scratch));
@@ -68,10 +75,16 @@ test("ordinary final plan cannot downgrade persisted scratch network proof", asy
       stores: [{ name: "data", kind: "data" as const, scope: "app" as const }],
     };
     const result = await Effect.runPromise(store.prepare(ordinaryWithVolume, scratch).pipe(Effect.result));
-    expect(Result.isFailure(result)).toBe(true);
+    expect(Result.isFailure(result)).toBe(false);
     const resources = inventoryResources(await Effect.runPromise(store.load(root)));
-    expect(resources).toHaveLength(1);
-    expect(resources?.[0]).toMatchObject({ kind: "network", scratchId: plan.id });
+    // No downgrade: the s-- scratch hint keeps its proof; the ordinary
+    // bridge and volume are separate physical resources with their own hints.
+    expect(resources).toHaveLength(3);
+    expect(resources.find((item) => item.scratchId !== undefined)).toMatchObject({
+      kind: "network",
+      scratchId: plan.id,
+      nativeName: `lando-s--${plan.id}`,
+    });
   });
 });
 

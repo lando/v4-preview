@@ -136,7 +136,10 @@ test("buildArtifact applies build steps after a context build", async () => {
         Effect.promise(async () => {
           requests.push(request);
           bodies.push(await collect(request.stdin));
-          return { status: 200, body: '{"aux":{"ID":"sha256:base-image"}}' };
+          // The derived build inspects the base image config (user + VOLUME).
+          return request.method === "GET"
+            ? { status: 200, body: '{"Id":"sha256:base-image","Config":{}}' }
+            : { status: 200, body: '{"aux":{"ID":"sha256:base-image"}}' };
         }),
     };
     const provider = await Effect.runPromise(makeRuntimeProvider({ dockerApi, platform: "linux", env: {} }));
@@ -170,21 +173,26 @@ test("buildArtifact applies build steps after a context build", async () => {
       ),
     );
 
-    expect(requests).toHaveLength(4);
+    expect(requests).toHaveLength(5);
     expect(new URL(requests[0]?.path ?? "", "http://engine").searchParams.has("t")).toBe(false);
     expect(requests[0]?.path).toContain("target=runtime");
     expect(requests[1]).toEqual({
       method: "GET",
       path: "/images/base-image/json",
     });
-    expect(requests[2]?.path).toContain("t=lando-build-docker-web-derived-key");
-    expect(requests[2]?.path).not.toContain("target=runtime");
-    expect(requests[3]).toEqual({
+    // Base image config inspect (inherited user + VOLUME paths).
+    expect(requests[2]).toEqual({
+      method: "GET",
+      path: "/images/base-image/json",
+    });
+    expect(requests[3]?.path).toContain("t=lando-build-docker-web-derived-key");
+    expect(requests[3]?.path).not.toContain("target=runtime");
+    expect(requests[4]).toEqual({
       method: "GET",
       path: "/images/lando-build-docker-web-derived-key/json",
     });
-    expect(bodies[2]).toContain("FROM sha256:base-image");
-    expect(bodies[2]).toContain(
+    expect(bodies[3]).toContain("FROM sha256:base-image");
+    expect(bodies[3]).toContain(
       'RUN ["mkdir","-p","/logs"]\nRUN ["ln","-sf","/dev/stdout","/logs/access.log"]',
     );
   } finally {
@@ -199,7 +207,8 @@ test("buildArtifact derives a Dockerfile for ref builds with build steps", async
     request: (request) =>
       Effect.promise(async () => {
         if (request.method === "POST") requestBody = await collect(request.stdin);
-        return { status: 200, body: "" };
+        // The derived build inspects the base image config (user + VOLUME).
+        return { status: 200, body: request.method === "GET" ? '{"Config":{}}' : "" };
       }),
   };
   const provider = await Effect.runPromise(makeRuntimeProvider({ dockerApi, platform: "linux", env: {} }));

@@ -29,6 +29,7 @@ test("scratch sessions verify against their own s-- namespace", () => {
   if (first === undefined) throw new Error("Missing accelerated fixture");
   const scratch = {
     ...acceleratedPlan,
+    extensions: { ...acceleratedPlan.extensions, "@lando/core/scratch": { id: acceleratedPlan.name } },
     fileSync: [
       {
         ...first,

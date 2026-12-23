@@ -200,6 +200,46 @@ describe("container plan helpers", () => {
     expect(host.Binds).toEqual(["myapp-web-app-mount:/app"]);
   });
 
+  test("owner and syncOwner mounts share the s-- volume on a stamped scratch plan", () => {
+    // Given a stamped scratch plan whose recorded session still says user
+    const scratchPlan = {
+      ...plan,
+      extensions: { "@lando/core/scratch": { id: "myapp" } },
+      fileSync: [
+        {
+          engineId: "mutagen",
+          session: {
+            app: { kind: "user", id: "app-id", root: "/host" },
+            service: "web",
+            mountKey: "app-mount",
+          },
+        },
+      ],
+    } as unknown as AppPlan;
+    const mount = {
+      type: "bind",
+      source: "/host/app",
+      target: PortablePath.make("/app"),
+      readOnly: false,
+      realization: "accelerated",
+      role: "app",
+      mountKey: "app-mount",
+    } as const;
+    const owner: ServicePlan = makeServicePlanFixture({ ...service, mounts: [mount] });
+    const job: ServicePlan = makeServicePlanFixture({
+      ...service,
+      name: ServiceName.make("web-prepare"),
+      mounts: [{ ...mount, syncOwner: "web" }],
+    });
+    // When / Then both attach the volume Mutagen syncs, in the s-- namespace
+    expect(Result.getOrThrow(containerHostConfigFragment(scratchPlan, owner)).Binds).toEqual([
+      "s--myapp-web-app-mount:/app",
+    ]);
+    expect(Result.getOrThrow(containerHostConfigFragment(scratchPlan, job)).Binds).toEqual([
+      "s--myapp-web-app-mount:/app",
+    ]);
+  });
+
   test("omits ExtraHosts when host aliases are empty", () => {
     // Given
     const withoutAliases = { ...service, hostAliases: [] };

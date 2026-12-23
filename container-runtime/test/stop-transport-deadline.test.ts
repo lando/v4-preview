@@ -9,6 +9,7 @@ import {
   retainShutdownObservations,
   retainedShutdownObservations,
   stopAndRemoveContainer,
+  stopContainer,
   stopTransportDeadline,
 } from "../src/stop-container.ts";
 
@@ -295,4 +296,40 @@ test("caller cancellation interrupts the stop transport and attempts no removal"
   expect(Exit.isFailure(result.exit)).toBe(true);
   if (Exit.isFailure(result.exit))
     expect(result.exit.cause.reasons.some((r) => r._tag === "Interrupt")).toBe(true);
+});
+
+test("stop in interruption cleanup still inspects and sends the stop request", async () => {
+  // A completion job stopping after cancellation runs this in onInterrupt
+  // cleanup; re-enabling interruption there would kill the pre-stop
+  // inspection instantly and the stop would never be sent.
+  const calls: string[] = [];
+  let stopped = false;
+  const started = await Effect.runPromise(Deferred.make<void>());
+  const fiber = Effect.runFork(
+    Deferred.succeed(started, undefined).pipe(
+      Effect.andThen(Effect.never),
+      Effect.onInterrupt(() =>
+        stopContainer(identity, {
+          ctx,
+          api: {
+            request: (input: EngineHttpRequest) => {
+              calls.push(`${input.method} ${input.path}`);
+              if (input.method === "POST") {
+                stopped = true;
+                return Effect.succeed({ status: 204, body: "" });
+              }
+              return Effect.succeed({ status: 200, body: stopped ? exited(10) : running(10) });
+            },
+          },
+        }).pipe(Effect.catchCause(() => Effect.void)),
+      ),
+    ),
+  );
+  await Effect.runPromise(Deferred.await(started));
+  await Effect.runPromise(Fiber.interrupt(fiber));
+  expect(calls).toEqual([
+    "GET /containers/owned/json",
+    "POST /containers/owned/stop",
+    "GET /containers/owned/json",
+  ]);
 });

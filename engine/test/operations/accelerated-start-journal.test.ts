@@ -260,9 +260,15 @@ test("accelerated scratch journal belongs to the captured scratch ref", async ()
   const scratch = { ...app, kind: "scratch" } as const;
   const scratchPlan = {
     ...acceleratedPlan,
+    extensions: { ...acceleratedPlan.extensions, "@lando/core/scratch": { id: acceleratedPlan.name } },
     fileSync: acceleratedPlan.fileSync.map((entry) => ({
       ...entry,
-      session: { ...entry.session, app: scratch },
+      session: {
+        ...entry.session,
+        app: scratch,
+        // Scratch sessions record the disjoint s-- volume namespace.
+        target: { ...entry.session.target, name: `s--${entry.session.target.name}` },
+      },
     })),
   };
   const first = await Effect.runPromise(

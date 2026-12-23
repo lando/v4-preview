@@ -21,14 +21,16 @@ export const normalizeFileSyncBundle = (
   if (expected !== undefined && expected.length === 0 && plan.fileSync.length === 0)
     return Result.succeed({ kind: "ordinary", sessions: [] });
   const first = plan.fileSync[0];
-  const expectedKind = kind ?? first?.session.app.kind ?? "user";
   if (
     first !== undefined &&
     first.engineId.length > 0 &&
     plan.fileSync.every(
-      ({ engineId, session }) => engineId === first.engineId && session.app.kind === expectedKind,
+      ({ engineId, session }) =>
+        engineId === first.engineId && (kind === undefined || session.app.kind === kind),
     ) &&
-    hasStructuralFileSyncCoverage({ ...plan, kind: expectedKind }, { pathEquals: sameRealpath })
+    // Without an explicit kind, coverage derives it from the plan (scratch
+    // stamp / global id), so a tampered session kind cannot self-certify.
+    hasStructuralFileSyncCoverage({ ...plan, kind }, { pathEquals: sameRealpath })
   )
     return Result.succeed({
       kind: "accelerated",

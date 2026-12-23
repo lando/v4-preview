@@ -4,7 +4,7 @@ import { isWellFormedUtf16 } from "../yaml/scalar-codec.ts";
 import type { AppPlan, FileSyncPlan } from "./app-plan.ts";
 import { withDefaultKey } from "./default-key.ts";
 import type { FileSyncSessionSpec } from "./file-sync-engine.ts";
-import { type LandoAppKind, landoNativeAppSlug } from "./physical-names.ts";
+import { type LandoAppKind, SCRATCH_PLAN_EXTENSION_KEY, landoNativeAppSlug } from "./physical-names.ts";
 import { PortablePath } from "./primitives.ts";
 
 // ==== Planned mounts ==========================================================
@@ -375,11 +375,16 @@ export const hasStructuralFileSyncCoverage = (
   },
 ): boolean => {
   const sessions = options?.sessions ?? plan.fileSync.map((entry) => entry.session);
-  // The plan carries no app kind; the sessions record it. Derive it from them
-  // (an explicit plan kind wins) so scratch/global sessions verify against
-  // their own namespace instead of failing a hard-coded "user" check. The
-  // volume-name comparison below ties the claimed kind to the derived names.
-  const kind = plan.kind ?? sessions[0]?.app.kind ?? "user";
+  // Derive the kind from the plan itself (explicit kind wins, then the scratch
+  // stamp, then the global id), never from the sessions being verified: a
+  // tampered session kind must not select its own namespace.
+  const kind =
+    plan.kind ??
+    (Object.hasOwn(plan.extensions, SCRATCH_PLAN_EXTENSION_KEY)
+      ? "scratch"
+      : plan.id === "global"
+        ? "global"
+        : "user");
   const expected = plannedFileSyncSessions({ ...plan, kind });
   const pathEquals = options?.pathEquals ?? ((left: string, right: string) => left === right);
   if (

@@ -1201,7 +1201,8 @@ const stopContainerSilent = (
 /**
  * Confirms a completion job stopped after interruption, through the same grace-bounded stop
  * path as bring-down instead of a fixed cap that could truncate a long configured grace.
- * Runs in interruption cleanup, so the stop is interruptible for its deadline to fire.
+ * Runs in interruption cleanup, so nothing here may re-enable interruption: the stop path
+ * bounds its own transport and inspections without it.
  */
 const stopCompletionJob = Effect.fnUntraced(function* (
   deps: BringUpDeps,
@@ -1215,9 +1216,7 @@ const stopCompletionJob = Effect.fnUntraced(function* (
       remediation: `Check the runtime and stop service ${identity.service} before retrying.`,
       ...(details === undefined ? {} : { details: redactDetails(details, deps.redactor) }),
     });
-  const result = yield* Effect.interruptible(
-    stopContainer(identity, { api: deps.api, ctx: deps.options.ctx }),
-  ).pipe(
+  const result = yield* stopContainer(identity, { api: deps.api, ctx: deps.options.ctx }).pipe(
     mapFailures((cause) => {
       const observations = retainedShutdownObservations(cause);
       return failure(
