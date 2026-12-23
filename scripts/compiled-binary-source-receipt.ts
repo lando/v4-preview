@@ -3,6 +3,7 @@ import { readFile, rename, rm, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { isContainerHelperBuildInput } from "@lando/container-runtime/container-helper/source";
 import { sha256Hex } from "@lando/sdk/digest";
+import { causeMessage } from "@lando/sdk/errors";
 
 const workspaceSources = [":(glob)*/src/**", ":(glob)plugins/*/src/**"] as const;
 
@@ -21,13 +22,11 @@ const authoredInputs = [
   "bun.lock",
   "bunfig.toml",
   "package.json",
+  "tsconfig.base.json",
   "tsconfig.json",
   "core/bin",
   "core/build.config.ts",
   ":(glob)core/container-helper/*",
-  "recipes",
-  "templates",
-  "starters",
   "vendor",
   "scripts/build-compiled-binary.ts",
   "scripts/compiled-binary-bundle.ts",
@@ -38,6 +37,7 @@ const authoredInputs = [
 ] as const;
 
 const generatedInputs = [
+  // The CLI embeds the generated recipe and template tables, not their authoring trees.
   ":(glob)*/src/**/generated/**",
   ":(glob)plugins/*/src/**/generated/**",
   "core/src/recipes/bundled.ts",
@@ -98,9 +98,27 @@ export const compiledBinarySourceDigest = async (root: string): Promise<string> 
 
 const sourceReceiptPath = (binary: string): string => `${binary}.source-digest`;
 
-export const readCompiledBinarySourceReceipt = async (binary: string): Promise<string | undefined> => {
+type CompiledBinarySourceReceipt = {
+  readonly sourceDigest: string;
+  readonly binaryDigest: string;
+};
+
+export const compiledBinaryDigest = async (binary: string): Promise<string> => {
+  const hasher = new Bun.CryptoHasher("sha256");
+  for await (const chunk of Bun.file(binary).stream()) hasher.update(chunk);
+  return hasher.digest("hex");
+};
+
+export const readCompiledBinarySourceReceipt = async (
+  binary: string,
+): Promise<CompiledBinarySourceReceipt | undefined> => {
   try {
-    return (await readFile(sourceReceiptPath(binary), "utf8")).trim();
+    const raw = await readFile(sourceReceiptPath(binary), "utf8");
+    const [, sourceDigest, binaryDigest] = /^([a-f0-9]{64})\n([a-f0-9]{64})$/u.exec(raw.trim()) ?? [];
+    if (sourceDigest === undefined || binaryDigest === undefined) {
+      throw new CompiledBinarySourceError("Invalid compiled CLI build stamp.");
+    }
+    return { sourceDigest, binaryDigest };
   } catch (cause) {
     if (cause instanceof Error && "code" in cause && cause.code === "ENOENT") return undefined;
     throw cause;
@@ -112,20 +130,32 @@ export const buildWithCompiledBinarySourceReceipt = async (
   binary: string,
   build: () => Promise<unknown>,
 ): Promise<void> => {
-  const digest = await compiledBinarySourceDigest(root);
   const receipt = sourceReceiptPath(binary);
-  await rm(receipt, { force: true });
-  await build();
-  if (digest !== (await compiledBinarySourceDigest(root))) {
-    throw new CompiledBinarySourceError(
-      "Compiled CLI sources changed during the build. Rebuild with (cd core && bun run build).",
+  const before = await rm(receipt, { force: true })
+    .then(() => compiledBinarySourceDigest(root))
+    .then(
+      (digest) => ({ digest }),
+      (cause: unknown) => ({ reason: causeMessage(cause) }),
     );
-  }
-  const staging = `${receipt}.${process.pid}.tmp`;
+  await build();
+
+  const warn = (reason: string): void =>
+    console.warn(`Warning: ${binary} has no new build stamp: ${reason.replace(/[\r\n]+\s*/gu, " ")}`);
+  if ("reason" in before) return warn(before.reason);
+
   try {
-    await writeFile(staging, `${digest}\n`);
-    await rename(staging, receipt);
-  } finally {
-    await rm(staging, { force: true });
+    const binaryDigest = await compiledBinaryDigest(binary);
+    if (before.digest !== (await compiledBinarySourceDigest(root))) {
+      return warn("sources changed during the build");
+    }
+    const staging = `${receipt}.${process.pid}.tmp`;
+    try {
+      await writeFile(staging, `${before.digest}\n${binaryDigest}\n`);
+      await rename(staging, receipt);
+    } finally {
+      await rm(staging, { force: true });
+    }
+  } catch (cause) {
+    warn(causeMessage(cause));
   }
 };

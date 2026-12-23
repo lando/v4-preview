@@ -723,6 +723,7 @@ describe("platform build path selection", () => {
     "scripts/codegen-catalog.ts",
     "scripts/build-sdk-declarations.ts",
     "scripts/build-compiled-binary.ts",
+    "scripts/compiled-binary-source-receipt.ts",
     "scripts/smoke-windows-binary.ts",
     "scripts/check-compiled-binary-notices.ts",
   ])("selects every platform build for %s", (path) => {

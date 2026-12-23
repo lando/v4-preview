@@ -1,8 +1,11 @@
-import { expect, test } from "bun:test";
-import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { expect, spyOn, test } from "bun:test";
+import { chmod, mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { buildWithCompiledBinarySourceReceipt } from "./compiled-binary-source-receipt.ts";
+import {
+  buildWithCompiledBinarySourceReceipt,
+  readCompiledBinarySourceReceipt,
+} from "./compiled-binary-source-receipt.ts";
 import { LiveTestBinaryError } from "./live-test-binary.ts";
 import { runWithLiveTestRoots } from "./live-test-roots.ts";
 
@@ -29,10 +32,12 @@ const fixture = async () => {
   try {
     git("init", "-q");
     await put(".gitignore", "dist/\ncore/src/generated/\n");
+    await put("tsconfig.base.json", "{}\n");
     await put(source, "export const edited = false;\n");
     await put("core/src/generated/commands.ts", "export const commands = [];\n");
     await put("core/test/cli.test.ts", "export {};\n");
     await put("docs/contributing/ci.md", "# Tests\n");
+    await put("recipes/example/README.mdx", "# Recipe guide\n");
     git("add", ".");
   } catch (error) {
     await rm(cwd, { recursive: true, force: true });
@@ -52,10 +57,40 @@ const refuse = (step: string) => async (): Promise<never> => {
   throw new Error(`${step} must not run`);
 };
 
+test.each(["Git cannot list sources", "sources changed during the build"] as const)(
+  "keeps the rebuilt binary unstamped when %s",
+  async (failure) => {
+    await using tree = await fixture();
+    await tree.build();
+    if (failure === "Git cannot list sources") {
+      await rename(join(tree.cwd, ".git"), join(tree.cwd, "disabled-git"));
+    }
+    const warning = spyOn(console, "warn").mockImplementation(() => undefined);
+    try {
+      await buildWithCompiledBinarySourceReceipt(tree.cwd, tree.binary, async () => {
+        expect(await readCompiledBinarySourceReceipt(tree.binary)).toBeUndefined();
+        if (failure === "sources changed during the build") {
+          await tree.put(source, "export const modifiedDuringBuild = true;\n");
+        }
+        await writeFile(tree.binary, "rebuilt executable");
+      });
+
+      expect(await readFile(tree.binary, "utf8")).toBe("rebuilt executable");
+      expect(await readCompiledBinarySourceReceipt(tree.binary)).toBeUndefined();
+      expect(warning).toHaveBeenCalledTimes(1);
+      expect(warning.mock.calls[0]?.[0]).toEqual(expect.stringContaining(tree.binary));
+      expect(warning.mock.calls[0]?.[0]).not.toMatch(/[\r\n]/u);
+    } finally {
+      warning.mockRestore();
+    }
+  },
+);
+
 test.each([
   ["fresh", undefined],
   ["after a test-only edit", "core/test/cli.test.ts"],
   ["after a docs-only edit", "docs/contributing/ci.md"],
+  ["after a recipe guide edit", "recipes/example/README.mdx"],
 ] as const)("admits a build %s", async (_name, changedPath) => {
   await using tree = await fixture();
   await tree.build();
@@ -81,6 +116,7 @@ test.each([
   ["a tracked source was edited", source, false],
   ["an untracked source was added with caller-owned roots", "core/src/added.ts", true],
   ["an ignored generated input changed", "core/src/generated/commands.ts", false],
+  ["shared TypeScript settings changed", "tsconfig.base.json", true],
 ] as const)("refuses to run when %s", async (_name, changedPath, callerRoots) => {
   await using tree = await fixture();
   await tree.build();
@@ -135,4 +171,21 @@ test("a stamped override is still checked for freshness without runner-owned roo
     refuse("tests"),
   );
   await expect(result).rejects.toMatchObject({ reason: "stale", path: tree.binary });
+});
+
+test("refuses overwritten binary bytes even when the stamped sources are current", async () => {
+  await using tree = await fixture();
+  await tree.build();
+  const original = await readFile(tree.binary, "utf8");
+  await writeFile(tree.binary, `!${original.slice(1)}`);
+
+  const result = runWithLiveTestRoots(
+    {
+      live: true,
+      cwd: tree.cwd,
+      env: { LANDO_TEST_PODMAN_SOCKET: "/unused.sock", LANDO_TEST_USE_REAL_ROOTS: "1" },
+    },
+    refuse("tests"),
+  );
+  await expect(result).rejects.toMatchObject({ reason: "replaced", path: tree.binary });
 });

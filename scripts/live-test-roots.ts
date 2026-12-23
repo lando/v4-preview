@@ -12,7 +12,7 @@ import {
 } from "@lando/engine/testing/temp-root-retirement";
 import { causeMessage } from "@lando/sdk/errors";
 import {
-  MissingLiveTestBinaryError,
+  LiveTestBinaryError,
   requireCurrentLiveTestBinary,
   requireExecutableLiveTestBinary,
 } from "./live-test-binary.ts";
@@ -239,7 +239,7 @@ if (import.meta.main) {
     process.cwd(),
     process.env.LANDO_SCENARIO_E2E_BINARY,
   ).catch((error: unknown) => {
-    if (!(error instanceof MissingLiveTestBinaryError)) throw error;
+    if (!(error instanceof LiveTestBinaryError)) throw error;
     console.error(error.message);
     process.exit(2);
   });

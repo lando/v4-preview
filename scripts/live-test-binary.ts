@@ -2,12 +2,10 @@ import { constants } from "node:fs";
 import { access, stat } from "node:fs/promises";
 import { resolve } from "node:path";
 import {
+  compiledBinaryDigest,
   compiledBinarySourceDigest,
   readCompiledBinarySourceReceipt,
 } from "./compiled-binary-source-receipt.ts";
-
-type MissingBinaryReason = "missing" | "directory" | "not-executable";
-type BinaryReason = MissingBinaryReason | "unrecorded" | "stale" | "unverified";
 
 const PROBLEMS = {
   missing: "does not exist",
@@ -15,8 +13,11 @@ const PROBLEMS = {
   "not-executable": "is not executable",
   unrecorded: "has no build stamp",
   stale: "was built from different sources",
+  replaced: "does not match its build stamp",
   unverified: "could not be checked against the current sources",
-} as const satisfies Record<BinaryReason, string>;
+} as const;
+
+type BinaryReason = keyof typeof PROBLEMS;
 
 export class LiveTestBinaryError extends Error {
   constructor(
@@ -34,16 +35,12 @@ export class LiveTestBinaryError extends Error {
   }
 }
 
-export class MissingLiveTestBinaryError extends LiveTestBinaryError {
-  override readonly name = "MissingLiveTestBinaryError";
-}
-
 export const requireExecutableLiveTestBinary = async (cwd: string, override?: string): Promise<string> => {
   const path = resolve(
     cwd,
     override ?? (process.platform === "win32" ? "core/dist/lando.exe" : "core/dist/lando"),
   );
-  let reason: MissingBinaryReason | undefined;
+  let reason: BinaryReason | undefined;
   try {
     if ((await stat(path)).isDirectory()) reason = "directory";
     else await access(path, constants.X_OK);
@@ -51,7 +48,7 @@ export const requireExecutableLiveTestBinary = async (cwd: string, override?: st
     reason =
       cause instanceof Error && "code" in cause && cause.code === "ENOENT" ? "missing" : "not-executable";
   }
-  if (reason !== undefined) throw new MissingLiveTestBinaryError(path, reason, override !== undefined);
+  if (reason !== undefined) throw new LiveTestBinaryError(path, reason, override !== undefined);
   return path;
 };
 
@@ -64,8 +61,15 @@ export const requireCurrentLiveTestBinary = async (cwd: string, override?: strin
       if (overrideSet) return path;
       throw new LiveTestBinaryError(path, "unrecorded", overrideSet);
     }
-    if (recorded !== (await compiledBinarySourceDigest(cwd))) {
+    const [sourceDigest, binaryDigest] = await Promise.all([
+      compiledBinarySourceDigest(cwd),
+      compiledBinaryDigest(path),
+    ]);
+    if (recorded.sourceDigest !== sourceDigest) {
       throw new LiveTestBinaryError(path, "stale", overrideSet);
+    }
+    if (recorded.binaryDigest !== binaryDigest) {
+      throw new LiveTestBinaryError(path, "replaced", overrideSet);
     }
   } catch (cause) {
     if (cause instanceof LiveTestBinaryError) throw cause;

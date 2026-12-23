@@ -312,8 +312,14 @@ if (import.meta.main) {
   try {
     const options = parseCompiledBinaryArgs(Bun.argv.slice(2));
     const windows = isWindowsCiPlatform(platformFor(options.target ?? hostTarget()));
-    const binary = windows && !options.outfile.endsWith(".exe") ? `${options.outfile}.exe` : options.outfile;
-    await buildWithCompiledBinarySourceReceipt(REPO_ROOT, binary, () => buildCompiledBinary(options));
+    const extension = windows ? ".exe" : "";
+    const binary = resolve(
+      windows && !options.outfile.endsWith(extension) ? `${options.outfile}${extension}` : options.outfile,
+    );
+    // Distribution jobs may publish the entire output directory.
+    if (binary === `${DEFAULT_OUTFILE}${extension}`) {
+      await buildWithCompiledBinarySourceReceipt(REPO_ROOT, binary, () => buildCompiledBinary(options));
+    } else await buildCompiledBinary(options);
   } catch (error) {
     if (
       !(
