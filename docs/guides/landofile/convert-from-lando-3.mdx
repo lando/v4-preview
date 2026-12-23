@@ -87,7 +87,7 @@ A Lando 3 `recipe:` with its `config:` map becomes the matching bundled Lando 4 
 
 A `config` key that isn't an option of the Lando 4 recipe becomes a setting on its services, as it did in Lando 3. `webroot`, `xdebug`, and your PHP config files go to the PHP service, `database` sets the database service's `type`, `composer` lists global Composer packages for the PHP service, and `cache` adds a cache service. The same setting under `services` wins. A key Lando 3 ignored, or one Lando 4 can't follow, is `dropped` with the reason.
 
-A `mean` app keeps two Lando 3 defaults. Its `api` service listens on port 80, where a new Lando 4 MEAN app uses 3000, and `npm install` still runs before a `command` you set. Each gets a `generated` note.
+A `mean` app keeps two Lando 3 defaults. If your file sets no port, its `api` service listens on port 80, where a new Lando 4 MEAN app uses 3000. If your file sets a `command` but no `build`, `npm install` still runs first. Each gets a `generated` note.
 
 A value the Lando 4 option doesn't accept, such as a PHP version the recipe no longer ships or a `webroot` with spaces, stops the conversion with a `ConfigTranslateError` that names the accepted values.
 
