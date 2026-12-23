@@ -1,9 +1,9 @@
 import { detectConfigTranslators } from "@lando/landofile/config-translate";
-import { validateConfigTranslateResult } from "@lando/sdk/landofile";
+import { LANDOFILE_LAYER_ORDER, validateConfigTranslateResult } from "@lando/sdk/landofile";
 import type { ConfigTranslateDocument, ConfigTranslateDocumentSetInput } from "@lando/sdk/schema";
 import type { ConfigTranslatorShape } from "@lando/sdk/services";
 import { Effect, Result } from "effect";
-import { buildDocumentSetShape } from "../core/src/cli/commands/app-config-translate-document-set.ts";
+import { isResidualDiagnostic } from "../plugins/lando3/src/claims.ts";
 import {
   type Finding,
   type Parsed,
@@ -12,20 +12,20 @@ import {
   refusalFinding,
   valueAt,
 } from "./report-lando3-apps-privacy.ts";
-import { readAppDocuments, snapshot, walkApps } from "./report-lando3-apps-source.ts";
+import { type AppFiles, readAppDocuments, snapshot, walkApps } from "./report-lando3-apps-source.ts";
 
 async function translate(
   translator: ConfigTranslatorShape,
   documents: readonly ConfigTranslateDocument[],
   parsed: Parsed,
 ) {
-  const ids = documents.map(({ sourceId }) => sourceId);
   const input: ConfigTranslateDocumentSetInput = {
-    ...buildDocumentSetShape({ sourceIds: ids, selected: undefined }),
     _tag: "landofile-document-set",
+    mode: "full",
     documents,
-    selectedSourceIds: ids,
+    selectedSourceIds: documents.map(({ sourceId }) => sourceId),
     currentLowerV4Fragments: [],
+    writableLayerIds: LANDOFILE_LAYER_ORDER,
   };
   const result = await Effect.runPromise(translator.translate(input).pipe(Effect.result));
   const diagnostics = Result.isFailure(result)
@@ -33,9 +33,7 @@ async function translate(
     : result.success.diagnostics;
   const checked = Result.isFailure(result) ? result : validateConfigTranslateResult(input, result.success);
   const findings = diagnostics.map((note) => ({ ...diagnosticFinding(note, parsed), kind: note.kind }));
-  const residual = diagnostics
-    .filter(({ message }) => message.startsWith("Conversion has no rule for "))
-    .map(({ keyPath }) => publicKey(keyPath));
+  const residual = diagnostics.filter(isResidualDiagnostic).map(({ keyPath }) => publicKey(keyPath));
   const blocks = findings.filter(({ kind }) => kind === "unsupported");
   const refused = Result.isFailure(checked) ? refusalFinding(checked.failure, parsed) : undefined;
   const outputs = Result.isSuccess(checked) && !blocks.length ? checked.success.outputs : [];
@@ -57,6 +55,49 @@ interface Options {
   readonly showPaths: boolean;
 }
 export type Report = Awaited<ReturnType<typeof scanLando3Apps>>["report"];
+type Lint = typeof import("./report-lando3-apps-lint.ts").lintConverted;
+type Inspection = {
+  readonly translator: ConfigTranslatorShape;
+  readonly lint?: Lint;
+  readonly seen: Set<string>;
+};
+
+async function inspect(app: AppFiles, context: Inspection) {
+  let stage = "read";
+  let recipe = "<none>";
+  try {
+    const read = await readAppDocuments(app);
+    if (read.kind === "unreadable") return read;
+    stage = "detect";
+    const { documents } = read;
+    if (!(await Effect.runPromise(detectConfigTranslators([context.translator], { documents }))).length)
+      return { kind: "no-legacy-match" } as const;
+    const { parsed, identity } = snapshot(documents);
+    if (context.seen.has(identity)) return { kind: "copy" } as const;
+    context.seen.add(identity);
+    recipe =
+      [...parsed.values()]
+        .filter(({ value }) => typeof valueAt(value, ["recipe"]) === "string")
+        .map(({ file }) => file)
+        .join("+") || "<none>";
+    stage = "translate";
+    const { outputs, ...result } = await translate(context.translator, documents, parsed);
+    const linted = result.status === "converted" ? await context.lint?.(outputs) : undefined;
+    return { kind: "app", recipe, ...result, linted } as const;
+  } catch (error) {
+    const name =
+      error instanceof TypeError ? "TypeError" : error instanceof RangeError ? "RangeError" : "Error";
+    return {
+      kind: "app",
+      status: "crashed",
+      recipe,
+      findings: [],
+      residual: [],
+      linted: undefined,
+      reasons: [{ group: `${stage}: ${name}`, message: "" }],
+    } as const;
+  }
+}
 
 export async function scanLando3Apps(translator: ConfigTranslatorShape, options: Options) {
   const lint = options.lint ? (await import("./report-lando3-apps-lint.ts")).lintConverted : undefined;
@@ -80,92 +121,87 @@ export async function scanLando3Apps(translator: ConfigTranslatorShape, options:
   };
   const outcomes = { converted: 0, blocked: 0, refused: 0, crashed: 0 };
   const lintOutcomes = { valid: 0, invalid: 0, incomplete: 0, failed: 0 };
-  const seen = new Set<string>();
+  const context = { translator, ...(lint && { lint }), seen: new Set<string>() };
   const apps = [];
   let copiesFolded = 0;
-  for (const root of options.roots) {
-    for await (const app of walkApps(root, { exclude: options.exclude, skip })) {
-      let stage = "read";
-      let recipe = "<none>";
-      let status: keyof typeof outcomes = "crashed";
-      let reasons: readonly string[] = [];
-      let linted: Awaited<ReturnType<NonNullable<typeof lint>>> | undefined;
-      try {
-        const documents = await readAppDocuments(app, skip);
-        stage = "detect";
-        if (!(await Effect.runPromise(detectConfigTranslators([translator], { documents }))).length) {
-          skip("no-legacy-match");
-          continue;
-        }
-        const { parsed, identity } = snapshot(documents);
-        if (documents.length === app.paths.length && seen.has(identity)) {
-          copiesFolded++;
-          continue;
-        }
-        if (documents.length === app.paths.length) seen.add(identity);
-        recipe =
-          [...parsed.values()]
-            .filter(({ value }) => typeof valueAt(value, ["recipe"]) === "string")
-            .map(({ file }) => file)
-            .join("+") || "<none>";
-        stage = "translate";
-        const result = await translate(translator, documents, parsed);
-        status = result.status;
-        reasons = result.reasons.map(({ group }) => group);
-        tally(
-          "kind",
-          result.findings.map(({ kind }) => kind),
-        );
-        tally(
-          "group",
-          result.findings.map(({ group }) => group),
-        );
-        tally("residual", result.residual);
-        const notes = [...result.findings, ...result.reasons];
-        tally(
-          "missing",
-          notes.flatMap(({ missing }) => (missing ? [missing] : [])),
-        );
-        record(notes);
-        if (status === "converted" && lint) {
-          linted = await lint(result.outputs);
-          lintOutcomes[linted.status]++;
-          tally(
-            "lint",
-            linted.findings.map(({ group }) => group),
-          );
-          tally("invalid", linted.invalid);
-          tally("lint-skips", linted.skipped);
-          record(linted.findings);
-        }
-      } catch (error) {
-        status = "crashed";
-        const name =
-          error instanceof TypeError ? "TypeError" : error instanceof RangeError ? "RangeError" : "Error";
-        reasons = [`${stage}: ${name}`];
-      }
-      outcomes[status]++;
-      tally(status, reasons);
-      tally("files", [app.paths.join("+")]);
-      tally("recipes", [recipe]);
-      if (options.showPaths)
-        apps.push({
-          path: app.root,
-          outcome: status,
-          reasons: [...new Set(reasons)].sort(),
-          lint: linted?.status,
-          invalid: linted?.invalid,
-        });
+  let unreadable = 0;
+  for await (const app of walkApps(options.roots, options.exclude)) {
+    if (app === "unreadable-directory") {
+      skip(app);
+      continue;
     }
+    const result = await inspect(app, context);
+    switch (result.kind) {
+      case "copy":
+        copiesFolded++;
+        continue;
+      case "no-legacy-match":
+        skip(result.kind);
+        continue;
+      case "unreadable":
+        unreadable++;
+        tally(result.kind, result.reasons);
+        if (options.showPaths) apps.push({ path: app.root, outcome: result.kind, reasons: result.reasons });
+        continue;
+      case "app":
+        break;
+      default:
+        result satisfies never;
+    }
+    const { status, findings, residual, recipe, linted } = result;
+    const reasons = result.reasons.map(({ group }) => group);
+    const notes: readonly Finding[] = [...findings, ...result.reasons];
+    tally(
+      "kind",
+      findings.map(({ kind }) => kind),
+    );
+    tally(
+      "group",
+      findings.map(({ group }) => group),
+    );
+    tally(
+      "missing",
+      notes.flatMap(({ missing }) => (missing ? [missing] : [])),
+    );
+    tally("residual", residual);
+    record(notes);
+    if (linted) {
+      lintOutcomes[linted.status]++;
+      tally(
+        "lint",
+        linted.findings.map(({ group }) => group),
+      );
+      tally("invalid", linted.invalid);
+      tally("lint-skips", linted.skipped);
+      record(linted.findings);
+    }
+    outcomes[status]++;
+    tally(status, reasons);
+    tally("files", [app.paths.join("+")]);
+    tally("recipes", [recipe]);
+    if (options.showPaths)
+      apps.push({
+        path: app.root,
+        outcome: status,
+        reasons: [...new Set(reasons)].sort(),
+        lint: linted?.status,
+        invalid: linted?.invalid,
+      });
   }
   const report = {
     version: 2,
     copiesFolded,
+    unreadable,
     appsFound: Object.values(outcomes).reduce((a, b) => a + b),
     fileCombinations: get("files"),
     recipeFiles: get("recipes"),
     outcomes,
-    reasons: { crashed: get("crashed"), refused: get("refused"), blocked: get("blocked") },
+    reasons: {
+      crashed: get("crashed"),
+      refused: get("refused"),
+      blocked: get("blocked"),
+      unreadable: get("unreadable"),
+    },
     diagnostics: {
       byKind: get("kind"),
       byGroup: get("group"),

@@ -7,6 +7,7 @@ import { classify } from "@lando/landofile/include-source";
 import {
   decodeLandofileAuthoringLayer,
   emitLandofileYamlEither,
+  landofileLayerRank,
   mergeLandofiles,
 } from "@lando/sdk/landofile";
 import {
@@ -16,7 +17,6 @@ import {
   LandofileAuthoringFragmentNative,
 } from "@lando/sdk/schema";
 import { Effect, Result, Schema } from "effect";
-import { layerOrder } from "../core/src/cli/commands/app-config-translate-document-set.ts";
 import { publicKey, valueAt } from "./report-lando3-apps-privacy.ts";
 import "../core/src/runtime/bundled-plugins.ts";
 
@@ -48,7 +48,7 @@ export async function lintConverted(outputs: readonly ConfigTranslateOutput[]) {
       // layer merge first so planning sees the converted effective config.
       let effective: Record<string, unknown> = {};
       for (const output of outputs.toSorted(
-        (a, b) => layerOrder(a.targetLayer) - layerOrder(b.targetLayer),
+        (a, b) => landofileLayerRank(a.targetLayer) - landofileLayerRank(b.targetLayer),
       )) {
         const decoded = yield* Schema.decodeUnknownEffect(LandofileAuthoringFragment)(output.fragment);
         const native = yield* Schema.encodeEffect(LandofileAuthoringFragmentNative)(decoded);
@@ -71,10 +71,10 @@ export async function lintConverted(outputs: readonly ConfigTranslateOutput[]) {
       const invalid = [];
       for (const issue of result.violations) {
         if (missingCandidateFile(issue, { root, effective })) {
-          skipped.push(`candidate-file: ${publicKey(issue.path)}`);
+          skipped.push(`candidate-file: ${publicKey(issue.path, "lint")}`);
           continue;
         }
-        const group = `${issue.severity}: ${issue.rule} (${publicKey(issue.path)})`;
+        const group = `${issue.severity}: ${issue.rule} (${publicKey(issue.path, "lint")})`;
         findings.push({ group, message: issue.message });
         if (issue.severity === "error") invalid.push(group);
       }

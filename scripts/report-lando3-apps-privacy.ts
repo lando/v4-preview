@@ -4,45 +4,86 @@ import {
   LandofileValidationError,
 } from "@lando/sdk/errors";
 import { type LegacyDocument, isPlainRecord } from "@lando/sdk/landofile";
-import type { ConfigTranslateDiagnostic } from "@lando/sdk/schema";
+import { type ConfigTranslateDiagnostic, LandofileShape, ServiceConfig } from "@lando/sdk/schema";
 import { serviceTypeFacts } from "@lando/service-lando";
-import {
-  sourceLayerForSourcePath,
-  sourceLayerOrder,
-} from "../core/src/cli/commands/app-config-translate-document-set.ts";
+import { SchemaAST as AST, Schema } from "effect";
+import { BUILTIN_RECIPE_SNAPSHOTS } from "../core/src/recipes/builtin/snapshots.ts";
 import { CATALOG, LEGACY_TYPE_ALIASES, resolveCatalogType } from "../plugins/lando3/src/catalog.ts";
+import { LANDO3_SOURCE_LAYERS, lando3SourceLayerOrder } from "../plugins/lando3/src/contract.ts";
+import { Lando3LandofileShape } from "../plugins/lando3/src/model.ts";
+import { TOP_LEVEL_DISPOSITIONS } from "../plugins/lando3/src/top-level-dispositions.ts";
+import { sourceRank } from "./report-lando3-apps-source.ts";
 
 type Key = ConfigTranslateDiagnostic["keyPath"];
 export type Parsed = ReadonlyMap<string, LegacyDocument>;
 export type Finding = { readonly group: string; readonly message: string; readonly missing?: string };
-const opaque = new Set(["additional_contexts", "env", "environment", "globals", "labels", "plugins"]);
-const named = new Set(
-  "args build commandAliases configFiles configs credentials depends_on events flags networks options positionals proxy secrets services storage tasks tooling volumes xdebugConfig".split(
-    " ",
-  ),
-);
 const facts = serviceTypeFacts();
+const recipeOptions = new Set([
+  // Legacy aliases recognized by mapConfigOptions but not necessarily in v4 snapshots.
+  "via",
+  "composer_version",
+  ...[...BUILTIN_RECIPE_SNAPSHOTS.values()].flatMap(({ optionTypes }) => Object.keys(optionTypes)),
+]);
+const catalogConfig = new Set(
+  Object.values(CATALOG).flatMap(({ configKeys, configMounts }) => [
+    ...Object.keys(configKeys ?? {}),
+    ...Object.keys(configMounts ?? {}),
+  ]),
+);
 
-export function publicKey(path: Key): string {
-  let parent: string | undefined;
-  let hidden = false;
-  let command = false;
-  return (
-    path
-      .map((key) => {
-        if (typeof key === "number") {
-          command = parent === "cmd";
-          parent = undefined;
-          return "<index>";
-        }
-        const isName = command || (parent !== undefined && (named.has(parent) || opaque.has(parent)));
-        hidden ||= parent !== undefined && opaque.has(parent);
-        parent = key;
-        command = false;
-        return isName ? "<name>" : !hidden && /^[a-zA-Z_][a-zA-Z_0-9-]{0,63}$/u.test(key) ? key : "<key>";
-      })
-      .join(".") || "<root>"
-  );
+function containers(node: AST.AST): readonly (AST.Objects | AST.Arrays)[] {
+  const ast = AST.toEncoded(node);
+  switch (ast._tag) {
+    case "Union":
+      return ast.types.flatMap(containers);
+    case "Suspend":
+      return containers(ast.thunk());
+    case "Declaration":
+      return ast.typeParameters.flatMap(containers);
+    case "Objects":
+    case "Arrays":
+      return [ast];
+    default:
+      return [];
+  }
+}
+
+export function publicKey(path: Key, dialect: "legacy" | "lint" = "legacy"): string {
+  let nodes: readonly AST.AST[] = [dialect === "legacy" ? Lando3LandofileShape.ast : LandofileShape.ast];
+  const parts: string[] = [];
+  for (const [depth, key] of path.entries()) {
+    // Legacy bags for Compose overrides have the same public fields as v4 services.
+    if (dialect === "legacy" && path[0] === "services" && depth === 3 && path[2] === "overrides")
+      nodes = [ServiceConfig.ast];
+    const shapes = nodes.flatMap(containers);
+    if (typeof key === "number") {
+      nodes = shapes.flatMap((shape) =>
+        shape._tag === "Arrays"
+          ? [shape.elements[key] ?? shape.rest[0]].filter((ast) => ast !== undefined)
+          : [],
+      );
+      parts.push("<index>");
+      continue;
+    }
+    const objects = shapes.filter((shape) => shape._tag === "Objects");
+    const fields = objects.flatMap((shape) => shape.propertySignatures.filter(({ name }) => name === key));
+    const declared =
+      fields.length > 0 ||
+      (dialect === "legacy" &&
+        ((depth === 0 && Object.hasOwn(TOP_LEVEL_DISPOSITIONS, key)) ||
+          (depth === 1 && path[0] === "config" && recipeOptions.has(key)) ||
+          (depth === 3 && path[0] === "services" && path[2] === "config" && catalogConfig.has(key))));
+    parts.push(declared ? key : "<key>");
+    // Dictionary keys are never public fields, even when a name equals a field elsewhere.
+    nodes = fields.length
+      ? fields.map(({ type }) => type)
+      : objects.flatMap((shape) =>
+          shape.indexSignatures
+            .filter(({ parameter }) => Schema.is(Schema.make(parameter))(key))
+            .map(({ type }) => type),
+        );
+  }
+  return parts.join(".") || "<root>";
 }
 
 export const valueAt = (value: unknown, path: Key): unknown =>
@@ -58,7 +99,8 @@ export const valueAt = (value: unknown, path: Key): unknown =>
 
 function publicVersion(document: LegacyDocument | undefined, path: Key): string | undefined {
   const recipeOption = path[0] === "config" && path.length === 2 ? path[1] : undefined;
-  if (recipeOption === undefined && !(path[0] === "services" && path.at(-1) === "type")) return;
+  if (recipeOption === undefined && !(path.length === 3 && path[0] === "services" && path[2] === "type"))
+    return;
   const known = (id: string) =>
     Object.hasOwn(CATALOG, id) ||
     Object.hasOwn(facts, id) ||
@@ -104,10 +146,10 @@ export function refusalFinding(error: ConfigTranslateError, parsed: Parsed): Fin
   const cause = error.cause;
   if (cause instanceof Lando3UnsupportedRecipeError) {
     const { keyPath, reason } = cause;
+    const layer = LANDO3_SOURCE_LAYERS.find((id) => id === cause.sourceLayer);
     const document = [...parsed.values()].findLast(
       ({ file }) =>
-        sourceLayerOrder(sourceLayerForSourcePath(file)) <=
-          sourceLayerOrder(sourceLayerForSourcePath(`.lando.${cause.sourceLayer}.yml`)) &&
+        (layer === undefined || sourceRank(file) <= lando3SourceLayerOrder(layer)) &&
         valueAt(parsed.get(file)?.value, keyPath) !== undefined,
     );
     const version = publicVersion(document, keyPath);
@@ -121,7 +163,7 @@ export function refusalFinding(error: ConfigTranslateError, parsed: Parsed): Fin
   const source = issue?.source;
   const document = source && "file" in source ? parsed.get(source.file) : undefined;
   const version = issue === undefined ? undefined : publicVersion(document, issue.path);
-  const path = issue === undefined ? "" : publicKey(issue.path);
+  const path = issue === undefined ? "" : publicKey(issue.path, "lint");
   const group =
     issue === undefined ? error._tag : `LandofileValidationError/${issue.kind ?? "validation"}: ${path}`;
   return {

@@ -22,7 +22,7 @@ const legacy = "name: example-app\nservices: {web: {api: 3, type: nginx}}\n";
 const run = (...args: readonly string[]) =>
   Bun.spawnSync([process.execPath, "run", join(import.meta.dir, "report-lando3-apps.ts"), ...args]);
 
-test("counts nested legacy apps, ordered layers and recipe declarations without following excluded directories", async () => {
+test("scans explicit pruned roots and counts overlapping roots only once", async () => {
   const root = await fixture();
   const outside = await fixture();
   await writeFile(join(outside, ".lando.yml"), legacy);
@@ -30,27 +30,56 @@ test("counts nested legacy apps, ordered layers and recipe declarations without 
   for (const name of ["nested", "vendor", "core4", ".tmp", "v4"]) await mkdir(join(root, name));
   await writeFile(join(root, "nested", ".lando.yml"), legacy);
   await writeFile(join(root, "nested", ".lando.local.yml"), "recipe: lamp\nconfig: {}\n");
-  await writeFile(join(root, "nested", ".lando.user.yml"), Buffer.alloc(1_048_577, 32));
   await writeFile(join(root, "v4", ".lando.yml"), "name: example-v4\nservices: {web: {type: nginx}}\n");
-  for (const name of ["vendor", "core4", ".tmp"]) await writeFile(join(root, name, ".lando.yml"), legacy);
-  if (process.platform !== "win32") {
-    await symlink(outside, join(root, "symlink-app"), "dir");
-    await symlink(join(outside, ".lando.yml"), join(root, ".lando.dist.yml"));
+  for (const name of ["vendor", "core4", ".tmp"]) {
+    await writeFile(join(root, name, ".lando.yml"), legacy.replace("web:", `${name}-web:`));
   }
-  const result = run(root, join(root, "nested"), "--exclude-dir", "core4", "--format=json");
+  if (process.platform !== "win32") await symlink(outside, join(root, "symlink-app"), "dir");
+  const result = run(
+    root,
+    join(root, "nested"),
+    join(root, "vendor"),
+    join(root, "core4"),
+    "--exclude-dir",
+    "core4",
+    "--format=json",
+  );
   expect(result.exitCode).toBe(0);
   expect(JSON.parse(result.stdout.toString())).toMatchObject({
-    appsFound: 2,
-    fileCombinations: {
-      [process.platform === "win32" ? ".lando.yml" : ".lando.dist.yml+.lando.yml"]: 1,
-      ".lando.yml+.lando.local.yml+.lando.user.yml": 1,
-    },
-    recipeFiles: { "<none>": 1, ".lando.local.yml": 1 },
-    skipped: {
-      "no-legacy-match": 1,
-      "oversized-layer": 1,
-      ...(process.platform === "win32" ? {} : { "unsafe-layer": 1 }),
-    },
+    appsFound: 4,
+    copiesFolded: 0,
+    fileCombinations: { ".lando.yml": 3, ".lando.yml+.lando.local.yml": 1 },
+    recipeFiles: { "<none>": 3, ".lando.local.yml": 1 },
+    skipped: { "no-legacy-match": 1 },
+  });
+});
+
+test("counts a partial Landofile set once without translating or linting it", async () => {
+  const root = await fixture();
+  const outside = await fixture();
+  for (const name of ["partial", "complete"]) await mkdir(join(root, name));
+  await writeFile(join(root, "complete", ".lando.yml"), legacy);
+  await writeFile(join(root, "partial", ".lando.yml"), legacy.replace("nginx", "mysql:5.7"));
+  for (const layer of ["local", "user"])
+    await writeFile(join(root, "partial", `.lando.${layer}.yml`), Buffer.alloc(1_048_577, 32));
+  if (process.platform !== "win32") {
+    await writeFile(join(outside, ".lando.yml"), legacy);
+    await symlink(join(outside, ".lando.yml"), join(root, "partial", ".lando.dist.yml"));
+  }
+  const result = run(root, "--lint", "--format=json");
+  expect(result.exitCode).toBe(0);
+  const report = JSON.parse(result.stdout.toString());
+  expect(report).toMatchObject({
+    appsFound: 1,
+    unreadable: 1,
+    fileCombinations: { ".lando.yml": 1 },
+    outcomes: { converted: 1, blocked: 0, refused: 0, crashed: 0 },
+    diagnostics: { missingVersions: {} },
+    lint: { outcomes: { valid: 1, invalid: 0, incomplete: 0, failed: 0 } },
+  });
+  expect(report.reasons.unreadable).toEqual({
+    "oversized-layer": 1,
+    ...(process.platform === "win32" ? {} : { "unsafe-layer": 1 }),
   });
 });
 
@@ -90,6 +119,73 @@ tooling:
   ]);
 });
 
+test("masks arbitrary keys and names that look like schema fields in every CLI output mode", async () => {
+  const marker = "quartzprivate927";
+  const directory = join(await fixture(), `${marker}dir`);
+  await mkdir(directory);
+  await writeFile(
+    join(directory, ".lando.yml"),
+    `name: ${marker}app
+recipe: lamp
+config:
+  ${marker}option: ${marker}value
+services:
+  ${marker}web:
+    api: 3
+    type: nginx
+    ${marker}servicekey: ${marker}value
+    environment: {${marker}env: ${marker}value}
+    overrides:
+      extra_hosts: {${marker}host: "127.0.0.1", build: "127.0.0.1"}
+      labels: {${marker}label: ${marker}value}
+      build:
+        context: .
+        dockerfile_inline: FROM alpine:3.21
+        args: {${marker}arg: ${marker}value}
+  build:
+    api: 3
+    type: nginx
+    ${marker}collision: true
+tooling:
+  ${marker}tool:
+    service: ${marker}web
+    cmd: echo ${marker}command
+events:
+  pre-start:
+    - {${marker}web: echo safe, ${marker}step: echo ignored, build: echo ignored}
+  ${marker}event:
+    - echo ignored
+proxy:
+  ${marker}web:
+    - ${marker}.example.test
+volumes:
+  ${marker}volume: {}
+plugins: {${marker}plugin: "1.0"}
+compose:
+  - ${marker}include.yml
+${marker}top: true
+`,
+  );
+  for (const format of ["text", "json"]) {
+    for (const lint of [false, true]) {
+      const result = run(directory, `--format=${format}`, ...(lint ? ["--lint"] : []));
+      expect(result.exitCode).toBe(0);
+      const output = result.stdout.toString();
+      expect(`${output}${result.stderr}`).not.toContain(marker);
+      expect(output).not.toMatch(/events\.<key>\.<index>\.build|services\.build\./u);
+      if (format === "json") {
+        const report = JSON.parse(output);
+        expect(report.outcomes.converted).toBe(1);
+        expect(report.diagnostics.byGroup).toMatchObject({ "dropped: events.<key>.<index>.<key>": 1 });
+        if (lint) expect(report.lint.outcomes).toMatchObject({ incomplete: 1 });
+      }
+    }
+  }
+  const local = JSON.parse(run(directory, "--format=json", "--show-paths").stdout.toString());
+  expect(local.apps).toEqual([expect.objectContaining({ path: directory })]);
+  expect(JSON.stringify(local.messages)).toContain(`${marker}servicekey`);
+});
+
 test("planning lint reads neither project code nor accompanying files and never writes to the app", async () => {
   const root = await fixture();
   const files = {
@@ -123,7 +219,7 @@ test("planning lint keeps a bad route invalid, but reports missing Node inferenc
   expect(result.exitCode).toBe(0);
   const { lint } = JSON.parse(result.stdout.toString());
   expect(lint.outcomes).toEqual({ valid: 0, invalid: 1, incomplete: 1, failed: 0 });
-  expect(lint.invalidFindings).toEqual({ "error: landofile.route (proxy.<name>.<index>)": 1 });
+  expect(lint.invalidFindings).toEqual({ "error: landofile.route (proxy.<key>.<index>)": 1 });
 });
 
 test("folds only complete byte-identical layer sets apart from the top-level name value", async () => {
@@ -154,7 +250,7 @@ services:
     fileCombinations: { ".lando.yml": 3, ".lando.yml+.lando.local.yml": 1 },
     outcomes: { blocked: 4 },
     diagnostics: {
-      byGroup: { "unsupported: services.<name>.type (mysql:5.7)": 4 },
+      byGroup: { "unsupported: services.<key>.type (mysql:5.7)": 4 },
       missingVersions: { "mysql:5.7": 4 },
     },
   });
