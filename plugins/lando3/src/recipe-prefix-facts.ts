@@ -41,7 +41,8 @@ const agreedSettings = (left: V4Wire, right: V4Wire): V4Wire =>
     Object.keys({ ...left, ...right }).map((key) => [key, equal(left[key], right[key]) ? left[key] : null]),
   );
 
-const recipeValue = (value: unknown, options: V4Wire): unknown => {
+/** `undefined` when recipe options alone do not decide the value. */
+export const recipeValue = (value: unknown, options: V4Wire): unknown => {
   if (typeof value !== "string") return value;
   const parsed = parseLandofileValueEither(value, { filePath: "established recipe" });
   if (parsed._tag === "Failure" || !expressionTouchesOnlyScopes(parsed.success, ["recipe"])) return undefined;

@@ -75,7 +75,9 @@ export const conditionalSettings = (authored: V4Wire, recipe: Definitions): Cond
   const live = (names: ReturnType<typeof variantOnly>) =>
     new Map(
       [...names].flatMap(([name, variants]) =>
-        variants.some(({ selected }) => selected) ? [[name, variants.map(({ when }) => when)] as const] : [],
+        variants.some(({ selected }) => selected)
+          ? [[name, [...new Set(variants.map(({ when }) => when))]] as const]
+          : [],
       ),
     );
   const services = live(variantOnly(recipe, authored, "services"));
@@ -150,7 +152,12 @@ export const conditionalSettings = (authored: V4Wire, recipe: Definitions): Cond
     const { depends_on: _dependencies, ...rest } = value;
     return [name, first === 0 ? rest : { ...rest, depends_on: dependencies.slice(0, first) }] as const;
   });
-  sections.services = Object.fromEntries(kept);
+  // An overlay whose only setting moved has nothing left to say.
+  sections.services = Object.fromEntries(
+    kept.filter(
+      ([name, value]) => value === sections.services?.[name] || Object.keys(mapping(value)).length > 0,
+    ),
+  );
 
   return {
     always: {

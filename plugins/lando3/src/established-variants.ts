@@ -1,0 +1,94 @@
+/**
+ * Keep a file converted over established Landofiles valid when their options change.
+ *
+ * The planner folds the established files to the document they resolve to now. A setting for a
+ * service or task that only their variants define has to follow those variants, so it moves into this
+ * file's own `variants` under the same condition.
+ */
+import { isMergeDirective, isPlainRecord, mergeLandofiles } from "@lando/sdk/landofile";
+import type { LandofileLayer } from "@lando/sdk/schema";
+import { conditionalSettings, ownServices } from "./conditional-settings.ts";
+import { equal, sorted } from "./layer-delta-values.ts";
+import { type V4Wire, definesService, mapping } from "./lowering-contract.ts";
+import { recipeValue } from "./recipe-prefix-facts.ts";
+
+export interface ConvertedLayer {
+  readonly layer: LandofileLayer;
+  readonly fragment: V4Wire;
+  /** The complete converted settings through this layer, or `undefined` for an established file. */
+  readonly authored: V4Wire | undefined;
+}
+
+const layerParts = ({ variants, ...own }: V4Wire) => {
+  const entries = (Array.isArray(variants) ? variants.filter(isPlainRecord) : []).map(({ when, config }) => ({
+    when,
+    config: mapping(config),
+  }));
+  return {
+    entries,
+    /** Settings no condition guards. */
+    unconditional: [own, ...entries.flatMap(({ when, config }) => (when === undefined ? [config] : []))],
+    conditional: entries.flatMap(({ when, config }) => (typeof when === "string" ? [{ when, config }] : [])),
+  };
+};
+
+/** Write out a service the file defines itself, which the delta shortened to its differences. */
+const withCompleteServices = (fragment: V4Wire, authored: V4Wire, names: ReadonlySet<string>): V4Wire => {
+  const complete = Object.entries(mapping(authored.services)).filter(([name, service]) => {
+    const written = mapping(fragment.services)[name];
+    return names.has(name) && definesService(service) && isPlainRecord(written) && !isMergeDirective(written);
+  });
+  return complete.length === 0
+    ? fragment
+    : { ...fragment, services: { ...mapping(fragment.services), ...Object.fromEntries(complete) } };
+};
+
+export const followEstablishedVariants = (layers: readonly ConvertedLayer[]): readonly ConvertedLayer[] => {
+  const { recipe } = mergeLandofiles(layers.map(({ fragment }) => fragment));
+  const options = mapping(mapping(recipe).options);
+  // A condition recipe options cannot decide, such as one that reads `env`, may hold.
+  const mayApply = (when: unknown) => when === undefined || recipeValue(when, options) !== false;
+  const resolve = (files: readonly ConvertedLayer[]) =>
+    mergeLandofiles(
+      files.flatMap(({ fragment: { variants, ...own } }) => [
+        own,
+        ...layerParts({ variants })
+          .entries.filter(({ when }) => mayApply(when))
+          .map(({ config }) => config),
+      ]),
+    );
+  const result = [...layers];
+  for (const [index, current] of layers.entries()) {
+    if (current.authored === undefined) continue;
+    const others = result.filter((_, other) => other !== index);
+    const definitions = {
+      base: mergeLandofiles(others.flatMap(({ fragment }) => layerParts(fragment).unconditional)),
+      variants: result
+        .slice(0, index)
+        .flatMap(({ fragment }) => layerParts(fragment).conditional)
+        .map((variant) => ({ ...variant, selected: mayApply(variant.when) })),
+    };
+    if (definitions.variants.length === 0) continue;
+    const variantServices = new Set(
+      definitions.variants
+        .flatMap(({ config }) => Object.keys(mapping(config.services)))
+        .filter((name) => !definesService(mapping(definitions.base.services)[name])),
+    );
+    const { variants, ...own } = current.fragment;
+    const { always, byCondition } = conditionalSettings(
+      ownServices(withCompleteServices(own, current.authored, variantServices), definitions),
+      definitions,
+    );
+    const entries = [
+      ...(Array.isArray(variants) ? variants : []),
+      ...[...byCondition].map(([when, config]) => ({ when, config: sorted(config) })),
+    ];
+    const next = {
+      ...current,
+      fragment: { ...always, ...(entries.length === 0 ? {} : { variants: entries }) },
+    };
+    // Moving a setting must not change what the files resolve to now; otherwise leave it in place.
+    if (equal(resolve(result), resolve(result.with(index, next)))) result[index] = next;
+  }
+  return result;
+};

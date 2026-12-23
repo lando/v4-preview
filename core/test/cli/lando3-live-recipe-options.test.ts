@@ -6,7 +6,12 @@ import { makeConfigTranslators } from "@lando/lando3";
 import { loadLandofileLayers } from "@lando/landofile/service";
 import { isPlainRecord, mergeLandofiles, override, reset } from "@lando/sdk/landofile";
 import { selectRecipeVariants } from "@lando/sdk/recipes";
-import type { ConfigTranslateOutput, RecipeOptionType, RecipeOptionValue } from "@lando/sdk/schema";
+import {
+  type ConfigTranslateOutput,
+  ConfigTranslateSourceId,
+  type RecipeOptionType,
+  type RecipeOptionValue,
+} from "@lando/sdk/schema";
 import type { RecipeDecomposerFactory } from "@lando/sdk/services";
 import { serviceTypeFacts } from "@lando/service-lando";
 import { Effect, Result } from "effect";
@@ -352,9 +357,11 @@ services: {chrome: {overrides: {environment: {FOO: bar}}}}
   },
 ];
 
-test.each(fixtures)("$name survives every recipe option", async ({ recipe, files, authored }) => {
-  const outputs = await convert(legacy(files));
-  if (outputs === undefined) throw new Error("Expected the fixture to convert.");
+/** Change every option in the converted files and compare the loaded app with the recipe plus hand-written settings. */
+const expectFollowsOptions = async (
+  outputs: readonly ConfigTranslateOutput[],
+  { recipe, authored }: Pick<Fixture, "recipe" | "authored">,
+) => {
   const factory = ports.decomposers.get(recipe);
   if (factory === undefined) throw new Error(`Missing the ${recipe} recipe.`);
   const decomposer = factory({ redactor: ports.redactor });
@@ -381,4 +388,180 @@ test.each(fixtures)("$name survives every recipe option", async ({ recipe, files
       app: await load({ ".lando.yml": Result.getOrThrow(emitConverted(expected)) }),
     });
   }
+};
+
+test.each(fixtures)("$name survives every recipe option", async ({ files, ...fixture }) => {
+  const outputs = await convert(legacy(files));
+  if (outputs === undefined) throw new Error("Expected the fixture to convert.");
+  await expectFollowsOptions(outputs, fixture);
 });
+
+interface LayerFixture extends Fixture {
+  /** The Lando 3 file converted on its own over `files`, which were converted before it. */
+  readonly local: string;
+  /** Variants the owner added to the converted `.lando.yml`. */
+  readonly added?: readonly { readonly when: string; readonly config: Mapping }[];
+}
+
+const NGINX = 'name: app\nrecipe: drupal11\nconfig: {webroot: web, php: "8.3", via: nginx}\n';
+const TESTING = 'name: app\nrecipe: drupal11\nconfig: {webroot: web, php: "8.3", testing: true}\n';
+const layerFixtures: readonly LayerFixture[] = [
+  {
+    name: "everything that names the nginx companion",
+    recipe: "drupal",
+    files: { ".lando.yml": NGINX },
+    local: `services:
+  appserver: {xdebug: true}
+  appserver_nginx: {overrides: {environment: {FOO: bar}, ports: ["8080:80"]}}
+  worker: {type: "node:24", overrides: {depends_on: [database, appserver_nginx]}}
+proxy: {appserver_nginx: [mine.lndo.site]}
+tooling: {reload: {service: appserver_nginx, cmd: nginx -s reload}}
+events: {post-start: [{appserver_nginx: nginx -t}]}
+`,
+    authored: ({ webserver }) => [
+      {
+        services: { appserver: { xdebug: true }, worker: { type: "node:24", depends_on: ["database"] } },
+      },
+      when(webserver === "nginx", {
+        services: {
+          edge: { environment: { FOO: "bar" }, ports: ["8080:80"] },
+          worker: { depends_on: ["edge"] },
+        },
+        proxy: { edge: [route("mine.lndo.site")] },
+        tooling: { reload: { service: "edge", cmd: "nginx -s reload", wrapper: true } },
+        events: { "post-start": [{ service: "edge", cmd: "nginx -t" }] },
+      }),
+    ],
+  },
+  {
+    name: "a companion the same file turns on",
+    recipe: "drupal",
+    files: { ".lando.yml": `name: app\n${D11}` },
+    local: "config: {via: nginx}\nservices: {appserver_nginx: {overrides: {environment: {FOO: bar}}}}\n",
+    authored: ({ webserver }) => [
+      when(webserver === "nginx", { services: { edge: { environment: { FOO: "bar" } } } }),
+    ],
+  },
+  {
+    name: "a companion both files customize",
+    recipe: "drupal",
+    files: {
+      ".lando.yml": `${NGINX}services: {appserver_nginx: {overrides: {environment: {FOO: low, LOW: a}}}}\nproxy: {appserver_nginx: [low.lndo.site]}\n`,
+    },
+    local:
+      "services: {appserver_nginx: {overrides: {environment: {FOO: high}}}}\nproxy: {appserver_nginx: [high.lndo.site]}\n",
+    authored: ({ webserver }) => [
+      when(webserver === "nginx", {
+        services: { edge: { environment: { FOO: "high", LOW: "a" } } },
+        proxy: { edge: [route("low.lndo.site"), route("high.lndo.site")] },
+      }),
+    ],
+  },
+  {
+    name: "changes to a task, an event and a service only testing defines",
+    recipe: "drupal",
+    files: { ".lando.yml": TESTING },
+    local: `tooling: {phpunit: {description: Mine}}
+events: {post-phpunit: [echo done]}
+services: {chrome: {overrides: {environment: {FOO: bar}}}}
+`,
+    authored: ({ testing }) => [
+      when(testing === true, {
+        tooling: { phpunit: { description: "Mine" } },
+        events: { "post-phpunit": [{ cmd: "echo done" }] },
+        services: { chrome: { environment: { FOO: "bar" } } },
+      }),
+    ],
+  },
+  {
+    name: "a disabled task only testing defines",
+    recipe: "drupal",
+    files: { ".lando.yml": TESTING },
+    local: "tooling: {phpunit: false}\n",
+    authored: () => [{ tooling: { phpunit: false } }],
+  },
+  {
+    name: "a complete service written while the recipe's own is on",
+    recipe: "drupal",
+    files: { ".lando.yml": TESTING },
+    local: 'services: {chrome: {type: compose, services: {image: "browserless/chrome:1"}}}\n',
+    authored: () => [{ services: { chrome: { type: "compose", image: "browserless/chrome:1" } } }],
+  },
+  {
+    name: "a complete service written while the recipe's own is off",
+    recipe: "drupal",
+    files: { ".lando.yml": `name: app\n${D11}` },
+    local: 'services: {chrome: {type: compose, services: {image: "browserless/chrome:1"}}}\n',
+    authored: () => [{ services: { chrome: override({ type: "compose", image: "browserless/chrome:1" }) } }],
+  },
+  {
+    name: "a service from a variant the owner added",
+    recipe: "drupal",
+    files: { ".lando.yml": NGINX },
+    added: [{ when: '{{ eq(recipe.php, "8.3") }}', config: { services: { mail: { type: "mailpit" } } } }],
+    local: "services: {mail: {overrides: {environment: {FOO: bar}}}}\nproxy: {mail: [mail.lndo.site]}\n",
+    authored: ({ php }) => [
+      when(php === "8.3", {
+        services: { mail: { type: "mailpit", environment: { FOO: "bar" } } },
+        proxy: { mail: [route("mail.lndo.site")] },
+      }),
+    ],
+  },
+  {
+    name: "a database other option values remove",
+    recipe: "laravel",
+    files: { ".lando.yml": "name: app\nrecipe: laravel\n" },
+    local: "services: {database: {portforward: 13306}}\n",
+    authored: ({ database }) => [
+      when(database !== "sqlite", { services: { database: { ports: ["13306:3306"] } } }),
+    ],
+  },
+  {
+    name: "a cache over two established files",
+    recipe: "wordpress",
+    files: {
+      ".lando.dist.yml": "recipe: wordpress\n",
+      ".lando.yml": "name: app\nconfig: {redis: true}\nservices: {appserver: {xdebug: true}}\n",
+    },
+    local: "services: {cache: {portforward: 16379}}\n",
+    authored: ({ redis }) => [
+      { services: { appserver: { xdebug: true } } },
+      when(redis === true, { services: { cache: { ports: ["16379:6379"] } } }),
+    ],
+  },
+];
+
+test.each(layerFixtures)(
+  "$name survives every recipe option when converted on its own",
+  async ({ files, local, added, ...fixture }) => {
+    const converted = await convert(legacy(files));
+    if (converted === undefined) throw new Error("Expected the established files to convert.");
+    const established = converted.map((output) =>
+      output.targetLayer !== "canonical" || added === undefined || !isPlainRecord(output.fragment)
+        ? output
+        : {
+            ...output,
+            fragment: {
+              ...output.fragment,
+              variants: [
+                ...(Array.isArray(output.fragment.variants) ? output.fragment.variants : []),
+                ...added,
+              ],
+            },
+          },
+    );
+    const outputs = await convert({
+      ...legacy({ ...files, ".lando.local.yml": local }),
+      mode: "single-layer",
+      selectedSourceIds: [ConfigTranslateSourceId.make(".lando.local.yml")],
+      writableLayerIds: ["local"],
+      currentLowerV4Fragments: established.map(({ targetLayer, fragment }) => ({
+        layerId: targetLayer,
+        fragment,
+      })),
+    });
+    if (outputs === undefined) throw new Error("Expected the later file to convert.");
+    expect(outputs.map(({ targetLayer }) => targetLayer)).toEqual(["local"]);
+    await expectFollowsOptions([...established, ...outputs], fixture);
+  },
+);

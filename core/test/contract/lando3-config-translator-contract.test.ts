@@ -116,7 +116,10 @@ test("uses options changed by the conversion to find tooling in init variants", 
   ]);
   const local = result.outputs[0]?.fragment;
   expect(local).toHaveProperty("recipe.options", { testing: true });
-  expect(local).toHaveProperty("events.post-phpunit");
+  expect(local).toHaveProperty("variants", [
+    { when: "{{ recipe.testing }}", config: { events: { "post-phpunit": [{ cmd: "echo done" }] } } },
+  ]);
+  expect(local).not.toHaveProperty("events");
   expect(local).not.toHaveProperty("tooling");
   expect(local).not.toHaveProperty("services");
 });
@@ -139,8 +142,14 @@ test("counts tooling in a variant that needs environment input", async () => {
     "events:\n  post-personal: [echo done]\n  post-phpunit: [echo test]\n",
     [{ layerId: "canonical", fragment }],
   );
-  expect(result.outputs[0]?.fragment).toHaveProperty("events.post-personal");
-  expect(result.outputs[0]?.fragment).not.toHaveProperty("events.post-phpunit");
+  expect(result.outputs[0]?.fragment).toEqual({
+    variants: [
+      {
+        when: '{{ eq(env.ENABLE_PERSONAL_TOOL, "yes") }}',
+        config: { events: { "post-personal": [{ cmd: "echo done" }] } },
+      },
+    ],
+  });
 });
 
 test("refuses a recipe switch at the authored key when init variants are live", async () => {
@@ -372,11 +381,17 @@ test.each([
   ]);
   const local = result.outputs[0]?.fragment;
   if (published === undefined) {
-    expect(local).not.toHaveProperty("services.legacy.ports");
+    expect(JSON.stringify(local)).not.toContain("ports");
     expect(result.diagnostics).toContainEqual(
       expect.objectContaining({ kind: "dropped", keyPath: ["services", "legacy", "portforward"] }),
     );
-  } else expect(local).toHaveProperty("services.legacy.ports", published);
+  } else
+    expect(local).toEqual({
+      variants: ports.map((_port, index) => ({
+        when: `{{ eq(env.LEGACY_DB, "${index}") }}`,
+        config: { services: { legacy: { ports: published } } },
+      })),
+    });
 });
 
 test("an overlay lowers only authored settings on inherited services", async () => {

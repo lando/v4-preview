@@ -20,6 +20,7 @@ import {
 import { Effect, Schema } from "effect";
 import { dedupeDiagnostics, toolingOrderOverride } from "./diagnostics.ts";
 import type { LegacyPrefixView } from "./effective-views.ts";
+import { followEstablishedVariants } from "./established-variants.ts";
 import { type DesiredPrefix, planLayerDeltas } from "./layer-delta.ts";
 import { type PlannedLayer, replayDecodedDeltas } from "./layer-delta-replay.ts";
 import { equal, record, sorted } from "./layer-delta-values.ts";
@@ -161,9 +162,23 @@ export const recipeLayerOutputs: (
   const hidden = hiddenVariantSettings(settings, replayed).flatMap((setting) =>
     hiddenVariantReview(setting, folded),
   );
+  const written =
+    established.length === 0
+      ? replayed
+      : followEstablishedVariants(
+          replayed.map(({ layer, fragment }) => ({
+            layer,
+            fragment,
+            authored: established.some((item) => item.layer === layer)
+              ? undefined
+              : (authored.findLast(
+                  ({ targetLayer }) => landofileLayerRank(targetLayer) <= landofileLayerRank(layer),
+                )?.fragment ?? {}),
+          })),
+        );
   const outputs: ConfigTranslateOutput[] = [];
   const orderOverrides: ConfigTranslateDiagnostic[] = [];
-  for (const { layer, fragment } of replayed) {
+  for (const [index, { layer, fragment }] of written.entries()) {
     const known = established.find((item) => item.layer === layer);
     if (known !== undefined && equal(known.fragment, fragment)) continue;
     const name = names.find(({ targetLayer }) => targetLayer === layer);
@@ -176,7 +191,7 @@ export const recipeLayerOutputs: (
     if (Object.keys(combined).length === 0) continue;
     // A layer's sources are its whole prefix in layer order; the last one is the layer's own file.
     const sourceId = layers.get(layer)?.at(-1);
-    const tooling: unknown = settled.tooling;
+    const tooling = replayed[index]?.fragment.tooling;
     if (sourceId !== undefined && isPlainRecord(tooling)) {
       for (const [task, entry] of Object.entries(tooling)) {
         if (!isPlainRecord(entry)) continue;
