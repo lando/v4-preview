@@ -7,11 +7,10 @@ import {
 } from "../compiled-decomposer.ts";
 
 const appRoot = Schema.decodeUnknownSync(AbsolutePath)("/");
-// The catalog keeps factories, not compiled renderers; the renderer belongs to the caller.
 export const BUILTIN_RECIPE_DECOMPOSERS: ReadonlyMap<string, CompiledRecipeDecomposerFactory> = new Map(
-  BUNDLED_RECIPES.map(({ id, manifest, source }): [string, CompiledRecipeDecomposerFactory] => [
+  BUNDLED_RECIPES.map(({ id, manifest, source }) => [
     id,
-    (ports) => makeCompiledRecipeDecomposer(manifest, { source, appRoot })(ports),
+    makeCompiledRecipeDecomposer(manifest, { source, appRoot }),
   ]),
 );
 export const lookupRecipeDecomposer = (recipeId: string): CompiledRecipeDecomposerFactory | undefined =>

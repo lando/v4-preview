@@ -184,50 +184,38 @@ const withinInputBudget = (value: unknown): boolean => {
   return bytes <= SNAPSHOT_RENDER_BUDGET.maxOutputBytes;
 };
 
-/** Keep template checks with the snapshot, and enforce the options and evaluation budgets on each render. */
-export const prepareRecipeSnapshot = (snapshot: RecipeSnapshot) => {
-  const recipeId = snapshot.identity.recipeId;
-  let structure: ReturnType<typeof validateSnapshotTemplate> | undefined;
-  let templateBudget: boolean | undefined;
-  let decoded: ReturnType<typeof decodeSnapshotSourceLiterals> | undefined;
-  const validate = () => (structure ??= validateSnapshotTemplate(recipeId, snapshot.template));
-  const source = () => (decoded ??= decodeSnapshotSourceLiterals(snapshot.template.expression));
-  return {
-    validate,
-    source,
-    render(options: Record<string, RecipeOptionValue>): Result.Result<unknown, RecipeSnapshotError> {
-      const fail = (reason: "budget-exceeded" | "render-output-invalid") =>
-        new RecipeSnapshotError({
-          recipeId,
-          reason,
-          message: `Snapshot rendering failed (${reason}).`,
-          remediation: "Correct the snapshot expression or reduce its input and output sizes.",
-        });
-      const validation = validate();
-      if (Result.isFailure(validation)) return validation;
-      const merged = { ...snapshot.defaults, ...options };
-      templateBudget ??= withinInputBudget(snapshot.template);
-      if (!templateBudget || !withinInputBudget(merged)) return Result.fail(fail("budget-exceeded"));
-      const parsed = source();
-      if (Result.isFailure(parsed)) return Result.fail(fail("render-output-invalid"));
-      return evaluateExpressionEither(
-        parsed.success,
-        { options: merged },
-        { budget: SNAPSHOT_RENDER_BUDGET },
-      ).pipe(
-        Result.mapError((error) =>
-          fail(/budget/i.test(error.message) ? "budget-exceeded" : "render-output-invalid"),
-        ),
-      );
-    },
-  };
-};
-
 /**
  * Render once using defaults underneath supplied nonsecret options. No ambient
  * scopes, IO helpers, or second interpolation pass are available: expression-like
  * strings in the result remain ordinary data. Input and evaluator budgets apply
  * independently; failure diagnostics never embed rendered values.
  */
-export const renderRecipeSnapshot = (snapshot: RecipeSnapshot, options: Record<string, RecipeOptionValue>) =>
-  prepareRecipeSnapshot(snapshot).render(options);
+export const renderRecipeSnapshot = (
+  snapshot: RecipeSnapshot,
+  options: Record<string, RecipeOptionValue>,
+): Result.Result<unknown, RecipeSnapshotError> => {
+  const recipeId = snapshot.identity.recipeId;
+  const fail = (reason: "budget-exceeded" | "render-output-invalid") =>
+    new RecipeSnapshotError({
+      recipeId,
+      reason,
+      message: `Snapshot rendering failed (${reason}).`,
+      remediation: "Correct the snapshot expression or reduce its input and output sizes.",
+    });
+  const validation = validateSnapshotTemplate(recipeId, snapshot.template);
+  if (Result.isFailure(validation)) return validation;
+  const merged = { ...snapshot.defaults, ...options };
+  if (!withinInputBudget(snapshot.template) || !withinInputBudget(merged))
+    return Result.fail(fail("budget-exceeded"));
+  const source = decodeSnapshotSourceLiterals(snapshot.template.expression);
+  if (Result.isFailure(source)) return Result.fail(fail("render-output-invalid"));
+  return evaluateExpressionEither(
+    source.success,
+    { options: merged },
+    { budget: SNAPSHOT_RENDER_BUDGET },
+  ).pipe(
+    Result.mapError((error) =>
+      fail(/budget/i.test(error.message) ? "budget-exceeded" : "render-output-invalid"),
+    ),
+  );
+};

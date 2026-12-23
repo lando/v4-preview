@@ -4,7 +4,6 @@ import { Result } from "effect";
 import type { ExpressionNode } from "../../src/expressions/ast.ts";
 import {
   SNAPSHOT_HELPER_ALLOWLIST,
-  SNAPSHOT_RENDER_BUDGET,
   collectSnapshotTemplateViolations,
   renderCompiledRecipeSnapshot,
   renderRecipeSnapshot,
@@ -196,17 +195,6 @@ test("options override snapshot defaults", () => {
 test("oversized inputs fail the pre-evaluation budget", () => {
   const result = renderRecipeSnapshot(snapshot({ kind: "Literal", value: "x".repeat(1_048_577) }), {});
   expect(Result.isFailure(result) && result.failure.reason).toBe("budget-exceeded");
-});
-test("a prepared snapshot checks the input budget again for each set of answers", () => {
-  const render = renderCompiledRecipeSnapshot(snapshot({ kind: "ObjectLiteral", entries: [] }));
-  Result.getOrThrow(render({}, compilationContext));
-
-  const result = render(
-    { unused: "x".repeat(SNAPSHOT_RENDER_BUDGET.maxOutputBytes + 1) },
-    compilationContext,
-  );
-
-  expect(result).toMatchObject({ _tag: "Failure", failure: { reason: "budget-exceeded" } });
 });
 test("helper output observes collection budgets", () => {
   const result = renderRecipeSnapshot(

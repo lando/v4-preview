@@ -20,7 +20,6 @@ import type {
   ValidationIssuePath,
   ValidationIssueSource,
 } from "@lando/sdk/schema";
-import { PluginRegistry } from "@lando/sdk/services";
 import { LANDOFILE_YAML_POLICY, readYamlDocument, yamlDocumentValue } from "@lando/sdk/yaml";
 import { Context, Effect, Layer, Option, Result } from "effect";
 import { recipeSource } from "./compile-diagnostics.ts";
@@ -76,26 +75,33 @@ const valueAt = (
   return { found: true, value: current };
 };
 
+export const prepareRecipeAttribution = (resolution: ResolvedRecipeSource) => ({
+  layers: resolution.configLayers,
+  authoredConfig: generatedRecipeConfig(
+    resolution.source,
+    resolution.configLayers.map(({ value }) => value),
+  ),
+});
+
 /**
  * Move a generated-Landofile finding to the recipe that declares the value, when the value the
  * compiler emits is the value the generated Landofile holds there. Anything else keeps the
  * generated Landofile location.
  */
 const recipeAttribution = (
-  resolution: ResolvedRecipeSource,
-  compiled: ReturnType<typeof generatedRecipeConfig>,
+  { layers, authoredConfig }: ReturnType<typeof prepareRecipeAttribution>,
   generated: unknown,
 ) => {
   return (violation: ConfigLintViolation, generatedFile: string): ConfigLintViolation => {
     const source = violation.source;
     if (
-      Result.isFailure(compiled) ||
+      Result.isFailure(authoredConfig) ||
       source === undefined ||
       !("file" in source) ||
       source.file !== generatedFile
     )
       return violation;
-    let origin = compiled.success.origins;
+    let origin = authoredConfig.success.origins;
     let depth = 0;
     for (const key of source.path) {
       const child = origin.children.get(key);
@@ -104,10 +110,10 @@ const recipeAttribution = (
       depth += 1;
     }
     const [collection, index, ...authored] = origin.source;
-    const layer = typeof index === "number" ? resolution.configLayers[index] : undefined;
+    const layer = typeof index === "number" ? layers[index] : undefined;
     if (collection !== "configLayers" || layer === undefined || origin.deleted) return violation;
     const anchor = source.path.slice(0, depth);
-    const declared = valueAt(compiled.success.value, anchor);
+    const declared = valueAt(authoredConfig.success.value, anchor);
     const written = valueAt(generated, anchor);
     if (!declared.found || !written.found || !isDeepStrictEqual(declared.value, written.value))
       return violation;
@@ -136,12 +142,13 @@ const candidatePluginView = (host: HostPluginView) => {
       hostContext: Context.empty(),
     }),
   );
-  return PluginRegistryLayer.layerWith({ app: false, user: false }, bundledPluginModules()).pipe(
-    Layer.provideMerge(graph),
+  return Layer.merge(
+    graph,
+    PluginRegistryLayer.layerWith({ app: false }, bundledPluginModules()).pipe(Layer.provide(graph)),
   );
 };
 
-type HostPluginView = Pick<PluginContributionGraphShape, "plugins" | "certificateAuthorities">;
+export type HostPluginView = Pick<PluginContributionGraphShape, "plugins" | "certificateAuthorities">;
 
 /** Use the graph's pre-app selection: an app-local plugin may shadow a host plugin of the same name. */
 export const hostPlugins: Effect.Effect<HostPluginView> = Effect.map(
@@ -166,52 +173,31 @@ export const hostPlugins: Effect.Effect<HostPluginView> = Effect.map(
  * would initialize. The files are served from memory, so nothing in the destination is read or
  * written, no remote source is fetched, and no provider or plan cache is consulted.
  */
-export const makeRecipeCandidateLinter = Effect.fnUntraced(function* (resolution: ResolvedRecipeSource) {
-  const context = yield* Layer.build(candidatePluginView(yield* hostPlugins));
-  const registry = Context.get(context, PluginRegistry);
-  const list = yield* Effect.cached(registry.list);
-  const serviceTypes = new Map<string, ReturnType<typeof registry.loadServiceType>>();
-  const loadServiceType = Effect.fnUntraced(function* (id: string) {
-    let loaded = serviceTypes.get(id);
-    if (loaded === undefined) {
-      loaded = yield* Effect.cached(registry.loadServiceType(id));
-      serviceTypes.set(id, loaded);
-    }
-    return yield* loaded;
-  });
-  const plugins = Context.add(context, PluginRegistry, { ...registry, list, loadServiceType });
-  const compiled = generatedRecipeConfig(
-    resolution.source,
-    resolution.configLayers.map(({ value }) => value),
+export const lintRecipeCandidate = Effect.fn("RecipeInit.lintCandidate")(function* (input: {
+  readonly prepared: PreparedRecipeInit;
+  readonly attribution: ReturnType<typeof prepareRecipeAttribution>;
+  readonly plugins: HostPluginView;
+}) {
+  const { prepared } = input;
+  const files = new Map(prepared.candidateOutputs.map(({ destination, content }) => [destination, content]));
+  const text = new TextDecoder().decode(files.get(LANDOFILE_NAME));
+  const generatedFile = join(prepared.appRoot, LANDOFILE_NAME);
+  const result = yield* Effect.scoped(
+    Effect.gen(function* () {
+      const root = yield* mountCandidateFiles(files);
+      const linted = yield* appConfigLint({
+        candidate: {
+          landofile: { appRoot: root, targetFile: join(root, LANDOFILE_NAME), content: text },
+          destination: prepared.appRoot,
+          dataName: prepared.appName,
+        },
+      }).pipe(Effect.provide(candidatePluginView(input.plugins)));
+      return atDestination(linted, root, prepared.appRoot);
+    }),
   );
-  return Effect.fn("RecipeInit.lintCandidate")(function* (prepared: PreparedRecipeInit) {
-    const files = new Map(
-      prepared.candidateOutputs.map(({ destination, content }) => [destination, content]),
-    );
-    const text = new TextDecoder().decode(files.get(LANDOFILE_NAME));
-    const generatedFile = join(prepared.appRoot, LANDOFILE_NAME);
-    const result = yield* Effect.scoped(
-      Effect.gen(function* () {
-        const root = yield* mountCandidateFiles(files);
-        const linted = yield* appConfigLint({
-          candidate: {
-            landofile: { appRoot: root, targetFile: join(root, LANDOFILE_NAME), content: text },
-            destination: prepared.appRoot,
-            dataName: prepared.appName,
-          },
-        }).pipe(Effect.provide(plugins));
-        return atDestination(linted, root, prepared.appRoot);
-      }),
-    );
-    if (result.violations.length === 0) return result;
-    const attribute = recipeAttribution(
-      resolution,
-      compiled,
-      yamlDocumentValue(readYamlDocument(text, LANDOFILE_YAML_POLICY)),
-    );
-    return {
-      ...result,
-      violations: result.violations.map((violation) => attribute(violation, generatedFile)),
-    };
-  });
+  const attribute = recipeAttribution(
+    input.attribution,
+    yamlDocumentValue(readYamlDocument(text, LANDOFILE_YAML_POLICY)),
+  );
+  return { ...result, violations: result.violations.map((violation) => attribute(violation, generatedFile)) };
 });
