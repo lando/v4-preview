@@ -629,7 +629,7 @@ describe("runAppFeatureContract shared mutation ledger", () => {
           ctx.forEachMutable((service) => {
             service.setCommand(["serve"]);
             service.setCommand(["serve"], {});
-            service.setCommand(["serve"], { projectUser: false as unknown as true });
+            Reflect.apply(service.setCommand, service, [["serve"], { projectUser: false }]);
           });
         }),
     };

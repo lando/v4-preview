@@ -442,14 +442,14 @@ describe("composeAppFeatures idempotency and conflicts", () => {
       selectors: { types: ["php"] },
       apply: (ctx) =>
         Effect.sync(() =>
-          ctx.forEachMutable((s) => s.setCommand(["serve"], { projectUser: false as unknown as true })),
+          ctx.forEachMutable((s) => Reflect.apply(s.setCommand, s, [["serve"], { projectUser: false }])),
         ),
     };
 
     await run(inputFor(services, [feature(omitted), feature(explicitUndefined), feature(runtimeFalse)]));
 
     expect(services[0]?.command).toEqual(["serve"]);
-    expect(services[0]?.launcherProjectUser === true).toBe(false);
+    expect(services[0]?.launcherProjectUser).toBe(false);
   });
 
   test("divergent setAppMount writes across features raise MutationConflict", async () => {
@@ -968,7 +968,7 @@ describe("composeAppFeatures read-only views (#4025)", () => {
       serviceName: "web",
       serviceType: "php",
       featureIds: ["lando.system"],
-      normalizedConfig: { type: "php", storage: [sharedStorage as never] },
+      normalizedConfig: { type: "php", storage: [sharedStorage] },
       resolutionMetadata: { "example/policy": { family: "debian" } },
       connection: {
         family: "postgres",
