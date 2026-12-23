@@ -21,6 +21,7 @@ import type {
   ValidationIssuePath,
   ValidationIssueSource,
 } from "@lando/sdk/schema";
+import { PluginRegistry } from "@lando/sdk/services";
 import { LANDOFILE_YAML_POLICY, readYamlDocument, yamlDocumentValue } from "@lando/sdk/yaml";
 import { Context, Effect, Layer, Option } from "effect";
 import { recipeSource } from "./compile-diagnostics.ts";
@@ -100,14 +101,9 @@ const setsValueAt = (layer: ValueOrigins<ValidationIssuePath>, path: ValidationI
  */
 const recipeAttribution = (
   resolution: ResolvedRecipeSource,
-  options: Readonly<Record<string, unknown>>,
+  selected: ReturnType<typeof selectedRecipeConfig>,
   generated: unknown,
 ) => {
-  const selected = selectedRecipeConfig(
-    resolution.source,
-    resolution.configLayers.map(({ value }) => value),
-    options,
-  );
   return (violation: ConfigLintViolation, generatedFile: string): ConfigLintViolation => {
     const source = violation.source;
     if (
@@ -159,13 +155,12 @@ const candidatePluginView = (host: HostPluginView) => {
       hostContext: Context.empty(),
     }),
   );
-  return Layer.merge(
-    graph,
-    PluginRegistryLayer.layerWith({ app: false }, bundledPluginModules()).pipe(Layer.provide(graph)),
+  return PluginRegistryLayer.layerWith({ app: false, user: false }, bundledPluginModules()).pipe(
+    Layer.provideMerge(graph),
   );
 };
 
-export type HostPluginView = Pick<PluginContributionGraphShape, "plugins" | "certificateAuthorities">;
+type HostPluginView = Pick<PluginContributionGraphShape, "plugins" | "certificateAuthorities">;
 
 /** Use the graph's pre-app selection: an app-local plugin may shadow a host plugin of the same name. */
 export const hostPlugins: Effect.Effect<HostPluginView> = Effect.map(
@@ -190,33 +185,55 @@ export const hostPlugins: Effect.Effect<HostPluginView> = Effect.map(
  * would initialize. The files are served from memory, so nothing in the destination is read or
  * written, no remote source is fetched, and no provider or plan cache is consulted.
  */
-export const lintRecipeCandidate = Effect.fn("RecipeInit.lintCandidate")(function* (input: {
-  readonly prepared: PreparedRecipeInit;
+export const makeRecipeCandidateLinter = Effect.fnUntraced(function* (input: {
   readonly compiled: CompiledRecipe;
   readonly resolution: ResolvedRecipeSource;
-  readonly plugins: HostPluginView;
 }) {
-  const { prepared } = input;
-  const files = new Map(prepared.candidateOutputs.map(({ destination, content }) => [destination, content]));
-  const text = new TextDecoder().decode(files.get(LANDOFILE_NAME));
-  const generatedFile = join(prepared.appRoot, LANDOFILE_NAME);
-  const result = yield* Effect.scoped(
-    Effect.gen(function* () {
-      const root = yield* mountCandidateFiles(files);
-      const linted = yield* appConfigLint({
-        candidate: {
-          landofile: { appRoot: root, targetFile: join(root, LANDOFILE_NAME), content: text },
-          destination: prepared.appRoot,
-          dataName: prepared.appName,
-        },
-      }).pipe(Effect.provide(candidatePluginView(input.plugins)));
-      return atDestination(linted, root, prepared.appRoot);
-    }),
+  const context = yield* Layer.build(candidatePluginView(yield* hostPlugins));
+  const registry = Context.get(context, PluginRegistry);
+  const list = yield* Effect.cached(registry.list);
+  const serviceTypes = new Map<string, ReturnType<typeof registry.loadServiceType>>();
+  const loadServiceType = Effect.fnUntraced(function* (id: string) {
+    let loaded = serviceTypes.get(id);
+    if (loaded === undefined) {
+      loaded = yield* Effect.cached(registry.loadServiceType(id));
+      serviceTypes.set(id, loaded);
+    }
+    return yield* loaded;
+  });
+  const plugins = Context.add(context, PluginRegistry, { ...registry, list, loadServiceType });
+  const select = selectedRecipeConfig(
+    input.resolution.source,
+    input.resolution.configLayers.map(({ value }) => value),
   );
-  const attribute = recipeAttribution(
-    input.resolution,
-    { ...input.compiled.snapshot.defaults, ...prepared.answers },
-    yamlDocumentValue(readYamlDocument(text, LANDOFILE_YAML_POLICY)),
-  );
-  return { ...result, violations: result.violations.map((violation) => attribute(violation, generatedFile)) };
+  return Effect.fn("RecipeInit.lintCandidate")(function* (prepared: PreparedRecipeInit) {
+    const files = new Map(
+      prepared.candidateOutputs.map(({ destination, content }) => [destination, content]),
+    );
+    const text = new TextDecoder().decode(files.get(LANDOFILE_NAME));
+    const generatedFile = join(prepared.appRoot, LANDOFILE_NAME);
+    const result = yield* Effect.scoped(
+      Effect.gen(function* () {
+        const root = yield* mountCandidateFiles(files);
+        const linted = yield* appConfigLint({
+          candidate: {
+            landofile: { appRoot: root, targetFile: join(root, LANDOFILE_NAME), content: text },
+            destination: prepared.appRoot,
+            dataName: prepared.appName,
+          },
+        }).pipe(Effect.provide(plugins));
+        return atDestination(linted, root, prepared.appRoot);
+      }),
+    );
+    if (result.violations.length === 0) return result;
+    const attribute = recipeAttribution(
+      input.resolution,
+      select({ ...input.compiled.snapshot.defaults, ...prepared.answers }),
+      yamlDocumentValue(readYamlDocument(text, LANDOFILE_YAML_POLICY)),
+    );
+    return {
+      ...result,
+      violations: result.violations.map((violation) => attribute(violation, generatedFile)),
+    };
+  });
 });

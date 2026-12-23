@@ -24,8 +24,43 @@ import { makeRecipeTranslatorModule } from "../translator-module.ts";
 import { RecipeInitBlockedError, blocked } from "./errors.ts";
 import { secretReference } from "./secrets.ts";
 
-export const encodeRecipeLandofile = Effect.fnUntraced(function* (
+type RecipeEncodingRequest = Omit<RecipeLandofilePreviewRequest, "answers">;
+
+const loadRecipeTranslation = Effect.fnUntraced(function* (request: RecipeEncodingRequest) {
+  const service = yield* Effect.serviceOption(RedactionService);
+  const options = { sourceEnv: { ...process.env } };
+  const redactor = Option.isSome(service)
+    ? yield* service.value.forProfile("secrets", options)
+    : createStandaloneRedactor("secrets", options);
+  const module = yield* Effect.try({
+    try: () =>
+      makeRecipeTranslatorModule({
+        decomposers: new Map([[request.manifest.id, request.decomposer]]),
+        redactor,
+      }),
+    catch: () => blocked("translate"),
+  });
+  const translators = yield* Effect.flatMap(ConfigTranslatorRegistry, (registry) => registry.list).pipe(
+    Effect.provide(ConfigTranslatorRegistryLayer.layerOf([module])),
+    mapFailures(() => blocked("translate")),
+  );
+  const translator = translators.find(({ id }) => id === RECIPE_TRANSLATOR_ID);
+  if (translator === undefined) return yield* Effect.fail(blocked("translate"));
+  return { translator, redact: (text: string) => redactor.redactString(text) };
+});
+
+/** Keep the registry and render ports for one inspection or init; decode each answer's request. */
+export const makeRecipeLandofileEncoder = Effect.fnUntraced(function* (request: RecipeEncodingRequest) {
+  const translation = yield* Effect.cached(loadRecipeTranslation(request));
+  return (answers: RecipeLandofilePreviewRequest["answers"]) =>
+    encodeRecipeLandofile({ ...request, answers }, translation);
+});
+
+const decodeMapping = Schema.decodeUnknownEffect(Schema.Record(Schema.String, Schema.Unknown));
+
+const encodeRecipeLandofile = Effect.fnUntraced(function* (
   request: RecipeLandofilePreviewRequest,
+  translation: ReturnType<typeof loadRecipeTranslation>,
 ): Effect.fn.Return<
   {
     readonly source: typeof LandofileAuthoringFragment.Type;
@@ -56,26 +91,7 @@ export const encodeRecipeLandofile = Effect.fnUntraced(function* (
     answers: request.answers,
     secretAnswers: references,
   }).pipe(mapFailures(() => blocked("translate")));
-  const service = yield* Effect.serviceOption(RedactionService);
-  const options = { sourceEnv: { ...process.env } };
-  const redactor = Option.isSome(service)
-    ? yield* service.value.forProfile("secrets", options)
-    : createStandaloneRedactor("secrets", options);
-  const redact = (text: string) => redactor.redactString(text);
-  const module = yield* Effect.try({
-    try: () =>
-      makeRecipeTranslatorModule({
-        decomposers: new Map([[request.manifest.id, request.decomposer]]),
-        redactor,
-      }),
-    catch: () => blocked("translate"),
-  });
-  const translators = yield* Effect.flatMap(ConfigTranslatorRegistry, (registry) => registry.list).pipe(
-    Effect.provide(ConfigTranslatorRegistryLayer.layerOf([module])),
-    mapFailures(() => blocked("translate")),
-  );
-  const translator = translators.find(({ id }) => id === RECIPE_TRANSLATOR_ID);
-  if (translator === undefined) return yield* Effect.fail(blocked("translate"));
+  const { translator, redact } = yield* translation;
   const translated = yield* Effect.suspend(() => runConfigTranslator(translator, input)).pipe(
     mapFailures(
       (error) =>
@@ -91,7 +107,7 @@ export const encodeRecipeLandofile = Effect.fnUntraced(function* (
     return yield* Effect.fail(blocked("validate"));
   const mapping = yield* Schema.decodeUnknownEffect(LandofileAuthoringFragment)(output.fragment).pipe(
     Effect.flatMap((value) => Schema.encodeEffect(LandofileAuthoringFragmentNative)(value)),
-    Effect.flatMap(Schema.decodeUnknownEffect(Schema.Record(Schema.String, Schema.Unknown))),
+    Effect.flatMap(decodeMapping),
     mapFailures(() => blocked("validate")),
   );
   if (containsReservedBinding(mapping)) return yield* Effect.fail(blocked("validate"));

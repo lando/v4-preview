@@ -4,16 +4,10 @@ import { LANDOFILE_EXPRESSION_SCOPES, admitExpression } from "../expressions/adm
 import type { ExpressionNode } from "../expressions/ast.ts";
 import { containsReservedBinding } from "../expressions/bindings.ts";
 import { expressionCauseText } from "../expressions/cause-text.ts";
-import { evaluateExpressionEither } from "../expressions/evaluator.ts";
 import { parseExpressionEither } from "../expressions/parser.ts";
 import { expressionScopeMembers } from "../expressions/scopes.ts";
 import { mergeValuesWithOrigins } from "../landofile/overlay-merge.ts";
-import {
-  type ValueOrigins,
-  type ValueWithOrigins,
-  valueOriginAt,
-  withValueOrigins,
-} from "../landofile/overlay-origins.ts";
+import { type ValueWithOrigins, valueOriginAt, withValueOrigins } from "../landofile/overlay-origins.ts";
 import { SNAPSHOT_RENDER_BUDGET, collectSnapshotTemplateViolations } from "../recipes/snapshot-template.ts";
 import { LandofileShape } from "./landofile.ts";
 import { LandofileAuthoringFragmentWire } from "./landofile-authoring.ts";
@@ -144,7 +138,7 @@ type Path = readonly (string | number)[];
  * prerequisite for the merge-directive decode, materialization and expression checks;
  * the reserved-binding check stands alone.
  */
-const prepareLayer = (
+export const prepareRecipeLayer = (
   source: RecipeSource,
   config: unknown,
   configPath: Path,
@@ -211,7 +205,7 @@ export const compileSourceLayers = (
   const prepared: { value: ValueWithOrigins<Path>; condition?: ExpressionNode }[] = [];
   for (const [index, layer] of layers.entries()) {
     const prefix: Path = supplied ? ["configLayers", index] : index === 0 ? [] : ["variants", index - 1];
-    const value = prepareLayer(source, layer.config, [...prefix, "config"]);
+    const value = prepareRecipeLayer(source, layer.config, [...prefix, "config"]);
     if (Result.isFailure(value)) issues.push(...value.failure);
     const condition =
       layer.when === undefined ? undefined : compileSourceCondition(source, layer.when, [...prefix, "when"]);
@@ -260,37 +254,4 @@ export const compileSourceLayers = (
     0,
     withValueOrigins({}, () => []),
   );
-};
-
-/**
- * Select a single branch with authored paths intact. The compiled snapshot loses those paths
- * when it lowers and factors branches. `undecided` holds the layers whose condition cannot be
- * evaluated here: the compiler drops a condition whose branches agree, so the render never asks
- * it, and a value such a layer sets has no trusted origin. An invalid layer returns undefined.
- */
-export const selectedRecipeConfig = (
-  source: RecipeSource,
-  layers: readonly RecipeConfigLayer[],
-  options: Readonly<Record<string, unknown>>,
-): (ValueWithOrigins<Path> & { readonly undecided: readonly ValueOrigins<Path>[] }) | undefined => {
-  let selected = withValueOrigins({}, (): Path => []);
-  const undecided: ValueOrigins<Path>[] = [];
-  for (const [index, layer] of layers.entries()) {
-    const prefix: Path = ["configLayers", index];
-    const value = prepareLayer(source, layer.config, [...prefix, "config"]);
-    if (Result.isFailure(value)) return undefined;
-    if (layer.when !== undefined) {
-      const condition = compileSourceCondition(source, layer.when, [...prefix, "when"]);
-      const test = Result.isFailure(condition)
-        ? undefined
-        : evaluateExpressionEither(condition.success, { options }, { budget: SNAPSHOT_RENDER_BUDGET });
-      if (test === undefined || Result.isFailure(test)) {
-        undecided.push(value.success.origins);
-        continue;
-      }
-      if (!test.success) continue;
-    }
-    selected = mergeValuesWithOrigins(LandofileShape, selected, value.success);
-  }
-  return { ...selected, undecided };
 };

@@ -7,7 +7,7 @@ import { InitTargetExistsError } from "@lando/sdk/errors";
 import type { ConfigTranslateDiagnostic, RecipeManifest } from "@lando/sdk/schema";
 import type { ConfigTranslatorShape, RecipeDecomposerFactory } from "@lando/sdk/services";
 import { Cause, Effect } from "effect";
-import { encodeRecipeLandofile } from "./init-pipeline/encoding.ts";
+import { makeRecipeLandofileEncoder } from "./init-pipeline/encoding.ts";
 import { type RecipeInitBlockedError, RecipeInitCommitError } from "./init-pipeline/errors.ts";
 import type { PreparedRecipeInit } from "./prepared-init.ts";
 import { type RecipeInitReview, recipeInitReview } from "./prepared-init-types.ts";
@@ -41,10 +41,14 @@ export interface RecipeInitPipelineResult {
   readonly messages: readonly string[];
   readonly receipt: RecipeInitReceipt;
 }
-export const previewRecipeLandofile = (
-  request: RecipeLandofilePreviewRequest,
-): Effect.Effect<RecipeLandofilePreview, RecipeInitBlockedError> =>
-  Effect.map(encodeRecipeLandofile(request), ({ text, diagnostics }) => ({ text, diagnostics }));
+export const previewRecipeLandofile = ({
+  answers,
+  ...request
+}: RecipeLandofilePreviewRequest): Effect.Effect<RecipeLandofilePreview, RecipeInitBlockedError> =>
+  makeRecipeLandofileEncoder(request).pipe(
+    Effect.flatMap((encode) => encode(answers)),
+    Effect.map(({ text, diagnostics }) => ({ text, diagnostics })),
+  );
 
 export const runRecipeInitPipeline = Effect.fn("RecipeInitPipeline.run")(function* <E = never, R = never>(
   request: RecipeInitPipelineRequest,

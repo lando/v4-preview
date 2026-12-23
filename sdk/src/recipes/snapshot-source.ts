@@ -6,6 +6,25 @@ import { evaluateExpressionEither } from "../expressions/evaluator.ts";
 // in evaluated options/helper output. Keep this wire prefix stable for snapshots.
 const AUTHORED_BASE64_PREFIX = "lando:authoring:base64:";
 
+/** The authored data a template fixes before options apply; a computed value is unknown (`undefined`). */
+export const snapshotStaticValue = (node: ExpressionNode): unknown => {
+  switch (node.kind) {
+    case "Literal":
+      return node.value;
+    case "ObjectLiteral":
+      return Object.fromEntries(node.entries.map(({ key, value }) => [key, snapshotStaticValue(value)]));
+    case "ArrayLiteral":
+      return node.elements.map(snapshotStaticValue);
+    case "Conditional":
+    case "Call":
+    case "Access":
+    case "Path":
+      return undefined;
+    default:
+      return node satisfies never;
+  }
+};
+
 /** Decode only the explicit authored-literal transport before any evaluation. */
 export const decodeSnapshotSourceLiterals = (expression: ExpressionNode) => {
   const segment = (value: PathSegment): PathSegment =>

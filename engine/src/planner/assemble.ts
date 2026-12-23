@@ -342,55 +342,67 @@ function* assemblePlan(
   const eventContext = { landofile, primary, hostEvents, skipHostEvents, invocationSites: executableSites };
   const { sshAgent: _sshAgent, gpgAgent: _gpgAgent, ...cacheLandofile } = landofile;
   const host = input.host ?? resolveHostFacts();
-  const cacheKey = deriveAppPlanCacheKey({
-    dataRoot: input.identity?.dataRoot,
-    dataName: input.dataName ?? appName,
-    kind: input.kind ?? "user",
-    hostProvider,
-    appRoot,
-    ...(host === undefined ? {} : { host }),
-    landofile: { ...cacheLandofile, provider },
-    providerCapabilities,
-    pluginManifests: manifests,
-    pluginImplementations: plugins.coordinates,
-    appFeatureEnv: preparedApp.environment.bindings,
-    config: AppDefaults.cacheInput(routerEnabled, globalConfig?.scanner, {
-      ...appDefaults,
-      defaultDomain,
-      sshAgentMode: sshAgentIntent.mode,
-      gpgAgentForward: gpgAgentIntent.forward,
-    }),
-    ...(sourceFingerprint === undefined ? {} : { sourceFingerprint }),
-    versionConstraints,
-    serviceInputs: {
-      router: router.selected ?? null,
-      fileSyncPolicy: fileSyncCacheInput(fileSyncPolicy, providerCapabilities, policyOwner.candidates),
-      pendingSites: authoredLandofile.pendingSites,
-      environment: environmentCacheInput(authoredLandofile),
-      networkTrust: networkTrustCacheInput(networkPlan, globalCas, globalConfig?.network),
-      invocationSites: executableSites,
-      landofile: landofile.services ?? {},
-      composition: {
-        topLevelEnvFileInputs: topLevelEnvFiles.inputs,
-        composeConfigFileInputs,
-        services: resolvedServices.map(resolvedServiceCacheInput),
-        appFeatures: appFeatures.map((entry) => ({
-          id: entry.id,
-          ...(entry.pluginId === undefined ? {} : { pluginId: entry.pluginId }),
-          priority: entry.definition.priority,
-          ...(entry.definition.activatedBy === undefined
-            ? {}
-            : { activatedBy: entry.definition.activatedBy }),
-          ...(entry.definition.selectors === undefined ? {} : { selectors: entry.definition.selectors }),
-          ...(entry.definition.mutates === undefined ? {} : { mutates: entry.definition.mutates }),
-          ...(entry.definition.requires === undefined ? {} : { requires: entry.definition.requires }),
-          ...(entry.config === undefined ? {} : { config: entry.config }),
-        })),
-      },
-    },
-  });
   // Validation, unknown plugin code, and scratches (their plan.bin is the cache) skip the app plan cache.
-  const planCache = mode !== "validate" && plugins.cacheable && kind !== "scratch" ? cacheService : undefined;
+  const cache = mode !== "validate" && plugins.cacheable && kind !== "scratch" ? cacheService : undefined;
+  const planCache =
+    cache === undefined
+      ? undefined
+      : {
+          store: cache,
+          key: deriveAppPlanCacheKey({
+            dataRoot: input.identity?.dataRoot,
+            dataName: input.dataName ?? appName,
+            kind: input.kind ?? "user",
+            hostProvider,
+            appRoot,
+            ...(host === undefined ? {} : { host }),
+            landofile: { ...cacheLandofile, provider },
+            providerCapabilities,
+            pluginManifests: manifests,
+            pluginImplementations: plugins.coordinates,
+            appFeatureEnv: preparedApp.environment.bindings,
+            config: AppDefaults.cacheInput(routerEnabled, globalConfig?.scanner, {
+              ...appDefaults,
+              defaultDomain,
+              sshAgentMode: sshAgentIntent.mode,
+              gpgAgentForward: gpgAgentIntent.forward,
+            }),
+            ...(sourceFingerprint === undefined ? {} : { sourceFingerprint }),
+            versionConstraints,
+            serviceInputs: {
+              router: router.selected ?? null,
+              fileSyncPolicy: fileSyncCacheInput(
+                fileSyncPolicy,
+                providerCapabilities,
+                policyOwner.candidates,
+              ),
+              pendingSites: authoredLandofile.pendingSites,
+              environment: environmentCacheInput(authoredLandofile),
+              networkTrust: networkTrustCacheInput(networkPlan, globalCas, globalConfig?.network),
+              invocationSites: executableSites,
+              landofile: landofile.services ?? {},
+              composition: {
+                topLevelEnvFileInputs: topLevelEnvFiles.inputs,
+                composeConfigFileInputs,
+                services: resolvedServices.map(resolvedServiceCacheInput),
+                appFeatures: appFeatures.map((entry) => ({
+                  id: entry.id,
+                  ...(entry.pluginId === undefined ? {} : { pluginId: entry.pluginId }),
+                  priority: entry.definition.priority,
+                  ...(entry.definition.activatedBy === undefined
+                    ? {}
+                    : { activatedBy: entry.definition.activatedBy }),
+                  ...(entry.definition.selectors === undefined
+                    ? {}
+                    : { selectors: entry.definition.selectors }),
+                  ...(entry.definition.mutates === undefined ? {} : { mutates: entry.definition.mutates }),
+                  ...(entry.definition.requires === undefined ? {} : { requires: entry.definition.requires }),
+                  ...(entry.config === undefined ? {} : { config: entry.config }),
+                })),
+              },
+            },
+          }),
+        };
   const routeUrlContext = { filePath: landofilePath, enabled: routerEnabled, global: kind === "global" };
   const authorizeExposure = yield* planExposureGate(input, known);
   if (planCache !== undefined) {
@@ -398,7 +410,7 @@ function* assemblePlan(
       cacheRoot,
       appName: appSlug,
       appRoot,
-      key: cacheKey,
+      key: planCache.key,
       env: authoredLandofile.context.env,
       fileSystem,
     }).pipe(Effect.catch(() => Effect.succeed(null)));
@@ -564,11 +576,11 @@ function* assemblePlan(
     input.readOnly !== true &&
     !hasSkippedUnsatisfiedVersionConstraint(versionConstraints, CORE_VERSION)
   ) {
-    yield* publishAppPlanCache(planCache, {
+    yield* publishAppPlanCache(planCache.store, {
       cacheRoot,
       appName: appSlug,
       appRoot,
-      key: cacheKey,
+      key: planCache.key,
       plan,
       versionConstraints,
       shadowHostChecks: finalized.shadowHostChecks,

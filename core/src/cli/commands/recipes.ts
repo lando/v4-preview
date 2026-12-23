@@ -21,7 +21,7 @@ import { Effect, Option, Result, Schema } from "effect";
 import { getRecipeCatalog } from "../../recipes/catalog";
 import { renderRecipeCatalog } from "../../recipes/catalog-render";
 import { compileResolvedRecipe } from "../../recipes/compiled-source";
-import { type PreparedRecipeInit, prepareRecipeInit } from "../../recipes/prepared-init";
+import { type PreparedRecipeInit, makeRecipeInitPreparation } from "../../recipes/prepared-init";
 import { resolveRecipeSource } from "../../recipes/resolved-source";
 import { retainedRecipeSourceStore } from "../../recipes/runtime-sources";
 import { resolveRecipeRef } from "../../recipes/source";
@@ -141,13 +141,13 @@ const inspectWithSources = Effect.fn("Recipes.inspectWithSources")(function* (
   });
   const compiled = yield* compileResolvedRecipe(resolution);
   const encoder = yield* Effect.promise(loadRecipeEncoder);
-  const request = {
+  const prepare = yield* makeRecipeInitPreparation({
     compiled,
     appRoot: options.cwd,
     appName: defaultAppNameFromCwd(options.cwd),
     encoder,
-  };
-  const preparation = yield* prepareRecipeInit({ ...request, answers: {} });
+  });
+  const preparation = yield* prepare({});
   const prepared = preparation.status === "ready" ? preparation : undefined;
   const blocked = preparation.conflicts.length > 0;
   const readiness: Pick<RecipesDescribeResult, keyof typeof RecipeReadinessFields> = {
@@ -158,7 +158,15 @@ const inspectWithSources = Effect.fn("Recipes.inspectWithSources")(function* (
     historyEligible: compiled.historyEligible,
     ...(prepared === undefined ? {} : { preview: prepared.preview }),
   };
-  return { manifest: compiled.manifest, source: resolved.source, readiness, request, resolution, prepared };
+  return {
+    manifest: compiled.manifest,
+    source: resolved.source,
+    readiness,
+    compiled,
+    prepare,
+    resolution,
+    prepared,
+  };
 });
 
 const inspectRecipe = Effect.fn("Recipes.inspect")(function* (
@@ -217,30 +225,23 @@ export const recipesValidate = Effect.fn("Recipes.validate")(function* (
   path: string,
   options: InspectRecipeOptions,
 ) {
-  const { manifest, source, readiness, request, resolution, prepared } = yield* inspectRecipe(
+  const { manifest, source, readiness, compiled, prepare, resolution, prepared } = yield* inspectRecipe(
     path,
     options,
     true,
   );
   const { answers, fixedOptions, truncated } = variantAnswers(
-    request.compiled.snapshot,
+    compiled.snapshot,
     readiness.missingAnswers,
     resolution.configLayers.flatMap(({ value }) => (value.when === undefined ? [] : [value.when])),
   );
   let lint: RecipesValidateResult["lint"] = { status: "not-checked" };
   const variants: (typeof VariantLint.Type)[] = [];
   if (prepared || answers.length > 0) {
-    const { hostPlugins, lintRecipeCandidate } = yield* Effect.promise(
-      () => import("../../recipes/candidate-lint"),
-    );
-    const plugins = yield* hostPlugins;
+    const { makeRecipeCandidateLinter } = yield* Effect.promise(() => import("../../recipes/candidate-lint"));
+    const lintCandidate = yield* makeRecipeCandidateLinter({ compiled, resolution });
     const check = Effect.fnUntraced(function* (candidate: PreparedRecipeInit) {
-      const result = yield* lintRecipeCandidate({
-        prepared: candidate,
-        compiled: request.compiled,
-        resolution,
-        plugins,
-      });
+      const result = yield* lintCandidate(candidate);
       return {
         status: result.skipped?.length ? "partial" : "checked",
         answers: candidate.answers,
@@ -249,7 +250,7 @@ export const recipesValidate = Effect.fn("Recipes.validate")(function* (
     });
     if (prepared) lint = yield* check(prepared);
     for (const values of answers) {
-      const outcome = yield* Effect.result(prepareRecipeInit({ ...request, answers: values }));
+      const outcome = yield* Effect.result(prepare(values));
       if (Result.isFailure(outcome)) {
         variants.push({ status: "blocked", answers: values, stage: outcome.failure.stage });
       } else if (outcome.success.status === "ready") {
@@ -273,7 +274,7 @@ export const recipesValidate = Effect.fn("Recipes.validate")(function* (
     ...readiness,
     lint,
   } satisfies RecipesValidateResult;
-});
+}, Effect.scoped);
 const readinessText = (
   result: Pick<RecipesDescribeResult, "readiness" | "conflicts">,
   displayPath = (path: string) => path,

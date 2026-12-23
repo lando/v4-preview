@@ -12,7 +12,7 @@ import { AbsolutePath, ConfigTranslateSecretReference } from "@lando/sdk/schema"
 import { Effect, Result, Schema } from "effect";
 import { recipeAssetDigest } from "./builtin/snapshot-asset.ts";
 import { makeCompiledRecipeDecomposer } from "./compiled-decomposer.ts";
-import { encodeRecipeLandofile } from "./init-pipeline/encoding.ts";
+import { makeRecipeLandofileEncoder } from "./init-pipeline/encoding.ts";
 import { type RecipeInitBlockedError, blocked } from "./init-pipeline/errors.ts";
 import { inspectInitOutputPath, observeInitDestinationAnchor } from "./init-pipeline/files.ts";
 import type {
@@ -31,19 +31,10 @@ export type {
   RecipeInitReview,
 } from "./prepared-init-types.ts";
 
-export const prepareRecipeInit = Effect.fn("RecipeInit.prepare")(function* (
-  input: RecipeInitPreparationRequest,
-): Effect.fn.Return<
-  | PreparedRecipeInit
-  | {
-      readonly status: "requires-input";
-      readonly missing: readonly string[];
-      readonly conflicts: readonly string[];
-    },
-  RecipeInitBlockedError
-> {
-  const { secretAnswers: suppliedSecrets, ...inputWithoutSecrets } = input;
-  const request = { ...inputWithoutSecrets, answers: snapshotRecipeInitData(input.answers) };
+const prepareRecipeInputs = Effect.fn("RecipeInit.prepareInputs")(function* (
+  input: Omit<RecipeInitPreparationRequest, "answers">,
+) {
+  const { secretAnswers: suppliedSecrets, ...request } = input;
   const secretAnswers = snapshotRecipeInitData(suppliedSecrets ?? {});
   const { compiled } = request;
   const appRoot = yield* canonicalMissingAppRoot(request.appRoot).pipe(
@@ -74,7 +65,74 @@ export const prepareRecipeInit = Effect.fn("RecipeInit.prepare")(function* (
       return yield* Effect.fail(blocked("secret-prompts"));
   }
   const supportFiles = yield* planRecipeSupportFiles(compiled.files, appRoot);
-  const supplied = Object.fromEntries(Object.entries(request.answers).filter(([name]) => name !== "name"));
+  // Destination conflicts are the inspection's view, not a read of the candidate being linted.
+  const pathObservations = new Map<string, Promise<boolean>>();
+  const existingPaths = (paths: readonly string[]) =>
+    Effect.tryPromise({
+      try: async () =>
+        (
+          await Promise.all(
+            paths.map(async (path) => {
+              let observation = pathObservations.get(path);
+              if (observation === undefined) {
+                observation = inspectInitOutputPath(join(appRoot, path));
+                pathObservations.set(path, observation);
+              }
+              return (await observation) ? path : undefined;
+            }),
+          )
+        ).filter((path): path is string => path !== undefined),
+      catch: () => blocked("validate"),
+    });
+  const encode = yield* makeRecipeLandofileEncoder({
+    ...request,
+    appRoot,
+    manifest,
+    secretAnswers,
+    decomposer: makeCompiledRecipeDecomposer(manifest, {
+      source: manifest.id,
+      appRoot: AbsolutePath.make(appRoot),
+    }),
+  });
+  return {
+    appRoot,
+    appName: request.appName,
+    destinationAnchor,
+    snapshot,
+    manifest,
+    secretAnswers,
+    secretNames,
+    supportFiles,
+    existingPaths,
+    encode,
+  };
+});
+
+const prepareRecipeAnswers = Effect.fn("RecipeInit.prepare")(function* (
+  shared: Effect.Success<ReturnType<typeof prepareRecipeInputs>>,
+  input: RecipeInitPreparationRequest["answers"],
+): Effect.fn.Return<
+  | PreparedRecipeInit
+  | {
+      readonly status: "requires-input";
+      readonly missing: readonly string[];
+      readonly conflicts: readonly string[];
+    },
+  RecipeInitBlockedError
+> {
+  const {
+    appRoot,
+    appName,
+    destinationAnchor,
+    snapshot,
+    manifest,
+    secretAnswers,
+    secretNames,
+    supportFiles,
+    existingPaths,
+    encode,
+  } = shared;
+  const supplied = Object.fromEntries(Object.entries(input).filter(([name]) => name !== "name"));
   const missing = Object.entries(snapshot.optionTypes)
     .filter(
       ([name, descriptor]) =>
@@ -93,18 +151,6 @@ export const prepareRecipeInit = Effect.fn("RecipeInit.prepare")(function* (
   const answers = yield* Effect.fromResult(
     validateOptionValues(presentTypes, snapshot.defaults, supplied),
   ).pipe(mapFailures(() => blocked("validate")));
-  const existingPaths = (paths: readonly string[]) =>
-    Effect.tryPromise({
-      try: async () =>
-        (
-          await Promise.all(
-            paths.map(async (path) =>
-              (await inspectInitOutputPath(join(appRoot, path))) ? path : undefined,
-            ),
-          )
-        ).filter((path): path is string => path !== undefined),
-      catch: () => blocked("validate"),
-    });
   const conflicts = yield* existingPaths([LANDOFILE_NAME, LANDOFILE_TS_NAME]);
   if (missing.length > 0) return { status: "requires-input", missing, conflicts } as const;
   const evaluateWhen = (when: string | undefined): boolean => {
@@ -126,21 +172,11 @@ export const prepareRecipeInit = Effect.fn("RecipeInit.prepare")(function* (
   };
   const staticFiles = yield* renderRecipeSupportFiles({
     plan: supportFiles,
-    appName: request.appName,
+    appName,
     answers,
     evaluateWhen,
   });
-  const encoded = yield* encodeRecipeLandofile({
-    ...request,
-    appRoot,
-    manifest,
-    secretAnswers,
-    answers,
-    decomposer: makeCompiledRecipeDecomposer(manifest, {
-      source: manifest.id,
-      appRoot: AbsolutePath.make(appRoot),
-    }),
-  });
+  const encoded = yield* encode(answers);
   const outputs = yield* Effect.try({
     try: () => {
       const candidates = [
@@ -188,7 +224,7 @@ export const prepareRecipeInit = Effect.fn("RecipeInit.prepare")(function* (
   });
   return Object.freeze({
     appRoot,
-    appName: request.appName,
+    appName,
     source: encoded.source,
     destinationAnchor,
     answers: snapshotRecipeInitData(answers),
@@ -202,4 +238,20 @@ export const prepareRecipeInit = Effect.fn("RecipeInit.prepare")(function* (
     preview,
     redact: encoded.redact,
   } satisfies PreparedRecipeInit);
+});
+
+export const makeRecipeInitPreparation = (input: Omit<RecipeInitPreparationRequest, "answers">) =>
+  Effect.map(
+    prepareRecipeInputs(input),
+    (shared) => (answers: RecipeInitPreparationRequest["answers"]) =>
+      Effect.suspend(() => prepareRecipeAnswers(shared, snapshotRecipeInitData(answers))),
+  );
+
+export const prepareRecipeInit = Effect.fnUntraced(function* ({
+  answers,
+  ...request
+}: RecipeInitPreparationRequest) {
+  const captured = snapshotRecipeInitData(answers);
+  const shared = yield* prepareRecipeInputs(request);
+  return yield* prepareRecipeAnswers(shared, captured);
 });

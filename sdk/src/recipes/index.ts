@@ -5,6 +5,7 @@ import type { RecipeSourceKind } from "../schema/recipe-identity.ts";
 import { validateMigrationChain } from "./migration-chain.ts";
 import { recipeMigratability } from "./option-types.ts";
 
+export { selectedRecipeConfig } from "../schema/recipe-config-selection.ts";
 export {
   type CompiledRecipeManifest,
   RECIPE_SOURCE_VARIANT_BUDGET,
@@ -12,7 +13,6 @@ export {
   RecipeSourceCompileError,
   compileRecipeSource,
 } from "../schema/recipe-source-compiler.ts";
-export { selectedRecipeConfig } from "../schema/recipe-source-layers.ts";
 export * from "./content-digest.ts";
 export {
   canonicalJson,

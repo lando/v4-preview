@@ -144,9 +144,6 @@ expect(JSON.parse(result.stdout).error).toMatchObject({ _tag: "RecipeSourceError
       <UseFixture name="lamp-docs-webroot" />
       <Verify command="lando meta recipes validate ./" expectExit={1} expect={{ stdout: { regex: "is not a valid recipe[\\s\\S]*recipe\\.yml:12:7, authored as config\\.services\\.docs\\.webroot" } }} />
     </Step>
-    <Step name="check-finding-fields">
-      <Verify command={`lando meta recipes validate ./ --format=json --jq '[.result.valid] + (.result.lint.result.violations[] | [.rule, (.path | join(".")), .source.recipe, (.source.path | join(".")), .line, .column])'`} expectExit={1} expect={{ stdout: "[false,\"landofile.service\",\"services.docs.webroot\",\"lamp-docs-webroot\",\"config.services.docs.webroot\",12,7]\n" }} />
-    </Step>
     <Step name="describe-does-not-lint">
       <Verify command="lando meta recipes describe ./ --format=json" expect={{ stdout: { not: { regex: "\"lint\":" } } }} />
     </Step>
@@ -155,7 +152,7 @@ expect(JSON.parse(result.stdout).error).toMatchObject({ _tag: "RecipeSourceError
   <Scenario id="lint-other-answers" render={false} reason="A clean default must not hide a finding in another variant.">
     <Step name="lint-nondefault-webroot">
       <UseFixture name="variant-lint" />
-      <Verify command={`lando meta recipes validate ./ --format=json --jq '[.result.valid, .result.lint.result.valid, .result.variants[0].answers.docs, .result.variants[0].result.violations[0].source.path]'`} expectExit={1} expect={{ stdout: "[false,true,true,[\"variants\",0,\"config\",\"services\",\"web\",\"webroot\"]]\n" }} />
+      <Verify command={`lando meta recipes validate ./ --format=json --jq '[.result.valid, .result.lint.result.valid, .result.variants[0].answers.docs] + (.result.variants[0].result.violations[0] | [.rule, .path, .source.recipe, .source.path, .line, .column])'`} expectExit={1} expect={{ stdout: "[false,true,true,\"landofile.service\",[\"services\",\"web\",\"webroot\"],\"variant-lint\",[\"variants\",0,\"config\",\"services\",\"web\",\"webroot\"],24,11]\n" }} />
     </Step>
   </Scenario>
 

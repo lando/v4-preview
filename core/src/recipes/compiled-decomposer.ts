@@ -40,6 +40,7 @@ export const makeCompiledRecipeDecomposer = (
   context: { readonly source: string; readonly appRoot: AbsolutePath },
 ): CompiledRecipeDecomposerFactory => {
   const snapshot = manifest.snapshot;
+  const render = renderCompiledRecipeSnapshot(snapshot);
   return (ports: Parameters<RecipeDecomposerFactory>[0]) => ({
     producer: snapshot.identity,
     decompose: Effect.fn("CompiledRecipe.decompose")(function* (input) {
@@ -87,9 +88,7 @@ export const makeCompiledRecipeDecomposer = (
           });
         }),
       );
-      const compiled = yield* Effect.fromResult(
-        renderCompiledRecipeSnapshot(snapshot, options, { appRoot: context.appRoot, env: {} }),
-      ).pipe(
+      const compiled = yield* Effect.fromResult(render(options, { appRoot: context.appRoot, env: {} })).pipe(
         mapFailures((error) => {
           const path = error.path ?? "snapshot.template";
           // Only an authored-value refusal is worded from authored text alone; other render
