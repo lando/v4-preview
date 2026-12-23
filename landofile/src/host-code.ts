@@ -1,3 +1,4 @@
+import { isAbsolute, win32 } from "node:path";
 import { isPlainRecord } from "@lando/sdk/landofile";
 import {
   EventStep,
@@ -8,7 +9,7 @@ import {
 } from "@lando/sdk/schema";
 import { Result, Schema } from "effect";
 import { canonicalIdFromRelativePath } from "./bun-sh-identity.ts";
-import { EVENT_COMMAND_APPROVAL, type EventCommandInput, commandNeedsApproval } from "./event-commands.ts";
+import { type CommandApproval, EVENT_COMMAND_APPROVAL } from "./event-commands.ts";
 import { applyToolingDefaults } from "./tooling-defaults.ts";
 
 /** `unresolved` means a template picks the target, so only a run can tell. Undefined is no host code. */
@@ -29,8 +30,14 @@ export interface EventHostTargets {
   readonly events: Readonly<Record<string, readonly { readonly index: number; readonly step: EventStep }[]>>;
   /** Canonical ids (`app:<name>`) of the scripts under `.lando/scripts/`. */
   readonly scriptIds: ReadonlySet<string>;
-  /** `tasks` also holds the ones service types add, so any other `app:<name>` is a plugin's command. */
-  readonly allTasks?: boolean;
+  /** Whether an installed plugin has this command. Asked only for an `app:<name>` no task or script claims. */
+  readonly isPluginCommand?: (id: string) => boolean;
+}
+
+interface EventCommandInput {
+  readonly flags?: Readonly<Record<string, unknown>> | undefined;
+  readonly args?: Readonly<Record<string, unknown>> | undefined;
+  readonly raw?: readonly string[] | undefined;
 }
 
 /** A `task:` or `command:` step whose templates a run has filled in. */
@@ -103,14 +110,37 @@ export const isInactiveEventStep = (step: EventStep): boolean => {
   return matrix.some((axis) => Array.isArray(axis) && axis.length === 0);
 };
 
+/** A path outside the project, or one that may be. Links inside the project are not followed. */
+const mayLeaveProject = (path: unknown): boolean =>
+  path !== undefined &&
+  (typeof path !== "string" ||
+    isTemplated(path) ||
+    path.startsWith("~") ||
+    isAbsolute(path) ||
+    win32.isAbsolute(path) ||
+    path.split(/[\\/]/u).includes(".."));
+
+/** Whether a listed command needs approval with this input. A value only a run can decide counts as set. */
+const commandNeedsApproval = (approval: CommandApproval, input: EventCommandInput): boolean => {
+  if (typeof approval === "string") return approval === "always";
+  if ("except" in approval) {
+    const subcommand = input.args?.subcommand ?? "view";
+    return (input.raw ?? []).length > 0 || !approval.except.some((name) => name === subcommand);
+  }
+  return (
+    (approval.flags ?? []).some((flag) => (input.flags?.[flag] ?? false) !== false) ||
+    (approval.outside !== undefined &&
+      ((input.raw ?? []).length > 0 || mayLeaveProject(input.args?.[approval.outside])))
+  );
+};
+
 /**
  * Everything a project event step runs, or may run, on the host: its own command, the task or script it
  * names, and every hook that fires, in that order. The inventory, the approval grants, and the event
  * runner all read this one list.
  *
  * `task:` runs only the task's own steps. `command: app:<task>` also fires `pre-<task>` and
- * `post-<task>`, including for a task a service type adds. Without `allTasks`, an unknown `app:<name>`
- * counts as one of those.
+ * `post-<task>`, including for a task a service type adds, which `targets` may not hold.
  */
 export const eventStepHostSites = (
   step: EventStep | ResolvedEventStep,
@@ -137,7 +167,7 @@ export const eventStepHostSites = (
     if (visited.has(name) || targets.tasks[name]?.disabled === true) return [];
     if (!Object.hasOwn(targets.tasks, name)) {
       if (targets.scriptIds.has(id)) return scriptSites(id, targets);
-      if (targets.allTasks === true) return [{ kind: "step", reach: "host" }];
+      if (targets.isPluginCommand?.(id) === true) return [{ kind: "step", reach: "host" }];
     }
     const seen = new Set([...visited, name]);
     const hooks = (event: string) =>
@@ -181,13 +211,16 @@ const entries = (value: unknown) => (isPlainRecord(value) ? Object.entries(value
 
 /**
  * The tooling and event declarations of a composed document, decoded one by one. An entry without a
- * `task` or `step` could not be decoded, so nothing about where it runs is known. `contributed` holds the
- * tasks the project's service types add, when the caller has resolved them.
+ * `task` or `step` could not be decoded, so nothing about where it runs is known. `known.contributed` holds
+ * the tasks the project's service types add, when the caller has resolved them.
  */
 export const projectHostCode = (
   document: Readonly<Record<string, unknown>>,
   scripts: readonly string[],
-  contributed?: Readonly<Record<string, ToolingTaskShape>>,
+  known: {
+    readonly contributed?: Readonly<Record<string, ToolingTaskShape>> | undefined;
+    readonly isPluginCommand?: EventHostTargets["isPluginCommand"] | undefined;
+  } = {},
 ) => {
   const defaults = decodeDefaults(document.toolingDefaults ?? {}, strict);
   const tooling = entries(document.tooling).map(([name, entry]) => {
@@ -205,7 +238,7 @@ export const projectHostCode = (
   );
   const targets: EventHostTargets = {
     tasks: {
-      ...contributed,
+      ...known.contributed,
       ...Object.fromEntries(
         tooling.flatMap(({ name, task }) => (task === undefined ? [] : [[name, task] as const])),
       ),
@@ -217,7 +250,7 @@ export const projectHostCode = (
       ]),
     ),
     scriptIds: new Set(scripts.flatMap((path) => projectScriptId(path) ?? [])),
-    allTasks: contributed !== undefined,
+    ...(known.isPluginCommand === undefined ? {} : { isPluginCommand: known.isPluginCommand }),
   };
   return { defaultsValid: Result.isSuccess(defaults), tooling, events, targets };
 };

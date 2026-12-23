@@ -8,8 +8,9 @@ import { loadLandofileFile } from "@lando/landofile/service";
 import { PluginRegistry, type ServiceType, StateStore } from "@lando/sdk/services";
 import { TestRuntimeProvider } from "@lando/sdk/test";
 import { makeTestStateStore } from "@lando/state-store/testing";
-import { Effect, Layer, Schema } from "effect";
+import { Context, Effect, Layer, Schema } from "effect";
 import { withHostStepApproval } from "../../src/operations/event-host-admission.ts";
+import { PluginContributionGraph } from "../../src/plugins/contribution-graph.ts";
 import * as PluginRegistryLayer from "../../src/plugins/registry.ts";
 import { projectEventApprovalLayer, requireProjectEvent } from "../../src/project-approval/events.ts";
 import { admitProjectHostCode, projectHostCodeGrants } from "../../src/project-approval/host-code.ts";
@@ -86,6 +87,20 @@ describe("projectHostCodeGrants", () => {
       "tooling:deploy",
       "event:post-start:0",
     ]);
+  });
+
+  test("a database command needs a grant only for data from outside the project", async () => {
+    for (const [step, asks] of [
+      ["command: db:import\n      args:\n        file: dumps/shop.sql.gz", false],
+      ["command: db:import\n      args:\n        file: ../other/shop.sql", true],
+      ["command: db:import\n      args:\n        file: /home/me/shop.sql", true],
+      ["command: db:import\n      args:\n        file: ~/shop.sql", true],
+      ['command: db:import\n      args:\n        file: "{{ env.DUMP }}"', true],
+      ["command: db:seed\n      args:\n        file: shop.sql", false],
+      ["command: db:seed\n      flags:\n        from-app: other", true],
+      ["command: db:export\n      args:\n        file: shop.sql", false],
+    ] as const)
+      expect((await scopes(base + event(step))).includes("event:post-start:0"), step).toBe(asks);
   });
 
   test("a target only a run can decide needs a grant", async () => {
@@ -166,6 +181,7 @@ events:
     - command: app:outside
     - command: app:greet
     - command: app:from-a-plugin
+    - command: app:nobody-has-this
 `,
       );
       const store = makeTestStateStore().service;
@@ -224,7 +240,25 @@ events:
           yield* admitProjectScripts(project, () => Effect.succeed(true));
           yield* admitProjectHostCode(loaded).pipe(Effect.provideService(PluginRegistry, registry));
           return { before, after: yield* refused };
-        }).pipe(Effect.provide(PluginRegistryLayer.layer), Effect.provideService(StateStore, store)),
+        }).pipe(
+          Effect.provide(PluginRegistryLayer.layer),
+          Effect.provideService(StateStore, store),
+          Effect.provideService(PluginContributionGraph, {
+            plugins: [],
+            globalPlugins: [],
+            certificateAuthorities: [],
+            commands: [
+              {
+                id: "app:from-a-plugin",
+                pluginName: "acme",
+                source: "user",
+                descriptor: { id: "app:from-a-plugin", summary: "Acme" },
+                load: () => Promise.reject(new Error("not loaded")),
+              },
+            ],
+            hostContext: Context.empty(),
+          }),
+        ),
       );
       expect(refusedSteps).toEqual({ before: [1, 2, 3, 4, 5], after: [] });
     } finally {

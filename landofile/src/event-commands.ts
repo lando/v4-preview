@@ -3,19 +3,21 @@
  *
  * - run, build, or load code that its input or the project names, outside a container;
  * - grant trust or approval, or publish a host port;
+ * - hand a container a file from outside the project, or another app's data;
  * - change Lando itself, its plugins, or settings that every app shares.
  *
- * `flags` needs it only when one of those flags is set, `except` unless the subcommand is one of these.
+ * `flags` needs it when one of those flags is set, `outside` when that argument may name a path outside
+ * the project, and `except` unless the subcommand is one of these.
  */
-type CommandApproval =
+export type CommandApproval =
   | "never"
   | "always"
-  | { readonly flags: readonly string[] }
+  | { readonly flags?: readonly string[]; readonly outside?: string }
   | { readonly except: readonly string[] };
 
 /**
  * Every built-in and bundled plugin command an event step can run. A command missing here always asks,
- * except for an `app:<name>` that may be a task a service type adds.
+ * except an `app:<name>` that no installed plugin claims, which reads as a task a service type adds.
  */
 export const EVENT_COMMAND_APPROVAL: Readonly<Record<string, CommandApproval>> = {
   "app:agent:skills:install": "never",
@@ -120,11 +122,12 @@ export const EVENT_COMMAND_APPROVAL: Readonly<Record<string, CommandApproval>> =
   "meta:x": "always",
   // Lando refuses this one in every event.
   "db:creds:apply": "never",
+  // The dump must land inside the project.
   "db:export": "never",
-  "db:import": "never",
+  "db:import": { outside: "file" },
   "db:reset": "never",
   "db:restore": "never",
-  "db:seed": "never",
+  "db:seed": { flags: ["from-app", "from-path"], outside: "file" },
   "db:snapshot": "never",
   "db:snapshots": "never",
   "db:snapshots:prune": "never",
@@ -132,18 +135,4 @@ export const EVENT_COMMAND_APPROVAL: Readonly<Record<string, CommandApproval>> =
   "github-actions:plan": "never",
   "schedule:list": "never",
   "schedule:run": "never",
-};
-
-export interface EventCommandInput {
-  readonly flags?: Readonly<Record<string, unknown>> | undefined;
-  readonly args?: Readonly<Record<string, unknown>> | undefined;
-  readonly raw?: readonly string[] | undefined;
-}
-
-/** Whether a listed command needs approval with this input. A value only a run can decide counts as set. */
-export const commandNeedsApproval = (approval: CommandApproval, input: EventCommandInput): boolean => {
-  if (typeof approval === "string") return approval === "always";
-  if ("flags" in approval) return approval.flags.some((flag) => (input.flags?.[flag] ?? false) !== false);
-  const subcommand = input.args?.subcommand ?? "view";
-  return (input.raw ?? []).length > 0 || !approval.except.some((name) => name === subcommand);
 };

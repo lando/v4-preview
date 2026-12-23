@@ -25,9 +25,10 @@ describe("event command approval", () => {
       const command = commands.get(id);
       expect(command, id).toBeDefined();
       if (typeof approval === "string") continue;
-      if ("flags" in approval)
-        expect(Object.keys(command?.flags ?? {}), id).toEqual(expect.arrayContaining([...approval.flags]));
-      else expect(Object.keys(command?.args ?? {}), id).toContain("subcommand");
+      const flags = "except" in approval ? [] : (approval.flags ?? []);
+      const arg = "except" in approval ? "subcommand" : approval.outside;
+      expect(Object.keys(command?.flags ?? {}), id).toEqual(expect.arrayContaining([...flags]));
+      if (arg !== undefined) expect(Object.keys(command?.args ?? {}), id).toContain(arg);
     }
   });
 });
