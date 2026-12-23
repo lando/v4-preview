@@ -377,6 +377,7 @@ export const composeProjectLandofileDocument = Effect.fnUntraced(function* (
   appRoot: string,
   layers: readonly { readonly layer: PresentLandofileLayer; readonly content: string }[],
   projectFiles: ProjectIncludeReader,
+  onSkipNonLocalInclude?: () => void,
 ) {
   const context = {
     appRoot,
@@ -401,9 +402,10 @@ export const composeProjectLandofileDocument = Effect.fnUntraced(function* (
     );
   });
   const session = yield* createIncludeResolutionSession({ appRoot, readOnly: true });
-  const { document } = yield* composePreparedLayers(prepared, context, { session, projectFiles });
+  const { document } = yield* composePreparedLayers(prepared, context, {
+    session,
+    projectFiles,
+    ...(onSkipNonLocalInclude === undefined ? {} : { onSkipNonLocalInclude }),
+  });
   return document;
 }, Effect.scoped);
-
-export const composeProjectLandofile = (...input: Parameters<typeof composeProjectLandofileDocument>) =>
-  composeProjectLandofileDocument(...input).pipe(Effect.map(({ value }) => value));

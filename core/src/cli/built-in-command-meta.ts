@@ -183,13 +183,14 @@ const templateArg = () =>
 
 const templateDestinationArg = () =>
   Args.string({
-    description: "New or empty output directory. Defaults to a folder named by --name or the template ID.",
+    description:
+      "Output directory. Defaults to --name or the template ID for new projects, or the project root with --add.",
     ignoreStdin: true,
   });
 
 const TEMPLATE_FLAGS = {
   "index-url": indexUrlFlag(),
-  add: Flags.boolean({ description: "Reserved for existing projects. Currently unsupported." }),
+  add: Flags.boolean({ description: "Apply the template to an existing project." }),
   name: Flags.string({ description: "Name the project instance." }),
   answer: Flags.string({ description: "Supply a question answer as key=value.", multiple: true }),
   answers: Flags.string({ description: "Read string answers from a JSON file." }),
@@ -1036,14 +1037,16 @@ const RAW_BUILT_IN_COMMAND_META = [
       }),
       "dry-run": Flags.boolean({ description: "Plan the output files without writing them." }),
       ...TEMPLATE_FLAGS,
-      yes: yesFlag("Use default answers and approve a Git template for this run only."),
+      yes: yesFlag(
+        "Use default answers and approve a Git template for this run only (not enough with --add).",
+      ),
       approve: Flags.string({
         description:
           "Apply the exact plan produced by --dry-run or templates:validate, identified by its approval.planDigest. Conflicts with --trust, --describe, --dry-run, and checkpoint flags.",
       }),
       trust: Flags.boolean({
         description:
-          "Approve a Git template without selecting defaults and trust this exact source revision for new projects at any destination.",
+          "Approve a Git template without selecting defaults; trusts this source revision for new projects at any destination, or this run only with --add.",
       }),
     },
   },

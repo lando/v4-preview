@@ -67,4 +67,4 @@ Records the outcome of a CLI or MCP attempt to write template files. Previewing,
 | `sourceKind` | string | `bundled`, `local`, `git`, `npm`, `archive`, `plugin`, `index` | Template source category. |
 | `stepKinds` | string[] | `files`, `lando` | Kinds of writes confirmed by this publication: files and Lando parts. Empty when none are confirmed. |
 | `outcome` | string | `success`, `failure`, `interrupted` | Terminal publication outcome. |
-| `templateId` | string | `drupal-module`, `hugo`, `mean`, `plugin`, `rails` | Known packaged template ID, present only for a bundled source. |
+| `templateId` | string | `drupal-module`, `hugo`, `mailpit`, `mean`, `plugin`, `rails`, `redis` | Known packaged template ID, present only for a bundled source. |

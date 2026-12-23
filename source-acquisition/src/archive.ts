@@ -1,26 +1,33 @@
-import { mkdir, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
-import { gunzipSync } from "node:zlib";
-import { SourceAcquisitionError } from "./errors.ts";
+import { lstat, mkdir, readlink, rm, symlink, writeFile } from "node:fs/promises";
+import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
+import { isPathWithin } from "@lando/paths";
+import { isErrnoCode } from "@lando/sdk/errors";
+import { archiveRecords, extractFailure } from "./archive-records.ts";
 
-const safeEntryPath = (entryName: string): string => {
-  const segments = entryName
-    .replace(/\\/gu, "/")
-    .split("/")
-    .filter((part) => part !== "" && part !== ".");
-  if (
-    segments.some((part) => part === "..") ||
-    /^[a-z]:/iu.test(segments[0] ?? "") ||
-    entryName.includes("\0")
-  ) {
-    throw new SourceAcquisitionError({
-      message: `Tarball entry escapes the extraction directory: ${entryName}`,
-      source: "archive",
-      kind: "extract-failed",
-      remediation: "The archive contains an unsafe path; re-publish it without parent-directory entries.",
-    });
+const lstatIfPresent = (path: string) =>
+  lstat(path).catch((cause: unknown) => {
+    if (isErrnoCode(cause, "ENOENT") || isErrnoCode(cause, "ENOTDIR")) return undefined;
+    throw cause;
+  });
+
+/** Follows a link on disk one component at a time, so `..` after another link counts from where that link leads. */
+const linkResolvesWithin = async (root: string, link: string): Promise<boolean> => {
+  const pending = [basename(link)];
+  let current = dirname(link);
+  let followed = 0;
+  for (let part = pending.shift(); part !== undefined; part = pending.shift()) {
+    const path = join(current, part);
+    if (!isPathWithin(root, path)) return false;
+    if (!(await lstatIfPresent(path))?.isSymbolicLink()) {
+      current = path;
+      continue;
+    }
+    const target = await readlink(path);
+    followed += 1;
+    if (followed > 40 || isAbsolute(target) || /^[a-z]:/iu.test(target)) return false;
+    pending.unshift(...target.split(sep === "\\" ? /[\\/]/u : "/"));
   }
-  return segments.join("/");
+  return true;
 };
 
 export const extractArchive = async (
@@ -28,69 +35,50 @@ export const extractArchive = async (
   destDir: string,
   options?: { readonly maxDecompressedBytes?: number },
 ): Promise<void> => {
-  const buffer = Buffer.from(archiveBytes);
-  const maxOutputLength = options?.maxDecompressedBytes ?? 2 * 1024 ** 3;
-  let tar = buffer;
-  if (archiveBytes[0] === 0x1f && archiveBytes[1] === 0x8b) {
-    try {
-      tar = gunzipSync(buffer, { maxOutputLength });
-    } catch (cause) {
-      if (cause instanceof Error && "code" in cause && cause.code === "ERR_BUFFER_TOO_LARGE")
-        throw new SourceAcquisitionError({
-          message: `Tarball recipe source tarball exceeded the decompressed-size cap of ${maxOutputLength} bytes.`,
-          source: "archive",
-          kind: "extract-failed",
-          remediation:
-            "The archive is unreasonably large or likely malformed; re-publish a smaller archive and retry.",
-        });
-      throw cause;
-    }
-  }
+  const records = archiveRecords(archiveBytes, options);
   await mkdir(destDir, { recursive: true, mode: 0o755 });
-  let pos = 0;
-  let longName: string | undefined;
-  while (pos + 512 <= tar.length) {
-    const header = tar.subarray(pos, pos + 512);
-    if (header[0] === 0) break;
-    const name = header.subarray(0, 100).toString("utf8").replace(/\0.*$/su, "");
-    const prefix = header.subarray(345, 500).toString("utf8").replace(/\0.*$/su, "");
-    const sizeOctal = header
-      .subarray(124, 136)
-      .toString("ascii")
-      .replace(/[^0-7]/gu, "");
-    const size = sizeOctal.length > 0 ? Number.parseInt(sizeOctal, 8) : 0;
-    const type = header[156];
-    pos += 512;
-    const start = pos;
-    pos += Math.ceil(size / 512) * 512;
-    if (start + size > tar.length)
-      throw new SourceAcquisitionError({
-        message: "Truncated tar archive.",
-        source: "archive",
-        kind: "extract-failed",
-        remediation: "Download a complete tar/tar.gz archive and retry.",
-      });
-    if (type === 76) {
-      longName = tar
-        .subarray(start, start + size)
-        .toString("utf8")
-        .replace(/\0+$/u, "");
-      continue;
-    }
-    if (type === 120 || type === 103) {
-      longName = undefined;
-      continue;
-    }
-    const fullName = longName ?? (prefix === "" ? name : `${prefix}/${name}`);
-    longName = undefined;
-    const rel = safeEntryPath(fullName);
-    if (rel === "") continue;
-    const target = join(destDir, rel);
-    if (type === 53 || fullName.endsWith("/")) {
+  // Links are created only after every directory and file exists, so no write can pass through one.
+  const links = new Map<string, string>();
+  for (const record of records) {
+    const target = join(destDir, record.path);
+    if (record.kind === "directory") {
       await mkdir(target, { recursive: true, mode: 0o755 });
-    } else if (type === 0 || type === 48) {
-      await mkdir(dirname(target), { recursive: true, mode: 0o755 });
-      await writeFile(target, tar.subarray(start, start + size));
+      continue;
     }
+    await mkdir(dirname(target), { recursive: true, mode: 0o755 });
+    if (record.kind === "link") {
+      links.set(target, record.target);
+      continue;
+    }
+    links.delete(target);
+    const file = { flag: "wx", mode: record.executable ? 0o755 : 0o644 };
+    await writeFile(target, record.bytes, file).catch(async (cause: unknown) => {
+      if (!isErrnoCode(cause, "EEXIST")) throw cause;
+      await rm(target);
+      await writeFile(target, record.bytes, file);
+    });
+  }
+  for (const [link, target] of links) {
+    const existing = await lstatIfPresent(link);
+    if (existing?.isDirectory())
+      throw extractFailure(
+        `Archive uses one path as both a symbolic link and a directory: ${relative(destDir, link)}`,
+        "Re-publish the archive without entries beneath a symbolic link.",
+      );
+    if (existing !== undefined) await rm(link);
+    await symlink(target, link).catch((cause: unknown) => {
+      if (!isErrnoCode(cause, "EPERM")) throw cause;
+      throw extractFailure(
+        `This host refused to create a symbolic link from the archive: ${relative(destDir, link)} -> ${target}`,
+        "On Windows, turn on Developer Mode in Windows settings and retry. Elsewhere, keep the Lando cache on a file system that supports symbolic links.",
+      );
+    });
+  }
+  for (const [link, target] of links) {
+    if (!(await linkResolvesWithin(destDir, link)))
+      throw extractFailure(
+        `Archive symbolic link does not resolve inside the extracted tree: ${relative(destDir, link)} -> ${target}`,
+        "Re-publish the archive with relative links that stay inside it.",
+      );
   }
 };

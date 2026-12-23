@@ -59,7 +59,7 @@ describe("fastapi decomposition", () => {
           framework: "fastapi",
           port: 8000,
           depends_on: ["database", "cache"],
-          routes: [{ hostname: "{{ app.name }}.{{ proxy.defaultDomain }}", scheme: "both" }],
+          routes: [{ hostname: "{{ app.name }}.{{ proxy.defaultDomain }}" }],
         },
         database: { type: "postgres" },
         cache: { type: "redis" },

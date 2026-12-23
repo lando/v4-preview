@@ -31,8 +31,7 @@ import { PrivateFileAccessService } from "@lando/state-store/private-file-access
 import { DateTime, Effect, Option } from "effect";
 import { mapFailureErrors } from "../lifecycle/failure-compensation.ts";
 import { invocationAuthorityForPlan, sitesUnder } from "../planner/invocation-authority.ts";
-import { missingProjectApproval } from "../project-approval/authorize.ts";
-import { requireProjectEvent } from "../project-approval/events.ts";
+import { missingEventApproval, requireProjectEvent } from "../project-approval/events.ts";
 import { admitRecordedApp, planAppKind } from "../providers/app-placement.ts";
 import { publishCommandWarnings } from "../services/command-warnings.ts";
 import { EventCommandExecutor } from "../services/event-command-executor.ts";
@@ -45,6 +44,7 @@ import {
 import { EventStepCompileError, compileEventStepProgram } from "../tooling/step-compiler.ts";
 import type { ToolingCommandStepLeaf } from "../tooling/step-program.ts";
 import { runToolingStepProgram } from "../tooling/step-runner.ts";
+import type { ApproveHostEvent } from "./event-host-admission.ts";
 import { EventInvocationSignal, runCanonicalCommand, withinEventInvocation } from "./event-invocation.ts";
 import { containerCmdStepService, isEphemeralStep, isTeardownPreEvent } from "./event-step-availability.ts";
 import { eventStepFailure, eventStepFailureSource, rememberEventStepSource } from "./event-step-failure.ts";
@@ -410,19 +410,19 @@ export const runAppEvent = Effect.fn("AppOperation.runEvent")(function* (
       const processRunner = yield* Effect.serviceOption(ProcessRunner);
       const builds = yield* Effect.serviceOption(BuildOrchestrator);
       const authorize = yield* requireProjectEvent;
-      const approveHostEvent = (index: number) => {
+      const approveHostEvent: ApproveHostEvent = (index, reached) => {
         const entry = runnable.find(
           (candidate) => candidate.source === "project" && candidate.sourceIndex === index,
         );
-        const appRoot = String(plan.root);
-        const file = eventStepFile("project", plan.metadata.source);
+        const at = {
+          appRoot: String(plan.root),
+          file: eventStepFile("project", plan.metadata.source),
+          event,
+          index,
+        };
         return authorize === undefined || entry === undefined
-          ? Effect.fail(
-              missingProjectApproval(appRoot, [
-                { kind: "event-command", file, path: ["events", event, index] },
-              ]),
-            )
-          : authorize({ appRoot, file, event, index, step: entry.step });
+          ? Effect.fail(missingEventApproval(at, reached))
+          : authorize({ ...at, step: entry.step, ...(reached === undefined ? {} : { reached }) });
       };
 
       yield* runToolingStepProgram(

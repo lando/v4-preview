@@ -68,7 +68,8 @@ import {
   pinProjectApprovalRoot,
   verifyNativeProjectRootPin,
 } from "../../src/project-approval/authorize.ts";
-import { admitProjectEvents, projectEventApprovalLayer } from "../../src/project-approval/events.ts";
+import { projectEventApprovalLayer } from "../../src/project-approval/events.ts";
+import { admitProjectHostCode } from "../../src/project-approval/host-code.ts";
 import { TeardownProvider } from "../../src/providers/app-placement.ts";
 import * as BunFileSystem from "../../src/services/file-system.ts";
 import { makeTestStateStore } from "../../src/testing/state-store.ts";
@@ -409,7 +410,9 @@ describe("stopAppAtRoot", () => {
         expect(shellCalls).toEqual([]);
         expect(harness.calls).not.toContain("stop");
 
-        await Effect.runPromise(admitProjectEvents(landofile).pipe(Effect.provideService(StateStore, store)));
+        await Effect.runPromise(
+          admitProjectHostCode(landofile).pipe(Effect.provideService(StateStore, store)),
+        );
         expect((await Effect.runPromise(stop)).outcome).toBe("stopped");
         expect(shellCalls).toEqual(["echo inert"]);
         expect(reads).toEqual([

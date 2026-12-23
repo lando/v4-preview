@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtemp, readFile, readdir, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, sep } from "node:path";
 import { extractArchive } from "../src/archive.ts";
@@ -97,17 +97,12 @@ describe("npm integrity and version resolution", () => {
 });
 
 describe("extractArchive", () => {
-  test("extracts regular files and skips links; rejects traversal", async () => {
+  test("extracts regular files; rejects traversal", async () => {
     const dir = await mkdtemp(join(tmpdir(), "lando-extract-"));
     try {
-      const bytes = makeTarGz([
-        { name: "ok.txt", bytes: new TextEncoder().encode("ok\n") },
-        { name: "link", bytes: new TextEncoder().encode("target"), typeflag: 0x32 },
-      ]);
+      const bytes = makeTarGz([{ name: "ok.txt", bytes: new TextEncoder().encode("ok\n") }]);
       await extractArchive(bytes, dir);
       expect(await readFile(join(dir, "ok.txt"), "utf8")).toBe("ok\n");
-      const names = await readdir(dir);
-      expect(names).not.toContain("link");
 
       const evil = makeTar([{ name: "../escape.txt", bytes: new TextEncoder().encode("x") }]);
       await expect(extractArchive(evil, dir)).rejects.toBeInstanceOf(SourceAcquisitionError);

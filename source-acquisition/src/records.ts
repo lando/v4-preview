@@ -7,6 +7,9 @@ import type { StateBucket, StateStoreShape } from "@lando/sdk/services";
 import { Effect, Schema } from "effect";
 import { acquisitionError } from "./errors.ts";
 
+/** How each kind's tree is laid down. Raise one when its trees must be acquired again; other formats are absent entries. */
+export const ENTRY_FORMAT = { git: 1, archive: 2, file: 1 } as const;
+
 /** Publication is observed from the atomic directory namespace, not a stored
  * phase: a complete entry is reusable only at its content-addressed path.
  * Staging/replaced paths never claim to be the current publication. Repair
@@ -16,13 +19,15 @@ export const EntryRecord = Schema.Struct({
   version: Schema.Literal(1),
   kind: Schema.Literals(["git", "archive", "file"]),
   id: Schema.String,
-  format: Schema.Literal(1),
+  format: Schema.Literals([1, 2]),
   treeDigest: Schema.String.check(Schema.isPattern(/^[a-f\d]{64}$/u)),
   provenance: Schema.Struct({ source: Schema.String }),
 }).check(
   Schema.makeFilter(
-    (record) => (record.kind === "git" ? /^[a-f\d]{40}$/u : /^[a-f\d]{64}$/u).test(record.id),
-    { expected: "a content identity matching the entry kind" },
+    (record) =>
+      record.format === ENTRY_FORMAT[record.kind] &&
+      (record.kind === "git" ? /^[a-f\d]{40}$/u : /^[a-f\d]{64}$/u).test(record.id),
+    { expected: "a content identity and tree format matching the entry kind" },
   ),
 );
 export type EntryRecord = typeof EntryRecord.Type;

@@ -5,7 +5,7 @@ import { isErrnoCode } from "@lando/sdk/errors";
 import { Clock, Effect, Schema } from "effect";
 import { SourceAcquisitionError, acquisitionError, displaySource } from "./errors.ts";
 import { makeLeaseLifecycle } from "./lease-lifecycle.ts";
-import { EntryRecord } from "./records.ts";
+import { ENTRY_FORMAT, EntryRecord } from "./records.ts";
 import { containedPath, realContainedPath, treeDigest } from "./tree.ts";
 import type { SourceKey, SourcePin, SourceSnapshot, SourceStoreOptions } from "./types.ts";
 
@@ -183,7 +183,7 @@ export const makeStorage = (
     const digest = yield* io(input.source, () => treeDigest(containedPath(stage, "tree")));
     const record: EntryRecord = {
       version: 1,
-      format: 1,
+      format: ENTRY_FORMAT[key.kind],
       kind: key.kind,
       id: keyId(key),
       treeDigest: digest,

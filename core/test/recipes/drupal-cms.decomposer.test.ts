@@ -84,7 +84,7 @@ describe("drupal-cms decomposition", () => {
             ],
             app: [{ run: 'lando-drupal-cms-scaffold "$LANDO_WEBROOT" --testing={{ recipe.testing }}' }],
           },
-          routes: [{ hostname: "{{ app.name }}.{{ proxy.defaultDomain }}", scheme: "both" }],
+          routes: [{ hostname: "{{ app.name }}.{{ proxy.defaultDomain }}" }],
         },
         database: { type: "{{ recipe.database }}" },
       },
@@ -171,7 +171,7 @@ describe("drupal-cms decomposition", () => {
       if (options.webserver === "nginx") {
         expect(authoring.services.appserver.routes).toBeUndefined();
         expect(authoring.services.edge?.routes).toEqual([
-          { hostname: "{{ app.name }}.{{ proxy.defaultDomain }}", scheme: "both" },
+          { hostname: "{{ app.name }}.{{ proxy.defaultDomain }}" },
         ]);
       } else {
         expect(authoring.services.appserver.routes).toHaveLength(1);

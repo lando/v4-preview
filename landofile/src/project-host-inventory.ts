@@ -5,23 +5,21 @@ import { isPlainRecord, valueOriginAt } from "@lando/sdk/landofile";
 import {
   AppMountInput,
   ComposeBooleanOrStringField,
-  EventStep,
+  type EventStep,
   GpgAgentConfig,
   MountInput,
   ServiceConfig,
   ServiceName,
   SshAgentConfig,
-  ToolingDefaultsShape,
-  ToolingTaskInput,
   type ValidationIssuePath,
   type ValidationIssueSource,
   authoredProbeTargetError,
   parseShortVolume,
 } from "@lando/sdk/schema";
 import { Result, Schema, SchemaIssue } from "effect";
+import { eventStepHostReach, isInactiveEventStep, projectHostCode, toolingHostSites } from "./host-code.ts";
 import type { PresentLandofileLayer } from "./layers.ts";
 import type { AuthoredDocument, AuthoredOrigin } from "./provenance.ts";
-import { applyToolingDefaults } from "./tooling-defaults.ts";
 import { inspectToolingTask } from "./tooling-normalize.ts";
 import { valueAtPath } from "./validation-suggestions.ts";
 
@@ -108,9 +106,6 @@ const decodeReadiness = Schema.decodeUnknownResult(ServiceConfig.fields.readines
 const decodeConfigGrant = Schema.decodeUnknownResult(ServiceConfig.fields.configs);
 const decodeAppMount = Schema.decodeUnknownResult(AppMountInput);
 const decodeMount = Schema.decodeUnknownResult(MountInput);
-const decodeTask = Schema.decodeUnknownResult(ToolingTaskInput);
-const decodeDefaults = Schema.decodeUnknownResult(ToolingDefaultsShape);
-const decodeEvent = Schema.decodeUnknownResult(EventStep);
 const decodePrivileged = Schema.decodeUnknownResult(ComposeBooleanOrStringField);
 const decodeSshAgent = Schema.decodeUnknownResult(SshAgentConfig);
 const decodeGpgAgent = Schema.decodeUnknownResult(GpgAgentConfig);
@@ -155,96 +150,73 @@ type Report = (
   status?: ProjectHostItem["status"],
 ) => void;
 
-const toolingItems = (document: AuthoredDocument["value"], report: Report) => {
-  const defaults = decodeDefaults(
-    document.toolingDefaults === undefined ? {} : document.toolingDefaults,
-    strict,
-  );
-  if (Result.isFailure(defaults)) report("unavailable-authority", ["toolingDefaults"], [], "unresolved");
-  for (const [name, entry] of entries(document.tooling)) {
+const toolingItems = ({ defaultsValid, tooling }: ReturnType<typeof projectHostCode>, report: Report) => {
+  if (!defaultsValid) report("unavailable-authority", ["toolingDefaults"], [], "unresolved");
+  for (const { name, entry, own, task } of tooling) {
     const path = ["tooling", name];
-    const decoded = decodeTask(entry, strict);
-    if (Result.isFailure(decoded) || Result.isFailure(defaults)) {
+    if (own === undefined || task === undefined) {
       report("unavailable-authority", path, [], "unresolved");
       continue;
     }
-    const own = decoded.success;
-    const task = applyToolingDefaults({ [name]: own }, defaults.success)?.[name] ?? own;
-    const selectors = [
-      task.service,
-      ...(task.cmds ?? []).flatMap((step) => (typeof step === "object" ? [step.service] : [])),
-      ...Object.values(task.vars ?? {}).flatMap((variable) =>
-        typeof variable === "object" ? [variable.service] : [],
-      ),
-    ];
-    if (selectors.some((selector) => hasTemplate(selector))) {
+    const sites = toolingHostSites(task);
+    if (
+      sites.some(({ reach }) => reach === "unresolved") ||
+      (task.disabled !== true && Result.isFailure(inspectToolingTask(name, task)))
+    ) {
       report("unavailable-authority", path, [], "unresolved");
       continue;
     }
-    if (task.disabled !== true && Result.isFailure(inspectToolingTask(name, task))) {
-      report("unavailable-authority", path, [], "unresolved");
-      continue;
-    }
-    const targetPath = own.service === undefined ? ["toolingDefaults", "service"] : [...path, "service"];
-    const status = task.disabled ? "declared" : "effective";
-    if (task.cmd !== undefined && task.service === ":host")
-      report("tooling-command", typeof entry === "string" ? path : [...path, "cmd"], [targetPath], status);
-    for (const [index, step] of (task.cmds ?? []).entries()) {
-      const inline = typeof step === "object";
-      const service = inline ? step.service : undefined;
-      if ((service ?? task.service) !== ":host") continue;
-      const stepPath = [...path, "cmds", index];
+    const inherited = own.service === undefined ? ["toolingDefaults", "service"] : [...path, "service"];
+    for (const { kind, command, selector } of sites)
       report(
-        "tooling-command",
-        inline ? [...stepPath, "cmd"] : stepPath,
-        [service === undefined ? targetPath : [...stepPath, "service"]],
-        status,
+        kind,
+        typeof entry === "string" && kind === "tooling-command" ? path : [...path, ...command],
+        [selector === undefined ? inherited : [...path, ...selector]],
+        task.disabled ? "declared" : "effective",
       );
-    }
-    for (const [name, variable] of Object.entries(task.vars ?? {})) {
-      if (typeof variable !== "object" || (variable.service ?? task.service) !== ":host") continue;
-      const varPath = [...path, "vars", name];
-      report(
-        "tooling-var",
-        [...varPath, "sh"],
-        [variable.service === undefined ? targetPath : [...varPath, "service"]],
-        status,
-      );
-    }
   }
 };
 
-const eventItems = (events: unknown, report: Report) => {
-  for (const [name, event] of entries(events)) {
-    const path = ["events", name];
-    if (!Array.isArray(event)) report("unavailable-authority", path, [], "unresolved");
-    for (const [index, entry] of list(event).entries()) {
-      const stepPath = [...path, index];
-      const decoded = decodeEvent(entry, strict);
-      if (Result.isFailure(decoded)) {
-        report("unavailable-authority", stepPath, [], "unresolved");
-        continue;
-      }
-      const step = record(decoded.success);
-      if (typeof step.service === "string" && hasTemplate(step.service)) {
-        report("unavailable-authority", [...stepPath, "service"], [], "unresolved");
-        continue;
-      }
-      if (step.service !== ":host") continue;
-      const command = typeof step.cmd === "string" ? "cmd" : "defer";
-      const emptyLoop = Array.isArray(step.for)
-        ? step.for.length === 0
-        : Object.values(record(record(step.for).matrix)).some(
-            (axis) => Array.isArray(axis) && axis.length === 0,
-          );
-      if (typeof step[command] === "string")
-        report(
-          "event-command",
-          [...stepPath, command],
-          [[...stepPath, "service"]],
-          step.if === false || emptyLoop ? "declared" : "effective",
-        );
+/** Where an event step says what it runs, and the authored location that decides it runs on the host. */
+const eventStepSites = (
+  step: Exclude<EventStep, string>,
+  tasks: Readonly<Record<string, unknown>>,
+): { readonly field: string; readonly related: readonly ValidationIssuePath[] } => {
+  const task = (name: string) => (Object.hasOwn(tasks, name) ? [["tooling", name]] : []);
+  if ("task" in step && step.task !== undefined) return { field: "task", related: task(step.task) };
+  if ("command" in step && step.command !== undefined)
+    return { field: "command", related: task(step.command.replace(/^app:/u, "")) };
+  return { field: "cmd" in step && step.cmd !== undefined ? "cmd" : "defer", related: [] };
+};
+
+const eventItems = (
+  declared: unknown,
+  { events, targets }: ReturnType<typeof projectHostCode>,
+  report: Report,
+) => {
+  for (const [name, event] of entries(declared))
+    if (!Array.isArray(event)) report("unavailable-authority", ["events", name], [], "unresolved");
+  for (const { event, index, step } of events) {
+    const path = ["events", event, index];
+    if (step === undefined) {
+      report("unavailable-authority", path, [], "unresolved");
+      continue;
     }
+    if (typeof step === "string") continue;
+    const reach = eventStepHostReach(step, targets);
+    if (reach === undefined) continue;
+    const { field, related } = eventStepSites(step, targets.tasks);
+    const direct = field === "cmd" || field === "defer";
+    if (reach === "unresolved") {
+      report("unavailable-authority", [...path, direct ? "service" : field], [], "unresolved");
+      continue;
+    }
+    report(
+      "event-command",
+      [...path, field],
+      direct ? [[...path, "service"]] : related,
+      isInactiveEventStep(step) ? "declared" : "effective",
+    );
   }
 };
 
@@ -469,8 +441,12 @@ export const inventoryProjectHostAccess = (input: ProjectHostInventoryInput): Pr
     if (document.value[field] !== undefined && !isPlainRecord(document.value[field]))
       report("unavailable-authority", [field], [], "unresolved");
   }
-  toolingItems(document.value, report);
-  eventItems(document.value.events, report);
+  const hostCode = projectHostCode(
+    document.value,
+    input.scripts.map(({ path }) => path),
+  );
+  toolingItems(hostCode, report);
+  eventItems(document.value.events, hostCode, report);
   serviceItems(document.value, report, usable);
   exposureItems(document.value, report, usable?.agentForwarding);
   const agent = record(document.value.agent);

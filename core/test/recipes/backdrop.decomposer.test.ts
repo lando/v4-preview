@@ -68,7 +68,7 @@ describe("backdrop decomposition", () => {
           allowOverride: true,
           port: 80,
           depends_on: ["database"],
-          routes: [{ hostname: "{{ app.name }}.{{ proxy.defaultDomain }}", scheme: "both" }],
+          routes: [{ hostname: "{{ app.name }}.{{ proxy.defaultDomain }}" }],
           environment: { BACKDROP_SETTINGS: BACKDROP_SETTINGS_VALUE },
         },
         database: { type: "{{ recipe.database }}" },

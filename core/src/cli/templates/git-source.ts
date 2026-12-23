@@ -45,8 +45,12 @@ const compileGitManifest = Effect.fnUntraced(function* (bytes: Uint8Array) {
       : manifestError(formatValidationIssueLine(first), parsed.failure.issues);
   }
   const { id, title, description, version, target, questions = [], steps = [], ...other } = parsed.success;
-  if (Object.keys(other).length !== 0 || target === "existing" || !Schema.is(label)(title))
-    return yield* manifestError("Expected identity fields and an optional new or either target.");
+  if (other.addTo !== undefined)
+    return yield* manifestError("addTo is available only in bundled and local templates.", [
+      { path: ["addTo"], message: "addTo is available only in bundled and local templates." },
+    ]);
+  if (Object.keys(other).length !== 0 || !Schema.is(label)(title))
+    return yield* manifestError("Expected identity fields and an optional target.");
   if (
     !questions.every(Schema.is(GitTemplateQuestion)) ||
     questions.some((question) =>
@@ -90,6 +94,8 @@ const portable = (segment: string) =>
 
 const reserved = new Set<string>([
   ".git",
+  ".lando.lock.yml",
+  ".lando.stop",
   ...LANDOFILE_BASENAMES.flatMap((name) => [`${name}.yml`, `${name}.yaml`, `${name}.ts`]),
 ]);
 

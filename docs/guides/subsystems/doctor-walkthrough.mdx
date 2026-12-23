@@ -188,7 +188,7 @@ How much Lando checks depends on what it is about to do. Before it creates, chan
 
 The check follows symbolic links one hop at a time. A link is fine when you or root own it and both the directory holding it and the directory it points to pass, so a symlinked home directory or `~/.local` keeps working. A path that resolves into `/proc` is refused.
 
-Lando creates its own directories with fixed modes (`0755`, or `0700` for private ones), whatever your `umask` is, and it creates missing directories one level at a time, checking each before it goes deeper. A directory Lando keeps private has to have exactly the mode Lando gave it. An existing `web-reports` directory that isn't `0700`, for example, is refused with the reason `insecure-mode`.
+When a checked path is missing directories, Lando creates them one level at a time, checking each before it goes deeper. It asks for mode `0755`, or `0700` for a private directory. A loose `umask` such as `0002` can't add group write to them, and a strict one such as `0077` narrows `0755` to `0700`. A directory Lando keeps private has to have exactly the mode Lando gave it. An existing `web-reports` directory that isn't `0700`, for example, is refused with the reason `insecure-mode`.
 
 The rule protects you from other ordinary users on the host, including container processes that run as a different user. It trusts root, your own account, and whoever administers the host's account sources. It reads permission modes and account data, so it can't see a POSIX ACL that grants a named user write access, and it can't vouch for network or FUSE filesystems that enforce permissions somewhere else.
 

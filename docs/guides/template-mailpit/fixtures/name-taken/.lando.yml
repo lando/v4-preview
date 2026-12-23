@@ -1,0 +1,5 @@
+name: add-mailpit-inbox
+runtime: 4
+services:
+  mailpit:
+    type: node:22

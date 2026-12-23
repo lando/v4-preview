@@ -84,7 +84,7 @@ services:
     restart: unless-stopped
 ```
 
-With [`from: web`](../services/derived-services.mdx), the worker uses the same built image and mounts as `web`, including your app files and the gems in `vendor/bundle`. It inherits the recipe's environment and the dependencies on `database` and `cache`. Lando sets `LANDO_SERVICE_NAME=worker` in the new container and keeps the HTTP route on `web`.
+With [`from: web`](../services/derived-services.mdx), the worker uses the same built image and mounts as `web`, including your app files and the gems in `vendor/bundle`. It inherits the recipe's environment and the dependencies on `database` and `cache`. Lando sets `LANDO_SERVICE_NAME=worker` in the new container and keeps the public route on `web`.
 
 Start the worker:
 

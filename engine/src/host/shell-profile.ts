@@ -281,7 +281,7 @@ const replaceProfile = Effect.fnUntraced(function* (profilePath: string, expecte
     path: profilePath,
     remediation: "Rerun `lando setup` once nothing else is editing the file.",
   });
-  const { target, mode, snapshot } = yield* Effect.tryPromise({
+  const { target, snapshot } = yield* Effect.tryPromise({
     try: async () => {
       const target = await realpath(profilePath);
       const info = await stat(target);
@@ -290,7 +290,7 @@ const replaceProfile = Effect.fnUntraced(function* (profilePath: string, expecte
         throw new FilePermissionError({ message: `${target} belongs to another user.`, path: target });
       }
       await access(target, constants.W_OK);
-      return { target, mode: info.mode & 0o7777, snapshot: await readConfigSnapshotBytes(target) };
+      return { target, snapshot: await readConfigSnapshotBytes(target) };
     },
     catch: mapFileError(profilePath, `Failed to inspect ${profilePath}`),
   });
@@ -299,7 +299,6 @@ const replaceProfile = Effect.fnUntraced(function* (profilePath: string, expecte
     file: target,
     content: next,
     snapshot,
-    mode,
     stale: () => changed,
     writeFailure: mapFileError(target, `Failed to write ${target}`),
   });

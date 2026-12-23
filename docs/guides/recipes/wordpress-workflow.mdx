@@ -21,11 +21,15 @@ The recipe gives `appserver` a `WP_HOME` variable holding the URL the router pub
 
 The recipe's `wp-install` and `wp-replace-url` tasks pass the same URL to WP-CLI, so you never type the site address. `lando wp-install` runs `wp core install --url=<site URL>` followed by the options you give it, and `lando wp-replace-url <old URL>` rewrites an imported database to the local address. Lando fills in the URL each time a task runs, from the routes the last `lando start` published, so both need a started app. See [Use the URL in tooling and events](../landofile/expressions.mdx#use-the-url-in-tooling-and-events).
 
-When the router isn't on ports 80 and 443, `lando info` shows the port it chose, usually `:8080` / `:8443`. [Fallback ports](../subsystems/proxy-traefik.mdx#fallback-ports) explains when that happens. `WP_HOME` carries that port too:
+The recipe publishes only HTTPS. HTTP requests redirect to HTTPS.
+
+When the router serves HTTPS on a port other than 443, `lando info` includes that port in the URL, for example `:8443`. [Fallback ports](../subsystems/proxy-traefik.mdx#fallback-ports) explains when that happens. `WP_HOME` carries that port too:
 
 ```sh
 lando exec appserver -- printenv WP_HOME
 ```
+
+Keep that port when calling the site from a service. [Service DNS](../subsystems/service-dns.mdx) explains where published names resolve and how HTTPS clients trust the local CA.
 
 ## Confirm the tools
 
@@ -81,7 +85,7 @@ The appserver sets `uploadDirs: [wp-content/uploads]` to keep PHP out of uploade
 | `cache` (optional) | `type: redis` with `--answer=redis=true` |
 | Tooling | `lando wp`, `lando wp-config`, `lando wp-install`, `lando wp-replace-url`, `lando composer`, and `lando create-project` on `appserver`, `lando mariadb` from `database`, `lando redis-cli` when `cache` exists |
 
-Routes use `{{ app.name }}.{{ proxy.defaultDomain }}` on HTTP and HTTPS. Pass `--answer=php=8.2` when you want PHP 8.2 instead. To change an answer after init, set it under `recipe.options` in `.lando.yml` and run `lando restart`; see [Change recipe options after init](./recipe-options.mdx).
+Routes use `{{ app.name }}.{{ proxy.defaultDomain }}` on HTTPS. Pass `--answer=php=8.2` when you want PHP 8.2 instead. To change an answer after init, set it under `recipe.options` in `.lando.yml` and run `lando restart`; see [Change recipe options after init](./recipe-options.mdx).
 
 ## Connect WordPress to MariaDB
 
@@ -286,6 +290,13 @@ Add `node` next to `appserver`, point `lando npm` at the theme with tooling
     <Step name="permalinks">
       <Run command="lando wp rewrite structure '/%postname%/' --hard" />
       <Fetch url="{{route:appserver}}/sample-page/" expect={{ status: 200, body: { regex: "Sample Page" } }} />
+    </Step>
+    <Step name="check-published-url">
+      <Verify command={`lando info --service appserver --format=json --jq '[.result.services[].routes[].url]'`} expect={{ stdout: { regex: '^\\s*\\[\\s*"https://wp-demo\\.lndo\\.site(?::[0-9]+)?/?"\\s*\\]\\s*$' } }} />
+      <Run command="lando info --service appserver --format=json" capture={{ name: "siteUrl", json: "services.0.url" }} />
+      <Verify command={`lando exec appserver -- sh -c 'test "$WP_HOME" = "$1"' sh {{capture:siteUrl}}`} />
+      <Verify command={`lando wp eval '$path = "/wp-admin/?x=1"; $url = untrailingslashit(getenv("WP_HOME")); $response = wp_remote_get("http://" . wp_parse_url($url, PHP_URL_HOST) . $path, ["redirection" => 0]); if (wp_remote_retrieve_response_code($response) !== 302 || wp_remote_retrieve_header($response, "location") !== $url . $path) WP_CLI::error("HTTP did not redirect to $url$path.");'`} />
+      <Verify command={`lando wp eval '$home = home_url("/"); if ($home !== trailingslashit(getenv("WP_HOME"))) WP_CLI::error("WordPress home does not match the published URL."); $response = wp_remote_get($home, ["sslverify" => false, "redirection" => 0]); if (is_wp_error($response)) WP_CLI::error($response); if (wp_remote_retrieve_response_code($response) !== 200) WP_CLI::error("Loopback did not return HTTP 200.");'`} />
     </Step>
     <Hidden reason="The cron option's job runs due WP-Cron events as www-data, and page loads no longer spawn them">
       <Step name="run-cron">

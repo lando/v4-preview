@@ -26,6 +26,7 @@
     "./snapshot-boundary": "./src/snapshot-boundary.ts",
     "./marker": "./src/marker.ts",
     "./codecs": "./src/codecs.ts",
+    "./json-additions": "./src/json-additions.ts",
     "./testing": "./src/testing.ts"
   },
   "files": ["./src", "./dist", "!./dist/**/*.tsbuildinfo"],
