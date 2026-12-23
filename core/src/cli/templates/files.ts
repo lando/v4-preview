@@ -15,7 +15,9 @@ import {
   invalidManifest,
   parseTemplateSource,
   qualifyTemplateName,
+  refuseSecretAnswers,
   requiredTemplateStepId,
+  secretQuestionNames,
   templateStepId,
   validateStepIds,
   validateTemplateApplication,
@@ -329,13 +331,17 @@ const loadTemplateSource = Effect.fn("Template.loadSource")(function* (
   const composed = compileLocalTemplateChild(declaration, parentSource, hasDefaultFiles);
   if (Result.isFailure(composed)) return yield* composed.failure;
   const { source, parentStepIndices, ruleUpdates } = composed.success;
+  const secrets = secretQuestionNames(source.questions);
   const inheritedAssets = new Map<number, InheritedAssets>();
   for (const [index, parentIndex] of parentStepIndices) {
     const inherited = parent.kind === "local" ? parent.inheritedAssets?.get(parentIndex) : undefined;
-    inheritedAssets.set(index, {
-      source: inherited?.source ?? parent,
-      rules: applyInheritedRuleUpdates(inherited?.rules ?? parent.source.rules, ruleUpdates),
-    });
+    const rules = applyInheritedRuleUpdates(inherited?.rules ?? parent.source.rules, ruleUpdates);
+    // Inherited rules run in this template's scope, whose question can now be secret.
+    for (const { when } of rules) {
+      const allowed = refuseSecretAnswers(when ?? "", secrets);
+      if (Result.isFailure(allowed)) return yield* allowed.failure;
+    }
+    inheritedAssets.set(index, { source: inherited?.source ?? parent, rules });
   }
   const compiledRecipe = !replacesLandoPart && "recipe" in parent ? parent.recipe : recipe;
   const compiledRecipeQuestions = replacesLandoPart
@@ -527,6 +533,8 @@ export interface Output {
   readonly action: "copy" | "render" | "merge";
   readonly replaced?: boolean;
   readonly mode?: number;
+  /** The bytes can hold secret answers: publish them owner-only and never report a digest or size. */
+  readonly secret?: true;
   readonly landoOrigin?: "minimal" | "recipe" | "fragment";
 }
 
@@ -570,11 +578,12 @@ export const templateBatches = Effect.fnUntraced(function* (
 
 export const templateBatchRequest = (appRoot: string, outputs: readonly Output[]): BatchRequest => ({
   appRoot,
-  operations: outputs.map(({ path, content, mode }) => ({
+  operations: outputs.map(({ path, content, mode, secret }) => ({
     kind: "create",
     path,
     content,
     ...(mode === undefined ? {} : { mode }),
+    ...(secret === undefined ? {} : { secret }),
   })),
 });
 

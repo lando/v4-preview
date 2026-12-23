@@ -34,6 +34,7 @@ export const BatchRequest = Schema.Struct({
         kind: Schema.Literal("create"),
         path: Schema.String,
         content: Schema.Union([Schema.String, Schema.Uint8Array]),
+        secret: Schema.optionalKey(Schema.Boolean),
         mode: Schema.optionalKey(SafeMode),
       }),
       Schema.Struct({
@@ -56,17 +57,28 @@ const toBytes = (content: string | Uint8Array): Uint8Array =>
   typeof content === "string" ? new TextEncoder().encode(content) : new Uint8Array(content);
 
 const createEntry = (
-  path: string,
+  op: Extract<BatchRequest["operations"][number], { kind: "create" }>,
   bytes: Uint8Array,
-  mode: number | undefined,
   index: number,
-): BatchEntry => ({
-  path,
-  kind: "create",
-  before: { present: false },
-  after: { present: true, digest: sha256Hex(bytes), mode: mode ?? 0o644 },
-  stageFile: `${index}.stage`,
-});
+): BatchEntry => {
+  const base = {
+    path: op.path,
+    kind: "create",
+    before: { present: false },
+    stageFile: `${index}.stage`,
+  } as const;
+  if (op.secret === true) {
+    const mode = op.mode ?? 0o600;
+    if ((mode & 0o077) !== 0) {
+      throw batchError("path", "prepare", {
+        path: op.path,
+        detail: "Secret create modes must not grant group or other permissions.",
+      });
+    }
+    return { ...base, secret: true, after: { present: true, mode } };
+  }
+  return { ...base, after: { present: true, digest: sha256Hex(bytes), mode: op.mode ?? 0o644 } };
+};
 
 /** Match a create-only plan for a formerly empty tree, without consulting its
  * now partially published files. Recovery still verifies the actual entries. */
@@ -81,12 +93,12 @@ export const matchesEmptyCreateIntent = (journal: BatchJournal, request: BatchRe
 
   const directories = new Set<string>();
   for (const [index, op] of request.operations.entries()) {
-    if (op.kind !== "create" || isAbsolute(op.path)) return false;
+    if (op.kind !== "create" || op.secret === true || isAbsolute(op.path)) return false;
     const path = relative(request.appRoot, resolve(request.appRoot, op.path));
     if (!path || path === ".." || path.startsWith(`..${sep}`) || isAbsolute(path)) return false;
     if (
       canonicalJson(journal.entries[index]) !==
-      canonicalJson(createEntry(path, toBytes(op.content), op.mode, index))
+      canonicalJson(createEntry({ ...op, path }, toBytes(op.content), index))
     )
       return false;
     for (let parent = dirname(path); parent !== "."; parent = dirname(parent)) directories.add(parent);
@@ -159,7 +171,7 @@ export const planBatch = async (
       }
       const afterBytes = toBytes(op.content);
       planned.push({
-        entry: createEntry(resolved.normalizedRelative, afterBytes, op.mode, planned.length),
+        entry: createEntry({ ...op, path: resolved.normalizedRelative }, afterBytes, planned.length),
         beforeBytes: new Uint8Array(),
         afterBytes,
       });

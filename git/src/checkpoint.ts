@@ -3,6 +3,7 @@ import * as fs from "node:fs/promises";
 import { dirname, isAbsolute, join, normalize, relative, sep } from "node:path";
 import { inflateSync } from "node:zlib";
 import * as git from "isomorphic-git";
+import { type IgnoreRules, isIgnoredByRules, parseIgnoreRules } from "./ignore-rules.ts";
 
 export interface CaptureCheckpointOptions {
   /** The canonical destination pinned by the caller. */
@@ -124,7 +125,6 @@ export const captureCheckpointTree = async ({
   const excluded: string[] = [];
   const writtenDirectories = new Set([store]);
 
-  // Use explicit metadata location even when reading ignore rules.
   const assertStorePath = async (path: string) => {
     if (!inside(store, path)) throw new Error("Checkpoint storage write escaped its root.");
     let ancestor = path;
@@ -165,15 +165,7 @@ export const captureCheckpointTree = async ({
   };
   const gitFs = { fs: storageFs, gitdir: store };
   await git.init({ ...gitFs, bare: true, defaultBranch: "main" });
-  const ignoreFs = {
-    promises: {
-      ...fs,
-      readFile: async (path: string, encoding?: BufferEncoding) => {
-        if (inside(project, path) && (await exists(path))) await assertUnredirected(path);
-        return encoding === undefined ? fs.readFile(path) : fs.readFile(path, encoding);
-      },
-    },
-  };
+  const ignoreRules = new Map<string, IgnoreRules>();
   const walk = async (parent: string, expected?: Stats): Promise<string> => {
     signal?.throwIfAborted();
     const directory = parent === "" ? project : join(project, ...parent.split("/"));
@@ -184,6 +176,14 @@ export const captureCheckpointTree = async ({
     const children = (await fs.readdir(directory)).sort();
     if (selectedDirectories.has(parent) && children.length !== 0)
       throw new Error("Selected checkpoint directory is no longer empty.");
+    const rulePath = parent === "" ? ".gitignore" : `${parent}/.gitignore`;
+    const ruleFile = join(directory, ".gitignore");
+    const ruleEntry = children.includes(".gitignore") ? await fs.lstat(ruleFile) : undefined;
+    if (ruleEntry !== undefined) {
+      await assertUnredirected(ruleFile);
+      if (!ruleEntry.isFile()) throw new Error("Checkpoint ignore rules must be a regular file.");
+      ignoreRules.set(rulePath, parseIgnoreRules((await readRegular(ruleFile, ruleEntry)).toString("utf8")));
+    }
     const tree: git.TreeObject = [];
     for (const name of children) {
       signal?.throwIfAborted();
@@ -201,8 +201,7 @@ export const captureCheckpointTree = async ({
         continue;
       }
       const ignored =
-        !managed.has(path) &&
-        (await git.isIgnored({ fs: ignoreFs, gitdir: store, dir: project, filepath: path }));
+        !managed.has(path) && isIgnoredByRules(ignoreRules, entry.isDirectory() ? `${path}/` : path);
       if (ignored && (!entry.isDirectory() || !managedParents.has(path))) {
         excluded.push(path);
         continue;
@@ -238,6 +237,12 @@ export const captureCheckpointTree = async ({
         modes[path] = entry.mode & 0o7777;
         tree.push({ mode: entry.mode & 0o111 ? "100755" : "100644", type: "blob", path: name, oid });
       }
+    }
+    if (ruleEntry !== undefined) {
+      if (!sameContent(ruleEntry, await fs.lstat(ruleFile)))
+        throw new Error("Checkpoint ignore rules changed while capturing.");
+      await assertUnredirected(ruleFile);
+      ignoreRules.delete(rulePath);
     }
     if (!sameContent(before, await fs.lstat(directory)))
       throw new Error("Checkpoint directory changed while capturing.");

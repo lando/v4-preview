@@ -56,9 +56,8 @@ export const classifyRecoveryEntry = async (
     stagePath === undefined ? Promise.resolve(null) : statMaybe(stagePath),
   ]);
 
-  if (
+  const linkedCreate =
     entry.kind === "create" &&
-    entry.after.present &&
     targetStats !== null &&
     stageStats !== null &&
     targetStats.isFile() &&
@@ -67,8 +66,27 @@ export const classifyRecoveryEntry = async (
     !stageStats.isSymbolicLink() &&
     targetStats.dev === stageStats.dev &&
     targetStats.ino === stageStats.ino &&
-    targetStats.nlink === 2
-  ) {
+    targetStats.nlink === 2;
+
+  if (entry.kind === "create" && entry.secret === true) {
+    if (targetStats === null) return "pending";
+    if (stageStats === null || stagePath === undefined) {
+      // Publication removes the stage. A later edit to the target belongs to the user.
+      return targetStats.isFile() &&
+        targetStats.nlink === 1 &&
+        modesMatch(targetStats.mode, 0o600) &&
+        !modesMatch(entry.after.mode, 0o600)
+        ? "applied-needs-mode"
+        : "applied";
+    }
+    if (!stageStats.isFile() || !isOwnerPrivateStats(stageStats)) return "conflict";
+    if (linkedCreate) return "linked-create";
+    if (!targetStats.isFile() || targetStats.nlink !== 1 || stageStats.nlink !== 1) return "conflict";
+    const [target, stage] = await Promise.all([readVerifiedFile(targetAbs), readVerifiedFile(stagePath)]);
+    return target.present && stage.present && target.digest === stage.digest ? "applied" : "conflict";
+  }
+
+  if (linkedCreate) {
     return (await readLinkedDigest(targetAbs)) === entry.after.digest ? "linked-create" : "conflict";
   }
 

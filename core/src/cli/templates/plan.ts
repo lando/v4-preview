@@ -1,4 +1,5 @@
 import { landofileRuntimeInputs } from "@lando/engine/composition";
+import { type IgnoreRules, isIgnoredByRules, parseIgnoreRules } from "@lando/git/ignore-rules";
 import { buildTemplateEngineRegistry } from "@lando/landofile/template-render";
 import {
   type CompiledTemplateSource,
@@ -7,14 +8,15 @@ import {
   evaluate,
   invalidManifest,
   manifestAt,
+  secretQuestionNames,
   templateStepId,
 } from "@lando/scaffold/template";
 import { mapFailures } from "@lando/sdk/command-result";
 import { sha256Hex } from "@lando/sdk/digest";
-import type { TemplateManifestError } from "@lando/sdk/errors";
+import { type TemplateManifestError, TemplatePolicyError } from "@lando/sdk/errors";
 import type { TemplateRenderContext } from "@lando/sdk/schema";
 import { type TemplateEngine, landoTemplateEngine } from "@lando/sdk/template";
-import { Effect, Predicate } from "effect";
+import { Effect, Predicate, Record, Redacted } from "effect";
 import { matchingSuffix } from "../../recipes/support-files";
 import { type Output, checkOutput, checkOutputPath, conflict, policy, templateAssets } from "./files";
 import { TEMPLATE_LANDOFILE, planLandoPart, validateFinalLandoOutputs } from "./lando-part";
@@ -106,6 +108,25 @@ const outputPath = Effect.fnUntraced(function* (path: string, scopes: TemplateSc
   return segments.join("/");
 });
 
+const namedSecret = (text: string, secrets: ReadonlySet<string>) =>
+  [...secrets].find((name) =>
+    new RegExp(`\\banswers\\s*(?:\\.\\s*${name}(?![\\w-])|\\[\\s*["']${name}["']\\s*\\])`, "u").test(text),
+  );
+
+/** Only this run's own rules count, so the answer never depends on the machine or an enclosing repository. */
+const checkSecretsIgnored = Effect.fnUntraced(function* (outputs: ReadonlyMap<string, Output>) {
+  const rules = new Map<string, IgnoreRules>();
+  for (const { path, content } of outputs.values())
+    if (path === ".gitignore" || path.endsWith("/.gitignore"))
+      rules.set(path, parseIgnoreRules(new TextDecoder().decode(content)));
+  for (const { path, secret } of outputs.values())
+    if (secret && !isIgnoredByRules(rules, path))
+      return yield* new TemplatePolicyError({
+        message: `Refused to write secret file ${path} because the template's .gitignore files do not ignore it.`,
+        remediation: `Add ${path} to a .gitignore file that this template writes.`,
+      });
+});
+
 const compileRules = (rules: CompiledTemplateSource["rules"]) =>
   Effect.try({
     try: () => rules.map((rule) => ({ ...rule, glob: new Bun.Glob(rule.match) })),
@@ -140,7 +161,7 @@ export const planFiles = Effect.fn("Template.planFiles")(function* (
   if (projectDestination === undefined) return yield* invalidManifest("Expected an active root template.");
   const writeRoot = projectDestination.path;
   const planStep = Effect.fnUntraced(function* (
-    { scopes, template, prefix, outputPrefix }: ResolvedTemplateApplication,
+    { scopes, secrets, template, prefix, outputPrefix }: ResolvedTemplateApplication,
     step: CompiledTemplateSource["steps"][number],
     index: number,
     rules: Effect.Success<ReturnType<typeof compileRules>>,
@@ -186,6 +207,7 @@ export const planFiles = Effect.fn("Template.planFiles")(function* (
       return;
     }
     const directory = step.files.directory;
+    const secretNames = secretQuestionNames(template.source.questions);
     const inherited = template.kind === "local" ? template.inheritedAssets?.get(index) : undefined;
     const assetOwner = inherited?.source ?? template;
     const stepRules = inherited === undefined ? rules : yield* compileRules(inherited.rules);
@@ -228,6 +250,7 @@ export const planFiles = Effect.fn("Template.planFiles")(function* (
       const replace = matches.findLast((rule) => rule.replace !== undefined)?.replace;
       const render = matches.findLast((rule) => rule.render !== undefined)?.render;
       const mode = matches.findLast((rule) => rule.mode !== undefined)?.mode;
+      const secret = matches.findLast((rule) => rule.secret !== undefined)?.secret === true;
       if (!(yield* enabled(when, scopes, location))) continue;
       const suffix = render === false ? undefined : matchingSuffix(file, engines);
       const engine = typeof render === "string" ? engines.get(render) : suffix?.engine;
@@ -239,6 +262,11 @@ export const planFiles = Effect.fn("Template.planFiles")(function* (
         return yield* Effect.fail(
           invalidManifest(`${location}: expected a safe whole-file template engine.`),
         );
+      const pathSecret = namedSecret(file, secretNames);
+      if (pathSecret !== undefined)
+        return yield* invalidManifest(
+          `${location}: Question ${pathSecret} is secret, so file path ${file} cannot use its answer.`,
+        );
       const renderedPath = yield* outputPath(
         suffix ? file.slice(0, -suffix.suffix.length) : file,
         scopes,
@@ -249,6 +277,10 @@ export const planFiles = Effect.fn("Template.planFiles")(function* (
       );
       if (renderedPath === undefined) continue;
       const path = outputPrefix === undefined ? renderedPath : `${outputPrefix}/${renderedPath}`;
+      if (secret && mode !== undefined && (mode & 0o077) !== 0)
+        return yield* invalidManifest(
+          `${location}: secret file ${path} must be private to its owner. Remove its rule mode or use "0600".`,
+        );
       const previous = outputs.get(path);
       if (previous && (!replace || previous.landoOrigin !== undefined))
         return yield* Effect.fail(conflict(path));
@@ -256,19 +288,37 @@ export const planFiles = Effect.fn("Template.planFiles")(function* (
       const bytes = yield* assets.read(file);
       const { project, projectHelpers, ...vars } = scopes;
       const rendersWithProject = engine === landoTemplateEngine;
+      const name =
+        secret || engine === undefined
+          ? undefined
+          : namedSecret(new TextDecoder().decode(bytes), secretNames);
+      const unmarked =
+        name === undefined
+          ? undefined
+          : invalidManifest(
+              `Cannot render ${file}. Question ${name} is secret. Add a rule that matches ${file} with secret: true.`,
+            );
+      // Other engines can render a missing name as empty text instead of failing.
+      if (unmarked !== undefined && !rendersWithProject) return yield* manifestAt(location, unmarked);
       const output = yield* planFileOutput(
         path,
         { path: file, bytes },
-        { ...vars, project: rendersWithProject ? project : {} },
+        {
+          ...vars,
+          ...(secret
+            ? { answers: { ...scopes.answers, ...Record.map(secrets, (value) => Redacted.value(value)) } }
+            : {}),
+          project: rendersWithProject ? project : {},
+        },
         engine,
-        (error) => manifestAt(location, error),
+        (error) => manifestAt(location, unmarked ?? error),
         rendersWithProject ? projectHelpers : undefined,
       );
       fileOutputs.add(path);
       outputs.set(path, {
         ...output,
         replaced: previous !== undefined,
-        ...(mode === undefined ? {} : { mode }),
+        ...(secret ? { mode: mode ?? 0o600, secret } : mode === undefined ? {} : { mode }),
       });
     }
     for (const merge of merges) {
@@ -295,6 +345,7 @@ export const planFiles = Effect.fn("Template.planFiles")(function* (
         content: new TextEncoder().encode(result),
         action: "merge",
         ...(previous?.mode === undefined ? {} : { mode: previous.mode }),
+        ...(previous?.secret === undefined ? {} : { secret: previous.secret }),
       });
     }
   });
@@ -341,6 +392,7 @@ export const planFiles = Effect.fn("Template.planFiles")(function* (
       fragments.map(({ path }) => path),
     );
   yield* checkDistinctOutputs(outputs.keys());
+  yield* checkSecretsIgnored(outputs);
   // Publish the Landofile after the fragment and recipe support files.
   if (landofile !== undefined) {
     outputs.delete(TEMPLATE_LANDOFILE);

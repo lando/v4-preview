@@ -13,15 +13,11 @@ import { PromptCancelledError } from "./driver";
 /** Captured write stream payload. Either a string or a raw byte buffer. */
 export type PromptIOWriteChunk = string;
 
-/** Reader options applied per `readLine` invocation. */
+/** Present only for a secret read, whose input must never be echoed. */
 export interface PromptReadOptions {
-  /**
-   * When true, the implementation MUST NOT echo input back to the
-   * transcript (or any visible surface) and MUST NOT include the
-   * returned value in any user-visible log, error, or message.
-   * Used for `secret` prompts.
-   */
-  readonly secret?: boolean;
+  readonly secret: true;
+  /** Render via the caller's output path after input echo is disabled. */
+  readonly writePrompt: () => void | Promise<void>;
 }
 
 /** Pluggable prompt I/O surface. */
@@ -217,14 +213,12 @@ export const createStdioPromptIO = (options: StdioPromptIOOptions = {}): PromptI
   const isTTY = "isTTY" in stdin && stdin.isTTY === true && "isTTY" in stderr && stderr.isTTY === true;
 
   const readLine = async (readOptions?: PromptReadOptions): Promise<string | undefined> => {
-    const secret = readOptions?.secret === true;
-    if (!secret) {
-      return reader.readLine(signal);
-    }
+    if (readOptions === undefined) return reader.readLine(signal);
     if (isTTY && canSetRawMode(stdin)) {
       const wasRaw = stdin.isRaw;
       try {
         stdin.setRawMode(true);
+        await readOptions.writePrompt();
         return await reader.readSecretLine(signal);
       } finally {
         stdin.setRawMode(wasRaw);
@@ -232,6 +226,7 @@ export const createStdioPromptIO = (options: StdioPromptIOOptions = {}): PromptI
         if (signal?.aborted !== true) await writePromptToStream(stderr, "\n");
       }
     }
+    await readOptions.writePrompt();
     return reader.readLine(signal);
   };
 
@@ -272,13 +267,14 @@ export const createBufferedPromptIO = (options: {
 
   return {
     isTTY: options.isTTY ?? false,
-    readLine: async (_readOptions?: PromptReadOptions) => {
-      if (cursor >= options.inputs.length) {
+    readLine: async (readOptions) => {
+      if (readOptions !== undefined) await readOptions.writePrompt();
+      const answer = options.inputs[cursor];
+      if (answer === undefined) {
         throw new Error(`BufferedPromptIO ran out of scripted inputs after ${cursor.toString()} reads.`);
       }
-      const answer = options.inputs[cursor];
       cursor += 1;
-      return answer as string;
+      return answer;
     },
     write: (chunk) => {
       stdoutBuffer.push(chunk);

@@ -2,12 +2,19 @@ import { expect, test } from "bun:test";
 import { lstat, readFile, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { sha256Hex } from "@lando/sdk/digest";
-import { type BatchPhase, type BatchRequest, makeManagedFileBatches } from "../src/batch.ts";
+import { Effect } from "effect";
+import {
+  type BatchCheckpoint,
+  type BatchPhase,
+  type BatchRequest,
+  makeManagedFileBatches,
+} from "../src/batch.ts";
+import { managedStateDirForRoot } from "../src/publish-index.ts";
 import { failure, fixture, ownerOnlyFileAccess, scoped } from "./batch-fixture.ts";
 
 const crash = (
   dataRoot: string,
-  point: "during-backup" | "stage-created" | "after-mutation",
+  point: "during-backup" | "stage-created" | "committing" | "after-mutation",
   request: BatchRequest,
 ) => {
   const child = Bun.spawnSync(
@@ -24,6 +31,147 @@ const crash = (
     throw new Error(`Expected exit(137) at ${point}; got ${child.exitCode}: ${child.stderr?.toString()}`);
   }
 };
+
+const secretContent = `${"x".repeat(1739)}test-secret`;
+
+const captureJournal = async (appRoot: string, dataRoot: string): Promise<string | null> => {
+  try {
+    return await readFile(join(managedStateDirForRoot(appRoot, dataRoot), "transaction.json"), "utf8");
+  } catch (cause) {
+    if (cause instanceof Error && "code" in cause && cause.code === "ENOENT") return null;
+    throw cause;
+  }
+};
+
+const expectJournalToOmitSecret = (journal: string | null) => {
+  if (journal === null) throw new Error("Expected a durable transaction journal");
+  expect(journal).not.toContain(secretContent);
+  expect(journal).not.toContain(sha256Hex(secretContent));
+  expect(journal).not.toMatch(new RegExp(`:\\s*"?${Buffer.byteLength(secretContent)}"?(?=\\s*[,}])`, "u"));
+};
+
+test("publishes secret creates owner-only and omits their content, digest, and length from metadata", async () => {
+  const snapshots: Array<readonly [BatchCheckpoint, string | null]> = [];
+  const { appRoot, dataRoot } = await fixture();
+  const batches = makeManagedFileBatches({
+    journalRoot: () => dataRoot,
+    privateFileAccess: ownerOnlyFileAccess,
+    checkpoint: (point) =>
+      Effect.promise(async () => {
+        snapshots.push([point, await captureJournal(appRoot, dataRoot)]);
+      }),
+  });
+  await writeFile(join(appRoot, "public.txt"), "old text");
+  const target = join(appRoot, ".secret");
+
+  const receipt = await scoped(
+    batches.run({
+      appRoot,
+      operations: [
+        { kind: "create", path: ".secret", content: secretContent, secret: true },
+        { kind: "write", path: "public.txt", content: "new text" },
+        { kind: "create", path: "note.txt", content: "public" },
+      ],
+    }),
+  );
+
+  expect(new Set(snapshots.map(([point]) => point))).toEqual(
+    new Set([
+      "staging-recorded",
+      "stage-created",
+      "backup-created",
+      "prepared",
+      "committing",
+      "after-mutation",
+      "committed",
+    ]),
+  );
+  for (const [point, journal] of snapshots) {
+    if (point === "committed") expect(journal).toBeNull();
+    else expectJournalToOmitSecret(journal);
+  }
+  expect(receipt.written).toEqual([".secret", "note.txt", "public.txt"]);
+  expect(receipt.created).toEqual([{ path: "note.txt", digest: sha256Hex("public"), mode: 0o644 }]);
+  expect(await readFile(target, "utf8")).toBe(secretContent);
+  if (process.platform !== "win32") expect((await lstat(target)).mode & 0o777).toBe(0o600);
+  await ownerOnlyFileAccess.verify(target);
+}, 20_000);
+
+test("refuses secret create modes with group or other permissions", async () => {
+  const { appRoot, batches } = await fixture();
+  const result = await failure(
+    batches.run({
+      appRoot,
+      operations: [{ kind: "create", path: ".secret", content: secretContent, secret: true, mode: 0o640 }],
+    }),
+  );
+  expect(result).toMatchObject({ reason: "path", phase: "prepare", path: ".secret" });
+  expect(await readdir(appRoot)).toEqual([]);
+  expect(await scoped(batches.readJournal(appRoot))).toBeNull();
+});
+
+test.each(["committing", "after-mutation"] as const)(
+  "recovers a secret create after a process exit at %s without recording content, digest, or length",
+  async (point) => {
+    const snapshots = new Map<BatchCheckpoint, string | null>();
+    const { appRoot, dataRoot, batches } = await fixture((checkpoint) =>
+      Effect.promise(async () => {
+        snapshots.set(checkpoint, await captureJournal(appRoot, dataRoot));
+      }),
+    );
+    const request: BatchRequest = {
+      appRoot,
+      operations: [{ kind: "create", path: ".secret", content: secretContent, secret: true }],
+    };
+    const target = join(appRoot, ".secret");
+    crash(dataRoot, point, request);
+    const pending = await scoped(batches.readJournal(appRoot));
+    if (pending === null) throw new Error("Expected a durable transaction journal");
+
+    expect(await scoped(batches.recover(appRoot))).toEqual({ id: pending.id, action: "recovered" });
+
+    expect([...snapshots.keys()]).toEqual(
+      point === "committing"
+        ? ["recovering", "after-recovery-mutation", "recovered"]
+        : ["recovering", "recovered"],
+    );
+    for (const [checkpoint, journal] of snapshots) {
+      if (checkpoint === "recovered") expect(journal).toBeNull();
+      else expectJournalToOmitSecret(journal);
+    }
+    expect(await readFile(target, "utf8")).toBe(secretContent);
+    if (process.platform !== "win32") expect((await lstat(target)).mode & 0o777).toBe(0o600);
+    await ownerOnlyFileAccess.verify(target);
+  },
+  20_000,
+);
+
+test("secret create recovery retains a user edit made after publication", async () => {
+  const { appRoot, dataRoot, batches } = await fixture();
+  const target = join(appRoot, ".secret");
+  crash(dataRoot, "after-mutation", {
+    appRoot,
+    operations: [{ kind: "create", path: ".secret", content: secretContent, secret: true }],
+  });
+  await writeFile(target, "user edit");
+
+  expect(await scoped(batches.recover(appRoot))).toMatchObject({ action: "recovered" });
+
+  expect(await readFile(target, "utf8")).toBe("user edit");
+  expect(await scoped(batches.pending(appRoot))).toBeNull();
+});
+
+test("an interrupted secret create cannot be matched to an empty-tree restart request", async () => {
+  const { appRoot, dataRoot, batches } = await fixture();
+  const request: BatchRequest = {
+    appRoot,
+    operations: [{ kind: "create", path: ".secret", content: secretContent, secret: true }],
+  };
+  crash(dataRoot, "committing", request);
+  const journal = await scoped(batches.readJournal(appRoot));
+  if (journal === null) throw new Error("Expected a durable transaction journal");
+  expect(await scoped(batches.matchesEmptyCreate(journal, request))).toBe(false);
+});
 
 test.each([
   ["root/file", "root/file/child/deep"],

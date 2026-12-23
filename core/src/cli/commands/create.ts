@@ -33,8 +33,13 @@ const provenanceText = (source: TemplateProvenance): string => {
 
 const answerText = (value: PromptAnswer): string => (Array.isArray(value) ? value.join(", ") : String(value));
 
-const questionInput = (question: TemplateDescription["questions"][number]) =>
-  question.flag ? `--${question.flag}` : `--answer ${question.address}=…`;
+const questionInput = (question: TemplateDescription["questions"][number]) => {
+  if (question.type === "secret") return `--answer '${question.address}=\${secret:NAME}'`;
+  return question.flag ? `--${question.flag}` : `--answer ${question.address}=…`;
+};
+
+const fileAction = (file: TemplateRunResult["files"][number]) =>
+  "secret" in file ? `${file.action} (secret)` : file.action;
 
 const questionPrompt = (question: TemplateDescription["questions"][number]) =>
   question.default === undefined
@@ -200,7 +205,7 @@ export const renderCreateResult = (result: TemplateRunResult) => {
     [
       `${heading} at ${result.destination}`,
       ...kv.map(({ label, value }) => `${label[0]?.toUpperCase()}${label.slice(1)}: ${value}`),
-      ...result.files.map((f) => `${f.action}  ${f.path}`),
+      ...result.files.map((f) => `${fileAction(f)}  ${f.path}`),
       ...result.messages,
       ...(planDigest === undefined
         ? []
@@ -225,7 +230,7 @@ export const renderCreateResult = (result: TemplateRunResult) => {
             result.files.map((f) => ({
               kind: "add" as const,
               path: escapeDiagnosticText(f.path),
-              after: escapeDiagnosticText(f.action),
+              after: escapeDiagnosticText(fileAction(f)),
             })),
             { empty: "(none)" },
           ),
