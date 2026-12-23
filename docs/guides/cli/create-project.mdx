@@ -595,7 +595,7 @@ merges:
 
 The merge also works for a new project, where it creates `.gitignore`. With `--add`, Lando counts the rules the project already has, including a `.gitignore` in a folder between the project root and the secret file. If they don't ignore the file, the run stops before writing anything.
 
-Lando never changes a secret file that's already there. If it holds the same content, the run leaves it alone. If it doesn't, for example because the key changed since the last run, the run stops with `TemplateConflictError`. `--dry-run` doesn't know your answer, so it only tells you that the file exists.
+Lando never changes a secret file that's already there. If it holds the same content, the run leaves it alone, and tells you if other users on your computer can open it. If it doesn't, for example because the key changed since the last run, the run stops with `TemplateConflictError`. `--dry-run` doesn't know your answer, so it only tells you that the file exists.
 
 ### Know what Lando changes
 

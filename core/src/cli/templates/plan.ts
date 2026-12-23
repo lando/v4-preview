@@ -376,7 +376,7 @@ export const planFiles = Effect.fn("Template.planFiles")(function* (
         (previous.expectedBeforeDigest !== undefined || !replace || previous.landoOrigin !== undefined)
       )
         return yield* Effect.fail(failConflict(path));
-      const occupied = yield* admitOutput(path);
+      const occupied = yield* admitOutput(path, secret);
       const bytes = yield* assets.read(file);
       const { project, projectHelpers, ...vars } = scopes;
       const rendersWithProject = engine === landoTemplateEngine;

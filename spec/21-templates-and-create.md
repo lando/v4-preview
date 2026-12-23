@@ -159,7 +159,7 @@ A `files` step (§23.7) writes a file set: a directory in the template, `files/`
 
 A secret file MUST be ignored by the project's `.gitignore` files as the run leaves them: the files the run writes and, in `--add` mode, the ones already in the project root or a folder above the secret file. Any other secret file is refused with `TemplatePolicyError` at planning, so `--dry-run` and `meta:templates:validate` report it too. Matching is case-sensitive. An enclosing repository's rules, the user's global excludes, and whether Git is installed do not count: the project has to stay safe after it moves, and a template MUST give the same answer on every machine.
 
-In `--add` mode an existing file at a secret file's path is never written, not even to restore its execute permission: identical content is already applied and different content is a `TemplateConflictError`. A preview has no answer to compare, so it lists the path in `unchanged` and says in `messages` that the real run compares it. A merge itself cannot be marked `secret` yet, and its expressions cannot read a secret answer.
+In `--add` mode an existing file at a secret file's path is never written, not even to restore its execute permission: identical content is already applied and different content is a `TemplateConflictError`. When the file gives other users access or lacks the template's execute permission, `messages` says so. Its digest MUST NOT enter the recovery journal, not even as a read condition. A preview has no answer to compare, so it lists the path in `unchanged` and says in `messages` that the real run compares it. A merge itself cannot be marked `secret` yet, and its expressions cannot read a secret answer.
 
 Recipe support files use the same renderer (§8.8.2).
 

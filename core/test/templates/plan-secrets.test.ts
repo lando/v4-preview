@@ -25,6 +25,7 @@ const envTemplate = "KEY={{ answers.api_key }}\n";
 
 interface Existing {
   readonly files: Readonly<Record<string, string>>;
+  readonly mode?: number;
   readonly outputPrefix?: string;
 }
 
@@ -47,8 +48,9 @@ const plan = async (
   if (existing !== undefined) await mkdir(site);
   for (const [name, text] of Object.entries(existing?.files ?? {})) {
     await mkdir(dirname(join(site, name)), { recursive: true });
-    await writeFile(join(site, name), text, { mode: 0o600 });
+    await writeFile(join(site, name), text, { mode: existing?.mode ?? 0o600 });
   }
+  const tracked = createTrackedExistingFiles(site);
   try {
     return await Effect.runPromise(
       Effect.result(
@@ -72,11 +74,13 @@ const plan = async (
             },
             existing?.outputPrefix === undefined ? undefined : { rootOutputPrefix: existing.outputPrefix },
           );
-          return yield* planFiles(application, children, {
+          const planned = yield* planFiles(application, children, {
             projectRoot: site,
             preview,
-            ...(existing === undefined ? {} : { existingFiles: createTrackedExistingFiles(site).read }),
+            ...(existing === undefined ? {} : { existingFiles: tracked.read }),
           });
+          const written = new Set(planned.outputs.map(({ path }) => path));
+          return { ...planned, readConditions: tracked.readConditions(written) };
         }),
       ).pipe(
         Effect.scoped,
@@ -195,6 +199,49 @@ test("a matching secret file stays unwritten even when the template wants it exe
   );
   expect(settled.outputs).toEqual([]);
   expect(settled.unchanged).toEqual([".env.local"]);
+  if (process.platform !== "win32")
+    expect(settled.messages).toEqual([expect.stringContaining("mode 0600, not the template's 0700")]);
+});
+
+test.skipIf(process.platform === "win32")(
+  "a matching secret file that others can read is left alone with a message",
+  async () => {
+    const existing = {
+      files: { ".gitignore": ".env.local\n", ".env.local": "KEY=test-secret\n" },
+      mode: 0o644,
+    };
+    for (const preview of [false, true]) {
+      const settled = Result.getOrThrow(await addSecret(existing, preview));
+      expect(settled.outputs).toEqual([]);
+      expect(settled.messages).toContainEqual(
+        expect.stringContaining(".env.local has mode 0644, not the template's 0600"),
+      );
+    }
+    const quiet = Result.getOrThrow(await addSecret({ ...existing, mode: 0o600 }, false));
+    expect(quiet.messages).toEqual([]);
+  },
+);
+
+test.each([
+  ["a secret file", {}, secretRule],
+  [
+    "a secret file that replaces an ordinary one",
+    { ".env.local": "KEY=\n" },
+    `${secretRule}    replace: true\n`,
+  ],
+])("the recovery journal gets no digest of an existing file behind %s", async (_, files, declarations) => {
+  const content = "KEY=test-secret\n";
+  const settled = Result.getOrThrow(
+    await plan(
+      declarations,
+      { ...starter, ...files, "README.md": "New\n" },
+      { files: { ".gitignore": ".env.local\n", ".env.local": content } },
+      false,
+    ),
+  );
+  expect(settled.outputs.map(({ path }) => path)).toEqual(["README.md"]);
+  expect(settled.unchanged).toEqual([".env.local"]);
+  expect(settled.readConditions.map(({ path }) => path)).toEqual([".gitignore"]);
 });
 
 test("a different secret file is a conflict that names no value", async () => {
